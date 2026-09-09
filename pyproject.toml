@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dramamuse"
+version = "0.1.0"
+description = "CLI local para gerar shorts 9:16 automatizados (terror PT-BR)"
+requires-python = ">=3.10"
+dependencies = [
+  "edge-tts>=7.0",
+  "Pillow>=10.0",
+  "requests>=2.31",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+dramamuse = "dramamuse.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,149 @@
+"""Narracao via edge-tts: sintese por cena (sincronia fala-imagem garantida).
+
+Usa WordBoundary quando o servico envia; senao SentenceBoundary distribuido
+por palavra; senao divide a duracao real medida. Audio real nunca e descartado.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+
+VOZ_PADRAO = "pt-BR-AntonioNeural"
+RITMO = "+10%"  # ritmo agil de short; voz grave preservada
+
+
+def distribuir_palavras(texto: str, inicio_ms: int, fim_ms: int) -> list[dict]:
+    """Divide o intervalo da frase entre as palavras, proporcional ao tamanho."""
+    palavras = texto.split()
+    pesos = [max(1, len(p)) for p in palavras]
+    total = sum(pesos)
+    dur = fim_ms - inicio_ms
+    marcas, t = [], inicio_ms
+    for i, p in enumerate(palavras):
+        fatia = dur * pesos[i] // total if i < len(palavras) - 1 else fim_ms - t
+        marcas.append({"word": p, "start_ms": t, "end_ms": t + fatia})
+        t += fatia
+    return marcas
+
+
+async def _falar(texto: str, voz: str, destino: str) -> tuple[list[dict], list[dict], bool]:
+    """Retorna (palavras, frases_brutas, tem_audio). Tempos em ms, locais ao arquivo."""
+    import edge_tts
+
+    palavras: list[dict] = []
+    frases: list[dict] = []
+    tem_audio = False
+    comm = edge_tts.Communicate(texto, voz, rate=RITMO)
+    async for pedaco in comm.stream():
+        if pedaco["type"] == "audio":
+            with open(destino, "ab") as f:
+                f.write(pedaco["data"])
+            tem_audio = True
+        elif pedaco["type"] == "WordBoundary":
+            palavras.append(
+                {"word": pedaco["text"], "start_ms": pedaco["offset"] // 10000,
+                 "end_ms": (pedaco["offset"] + pedaco["duration"]) // 10000}
+            )
+        elif pedaco["type"] == "SentenceBoundary":
+            frases.append(pedaco)
+    return palavras, frases, tem_audio
+
+
+def _montar_sentencas(palavras: list[dict], frases_raw: list[dict],
+                      texto: str, dur: float) -> list[dict]:
+    """Agrupa marcas em sentencas {inicio, fim, palavras} com tempos em segundos."""
+    if palavras and frases_raw:
+        sents = []
+        for fr in frases_raw:
+            ini, fim = fr["offset"] / 1e7, (fr["offset"] + fr["duration"]) / 1e7
+            dentro = [p for p in palavras if ini - 0.05 <= p["start_ms"] / 1000 <= fim + 0.05]
+            if dentro:
+                sents.append({"inicio": dentro[0]["start_ms"] / 1000.0,
+                              "fim": dentro[-1]["end_ms"] / 1000.0, "palavras": dentro})
+        if sents:
+            return sents
+    if palavras:
+        return [{"inicio": palavras[0]["start_ms"] / 1000.0,
+                 "fim": palavras[-1]["end_ms"] / 1000.0, "palavras": palavras}]
+    if frases_raw:
+        sents = []
+        for fr in frases_raw:
+            ini, fim = fr["offset"] // 10000, (fr["offset"] + fr["duration"]) // 10000
+            sents.append({"inicio": ini / 1000.0, "fim": fim / 1000.0,
+                          "palavras": distribuir_palavras(fr["text"], ini, fim)})
+        return sents
+    return [{"inicio": 0.0, "fim": dur,
+             "palavras": distribuir_palavras(texto, 0, int(dur * 1000))}]
+
+
+def _silencio_estimado(texto: str, destino: str) -> tuple[list[dict], float]:
+    palavras = texto.split()
+    dur = max(4.0, len(palavras) * 0.45)
+    passo = dur * 1000 / max(1, len(palavras))
+    marcas = [{"word": w, "start_ms": int(i * passo), "end_ms": int((i + 1) * passo)}
+              for i, w in enumerate(palavras)]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", f"anullsrc=r=44100:cl=mono:d={dur:.1f}",
+                    "-c:a", "libmp3lame", destino], check=True)
+    return marcas, dur
+
+
+def duracao_audio(caminho: str) -> float:
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                        "format=duration", "-of", "csv=p=0", caminho],
+                       capture_output=True, text=True, check=True)
+    return float(r.stdout.strip())
+
+
+def _sintetizar_um(texto: str, destino: str, voz: str,
+                   dry_run: bool) -> tuple[list[dict], float]:
+    """Uma fala -> arquivo. Retorna (sentencas locais em segundos, duracao)."""
+    open(destino, "wb").close()
+    if not dry_run:
+        try:
+            palavras, frases_raw, tem_audio = asyncio.run(_falar(texto, voz, destino))
+            if tem_audio:
+                dur = duracao_audio(destino)
+                return _montar_sentencas(palavras, frases_raw, texto, dur), dur
+        except Exception:
+            pass
+    marcas, dur = _silencio_estimado(texto, destino)
+    return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
+
+
+def sintetizar_cenas(falas: list[str], pasta: str, voz: str = VOZ_PADRAO,
+                     dry_run: bool = False) -> tuple[str, list[dict], list[dict], list[float]]:
+    """Sintetiza cada fala separada e concatena. Retorna (mp3, marcas, sentencas, durs)."""
+    partes, marcas, sentencas, durs = [], [], [], []
+    t_acum = 0.0
+    for i, fala in enumerate(falas, 1):
+        dest = os.path.join(pasta, f"fala-{i:02d}.mp3")
+        sents, dur = _sintetizar_um(fala, dest, voz, dry_run)
+        for s in sents:
+            sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
+                              "palavras": [
+                                  {"word": p["word"],
+                                   "start_ms": p["start_ms"] + int(t_acum * 1000),
+                                   "end_ms": p["end_ms"] + int(t_acum * 1000)}
+                                  for p in s["palavras"]]})
+            marcas.extend(sentencas[-1]["palavras"])
+        partes.append(dest)
+        durs.append(dur)
+        t_acum += dur
+    lista = os.path.join(pasta, "falas.txt")
+    with open(lista, "w") as f:
+        for p in partes:
+            f.write(f"file '{os.path.abspath(p)}'\n")
+    final = os.path.join(pasta, "narracao.mp3")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                    "-i", lista, "-c:a", "libmp3lame", final], check=True)
+    os.remove(lista)
+    return final, marcas, sentencas, durs
+
+
+def sintetizar(texto: str, destino: str, voz: str = VOZ_PADRAO,
+               dry_run: bool = False) -> tuple[list[dict], float]:
+    """Compat: texto unico. Retorna (word_boundaries, duracao_segundos)."""
+    sents, dur = _sintetizar_um(texto, destino, voz, dry_run)
+    return [p for s in sents for p in s["palavras"]], dur

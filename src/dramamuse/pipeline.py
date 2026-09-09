@@ -1,0 +1,116 @@
+"""Orquestra um tema: roteiro -> imagens -> voz por cena -> legendas -> mp4 + post.md."""
+from __future__ import annotations
+
+import json
+import os
+
+from . import llm, minimax, musica, render, subs, tts
+from .utils import slugify
+
+
+def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None) -> str:
+    dest = os.path.join(pasta, "post.md")
+    tags = " ".join(meta.get("hashtags", []))
+    cred = musica.credito(trilha)
+    linha_cred = f"\n\n🎵 {cred.splitlines()[0]}" if cred else ""
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(f"# {meta.get('titulo_post', '')}\n\n{meta.get('descricao', '')}{linha_cred}\n\n{tags}\n\n"
+                f"💬 Fixar: {meta.get('comentario_fixado', '')}\n\n---\n"
+                "Checklist pre-post: historia 100% original (nunca fato real); sem gore; "
+                "audio e legenda conferidos; responder os primeiros comentarios em 1h.\n"
+                f"Duracao {dur:.0f}s: abaixo de 60s nao elegivel ao Creator Rewards do TikTok "
+                "(monetiza via YPP-Shorts apos 10M views/90d, afiliados e funil).\n")
+    return dest
+
+
+def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
+    """Tolera roteiros legados: cena com `legenda`/`texto` vira `fala`;
+    metadados ausentes ganham padroes (post.md nunca quebra)."""
+    cenas = []
+    for c in roteiro.get("cenas", []):
+        baixo = {str(k).lower(): v for k, v in c.items()}
+        fala = baixo.get("fala") or baixo.get("legenda") or baixo.get("texto") or ""
+        prompt = (baixo.get("prompt_imagem") or baixo.get("prompt")
+                  or baixo.get("imagem") or "")
+        if str(fala).strip():
+            cenas.append({"fala": str(fala).strip(),
+                          "prompt_imagem": str(prompt).strip()})
+    roteiro["cenas"] = cenas
+    if not cenas:
+        raise ValueError("roteiro sem falas aproveitaveis")
+    import re as _re
+    roteiro["narracao"] = _re.sub(  # narracao sempre espelha as falas reais
+        r"\s+", " ", " ".join(c["fala"] for c in cenas)).strip()
+    meta = roteiro.get("metadados") or {}
+    titulo = roteiro.get("titulo", tema)
+    meta.setdefault("titulo_post", titulo[:100])
+    meta.setdefault("descricao", titulo)
+    meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
+    meta.setdefault("comentario_fixado", "Voce teria coragem?")
+    roteiro["metadados"] = meta
+    return roteiro
+
+
+def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
+               bgm: str | None = None, dry_run: bool = False,
+               duracao_max_teste: float | None = None,
+               reaproveitar: bool = False) -> dict:
+    slug = slugify(tema)
+    pasta = os.path.join(out_dir, slug)
+    os.makedirs(pasta, exist_ok=True)
+    roteiro_path = os.path.join(pasta, "roteiro.json")
+
+    if reaproveitar and os.path.exists(roteiro_path):
+        with open(roteiro_path, encoding="utf-8") as f:
+            roteiro = _normalizar_roteiro(json.load(f), tema)
+    else:
+        roteiro = llm.gerar_roteiro(tema, dry_run=dry_run)
+        with open(roteiro_path, "w", encoding="utf-8") as f:
+            json.dump(roteiro, f, ensure_ascii=False, indent=2)
+
+    imagens = []
+    for i, cena in enumerate(roteiro["cenas"], 1):
+        dest = os.path.join(pasta, f"cena-{i:02d}.png")
+        if reaproveitar and os.path.exists(dest):
+            imagens.append(dest)
+        else:
+            imagens.append(minimax.gerar_imagem(cena["prompt_imagem"], dest, dry_run=dry_run))
+
+    falas = [c["fala"] for c in roteiro["cenas"]]
+    audio, marcas, sentencas, durs = tts.sintetizar_cenas(falas, pasta, voz=voz, dry_run=dry_run)
+    dur = sum(durs)
+    if duracao_max_teste:
+        dur = min(dur, duracao_max_teste)
+
+    frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
+    srt = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
+    ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
+
+    trilha = bgm or musica.escolher("musica", slug)
+    if trilha is None:
+        print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
+    mp4 = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
+                        durs=durs, bgm=trilha)
+    post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha)
+    return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
+            "dur": dur, "cenas": len(imagens), "trilha": trilha}
+
+
+def rodar_lote(temas_txt: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
+               bgm: str | None = None, dry_run: bool = False,
+               limite: int | None = None, reaproveitar: bool = False) -> list[dict]:
+    from .utils import ler_temas
+
+    resultados = []
+    erros: list[str] = []
+    for tema in ler_temas(temas_txt)[:limite]:
+        try:
+            resultados.append(rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
+                                         dry_run=dry_run, reaproveitar=reaproveitar))
+            print(f"OK  {tema}")
+        except Exception as e:  # continua o lote, mas registra
+            erros.append(f"{tema}: {e}")
+            print(f"FALHA  {tema}: {e}")
+    if erros:
+        raise SystemExit("Falhas:\n" + "\n".join(erros))
+    return resultados
