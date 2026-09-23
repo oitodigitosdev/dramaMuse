@@ -43,6 +43,24 @@ só com narração. Fontes gratuitas: pixabay.com/music (Content License, sem
 atribuição) e incompetech.com (CC-BY, exige crédito — acompanhe com um
 `<faixa>.credito.txt` ao lado do mp3, que o `post.md` puxa sozinho).
 
+## Publicação (Buffer)
+
+`--publicar` envia cada episódio gerado ao Buffer — YouTube (título/categoria),
+Instagram Reels e TikTok, um `createPost` por canal com os metadados da rede.
+`--agendar` aceita data ISO 8601 e agenda de verdade (`customScheduled`+`dueAt`);
+`--rascunho` salva sem agendar (validação); `--canais` restringe os alvos.
+
+```
+dramamuse --temas temas.txt --out out --limite 1 --publicar --agendar 2026-09-24T21:00:00-03:00
+dramamuse --temas temas.txt --out out --reaproveitar --publicar --rascunho --canais youtube
+```
+
+Variáveis: `BUFFER_API_KEY` (obrigatória) e `CLOUDINARY_CLOUD_NAME`/
+`CLOUDINARY_API_KEY`/`CLOUDINARY_API_SECRET`. O Buffer **não tem upload**: ele
+baixa a mídia de uma URL pública e estável no momento de publicar (por isso o
+upload ao Cloudinary) — `--video-url` pula o upload quando o mp4 já está
+hospedado.
+
 ## Testes
 
 ```

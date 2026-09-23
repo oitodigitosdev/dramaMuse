@@ -20,9 +20,26 @@ def main() -> None:
                     help="sem rede: LLM modelo + PNG placeholder + audio estimado")
     ap.add_argument("--reaproveitar", action="store_true",
                     help="reusa roteiro.json e cena-*.png existentes (sem gastar LLM/MiniMax)")
+    ap.add_argument("--publicar", action="store_true",
+                    help="apos gerar, publica cada episodio no Buffer")
+    ap.add_argument("--canais", default="youtube,instagram,tiktok",
+                    help="canais do Buffer para --publicar (virgula)")
+    ap.add_argument("--agendar", default=None,
+                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T21:00:00-03:00)")
+    ap.add_argument("--rascunho", action="store_true",
+                    help="com --publicar, salva como rascunho (nao agenda)")
+    ap.add_argument("--video-url", default=None,
+                    help="com --publicar, URL publica do video (pula upload ao Cloudinary)")
     args = ap.parse_args()
-    rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
-               dry_run=args.dry_run, limite=args.limite, reaproveitar=args.reaproveitar)
+    resultados = rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
+                            dry_run=args.dry_run, limite=args.limite,
+                            reaproveitar=args.reaproveitar)
+    if args.publicar:
+        from .publicar import publicar_episodio
+        servicos = [s.strip() for s in args.canais.split(",") if s.strip()]
+        for r in resultados:
+            publicar_episodio(r["pasta"], servicos=servicos, agendar=args.agendar,
+                              rascunho=args.rascunho, video_url=args.video_url)
     print("Concluido.")
 
 
