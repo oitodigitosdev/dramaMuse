@@ -141,12 +141,13 @@ def _perguntas() -> dict:
     }
 
 
-def _jev(tema: str, historico: list[str]) -> dict:
+def consultar_jev(estado, perguntas: dict) -> dict:
+    """Uma chamada ao Jev (state + questions tipadas) -> answers com probabilidades."""
     chave = os.environ["TYPESAFE_API_KEY"]
     corpo = {
-        "state": {"tema": tema, "temas_ja_usados": historico},
+        "state": estado,
         "model": os.getenv("TYPESAFE_MODELO", MODELO_JEV_PADRAO),
-        "questions": _perguntas(),
+        "questions": perguntas,
     }
     url = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/") + "/systemone"
     ultimo_erro: Exception | None = None
@@ -163,6 +164,10 @@ def _jev(tema: str, historico: list[str]) -> dict:
             print(f"Jev: tentativa {tentativa + 1} falhou "
                   f"({type(e).__name__}), repetindo...", flush=True)
     raise RuntimeError(f"Jev falhou 3x: {ultimo_erro}")
+
+
+def _jev(tema: str, historico: list[str]) -> dict:
+    return consultar_jev({"tema": tema, "temas_ja_usados": historico}, _perguntas())
 
 
 def avaliar(tema: str, historico: list[str]) -> tuple[float, list[str]]:

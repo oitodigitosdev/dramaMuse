@@ -1,27 +1,87 @@
-"""Trilha de fundo: pasta local `musica/` com rotacao deterministica por episodio.
+"""Trilha de fundo: pasta local `musica/` com casamento por humor do roteiro.
 
-Nota honesta: o Pixabay nao expoe API publica de musica (a API oficial cobre
-so imagens e videos), entao nenhuma chave automatiza isso. O fluxo suportado e
-baixar faixas gratis em pixabay.com/music (Content License, sem atribuicao)
-para a pasta `musica/`. Sem arquivos la, o episodio sai so com narracao.
+Notas honestas:
+- O Pixabay nao expoe API publica de musica; o fluxo e baixar faixas gratis em
+  pixabay.com/music (Content License) ou CC-BY para `musica/` — no CC-BY, o
+  sidecar `<faixa>.credito.txt` alimenta o credito do post.md.
+- Cada faixa pode ter sidecar `<faixa>.humor.txt` com um dos HUMORES; sem
+  sidecar ela e neutra e serve para qualquer episodio. O humor do roteiro e
+  classificado pelo Jev (1 chamada de centavos) e a faixa vem da rotacao
+  deterministica por slug dentro do pool do humor.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import time
+from urllib.parse import quote
+
+import requests
 
 EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 PREFERIDAS = ("dark", "horror", "terror", "ambient", "suspense", "sombria", "misterio", "ghost", "night", "bump", "crypt", "haunt", "eerie", "noite", "fear", "dread")
+HUMORES = ("relato_sobrenatural", "caso_estranho", "terror_psicologico", "noturno_neutro")
+NEUTROS = (None, "noturno_neutro")
 
 
-def escolher(pasta: str = "musica", slug: str = "") -> str | None:
+def humor_da_faixa(faixa: str) -> str | None:
+    """Le o sidecar <faixa>.humor.txt; None quando neutro ou rotulo desconhecido."""
+    lado = os.path.splitext(faixa)[0] + ".humor.txt"
+    if not os.path.exists(lado):
+        return None
+    with open(lado, encoding="utf-8") as f:
+        rotulo = f.readline().strip()
+    return rotulo if rotulo in HUMORES else None
+
+
+CRITERIOS_HUMOR = {
+    "relato_sobrenatural": "assombracao, morto que volta, casa mal-assombrada — atmosfera fria e espectral",
+    "caso_estranho": "misterio ou anomalia sem explicacao — atmosfera de intriga e desconfianca",
+    "terror_psicologico": "obsessao, perseguido, paranoia — tensao crescente e sufocante",
+    "noturno_neutro": "mistura dos tres ou fora dos padroes acima",
+}
+
+
+def _rotulo_jev(texto: str, instrucao: str) -> str:
+    if not texto.strip() or not os.getenv("TYPESAFE_API_KEY"):
+        return "noturno_neutro"
+    from .temas import consultar_jev
+
+    resp = consultar_jev({"conteudo": texto},
+                         {"humor": {"type": "choice", "instructions": instrucao,
+                                    "criteria": CRITERIOS_HUMOR}})
+    rotulo = (resp.get("humor") or {}).get("choice")
+    return rotulo if rotulo in HUMORES else "noturno_neutro"
+
+
+def classificar_humor(texto: str) -> str:
+    """Humor musical do roteiro via Jev; noturno_neutro sem chave ou fora do vocabulario."""
+    return _rotulo_jev(texto, ("Qual humor musical encaixa neste roteiro de terror "
+                               "para servir de trilha de fundo discreta sob a narracao?"))
+
+
+def classificar_faixa(texto: str) -> str:
+    """Humor que a trilha transmite (vira o sidecar .humor.txt uma unica vez)."""
+    return _rotulo_jev(texto, "Que atmosfera esta trilha instrumental transmite?")
+
+
+def escolher(pasta: str = "musica", slug: str = "", humor: str | None = None) -> str | None:
     if not os.path.isdir(pasta):
         return None
     faixas = sorted(f for f in os.listdir(pasta) if f.lower().endswith(EXTS))
     if not faixas:
         return None
-    temas = [f for f in faixas if any(p in f.lower() for p in PREFERIDAS)]
-    pool = temas or faixas
+    if humor:
+        def _h(nome: str) -> str | None:
+            return humor_da_faixa(os.path.join(pasta, nome))
+
+        casam = [f for f in faixas if _h(f) == humor]
+        neutras = [f for f in faixas if _h(f) in NEUTROS]
+        pool = casam or neutras or faixas
+    else:
+        temas = [f for f in faixas if any(p in f.lower() for p in PREFERIDAS)]
+        pool = temas or faixas
     i = int(hashlib.md5(slug.encode()).hexdigest(), 16) % len(pool)
     return os.path.join(pasta, pool[i])
 
@@ -35,3 +95,113 @@ def credito(faixa: str | None) -> str | None:
         with open(lado, encoding="utf-8") as f:
             return f.read().strip()
     return None
+
+
+# --- biblioteca automatica (incompetech: catalogo para agentes + MP3 direto, CC-BY) ---
+
+CATALOGO_URL = "https://incompetech.com/music/royalty-free/pieces.json"
+MP3_URL = "https://incompetech.com/music/royalty-free/mp3-royaltyfree/"
+CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
+               "Licensed under Creative Commons: By Attribution 4.0 License")
+MINIMO_POR_HUMOR = 2
+DIAS_CACHE_CATALOGO = 7
+
+ESCURAS = ("dark", "eerie", "horror", "ghost", "haunt", "ominous", "unnerv", "dread",
+           "mister", "myster", "sinister", "somber", "suspense", "tense", "night",
+           "creep", "macabr", "doom", "forebod", "paranoi", "oppress")
+CHAVES_HUMOR = {
+    "relato_sobrenatural": ("ghost", "haunt", "horror", "spectr", "supernatur",
+                            "creep", "macabr", "doom", "eerie", "hell"),
+    "caso_estranho": ("myster", "strange", "intrigue", "curious", "odd", "dream",
+                      "surreal", "wonder", "eerie", "quirk"),
+    "terror_psicologico": ("unnerv", "tense", "suspense", "ominous", "forebod",
+                           "dread", "oppress", "anxious", "paranoi", "dark"),
+    "noturno_neutro": ("night", "ambient", "somber", "melanch", "calm", "slow"),
+}
+
+
+def _catalogo(pasta: str) -> list[dict]:
+    """pieces.json do incompetech (~1.4k faixas com feel/genre/description), cache de 7 dias."""
+    cache = os.path.join(pasta, ".catalogo.json")
+    if os.path.exists(cache) and \
+            time.time() - os.path.getmtime(cache) < DIAS_CACHE_CATALOGO * 86400:
+        with open(cache, encoding="utf-8") as f:
+            return json.load(f)
+    r = requests.get(CATALOGO_URL, timeout=60)
+    r.raise_for_status()
+    dados = r.json()
+    with open(cache, "w", encoding="utf-8") as f:
+        json.dump(dados, f)
+    return dados
+
+
+def _texto_da_peca(peca: dict) -> str:
+    return " ".join(str(peca.get(k, "")) for k in ("title", "feel", "description", "instruments"))
+
+
+def _mapear_palavras(texto: str) -> str:
+    baixo = texto.lower()
+    notas = {h: sum(1 for c in chaves if c in baixo) for h, chaves in CHAVES_HUMOR.items()}
+    melhor = max(notas, key=lambda h: notas[h])
+    return melhor if notas[melhor] else "noturno_neutro"
+
+
+def _arquivo_de(peca: dict) -> str:
+    from .utils import slugify
+
+    return slugify(str(peca.get("title") or peca["filename"])) + ".mp3"
+
+
+def _baixar_faixa(peca: dict, pasta: str) -> str | None:
+    """Baixa o MP3 (uma unica vez) e grava os sidecars de credito e humor."""
+    destino = os.path.join(pasta, _arquivo_de(peca))
+    if os.path.exists(destino):
+        return None
+    r = requests.get(MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300)
+    r.raise_for_status()
+    with open(destino, "wb") as f:
+        for bloco in r.iter_content(65536):
+            f.write(bloco)
+    titulo = str(peca.get("title", "")).strip()
+    with open(os.path.splitext(destino)[0] + ".credito.txt", "w", encoding="utf-8") as f:
+        f.write(f"{titulo} — {CRED_PADRAO}\n")
+    texto = _texto_da_peca(peca)
+    rotulo = classificar_faixa(texto) if os.getenv("TYPESAFE_API_KEY") else "noturno_neutro"
+    if rotulo == "noturno_neutro":
+        rotulo = _mapear_palavras(texto)
+    with open(os.path.splitext(destino)[0] + ".humor.txt", "w", encoding="utf-8") as f:
+        f.write(rotulo + "\n")
+    print(f"Baixada [{rotulo}]: {os.path.basename(destino)}")
+    return destino
+
+
+def garantir(pasta: str = "musica", humor: str = "noturno_neutro",
+             minimo: int = MINIMO_POR_HUMOR) -> int:
+    """Completa o estoque do humor baixando do incompetech; o que ja esta na
+    biblioteca fica para reutilizacao (dedupe por arquivo, nunca re-baixa)."""
+    os.makedirs(pasta, exist_ok=True)
+    existentes = {f for f in os.listdir(pasta) if f.lower().endswith(EXTS)}
+    tem = [f for f in existentes if humor_da_faixa(os.path.join(pasta, f)) == humor]
+    faltam = minimo - len(tem)
+    if faltam <= 0:
+        return 0
+    candidatos = [p for p in _catalogo(pasta)
+                  if _mapear_palavras(_texto_da_peca(p)) != "noturno_neutro"
+                  and any(c in _texto_da_peca(p).lower() for c in ESCURAS)
+                  and _arquivo_de(p) not in existentes]
+    candidatos.sort(key=lambda p: (-sum(1 for c in CHAVES_HUMOR[humor]
+                                        if c in _texto_da_peca(p).lower()),
+                                   str(p.get("title", ""))))
+
+    def _estoque() -> int:
+        return sum(1 for f in os.listdir(pasta)
+                   if f.lower().endswith(EXTS)
+                   and humor_da_faixa(os.path.join(pasta, f)) == humor)
+
+    baixados = 0
+    for peca in candidatos[:max(faltam * 3, 1)]:  # teto: rotulo do Jev pode divergir
+        if _estoque() >= minimo:
+            break
+        if _baixar_faixa(peca, pasta):
+            baixados += 1
+    return baixados

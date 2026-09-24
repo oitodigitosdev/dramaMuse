@@ -6,3 +6,4 @@ __pycache__/
 .env
 chaves
 .pytest_cache/
+musica/.catalogo.json

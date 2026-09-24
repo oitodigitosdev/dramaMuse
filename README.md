@@ -37,11 +37,30 @@ pipeline antes de gastar.
 ## Trilha de fundo
 
 O Pixabay não tem API pública de música (só imagens/vídeo), então nenhuma
-chave automatiza isso. Coloque mp3 na pasta `musica/` — o pipeline escolhe um
-por episódio em rotação e mistura baixo sob a narração. Pasta vazia = episódio
-só com narração. Fontes gratuitas: pixabay.com/music (Content License, sem
-atribuição) e incompetech.com (CC-BY, exige crédito — acompanhe com um
-`<faixa>.credito.txt` ao lado do mp3, que o `post.md` puxa sozinho).
+chave automatiza isso. Coloque mp3 na pasta `musica/`. Fontes gratuitas:
+pixabay.com/music (Content License, sem atribuição) e incompetech.com (CC-BY,
+exige crédito — acompanhe com um `<faixa>.credito.txt` ao lado do mp3, que o
+`post.md` puxa sozinho). Pasta vazia = episódio só com narração.
+
+**Casamento com o roteiro**: cada faixa pode ter um sidecar
+`<faixa>.humor.txt` com `relato_sobrenatural`, `caso_estranho`,
+`terror_psicologico` ou `noturno_neutro`. O Jev classifica a narracao do
+episodio no mesmo vocabulario (1 chamada de centavos) e a faixa sai da rotacao
+dentro do humor — sem sidecar a faixa e neutra e serve para qualquer episodio.
+
+**Biblioteca automatica (incompetech)**: quando um humor fica com menos de 2
+faixas, o pipeline baixa sozinho do catalogo oficial do incompetech
+(`pieces.json`, ~1.4k faixas com `feel`/`description`, CC-BY) na pasta
+`musica/`, gravando `<faixa>.credito.txt` (credito no `post.md`) e
+`<faixa>.humor.txt` (rotulo do Jev, feito 1x). A biblioteca e persistente: o
+que ja foi baixado e reaproveitado pela rotacao e nunca e baixado de novo
+(dedupe por arquivo); o cache do catalogo vence em 7 dias
+(`musica/.catalogo.json`, fora do git). `--dry-run` nao acessa a rede.
+
+**Mix**: a trilha entra com fade e **ducking suave** (`sidechaincompress` com a
+voz no sidechain): cede ~12 dB enquanto a narracao fala e respira nas pausas de
+~0,9s entre cenas, terminando com `loudnorm` em -14 LUFS. Medido em episodio
+real: trilha a -32 dB sob a fala e -25 dB nas pausas.
 
 ## Publicação (Buffer)
 

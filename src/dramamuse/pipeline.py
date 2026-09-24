@@ -86,9 +86,14 @@ def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
     srt = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
     ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
 
-    trilha = bgm or musica.escolher("musica", slug)
+    humor = musica.classificar_humor(roteiro.get("narracao") or tema)
+    if not dry_run:
+        musica.garantir("musica", humor)
+    trilha = bgm or musica.escolher("musica", slug, humor=humor)
     if trilha is None:
         print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
+    else:
+        print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
     mp4 = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
                         durs=durs, bgm=trilha)
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha)

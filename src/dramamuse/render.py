@@ -11,6 +11,19 @@ def _rodar(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
+def filtro_audio(total: float) -> str:
+    """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
+    que desce durante a fala e respira nas pausas entre cenas. Mix no fim."""
+    fim = max(total - 1.5, 0)
+    return (
+        "[2:a]volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
+        f"afade=t=in:d=1,afade=t=out:st={fim:.3f}:d=1.5[trilha];"
+        "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
+        "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
+        "[voz][duck]amix=inputs=2:duration=first:normalize=0[a]"
+    )
+
+
 def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None) -> str:
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
@@ -41,12 +54,10 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         video = f"{saida}.video.mp4"
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])
-        # audio: narracao + trilha baixa opcional
+        # audio: narracao + trilha com ducking suave pela voz
         if bgm and os.path.exists(bgm):
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
-                    "-i", bgm, "-filter_complex",
-                    "[2:a]volume=0.12,aloop=loop=-1:size=2e9[trilha];"
-                    "[1:a][trilha]amix=inputs=2:duration=first:normalize=0[a]",
+                    "-i", bgm, "-filter_complex", filtro_audio(sum(durs)),
                     "-map", "0:v", "-map", "[a]", "-c:v", "copy",
                     "-c:a", "aac", "-shortest", f"{saida}.av.mp4"])
         else:
