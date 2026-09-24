@@ -61,6 +61,25 @@ baixa a mídia de uma URL pública e estável no momento de publicar (por isso o
 upload ao Cloudinary) — `--video-url` pula o upload quando o mp4 já está
 hospedado.
 
+## Fila de temas (abastecimento automático)
+
+`--abastecer-temas N` repõe a fila `temas.txt` sem fugir do nicho nem do padrão
+viral e com mínimo de repetição: o Muse Spark propõe candidatos em lote (regras
+virais + histórico no prompt), um piso de similaridade (difflib) corta o que
+parece com `temas_historico.txt` ou com a própria fila, e o **Jev** (TypeSafe,
+System One) julga cada candidato com decisões tipadas calibradas — nicho
+(Choice), gancho de 0-3s e open loop (Score), monetização/repetição/viabilidade
+de 40s (Noul) — combinados em nota no código (corte 0.6). Sem
+`TYPESAFE_API_KEY` o juiz cai para a heurística local (só o dedup).
+
+```
+dramamuse --abastecer-temas 5
+```
+
+O `scripts/job_diario.sh` abastece sozinho quando a fila fica com menos de 2
+temas e grava o tema consumido em `temas_historico.txt` — a fonte do
+anti-repetição entre episódios.
+
 ## Testes
 
 ```

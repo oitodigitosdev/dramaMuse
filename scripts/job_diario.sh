@@ -10,11 +10,17 @@ if [ ! -s temas.txt ]; then
     exit 0
 fi
 
+if [ "$(wc -l < temas.txt)" -lt 2 ]; then
+    ./.venv/bin/dramamuse --abastecer-temas 5
+fi
+
+TEMA=$(head -1 temas.txt)
 AGUARDAR=$(TZ=America/Sao_Paulo date -d 'today 21:00' --iso-8601=seconds)
 echo "$(date -Is) gerando episodio e agendando publicacao para $AGUARDAR"
 
 ./.venv/bin/dramamuse --temas temas.txt --out out --limite 1 \
     --publicar --canais youtube,instagram,tiktok --agendar "$AGUARDAR"
 
+printf '%s\n' "$TEMA" >> temas_historico.txt
 sed -i '1d' temas.txt
 echo "$(date -Is) tema consumido; temas na fila: $(wc -l < temas.txt)"

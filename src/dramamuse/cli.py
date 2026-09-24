@@ -30,7 +30,14 @@ def main() -> None:
                     help="com --publicar, salva como rascunho (nao agenda)")
     ap.add_argument("--video-url", default=None,
                     help="com --publicar, URL publica do video (pula upload ao Cloudinary)")
+    ap.add_argument("--abastecer-temas", type=int, default=None, metavar="N",
+                    help="so abastece a fila de temas com N temas novos (Muse Spark + Jev) e sai")
     args = ap.parse_args()
+    if args.abastecer_temas:
+        from .temas import abastecer
+        abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
+        print("Concluido.")
+        return
     resultados = rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
                             dry_run=args.dry_run, limite=args.limite,
                             reaproveitar=args.reaproveitar)
