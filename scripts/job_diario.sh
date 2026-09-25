@@ -31,7 +31,7 @@ echo "$(date -Is) gerando episodio e agendando publicacao para $AGUARDAR"
 
 # --publicar roda o --verificar antes do Buffer; reprovado imprime "FALHA verificar:"
 if ! "$DRAMAMUSE" --temas temas.txt --out out --limite 1 \
-    --publicar --canais youtube,instagram,tiktok --agendar "$AGUARDAR"; then
+    --publicar --agendar "$AGUARDAR"; then
     echo "$(date -Is) FALHA: episodio nao publicado; tema mantido na fila"
     exit 1
 fi

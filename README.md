@@ -90,14 +90,24 @@ real: trilha a -32 dB sob a fala e -25 dB nas pausas.
 `--publicar` envia cada episódio gerado ao Buffer — YouTube (título/categoria),
 Instagram Reels e TikTok, um `createPost` por canal com os metadados da rede.
 `--agendar` aceita data ISO 8601 e agenda de verdade (`customScheduled`+`dueAt`);
-`--rascunho` salva sem agendar (validação); `--canais` restringe os alvos.
+`--rascunho` salva sem agendar (validação); `--canais` restringe os alvos a um
+subconjunto dos serviços do perfil.
+
+Os canais são escolhidos só por ID: `DRAMAMUSE_PERFIL` explícito,
+`BUFFER_CHANNEL_YOUTUBE`/`_INSTAGRAM`/`_TIKTOK` e `BUFFER_ORG` quando a conta tem
+mais de uma org. Antes de subir o vídeo, cada ID é conferido na org (existe, é do
+serviço certo, está conectado); qualquer divergência aborta sem publicar nada. Se
+uma plataforma falhar no `createPost`, as outras seguem, os posts criados ficam
+em `publicacao.json` e o comando sai com código 1; rodar de novo com o mesmo
+`short.mp4` só cria o que faltou.
 
 ```
 dramamuse --temas temas.txt --out out --limite 1 --publicar --agendar 2026-09-24T21:00:00-03:00
 dramamuse --temas temas.txt --out out --reaproveitar --publicar --rascunho --canais youtube
 ```
 
-Variáveis: `BUFFER_API_KEY` (obrigatória) e `CLOUDINARY_CLOUD_NAME`/
+Variáveis: `BUFFER_API_KEY`, `DRAMAMUSE_PERFIL`, `BUFFER_CHANNEL_*` (obrigatórias),
+`BUFFER_ORG` e `CLOUDINARY_CLOUD_NAME`/
 `CLOUDINARY_API_KEY`/`CLOUDINARY_API_SECRET`. O Buffer **não tem upload**: ele
 baixa a mídia de uma URL pública e estável no momento de publicar (por isso o
 upload ao Cloudinary) — `--video-url` pula o upload quando o mp4 já está

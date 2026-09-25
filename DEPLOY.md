@@ -26,6 +26,9 @@ pgrep -f job_diario.sh || echo "job parado"
 mkdir -p /projetos/dramaMuse-dados
 cd /projetos/dramaMuse
 cp -a .env chaves temas.txt temas_historico.txt musica out /projetos/dramaMuse-dados/
+# o publicar exige perfil e ID de cada canal: acrescente ao .env de dados
+# DRAMAMUSE_PERFIL, BUFFER_CHANNEL_YOUTUBE, BUFFER_CHANNEL_INSTAGRAM,
+# BUFFER_CHANNEL_TIKTOK (e BUFFER_ORG se a conta tiver mais de uma org)
 
 # 2. checkout de produção, venv e pytest
 git clone https://github.com/marcoscoelhov/dramaMuse.git /projetos/dramaMuse-prod

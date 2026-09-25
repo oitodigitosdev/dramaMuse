@@ -18,7 +18,7 @@ os valores ficam no `.env` e em `chaves`, fora do git.
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14) | `render.py` | `short.mp4` 1080x1920 30fps | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, loudness |
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
 | Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado) |
-| Publicação (Cloudinary + Buffer) | `publicar.py` | posts no YouTube/Instagram/TikTok | nenhum | log `Buffer[<canal>] post <id>` |
+| Publicação (Cloudinary + Buffer) | `publicar.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
 
 Flags do lote: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (reusa `roteiro.json` e `cena-*.png`; o roteiro precisa caber no contrato),
@@ -26,14 +26,27 @@ Flags do lote: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 
 ## Publicação
 
-`--publicar [--canais youtube,instagram,tiktok] [--agendar ISO8601 | --rascunho] [--video-url URL]`.
+`--publicar [--canais <subconjunto do perfil>] [--agendar ISO8601 | --rascunho] [--video-url URL]`.
 Antes do Buffer, cada episódio passa pelo `--verificar`; reprovado imprime
 `FALHA verificar: <pasta>: <motivos>` e sai com código 1. `publicar.py` também
 recusa sozinho sem `verificacao.json` com `ok=true` e sha256 igual ao do
 `short.mp4` atual. Não há flag para pular.
 
-Variáveis: `BUFFER_API_KEY`, `BUFFER_ORG` (opcional), `CLOUDINARY_CLOUD_NAME`,
+Canal só por ID, conferido na org antes do upload; posts criados ficam em
+`publicacao.json` e uma nova tentativa com o mesmo `short.mp4` só cria o que
+faltou. Variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
+`BUFFER_CHANNEL_YOUTUBE`, `BUFFER_CHANNEL_INSTAGRAM`, `BUFFER_CHANNEL_TIKTOK`,
+`BUFFER_ORG` (obrigatória com mais de uma org), `CLOUDINARY_CLOUD_NAME`,
 `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
+
+## Perfis
+
+`contrato.py` tem `pt_40s` (38-42s, 5-7 cenas, `cena-NN.png`) e `en_folclore`
+(61-95s, 6-8 cenas, 150-230 palavras, 12-20 `shot-NN.png` de 1,8-6s, média
+≤4,5s, ≥4 movimentos sem repetir em seguida, lidos do `manifesto.json`). O
+`--verificar` usa o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`,
+padrão `pt_40s`). A geração ainda é só PT: com `DRAMAMUSE_PERFIL=en_folclore` o
+CLI só aceita `--verificar`.
 
 ## Fila de temas
 

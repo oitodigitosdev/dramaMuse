@@ -4,6 +4,12 @@ Exige BUFFER_API_KEY (https://publish.buffer.com/settings/api) e, para subir o
 mp4, CLOUDINARY_CLOUD_NAME/CLOUDINARY_API_KEY/CLOUDINARY_API_SECRET — o Buffer
 nao tem upload: ele so baixa a midia de uma URL publica e estavel no momento
 da publicacao (guia "Hosting Media").
+
+Canais so por ID: DRAMAMUSE_PERFIL explicito, BUFFER_CHANNEL_<SERVICO> para
+cada servico do perfil e BUFFER_ORG quando a conta tem mais de uma org. Tudo e
+conferido contra o Buffer antes de subir o video; qualquer divergencia e erro.
+Os posts criados ficam em `publicacao.json` (por sha256 do short.mp4), para uma
+nova tentativa nao duplicar o que ja entrou.
 """
 from __future__ import annotations
 
@@ -15,7 +21,6 @@ import time
 import requests
 
 API_BUFFER = "https://api.buffer.com"
-SERVICOS_PADRAO = ("youtube", "instagram", "tiktok")
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
 THUMBNAIL_OFFSET_MS = 1500
 
@@ -34,25 +39,50 @@ def _graphql(token: str, query: str, variaveis: dict | None = None) -> dict:
 
 
 def organizacao(token: str) -> str:
+    orgs = [o["id"] for o in
+            _graphql(token, "query { account { organizations { id } } }")["account"]["organizations"]]
     env = os.environ.get("BUFFER_ORG")
     if env:
+        if env not in orgs:
+            raise RuntimeError(f"BUFFER_ORG {env} nao esta entre as orgs da conta: {', '.join(orgs)}")
         return env
-    orgs = _graphql(token, "query { account { organizations { id } } }")["account"]["organizations"]
-    if not orgs:
-        raise RuntimeError("nenhuma organizacao na conta do Buffer")
-    return orgs[0]["id"]
+    if len(orgs) != 1:
+        raise RuntimeError(f"{len(orgs)} orgs na conta do Buffer; defina BUFFER_ORG "
+                           f"({', '.join(orgs) or 'nenhuma'})")
+    return orgs[0]
 
 
-def listar_canais(token: str) -> dict[str, str]:
-    """service -> channel id, ex.: {"youtube": "6ab...", "instagram": "6ab..."}."""
-    org = organizacao(token)
-    dados = _graphql(
+def listar_canais(token: str, org: str) -> list[dict]:
+    """[{id, service, name, isDisconnected, isLocked}] da org."""
+    return _graphql(
         token,
         "query ($org: OrganizationId!) { channels(input: { organizationId: $org })"
-        " { id service } }",
+        " { id service name isDisconnected isLocked } }",
         {"org": org},
-    )
-    return {c["service"]: c["id"] for c in dados["channels"]}
+    )["channels"]
+
+
+def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[str, dict]:
+    """servico -> canal do Buffer, so pelo ID em BUFFER_CHANNEL_<SERVICO>.
+    Nunca escolhe canal pelo tipo; junta todos os problemas num erro so."""
+    canais = {c["id"]: c for c in listar_canais(token, organizacao(token))}
+    alvos, erros = {}, []
+    for servico in servicos:
+        var = f"BUFFER_CHANNEL_{servico.upper()}"
+        canal = canais.get(os.environ.get(var, ""))
+        if not os.environ.get(var):
+            erros.append(f"{var} ausente")
+        elif canal is None:
+            erros.append(f"{var}={os.environ[var]} nao esta na org do Buffer")
+        elif canal["service"] != servico:
+            erros.append(f"{var}={canal['id']} e um canal {canal['service']}, nao {servico}")
+        elif canal.get("isDisconnected") or canal.get("isLocked"):
+            erros.append(f"{var}={canal['id']} ({canal.get('name')}) desconectado ou bloqueado")
+        else:
+            alvos[servico] = canal
+    if erros:
+        raise RuntimeError("canais do Buffer: " + "; ".join(erros))
+    return alvos
 
 
 def texto_do_post(meta: dict) -> str:
@@ -157,30 +187,70 @@ def exigir_verificacao(pasta: str) -> None:
         raise RuntimeError(f"{pasta}: short.mp4 mudou depois da verificacao; verifique de novo")
 
 
-def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] = SERVICOS_PADRAO,
+def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | None):
+    """Perfil explicito, igual ao da verificacao; servicos so dentro do perfil."""
+    from .contrato import perfil
+
+    nome = os.environ.get("DRAMAMUSE_PERFIL")
+    if not nome:
+        raise RuntimeError("DRAMAMUSE_PERFIL ausente; publicar exige o perfil explicito")
+    contrato = perfil(nome)
+    with open(os.path.join(pasta, "verificacao.json"), encoding="utf-8") as f:
+        verificado = json.load(f).get("perfil", "pt_40s")
+    if verificado != contrato.nome:
+        raise RuntimeError(f"{pasta}: verificado como {verificado}, perfil ativo {contrato.nome}")
+    servicos = tuple(servicos or contrato.servicos)
+    fora = [s for s in servicos if s not in contrato.servicos]
+    if fora:
+        raise RuntimeError(f"servicos fora do perfil {contrato.nome}: {', '.join(fora)}")
+    return servicos
+
+
+def _ler_publicacao(pasta: str) -> dict:
+    caminho = os.path.join(pasta, "publicacao.json")
+    if not os.path.exists(caminho):
+        return {}
+    with open(caminho, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None = None,
                       agendar: str | None = None, rascunho: bool = False,
                       video_url: str | None = None) -> list[dict]:
+    """Cria um post por servico do perfil. Tenta todos; se algum falhar, grava os
+    que entraram e levanta RuntimeError com os que faltaram."""
+    from .verificar import sha256_arquivo
+
     exigir_verificacao(pasta)
+    servicos = _perfil_da_publicacao(pasta, servicos)
     token = os.environ.get("BUFFER_API_KEY")
     if not token:
         raise RuntimeError("BUFFER_API_KEY ausente no ambiente/.env")
-    canais = listar_canais(token)
-    alvos = []
-    for servico in servicos:
-        if canais.get(servico):
-            alvos.append(servico)
-        else:
-            print(f"Aviso: canal {servico} nao conectado no Buffer — pulando.")
-    if not alvos:
-        return []
+    canais = canais_do_perfil(token, servicos)
+    sha = sha256_arquivo(os.path.join(pasta, "short.mp4"))
+    feitos = _ler_publicacao(pasta)
+    posts = feitos.get("posts", {}) if feitos.get("short_sha256") == sha else {}
+    for servico, post in posts.items():
+        print(f"Buffer[{servico}] ja publicado: post {post['id']}")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         meta = json.load(f).get("metadados", {})
-    url = video_url or subir_video(os.path.join(pasta, "short.mp4"))
-    publicados = []
-    for servico in alvos:
-        post = criar_post(token, montar_input(servico, canais[servico], meta, url,
-                                              agendar=agendar, rascunho=rascunho))
-        print(f"Buffer[{servico}] post {post['id']} dueAt={post.get('dueAt')} "
-              f"rascunho={rascunho}")
-        publicados.append({"servico": servico, **post})
-    return publicados
+    pendentes = [s for s in servicos if s not in posts]
+    url = video_url or (subir_video(os.path.join(pasta, "short.mp4")) if pendentes else None)
+    falhas = []
+    for servico in pendentes:
+        canal = canais[servico]
+        try:
+            post = criar_post(token, montar_input(servico, canal["id"], meta, url,
+                                                  agendar=agendar, rascunho=rascunho))
+        except Exception as e:
+            falhas.append(f"{servico}: {e}")
+            print(f"FALHA Buffer[{servico}] canal {canal.get('name')} ({canal['id']}): {e}")
+            continue
+        posts[servico] = {"id": post["id"], "canal": canal["id"], "dueAt": post.get("dueAt")}
+        print(f"Buffer[{servico}] canal {canal.get('name')} ({canal['id']}) post {post['id']} "
+              f"dueAt={post.get('dueAt')} rascunho={rascunho}")
+        with open(os.path.join(pasta, "publicacao.json"), "w", encoding="utf-8") as f:
+            json.dump({"short_sha256": sha, "posts": posts}, f, ensure_ascii=False, indent=2)
+    if falhas:
+        raise RuntimeError(f"{pasta}: publicacao incompleta ({'; '.join(falhas)})")
+    return [{"servico": s, **posts[s]} for s in servicos]

@@ -56,10 +56,11 @@ def test_montar_input_rascunho_nao_agenda():
     assert entrada["assets"][0]["video"]["metadata"]["thumbnailOffset"] == 1500
 
 
-def _pasta_verificada(tmp_path, ok=True):
+def _pasta_verificada(tmp_path, ok=True, perfil="en_folclore"):
     (tmp_path / "short.mp4").write_bytes(b"video")
+    (tmp_path / "roteiro.json").write_text(json.dumps({"metadados": META}))
     (tmp_path / "verificacao.json").write_text(json.dumps({
-        "ok": ok, "short_sha256": hashlib.sha256(b"video").hexdigest(),
+        "ok": ok, "perfil": perfil, "short_sha256": hashlib.sha256(b"video").hexdigest(),
         "checagens": [{"nome": "duracao", "ok": ok, "valor": "33.2s", "esperado": "38 a 42s"}]}))
     return str(tmp_path)
 
@@ -83,6 +84,148 @@ def test_publicar_recusa_video_alterado_depois(tmp_path):
 
 
 def test_publicar_aprovado_segue_para_o_buffer(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.delenv("BUFFER_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="BUFFER_API_KEY ausente"):
         publicar_episodio(_pasta_verificada(tmp_path))
+
+
+CANAIS = [
+    {"id": "yt1", "service": "youtube", "name": "Canal YT", "isDisconnected": False, "isLocked": False},
+    {"id": "ig1", "service": "instagram", "name": "canal.ig", "isDisconnected": False, "isLocked": False},
+    {"id": "tt1", "service": "tiktok", "name": "canal.tt", "isDisconnected": False, "isLocked": False},
+    {"id": "yt2", "service": "youtube", "name": "Outro projeto", "isDisconnected": False, "isLocked": False},
+]
+
+
+class BufferFalso:
+    """Responde organizations, channels e createPost como o GraphQL do Buffer."""
+
+    def __init__(self, orgs=("org1",), canais=CANAIS, falhar=()):
+        self.orgs, self.canais, self.falhar = list(orgs), canais, set(falhar)
+        self.posts, self.uploads = [], 0
+
+    def graphql(self, token, query, variaveis=None):
+        if "organizations" in query:
+            return {"account": {"organizations": [{"id": o} for o in self.orgs]}}
+        if "channels" in query:
+            assert variaveis == {"org": self.orgs[0] if len(self.orgs) == 1 else "org2"}
+            return {"channels": self.canais}
+        entrada = variaveis["input"]
+        servico = next(iter(entrada["metadata"]))
+        if servico in self.falhar:
+            return {"createPost": {"message": f"{servico} recusou"}}
+        self.posts.append(entrada)
+        return {"createPost": {"post": {"id": f"p-{servico}", "text": "", "dueAt": None}}}
+
+    def subir(self, caminho):
+        self.uploads += 1
+        return "https://cdn/x.mp4"
+
+
+@pytest.fixture
+def buffer(monkeypatch):
+    from dramamuse import publicar
+    falso = BufferFalso()
+    monkeypatch.setattr(publicar, "_graphql", falso.graphql)
+    monkeypatch.setattr(publicar, "subir_video", falso.subir)
+    for k, v in {"DRAMAMUSE_PERFIL": "en_folclore", "BUFFER_API_KEY": "fake",
+                 "BUFFER_CHANNEL_YOUTUBE": "yt1", "BUFFER_CHANNEL_INSTAGRAM": "ig1",
+                 "BUFFER_CHANNEL_TIKTOK": "tt1"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("BUFFER_ORG", raising=False)
+    return falso
+
+
+def test_publica_nas_3_plataformas_pelos_ids_configurados(tmp_path, buffer, capsys):
+    res = publicar_episodio(_pasta_verificada(tmp_path), rascunho=True)
+    assert [(p["channelId"], next(iter(p["metadata"]))) for p in buffer.posts] == [
+        ("yt1", "youtube"), ("ig1", "instagram"), ("tt1", "tiktok")]
+    assert [r["id"] for r in res] == ["p-youtube", "p-instagram", "p-tiktok"]
+    assert buffer.uploads == 1
+    assert "Buffer[youtube] canal Canal YT (yt1) post p-youtube" in capsys.readouterr().out
+    gravado = json.loads((tmp_path / "publicacao.json").read_text())
+    assert set(gravado["posts"]) == {"youtube", "instagram", "tiktok"}
+
+
+@pytest.mark.parametrize("ajuste, erro", [
+    ({"BUFFER_CHANNEL_TIKTOK": None}, "BUFFER_CHANNEL_TIKTOK ausente"),
+    ({"BUFFER_CHANNEL_INSTAGRAM": "ig9"}, "BUFFER_CHANNEL_INSTAGRAM=ig9 nao esta na org do Buffer"),
+    ({"BUFFER_CHANNEL_TIKTOK": "yt2"}, "BUFFER_CHANNEL_TIKTOK=yt2 e um canal youtube, nao tiktok"),
+    ({"DRAMAMUSE_PERFIL": None}, "DRAMAMUSE_PERFIL ausente"),
+    ({"DRAMAMUSE_PERFIL": "pt_40s"}, "verificado como en_folclore, perfil ativo pt_40s"),
+])
+def test_configuracao_errada_falha_antes_de_subir_o_video(tmp_path, buffer, monkeypatch, ajuste, erro):
+    for k, v in ajuste.items():
+        if v is None:
+            monkeypatch.delenv(k)
+        else:
+            monkeypatch.setenv(k, v)
+    with pytest.raises(RuntimeError, match=erro):
+        publicar_episodio(_pasta_verificada(tmp_path))
+    assert buffer.posts == [] and buffer.uploads == 0
+
+
+def test_canal_desconectado_falha(tmp_path, buffer):
+    buffer.canais = [dict(c, isDisconnected=c["id"] == "ig1") for c in CANAIS]
+    with pytest.raises(RuntimeError, match=r"BUFFER_CHANNEL_INSTAGRAM=ig1 \(canal.ig\) desconectado"):
+        publicar_episodio(_pasta_verificada(tmp_path))
+    assert buffer.posts == []
+
+
+def test_varias_orgs_exigem_buffer_org_listada(tmp_path, buffer, monkeypatch):
+    buffer.orgs = ["org1", "org2"]
+    with pytest.raises(RuntimeError, match="2 orgs na conta do Buffer; defina BUFFER_ORG"):
+        publicar_episodio(_pasta_verificada(tmp_path))
+    monkeypatch.setenv("BUFFER_ORG", "org3")
+    with pytest.raises(RuntimeError, match="BUFFER_ORG org3 nao esta entre as orgs da conta"):
+        publicar_episodio(_pasta_verificada(tmp_path))
+    monkeypatch.setenv("BUFFER_ORG", "org2")
+    assert len(publicar_episodio(_pasta_verificada(tmp_path))) == 3
+
+
+def test_servico_fora_do_perfil_falha(tmp_path, buffer):
+    with pytest.raises(RuntimeError, match="servicos fora do perfil en_folclore: facebook"):
+        publicar_episodio(_pasta_verificada(tmp_path), servicos=["youtube", "facebook"])
+
+
+def test_falha_numa_plataforma_publica_as_outras_e_a_nova_tentativa_nao_duplica(tmp_path, buffer):
+    pasta = _pasta_verificada(tmp_path)
+    buffer.falhar = {"instagram"}
+    with pytest.raises(RuntimeError, match="publicacao incompleta \\(instagram: Buffer: instagram recusou\\)"):
+        publicar_episodio(pasta)
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube", "tiktok"]
+
+    buffer.falhar = set()
+    res = publicar_episodio(pasta)
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube", "tiktok", "instagram"]
+    assert [r["servico"] for r in res] == ["youtube", "instagram", "tiktok"]
+    assert buffer.uploads == 2
+
+
+def test_cli_sai_com_erro_se_alguma_plataforma_falhar(tmp_path, monkeypatch, capsys):
+    from dramamuse import cli, publicar, verificar
+
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(cli, "rodar_lote", lambda *a, **k: [{"pasta": str(tmp_path)}])
+    monkeypatch.setattr(verificar, "verificar", lambda pasta: {"ok": True})
+
+    def publica(pasta, **k):
+        raise RuntimeError(f"{pasta}: publicacao incompleta (tiktok: Buffer: recusou)")
+    monkeypatch.setattr(publicar, "publicar_episodio", publica)
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar"])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code != 0
+    assert "FALHA publicar:" in capsys.readouterr().out
+
+
+def test_cli_nao_gera_no_perfil_en(monkeypatch):
+    from dramamuse import cli
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(cli, "rodar_lote", lambda *a, **k: pytest.fail("gerou"))
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--dry-run"])
+    with pytest.raises(SystemExit, match="perfil en_folclore: geracao ainda nao existe"):
+        cli.main()

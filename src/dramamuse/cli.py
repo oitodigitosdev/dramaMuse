@@ -22,8 +22,8 @@ def main() -> None:
                     help="reusa roteiro.json e cena-*.png existentes (sem gastar LLM/MiniMax)")
     ap.add_argument("--publicar", action="store_true",
                     help="apos gerar, publica cada episodio no Buffer")
-    ap.add_argument("--canais", default="youtube,instagram,tiktok",
-                    help="canais do Buffer para --publicar (virgula)")
+    ap.add_argument("--canais", default=None,
+                    help="com --publicar, subconjunto dos servicos do perfil (virgula); padrao: todos")
     ap.add_argument("--agendar", default=None,
                     help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T21:00:00-03:00)")
     ap.add_argument("--rascunho", action="store_true",
@@ -43,6 +43,9 @@ def main() -> None:
             print(f"{'ok   ' if c['ok'] else 'FALHA'} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
         print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
         raise SystemExit(0 if rel["ok"] else 1)
+    from .contrato import CONTRATO, perfil_ativo
+    if perfil_ativo() != CONTRATO:
+        raise SystemExit(f"perfil {perfil_ativo().nome}: geracao ainda nao existe, so --verificar")
     if args.abastecer_temas:
         from .temas import abastecer
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
@@ -54,18 +57,22 @@ def main() -> None:
     if args.publicar:
         from .publicar import publicar_episodio
         from .verificar import verificar
-        servicos = [s.strip() for s in args.canais.split(",") if s.strip()]
-        reprovados = []
+        servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
+        falhas = []
         for r in resultados:
             rel = verificar(r["pasta"])
             if not rel["ok"]:
                 print(f"FALHA verificar: {r['pasta']}: {'; '.join(rel['motivos'])}")
-                reprovados.append(r["pasta"])
+                falhas.append(r["pasta"])
                 continue
-            publicar_episodio(r["pasta"], servicos=servicos, agendar=args.agendar,
-                              rascunho=args.rascunho, video_url=args.video_url)
-        if reprovados:
-            raise SystemExit(f"{len(reprovados)} episodio(s) reprovado(s) na verificacao; nada publicado deles")
+            try:
+                publicar_episodio(r["pasta"], servicos=servicos, agendar=args.agendar,
+                                  rascunho=args.rascunho, video_url=args.video_url)
+            except RuntimeError as e:
+                print(f"FALHA publicar: {e}")
+                falhas.append(r["pasta"])
+        if falhas:
+            raise SystemExit(f"{len(falhas)} episodio(s) reprovado(s) ou com publicacao incompleta")
     print("Concluido.")
 
 
