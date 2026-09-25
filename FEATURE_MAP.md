@@ -51,7 +51,10 @@ mais as da publicação acima. Sem `META_API_KEY` ou `MINIMAX_API_KEY` fora do
 
 ## Job diário (VPS)
 
-Cron `30 23 * * *` (20h30 BRT) roda `scripts/job_diario.sh >> out/job.log`:
+Cron `30 23 * * *` (20h30 BRT) roda `scripts/job_diario.sh` do checkout de
+produção dentro de `DRAMAMUSE_DADOS` (fila, `out/`, `musica/`, `.env`), com
+log em `out/job.log`. Deploy e migração em `DEPLOY.md`
+(`scripts/deploy.sh`: só troca de versão com pytest verde).
 
 1. fila vazia: sai sem fazer nada;
 2. menos de 2 temas: `--abastecer-temas 5`;
