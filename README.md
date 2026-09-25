@@ -35,6 +35,22 @@ Variáveis: `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 Sem as chaves o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
+## Verificação (`--verificar`)
+
+```
+dramamuse --verificar out/<slug>   # codigo 1 se reprovar
+```
+
+Mede o episódio pronto contra o contrato (`src/dramamuse/contrato.py`, a mesma
+tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac, 38-42s e
+-16 a -13 LUFS; roteiro com 5-7 cenas, 106-113 palavras e `titulo_post` até 100
+caracteres; um `cena-*.png` e um `fala-*.mp3` por cena; imagens só do MiniMax
+(nada de placeholder ou Pixabay); legenda de fato queimada; trilha audível nas
+pausas e crédito CC-BY no `post.md` quando a faixa exige; fim do `.srt` a até
+0,5s do fim do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena
+com a fala). `--publicar` roda a verificação antes e o Buffer só recebe o
+`short.mp4` exato que passou (sha256 no `verificacao.json`).
+
 ## Trilha de fundo
 
 O Pixabay não tem API pública de música (só imagens/vídeo), então nenhuma

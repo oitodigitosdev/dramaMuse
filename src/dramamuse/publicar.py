@@ -141,9 +141,26 @@ def subir_video(caminho: str) -> str:
     return r.json()["secure_url"]
 
 
+def exigir_verificacao(pasta: str) -> None:
+    """So publica o short.mp4 exato que passou no `--verificar`."""
+    from .verificar import sha256_arquivo
+
+    caminho = os.path.join(pasta, "verificacao.json")
+    if not os.path.exists(caminho):
+        raise RuntimeError(f"{pasta}: sem verificacao.json; rode dramamuse --verificar {pasta}")
+    with open(caminho, encoding="utf-8") as f:
+        rel = json.load(f)
+    if not rel.get("ok"):
+        motivos = [f"{c['nome']}: {c['valor']}" for c in rel.get("checagens", []) if not c["ok"]]
+        raise RuntimeError(f"{pasta}: reprovado na verificacao ({'; '.join(motivos)})")
+    if rel.get("short_sha256") != sha256_arquivo(os.path.join(pasta, "short.mp4")):
+        raise RuntimeError(f"{pasta}: short.mp4 mudou depois da verificacao; verifique de novo")
+
+
 def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] = SERVICOS_PADRAO,
                       agendar: str | None = None, rascunho: bool = False,
                       video_url: str | None = None) -> list[dict]:
+    exigir_verificacao(pasta)
     token = os.environ.get("BUFFER_API_KEY")
     if not token:
         raise RuntimeError("BUFFER_API_KEY ausente no ambiente/.env")

@@ -18,8 +18,12 @@ TEMA=$(head -1 temas.txt)
 AGUARDAR=$(TZ=America/Sao_Paulo date -d 'today 21:00' --iso-8601=seconds)
 echo "$(date -Is) gerando episodio e agendando publicacao para $AGUARDAR"
 
-./.venv/bin/dramamuse --temas temas.txt --out out --limite 1 \
-    --publicar --canais youtube,instagram,tiktok --agendar "$AGUARDAR"
+# --publicar roda o --verificar antes do Buffer; reprovado imprime "FALHA verificar:"
+if ! ./.venv/bin/dramamuse --temas temas.txt --out out --limite 1 \
+    --publicar --canais youtube,instagram,tiktok --agendar "$AGUARDAR"; then
+    echo "$(date -Is) FALHA: episodio nao publicado; tema mantido na fila"
+    exit 1
+fi
 
 printf '%s\n' "$TEMA" >> temas_historico.txt
 sed -i '1d' temas.txt

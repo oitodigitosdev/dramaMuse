@@ -14,6 +14,12 @@ def test_pipeline_dryrun(tmp_path):
     assert os.path.exists(mp4) and os.path.getsize(mp4) > 10_000
     assert os.path.exists(os.path.join(res[0]["pasta"], "legendas.srt"))
     assert os.path.exists(os.path.join(res[0]["pasta"], "roteiro.json"))
+    from dramamuse.verificar import verificar
+    rel = verificar(res[0]["pasta"])
+    assert rel["ok"] is False
+    assert "imagens: cena-01 placeholder, cena-02 placeholder, cena-03 placeholder, " \
+           "cena-04 placeholder, cena-05 placeholder, cena-06 placeholder " \
+           "(esperado todas minimax)" in rel["motivos"]
 
 
 def test_reaproveitar_roteiro_legado(tmp_path):
