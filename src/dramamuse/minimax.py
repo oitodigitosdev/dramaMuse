@@ -1,4 +1,5 @@
-"""Imagens via MiniMax. Sem chave ou em dry-run gera placeholder escuro via PIL."""
+"""Imagens via MiniMax (fallback Pixabay). Em dry-run gera placeholder escuro via PIL;
+fora dele a falta de MINIMAX_API_KEY aborta."""
 from __future__ import annotations
 
 import os
@@ -19,21 +20,27 @@ def _placeholder(texto: str, destino: str) -> str:
 
 
 def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
+    """Grava a imagem em `destino` e devolve a origem: minimax, pixabay ou placeholder."""
     from .utils import sem_bearer
 
     key = sem_bearer(os.getenv("MINIMAX_API_KEY", ""))
     base = os.getenv("MINIMAX_BASE", os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")).rstrip("/")
     model = os.getenv("MINIMAX_MODEL", os.getenv("MINIMAX_IMAGE_MODEL", "image-01"))
-    if dry_run or not key:
-        return _placeholder(prompt, destino)
+    if dry_run:
+        _placeholder(prompt, destino)
+        return "placeholder"
+    if not key:
+        raise RuntimeError("MINIMAX_API_KEY ausente: sem --dry-run as imagens exigem o MiniMax")
     try:
-        return _gerar_minimax(prompt, destino, base, model, key)
+        _gerar_minimax(prompt, destino, base, model, key)
+        return "minimax"
     except Exception as e:
         print(f"MiniMax falhou ({type(e).__name__}: {str(e)[:120]}), "
               "tentando Pixabay...", flush=True)
         try:
             from . import pixabay
-            return pixabay.buscar_imagem(prompt, destino, seed=destino)
+            pixabay.buscar_imagem(prompt, destino, seed=destino)
+            return "pixabay"
         except Exception as e2:
             raise RuntimeError(
                 f"MiniMax e Pixabay falharam: {e} / {e2}") from e2

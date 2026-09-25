@@ -16,6 +16,7 @@ from difflib import SequenceMatcher
 
 import requests
 
+from .contrato import CONTRATO
 from .llm import METALINGUAGEM_BANIDA, _extrair_json
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
@@ -23,11 +24,14 @@ MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
 LIMIAR_DUPLICIDADE = 0.5
 CORTE_NOTA = 0.6
 NICHOS_OK = ("relato_sobrenatural", "caso_estranho", "terror_psicologico")
+FORMATO = (f"{CONTRATO.duracao_s[0]:g}-{CONTRATO.duracao_s[1]:g}s, "
+           f"{CONTRATO.cenas[0]}-{CONTRATO.cenas[1]} cenas, "
+           f"~{CONTRATO.palavras_alvo} palavras de narracao")
 
 PROMPT_SISTEMA = (
     "Voce e o editor de um canal dark de terror brasileiro (publico 18-34, "
     "viciado em mistério e casos estranhos). Sua tarefa e sugerir TEMAS de shorts "
-    "de ~40s (5-7 cenas, 85-100 palavras de narracao). Cada tema e UMA frase de "
+    f"de {FORMATO}. Cada tema e UMA frase de "
     "15-30 palavras no formato 'personagem cotidiano + acontecimento impossivel', "
     "soando relato real, terminando num gancho que e pergunta proibida ou "
     "afirmacao impossivel (hook de 0-3s) e sem entregar a resposta (open loop). "
@@ -135,7 +139,7 @@ def _perguntas() -> dict:
         },
         "viabilidade": {
             "type": "noul",
-            "instructions": "O tema cabe em ~40s dividido em 5 a 7 cenas com narracao de 85-100 palavras",
+            "instructions": f"O tema cabe num short de {FORMATO}",
             "criteria": {"true": "cabe", "false": "exige tempo ou contexto demais"},
         },
     }

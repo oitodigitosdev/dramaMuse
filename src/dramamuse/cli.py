@@ -32,7 +32,17 @@ def main() -> None:
                     help="com --publicar, URL publica do video (pula upload ao Cloudinary)")
     ap.add_argument("--abastecer-temas", type=int, default=None, metavar="N",
                     help="so abastece a fila de temas com N temas novos (Muse Spark + Jev) e sai")
+    ap.add_argument("--verificar", default=None, metavar="PASTA",
+                    help="so confere o episodio contra o contrato (verificacao.json + prova.jpg) e sai; "
+                         "codigo 1 se reprovar")
     args = ap.parse_args()
+    if args.verificar:
+        from .verificar import verificar
+        rel = verificar(args.verificar)
+        for c in rel["checagens"]:
+            print(f"{'ok   ' if c['ok'] else 'FALHA'} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
+        print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
+        raise SystemExit(0 if rel["ok"] else 1)
     if args.abastecer_temas:
         from .temas import abastecer
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
@@ -43,10 +53,19 @@ def main() -> None:
                             reaproveitar=args.reaproveitar)
     if args.publicar:
         from .publicar import publicar_episodio
+        from .verificar import verificar
         servicos = [s.strip() for s in args.canais.split(",") if s.strip()]
+        reprovados = []
         for r in resultados:
+            rel = verificar(r["pasta"])
+            if not rel["ok"]:
+                print(f"FALHA verificar: {r['pasta']}: {'; '.join(rel['motivos'])}")
+                reprovados.append(r["pasta"])
+                continue
             publicar_episodio(r["pasta"], servicos=servicos, agendar=args.agendar,
                               rascunho=args.rascunho, video_url=args.video_url)
+        if reprovados:
+            raise SystemExit(f"{len(reprovados)} episodio(s) reprovado(s) na verificacao; nada publicado deles")
     print("Concluido.")
 
 

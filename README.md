@@ -3,9 +3,10 @@
 CLI local: `temas.txt` (1 tema por linha) → pasta por episódio com
 `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` + `post.md` + imagens + narração.
 
-Contrato: ~40s, 5-7 cenas, PT-BR, voz masculina fixa em ritmo agil, visual MiniMax
-fotorrealista escuro com continuidade, karaokê palavra-por-palavra no terço inferior,
-cada imagem sincronizada com a fala da cena, zoom Ken Burns suave + trilha baixa.
+Contrato: 38-42s (alvo 40s, ~120 palavras), 5-7 cenas, PT-BR, voz masculina fixa
+em ritmo agil, visual MiniMax fotorrealista escuro com continuidade, karaokê
+palavra-por-palavra no terço inferior, cada imagem sincronizada com a fala da
+cena, zoom Ken Burns suave + trilha baixa.
 
 ## Setup (ambiente dentro do projeto)
 
@@ -31,8 +32,30 @@ dramamuse --temas temas.txt --out out --limite 1 --reaproveitar
 
 Variáveis: `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `META_API_KEY`, `META_API_BASE`, `MUSE_SPARK_MODEL` (padrão `muse-spark-1.3`).
-Sem as chaves o CLI roda em modo modelo/placeholder — bom para testar o
-pipeline antes de gastar.
+Sem as chaves o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
+(bom para testar o pipeline antes de gastar, mas nunca publicável).
+
+A narração sai logo depois do roteiro, antes de qualquer imagem: fora de
+38-42s ela é refeita com o rate do edge-tts calculado da medição (de 0% a +20%,
+base +10%); se nem assim couber, a duração medida volta ao Muse Spark na mesma
+conversa pedindo ~N palavras (3 tentativas no total) e o episódio falha antes
+do MiniMax se nunca couber. `manifesto.json` guarda o rate e a duração finais.
+
+## Verificação (`--verificar`)
+
+```
+dramamuse --verificar out/<slug>   # codigo 1 se reprovar
+```
+
+Mede o episódio pronto contra o contrato (`src/dramamuse/contrato.py`, a mesma
+tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac, 38-42s e
+-16 a -13 LUFS; roteiro com 5-7 cenas, 90-140 palavras e `titulo_post` até 100
+caracteres; um `cena-*.png` e um `fala-*.mp3` por cena; imagens só do MiniMax
+(nada de placeholder ou Pixabay); legenda de fato queimada; trilha audível nas
+pausas e crédito CC-BY no `post.md` quando a faixa exige; fim do `.srt` a até
+0,5s do fim do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena
+com a fala). `--publicar` roda a verificação antes e o Buffer só recebe o
+`short.mp4` exato que passou (sha256 no `verificacao.json`).
 
 ## Trilha de fundo
 

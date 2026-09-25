@@ -1,0 +1,233 @@
+"""`dramamuse --verificar <pasta>`: mede o episodio pronto contra o CONTRATO.
+
+Grava `verificacao.json` (ok, checagens com valores medidos e o sha256 do
+short.mp4 verificado, exigido pelo publicar) e `prova.jpg` (1 quadro por cena
+com a fala). Tudo e medido no artefato real com ffprobe/ffmpeg; o
+`manifesto.json` do pipeline diz a origem das imagens e da trilha, e episodios
+antigos sem manifesto caem em heuristicas de pixel/silencio.
+"""
+from __future__ import annotations
+
+import glob
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import textwrap
+from dataclasses import asdict
+
+from PIL import Image, ImageDraw, ImageFont, ImageStat
+
+from .contrato import CONTRATO, Checagem, faixa
+from .pipeline import ler_manifesto
+
+ORIGEM_PUBLICAVEL = "minimax"
+# faixa da legenda: MarginV 160 no terco inferior, 2 linhas de 56px
+FAIXA_LEGENDA = (0.72, 0.97)
+MIN_PIXELS_AMARELOS = 400
+
+
+def sha256_arquivo(caminho: str) -> str:
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _ffprobe(mp4: str) -> dict:
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                        "stream=codec_type,codec_name,width,height,r_frame_rate"
+                        ":format=duration", "-of", "json", mp4],
+                       capture_output=True, text=True, check=True)
+    return json.loads(r.stdout)
+
+
+def _ffmpeg_stderr(mp4: str, filtro: str) -> str:
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", mp4, "-af", filtro, "-f", "null", "-"],
+                       capture_output=True, text=True, check=True)
+    return r.stderr
+
+
+def _lufs(mp4: str) -> float:
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", _ffmpeg_stderr(mp4, "ebur128"))[-1])
+
+
+def _pausas_mudas(mp4: str, dur: float) -> int:
+    """Pausas >0,25s abaixo de -45 dB no miolo do video: sem trilha, as pausas
+    entre cenas ficam mudas; com trilha (ducking) elas ficam em -25 dB."""
+    inicios = re.findall(r"silence_start: (-?[\d.]+)",
+                         _ffmpeg_stderr(mp4, "silencedetect=n=-45dB:d=0.25"))
+    return sum(1 for t in inicios if 0.5 <= float(t) <= dur - 2.0)
+
+
+def _quadro(mp4: str, t: float) -> Image.Image:
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", mp4,
+                        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+                       capture_output=True, check=True)
+    return Image.open(io.BytesIO(r.stdout)).convert("RGB")
+
+
+def _tem_legenda(quadro: Image.Image) -> bool:
+    """Karaoke amarelo (&H0000FFFF) na faixa da legenda; as cenas sao escuras."""
+    w, h = quadro.size
+    px = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1]))).tobytes()
+    amarelos = sum(1 for i in range(0, len(px), 3)
+                   if px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
+    return amarelos >= MIN_PIXELS_AMARELOS
+
+
+def _eventos_srt(srt: str) -> list[tuple[float, float, str]]:
+    def seg(ts: str) -> float:
+        h, m, s = ts.replace(",", ".").split(":")
+        return int(h) * 3600 + int(m) * 60 + float(s)
+
+    with open(srt, encoding="utf-8") as f:
+        blocos = f.read().strip().split("\n\n")
+    eventos = []
+    for b in blocos:
+        linhas = b.strip().splitlines()
+        if len(linhas) >= 2 and "-->" in linhas[1]:
+            ini, fim = (seg(x.strip()) for x in linhas[1].split("-->"))
+            eventos.append((ini, fim, " ".join(linhas[2:])))
+    return eventos
+
+
+def _origem_pelos_pixels(png: str) -> str:
+    """Episodios sem manifesto: MiniMax entrega 720x1280; placeholder e Pixabay
+    saem em 1080x1920 (placeholder quase preto)."""
+    with Image.open(png) as im:
+        if im.size == (720, 1280):
+            return "minimax"
+        if im.size == (1080, 1920):
+            brilho = ImageStat.Stat(im.convert("L")).mean[0]
+            return "placeholder" if brilho < 20 else "pixabay"
+    return "desconhecida"
+
+
+def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
+    registradas = manifesto.get("imagens") or []
+    origens = [(registradas[i] if i < len(registradas) and registradas[i] else None)
+               or _origem_pelos_pixels(p) for i, p in enumerate(pngs)]
+    ruins = [f"{os.path.basename(p)[:-4]} {o}" for p, o in zip(pngs, origens)
+             if o != ORIGEM_PUBLICAVEL]
+    return Checagem("imagens", not ruins and bool(pngs),
+                    ", ".join(ruins) or f"{len(pngs)} {ORIGEM_PUBLICAVEL}",
+                    f"todas {ORIGEM_PUBLICAVEL}")
+
+
+def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checagem:
+    amostra = eventos[::max(1, len(eventos) // 8)][:8]
+    vistos = sum(1 for ini, fim, _ in amostra if _tem_legenda(_quadro(mp4, (ini + fim) / 2)))
+    return Checagem("legendas_queimadas", bool(amostra) and vistos * 2 >= len(amostra),
+                    f"{vistos}/{len(amostra)} quadros com legenda", "maioria com legenda")
+
+
+def _checar_trilha(mp4: str, dur: float, manifesto: dict) -> Checagem:
+    pausas = _pausas_mudas(mp4, dur)
+    nome = manifesto.get("trilha") if manifesto else "sem manifesto"
+    return Checagem("trilha", pausas == 0 and nome is not None,
+                    f"{nome or 'nenhuma'}; {pausas} pausas mudas",
+                    "trilha audivel nas pausas")
+
+
+def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
+    with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
+        post = f.read()
+    exigido = manifesto.get("credito") if manifesto else ("🎵" if tem_trilha else None)
+    if not exigido:
+        return Checagem("credito", True, "nao exigido", "credito CC-BY no post.md")
+    return Checagem("credito", exigido in post, "presente" if exigido in post
+                    else "ausente no post.md", "credito CC-BY no post.md")
+
+
+def _duracoes_falas(pasta: str) -> list[float]:
+    return [float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                  "-of", "csv=p=0", p], capture_output=True, text=True,
+                                 check=True).stdout)
+            for p in sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")))]
+
+
+def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
+           motivos: list[str]) -> str:
+    durs = _duracoes_falas(pasta)
+    if len(durs) != len(cenas):
+        durs = [dur / max(1, len(cenas))] * len(cenas)
+    tw, th, texto_h, topo = 360, 640, 230, 70
+    folha = Image.new("RGB", (tw * max(1, len(cenas)), topo + th + texto_h), (16, 16, 16))
+    d = ImageDraw.Draw(folha)
+    try:
+        fonte = ImageFont.truetype("DejaVuSans.ttf", 20)
+        fonte_topo = ImageFont.truetype("DejaVuSans-Bold.ttf", 24)
+    except OSError:
+        fonte = fonte_topo = ImageFont.load_default()
+    cabecalho = "OK" if ok else "FALHA: " + "; ".join(motivos)
+    d.text((12, 8), os.path.basename(os.path.normpath(pasta)), fill=(200, 200, 200), font=fonte)
+    d.text((12, 36), cabecalho[:160], fill=(90, 220, 90) if ok else (240, 80, 80), font=fonte_topo)
+    t0 = 0.0
+    for i, (cena, du) in enumerate(zip(cenas, durs)):
+        quadro = _quadro(mp4, min(t0 + du / 2, max(0.0, dur - 0.1))).resize((tw, th))
+        folha.paste(quadro, (i * tw, topo))
+        linhas = textwrap.wrap(f"{i + 1}. {cena.get('fala', '')}", 30)[:9]
+        d.multiline_text((i * tw + 8, topo + th + 6), "\n".join(linhas),
+                         fill=(230, 230, 230), font=fonte, spacing=4)
+        t0 += du
+    destino = os.path.join(pasta, "prova.jpg")
+    folha.save(destino, quality=85)
+    return destino
+
+
+def verificar(pasta: str) -> dict:
+    mp4 = os.path.join(pasta, "short.mp4")
+    with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
+        roteiro = json.load(f)
+    manifesto = ler_manifesto(pasta)
+    cenas = roteiro.get("cenas", [])
+    pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
+    mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
+    srt = os.path.join(pasta, "legendas.srt")
+    eventos = _eventos_srt(srt) if os.path.exists(srt) else []
+
+    checagens = CONTRATO.checar_roteiro(roteiro) + [
+        Checagem("arquivos", len(pngs) == len(mp3s) == len(cenas),
+                 f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas", "um png e um mp3 por cena"),
+        _checar_imagens(pngs, manifesto),
+    ]
+    dur = 0.0
+    if not os.path.exists(mp4):
+        checagens.append(Checagem("short.mp4", False, "ausente", "presente"))
+    else:
+        info = _ffprobe(mp4)
+        v = next((s for s in info["streams"] if s["codec_type"] == "video"), {})
+        a = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
+        num, den = (v.get("r_frame_rate") or "0/1").split("/")
+        fps = int(num) / int(den)
+        dur = float(info["format"]["duration"])
+        codecs = f"{v.get('codec_name')}+{a.get('codec_name')}"
+        trilha = _checar_trilha(mp4, dur, manifesto)
+        fim = eventos[-1][1] if eventos else 0.0
+        checagens += [
+            Checagem("resolucao", (v.get("width"), v.get("height")) == (CONTRATO.largura, CONTRATO.altura),
+                     f"{v.get('width')}x{v.get('height')}", f"{CONTRATO.largura}x{CONTRATO.altura}"),
+            Checagem("fps", fps == CONTRATO.fps, f"{fps:g}", f"{CONTRATO.fps}"),
+            Checagem("codecs", codecs == CONTRATO.codecs, codecs, CONTRATO.codecs),
+            faixa("duracao", dur, CONTRATO.duracao_s, "s"),
+            faixa("loudness", _lufs(mp4), CONTRATO.lufs, " LUFS"),
+            _checar_legendas(mp4, eventos),
+            trilha,
+            _checar_credito(pasta, manifesto, trilha.ok),
+            faixa("fim_legenda", abs(dur - fim), (0.0, CONTRATO.folga_fim_legenda_s), "s", casas=2),
+        ]
+    ok = all(c.ok for c in checagens)
+    motivos = [c.motivo for c in checagens if not c.ok]
+    relatorio = {"ok": ok,
+                 "short_sha256": sha256_arquivo(mp4) if os.path.exists(mp4) else None,
+                 "checagens": [asdict(c) for c in checagens]}
+    with open(os.path.join(pasta, "verificacao.json"), "w", encoding="utf-8") as f:
+        json.dump(relatorio, f, ensure_ascii=False, indent=2)
+    if os.path.exists(mp4):
+        relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos)
+    relatorio["motivos"] = motivos
+    return relatorio

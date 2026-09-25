@@ -1,7 +1,8 @@
 """Narracao via edge-tts: sintese por cena (sincronia fala-imagem garantida).
 
 Usa WordBoundary quando o servico envia; senao SentenceBoundary distribuido
-por palavra; senao divide a duracao real medida. Audio real nunca e descartado.
+por palavra; senao divide a duracao real medida. Audio real nunca e descartado;
+sem audio do edge-tts so o dry-run segue (com silencio estimado).
 """
 from __future__ import annotations
 
@@ -9,8 +10,19 @@ import asyncio
 import os
 import subprocess
 
+from .contrato import CONTRATO
+
 VOZ_PADRAO = "pt-BR-AntonioNeural"
-RITMO = "+10%"  # ritmo agil de short; voz grave preservada
+RITMO_PCT = 10  # ritmo agil de short; voz grave preservada
+SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
+
+
+def ritmo_para(duracao: float) -> int:
+    """Rate do edge-tts que leva a narracao medida no ritmo base ao alvo do CONTRATO,
+    limitado a +-ajuste_ritmo_max_pct pontos (a duracao cai com 1/velocidade)."""
+    alvo = round(((1 + RITMO_PCT / 100) * duracao / CONTRATO.duracao_alvo_s - 1) * 100)
+    lim = CONTRATO.ajuste_ritmo_max_pct
+    return max(RITMO_PCT - lim, min(RITMO_PCT + lim, alvo))
 
 
 def distribuir_palavras(texto: str, inicio_ms: int, fim_ms: int) -> list[dict]:
@@ -27,14 +39,15 @@ def distribuir_palavras(texto: str, inicio_ms: int, fim_ms: int) -> list[dict]:
     return marcas
 
 
-async def _falar(texto: str, voz: str, destino: str) -> tuple[list[dict], list[dict], bool]:
+async def _falar(texto: str, voz: str, destino: str,
+                 ritmo: int = RITMO_PCT) -> tuple[list[dict], list[dict], bool]:
     """Retorna (palavras, frases_brutas, tem_audio). Tempos em ms, locais ao arquivo."""
     import edge_tts
 
     palavras: list[dict] = []
     frases: list[dict] = []
     tem_audio = False
-    comm = edge_tts.Communicate(texto, voz, rate=RITMO)
+    comm = edge_tts.Communicate(texto, voz, rate=f"{ritmo:+d}%")
     async for pedaco in comm.stream():
         if pedaco["type"] == "audio":
             with open(destino, "ab") as f:
@@ -79,7 +92,7 @@ def _montar_sentencas(palavras: list[dict], frases_raw: list[dict],
 
 def _silencio_estimado(texto: str, destino: str) -> tuple[list[dict], float]:
     palavras = texto.split()
-    dur = max(4.0, len(palavras) * 0.45)
+    dur = max(4.0, len(palavras) * SEGUNDOS_POR_PALAVRA)
     passo = dur * 1000 / max(1, len(palavras))
     marcas = [{"word": w, "start_ms": int(i * passo), "end_ms": int((i + 1) * passo)}
               for i, w in enumerate(palavras)]
@@ -96,30 +109,34 @@ def duracao_audio(caminho: str) -> float:
     return float(r.stdout.strip())
 
 
-def _sintetizar_um(texto: str, destino: str, voz: str,
-                   dry_run: bool) -> tuple[list[dict], float]:
+def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
+                   ritmo: int = RITMO_PCT) -> tuple[list[dict], float]:
     """Uma fala -> arquivo. Retorna (sentencas locais em segundos, duracao)."""
-    open(destino, "wb").close()
     if not dry_run:
-        try:
-            palavras, frases_raw, tem_audio = asyncio.run(_falar(texto, voz, destino))
+        erro: object = "sem audio"
+        for _ in range(3):
+            open(destino, "wb").close()
+            try:
+                palavras, frases_raw, tem_audio = asyncio.run(_falar(texto, voz, destino, ritmo))
+            except Exception as e:  # rede instavel: tenta de novo
+                erro = e
+                continue
             if tem_audio:
                 dur = duracao_audio(destino)
                 return _montar_sentencas(palavras, frases_raw, texto, dur), dur
-        except Exception:
-            pass
+        raise RuntimeError(f"edge-tts falhou 3x ({erro}) para: {texto[:60]!r}")
     marcas, dur = _silencio_estimado(texto, destino)
     return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
 
 
-def sintetizar_cenas(falas: list[str], pasta: str, voz: str = VOZ_PADRAO,
-                     dry_run: bool = False) -> tuple[str, list[dict], list[dict], list[float]]:
+def sintetizar_cenas(falas: list[str], pasta: str, voz: str = VOZ_PADRAO, dry_run: bool = False,
+                     ritmo: int = RITMO_PCT) -> tuple[str, list[dict], list[dict], list[float]]:
     """Sintetiza cada fala separada e concatena. Retorna (mp3, marcas, sentencas, durs)."""
     partes, marcas, sentencas, durs = [], [], [], []
     t_acum = 0.0
     for i, fala in enumerate(falas, 1):
         dest = os.path.join(pasta, f"fala-{i:02d}.mp3")
-        sents, dur = _sintetizar_um(fala, dest, voz, dry_run)
+        sents, dur = _sintetizar_um(fala, dest, voz, dry_run, ritmo)
         for s in sents:
             sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
                               "palavras": [
