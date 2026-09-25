@@ -70,3 +70,10 @@ def test_abastecer_grava_na_fila_sem_dependencias_externas(tmp_path, monkeypatch
     assert linhas[0] == "tema ja existente na fila"
     assert linhas[1:] == aceitos
     assert not os.environ.get("TYPESAFE_API_KEY")
+
+
+def test_prompt_e_juiz_de_temas_usam_o_formato_do_contrato():
+    from dramamuse.temas import PROMPT_SISTEMA, _perguntas
+    assert "38-42s, 5-7 cenas, ~120 palavras de narracao" in PROMPT_SISTEMA
+    assert _perguntas()["viabilidade"]["instructions"] == (
+        "O tema cabe num short de 38-42s, 5-7 cenas, ~120 palavras de narracao")

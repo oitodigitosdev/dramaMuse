@@ -28,8 +28,9 @@ def faixa(nome: str, valor: float, limites: tuple[float, float],
 class Contrato:
     cenas: tuple[int, int] = (5, 7)
     # so sanidade: quem decide e a duracao medida. O edge-tts fez 2,4-3,2 palavras/s em
-    # 19 roteiros reais (set/2026); com o ajuste de ritmo, 100-140 palavras cabem em 40s.
-    palavras: tuple[int, int] = (100, 140)
+    # 19 roteiros reais (set/2026); com o ajuste de ritmo, 90-140 palavras cabem em 40s.
+    palavras: tuple[int, int] = (90, 140)
+    palavras_alvo: int = 120
     duracao_s: tuple[float, float] = (38.0, 42.0)
     duracao_alvo_s: float = 40.0
     # pontos de rate do edge-tts em torno do ritmo base (+10%): de 0% a +20%

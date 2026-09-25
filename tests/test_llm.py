@@ -59,8 +59,8 @@ def test_roteiro_curto_volta_com_feedback_e_segunda_resposta_vale(monkeypatch):
     assert pedidos[1][:2] == pedidos[0]
     assert pedidos[1][2] == {"role": "assistant", "content": curto}
     assert pedidos[1][3] == {"role": "user", "content": (
-        "Voce escreveu 97 palavras e 4 cenas (LLM fora do contrato: cenas: 4 (esperado 5 a 7); "
-        "palavras: 97 (esperado 100 a 140)). Reescreva mantendo a historia com 100-140 palavras "
+        "Voce escreveu 97 palavras e 4 cenas (LLM fora do contrato: cenas: 4 (esperado 5 a 7)). "
+        "Reescreva mantendo a historia com 90-140 palavras "
         "e 5-7 cenas (cerca de 20 palavras por cena), seguindo todas as regras, "
         "e responda so o JSON completo.")}
 
@@ -68,7 +68,7 @@ def test_roteiro_curto_volta_com_feedback_e_segunda_resposta_vale(monkeypatch):
 def test_tres_roteiros_fora_do_contrato_falham_com_o_ultimo_erro(monkeypatch):
     monkeypatch.setenv("META_API_KEY", "fake")
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a: json.dumps(_roteiro([_palavras(10)] * 6)))
-    with pytest.raises(RuntimeError, match=r"falhou 3x: .*palavras: 60 \(esperado 100 a 140\)"):
+    with pytest.raises(RuntimeError, match=r"falhou 3x: .*palavras: 60 \(esperado 90 a 140\)"):
         llm.gerar_roteiro("tema", dry_run=False)
 
 
