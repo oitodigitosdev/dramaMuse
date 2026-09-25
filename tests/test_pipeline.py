@@ -41,17 +41,17 @@ def test_reaproveitar_recusa_roteiro_fora_do_contrato():
     with pytest.raises(ValueError) as e:
         _normalizar_roteiro(curto, "tema")
     assert str(e.value) == ("roteiro fora do contrato: cenas: 1 (esperado 5 a 7); "
-                            "palavras: 2 (esperado 100 a 140)")
+                            "palavras: 2 (esperado 90 a 140)")
 
 
 PALAVRAS_POR_SEGUNDO = 3.25  # no ritmo base (+10%) do edge-tts
 
 
-def _tts_falso(chamadas):
+def _tts_falso(chamadas, pps=PALAVRAS_POR_SEGUNDO):
     """Duracao proporcional as palavras e a 1/velocidade, como o edge-tts."""
     def sintetizar(falas, pasta, voz, dry_run, ritmo):
         chamadas.append(ritmo)
-        durs = [len(f.split()) / PALAVRAS_POR_SEGUNDO * 1.10 / (1 + ritmo / 100) for f in falas]
+        durs = [len(f.split()) / pps * 1.10 / (1 + ritmo / 100) for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
         return "narracao.mp3", [], sentencas, durs
     return sintetizar
@@ -117,3 +117,25 @@ def test_sem_caber_em_3_tentativas_falha_antes_do_minimax(monkeypatch, tmp_path)
     with pytest.raises(RuntimeError, match=r"falhou 3x: A narracao de 102 palavras durou 31,4s"):
         pipeline.rodar_tema("tema", str(tmp_path))
     assert imagens == []
+
+
+def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatch, tmp_path):
+    import json
+    from dramamuse import llm, minimax, pipeline, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    chamadas = []
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(chamadas, pps=2.6))  # 37,7s
+    pedidos = []
+    roteiro = json.dumps({"titulo": "t", "metadados": {"titulo_post": "O motorista olhou o banco"},
+                          "cenas": [{"fala": " ".join(["noite"] * 14),
+                                     "prompt_imagem": "a 40-year-old man"}] * 7})
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: pedidos.append(a) or roteiro)
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("parou nas imagens")))
+
+    import pytest
+    with pytest.raises(RuntimeError, match="parou nas imagens"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+
+    assert len(pedidos) == 1
+    assert chamadas == [10, 4]

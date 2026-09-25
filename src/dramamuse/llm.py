@@ -67,9 +67,9 @@ def _extrair_json(texto: str) -> dict:
 
 
 def _alvos() -> tuple[int, int]:
-    """Cenas e palavras por cena no meio do CONTRATO (6 x ~20)."""
+    """Cenas no meio do CONTRATO e palavras por cena para o alvo (6 x ~20)."""
     cenas = sum(CONTRATO.cenas) // 2
-    return cenas, round(sum(CONTRATO.palavras) / 2 / cenas)
+    return cenas, round(CONTRATO.palavras_alvo / cenas)
 
 
 def _prompt_usuario(tema: str) -> str:
