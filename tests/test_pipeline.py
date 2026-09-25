@@ -17,11 +17,22 @@ def test_pipeline_dryrun(tmp_path):
 
 
 def test_reaproveitar_roteiro_legado(tmp_path):
-    import json
     from dramamuse.pipeline import _normalizar_roteiro
+    fala = " ".join(["palavra"] * 18)
     legado = {"titulo": "O poco", "narracao": "x",
-              "cenas": [{"prompt_imagem": "p", "legenda": "Ninguem acreditou"},
-                        {"prompt_imagem": "p2", "texto": "Mas era verdade"}]}
+              "cenas": [{"prompt_imagem": "p", "legenda": "Ninguem acreditou " + fala}]
+              + [{"prompt_imagem": "p2", "texto": fala}] * 5}
     r = _normalizar_roteiro(legado, "tema")
-    assert [c["fala"] for c in r["cenas"]] == ["Ninguem acreditou", "Mas era verdade"]
+    assert r["cenas"][0]["fala"] == "Ninguem acreditou " + fala
+    assert r["cenas"][1]["fala"] == fala
     assert r["metadados"]["titulo_post"] == "O poco"
+
+
+def test_reaproveitar_recusa_roteiro_fora_do_contrato():
+    import pytest
+    from dramamuse.pipeline import _normalizar_roteiro
+    curto = {"titulo": "O poco", "cenas": [{"prompt_imagem": "p", "fala": "Ninguem acreditou"}]}
+    with pytest.raises(ValueError) as e:
+        _normalizar_roteiro(curto, "tema")
+    assert str(e.value) == ("roteiro fora do contrato: cenas: 1 (esperado 5 a 7); "
+                            "palavras: 2 (esperado 106 a 113)")

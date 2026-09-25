@@ -1,7 +1,7 @@
 """Roteiro + cenas via Muse Spark (tier contributor, OpenAI-compatible).
 
-Sem META_API_KEY ou com dry_run=True usa um roteiro modelo deterministico,
-para o pipeline ser testavel offline.
+Com dry_run=True usa um roteiro modelo deterministico, para o pipeline ser
+testavel offline; fora do dry-run a falta de META_API_KEY aborta.
 """
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import os
 import re
 
 import requests
+
+from .contrato import CONTRATO
 
 SYSTEM = (
     "Voce e o roteirista de um canal dark de terror brasileiro (publico 18-34, "
@@ -45,10 +47,12 @@ def _extrair_json(texto: str) -> dict:
 
 
 def _prompt_usuario(tema: str) -> str:
+    (lo, hi), (min_c, max_c) = CONTRATO.palavras, CONTRATO.cenas
     return (
         f'Tema: "{tema}"\n'
-        "Gere JSON com: titulo (curto, clickbait honesto); narracao (85-100 palavras, PT-BR, "
-        "sem emojis); cenas (array de 5-7 itens, cada um com FALA — o trecho EXATO da narracao "
+        "Gere JSON com: titulo (curto, clickbait honesto); narracao "
+        f"({lo}-{hi} palavras, cerca de 40 segundos narrados, PT-BR, sem emojis); "
+        f"cenas (array de {min_c}-{max_c} itens, cada um com FALA — o trecho EXATO da narracao "
         "dito naquela cena, na ordem, sem repetir nem faltar palavra — e prompt_imagem em ingles). "
         f"Prefixe todo prompt_imagem com: {ESTILO_FIXO}. {PERSONAGENS_FIXOS} "
         "Cada prompt_imagem deve ilustrar o beat da sua FALA (sincronia semantica). "
@@ -66,7 +70,6 @@ def _normalizar(dados: dict, tema: str) -> dict:
         prompt = baixo.get("prompt_imagem") or baixo.get("prompt") or baixo.get("imagem", "")
         cenas.append({"fala": str(fala).strip(), "prompt_imagem": str(prompt).strip()})
     dados["cenas"] = cenas
-    assert 5 <= len(cenas) <= 7, "LLM fora do contrato: cenas"
     for c in cenas:
         assert c.get("fala") and c.get("prompt_imagem"), "LLM fora do contrato: cena incompleta"
     falas = " ".join(c["fala"] for c in cenas)
@@ -74,30 +77,36 @@ def _normalizar(dados: dict, tema: str) -> dict:
     for termo in METALINGUAGEM_BANIDA:
         assert termo not in baixo, f"LLM quebrou imersao: {termo!r} na narracao"
     dados["narracao"] = re.sub(r"\s+", " ", falas).strip()  # fonte unica da verdade
-    palavras = len(dados["narracao"].split())
-    assert 60 <= palavras <= 120, f"LLM fora do contrato: {palavras} palavras"
     meta = dados.get("metadados") or {}
     meta.setdefault("titulo_post", dados.get("titulo", tema)[:100])
     meta.setdefault("descricao", dados.get("titulo", tema))
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce apagaria a luz?")
     dados["metadados"] = meta
+    erros = CONTRATO.erros_roteiro(dados)
+    assert not erros, f"LLM fora do contrato: {'; '.join(erros)}"
     return dados
 
 
 def _modelo_local(tema: str) -> dict:
     cenas = [
-        {"fala": "Dizem que o quarto sete está vazio há três anos.",
+        {"fala": "Dizem que o quarto sete do hospital velho está vazio há três anos, "
+                 "trancado por fora.",
          "prompt_imagem": f"{ESTILO_FIXO}, abandoned hospital corridor at night, door number 7, fog"},
-        {"fala": "Mas toda meia-noite o monitor apita chamando a enfermeira.",
+        {"fala": "Mas toda meia-noite o monitor daquele quarto apita chamando a enfermeira do plantão, "
+                 "sempre três vezes.",
          "prompt_imagem": f"{ESTILO_FIXO}, same hospital corridor, heart monitor glowing in the dark"},
-        {"fala": "Ela jura que vê um homem deitado, imóvel, encarando o teto.",
+        {"fala": "A enfermeira Lúcia foi conferir sozinha e jura que viu um homem deitado, "
+                 "imóvel, encarando o teto sem piscar.",
          "prompt_imagem": f"{ESTILO_FIXO}, same corridor room, man lying motionless on hospital bed"},
-        {"fala": "Na segunda noite, ele sussurrou o nome dela sem mover os lábios.",
+        {"fala": "Na segunda noite, ela voltou com uma lanterna, "
+                 "e ele sussurrou o nome dela sem mover os lábios.",
          "prompt_imagem": f"{ESTILO_FIXO}, close-up of motionless man on bed, nurse shadow on wall"},
-        {"fala": "Na terceira, as câmeras mostraram a cama vazia a noite inteira.",
+        {"fala": "Na terceira, a diretoria revisou as câmeras do corredor, "
+                 "e elas mostraram a cama vazia a noite inteira.",
          "prompt_imagem": f"{ESTILO_FIXO}, grainy security camera view of empty hospital bed"},
-        {"fala": "E hoje o monitor apitou de novo. Voce atenderia?",
+        {"fala": "Só que Lúcia aparece nas gravações, parada ao lado da cama, conversando com alguém. "
+                 "E hoje o monitor apitou de novo. Você atenderia?",
          "prompt_imagem": f"{ESTILO_FIXO}, heart monitor flatline glowing, empty bed, fog"},
     ]
     return _normalizar({
@@ -114,8 +123,10 @@ def gerar_roteiro(tema: str, dry_run: bool = False) -> dict:
     from .utils import sem_bearer
 
     chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
-    if dry_run or not chave:
+    if dry_run:
         return _modelo_local(tema)
+    if not chave:
+        raise RuntimeError("META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark")
     base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
     model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
     ultimo_erro: Exception | None = None

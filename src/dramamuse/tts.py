@@ -1,7 +1,8 @@
 """Narracao via edge-tts: sintese por cena (sincronia fala-imagem garantida).
 
 Usa WordBoundary quando o servico envia; senao SentenceBoundary distribuido
-por palavra; senao divide a duracao real medida. Audio real nunca e descartado.
+por palavra; senao divide a duracao real medida. Audio real nunca e descartado;
+sem audio do edge-tts so o dry-run segue (com silencio estimado).
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import subprocess
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 RITMO = "+10%"  # ritmo agil de short; voz grave preservada
+SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
 
 
 def distribuir_palavras(texto: str, inicio_ms: int, fim_ms: int) -> list[dict]:
@@ -79,7 +81,7 @@ def _montar_sentencas(palavras: list[dict], frases_raw: list[dict],
 
 def _silencio_estimado(texto: str, destino: str) -> tuple[list[dict], float]:
     palavras = texto.split()
-    dur = max(4.0, len(palavras) * 0.45)
+    dur = max(4.0, len(palavras) * SEGUNDOS_POR_PALAVRA)
     passo = dur * 1000 / max(1, len(palavras))
     marcas = [{"word": w, "start_ms": int(i * passo), "end_ms": int((i + 1) * passo)}
               for i, w in enumerate(palavras)]
@@ -99,15 +101,19 @@ def duracao_audio(caminho: str) -> float:
 def _sintetizar_um(texto: str, destino: str, voz: str,
                    dry_run: bool) -> tuple[list[dict], float]:
     """Uma fala -> arquivo. Retorna (sentencas locais em segundos, duracao)."""
-    open(destino, "wb").close()
     if not dry_run:
-        try:
-            palavras, frases_raw, tem_audio = asyncio.run(_falar(texto, voz, destino))
+        erro: object = "sem audio"
+        for _ in range(3):
+            open(destino, "wb").close()
+            try:
+                palavras, frases_raw, tem_audio = asyncio.run(_falar(texto, voz, destino))
+            except Exception as e:  # rede instavel: tenta de novo
+                erro = e
+                continue
             if tem_audio:
                 dur = duracao_audio(destino)
                 return _montar_sentencas(palavras, frases_raw, texto, dur), dur
-        except Exception:
-            pass
+        raise RuntimeError(f"edge-tts falhou 3x ({erro}) para: {texto[:60]!r}")
     marcas, dur = _silencio_estimado(texto, destino)
     return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
 

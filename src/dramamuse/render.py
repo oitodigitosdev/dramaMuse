@@ -4,7 +4,9 @@ from __future__ import annotations
 import os
 import subprocess
 
-W, H, FPS = 1080, 1920, 30
+from .contrato import CONTRATO
+
+W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
 
 
 def _rodar(cmd: list[str]) -> None:
@@ -64,13 +66,14 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-shortest", f"{saida}.av.mp4"])
-        # legenda queimada (se libass existir; senao entrega sem queimar)
         r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
                             "-vf", f"ass={os.path.abspath(ass)}",
                             "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-                            "-c:a", "aac", saida])
+                            "-c:a", "aac", saida], capture_output=True, text=True)
         if r.returncode != 0:
-            os.replace(f"{saida}.av.mp4", saida)
+            if os.path.exists(saida):
+                os.remove(saida)
+            raise RuntimeError(f"falha ao queimar legenda/loudnorm (libass?): {r.stderr.strip()[-300:]}")
         return saida
     finally:
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:

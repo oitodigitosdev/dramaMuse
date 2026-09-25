@@ -3,9 +3,10 @@
 CLI local: `temas.txt` (1 tema por linha) → pasta por episódio com
 `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` + `post.md` + imagens + narração.
 
-Contrato: ~40s, 5-7 cenas, PT-BR, voz masculina fixa em ritmo agil, visual MiniMax
-fotorrealista escuro com continuidade, karaokê palavra-por-palavra no terço inferior,
-cada imagem sincronizada com a fala da cena, zoom Ken Burns suave + trilha baixa.
+Contrato: 38-42s (alvo 40s, 106-113 palavras), 5-7 cenas, PT-BR, voz masculina fixa
+em ritmo agil, visual MiniMax fotorrealista escuro com continuidade, karaokê
+palavra-por-palavra no terço inferior, cada imagem sincronizada com a fala da
+cena, zoom Ken Burns suave + trilha baixa.
 
 ## Setup (ambiente dentro do projeto)
 
@@ -31,8 +32,8 @@ dramamuse --temas temas.txt --out out --limite 1 --reaproveitar
 
 Variáveis: `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `META_API_KEY`, `META_API_BASE`, `MUSE_SPARK_MODEL` (padrão `muse-spark-1.3`).
-Sem as chaves o CLI roda em modo modelo/placeholder — bom para testar o
-pipeline antes de gastar.
+Sem as chaves o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
+(bom para testar o pipeline antes de gastar, mas nunca publicável).
 
 ## Trilha de fundo
 
