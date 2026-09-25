@@ -27,10 +27,13 @@ def faixa(nome: str, valor: float, limites: tuple[float, float],
 @dataclass(frozen=True)
 class Contrato:
     cenas: tuple[int, int] = (5, 7)
-    # edge-tts mediu 2,71-2,77 palavras/s (3 episodios de set/2026 com 91-92 palavras
-    # = 33,1-33,5s; roteiro modelo de 110 = 40,6s): 106-113 caem em 38-42s nos extremos.
-    palavras: tuple[int, int] = (106, 113)
+    # so sanidade: quem decide e a duracao medida. O edge-tts fez 2,4-3,2 palavras/s em
+    # 19 roteiros reais (set/2026); com o ajuste de ritmo, 100-140 palavras cabem em 40s.
+    palavras: tuple[int, int] = (100, 140)
     duracao_s: tuple[float, float] = (38.0, 42.0)
+    duracao_alvo_s: float = 40.0
+    # pontos de rate do edge-tts em torno do ritmo base (+10%): de 0% a +20%
+    ajuste_ritmo_max_pct: int = 10
     # render normaliza em -14 LUFS; o loudnorm de passada unica entrega -14,3 a -15,0
     lufs: tuple[float, float] = (-16.0, -13.0)
     titulo_max: int = 100

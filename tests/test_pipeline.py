@@ -41,4 +41,79 @@ def test_reaproveitar_recusa_roteiro_fora_do_contrato():
     with pytest.raises(ValueError) as e:
         _normalizar_roteiro(curto, "tema")
     assert str(e.value) == ("roteiro fora do contrato: cenas: 1 (esperado 5 a 7); "
-                            "palavras: 2 (esperado 106 a 113)")
+                            "palavras: 2 (esperado 100 a 140)")
+
+
+PALAVRAS_POR_SEGUNDO = 3.25  # no ritmo base (+10%) do edge-tts
+
+
+def _tts_falso(chamadas):
+    """Duracao proporcional as palavras e a 1/velocidade, como o edge-tts."""
+    def sintetizar(falas, pasta, voz, dry_run, ritmo):
+        chamadas.append(ritmo)
+        durs = [len(f.split()) / PALAVRAS_POR_SEGUNDO * 1.10 / (1 + ritmo / 100) for f in falas]
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        return "narracao.mp3", [], sentencas, durs
+    return sintetizar
+
+
+def test_rate_ajustado_leva_narracao_de_36s_para_o_contrato(monkeypatch, tmp_path):
+    from dramamuse import pipeline, tts
+    chamadas = []
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(chamadas))
+    falas = [" ".join(["noite"] * 19)] * 6 + [" ".join(["noite"] * 3)]  # 117 palavras = 36,0s
+
+    n = pipeline.narrar(falas, str(tmp_path))
+
+    assert chamadas == [10, 0]
+    assert round(n["duracao_base"], 1) == 36.0
+    assert round(sum(n["durs"]), 1) == 39.6
+    assert {s["ritmo"] for s in n["sentencas"]} == {0}
+
+
+def _roteiro_json(palavras_por_cena):
+    import json
+    return json.dumps({"titulo": "t", "metadados": {"titulo_post": "O porteiro abriu a caixa"},
+                       "cenas": [{"fala": " ".join(["noite"] * palavras_por_cena),
+                                  "prompt_imagem": "a 40-year-old man"}] * 6})
+
+
+def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
+    from dramamuse import llm, minimax, pipeline, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
+    pedidos = []
+
+    def llm_falso(base, model, chave, mensagens):
+        pedidos.append(mensagens)
+        return _roteiro_json(18 if len(pedidos) == 1 else 22)  # 108 palavras = 33,2s
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("parou nas imagens")))
+
+    import pytest
+    with pytest.raises(RuntimeError, match="parou nas imagens"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+
+    assert len(pedidos) == 2
+    assert pedidos[1][-1] == {"role": "user", "content": (
+        "A narracao de 108 palavras durou 33,2s; precisa de 38-42s. Reescreva mantendo a "
+        "historia com ~130 palavras (cerca de 22 por cena), seguindo todas as regras, "
+        "e responda so o JSON completo.")}
+    import json
+    with open(tmp_path / "tema" / "roteiro.json", encoding="utf-8") as f:
+        assert len(json.load(f)["narracao"].split()) == 132
+
+
+def test_sem_caber_em_3_tentativas_falha_antes_do_minimax(monkeypatch, tmp_path):
+    from dramamuse import llm, minimax, pipeline, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: _roteiro_json(17))  # 102 palavras
+    imagens = []
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+
+    import pytest
+    with pytest.raises(RuntimeError, match=r"falhou 3x: A narracao de 102 palavras durou 31,4s"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert imagens == []

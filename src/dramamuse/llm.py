@@ -9,6 +9,7 @@ import json
 import os
 import re
 import unicodedata
+from typing import Callable
 
 import requests
 
@@ -66,7 +67,7 @@ def _extrair_json(texto: str) -> dict:
 
 
 def _alvos() -> tuple[int, int]:
-    """Cenas e palavras por cena no meio do CONTRATO (6 x ~18 = 106-113)."""
+    """Cenas e palavras por cena no meio do CONTRATO (6 x ~20)."""
     cenas = sum(CONTRATO.cenas) // 2
     return cenas, round(sum(CONTRATO.palavras) / 2 / cenas)
 
@@ -78,7 +79,8 @@ def _prompt_usuario(tema: str) -> str:
         f'Tema: "{tema}"\n'
         "Gere JSON com: titulo (curto, clickbait honesto); "
         f"cenas (array de {cenas} itens, cada um com FALA de cerca de {por_cena} palavras, "
-        f"somando {lo}-{hi} palavras no total, cerca de 40 segundos narrados, PT-BR, sem emojis; "
+        f"cerca de {cenas * por_cena} palavras no total (limite {lo}-{hi}), cerca de 40 segundos "
+        "narrados, PT-BR, sem emojis; "
         f"aceito {min_c}-{max_c} cenas se a historia pedir, mantendo o total; "
         "e prompt_imagem em ingles). "
         "A historia se passa a noite ou de madrugada: deixe isso claro nas falas. "
@@ -101,6 +103,19 @@ def _feedback(dados: dict, erro: AssertionError) -> str:
     return (f"Voce escreveu {palavras} palavras e {len(cenas)} cenas ({erro}). "
             f"Reescreva mantendo a historia com {lo}-{hi} palavras e {min_c}-{max_c} cenas "
             f"(cerca de {por_cena} palavras por cena), seguindo todas as regras, "
+            "e responda so o JSON completo.")
+
+
+def feedback_duracao(palavras: int, duracao: float) -> str:
+    """Pedido de reescrita quando nem o ajuste de ritmo leva a narracao a 38-42s;
+    `duracao` e a medida no ritmo base, que da as palavras/s deste roteiro."""
+    lo, hi = CONTRATO.palavras
+    alvo = max(lo, min(hi, round(palavras / duracao * CONTRATO.duracao_alvo_s)))
+    cenas, _ = _alvos()
+    d_lo, d_hi = CONTRATO.duracao_s
+    return (f"A narracao de {palavras} palavras durou {duracao:.1f}s".replace(".", ",")
+            + f"; precisa de {d_lo:g}-{d_hi:g}s. Reescreva mantendo a historia com ~{alvo} "
+            f"palavras (cerca de {round(alvo / cenas)} por cena), seguindo todas as regras, "
             "e responda so o JSON completo.")
 
 
@@ -163,7 +178,10 @@ def _modelo_local(tema: str) -> dict:
         }}, tema)
 
 
-def gerar_roteiro(tema: str, dry_run: bool = False) -> dict:
+def gerar_roteiro(tema: str, dry_run: bool = False,
+                  medir: Callable[[dict], str | None] | None = None) -> dict:
+    """Roteiro no CONTRATO. `medir` recebe cada roteiro valido e devolve None se ele
+    serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3 tentativas)."""
     from .utils import sem_bearer
 
     chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
@@ -186,13 +204,18 @@ def gerar_roteiro(tema: str, dry_run: bool = False) -> dict:
                   f"({type(e).__name__}), repetindo...", flush=True)
             continue
         try:
-            return _normalizar(dados, tema)
+            dados = _normalizar(dados, tema)
         except AssertionError as e:  # fora do contrato: devolve o erro medido na conversa
-            ultimo_erro = e
-            print(f"LLM tentativa {tentativa + 1} fora do contrato ({e}), pedindo reescrita...",
-                  flush=True)
-            mensagens = mensagens + [{"role": "assistant", "content": texto},
-                                     {"role": "user", "content": _feedback(dados, e)}]
+            ultimo_erro, pedido = e, _feedback(dados, e)
+        else:
+            pedido = medir(dados) if medir else None
+            if pedido is None:
+                return dados
+            ultimo_erro = RuntimeError(pedido)
+        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), pedindo reescrita...",
+              flush=True)
+        mensagens = mensagens + [{"role": "assistant", "content": texto},
+                                 {"role": "user", "content": pedido}]
     raise RuntimeError(f"Muse Spark falhou 3x: {ultimo_erro}")
 
 

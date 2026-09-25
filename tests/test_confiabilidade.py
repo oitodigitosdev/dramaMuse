@@ -91,7 +91,7 @@ def test_sem_chaves_fora_do_dry_run_aborta(monkeypatch, tmp_path):
 def test_tts_sem_audio_fora_do_dry_run_aborta(monkeypatch, tmp_path):
     chamadas = []
 
-    async def mudo(texto, voz, destino):
+    async def mudo(texto, voz, destino, ritmo):
         chamadas.append(texto)
         return [], [], False
     monkeypatch.setattr(tts, "_falar", mudo)

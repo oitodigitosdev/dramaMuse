@@ -1,6 +1,8 @@
-"""Orquestra um tema: roteiro -> imagens -> voz por cena -> legendas -> mp4 + post.md."""
+"""Orquestra um tema: roteiro + voz por cena (ate caber em 38-42s) -> imagens -> legendas
+-> mp4 + post.md."""
 from __future__ import annotations
 
+import glob
 import json
 import os
 
@@ -64,6 +66,23 @@ def ler_manifesto(pasta: str) -> dict:
         return json.load(f)
 
 
+def narrar(falas: list[str], pasta: str, voz: str = tts.VOZ_PADRAO,
+           dry_run: bool = False) -> dict:
+    """Narra no ritmo base e, fora dos 38-42s, de novo no rate calculado da medicao.
+    Legendas e karaoke usam as marcas da sintese final."""
+    for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
+        os.remove(velho)
+    ritmo = tts.RITMO_PCT
+    audio, marcas, sentencas, durs = tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo)
+    base = sum(durs)
+    lo, hi = CONTRATO.duracao_s
+    if not dry_run and not lo <= base <= hi:
+        ritmo = tts.ritmo_para(base)
+        audio, marcas, sentencas, durs = tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo)
+    return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
+            "ritmo": ritmo, "duracao_base": base}
+
+
 def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
@@ -73,13 +92,24 @@ def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
     os.makedirs(pasta, exist_ok=True)
     roteiro_path = os.path.join(pasta, "roteiro.json")
 
+    narracao: dict = {}
+
+    def medir(roteiro: dict) -> str | None:
+        narracao.update(narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run))
+        lo, hi = CONTRATO.duracao_s
+        if lo <= sum(narracao["durs"]) <= hi:
+            return None
+        return llm.feedback_duracao(len(roteiro["narracao"].split()), narracao["duracao_base"])
+
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = _normalizar_roteiro(json.load(f), tema)
     else:
-        roteiro = llm.gerar_roteiro(tema, dry_run=dry_run)
+        roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir)
         with open(roteiro_path, "w", encoding="utf-8") as f:
             json.dump(roteiro, f, ensure_ascii=False, indent=2)
+    if not narracao:  # dry-run e --reaproveitar narram uma vez, sem reescrita
+        narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run)
 
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
@@ -91,8 +121,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
             origens.append(minimax.gerar_imagem(cena["prompt_imagem"], dest, dry_run=dry_run))
         imagens.append(dest)
 
-    falas = [c["fala"] for c in roteiro["cenas"]]
-    audio, marcas, sentencas, durs = tts.sintetizar_cenas(falas, pasta, voz=voz, dry_run=dry_run)
+    audio, marcas, sentencas, durs = (narracao[k] for k in ("audio", "marcas", "sentencas", "durs"))
     dur = sum(durs)
     if duracao_max_teste:
         dur = min(dur, duracao_max_teste)
@@ -116,7 +145,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
         json.dump({"imagens": origens, "humor": humor,
                    "trilha": os.path.basename(trilha) if trilha else None,
-                   "credito": cred.splitlines()[0] if cred else None},
+                   "credito": cred.splitlines()[0] if cred else None,
+                   "ritmo": f"{narracao['ritmo']:+d}%",
+                   "duracao_narracao_s": round(sum(durs), 2)},
                   f, ensure_ascii=False, indent=2)
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}

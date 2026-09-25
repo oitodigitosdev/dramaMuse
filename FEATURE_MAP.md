@@ -11,8 +11,8 @@ os valores ficam no `.env` e em `chaves`, fora do git.
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
 | Roteiro (Muse Spark) | `llm.py`, `contrato.py` | `roteiro.json` | roteiro modelo "quarto sete": **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post` |
+| Voz (edge-tts, `pt-BR-AntonioNeural`, base +10%), logo após o roteiro | `tts.py`, `pipeline.narrar` | `fala-NN.mp3`, `narracao.mp3`; rate e duração no `manifesto.json` | fora de 38-42s: rate de 0% a +20%, depois reescrita pelo LLM (3 tentativas); silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` (720x1280) | Pixabay: gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
-| Voz (edge-tts, `pt-BR-AntonioNeural`, +10%) | `tts.py` | `fala-NN.mp3`, `narracao.mp3` | silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Legendas | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
 | Trilha (humor via Jev + incompetech) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | `--verificar`: trilha, credito |
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14) | `render.py` | `short.mp4` 1080x1920 30fps | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, loudness |
