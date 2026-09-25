@@ -1,4 +1,5 @@
 """Fallbacks de confiabilidade: MiniMax->Pixabay, retry do LLM e guardas de producao."""
+import json
 import os
 import subprocess
 
@@ -8,9 +9,9 @@ from dramamuse import llm, minimax, pipeline, render, tts
 
 
 def _bom_roteiro():
-    return {"titulo": "t", "narracao": " ".join(["p"] * 80),
-            "cenas": [{"fala": " ".join(["p"] * 14), "prompt_imagem": "x"}] * 6,
-            "metadados": {}}
+    return json.dumps({"titulo": "t",
+                       "cenas": [{"fala": " ".join(["p"] * 18), "prompt_imagem": "x"}] * 6,
+                       "metadados": {}})
 
 
 def test_minimax_cai_pixabay_assume(monkeypatch, tmp_path):
@@ -51,7 +52,7 @@ def test_llm_tenta_de_novo_ate_dar(monkeypatch):
     monkeypatch.setenv("META_API_KEY", "fake")
     n = {"i": 0}
 
-    def instavel(base, model, chave, tema):
+    def instavel(base, model, chave, mensagens):
         n["i"] += 1
         if n["i"] < 2:
             raise ValueError("json truncado")

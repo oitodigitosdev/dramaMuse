@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 
 import requests
 
@@ -19,20 +20,38 @@ SYSTEM = (
     "hook de 0-3s com pergunta proibida ou afirmação impossível; um micro-cliffhanger "
     "a cada ~8 segundos (open loops, nunca entregue tudo de uma vez); payoff inquietante "
     "no final + CTA de comentario embutido na ultima frase (pergunta que divide opinioes). "
-    "Regras de monetizacao (TikTok Rewards, YPP Shorts): historia 100% ORIGINAL e inventada, "
-    "nunca apresentada como fato real; SEM gore explícito, tortura ou violencia grafica; "
-    "SEM desinformacao, SEM discurso de odio; linguagem advertiser-friendly; estrutura variada "
-    "a cada roteiro (nada de formula repetida). PROIBIDO na narracao e nas falas "
-    "qualquer metalinguagem que quebre a imersao: nunca escreva que a historia "
-    "e inventada, ficticia, 'para arrepiar' ou similar ('historia inventada', "
-    "'conto inventado/ficticio', 'isso e ficcao' etc.). A narracao deve soar "
-    "como relato real; quem conta acredita no que viu. "
+    "Tom: depoimento em primeira pessoa de quem viveu a noite ('eu vi', 'eu ouvi'), com a "
+    "conviccao de uma testemunha, mas a historia e 100% original e NUNCA se diz real: sem "
+    "datas reais, sem lugares reais com nome, sem pessoas reais, nada de 'caso real', "
+    "'historia real', 'aconteceu de verdade' ou 'fato real'. Tambem PROIBIDA a metalinguagem "
+    "que quebra a imersao: nunca diga que a historia e inventada, ficticia, 'para arrepiar' "
+    "ou similar. A historia inteira se passa a noite ou de madrugada, antes do amanhecer. "
+    "Todo personagem humano e adulto; nada de criancas ou adolescentes. "
+    "Regras de monetizacao (TikTok Rewards, YPP Shorts): SEM gore explícito, tortura ou "
+    "violencia grafica; SEM desinformacao, SEM discurso de odio; linguagem advertiser-friendly; "
+    "estrutura variada a cada roteiro (nada de formula repetida). "
     "Responda SOMENTE JSON valido, sem markdown extra."
 )
 
 METALINGUAGEM_BANIDA = ("inventad", "fictici", "fictíci", "para arrepiar",
                         "conto inventado", "conto fict", "e ficcao", "é ficção",
                         "e ficção", "isso e fic")
+
+
+def _sem_acento(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
+
+
+# checagens baratas; o texto chega minusculo e sem acento
+PROIBIDOS = {
+    "metalinguagem": ("falas", "|".join(sorted({re.escape(_sem_acento(t))
+                                                for t in METALINGUAGEM_BANIDA}))),
+    "alegacao de caso real": ("falas", r"\b(casos? rea(l|is)|historias? rea(l|is)|fatos? rea(l|is)"
+                                       r"|aconteceu de verdade|baseado em fatos)\b"),
+    "cena de dia": ("falas", r"\b(de manha|pela manha|a tarde|de tarde|meio-dia|meio dia)\b"),
+    "menor de idade": ("tudo", r"\b(child|children|kids?|teens?|teenagers?|minors?|young (girl|boy)s?"
+                               r"|little (girl|boy)s?|meninas?|meninos?|criancas?|adolescentes?)\b"),
+}
 ESTILO_FIXO = "cinematic dark horror, photorealistic, night, fog, 9:16 vertical"
 PERSONAGENS_FIXOS = (
     "Recorrencia visual: descreva o mesmo ambiente/personagem com as mesmas palavras "
@@ -46,20 +65,43 @@ def _extrair_json(texto: str) -> dict:
     return json.loads(blob)
 
 
+def _alvos() -> tuple[int, int]:
+    """Cenas e palavras por cena no meio do CONTRATO (6 x ~18 = 106-113)."""
+    cenas = sum(CONTRATO.cenas) // 2
+    return cenas, round(sum(CONTRATO.palavras) / 2 / cenas)
+
+
 def _prompt_usuario(tema: str) -> str:
     (lo, hi), (min_c, max_c) = CONTRATO.palavras, CONTRATO.cenas
+    cenas, por_cena = _alvos()
     return (
         f'Tema: "{tema}"\n'
-        "Gere JSON com: titulo (curto, clickbait honesto); narracao "
-        f"({lo}-{hi} palavras, cerca de 40 segundos narrados, PT-BR, sem emojis); "
-        f"cenas (array de {min_c}-{max_c} itens, cada um com FALA — o trecho EXATO da narracao "
-        "dito naquela cena, na ordem, sem repetir nem faltar palavra — e prompt_imagem em ingles). "
+        "Gere JSON com: titulo (curto, clickbait honesto); "
+        f"cenas (array de {cenas} itens, cada um com FALA de cerca de {por_cena} palavras, "
+        f"somando {lo}-{hi} palavras no total, cerca de 40 segundos narrados, PT-BR, sem emojis; "
+        f"aceito {min_c}-{max_c} cenas se a historia pedir, mantendo o total; "
+        "e prompt_imagem em ingles). "
+        "A historia se passa a noite ou de madrugada: deixe isso claro nas falas. "
         f"Prefixe todo prompt_imagem com: {ESTILO_FIXO}. {PERSONAGENS_FIXOS} "
+        "Todo humano no prompt_imagem e adulto com idade explicita "
+        "(ex: 'a 30-year-old woman', 'a 60-year-old doorman'); nunca child, kid, teen, "
+        "young girl ou young boy. Se o tema citar crianca, conte com um adulto no lugar. "
         "Cada prompt_imagem deve ilustrar o beat da sua FALA (sincronia semantica). "
         "metadados: titulo_post (ate 100 caracteres, com gancho), descricao (2-3 linhas + CTA), "
         "hashtags (5-8, mistura de amplas #terror #mistério e nicho), comentario_fixado "
         "(pergunta curta que gera debate)."
     )
+
+
+def _feedback(dados: dict, erro: AssertionError) -> str:
+    (lo, hi), (min_c, max_c) = CONTRATO.palavras, CONTRATO.cenas
+    cenas = [c for c in dados.get("cenas", []) if isinstance(c, dict)]
+    palavras = sum(len(str(c.get("fala", "")).split()) for c in cenas)
+    _, por_cena = _alvos()
+    return (f"Voce escreveu {palavras} palavras e {len(cenas)} cenas ({erro}). "
+            f"Reescreva mantendo a historia com {lo}-{hi} palavras e {min_c}-{max_c} cenas "
+            f"(cerca de {por_cena} palavras por cena), seguindo todas as regras, "
+            "e responda so o JSON completo.")
 
 
 def _normalizar(dados: dict, tema: str) -> dict:
@@ -73,9 +115,11 @@ def _normalizar(dados: dict, tema: str) -> dict:
     for c in cenas:
         assert c.get("fala") and c.get("prompt_imagem"), "LLM fora do contrato: cena incompleta"
     falas = " ".join(c["fala"] for c in cenas)
-    baixo = falas.lower()
-    for termo in METALINGUAGEM_BANIDA:
-        assert termo not in baixo, f"LLM quebrou imersao: {termo!r} na narracao"
+    textos = {"falas": _sem_acento(falas),
+              "tudo": _sem_acento(falas + " " + " ".join(c["prompt_imagem"] for c in cenas))}
+    for regra, (onde, padrao) in PROIBIDOS.items():
+        achado = re.search(padrao, textos[onde])
+        assert not achado, f"LLM quebrou regra ({regra}): {achado.group(0)!r}"
     dados["narracao"] = re.sub(r"\s+", " ", falas).strip()  # fonte unica da verdade
     meta = dados.get("metadados") or {}
     meta.setdefault("titulo_post", dados.get("titulo", tema)[:100])
@@ -129,27 +173,36 @@ def gerar_roteiro(tema: str, dry_run: bool = False) -> dict:
         raise RuntimeError("META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark")
     base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
     model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
+    mensagens = [{"role": "system", "content": SYSTEM},
+                 {"role": "user", "content": _prompt_usuario(tema)}]
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
-            return _chamar_llm(base, model, chave, tema)
-        except Exception as e:  # JSON truncado/invalido: transiente, tenta de novo
+            texto = _chamar_llm(base, model, chave, mensagens)
+            dados = _extrair_json(texto)
+        except Exception as e:  # rede ou JSON truncado/invalido: transiente, tenta de novo
             ultimo_erro = e
             print(f"LLM tentativa {tentativa + 1} falhou "
                   f"({type(e).__name__}), repetindo...", flush=True)
+            continue
+        try:
+            return _normalizar(dados, tema)
+        except AssertionError as e:  # fora do contrato: devolve o erro medido na conversa
+            ultimo_erro = e
+            print(f"LLM tentativa {tentativa + 1} fora do contrato ({e}), pedindo reescrita...",
+                  flush=True)
+            mensagens = mensagens + [{"role": "assistant", "content": texto},
+                                     {"role": "user", "content": _feedback(dados, e)}]
     raise RuntimeError(f"Muse Spark falhou 3x: {ultimo_erro}")
 
 
-def _chamar_llm(base: str, model: str, chave: str, tema: str) -> dict:
+def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str:
     r = requests.post(
         f"{base}/chat/completions",
         headers={"Authorization": f"Bearer {chave}"},
         json={
             "model": model,
-            "messages": [
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": _prompt_usuario(tema)},
-            ],
+            "messages": mensagens,
             "temperature": 0.9,
             "max_tokens": 4000,
             "reasoning_effort": "minimal",  # raciocinio sempre ligado; minimal economiza ~75%
@@ -164,4 +217,4 @@ def _chamar_llm(base: str, model: str, chave: str, tema: str) -> dict:
             f"Muse Spark sem conteudo (finish={corpo['choices'][0].get('finish_reason')}, "
             f"usage={corpo.get('usage')})"
         )
-    return _normalizar(_extrair_json(texto), tema)
+    return texto
