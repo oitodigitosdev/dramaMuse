@@ -1,0 +1,324 @@
+{
+  "id": "S01",
+  "titulo": "The Night Road Tapes",
+  "status": "rascunho_para_aprovacao",
+  "arco": "The narrator collects recorded testimonies (cassette tapes, radio logs, diaries) from people across Brazil, one legend per episode. Recurring figures (Dona Benedita, a benzedeira from Minas Gerais; Zé Arlindo, a long-haul trucker) keep crossing his path. From episode 15 the tapes start arriving with no sender; a whistle (Matinta Perera) creeps into the background of the recordings; the season ends when the narrator's own voice appears on the last tape. Each episode is a complete story with its own twist; the arc lives only in small callbacks (continuidade), so any episode works alone.",
+  "regras": {
+    "estruturas_mvp": [
+      "first_person_confession",
+      "found_diary",
+      "rule_list",
+      "interview",
+      "radio_transcript"
+    ],
+    "criatura_nao_repete_nos_ultimos": 2,
+    "estrutura_nao_repete_nos_ultimos": 3,
+    "local_nao_repete_nos_ultimos": 5,
+    "max_por_criatura_em_30": 6,
+    "max_por_estrutura_em_30": 6,
+    "tipo_twist_e_desfecho": "escolhidos no roteiro sob a memória SQLite (P2), não fixados aqui",
+    "datas": "sem anos explícitos na narração (P12); 'in the seventies' é permitido só como memória vaga"
+  },
+  "episodios": [
+    {
+      "n": 1,
+      "id": "S01E01",
+      "criatura": "matinta_perera",
+      "estrutura": "first_person_confession",
+      "local": "Belém, Pará (Ver-o-Peso market at closing time)",
+      "premissa": "A night-shift fish porter hears a whistle over the empty market and, as his grandmother taught him, promises tobacco 'tomorrow'. Tomorrow an old woman comes to collect.",
+      "continuidade": "motivo:assobio; objeto:gravador (first tape arrives)",
+      "status": "pendente"
+    },
+    {
+      "n": 2,
+      "id": "S01E02",
+      "criatura": "saci",
+      "estrutura": "found_diary",
+      "local": "Vale do Paraíba, São Paulo (old coffee farm near Taubaté)",
+      "premissa": "A caretaker's notebook logs small thefts and knotted horse manes on an abandoned coffee farm, until a whirlwind crosses the yard at the same hour every night.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 3,
+      "id": "S01E03",
+      "criatura": "corpo_seco",
+      "estrutura": "rule_list",
+      "local": "Serra do Corpo-Seco, Ituiutaba, Minas Gerais",
+      "premissa": "Rules left taped inside a rented cabin: never answer a knock after midnight, never bury anything near the old fig tree, never say the dead man's name.",
+      "continuidade": "personagem:dona_benedita (first mention)",
+      "status": "pendente"
+    },
+    {
+      "n": 4,
+      "id": "S01E04",
+      "criatura": "iara",
+      "estrutura": "interview",
+      "local": "Rio Tapajós, near Alter do Chão, Pará",
+      "premissa": "A river pilot recorded on tape explains why he steers his boat far from one sandbank, and why his brother never came back from it.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 5,
+      "id": "S01E05",
+      "criatura": "boitata",
+      "estrutura": "radio_transcript",
+      "local": "Pampa near Santana do Livramento, Rio Grande do Sul",
+      "premissa": "Transcript of a trucker's CB radio calls on a flat, empty highway: a light keeps pace with him in the grass, too low for a plane and too bright for a lantern.",
+      "continuidade": "personagem:ze_arlindo (first appearance)",
+      "status": "pendente"
+    },
+    {
+      "n": 6,
+      "id": "S01E06",
+      "criatura": "curupira",
+      "estrutura": "found_diary",
+      "local": "Ilha do Marajó, Pará",
+      "premissa": "A poacher's field diary: every trail he marks the night before points back to his own camp at dawn, and the footprints around it face the wrong way.",
+      "continuidade": "motivo:pegadas_viradas",
+      "status": "pendente"
+    },
+    {
+      "n": 7,
+      "id": "S01E07",
+      "criatura": "pisadeira",
+      "estrutura": "first_person_confession",
+      "local": "Serra da Mantiqueira, Minas Gerais (guesthouse)",
+      "premissa": "A guest who ate too much at a farmhouse dinner wakes unable to move, with long nails tapping on the roof tiles above her.",
+      "continuidade": "personagem:dona_benedita (her guesthouse)",
+      "status": "pendente"
+    },
+    {
+      "n": 8,
+      "id": "S01E08",
+      "criatura": "mapinguari",
+      "estrutura": "interview",
+      "local": "Rio Juruá, Acre",
+      "premissa": "A retired rubber tapper describes the smell that emptied the forest of birds one afternoon decades ago, and the tree trunk torn open at head height.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 9,
+      "id": "S01E09",
+      "criatura": "mula_sem_cabeca",
+      "estrutura": "rule_list",
+      "local": "Chapada Diamantina, Bahia (village crossroads)",
+      "premissa": "The rules a village gives to newcomers on Thursday nights: close the shutters, hide your nails and teeth, and never look at what gallops past spitting fire.",
+      "continuidade": "motivo:sexta_feira_noite",
+      "status": "pendente"
+    },
+    {
+      "n": 10,
+      "id": "S01E10",
+      "criatura": "boto",
+      "estrutura": "radio_transcript",
+      "local": "Parintins, Amazonas (after the festival)",
+      "premissa": "A community-radio call-in show at 2 a.m.: three callers describe the same well-dressed stranger in a white hat who danced with their sisters and wives and then walked into the river.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 11,
+      "id": "S01E11",
+      "criatura": "lobisomem",
+      "estrutura": "first_person_confession",
+      "local": "Vale do Jequitinhonha, Minas Gerais",
+      "premissa": "A man confesses what his godfather made him promise: on certain Friday nights he must not open the corral gate, no matter who calls his name.",
+      "continuidade": "personagem:ze_arlindo (delivers the tape)",
+      "status": "pendente"
+    },
+    {
+      "n": 12,
+      "id": "S01E12",
+      "criatura": "capelobo",
+      "estrutura": "found_diary",
+      "local": "Interior of Maranhão, near the Pará border",
+      "premissa": "A surveyor's diary from a logging road: the anteater tracks grow larger each night, and the camp dogs stop barking all at once.",
+      "continuidade": "motivo:assobio (heard on the recording)",
+      "status": "pendente"
+    },
+    {
+      "n": 13,
+      "id": "S01E13",
+      "criatura": "matinta_perera",
+      "estrutura": "interview",
+      "local": "Soure, Ilha do Marajó, Pará",
+      "premissa": "An elderly fisherwoman explains, calmly, who inherits the whistle when the old one dies, and why she refuses anything handed to her by a dying neighbor.",
+      "continuidade": "motivo:assobio; personagem:dona_benedita (sends a warning)",
+      "status": "pendente"
+    },
+    {
+      "n": 14,
+      "id": "S01E14",
+      "criatura": "saci",
+      "estrutura": "radio_transcript",
+      "local": "Serra da Canastra, Minas Gerais (cheese farm)",
+      "premissa": "A farm's walkie-talkie log during a power cut: cheese wheels rolled across the floor, a red cap found on the fence post, and laughter answering from the pasture.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 15,
+      "id": "S01E15",
+      "criatura": "corpo_seco",
+      "estrutura": "first_person_confession",
+      "local": "Old cemetery road outside Ouro Preto, Minas Gerais",
+      "premissa": "A gravedigger explains why one grave has been dug three times and why the earth keeps pushing its tenant back up.",
+      "continuidade": "virada_de_arco: first tape with no sender",
+      "status": "pendente"
+    },
+    {
+      "n": 16,
+      "id": "S01E16",
+      "criatura": "curupira",
+      "estrutura": "rule_list",
+      "local": "Serra do Mar, Paraná (Graciosa road)",
+      "premissa": "Rules a hiking guide gives before the trail: carry tobacco, never hunt, and if you find yourself back at the same fallen tree, tie a vine knot and do not look for its end.",
+      "continuidade": "motivo:pegadas_viradas",
+      "status": "pendente"
+    },
+    {
+      "n": 17,
+      "id": "S01E17",
+      "criatura": "iara",
+      "estrutura": "found_diary",
+      "local": "Rio Negro, near Novo Airão, Amazonas",
+      "premissa": "A biologist's diary on a research boat: a woman's song under the hull every night, and a crewman who starts sleeping on the deck to hear it better.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 18,
+      "id": "S01E18",
+      "criatura": "boitata",
+      "estrutura": "interview",
+      "local": "Coastal forest of São Vicente, São Paulo",
+      "premissa": "A fisherman recalls a burning snake-shaped light over the mangrove, and why the old people there call it by a name older than the town.",
+      "continuidade": "folklore:anchieta_1560 (contexto, sem citar trecho)",
+      "status": "pendente"
+    },
+    {
+      "n": 19,
+      "id": "S01E19",
+      "criatura": "mapinguari",
+      "estrutura": "radio_transcript",
+      "local": "BR-364 highway, Rondônia",
+      "premissa": "Night-shift radio between two logging trucks: one driver stops for something blocking the road, and the other hears a roar and a smell come through the static.",
+      "continuidade": "personagem:ze_arlindo",
+      "status": "pendente"
+    },
+    {
+      "n": 20,
+      "id": "S01E20",
+      "criatura": "pisadeira",
+      "estrutura": "rule_list",
+      "local": "Interior of São Paulo (Campinas region, old farmhouse)",
+      "premissa": "House rules written by a grandmother for her grown grandchildren: never sleep on your back after supper, keep scissors under the pillow, and never answer the laugh on the roof.",
+      "continuidade": "personagem:dona_benedita (the grandmother's friend)",
+      "status": "pendente"
+    },
+    {
+      "n": 21,
+      "id": "S01E21",
+      "criatura": "lobisomem",
+      "estrutura": "found_diary",
+      "local": "Sertão do Seridó, Rio Grande do Norte",
+      "premissa": "A veterinarian's notes on dead goats found on Friday mornings, each with the same bite, and the pale neighbor who always has a fresh cut on his hand.",
+      "continuidade": "motivo:sexta_feira_noite",
+      "status": "pendente"
+    },
+    {
+      "n": 22,
+      "id": "S01E22",
+      "criatura": "capelobo",
+      "estrutura": "interview",
+      "local": "Rio Tocantins, near Imperatriz, Maranhão",
+      "premissa": "A ferry operator describes the one crossing he refuses to make after dark, and the passenger who insisted.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 23,
+      "id": "S01E23",
+      "criatura": "boto",
+      "estrutura": "first_person_confession",
+      "local": "Santarém, Pará (riverside bar)",
+      "premissa": "A bartender admits she served the same stranger for three nights; he never took off his hat, and the river rose to the door each time he left.",
+      "continuidade": "motivo:chapeu_branco",
+      "status": "pendente"
+    },
+    {
+      "n": 24,
+      "id": "S01E24",
+      "criatura": "saci",
+      "estrutura": "rule_list",
+      "local": "Taubaté, São Paulo (Vale do Paraíba)",
+      "premissa": "The rules Dona Benedita, an old folk-healer (benzedeira), dictates on tape for trapping a Saci in a bottle, and the one rule she broke with the bottle she keeps corked and hidden.",
+      "continuidade": "personagem:dona_benedita (interviewed at last)",
+      "status": "pendente"
+    },
+    {
+      "n": 25,
+      "id": "S01E25",
+      "criatura": "mula_sem_cabeca",
+      "estrutura": "found_diary",
+      "local": "Interior of Goiás, near Pirenópolis",
+      "premissa": "A sacristan's notebook records hoofprints scorched into the churchyard stones after a secret wedding, and the priest who left town the next morning.",
+      "continuidade": "motivo:sexta_feira_noite",
+      "status": "pendente"
+    },
+    {
+      "n": 26,
+      "id": "S01E26",
+      "criatura": "corpo_seco",
+      "estrutura": "radio_transcript",
+      "local": "Sul de Minas Gerais (rural road near Pouso Alegre)",
+      "premissa": "Emergency-channel transcript: a driver reports a dry, grey man standing in the headlights, and the dispatcher recognizes the description from an old file.",
+      "continuidade": "objeto:gravador",
+      "status": "pendente"
+    },
+    {
+      "n": 27,
+      "id": "S01E27",
+      "criatura": "mapinguari",
+      "estrutura": "first_person_confession",
+      "local": "Rio Madeira, near Humaitá, Amazonas",
+      "premissa": "A cryptid hunter confesses he came to prove a ground sloth survives, and explains what he actually recorded on his last night in the forest.",
+      "continuidade": "folklore:hipotese_oren (tratada como controversa)",
+      "status": "pendente"
+    },
+    {
+      "n": 28,
+      "id": "S01E28",
+      "criatura": "matinta_perera",
+      "estrutura": "rule_list",
+      "local": "Abaetetuba, Pará",
+      "premissa": "The rules the narrator himself writes down after the whistle starts on his own recordings: coffee and tobacco by the window, and never say 'come tomorrow' to the dark.",
+      "continuidade": "virada_de_arco: whistle reaches the narrator",
+      "status": "pendente"
+    },
+    {
+      "n": 29,
+      "id": "S01E29",
+      "criatura": "curupira",
+      "estrutura": "interview",
+      "local": "Rio Tapajós, Pará (forest community)",
+      "premissa": "A forest-community elder, interviewed respectfully, explains the guardian's rules and asks the narrator which of them he has already broken.",
+      "continuidade": "personagem:dona_benedita; motivo:pegadas_viradas",
+      "status": "pendente"
+    },
+    {
+      "n": 30,
+      "id": "S01E30",
+      "criatura": "boitata",
+      "estrutura": "radio_transcript",
+      "local": "Pampa, Rio Grande do Sul (the same highway as ep. 5)",
+      "premissa": "Transcript of the final recording: Zé Arlindo's voice, then the narrator's own, describing a light in the grass that is now keeping pace with his car.",
+      "continuidade": "finale: personagem:ze_arlindo; objeto:gravador; motivo:assobio",
+      "status": "pendente"
+    }
+  ]
+}
