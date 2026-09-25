@@ -9,7 +9,7 @@ Como assistir: use a skill `assistir-video`. Em resumo:
 1. Baixe com `yt-dlp` para `/root/hermes-work/veredito/<id>/` (vídeo em 480p ou menos + legenda/auto-legenda). `ffmpeg` está em `/usr/bin`.
 2. Primeira opção: `video_analyze` no arquivo local (vai para o modelo de visão auxiliar, Gemini). Arquivo acima de ~45 MB: corte ou reduza com ffmpeg antes.
 3. Se `video_analyze` falhar ou não existir: transcrição (legenda do yt-dlp) + quadros com ffmpeg (1 a cada 10–20 s, e nos minutos que a fala cita) analisados com `vision_analyze`. Nesse caso **diga no veredito** que assistiu por transcrição + quadros, não o vídeo contínuo.
-4. Se não conseguir assistir de jeito nenhum, diga isso claramente. Nunca resuma só pelo título, pela descrição ou por palpite.
+4. Se as ferramentas de imagem falharem e só sobrar a legenda, o veredito sai só pela transcrição e começa dizendo isso. Se não conseguir nem a legenda, diga que não conseguiu assistir. Nunca resuma só pelo título, pela descrição ou por palpite.
 
 Formato da resposta, curto e em pt-BR:
 1) o que o vídeo ensina, em 3 a 5 frases, com minutos;

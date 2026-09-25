@@ -39,6 +39,7 @@ O Jarvis mandou um link de vídeo e a resposta depende do que o vídeo mostra e 
 7. Limpe no fim: `rm -f "$D"/video.mp4 "$D"/menor.mp4` (guarde só legenda e quadros usados, se forem úteis).
 
 ## Pitfalls
+- Estado medido em 25/09/2026 na VPS: `video_analyze` falhou com `400 Invalid input` (o provider `commandcode` do modelo auxiliar não aceita vídeo) e `vision_analyze` falhou com `429` (limite semanal do mesmo provider). Tente assim mesmo (pode ter mudado), mas se os dois falharem, o veredito sai **só pela transcrição** (legenda do yt-dlp com minutos) e a resposta começa com: "Assisti só pela transcrição; não vi a imagem." Sem legenda também: diga que não conseguiu assistir e pare.
 - Link do X: `yt-dlp` baixa vídeo de post público na maioria dos casos. Se pedir login ou falhar, diga que não conseguiu abrir; não faça login em conta nenhuma nem peça senha ou token.
 - `video_analyze` tem limite de ~50 MB em base64 (arquivo ~37 MB). Reduza antes.
 - Vídeo privado/removido: diga isso. Nunca preencha com o título ou a descrição.

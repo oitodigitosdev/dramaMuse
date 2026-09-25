@@ -32,6 +32,16 @@ ligados pela mesma continuidade (segundo-cerebro + `docs/HANDOFF.md`).
   `compartilhado`, `projetos`, `pesquisa`, `conteudo-social`, `docs-tecnicos` que todos leem/escrevem
   ([Memory Providers](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory-providers)).
 
+## Teste feito em 25/09/2026 (VPS)
+
+- Os 3 bots, rodados com `hermes -p <bot> chat -Q --oneshot -q "Resuma o estado do dramaMuse..."` a partir de `/root/hermes-work/dramaMuse`, leram
+  `segundo-cerebro/README.md`, `perfil/jarvis.md`, a própria página em `bots/`, `projetos/dramamuse.md`, o diário do dia, `AGENTS.md` e `docs/HANDOFF.md`, e resumiram o estado certo
+  (produção em `65766cb`, main `4fdf8d6`, PR 3 aberto, migração pendente).
+- Veredito e vídeo: `video_analyze` deu `400 Invalid input` (o provider `commandcode` do modelo auxiliar `google/gemini-3.8-flash` não aceita vídeo) e
+  `vision_analyze` deu `429` (limite semanal do mesmo provider, o mesmo que trava a extração do supermemory). Hoje o Veredito **não vê imagem nem vídeo** na VPS:
+  assiste só pela transcrição (yt-dlp) e mede áudio/quadros com ffmpeg. Para voltar a ver: apontar `auxiliary.vision` do profile `veredito` para um provider que aceite
+  vídeo (ex.: Gemini direto com chave própria) — decisão e chave do Jarvis.
+
 ## Como chamar
 
 - VPS, terminal: `hermes -p veredito chat` (ou o alias `veredito chat`). Uma pergunta só: `hermes -p veredito chat -Q --oneshot -q "..."`.
