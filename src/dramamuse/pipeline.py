@@ -143,7 +143,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str = tts.VOZ_PADRAO,
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha)
     cred = musica.credito(trilha)
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
-        json.dump({"imagens": origens, "humor": humor,
+        json.dump({"perfil": CONTRATO.nome, "imagens": origens, "humor": humor,
                    "trilha": os.path.basename(trilha) if trilha else None,
                    "credito": cred.splitlines()[0] if cred else None,
                    "ritmo": f"{narracao['ritmo']:+d}%",

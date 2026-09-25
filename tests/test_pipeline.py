@@ -17,6 +17,8 @@ def test_pipeline_dryrun(tmp_path):
     from dramamuse.verificar import verificar
     rel = verificar(res[0]["pasta"])
     assert rel["ok"] is False
+    assert rel["perfil"] == "pt_40s"
+    assert pipeline.ler_manifesto(res[0]["pasta"])["perfil"] == "pt_40s"
     assert "imagens: cena-01 placeholder, cena-02 placeholder, cena-03 placeholder, " \
            "cena-04 placeholder, cena-05 placeholder, cena-06 placeholder " \
            "(esperado todas minimax)" in rel["motivos"]

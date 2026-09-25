@@ -1,4 +1,5 @@
 """--verificar contra midia real gerada com ffmpeg (nada de ffprobe mockado)."""
+import glob
 import json
 import os
 import shutil
@@ -15,20 +16,26 @@ CENAS = 6
 CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)"
 
 
-def _episodio(pasta, dur=40.0, trilha=True, legenda=True):
+MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
+
+
+def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=18, shots=None):
     """Episodio sintetico: voz em rajadas com pausa de 0,9s no fim de cada cena,
-    trilha como ruido baixo continuo, karaoke real via subs.escrever_ass."""
+    trilha como ruido baixo continuo, karaoke real via subs.escrever_ass.
+    Com `shots`, e um episodio en_folclore: shot-NN.png e shots no manifesto."""
+    CENAS = cenas
     os.makedirs(pasta, exist_ok=True)
     cena_s = dur / CENAS
-    falas = [" ".join(["palavra"] * 18) + "." for _ in range(CENAS)]
+    falas = [" ".join(["palavra"] * palavras) + "." for _ in range(CENAS)]
     roteiro = {"titulo": "t", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas],
                "metadados": {"titulo_post": "O porteiro abriu a caixa (voce abriria?)"}}
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
         json.dump(roteiro, f)
     frases = []
-    for i in range(CENAS):
-        png = os.path.join(pasta, f"cena-{i + 1:02d}.png")
+    for i in range(shots or CENAS):
+        png = os.path.join(pasta, f"{'shot' if shots else 'cena'}-{i + 1:02d}.png")
         Image.new("RGB", (720, 1280), (20, 30, 40)).save(png)
+    for i in range(CENAS):
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
                         f"sine=f=220:d={cena_s:.3f}", os.path.join(pasta, f"fala-{i + 1:02d}.mp3")],
                        check=True)
@@ -55,10 +62,16 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True):
                     os.path.join(pasta, "short.mp4")], check=True)
     with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
         f.write(f"# titulo\n\ndescricao\n\n🎵 {CREDITO}\n" if trilha else "# titulo\n")
+    manifesto = {"perfil": "en_folclore" if shots else "pt_40s",
+                 "imagens": ["minimax"] * (shots or CENAS), "humor": "noturno_neutro",
+                 "trilha": "inner-sanctum.mp3" if trilha else None,
+                 "credito": CREDITO if trilha else None}
+    if shots:
+        manifesto["shots"] = [{"duracao_s": round(dur / shots, 2), "movimento": MOVIMENTOS[i % 5]}
+                              for i in range(shots)]
+        manifesto["duracoes_cenas"] = [cena_s] * CENAS
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
-        json.dump({"imagens": ["minimax"] * CENAS, "humor": "noturno_neutro",
-                   "trilha": "inner-sanctum.mp3" if trilha else None,
-                   "credito": CREDITO if trilha else None}, f)
+        json.dump(manifesto, f)
     return str(pasta)
 
 
@@ -121,3 +134,82 @@ def test_episodio_antigo_sem_manifesto_usa_pixels(copia_boa):
     minimax._placeholder("x", os.path.join(copia_boa, "cena-05.png"))
     rel = verificar(copia_boa)
     assert rel["motivos"] == ["imagens: cena-05 placeholder (esperado todas minimax)"]
+
+
+def _manifesto(pasta, **mudancas):
+    caminho = os.path.join(pasta, "manifesto.json")
+    with open(caminho, encoding="utf-8") as f:
+        manifesto = json.load(f)
+    manifesto.update(mudancas)
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(manifesto, f)
+    return manifesto
+
+
+def test_episodio_pt_com_perfil_no_manifesto_ignora_o_perfil_ativo(copia_boa, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    rel = verificar(copia_boa)
+    assert rel["ok"] is True and rel["perfil"] == "pt_40s"
+
+
+def test_episodio_antigo_sem_perfil_usa_o_perfil_ativo(copia_boa, monkeypatch):
+    manifesto = _manifesto(copia_boa)
+    del manifesto["perfil"]
+    with open(os.path.join(copia_boa, "manifesto.json"), "w", encoding="utf-8") as f:
+        json.dump(manifesto, f)
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    rel = verificar(copia_boa)
+    assert rel["perfil"] == "en_folclore"
+    assert "duracao: 40.0s (esperado 61 a 95s)" in rel["motivos"]
+
+
+# 75s em 18 shots (media 4,2s): 14 shots dariam media 5,4s, acima do teto de 4,5s
+@pytest.fixture(scope="module")
+def episodio_en(tmp_path_factory):
+    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=75.0, cenas=7, palavras=27, shots=18)
+
+
+@pytest.fixture
+def copia_en(episodio_en, tmp_path):
+    return shutil.copytree(episodio_en, tmp_path / "ep")
+
+
+def test_episodio_en_de_75s_com_18_shots_aprovado(copia_en, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    rel = verificar(copia_en)
+    assert rel["motivos"] == []
+    assert rel["perfil"] == "en_folclore"
+    assert {c["nome"] for c in rel["checagens"]} >= {
+        "shots", "shots_manifesto", "shot_duracao", "shot_medio", "movimentos"}
+
+
+def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
+    for mp3 in glob.glob(os.path.join(copia_en, "fala-*.mp3")):
+        os.remove(mp3)
+    assert verificar(copia_en)["motivos"] == []
+    _manifesto(copia_en, duracoes_cenas=[])
+    assert verificar(copia_en)["motivos"] == [
+        "arquivos: 0 duracoes de cena, 7 cenas (esperado uma duracao de fala por cena)"]
+
+
+def test_episodio_en_de_58s_reprova(tmp_path):
+    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=7, palavras=27, shots=14))
+    assert rel["motivos"] == ["duracao: 58.0s (esperado 61 a 95s)"]
+
+
+def test_shot_de_7s_reprova(copia_en):
+    shots = _manifesto(copia_en)["shots"]
+    shots[3]["duracao_s"] = 7.0
+    _manifesto(copia_en, shots=shots)
+    assert verificar(copia_en)["motivos"] == ["shot_duracao: 4.2-7.0s (esperado 1.8 a 6s)"]
+
+
+def test_poucos_shots_longos_e_movimento_repetido_reprovam(copia_en):
+    for i in range(13, 19):
+        os.remove(os.path.join(copia_en, f"shot-{i:02d}.png"))
+    _manifesto(copia_en, imagens=["minimax"] * 12,
+               shots=[{"duracao_s": 5.0, "movimento": m}
+                      for m in ["pan_down", "pan_down"] + MOVIMENTOS * 2])
+    assert verificar(copia_en)["motivos"] == [
+        "shot_medio: 5.0s (esperado 0 a 4.5s)",
+        "movimentos: 6 distintos, 1 repetidos em seguida (esperado >= 4 distintos, nunca 2x seguidas)"]
