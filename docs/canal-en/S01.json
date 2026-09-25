@@ -1,7 +1,8 @@
 {
   "id": "S01",
   "titulo": "The Night Road Tapes",
-  "status": "rascunho_para_aprovacao",
+  "status": "aprovado",
+  "aprovado_em": "2026-09-25",
   "arco": "The narrator collects recorded testimonies (cassette tapes, radio logs, diaries) from people across Brazil, one legend per episode. Recurring figures (Dona Benedita, a benzedeira from Minas Gerais; Zé Arlindo, a long-haul trucker) keep crossing his path. From episode 15 the tapes start arriving with no sender; a whistle (Matinta Perera) creeps into the background of the recordings; the season ends when the narrator's own voice appears on the last tape. Each episode is a complete story with its own twist; the arc lives only in small callbacks (continuidade), so any episode works alone.",
   "regras": {
     "estruturas_mvp": [

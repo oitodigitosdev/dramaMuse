@@ -1,4 +1,6 @@
-# Identidade EN do canal (rascunho para aprovação do Jarvis)
+# Identidade EN do canal
+
+**Aprovado pelo Jarvis em 25/09/2026: nome "The Brazilian Night" (@thebraziliannight).**
 
 25/09/2026. Vale para as mesmas contas atuais (YouTube, Instagram, TikTok), convertidas para inglês (spec v2.3 §3.7).
 
