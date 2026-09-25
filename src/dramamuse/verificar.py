@@ -5,8 +5,8 @@ short.mp4 verificado, exigido pelo publicar) e `prova.jpg` (1 quadro por cena
 com a fala). Tudo e medido no artefato real com ffprobe/ffmpeg; o
 `manifesto.json` do pipeline diz a origem das imagens e da trilha, e episodios
 antigos sem manifesto caem em heuristicas de pixel/silencio. O perfil vem do
-manifesto (episodios antigos: DRAMAMUSE_PERFIL, padrao pt_40s). Perfis com shots
-leem `shot-NN.png` e, do manifesto, `shots` [{duracao_s, movimento}] e
+manifesto (episodios antigos: DRAMAMUSE_PERFIL, padrao pt_40s). Perfis com tomadas
+leem `imagem-NN.png` e, do manifesto, `tomadas` [{imagem, duracao_s, movimento}] e
 `duracoes_cenas` quando os `fala-*.mp3` ja foram apagados.
 """
 from __future__ import annotations
@@ -156,25 +156,34 @@ def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
             for p in mp3s]
 
 
-def _checar_shots(contrato: Contrato, pngs: list[str], manifesto: dict) -> list[Checagem]:
-    """P8 anti-slide: duracao de cada shot, media e movimentos, lidos do manifesto."""
-    shots = manifesto.get("shots") or []
-    durs = [float(s.get("duracao_s") or 0) for s in shots]
-    movs = [s.get("movimento") for s in shots]
-    lo, hi = contrato.shot_s
-    repetidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
+def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
+    """P7/P8: imagens distintas por conteudo; tomadas com duracao, media e movimento.
+    A mesma imagem pode voltar em outra tomada, mas nunca com o mesmo movimento."""
+    tomadas = manifesto.get("tomadas") or []
+    arquivos = [os.path.join(pasta, str(t.get("imagem"))) for t in tomadas]
+    faltando = sorted({os.path.basename(a) for a in arquivos if not os.path.isfile(a)})
+    hashes = {a: sha256_arquivo(a) for a in set(arquivos) if os.path.isfile(a)}
+    pares = [(hashes.get(a, a), t.get("movimento")) for a, t in zip(arquivos, tomadas)]
+    durs = [float(t.get("duracao_s") or 0) for t in tomadas]
+    movs = [t.get("movimento") for t in tomadas]
+    lo, hi = contrato.tomada_s
+    seguidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
     return [
-        faixa("shots", len(pngs), contrato.shots, casas=0),
-        Checagem("shots_manifesto", len(shots) == len(pngs),
-                 f"{len(shots)} no manifesto, {len(pngs)} png", "um registro por shot-*.png"),
-        Checagem("shot_duracao", bool(durs) and lo <= min(durs) and max(durs) <= hi,
-                 f"{min(durs):.1f}-{max(durs):.1f}s" if durs else "sem shots",
+        faixa("tomadas", len(tomadas), contrato.tomadas, casas=0),
+        Checagem("tomadas_imagens", not faltando, ", ".join(faltando) or "todas presentes",
+                 "imagem de cada tomada presente"),
+        faixa("imagens_distintas", len(set(hashes.values())), contrato.imagens, casas=0),
+        Checagem("imagem_movimento", len(set(pares)) == len(pares),
+                 f"{len(pares) - len(set(pares))} tomadas repetem imagem e movimento",
+                 "mesma imagem so com outro movimento"),
+        Checagem("tomada_duracao", bool(durs) and lo <= min(durs) and max(durs) <= hi,
+                 f"{min(durs):.1f}-{max(durs):.1f}s" if durs else "sem tomadas",
                  f"{lo:g} a {hi:g}s"),
-        faixa("shot_medio", sum(durs) / len(durs) if durs else 0.0,
-              (0.0, contrato.shot_medio_max_s), "s"),
-        Checagem("movimentos", None not in movs and repetidos == 0
+        faixa("tomada_media", sum(durs) / len(durs) if durs else 0.0,
+              (0.0, contrato.tomada_media_max_s), "s"),
+        Checagem("movimentos", None not in movs and seguidos == 0
                  and len(set(movs)) >= contrato.movimentos_distintos_min,
-                 f"{len(set(movs) - {None})} distintos, {repetidos} repetidos em seguida",
+                 f"{len(set(movs) - {None})} distintos, {seguidos} repetidos em seguida",
                  f">= {contrato.movimentos_distintos_min} distintos, nunca 2x seguidas"),
     ]
 
@@ -219,13 +228,13 @@ def verificar(pasta: str) -> dict:
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []
 
     checagens = contrato.checar_roteiro(roteiro)
-    if contrato.shots:
-        pngs = sorted(glob.glob(os.path.join(pasta, "shot-*.png")))
+    if contrato.tomadas:
+        pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))
         checagens += [Checagem("arquivos", n_durs == len(cenas),
                                f"{n_durs} duracoes de cena, {len(cenas)} cenas",
                                "uma duracao de fala por cena"),
-                      *_checar_shots(contrato, pngs, manifesto)]
+                      *_checar_tomadas(contrato, pasta, manifesto)]
     else:
         pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
         mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))

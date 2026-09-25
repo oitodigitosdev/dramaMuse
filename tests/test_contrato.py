@@ -5,14 +5,15 @@ from dramamuse.contrato import CONTRATO, EN_FOLCLORE, PT_40S, perfil, perfil_ati
 
 def test_perfil_pt_continua_o_contrato_de_40s():
     assert CONTRATO is PT_40S
-    assert (PT_40S.cenas, PT_40S.palavras, PT_40S.duracao_s, PT_40S.shots) == (
+    assert (PT_40S.cenas, PT_40S.palavras, PT_40S.duracao_s, PT_40S.tomadas) == (
         (5, 7), (90, 140), (38.0, 42.0), None)
 
 
-def test_perfil_en_folclore_61_a_95s_com_shots_e_sem_rate():
+def test_perfil_en_folclore_61_a_95s_com_tomadas_e_sem_rate():
     assert EN_FOLCLORE.duracao_s == (61.0, 95.0)
-    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras, EN_FOLCLORE.shots) == ((6, 8), (150, 230), (12, 20))
-    assert (EN_FOLCLORE.shot_s, EN_FOLCLORE.shot_medio_max_s) == ((1.8, 6.0), 4.5)
+    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (150, 230))
+    assert (EN_FOLCLORE.tomadas, EN_FOLCLORE.imagens) == ((12, 22), (12, 16))
+    assert (EN_FOLCLORE.tomada_s, EN_FOLCLORE.tomada_media_max_s) == ((1.8, 6.0), 4.5)
     assert EN_FOLCLORE.ajuste_ritmo_max_pct == 0
     assert EN_FOLCLORE.servicos == ("youtube", "instagram", "tiktok")
 

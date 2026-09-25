@@ -49,10 +49,12 @@ class Contrato:
     codecs: str = "h264+aac"
     folga_fim_legenda_s: float = 0.5
     servicos: tuple[str, ...] = ("youtube", "instagram", "tiktok")
-    # sem shots: uma imagem por cena (cena-NN.png); com shots: shot-NN.png + manifesto
-    shots: tuple[int, int] | None = None
-    shot_s: tuple[float, float] = (1.8, 6.0)
-    shot_medio_max_s: float = 4.5
+    # sem tomadas: uma imagem por cena (cena-NN.png). Com tomadas: imagem-NN.png e,
+    # no manifesto, as tomadas; uma imagem pode voltar em outra tomada com outro movimento
+    tomadas: tuple[int, int] | None = None
+    imagens: tuple[int, int] | None = None
+    tomada_s: tuple[float, float] = (1.8, 6.0)
+    tomada_media_max_s: float = 4.5
     movimentos_distintos_min: int = 4
 
     def checar_roteiro(self, roteiro: dict) -> list[Checagem]:
@@ -73,7 +75,7 @@ PT_40S = Contrato()
 # TikTok Creator Rewards exige "over 1 minute": piso de 61s. Gemini nao tem rate.
 EN_FOLCLORE = replace(PT_40S, nome="en_folclore", cenas=(6, 8), palavras=(150, 230),
                       palavras_alvo=190, duracao_s=(61.0, 95.0), duracao_alvo_s=75.0,
-                      ajuste_ritmo_max_pct=0, shots=(12, 20))
+                      ajuste_ritmo_max_pct=0, tomadas=(12, 22), imagens=(12, 16))
 PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE)}
 CONTRATO = PT_40S
 
