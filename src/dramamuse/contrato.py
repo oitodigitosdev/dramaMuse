@@ -1,8 +1,12 @@
-"""Contrato do episodio publicavel: fonte unica dos limites usada pela geracao
-do roteiro (llm, --reaproveitar) e pelo `--verificar` antes de publicar."""
+"""Contrato do episodio publicavel por perfil: fonte unica dos limites usada pela
+geracao do roteiro (llm, --reaproveitar), pelo `--verificar` e pelo publicar.
+
+`CONTRATO` e o perfil PT (a geracao so existe em PT por enquanto); `verificar`
+e `publicar` usam `perfil_ativo()`, escolhido por DRAMAMUSE_PERFIL."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,7 @@ def faixa(nome: str, valor: float, limites: tuple[float, float],
 
 @dataclass(frozen=True)
 class Contrato:
+    nome: str = "pt_40s"
     cenas: tuple[int, int] = (5, 7)
     # so sanidade: quem decide e a duracao medida. O edge-tts fez 2,4-3,2 palavras/s em
     # 19 roteiros reais (set/2026); com o ajuste de ritmo, 90-140 palavras cabem em 40s.
@@ -43,6 +48,14 @@ class Contrato:
     fps: int = 30
     codecs: str = "h264+aac"
     folga_fim_legenda_s: float = 0.5
+    servicos: tuple[str, ...] = ("youtube", "instagram", "tiktok")
+    # sem tomadas: uma imagem por cena (cena-NN.png). Com tomadas: imagem-NN.png e,
+    # no manifesto, as tomadas; uma imagem pode voltar em outra tomada com outro movimento
+    tomadas: tuple[int, int] | None = None
+    imagens: tuple[int, int] | None = None
+    tomada_s: tuple[float, float] = (1.8, 6.0)
+    tomada_media_max_s: float = 4.5
+    movimentos_distintos_min: int = 4
 
     def checar_roteiro(self, roteiro: dict) -> list[Checagem]:
         cenas = roteiro.get("cenas", [])
@@ -58,4 +71,20 @@ class Contrato:
         return [c.motivo for c in self.checar_roteiro(roteiro) if not c.ok]
 
 
-CONTRATO = Contrato()
+PT_40S = Contrato()
+# TikTok Creator Rewards exige "over 1 minute": piso de 61s. Gemini nao tem rate.
+EN_FOLCLORE = replace(PT_40S, nome="en_folclore", cenas=(6, 8), palavras=(150, 230),
+                      palavras_alvo=190, duracao_s=(61.0, 95.0), duracao_alvo_s=75.0,
+                      ajuste_ritmo_max_pct=0, tomadas=(12, 22), imagens=(12, 16))
+PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE)}
+CONTRATO = PT_40S
+
+
+def perfil(nome: str) -> Contrato:
+    if nome not in PERFIS:
+        raise ValueError(f"perfil desconhecido: {nome!r} (validos: {', '.join(PERFIS)})")
+    return PERFIS[nome]
+
+
+def perfil_ativo() -> Contrato:
+    return perfil(os.environ.get("DRAMAMUSE_PERFIL") or PT_40S.nome)

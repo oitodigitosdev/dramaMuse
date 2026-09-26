@@ -1,10 +1,13 @@
-"""`dramamuse --verificar <pasta>`: mede o episodio pronto contra o CONTRATO.
+"""`dramamuse --verificar <pasta>`: mede o episodio pronto contra o contrato do perfil.
 
 Grava `verificacao.json` (ok, checagens com valores medidos e o sha256 do
 short.mp4 verificado, exigido pelo publicar) e `prova.jpg` (1 quadro por cena
 com a fala). Tudo e medido no artefato real com ffprobe/ffmpeg; o
 `manifesto.json` do pipeline diz a origem das imagens e da trilha, e episodios
-antigos sem manifesto caem em heuristicas de pixel/silencio.
+antigos sem manifesto caem em heuristicas de pixel/silencio. O perfil vem do
+manifesto (episodios antigos: DRAMAMUSE_PERFIL, padrao pt_40s). Perfis com tomadas
+leem `imagem-NN.png` e, do manifesto, `tomadas` [{imagem, duracao_s, movimento}] e
+`duracoes_cenas` quando os `fala-*.mp3` ja foram apagados.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from dataclasses import asdict
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
-from .contrato import CONTRATO, Checagem, faixa
+from .contrato import Checagem, Contrato, faixa, perfil, perfil_ativo
 from .pipeline import ler_manifesto
 
 ORIGEM_PUBLICAVEL = "minimax"
@@ -143,16 +146,51 @@ def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
                     else "ausente no post.md", "credito CC-BY no post.md")
 
 
-def _duracoes_falas(pasta: str) -> list[float]:
+def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
+    mp3s = sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")))
+    if not mp3s and manifesto:
+        return list(manifesto.get("duracoes_cenas") or [])
     return [float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                                   "-of", "csv=p=0", p], capture_output=True, text=True,
                                  check=True).stdout)
-            for p in sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")))]
+            for p in mp3s]
+
+
+def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
+    """P7/P8: imagens distintas por conteudo; tomadas com duracao, media e movimento.
+    A mesma imagem pode voltar em outra tomada, mas nunca com o mesmo movimento."""
+    tomadas = manifesto.get("tomadas") or []
+    arquivos = [os.path.join(pasta, str(t.get("imagem"))) for t in tomadas]
+    faltando = sorted({os.path.basename(a) for a in arquivos if not os.path.isfile(a)})
+    hashes = {a: sha256_arquivo(a) for a in set(arquivos) if os.path.isfile(a)}
+    pares = [(hashes.get(a, a), t.get("movimento")) for a, t in zip(arquivos, tomadas)]
+    durs = [float(t.get("duracao_s") or 0) for t in tomadas]
+    movs = [t.get("movimento") for t in tomadas]
+    lo, hi = contrato.tomada_s
+    seguidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
+    return [
+        faixa("tomadas", len(tomadas), contrato.tomadas, casas=0),
+        Checagem("tomadas_imagens", not faltando, ", ".join(faltando) or "todas presentes",
+                 "imagem de cada tomada presente"),
+        faixa("imagens_distintas", len(set(hashes.values())), contrato.imagens, casas=0),
+        Checagem("imagem_movimento", len(set(pares)) == len(pares),
+                 f"{len(pares) - len(set(pares))} tomadas repetem imagem e movimento",
+                 "mesma imagem so com outro movimento"),
+        Checagem("tomada_duracao", bool(durs) and lo <= min(durs) and max(durs) <= hi,
+                 f"{min(durs):.1f}-{max(durs):.1f}s" if durs else "sem tomadas",
+                 f"{lo:g} a {hi:g}s"),
+        faixa("tomada_media", sum(durs) / len(durs) if durs else 0.0,
+              (0.0, contrato.tomada_media_max_s), "s"),
+        Checagem("movimentos", all(isinstance(m, str) and m.strip() for m in movs) and seguidos == 0
+                 and len(set(movs)) >= contrato.movimentos_distintos_min,
+                 f"{len(set(movs) - {None})} distintos, {seguidos} repetidos em seguida",
+                 f">= {contrato.movimentos_distintos_min} distintos, nunca 2x seguidas"),
+    ]
 
 
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
-           motivos: list[str]) -> str:
-    durs = _duracoes_falas(pasta)
+           motivos: list[str], manifesto: dict) -> str:
+    durs = _duracoes_falas(pasta, manifesto)
     if len(durs) != len(cenas):
         durs = [dur / max(1, len(cenas))] * len(cenas)
     tw, th, texto_h, topo = 360, 640, 230, 70
@@ -184,17 +222,26 @@ def verificar(pasta: str) -> dict:
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
     manifesto = ler_manifesto(pasta)
+    contrato = perfil(manifesto["perfil"]) if manifesto.get("perfil") else perfil_ativo()
     cenas = roteiro.get("cenas", [])
-    pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
-    mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
     srt = os.path.join(pasta, "legendas.srt")
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []
 
-    checagens = CONTRATO.checar_roteiro(roteiro) + [
-        Checagem("arquivos", len(pngs) == len(mp3s) == len(cenas),
-                 f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas", "um png e um mp3 por cena"),
-        _checar_imagens(pngs, manifesto),
-    ]
+    checagens = contrato.checar_roteiro(roteiro)
+    if contrato.tomadas:
+        pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
+        n_durs = len(_duracoes_falas(pasta, manifesto))
+        checagens += [Checagem("arquivos", n_durs == len(cenas),
+                               f"{n_durs} duracoes de cena, {len(cenas)} cenas",
+                               "uma duracao de fala por cena"),
+                      *_checar_tomadas(contrato, pasta, manifesto)]
+    else:
+        pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
+        mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
+        checagens.append(Checagem("arquivos", len(pngs) == len(mp3s) == len(cenas),
+                                  f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas",
+                                  "um png e um mp3 por cena"))
+    checagens.append(_checar_imagens(pngs, manifesto))
     dur = 0.0
     if not os.path.exists(mp4):
         checagens.append(Checagem("short.mp4", False, "ausente", "presente"))
@@ -208,26 +255,32 @@ def verificar(pasta: str) -> dict:
         codecs = f"{v.get('codec_name')}+{a.get('codec_name')}"
         trilha = _checar_trilha(mp4, dur, manifesto)
         fim = eventos[-1][1] if eventos else 0.0
+        total_tomadas = sum(float(t.get("duracao_s") or 0)
+                            for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
         checagens += [
-            Checagem("resolucao", (v.get("width"), v.get("height")) == (CONTRATO.largura, CONTRATO.altura),
-                     f"{v.get('width')}x{v.get('height')}", f"{CONTRATO.largura}x{CONTRATO.altura}"),
-            Checagem("fps", fps == CONTRATO.fps, f"{fps:g}", f"{CONTRATO.fps}"),
-            Checagem("codecs", codecs == CONTRATO.codecs, codecs, CONTRATO.codecs),
-            faixa("duracao", dur, CONTRATO.duracao_s, "s"),
-            faixa("loudness", _lufs(mp4), CONTRATO.lufs, " LUFS"),
+            Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
+                     f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),
+            Checagem("fps", fps == contrato.fps, f"{fps:g}", f"{contrato.fps}"),
+            Checagem("codecs", codecs == contrato.codecs, codecs, contrato.codecs),
+            faixa("duracao", dur, contrato.duracao_s, "s"),
+            *([Checagem("tomadas_duracao_total", abs(total_tomadas - dur) <= 0.15,
+                        f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",
+                        "diferenca ate 0.15s")]
+              if contrato.tomadas else []),
+            faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
             _checar_legendas(mp4, eventos),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
-            faixa("fim_legenda", abs(dur - fim), (0.0, CONTRATO.folga_fim_legenda_s), "s", casas=2),
+            faixa("fim_legenda", abs(dur - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2),
         ]
     ok = all(c.ok for c in checagens)
     motivos = [c.motivo for c in checagens if not c.ok]
-    relatorio = {"ok": ok,
+    relatorio = {"ok": ok, "perfil": contrato.nome,
                  "short_sha256": sha256_arquivo(mp4) if os.path.exists(mp4) else None,
                  "checagens": [asdict(c) for c in checagens]}
     with open(os.path.join(pasta, "verificacao.json"), "w", encoding="utf-8") as f:
         json.dump(relatorio, f, ensure_ascii=False, indent=2)
     if os.path.exists(mp4):
-        relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos)
+        relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
     relatorio["motivos"] = motivos
     return relatorio

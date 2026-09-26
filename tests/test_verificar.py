@@ -1,4 +1,5 @@
 """--verificar contra midia real gerada com ffmpeg (nada de ffprobe mockado)."""
+import glob
 import json
 import os
 import shutil
@@ -15,20 +16,35 @@ CENAS = 6
 CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)"
 
 
-def _episodio(pasta, dur=40.0, trilha=True, legenda=True):
+MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
+
+
+def _tomadas(n, imagens, dur):
+    """Tomada i usa a imagem i % imagens e o movimento i % 5: imagem repetida volta
+    com outro movimento e nenhum movimento se repete em seguida."""
+    return [{"imagem": f"imagem-{i % imagens + 1:02d}.png", "duracao_s": round(dur / n, 2),
+             "movimento": MOVIMENTOS[i % 5]} for i in range(n)]
+
+
+def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=18,
+              tomadas=None, imagens=None):
     """Episodio sintetico: voz em rajadas com pausa de 0,9s no fim de cada cena,
-    trilha como ruido baixo continuo, karaoke real via subs.escrever_ass."""
+    trilha como ruido baixo continuo, karaoke real via subs.escrever_ass.
+    Com `tomadas`, e um episodio en_folclore: imagem-NN.png distintas e tomadas
+    no manifesto."""
+    CENAS = cenas
     os.makedirs(pasta, exist_ok=True)
     cena_s = dur / CENAS
-    falas = [" ".join(["palavra"] * 18) + "." for _ in range(CENAS)]
+    falas = [" ".join(["palavra"] * palavras) + "." for _ in range(CENAS)]
     roteiro = {"titulo": "t", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas],
                "metadados": {"titulo_post": "O porteiro abriu a caixa (voce abriria?)"}}
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
         json.dump(roteiro, f)
     frases = []
+    for i in range(imagens or CENAS):
+        png = os.path.join(pasta, f"{'imagem' if tomadas else 'cena'}-{i + 1:02d}.png")
+        Image.new("RGB", (720, 1280), (20, 30, 40 + i)).save(png)
     for i in range(CENAS):
-        png = os.path.join(pasta, f"cena-{i + 1:02d}.png")
-        Image.new("RGB", (720, 1280), (20, 30, 40)).save(png)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
                         f"sine=f=220:d={cena_s:.3f}", os.path.join(pasta, f"fala-{i + 1:02d}.mp3")],
                        check=True)
@@ -55,10 +71,15 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True):
                     os.path.join(pasta, "short.mp4")], check=True)
     with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
         f.write(f"# titulo\n\ndescricao\n\n🎵 {CREDITO}\n" if trilha else "# titulo\n")
+    manifesto = {"perfil": "en_folclore" if tomadas else "pt_40s",
+                 "imagens": ["minimax"] * (imagens or CENAS), "humor": "noturno_neutro",
+                 "trilha": "inner-sanctum.mp3" if trilha else None,
+                 "credito": CREDITO if trilha else None}
+    if tomadas:
+        manifesto["tomadas"] = _tomadas(tomadas, imagens, dur)
+        manifesto["duracoes_cenas"] = [cena_s] * CENAS
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
-        json.dump({"imagens": ["minimax"] * CENAS, "humor": "noturno_neutro",
-                   "trilha": "inner-sanctum.mp3" if trilha else None,
-                   "credito": CREDITO if trilha else None}, f)
+        json.dump(manifesto, f)
     return str(pasta)
 
 
@@ -121,3 +142,129 @@ def test_episodio_antigo_sem_manifesto_usa_pixels(copia_boa):
     minimax._placeholder("x", os.path.join(copia_boa, "cena-05.png"))
     rel = verificar(copia_boa)
     assert rel["motivos"] == ["imagens: cena-05 placeholder (esperado todas minimax)"]
+
+
+def _manifesto(pasta, **mudancas):
+    caminho = os.path.join(pasta, "manifesto.json")
+    with open(caminho, encoding="utf-8") as f:
+        manifesto = json.load(f)
+    manifesto.update(mudancas)
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(manifesto, f)
+    return manifesto
+
+
+def test_episodio_pt_com_perfil_no_manifesto_ignora_o_perfil_ativo(copia_boa, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    rel = verificar(copia_boa)
+    assert rel["ok"] is True and rel["perfil"] == "pt_40s"
+
+
+def test_episodio_antigo_sem_perfil_usa_o_perfil_ativo(copia_boa, monkeypatch):
+    manifesto = _manifesto(copia_boa)
+    del manifesto["perfil"]
+    with open(os.path.join(copia_boa, "manifesto.json"), "w", encoding="utf-8") as f:
+        json.dump(manifesto, f)
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    rel = verificar(copia_boa)
+    assert rel["perfil"] == "en_folclore"
+    assert "duracao: 40.0s (esperado 61 a 95s)" in rel["motivos"]
+
+
+@pytest.fixture(scope="module")
+def episodio_en(tmp_path_factory):
+    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=75.0, cenas=7, palavras=27,
+                     tomadas=17, imagens=14)
+
+
+@pytest.fixture
+def copia_en(episodio_en, tmp_path):
+    return shutil.copytree(episodio_en, tmp_path / "ep")
+
+
+def test_episodio_en_de_75s_com_17_tomadas_e_14_imagens_aprovado(copia_en, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    rel = verificar(copia_en)
+    assert rel["motivos"] == []
+    assert rel["perfil"] == "en_folclore"
+    valores = {c["nome"]: c["valor"] for c in rel["checagens"]}
+    assert (valores["tomadas"], valores["imagens_distintas"]) == ("17", "14")
+
+
+def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
+    for mp3 in glob.glob(os.path.join(copia_en, "fala-*.mp3")):
+        os.remove(mp3)
+    assert verificar(copia_en)["motivos"] == []
+    _manifesto(copia_en, duracoes_cenas=[])
+    assert verificar(copia_en)["motivos"] == [
+        "arquivos: 0 duracoes de cena, 7 cenas (esperado uma duracao de fala por cena)"]
+
+
+def test_episodio_en_de_58s_reprova(tmp_path):
+    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=7, palavras=27,
+                              tomadas=17, imagens=14))
+    assert rel["motivos"] == ["duracao: 58.0s (esperado 61 a 95s)"]
+
+
+def test_11_imagens_distintas_reprova_mesmo_com_14_arquivos(copia_en):
+    for i in (12, 13, 14):  # mesmo conteudo das imagens 1-3: o hash conta 11
+        shutil.copyfile(os.path.join(copia_en, f"imagem-{i - 11:02d}.png"),
+                        os.path.join(copia_en, f"imagem-{i:02d}.png"))
+    assert verificar(copia_en)["motivos"] == ["imagens_distintas: 11 (esperado 12 a 16)"]
+
+
+def test_mesma_imagem_com_mesmo_movimento_reprova(copia_en):
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[16]["movimento"] = tomadas[2]["movimento"]  # imagem-03 de novo em zoom_out
+    _manifesto(copia_en, tomadas=tomadas)
+    assert verificar(copia_en)["motivos"] == [
+        "imagem_movimento: 1 tomadas repetem imagem e movimento "
+        "(esperado mesma imagem so com outro movimento)"]
+
+
+def test_23_tomadas_reprova(copia_en):
+    _manifesto(copia_en, tomadas=_tomadas(23, 14, 75.0))
+    assert verificar(copia_en)["motivos"] == ["tomadas: 23 (esperado 12 a 22)"]
+
+
+def test_tomada_de_7s_reprova(copia_en):
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[3]["duracao_s"], tomadas[4]["duracao_s"] = 7.0, 1.9  # media continua 4,4s
+    _manifesto(copia_en, tomadas=tomadas)
+    assert verificar(copia_en)["motivos"] == ["tomada_duracao: 1.9-7.0s (esperado 1.8 a 6s)"]
+
+
+def test_media_alta_e_movimento_seguido_reprovam(copia_en):
+    tomadas = _tomadas(15, 14, 75.0)
+    tomadas[1]["movimento"] = tomadas[0]["movimento"]
+    _manifesto(copia_en, tomadas=tomadas)
+    assert verificar(copia_en)["motivos"] == [
+        "tomada_media: 5.0s (esperado 0 a 4.5s)",
+        "movimentos: 5 distintos, 1 repetidos em seguida (esperado >= 4 distintos, nunca 2x seguidas)"]
+
+
+def test_imagem_da_tomada_ausente_reprova(copia_en):
+    os.remove(os.path.join(copia_en, "imagem-05.png"))
+    motivos = verificar(copia_en)["motivos"]
+    assert "tomadas_imagens: imagem-05.png (esperado imagem de cada tomada presente)" in motivos
+
+
+@pytest.mark.parametrize("movimento", ["", "  "])
+def test_movimento_vazio_reprova(copia_en, movimento):
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[0]["movimento"] = movimento
+    _manifesto(copia_en, tomadas=tomadas)
+    rel = verificar(copia_en)
+    assert rel["ok"] is False
+    assert any(c["nome"] == "movimentos" and c["ok"] is False for c in rel["checagens"])
+
+
+@pytest.mark.parametrize("delta", [-0.5, 0.5])
+def test_soma_das_tomadas_diverge_do_video_reprova(copia_en, delta):
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[0]["duracao_s"] += delta
+    _manifesto(copia_en, tomadas=tomadas)
+    rel = verificar(copia_en)
+    assert rel["ok"] is False
+    assert any(c["nome"] == "tomadas_duracao_total" and c["ok"] is False
+               for c in rel["checagens"])
