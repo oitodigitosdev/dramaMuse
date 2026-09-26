@@ -81,9 +81,12 @@ Janela proibida para qualquer coisa na VPS de produção: **20h20–21h10 BRT** 
 
 ## VPS (só leitura sem ok)
 
-- Host `69.62.93.146` (root). Produção **hoje**: `/projetos/dramaMuse` (checkout de dev + dados juntos),
-  cron `30 23 * * *` UTC = 20h30 BRT.
-- Depois da migração (ainda não feita): código em `/projetos/dramaMuse-prod`, dados em `/projetos/dramaMuse-dados`.
+- Host `69.62.93.146` (root). Produção **hoje** (migração feita em 25/09/2026 ~21h30 BRT):
+  código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
+  `/projetos/dramaMuse-dados`, cron `30 23 * * *` UTC = 20h30 BRT com
+  `DRAMAMUSE_DADOS=/projetos/dramaMuse-dados`, publica PT às 21h com `--verificar` antes do Buffer.
+- Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
+  `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
 - Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.
 
 ## Continuidade (todo agente, toda tarefa)
