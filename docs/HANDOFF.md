@@ -15,7 +15,7 @@ Faça `git pull --ff-only` no segundo cérebro, leia `README.md`, `index.md`, `p
 | `main` | `4fdf8d6`, PRs #1 (verificação 38–42 s) e #2 (checkout de produção) mergeados. Na migração, 69 testes passaram na produção; episódio antigo de 33,2 s e dry-run com placeholders reprovaram como esperado. Não são medições desta revisão. |
 | PR #3 | `feat/perfil-en-folclore`, aberto, sem merge. Perfis e Buffer por ID em revisão; não usar como código de produção. Na revisão de 26/09, foram apontadas duplicação de posts por serviço e lacunas em movimento/duração das tomadas; conferir correções e testes antes de merge. |
 | PR #4 | `docs/handoff-agentes`, aberto, sem merge. Versão da spec e `docs/canal-en/` no PR; identidade "The Brazilian Night", bíblia e S01 "The Night Road Tapes" (30 episódios) aprovadas pelo Jarvis em 25/09. Fontes ⚠️ da bíblia ainda não conferidas: não publicar com elas. |
-| Preview Telegram | Bot `@Jarviscoelhobot` criado, token no `.env` de dados; `TELEGRAM_PREVIEW_CHAT_ID` vazio. Aguardando Jarvis mandar `/start` de novo. Nomes corretos: `TELEGRAM_PREVIEW_BOT_TOKEN` e `TELEGRAM_PREVIEW_CHAT_ID`. Não imprimir seus valores. |
+| Preview Telegram | Bot `@hermescoelhobot` criado, token no `.env` de dados; `TELEGRAM_PREVIEW_CHAT_ID` vazio. Aguardando Jarvis mandar `/start` de novo. Nomes corretos: `TELEGRAM_PREVIEW_BOT_TOKEN` e `TELEGRAM_PREVIEW_CHAT_ID`. Não imprimir seus valores. |
 | Shortsflow | Ainda ativo após a migração PT. Desligamento com backup final e timers `shortsflow-backup-weekly@*` foi decidido para a conversão EN, não executado em 25/09. Exige autorização explícita antes de executar. Não revogar a chave Gemini. |
 
 ## Decisões do canal EN
