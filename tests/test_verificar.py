@@ -247,3 +247,24 @@ def test_imagem_da_tomada_ausente_reprova(copia_en):
     os.remove(os.path.join(copia_en, "imagem-05.png"))
     motivos = verificar(copia_en)["motivos"]
     assert "tomadas_imagens: imagem-05.png (esperado imagem de cada tomada presente)" in motivos
+
+
+@pytest.mark.parametrize("movimento", ["", "  "])
+def test_movimento_vazio_reprova(copia_en, movimento):
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[0]["movimento"] = movimento
+    _manifesto(copia_en, tomadas=tomadas)
+    rel = verificar(copia_en)
+    assert rel["ok"] is False
+    assert any(c["nome"] == "movimentos" and c["ok"] is False for c in rel["checagens"])
+
+
+@pytest.mark.parametrize("delta", [-0.5, 0.5])
+def test_soma_das_tomadas_diverge_do_video_reprova(copia_en, delta):
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[0]["duracao_s"] += delta
+    _manifesto(copia_en, tomadas=tomadas)
+    rel = verificar(copia_en)
+    assert rel["ok"] is False
+    assert any(c["nome"] == "tomadas_duracao_total" and c["ok"] is False
+               for c in rel["checagens"])

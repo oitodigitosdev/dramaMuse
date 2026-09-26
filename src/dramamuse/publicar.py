@@ -199,7 +199,7 @@ def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | No
         verificado = json.load(f).get("perfil", "pt_40s")
     if verificado != contrato.nome:
         raise RuntimeError(f"{pasta}: verificado como {verificado}, perfil ativo {contrato.nome}")
-    servicos = tuple(servicos or contrato.servicos)
+    servicos = tuple(dict.fromkeys(servicos or contrato.servicos))
     fora = [s for s in servicos if s not in contrato.servicos]
     if fora:
         raise RuntimeError(f"servicos fora do perfil {contrato.nome}: {', '.join(fora)}")
@@ -230,8 +230,13 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
     sha = sha256_arquivo(os.path.join(pasta, "short.mp4"))
     feitos = _ler_publicacao(pasta)
     posts = feitos.get("posts", {}) if feitos.get("short_sha256") == sha else {}
-    for servico, post in posts.items():
-        print(f"Buffer[{servico}] ja publicado: post {post['id']}")
+    divergentes = [s for s in servicos if s in posts and posts[s].get("canal") != canais[s]["id"]]
+    if divergentes:
+        raise RuntimeError("publicacao anterior em outro canal do Buffer: " + "; ".join(
+            f"{s}: {posts[s].get('canal')} -> {canais[s]['id']}" for s in divergentes))
+    for servico in servicos:
+        if servico in posts:
+            print(f"Buffer[{servico}] ja publicado: post {posts[servico]['id']}")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         meta = json.load(f).get("metadados", {})
     pendentes = [s for s in servicos if s not in posts]

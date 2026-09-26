@@ -181,7 +181,7 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
                  f"{lo:g} a {hi:g}s"),
         faixa("tomada_media", sum(durs) / len(durs) if durs else 0.0,
               (0.0, contrato.tomada_media_max_s), "s"),
-        Checagem("movimentos", None not in movs and seguidos == 0
+        Checagem("movimentos", all(isinstance(m, str) and m.strip() for m in movs) and seguidos == 0
                  and len(set(movs)) >= contrato.movimentos_distintos_min,
                  f"{len(set(movs) - {None})} distintos, {seguidos} repetidos em seguida",
                  f">= {contrato.movimentos_distintos_min} distintos, nunca 2x seguidas"),
@@ -255,12 +255,18 @@ def verificar(pasta: str) -> dict:
         codecs = f"{v.get('codec_name')}+{a.get('codec_name')}"
         trilha = _checar_trilha(mp4, dur, manifesto)
         fim = eventos[-1][1] if eventos else 0.0
+        total_tomadas = sum(float(t.get("duracao_s") or 0)
+                            for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
         checagens += [
             Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),
             Checagem("fps", fps == contrato.fps, f"{fps:g}", f"{contrato.fps}"),
             Checagem("codecs", codecs == contrato.codecs, codecs, contrato.codecs),
             faixa("duracao", dur, contrato.duracao_s, "s"),
+            *([Checagem("tomadas_duracao_total", abs(total_tomadas - dur) <= 0.15,
+                        f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",
+                        "diferenca ate 0.15s")]
+              if contrato.tomadas else []),
             faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
             _checar_legendas(mp4, eventos),
             trilha,
