@@ -203,6 +203,26 @@ def test_falha_numa_plataforma_publica_as_outras_e_a_nova_tentativa_nao_duplica(
     assert buffer.uploads == 2
 
 
+def test_servicos_repetidos_criam_um_post_por_canal(tmp_path, buffer):
+    pasta = _pasta_verificada(tmp_path)
+    resultado = publicar_episodio(pasta, servicos=["youtube", "youtube"])
+    assert [(p["channelId"], next(iter(p["metadata"]))) for p in buffer.posts] == [
+        ("yt1", "youtube")]
+    assert resultado == [{"servico": "youtube", "id": "p-youtube", "canal": "yt1", "dueAt": None}]
+    assert json.loads((tmp_path / "publicacao.json").read_text())["posts"]["youtube"]["canal"] == "yt1"
+
+
+def test_troca_de_canal_com_mesmo_video_recusa_sem_publicar_nem_subir(tmp_path, buffer, monkeypatch):
+    pasta = _pasta_verificada(tmp_path)
+    publicar_episodio(pasta, servicos=["youtube"])
+    monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "yt2")
+    with pytest.raises(RuntimeError, match="publicacao anterior em outro canal do Buffer: youtube: yt1 -> yt2"):
+        publicar_episodio(pasta, servicos=["youtube", "instagram"])
+    assert [p["channelId"] for p in buffer.posts] == ["yt1"]
+    assert buffer.uploads == 1
+    assert json.loads((tmp_path / "publicacao.json").read_text())["posts"]["youtube"]["canal"] == "yt1"
+
+
 def test_cli_sai_com_erro_se_alguma_plataforma_falhar(tmp_path, monkeypatch, capsys):
     from dramamuse import cli, publicar, verificar
 
