@@ -1,0 +1,98 @@
+# AGENTS.md — dramaMuse
+
+Instruções para qualquer agente (Hermes, Grok Bot, Cursor, Claude) que trabalhe neste repo.
+Estado do projeto, decisões e próximos passos: **`docs/HANDOFF.md`** (leia antes de começar).
+Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (protocolo no fim deste arquivo).
+
+## O que é
+
+CLI em Python (`dramamuse`) que gera shorts de terror 9:16 (roteiro LLM → voz → imagens MiniMax →
+legenda karaokê → trilha → render ffmpeg → `--verificar` → Buffer). Produção roda na VPS por cron,
+1 episódio por dia em PT (38–42s). Em andamento: conversão para canal em inglês de terror com folclore
+brasileiro (perfil `en_folclore`, spec em `docs/spec-ingles-folclore.md`).
+
+## Mapa do repo
+
+| Onde | O quê |
+|---|---|
+| `FEATURE_MAP.md` | o que cada etapa faz, arquivos, artefatos em `out/<slug>/`, como conferir |
+| `src/dramamuse/contrato.py` | `CONTRATO`: a tabela única de limites (duração, cenas, palavras, título). Roteiro e `--verificar` usam a mesma |
+| `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
+| `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
+| `src/dramamuse/pipeline.py`, `llm.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline |
+| `scripts/job_diario.sh` | job do cron (fila `temas.txt`, 1 episódio, agenda 21h BRT) |
+| `scripts/deploy.sh` | leva o checkout de produção para `origin/main` só com pytest verde; rollback automático |
+| `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
+| `docs/HANDOFF.md` | estado atual, decisões do Jarvis, próximos passos, runbooks, riscos, perguntas |
+| `docs/spec-ingles-folclore.md` | spec do canal EN (cópia versionada; a original muda fora do repo) |
+| `.agents/skills/` | skills do projeto (formato SKILL.md, agentskills.io); Hermes carrega depois de `hermes skills trust` |
+| `tests/` | pytest, tudo offline; os testes do verificar geram mídia real com ffmpeg |
+
+## Comandos
+
+```sh
+# setup (uv já instalado na VPS e no box)
+uv venv .venv && uv pip install --python .venv/bin/python -e ".[test]"
+
+# testes: sempre antes de dizer "pronto"
+.venv/bin/pytest -q
+
+# gerar sem gastar nada (placeholders; NUNCA publicável e sempre REPROVA no verificar, é esperado)
+.venv/bin/dramamuse --temas temas.txt --out out --dry-run --limite 1
+
+# verificar um episódio pronto (código 1 = reprovado)
+.venv/bin/dramamuse --verificar out/<slug>
+
+# refazer voz/legenda/vídeo reaproveitando roteiro + imagens (sem LLM nem MiniMax; edge-tts é grátis)
+.venv/bin/dramamuse --temas temas.txt --out out --limite 1 --reaproveitar
+```
+
+`carregar_dotenv()` lê o `.env` do diretório atual ou da raiz do checkout. Numa pasta sem `.env`,
+só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de propósito).
+
+## Regras de trabalho (o nível de qualidade)
+
+1. **Uma coisa por PR.** Branch nova a partir de `main`, nome `feat/...`, `fix/...` ou `docs/...`.
+2. **Commits em português**, no imperativo curto (`feat(verificar): ...`, `docs: ...`).
+3. **Antes de dizer "pronto"**: `pytest -q` verde **e** `dramamuse --verificar` no que a mudança afeta.
+   Diga quantos testes passaram (número medido, não "deve passar").
+4. **Validação com APIs reais** só num snapshot temporário em `/tmp` na VPS, e **sem MiniMax, Cloudinary
+   nem Buffer** salvo ok explícito do Jarvis naquela conversa (ver skill `validar-sem-gastar`).
+5. **Relate o que foi medido vs estimado.** Número medido vem com o comando que o mediu. Estimativa é
+   marcada como estimativa.
+6. **Não invente dados nem fontes.** Sem fonte, diga "não confirmei".
+7. **Nunca force-push nem rebase** de branch já publicada. Correção vira commit novo.
+8. **Chaves**: nunca leia, imprima, copie nem comite valores de chave (`.env`, `chaves`, tokens).
+   Pode citar o **nome** da variável.
+9. **Não edite** a branch de um PR aberto que outro trabalho está tocando, nem a spec original fora do repo.
+10. Fale com o Jarvis em **pt-BR casual, direto, frases completas**. Sem enrolação, sem elogio.
+
+## Proibido sem ok explícito do Jarvis
+
+- merge de PR (em qualquer branch base);
+- deploy (`scripts/deploy.sh`), migração para `/projetos/dramaMuse-prod`, qualquer mudança na VPS de produção;
+- mudança de cron (`crontab`), ligar/desligar serviços (shortsflow incluído);
+- publicação (Buffer, `--publicar`, rascunho incluso) e upload ao Cloudinary;
+- chamadas pagas: MiniMax, Gemini, Muse Spark em lote, Jev além do teste;
+- mensagem externa (e-mail, Telegram para terceiros, post, comentário em rede social);
+- mexer no Hermes do PC do Jarvis.
+
+Janela proibida para qualquer coisa na VPS de produção: **20h20–21h10 BRT** (job das 20h30, publicação 21h).
+
+## VPS (só leitura sem ok)
+
+- Host `69.62.93.146` (root). Produção **hoje** (migração feita em 25/09/2026 ~21h30 BRT):
+  código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
+  `/projetos/dramaMuse-dados`, cron `30 23 * * *` UTC = 20h30 BRT com
+  `DRAMAMUSE_DADOS=/projetos/dramaMuse-dados`, publica PT às 21h com `--verificar` antes do Buffer.
+- Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
+  `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
+- Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.
+
+## Continuidade (todo agente, toda tarefa)
+
+Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projetos/dramamuse.md`
+(se existir); depois `git fetch` aqui e leia `docs/HANDOFF.md`.
+Fim: registre em `segundo-cerebro/diario/AAAA-MM-DD.md` e atualize o projeto/decisões lá (commit
+`[hermes] ...`, nunca segredo, nunca force-push). Se o estado técnico mudou, atualize `docs/HANDOFF.md`
+numa branch `docs/handoff` e abra/atualize o PR (sem merge).
