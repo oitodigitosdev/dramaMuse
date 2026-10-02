@@ -1,6 +1,13 @@
 """Orquestra um tema: roteiro julgado pelo Jev (so segue com nota >= 8, no maximo
-3 tentativas) + voz por cena (ate caber no contrato do perfil) ->
+3 tentativas de qualidade) + voz por cena (ate caber no contrato do perfil) ->
 imagens -> legendas -> mp4 + post.md.
+
+O gate de qualidade termina antes de qualquer TTS. A duracao nao consome essas
+3 tentativas: se o ritmo (PT) ou a primeira sintese (EN) nao cabe, ha no maximo
+1 reescrita so de duracao, julgada de novo (>= 8) antes de narrar. Nota abaixo
+de 8 nessa reescrita para sem nova sintese e sem publicar. `--reaproveitar`
+tambem passa pelo gate: nota gravada < 8 nao segue; sem nota, o Jev julga antes
+de TTS, imagem ou publish.
 
 Perfil PT: uma imagem por cena (`cena-NN.png`) e voz edge com ajuste de ritmo.
 Perfil en_folclore: duas imagens por cena (`imagem-NN.png`), tomadas planejadas no
@@ -104,6 +111,47 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
+def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict) -> None:
+    """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
+
+    Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
+    Sem nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa).
+    """
+    from . import temas
+
+    jev = roteiro.get("jev") if isinstance(roteiro.get("jev"), dict) else {}
+    nota = jev.get("nota") if jev else None
+    nota_f = None
+    if nota is not None and not isinstance(nota, bool):
+        try:
+            nota_f = float(nota)
+        except (TypeError, ValueError):
+            nota_f = None
+    if nota_f is not None and (
+            nota_f < temas.CORTE_QUALIDADE_ROTEIRO or jev.get("aprovado") is False):
+        raise RuntimeError(
+            f"roteiro reprovado pelo Jev: {nota_f:.1f}/10 — "
+            "--reaproveitar nao narra nem publica um roteiro reprovado")
+    if nota_f is not None and nota_f >= temas.CORTE_QUALIDADE_ROTEIRO:
+        return
+    try:
+        tentativa = int(jev.get("tentativa") or 1)
+    except (TypeError, ValueError):
+        tentativa = 1
+    try:
+        nota_j, motivo = temas.julgar_roteiro(roteiro.get("narracao") or "")
+    except RuntimeError as e:
+        _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
+        raise
+    aprovado = nota_j >= temas.CORTE_QUALIDADE_ROTEIRO
+    _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado)
+    if not aprovado:
+        raise RuntimeError(
+            f"roteiro reprovado pelo Jev: {nota_j:.1f}/10 — "
+            "--reaproveitar nao narra nem publica um roteiro reprovado — "
+            f"{motivo}")
+
+
 def ler_manifesto(pasta: str) -> dict:
     caminho = os.path.join(pasta, "manifesto.json")
     if not os.path.exists(caminho):
@@ -162,14 +210,6 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
 
     narracao: dict = {}
 
-    def medir(roteiro: dict) -> str | None:
-        narracao.update(narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct))
-        lo, hi = ct.duracao_s
-        if lo <= sum(narracao["durs"]) <= hi:
-            return None
-        return llm.feedback_duracao(len(roteiro["narracao"].split()),
-                                    narracao["duracao_base"], ct)
-
     def gravar() -> None:
         with open(roteiro_path, "w", encoding="utf-8") as f:
             json.dump(roteiro, f, ensure_ascii=False, indent=2)
@@ -203,40 +243,40 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     def antes_da_reescrita(dados: dict) -> str | None:
         return _julgar_script(dados, False)
 
+    # Qualidade fecha (ate 3 roteiros julgados) antes de qualquer TTS. Duracao,
+    # se precisar de roteiro novo, e 1 reescrita extra, julgada, fora dessas 3.
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = _normalizar_roteiro(json.load(f), tema)
+        _exigir_jev_para_reaproveitar(pasta, roteiro)
+        roteiro_novo = False
     else:
-        if ct.tomadas:
-            # M5: o roteiro EN nao sintetiza durante as tentativas do LLM (sintese
-            # paga); a duracao fecha depois, com no maximo 1 reescrita e 2 sinteses.
-            # A continuidade da temporada entra no pedido (PR 13).
-            # O Jev julga o roteiro antes dessa sintese (e de novo a reescrita, 1 vez).
-            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
-                                        continuidade=continuidade,
-                                        antes_de_medir=antes_de_medir)
-        else:
-            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir,
-                                        antes_de_medir=antes_de_medir)
+        # EN: continuidade da temporada no pedido (PR 13). Sem `medir` aqui —
+        # a sintese so roda depois do corte >= 8.
+        roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
+                                    continuidade=continuidade,
+                                    antes_de_medir=antes_de_medir)
         gravar()
+        roteiro_novo = True
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
-    if not narracao:  # fora do medir do PT (dry-run, --reaproveitar e EN) narra aqui
+    if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
         narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
                           estilos=estilos)
     sinteses_tts = narracao.get("sinteses_tts", 0)
-    if ct.tomadas and not dry_run:
-        # M5: sem loop de ritmo; fora de 61-95s -> 1 reescrita + 1 nova sintese -> rejeita
+    if roteiro_novo and not dry_run:
+        # PT: o ritmo ja foi tentado dentro de narrar. EN: sem rate. Fora do
+        # contrato -> 1 reescrita de duracao, julgada antes da nova sintese.
         lo, hi = ct.duracao_s
         if not lo <= sum(narracao["durs"]) <= hi:
             pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
-                                          sum(narracao["durs"]), ct)
+                                          narracao["duracao_base"], ct)
             roteiro = llm.gerar_roteiro(
                 tema, dry_run=False, medir=None,
                 revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
                 continuidade=continuidade,
                 antes_de_medir=antes_da_reescrita)
             gravar()
-            estilos = [c.get("estilo_voz") for c in roteiro["cenas"]]
+            estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
             narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
                               estilos=estilos)
             sinteses_tts += narracao.get("sinteses_tts", 0)

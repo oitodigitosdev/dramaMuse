@@ -416,7 +416,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
     tentativas). `revisao` = (json do roteiro anterior, pedido) continua a conversa numa
     reescrita pontual (M5: duracao fora do contrato do EN). No en_folclore, sem
-    `continuidade`, le a temporada e recusa inventar. `antes_de_medir`, se vier, julga o roteiro valido e devolve o pedido de reescrita ou None; so entao o `medir` (TTS) roda."""
+    `continuidade`, le a temporada e recusa inventar. `antes_de_medir`, se vier, julga o roteiro valido e devolve o pedido de reescrita ou None; so entao o `medir` (TTS) roda. O pipeline nao usa `medir` nas 3 tentativas de qualidade: a duracao e uma reescrita extra, julgada antes da narracao."""
     from .utils import sem_bearer
 
     ct = perfil_ativo()

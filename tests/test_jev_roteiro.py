@@ -205,3 +205,190 @@ def test_fila_de_temas_sem_chave_continua_heuristica(monkeypatch):
     nota, motivos = avaliar("tema qualquer de teste", [])
     assert nota == 0.75
     assert motivos == []
+
+
+def _gravar_roteiro(tmp_path, jev="omitir"):
+    pasta = tmp_path / "tema"
+    pasta.mkdir()
+    dados = json.loads(_roteiro_json())
+    if jev != "omitir":
+        dados["jev"] = jev
+    (pasta / "roteiro.json").write_text(json.dumps(dados), encoding="utf-8")
+    return pasta
+
+
+def test_reaproveitar_nota_abaixo_de_8_nao_narra_nem_julga_de_novo(monkeypatch, tmp_path):
+    from dramamuse import minimax, temas, tts
+    _gravar_roteiro(tmp_path, {"nota": 6.7, "motivo": "fraco", "tentativa": 3, "aprovado": False})
+    jev_calls, tts_calls, imagens = [], [], []
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: jev_calls.append(a))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    with pytest.raises(RuntimeError, match="reaproveitar nao narra"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert jev_calls == []
+    assert tts_calls == []
+    assert imagens == []
+
+
+def test_reaproveitar_aprovado_falso_com_nota_alta_nao_segue(monkeypatch, tmp_path):
+    from dramamuse import minimax, temas, tts
+    _gravar_roteiro(tmp_path, {"nota": 9.0, "motivo": "x", "tentativa": 1, "aprovado": False})
+    tts_calls = []
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("nao deveria julgar de novo")))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="9.0/10"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert tts_calls == []
+
+
+def test_reaproveitar_sem_nota_reprova_antes_de_tts(monkeypatch, tmp_path):
+    from dramamuse import minimax, temas, tts
+    _gravar_roteiro(tmp_path, None)
+    tts_calls, imagens = [], []
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda estado: (5.0, "fraco"))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    with pytest.raises(RuntimeError, match=r"5\.0/10"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert tts_calls == []
+    assert imagens == []
+    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["jev"]["aprovado"] is False
+    assert roteiro["jev"]["nota"] == 5.0
+
+
+def test_reaproveitar_sem_nota_aprovado_so_entao_narra(monkeypatch, tmp_path):
+    from dramamuse import minimax, temas, tts
+    _gravar_roteiro(tmp_path)  # sem chave jev
+    tts_calls, imagens = [], []
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda estado: (8.5, "ok"))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
+
+    def imagem(*args, **kwargs):
+        imagens.append(args)
+        raise RuntimeError("chegou na imagem")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", imagem)
+    with pytest.raises(RuntimeError, match="chegou na imagem"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert tts_calls
+    assert imagens
+    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["jev"]["nota"] == 8.5
+    assert roteiro["jev"]["aprovado"] is True
+
+
+def test_reaproveitar_sem_chave_nao_passa(monkeypatch, tmp_path):
+    from dramamuse import minimax, temas, tts
+    _gravar_roteiro(tmp_path)
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    chamadas, tts_calls, imagens = [], [], []
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    with pytest.raises(RuntimeError, match="TYPESAFE_API_KEY ausente"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert chamadas == []
+    assert tts_calls == []
+    assert imagens == []
+
+
+def test_reaproveitar_nota_8_segue_sem_novo_julgamento(monkeypatch, tmp_path):
+    from dramamuse import minimax, temas, tts
+    _gravar_roteiro(tmp_path, {"nota": 8.0, "motivo": "ok", "tentativa": 2, "aprovado": True})
+    jev_calls, tts_calls, imagens = [], [], []
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: jev_calls.append(a))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
+
+    def imagem(*args, **kwargs):
+        imagens.append(args)
+        raise RuntimeError("chegou na imagem")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", imagem)
+    with pytest.raises(RuntimeError, match="chegou na imagem"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert jev_calls == []
+    assert tts_calls
+    assert imagens
+
+
+def test_terceira_aprovacao_julga_reescrita_de_duracao_antes_da_nova_tts(monkeypatch, tmp_path):
+    """Passar so na 3a nao esgota a duracao. A reescrita e julgada e, se falha, nao narra."""
+    from dramamuse import llm, minimax, temas, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    ordem = []
+    notas = [0, 4, 9, 3]
+
+    def llm_falso(base, model, chave, mensagens):
+        ordem.append("llm")
+        return _roteiro_json(17)  # 102 palavras: ritmo nao cabe em 38-42s
+
+    def jev_falso(estado, perguntas):
+        ordem.append("jev")
+        return _resposta(notas[ordem.count("jev") - 1])
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        ordem.append("tts")
+        durs = [len(f.split()) / 3.25 for f in falas]
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
+
+    imagens = []
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(temas, "consultar_jev", jev_falso)
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    with pytest.raises(RuntimeError, match=r"roteiro reprovado pelo Jev: 3\.3/10 apos 4 tentativas"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert ordem.count("llm") == 4  # 3 de qualidade + 1 de duracao
+    assert ordem.count("jev") == 4
+    assert imagens == []
+    # TTS da medicao so depois das 3 primeiras notas; a reescrita reprovada nao narra
+    jev_pos = [i for i, ev in enumerate(ordem) if ev == "jev"]
+    tts_pos = [i for i, ev in enumerate(ordem) if ev == "tts"]
+    assert tts_pos[0] > jev_pos[2]
+    assert all(t < jev_pos[3] for t in tts_pos)
+
+
+def test_reescrita_de_duracao_aprovada_narra_e_rejeita_sem_imagem(monkeypatch, tmp_path):
+    from dramamuse import llm, minimax, temas, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    notas = [0, 4, 9, 9]
+    ordem = []
+
+    def llm_falso(base, model, chave, mensagens):
+        ordem.append("llm")
+        return _roteiro_json(17)
+
+    def jev_falso(estado, perguntas):
+        ordem.append("jev")
+        return _resposta(notas[ordem.count("jev") - 1])
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        ordem.append("tts")
+        durs = [len(f.split()) / 3.25 for f in falas]
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
+
+    imagens = []
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(temas, "consultar_jev", jev_falso)
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    with pytest.raises(RuntimeError, match="episodio rejeitado"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert ordem.count("llm") == 4
+    assert ordem.count("jev") == 4
+    assert imagens == []
+    jev_pos = [i for i, ev in enumerate(ordem) if ev == "jev"]
+    tts_pos = [i for i, ev in enumerate(ordem) if ev == "tts"]
+    # segunda leva de TTS so depois da 4a nota (>= 8)
+    assert any(t > jev_pos[3] for t in tts_pos)
+    assert all(t > jev_pos[2] for t in tts_pos)

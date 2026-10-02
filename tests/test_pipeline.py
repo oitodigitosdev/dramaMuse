@@ -109,19 +109,27 @@ def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
         assert len(json.load(f)["narracao"].split()) == 132
 
 
-def test_sem_caber_em_3_tentativas_falha_antes_do_minimax(monkeypatch, tmp_path):
+def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path):
+    """Duracao nao consome as 3 tentativas de qualidade: 1 roteiro aprovado + 1
+    reescrita julgada. Se ainda nao cabe, rejeita sem imagem (e sem publicar)."""
     from dramamuse import llm, minimax, pipeline, tts
     monkeypatch.setenv("META_API_KEY", "fake")
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    julgamentos = []
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
+                        lambda estado: julgamentos.append(estado) or (9.0, "ok"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
-    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: _roteiro_json(17))  # 102 palavras
+    pedidos = []
+    monkeypatch.setattr(llm, "_chamar_llm",
+                        lambda *a: pedidos.append(a) or _roteiro_json(17))  # 102 palavras
     imagens = []
     monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
 
     import pytest
-    with pytest.raises(RuntimeError, match=r"falhou 3x: A narracao de 102 palavras durou 31,4s"):
+    with pytest.raises(RuntimeError, match=r"episodio rejeitado: narracao de 34\.5s fora de 38-42s"):
         pipeline.rodar_tema("tema", str(tmp_path))
     assert imagens == []
+    assert len(pedidos) == 2  # qualidade + 1 reescrita de duracao, nao 3
+    assert len(julgamentos) == 2  # a reescrita tambem passou pelo corte
 
 
 def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatch, tmp_path):

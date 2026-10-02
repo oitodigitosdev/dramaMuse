@@ -292,3 +292,29 @@ def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path,
     assert len(narrativas) == 2  # sem terceira sintese
     assert len(pedidos) == 2
     assert imagens == []  # rejeitado antes de pagar MiniMax
+
+
+def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_path, temporada_en):
+    """A 4a script (so duracao) passa pelo mesmo corte >= 8 antes da nova narracao."""
+    from dramamuse import llm, minimax
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    notas = [(9.0, "ok"), (6.5, "fraco")]
+
+    def julgar(estado):
+        return notas.pop(0)
+
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
+    narrativas = []
+    monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: _roteiro_en_json())
+    imagens = []
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+
+    with pytest.raises(RuntimeError, match=r"roteiro reprovado pelo Jev: 6\.5/10"):
+        pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+
+    assert len(narrativas) == 1  # medicao do roteiro aprovado; a reescrita reprovada nao narra
+    assert notas == []
+    assert imagens == []
