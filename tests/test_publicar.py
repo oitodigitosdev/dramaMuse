@@ -241,7 +241,7 @@ def test_cli_sai_com_erro_se_alguma_plataforma_falhar(tmp_path, monkeypatch, cap
     assert "FALHA publicar:" in capsys.readouterr().out
 
 
-def test_cli_en_gera_no_dry_run_e_recusa_geracao_real(monkeypatch):
+def test_cli_en_gera_no_dry_run_e_sem_guard_na_geracao_real(monkeypatch):
     from dramamuse import cli
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
@@ -249,14 +249,14 @@ def test_cli_en_gera_no_dry_run_e_recusa_geracao_real(monkeypatch):
     monkeypatch.setattr(cli, "rodar_lote",
                         lambda *a, **k: chamadas.append((a, k)) or [])
 
-    # dry-run: a geracao EN existe (placeholders); o guard vale so para geracao real
+    # dry-run: a geracao EN existe (placeholders)
     monkeypatch.setattr("sys.argv", ["dramamuse", "--dry-run"])
     cli.main()
     assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is True
 
-    # sem --dry-run: recusa antes de gastar qualquer chamada
+    # sem --dry-run: o guard "geracao real ainda nao existe" saiu (M5); o pedido
+    # chega ao rodar_lote - o proximo portao e a chave do roteiro (META_API_KEY)
     chamadas.clear()
     monkeypatch.setattr("sys.argv", ["dramamuse", "--temas", "temas.txt", "--out", "out"])
-    with pytest.raises(SystemExit, match="perfil en_folclore: geracao real ainda nao existe"):
-        cli.main()
-    assert chamadas == []
+    cli.main()
+    assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is False

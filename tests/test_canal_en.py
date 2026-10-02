@@ -55,7 +55,7 @@ def test_planejar_tomadas_recusa_cena_curta_demais(tmp_path):
         render.planejar_tomadas(duracoes, imagens)
 
 
-def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch):
+def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     temas = tmp_path / "temas.txt"
     temas.write_text("the night bus on the river road\n", encoding="utf-8")
@@ -87,7 +87,7 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch):
     assert rel["ok"] is False
 
 
-def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path):
+def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
     # M5: o guard "geracao real ainda nao existe" saiu; sem META_API_KEY o
     # proximo portao e o roteiro (LLM), nao mais o perfil.
     env = {k: v for k, v in os.environ.items()
@@ -227,7 +227,7 @@ def _narracao_falsa(narrativas, duracoes):
     return sintetizar
 
 
-def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tmp_path):
+def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tmp_path, temporada_en):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
@@ -267,7 +267,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
         assert json.load(f)["titulo"] == "The Night Bus II"  # a reescrita foi persistida
 
 
-def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path):
+def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path, temporada_en):
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
