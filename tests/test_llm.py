@@ -151,7 +151,7 @@ def _en_em(mudanca) -> dict:
     return llm._normalizar(r, "tema")
 
 
-def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch):
+def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
     pedidos = []
@@ -186,7 +186,7 @@ def test_en_dry_run_modelo_no_contrato(monkeypatch):
     assert all(0.0 <= i["ancora"] <= 1.0 for c in dados["cenas"] for i in c["imagens"])
 
 
-def test_en_sem_chave_aborta(monkeypatch):
+def test_en_sem_chave_aborta(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.delenv("META_API_KEY", raising=False)
     monkeypatch.delenv("MUSE", raising=False)
@@ -276,7 +276,7 @@ def test_en_ano_no_folklore_note_reprova(monkeypatch):
         _en_em(nota)
 
 
-def test_en_feedback_de_reescrita_volta_em_ingles(monkeypatch):
+def test_en_feedback_de_reescrita_volta_em_ingles(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
     ruim = json.loads(json.dumps(_bom_roteiro_en()))
