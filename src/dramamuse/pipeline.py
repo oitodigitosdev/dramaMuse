@@ -4,7 +4,8 @@ imagens -> legendas -> mp4 + post.md.
 Perfil PT: uma imagem por cena (`cena-NN.png`) e voz edge com ajuste de ritmo.
 Perfil en_folclore: duas imagens por cena (`imagem-NN.png`), tomadas planejadas no
 render, voz Gemini com fallback edge (M5, no maximo 1 reescrita por duracao) e
-`tomadas`/`duracoes_cenas` no manifesto (o que o `--verificar` confere)."""
+`tomadas`/`duracoes_cenas` no manifesto (o que o `--verificar` confere). O EN so
+gera o proximo episodio da temporada (continuidade do segundo cerebro)."""
 from __future__ import annotations
 
 import glob
@@ -57,7 +58,7 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     if not cenas:
         raise ValueError("roteiro sem falas aproveitaveis")
     import re as _re
-    roteiro["narracao"] = _re.sub(  # narracao sempre espelha as falas reais
+    roteiro["narracao"] = _re.sub(
         r"\s+", " ", " ".join(c["fala"] for c in cenas)).strip()
     meta = roteiro.get("metadados") or {}
     titulo = roteiro.get("titulo", tema)
@@ -110,10 +111,19 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
-               reaproveitar: bool = False) -> dict:
+               reaproveitar: bool = False, prep=None) -> dict:
     ct = perfil_ativo()
     if reaproveitar and ct.tomadas:
         raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
+    continuidade = None
+    if ct.tomadas:
+        if prep is None:
+            from .temporada import preparar_geracao
+            prep = preparar_geracao()
+        from .temporada import pode_gerar
+        pode_gerar(prep.episodio)
+        tema = prep.tema
+        continuidade = prep.contexto
     slug = slugify(tema)
     pasta = os.path.join(out_dir, slug)
     os.makedirs(pasta, exist_ok=True)
@@ -139,8 +149,10 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     else:
         if ct.tomadas:
             # M5: o roteiro EN nao sintetiza durante as tentativas do LLM (sintese
-            # paga); a duracao fecha depois, com no maximo 1 reescrita e 2 sinteses
-            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None)
+            # paga); a duracao fecha depois, com no maximo 1 reescrita e 2 sinteses.
+            # A continuidade da temporada entra no pedido (PR 13).
+            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
+                                        continuidade=continuidade)
         else:
             roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir)
         gravar()
@@ -157,7 +169,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                           sum(narracao["durs"]), ct)
             roteiro = llm.gerar_roteiro(
                 tema, dry_run=False, medir=None,
-                revisao=(json.dumps(roteiro, ensure_ascii=False), pedido))
+                revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
+                continuidade=continuidade)
             gravar()
             estilos = [c.get("estilo_voz") for c in roteiro["cenas"]]
             narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
@@ -225,6 +238,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
         json.dump(manifesto, f, ensure_ascii=False, indent=2)
+    if prep is not None:
+        with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
+            json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 
@@ -234,12 +250,21 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
                limite: int | None = None, reaproveitar: bool = False) -> list[dict]:
     from .utils import ler_temas
 
+    prep = None
+    if perfil_ativo().tomadas:
+        # EN: um episodio so, o proximo da temporada. A fila de temas nao escolhe.
+        from .temporada import preparar_geracao
+        prep = preparar_geracao()
+        temas = [prep.tema]
+    else:
+        temas = ler_temas(temas_txt)[:limite]
     resultados = []
     erros: list[str] = []
-    for tema in ler_temas(temas_txt)[:limite]:
+    for tema in temas:
         try:
             resultados.append(rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
-                                         dry_run=dry_run, reaproveitar=reaproveitar))
+                                         dry_run=dry_run, reaproveitar=reaproveitar,
+                                         prep=prep))
             print(f"OK  {tema}")
         except Exception as e:  # continua o lote, mas registra
             erros.append(f"{tema}: {e}")
