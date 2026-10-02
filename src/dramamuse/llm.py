@@ -1,9 +1,9 @@
 """Roteiro + cenas via Muse Spark (tier contributor, OpenAI-compatible), por perfil.
 
-O prompt de geracao real existe so para o perfil PT; o en_folclore ainda nao tem
-SYSTEM/prompt em ingles (M3 da spec) e so roda em `--dry-run` com o modelo local EN.
-Com dry_run=True usa um roteiro modelo deterministico, para o pipeline ser
-testavel offline; fora do dry-run a falta de META_API_KEY aborta.
+O perfil PT usa o SYSTEM/prompt de sempre; o en_folclore tem SYSTEM/prompt proprios em
+ingles (M3 da spec), com JSON de 2 imagens por cena e PROIBIDOS EN. Com dry_run=True usa
+um roteiro modelo deterministico, para o pipeline ser testavel offline; fora do dry-run
+a falta de META_API_KEY aborta.
 """
 from __future__ import annotations
 
@@ -34,6 +34,25 @@ SYSTEM = (
     "violencia grafica; SEM desinformacao, SEM discurso de odio; linguagem advertiser-friendly; "
     "estrutura variada a cada roteiro (nada de formula repetida). "
     "Responda SOMENTE JSON valido, sem markdown extra."
+)
+
+# perfil en_folclore (M3): a voz do canal em ingles. A biblia/universo (M2) entra no
+# contexto quando os arquivos existirem em DRAMAMUSE_DADOS.
+SYSTEM_EN = (
+    "You are the writer for \"The Brazilian Night\", an English-language horror shorts "
+    "channel. The narrator collects recorded testimonies (tapes, radio logs, diaries) "
+    "from people across Brazil; each episode is one complete account of a brush with a "
+    "creature or curse of Brazilian folklore. Write for retention in short-form video: "
+    "open with a hook in the first sentence, hold one open loop at a time, land an "
+    "unsettling payoff and close with a question that splits opinions. "
+    "The story is 100% original fiction and must NEVER sound like a true event: no "
+    "\"true story\", \"real story\", \"this really happened\", no real people, no "
+    "explicit years. Brazilian regions and real places are allowed and welcome: name "
+    "the tradition and the region behind each legend, with Brazilian specificity. The "
+    "story happens at night or before dawn. Horror comes from suggestion: no gore, no "
+    "torture, no graphic violence; no hate speech; advertiser-friendly language. Every "
+    "human character is an adult; never children or teenagers. Vary the narrative "
+    "structure between episodes. Respond with ONLY valid JSON, no markdown."
 )
 
 METALINGUAGEM_BANIDA = ("inventad", "fictici", "fictíci", "para arrepiar",
@@ -72,6 +91,13 @@ PERSONAGENS_FIXOS = (
     "Recorrencia visual: descreva o mesmo ambiente/personagem com as mesmas palavras "
     "em todas as cenas (ex: mesma enfermeira, mesmo corredor, mesma paleta) para continuidade."
 )
+# as 5 estruturas do MVP, aprovadas no S01 do canal (docs/canal-en/S01.json)
+ESTRUTURAS_EN = ("first_person_confession", "found_diary", "rule_list", "interview",
+                 "radio_transcript")
+PERSONAGENS_FIXOS_EN = (
+    "Visual consistency: describe the same setting and characters with the same words "
+    "across scenes (same room, same palette, same look) so the shots feel continuous."
+)
 
 
 def _extrair_json(texto: str) -> dict:
@@ -109,11 +135,49 @@ def _prompt_usuario(tema: str, ct) -> str:
     )
 
 
+def _prompt_usuario_en(tema: str, ct) -> str:
+    """Pedido do roteiro EN: JSON v2 da spec (M3), com 2 imagens por cena e ancora."""
+    (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
+    cenas, por_cena = _alvos(ct)
+    return (
+        f'Theme: "{tema}"\n'
+        "Write one episode of the channel as JSON with exactly these fields: "
+        "titulo (short working title); "
+        f"estrutura (pick ONE: {', '.join(ESTRUTURAS_EN)}; the story must actually follow it); "
+        "criatura (the Brazilian folklore creature, short id); "
+        "local (Brazilian region/place + scene, ex: 'Belem, Para (Ver-o-Peso market at closing time)'); "
+        "gancho (one-line hook); tipo_twist; desfecho (one-line ending); "
+        "continuidade (one small callback to the narrator's recordings);\n"
+        f"cenas: array of {cenas} scenes (accept {min_c}-{max_c} if the story needs, keeping "
+        f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total, about "
+        f"{ct.duracao_alvo_s:g} seconds narrated, English, no emojis), "
+        "estilo_voz (short delivery note for the narrator's voice, ex: 'hushed and close'), "
+        "and imagens: EXACTLY 2 items, each with ancora (number from 0 to 1: where in the "
+        "scene this image first shows up), descricao (image prompt), personagens and "
+        "enquadramento (shot type);\n"
+        "metadados: titulo_post (max 100 chars), descricao (2-3 lines + question CTA), "
+        "hashtags (3-5), comentario_fixado (question that splits opinions), "
+        "formato_titulo (one of: question, impossible claim, quote, place + creature, "
+        "numbered rule), folklore_note (2-3 sentences about the real legend behind the "
+        "creature, in your own words, without quotes or dates).\n"
+        f"Every descricao must start with: {ESTILO_FIXO}. {PERSONAGENS_FIXOS_EN} "
+        "Every human in descricao is an adult with an explicit age (ex: 'a 40-year-old bus "
+        "driver', 'a 60-year-old doorman'); never child, kid, teen, young girl or young boy. "
+        "Each image must illustrate the beat of its fala. The story happens at night or "
+        "before dawn."
+    )
+
+
 def _feedback(dados: dict, erro: AssertionError, ct) -> str:
     (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
     cenas = [c for c in dados.get("cenas", []) if isinstance(c, dict)]
     palavras = sum(len(str(c.get("fala", "")).split()) for c in cenas)
     _, por_cena = _alvos(ct)
+    if ct.tomadas:  # perfil EN: o pedido de reescrita volta no idioma do roteiro
+        return (f"The script had {palavras} words and {len(cenas)} scenes ({erro}). "
+                f"Rewrite it with {lo}-{hi} words and {min_c}-{max_c} scenes "
+                f"(about {por_cena} words per scene), following all the rules, "
+                "and reply with the complete JSON only.")
     return (f"Voce escreveu {palavras} palavras e {len(cenas)} cenas ({erro}). "
             f"Reescreva mantendo a historia com {lo}-{hi} palavras e {min_c}-{max_c} cenas "
             f"(cerca de {por_cena} palavras por cena), seguindo todas as regras, "
@@ -129,6 +193,11 @@ def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
     alvo = max(lo, min(hi, round(palavras / duracao * ct.duracao_alvo_s)))
     cenas, _ = _alvos(ct)
     d_lo, d_hi = ct.duracao_s
+    if ct.tomadas:  # perfil EN: feedback no idioma do roteiro
+        return (f"The narration of {palavras} words lasted {duracao:.1f}s; it must be "
+                f"{d_lo:g}-{d_hi:g}s. Rewrite keeping the story at ~{alvo} words "
+                f"(about {round(alvo / cenas)} per scene), following all the rules, "
+                "and reply with the complete JSON only.")
     return (f"A narracao de {palavras} palavras durou {duracao:.1f}s".replace(".", ",")
             + f"; precisa de {d_lo:g}-{d_hi:g}s. Reescreva mantendo a historia com ~{alvo} "
             f"palavras (cerca de {round(alvo / cenas)} por cena), seguindo todas as regras, "
@@ -182,11 +251,17 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
             d = {str(k).lower(): v for k, v in item.items()}
             desc = str(d.get("descricao") or d.get("prompt_imagem") or d.get("prompt") or "").strip()
             assert desc, "LLM fora do contrato: imagem EN sem descricao"
-            imgs.append({"ancora": d.get("ancora"), "descricao": desc,
+            anc = d.get("ancora")
+            assert (isinstance(anc, (int, float)) and not isinstance(anc, bool)
+                    and 0.0 <= float(anc) <= 1.0), \
+                "LLM fora do contrato: imagem EN sem ancora numerica entre 0 e 1"
+            imgs.append({"ancora": float(anc), "descricao": desc,
                          "personagens": str(d.get("personagens") or "").strip(),
                          "enquadramento": str(d.get("enquadramento") or "").strip()})
         assert fala, "LLM fora do contrato: cena EN sem fala"
-        cenas.append({"fala": fala, "imagens": imgs})
+        estilo = str(baixo.get("estilo_voz") or "").strip()
+        assert estilo, "LLM fora do contrato: cena EN sem estilo_voz"
+        cenas.append({"fala": fala, "estilo_voz": estilo, "imagens": imgs})
     dados["cenas"] = cenas
     falas = " ".join(c["fala"] for c in cenas)
     meta = dados.get("metadados") or {}
@@ -196,7 +271,9 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
     meta.setdefault("comentario_fixado", "Would you have stopped?")
     dados["metadados"] = meta
     meta_texto = " ".join(str(meta.get(k) or "") for k in
-                          ("titulo_post", "descricao", "comentario_fixado"))
+                          ("titulo_post", "descricao", "comentario_fixado",
+                           "folklore_note", "formato_titulo"))
+    meta_texto += " " + " ".join(str(h) for h in meta.get("hashtags") or [])
     textos = {"falas": _sem_acento(falas),
               "tudo": _sem_acento(falas + " "
                                   + " ".join(i["descricao"] for c in cenas for i in c["imagens"])
@@ -243,7 +320,7 @@ def _modelo_local(tema: str) -> dict:
 
 def _modelo_local_en(tema: str) -> dict:
     """Roteiro modelo EN do --dry-run: 7 cenas, ~180 palavras, terror noturno original
-    (o roteiro real do en_folclore, com biblia e estruturas, e o M3 da spec)."""
+    (o roteiro real do en_folclore, com biblia e estruturas, e o M2/M4 da spec)."""
     estilo = ESTILO_FIXO
     cenas = [
         ("I took the night shift on the river road because the day bus stopped running it, "
@@ -289,13 +366,16 @@ def _modelo_local_en(tema: str) -> dict:
           ("A bus steering wheel and empty seats at night, first light far away",
            "medium shot", "none", 0.6)]),
     ]
+    estilos = ("low and measured", "hushed and urgent", "close and uneasy",
+               "calm, dread building", "quiet, matter-of-fact", "close and tense",
+               "slow and unsettling")
     return _normalizar({
         "titulo": tema[:60], "narracao": "", "cenas": [
-            {"fala": fala, "imagens": [
+            {"fala": fala, "estilo_voz": estilo_voz, "imagens": [
                 {"ancora": ancora, "descricao": f"{desc}, {estilo}",
                  "personagens": personagens, "enquadramento": enquadramento}
                 for desc, enquadramento, personagens, ancora in imgs]}
-            for fala, imgs in cenas],
+            for (fala, imgs), estilo_voz in zip(cenas, estilos)],
         "metadados": {
             "titulo_post": f"{tema[:70]} (would you drive it?)",
             "descricao": (f"{tema}.\nOriginal fiction inspired by Brazilian folklore.\n"
@@ -315,17 +395,17 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     ct = perfil_ativo()
     if dry_run:
         return _modelo_local_en(tema) if ct.tomadas else _modelo_local(tema)
-    if ct.tomadas:
-        raise RuntimeError(
-            "roteiro real do en_folclore ainda nao existe (M3 da spec: SYSTEM e prompt "
-            "em ingles); use --dry-run")
     chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
     if not chave:
         raise RuntimeError("META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark")
     base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
     model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
-    mensagens = [{"role": "system", "content": SYSTEM},
-                 {"role": "user", "content": _prompt_usuario(tema, ct)}]
+    if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
+        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct)
+    else:
+        sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
+    mensagens = [{"role": "system", "content": sistema},
+                 {"role": "user", "content": usuario}]
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
@@ -360,7 +440,7 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str
             "model": model,
             "messages": mensagens,
             "temperature": 0.9,
-            "max_tokens": 4000,
+            "max_tokens": 8000,  # M3: o JSON EN (7 cenas, 2 imagens por cena) e maior
             "reasoning_effort": "minimal",  # raciocinio sempre ligado; minimal economiza ~75%
         },
         timeout=180,

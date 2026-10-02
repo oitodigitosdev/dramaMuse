@@ -47,8 +47,8 @@ def main() -> None:
     ct = perfil_ativo()
     if ct is not CONTRATO and not args.dry_run:
         raise SystemExit(
-            f"perfil {ct.nome}: geracao real ainda nao existe (roteiro EN e TTS entram nos "
-            "proximos passos da spec); use --dry-run")
+            f"perfil {ct.nome}: geracao real ainda nao existe (o TTS do perfil EN entra "
+            "no proximo passo da spec); use --dry-run")
     if args.abastecer_temas:
         from .temas import abastecer
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
