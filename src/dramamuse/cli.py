@@ -4,16 +4,16 @@ from __future__ import annotations
 import argparse
 
 from .pipeline import rodar_lote
-from .tts import VOZ_PADRAO
 from .utils import carregar_dotenv
 
 
 def main() -> None:
     carregar_dotenv()
-    ap = argparse.ArgumentParser(description="Gera shorts 9:16 em lote (terror PT-BR)")
+    ap = argparse.ArgumentParser(
+        description="Gera shorts 9:16 em lote (perfil via DRAMAMUSE_PERFIL; padrao pt_40s)")
     ap.add_argument("--temas", default="temas.txt")
     ap.add_argument("--out", default="out")
-    ap.add_argument("--voz", default=VOZ_PADRAO)
+    ap.add_argument("--voz", default=None, help="voz TTS (padrao: a do perfil ativo)")
     ap.add_argument("--musica", default=None, help="mp3 de trilha (opcional)")
     ap.add_argument("--limite", type=int, default=None)
     ap.add_argument("--dry-run", action="store_true",
@@ -44,8 +44,11 @@ def main() -> None:
         print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
         raise SystemExit(0 if rel["ok"] else 1)
     from .contrato import CONTRATO, perfil_ativo
-    if perfil_ativo() != CONTRATO:
-        raise SystemExit(f"perfil {perfil_ativo().nome}: geracao ainda nao existe, so --verificar")
+    ct = perfil_ativo()
+    if ct is not CONTRATO and not args.dry_run:
+        raise SystemExit(
+            f"perfil {ct.nome}: geracao real ainda nao existe (roteiro EN e TTS entram nos "
+            "proximos passos da spec); use --dry-run")
     if args.abastecer_temas:
         from .temas import abastecer
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)

@@ -1,5 +1,7 @@
-"""Roteiro + cenas via Muse Spark (tier contributor, OpenAI-compatible).
+"""Roteiro + cenas via Muse Spark (tier contributor, OpenAI-compatible), por perfil.
 
+O prompt de geracao real existe so para o perfil PT; o en_folclore ainda nao tem
+SYSTEM/prompt em ingles (M3 da spec) e so roda em `--dry-run` com o modelo local EN.
 Com dry_run=True usa um roteiro modelo deterministico, para o pipeline ser
 testavel offline; fora do dry-run a falta de META_API_KEY aborta.
 """
@@ -13,7 +15,7 @@ from typing import Callable
 
 import requests
 
-from .contrato import CONTRATO
+from .contrato import perfil_ativo
 
 SYSTEM = (
     "Voce e o roteirista de um canal dark de terror brasileiro (publico 18-34, "
@@ -43,6 +45,9 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
 
 
+_MENOR_RE = (r"\b(child|children|kids?|teens?|teenagers?|minors?|young (girl|boy)s?"
+             r"|little (girl|boy)s?|meninas?|meninos?|criancas?|adolescentes?)\b")
+
 # checagens baratas; o texto chega minusculo e sem acento
 PROIBIDOS = {
     "metalinguagem": ("falas", "|".join(sorted({re.escape(_sem_acento(t))
@@ -50,8 +55,17 @@ PROIBIDOS = {
     "alegacao de caso real": ("falas", r"\b(casos? rea(l|is)|historias? rea(l|is)|fatos? rea(l|is)"
                                        r"|aconteceu de verdade|baseado em fatos)\b"),
     "cena de dia": ("falas", r"\b(de manha|pela manha|a tarde|de tarde|meio-dia|meio dia)\b"),
-    "menor de idade": ("tudo", r"\b(child|children|kids?|teens?|teenagers?|minors?|young (girl|boy)s?"
-                               r"|little (girl|boy)s?|meninas?|meninos?|criancas?|adolescentes?)\b"),
+    "menor de idade": ("tudo", _MENOR_RE),
+}
+# en_folclore (P12/P13 da spec): regioes reais e criaturas sao liberadas;
+# sem alegacao de fato real, sem metalinguagem, sem menor humano e sem gore.
+PROIBIDOS_EN = {
+    "metalinguagem": ("falas", r"\b(fictional|made up|not a true story|this is fiction|just a story)\b"),
+    "alegacao de fato real": ("tudo", r"\b(true story|real story|based on true events"
+                                      r"|based on a true story|this really happened|actual case)\b"),
+    "menor de idade": ("tudo", _MENOR_RE),
+    "gore": ("tudo", r"\b(gore|dismember\w*|decapitat\w*|mutilat\w*|blood-soaked)\b"),
+    "ano explicito": ("tudo", r"\b(19|20)\d{2}\b"),
 }
 ESTILO_FIXO = "cinematic dark horror, photorealistic, night, fog, 9:16 vertical"
 PERSONAGENS_FIXOS = (
@@ -66,15 +80,15 @@ def _extrair_json(texto: str) -> dict:
     return json.loads(blob)
 
 
-def _alvos() -> tuple[int, int]:
-    """Cenas no meio do CONTRATO e palavras por cena para o alvo (6 x ~20)."""
-    cenas = sum(CONTRATO.cenas) // 2
-    return cenas, round(CONTRATO.palavras_alvo / cenas)
+def _alvos(ct) -> tuple[int, int]:
+    """Cenas no meio do contrato e palavras por cena para o alvo."""
+    cenas = sum(ct.cenas) // 2
+    return cenas, round(ct.palavras_alvo / cenas)
 
 
-def _prompt_usuario(tema: str) -> str:
-    (lo, hi), (min_c, max_c) = CONTRATO.palavras, CONTRATO.cenas
-    cenas, por_cena = _alvos()
+def _prompt_usuario(tema: str, ct) -> str:
+    (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
+    cenas, por_cena = _alvos(ct)
     return (
         f'Tema: "{tema}"\n'
         "Gere JSON com: titulo (curto, clickbait honesto); "
@@ -95,24 +109,26 @@ def _prompt_usuario(tema: str) -> str:
     )
 
 
-def _feedback(dados: dict, erro: AssertionError) -> str:
-    (lo, hi), (min_c, max_c) = CONTRATO.palavras, CONTRATO.cenas
+def _feedback(dados: dict, erro: AssertionError, ct) -> str:
+    (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
     cenas = [c for c in dados.get("cenas", []) if isinstance(c, dict)]
     palavras = sum(len(str(c.get("fala", "")).split()) for c in cenas)
-    _, por_cena = _alvos()
+    _, por_cena = _alvos(ct)
     return (f"Voce escreveu {palavras} palavras e {len(cenas)} cenas ({erro}). "
             f"Reescreva mantendo a historia com {lo}-{hi} palavras e {min_c}-{max_c} cenas "
             f"(cerca de {por_cena} palavras por cena), seguindo todas as regras, "
             "e responda so o JSON completo.")
 
 
-def feedback_duracao(palavras: int, duracao: float) -> str:
-    """Pedido de reescrita quando nem o ajuste de ritmo leva a narracao a 38-42s;
-    `duracao` e a medida no ritmo base, que da as palavras/s deste roteiro."""
-    lo, hi = CONTRATO.palavras
-    alvo = max(lo, min(hi, round(palavras / duracao * CONTRATO.duracao_alvo_s)))
-    cenas, _ = _alvos()
-    d_lo, d_hi = CONTRATO.duracao_s
+def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
+    """Pedido de reescrita quando nem o ajuste de ritmo leva a narracao ao alvo do
+    contrato do perfil; `duracao` e a medida no ritmo base, que da as palavras/s
+    deste roteiro."""
+    ct = ct or perfil_ativo()
+    lo, hi = ct.palavras
+    alvo = max(lo, min(hi, round(palavras / duracao * ct.duracao_alvo_s)))
+    cenas, _ = _alvos(ct)
+    d_lo, d_hi = ct.duracao_s
     return (f"A narracao de {palavras} palavras durou {duracao:.1f}s".replace(".", ",")
             + f"; precisa de {d_lo:g}-{d_hi:g}s. Reescreva mantendo a historia com ~{alvo} "
             f"palavras (cerca de {round(alvo / cenas)} por cena), seguindo todas as regras, "
@@ -120,6 +136,9 @@ def feedback_duracao(palavras: int, duracao: float) -> str:
 
 
 def _normalizar(dados: dict, tema: str) -> dict:
+    ct = perfil_ativo()
+    if ct.tomadas:
+        return _normalizar_en(dados, tema, ct)
     cenas = []
     for c in dados.get("cenas", []):
         baixo = {str(k).lower(): v for k, v in c.items()}
@@ -142,7 +161,51 @@ def _normalizar(dados: dict, tema: str) -> dict:
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce apagaria a luz?")
     dados["metadados"] = meta
-    erros = CONTRATO.erros_roteiro(dados)
+    erros = ct.erros_roteiro(dados)
+    assert not erros, f"LLM fora do contrato: {'; '.join(erros)}"
+    return dados
+
+
+def _normalizar_en(dados: dict, tema: str, ct) -> dict:
+    """Cena do en_folclore: `fala` + exatamente 2 `imagens` (ancora, descricao,
+    personagens, enquadramento). As regras EN substituem as PT (P12/P13)."""
+    cenas = []
+    for c in dados.get("cenas", []):
+        baixo = {str(k).lower(): v for k, v in c.items()}
+        fala = str(baixo.get("fala", "")).strip()
+        imgs_raw = baixo.get("imagens") or []
+        assert isinstance(imgs_raw, list) and len(imgs_raw) == 2, \
+            "LLM fora do contrato: cena EN exige exatamente 2 imagens"
+        imgs = []
+        for item in imgs_raw:
+            assert isinstance(item, dict), "LLM fora do contrato: imagem EN precisa ser objeto"
+            d = {str(k).lower(): v for k, v in item.items()}
+            desc = str(d.get("descricao") or d.get("prompt_imagem") or d.get("prompt") or "").strip()
+            assert desc, "LLM fora do contrato: imagem EN sem descricao"
+            imgs.append({"ancora": d.get("ancora"), "descricao": desc,
+                         "personagens": str(d.get("personagens") or "").strip(),
+                         "enquadramento": str(d.get("enquadramento") or "").strip()})
+        assert fala, "LLM fora do contrato: cena EN sem fala"
+        cenas.append({"fala": fala, "imagens": imgs})
+    dados["cenas"] = cenas
+    falas = " ".join(c["fala"] for c in cenas)
+    meta = dados.get("metadados") or {}
+    meta.setdefault("titulo_post", str(dados.get("titulo", tema))[:100])
+    meta.setdefault("descricao", str(dados.get("titulo", tema)))
+    meta.setdefault("hashtags", ["#horror", "#folklore", "#shorts"])
+    meta.setdefault("comentario_fixado", "Would you have stopped?")
+    dados["metadados"] = meta
+    meta_texto = " ".join(str(meta.get(k) or "") for k in
+                          ("titulo_post", "descricao", "comentario_fixado"))
+    textos = {"falas": _sem_acento(falas),
+              "tudo": _sem_acento(falas + " "
+                                  + " ".join(i["descricao"] for c in cenas for i in c["imagens"])
+                                  + " " + meta_texto)}
+    for regra, (onde, padrao) in PROIBIDOS_EN.items():
+        achado = re.search(padrao, textos[onde])
+        assert not achado, f"LLM quebrou regra EN ({regra}): {achado.group(0)!r}"
+    dados["narracao"] = re.sub(r"\s+", " ", falas).strip()  # fonte unica da verdade
+    erros = ct.erros_roteiro(dados)
     assert not erros, f"LLM fora do contrato: {'; '.join(erros)}"
     return dados
 
@@ -178,21 +241,91 @@ def _modelo_local(tema: str) -> dict:
         }}, tema)
 
 
+def _modelo_local_en(tema: str) -> dict:
+    """Roteiro modelo EN do --dry-run: 7 cenas, ~180 palavras, terror noturno original
+    (o roteiro real do en_folclore, com biblia e estruturas, e o M3 da spec)."""
+    estilo = ESTILO_FIXO
+    cenas = [
+        ("I took the night shift on the river road because the day bus stopped running it, "
+         "and the dispatcher pays double for that route after dark.",
+         [("Fog over a narrow river road at night, an old bus with its headlights on",
+           "wide shot", "one 40-year-old bus driver", 0.25),
+          ("A dented bus dashboard at night, a saint card and the route sheet on it",
+           "close-up", "none", 0.6)]),
+        ("The first hour is just fog and frogs. Then, near the old wooden bridge, a woman "
+         "in a white dress waved for me to stop. I did not.",
+         [("A woman in a white dress waving by a wooden bridge at night",
+           "medium shot", "one 30-year-old woman", 0.3),
+          ("An old wooden bridge over dark water at night, a small figure far ahead",
+           "wide shot", "none", 0.65)]),
+        ("She was not standing there anymore when I checked the mirror, but her wet "
+         "handprints stayed on the glass all the way to the fork.",
+         [("Wet handprints on a bus rearview mirror, dark cab at night",
+           "close-up", "none", 0.4),
+          ("An empty bus aisle at night lit by a weak ceiling light",
+           "medium shot", "none", 0.7)]),
+        ("Every night after that, she waited a little closer to the road, and the radio "
+         "played one song I had never heard, always at the same bend.",
+         [("An empty bend of the night road, a radio glowing green in the dark bus",
+           "wide shot", "none", 0.35),
+          ("A radio dial glowing in a dark bus cab at night",
+           "close-up", "none", 0.6)]),
+        ("I asked the older drivers about her. They only said the river takes one "
+         "passenger a year, and that is why the dispatcher pays double.",
+         [("Weathered bus drivers talking outside a small depot at night",
+           "medium shot", "three 50-year-old drivers", 0.5),
+          ("A garage wall with pinned route maps under a yellow lamp at night",
+           "wide shot", "none", 0.7)]),
+        ("Last Friday she climbed aboard while I was parked, dripping river water on the "
+         "aisle, and told me, in my own mother's voice, to drive.",
+         [("A dripping figure standing in the aisle of a parked bus at night",
+           "medium shot", "one 30-year-old woman", 0.45),
+          ("River water on the bus floor reflecting a ceiling light at night",
+           "close-up", "none", 0.75)]),
+        ("I drove. At the terminal she was gone, the seats were dry, and the radio "
+         "asked if I would take the same shift tomorrow night.",
+         [("An empty bus terminal at night under a single flickering lamp",
+           "wide shot", "none", 0.3),
+          ("A bus steering wheel and empty seats at night, first light far away",
+           "medium shot", "none", 0.6)]),
+    ]
+    return _normalizar({
+        "titulo": tema[:60], "narracao": "", "cenas": [
+            {"fala": fala, "imagens": [
+                {"ancora": ancora, "descricao": f"{desc}, {estilo}",
+                 "personagens": personagens, "enquadramento": enquadramento}
+                for desc, enquadramento, personagens, ancora in imgs]}
+            for fala, imgs in cenas],
+        "metadados": {
+            "titulo_post": f"{tema[:70]} (would you drive it?)",
+            "descricao": (f"{tema}.\nOriginal fiction inspired by Brazilian folklore.\n"
+                          "AI-assisted visuals and voice."),
+            "hashtags": ["#horror", "#folklore", "#brazilianfolklore", "#shorts", "#ghoststories"],
+            "comentario_fixado": "Would you take the same shift tomorrow night?",
+        }}, tema)
+
+
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None) -> dict:
-    """Roteiro no CONTRATO. `medir` recebe cada roteiro valido e devolve None se ele
-    serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3 tentativas)."""
+    """Roteiro no contrato do perfil ativo. `medir` recebe cada roteiro valido e devolve
+    None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
+    tentativas)."""
     from .utils import sem_bearer
 
-    chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
+    ct = perfil_ativo()
     if dry_run:
-        return _modelo_local(tema)
+        return _modelo_local_en(tema) if ct.tomadas else _modelo_local(tema)
+    if ct.tomadas:
+        raise RuntimeError(
+            "roteiro real do en_folclore ainda nao existe (M3 da spec: SYSTEM e prompt "
+            "em ingles); use --dry-run")
+    chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
     if not chave:
         raise RuntimeError("META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark")
     base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
     model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
     mensagens = [{"role": "system", "content": SYSTEM},
-                 {"role": "user", "content": _prompt_usuario(tema)}]
+                 {"role": "user", "content": _prompt_usuario(tema, ct)}]
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
@@ -206,7 +339,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         try:
             dados = _normalizar(dados, tema)
         except AssertionError as e:  # fora do contrato: devolve o erro medido na conversa
-            ultimo_erro, pedido = e, _feedback(dados, e)
+            ultimo_erro, pedido = e, _feedback(dados, e, ct)
         else:
             pedido = medir(dados) if medir else None
             if pedido is None:

@@ -79,3 +79,189 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
                 os.remove(p)
+
+
+# --- perfil com tomadas (en_folclore): cortes de 1,8-6 s, media <=4,5 s ---
+
+MOVIMENTOS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "hold_drift")
+TOMADA_MIN_FRAMES = 54   # 1,8 s
+TOMADA_MAX_FRAMES = 180  # 6,0 s
+
+
+def _distribuir(total: int, partes: int, pesos: list[float] | None = None) -> list[int]:
+    """Divide `total` em `partes` inteiros >= 0 pelo metodo do maior resto."""
+    if partes <= 0:
+        return []
+    pesos = pesos or [1.0] * partes
+    soma = float(sum(pesos)) or 1.0
+    brutos = [total * p / soma for p in pesos]
+    fatias = [int(b) for b in brutos]
+    resto = total - sum(fatias)
+    ordem = sorted(range(partes), key=lambda i: brutos[i] - fatias[i], reverse=True)
+    for i in ordem[:resto]:
+        fatias[i] += 1
+    return fatias
+
+
+def _n_tomadas(duracoes: list[float], total: float, teto: int = 22) -> list[int]:
+    """Tomadas por cena: ~1 a cada 4,45 s (margem sob a media de 4,5 s do contrato),
+    no minimo para nenhuma passar de 6 s e no maximo para nenhuma ficar abaixo de 1,8 s."""
+    import math
+
+    piso = [max(1, math.ceil(d / 6.0)) for d in duracoes]
+    teto_cena = [max(1, math.floor(d / 1.8)) for d in duracoes]
+    alvo = min(teto, max(12, math.ceil(total / 4.45)))
+    alvo = max(alvo, sum(piso))
+    alvo = min(alvo, sum(teto_cena))
+    n = [min(teto_cena[i], max(piso[i], round(alvo * d / total)))
+         for i, d in enumerate(duracoes)]
+    while sum(n) < alvo and any(n[i] < teto_cena[i] for i in range(len(n))):
+        n[max((i for i in range(len(n)) if n[i] < teto_cena[i]),
+              key=lambda i: duracoes[i] / (n[i] + 0.5))] += 1
+    while sum(n) > alvo and any(n[i] > piso[i] for i in range(len(n))):
+        n[max((i for i in range(len(n)) if n[i] > piso[i]),
+              key=lambda i: n[i] * 4.5 - duracoes[i])] -= 1
+    return n
+
+
+def planejar_tomadas(duracoes: list[float], imagens: list[str]) -> list[dict]:
+    """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena,
+    alternadas; a mesma imagem so volta com outro movimento e nenhum movimento se
+    repete em seguida. Duracao em frames exatos de 30 fps, para a soma das tomadas
+    bater com a duracao do video (checagem do `--verificar`).
+
+    `imagens` em pares por cena; devolve `[{imagem (nome do arquivo), duracao_s, movimento}]`."""
+    assert len(imagens) == 2 * len(duracoes), "perfil com tomadas exige 2 imagens por cena"
+    total = sum(duracoes)
+    frames_total = int(round(total * FPS))
+    n = _n_tomadas(duracoes, total)
+    partes: list[list[int]] = []
+    for i, fi in enumerate(_distribuir(frames_total, len(duracoes),
+                                       pesos=[float(d) for d in duracoes])):
+        p = _distribuir(fi, n[i])
+        if p and (min(p) < TOMADA_MIN_FRAMES or max(p) > TOMADA_MAX_FRAMES):
+            raise ValueError(
+                f"cena {i + 1}: {duracoes[i]:.2f}s nao divide em {n[i]} tomada(s) de "
+                f"{TOMADA_MIN_FRAMES / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
+        partes.append(p)
+
+    tomadas: list[dict] = []
+    usados: set[tuple[str, str]] = set()
+    ultimo: str | None = None
+    rot = 0
+    for i, partes_cena in enumerate(partes):
+        nomes = [os.path.basename(imagens[2 * i]), os.path.basename(imagens[2 * i + 1])]
+        for j, frames in enumerate(partes_cena):
+            nome = nomes[j % 2]
+            for k in range(len(MOVIMENTOS)):
+                cand = MOVIMENTOS[(rot + k) % len(MOVIMENTOS)]
+                if cand != ultimo and (nome, cand) not in usados:
+                    rot = (rot + k + 1) % len(MOVIMENTOS)
+                    break
+            else:
+                cand = next(m for m in MOVIMENTOS if m != ultimo)
+            usados.add((nome, cand))
+            ultimo = cand
+            tomadas.append({"imagem": nome, "duracao_s": round(frames / FPS, 3),
+                            "movimento": cand})
+    movs = [t["movimento"] for t in tomadas]
+    assert 12 <= len(tomadas) <= 22, f"{len(tomadas)} tomadas fora de 12-22"
+    assert len(set(movs)) >= 4, "menos de 4 movimentos distintos"
+    assert all(a != b for a, b in zip(movs, movs[1:])), "movimento repetido em seguida"
+    assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas), \
+        "mesma imagem repetida com o mesmo movimento"
+    assert abs(sum(t["duracao_s"] for t in tomadas) - frames_total / FPS) < 0.02
+    return tomadas
+
+
+def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida: str,
+                   bgm: str | None = None) -> str:
+    """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
+    O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao."""
+    total = sum(float(t["duracao_s"]) for t in tomadas)
+    lim = f"{total:.3f}"
+    segs: list[str] = []
+    try:
+        for i, t in enumerate(tomadas):
+            img = os.path.join(pasta, str(t["imagem"]))
+            frames = max(1, round(float(t["duracao_s"]) * FPS))
+            seg = f"{saida}.seg{i}.mp4"
+            _rodar(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
+                    "-vf", _filtro_tomada(str(t["movimento"]), frames),
+                    "-frames:v", str(frames), "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", seg])
+            segs.append(seg)
+        lista = f"{saida}.lista.txt"
+        with open(lista, "w") as f:
+            for s in segs:
+                f.write(f"file '{os.path.abspath(s)}'\n")
+        video = f"{saida}.video.mp4"
+        _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                "-i", lista, "-c", "copy", video])
+        if bgm and os.path.exists(bgm):
+            _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
+                    "-i", bgm, "-filter_complex", filtro_audio(total),
+                    "-map", "0:v", "-map", "[a]", "-c:v", "copy",
+                    "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
+        else:
+            _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+                    "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
+                            "-vf", f"ass={os.path.abspath(ass)}",
+                            "-af", _loudnorm_medido(f"{saida}.av.mp4"),
+                            "-t", lim, "-c:a", "aac", saida], capture_output=True, text=True)
+        if r.returncode != 0:
+            if os.path.exists(saida):
+                os.remove(saida)
+            raise RuntimeError(f"falha ao queimar legenda/loudnorm (libass?): {r.stderr.strip()[-300:]}")
+        return saida
+    finally:
+        for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def _loudnorm_medido(caminho: str) -> str:
+    """Loudnorm de dois passos: mede o resultado da passada 1 e aplica os valores
+    medidos na passada final (a passada unica erra o alvo em conteudo com trechos
+    quietos, ex. trilha legada com um trecho mudo)."""
+    import json as _json
+
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", caminho, "-vn", "-af",
+                        "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    try:
+        texto = r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1]
+        dados = _json.loads(texto)
+        valores = ":".join(f"{k}={dados[v]}" for k, v in (
+            ("measured_I", "input_i"), ("measured_TP", "input_tp"),
+            ("measured_LRA", "input_lra"), ("measured_thresh", "input_thresh"),
+            ("offset", "target_offset")))
+        return f"loudnorm=I=-14:TP=-1.5:LRA=11:{valores}:linear=true"
+    except (ValueError, KeyError):  # medida indisponivel: cai na passada unica
+        return "loudnorm=I=-14:TP=-1.5:LRA=11"
+
+
+def _filtro_tomada(movimento: str, frames: int) -> str:
+    """Filtro de uma tomada: upscale 1,5x + recorte 9:16 + movimento (zoom/pan)."""
+    f = max(1, frames)
+    centro = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+
+    def pan_x(sentido: str) -> str:
+        return f"x='(iw-iw/zoom)*({sentido})':y='ih/2-(ih/zoom/2)'"
+
+    def pan_y(sentido: str) -> str:
+        return f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*({sentido})'"
+
+    z, xy = {
+        "zoom_in": (f"1+0.12*on/{f}", centro),
+        "zoom_out": (f"1.12-0.12*on/{f}", centro),
+        "hold_drift": (f"1.02+0.03*on/{f}", centro),
+        "pan_left": ("1.12", pan_x(f"1-on/{f}")),
+        "pan_right": ("1.12", pan_x(f"on/{f}")),
+        "pan_up": ("1.12", pan_y(f"1-on/{f}")),
+        "pan_down": ("1.12", pan_y(f"on/{f}")),
+    }[movimento]
+    return ("scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,"
+            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}")

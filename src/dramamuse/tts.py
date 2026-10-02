@@ -3,6 +3,10 @@
 Usa WordBoundary quando o servico envia; senao SentenceBoundary distribuido
 por palavra; senao divide a duracao real medida. Audio real nunca e descartado;
 sem audio do edge-tts so o dry-run segue (com silencio estimado).
+
+A voz e o ajuste de ritmo sao por perfil: o PT usa a voz pt-BR fixa com rate de
+0% a +20%; o en_folclore usa o fallback edge en-US sem rate (a voz Gemini
+escolhida entra no M5/M6, sem loop de ritmo).
 """
 from __future__ import annotations
 
@@ -10,18 +14,27 @@ import asyncio
 import os
 import subprocess
 
-from .contrato import CONTRATO
+from .contrato import perfil_ativo
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
+VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN ate a voz do M5/M6
 RITMO_PCT = 10  # ritmo agil de short; voz grave preservada
 SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
 
 
-def ritmo_para(duracao: float) -> int:
-    """Rate do edge-tts que leva a narracao medida no ritmo base ao alvo do CONTRATO,
-    limitado a +-ajuste_ritmo_max_pct pontos (a duracao cai com 1/velocidade)."""
-    alvo = round(((1 + RITMO_PCT / 100) * duracao / CONTRATO.duracao_alvo_s - 1) * 100)
-    lim = CONTRATO.ajuste_ritmo_max_pct
+def voz_padrao(ct=None) -> str:
+    """Voz TTS padrao do perfil ativo."""
+    ct = ct or perfil_ativo()
+    return VOZ_PADRAO_EN if ct.tomadas else VOZ_PADRAO
+
+
+def ritmo_para(duracao: float, ct=None) -> int:
+    """Rate do edge-tts que leva a narracao medida no ritmo base ao alvo do contrato
+    do perfil, limitado a +-ajuste_ritmo_max_pct pontos (a duracao cai com 1/velocidade).
+    Perfis com ajuste 0 (EN, sem rate) nao mudam o ritmo."""
+    ct = ct or perfil_ativo()
+    alvo = round(((1 + RITMO_PCT / 100) * duracao / ct.duracao_alvo_s - 1) * 100)
+    lim = ct.ajuste_ritmo_max_pct
     return max(RITMO_PCT - lim, min(RITMO_PCT + lim, alvo))
 
 
