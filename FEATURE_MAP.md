@@ -47,8 +47,11 @@ por sha256 e 12-22 tomadas de 1,8-6s com média ≤4,5s e ≥4 movimentos sem re
 em seguida; uma imagem pode voltar em outra tomada só com outro movimento. As
 tomadas `[{imagem, duracao_s, movimento}]` vêm do `manifesto.json`). O
 `--verificar` usa o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`,
-padrão `pt_40s`). A geração ainda é só PT: com `DRAMAMUSE_PERFIL=en_folclore` o
-CLI só aceita `--verificar`.
+padrão `pt_40s`). Com `DRAMAMUSE_PERFIL=en_folclore`, o `--dry-run` já gera o
+episódio no formato EN (roteiro modelo EN no `llm.py`, voz edge `en-US` de
+fallback, duas imagens por cena e tomadas no render) e o `--verificar` confere;
+a geração real (roteiro EN da spec, TTS Gemini, metadados) ainda não existe e o
+CLI recusa sem `--dry-run`.
 
 ## Fila de temas
 
