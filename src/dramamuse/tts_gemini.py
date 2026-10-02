@@ -1,0 +1,73 @@
+"""Voz do canal en_folclore via Gemini TTS (M5 da spec): uma chamada por cena.
+
+REST unary em `/v1beta/interactions` (doc oficial conferida em 02/10/2026): o
+transcript vai verbatim no `input` e o estilo da cena vira
+`annotations=[{type: speech_metadata, style}]`; a resposta unaria traz WAV
+completo (24 kHz mono) em `steps[].content[].data` (base64, ultimo bloco de
+audio). A chave vem de `GEMINI_API_KEY` e nunca e lida nem impressa fora
+daqui; o teto de chamadas e a decisao de fallback ficam no `tts.py`.
+"""
+from __future__ import annotations
+
+import base64
+import os
+
+import requests
+
+BASE_PADRAO = "https://generativelanguage.googleapis.com"
+MODELO_PADRAO = "gemini-3.8-flash-tts"
+# voz pronta provisoria ate o teste cego (M6) escolher entre as vozes do Gemini;
+# trocavel por GEMINI_TTS_VOZ sem mexer no codigo
+VOZ_PADRAO = "Kore"
+TIMEOUT_S = 180
+
+
+def _ambiente(nome: str, padrao: str) -> str:
+    return (os.getenv(nome) or padrao).strip()
+
+
+def chave() -> str:
+    from .utils import sem_bearer
+
+    return sem_bearer(os.getenv("GEMINI_API_KEY", ""))
+
+
+def disponivel() -> bool:
+    return bool(chave())
+
+
+def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
+    """Gera o WAV da cena em `destino`. Uma tentativa; quem chama decide o retry."""
+    if not chave():
+        raise RuntimeError("GEMINI_API_KEY ausente: sem ela o TTS do en_folclore "
+                           "usa o fallback edge")
+    conteudo: dict = {"type": "text", "text": texto}
+    if estilo:
+        conteudo["annotations"] = [{"type": "speech_metadata", "style": estilo}]
+    corpo = {
+        "model": _ambiente("GEMINI_TTS_MODELO", MODELO_PADRAO),
+        "input": [{"type": "user_input", "content": [conteudo]}],
+        "response_format": {"type": "audio"},
+        "generation_config": {"speech_config": [
+            {"voice": _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)}]},
+    }
+    r = requests.post(
+        f"{_ambiente('GEMINI_TTS_BASE', BASE_PADRAO).rstrip('/')}/v1beta/interactions",
+        headers={"x-goog-api-key": chave(), "Content-Type": "application/json"},
+        json=corpo,
+        timeout=TIMEOUT_S,
+    )
+    r.raise_for_status()
+    with open(destino, "wb") as f:
+        f.write(_audio_da_resposta(r.json()))
+
+
+def _audio_da_resposta(corpo: dict) -> bytes:
+    """Ultimo bloco de audio dos `steps` de model_output, decodificado do base64."""
+    blocos = [item for passo in corpo.get("steps") or []
+              if passo.get("type") == "model_output"
+              for item in (passo.get("content") or [])
+              if item.get("type") == "audio" and item.get("data")]
+    if not blocos:
+        raise RuntimeError(f"interactions sem audio na resposta: {str(corpo)[:200]}")
+    return base64.b64decode(blocos[-1]["data"])

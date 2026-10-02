@@ -1,9 +1,10 @@
 """Orquestra um tema: roteiro + voz por cena (ate caber no contrato do perfil) ->
 imagens -> legendas -> mp4 + post.md.
 
-Perfil PT: uma imagem por cena (`cena-NN.png`). Perfil en_folclore: duas imagens por
-cena (`imagem-NN.png`) e tomadas planejadas no render, com `tomadas` e `duracoes_cenas`
-no manifesto (o que o `--verificar` confere)."""
+Perfil PT: uma imagem por cena (`cena-NN.png`) e voz edge com ajuste de ritmo.
+Perfil en_folclore: duas imagens por cena (`imagem-NN.png`), tomadas planejadas no
+render, voz Gemini com fallback edge (M5, no maximo 1 reescrita por duracao) e
+`tomadas`/`duracoes_cenas` no manifesto (o que o `--verificar` confere)."""
 from __future__ import annotations
 
 import glob
@@ -80,23 +81,30 @@ def ler_manifesto(pasta: str) -> dict:
 
 
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
-           dry_run: bool = False, ct=None) -> dict:
+           dry_run: bool = False, ct=None, estilos: list[str] | None = None) -> dict:
     """Narra no ritmo base e, fora da duracao do contrato (so quando o perfil permite
     ajuste de ritmo), de novo no rate calculado da medicao. Legendas e karaoke usam
-    as marcas da sintese final."""
+    as marcas da sintese final. `estilos` = `estilo_voz` por cena (Gemini, M5)."""
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
-    for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
-        os.remove(velho)
+    for padrao in ("fala-*.mp3", "fala-*.wav"):
+        for velho in glob.glob(os.path.join(pasta, padrao)):
+            os.remove(velho)
     ritmo = tts.RITMO_PCT
-    audio, marcas, sentencas, durs = tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo)
+    audio, marcas, sentencas, durs, *resto = tts.sintetizar_cenas(
+        falas, pasta, voz, dry_run, ritmo, estilos)
+    info = resto[0] if resto else {}
     base = sum(durs)
     lo, hi = ct.duracao_s
     if not dry_run and ct.ajuste_ritmo_max_pct > 0 and not lo <= base <= hi:
         ritmo = tts.ritmo_para(base, ct)
-        audio, marcas, sentencas, durs = tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo)
+        audio, marcas, sentencas, durs, *resto = tts.sintetizar_cenas(
+            falas, pasta, voz, dry_run, ritmo, estilos)
+        info = resto[0] if resto else info
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
-            "ritmo": ritmo, "duracao_base": base}
+            "ritmo": ritmo, "duracao_base": base,
+            "provedor_tts": info.get("provedor_tts"),
+            "sinteses_tts": info.get("sinteses_tts", 0)}
 
 
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
@@ -121,15 +129,44 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         return llm.feedback_duracao(len(roteiro["narracao"].split()),
                                     narracao["duracao_base"], ct)
 
+    def gravar() -> None:
+        with open(roteiro_path, "w", encoding="utf-8") as f:
+            json.dump(roteiro, f, ensure_ascii=False, indent=2)
+
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = _normalizar_roteiro(json.load(f), tema)
     else:
-        roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir)
-        with open(roteiro_path, "w", encoding="utf-8") as f:
-            json.dump(roteiro, f, ensure_ascii=False, indent=2)
-    if not narracao:  # dry-run e --reaproveitar narram uma vez, sem reescrita
-        narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct)
+        if ct.tomadas:
+            # M5: o roteiro EN nao sintetiza durante as tentativas do LLM (sintese
+            # paga); a duracao fecha depois, com no maximo 1 reescrita e 2 sinteses
+            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None)
+        else:
+            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir)
+        gravar()
+    estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+    if not narracao:  # fora do medir do PT (dry-run, --reaproveitar e EN) narra aqui
+        narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+                          estilos=estilos)
+    sinteses_tts = narracao.get("sinteses_tts", 0)
+    if ct.tomadas and not dry_run:
+        # M5: sem loop de ritmo; fora de 61-95s -> 1 reescrita + 1 nova sintese -> rejeita
+        lo, hi = ct.duracao_s
+        if not lo <= sum(narracao["durs"]) <= hi:
+            pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
+                                          sum(narracao["durs"]), ct)
+            roteiro = llm.gerar_roteiro(
+                tema, dry_run=False, medir=None,
+                revisao=(json.dumps(roteiro, ensure_ascii=False), pedido))
+            gravar()
+            estilos = [c.get("estilo_voz") for c in roteiro["cenas"]]
+            narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+                              estilos=estilos)
+            sinteses_tts += narracao.get("sinteses_tts", 0)
+            if not lo <= sum(narracao["durs"]) <= hi:
+                raise RuntimeError(f"episodio rejeitado: narracao de "
+                                   f"{sum(narracao['durs']):.1f}s fora de {lo:g}-{hi:g}s "
+                                   "depois da reescrita")
 
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
@@ -180,7 +217,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                  "trilha": os.path.basename(trilha) if trilha else None,
                  "credito": cred.splitlines()[0] if cred else None,
                  "ritmo": f"{narracao['ritmo']:+d}%",
-                 "duracao_narracao_s": round(sum(durs), 2)}
+                 "duracao_narracao_s": round(sum(durs), 2),
+                 "provedor_tts": narracao.get("provedor_tts"),
+                 "chamadas_pagas": {"tts_gemini": sinteses_tts}}
     if tomadas is not None:
         manifesto["tomadas"] = tomadas
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]

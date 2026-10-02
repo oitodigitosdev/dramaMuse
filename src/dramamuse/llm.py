@@ -386,10 +386,12 @@ def _modelo_local_en(tema: str) -> dict:
 
 
 def gerar_roteiro(tema: str, dry_run: bool = False,
-                  medir: Callable[[dict], str | None] | None = None) -> dict:
+                  medir: Callable[[dict], str | None] | None = None,
+                  revisao: tuple[str, str] | None = None) -> dict:
     """Roteiro no contrato do perfil ativo. `medir` recebe cada roteiro valido e devolve
     None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
-    tentativas)."""
+    tentativas). `revisao` = (json do roteiro anterior, pedido) continua a conversa numa
+    reescrita pontual (M5: duracao fora do contrato do EN)."""
     from .utils import sem_bearer
 
     ct = perfil_ativo()
@@ -406,6 +408,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
                  {"role": "user", "content": usuario}]
+    if revisao:  # reescrita pontual: retoma a conversa com o roteiro anterior e o pedido
+        mensagens += [{"role": "assistant", "content": revisao[0]},
+                      {"role": "user", "content": revisao[1]}]
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
