@@ -135,11 +135,14 @@ def _prompt_usuario(tema: str, ct) -> str:
     )
 
 
-def _prompt_usuario_en(tema: str, ct) -> str:
-    """Pedido do roteiro EN: JSON v2 da spec (M3), com 2 imagens por cena e ancora."""
+def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
+    """Pedido do roteiro EN: JSON v2 da spec (M3), com 2 imagens por cena e ancora.
+
+    `continuidade` traz os fatos do episodio anterior e o esboco do proximo.
+    """
     (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
     cenas, por_cena = _alvos(ct)
-    return (
+    pedido = (
         f'Theme: "{tema}"\n'
         "Write one episode of the channel as JSON with exactly these fields: "
         "titulo (short working title); "
@@ -165,6 +168,16 @@ def _prompt_usuario_en(tema: str, ct) -> str:
         "driver', 'a 60-year-old doorman'); never child, kid, teen, young girl or young boy. "
         "Each image must illustrate the beat of its fala. The story happens at night or "
         "before dawn."
+    )
+    if not continuidade:
+        return pedido
+    return (
+        pedido
+        + "\n\nSEASON FOLDER (source of truth; write ONLY this episode):\n"
+        + continuidade
+        + "Keep the end-hook so the viewer wants the next episode. Do not spoil "
+        "who speaks next or which creature comes next, and do not restart an "
+        "episode that is already em andamento.\n"
     )
 
 
@@ -386,13 +399,18 @@ def _modelo_local_en(tema: str) -> dict:
 
 
 def gerar_roteiro(tema: str, dry_run: bool = False,
-                  medir: Callable[[dict], str | None] | None = None) -> dict:
+                  medir: Callable[[dict], str | None] | None = None,
+                  continuidade: str | None = None) -> dict:
     """Roteiro no contrato do perfil ativo. `medir` recebe cada roteiro valido e devolve
     None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
-    tentativas)."""
+    tentativas). No en_folclore, sem `continuidade`, le a temporada e recusa inventar."""
     from .utils import sem_bearer
 
     ct = perfil_ativo()
+    if ct.tomadas and continuidade is None and not dry_run:
+        from .temporada import preparar_geracao
+        prep = preparar_geracao()
+        tema, continuidade = prep.tema, prep.contexto
     if dry_run:
         return _modelo_local_en(tema) if ct.tomadas else _modelo_local(tema)
     chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
@@ -401,7 +419,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
     model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct)
+        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct, continuidade)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
