@@ -51,11 +51,11 @@ PALAVRAS_POR_SEGUNDO = 3.25  # no ritmo base (+10%) do edge-tts
 
 def _tts_falso(chamadas, pps=PALAVRAS_POR_SEGUNDO):
     """Duracao proporcional as palavras e a 1/velocidade, como o edge-tts."""
-    def sintetizar(falas, pasta, voz, dry_run, ritmo):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
         chamadas.append(ritmo)
         durs = [len(f.split()) / pps * 1.10 / (1 + ritmo / 100) for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
-        return "narracao.mp3", [], sentencas, durs
+        return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
     return sintetizar
 
 

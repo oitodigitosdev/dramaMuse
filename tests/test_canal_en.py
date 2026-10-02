@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from dramamuse import pipeline, render
+from dramamuse import pipeline, render, tts, tts_gemini
 from dramamuse.verificar import verificar
 
 
@@ -87,11 +87,205 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch):
     assert rel["ok"] is False
 
 
-def test_cli_recusa_geracao_real_en(tmp_path, monkeypatch):
-    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path):
+    # M5: o guard "geracao real ainda nao existe" saiu; sem META_API_KEY o
+    # proximo portao e o roteiro (LLM), nao mais o perfil.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("META_API_KEY", "MUSE", "GEMINI_API_KEY", "MINIMAX_API_KEY",
+                        "DRAMAMUSE_PERFIL")}
+    env["DRAMAMUSE_PERFIL"] = "en_folclore"
+    temas = tmp_path / "temas.txt"
+    temas.write_text("the night bus on the river road\n", encoding="utf-8")
     r = subprocess.run([sys.executable, "-m", "dramamuse.cli",
-                        "--temas", str(tmp_path / "temas.txt"),
-                        "--out", str(tmp_path / "out")],
-                       capture_output=True, text=True)
+                        "--temas", str(temas), "--out", str(tmp_path / "out")],
+                       capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 1
-    assert "geracao real ainda nao existe" in r.stderr
+    assert "META_API_KEY ausente" in r.stderr
+    assert "ainda nao existe" not in r.stderr
+
+
+# --- M5: narracao EN (Gemini com fallback edge) e fluxo de duracao ---
+
+def _audio_falso(destino, dur=1.2):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", f"sine=f=220:d={dur}", destino], check=True)
+
+
+def _edge_falso(chamadas):
+    """Sintese edge sem rede: escreve um tom real e devolve sentencas karaoke."""
+    def um_falso(texto, destino, voz, dry_run, ritmo=10, boundary=None):
+        chamadas.append((voz, boundary))
+        _audio_falso(destino, 1.0)
+        return ([{"inicio": 0.0, "fim": 1.0,
+                  "palavras": tts.distribuir_palavras(texto, 0, 1000)}], 1.0)
+    return um_falso
+
+
+def test_tts_en_gemini_grava_wav_por_cena_e_registra_provedor(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    chamadas = []
+
+    def sintetizar(texto, destino, estilo=None):
+        chamadas.append((texto, estilo))
+        _audio_falso(destino)
+
+    monkeypatch.setattr(tts_gemini, "sintetizar", sintetizar)
+    falas = ["one two three", "four five six"]
+    estilos = ["hushed and close", "urgent and low"]
+
+    audio, marcas, sentencas, durs, info = tts.sintetizar_cenas(
+        falas, str(tmp_path), dry_run=False, estilos=estilos)
+
+    assert info == {"provedor_tts": "gemini", "sinteses_tts": 1}
+    assert chamadas == [(falas[0], estilos[0]), (falas[1], estilos[1])]
+    assert glob.glob(str(tmp_path / "fala-*.wav"))
+    assert not glob.glob(str(tmp_path / "fala-*.mp3"))
+    assert os.path.exists(audio)
+    assert durs == pytest.approx([1.2, 1.2], abs=0.05)
+    assert [m["word"] for m in marcas] == "one two three four five six".split()
+    assert marcas[0]["start_ms"] == 0
+    assert abs(marcas[-1]["end_ms"] - sum(durs) * 1000) <= 40
+
+
+def test_tts_en_erro_no_gemini_cai_edge_no_episodio_inteiro(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setattr(tts.time, "sleep", lambda s: None)  # retry sem espera no teste
+    tentativas = []
+
+    def sintetizar(texto, destino, estilo=None):
+        tentativas.append(texto)
+        if len(tentativas) > 1:  # a cena 2 falha na tentativa e no retry
+            raise RuntimeError("boom-503")
+        _audio_falso(destino)
+
+    monkeypatch.setattr(tts_gemini, "sintetizar", sintetizar)
+    edge = []
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(edge))
+
+    audio, marcas, sentencas, durs, info = tts.sintetizar_cenas(
+        ["one two", "three four"], str(tmp_path), dry_run=False)
+
+    assert info == {"provedor_tts": "edge", "sinteses_tts": 1}
+    assert len(tentativas) == 3  # cena 1 ok; cena 2 falha + 1 retry
+    assert edge == [(tts.VOZ_PADRAO_EN, "WordBoundary")] * 2
+    assert not glob.glob(str(tmp_path / "fala-*.wav"))  # nada da voz Gemini fica
+    assert len(glob.glob(str(tmp_path / "fala-*.mp3"))) == 2
+    assert os.path.exists(audio)
+
+
+def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    gemini = []
+    monkeypatch.setattr(tts_gemini, "sintetizar", lambda *a, **k: gemini.append(a))
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso([]))
+
+    _, _, _, _, info = tts.sintetizar_cenas(["one"], str(tmp_path), dry_run=False)
+
+    assert info == {"provedor_tts": "edge", "sinteses_tts": 0}
+    assert gemini == []
+
+
+def _roteiro_en_json(palavras_por_cena=26, titulo="The Night Bus"):
+    cenas = []
+    for i in range(7):
+        cenas.append({
+            "fala": f"Scene {i} " + " ".join(["river"] * (palavras_por_cena - 2)),
+            "estilo_voz": "hushed and close",
+            "imagens": [
+                {"ancora": 0.25, "descricao": f"fog over the river road, take one, scene {i}",
+                 "personagens": "one 40-year-old driver", "enquadramento": "wide shot"},
+                {"ancora": 0.65, "descricao": f"dented dashboard at night, take two, scene {i}",
+                 "personagens": "none", "enquadramento": "close-up"},
+            ]})
+    return json.dumps({
+        "titulo": titulo, "estrutura": "found_diary", "criatura": "boiuna",
+        "local": "the river road", "gancho": "hook", "tipo_twist": "twist",
+        "desfecho": "ending", "continuidade": "tape 7", "cenas": cenas,
+        "metadados": {"titulo_post": titulo, "descricao": "desc",
+                      "hashtags": ["#horror"], "comentario_fixado": "Would you drive it?",
+                      "formato_titulo": "question", "folklore_note": "note"}})
+
+
+def _narracao_falsa(narrativas, duracoes):
+    """Duracao total configurada por chamado, com sentencas karaoke de verdade."""
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        narrativas.append(estilos)
+        dur = duracoes[len(narrativas) - 1] / len(falas)
+        sentencas, marcas, durs, t = [], [], [], 0.0
+        for fala in falas:
+            ini, fim = int(t * 1000), int((t + dur) * 1000)
+            palavras = tts.distribuir_palavras(fala, ini, fim)
+            sentencas.append({"inicio": t, "fim": t + dur, "palavras": palavras})
+            marcas.extend(palavras)
+            durs.append(dur)
+            t += dur
+        return ("narracao.mp3", marcas, sentencas, durs,
+                {"provedor_tts": "gemini", "sinteses_tts": 1})
+    return sintetizar
+
+
+def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tmp_path):
+    from PIL import Image
+    from dramamuse import llm, minimax, musica
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
+    narrativas = []
+    monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
+    pedidos = []
+
+    def llm_falso(base, model, chave, mensagens):
+        pedidos.append(mensagens)
+        return _roteiro_en_json(titulo="The Night Bus" if len(pedidos) == 1 else "The Night Bus II")
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, dry_run=False:
+                        (Image.new("RGB", (32, 32), (10, 10, 20)).save(destino), "minimax")[1])
+    monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(render, "montar_tomadas",
+                        lambda pasta, tomadas, audio, ass, saida, bgm=None:
+                        (open(saida, "wb").close(), saida)[1])
+
+    res = pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+
+    # 1a narracao 55s (fora de 61-95) -> reescrita com feedback_duracao -> 2a narracao 70s
+    assert len(narrativas) == 2
+    assert narrativas[0] == ["hushed and close"] * 7
+    assert len(pedidos) == 2
+    reescrita = pedidos[1][-1]["content"]
+    assert reescrita.startswith("The narration of 182 words lasted 55.0s")
+    assert "61-95s" in reescrita and "complete JSON only" in reescrita
+    manifesto = pipeline.ler_manifesto(res["pasta"])
+    assert manifesto["perfil"] == "en_folclore"
+    assert manifesto["provedor_tts"] == "gemini"
+    assert manifesto["chamadas_pagas"] == {"tts_gemini": 2}  # teto P16: 2 sinteses
+    with open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8") as f:
+        assert json.load(f)["titulo"] == "The Night Bus II"  # a reescrita foi persistida
+
+
+def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path):
+    from dramamuse import llm, minimax
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    narrativas = []
+    monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 55.0]))
+    pedidos = []
+
+    def llm_falso(base, model, chave, mensagens):
+        pedidos.append(mensagens)
+        return _roteiro_en_json()
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    imagens = []
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+
+    with pytest.raises(RuntimeError, match="episodio rejeitado"):
+        pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+
+    assert len(narrativas) == 2  # sem terceira sintese
+    assert len(pedidos) == 2
+    assert imagens == []  # rejeitado antes de pagar MiniMax

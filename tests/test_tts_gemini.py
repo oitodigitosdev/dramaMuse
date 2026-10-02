@@ -1,0 +1,116 @@
+"""Cliente Gemini TTS (M5): payload do /v1beta/interactions e leitura do WAV.
+
+Tudo mockado: nenhuma chamada real (nem paga) sai destes testes; a chave usada
+e sempre um valor falso.
+"""
+import base64
+
+import pytest
+import requests
+
+from dramamuse import tts_gemini
+
+
+class _Resposta:
+    def __init__(self, corpo, status=200):
+        self._corpo = corpo
+        self.status_code = status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} erro simulado")
+
+    def json(self):
+        return self._corpo
+
+
+def _corpo_audio(*blocos: bytes):
+    steps = [{"type": "model_output", "content": [
+        {"type": "audio", "data": base64.b64encode(b).decode()}]} for b in blocos]
+    return {"steps": steps}
+
+
+def _capturar(monkeypatch, resposta):
+    capturado = {}
+
+    def post_falso(url, headers=None, json=None, timeout=None):
+        capturado.update({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return resposta
+
+    monkeypatch.setattr(tts_gemini.requests, "post", post_falso)
+    return capturado
+
+
+def _ambiente_limpo(monkeypatch):
+    for nome in ("GEMINI_TTS_VOZ", "GEMINI_TTS_MODELO", "GEMINI_TTS_BASE"):
+        monkeypatch.delenv(nome, raising=False)
+
+
+def test_payload_e_wav(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    _ambiente_limpo(monkeypatch)
+    capturado = _capturar(monkeypatch, _Resposta(_corpo_audio(b"RIFF....wav")))
+    destino = str(tmp_path / "fala-01.wav")
+
+    tts_gemini.sintetizar("Have a wonderful day!", destino, "hushed and close")
+
+    assert open(destino, "rb").read() == b"RIFF....wav"
+    assert capturado["url"] == ("https://generativelanguage.googleapis.com"
+                                "/v1beta/interactions")
+    assert capturado["headers"]["x-goog-api-key"] == "chave-fake"
+    corpo = capturado["json"]
+    assert corpo["model"] == "gemini-3.8-flash-tts"
+    conteudo = corpo["input"][0]["content"][0]
+    assert conteudo["type"] == "text"
+    assert conteudo["text"] == "Have a wonderful day!"
+    assert conteudo["annotations"] == [{"type": "speech_metadata", "style": "hushed and close"}]
+    assert corpo["response_format"] == {"type": "audio"}
+    assert corpo["generation_config"]["speech_config"] == [{"voice": "Kore"}]
+
+
+def test_voz_e_modelo_por_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    monkeypatch.setenv("GEMINI_TTS_VOZ", "Puck")
+    monkeypatch.setenv("GEMINI_TTS_MODELO", "gemini-3.8-flash-tts-experimental")
+    monkeypatch.setenv("GEMINI_TTS_BASE", "https://exemplo.test/")
+    capturado = _capturar(monkeypatch, _Resposta(_corpo_audio(b"wav")))
+
+    tts_gemini.sintetizar("x", str(tmp_path / "x.wav"))
+
+    assert capturado["url"] == "https://exemplo.test/v1beta/interactions"
+    assert capturado["json"]["model"] == "gemini-3.8-flash-tts-experimental"
+    assert capturado["json"]["generation_config"]["speech_config"] == [{"voice": "Puck"}]
+    assert "annotations" not in capturado["json"]["input"][0]["content"][0]
+
+
+def test_usa_o_ultimo_bloco_de_audio(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    _capturar(monkeypatch, _Resposta(_corpo_audio(b"primeiro", b"ultimo")))
+    destino = str(tmp_path / "x.wav")
+
+    tts_gemini.sintetizar("x", destino)
+
+    assert open(destino, "rb").read() == b"ultimo"
+
+
+def test_sem_chave_erro_claro(monkeypatch, tmp_path):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY ausente"):
+        tts_gemini.sintetizar("x", str(tmp_path / "x.wav"))
+
+
+def test_resposta_sem_audio_erro_claro(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    _capturar(monkeypatch, _Resposta({"steps": [{"type": "user_input", "content": []}]}))
+
+    with pytest.raises(RuntimeError, match="sem audio na resposta"):
+        tts_gemini.sintetizar("x", str(tmp_path / "x.wav"))
+
+
+def test_erro_http_propaga(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    _capturar(monkeypatch, _Resposta({}, status=503))
+
+    with pytest.raises(requests.HTTPError):
+        tts_gemini.sintetizar("x", str(tmp_path / "x.wav"))

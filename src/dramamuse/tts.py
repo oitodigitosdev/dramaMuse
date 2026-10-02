@@ -1,29 +1,34 @@
-"""Narracao via edge-tts: sintese por cena (sincronia fala-imagem garantida).
+"""Narracao por perfil. O PT usa edge-tts (sintese por cena, sincronia
+fala-imagem garantida) com ajuste de ritmo; o en_folclore (M5) tenta o Gemini
+TTS e, sem chave ou com erro, cai para o edge en-US **no episodio inteiro** —
+nunca mistura vozes no mesmo episodio e registra o provedor usado.
 
 Usa WordBoundary quando o servico envia; senao SentenceBoundary distribuido
 por palavra; senao divide a duracao real medida. Audio real nunca e descartado;
 sem audio do edge-tts so o dry-run segue (com silencio estimado).
-
-A voz e o ajuste de ritmo sao por perfil: o PT usa a voz pt-BR fixa com rate de
-0% a +20%; o en_folclore usa o fallback edge en-US sem rate (a voz Gemini
-escolhida entra no M5/M6, sem loop de ritmo).
 """
 from __future__ import annotations
 
 import asyncio
+import glob
 import os
 import subprocess
+import time
+from typing import Literal
 
+from . import tts_gemini
 from .contrato import perfil_ativo
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
-VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN ate a voz do M5/M6
+VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
 RITMO_PCT = 10  # ritmo agil de short; voz grave preservada
 SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
+RETRIES_CENA_MAX = 2  # retries de cena do Gemini por episodio (teto P16)
+PAUSA_RETRY_S = 1.5
 
 
 def voz_padrao(ct=None) -> str:
-    """Voz TTS padrao do perfil ativo."""
+    """Voz TTS padrao do perfil ativo (no EN, a voz do fallback edge)."""
     ct = ct or perfil_ativo()
     return VOZ_PADRAO_EN if ct.tomadas else VOZ_PADRAO
 
@@ -52,15 +57,17 @@ def distribuir_palavras(texto: str, inicio_ms: int, fim_ms: int) -> list[dict]:
     return marcas
 
 
-async def _falar(texto: str, voz: str, destino: str,
-                 ritmo: int = RITMO_PCT) -> tuple[list[dict], list[dict], bool]:
+async def _falar(texto: str, voz: str, destino: str, ritmo: int = RITMO_PCT,
+                 boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None
+                 ) -> tuple[list[dict], list[dict], bool]:
     """Retorna (palavras, frases_brutas, tem_audio). Tempos em ms, locais ao arquivo."""
     import edge_tts
 
     palavras: list[dict] = []
     frases: list[dict] = []
     tem_audio = False
-    comm = edge_tts.Communicate(texto, voz, rate=f"{ritmo:+d}%")
+    comm = (edge_tts.Communicate(texto, voz, rate=f"{ritmo:+d}%", boundary=boundary)
+            if boundary else edge_tts.Communicate(texto, voz, rate=f"{ritmo:+d}%"))
     async for pedaco in comm.stream():
         if pedaco["type"] == "audio":
             with open(destino, "ab") as f:
@@ -123,14 +130,17 @@ def duracao_audio(caminho: str) -> float:
 
 
 def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
-                   ritmo: int = RITMO_PCT) -> tuple[list[dict], float]:
+                   ritmo: int = RITMO_PCT,
+                   boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None
+                   ) -> tuple[list[dict], float]:
     """Uma fala -> arquivo. Retorna (sentencas locais em segundos, duracao)."""
     if not dry_run:
         erro: object = "sem audio"
         for _ in range(3):
             open(destino, "wb").close()
             try:
-                palavras, frases_raw, tem_audio = asyncio.run(_falar(texto, voz, destino, ritmo))
+                palavras, frases_raw, tem_audio = asyncio.run(
+                    _falar(texto, voz, destino, ritmo, boundary))
             except Exception as e:  # rede instavel: tenta de novo
                 erro = e
                 continue
@@ -142,14 +152,16 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
     return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
 
 
-def sintetizar_cenas(falas: list[str], pasta: str, voz: str = VOZ_PADRAO, dry_run: bool = False,
-                     ritmo: int = RITMO_PCT) -> tuple[str, list[dict], list[dict], list[float]]:
-    """Sintetiza cada fala separada e concatena. Retorna (mp3, marcas, sentencas, durs)."""
+def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
+        list[str], list[dict], list[dict], list[float]]:
+    """Renderiza as falas na ordem, acumulando marcas, sentencas e duracoes.
+    `destino_de(i, fala)` da o arquivo de cada cena e `sintetizar_um(i, fala, destino)`
+    devolve (sentencas locais em segundos, duracao)."""
     partes, marcas, sentencas, durs = [], [], [], []
     t_acum = 0.0
     for i, fala in enumerate(falas, 1):
-        dest = os.path.join(pasta, f"fala-{i:02d}.mp3")
-        sents, dur = _sintetizar_um(fala, dest, voz, dry_run, ritmo)
+        dest = destino_de(i, fala)
+        sents, dur = sintetizar_um(i, fala, dest)
         for s in sents:
             sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
                               "palavras": [
@@ -161,6 +173,10 @@ def sintetizar_cenas(falas: list[str], pasta: str, voz: str = VOZ_PADRAO, dry_ru
         partes.append(dest)
         durs.append(dur)
         t_acum += dur
+    return partes, marcas, sentencas, durs
+
+
+def _concatenar(partes: list[str], pasta: str) -> str:
     lista = os.path.join(pasta, "falas.txt")
     with open(lista, "w") as f:
         for p in partes:
@@ -169,7 +185,91 @@ def sintetizar_cenas(falas: list[str], pasta: str, voz: str = VOZ_PADRAO, dry_ru
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                     "-i", lista, "-c:a", "libmp3lame", final], check=True)
     os.remove(lista)
-    return final, marcas, sentencas, durs
+    return final
+
+
+def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
+                     ritmo: int = RITMO_PCT,
+                     boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None
+                     ) -> tuple[str, list[dict], list[dict], list[float]]:
+    partes, marcas, sentencas, durs = _coletar(
+        falas, pasta,
+        lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.mp3"),
+        lambda i, fala, dest: _sintetizar_um(fala, dest, voz, dry_run, ritmo, boundary))
+    return _concatenar(partes, pasta), marcas, sentencas, durs
+
+
+def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
+                       ) -> tuple[str, list[dict], list[dict], list[float]]:
+    """Uma chamada por cena; erros de rede ganham no maximo RETRIES_CENA_MAX
+    novas tentativas no episodio (teto P16). Erro persistente propaga e o
+    episodio inteiro cai no fallback edge."""
+    retries = 0
+
+    def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
+        nonlocal retries
+        estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
+        try:
+            tts_gemini.sintetizar(fala, dest, estilo)
+        except Exception as e:
+            if retries >= RETRIES_CENA_MAX:
+                raise
+            retries += 1
+            print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {str(e)[:120]}), "
+                  "repetindo...", flush=True)
+            time.sleep(PAUSA_RETRY_S)
+            tts_gemini.sintetizar(fala, dest, estilo)
+        dur = duracao_audio(dest)
+        return [{"inicio": 0.0, "fim": dur,
+                 "palavras": distribuir_palavras(fala, 0, int(dur * 1000))}], dur
+
+    partes, marcas, sentencas, durs = _coletar(
+        falas, pasta,
+        lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.wav"), _um)
+    return _concatenar(partes, pasta), marcas, sentencas, durs
+
+
+def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
+                   estilos: list[str] | None = None
+                   ) -> tuple[str, list[dict], list[dict], list[float], dict]:
+    """Gemini com fallback de episodio inteiro para o edge en-US (WordBoundary):
+    o provedor escolhido narra todas as cenas, nunca mistura vozes."""
+    if tts_gemini.disponivel():
+        try:
+            audio, marcas, sentencas, durs = _sintetizar_gemini(falas, pasta, estilos)
+            return audio, marcas, sentencas, durs, {"provedor_tts": "gemini",
+                                                    "sinteses_tts": 1}
+        except Exception as e:
+            print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {str(e)[:120]}); "
+                  "episodio inteiro no fallback edge", flush=True)
+            for velho in glob.glob(os.path.join(pasta, "fala-*.wav")):
+                os.remove(velho)
+            sinteses = 1  # tentativa completa que caiu no meio conta para o teto
+    else:
+        print(f"Aviso: GEMINI_API_KEY ausente; narracao EN no fallback edge ({voz_fallback})",
+              flush=True)
+        sinteses = 0
+    audio, marcas, sentencas, durs = _sintetizar_edge(
+        falas, pasta, voz_fallback, False, RITMO_PCT, boundary="WordBoundary")
+    return audio, marcas, sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": sinteses}
+
+
+def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
+                     dry_run: bool = False, ritmo: int = RITMO_PCT,
+                     estilos: list[str] | None = None) -> tuple[
+                         str, list[dict], list[dict], list[float], dict]:
+    """Sintetiza cada fala separada e concatena na fachada do perfil ativo.
+    Devolve tambem `info`: `provedor_tts` (gemini/edge/dry) e `sinteses_tts`
+    (sinteses completas do Gemini tentadas neste chamado, para o teto P16)."""
+    ct = perfil_ativo()
+    voz = voz or voz_padrao(ct)
+    if dry_run:
+        audio, marcas, sentencas, durs = _sintetizar_edge(falas, pasta, voz, True, ritmo)
+        return audio, marcas, sentencas, durs, {"provedor_tts": "dry", "sinteses_tts": 0}
+    if ct.tomadas:
+        return _sintetizar_en(falas, pasta, voz, estilos)
+    audio, marcas, sentencas, durs = _sintetizar_edge(falas, pasta, voz, False, ritmo)
+    return audio, marcas, sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
 
 
 def sintetizar(texto: str, destino: str, voz: str = VOZ_PADRAO,

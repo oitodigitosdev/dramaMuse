@@ -43,12 +43,6 @@ def main() -> None:
             print(f"{'ok   ' if c['ok'] else 'FALHA'} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
         print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
         raise SystemExit(0 if rel["ok"] else 1)
-    from .contrato import CONTRATO, perfil_ativo
-    ct = perfil_ativo()
-    if ct is not CONTRATO and not args.dry_run:
-        raise SystemExit(
-            f"perfil {ct.nome}: geracao real ainda nao existe (o TTS do perfil EN entra "
-            "no proximo passo da spec); use --dry-run")
     if args.abastecer_temas:
         from .temas import abastecer
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
