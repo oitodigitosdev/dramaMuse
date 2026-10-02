@@ -1,4 +1,5 @@
-"""Orquestra um tema: roteiro + voz por cena (ate caber no contrato do perfil) ->
+"""Orquestra um tema: roteiro julgado pelo Jev (so segue com nota >= 8, no maximo
+3 tentativas) + voz por cena (ate caber no contrato do perfil) ->
 imagens -> legendas -> mp4 + post.md.
 
 Perfil PT: uma imagem por cena (`cena-NN.png`) e voz edge com ajuste de ritmo.
@@ -18,12 +19,16 @@ from .utils import slugify
 
 
 def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
-                  ct=None) -> str:
+                  ct=None, jev: dict | None = None) -> str:
     ct = ct or perfil_ativo()
     dest = os.path.join(pasta, "post.md")
     tags = " ".join(meta.get("hashtags", []))
     cred = musica.credito(trilha)
     linha_cred = f"\n\n🎵 {cred.splitlines()[0]}" if cred else ""
+    if jev and jev.get("nota") is not None:
+        linha_jev = f"Jev: {float(jev['nota']):.1f}/10 — {jev.get('motivo', '')}\n"
+    else:
+        linha_jev = ""
     if ct.tomadas:
         comentario = f"💬 Pinned: {meta.get('comentario_fixado', '')}"
         checklist = ("Review checklist: story 100% original (never a real event); no gore; "
@@ -37,8 +42,34 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
                      "(monetiza via YPP-Shorts apos 10M views/90d, afiliados e funil).")
     with open(dest, "w", encoding="utf-8") as f:
         f.write(f"# {meta.get('titulo_post', '')}\n\n{meta.get('descricao', '')}{linha_cred}"
-                f"\n\n{tags}\n\n{comentario}\n\n---\n{checklist}\n")
+                f"\n\n{tags}\n\n{comentario}\n\n---\n{linha_jev}{checklist}\n")
     return dest
+
+
+
+def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
+                   aprovado: bool) -> None:
+    """Deixa nota e motivo no log da rodada, no roteiro.json e no post.md."""
+    roteiro["jev"] = {
+        "nota": None if nota is None else round(float(nota), 2),
+        "motivo": motivo,
+        "tentativa": tentativa,
+        "corte": 8,
+        "aprovado": aprovado,
+    }
+    if nota is None:
+        linha = f"Jev roteiro: sem nota (tentativa {tentativa}) — {motivo}"
+        nota_txt = "sem nota"
+    else:
+        linha = f"Jev roteiro: {float(nota):.1f}/10 (tentativa {tentativa}) — {motivo}"
+        nota_txt = f"{float(nota):.1f}/10"
+    print(linha, flush=True)
+    os.makedirs(pasta, exist_ok=True)
+    with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
+        json.dump(roteiro, f, ensure_ascii=False, indent=2)
+    status = "aprovado" if aprovado else "reprovado"
+    with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
+        f.write(f"Jev: {nota_txt} — {motivo}\nStatus: {status}\nTentativa: {tentativa}\n")
 
 
 def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
@@ -143,6 +174,35 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         with open(roteiro_path, "w", encoding="utf-8") as f:
             json.dump(roteiro, f, ensure_ascii=False, indent=2)
 
+    from . import temas
+
+    estado_jev = {"n": 0}
+
+    def _julgar_script(dados: dict, retentar: bool) -> str | None:
+        """Gate do roteiro pronto. Retentar no maximo 3; reescrita de duracao julga 1 vez."""
+        tentativa = estado_jev["n"] + 1
+        if retentar:
+            estado_jev["n"] = tentativa
+        try:
+            nota, motivo = temas.julgar_roteiro(dados.get("narracao") or "")
+        except RuntimeError as e:
+            _registrar_jev(pasta, dados, None, str(e), tentativa, False)
+            raise
+        aprovado = nota >= temas.CORTE_QUALIDADE_ROTEIRO
+        _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado)
+        if aprovado:
+            return None
+        if not retentar or tentativa >= 3:
+            raise RuntimeError(
+                f"roteiro reprovado pelo Jev: {nota:.1f}/10 apos {tentativa} tentativas — {motivo}")
+        return llm.feedback_qualidade(nota, motivo, ct)
+
+    def antes_de_medir(dados: dict) -> str | None:
+        return _julgar_script(dados, True)
+
+    def antes_da_reescrita(dados: dict) -> str | None:
+        return _julgar_script(dados, False)
+
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = _normalizar_roteiro(json.load(f), tema)
@@ -151,10 +211,13 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             # M5: o roteiro EN nao sintetiza durante as tentativas do LLM (sintese
             # paga); a duracao fecha depois, com no maximo 1 reescrita e 2 sinteses.
             # A continuidade da temporada entra no pedido (PR 13).
+            # O Jev julga o roteiro antes dessa sintese (e de novo a reescrita, 1 vez).
             roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
-                                        continuidade=continuidade)
+                                        continuidade=continuidade,
+                                        antes_de_medir=antes_de_medir)
         else:
-            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir)
+            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=medir,
+                                        antes_de_medir=antes_de_medir)
         gravar()
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
     if not narracao:  # fora do medir do PT (dry-run, --reaproveitar e EN) narra aqui
@@ -170,7 +233,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             roteiro = llm.gerar_roteiro(
                 tema, dry_run=False, medir=None,
                 revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
-                continuidade=continuidade)
+                continuidade=continuidade,
+                antes_de_medir=antes_da_reescrita)
             gravar()
             estilos = [c.get("estilo_voz") for c in roteiro["cenas"]]
             narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
@@ -224,7 +288,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     else:
         mp4 = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
                             durs=durs, bgm=trilha)
-    post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct)
+    post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct,
+                         jev=roteiro.get("jev"))
     cred = musica.credito(trilha)
     manifesto = {"perfil": ct.nome, "imagens": origens, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,

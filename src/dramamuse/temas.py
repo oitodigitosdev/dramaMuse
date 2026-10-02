@@ -170,6 +170,151 @@ def consultar_jev(estado, perguntas: dict) -> dict:
     raise RuntimeError(f"Jev falhou 3x: {ultimo_erro}")
 
 
+CRITERIOS_QUALIDADE_ROTEIRO = [
+    "impublicavel: incoerente, fora do nicho ou inseguro para monetizar",
+    "muito fraco: sem gancho e sem historia",
+    "fraco: premissa generica, tensao nenhuma",
+    "abaixo do corte: anda, mas o gancho nao prende",
+    "mediano: terror correto e previsivel",
+    "aceitavel: um misterio, payoff ainda frouxo",
+    "bom: gancho e loops, ritmo irregular",
+    "muito bom: quase pronto, falta um aperto no payoff",
+    "excelente: gancho, loops e payoff prontos para narrar",
+    "excepcional: o canal publicaria sem ressalva",
+]
+CORTE_QUALIDADE_ROTEIRO = 8.0
+
+
+def _pergunta_qualidade_roteiro() -> dict:
+    """Uma nota numerica do roteiro pronto. Niveis 0..9; o pipeline projeta em 0-10."""
+    return {
+        "qualidade": {
+            "type": "score",
+            "instructions": (
+                "Qual a qualidade deste roteiro pronto de short de terror "
+                "(gancho, open loops, payoff, originalidade e seguranca de "
+                "monetizacao)? Escala do pior ao melhor."
+            ),
+            "criteria": CRITERIOS_QUALIDADE_ROTEIRO,
+        }
+    }
+
+
+def _como_float(valor):
+    if isinstance(valor, bool) or valor is None:
+        return None
+    if isinstance(valor, (int, float)):
+        return float(valor)
+    if isinstance(valor, str):
+        try:
+            return float(valor.strip().replace(",", "."))
+        except ValueError:
+            return None
+    return None
+
+
+def _topo_escala(resposta: dict, niveis: int) -> float | None:
+    legend = resposta.get("legend")
+    indices = []
+    if isinstance(legend, dict):
+        for chave in legend:
+            numero = _como_float(chave)
+            if numero is not None:
+                indices.append(numero)
+    if indices:
+        return max(indices)
+    criterios = resposta.get("criteria")
+    if isinstance(criterios, list) and len(criterios) >= 2:
+        return float(len(criterios) - 1)
+    if str(resposta.get("type") or "").lower() == "score" and niveis >= 2:
+        return float(niveis - 1)
+    return None
+
+
+def _motivo_curto(resposta: dict, numero: float, topo: float | None) -> str:
+    legend = resposta.get("legend") if isinstance(resposta.get("legend"), dict) else {}
+    criterios = resposta.get("criteria") if isinstance(resposta.get("criteria"), list) else []
+    texto = ""
+    if topo is not None and topo >= 0:
+        idx = int(round(min(max(numero, 0.0), topo)))
+        texto = str(legend.get(str(idx)) or legend.get(idx) or "")
+        if not texto and 0 <= idx < len(criterios):
+            texto = str(criterios[idx])
+    return re.sub(r"\s+", " ", texto).strip()[:160]
+
+
+def _projetar_nota(numero: float, topo: float | None, tipo: str) -> float:
+    """Score 0..topo vira 0..10. Noul ou numero em [0, 1] vezes 10. Resto clamp."""
+    if tipo == "noul" or (tipo != "score" and topo is None and 0.0 <= numero <= 1.0):
+        nota = numero * 10.0
+    elif topo is not None and topo > 0 and tipo != "noul":
+        nota = numero / topo * 10.0
+    elif 0.0 <= numero <= 10.0:
+        nota = numero
+    elif numero <= 100.0:
+        nota = numero / 10.0
+    else:
+        nota = 10.0
+    return round(min(max(nota, 0.0), 10.0), 2)
+
+
+def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
+    """Qualquer formato devolvido pelo Jev vira nota 0-10 e um motivo curto.
+
+    Sem numero utilizavel a nota e 0 (nao passa no corte). Nao inventa aprovacao.
+    """
+    if isinstance(resposta, dict) and isinstance(resposta.get("answers"), dict):
+        resposta = resposta["answers"]
+    if isinstance(resposta, dict) and "qualidade" in resposta and not any(
+            chave in resposta for chave in ("score", "noul", "nota")):
+        resposta = resposta["qualidade"]
+    if not isinstance(resposta, dict):
+        numero = _como_float(resposta)
+        if numero is None:
+            return 0.0, "resposta do Jev sem nota numerica"
+        return _projetar_nota(numero, None, ""), "nota informada pelo Jev"
+    numero = None
+    for chave in ("score", "nota", "noul", "value", "rating"):
+        numero = _como_float(resposta.get(chave))
+        if numero is not None:
+            break
+    if numero is None:
+        for valor in resposta.values():
+            if isinstance(valor, dict):
+                nota, motivo = mapear_nota_0_a_10(valor, niveis=niveis)
+                if motivo != "resposta do Jev sem nota numerica":
+                    return nota, motivo
+        choice = resposta.get("choice")
+        if isinstance(choice, str) and choice.strip():
+            return 0.0, re.sub(r"\s+", " ", choice).strip()[:160]
+        return 0.0, "resposta do Jev sem nota numerica"
+    tipo = str(resposta.get("type") or "").lower()
+    if not tipo and resposta.get("noul") is not None and resposta.get("score") is None:
+        tipo = "noul"
+    topo = _topo_escala(resposta, niveis) if tipo != "noul" else None
+    motivo = _motivo_curto(resposta, numero, topo)
+    if not motivo:
+        choice = resposta.get("choice")
+        motivo = choice.strip() if isinstance(choice, str) else ""
+    if not motivo:
+        motivo = "nota informada pelo Jev"
+    return _projetar_nota(numero, topo, tipo), motivo
+
+
+def julgar_roteiro(estado: str) -> tuple[float, str]:
+    """Julga o texto do roteiro pronto. Sem TYPESAFE_API_KEY nao passa: levanta.
+
+    O estado enviado ao Jev e o texto do roteiro (nao um tema da fila).
+    """
+    if not os.getenv("TYPESAFE_API_KEY"):
+        raise RuntimeError(
+            "TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado")
+    if not isinstance(estado, str) or not estado.strip():
+        raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
+    respostas = consultar_jev(estado, _pergunta_qualidade_roteiro())
+    return mapear_nota_0_a_10(respostas, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+
+
 def _jev(tema: str, historico: list[str]) -> dict:
     return consultar_jev({"tema": tema, "temas_ja_usados": historico}, _perguntas())
 

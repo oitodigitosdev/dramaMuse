@@ -213,6 +213,19 @@ def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
             "e responda so o JSON completo.")
 
 
+def feedback_qualidade(nota: float, motivo: str, ct=None) -> str:
+    """Pedido de reescrita quando o Jev reprova o roteiro pronto (corte 8/10)."""
+    ct = ct or perfil_ativo()
+    motivo = (motivo or "abaixo do corte").strip()
+    if ct.tomadas:
+        return (f"The quality judge scored this script {nota:.1f}/10 (minimum 8). "
+                f"Reason: {motivo}. Rewrite the story fixing that, keep every rule, "
+                "and reply with the complete JSON only.")
+    return (f"O juiz de qualidade deu {nota:.1f}/10 a este roteiro (minimo 8). "
+            f"Motivo: {motivo}. Reescreva a historia corrigindo esse ponto, "
+            "mantenha todas as regras, e responda so o JSON completo.")
+
+
 def _normalizar(dados: dict, tema: str) -> dict:
     ct = perfil_ativo()
     if ct.tomadas:
@@ -397,12 +410,13 @@ def _modelo_local_en(tema: str) -> dict:
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  continuidade: str | None = None) -> dict:
+                  continuidade: str | None = None,
+                  antes_de_medir: Callable[[dict], str | None] | None = None) -> dict:
     """Roteiro no contrato do perfil ativo. `medir` recebe cada roteiro valido e devolve
     None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
     tentativas). `revisao` = (json do roteiro anterior, pedido) continua a conversa numa
     reescrita pontual (M5: duracao fora do contrato do EN). No en_folclore, sem
-    `continuidade`, le a temporada e recusa inventar."""
+    `continuidade`, le a temporada e recusa inventar. `antes_de_medir`, se vier, julga o roteiro valido e devolve o pedido de reescrita ou None; so entao o `medir` (TTS) roda."""
     from .utils import sem_bearer
 
     ct = perfil_ativo()
@@ -411,7 +425,14 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         prep = preparar_geracao()
         tema, continuidade = prep.tema, prep.contexto
     if dry_run:
-        return _modelo_local_en(tema) if ct.tomadas else _modelo_local(tema)
+        dados = _modelo_local_en(tema) if ct.tomadas else _modelo_local(tema)
+        if antes_de_medir is not None:
+            for _ in range(3):
+                pedido = antes_de_medir(dados)
+                if not pedido:
+                    return dados
+            raise RuntimeError(pedido)
+        return dados
     chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
     if not chave:
         raise RuntimeError("META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark")
@@ -441,9 +462,11 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         except AssertionError as e:  # fora do contrato: devolve o erro medido na conversa
             ultimo_erro, pedido = e, _feedback(dados, e, ct)
         else:
-            pedido = medir(dados) if medir else None
+            pedido = antes_de_medir(dados) if antes_de_medir else None
             if pedido is None:
-                return dados
+                pedido = medir(dados) if medir else None
+                if pedido is None:
+                    return dados
             ultimo_erro = RuntimeError(pedido)
         print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), pedindo reescrita...",
               flush=True)
