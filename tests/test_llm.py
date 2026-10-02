@@ -92,3 +92,220 @@ def test_noite_adultos_e_baba_passam():
     falas = [f"{fala} {_palavras(3)}"] + [_palavras(18)] * 5
     dados = llm._normalizar(_roteiro(falas, prompt="a 35-year-old nanny near the canteen"), "t")
     assert dados["narracao"].startswith("A babá atendeu às três da manhã")
+
+
+# --- perfil en_folclore (M3): roteiro EN real, validacoes e feedback ---------------
+
+_FALAS_EN = [
+    "I took the night shift on the river road because the day bus had stopped running "
+    "it, and the dispatcher pays double after dark.",
+    "The first hours are only fog and frogs, until a woman in a white dress waved for "
+    "me to stop near the old wooden bridge tonight.",
+    "She was not standing there anymore when I checked the mirror, but her wet "
+    "handprints stayed on the glass all the way to the fork.",
+    "Every night after that she waited a little closer to the road, and the radio "
+    "played one song I had never heard, always at the same bend.",
+    "The older drivers only said the river takes one passenger every year, and that is "
+    "exactly why the dispatcher pays double for that route.",
+    "Last Friday she climbed aboard while I was parked, dripping river water down the "
+    "aisle, and told me to drive in my own mother's voice.",
+    "I drove. At the terminal she was gone, the seats were dry, and the radio asked me "
+    "in a whisper if I would take the same shift tomorrow.",
+]
+
+
+def _bom_roteiro_en() -> dict:
+    """Roteiro EN v2 valido no contrato en_folclore (7 cenas, ~179 palavras, 2 imagens/cena)."""
+    cenas = []
+    for i, fala in enumerate(_FALAS_EN):
+        cenas.append({
+            "fala": fala,
+            "estilo_voz": "hushed and close",
+            "imagens": [
+                {"ancora": 0.3, "descricao": f"river road at night, frame {i}-a",
+                 "personagens": "one 40-year-old bus driver", "enquadramento": "wide shot"},
+                {"ancora": 0.65, "descricao": f"bus cab at night, frame {i}-b",
+                 "personagens": "none", "enquadramento": "close-up"},
+            ],
+        })
+    return {
+        "titulo": "The Night Bus", "estrutura": "found_diary", "criatura": "matinta_perera",
+        "local": "Belem, Para (river road at night)", "gancho": "gancho", "tipo_twist": "twist",
+        "desfecho": "desfecho", "continuidade": "continuidade",
+        "cenas": cenas,
+        "metadados": {
+            "titulo_post": "The night bus that stops for nobody",
+            "descricao": "A driver's route log.\nOriginal fiction inspired by Brazilian folklore.",
+            "hashtags": ["#horror", "#folklore", "#shorts"],
+            "comentario_fixado": "Would you take the same shift?",
+            "formato_titulo": "place + creature",
+            "folklore_note": "Told along the riverbanks where the night bus route runs.",
+        },
+    }
+
+
+def _en_em(mudanca) -> dict:
+    """Copia do roteiro EN valido com uma perturbacao; normaliza (o erro sobe)."""
+    r = json.loads(json.dumps(_bom_roteiro_en()))
+    mudanca(r)
+    return llm._normalizar(r, "tema")
+
+
+def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("META_API_KEY", "fake")
+    pedidos = []
+
+    def falso(base, model, chave, mensagens):
+        pedidos.append(mensagens)
+        return json.dumps(_bom_roteiro_en())
+
+    monkeypatch.setattr(llm, "_chamar_llm", falso)
+    dados = llm.gerar_roteiro("the night bus on the river road", dry_run=False)
+
+    assert pedidos[0][0]["content"] == llm.SYSTEM_EN
+    prompt = pedidos[0][1]["content"]
+    assert "first_person_confession" in prompt
+    assert "150-230 words" in prompt
+    assert 6 <= len(dados["cenas"]) <= 8
+    assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
+    assert all(c["estilo_voz"] for c in dados["cenas"])
+    assert all(isinstance(i["ancora"], float) and 0.0 <= i["ancora"] <= 1.0
+               for c in dados["cenas"] for i in c["imagens"])
+    assert dados["estrutura"] == "found_diary"
+    assert dados["metadados"]["folklore_note"]
+    assert dados["narracao"] == " ".join(c["fala"] for c in dados["cenas"])
+
+
+def test_en_dry_run_modelo_no_contrato(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    dados = llm.gerar_roteiro("tema teste", dry_run=True)
+    assert 6 <= len(dados["cenas"]) <= 8
+    assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
+    assert all(c["estilo_voz"] for c in dados["cenas"])
+    assert all(0.0 <= i["ancora"] <= 1.0 for c in dados["cenas"] for i in c["imagens"])
+
+
+def test_en_sem_chave_aborta(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.delenv("META_API_KEY", raising=False)
+    monkeypatch.delenv("MUSE", raising=False)
+    with pytest.raises(RuntimeError, match="META_API_KEY ausente"):
+        llm.gerar_roteiro("tema", dry_run=False)
+
+
+def test_en_poucas_palavras_reprova(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def curtas(r):
+        for c in r["cenas"]:
+            c["fala"] = "too short"
+
+    with pytest.raises(AssertionError, match="palavras: 14"):
+        _en_em(curtas)
+
+
+def test_en_cenas_de_menos_reprova(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def menos(r):
+        r["cenas"] = r["cenas"][:4]
+
+    with pytest.raises(AssertionError, match="cenas: 4"):
+        _en_em(menos)
+
+
+def test_en_cena_sem_duas_imagens_reprova(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def uma(r):
+        r["cenas"][0]["imagens"] = r["cenas"][0]["imagens"][:1]
+
+    with pytest.raises(AssertionError, match="exatamente 2 imagens"):
+        _en_em(uma)
+
+
+@pytest.mark.parametrize("valor", [1.5, -0.01, "0.5", None])
+def test_en_ancora_invalida_reprova(monkeypatch, valor):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def ruina(r):
+        if valor is None:
+            del r["cenas"][2]["imagens"][1]["ancora"]
+        else:
+            r["cenas"][2]["imagens"][1]["ancora"] = valor
+
+    with pytest.raises(AssertionError, match="ancora"):
+        _en_em(ruina)
+
+
+def test_en_cena_sem_estilo_voz_reprova(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def sem_estilo(r):
+        del r["cenas"][0]["estilo_voz"]
+
+    with pytest.raises(AssertionError, match="estilo_voz"):
+        _en_em(sem_estilo)
+
+
+@pytest.mark.parametrize("injecao, regra", [
+    ("This is a true story", "alegacao de fato real"),
+    ("A little boy watched from the door", "menor de idade"),
+    ("There was gore on the wall", "gore"),
+    ("It happened in 1987", "ano explicito"),
+    ("Just a story", "metalinguagem"),
+])
+def test_en_proibidos_reprovam(monkeypatch, injecao, regra):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def injetar(r):
+        r["cenas"][0]["fala"] += " " + injecao
+
+    with pytest.raises(AssertionError, match=regra):
+        _en_em(injetar)
+
+
+def test_en_ano_no_folklore_note_reprova(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def nota(r):
+        r["metadados"]["folklore_note"] = "First recorded in 1917 along the coast."
+
+    with pytest.raises(AssertionError, match="ano explicito"):
+        _en_em(nota)
+
+
+def test_en_feedback_de_reescrita_volta_em_ingles(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("META_API_KEY", "fake")
+    ruim = json.loads(json.dumps(_bom_roteiro_en()))
+    ruim["cenas"] = ruim["cenas"][:4]
+    respostas = [json.dumps(ruim), json.dumps(_bom_roteiro_en())]
+    pedidos = []
+
+    def falso(base, model, chave, mensagens):
+        pedidos.append(mensagens)
+        return respostas[len(pedidos) - 1]
+
+    monkeypatch.setattr(llm, "_chamar_llm", falso)
+    dados = llm.gerar_roteiro("tema", dry_run=False)
+
+    assert len(pedidos) == 2
+    pedido = pedidos[1][3]["content"]
+    assert pedido.startswith("The script had 102 words and 4 scenes")
+    assert "Rewrite it with 150-230 words and 6-8 scenes (about 27 words per scene)" in pedido
+    assert len(dados["cenas"]) == 7
+
+
+def test_en_feedback_duracao_em_ingles():
+    from dramamuse.contrato import EN_FOLCLORE
+    pedido = llm.feedback_duracao(160, 50.0, ct=EN_FOLCLORE)
+    assert pedido.startswith("The narration of 160 words lasted 50.0s; it must be 61-95s")
+    assert "~230 words (about 33 per scene)" in pedido
+
+
+def test_feedback_duracao_pt_continua_em_portugues():
+    from dramamuse.contrato import PT_40S
+    pedido = llm.feedback_duracao(120, 30.0, ct=PT_40S)
+    assert pedido.startswith("A narracao de 120 palavras durou 30,0s; precisa de 38-42s")
