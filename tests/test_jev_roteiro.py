@@ -11,6 +11,8 @@ from dramamuse.temas import (
     CORTE_QUALIDADE_ROTEIRO,
     CRITERIOS_QUALIDADE_ROTEIRO,
     mapear_nota_0_a_10,
+    nota_julgada,
+    passa_corte,
 )
 
 
@@ -392,3 +394,137 @@ def test_reescrita_de_duracao_aprovada_narra_e_rejeita_sem_imagem(monkeypatch, t
     # segunda leva de TTS so depois da 4a nota (>= 8)
     assert any(t > jev_pos[3] for t in tts_pos)
     assert all(t > jev_pos[2] for t in tts_pos)
+
+
+def test_nota_7_96_exibida_como_8_passa_e_7_94_nao():
+    """O log em 1 casa e o corte. 7.96 vira 8.0; 7.94 vira 7.9."""
+    nota, motivo = mapear_nota_0_a_10(_resposta(7.16))
+    assert nota == 7.96
+    assert nota_julgada(nota) == 8.0
+    assert f"{nota:.1f}" == "8.0"
+    assert passa_corte(nota)
+    assert "muito bom" in motivo
+    abaixo, _ = mapear_nota_0_a_10(_resposta(7.15))
+    assert abaixo == 7.94
+    assert nota_julgada(abaixo) == 7.9
+    assert not passa_corte(abaixo)
+    assert nota_julgada(mapear_nota_0_a_10(_resposta(7.56))[0]) == 8.4
+    assert passa_corte(mapear_nota_0_a_10(_resposta(7.2))[0])
+
+
+def test_8_4_que_cabe_nao_e_substituido(monkeypatch, tmp_path):
+    """Nota exibida 8.4 passa na 1a e o roteiro fica, se a duracao ja cabe."""
+    from dramamuse import minimax
+    pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [7.56])
+
+    def imagem(*args, **kwargs):
+        imagens.append(args)
+        raise RuntimeError("chegou na imagem")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", imagem)
+    with pytest.raises(RuntimeError, match="chegou na imagem"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert len(pedidos) == 1
+    assert len(estados) == 1
+    assert tts_calls
+    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["jev"]["nota"] == 8.4
+    assert roteiro["jev"]["aprovado"] is True
+    assert roteiro["jev"]["tentativa"] == 1
+
+
+def test_segunda_nota_exibida_8_nao_para_no_teto_de_3(monkeypatch, tmp_path):
+    """7.9 na 1a retenta; 7.96 na 2a (log 8.0) passa. Nao reprova apos 2 de 3."""
+    from dramamuse import minimax
+    pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [7.15, 7.16])
+
+    def imagem(*args, **kwargs):
+        imagens.append(args)
+        raise RuntimeError("chegou na imagem")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", imagem)
+    with pytest.raises(RuntimeError, match="chegou na imagem"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert len(pedidos) == 2
+    assert len(estados) == 2
+    assert tts_calls
+    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["jev"]["nota"] == 8.0
+    assert roteiro["jev"]["aprovado"] is True
+    assert roteiro["jev"]["tentativa"] == 2
+
+
+def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path):
+    """Caso de 2026-10-02: 8.4 passa, a reescrita projeta 7.96 e o log diz 8.0.
+
+    8.0 tem de seguir para a nova narracao. Nao e reprovado apos 2 tentativas.
+    """
+    from dramamuse import llm, minimax, temas, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    notas = [7.56, 7.16]
+    ordem = []
+
+    def llm_falso(base, model, chave, mensagens):
+        ordem.append("llm")
+        return _roteiro_json(17)  # 102 palavras: fora de 38-42s, pede reescrita
+
+    def jev_falso(estado, perguntas):
+        ordem.append("jev")
+        return _resposta(notas[ordem.count("jev") - 1])
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        ordem.append("tts")
+        durs = [len(f.split()) / 3.25 for f in falas]
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
+
+    imagens = []
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(temas, "consultar_jev", jev_falso)
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    with pytest.raises(RuntimeError, match="episodio rejeitado"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert ordem.count("llm") == 2
+    assert ordem.count("jev") == 2
+    assert imagens == []
+    jev_pos = [i for i, ev in enumerate(ordem) if ev == "jev"]
+    tts_pos = [i for i, ev in enumerate(ordem) if ev == "tts"]
+    assert tts_pos and tts_pos[0] > jev_pos[0]
+    # a narracao da reescrita so roda depois da nota exibida 8.0
+    assert any(t > jev_pos[1] for t in tts_pos)
+    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["jev"]["nota"] == 8.0
+    assert roteiro["jev"]["aprovado"] is True
+
+
+def test_reescrita_reprovada_nao_apaga_o_roteiro_aprovado(monkeypatch, tmp_path):
+    """Duracao fora pede reescrita, mas nota exibida < 8 nao descarta o 8.4."""
+    from dramamuse import llm, minimax, temas, tts
+    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    notas = [7.56, 1]
+    ordem = []
+
+    def llm_falso(base, model, chave, mensagens):
+        ordem.append("llm")
+        return _roteiro_json(17)  # 102 palavras: contrato de texto ok, duracao fora
+
+    def jev_falso(estado, perguntas):
+        ordem.append("jev")
+        return _resposta(notas[ordem.count("jev") - 1])
+
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(temas, "consultar_jev", jev_falso)
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("nao deveria chegar na imagem")))
+    with pytest.raises(RuntimeError, match=r"roteiro reprovado pelo Jev: 1\.1/10 apos 2 tentativas"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert ordem.count("llm") == 2
+    assert ordem.count("jev") == 2
+    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["jev"]["nota"] == 8.4
+    assert roteiro["jev"]["aprovado"] is True
+    assert len(roteiro["narracao"].split()) == 102

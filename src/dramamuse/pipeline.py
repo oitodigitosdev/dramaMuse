@@ -4,8 +4,9 @@ imagens -> legendas -> mp4 + post.md.
 
 O gate de qualidade termina antes de qualquer TTS. A duracao nao consome essas
 3 tentativas: se o ritmo (PT) ou a primeira sintese (EN) nao cabe, ha no maximo
-1 reescrita so de duracao, julgada de novo (>= 8) antes de narrar. Nota abaixo
-de 8 nessa reescrita para sem nova sintese e sem publicar. `--reaproveitar`
+1 reescrita so de duracao, julgada de novo (>= 8, na mesma casa do log) antes de
+narrar. Nota abaixo de 8 nessa reescrita para sem nova sintese e sem publicar,
+e o roteiro que ja tinha passado nao e apagado. `--reaproveitar`
 tambem passa pelo gate: nota gravada < 8 nao segue; sem nota, o Jev julga antes
 de TTS, imagem ou publish.
 
@@ -57,8 +58,12 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
 def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
                    aprovado: bool) -> None:
     """Deixa nota e motivo no log da rodada, no roteiro.json e no post.md."""
+    from . import temas
+
+    if nota is not None:
+        nota = temas.nota_julgada(nota)
     roteiro["jev"] = {
-        "nota": None if nota is None else round(float(nota), 2),
+        "nota": None if nota is None else nota,
         "motivo": motivo,
         "tentativa": tentativa,
         "corte": 8,
@@ -128,11 +133,11 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict) -> None:
         except (TypeError, ValueError):
             nota_f = None
     if nota_f is not None and (
-            nota_f < temas.CORTE_QUALIDADE_ROTEIRO or jev.get("aprovado") is False):
+            not temas.passa_corte(nota_f) or jev.get("aprovado") is False):
         raise RuntimeError(
-            f"roteiro reprovado pelo Jev: {nota_f:.1f}/10 — "
+            f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota_f):.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado")
-    if nota_f is not None and nota_f >= temas.CORTE_QUALIDADE_ROTEIRO:
+    if nota_f is not None and temas.passa_corte(nota_f):
         return
     try:
         tentativa = int(jev.get("tentativa") or 1)
@@ -143,7 +148,7 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict) -> None:
     except RuntimeError as e:
         _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
-    aprovado = nota_j >= temas.CORTE_QUALIDADE_ROTEIRO
+    aprovado = temas.passa_corte(nota_j)
     _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado)
     if not aprovado:
         raise RuntimeError(
@@ -228,13 +233,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         except RuntimeError as e:
             _registrar_jev(pasta, dados, None, str(e), tentativa, False)
             raise
-        aprovado = nota >= temas.CORTE_QUALIDADE_ROTEIRO
+        aprovado = temas.passa_corte(nota)
         _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado)
         if aprovado:
             return None
+        # Qualidade retenta ate 3. A reescrita de duracao (retentar=False) julga
+        # uma vez: so para se a nota exibida ficou abaixo de 8. 8.0 segue.
         if not retentar or tentativa >= 3:
             raise RuntimeError(
-                f"roteiro reprovado pelo Jev: {nota:.1f}/10 apos {tentativa} tentativas — {motivo}")
+                f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 "
+                f"apos {tentativa} tentativas — {motivo}")
         return llm.feedback_qualidade(nota, motivo, ct)
 
     def antes_de_medir(dados: dict) -> str | None:
@@ -270,11 +278,20 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if not lo <= sum(narracao["durs"]) <= hi:
             pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
                                           narracao["duracao_base"], ct)
-            roteiro = llm.gerar_roteiro(
-                tema, dry_run=False, medir=None,
-                revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
-                continuidade=continuidade,
-                antes_de_medir=antes_da_reescrita)
+            aprovado_antes = roteiro
+            try:
+                roteiro = llm.gerar_roteiro(
+                    tema, dry_run=False, medir=None,
+                    revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
+                    continuidade=continuidade,
+                    antes_de_medir=antes_da_reescrita)
+            except RuntimeError:
+                # A reescrita so substitui o roteiro se for aceita. Nota < 8
+                # (ou falha do modelo) nao apaga o script que ja tinha passado.
+                if (aprovado_antes.get("jev") or {}).get("aprovado"):
+                    roteiro = aprovado_antes
+                    gravar()
+                raise
             gravar()
             estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
             narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,

@@ -185,6 +185,19 @@ CRITERIOS_QUALIDADE_ROTEIRO = [
 CORTE_QUALIDADE_ROTEIRO = 8.0
 
 
+def nota_julgada(nota: float) -> float:
+    """Nota na mesma casa do log (1 decimal). O corte usa este valor, nao o float cru.
+
+    7.96 e impresso como 8.0 e passa; 7.94 aparece como 7.9 e fica abaixo.
+    """
+    return float(f"{float(nota):.1f}")
+
+
+def passa_corte(nota: float, corte: float = CORTE_QUALIDADE_ROTEIRO) -> bool:
+    """True se a nota exibida e >= corte. 8.0 exibido passa, inclusive o limite."""
+    return nota_julgada(nota) >= corte
+
+
 def _pergunta_qualidade_roteiro() -> dict:
     """Uma nota numerica do roteiro pronto. Niveis 0..9; o pipeline projeta em 0-10."""
     return {
