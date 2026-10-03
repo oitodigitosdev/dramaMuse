@@ -67,7 +67,8 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     subprocess.run(["ffmpeg", "-y", "-v", "error", *entradas, "-filter_complex",
                     f"{video};{audio}loudnorm=I=-14:TP=-1.5:LRA=11[a]",
                     "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", str(dur),
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
+                    "-movflags", "+faststart", "-t", str(dur),
                     os.path.join(pasta, "short.mp4")], check=True)
     with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
         f.write(f"# titulo\n\ndescricao\n\n🎵 {CREDITO}\n" if trilha else "# titulo\n")
@@ -268,3 +269,62 @@ def test_soma_das_tomadas_diverge_do_video_reprova(copia_en, delta):
     assert rel["ok"] is False
     assert any(c["nome"] == "tomadas_duracao_total" and c["ok"] is False
                for c in rel["checagens"])
+
+
+def _remux(pasta, *args):
+    mp4 = os.path.join(pasta, "short.mp4")
+    tmp = mp4 + ".tmp.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", mp4, *args, tmp], check=True)
+    os.replace(tmp, mp4)
+
+
+def test_reprova_96k_ou_sem_faststart_e_aprova_48k(copia_boa):
+    """96 kHz ou moov depois do mdat reprova; 48 kHz com faststart passa.
+    O corte de silencio da trilha continua o mesmo."""
+    assert verificar(copia_boa)["motivos"] == []
+
+    _remux(copia_boa, "-c:v", "copy", "-c:a", "aac", "-ar", "96000", "-movflags", "+faststart")
+    rel = verificar(copia_boa)
+    assert rel["ok"] is False
+    assert any(m.startswith("audio_hz:") and "96000" in m for m in rel["motivos"])
+    assert not any(m.startswith("trilha:") for m in rel["motivos"])
+
+    _remux(copia_boa, "-c:v", "copy", "-c:a", "aac", "-ar", "48000")
+    rel = verificar(copia_boa)
+    assert rel["ok"] is False
+    assert any(m.startswith("faststart:") and "moov depois de mdat" in m for m in rel["motivos"])
+    assert not any(m.startswith("audio_hz:") for m in rel["motivos"])
+    assert not any(m.startswith("trilha:") for m in rel["motivos"])
+
+    _remux(copia_boa, "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart")
+    assert verificar(copia_boa)["motivos"] == []
+
+
+def test_args_do_render_saem_48k_faststart_e_o_loudnorm_sem_ar_sai_96k(tmp_path):
+    from dramamuse.render import ARGS_MP4_FINAL
+    from dramamuse.verificar import _moov_antes_de_mdat
+
+    def gerar(destino, extra):
+        subprocess.run(["ffmpeg", "-y", "-v", "error",
+                        "-f", "lavfi", "-i", "color=c=black:s=64x64:r=30:d=0.3",
+                        "-f", "lavfi", "-i", "sine=f=440:d=0.3",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest",
+                        "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                        *extra, str(destino)], check=True)
+
+    def hz(caminho):
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                            "-show_entries", "stream=sample_rate,profile",
+                            "-of", "json", str(caminho)],
+                           capture_output=True, text=True, check=True)
+        s = json.loads(r.stdout)["streams"][0]
+        return int(s["sample_rate"]), s["profile"]
+
+    bom = tmp_path / "bom.mp4"
+    ruim = tmp_path / "ruim.mp4"
+    gerar(bom, ARGS_MP4_FINAL)
+    gerar(ruim, ["-c:a", "aac"])
+    assert hz(bom) == (48000, "LC")
+    assert _moov_antes_de_mdat(str(bom)) is True
+    assert hz(ruim)[0] == 96000
+    assert _moov_antes_de_mdat(str(ruim)) is False
