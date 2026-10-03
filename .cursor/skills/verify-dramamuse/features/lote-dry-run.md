@@ -1,0 +1,38 @@
+# Gerar lote em dry-run
+
+Gerar lote em dry-run builds one placeholder episode from `temas.txt` with no paid API calls. The operator can inspect `roteiro.json` and `short.mp4` in `out/<slug>/`. The file is not publishable and `--verificar` is expected to reject it.
+
+## Sub-features
+
+- `lote-offline` runs one theme with placeholders (model script, dark PNG, estimated silence).
+- `lote-limit` stops at `--limite 1` so a multi-line `temas.txt` does not render the whole queue.
+- `lote-en-gate` on `DRAMAMUSE_PERFIL=en_folclore` renders at most the single next season episode and ignores the theme queue.
+- `lote-not-verified` leaves an episode that fails `dramamuse --verificar` on purpose.
+
+## How to get to it (user POV)
+
+- Run `.venv/bin/dramamuse --temas temas.txt --out <dir> --dry-run --limite 1` from a checkout that has no `.env`, or from any checkout when you can accept the offline script.
+- Run `python scripts/checar_s01.py --pasta <temporada> --gerar --out <dir>` after exporting `DRAMAMUSE_PERFIL=en_folclore` is not required on the CLI: the script sets that profile itself before `rodar_lote(..., dry_run=True)`.
+- Run `scripts/job_s01_cerebro.sh` with `DRAMAMUSE_S01_GERAR=dry-run` to do that generation into `DRAMAMUSE_S01_OUT` (default `<repo>/out-s01-check`).
+- Do not add `--publicar`, `--rascunho`, or `--agendar`.
+
+## Driving it with control-dramamuse
+
+Preconditions:
+
+- `control-dramamuse doctor` is `ok`.
+- `<dir>` is an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
+- You accept a full offline render (ffmpeg, no MiniMax, no Buffer). Skip this feature when the task forbids episode generation. Prove `selecionar-episodio` instead.
+
+- **Render one placeholder.** The harness has no subcommand that calls `rodar_lote`, because that is a generation. The operator command is `.venv/bin/dramamuse --temas temas.txt --out <dir> --dry-run --limite 1`. Exit code `0` and stdout ends with `Concluido.` `<dir>/<slug>/` contains `roteiro.json`, `short.mp4`, and `manifesto.json`. No `publicacao.json`.
+- **Show it is not approved.** Run `.cursor/skills/verify-dramamuse/control-dramamuse verificar --mp4 <dir>/<slug>/short.mp4 --evidence .cursor/skills/verify-dramamuse/evidence/lote-dry-run.json`. `dramamuse_verificar.ok` is false. Motivos include placeholder images or the silence/loudness gate. Record that rejection. Do not "fix" it by passing `--publicar`.
+- **Season generation stays opt-in.** Do not pass `--gerar` to `control-dramamuse season`. Exit 2 if you do. To generate from a fixture season, the operator command is `python scripts/checar_s01.py --pasta <fixture> --gerar --out <dir>`, and the resulting JSON has `gerou` true, `publicou` false, and `terminou` true only when `temporada.json` names the same id the selector chose.
+- **Proof.** If you ran the contract on the placeholder, the evidence file is `.cursor/skills/verify-dramamuse/evidence/lote-dry-run.json` and `published` is false. If you did not render, report this feature as not driven. Do not copy the season-selector evidence over it.
+
+## Gotchas
+
+- `--dry-run` avoids Muse Spark, MiniMax, Gemini, and the incompetech download. It does not avoid `--publicar`. The CLI runs publish after the batch whenever that flag is present.
+- Placeholder audio is estimated silence. `trilha` then fails `--verificar`. A rejected dry-run episode is the expected contract result, not a broken install.
+- `en_folclore` outside `--dry-run` is refused by the CLI until the paid TTS path is allowed. Do not drop `--dry-run` to see a "real" EN episode.
+- `carregar_dotenv()` reads `.env` from the current directory. Run from this checkout only if it has no `.env`. Never `cd` into `/projetos/dramaMuse-dados`.
+- The daily job `scripts/job_diario.sh` is the production publisher. Do not start it to learn what dry-run does.
