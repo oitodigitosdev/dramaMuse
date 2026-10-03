@@ -70,6 +70,9 @@ def test_filtro_audio_tem_ducking_fades_e_loop():
 
     grafico = filtro_audio(33.1)
     assert "sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500" in grafico
+    assert "silenceremove=start_periods=1:start_duration=0.2:start_threshold=-45dB:" in grafico
+    assert "stop_periods=-1:stop_duration=0.25:stop_threshold=-45dB" in grafico
+    assert grafico.index("silenceremove=") < grafico.index("aloop=")
     assert "afade=t=in:d=1" in grafico
     assert "afade=t=out:st=31.600:d=1.5" in grafico
     assert "aloop=loop=-1" in grafico
@@ -120,3 +123,36 @@ def test_garantir_nao_rebaixa_o_que_ja_esta_na_biblioteca(tmp_path, monkeypatch)
                         lambda peca, pasta: chamadas.append(peca["title"]) or str(pasta))
     assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=2) == 0
     assert chamadas == []  # ja existente: zero downloads
+
+
+def test_filtro_audio_tira_descanso_mudo_da_trilha(tmp_path):
+    """Buraco abaixo de -45 dB na faixa nao pode furar a pausa da voz.
+
+    Reproduz o caso ghostpocalypse: a narracao cala e, no mesmo instante, a
+    trilha tambem. Sem o silenceremove o mix fica mudo; com ele a pausa respira.
+    """
+    import re
+    import subprocess
+
+    from dramamuse.render import filtro_audio
+
+    voz = tmp_path / "voz.wav"
+    trilha = tmp_path / "trilha.wav"
+    saida = tmp_path / "mix.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=220:d=6",
+                    "-af", "volume=enable='between(t,2.5,3.6)':volume=0", str(voz)],
+                   check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=110:d=8",
+                    "-af", "volume=enable='between(t,2.2,4.0)':volume=0", str(trilha)],
+                   check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=16x16:d=6",
+                    "-i", str(voz), "-i", str(trilha),
+                    "-filter_complex", filtro_audio(6.0),
+                    "-map", "[a]", "-t", "6", str(saida)], check=True)
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", str(saida),
+                        "-af", "silencedetect=n=-45dB:d=0.25", "-f", "null", "-"],
+                       capture_output=True, text=True, check=True)
+    inicios = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
+    miolo = [t for t in inicios if 0.5 <= t <= 4.0]
+    assert miolo == []
