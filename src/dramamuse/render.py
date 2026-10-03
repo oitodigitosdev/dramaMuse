@@ -15,10 +15,17 @@ def _rodar(cmd: list[str]) -> None:
 
 def filtro_audio(total: float) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
-    que desce durante a fala e respira nas pausas entre cenas. Mix no fim."""
+    que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
+
+    silenceremove antes do loop: faixas como ghostpocalypse tem descansos mudos
+    no meio. A pausa da narracao que cai em cima fica abaixo de -45 dB e o
+    verificar reprova. O corte continua o mesmo do verificar; o descanso sai.
+    """
     fim = max(total - 1.5, 0)
     return (
-        "[2:a]volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
+        "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-45dB:"
+        "stop_periods=-1:stop_duration=0.25:stop_threshold=-45dB,"
+        "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
         f"afade=t=in:d=1,afade=t=out:st={fim:.3f}:d=1.5[trilha];"
         "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"

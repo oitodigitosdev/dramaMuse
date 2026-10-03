@@ -83,7 +83,7 @@ que ja foi baixado e reaproveitado pela rotacao e nunca e baixado de novo
 **Mix**: a trilha entra com fade e **ducking suave** (`sidechaincompress` com a
 voz no sidechain): cede ~12 dB enquanto a narracao fala e respira nas pausas de
 ~0,9s entre cenas, terminando com `loudnorm` em -14 LUFS. Medido em episodio
-real: trilha a -32 dB sob a fala e -25 dB nas pausas.
+real: trilha a -32 dB sob a fala e -25 dB nas pausas. Descansos da faixa abaixo de -45 dB por mais de 0,25 s sao removidos antes do loop, para a pausa da voz nao cair num trecho mudo.
 
 ## Publicação (Buffer)
 
