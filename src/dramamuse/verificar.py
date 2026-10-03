@@ -42,10 +42,41 @@ def sha256_arquivo(caminho: str) -> str:
 
 def _ffprobe(mp4: str) -> dict:
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                        "stream=codec_type,codec_name,width,height,r_frame_rate"
+                        "stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate"
                         ":format=duration", "-of", "json", mp4],
                        capture_output=True, text=True, check=True)
     return json.loads(r.stdout)
+
+
+def _moov_antes_de_mdat(caminho: str) -> bool:
+    """True se o atom moov aparece antes do mdat (mp4 com faststart)."""
+    tamanho = os.path.getsize(caminho)
+    pos = 0
+    with open(caminho, "rb") as f:
+        while pos + 8 <= tamanho:
+            f.seek(pos)
+            cab = f.read(8)
+            if len(cab) < 8:
+                return False
+            n = int.from_bytes(cab[:4], "big")
+            tipo = cab[4:8]
+            header = 8
+            if n == 1:
+                ext = f.read(8)
+                if len(ext) < 8:
+                    return False
+                n = int.from_bytes(ext, "big")
+                header = 16
+            elif n == 0:
+                n = tamanho - pos
+            if tipo == b"moov":
+                return True
+            if tipo == b"mdat":
+                return False
+            if n < header:
+                return False
+            pos += n
+    return False
 
 
 def _ffmpeg_stderr(mp4: str, filtro: str) -> str:
@@ -253,6 +284,11 @@ def verificar(pasta: str) -> dict:
         fps = int(num) / int(den)
         dur = float(info["format"]["duration"])
         codecs = f"{v.get('codec_name')}+{a.get('codec_name')}"
+        try:
+            hz = int(a.get("sample_rate") or 0)
+        except (TypeError, ValueError):
+            hz = 0
+        rapido = _moov_antes_de_mdat(mp4)
         trilha = _checar_trilha(mp4, dur, manifesto)
         fim = eventos[-1][1] if eventos else 0.0
         total_tomadas = sum(float(t.get("duracao_s") or 0)
@@ -262,6 +298,10 @@ def verificar(pasta: str) -> dict:
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),
             Checagem("fps", fps == contrato.fps, f"{fps:g}", f"{contrato.fps}"),
             Checagem("codecs", codecs == contrato.codecs, codecs, contrato.codecs),
+            Checagem("audio_hz", hz == 48000, str(hz), "48000"),
+            Checagem("faststart", rapido,
+                     "moov antes de mdat" if rapido else "moov depois de mdat",
+                     "moov antes de mdat"),
             faixa("duracao", dur, contrato.duracao_s, "s"),
             *([Checagem("tomadas_duracao_total", abs(total_tomadas - dur) <= 0.15,
                         f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",

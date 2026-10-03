@@ -48,7 +48,7 @@ dramamuse --verificar out/<slug>   # codigo 1 se reprovar
 ```
 
 Mede o episódio pronto contra o contrato (`src/dramamuse/contrato.py`, a mesma
-tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac, 38-42s e
+tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac LC 48 kHz com moov antes do mdat, 38-42s e
 -16 a -13 LUFS; roteiro com 5-7 cenas, 90-140 palavras e `titulo_post` até 100
 caracteres; um `cena-*.png` e um `fala-*.mp3` por cena; imagens só do MiniMax
 (nada de placeholder ou Pixabay); legenda de fato queimada; trilha audível nas

@@ -7,6 +7,9 @@ import subprocess
 from .contrato import CONTRATO
 
 W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
+# O aac nativo do ffmpeg 7, depois do loudnorm e sem -ar, escolhe 96 kHz.
+# Sem +faststart o moov fica depois do mdat. Os dois impedem o playback no chat.
+ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"]
 
 
 def _rodar(cmd: list[str]) -> None:
@@ -76,7 +79,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
                             "-vf", f"ass={os.path.abspath(ass)}",
                             "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-                            "-c:a", "aac", saida], capture_output=True, text=True)
+                            *ARGS_MP4_FINAL, saida], capture_output=True, text=True)
         if r.returncode != 0:
             if os.path.exists(saida):
                 os.remove(saida)
@@ -217,7 +220,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
                             "-vf", f"ass={os.path.abspath(ass)}",
                             "-af", _loudnorm_medido(f"{saida}.av.mp4"),
-                            "-t", lim, "-c:a", "aac", saida], capture_output=True, text=True)
+                            "-t", lim, *ARGS_MP4_FINAL, saida], capture_output=True, text=True)
         if r.returncode != 0:
             if os.path.exists(saida):
                 os.remove(saida)
