@@ -1,0 +1,762 @@
+#!/usr/bin/env python3
+"""control-dramamuse: drive the dramaMuse CLI for verification.
+
+The harness never publishes and never calls OpenAI, Gemini, TypeSafe, Buffer,
+or Cloudinary. Season selection is a dry-run read of a temporada fixture.
+`publish-plan` only reports what a real publish would skip.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+EVIDENCE_DIR = ROOT / ".cursor" / "skills" / "verify-dramamuse" / "evidence"
+CHECHAR = ROOT / "scripts" / "checar_s01.py"
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+FORBIDDEN_PREFIXES = (
+    "/projetos/dramaMuse-prod",
+    "/projetos/dramaMuse-dados",
+    "/projetos/dramaMuse",
+)
+PAID_ENV = (
+    "BUFFER_API_KEY",
+    "CLOUDINARY_CLOUD_NAME",
+    "CLOUDINARY_API_KEY",
+    "CLOUDINARY_API_SECRET",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "TYPESAFE_API_KEY",
+    "META_API_KEY",
+    "MINIMAX_API_KEY",
+    "MUSE",
+)
+SKIPPED_PUBLISH = [
+    {
+        "name": "buffer_graphql",
+        "endpoint": "https://api.buffer.com",
+        "calls": ["account.organizations", "channels", "createPost"],
+        "skipped": True,
+    },
+    {
+        "name": "cloudinary_upload",
+        "endpoint": "https://api.cloudinary.com/v1_1/{cloud}/video/upload",
+        "calls": ["subir_video"],
+        "skipped": True,
+    },
+    {
+        "name": "publicacao_json",
+        "endpoint": None,
+        "calls": ["write publicacao.json"],
+        "skipped": True,
+    },
+    {"name": "openai", "endpoint": None, "calls": [], "skipped": True},
+    {"name": "gemini", "endpoint": None, "calls": [], "skipped": True},
+    {"name": "typesafe", "endpoint": None, "calls": [], "skipped": True},
+]
+
+
+class HarnessError(Exception):
+    def __init__(self, message: str, exit_code: int = 2):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+def emit(payload: dict, exit_code: int = 0) -> int:
+    payload.setdefault("ok", exit_code == 0)
+    json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return exit_code
+
+
+def scratch_dir(run_id: str) -> Path:
+    if not RUN_ID_RE.match(run_id):
+        raise HarnessError(
+            f"run-id {run_id!r} invalido: use 1-64 caracteres [A-Za-z0-9_-], "
+            "comecando por letra ou digito"
+        )
+    path = Path(f"/tmp/dramamuse-verify-{run_id}").resolve()
+    if path.parent != Path("/tmp"):
+        raise HarnessError(f"scratch fora de /tmp: {path}")
+    return path
+
+
+def refuse_prod(path: Path) -> Path:
+    resolved = path.resolve()
+    text = str(resolved)
+    for prefix in FORBIDDEN_PREFIXES:
+        if text == prefix or text.startswith(prefix + "/"):
+            raise HarnessError(
+                f"recuso {text}: o harness nao le nem escreve em {prefix}. "
+                "Use uma copia ou um fixture em /tmp."
+            )
+    return resolved
+
+
+def strip_paid_env() -> int:
+    """Drop paid-API credentials from this process. Return how many names were set.
+
+    The count is the only thing callers log. Names and values stay out of evidence.
+    """
+    n = 0
+    for name in PAID_ENV:
+        if os.environ.pop(name, None) is not None:
+            n += 1
+    return n
+
+
+@contextlib.contextmanager
+def block_network():
+    """Fail the run if this process opens a TCP connection."""
+    hits: list[str] = []
+    original = socket.socket.connect
+    original_ex = socket.socket.connect_ex
+
+    def _blocked(self, address):
+        hits.append(repr(address))
+        raise OSError(
+            "control-dramamuse bloqueou connect"
+            f"({address!r}). Este comando nao usa rede."
+        )
+
+    def _blocked_ex(self, address):
+        hits.append(repr(address))
+        return 111
+
+    socket.socket.connect = _blocked  # type: ignore[method-assign]
+    socket.socket.connect_ex = _blocked_ex  # type: ignore[method-assign]
+    try:
+        yield hits
+    finally:
+        socket.socket.connect = original  # type: ignore[method-assign]
+        socket.socket.connect_ex = original_ex  # type: ignore[method-assign]
+        if hits:
+            raise HarnessError(
+                "rede bloqueada mas houve tentativa de connect: " + ", ".join(hits)
+            )
+
+
+def tree_digest(path: Path) -> str:
+    h = hashlib.sha256()
+    if not path.exists():
+        h.update(b"missing")
+        return h.hexdigest()
+    for file in sorted(p for p in path.rglob("*") if p.is_file()):
+        rel = str(file.relative_to(path)).encode()
+        h.update(rel)
+        h.update(b"\0")
+        h.update(file.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def ensure_src_path() -> None:
+    src = str(ROOT / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+
+
+def reexec_venv_if_present() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "launch":
+        return
+    venv_py = ROOT / ".venv" / "bin" / "python"
+    if not venv_py.is_file():
+        return
+    # Compare the path we were invoked with. uv's .venv/bin/python is often a
+    # symlink of /usr/bin/python3; resolving both hides the venv prefix.
+    if Path(sys.executable) == venv_py:
+        return
+    os.execv(str(venv_py), [str(venv_py), str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
+def write_evidence(path: Path | None, payload: dict) -> str | None:
+    if path is None:
+        return None
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    evidence_root = EVIDENCE_DIR.resolve()
+    if evidence_root != path and evidence_root not in path.parents:
+        raise HarnessError(
+            f"evidence {path} precisa ficar em {evidence_root} "
+            "(cleanup apaga scratch, nunca esta pasta)"
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def import_tree() -> dict:
+    ensure_src_path()
+    modules = [
+        "dramamuse",
+        "dramamuse.cli",
+        "dramamuse.temporada",
+        "dramamuse.verificar",
+        "dramamuse.publicar",
+        "dramamuse.contrato",
+    ]
+    loaded = []
+    for name in modules:
+        __import__(name)
+        loaded.append(name)
+    from dramamuse import __file__ as pkg_file
+    return {"modules": loaded, "package_file": pkg_file}
+
+
+def git_sha() -> str:
+    r = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    if r.returncode != 0:
+        raise HarnessError(f"git rev-parse falhou: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def cmd_launch(_args: argparse.Namespace) -> int:
+    """Install the editable checkout. No server is left running."""
+    if not shutil.which("uv"):
+        raise HarnessError("uv nao esta no PATH; o repo documenta `uv venv`")
+    venv = ROOT / ".venv"
+    if not venv.exists():
+        r = subprocess.run(["uv", "venv", str(venv)], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise HarnessError(f"uv venv falhou: {r.stderr.strip() or r.stdout.strip()}")
+    r = subprocess.run(
+        ["uv", "pip", "install", "--python", str(venv / "bin" / "python"), "-e", ".[test]"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise HarnessError(f"uv pip install falhou: {r.stderr.strip() or r.stdout.strip()}")
+    help_run = subprocess.run(
+        [str(venv / "bin" / "dramamuse"), "--help"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    ready = help_run.returncode == 0 and "--verificar" in help_run.stdout
+    payload = {
+        "command": "launch",
+        "repo": str(ROOT),
+        "venv": str(venv),
+        "ready": ready,
+        "help_exit_code": help_run.returncode,
+        "server": None,
+        "note": "CLI curto: nenhum processo ficou no ar. Cada drive e um processo novo.",
+    }
+    if not ready:
+        payload["error"] = "dramamuse --help nao anunciou --verificar"
+        payload["stderr"] = help_run.stderr[-2000:]
+        return emit(payload, 1)
+    return emit(payload, 0)
+
+
+def cmd_doctor(_args: argparse.Namespace) -> int:
+    """Read-only: import the tree, locate ffprobe, report the checkout sha."""
+    refuse_prod(ROOT)
+    removed = strip_paid_env()
+    with block_network():
+        imported = import_tree()
+        sha = git_sha()
+        ffprobe = shutil.which("ffprobe")
+        ffmpeg = shutil.which("ffmpeg")
+        py = sys.version.split()[0]
+    missing = [name for name, ok in (("ffprobe", ffprobe), ("ffmpeg", ffmpeg)) if not ok]
+    ok = not missing and bool(imported["modules"])
+    payload = {
+        "command": "doctor",
+        "ok": ok,
+        "repo": str(ROOT),
+        "sha": sha,
+        "python": py,
+        "executable": sys.executable,
+        "importable": True,
+        "modules": imported["modules"],
+        "package_file": imported["package_file"],
+        "ffprobe": ffprobe,
+        "ffmpeg": ffmpeg,
+        "prod_checkout_used": False,
+        "network": False,
+        "paid_env_stripped_count": removed,
+        "read_only": True,
+    }
+    if missing:
+        payload["error"] = "ferramentas ausentes: " + ", ".join(missing)
+        return emit(payload, 1)
+    return emit(payload, 0)
+
+
+def scaffold_temporada(dest: Path) -> None:
+    """Verification scaffolding: two episode files, not the segundo cerebro."""
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "s01e11.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E11\n\n"
+        "Status: em andamento. Na fila. Nao gerar de novo.\n\n"
+        "Fecho: Don't come looking for me.\n",
+        encoding="utf-8",
+    )
+    (dest / "s01e12.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E12\n\n"
+        "Status: proximo. Rascunho, não produzido.\n\n"
+        "## Esboço\n\nGancho: o gravador liga sozinho.\n",
+        encoding="utf-8",
+    )
+    (dest / "README.md").write_text(
+        "fixture de verificacao. nao e a temporada de producao.\n",
+        encoding="utf-8",
+    )
+
+
+def cmd_season(args: argparse.Namespace) -> int:
+    if not args.dry_run:
+        raise HarnessError(
+            "season recusa sem --dry-run. O harness nao gera episodio "
+            "(nao passa --gerar) e nao publica."
+        )
+    if args.gerar:
+        raise HarnessError(
+            "season nao aceita --gerar. Isso dispararia o pipeline, mesmo em "
+            "dry-run do app. O seletor so le a temporada."
+        )
+    run = scratch_dir(args.run_id)
+    if run.exists():
+        raise HarnessError(
+            f"scratch {run} ja existe. Rode cleanup --run-id {args.run_id} "
+            "ou escolha outro --run-id."
+        )
+    run.mkdir(parents=True)
+    try:
+        if args.scaffold:
+            pasta = run / "temporada"
+            scaffold_temporada(pasta)
+            origem = "scaffold-minimal"
+        elif args.pasta:
+            origem_path = refuse_prod(Path(args.pasta))
+            if not origem_path.is_dir():
+                raise HarnessError(f"pasta da temporada nao existe: {origem_path}")
+            pasta = run / "temporada"
+            shutil.copytree(origem_path, pasta)
+            origem = str(origem_path)
+        else:
+            raise HarnessError(
+                "season precisa de --pasta <fixture> ou --scaffold minimal"
+            )
+        before = tree_digest(pasta)
+        removed = strip_paid_env()
+        argv = ["--pasta", str(pasta)]
+        spec_path = CHECHAR
+        if not spec_path.is_file():
+            raise HarnessError(f"script ausente: {spec_path}")
+        import importlib.util
+        loaded = importlib.util.spec_from_file_location("checar_s01_harness", spec_path)
+        if loaded is None or loaded.loader is None:
+            raise HarnessError(f"nao consegui carregar {spec_path}")
+        module = importlib.util.module_from_spec(loaded)
+        ensure_src_path()
+        buf = io.StringIO()
+        with block_network():
+            loaded.loader.exec_module(module)
+            with contextlib.redirect_stdout(buf):
+                code = module.main(argv)
+        after = tree_digest(pasta)
+        raw = buf.getvalue()
+        try:
+            rel = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HarnessError(
+                f"checar_s01.py nao devolveu JSON ({exc}). stdout={raw[:500]!r}"
+            ) from exc
+        if rel.get("publicou"):
+            raise HarnessError("seletor marcou publicou=true; o harness aborta")
+        if rel.get("gerou"):
+            raise HarnessError("seletor marcou gerou=true; --gerar nao era para rodar")
+        payload = {
+            "command": "season",
+            "feature": "selecionar-episodio",
+            "dry_run": True,
+            "published": False,
+            "generated": False,
+            "network": False,
+            "paid_env_stripped_count": removed,
+            "origem": origem,
+            "pasta": str(pasta),
+            "app_command": [sys.executable, str(spec_path), *argv],
+            "exit_code": code,
+            "fixture_unchanged": before == after,
+            "fixture_sha256": after,
+            "selector": rel,
+            "run_id": args.run_id,
+            "scratch": str(run),
+        }
+        payload["ok"] = code == 0 and before == after and rel.get("pode_gerar") is True
+        evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
+        payload["evidence"] = evidence
+        # rewrite so the evidence file includes its own path
+        if evidence:
+            write_evidence(Path(evidence), payload)
+        return emit(payload, 0 if payload["ok"] else 1)
+    except Exception:
+        if run.exists() and not args.keep_scratch_on_error:
+            shutil.rmtree(run, ignore_errors=True)
+        raise
+
+
+def ffprobe_mp4(mp4: Path) -> dict:
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,codec_name,sample_rate,width,height,r_frame_rate:format=duration",
+         "-of", "json", str(mp4)],
+        capture_output=True, text=True, check=False,
+    )
+    if r.returncode != 0:
+        raise HarnessError(
+            f"ffprobe recusou {mp4}: {r.stderr.strip() or 'sem stderr'}"
+        )
+    try:
+        return json.loads(r.stdout)
+    except json.JSONDecodeError as exc:
+        raise HarnessError(f"ffprobe nao devolveu JSON: {exc}") from exc
+
+
+def silence_starts(mp4: Path) -> list[float]:
+    r = subprocess.run(
+        ["ffmpeg", "-nostats", "-i", str(mp4), "-af", "silencedetect=n=-45dB:d=0.25",
+         "-f", "null", "-"],
+        capture_output=True, text=True, check=False,
+    )
+    if r.returncode != 0:
+        raise HarnessError(
+            f"ffmpeg silencedetect falhou em {mp4}: {r.stderr[-500:]}"
+        )
+    return [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
+
+
+def cmd_verificar(args: argparse.Namespace) -> int:
+    if args.publicar:
+        raise HarnessError("verificar nao publica. Nao existe --publicar neste harness.")
+    mp4 = refuse_prod(Path(args.mp4))
+    if not mp4.is_file():
+        raise HarnessError(f"mp4 nao encontrado: {mp4}")
+    pasta = refuse_prod(Path(args.pasta)) if args.pasta else mp4.parent
+    removed = strip_paid_env()
+    ensure_src_path()
+    with block_network():
+        info = ffprobe_mp4(mp4)
+        from dramamuse.verificar import _moov_antes_de_mdat
+        fast = _moov_antes_de_mdat(str(mp4))
+        starts = silence_starts(mp4)
+    streams = info.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video"), {})
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    try:
+        hz = int(audio.get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        hz = 0
+    probe = {
+        "video_codec": video.get("codec_name"),
+        "audio_codec": audio.get("codec_name"),
+        "audio_hz": hz,
+        "width": video.get("width"),
+        "height": video.get("height"),
+        "faststart": fast,
+        "faststart_valor": "moov antes de mdat" if fast else "moov depois de mdat",
+        "silence_starts": starts,
+        "duration": (info.get("format") or {}).get("duration"),
+    }
+    contrato = None
+    wrote = []
+    if (pasta / "roteiro.json").is_file() and (pasta / "short.mp4").is_file():
+        if (pasta / "short.mp4").resolve() != mp4.resolve():
+            raise HarnessError(
+                f"{pasta / 'short.mp4'} nao e o mp4 passado ({mp4}). "
+                "Passe o short.mp4 do episodio ou omita --pasta."
+            )
+        before = tree_digest(pasta)
+        proc = subprocess.run(
+            [sys.executable, "-m", "dramamuse.cli", "--verificar", str(pasta)],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        )
+        after = tree_digest(pasta)
+        ver_path = pasta / "verificacao.json"
+        rel = None
+        if ver_path.is_file():
+            rel = json.loads(ver_path.read_text(encoding="utf-8"))
+        interessam = []
+        if rel:
+            interessam = [
+                c for c in rel.get("checagens", [])
+                if c.get("nome") in ("audio_hz", "faststart", "codecs", "trilha")
+            ]
+        contrato = {
+            "exit_code": proc.returncode,
+            "stdout": proc.stdout,
+            "stderr": proc.stderr[-2000:],
+            "ok": bool(rel and rel.get("ok")),
+            "checagens_foco": interessam,
+            "motivos": (rel or {}).get("motivos"),
+            "verificacao_json": str(ver_path) if ver_path.is_file() else None,
+            "prova_jpg": str(pasta / "prova.jpg") if (pasta / "prova.jpg").is_file() else None,
+            "episode_tree_changed": before != after,
+        }
+        wrote = [p for p in (ver_path, pasta / "prova.jpg") if p.is_file()]
+    else:
+        contrato = {
+            "exit_code": None,
+            "skipped": True,
+            "reason": (
+                f"{pasta} nao tem roteiro.json e short.mp4 juntos. "
+                "ffprobe, faststart e silencedetect rodaram; "
+                "dramamuse --verificar nao, porque ele exige a pasta do episodio."
+            ),
+        }
+    audio_ok = probe["audio_codec"] == "aac" and probe["audio_hz"] == 48000 and probe["faststart"]
+    payload = {
+        "command": "verificar",
+        "feature": "verificar-mp4",
+        "ok": audio_ok if contrato.get("skipped") else bool(contrato.get("ok")),
+        "mp4": str(mp4),
+        "pasta": str(pasta),
+        "published": False,
+        "network": False,
+        "paid_env_stripped_count": removed,
+        "probe": probe,
+        "audio_aac_48k_faststart": audio_ok,
+        "dramamuse_verificar": contrato,
+        "files_written_by_app": [str(p) for p in wrote],
+    }
+    evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
+    payload["evidence"] = evidence
+    if evidence:
+        write_evidence(Path(evidence), payload)
+    return emit(payload, 0 if payload["ok"] else 1)
+
+
+def cmd_publish_plan(args: argparse.Namespace) -> int:
+    if not args.dry_run:
+        raise HarnessError(
+            "publish-plan recusa sem --dry-run. Sem essa flag o harness nao "
+            "arranca: nao chama Buffer, Cloudinary, OpenAI, Gemini nem TypeSafe, "
+            "e nao escreve publicacao.json."
+        )
+    if args.pasta:
+        pasta = refuse_prod(Path(args.pasta))
+        if not pasta.is_dir():
+            raise HarnessError(f"pasta do episodio nao existe: {pasta}")
+    else:
+        pasta = None
+    removed = strip_paid_env()
+    before = tree_digest(pasta) if pasta else None
+    observed = {}
+    if pasta:
+        ver = pasta / "verificacao.json"
+        pub = pasta / "publicacao.json"
+        mp4 = pasta / "short.mp4"
+        observed = {
+            "verificacao_json": ver.is_file(),
+            "publicacao_json": pub.is_file(),
+            "short_mp4": mp4.is_file(),
+        }
+        if ver.is_file():
+            rel = json.loads(ver.read_text(encoding="utf-8"))
+            observed["verificacao_ok"] = rel.get("ok")
+            observed["short_sha256"] = rel.get("short_sha256")
+            observed["perfil"] = rel.get("perfil")
+    with block_network():
+        # Touch the module only to prove it imports. Do not call publicar_episodio.
+        ensure_src_path()
+        import dramamuse.publicar as publicar
+        endpoints = {
+            "buffer": publicar.API_BUFFER,
+            "create_post_defined": "createPost" in publicar.MUTACAO_CRIAR_POST,
+        }
+    after = tree_digest(pasta) if pasta else None
+    changed = before != after
+    payload = {
+        "command": "publish-plan",
+        "feature": "publicar-dry-run",
+        "dry_run": True,
+        "ok": not changed,
+        "published": False,
+        "network": False,
+        "paid_env_stripped_count": removed,
+        "pasta": str(pasta) if pasta else None,
+        "files_changed": changed,
+        "observed": observed,
+        "would_skip": SKIPPED_PUBLISH,
+        "would_require_before_any_post": [
+            "dramamuse --verificar grava verificacao.json com ok=true",
+            "short_sha256 igual ao sha256 do short.mp4 atual",
+            "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
+            "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
+            "upload Cloudinary, a menos que o operador passe --video-url",
+        ],
+        "not_called": [
+            "publicar_episodio",
+            "subir_video",
+            "criar_post",
+            "organizacao",
+            "listar_canais",
+        ],
+        "endpoints_seen_in_source": endpoints,
+        "cli_gotcha": (
+            "dramamuse --dry-run --publicar ainda publica depois do render "
+            "offline. Este harness nunca passa --publicar."
+        ),
+    }
+    if changed:
+        payload["error"] = "a pasta do episodio mudou durante o dry-run; isso nao era para acontecer"
+    evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
+    payload["evidence"] = evidence
+    if evidence:
+        write_evidence(Path(evidence), payload)
+    return emit(payload, 0 if payload["ok"] else 1)
+
+
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    run = scratch_dir(args.run_id)
+    removed = False
+    if run.exists():
+        shutil.rmtree(run)
+        removed = True
+    evidence = Path(args.evidence).resolve() if args.evidence else None
+    if evidence and evidence.exists() and run in evidence.parents:
+        raise HarnessError(
+            f"recuso cleanup: evidence {evidence} esta dentro do scratch {run}"
+        )
+    still = evidence.is_file() if evidence else None
+    return emit({
+        "command": "cleanup",
+        "ok": True,
+        "run_id": args.run_id,
+        "scratch_removed": removed,
+        "scratch": str(run),
+        "evidence": str(evidence) if evidence else None,
+        "evidence_still_exists": still,
+    }, 0)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="control-dramamuse",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=textwrap.dedent("""\
+            Verification harness for the dramaMuse CLI (shorts 9:16).
+
+            There is no server. launch installs the checkout; every other
+            command is a short process. doctor is read-only. season --dry-run
+            only reads a temporada fixture (no --gerar, no network). verificar
+            ffprobes an mp4 and, when the episode folder is complete, runs
+            dramamuse --verificar. publish-plan --dry-run lists the Buffer and
+            Cloudinary calls it refuses to make.
+
+            This tool never passes --publicar and never calls OpenAI, Gemini,
+            TypeSafe, Buffer, or Cloudinary.
+        """),
+        epilog=textwrap.dedent("""\
+            examples:
+              control-dramamuse launch
+              control-dramamuse doctor
+              control-dramamuse season --dry-run --scaffold minimal --run-id prove1 \\
+                  --evidence .cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json
+              control-dramamuse verificar --mp4 /tmp/ep/short.mp4 \\
+                  --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json
+              control-dramamuse publish-plan --dry-run --pasta /tmp/ep
+              control-dramamuse cleanup --run-id prove1 \\
+                  --evidence .cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json
+        """),
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("launch", help="cria .venv e instala o checkout editavel; nao deixa servidor")
+    p.set_defaults(func=cmd_launch)
+
+    p = sub.add_parser("doctor", help="leitura: import do pacote, ffprobe/ffmpeg, sha do git")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser(
+        "season",
+        help="seletor da temporada em dry-run, sem gerar e sem rede",
+        description=textwrap.dedent("""\
+            Le uma temporada (fixture ou --scaffold minimal) pelo
+            scripts/checar_s01.py, sem --gerar. Copia o fixture para
+            /tmp/dramamuse-verify-<run-id>/temporada e confere que a arvore
+            nao mudou. Nao chama o pipeline.
+        """),
+    )
+    p.add_argument("--dry-run", action="store_true",
+                   help="obrigatorio. Sem isto o comando recusa.")
+    p.add_argument("--pasta", help="pasta sNNeNN.md existente (sera copiada para o scratch)")
+    p.add_argument("--scaffold", choices=("minimal",),
+                   help="cria s01e11 em andamento + s01e12 proximo dentro do scratch")
+    p.add_argument("--run-id", required=True, help="id do scratch em /tmp/dramamuse-verify-<id>")
+    p.add_argument("--evidence",
+                   help="JSON de prova dentro de .cursor/skills/verify-dramamuse/evidence/")
+    p.add_argument("--gerar", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--keep-scratch-on-error", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_season)
+
+    p = sub.add_parser(
+        "verificar",
+        help="ffprobe + faststart + silencio; dramamuse --verificar se a pasta estiver completa",
+        description=textwrap.dedent("""\
+            Mede um mp4 existente. Nao renderiza e nao publica. Se a pasta tiver
+            roteiro.json e esse short.mp4, tambem roda `dramamuse --verificar`,
+            que grava verificacao.json e prova.jpg na pasta do episodio.
+        """),
+    )
+    p.add_argument("--mp4", required=True, help="caminho de um mp4 existente")
+    p.add_argument("--pasta", help="pasta do episodio; padrao: diretorio do mp4")
+    p.add_argument("--evidence", help="JSON de prova dentro da pasta evidence/")
+    p.add_argument("--publicar", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_verificar)
+
+    p = sub.add_parser(
+        "publish-plan",
+        help="dry-run do que a publicacao pularia; nao chama Buffer nem Cloudinary",
+        description=textwrap.dedent("""\
+            Nao chama publicar_episodio. Compara o hash da pasta antes e depois
+            para mostrar que publicacao.json nao foi escrito. --dry-run e
+            obrigatorio.
+        """),
+    )
+    p.add_argument("--dry-run", action="store_true",
+                   help="obrigatorio. Sem isto o comando recusa antes de ler a pasta.")
+    p.add_argument("--pasta", help="pasta de episodio local, so para observar arquivos")
+    p.add_argument("--evidence", help="JSON de prova dentro da pasta evidence/")
+    p.set_defaults(func=cmd_publish_plan)
+
+    p = sub.add_parser(
+        "cleanup",
+        help="apaga /tmp/dramamuse-verify-<run-id> e preserva o JSON de evidence",
+    )
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--evidence", help="arquivo que precisa continuar existindo")
+    p.set_defaults(func=cmd_cleanup)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    reexec_venv_if_present()
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+        return args.func(args)
+    except HarnessError as exc:
+        print(str(exc), file=sys.stderr)
+        return emit({"ok": False, "error": str(exc), "command": sys.argv[1] if len(sys.argv) > 1 else None}, exc.exit_code)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

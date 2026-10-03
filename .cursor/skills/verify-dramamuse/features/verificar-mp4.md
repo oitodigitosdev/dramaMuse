@@ -1,0 +1,40 @@
+# Verificar o mp4
+
+Verificar o mp4 tells the operator whether an existing `short.mp4` is 48 kHz AAC with the `moov` atom before `mdat`, and whether the soundtrack leaves audible silence in the pauses. It does not render a new file and it does not publish.
+
+## Sub-features
+
+- `probe-codecs` reads codec, sample rate, size, and duration with ffprobe.
+- `probe-faststart` reports whether `moov` stands before `mdat`.
+- `probe-silence` lists `silence_start` events at -45 dB for longer than 0.25 s.
+- `verify-contract` runs `dramamuse --verificar` when the episode folder is complete, including the `trilha` check that fails on those mid-file silences.
+
+## How to get to it (user POV)
+
+- Run `.venv/bin/dramamuse --verificar <pasta-do-episodio>` on a folder that already contains `short.mp4`, `roteiro.json`, `legendas.srt`, `post.md`, `manifesto.json`, and the scene media. Exit 1 means rejected. The command rewrites `verificacao.json` and `prova.jpg` in that folder.
+- Run `ffprobe -v error -show_entries stream=codec_name,sample_rate -of json <short.mp4>` when you only have the file. That does not apply the contract.
+- Do not verify by opening the file in a player. The contract is the measured JSON.
+
+## Driving it with control-dramamuse
+
+Preconditions:
+
+- `control-dramamuse doctor` reports `ffprobe` and `ffmpeg`.
+- The mp4 already exists. This recipe does not generate one. A synthetic episode from `tests/test_verificar.py` (`_episodio`, 40 s, AAC 48 kHz, `+faststart`, with bed audio) is a valid fixture if you copy it out of pytest's tmp path first.
+- The path is not under `/projetos/dramaMuse-prod` or `/projetos/dramaMuse-dados`. Copy the file out before probing.
+
+- **Probe the file.** Measure codecs and silence without trusting the filename. Run `.cursor/skills/verify-dramamuse/control-dramamuse verificar --mp4 <pasta>/short.mp4 --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json`. Stdout `probe.audio_codec` is `aac`, `probe.audio_hz` is `48000`, and `probe.faststart` is true with `probe.faststart_valor` `moov antes de mdat`. `probe.silence_starts` is the raw list from `silencedetect`.
+- **Run the contract.** Use the same command when `<pasta>` contains `roteiro.json` and that same `short.mp4`. `dramamuse_verificar.exit_code` is `0` and stdout contains `APROVADO` on a good PT 40 s episode. `dramamuse_verificar.checagens_foco` includes `audio_hz` value `48000`, `faststart` value `moov antes de mdat`, `codecs` value `h264+aac`, and `trilha` ok. `files_written_by_app` lists `verificacao.json` and `prova.jpg` inside the episode folder.
+- **Reject 96 kHz or a late moov.** A remux at 96000 Hz or without `+faststart` makes `audio_aac_48k_faststart` false and, when the contract runs, `dramamuse_verificar.ok` false with a motivo starting `audio_hz:` or `faststart:`.
+- **Reject silence.** An episode whose pauses drop below -45 dB for more than 0.25 s fails `trilha` (`pausas mudas`). `probe.silence_starts` is non-empty in the middle of the file. Exit code of the harness is 1 when the contract ran and failed.
+- **File only.** If the directory has no `roteiro.json`, the harness still prints `probe` and sets `dramamuse_verificar.skipped` true. Do not call that a contract pass. `ok` then reflects only AAC + 48000 + faststart.
+- **Proof.** `.cursor/skills/verify-dramamuse/evidence/verificar-mp4.json` holds `probe` and `dramamuse_verificar`, including the CLI stdout.
+
+## Gotchas
+
+- `--verificar` on a `--dry-run` placeholder episode is expected to fail (`imagens` are placeholders, loudness and duration often miss). That failure is not a harness bug. Use a fixture that already satisfies the contract, or report the motivos as the result.
+- The silence gate is the check named `trilha`, not a separate CLI flag. No bed audio means `pausas mudas` and a failed verify.
+- Sample rate 44100 or 96000 fails `audio_hz` even when the codec name is `aac`. Faststart is independent: AAC at 48 kHz with `moov` after `mdat` still fails.
+- `dramamuse --verificar` writes into the episode folder you passed. Copy a fixture before verifying if you need the original bytes unchanged. The evidence JSON is a second copy of the report and is what cleanup must preserve.
+- Two verifies of one folder both write `verificacao.json`. Do not run them in parallel.
+- Passing `--publicar` to the harness is a misuse (exit 2). The app's own `--publicar` is out of this feature.

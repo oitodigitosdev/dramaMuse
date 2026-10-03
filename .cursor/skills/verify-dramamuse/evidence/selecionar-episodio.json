@@ -1,0 +1,46 @@
+{
+  "command": "season",
+  "feature": "selecionar-episodio",
+  "dry_run": true,
+  "published": false,
+  "generated": false,
+  "network": false,
+  "paid_env_stripped_count": 2,
+  "origem": "scaffold-minimal",
+  "pasta": "/tmp/dramamuse-verify-prove1/temporada",
+  "app_command": [
+    "/workspace/dramaMuse-verify/.venv/bin/python",
+    "/workspace/dramaMuse-verify/scripts/checar_s01.py",
+    "--pasta",
+    "/tmp/dramamuse-verify-prove1/temporada"
+  ],
+  "exit_code": 0,
+  "fixture_unchanged": true,
+  "fixture_sha256": "f9557c2c408516815c08587c263e73e741d1ebb455ea82c2f2d01a11a7c06cad",
+  "selector": {
+    "ok": true,
+    "pasta": "/tmp/dramamuse-verify-prove1/temporada",
+    "pode_gerar": true,
+    "id": "s01e12",
+    "classe": "proximo",
+    "publicou": false,
+    "gerou": false,
+    "terminou": false,
+    "erro": null,
+    "mapa": [
+      {
+        "id": "s01e11",
+        "classe": "em_andamento"
+      },
+      {
+        "id": "s01e12",
+        "classe": "proximo"
+      }
+    ],
+    "anterior": "s01e11"
+  },
+  "run_id": "prove1",
+  "scratch": "/tmp/dramamuse-verify-prove1",
+  "ok": true,
+  "evidence": "/workspace/dramaMuse-verify/.cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json"
+}
