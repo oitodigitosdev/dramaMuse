@@ -37,17 +37,27 @@ def _sem_acento(texto: str) -> str:
 
 
 def classificar_status(status: str) -> str:
-    """Le a linha Status. `proximo` ganha de `nao produzido` no mesmo texto
-    (o rascunho do S01E12 diz os dois). Avaliacao e fila sao em andamento,
-    nao episodio novo e nao feito."""
+    """Uma classe so. Palavra de espera na mesma linha ganha de `proximo`.
+
+    Espera: avaliacao, na fila, em andamento, nao produzido. Linha com
+    `proximo` e qualquer uma dessas nao e episodio pronto. `na fila` sozinha
+    continua em andamento e nunca vira proximo.
+    """
     s = _sem_acento(status)
-    if re.search(r"\bproximo\b", s):
+    tem_proximo = re.search(r"\bproximo\b", s) is not None
+    tem_nao = "nao-produzido" in s or re.search(r"\bnao produzido\b", s) is not None
+    tem_espera = any(marca in s for marca in ("em andamento", "na fila", "avaliacao"))
+    if tem_proximo and tem_espera:
+        return EM_ANDAMENTO
+    if tem_proximo and tem_nao:
+        return NAO_PRODUZIDO
+    if tem_proximo:
         return PROXIMO
-    if "nao-produzido" in s or re.search(r"\bnao produzido\b", s):
+    if tem_nao:
         return NAO_PRODUZIDO
     if re.search(r"\bfeito\b", s) or "concluido" in s:
         return FEITO
-    if any(marca in s for marca in ("em andamento", "na fila", "avaliacao")):
+    if tem_espera:
         return EM_ANDAMENTO
     if "publicado" in s and "nao publicado" not in s:
         return EM_ANDAMENTO

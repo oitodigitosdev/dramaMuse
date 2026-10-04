@@ -25,7 +25,7 @@ def _arquivo(n, status, corpo=""):
     )
 
 
-def _montar(tmp_path, status_12="proximo. Rascunho, não produzido.",
+def _montar(tmp_path, status_12="proximo.",
             status_13="nao-produzido. Sem roteiro. Sem artefato.",
             status_11="na fila. Rev3. Não está no ar.",
             corpo_11="Fecho: Don't come looking for me. If this recording asks you to open a gate, check which side you're standing on.",
@@ -58,7 +58,11 @@ def test_classifica_avaliacao_fila_proximo_e_feito():
     assert classificar_status("avaliação, não publicado.") == "em_andamento"
     assert classificar_status("na fila. Rev3. Não está no ar.") == "em_andamento"
     assert classificar_status("em andamento.") == "em_andamento"
-    assert classificar_status("proximo. Rascunho, não produzido.") == "proximo"
+    assert classificar_status("proximo.") == "proximo"
+    assert classificar_status("proximo, avaliação.") == "em_andamento"
+    assert classificar_status("proximo. Em avaliação, não publicado.") == "em_andamento"
+    assert classificar_status("proximo. Rascunho, não produzido.") == "nao_produzido"
+    assert classificar_status("na fila, proximo.") == "em_andamento"
     assert classificar_status("nao-produzido. Sem roteiro.") == "nao_produzido"
     assert classificar_status("feito.") == "feito"
 

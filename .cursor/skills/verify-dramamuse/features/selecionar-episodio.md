@@ -32,7 +32,7 @@ Preconditions:
 
 ## Gotchas
 
-- `proximo` wins over `não produzido` in the same Status line. `Status: proximo. Rascunho, não produzido.` is class `proximo`, not a gap.
+- A Status line that contains both `proximo` and a hold word is not `proximo`. Hold wins: `avaliação`, `na fila`, or `em andamento` classify as `em_andamento`; `não produzido` without those classifies as `nao_produzido`. `Status: avaliação, não publicado.` (E10) is `em_andamento`. `na fila` alone is never `proximo`.
 - `s01e11` is never generated again even if a file marks it `proximo`. `pode_gerar` rejects that id.
 - Two `proximo` files do not start two episodes. The selector keeps the earliest one whose predecessor is not a gap.
 - `--gerar` on `scripts/checar_s01.py` runs the offline pipeline (`rodar_lote` dry-run) and writes an episode under `--out`. The harness rejects `--gerar` with exit 2. That is not a successful season proof.

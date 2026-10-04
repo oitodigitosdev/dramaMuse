@@ -308,7 +308,7 @@ def scaffold_temporada(dest: Path) -> None:
     )
     (dest / "s01e12.md").write_text(
         "---\ntipo: episodio\n---\n# S01E12\n\n"
-        "Status: proximo. Rascunho, não produzido.\n\n"
+        "Status: proximo.\n\n"
         "## Esboço\n\nGancho: o gravador liga sozinho.\n",
         encoding="utf-8",
     )
