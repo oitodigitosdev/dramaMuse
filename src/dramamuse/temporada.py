@@ -19,6 +19,7 @@ FEITO = "feito"
 EM_ANDAMENTO = "em_andamento"
 PROXIMO = "proximo"
 NAO_PRODUZIDO = "nao_produzido"
+NO_AR = "no_ar"
 
 _ARQ = re.compile(r"^s(\d+)e(\d+)\.md$", re.IGNORECASE)
 _STATUS = re.compile(r"^Status:\s*(.+)$", re.MULTILINE)
@@ -36,11 +37,33 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
 
 
+_NO_AR_NEGADO = re.compile(
+    r"\b(?:nao esta|nao estar|nao ficou|nao fica|sem estar) no ar\b"
+)
+
+
+def _episodio_no_ar(s: str) -> bool:
+    """A linha diz que o episodio ja esta no ar, nao que ainda nao esta.
+
+    Comeca com `no ar` ou diz `esta`/`ja`/`continua`/`segue no ar`.
+    `nao esta no ar` nao conta.
+    """
+    sem = _NO_AR_NEGADO.sub(" ", s)
+    if re.match(r"\s*no ar\b", sem):
+        return True
+    return re.search(r"\b(?:esta|ja|continua|segue) no ar\b", sem) is not None
+
+
 def classificar_status(status: str) -> str:
-    """Le a linha Status. `proximo` ganha de `nao produzido` no mesmo texto
-    (o rascunho do S01E12 diz os dois). Avaliacao e fila sao em andamento,
-    nao episodio novo e nao feito."""
+    """Le a linha Status. `no ar` e terminal: ja publicado, nao e proximo.
+
+    `proximo` ganha de `nao produzido` no mesmo texto (o rascunho do S01E12
+    diz os dois). Avaliacao e fila sao em andamento, nao episodio novo e
+    nao feito. Status sem classe continua ilegivel.
+    """
     s = _sem_acento(status)
+    if _episodio_no_ar(s):
+        return NO_AR
     if re.search(r"\bproximo\b", s):
         return PROXIMO
     if "nao-produzido" in s or re.search(r"\bnao produzido\b", s):
@@ -108,7 +131,8 @@ def escolher(episodios: list[Episodio]) -> Episodio:
 
     Anterior nao-produzido e lacuna: nao gera e nao pula para um numero maior.
     Se dois arquivos disserem proximo, fica so o mais cedo. Em andamento
-    (avaliacao, na fila) nunca e gerado de novo.
+    (avaliacao, na fila) nunca e gerado de novo. `no ar` tambem nao:
+    ja foi publicado. Como anterior, conta como feito.
     """
     por = {e.numero: e for e in episodios}
     candidatos: list[Episodio] = []
@@ -121,7 +145,7 @@ def escolher(episodios: list[Episodio]) -> Episodio:
             quem = "nao existe" if prev is None else f"{prev.id} esta nao-produzido"
             bloqueados.append(f"{e.id} (anterior {quem})")
             continue
-        if prev.classe not in (FEITO, EM_ANDAMENTO):
+        if prev.classe not in (FEITO, EM_ANDAMENTO, NO_AR):
             bloqueados.append(
                 f"{e.id} (anterior {prev.id} esta {prev.classe}, ainda nao feito)"
             )
@@ -138,6 +162,10 @@ def escolher(episodios: list[Episodio]) -> Episodio:
 
 def pode_gerar(episodio: Episodio) -> None:
     """Ultimo portao antes de qualquer geracao. Nunca o S01E11 e nunca lacuna."""
+    if episodio.classe == NO_AR:
+        raise Recusa(
+            f"{episodio.id} ja esta no ar; nao gero e nao publico"
+        )
     if episodio.id == "s01e11" or episodio.classe == EM_ANDAMENTO:
         raise Recusa(
             f"{episodio.id} esta em andamento; nao gero de novo e nao publico outra copia"
