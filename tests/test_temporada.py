@@ -187,18 +187,22 @@ def test_relatorio_recusa_pulo(tmp_path):
     assert "s01e13" in rel["erro"]
 
 
-def test_clone_real_seleciona_s01e12():
+def test_clone_real_concorda_com_o_parser_e_nao_inventa_proximo():
+    """Pytest no clone real nao e prova de um id fixo. Quem decide e o parser."""
     import os
     if not os.path.isdir(CAMINHO_PADRAO):
         pytest.skip("clone do segundo cerebro ausente")
-    prep = preparar_geracao(CAMINHO_PADRAO)
-    assert prep.episodio.id == "s01e12"
-    assert prep.anterior.id == "s01e11"
-    assert prep.anterior.classe == "em_andamento"
-    classes = {e.id: e.classe for e in prep.episodios}
-    assert classes["s01e10"] == "em_andamento"
-    assert classes["s01e11"] == "em_andamento"
-    assert classes["s01e13"] == "nao_produzido"
+    eps = ler_temporada(CAMINHO_PADRAO)
+    for e in eps:
+        assert e.classe == classificar_status(e.status_linha)
+    rel = relatorio(CAMINHO_PADRAO)
+    if not any(e.classe == "proximo" for e in eps):
+        assert rel["pode_gerar"] is False
+        assert rel["id"] is None
+        return
+    assert rel["id"] == escolher(eps).id
+    linha = next(e.status_linha for e in eps if e.id == rel["id"])
+    assert rel["classe"] == classificar_status(linha)
 
 
 def test_lote_en_gera_um_so_e_ignora_a_fila(monkeypatch, tmp_path):

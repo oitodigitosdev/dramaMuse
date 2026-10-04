@@ -318,6 +318,41 @@ def scaffold_temporada(dest: Path) -> None:
     )
 
 
+def conferir_fixture(pasta: Path, rel: dict) -> tuple[list[dict], str | None]:
+    """Copia as linhas Status da fixture e recusa um id que o parser nao escolheria."""
+    ensure_src_path()
+    from dramamuse.temporada import Recusa, classificar_status, escolher, ler_temporada
+
+    eps = ler_temporada(str(pasta))
+    linhas = [{"id": e.id, "status": e.status_linha} for e in eps]
+    por = {e.id: e for e in eps}
+    for item in rel.get("mapa") or []:
+        ep = por.get(item.get("id"))
+        if ep is None:
+            return linhas, f"mapa cita {item.get('id')} que a fixture nao tem"
+        classe = classificar_status(ep.status_linha)
+        if item.get("classe") != classe:
+            return linhas, (
+                f"{ep.id} no mapa como {item.get('classe')} mas classificar_status "
+                f"devolve {classe}"
+            )
+    claimed = rel.get("id")
+    if rel.get("pode_gerar"):
+        try:
+            esc = escolher(eps)
+        except Recusa as exc:
+            return linhas, f"pode_gerar true mas escolher recusou: {exc}"
+        if claimed != esc.id:
+            return linhas, f"selector.id {claimed} mas escolher devolve {esc.id}"
+        if classificar_status(esc.status_linha) != rel.get("classe"):
+            return linhas, "selector.classe nao bate com classificar_status"
+    elif claimed:
+        ep = por.get(claimed)
+        if ep is None or classificar_status(ep.status_linha) != rel.get("classe"):
+            return linhas, "selector.id nao bate com classificar_status"
+    return linhas, None
+
+
 def cmd_season(args: argparse.Namespace) -> int:
     if not args.dry_run:
         raise HarnessError(
@@ -399,7 +434,13 @@ def cmd_season(args: argparse.Namespace) -> int:
             "run_id": args.run_id,
             "scratch": str(run),
         }
-        payload["ok"] = code == 0 and before == after and rel.get("pode_gerar") is True
+        linhas, erro_parser = conferir_fixture(pasta, rel)
+        payload["fixture_status"] = linhas
+        if erro_parser:
+            payload["error"] = erro_parser
+            payload["ok"] = False
+        else:
+            payload["ok"] = code == 0 and before == after and rel.get("pode_gerar") is True
         evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
         payload["evidence"] = evidence
         # rewrite so the evidence file includes its own path

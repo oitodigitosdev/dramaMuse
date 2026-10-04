@@ -70,14 +70,17 @@ Stable handles are CLI flags and JSON keys, not screen coordinates: `--verificar
 
 Write proof JSON only under `.cursor/skills/verify-dramamuse/evidence/` (relative to the repo root). The proof for the season selector is `evidence/selecionar-episodio.json`. `cleanup` must leave that file in place.
 
-A passing season proof has all of:
+A season proof is only as true as the Status lines it copied. The committed file `evidence/selecionar-episodio.json` must include `fixture_status` (those lines). `tests/test_evidence_selecao.py` writes them into a temp folder, not the real segundo-cerebro season, and requires `classificar_status` to match `selector.mapa`. If `selector.pode_gerar` is true, `escolher` must return `selector.id` and that line must classify as that `selector.classe`. A claim that an episode is `proximo` when the copied lines would not select it fails. Do not commit a scaffold stdout that names `s01e12` as `proximo` unless those copied lines really classify that way, and do not treat that scaffold as the production season.
+
+The committed file records the copied lines for E10 (`avaliação, não publicado.`), E11 (`na fila`) and E12 (`na fila`). None of them is `proximo`, so `selector.id` is null and `selector.pode_gerar` is false.
+
+A scaffold drive (not this committed file) still has:
 
 - `command` `season`, `dry_run` true, `published` false, `generated` false, `network` false
 - `fixture_unchanged` true
-- `exit_code` 0
-- `selector.pode_gerar` true, `selector.id` `s01e12`, `selector.publicou` false, `selector.gerou` false
-- `selector.anterior` `s01e11` when the minimal scaffold was used
 - `app_command` containing `scripts/checar_s01.py` and `--pasta`, and not containing `--gerar`
+- `fixture_status` copied from the scratch temporada
+- `selector.id` equal to what `escolher` returns on those lines, or null when the parser refuses
 
 A passing mp4 proof has `probe.audio_codec` `aac`, `probe.audio_hz` 48000, `probe.faststart` true, and `dramamuse_verificar.checagens_foco` entries for `audio_hz`, `faststart`, `codecs`, and `trilha` when the full episode folder was verified. `trilha` is the silence gate: any silence start below -45 dB lasting more than 0.25 s in the middle of the file fails it. Capture both the ffprobe block and the `dramamuse --verificar` stdout, not only the final `ok` bit.
 

@@ -5,42 +5,47 @@
   "published": false,
   "generated": false,
   "network": false,
-  "paid_env_stripped_count": 2,
-  "origem": "scaffold-minimal",
-  "pasta": "/tmp/dramamuse-verify-prove1/temporada",
-  "app_command": [
-    "/workspace/dramaMuse-verify/.venv/bin/python",
-    "/workspace/dramaMuse-verify/scripts/checar_s01.py",
-    "--pasta",
-    "/tmp/dramamuse-verify-prove1/temporada"
-  ],
-  "exit_code": 0,
+  "origem": "fixture-status-copiado",
+  "nota": "Prova /correct. fixture_status sao as linhas Status copiadas para o teste reexecutar classificar_status. Nao edita a temporada real. Nao ha episodio proximo nessas linhas, entao o seletor nao escolhe s01e12.",
   "fixture_unchanged": true,
-  "fixture_sha256": "f9557c2c408516815c08587c263e73e741d1ebb455ea82c2f2d01a11a7c06cad",
+  "exit_code": 1,
   "selector": {
-    "ok": true,
-    "pasta": "/tmp/dramamuse-verify-prove1/temporada",
-    "pode_gerar": true,
-    "id": "s01e12",
-    "classe": "proximo",
+    "ok": false,
+    "pode_gerar": false,
+    "id": null,
+    "classe": null,
     "publicou": false,
     "gerou": false,
     "terminou": false,
-    "erro": null,
+    "erro": "nenhum episodio geravel. So gero status proximo cujo anterior nao e lacuna nao-produzido. Recuso pular: nenhum arquivo com status proximo",
     "mapa": [
+      {
+        "id": "s01e10",
+        "classe": "em_andamento"
+      },
       {
         "id": "s01e11",
         "classe": "em_andamento"
       },
       {
         "id": "s01e12",
-        "classe": "proximo"
+        "classe": "em_andamento"
       }
-    ],
-    "anterior": "s01e11"
+    ]
   },
-  "run_id": "prove1",
-  "scratch": "/tmp/dramamuse-verify-prove1",
-  "ok": true,
-  "evidence": "/workspace/dramaMuse-verify/.cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json"
+  "fixture_status": [
+    {
+      "id": "s01e10",
+      "status": "avaliação, não publicado."
+    },
+    {
+      "id": "s01e11",
+      "status": "na fila. Rev3. Não está no ar. Não é rascunho de Buffer: entrou na fila (`addToQueue`), sem URL ao vivo."
+    },
+    {
+      "id": "s01e12",
+      "status": "na fila. Agendado no Buffer. Não está no ar."
+    }
+  ],
+  "ok": false
 }
