@@ -1,8 +1,10 @@
 # Deploy: checkout de produção separado
 
-O job diário roda de um checkout só de produção (`/projetos/dramaMuse-prod`,
-sempre num commit de `origin/main` que passou no pytest). Os dados que o job
-lê e escreve moram fora de qualquer checkout, em `/projetos/dramaMuse-dados`:
+O slot das 20:30 BRT na VPS é `/root/hermes-work/dramamuse-job-2030-en.sh`.
+Não aponte esse horário para `scripts/job_diario.sh` e não edite o crontab vivo.
+O checkout de produção continua `/projetos/dramaMuse-prod` (commit de `origin/main`
+que passou no pytest). Os dados que um job lê e escreve moram fora de qualquer
+checkout, em `/projetos/dramaMuse-dados`:
 
 | Dado | Quem escreve |
 |---|---|
@@ -11,8 +13,9 @@ lê e escreve moram fora de qualquer checkout, em `/projetos/dramaMuse-dados`:
 | `musica/` (faixas, sidecars, `.catalogo.json`) | biblioteca automática |
 | `.env`, `chaves` | você |
 
-`scripts/job_diario.sh` usa o código do checkout onde está e roda dentro de
-`DRAMAMUSE_DADOS` (sem a variável, o próprio checkout, como antes). O
+`scripts/job_diario.sh` é a fila PT antiga. Usa o código do checkout onde está
+e roda dentro de `DRAMAMUSE_DADOS` (sem a variável, o próprio checkout). Não é
+o cron das 20:30: esse é `/root/hermes-work/dramamuse-job-2030-en.sh`.
 `/projetos/dramaMuse` continua sendo o checkout de desenvolvimento.
 
 ## Migração (uma vez, na VPS)
@@ -20,7 +23,7 @@ lê e escreve moram fora de qualquer checkout, em `/projetos/dramaMuse-dados`:
 Com os dois PRs no `main`, fora da janela do job (20h20-21h10 BRT):
 
 ```sh
-pgrep -f job_diario.sh || echo "job parado"
+pgrep -f dramamuse-job-2030-en.sh || echo "job das 20:30 parado"
 
 # 1. dados compartilhados (cópia: o checkout antigo fica intacto para rollback)
 mkdir -p /projetos/dramaMuse-dados
@@ -38,10 +41,9 @@ git clone https://github.com/marcoscoelhov/dramaMuse.git /projetos/dramaMuse-pro
 cd /projetos/dramaMuse-dados
 /projetos/dramaMuse-prod/.venv/bin/dramamuse --verificar out/a-baba-atendeu-o-interfone-as-3-da-manha-e-ouviu-a
 
-# 4. cron aponta para produção
-crontab -l > /root/crontab.antes-prod
-crontab -l | sed 's#^30 23 \* \* \* /projetos/dramaMuse/scripts/job_diario.sh >> /projetos/dramaMuse/out/job.log 2>&1$#30 23 * * * DRAMAMUSE_DADOS=/projetos/dramaMuse-dados /projetos/dramaMuse-prod/scripts/job_diario.sh >> /projetos/dramaMuse-dados/out/job.log 2>\&1#' | crontab -
-crontab -l | grep job_diario
+# 4. nao edite o crontab. O slot 30 23 UTC (20:30 BRT) ja roda
+# /root/hermes-work/dramamuse-job-2030-en.sh
+# Nao aponte esse horario para temas.txt.
 ```
 
 Depois disso a fila é `/projetos/dramaMuse-dados/temas.txt`, o log é
@@ -49,7 +51,7 @@ Depois disso a fila é `/projetos/dramaMuse-dados/temas.txt`, o log é
 `--directory` para `/projetos/dramaMuse-dados/out/<slug>`. O `temas.txt` e o
 `out/` do checkout de desenvolvimento deixam de ser usados pelo job.
 
-Rollback: `crontab /root/crontab.antes-prod`.
+Não restaure um crontab antigo por cima de `/root/hermes-work/dramamuse-job-2030-en.sh`.
 
 ## Deploys seguintes
 

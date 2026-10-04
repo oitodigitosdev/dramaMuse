@@ -68,12 +68,13 @@ repetição contra `temas_historico.txt` e a fila, Jev julga. Sem
 mais as da publicação acima. Sem `META_API_KEY` ou `MINIMAX_API_KEY` fora do
 `--dry-run`, o episódio aborta.
 
-## Job diário (VPS)
+## Job das 20:30 (VPS)
 
-Cron `30 23 * * *` (20h30 BRT) roda `scripts/job_diario.sh` do checkout de
-produção dentro de `DRAMAMUSE_DADOS` (fila, `out/`, `musica/`, `.env`), com
-log em `out/job.log`. Deploy e migração em `DEPLOY.md`
+O cron `30 23 * * *` (20:30 BRT) roda `/root/hermes-work/dramamuse-job-2030-en.sh`.
+Não lê `temas.txt`. Não altere o crontab. Deploy e migração em `DEPLOY.md`
 (`scripts/deploy.sh`: só troca de versão com pytest verde).
+
+`scripts/job_diario.sh` não é esse slot. O que esse script antigo ainda faz, se alguém o chamar à mão:
 
 1. fila vazia: sai sem fazer nada;
 2. menos de 2 temas: `--abastecer-temas 5`;
