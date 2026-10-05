@@ -19,7 +19,7 @@ From the repo root (the directory that contains `pyproject.toml`):
 .cursor/skills/verify-dramamuse/control-dramamuse launch
 ```
 
-That runs `uv venv .venv` when `.venv` is missing, then `uv pip install --python .venv/bin/python -e ".[test]"`. Ready means `.venv/bin/dramamuse --help` exits 0 and the help text contains `--verificar`. The command prints JSON with `"ready": true` and `"server": null`. No process is left behind. Later commands re-exec `.venv/bin/python` when that interpreter exists.
+That runs `uv venv .venv` when `.venv` is missing, then `uv pip install --python .venv/bin/python -e ".[test]"`. It finds `uv` on `PATH` or, failing that, at `~/.local/bin/uv` (a non-interactive `ssh root@<vps> '<cmd>'` does not read `.profile`, so `uv` is not on `PATH` there). With neither, launch exits 2 with `"error"`. Ready means `.venv/bin/dramamuse --help` exits 0 and the help text contains `--verificar`. The command prints JSON with `"ready": true` and `"server": null`. No process is left behind. Later commands re-exec `.venv/bin/python` when that interpreter exists.
 
 Teardown of a launch is not a process kill. Leave `.venv` in place across drives. `cleanup` does not remove `.venv`.
 
@@ -31,13 +31,13 @@ Run this first whenever a drive looks wrong. It is read-only: it does not write 
 .cursor/skills/verify-dramamuse/control-dramamuse doctor
 ```
 
-Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"network": false`, and absolute paths for `ffprobe` and `ffmpeg`. `modules` must include `dramamuse`, `dramamuse.cli`, `dramamuse.temporada`, `dramamuse.verificar`, and `dramamuse.publicar`. `sha` is `git rev-parse HEAD` of this checkout. A missing import or a missing `ffprobe`/`ffmpeg` exits 1 with `"error"` set. Do not drive a checkout whose doctor failed.
+Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"network": false`, and absolute paths for `ffprobe` and `ffmpeg`. `modules` must include `dramamuse`, `dramamuse.cli`, `dramamuse.temporada`, `dramamuse.verificar`, and `dramamuse.publicar`. `sha` is `git rev-parse HEAD` of this checkout. A missing import or a missing `ffprobe`/`ffmpeg` exits 1 with `"error"` set; a failed import also sets `"importable": false`. Do not drive a checkout whose doctor failed.
 
 ## Drive
 
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
-- Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. Exit 0 when exactly one episode is `proximo` and its predecessor is `feito` or `em_andamento`. Exit 1 when the folder refuses (gap, skip, missing folder). JSON on stdout. This path does not call `rodar_lote`.
+- Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. Exit 0 when an episode is `proximo` (the earliest one wins) and its predecessor is `feito`, `em_andamento`, or `no_ar`. Exit 1 when the folder refuses (gap, skip, missing folder, a `Status:` line with no class, no `proximo`, or the pick is `s01e11`). JSON on stdout. This path does not call `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it.
 - Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode. Do not use it to prove the selector.
 - Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It rewrites `<pasta>/verificacao.json` and `<pasta>/prova.jpg`.
 - Publish (do not run): `.venv/bin/dramamuse --publicar` calls Buffer after `--verificar`. `--dry-run --publicar` still publishes. `--rascunho` is still a Buffer write. The harness never passes those flags.
@@ -60,7 +60,7 @@ Harness commands (repo root, JSON on stdout):
 
 `season` loads `scripts/checar_s01.py` and calls `main()` in-process without `--gerar`, with outbound TCP blocked. `--scaffold minimal` writes verification scaffolding under the scratch temporada: `s01e11.md` status `em andamento` and `s01e12.md` status `proximo`. Pass `--pasta` instead to copy an existing fixture. Both are copied or created only under `/tmp/dramamuse-verify-<run-id>/`.
 
-`verificar` always runs `ffprobe`, the faststart atom check (`moov` before `mdat`), and `ffmpeg silencedetect=n=-45dB:d=0.25`. It runs `python -m dramamuse.cli --verificar <pasta>` only when that folder already contains `roteiro.json` and the same `short.mp4`. It does not render a new episode.
+`verificar` always runs `ffprobe`, the faststart atom check (`moov` before `mdat`), and `ffmpeg silencedetect=n=-45dB:d=0.25`. It runs `python -m dramamuse.cli --verificar <pasta>` only when that folder already contains `roteiro.json` and the same `short.mp4`. It does not render a new episode. `dramamuse_verificar.motivos` is rebuilt from the failed `checagens` in `verificacao.json` (the app does not write `motivos` to that file), one `nome: valor (esperado ...)` string each.
 
 `publish-plan` imports `dramamuse.publicar` only to read `API_BUFFER` and the createPost mutation text. It does not call `publicar_episodio`, `subir_video`, `criar_post`, `organizacao`, or `listar_canais`.
 
