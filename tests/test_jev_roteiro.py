@@ -29,7 +29,7 @@ def test_mapeia_score_do_jev_para_0_a_10():
     assert len(CRITERIOS_QUALIDADE_ROTEIRO) == 10
     nota, motivo = mapear_nota_0_a_10(_resposta(9))
     assert nota == 10.0
-    assert "sem ressalva" in motivo
+    assert "without reservation" in motivo
     nota, _ = mapear_nota_0_a_10(_resposta(0))
     assert nota == 0.0
     # 7.2 / 9 * 10 = 8.0: corte exato passa; 7.1 fica abaixo
@@ -71,8 +71,15 @@ def _preparar(monkeypatch, tmp_path, notas):
 
     def jev_falso(estado, perguntas):
         estados.append(estado)
-        assert isinstance(estado, str) and "noite" in estado
+        assert isinstance(estado, dict)
+        assert "hook" in estado and "cliffhanger" in estado
+        assert "noite" in estado["hook"] or any(
+            "noite" in (s.get("speech") or "") for s in estado.get("scenes") or [])
         assert perguntas["qualidade"]["type"] == "score"
+        assert perguntas["publish_ready"]["type"] == "noul"
+        assert perguntas["needs_rewrite"]["type"] == "noul"
+        assert all(
+            ord(c) < 128 or c in "—–" for c in perguntas["qualidade"]["instructions"])
         return _resposta(notas[len(estados) - 1])
 
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
@@ -132,8 +139,8 @@ def test_passa_na_terceira_tentativa(monkeypatch, tmp_path):
     assert len(pedidos) == 3
     assert [round(mapear_nota_0_a_10(_resposta(s))[0], 2) for s in (0, 4, 9)][2] == 10.0
     assert tts_calls and imagens
-    assert "impublicavel" in pedidos[1][-1]["content"]
-    assert "mediano" in pedidos[2][-1]["content"]
+    assert "unpublishable" in pedidos[1][-1]["content"]
+    assert "average" in pedidos[2][-1]["content"]
     assert "minimo 8" in pedidos[1][-1]["content"]
     pasta = tmp_path / "tema"
     post = (pasta / "post.md").read_text(encoding="utf-8")
@@ -251,7 +258,7 @@ def test_reaproveitar_sem_nota_reprova_antes_de_tts(monkeypatch, tmp_path):
     _gravar_roteiro(tmp_path, None)
     tts_calls, imagens = [], []
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
-    monkeypatch.setattr(temas, "julgar_roteiro", lambda estado: (5.0, "fraco"))
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (5.0, "fraco"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
     monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
     with pytest.raises(RuntimeError, match=r"5\.0/10"):
@@ -268,7 +275,7 @@ def test_reaproveitar_sem_nota_aprovado_so_entao_narra(monkeypatch, tmp_path):
     _gravar_roteiro(tmp_path)  # sem chave jev
     tts_calls, imagens = [], []
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
-    monkeypatch.setattr(temas, "julgar_roteiro", lambda estado: (8.5, "ok"))
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (8.5, "ok"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(tts_calls))
 
     def imagem(*args, **kwargs):
@@ -403,7 +410,7 @@ def test_nota_7_96_exibida_como_8_passa_e_7_94_nao():
     assert nota_julgada(nota) == 8.0
     assert f"{nota:.1f}" == "8.0"
     assert passa_corte(nota)
-    assert "muito bom" in motivo
+    assert "very good" in motivo
     abaixo, _ = mapear_nota_0_a_10(_resposta(7.15))
     assert abaixo == 7.94
     assert nota_julgada(abaixo) == 7.9
@@ -528,3 +535,63 @@ def test_reescrita_reprovada_nao_apaga_o_roteiro_aprovado(monkeypatch, tmp_path)
     assert roteiro["jev"]["nota"] == 8.4
     assert roteiro["jev"]["aprovado"] is True
     assert len(roteiro["narracao"].split()) == 102
+
+
+def test_montar_estado_roteiro_estruturado_en():
+    from dramamuse.temas import montar_estado_roteiro
+    roteiro = {
+        "titulo": "The porter",
+        "estrutura": "found_diary",
+        "continuidade": "same building",
+        "cenas": [
+            {"fala": "hook line about the sealed box"},
+            {"fala": "tension rises in the hallway"},
+            {"fala": "twist when the box breathes"},
+            {"fala": "payoff without gore"},
+            {"fala": "cliffhanger question for next night"},
+        ],
+    }
+    estado = montar_estado_roteiro(roteiro)
+    assert estado["hook"].startswith("hook line")
+    assert estado["cliffhanger"].startswith("cliffhanger")
+    assert estado["continuity"] == "same building"
+    assert estado["structure"] == "found_diary"
+    assert len(estado["scenes"]) == 5
+    assert estado["channel"] == "dark horror short"
+
+
+def test_julgar_roteiro_dry_run_nao_chama_rede(monkeypatch):
+    from dramamuse import temas
+    chamadas = []
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
+    nota, motivo = temas.julgar_roteiro({"cenas": [{"fala": "x"}]}, dry_run=True)
+    assert nota == 9.0
+    assert "dry-run" in motivo
+    assert chamadas == []
+    monkeypatch.setenv("DRAMAMUSE_EN_DRY", "1")
+    nota2, _ = temas.julgar_roteiro({"cenas": [{"fala": "x"}]})
+    assert nota2 == 9.0 and chamadas == []
+
+
+def test_perguntas_qualidade_sao_batch_em_ingles():
+    from dramamuse.temas import _perguntas_qualidade_roteiro, CRITERIOS_QUALIDADE_ROTEIRO
+    qs = _perguntas_qualidade_roteiro()
+    assert set(qs) == {"qualidade", "publish_ready", "needs_rewrite"}
+    assert qs["qualidade"]["criteria"] == CRITERIOS_QUALIDADE_ROTEIRO
+    assert "Rate this ready horror" in qs["qualidade"]["instructions"]
+    assert "publish-ready" in qs["publish_ready"]["instructions"]
+    assert "rewritten once" in qs["needs_rewrite"]["instructions"]
+    # criteria stay concrete English (no Portuguese markers from the old list)
+    joined = " ".join(CRITERIOS_QUALIDADE_ROTEIRO)
+    assert "impublicavel" not in joined
+    assert "without reservation" in joined
+
+
+def test_avaliar_dry_run_nao_chama_jev(monkeypatch):
+    from dramamuse import temas
+    chamadas = []
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
+    nota, motivos = temas.avaliar("tema qualquer", [], dry_run=True)
+    assert nota == 0.75 and motivos == [] and chamadas == []

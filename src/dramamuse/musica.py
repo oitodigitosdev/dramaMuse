@@ -36,34 +36,45 @@ def humor_da_faixa(faixa: str) -> str | None:
 
 
 CRITERIOS_HUMOR = {
-    "relato_sobrenatural": "assombracao, morto que volta, casa mal-assombrada — atmosfera fria e espectral",
-    "caso_estranho": "misterio ou anomalia sem explicacao — atmosfera de intriga e desconfianca",
-    "terror_psicologico": "obsessao, perseguido, paranoia — tensao crescente e sufocante",
-    "noturno_neutro": "mistura dos tres ou fora dos padroes acima",
+    "relato_sobrenatural": "haunting, the dead returning, haunted house — cold spectral atmosphere",
+    "caso_estranho": "mystery or unexplained anomaly — intrigue and distrust",
+    "terror_psicologico": "obsession, being followed, paranoia — rising suffocating tension",
+    "noturno_neutro": "mix of the three or outside the patterns above",
 }
 
 
-def _rotulo_jev(texto: str, instrucao: str) -> str:
-    if not texto.strip() or not os.getenv("TYPESAFE_API_KEY"):
-        return "noturno_neutro"
-    from .temas import consultar_jev
+def _rotulo_jev(texto: str, instrucao: str, dry_run: bool = False) -> str:
+    from .temas import consultar_jev, jev_offline
 
-    resp = consultar_jev({"conteudo": texto},
-                         {"humor": {"type": "choice", "instructions": instrucao,
-                                    "criteria": CRITERIOS_HUMOR}})
+    if not texto.strip() or jev_offline(dry_run) or not os.getenv("TYPESAFE_API_KEY"):
+        return "noturno_neutro"
+
+    resp = consultar_jev(
+        {"content": texto},
+        {"humor": {"type": "choice", "instructions": instrucao,
+                   "criteria": CRITERIOS_HUMOR}},
+    )
     rotulo = (resp.get("humor") or {}).get("choice")
     return rotulo if rotulo in HUMORES else "noturno_neutro"
 
 
-def classificar_humor(texto: str) -> str:
-    """Humor musical do roteiro via Jev; noturno_neutro sem chave ou fora do vocabulario."""
-    return _rotulo_jev(texto, ("Qual humor musical encaixa neste roteiro de terror "
-                               "para servir de trilha de fundo discreta sob a narracao?"))
+def classificar_humor(texto: str, dry_run: bool = False) -> str:
+    """Musical mood of the script via Jev; noturno_neutro offline or unknown."""
+    return _rotulo_jev(
+        texto,
+        ("Which musical mood fits this horror script as a discreet "
+         "background track under the narration?"),
+        dry_run=dry_run,
+    )
 
 
-def classificar_faixa(texto: str) -> str:
-    """Humor que a trilha transmite (vira o sidecar .humor.txt uma unica vez)."""
-    return _rotulo_jev(texto, "Que atmosfera esta trilha instrumental transmite?")
+def classificar_faixa(texto: str, dry_run: bool = False) -> str:
+    """Mood the track conveys (written once into the .humor.txt sidecar)."""
+    return _rotulo_jev(
+        texto,
+        "What atmosphere does this instrumental track convey?",
+        dry_run=dry_run,
+    )
 
 
 def escolher(pasta: str = "musica", slug: str = "", humor: str | None = None) -> str | None:

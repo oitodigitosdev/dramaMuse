@@ -116,11 +116,12 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
-def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict) -> None:
+def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
     Sem nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa).
+    Dry-run / DRAMAMUSE_EN_DRY nao chama a rede.
     """
     from . import temas
 
@@ -144,7 +145,7 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict) -> None:
     except (TypeError, ValueError):
         tentativa = 1
     try:
-        nota_j, motivo = temas.julgar_roteiro(roteiro.get("narracao") or "")
+        nota_j, motivo = temas.julgar_roteiro(roteiro, dry_run=dry_run)
     except RuntimeError as e:
         _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
@@ -229,7 +230,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if retentar:
             estado_jev["n"] = tentativa
         try:
-            nota, motivo = temas.julgar_roteiro(dados.get("narracao") or "")
+            nota, motivo = temas.julgar_roteiro(dados, dry_run=dry_run)
         except RuntimeError as e:
             _registrar_jev(pasta, dados, None, str(e), tentativa, False)
             raise
@@ -256,7 +257,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = _normalizar_roteiro(json.load(f), tema)
-        _exigir_jev_para_reaproveitar(pasta, roteiro)
+        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
         roteiro_novo = False
     else:
         # EN: continuidade da temporada no pedido (PR 13). Sem `medir` aqui —
@@ -328,7 +329,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     srt = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
     ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
 
-    humor = musica.classificar_humor(roteiro.get("narracao") or tema)
+    humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
     if not dry_run:
         musica.garantir("musica", humor)
     trilha = bgm or musica.escolher("musica", slug, humor=humor)
