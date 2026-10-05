@@ -5,7 +5,7 @@ from dramamuse import pipeline
 
 
 def test_pipeline_dryrun(tmp_path, monkeypatch):
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     temas = tmp_path / "temas.txt"
     temas.write_text("o quarto 7 estava ocupado\n", encoding="utf-8")
     out = tmp_path / "out"
@@ -84,7 +84,7 @@ def _roteiro_json(palavras_por_cena):
 def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
     from dramamuse import llm, minimax, pipeline, tts
     monkeypatch.setenv("META_API_KEY", "fake")
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
     pedidos = []
 
@@ -116,7 +116,7 @@ def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path)
     monkeypatch.setenv("META_API_KEY", "fake")
     julgamentos = []
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
-                        lambda estado: julgamentos.append(estado) or (9.0, "ok"))
+                        lambda *a, **k: julgamentos.append(a[0] if a else None) or (9.0, "ok"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
     pedidos = []
     monkeypatch.setattr(llm, "_chamar_llm",
@@ -136,7 +136,7 @@ def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatc
     import json
     from dramamuse import llm, minimax, pipeline, tts
     monkeypatch.setenv("META_API_KEY", "fake")
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     chamadas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(chamadas, pps=2.6))  # 37,7s
     pedidos = []

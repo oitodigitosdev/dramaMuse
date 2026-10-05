@@ -156,3 +156,14 @@ def test_filtro_audio_tira_descanso_mudo_da_trilha(tmp_path):
     inicios = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
     miolo = [t for t in inicios if 0.5 <= t <= 4.0]
     assert miolo == []
+
+
+def test_classificar_humor_dry_run_nao_chama_jev(monkeypatch):
+    from dramamuse import musica, temas
+    chamadas = []
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
+    assert musica.classificar_humor("haunted hallway narration", dry_run=True) == "noturno_neutro"
+    assert chamadas == []
+    assert "haunting" in musica.CRITERIOS_HUMOR["relato_sobrenatural"]
+    assert "assombracao" not in musica.CRITERIOS_HUMOR["relato_sobrenatural"]

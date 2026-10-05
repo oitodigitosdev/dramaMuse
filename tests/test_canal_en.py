@@ -57,7 +57,7 @@ def test_planejar_tomadas_recusa_cena_curta_demais(tmp_path):
 
 def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     temas = tmp_path / "temas.txt"
     temas.write_text("the night bus on the river road\n", encoding="utf-8")
     out = tmp_path / "out"
@@ -234,7 +234,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
     pedidos = []
@@ -274,7 +274,7 @@ def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path,
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 55.0]))
     pedidos = []
@@ -302,7 +302,7 @@ def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
 
-    def julgar(estado):
+    def julgar(estado, dry_run=False):
         return notas.pop(0)
 
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
