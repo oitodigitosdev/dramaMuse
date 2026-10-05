@@ -23,6 +23,7 @@ Preconditions:
 - `control-dramamuse doctor` is `ok`.
 - `<dir>` is an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
 - You accept a full offline render (ffmpeg, no MiniMax, no Buffer). Skip this feature when the task forbids episode generation. Prove `selecionar-episodio` instead.
+- Paid keys are out of the process and the network is off, so a dry-run cannot spend even if a code path reaches a provider: run from an empty scratch `cwd` with `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse ...` (root, Linux). `unshare -n` leaves only loopback.
 
 - **Render one placeholder.** The harness has no subcommand that calls `rodar_lote`, because that is a generation. The operator command is `.venv/bin/dramamuse --temas temas.txt --out <dir> --dry-run --limite 1`. Exit code `0` and stdout ends with `Concluido.` `<dir>/<slug>/` contains `roteiro.json`, `short.mp4`, and `manifesto.json`. No `publicacao.json`.
 - **Show it is not approved.** Run `.cursor/skills/verify-dramamuse/control-dramamuse verificar --mp4 <dir>/<slug>/short.mp4 --evidence .cursor/skills/verify-dramamuse/evidence/lote-dry-run.json`. `dramamuse_verificar.ok` is false. Motivos include placeholder images or the silence/loudness gate. Record that rejection. Do not "fix" it by passing `--publicar`.
@@ -33,6 +34,6 @@ Preconditions:
 
 - `--dry-run` avoids Muse Spark, MiniMax, Gemini, and the incompetech download. It does not avoid `--publicar`. The CLI runs publish after the batch whenever that flag is present.
 - Placeholder audio is estimated silence. `trilha` then fails `--verificar`. A rejected dry-run episode is the expected contract result, not a broken install.
-- `en_folclore` outside `--dry-run` is refused by the CLI until the paid TTS path is allowed. Do not drop `--dry-run` to see a "real" EN episode.
-- `carregar_dotenv()` reads `.env` from the current directory. Run from this checkout only if it has no `.env`. Never `cd` into `/projetos/dramaMuse-dados`.
+- The CLI no longer refuses `en_folclore` without `--dry-run` (the guard left `cli.py` with PR 12). Dropping `--dry-run` there is a real EN episode with Muse Spark, Jev, Gemini TTS, and MiniMax. Never drop it.
+- `carregar_dotenv()` reads `.env` from the current directory, then from the root of the checkout that `.venv` installed (`src/dramamuse/utils.py`). Neither may have a `.env`. Never `cd` into `/projetos/dramaMuse-dados`.
 - The daily job `scripts/job_diario.sh` is the production publisher. Do not start it to learn what dry-run does.

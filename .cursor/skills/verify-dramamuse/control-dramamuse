@@ -226,17 +226,29 @@ def git_sha() -> str:
     return r.stdout.strip()
 
 
+def find_uv() -> str | None:
+    """uv no PATH ou em ~/.local/bin (ssh nao interativo na VPS nao le .profile)."""
+    found = shutil.which("uv")
+    if found:
+        return found
+    local = Path.home() / ".local" / "bin" / "uv"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    return None
+
+
 def cmd_launch(_args: argparse.Namespace) -> int:
     """Install the editable checkout. No server is left running."""
-    if not shutil.which("uv"):
-        raise HarnessError("uv nao esta no PATH; o repo documenta `uv venv`")
+    uv = find_uv()
+    if not uv:
+        raise HarnessError("uv nao esta no PATH nem em ~/.local/bin; o repo documenta `uv venv`")
     venv = ROOT / ".venv"
     if not venv.exists():
-        r = subprocess.run(["uv", "venv", str(venv)], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run([uv, "venv", str(venv)], cwd=ROOT, capture_output=True, text=True)
         if r.returncode != 0:
             raise HarnessError(f"uv venv falhou: {r.stderr.strip() or r.stdout.strip()}")
     r = subprocess.run(
-        ["uv", "pip", "install", "--python", str(venv / "bin" / "python"), "-e", ".[test]"],
+        [uv, "pip", "install", "--python", str(venv / "bin" / "python"), "-e", ".[test]"],
         cwd=ROOT, capture_output=True, text=True,
     )
     if r.returncode != 0:
@@ -253,6 +265,7 @@ def cmd_launch(_args: argparse.Namespace) -> int:
         "ready": ready,
         "help_exit_code": help_run.returncode,
         "server": None,
+        "uv": uv,
         "note": "CLI curto: nenhum processo ficou no ar. Cada drive e um processo novo.",
     }
     if not ready:
@@ -267,7 +280,21 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     refuse_prod(ROOT)
     removed = strip_paid_env()
     with block_network():
-        imported = import_tree()
+        try:
+            imported = import_tree()
+        except Exception as exc:  # ImportError, SyntaxError, erro no import do app
+            print(f"import falhou: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return emit({
+                "command": "doctor",
+                "ok": False,
+                "repo": str(ROOT),
+                "executable": sys.executable,
+                "importable": False,
+                "prod_checkout_used": False,
+                "network": False,
+                "read_only": True,
+                "error": f"import falhou: {type(exc).__name__}: {exc}",
+            }, 1)
         sha = git_sha()
         ffprobe = shutil.which("ffprobe")
         ffmpeg = shutil.which("ffmpeg")
@@ -494,7 +521,13 @@ def cmd_verificar(args: argparse.Namespace) -> int:
         if ver_path.is_file():
             rel = json.loads(ver_path.read_text(encoding="utf-8"))
         interessam = []
+        motivos = None
         if rel:
+            # verificacao.json nao grava motivos; refaz como Checagem.motivo
+            motivos = [
+                f"{c.get('nome')}: {c.get('valor')} (esperado {c.get('esperado')})"
+                for c in rel.get("checagens", []) if not c.get("ok")
+            ]
             interessam = [
                 c for c in rel.get("checagens", [])
                 if c.get("nome") in ("audio_hz", "faststart", "codecs", "trilha")
@@ -505,7 +538,7 @@ def cmd_verificar(args: argparse.Namespace) -> int:
             "stderr": proc.stderr[-2000:],
             "ok": bool(rel and rel.get("ok")),
             "checagens_foco": interessam,
-            "motivos": (rel or {}).get("motivos"),
+            "motivos": motivos,
             "verificacao_json": str(ver_path) if ver_path.is_file() else None,
             "prova_jpg": str(pasta / "prova.jpg") if (pasta / "prova.jpg").is_file() else None,
             "episode_tree_changed": before != after,
@@ -600,6 +633,7 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
             "short_sha256 igual ao sha256 do short.mp4 atual",
             "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
             "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
+            "BUFFER_ORG quando a conta do Buffer tem mais de uma org",
             "upload Cloudinary, a menos que o operador passe --video-url",
         ],
         "not_called": [
