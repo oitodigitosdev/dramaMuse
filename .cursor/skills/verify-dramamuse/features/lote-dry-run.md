@@ -33,6 +33,7 @@ Preconditions:
 ## Gotchas
 
 - `--dry-run` avoids Muse Spark, MiniMax, Gemini, and the incompetech download. It does not avoid `--publicar`. The CLI runs publish after the batch whenever that flag is present.
+- `--dry-run` also skips Jev (TypeSafe) since PR 30: `julgar_roteiro` returns `9.0` with motivo `dry-run: Jev skipped`, theme scoring returns `0.75`, and the music mood falls back to `noturno_neutro`. A dry-run score of 9.0 is not a real judgment. `DRAMAMUSE_EN_DRY=1` makes only the Jev calls offline, even with `TYPESAFE_API_KEY` set. It does not make TTS, images, or `--publicar` dry.
 - Placeholder audio is estimated silence. `trilha` then fails `--verificar`. A rejected dry-run episode is the expected contract result, not a broken install.
 - The CLI no longer refuses `en_folclore` without `--dry-run` (the guard left `cli.py` with PR 12). Dropping `--dry-run` there is a real EN episode with Muse Spark, Jev, Gemini TTS, and MiniMax. Never drop it.
 - `carregar_dotenv()` reads `.env` from the current directory, then from the root of the checkout that `.venv` installed (`src/dramamuse/utils.py`). Neither may have a `.env`. Never `cd` into `/projetos/dramaMuse-dados`.
