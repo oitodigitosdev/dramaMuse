@@ -48,9 +48,15 @@ def main() -> None:
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
         print("Concluido.")
         return
-    resultados = rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
-                            dry_run=args.dry_run, limite=args.limite,
-                            reaproveitar=args.reaproveitar)
+    from .temporada import Recusa
+    try:
+        resultados = rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
+                                dry_run=args.dry_run, limite=args.limite,
+                                reaproveitar=args.reaproveitar)
+    except Recusa as e:
+        # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
+        # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.
+        raise SystemExit(f"FALHA recusa: {e}") from None
     if args.publicar:
         from .publicar import publicar_episodio
         from .verificar import verificar

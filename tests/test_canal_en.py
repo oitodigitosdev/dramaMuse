@@ -189,7 +189,8 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
     assert gemini == []
 
 
-def _roteiro_en_json(palavras_por_cena=26, titulo="The Night Bus"):
+def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus"):
+    # 7 x 20 = 140 palavras: cabe na duracao estimada (106-157), entao chega ao TTS
     cenas = []
     for i in range(7):
         cenas.append({
@@ -259,7 +260,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     assert narrativas[0] == ["hushed and close"] * 7
     assert len(pedidos) == 2
     reescrita = pedidos[1][-1]["content"]
-    assert reescrita.startswith("The narration of 182 words lasted 55.0s")
+    assert reescrita.startswith("The narration of 140 words lasted 55.0s")
     assert "61-95s" in reescrita and "complete JSON only" in reescrita
     manifesto = pipeline.ler_manifesto(res["pasta"])
     assert manifesto["perfil"] == "en_folclore"
