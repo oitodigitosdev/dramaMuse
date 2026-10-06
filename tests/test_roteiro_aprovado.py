@@ -362,3 +362,88 @@ def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, c
     assert str(exc.value).startswith("FALHA recusa: s01e13: roteiro aprovado nao cabe")
     assert (g.llm, g.jev, g.tts, g.img) == ([], [], [], [])
     assert not (tmp_path / "out").exists()
+
+
+# --- gancho na tela e imagem do frame 0 (gancho A do E13, 2026-10-06) -------------
+
+E13_GANCHO_A = ["Never take a tape from a dying woman."] + E13_ENXUTA[1:]
+TEXTO_TELA = "NEVER TAKE A DYING WOMAN'S TAPE"
+FRAME0 = ("cinematic dark horror, photorealistic, night, 9:16 vertical. Inside a truck cab "
+          "lit by warm amber dashboard light, an elderly weathered hand (face out of frame) "
+          "holds out a black cassette tape with a handwritten label 'SOURE' toward the camera")
+
+
+def _md_gancho(falas=E13_GANCHO_A, extra=""):
+    md = _md(falas, extra=extra)
+    cena1 = f"### Cena 1 — beat\n\n{_tabela(falas[0])}\n"
+    assert cena1 in md
+    return md.replace(cena1, cena1 + f"\nTexto na tela: `{TEXTO_TELA}`\n\n"
+                      f"Imagem do frame 0: `{FRAME0}`\n\n", 1)
+
+
+def test_gancho_a_le_texto_na_tela_e_imagem_do_frame0_da_cena_1():
+    a = roteiro_aprovado(_md_gancho(), "s01e13")
+    assert a.palavras == 139 and len(a.falas) == 7
+    assert a.falas[0] == "Never take a tape from a dying woman."  # linhas fora da tabela
+    assert a.texto_tela == TEXTO_TELA
+    assert a.imagem_frame0 == FRAME0
+
+
+def test_sem_linhas_de_gancho_campos_ficam_none():
+    a = roteiro_aprovado(_md(E13_ENXUTA), "s01e13")
+    assert a.texto_tela is None and a.imagem_frame0 is None
+
+
+def test_texto_na_tela_de_secao_de_registro_nao_conta():
+    extra = ("## Opções de gancho (proposta, aguardando ok do Jarvis)\n\n### Cena 1\n\n"
+             "Texto na tela: `OUTRO`\n\nImagem do frame 0: `outro prompt`\n")
+    a = roteiro_aprovado(_md(E13_ENXUTA, extra=extra), "s01e13")
+    assert a.texto_tela is None and a.imagem_frame0 is None
+
+
+def test_gancho_vai_para_o_ass_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
+    g = _Gastos(monkeypatch, duracao=85.0,
+                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    pasta = _temporada(tmp_path, _md_gancho())
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
+    prep = preparar_geracao(str(pasta))
+    res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), prep=prep)
+
+    assert g.tts == [E13_GANCHO_A]
+    assert g.img[0] == FRAME0  # imagem-01 = 1a imagem da cena 1 = frame 0
+    assert g.img[1] == "night ferry queue, shot b 0"  # a 2a imagem da cena 1 nao muda
+    roteiro = json.load(open(f"{res['pasta']}/roteiro.json", encoding="utf-8"))
+    assert roteiro["gancho_tela"] == {"texto": TEXTO_TELA, "imagem_frame0": FRAME0}
+    assert roteiro["cenas"][0]["imagens"][0]["descricao"] == FRAME0
+    manifesto = json.load(open(f"{res['pasta']}/manifesto.json", encoding="utf-8"))
+    assert manifesto["tomadas"][0]["imagem"] == "imagem-01.png"
+    ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
+    fim1 = 85.0 / 7
+    linha = [l for l in ass.splitlines() if ",Gancho," in l and l.startswith("Dialogue")]
+    assert linha == [f"Dialogue: 1,0:00:00.00,0:00:{int(fim1 * 100) / 100:05.2f},Gancho,{TEXTO_TELA}"]
+    assert "Style: Gancho," in ass
+
+
+def test_sem_gancho_no_arquivo_o_ass_e_o_de_antes(tmp_path, monkeypatch):
+    g = _Gastos(monkeypatch, duracao=85.0,
+                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    pasta = _temporada(tmp_path, _md(E13_ENXUTA))
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
+    prep = preparar_geracao(str(pasta))
+    res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), prep=prep)
+    assert g.img[0] == "night ferry queue, shot a 0"
+    roteiro = json.load(open(f"{res['pasta']}/roteiro.json", encoding="utf-8"))
+    assert "gancho_tela" not in roteiro
+    ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
+    assert "Gancho" not in ass
+
+
+def test_dry_run_com_gancho_poe_o_evento_e_o_prompt(tmp_path, monkeypatch):
+    g = _Gastos(monkeypatch)
+    pasta = _temporada(tmp_path, _md_gancho())
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
+    prep = preparar_geracao(str(pasta))
+    res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), dry_run=True, prep=prep)
+    assert g.img[0] == FRAME0
+    ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
+    assert f",Gancho,{TEXTO_TELA}" in ass and "Dialogue: 1,0:00:00.00," in ass

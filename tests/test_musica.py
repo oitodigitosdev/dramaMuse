@@ -73,7 +73,7 @@ def test_filtro_audio_tem_ducking_fades_e_loop():
     assert "silenceremove=start_periods=1:start_duration=0.2:start_threshold=-45dB:" in grafico
     assert "stop_periods=-1:stop_duration=0.25:stop_threshold=-45dB" in grafico
     assert grafico.index("silenceremove=") < grafico.index("aloop=")
-    assert "afade=t=in:d=1" in grafico
+    assert "afade=t=in:d=0.15," in grafico  # trilha entra no frame 0 com o gancho
     assert "afade=t=out:st=31.600:d=1.5" in grafico
     assert "aloop=loop=-1" in grafico
     assert "amix=inputs=2:duration=first:normalize=0" in grafico

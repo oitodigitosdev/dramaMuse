@@ -10,6 +10,8 @@ W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
 # O aac nativo do ffmpeg 7, depois do loudnorm e sem -ar, escolhe 96 kHz.
 # Sem +faststart o moov fica depois do mdat. Os dois impedem o playback no chat.
 ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"]
+# Fade-in curto da trilha: o som entra no frame 0 junto com o gancho (era 1 s).
+FADE_IN_TRILHA_S = 0.15
 
 
 def _rodar(cmd: list[str]) -> None:
@@ -29,7 +31,7 @@ def filtro_audio(total: float) -> str:
         "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-45dB:"
         "stop_periods=-1:stop_duration=0.25:stop_threshold=-45dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
-        f"afade=t=in:d=1,afade=t=out:st={fim:.3f}:d=1.5[trilha];"
+        f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5[trilha];"
         "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
         "[voz][duck]amix=inputs=2:duration=first:normalize=0[a]"
