@@ -243,12 +243,11 @@ def test_relatorio_recusa_pulo(tmp_path):
     assert "s01e13" in rel["erro"]
 
 
-def test_clone_real_no_ar_nao_seleciona_e11_nem_e12():
-    """O clone real nao e reescrito. E11 e E12 no ar nao sao o proximo."""
-    import os
-    if not os.path.isdir(CAMINHO_PADRAO):
-        pytest.skip("clone do segundo cerebro ausente")
-    eps = ler_temporada(CAMINHO_PADRAO)
+def test_retrato_fixo_no_ar_nao_seleciona_e11_nem_e12(tmp_path):
+    """E11 e E12 no ar nao sao o proximo. Retrato fixo da S01 em 2026-10-04 (frases
+    reais), sem ler o clone vivo do segundo cerebro: o cerebro muda todo dia."""
+    _montar(tmp_path, status_11=_STATUS_E11_NO_AR, status_12=_STATUS_E12_NO_AR)
+    eps = ler_temporada(str(tmp_path))
     classes = {e.id: e.classe for e in eps}
     assert classes["s01e10"] == "em_andamento"
     assert classes["s01e11"] == "no_ar"

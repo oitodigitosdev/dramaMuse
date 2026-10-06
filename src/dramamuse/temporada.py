@@ -200,6 +200,145 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
 
 
 @dataclass(frozen=True)
+class RoteiroAprovado:
+    """Narracao EN que o Jarvis aprovou no arquivo do episodio. O job usa como esta."""
+    falas: tuple[str, ...]
+    narracao: str
+    titulo_post: str | None
+    fontes: tuple[str, ...]
+
+    @property
+    def palavras(self) -> int:
+        return len(self.narracao.split())
+
+
+_PROPOSTA = ("enxuta", "proposta", "aguardando", "rascunho")
+
+
+def _secoes(texto: str) -> list[tuple[int, str, str]]:
+    """(nivel, titulo sem acento, corpo) de cada cabecalho markdown fora de cerca."""
+    secoes: list[tuple[int, str, list[str]]] = []
+    cerca = False
+    for linha in texto.splitlines():
+        if linha.lstrip().startswith("```"):
+            cerca = not cerca
+        m = None if cerca else re.match(r"^(#{1,6})\s+(.*)$", linha)
+        if m:
+            secoes.append((len(m.group(1)), _sem_acento(m.group(2)).strip(), []))
+        elif secoes:
+            secoes[-1][2].append(linha)
+    return [(n, t, "\n".join(c)) for n, t, c in secoes]
+
+
+def _primeira_cerca(corpo: str, lingua: str = "") -> str | None:
+    m = re.search(r"^```" + lingua + r"[^\n]*\n(.*?)^```", corpo, re.M | re.S)
+    return m.group(1).strip() if m else None
+
+
+def _linhas_en(corpo: str) -> str:
+    """Primeira coluna (EN) das linhas de dados da tabela | EN | PT |."""
+    falas = []
+    for linha in corpo.splitlines():
+        linha = linha.strip()
+        if not linha.startswith("|"):
+            continue
+        celulas = [c.strip() for c in linha.strip("|").split("|")]
+        if not celulas or not celulas[0]:
+            continue
+        if re.fullmatch(r":?-{3,}:?", celulas[0]) or celulas[0].lower() == "en":
+            continue
+        falas.append(celulas[0])
+    return " ".join(falas)
+
+
+def _junta(texto: str) -> str:
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | None:
+    """Le o roteiro EN aprovado do arquivo do episodio, se houver.
+
+    Fontes: `### Cena N` (coluna EN) dentro de `## Roteiro EN ...`, o bloco de
+    `Narracao EN continua` e o `narration` do JSON em `## Estado estruturado EN`.
+    Secao com enxuta/proposta/aguardando/rascunho no titulo nao conta: proposta nao
+    e roteiro aprovado. Sem nenhuma fonte devolve None (o LLM escreve, como antes).
+    Fontes que nao batem, ou narracao sem cenas, e Recusa: o app nao escolhe.
+    """
+    import json
+
+    secoes = _secoes(texto)
+    pai = ""
+    cenas: list[tuple[int, str]] = []
+    continua = None
+    json_narr = None
+    for nivel, titulo, corpo in secoes:
+        if nivel <= 2:
+            pai = titulo
+        proposta = any(p in titulo for p in _PROPOSTA) or (
+            nivel > 2 and any(p in pai for p in _PROPOSTA))
+        if proposta:
+            continue
+        m = re.match(r"cena\s+(\d+)\b", titulo)
+        if nivel > 2 and m and pai.startswith("roteiro en"):
+            fala = _junta(_linhas_en(corpo))
+            if fala:
+                cenas.append((int(m.group(1)), fala))
+            continue
+        if continua is None and titulo.startswith("narracao en continua"):
+            continua = _primeira_cerca(corpo)
+            continue
+        if json_narr is None and titulo.startswith("estado estruturado en"):
+            bloco = _primeira_cerca(corpo, "json")
+            if bloco:
+                try:
+                    dado = json.loads(bloco)
+                except json.JSONDecodeError as e:
+                    raise Recusa(f"{nome}: JSON do estado EN ilegivel ({e}); nao escolho roteiro") from e
+                if isinstance(dado, dict) and str(dado.get("narration") or "").strip():
+                    json_narr = str(dado["narration"])
+    if not cenas and continua is None and json_narr is None:
+        return None
+    if not cenas:
+        raise Recusa(
+            f"{nome}: tem narracao EN aprovada mas nao tem as cenas (### Cena N com a "
+            "tabela EN | PT). Nao divido nem reescrevo o roteiro aprovado sozinho.")
+    numeros = [n for n, _ in cenas]
+    if numeros != list(range(1, len(cenas) + 1)):
+        raise Recusa(f"{nome}: cenas do roteiro aprovado fora de ordem ou faltando ({numeros})")
+    falas = tuple(f for _, f in cenas)
+    narracao = _junta(" ".join(falas))
+    fontes = ["cenas"]
+    for rotulo, outra in (("narracao continua", continua), ("narration do JSON", json_narr)):
+        if outra is None:
+            continue
+        if _junta(outra) != narracao:
+            raise Recusa(
+                f"{nome}: {rotulo} nao bate com as cenas do roteiro aprovado. "
+                "Nao escolho qual vale: alinhe o arquivo do episodio.")
+        fontes.append(rotulo)
+    m = re.search(r"T[ií]tulo do post[^`\n]*`([^`]+)`", texto)
+    return RoteiroAprovado(falas=falas, narracao=narracao,
+                           titulo_post=m.group(1).strip() if m else None,
+                           fontes=tuple(fontes))
+
+
+def checar_aprovado_cabe(aprovado: RoteiroAprovado, ct, nome: str = "episodio") -> None:
+    """Falha cedo (antes de LLM, Jev, TTS e imagem) se o aprovado nao cabe no perfil."""
+    erros = []
+    lo, hi = ct.cenas
+    if not lo <= len(aprovado.falas) <= hi:
+        erros.append(f"cenas: {len(aprovado.falas)} (esperado {lo} a {hi})")
+    chec = ct.checar_duracao_estimada(aprovado.palavras)
+    if chec is not None and not chec.ok:
+        erros.append(chec.motivo)
+    if erros:
+        raise Recusa(
+            f"{nome}: roteiro aprovado nao cabe no perfil {ct.nome}: {'; '.join(erros)}. "
+            "Paro antes de LLM, Jev, TTS e imagem. Nao reescrevo o roteiro aprovado: "
+            "precisa de uma versao aprovada que caiba.")
+
+
+@dataclass(frozen=True)
 class Preparo:
     pasta: str
     episodios: tuple[Episodio, ...]
@@ -207,6 +346,7 @@ class Preparo:
     anterior: Episodio
     contexto: str
     tema: str
+    aprovado: RoteiroAprovado | None = None
 
     def recibo(self) -> dict:
         return {
@@ -217,6 +357,11 @@ class Preparo:
             "anterior_classe": self.anterior.classe,
             "publicado": False,
             "mapa": [{"id": e.id, "classe": e.classe} for e in self.episodios],
+            "roteiro_aprovado": None if self.aprovado is None else {
+                "palavras": self.aprovado.palavras,
+                "cenas": len(self.aprovado.falas),
+                "fontes": list(self.aprovado.fontes),
+            },
         }
 
 
@@ -227,9 +372,14 @@ def preparar_geracao(pasta: str | None = None) -> Preparo:
     pode_gerar(episodio)
     anterior = _anterior(episodios, episodio)
     tema = f"{episodio.id} season outline"
+    aprovado = roteiro_aprovado(episodio.texto, episodio.id)
+    if aprovado is not None:
+        from .contrato import perfil_ativo
+        checar_aprovado_cabe(aprovado, perfil_ativo(), episodio.id)
     return Preparo(
         pasta=pasta, episodios=tuple(episodios), episodio=episodio,
         anterior=anterior, contexto=contexto(episodios, episodio), tema=tema,
+        aprovado=aprovado,
     )
 
 
