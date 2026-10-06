@@ -6,6 +6,12 @@ LINHAS_POR_EVENTO = 2
 PALAVRAS_POR_FRASE = PALAVRAS_POR_LINHA * LINHAS_POR_EVENTO  # 8 -> nunca 3 linhas
 MARGIN_V = 160  # legenda baixa, no terco inferior, sem encostar na borda
 DURACAO_MINIMA = 0.2  # segundos; evita evento com fim <= inicio apos normalizar
+# Texto do gancho (frame 0 ate o fim da cena 1): topo/centro, grande, fora da UI do
+# TikTok/Shorts. Alignment 8 = topo centro; MarginV 260 de 1920 = linha de cima a
+# ~13,5% da altura (abaixo da barra de busca/abas); margens laterais de 100 px.
+GANCHO_FONTE = 84
+GANCHO_MARGIN_V = 260
+GANCHO_MARGIN_LR = 100
 
 
 def normalizar_tempos(frases: list[dict]) -> list[dict]:
@@ -118,7 +124,15 @@ def escrever_srt(frases: list[dict], destino: str) -> str:
     return destino
 
 
-def escrever_ass(frases: list[dict], destino: str) -> str:
+def _texto_ass(texto: str) -> str:
+    """Texto literal no ASS: sem chaves (override) nem barra invertida."""
+    return " ".join(texto.replace("{", "(").replace("}", ")").replace("\\", "/").split())
+
+
+def escrever_ass(frases: list[dict], destino: str,
+                 gancho: tuple[str, float] | None = None) -> str:
+    """Karaoke por frase. `gancho=(texto, fim_s)` acrescenta o estilo "Gancho" e um
+    evento de 0 s ate `fim_s` (fim da cena 1) no topo; sem ele, o ASS de antes."""
     # NOTA libass: timestamps ASS tem precisao de centesimos (10ms);
     # 3 decimais (ex. ...4.515) sao TRUNCADOS p/ ...4.51, e eventos
     # colados (fim==inicio) viram sobreposicao de 1 frame com 2
@@ -129,8 +143,12 @@ def escrever_ass(frases: list[dict], destino: str) -> str:
            "PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
            "Style: TikTok,Arial,56,&H0000FFFF,&H00FFFFFF,&H80000000,&H80000000,"
-           f"-1,0,1,2,1,2,60,60,{MARGIN_V}\n[Events]\n"
-           "Format: Layer, Start, End, Style, Text\n")
+           f"-1,0,1,2,1,2,60,60,{MARGIN_V}\n")
+    if gancho:
+        cab += ("Style: Gancho,Arial,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,"
+                "-1,0,1,6,2,8,%d,%d,%d\n" % (GANCHO_FONTE, GANCHO_MARGIN_LR,
+                                              GANCHO_MARGIN_LR, GANCHO_MARGIN_V))
+    cab += "[Events]\nFormat: Layer, Start, End, Style, Text\n"
     def karaoke(lin: list[dict]) -> str:
         return "".join(
             r"{\kf%d}%s " % (max(1, int((p["end_ms"] - p["start_ms"]) / 10)), p["word"])
@@ -138,6 +156,10 @@ def escrever_ass(frases: list[dict], destino: str) -> str:
 
     with open(destino, "w", encoding="utf-8") as f:
         f.write(cab)
+        if gancho:
+            texto_g, fim_g = gancho
+            fim_txt = _ts_ass(max(float(fim_g), DURACAO_MINIMA), para_cima=False)
+            f.write(f"Dialogue: 1,0:00:00.00,{fim_txt},Gancho,{_texto_ass(texto_g)}\n")
         for fr in frases:
             ini = _ts_ass(fr["inicio"], para_cima=True)
             fim = _ts_ass(fr["fim"], para_cima=False)

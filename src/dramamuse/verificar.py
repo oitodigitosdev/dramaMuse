@@ -219,6 +219,69 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     ]
 
 
+PRIMEIRA_FALA_MAX_S = 0.35  # a 1a palavra comeca ate aqui (gancho no frame 0)
+BRILHO_FRAME0_MIN = 20  # abaixo disso o frame 0 e quase preto: so aviso
+
+
+def _inicio_da_fala(audio: str) -> float | None:
+    """Segundos de silencio (< -40 dB) antes do primeiro som; None se tudo mudo."""
+    saida = _ffmpeg_stderr(audio, "silencedetect=n=-40dB:d=0.02")
+    inicios = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", saida)]
+    fins = [float(x) for x in re.findall(r"silence_end: (-?[\d.]+)", saida)]
+    if not inicios or inicios[0] > 0.01:
+        return 0.0
+    return fins[0] if fins else None
+
+
+def _checar_primeira_fala(pasta: str, manifesto: dict | None = None) -> Checagem:
+    esperado = f"ate {PRIMEIRA_FALA_MAX_S:g}s"
+    if (manifesto or {}).get("provedor_tts") == "dry":
+        return Checagem("primeira_fala", True, "nao medido (dry-run: audio mudo)", esperado)
+    for nome in ("fala-01.wav", "fala-01.mp3", "narracao.mp3"):
+        caminho = os.path.join(pasta, nome)
+        if os.path.isfile(caminho):
+            ini = _inicio_da_fala(caminho)
+            if ini is None:
+                return Checagem("primeira_fala", False, f"{nome} sem voz", esperado)
+            return Checagem("primeira_fala", ini <= PRIMEIRA_FALA_MAX_S,
+                            f"{ini:.2f}s ({nome})", esperado)
+    return Checagem("primeira_fala", True, "nao medido (sem fala-01 nem narracao.mp3)",
+                    esperado)
+
+
+def _checar_gancho(pasta: str, texto: str) -> Checagem:
+    """Com `gancho_tela` no roteiro: evento Gancho no ASS comecando em 0 s."""
+    esperado = f"evento Gancho de 0s com {texto!r}"
+    ass = os.path.join(pasta, "legendas.ass")
+    try:
+        with open(ass, encoding="utf-8") as f:
+            linhas = f.read().splitlines()
+    except OSError:
+        return Checagem("gancho_tela", False, "sem legendas.ass", esperado)
+    norma = " ".join(texto.split()).lower()
+    for linha in linhas:
+        partes = linha.split(",", 4)
+        if (len(partes) == 5 and partes[0].startswith("Dialogue:")
+                and partes[3].strip() == "Gancho"):
+            ok = partes[1].strip() in ("0:00:00.00", "00:00:00.00") and \
+                " ".join(partes[4].split()).lower() == norma
+            return Checagem("gancho_tela", ok,
+                            f"Gancho {partes[1].strip()}-{partes[2].strip()}: {partes[4].strip()}",
+                            esperado)
+    return Checagem("gancho_tela", False, "sem evento Gancho no legendas.ass", esperado)
+
+
+def _checar_brilho_frame0(mp4: str) -> Checagem:
+    """So aviso (ok sempre): frame 0 quase preto nao reprova hoje."""
+    try:
+        brilho = ImageStat.Stat(_quadro(mp4, 0.0).convert("L")).mean[0]
+    except (subprocess.CalledProcessError, OSError) as e:
+        return Checagem("brilho_frame0", True, f"aviso: nao medido ({type(e).__name__})",
+                        f"> {BRILHO_FRAME0_MIN} (aviso, nao reprova)")
+    valor = f"{brilho:.0f}" if brilho > BRILHO_FRAME0_MIN else f"aviso: {brilho:.0f} (escuro)"
+    return Checagem("brilho_frame0", True, valor, f"> {BRILHO_FRAME0_MIN} (aviso, nao reprova)")
+
+
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
            motivos: list[str], manifesto: dict) -> str:
     durs = _duracoes_falas(pasta, manifesto)
@@ -313,6 +376,11 @@ def verificar(pasta: str) -> dict:
             _checar_credito(pasta, manifesto, trilha.ok),
             faixa("fim_legenda", abs(dur - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2),
         ]
+        if contrato.tomadas:
+            checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
+    texto_gancho = str((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
+    if texto_gancho:
+        checagens.append(_checar_gancho(pasta, texto_gancho))
     ok = all(c.ok for c in checagens)
     motivos = [c.motivo for c in checagens if not c.ok]
     relatorio = {"ok": ok, "perfil": contrato.nome,

@@ -251,6 +251,15 @@ def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
                 "with estilo_voz and exactly 2 imagens. Reply with the complete JSON only.")
     for cena, fala in zip(cenas, aprovado.falas):
         cena["fala"] = fala
+    frame0 = getattr(aprovado, "imagem_frame0", None)
+    if frame0:
+        # Frame 0 = 1a imagem da cena 1 (render.planejar_tomadas). Antes do
+        # _normalizar_en, para o prompt aprovado passar pelas mesmas regras EN.
+        imgs = cenas[0].get("imagens") if isinstance(cenas[0], dict) else None
+        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+            for chave in ("prompt_imagem", "prompt"):
+                imgs[0].pop(chave, None)
+            imgs[0]["descricao"] = frame0
     if aprovado.titulo_post:
         dados.setdefault("metadados", {})["titulo_post"] = aprovado.titulo_post
     try:
@@ -261,7 +270,19 @@ def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
                            "nao reescrevo o aprovado") from e
     dados["roteiro_aprovado"] = {"literal": True, "palavras": aprovado.palavras,
                                  "fontes": list(aprovado.fontes)}
+    texto_tela = getattr(aprovado, "texto_tela", None)
+    if texto_tela or frame0:
+        # o --verificar confere o evento "Gancho" do ASS a partir deste campo
+        dados["gancho_tela"] = {"texto": texto_tela, "imagem_frame0": frame0}
     return None
+
+
+def _gancho_ass(roteiro: dict, durs: list[float]) -> tuple[str, float] | None:
+    """(texto, fim da cena 1) do gancho na tela, ou None (episodio sem o campo)."""
+    texto = ((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
+    if not texto or not durs:
+        return None
+    return texto, float(durs[0])
 
 
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
@@ -427,7 +448,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
 
     frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
     srt = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
-    ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
+    ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"),
+                            gancho=_gancho_ass(roteiro, durs))
 
     humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
     if not dry_run:

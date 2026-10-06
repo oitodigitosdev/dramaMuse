@@ -199,6 +199,34 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
     return _concatenar(partes, pasta), marcas, sentencas, durs
 
 
+SILENCIO_INICIAL_DB = -50  # abaixo disso e silencio antes da 1a palavra
+SILENCIO_INICIAL_RESTO_S = 0.05  # respiro mantido antes da 1a palavra
+
+
+def cortar_silencio_inicial(caminho: str) -> bool:
+    """Tira so o silencio do comeco do arquivo (silenceremove de inicio, o fim e as
+    pausas internas ficam). Falha do ffmpeg nao derruba o episodio: mantem o
+    original e devolve False."""
+    base, ext = os.path.splitext(caminho)
+    tmp = f"{base}.corte{ext}"
+    try:
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", caminho, "-af",
+                        "silenceremove=start_periods=1:start_duration=0:"
+                        f"start_threshold={SILENCIO_INICIAL_DB}dB:"
+                        f"start_silence={SILENCIO_INICIAL_RESTO_S}",
+                        tmp], check=True, capture_output=True)
+        if os.path.getsize(tmp) == 0:
+            raise RuntimeError("corte vazio")
+        os.replace(tmp, caminho)
+        return True
+    except Exception as e:  # noqa: BLE001 - audio original continua valido
+        print(f"Aviso: nao cortei o silencio inicial de {os.path.basename(caminho)} "
+              f"({type(e).__name__}); fala mantida como veio", flush=True)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return False
+
+
 def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
                        ) -> tuple[str, list[dict], list[dict], list[float]]:
     """Uma chamada por cena; erros de rede ganham no maximo RETRIES_CENA_MAX
@@ -219,6 +247,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
             tts_gemini.sintetizar(fala, dest, estilo)
+        if i == 1:
+            cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
         dur = duracao_audio(dest)
         return [{"inicio": 0.0, "fim": dur,
                  "palavras": distribuir_palavras(fala, 0, int(dur * 1000))}], dur

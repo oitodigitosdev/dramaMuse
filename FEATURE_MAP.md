@@ -54,6 +54,29 @@ imagens por cena e tomadas no render) e o `--verificar` confere. O roteiro EN re
 PROIBIDOS EN; testes offline em `tests/test_llm.py`), mas o TTS do perfil (M5) ainda
 não entrou, então o CLI recusa `en_folclore` fora do `--dry-run`.
 
+### Gancho dos 3 s (EN, opcional por episódio)
+
+Na `### Cena 1` do roteiro aprovado no segundo cérebro, fora da tabela EN | PT, duas
+linhas opcionais (lidas por `temporada.roteiro_aprovado`, campos `texto_tela` e
+`imagem_frame0` de `RoteiroAprovado`):
+
+```
+Texto na tela: `NEVER TAKE A DYING WOMAN'S TAPE`
+Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
+```
+
+- `Imagem do frame 0`: `pipeline._travar_aprovado` põe o prompt como `cenas[0].imagens[0]`
+  (vira `imagem-01.png`, a 1ª tomada de `render.planejar_tomadas` = frame 0).
+- `Texto na tela`: `subs.escrever_ass(..., gancho=(texto, fim_cena_1))` grava o estilo
+  `Gancho` (Arial 84 bold, topo/centro, MarginV 260 ≈ 13,5% da altura, margens 100 px)
+  e um evento de 0 s até o fim da cena 1. `roteiro.json` guarda `gancho_tela`.
+- Sem as linhas: nada muda (episódios antigos iguais).
+- Sempre no EN: a 1ª fala do Gemini (`fala-01.wav`) perde o silêncio inicial
+  (`tts.cortar_silencio_inicial`, fica 50 ms); a trilha entra com fade de 0,15 s.
+- `--verificar` (EN): `primeira_fala` ≤ 0,35 s (mede `fala-01`; dry-run não mede);
+  `gancho_tela` (só com o campo) exige o evento Gancho em 0 s com o texto;
+  `brilho_frame0` > 20 é só aviso, não reprova.
+
 ## Fila de temas
 
 `dramamuse --abastecer-temas N` (`temas.py`): Muse Spark propõe, difflib corta

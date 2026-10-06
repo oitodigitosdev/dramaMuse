@@ -206,6 +206,12 @@ class RoteiroAprovado:
     narracao: str
     titulo_post: str | None
     fontes: tuple[str, ...]
+    # Opcionais, so na `### Cena 1` do roteiro aprovado (fora da tabela EN | PT):
+    #   Texto na tela: `NEVER TAKE ...`      -> evento "Gancho" no topo desde 0 s
+    #   Imagem do frame 0: `cinematic ...`   -> prompt da 1a imagem da cena 1 (frame 0)
+    # Sem as linhas: None e o comportamento antigo (episodios velhos nao mudam).
+    texto_tela: str | None = None
+    imagem_frame0: str | None = None
 
     @property
     def palavras(self) -> int:
@@ -255,6 +261,12 @@ def _junta(texto: str) -> str:
     return re.sub(r"\s+", " ", texto).strip()
 
 
+def _campo_crase(corpo: str, rotulo: str) -> str | None:
+    """Valor entre crases da linha `Rotulo: `valor`` (com ou sem marcador de lista)."""
+    m = re.search(r"^\s*(?:[-*]\s*)?" + rotulo + r"\s*:\s*`([^`]+)`", corpo, re.M | re.I)
+    return _junta(m.group(1)) if m and m.group(1).strip() else None
+
+
 def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | None:
     """Le o roteiro EN aprovado do arquivo do episodio, se houver.
 
@@ -263,6 +275,8 @@ def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | No
     Secao com enxuta/proposta/aguardando/rascunho no titulo nao conta: proposta nao
     e roteiro aprovado. Sem nenhuma fonte devolve None (o LLM escreve, como antes).
     Fontes que nao batem, ou narracao sem cenas, e Recusa: o app nao escolhe.
+    Na `### Cena 1`, fora da tabela, as linhas opcionais `Texto na tela: `...`` e
+    `Imagem do frame 0: `...`` viram `texto_tela` e `imagem_frame0`.
     """
     import json
 
@@ -271,6 +285,7 @@ def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | No
     cenas: list[tuple[int, str]] = []
     continua = None
     json_narr = None
+    texto_tela = imagem_frame0 = None
     for nivel, titulo, corpo in secoes:
         if nivel <= 2:
             pai = titulo
@@ -283,6 +298,9 @@ def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | No
             fala = _junta(_linhas_en(corpo))
             if fala:
                 cenas.append((int(m.group(1)), fala))
+            if int(m.group(1)) == 1 and texto_tela is None and imagem_frame0 is None:
+                texto_tela = _campo_crase(corpo, "Texto na tela")
+                imagem_frame0 = _campo_crase(corpo, "Imagem do frame 0")
             continue
         if continua is None and titulo.startswith("narracao en continua"):
             continua = _primeira_cerca(corpo)
@@ -319,7 +337,8 @@ def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | No
     m = re.search(r"T[ií]tulo do post[^`\n]*`([^`]+)`", texto)
     return RoteiroAprovado(falas=falas, narracao=narracao,
                            titulo_post=m.group(1).strip() if m else None,
-                           fontes=tuple(fontes))
+                           fontes=tuple(fontes), texto_tela=texto_tela,
+                           imagem_frame0=imagem_frame0)
 
 
 def checar_aprovado_cabe(aprovado: RoteiroAprovado, ct, nome: str = "episodio") -> None:
