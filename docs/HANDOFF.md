@@ -10,7 +10,7 @@ Faça `git pull --ff-only` no segundo cérebro, leia `README.md`, `index.md`, `p
 
 | Onde | Estado |
 |---|---|
-| Produção VPS | Migração feita em 25/09 ~21h30 BRT. Código `/projetos/dramaMuse-prod` em `4fdf8d6`; dados e fila em `/projetos/dramaMuse-dados`. Cron das 20:30 BRT (`30 23` UTC) é `/root/hermes-work/dramamuse-job-2030-en.sh`. Não lê `temas.txt`. Não alterar o crontab. |
+| Produção VPS | Migração feita em 25/09 ~21h30 BRT. Código `/projetos/dramaMuse-prod` em `4fdf8d6`; dados e fila em `/projetos/dramaMuse-dados`. Cron das 20:30 BRT (`30 23` UTC) é `/root/hermes-work/dramamuse-job-2030-en.sh`. Não lê `temas.txt`. Não alterar o crontab. Desde 06/10 só gera + `--verificar` (sem `--publicar`, sem Buffer); publicar é passo separado com o sim do Jarvis depois da auditoria PT do vídeo EN. PR #26 (separar publicar de gerar) segue aberto. |
 | Checkout antigo | `/projetos/dramaMuse` em `65766cb`, intacto para rollback. Backup do cron `/root/crontab.antes-prod-2026-09-25`; backup de dados `/root/dramaMuse-antes-prod-2026-09-25.tgz`. Não acionar rollback sem autorização. |
 | `main` | `4fdf8d6`, PRs #1 (verificação 38–42 s) e #2 (checkout de produção) mergeados. Na migração, 69 testes passaram na produção; episódio antigo de 33,2 s e dry-run com placeholders reprovaram como esperado. Não são medições desta revisão. |
 | PR #3 | `feat/perfil-en-folclore`, aberto, sem merge. Perfis e Buffer por ID em revisão; não usar como código de produção. Na revisão de 26/09, foram apontadas duplicação de posts por serviço e lacunas em movimento/duração das tomadas; conferir correções e testes antes de merge. |
