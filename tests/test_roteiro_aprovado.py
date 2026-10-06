@@ -348,3 +348,17 @@ def test_sem_aprovado_roteiro_longo_reescreve_antes_do_jev_e_do_tts(tmp_path, mo
     assert len(g.jev) == 1  # o longo nem foi ao Jev
     assert len(g.tts) == 1  # uma sintese so
     assert res["dur"] == pytest.approx(80.0)
+
+
+def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, capsys):
+    from dramamuse import cli
+    g = _Gastos(monkeypatch)
+    pasta = _temporada(tmp_path, _md(E13_APROVADO))
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--temas", "nao-usar.txt",
+                                     "--out", str(tmp_path / "out"), "--limite", "1"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert str(exc.value).startswith("FALHA recusa: s01e13: roteiro aprovado nao cabe")
+    assert (g.llm, g.jev, g.tts, g.img) == ([], [], [], [])
+    assert not (tmp_path / "out").exists()
