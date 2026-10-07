@@ -770,3 +770,268 @@ def test_offline_pipeline_valido_chega_depois_do_judge(monkeypatch, tmp_path,
     assert len(pedidos) == (0 if dry_run else 1)
     assert tts_calls == ['sentinela']
     assert imagens == []
+
+
+_ERRO_RECIBO = 'recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica'
+_TTS_RECIBO = 'sentinela TTS depois de recibo Jev valido'
+
+
+def _roteiro_recibo():
+    dados = {'titulo': 'Portão à noite',
+             'metadados': {'titulo_post': 'Portão à noite', 'descricao': 'Tema sintético',
+                          'hashtags': ['#terror'], 'comentario_fixado': 'Quem voltou?'},
+             'cenas': [{'fala': ' '.join([f'noite{i}'] * 22),
+                        'prompt_imagem': f'dark gate {i}'} for i in range(6)]}
+    dados['narracao'] = ' '.join(c['fala'] for c in dados['cenas'])
+    return dados
+
+
+def _vinculo_independente(dados, dry_run=False):
+    import dataclasses
+    import hashlib
+    from dramamuse import temas
+    from dramamuse.contrato import perfil_ativo
+
+    def digest(obj):
+        return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True,
+                                        separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+
+    return {'schema': 'dramamuse.jev.v1',
+            'roteiro_sha256': digest({k: v for k, v in dados.items() if k != 'jev'}),
+            'estado_sha256': digest(temas.montar_estado_roteiro(dados)),
+            'regras_sha256': digest({'versao': 'dramamuse.jev.rules.v1',
+                                    'perguntas': temas._perguntas_qualidade_roteiro(),
+                                    'corte': 8.0, 'arredondamento': 'nota_julgada-1-decimal-v1',
+                                    'mapeamento': 'mapear_nota_0_a_10-v1',
+                                    'perfil': dataclasses.asdict(perfil_ativo())}),
+            'modelo': __import__('os').getenv('TYPESAFE_MODELO', temas.MODELO_JEV_PADRAO),
+            'provedor_sha256': hashlib.sha256(__import__('os').getenv(
+                'TYPESAFE_BASE', temas.BASE_JEV_PADRAO).rstrip('/').encode('utf-8')).hexdigest(),
+            'origem': 'dry-run' if dry_run else 'jev'}
+
+
+def _cache_recibo(tmp_path, dados):
+    pasta = tmp_path / 'tema'
+    pasta.mkdir()
+    (pasta / 'roteiro.json').write_text(json.dumps(dados, ensure_ascii=False), encoding='utf-8')
+    (pasta / 'fala-01.mp3').write_bytes(b'preexistente sintetico')
+    (pasta / 'cena-01.png').write_bytes(b'imagem sintetica preexistente')
+    fila = tmp_path / 'resume-20261007-jev-receipt-test-fila.txt'
+    fila.write_text('tema\n', encoding='utf-8')
+    return fila
+
+
+def _entrada_recibo(entrada, tmp_path, fila, dry_run=False):
+    if entrada == 'tema':
+        return pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=True, dry_run=dry_run)
+    return pipeline.rodar_lote(str(fila), str(tmp_path), reaproveitar=True, dry_run=dry_run)
+
+
+def _esperar_recibo(entrada, executar, literal):
+    with pytest.raises(RuntimeError if entrada == 'tema' else SystemExit) as exc:
+        executar()
+    assert str(exc.value) == (literal if entrada == 'tema' else 'Falhas:\ntema: ' + literal)
+
+
+def _upstreams_recibo(monkeypatch):
+    from dramamuse import llm, minimax, musica, publicar, render, temas, tts
+    calls = []
+
+    def proibido(*args, **kwargs):
+        calls.append('upstream')
+        raise AssertionError('upstream proibido pelo recibo')
+
+    def tts_falso(*args, **kwargs):
+        calls.append('tts')
+        raise RuntimeError(_TTS_RECIBO)
+
+    for modulo, nome in [(llm, '_chamar_llm'), (temas, 'consultar_jev'),
+                         (minimax, 'gerar_imagem'), (render, 'montar'),
+                         (render, 'montar_tomadas'), (musica, 'garantir')]:
+        monkeypatch.setattr(modulo, nome, proibido)
+    monkeypatch.setattr(tts, 'sintetizar_cenas', tts_falso)
+    return calls
+
+
+@pytest.mark.parametrize('entrada', ['tema', 'lote'])
+@pytest.mark.parametrize('caso', ['fala', 'legacy', 'dry-real', 'ordem', 'narracao',
+                                 'extra-cena', 'metadados', 'imagem', 'raw-nao-canonico',
+                                 'schema', 'hash', 'tipo', 'extra-vinculo', 'parcial',
+                                 'nota-bool', 'nota-string', 'nota-nan', 'nota-inf',
+                                 'nota-fora', 'aprovado-ausente', 'aprovado-numero',
+                                 'corte-bool', 'corte-diferente', 'origem', 'jev-string',
+                                 'nota-none-vinculada'])
+def test_recibo_cache_invalido_recusa_literal_sem_efeitos(monkeypatch, tmp_path,
+                                                         offline_sem_rede, entrada, caso):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    dados = _roteiro_recibo()
+    dados['jev'] = {'nota': 9.0, 'motivo': 'ok', 'tentativa': 1, 'corte': 8.0,
+                    'aprovado': True, 'vinculo': _vinculo_independente(dados)}
+    if caso == 'fala':
+        dados['cenas'][0]['fala'] = dados['cenas'][0]['fala'].replace('noite0', 'outro')
+    elif caso == 'legacy':
+        dados['jev'].pop('vinculo')
+    elif caso == 'dry-real':
+        dados['jev']['vinculo']['origem'] = 'dry-run'
+        dados['jev']['motivo'] = 'motivo nao identifica origem'
+    elif caso == 'ordem':
+        dados['cenas'].reverse()
+    elif caso in {'narracao', 'raw-nao-canonico'}:
+        dados['narracao'] = 'outro texto apenas no RAW'
+        if caso == 'raw-nao-canonico':
+            dados['jev']['vinculo'] = _vinculo_independente(dados)
+    elif caso == 'extra-cena':
+        dados['cenas'][0]['extra'] = 'campo que o normalizador descarta'
+    elif caso == 'metadados':
+        dados['metadados']['descricao'] = 'descricao alterada'
+    elif caso == 'imagem':
+        dados['cenas'][0]['prompt_imagem'] = 'changed image'
+    elif caso == 'schema':
+        dados['jev']['vinculo']['schema'] = 'dramamuse.jev.v0'
+    elif caso == 'hash':
+        dados['jev']['vinculo']['estado_sha256'] = '0' * 64
+    elif caso == 'tipo':
+        dados['jev']['vinculo']['modelo'] = 123
+    elif caso == 'extra-vinculo':
+        dados['jev']['vinculo']['extra'] = 'x'
+    elif caso == 'parcial':
+        dados['jev']['vinculo'].pop('regras_sha256')
+    elif caso.startswith('nota-'):
+        dados['jev']['nota'] = {'nota-bool': True, 'nota-string': '9.0',
+                               'nota-nan': float('nan'), 'nota-inf': float('inf'),
+                               'nota-fora': 11.0, 'nota-none-vinculada': None}[caso]
+    elif caso == 'aprovado-ausente':
+        dados['jev'].pop('aprovado')
+    elif caso == 'aprovado-numero':
+        dados['jev']['aprovado'] = 1
+    elif caso == 'corte-bool':
+        dados['jev']['corte'] = True
+    elif caso == 'corte-diferente':
+        dados['jev']['corte'] = 7.0
+    elif caso == 'origem':
+        dados['jev']['vinculo']['origem'] = 'fake'
+    elif caso == 'jev-string':
+        dados['jev'] = 'registro malformado'
+    fila = _cache_recibo(tmp_path, dados)
+    calls = _upstreams_recibo(monkeypatch)
+    antes = {str(p): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+    _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila), _ERRO_RECIBO)
+    assert calls == []
+    assert {str(p): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()} == antes
+
+
+@pytest.mark.parametrize('entrada', ['tema', 'lote'])
+@pytest.mark.parametrize('nota,dry_run', [(9.0, False), (8.0, False), (9.0, True)])
+def test_recibo_cache_canonico_valido_chega_tts_sem_rejudge(monkeypatch, tmp_path,
+                                                          offline_sem_rede, entrada, nota, dry_run):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    dados = _roteiro_recibo()
+    dados['jev'] = {'nota': nota, 'motivo': 'dry-run no motivo nao muda origem',
+                    'tentativa': 1, 'corte': 8.0, 'aprovado': True,
+                    'vinculo': _vinculo_independente(dados, dry_run)}
+    fila = _cache_recibo(tmp_path, dados)
+    calls = _upstreams_recibo(monkeypatch)
+    antes = (tmp_path / 'tema' / 'roteiro.json').read_bytes()
+    _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila, dry_run), _TTS_RECIBO)
+    assert calls == ['tts']
+    assert (tmp_path / 'tema' / 'roteiro.json').read_bytes() == antes
+
+
+@pytest.mark.parametrize('contexto', ['modelo', 'base', 'perfil', 'perguntas', 'corte-regra'])
+def test_recibo_contexto_atual_invalida_cache(monkeypatch, tmp_path, offline_sem_rede, contexto):
+    import dataclasses
+    from dramamuse import temas
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    dados = _roteiro_recibo()
+    dados['jev'] = {'nota': 9.0, 'motivo': 'ok', 'corte': 8.0, 'aprovado': True,
+                    'vinculo': _vinculo_independente(dados)}
+    if contexto == 'modelo':
+        monkeypatch.setenv('TYPESAFE_MODELO', 'fake-modelo-diferente')
+    elif contexto == 'base':
+        monkeypatch.setenv('TYPESAFE_BASE', 'https://fake.invalid/changed')
+    elif contexto == 'perfil':
+        from dramamuse.contrato import perfil_ativo
+        monkeypatch.setattr(temas, 'perfil_ativo', lambda: dataclasses.replace(
+            perfil_ativo(), palavras_alvo=131))
+    elif contexto == 'perguntas':
+        original = temas._perguntas_qualidade_roteiro()
+        original['qualidade']['instructions'] = 'fake changed rule'
+        monkeypatch.setattr(temas, '_perguntas_qualidade_roteiro', lambda: original)
+    else:
+        monkeypatch.setattr(temas, 'CORTE_QUALIDADE_ROTEIRO', 8.1)
+    fila = _cache_recibo(tmp_path, dados)
+    calls = _upstreams_recibo(monkeypatch)
+    _esperar_recibo('tema', lambda: _entrada_recibo('tema', tmp_path, fila), _ERRO_RECIBO)
+    assert calls == []
+
+
+def test_vinculo_jev_golden_literal_e_canonizacao(monkeypatch):
+    from dramamuse import temas
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    monkeypatch.delenv('TYPESAFE_MODELO', raising=False)
+    monkeypatch.delenv('TYPESAFE_BASE', raising=False)
+    dados = _roteiro_recibo()
+    esperado = {'schema': 'dramamuse.jev.v1',
+                'roteiro_sha256': '0aeb1624c5fcd5c3a3c1cd019b5f40b472186a17b18e69376e58ad6b622e1d27',
+                'estado_sha256': 'c7be5e6ce9018f2c08d56cd569143d43daa56b1afb8ffd834f68328bae6c510e',
+                'regras_sha256': '02b3f4acc727c786f493e7c0e16410a46f77e09a69e8c86d922484426e733aa8',
+                'modelo': 'jev-1.13.0',
+                'provedor_sha256': '46f7ed6e8fd683ca6584c47bf81bcd6a505ae9b41d7234017acc9b033ce6b1e5',
+                'origem': 'jev'}
+    assert temas.vinculo_jev(dados) == esperado
+    dados['jev'] = {'qualquer': 'registro nao entra no hash'}
+    assert temas.vinculo_jev(dados) == esperado
+    assert temas.vinculo_jev(dict(reversed(list(dados.items())))) == esperado
+    monkeypatch.setenv('TYPESAFE_BASE', 'https://api.typesafe.ai/v1///')
+    assert temas.vinculo_jev(dados) == esperado
+    dados['titulo'] = 'Porta\u0303o à noite'
+    assert temas.vinculo_jev(dados)['roteiro_sha256'] != esperado['roteiro_sha256']
+    dados['titulo'] = 'Portão à noite '
+    assert temas.vinculo_jev(dados)['roteiro_sha256'] != esperado['roteiro_sha256']
+
+
+@pytest.mark.parametrize('jev', [None, {}, {'nota': None}, {'nota': None, 'aprovado': False}])
+@pytest.mark.parametrize('entrada', ['tema', 'lote'])
+def test_recibo_sem_julgamento_julga_e_persiste_vinculo(monkeypatch, tmp_path,
+                                                       offline_sem_rede, jev, entrada):
+    from dramamuse import temas
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
+    dados = _roteiro_recibo()
+    dados['jev'] = jev
+    fila = _cache_recibo(tmp_path, dados)
+    calls = _upstreams_recibo(monkeypatch)
+    estados = []
+
+    def transporte(estado, perguntas):
+        estados.append(estado)
+        return _resposta(7.2)
+
+    monkeypatch.setattr(temas, 'consultar_jev', transporte)
+    _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila), _TTS_RECIBO)
+    persistido = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    assert persistido['jev']['nota'] == 8.0
+    assert persistido['jev']['aprovado'] is True
+    assert persistido['jev']['vinculo'] == _vinculo_independente(dados)
+    assert estados == [temas.montar_estado_roteiro(dados)]
+    assert calls == ['tts']
+
+
+@pytest.mark.parametrize('nota', [float('nan'), float('inf'), -float('inf'), -1.0, 11.0, True, '9'])
+def test_registrar_jev_recusa_nota_invalida_antes_de_persistir(tmp_path, nota):
+    from dramamuse import temas
+    dados = _roteiro_recibo()
+    with pytest.raises(RuntimeError, match='nota Jev invalida'):
+        pipeline._registrar_jev(str(tmp_path), dados, nota, 'fake', 1, True,
+                               vinculo=_vinculo_independente(dados))
+    assert list(tmp_path.iterdir()) == []
+    assert 'jev' not in dados
+
+
+@pytest.mark.parametrize('score', [float('nan'), float('inf'), -float('inf')])
+def test_judge_nota_nao_finita_nao_vira_aprovacao(monkeypatch, offline_sem_rede, score):
+    from dramamuse import temas
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *a: _resposta(score))
+    with pytest.raises(RuntimeError, match='nota Jev invalida'):
+        temas.julgar_roteiro(_roteiro_recibo())
