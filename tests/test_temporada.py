@@ -352,12 +352,25 @@ def test_classificar_status_declaracoes_restritas(status, esperado):
     "feito. nao-produzido.",
     "proximo. Não autorizado.",
     "proximo. Sem aprovação.",
+    "proximo. Não gerar de novo.",
+    "Próximo; nao gerar de novo; Rascunho.",
+    "na fila. proximo. Não gerar de novo.",
     "proximo⛔",
     "❌ feito",
 ])
 def test_classificar_status_recusa_negacao_mencao_e_conflito(status):
     with pytest.raises(Recusa, match="ilegivel"):
         classificar_status(status)
+
+
+@pytest.mark.parametrize("status,esperado", [
+    ("feito. Não gerar de novo.", "feito"),
+    ("em andamento. Na fila. Nao gerar de novo.", "em_andamento"),
+    ("nao-produzido. Não gerar de novo.", "nao_produzido"),
+    ("no ar. Não gerar de novo.", "no_ar"),
+])
+def test_classificar_status_preserva_nao_gerar_de_novo_nos_nao_geraveis(status, esperado):
+    assert classificar_status(status) == esperado
 
 
 @pytest.mark.parametrize("status", [
@@ -410,6 +423,7 @@ def test_anterior_ausente_negado_ou_nao_pronto_recusa(tmp_path, anterior):
     ("no ar. Próximo episódio amanhã.", False),
     ("proximo.\nStatus: nao-produzido.", False),
     ("proximo⛔", False),
+    ("proximo. Não gerar de novo.", False),
     ("proximo. Rascunho.", True),
 ])
 def test_checar_s01_cli_literal_sem_geracao(tmp_path, status, positivo):
