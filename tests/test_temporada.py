@@ -352,6 +352,8 @@ def test_classificar_status_declaracoes_restritas(status, esperado):
     "feito. nao-produzido.",
     "proximo. Não autorizado.",
     "proximo. Sem aprovação.",
+    "proximo⛔",
+    "❌ feito",
 ])
 def test_classificar_status_recusa_negacao_mencao_e_conflito(status):
     with pytest.raises(Recusa, match="ilegivel"):
@@ -380,7 +382,9 @@ def test_anterior_afirmativo_continua_permitido(tmp_path, anterior):
     assert rel["anterior"] == "s01e12"
 
 
-@pytest.mark.parametrize("anterior", [None, "nao-produzido.", "proximo.", "nao feito."])
+@pytest.mark.parametrize("anterior", [
+    None, "nao-produzido.", "proximo.", "nao feito.", "❌ feito",
+])
 def test_anterior_ausente_negado_ou_nao_pronto_recusa(tmp_path, anterior):
     if anterior is not None:
         (tmp_path / "s01e12.md").write_text(_arquivo(12, anterior), encoding="utf-8")
@@ -405,6 +409,7 @@ def test_anterior_ausente_negado_ou_nao_pronto_recusa(tmp_path, anterior):
     ("proximo. Rascunho, não produzido.", False),
     ("no ar. Próximo episódio amanhã.", False),
     ("proximo.\nStatus: nao-produzido.", False),
+    ("proximo⛔", False),
     ("proximo. Rascunho.", True),
 ])
 def test_checar_s01_cli_literal_sem_geracao(tmp_path, status, positivo):

@@ -22,7 +22,7 @@ NAO_PRODUZIDO = "nao_produzido"
 NO_AR = "no_ar"
 
 _ARQ = re.compile(r"^s(\d+)e(\d+)\.md$", re.IGNORECASE)
-_STATUS = re.compile(r"^Status:\s*(.+)$", re.MULTILINE)
+_STATUS = re.compile(r"^Status:[ \t]*(.*)$", re.MULTILINE)
 
 
 class Recusa(RuntimeError):
@@ -37,43 +37,67 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
 
 
-_NO_AR_NEGADO = re.compile(
-    r"\b(?:nao esta|nao estar|nao ficou|nao fica|sem estar) no ar\b"
+_DECLARACOES = {
+    "proximo": PROXIMO,
+    "feito": FEITO,
+    "concluido": FEITO,
+    "em andamento": EM_ANDAMENTO,
+    "na fila": EM_ANDAMENTO,
+    "avaliacao": EM_ANDAMENTO,
+    "em avaliacao": EM_ANDAMENTO,
+    "aguardando aprovacao": EM_ANDAMENTO,
+    "publicado": EM_ANDAMENTO,
+    "nao-produzido": NAO_PRODUZIDO,
+    "nao produzido": NAO_PRODUZIDO,
+}
+_ANOTACOES = {
+    "rascunho", "sem roteiro", "sem artefato", "nao publicado",
+    "nao esta no ar", "nao gerar de novo",
+    "roteiro en+espelho pt **aprovado**",
+}
+_NO_AR_AFIRMATIVO = re.compile(
+    r"^(?:no ar|(?:ja )?esta no ar|ja no ar|continua no ar|segue no ar)"
+    r"(?:\s*(?:[.,;]|$)| desde\b)"
 )
 
 
 def _episodio_no_ar(s: str) -> bool:
-    """A linha diz que o episodio ja esta no ar, nao que ainda nao esta.
-
-    Comeca com `no ar` ou diz `esta`/`ja`/`continua`/`segue no ar`.
-    `nao esta no ar` nao conta.
-    """
-    sem = _NO_AR_NEGADO.sub(" ", s)
-    if re.match(r"\s*no ar\b", sem):
-        return True
-    return re.search(r"\b(?:esta|ja|continua|segue) no ar\b", sem) is not None
+    """Declaracao terminal no inicio; nao procura afirmacao dentro de negacao."""
+    return _NO_AR_AFIRMATIVO.match(s) is not None
 
 
 def classificar_status(status: str) -> str:
-    """Le a linha Status. `no ar` e terminal: ja publicado, nao e proximo.
+    """Estados afirmativos completos, separados por ponto, virgula ou ponto-e-virgula.
 
-    `proximo` ganha de `nao produzido` no mesmo texto (o rascunho do S01E12
-    diz os dois). Avaliacao e fila sao em andamento, nao episodio novo e
-    nao feito. Status sem classe continua ilegivel.
+    O primeiro token declara o estado; os demais sao estados ou anotacoes
+    conhecidas. Texto fora da gramatica recusa, nao e interpretado como prosa.
+    Espera e nao-produzido vetam proximo. No ar afirmativo e terminal, com
+    detalhes livres de publicacao depois do delimitador (ou de `desde`).
     """
-    s = _sem_acento(status)
+    s = "".join(
+        c for c in unicodedata.normalize("NFD", status)
+        if not unicodedata.combining(c)
+    ).lower().strip()
     if _episodio_no_ar(s):
         return NO_AR
-    if re.search(r"\bproximo\b", s):
-        return PROXIMO
-    if "nao-produzido" in s or re.search(r"\bnao produzido\b", s):
-        return NAO_PRODUZIDO
-    if re.search(r"\bfeito\b", s) or "concluido" in s:
-        return FEITO
-    if any(marca in s for marca in ("em andamento", "na fila", "avaliacao")):
-        return EM_ANDAMENTO
-    if "publicado" in s and "nao publicado" not in s:
-        return EM_ANDAMENTO
+    tokens = [t.strip() for t in re.split(r"[.,;]", s) if t.strip()]
+    classes: set[str] = set()
+    if tokens and tokens[0] in _DECLARACOES:
+        for token in tokens:
+            if _episodio_no_ar(token):
+                classes.add(NO_AR)
+            elif token in _DECLARACOES:
+                classes.add(_DECLARACOES[token])
+            elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
+                break
+        else:
+            if NO_AR in classes:
+                return NO_AR
+            if FEITO in classes and classes.intersection({PROXIMO, NAO_PRODUZIDO}):
+                raise Recusa(f"status ilegivel ({status!r}): declaracoes conflitantes")
+            for classe in (EM_ANDAMENTO, NAO_PRODUZIDO, FEITO, PROXIMO):
+                if classe in classes:
+                    return classe
     raise Recusa(
         f"status ilegivel ({status!r}): sem classe clara o app nao inventa episodio"
     )
@@ -104,12 +128,13 @@ def ler_temporada(pasta: str | None = None) -> list[Episodio]:
             continue
         caminho = os.path.join(pasta, nome)
         texto = open(caminho, encoding="utf-8").read()
-        st = _STATUS.search(texto)
-        if not st:
+        linhas_status = _STATUS.findall(texto)
+        if len(linhas_status) != 1:
             raise Recusa(
-                f"{nome} sem linha Status: o app nao inventa o estado do episodio"
+                f"{nome} precisa de uma unica linha Status: "
+                "o app nao inventa o estado do episodio"
             )
-        status = st.group(1).strip()
+        status = linhas_status[0].strip()
         temp, num = int(m.group(1)), int(m.group(2))
         achados.append(Episodio(
             temporada=temp, numero=num, id=f"s{temp:02d}e{num:02d}",
@@ -130,10 +155,13 @@ def escolher(episodios: list[Episodio]) -> Episodio:
     """Unico geravel: status proximo e anterior feito ou em andamento.
 
     Anterior nao-produzido e lacuna: nao gera e nao pula para um numero maior.
-    Se dois arquivos disserem proximo, fica so o mais cedo. Em andamento
-    (avaliacao, na fila) nunca e gerado de novo. `no ar` tambem nao:
+    Se dois arquivos disserem proximo, recusa antes de filtrar anteriores.
+    Em andamento (avaliacao, na fila) nunca e gerado de novo. `no ar` tambem nao:
     ja foi publicado. Como anterior, conta como feito.
     """
+    proximos = [e for e in episodios if e.classe == PROXIMO]
+    if len(proximos) > 1:
+        raise Recusa("mais de um arquivo com status proximo; nao escolho entre eles")
     por = {e.numero: e for e in episodios}
     candidatos: list[Episodio] = []
     bloqueados: list[str] = []
