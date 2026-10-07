@@ -25,7 +25,7 @@ def _arquivo(n, status, corpo=""):
     )
 
 
-def _montar(tmp_path, status_12="proximo. Rascunho, não produzido.",
+def _montar(tmp_path, status_12="proximo. Rascunho.",
             status_13="nao-produzido. Sem roteiro. Sem artefato.",
             status_11="na fila. Rev3. Não está no ar.",
             corpo_11="Fecho: Don't come looking for me. If this recording asks you to open a gate, check which side you're standing on.",
@@ -58,7 +58,8 @@ def test_classifica_avaliacao_fila_proximo_e_feito():
     assert classificar_status("avaliação, não publicado.") == "em_andamento"
     assert classificar_status("na fila. Rev3. Não está no ar.") == "em_andamento"
     assert classificar_status("em andamento.") == "em_andamento"
-    assert classificar_status("proximo. Rascunho, não produzido.") == "proximo"
+    assert classificar_status("proximo. Rascunho, não produzido.") == "nao_produzido"
+    assert classificar_status("Próximo. Rascunho.") == "proximo"
     assert classificar_status("nao-produzido. Sem roteiro.") == "nao_produzido"
     assert classificar_status("feito.") == "feito"
 
@@ -86,8 +87,7 @@ def test_frase_real_no_ar_e_terminal_e_nao_vira_proximo():
     assert classificar_status("na fila. Rev3. Não está no ar.") == "em_andamento"
     with pytest.raises(Recusa, match="ilegivel"):
         classificar_status("Não está no ar.")
-    # No main, proximo ainda ganha de nao-produzido. Nao afrouxar isso.
-    assert classificar_status("proximo. Rascunho, não produzido.") == "proximo"
+    assert classificar_status("proximo. Rascunho, não produzido.") == "nao_produzido"
     with pytest.raises(Recusa, match="ilegivel"):
         classificar_status("revisar depois")
 
@@ -150,9 +150,13 @@ def test_recusa_pular_para_e13_enquanto_e12_nao_esta_feito(tmp_path):
         raise AssertionError(escolhido.id)
 
 
-def test_dois_proximos_nao_iniciam_o_segundo(tmp_path):
+def test_dois_proximos_recusam_antes_de_filtrar_anteriores(tmp_path):
     _montar(tmp_path, status_13="proximo. Rascunho.")
-    assert escolher(ler_temporada(str(tmp_path))).id == "s01e12"
+    with pytest.raises(Recusa, match="mais de um.*proximo"):
+        escolher(ler_temporada(str(tmp_path)))
+    (tmp_path / "s01e11.md").unlink()
+    with pytest.raises(Recusa, match="mais de um.*proximo"):
+        escolher(ler_temporada(str(tmp_path)))
 
 
 def test_pasta_ausente_falha_fechada(tmp_path):
@@ -303,3 +307,134 @@ def test_script_de_check_nao_publica():
     assert "--publicar" not in job
     assert "s01e11" in job.lower()
     assert "nao publica" in job.lower()
+
+
+@pytest.mark.parametrize("status,esperado", [
+    ("proximo.", "proximo"),
+    ("Próximo. Rascunho.", "proximo"),
+    ("proximo, avaliação.", "em_andamento"),
+    ("na fila, proximo.", "em_andamento"),
+    ("proximo. Em andamento.", "em_andamento"),
+    ("proximo; aguardando aprovação.", "em_andamento"),
+    ("proximo. Em avaliação, não publicado.", "em_andamento"),
+    ("nao-produzido.", "nao_produzido"),
+    ("não produzido.", "nao_produzido"),
+    ("proximo. Rascunho, não produzido.", "nao_produzido"),
+    ("nao-produzido. Aguardando aprovação.", "em_andamento"),
+    ("feito.", "feito"),
+    ("concluído.", "feito"),
+    ("publicado.", "em_andamento"),
+    ("No ar. Não é próximo.", "no_ar"),
+    ("está no ar. Próximo episódio amanhã.", "no_ar"),
+])
+def test_classificar_status_declaracoes_restritas(status, esperado):
+    assert classificar_status(status) == esperado
+
+
+@pytest.mark.parametrize("status", [
+    "nao-produzido. Nao e proximo; aguardando aprovacao.",
+    "Não é próximo.",
+    "Não será o próximo.",
+    "próximo não autorizado",
+    "aguardando aprovação para o próximo",
+    "o próximo episódio precisa de aprovação",
+    "rascunho. proximo.",
+    "nao feito.",
+    "não concluído.",
+    "não publicado.",
+    "não está no ar.",
+    "não está no ar mas já está no ar",
+    "não continua no ar.",
+    "não segue no ar.",
+    "não é verdade que está no ar.",
+    "no ar não confirmado.",
+    "feito. proximo.",
+    "feito. nao-produzido.",
+    "proximo. Não autorizado.",
+    "proximo. Sem aprovação.",
+])
+def test_classificar_status_recusa_negacao_mencao_e_conflito(status):
+    with pytest.raises(Recusa, match="ilegivel"):
+        classificar_status(status)
+
+
+@pytest.mark.parametrize("status", [
+    "proximo.\nStatus: nao-produzido.",
+    "proximo.\nStatus: proximo.",
+    "proximo.\nStatus:",
+    "",
+])
+def test_ler_temporada_exige_uma_unica_declaracao_status(tmp_path, status):
+    (tmp_path / "s01e13.md").write_text(_arquivo(13, status), encoding="utf-8")
+    with pytest.raises(Recusa, match="Status|ilegivel"):
+        ler_temporada(str(tmp_path))
+
+
+@pytest.mark.parametrize("anterior", ["feito.", "em andamento.", "no ar."])
+def test_anterior_afirmativo_continua_permitido(tmp_path, anterior):
+    (tmp_path / "s01e12.md").write_text(_arquivo(12, anterior), encoding="utf-8")
+    (tmp_path / "s01e13.md").write_text(_arquivo(13, "proximo."), encoding="utf-8")
+    rel = relatorio(str(tmp_path))
+    assert rel["ok"] is True
+    assert rel["id"] == "s01e13"
+    assert rel["anterior"] == "s01e12"
+
+
+@pytest.mark.parametrize("anterior", [None, "nao-produzido.", "proximo.", "nao feito."])
+def test_anterior_ausente_negado_ou_nao_pronto_recusa(tmp_path, anterior):
+    if anterior is not None:
+        (tmp_path / "s01e12.md").write_text(_arquivo(12, anterior), encoding="utf-8")
+    (tmp_path / "s01e13.md").write_text(_arquivo(13, "proximo."), encoding="utf-8")
+    rel = relatorio(str(tmp_path))
+    assert rel["ok"] is False
+    assert rel["pode_gerar"] is False
+    assert rel["id"] is None
+
+
+@pytest.mark.parametrize("status,positivo", [
+    ("nao-produzido. Nao e proximo; aguardando aprovacao.", False),
+    ("Não é próximo.", False),
+    ("Não será o próximo.", False),
+    ("próximo não autorizado", False),
+    ("aguardando aprovação para o próximo", False),
+    ("proximo, avaliação.", False),
+    ("na fila, proximo.", False),
+    ("proximo. Em andamento.", False),
+    ("proximo; aguardando aprovação.", False),
+    ("nao-produzido.", False),
+    ("proximo. Rascunho, não produzido.", False),
+    ("no ar. Próximo episódio amanhã.", False),
+    ("proximo.\nStatus: nao-produzido.", False),
+    ("proximo. Rascunho.", True),
+])
+def test_checar_s01_cli_literal_sem_geracao(tmp_path, status, positivo):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    (tmp_path / "s01e11.md").write_text(_arquivo(11, _STATUS_E11_NO_AR), encoding="utf-8")
+    (tmp_path / "s01e12.md").write_text(_arquivo(12, _STATUS_E12_NO_AR), encoding="utf-8")
+    (tmp_path / "s01e13.md").write_text(_arquivo(13, status), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    repo = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, str(repo / "scripts/checar_s01.py"), "--pasta", str(tmp_path)],
+        cwd=repo, env={"PATH": os.defpath, "PYTHONPATH": str(repo / "src")},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert run.stderr == ""
+    assert run.returncode == (0 if positivo else 1)
+    rel = json.loads(run.stdout)
+    assert {k: rel[k] for k in ("ok", "pode_gerar", "id", "gerou", "publicou", "terminou")} == {
+        "ok": positivo, "pode_gerar": positivo, "id": "s01e13" if positivo else None,
+        "gerou": False, "publicou": False, "terminou": False,
+    }
+    if positivo:
+        assert rel["anterior"] == "s01e12"
+        assert rel["mapa"] == [
+            {"id": "s01e11", "classe": "no_ar"},
+            {"id": "s01e12", "classe": "no_ar"},
+            {"id": "s01e13", "classe": "proximo"},
+        ]
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
