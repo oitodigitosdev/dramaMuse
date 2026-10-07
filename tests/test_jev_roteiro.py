@@ -307,7 +307,7 @@ def test_reaproveitar_sem_chave_nao_passa(monkeypatch, tmp_path):
     assert imagens == []
 
 
-def test_reaproveitar_nota_8_segue_sem_novo_julgamento(monkeypatch, tmp_path):
+def test_reaproveitar_nota_8_legada_recusa_sem_novo_julgamento(monkeypatch, tmp_path):
     from dramamuse import minimax, temas, tts
     _gravar_roteiro(tmp_path, {"nota": 8.0, "motivo": "ok", "tentativa": 2, "aprovado": True})
     jev_calls, tts_calls, imagens = [], [], []
@@ -319,11 +319,12 @@ def test_reaproveitar_nota_8_segue_sem_novo_julgamento(monkeypatch, tmp_path):
         raise RuntimeError("chegou na imagem")
 
     monkeypatch.setattr(minimax, "gerar_imagem", imagem)
-    with pytest.raises(RuntimeError, match="chegou na imagem"):
+    with pytest.raises(RuntimeError) as exc:
         pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert str(exc.value) == _ERRO_RECIBO
     assert jev_calls == []
-    assert tts_calls
-    assert imagens
+    assert tts_calls == []
+    assert imagens == []
 
 
 def test_terceira_aprovacao_julga_reescrita_de_duracao_antes_da_nova_tts(monkeypatch, tmp_path):
@@ -847,7 +848,9 @@ def _upstreams_recibo(monkeypatch):
 
     for modulo, nome in [(llm, '_chamar_llm'), (temas, 'consultar_jev'),
                          (minimax, 'gerar_imagem'), (render, 'montar'),
-                         (render, 'montar_tomadas'), (musica, 'garantir')]:
+                         (render, 'montar_tomadas'), (musica, 'garantir'),
+                         (publicar, 'subir_video'), (publicar, 'criar_post'),
+                         (publicar, 'publicar_episodio')]:
         monkeypatch.setattr(modulo, nome, proibido)
     monkeypatch.setattr(tts, 'sintetizar_cenas', tts_falso)
     return calls
@@ -859,8 +862,9 @@ def _upstreams_recibo(monkeypatch):
                                  'schema', 'hash', 'tipo', 'extra-vinculo', 'parcial',
                                  'nota-bool', 'nota-string', 'nota-nan', 'nota-inf',
                                  'nota-fora', 'aprovado-ausente', 'aprovado-numero',
-                                 'corte-bool', 'corte-diferente', 'origem', 'jev-string',
-                                 'nota-none-vinculada'])
+                                 'corte-bool', 'corte-diferente', 'corte-nan', 'corte-inf',
+                                 'origem', 'jev-string', 'nota-none-vinculada',
+                                 'vinculo-string', 'corte-ausente', 'raw-extra-vinculado'])
 def test_recibo_cache_invalido_recusa_literal_sem_efeitos(monkeypatch, tmp_path,
                                                          offline_sem_rede, entrada, caso):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
@@ -908,6 +912,15 @@ def test_recibo_cache_invalido_recusa_literal_sem_efeitos(monkeypatch, tmp_path,
         dados['jev']['corte'] = True
     elif caso == 'corte-diferente':
         dados['jev']['corte'] = 7.0
+    elif caso in {'corte-nan', 'corte-inf'}:
+        dados['jev']['corte'] = float('nan' if caso == 'corte-nan' else 'inf')
+    elif caso == 'corte-ausente':
+        dados['jev'].pop('corte')
+    elif caso == 'vinculo-string':
+        dados['jev']['vinculo'] = 'malformado'
+    elif caso == 'raw-extra-vinculado':
+        dados['cenas'][0]['extra'] = 'campo descartavel vinculado no RAW'
+        dados['jev']['vinculo'] = _vinculo_independente(dados)
     elif caso == 'origem':
         dados['jev']['vinculo']['origem'] = 'fake'
     elif caso == 'jev-string':
@@ -1035,3 +1048,88 @@ def test_judge_nota_nao_finita_nao_vira_aprovacao(monkeypatch, offline_sem_rede,
     monkeypatch.setattr(temas, 'consultar_jev', lambda *a: _resposta(score))
     with pytest.raises(RuntimeError, match='nota Jev invalida'):
         temas.julgar_roteiro(_roteiro_recibo())
+
+
+@pytest.mark.parametrize('reescrita_aprovada', [True, False])
+def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
+                                                       offline_sem_rede, reescrita_aprovada):
+    from dramamuse import llm, minimax, temas, tts
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    monkeypatch.setenv('META_API_KEY', 'fake')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
+    pedidos, estados, narrados = [], [], []
+
+    def llm_falso(*args):
+        pedidos.append(args)
+        return _roteiro_json(17 if len(pedidos) == 1 else 22)
+
+    def transporte(estado, perguntas):
+        estados.append(estado)
+        return _resposta(7.56 if len(estados) == 1 else (7.2 if reescrita_aprovada else 1))
+
+    def sintetizar(falas, pasta, *args):
+        dados = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+        narrados.append(dados)
+        durs = [5.0 if len(narrados) <= 2 else 6.8] * 6
+        return 'fake.mp3', [], [], durs, {}
+
+    monkeypatch.setattr(llm, '_chamar_llm', llm_falso)
+    monkeypatch.setattr(temas, 'consultar_jev', transporte)
+    monkeypatch.setattr(tts, 'sintetizar_cenas', sintetizar)
+    monkeypatch.setattr(minimax, 'gerar_imagem', lambda *a, **kw: (_ for _ in ()).throw(
+        RuntimeError('sentinela imagem depois das versoes julgadas')))
+    with pytest.raises(RuntimeError) as exc:
+        pipeline.rodar_tema('tema', str(tmp_path))
+    assert str(exc.value) == ('sentinela imagem depois das versoes julgadas' if reescrita_aprovada else
+                             'roteiro reprovado pelo Jev: 1.1/10 apos 2 tentativas — very weak: no hook and no story')
+    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    assert len(estados) == 2
+    assert len(narrados) == (3 if reescrita_aprovada else 2)
+    assert narrados[0]['jev']['nota'] == 8.4
+    assert narrados[0]['jev']['vinculo'] == _vinculo_independente(narrados[0])
+    assert estados[0] == temas.montar_estado_roteiro(narrados[0])
+    if reescrita_aprovada:
+        assert final['jev']['nota'] == 8.0
+        assert final['jev']['vinculo'] == _vinculo_independente(final)
+        assert final['jev']['vinculo']['roteiro_sha256'] != narrados[0]['jev']['vinculo']['roteiro_sha256']
+        assert estados[1] == temas.montar_estado_roteiro(final)
+    else:
+        assert final == narrados[0]
+        assert final['jev']['aprovado'] is True
+
+
+@pytest.mark.parametrize('reaproveitar', [True, False])
+def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_sem_rede, reaproveitar):
+    from dramamuse import llm, temas, tts
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    monkeypatch.setenv('META_API_KEY', 'fake')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
+    monkeypatch.setenv('TYPESAFE_MODELO', 'fake-antes-do-judge')
+    if reaproveitar:
+        _cache_recibo(tmp_path, _roteiro_recibo())
+    monkeypatch.setattr(llm, '_chamar_llm', lambda *a: json.dumps(_roteiro_recibo()))
+
+    def transporte(estado, perguntas):
+        monkeypatch.setenv('TYPESAFE_MODELO', 'fake-depois-do-judge')
+        return _resposta(7.2)
+
+    monkeypatch.setattr(temas, 'consultar_jev', transporte)
+    monkeypatch.setattr(tts, 'sintetizar_cenas', lambda *a: (_ for _ in ()).throw(RuntimeError(_TTS_RECIBO)))
+    with pytest.raises(RuntimeError) as exc:
+        pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=reaproveitar)
+    assert str(exc.value) == _TTS_RECIBO
+    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    assert final['jev']['vinculo']['modelo'] == 'fake-antes-do-judge'
+    monkeypatch.setenv('TYPESAFE_MODELO', 'fake-antes-do-judge')
+    assert final['jev']['vinculo'] == _vinculo_independente(final)
+
+
+def test_falha_sem_nota_nao_persiste_vinculo_autorizante(monkeypatch, tmp_path, offline_sem_rede):
+    _cache_recibo(tmp_path, _roteiro_recibo())
+    with pytest.raises(RuntimeError) as exc:
+        pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=True)
+    assert str(exc.value) == 'TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado'
+    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    assert final['jev']['nota'] is None
+    assert final['jev']['aprovado'] is False
+    assert 'vinculo' not in final['jev']

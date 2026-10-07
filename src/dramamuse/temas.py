@@ -8,7 +8,10 @@ para a heuristica local (dedup apenas), para o job diario nunca travar.
 """
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
+import math
 import os
 import re
 import unicodedata
@@ -16,7 +19,7 @@ from difflib import SequenceMatcher
 
 import requests
 
-from .contrato import CONTRATO
+from .contrato import CONTRATO, perfil_ativo
 from .llm import METALINGUAGEM_BANIDA, _extrair_json
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
@@ -297,6 +300,63 @@ def montar_estado_roteiro(roteiro) -> dict:
     }
 
 
+def _sha256_json(objeto) -> str:
+    return hashlib.sha256(json.dumps(
+        objeto, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def vinculo_jev(roteiro: dict, dry_run: bool = False) -> dict:
+    """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
+
+    Mudanca semantica do mapeamento exige incrementar sua versao nas regras.
+    """
+    regras = {
+        "versao": "dramamuse.jev.rules.v1",
+        "perguntas": _perguntas_qualidade_roteiro(),
+        "corte": CORTE_QUALIDADE_ROTEIRO,
+        "arredondamento": "nota_julgada-1-decimal-v1",
+        "mapeamento": "mapear_nota_0_a_10-v1",
+        "perfil": dataclasses.asdict(perfil_ativo()),
+    }
+    base = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/")
+    return {
+        "schema": "dramamuse.jev.v1",
+        "roteiro_sha256": _sha256_json({k: v for k, v in roteiro.items() if k != "jev"}),
+        "estado_sha256": _sha256_json(montar_estado_roteiro(roteiro)),
+        "regras_sha256": _sha256_json(regras),
+        "modelo": os.getenv("TYPESAFE_MODELO", MODELO_JEV_PADRAO),
+        "provedor_sha256": hashlib.sha256(base.encode("utf-8")).hexdigest(),
+        "origem": "dry-run" if dry_run else "jev",
+    }
+
+
+def _nota_jev_valida(nota: object) -> bool:
+    return (type(nota) in (int, float) and 0 <= nota <= 10
+            and math.isfinite(nota))
+
+
+def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False) -> bool:
+    """Cache aprovado so vale para o mesmo roteiro e contexto, inclusive simulacao."""
+    if not isinstance(jev, dict) or jev.get("aprovado") is not True:
+        return False
+    nota, corte = jev.get("nota"), jev.get("corte")
+    if (not _nota_jev_valida(nota) or not passa_corte(nota)
+            or type(corte) not in (int, float) or corte != CORTE_QUALIDADE_ROTEIRO
+            or not math.isfinite(corte)):
+        return False
+    vinculo = jev.get("vinculo")
+    if not isinstance(vinculo, dict):
+        return False
+    try:
+        esperado = vinculo_jev(roteiro, dry_run)
+    except (TypeError, ValueError, RuntimeError, OverflowError):
+        return False
+    return (vinculo.keys() == esperado.keys()
+            and all(type(v) is str for v in vinculo.values())
+            and vinculo == esperado)
+
+
 def _como_float(valor):
     if isinstance(valor, bool) or valor is None:
         return None
@@ -342,6 +402,8 @@ def _motivo_curto(resposta: dict, numero: float, topo: float | None) -> str:
 
 def _projetar_nota(numero: float, topo: float | None, tipo: str) -> float:
     """Score 0..topo vira 0..10. Noul ou numero em [0, 1] vezes 10. Resto clamp."""
+    if not math.isfinite(numero):
+        raise RuntimeError("nota Jev invalida: numero nao finito")
     if tipo == "noul" or (tipo != "score" and topo is None and 0.0 <= numero <= 1.0):
         nota = numero * 10.0
     elif topo is not None and topo > 0 and tipo != "noul":
@@ -389,13 +451,14 @@ def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
     if not tipo and resposta.get("noul") is not None and resposta.get("score") is None:
         tipo = "noul"
     topo = _topo_escala(resposta, niveis) if tipo != "noul" else None
+    nota = _projetar_nota(numero, topo, tipo)
     motivo = _motivo_curto(resposta, numero, topo)
     if not motivo:
         choice = resposta.get("choice")
         motivo = choice.strip() if isinstance(choice, str) else ""
     if not motivo:
         motivo = "nota informada pelo Jev"
-    return _projetar_nota(numero, topo, tipo), motivo
+    return nota, motivo
 
 
 def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:

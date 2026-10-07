@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 
 from . import llm, minimax, musica, render, subs, tts
@@ -65,11 +66,15 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
 
 
 def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
-                   aprovado: bool) -> None:
-    """Deixa nota e motivo no log da rodada, no roteiro.json e no post.md."""
+                   aprovado: bool, *, vinculo: dict | None = None) -> None:
+    """Persiste so o vinculo capturado antes do julgamento desta versao."""
     from . import temas
 
     if nota is not None:
+        if not temas._nota_jev_valida(nota):
+            raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
+        if vinculo is None:
+            raise RuntimeError("vinculo Jev ausente antes do julgamento")
         nota = temas.nota_julgada(nota)
     roteiro["jev"] = {
         "nota": None if nota is None else nota,
@@ -78,6 +83,8 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
         "corte": 8,
         "aprovado": aprovado,
     }
+    if nota is not None:
+        roteiro["jev"]["vinculo"] = vinculo
     if nota is None:
         linha = f"Jev roteiro: sem nota (tentativa {tentativa}) — {motivo}"
         nota_txt = "sem nota"
@@ -125,7 +132,8 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
-def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False) -> None:
+def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
+                                 *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
@@ -134,32 +142,37 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     """
     from . import temas
 
-    jev = roteiro.get("jev") if isinstance(roteiro.get("jev"), dict) else {}
-    nota = jev.get("nota") if jev else None
-    nota_f = None
-    if nota is not None and not isinstance(nota, bool):
-        try:
-            nota_f = float(nota)
-        except (TypeError, ValueError):
-            nota_f = None
-    if nota_f is not None and (
-            not temas.passa_corte(nota_f) or jev.get("aprovado") is False):
+    jev = roteiro.get("jev")
+    nota = jev.get("nota") if isinstance(jev, dict) else None
+    if type(nota) in (int, float) and math.isfinite(nota) and (
+            not temas.passa_corte(nota) or jev.get("aprovado") is False):
         raise RuntimeError(
-            f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota_f):.1f}/10 — "
+            f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado")
-    if nota_f is not None and temas.passa_corte(nota_f):
+    sem_julgamento = (jev is None or isinstance(jev, dict)
+                      and nota is None and "vinculo" not in jev)
+    if not sem_julgamento:
+        if not temas.recibo_jev_valido(jev, roteiro, dry_run):
+            raise RuntimeError(
+                "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
         return
+    if somente_cache:
+        return
+    jev = jev or {}
     try:
         tentativa = int(jev.get("tentativa") or 1)
     except (TypeError, ValueError):
         tentativa = 1
+    vinculo = temas.vinculo_jev(roteiro, dry_run)
     try:
         nota_j, motivo = temas.julgar_roteiro(roteiro, dry_run=dry_run)
     except RuntimeError as e:
         _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
+    if not temas._nota_jev_valida(nota_j):
+        raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
     aprovado = temas.passa_corte(nota_j)
-    _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado)
+    _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado, vinculo=vinculo)
     if not aprovado:
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {nota_j:.1f}/10 — "
@@ -327,13 +340,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         tentativa = estado_jev["n"] + 1
         if retentar:
             estado_jev["n"] = tentativa
+        vinculo = temas.vinculo_jev(dados, dry_run)
         try:
             nota, motivo = temas.julgar_roteiro(dados, dry_run=dry_run)
         except RuntimeError as e:
             _registrar_jev(pasta, dados, None, str(e), tentativa, False)
             raise
+        if not temas._nota_jev_valida(nota):
+            raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
         aprovado = temas.passa_corte(nota)
-        _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado)
+        _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado, vinculo=vinculo)
         if aprovado:
             return None
         # Qualidade retenta ate 3. A reescrita de duracao (retentar=False) julga
@@ -370,7 +386,10 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     # se precisar de roteiro novo, e 1 reescrita extra, julgada, fora dessas 3.
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
-            roteiro = _normalizar_roteiro(json.load(f), tema)
+            roteiro = json.load(f)
+        # O normalizador perde campos: cache deve valer no RAW e no efetivo.
+        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+        roteiro = _normalizar_roteiro(roteiro, tema)
         _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
         roteiro_novo = False
     else:
