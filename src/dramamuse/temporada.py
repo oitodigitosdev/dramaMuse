@@ -91,6 +91,8 @@ def classificar_status(status: str) -> str:
             elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
                 break
         else:
+            if PROXIMO in classes and "nao gerar de novo" in tokens:
+                raise Recusa(f"status ilegivel ({status!r}): proximo com nao gerar de novo")
             if NO_AR in classes:
                 return NO_AR
             if FEITO in classes and classes.intersection({PROXIMO, NAO_PRODUZIDO}):
