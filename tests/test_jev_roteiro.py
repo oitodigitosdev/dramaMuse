@@ -570,8 +570,11 @@ def test_julgar_roteiro_dry_run_nao_chama_rede(monkeypatch):
     assert "dry-run" in motivo
     assert chamadas == []
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "1")
-    nota2, _ = temas.julgar_roteiro({"cenas": [{"fala": "x"}]})
-    assert nota2 == 9.0 and chamadas == []
+    with pytest.raises(RuntimeError) as exc:
+        temas.julgar_roteiro({"cenas": [{"fala": "x"}]})
+    assert str(exc.value) == (
+        "DRAMAMUSE_EN_DRY exige dry_run=True; execucao real recusada")
+    assert chamadas == []
 
 
 def test_perguntas_qualidade_sao_batch_em_ingles():
@@ -595,3 +598,175 @@ def test_avaliar_dry_run_nao_chama_jev(monkeypatch):
     monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
     nota, motivos = temas.avaliar("tema qualquer", [], dry_run=True)
     assert nota == 0.75 and motivos == [] and chamadas == []
+
+
+_FLAGS_TRUE = ['1', 'true', 'yes', 'on', ' TRUE ', ' Yes ', '\tON\n']
+_FLAGS_FALSE = [None, '', '0', 'false', 'no', 'off', ' FALSE ', '\tOff\n', '  ']
+_FLAGS_INVALID = ['treu', '2', 'arbitrario', ' TRUEE ']
+_CONFLITO_OFFLINE = 'DRAMAMUSE_EN_DRY exige dry_run=True; execucao real recusada'
+_INVALIDO_OFFLINE = 'DRAMAMUSE_EN_DRY invalido; execucao recusada'
+
+
+@pytest.fixture
+def offline_sem_rede(monkeypatch):
+    import socket
+    import requests
+
+    def proibido(*args, **kwargs):
+        raise AssertionError('rede real proibida neste teste')
+
+    monkeypatch.setattr(socket.socket, 'connect', proibido)
+    monkeypatch.setattr(socket, 'create_connection', proibido)
+    monkeypatch.setattr(requests.sessions.Session, 'request', proibido)
+    monkeypatch.delenv('TYPESAFE_API_KEY', raising=False)
+
+
+def _flag_offline(monkeypatch, flag):
+    if flag is None:
+        monkeypatch.delenv('DRAMAMUSE_EN_DRY', raising=False)
+    else:
+        monkeypatch.setenv('DRAMAMUSE_EN_DRY', flag)
+
+
+@pytest.mark.parametrize('flag', _FLAGS_TRUE + _FLAGS_INVALID)
+@pytest.mark.parametrize('entrada', ['judge', 'avaliar', 'humor', 'tema_pt', 'tema_en',
+                                    'cache_pt', 'cache_en', 'lote_pt', 'lote_en'])
+def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede,
+                                        flag, entrada):
+    from dramamuse import llm, minimax, musica, render, temas, tts
+    _flag_offline(monkeypatch, flag)
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore' if entrada.endswith('_en') else 'pt_40s')
+    monkeypatch.setenv('DRAMAMUSE_TEMPORADA', str(tmp_path / 'temporada-inexistente'))
+    chamadas = []
+
+    def upstream(*args, **kwargs):
+        chamadas.append('upstream')
+        raise RuntimeError('upstream indevido')
+
+    for modulo, nome in [(llm, '_chamar_llm'), (temas, 'consultar_jev'),
+                         (tts, 'sintetizar_cenas'), (minimax, 'gerar_imagem'),
+                         (render, 'montar'), (render, 'montar_tomadas')]:
+        monkeypatch.setattr(modulo, nome, upstream)
+    out = tmp_path / 'out'
+    if entrada.startswith('cache'):
+        out.mkdir()
+        _gravar_roteiro(out, {'nota': 9.0, 'aprovado': True})
+    fila = tmp_path / 'temas.txt'
+    fila.write_text('tema\n', encoding='utf-8')
+    antes = {str(p.relative_to(tmp_path)): p.read_bytes()
+             for p in tmp_path.rglob('*') if p.is_file()}
+    if entrada == 'judge':
+        executar = lambda: temas.julgar_roteiro({'cenas': [{'fala': 'x'}]})
+    elif entrada == 'avaliar':
+        executar = lambda: temas.avaliar('x', [])
+    elif entrada == 'humor':
+        executar = lambda: musica.classificar_humor('x')
+    elif entrada.startswith('lote'):
+        executar = lambda: pipeline.rodar_lote(str(fila), str(out))
+    else:
+        executar = lambda: pipeline.rodar_tema('tema', str(out),
+                                               reaproveitar=entrada.startswith('cache'))
+    with pytest.raises(RuntimeError) as exc:
+        executar()
+    assert str(exc.value) == (_INVALIDO_OFFLINE if flag in _FLAGS_INVALID else _CONFLITO_OFFLINE)
+    assert chamadas == []
+    assert {str(p.relative_to(tmp_path)): p.read_bytes()
+            for p in tmp_path.rglob('*') if p.is_file()} == antes
+    assert out.exists() is entrada.startswith('cache')
+
+
+@pytest.mark.parametrize('flag', _FLAGS_INVALID)
+@pytest.mark.parametrize('entrada', ['judge', 'avaliar', 'humor', 'tema', 'lote'])
+def test_offline_invalido_recusa_mesmo_dry_run(monkeypatch, tmp_path, offline_sem_rede,
+                                             flag, entrada):
+    from dramamuse import musica, temas
+    _flag_offline(monkeypatch, flag)
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('DRAMAMUSE_TEMPORADA', str(tmp_path / 'nao-existe'))
+    with pytest.raises(RuntimeError) as exc:
+        if entrada == 'judge':
+            temas.julgar_roteiro('x', dry_run=True)
+        elif entrada == 'avaliar':
+            temas.avaliar('x', [], dry_run=True)
+        elif entrada == 'humor':
+            musica.classificar_humor('x', dry_run=True)
+        elif entrada == 'tema':
+            pipeline.rodar_tema('tema', str(tmp_path / 'out'), dry_run=True)
+        else:
+            pipeline.rodar_lote(str(tmp_path / 'fila-inexistente'),
+                               str(tmp_path / 'out'), dry_run=True)
+    assert str(exc.value) == _INVALIDO_OFFLINE
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('flag', _FLAGS_FALSE)
+def test_offline_falsy_preserva_judge_real(monkeypatch, offline_sem_rede, flag):
+    from dramamuse import temas
+    _flag_offline(monkeypatch, flag)
+    with pytest.raises(RuntimeError) as exc:
+        temas.julgar_roteiro({'cenas': [{'fala': 'x'}]})
+    assert str(exc.value) == (
+        'TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
+    estados = []
+
+    def consultar(estado, perguntas):
+        estados.append(estado)
+        return _resposta(7.2)
+
+    monkeypatch.setattr(temas, 'consultar_jev', consultar)
+    assert temas.julgar_roteiro({'cenas': [{'fala': 'x'}]}) == (
+        8.0, 'very good: almost ready, payoff needs one tighten')
+    assert len(estados) == 1
+    assert estados[0]['hook'] == 'x'
+    assert estados[0]['scenes'][0]['speech'] == 'x'
+    assert temas.jev_offline() is False
+
+
+@pytest.mark.parametrize('flag', _FLAGS_FALSE + _FLAGS_TRUE)
+def test_offline_simulacao_so_com_bool_explicito(monkeypatch, offline_sem_rede, flag):
+    from dramamuse import musica, temas
+    _flag_offline(monkeypatch, flag)
+    consultas = []
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *a, **k: consultas.append(a))
+    assert temas.julgar_roteiro('x', dry_run=True) == (9.0, 'dry-run: Jev skipped')
+    assert temas.avaliar('x', [], dry_run=True) == (0.75, [])
+    assert musica.classificar_humor('x', dry_run=True) == 'noturno_neutro'
+    assert temas.jev_offline(True) is True
+    assert consultas == []
+
+
+@pytest.mark.parametrize('flag,dry_run', [(f, False) for f in _FLAGS_FALSE] +
+                         [(f, True) for f in _FLAGS_FALSE + _FLAGS_TRUE])
+@pytest.mark.parametrize('entrada', ['tema', 'lote'])
+def test_offline_pipeline_valido_chega_depois_do_judge(monkeypatch, tmp_path,
+                                                      offline_sem_rede, flag, dry_run, entrada):
+    from dramamuse import tts
+    _flag_offline(monkeypatch, flag)
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [7.2])
+
+    def sintetizar(*args, **kwargs):
+        tts_calls.append('sentinela')
+        raise RuntimeError('sentinela depois do judge')
+
+    monkeypatch.setattr(tts, 'sintetizar_cenas', sintetizar)
+    if entrada == 'tema':
+        with pytest.raises(RuntimeError) as exc:
+            pipeline.rodar_tema('tema', str(tmp_path / 'out'), dry_run=dry_run)
+        assert str(exc.value) == 'sentinela depois do judge'
+    else:
+        fila = tmp_path / 'fila.txt'
+        fila.write_text('tema\n', encoding='utf-8')
+        with pytest.raises(SystemExit) as exc:
+            pipeline.rodar_lote(str(fila), str(tmp_path / 'out'), dry_run=dry_run)
+        assert str(exc.value) == 'Falhas:\ntema: sentinela depois do judge'
+    dados = json.loads((tmp_path / 'out' / 'tema' / 'roteiro.json').read_text())
+    assert dados['jev']['nota'] == (9.0 if dry_run else 8.0)
+    assert dados['jev']['motivo'] == ('dry-run: Jev skipped' if dry_run else
+                                      'very good: almost ready, payoff needs one tighten')
+    assert len(estados) == (0 if dry_run else 1)
+    assert len(pedidos) == (0 if dry_run else 1)
+    assert tts_calls == ['sentinela']
+    assert imagens == []
