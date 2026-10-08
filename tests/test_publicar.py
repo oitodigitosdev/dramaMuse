@@ -352,13 +352,56 @@ def test_texto_do_post_leva_credito_da_trilha_entre_descricao_e_hashtags():
     assert "🎵" not in texto_do_post(META)
 
 
-def test_credito_vem_do_manifesto_ou_da_linha_do_post_md(tmp_path):
+def test_credito_vem_do_post_md_ou_do_manifesto(tmp_path):
     from dramamuse.publicar import credito_do_episodio
     assert credito_do_episodio(str(tmp_path)) is None
-    (tmp_path / "post.md").write_text("# T\n\ndesc\n\n🎵 Velha — Autor (fonte)\n\n#tag\n", encoding="utf-8")
-    assert credito_do_episodio(str(tmp_path)) == "🎵 Velha — Autor (fonte)"
     (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
     assert credito_do_episodio(str(tmp_path)) == "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"
+    (tmp_path / "post.md").write_text("# T\n\ndesc\n\n🎵 Velha — Autor (fonte)\n\n#tag\n", encoding="utf-8")
+    assert credito_do_episodio(str(tmp_path)) == "🎵 Velha — Autor (fonte)"
+
+
+CREDITO_CC_BY = ("Inner Sanctum — Kevin MacLeod (incompetech.com)\n"
+                 "Licensed under Creative Commons: By Attribution 4.0 License\n"
+                 "https://incompetech.com/music/royalty-free/")
+
+
+def _sidecar_cc_by(tmp_path, monkeypatch, conteudo: str):
+    (tmp_path / "manifesto.json").write_text(json.dumps({
+        "trilha": "inner-sanctum.mp3",
+        "credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
+    musica = tmp_path / "musica"
+    musica.mkdir()
+    (musica / "inner-sanctum.credito.txt").write_text(conteudo, encoding="utf-8")
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+
+
+def test_credito_do_sidecar_leva_autor_licenca_e_link_sem_linhas_vazias(tmp_path, monkeypatch):
+    from dramamuse.publicar import credito_do_episodio
+    _sidecar_cc_by(tmp_path, monkeypatch,
+                   CREDITO_CC_BY.replace("License\n", "License\n\n") + "\n\n\n")
+    assert credito_do_episodio(str(tmp_path)) == f"🎵 {CREDITO_CC_BY}"
+
+
+def test_credito_do_post_md_leva_o_bloco_ate_a_linha_em_branco(tmp_path):
+    from dramamuse.publicar import credito_do_episodio
+    (tmp_path / "post.md").write_text(
+        "# T\n\ndesc\n\n🎵 Faixa — Autor (fonte)\n"
+        "Licensed under Creative Commons: By Attribution 4.0 License\n"
+        "https://fonte/faixa\n\n#tag\n", encoding="utf-8")
+    assert credito_do_episodio(str(tmp_path)) == (
+        "🎵 Faixa — Autor (fonte)\n"
+        "Licensed under Creative Commons: By Attribution 4.0 License\n"
+        "https://fonte/faixa")
+
+
+def test_publicar_leva_o_credito_completo_do_sidecar_nas_3_redes(tmp_path, buffer, monkeypatch):
+    pasta = _pasta_verificada(tmp_path)
+    _sidecar_cc_by(tmp_path, monkeypatch, CREDITO_CC_BY + "\n")
+    publicar_episodio(pasta, rascunho=True)
+    assert len(buffer.posts) == 3
+    for p in buffer.posts:
+        assert f"\n\n🎵 {CREDITO_CC_BY}\n\n#terror" in p["text"]
 
 
 def test_publicar_poe_o_credito_na_legenda_das_3_redes(tmp_path, buffer):
