@@ -2,6 +2,7 @@
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from urllib.parse import quote, quote_plus
 
 import requests
@@ -24,6 +25,15 @@ def redigir(texto: str) -> str:
     return re.sub(r"(?i)(\b(?:[A-Z0-9_]*api[_-]?key|[A-Z0-9_]*token|"
                   r"[A-Z0-9_]*secret|key|signature)[\"']?\s*[:=]\s*[\"']?)"
                   r"[^\s\"'&,;}<>]+", r"\1***", texto)
+
+
+def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs) -> requests.Response:
+    """Oculta credenciais nas falhas anteriores a uma resposta HTTP."""
+    try:
+        return requisicao(*args, **kwargs)
+    except requests.RequestException as erro:
+        erro.args = (redigir(str(erro)),)
+        raise erro from None
 
 
 def verificar_http(resposta: requests.Response) -> None:

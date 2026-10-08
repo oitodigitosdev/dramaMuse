@@ -12,7 +12,7 @@ import random
 import requests
 from PIL import Image
 
-from .utils import verificar_http
+from .utils import executar_http, verificar_http
 
 W, H = 1080, 1920
 
@@ -47,7 +47,7 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
     key = _chave()
     if not key:
         raise RuntimeError("sem PIXABAY_API_KEY (nem linha pixabay= em chaves)")
-    r = requests.get(
+    r = executar_http(requests.get,
         "https://pixabay.com/api/",
         params={"key": key, "q": _consulta_do_prompt(prompt),
                 "image_type": "photo", "orientation": "vertical",
@@ -61,7 +61,7 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
     rnd = random.Random(seed or prompt)
     hit = rnd.choice(hits)
     url = hit.get("largeImageURL") or hit.get("webformatURL")
-    img = requests.get(url, timeout=120)
+    img = executar_http(requests.get, url, timeout=120)
     verificar_http(img)
     tmp = destino + ".pb"
     with open(tmp, "wb") as f:
