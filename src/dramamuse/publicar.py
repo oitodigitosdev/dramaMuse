@@ -111,24 +111,48 @@ def texto_do_post(meta: dict) -> str:
     return "\n\n".join(p for p in partes if p)
 
 
+def _linhas_credito(texto: str | None) -> str:
+    """Linhas nao vazias do credito, na ordem e sem espacos nas pontas."""
+    return "\n".join(linha.strip() for linha in (texto or "").splitlines() if linha.strip())
+
+
 def credito_do_episodio(pasta: str) -> str | None:
-    """Linha "🎵 Faixa — Autor (fonte)": do manifesto (o que o --verificar exige no
-    post.md) ou, em episodio antigo, a linha 🎵 do post.md."""
+    """Credito da trilha com a atribuicao completa (CC-BY exige autor e licenca):
+    o sidecar <faixa>.credito.txt da trilha do manifesto (DRAMAMUSE_DADOS/musica),
+    senao o bloco 🎵 do post.md ate a linha em branco, senao a 1a linha do
+    manifesto (o que o --verificar exige no post.md)."""
+    manifesto = {}
     try:
         with open(os.path.join(pasta, "manifesto.json"), encoding="utf-8") as f:
-            cred = (json.load(f) or {}).get("credito")
+            manifesto = json.load(f) or {}
     except (OSError, ValueError):
-        cred = None
-    if cred:
-        return f"🎵 {cred.strip()}"
+        pass
+    trilha = manifesto.get("trilha")
+    if trilha:
+        from . import musica
+
+        dados = os.environ.get("DRAMAMUSE_DADOS") or "."
+        bloco = _linhas_credito(musica.credito(os.path.join(dados, "musica", str(trilha))))
+        if bloco:
+            return f"🎵 {bloco}"
     try:
         with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
+            bloco, dentro = [], False
             for linha in f:
-                if linha.strip().startswith("🎵"):
-                    return linha.strip()
+                texto = linha.strip()
+                if not dentro:
+                    if not texto.startswith("🎵"):
+                        continue
+                    dentro = True
+                if not texto:
+                    break
+                bloco.append(texto)
+        if bloco:
+            return "\n".join(bloco)
     except OSError:
         pass
-    return None
+    cred = _linhas_credito(manifesto.get("credito"))
+    return f"🎵 {cred.splitlines()[0]}" if cred else None
 
 
 def metadata_para(servico: str, meta: dict) -> dict:
