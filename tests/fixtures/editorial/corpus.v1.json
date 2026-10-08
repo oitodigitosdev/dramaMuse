@@ -1,0 +1,26 @@
+{
+  "schema": "dramamuse.editorial.corpus.v1",
+  "origem": "sintetico, sem julgamento de LLM ou rotulacao humana",
+  "roteiro": "roteiro-forte.json",
+  "casos": [
+    {"id": "roteiro-forte", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 9}, "publish_ready": {"noul": 0.98}, "needs_rewrite": {"noul": 0.02}}], "atinge_tts": true, "julgamentos": 1, "nota": 10.0, "erro": "fronteira TTS offline"},
+    {"id": "corte-exato", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 7.2}}], "atinge_tts": true, "julgamentos": 1, "nota": 8.0, "erro": "fronteira TTS offline"},
+    {"id": "conflito-publish-rewrite", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 9}, "publish_ready": {"noul": 0.99}, "needs_rewrite": {"noul": 0.99}}], "atinge_tts": true, "julgamentos": 1, "nota": 10.0, "erro": "fronteira TTS offline"},
+    {"id": "qualidade-ausente", "modo": "geracao", "respostas": [{"publish_ready": {"noul": 1.0}, "needs_rewrite": {"noul": 0.0}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "resultado-ausente", "modo": "geracao", "respostas": [null], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "resultado-vazio", "modo": "geracao", "respostas": [{}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "qualidade-sem-nota", "modo": "geracao", "respostas": [{"qualidade": {}, "publish_ready": {"noul": 1.0}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "qualidade-booleana", "modo": "geracao", "respostas": [{"qualidade": {"score": true}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "qualidade-nao-finita", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": "Infinity"}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "score-fora-da-escala", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 99}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "noul-fora-da-escala", "modo": "geracao", "respostas": [{"qualidade": {"type": "noul", "noul": 1.1}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "resposta-lista", "modo": "geracao", "respostas": [[9]], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "json-invalido", "modo": "geracao", "resposta_arquivo": "resposta-invalida.txt", "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "probabilidade-invalida", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 9}, "publish_ready": {"noul": "talvez"}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
+    {"id": "limite-tentativas", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 6}}, {"qualidade": {"type": "score", "score": 6}}, {"qualidade": {"type": "score", "score": 6}}], "atinge_tts": false, "julgamentos": 3, "nota": 6.7, "erro": "apos 3 tentativas"},
+    {"id": "recibo-ausente", "modo": "recibo", "recibo": null, "atinge_tts": false, "julgamentos": 0, "erro": "TYPESAFE_API_KEY ausente"},
+    {"id": "veto-apesar-nota-alta", "modo": "recibo", "recibo": {"nota": 9.0, "corte": 8, "aprovado": false, "tentativa": 1}, "vincular": "jev", "atinge_tts": false, "julgamentos": 0, "erro": "roteiro reprovado pelo Jev"},
+    {"id": "resultado-simulado", "modo": "recibo", "recibo": {"nota": 9.0, "corte": 8, "aprovado": true, "tentativa": 1}, "vincular": "dry-run", "atinge_tts": false, "julgamentos": 0, "erro": "recibo Jev ausente, invalido ou obsoleto"},
+    {"id": "recibo-sem-vinculo", "modo": "recibo", "recibo": {"nota": 9.0, "corte": 8, "aprovado": true, "tentativa": 1}, "atinge_tts": false, "julgamentos": 0, "erro": "recibo Jev ausente, invalido ou obsoleto"}
+  ]
+}

@@ -1,0 +1,1 @@
+{"answers": {"qualidade": {"score": 9},
