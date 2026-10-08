@@ -20,7 +20,7 @@ brasileiro (perfil `en_folclore`, spec em `docs/spec-ingles-folclore.md`).
 | `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
 | `src/dramamuse/pipeline.py`, `llm.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline |
-| `scripts/job_diario.sh` | job do cron (fila `temas.txt`, 1 episódio, agenda 21h BRT) |
+| `scripts/job_diario.sh` | fila PT antiga (`temas.txt`); não é o cron vivo |
 | `scripts/deploy.sh` | leva o checkout de produção para `origin/main` só com pytest verde; rollback automático |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
 | `docs/HANDOFF.md` | estado atual, decisões do Jarvis, próximos passos, runbooks, riscos, perguntas |
@@ -77,14 +77,15 @@ só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de prop�
 - mensagem externa (e-mail, Telegram para terceiros, post, comentário em rede social);
 - mexer no Hermes do PC do Jarvis.
 
-Janela proibida para qualquer coisa na VPS de produção: **20h20–21h10 BRT** (job das 20h30, publicação 21h).
+Janela proibida para qualquer coisa na VPS de produção: **20h20–21h10 BRT** (job das 20h30; ele só gera, a publicação é passo separado com o sim do Jarvis).
 
 ## VPS (só leitura sem ok)
 
 - Host `69.62.93.146` (root). Produção **hoje** (migração feita em 25/09/2026 ~21h30 BRT):
   código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
-  `/projetos/dramaMuse-dados`, cron `30 23 * * *` UTC = 20h30 BRT com
-  `DRAMAMUSE_DADOS=/projetos/dramaMuse-dados`, publica PT às 21h com `--verificar` antes do Buffer.
+  `/projetos/dramaMuse-dados`, cron `30 23 * * *` UTC = 20:30 BRT:
+  `/root/hermes-work/dramamuse-job-2030-en.sh`. Não é `scripts/job_diario.sh`.
+  Só gera + `--verificar` (sem `--publicar`, sem Buffer); publicar exige um sim novo do Jarvis.
 - Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
   `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
 - Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.

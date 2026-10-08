@@ -1,7 +1,7 @@
 #!/bin/sh
 # Job de check da S01 a partir do segundo cerebro.
 # Nao publica. Nao gera S01E11 de novo. Nao gera arquivo nao-produzido.
-# Nao substitui o cron de producao (30 23 * * * .../dramaMuse-prod/scripts/job_diario.sh).
+# Nao substitui o cron das 20:30 (/root/hermes-work/dramamuse-job-2030-en.sh).
 #
 # Cron pretendido, SO depois deste branch estar no main e o check ser o codigo
 # que a VPS realmente roda. Nao instalar antes disso:
