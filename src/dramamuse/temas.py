@@ -100,11 +100,13 @@ def combinar(respostas: dict) -> tuple[float, list[str]]:
 
 
 def jev_offline(dry_run: bool = False) -> bool:
-    """Dry-run / DRAMAMUSE_EN_DRY: nunca gasta HTTP do Jev."""
-    if dry_run:
-        return True
+    """Simula so com dry_run explicito; flag conflitante ou invalida recusa."""
     flag = (os.getenv("DRAMAMUSE_EN_DRY") or "").strip().lower()
-    return flag in ("1", "true", "yes", "on")
+    if flag not in {"", "0", "false", "no", "off", "1", "true", "yes", "on"}:
+        raise RuntimeError("DRAMAMUSE_EN_DRY invalido; execucao recusada")
+    if flag in {"1", "true", "yes", "on"} and not dry_run:
+        raise RuntimeError("DRAMAMUSE_EN_DRY exige dry_run=True; execucao real recusada")
+    return bool(dry_run)
 
 
 def _perguntas() -> dict:
@@ -400,7 +402,7 @@ def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
     """Julga o roteiro pronto com state estruturado EN. Sem chave nao passa.
 
     Aceita o dict do roteiro, um state ja montado, ou string (legado).
-    Dry-run / DRAMAMUSE_EN_DRY nao chama a rede.
+    So dry_run explicito simula sem rede; DRAMAMUSE_EN_DRY nao ativa simulacao.
     """
     if jev_offline(dry_run):
         return 9.0, "dry-run: Jev skipped"

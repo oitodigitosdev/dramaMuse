@@ -130,7 +130,7 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
     Sem nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa).
-    Dry-run / DRAMAMUSE_EN_DRY nao chama a rede.
+    So dry_run explicito simula sem rede; a entrada recusa flag conflitante/invalida.
     """
     from . import temas
 
@@ -289,6 +289,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
                reaproveitar: bool = False, prep=None) -> dict:
+    from . import temas
+
+    temas.jev_offline(dry_run)
     ct = perfil_ativo()
     if reaproveitar and ct.tomadas:
         raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
@@ -316,8 +319,6 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     def gravar() -> None:
         with open(roteiro_path, "w", encoding="utf-8") as f:
             json.dump(roteiro, f, ensure_ascii=False, indent=2)
-
-    from . import temas
 
     estado_jev = {"n": 0}
 
@@ -493,6 +494,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                limite: int | None = None, reaproveitar: bool = False) -> list[dict]:
+    from . import temas
+
+    temas.jev_offline(dry_run)
     from .utils import ler_temas
 
     prep = None
