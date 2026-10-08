@@ -4,6 +4,24 @@ O slot das 20:30 BRT na VPS é `/root/hermes-work/dramamuse-job-2030-en.sh`.
 Não aponte esse horário para `scripts/job_diario.sh` e não edite o crontab vivo.
 Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e confere com `--verificar`; não toca Buffer nem cria `publicacao.json`. Publicar é passo separado, à mão, depois do "pode ir para o ar" do Jarvis (o vídeo EN passa por auditoria em PT antes). Desde o PR #26 (2026-10-08) `--publicar` não gera: publica só a pasta `--episodio` já verificada; sem `--agendar`, agenda às 18:00 BRT nas 3 redes (PR #48).
 
+## Referência versionada do wrapper
+
+`scripts/dramamuse-job-2030-en.sh` é a referência do job das 20:30 BRT no repo,
+com modo executável. O cron continua usando a cópia viva em
+`/root/hermes-work/dramamuse-job-2030-en.sh`. Atualizar o repo ou executar
+`scripts/deploy.sh` não instala esse wrapper.
+
+A instalação é manual, apenas com autorização do Jarvis, fora da janela
+20h20–21h10 BRT e sem job em execução. Compare a referência revisada com o vivo,
+guarde uma cópia para rollback e instale com modo 755 no mesmo caminho vivo.
+Não altere o crontab. Para rollback, restaure a cópia guardada nesse caminho,
+também apenas com autorização. Não execute o wrapper para testar em dados reais.
+
+`tests/test_wrapper_2030.py` confere geração sem publicação, lock compartilhado
+em `/tmp/dramamuse.lock`, recusa de perfil diferente de `en_folclore`, saídas
+`JA_PUBLICADO`/`JA_GERADO`/`PULADO`, exportação de `DRAMAMUSE_CAPA` e sintaxe
+com `sh -n`. Os testes usam fixtures isoladas, sem APIs ou dados de produção.
+
 O checkout de produção continua `/projetos/dramaMuse-prod` (commit de `origin/main`
 que passou no pytest). Os dados que um job lê e escreve moram fora de qualquer
 checkout, em `/projetos/dramaMuse-dados`:
