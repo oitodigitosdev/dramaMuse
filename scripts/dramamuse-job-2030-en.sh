@@ -1,0 +1,196 @@
+#!/bin/sh
+# Job das 20:30 BRT (30 23 UTC).
+# Gera o unico episodio que o segundo cerebro marca como proximo, no perfil
+# en_folclore (voz Gemini quando GEMINI_API_KEY existe) e confere o video com
+# dramamuse --verificar. SO GERA: nao chama --publicar, nao toca Buffer, nao cria
+# publicacao.json. Publicar e passo separado e manual: o primeiro "pode ir para o
+# ar" de cada episodio e do Jarvis, depois da auditoria em PT do video EN.
+# (Ate 2026-10-06 este job publicava com --publicar --agendar 21:00 BRT.)
+# Nao le temas.txt. Nao gera nao-produzido, avaliacao ou na fila (E10/E11).
+# Nao regera um id que ja tenha publicacao.json (JA_PUBLICADO) nem um id ja gerado
+# e aprovado no --verificar que aguarda o sim do Jarvis (JA_GERADO): nao gasta de
+# novo nem sobrescreve o short.mp4 em auditoria. Para regerar, mova a pasta.
+# Exit != 0 do dramamuse ou do --verificar sai com o mesmo codigo e linha FALHA.
+# DRAMAMUSE_EN_DRY=1 imprime o seletor e sai: sem LLM, imagem, TTS ou Buffer.
+set -eu
+APP=/projetos/dramaMuse-prod
+DADOS="${DRAMAMUSE_DADOS:-/projetos/dramaMuse-dados}"
+export DRAMAMUSE_DADOS="$DADOS"
+export DRAMAMUSE_PERFIL="${DRAMAMUSE_PERFIL:-en_folclore}"
+export DRAMAMUSE_TEMPORADA="${DRAMAMUSE_TEMPORADA:-/root/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/s01}"
+# Capa automatica (PR #51, aprovada pelo Jarvis 2026-10-08 13:57 BRT): a geracao emenda a capa
+# nos ultimos 0,4 s do short.mp4 e grava capa.json; vale a partir do E14 (E13 ja agendado, intocado).
+export DRAMAMUSE_CAPA="${DRAMAMUSE_CAPA:-1}"
+
+if [ "$DRAMAMUSE_PERFIL" != "en_folclore" ]; then
+    echo "$(date -Is) FALHA: DRAMAMUSE_PERFIL=$DRAMAMUSE_PERFIL; este job so roda en_folclore e nao usa temas.txt"
+    exit 1
+fi
+
+PY="$APP/.venv/bin/python"
+DRAMAMUSE="$APP/.venv/bin/dramamuse"
+cd "$DADOS"
+
+exec 9>/tmp/dramamuse.lock
+if ! flock -w 900 9; then
+    echo "$(date -Is) FALHA: deploy segurou o lock por 15 min; job nao rodou"
+    exit 1
+fi
+echo "$(date -Is) capa automatica: DRAMAMUSE_CAPA=$DRAMAMUSE_CAPA"
+
+SEL=$("$PY" - << 'PY'
+import glob
+import json
+import os
+import sys
+
+from dramamuse.utils import carregar_dotenv
+
+carregar_dotenv()
+from dramamuse.contrato import perfil_ativo
+from dramamuse.temporada import Recusa, preparar_geracao
+from dramamuse import tts_gemini
+
+ct = perfil_ativo()
+if ct.nome != "en_folclore" or not ct.tomadas:
+    sys.stderr.write(f"perfil ativo {ct.nome!r} nao e en_folclore\n")
+    sys.exit(1)
+try:
+    prep = preparar_geracao()
+except Recusa as exc:
+    texto = str(exc)
+    # Nada proximo e episodio no ar: nao mexe. Ilegivel e pulo bloqueado
+    # continuam recusa (exit 1). Nao gera, nao publica.
+    if "nenhum arquivo com status proximo" in texto:
+        from dramamuse.temporada import ler_temporada
+        no_ar = [e for e in ler_temporada() if e.classe in ("no_ar", "agendado")]
+        if no_ar:
+            partes = " ".join(f"{e.id}=no_ar" for e in no_ar)
+            sys.stdout.write(
+                f"PULADO {partes} NADA_A_GERAR no ar nao e escolhido, nao gera, nao publica\n"
+            )
+            sys.exit(0)
+    sys.stderr.write(f"recusa: {exc}\n")
+    sys.exit(1)
+ep = prep.episodio
+if ep.id == "s01e11" or ep.classe != "proximo":
+    sys.stderr.write(f"recuso {ep.id} classe {ep.classe}\n")
+    sys.exit(1)
+if prep.anterior.classe == "nao_produzido":
+    sys.stderr.write(f"recuso {ep.id}: anterior {prep.anterior.id} e lacuna\n")
+    sys.exit(1)
+gemini = "gemini" if tts_gemini.disponivel() else "edge-fallback"
+gerado = None
+for recibo in glob.glob(os.path.join("out", "*", "temporada.json")):
+    pasta = os.path.dirname(recibo)
+    try:
+        data = json.load(open(recibo, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        continue
+    if data.get("id") != ep.id:
+        continue
+    pub = os.path.join(pasta, "publicacao.json")
+    if not os.path.isfile(pub):
+        try:
+            ver = json.load(open(os.path.join(pasta, "verificacao.json"), encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            ver = {}
+        if ver.get("ok") and os.path.isfile(os.path.join(pasta, "short.mp4")):
+            gerado = pasta
+        continue
+    try:
+        posts = json.load(open(pub, encoding="utf-8")).get("posts") or {}
+    except (OSError, json.JSONDecodeError):
+        posts = {}
+    if posts:
+        sys.stdout.write(f"JA_PUBLICADO {ep.id} {pasta}\n")
+        sys.exit(0)
+if gerado:
+    sys.stdout.write(f"JA_GERADO {ep.id} {gerado}\n")
+    sys.exit(0)
+sys.stdout.write(
+    f"SELECIONADO {ep.id} {ep.classe} "
+    f"anterior={prep.anterior.id}:{prep.anterior.classe} "
+    f"perfil={ct.nome} voz={gemini}\n"
+)
+PY
+)
+
+echo "$(date -Is) $SEL"
+case "$SEL" in
+    JA_PUBLICADO\ *)
+        echo "$(date -Is) nada a publicar; esse episodio ja tem publicacao.json"
+        exit 0
+        ;;
+    JA_GERADO\ *)
+        echo "$(date -Is) nada a gerar: ja gerado e verificado; publicacao aguarda o pode ir do Jarvis"
+        exit 0
+        ;;
+    PULADO\ *)
+        echo "$(date -Is) nada a gerar: no ar foi pulado; sem geracao, sem imagem, sem TTS, sem Buffer"
+        exit 0
+        ;;
+    SELECIONADO\ *)
+        ;;
+    *)
+        echo "$(date -Is) FALHA: seletor nao devolveu episodio"
+        exit 1
+        ;;
+esac
+
+if [ "${DRAMAMUSE_EN_DRY:-}" = "1" ]; then
+    echo "$(date -Is) dry-run: sem geracao, sem imagem, sem TTS, sem Buffer"
+    exit 0
+fi
+
+EP=$(echo "$SEL" | cut -d' ' -f2)
+echo "$(date -Is) gerando episodio EN $EP (so gera: sem --publicar, sem Buffer)"
+# Arquivo inexistente de proposito: o perfil EN nao le a fila. Se o perfil
+# cair para PT, o open falha em vez de consumir temas.txt.
+set +e
+"$DRAMAMUSE" --temas "$DADOS/temas-en-nao-usar.txt" --out out --limite 1
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    echo "$(date -Is) FALHA: geracao EN $EP saiu com codigo $rc (motivo nas linhas acima); nada publicado"
+    exit "$rc"
+fi
+
+PASTA=$("$PY" - "$EP" << 'PY'
+import glob
+import json
+import os
+import sys
+
+melhor = None
+for recibo in glob.glob(os.path.join("out", "*", "temporada.json")):
+    try:
+        data = json.load(open(recibo, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        continue
+    pasta = os.path.dirname(recibo)
+    if data.get("id") != sys.argv[1] or not os.path.isfile(os.path.join(pasta, "short.mp4")):
+        continue
+    if melhor is None or os.path.getmtime(recibo) > os.path.getmtime(melhor):
+        melhor = recibo
+print(os.path.dirname(melhor) if melhor else "")
+PY
+)
+if [ -z "$PASTA" ]; then
+    echo "$(date -Is) FALHA: geracao EN $EP terminou sem out/*/temporada.json + short.mp4"
+    exit 1
+fi
+
+set +e
+"$DRAMAMUSE" --verificar "$PASTA"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    echo "$(date -Is) FALHA: --verificar reprovou $DADOS/$PASTA (codigo $rc); nao vai ao ar"
+    exit "$rc"
+fi
+if [ -e "$PASTA/publicacao.json" ]; then
+    echo "$(date -Is) FALHA: $DADOS/$PASTA/publicacao.json existe; este job so gera"
+    exit 1
+fi
+echo "$(date -Is) episodio EN $EP gerado e verificado em $DADOS/$PASTA/short.mp4; publicacao aguarda pode ir do Jarvis (auditoria PT antes)"
