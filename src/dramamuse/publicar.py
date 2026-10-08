@@ -102,8 +102,33 @@ def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[
 
 
 def texto_do_post(meta: dict) -> str:
+    """Legenda: descricao, linha de credito da trilha (CC-BY exige atribuicao) e hashtags."""
     tags = " ".join(meta.get("hashtags", []))
-    return f"{meta.get('descricao', '').strip()}\n\n{tags}".strip()
+    credito = str(meta.get("credito") or "").strip()
+    if credito and not credito.startswith("🎵"):
+        credito = f"🎵 {credito}"
+    partes = [meta.get("descricao", "").strip(), credito, tags]
+    return "\n\n".join(p for p in partes if p)
+
+
+def credito_do_episodio(pasta: str) -> str | None:
+    """Linha "🎵 Faixa — Autor (fonte)": do manifesto (o que o --verificar exige no
+    post.md) ou, em episodio antigo, a linha 🎵 do post.md."""
+    try:
+        with open(os.path.join(pasta, "manifesto.json"), encoding="utf-8") as f:
+            cred = (json.load(f) or {}).get("credito")
+    except (OSError, ValueError):
+        cred = None
+    if cred:
+        return f"🎵 {cred.strip()}"
+    try:
+        with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
+            for linha in f:
+                if linha.strip().startswith("🎵"):
+                    return linha.strip()
+    except OSError:
+        pass
+    return None
 
 
 def metadata_para(servico: str, meta: dict) -> dict:
@@ -258,6 +283,9 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
             print(f"Buffer[{servico}] ja publicado: post {posts[servico]['id']}")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         meta = json.load(f).get("metadados", {})
+    credito = credito_do_episodio(pasta)
+    if credito:
+        meta = {**meta, "credito": credito}
     pendentes = [s for s in servicos if s not in posts]
     url = video_url or (subir_video(os.path.join(pasta, "short.mp4")) if pendentes else None)
     falhas = []
