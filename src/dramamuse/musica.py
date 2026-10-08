@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import requests
 
-from .utils import verificar_http
+from .utils import executar_http, verificar_http
 
 EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 PREFERIDAS = ("dark", "horror", "terror", "ambient", "suspense", "sombria", "misterio", "ghost", "night", "bump", "crypt", "haunt", "eerie", "noite", "fear", "dread")
@@ -140,7 +140,7 @@ def _catalogo(pasta: str) -> list[dict]:
             time.time() - os.path.getmtime(cache) < DIAS_CACHE_CATALOGO * 86400:
         with open(cache, encoding="utf-8") as f:
             return json.load(f)
-    r = requests.get(CATALOGO_URL, timeout=60)
+    r = executar_http(requests.get, CATALOGO_URL, timeout=60)
     verificar_http(r)
     dados = r.json()
     with open(cache, "w", encoding="utf-8") as f:
@@ -170,7 +170,7 @@ def _baixar_faixa(peca: dict, pasta: str) -> str | None:
     destino = os.path.join(pasta, _arquivo_de(peca))
     if os.path.exists(destino):
         return None
-    r = requests.get(MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300)
+    r = executar_http(requests.get, MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300)
     verificar_http(r)
     with open(destino, "wb") as f:
         for bloco in r.iter_content(65536):

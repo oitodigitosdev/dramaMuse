@@ -14,7 +14,7 @@ import os
 
 import requests
 
-from .utils import redigir, verificar_http
+from .utils import executar_http, redigir, verificar_http
 
 BASE_PADRAO = "https://generativelanguage.googleapis.com"
 MODELO_PADRAO = "gemini-3.8-flash-tts"
@@ -53,7 +53,7 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
         "generation_config": {"speech_config": [
             {"voice": _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)}]},
     }
-    r = requests.post(
+    r = executar_http(requests.post,
         f"{_ambiente('GEMINI_TTS_BASE', BASE_PADRAO).rstrip('/')}/v1beta/interactions",
         headers={"x-goog-api-key": chave(), "Content-Type": "application/json"},
         json=corpo,

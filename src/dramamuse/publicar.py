@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .utils import redigir, verificar_http
+from .utils import executar_http, redigir, verificar_http
 
 API_BUFFER = "https://api.buffer.com"
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
@@ -44,7 +44,7 @@ def proximo_horario_padrao(agora: datetime | None = None) -> str:
 
 
 def _graphql(token: str, query: str, variaveis: dict | None = None) -> dict:
-    r = requests.post(API_BUFFER,
+    r = executar_http(requests.post, API_BUFFER,
                       headers={"Authorization": f"Bearer {token}",
                                "Content-Type": "application/json"},
                       json={"query": query, "variables": variaveis or {}},
@@ -235,7 +235,7 @@ def subir_video(caminho: str) -> str:
     ts = int(time.time())
     assinatura = hashlib.sha1(f"timestamp={ts}{segredo}".encode()).hexdigest()
     with open(caminho, "rb") as f:
-        r = requests.post(f"https://api.cloudinary.com/v1_1/{cloud}/video/upload",
+        r = executar_http(requests.post, f"https://api.cloudinary.com/v1_1/{cloud}/video/upload",
                           files={"file": f},
                           data={"api_key": chave, "timestamp": ts,
                                 "signature": assinatura},
