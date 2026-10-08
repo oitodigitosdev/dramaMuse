@@ -195,10 +195,12 @@ def test_episodio_en_de_75s_com_17_tomadas_e_14_imagens_aprovado(copia_en, monke
 def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
     for mp3 in glob.glob(os.path.join(copia_en, "fala-*.mp3")):
         os.remove(mp3)
-    assert verificar(copia_en)["motivos"] == []
+    assert verificar(copia_en)["motivos"] == [
+        "primeira_fala: nao medido; sem fala-01 nem narracao.mp3 (esperado ate 0.35s)"]
     _manifesto(copia_en, duracoes_cenas=[])
     assert verificar(copia_en)["motivos"] == [
-        "arquivos: 0 duracoes de cena, 7 cenas (esperado uma duracao de fala por cena)"]
+        "arquivos: nao medido; 0 duracoes de cena, 7 cenas (esperado uma duracao de fala por cena)",
+        "primeira_fala: nao medido; sem fala-01 nem narracao.mp3 (esperado ate 0.35s)"]
 
 
 def test_episodio_en_de_58s_reprova(tmp_path):

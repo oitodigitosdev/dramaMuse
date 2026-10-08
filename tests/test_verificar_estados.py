@@ -1,0 +1,203 @@
+import json
+from dataclasses import asdict
+
+import pytest
+from PIL import Image
+
+from dramamuse import subs, verificar
+from dramamuse.contrato import Checagem, EN_FOLCLORE
+
+
+@pytest.fixture
+def episodio(tmp_path, monkeypatch):
+    roteiro = {"cenas": [{"fala": " ".join(["word"] * 18)} for _ in range(6)],
+               "metadados": {"titulo_post": "Fixture offline"}}
+    manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
+                 "trilha": "fixture.mp3", "credito": "Credito fixture",
+                 "duracoes_cenas": [12.5] * 6,
+                 "tomadas": [{"imagem": f"imagem-{i % 12 + 1:02d}.png", "duracao_s": 75 / 18,
+                              "movimento": ["zoom_in", "pan_left", "zoom_out", "pan_up",
+                                            "hold_drift"][i % 5]}
+                             for i in range(18)]}
+    for nome, dados in (("roteiro.json", roteiro), ("manifesto.json", manifesto)):
+        (tmp_path / nome).write_text(json.dumps(dados), encoding="utf-8")
+    for i in range(12):
+        Image.new("RGB", (2, 2), (i, 20, 30)).save(tmp_path / f"imagem-{i + 1:02d}.png")
+    (tmp_path / "short.mp4").write_bytes(b"fixture sem video real")
+    (tmp_path / "narracao.mp3").write_bytes(b"fixture sem audio real")
+    (tmp_path / "post.md").write_text("Credito fixture", encoding="utf-8")
+    (tmp_path / "legendas.srt").write_text(
+        "1\n00:00:00,000 --> 00:01:15,000\nword\n", encoding="utf-8")
+    subs.escrever_ass([{"inicio": 0.0, "fim": 75.0,
+                        "palavras": [{"word": "word", "start_ms": 0, "end_ms": 75000}]}],
+                      str(tmp_path / "legendas.ass"))
+    monkeypatch.setattr(verificar, "_ffprobe", lambda _: {
+        "streams": [{"codec_type": "video", "codec_name": "h264", "width": 1080,
+                     "height": 1920, "r_frame_rate": "30/1"},
+                    {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000"}],
+        "format": {"duration": "75"}})
+    monkeypatch.setattr(verificar, "_moov_antes_de_mdat", lambda _: True)
+    monkeypatch.setattr(verificar, "_lufs", lambda _: -14.0)
+    monkeypatch.setattr(verificar, "_pausas_mudas", lambda *_: 0)
+    monkeypatch.setattr(verificar, "_inicio_da_fala", lambda _: 0.0)
+    monkeypatch.setattr(verificar, "_quadro", lambda *_: Image.new("RGB", (100, 100), "yellow"))
+    return tmp_path
+
+
+def test_app_sem_primeira_fala_nao_aprova(episodio):
+    (episodio / "narracao.mp3").unlink()
+    rel = verificar.verificar(str(episodio))
+    print("verificar sem audio inicial:", rel["ok"], rel["motivos"])
+    assert rel["ok"] is False
+    check = next(c for c in rel["checagens"] if c["nome"] == "primeira_fala")
+    assert check["ok"] is False
+    assert check["estado"] == "NOT_MEASURED"
+    assert any("primeira_fala" in m and "nao medido" in m for m in rel["motivos"])
+    gravado = json.loads((episodio / "verificacao.json").read_text(encoding="utf-8"))
+    assert gravado["ok"] is False
+    assert gravado["checagens"] == rel["checagens"]
+    assert (episodio / "prova.jpg").is_file()
+
+
+def test_app_com_evidencia_aprova_e_preserva_json(episodio):
+    rel = verificar.verificar(str(episodio))
+    assert rel["ok"] is True
+    assert rel["motivos"] == []
+    assert all(c["estado"] == "PASS" for c in rel["checagens"])
+    assert all({"nome", "ok", "valor", "esperado"} <= c.keys() for c in rel["checagens"])
+    assert rel["short_sha256"] == verificar.sha256_arquivo(str(episodio / "short.mp4"))
+
+
+def test_estado_obrigatorio_nao_medido_nao_pode_ter_ok():
+    c = Checagem("teste", True, "sem evidencia", "medido", estado="NOT_MEASURED")
+    assert c.ok is False
+    assert "nao medido" in c.motivo
+    assert asdict(Checagem("teste", True, "1", "1"))["estado"] == "PASS"
+    assert asdict(Checagem("teste", False, "0", "1"))["estado"] == "FAIL"
+
+
+@pytest.mark.parametrize("manifesto", [{}, {"provedor_tts": "dry"}])
+def test_primeira_fala_ausente_ou_sintetica_reprova(tmp_path, manifesto):
+    c = verificar._checar_primeira_fala(str(tmp_path), manifesto)
+    assert c.ok is False
+    assert c.estado == "NOT_MEASURED"
+
+
+def test_tomadas_vazias_nao_aprovam_por_listas_vazias(tmp_path):
+    checks = verificar._checar_tomadas(EN_FOLCLORE, str(tmp_path), {})
+    for nome in ("tomadas_imagens", "imagem_movimento", "tomada_duracao", "tomada_media", "movimentos"):
+        c = next(c for c in checks if c.nome == nome)
+        assert c.ok is False, nome
+        assert c.estado == "NOT_MEASURED", nome
+
+
+@pytest.mark.parametrize("eventos", [[(1.0, 1.0, "word")], [(2.0, 1.0, "word")]])
+def test_evento_legenda_sem_duracao_reprova(monkeypatch, eventos):
+    monkeypatch.setattr(verificar, "_quadro", lambda *_: Image.new("RGB", (100, 100), "yellow"))
+    c = verificar._checar_legendas("fixture.mp4", eventos)
+    assert c.ok is False
+    assert c.estado == "FAIL"
+    assert "duracao" in c.valor
+
+
+def test_sem_eventos_legenda_nao_medido():
+    c = verificar._checar_legendas("fixture.mp4", [])
+    assert c.ok is False
+    assert c.estado == "NOT_MEASURED"
+
+
+@pytest.mark.parametrize("fim", ["0:00:00.00", "invalido"])
+def test_gancho_sem_duracao_valida_reprova(tmp_path, fim):
+    (tmp_path / "legendas.ass").write_text(
+        f"Dialogue: 1,0:00:00.00,{fim},Gancho,HOOK\n", encoding="utf-8")
+    assert verificar._checar_gancho(str(tmp_path), "HOOK").ok is False
+
+
+@pytest.mark.parametrize("texto", [r"word\q", r"{\kf}word", r"{\kf10word", "word\\"])
+def test_app_escape_ass_invalido_reprova(episodio, texto):
+    (episodio / "legendas.ass").write_text(
+        f"Dialogue: 0,0:00:00.00,0:01:15.00,TikTok,{texto}\n", encoding="utf-8")
+    rel = verificar.verificar(str(episodio))
+    assert rel["ok"] is False
+    assert any("ASS" in m and "invalido" in m for m in rel["motivos"])
+
+
+def test_credito_sem_informacao_nao_aprova(tmp_path):
+    (tmp_path / "post.md").write_text("post sem credito", encoding="utf-8")
+    c = verificar._checar_credito(str(tmp_path), {"trilha": "fixture.mp3"}, True)
+    assert c.ok is False
+    assert c.estado == "NOT_MEASURED"
+
+
+def test_credito_explicitamente_dispensado_nao_bloqueia(tmp_path):
+    (tmp_path / "post.md").write_text("post", encoding="utf-8")
+    c = verificar._checar_credito(str(tmp_path), {"trilha": "fixture.mp3", "credito": None}, True)
+    assert c.ok is True
+    assert c.estado == "NOT_MEASURED"
+    assert c.obrigatoria is False
+
+
+def test_brilho_informativo_nao_medido_nao_bloqueia(monkeypatch):
+    def falhar(*_):
+        raise OSError("fixture indisponivel")
+    monkeypatch.setattr(verificar, "_quadro", falhar)
+    c = verificar._checar_brilho_frame0("fixture.mp4")
+    assert c.ok is True
+    assert c.estado == "NOT_MEASURED"
+    assert c.obrigatoria is False
+
+
+def test_primeira_fala_falha_de_medicao_reprova(episodio, monkeypatch):
+    def falhar(*_):
+        raise OSError("fixture indisponivel")
+    monkeypatch.setattr(verificar, "_inicio_da_fala", falhar)
+    rel = verificar.verificar(str(episodio))
+    assert rel["ok"] is False
+    assert any("primeira_fala: nao medido" in m and "OSError" in m for m in rel["motivos"])
+
+
+@pytest.mark.parametrize("arquivo", ["legendas.srt", "legendas.ass"])
+def test_app_legendas_sem_eventos_nao_medido(episodio, arquivo):
+    (episodio / arquivo).write_text("", encoding="utf-8")
+    rel = verificar.verificar(str(episodio))
+    assert rel["ok"] is False
+    nomes = ("legendas_queimadas", "fim_legenda") if arquivo.endswith("srt") else ("legendas_ass",)
+    for nome in nomes:
+        c = next(c for c in rel["checagens"] if c["nome"] == nome)
+        assert c["ok"] is False and c["estado"] == "NOT_MEASURED"
+
+
+@pytest.mark.parametrize("texto", [r"{\kf10}word\N{\kf20}word", r"word\nword\hword"])
+def test_ass_escapes_do_produtor_validos_aprovam(episodio, texto):
+    (episodio / "legendas.ass").write_text(
+        f"Dialogue: 0,0:00:00.00,0:01:15.00,TikTok,{texto}\n", encoding="utf-8")
+    assert verificar.verificar(str(episodio))["ok"] is True
+
+
+def test_ass_evento_zero_reprova_no_app(episodio):
+    (episodio / "legendas.ass").write_text(
+        "Dialogue: 0,0:00:00.00,0:00:00.00,TikTok,word\n", encoding="utf-8")
+    rel = verificar.verificar(str(episodio))
+    assert rel["ok"] is False
+    assert any("ASS invalido: duracao" in m for m in rel["motivos"])
+
+
+def test_evento_zero_fora_da_amostra_tambem_reprova():
+    eventos = [(float(i), float(i + 1), "word") for i in range(20)]
+    eventos[1] = (1.0, 1.0, "word")
+    c = verificar._checar_legendas("fixture.mp4", eventos)
+    assert c.ok is False and c.estado == "FAIL"
+
+
+def test_arquivos_e_imagens_vazios_nao_aprovam(tmp_path):
+    (tmp_path / "roteiro.json").write_text(json.dumps({"cenas": []}), encoding="utf-8")
+    (tmp_path / "manifesto.json").write_text(json.dumps({"perfil": "pt_40s"}), encoding="utf-8")
+    rel = verificar.verificar(str(tmp_path))
+    for nome in ("arquivos", "imagens"):
+        c = next(c for c in rel["checagens"] if c["nome"] == nome)
+        assert c["ok"] is False and c["estado"] == "NOT_MEASURED"
+
+
+def test_json_antigo_reconstroi_checagem_sem_campos_novos():
+    c = Checagem(**{"nome": "fixture", "ok": True, "valor": "1", "esperado": "1"})
+    assert c.ok is True and c.estado == "PASS" and c.obrigatoria is True

@@ -88,9 +88,10 @@ def test_verificar_primeira_fala(tmp_path):
     c = verificar._checar_primeira_fala(str(pasta))
     assert not c.ok and c.valor.startswith("0.6")
     dry = verificar._checar_primeira_fala(str(pasta), {"provedor_tts": "dry"})
-    assert dry.ok and "dry-run" in dry.valor  # silencio do dry-run nao e medido
+    assert not dry.ok and dry.estado == "NOT_MEASURED" and "dry-run" in dry.valor
     os.remove(pasta / "fala-01.wav")
-    assert verificar._checar_primeira_fala(str(pasta)).ok  # sem audio: nao medido
+    c = verificar._checar_primeira_fala(str(pasta))
+    assert not c.ok and c.estado == "NOT_MEASURED"
 
 
 def test_verificar_gancho(tmp_path):
