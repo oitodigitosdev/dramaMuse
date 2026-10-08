@@ -20,6 +20,7 @@ EM_ANDAMENTO = "em_andamento"
 PROXIMO = "proximo"
 NAO_PRODUZIDO = "nao_produzido"
 NO_AR = "no_ar"
+AGENDADO = "agendado"
 
 _ARQ = re.compile(r"^s(\d+)e(\d+)\.md$", re.IGNORECASE)
 _STATUS = re.compile(r"^Status:[ \t]*(.*)$", re.MULTILINE)
@@ -61,6 +62,18 @@ _NO_AR_AFIRMATIVO = re.compile(
 )
 
 
+# Agendado no Buffer (pode ir do Jarvis dado, post criado): terminal como no ar,
+# com detalhes livres depois do delimitador ou de para/no/na/em/desde.
+_AGENDADO_AFIRMATIVO = re.compile(
+    r"^(?:agendado|ja agendado|esta agendado|ja esta agendado)"
+    r"(?:\s*(?:[.,;]|$)| (?:para|no|na|em|desde)\b)"
+)
+
+
+def _episodio_agendado(s: str) -> bool:
+    return _AGENDADO_AFIRMATIVO.match(s) is not None
+
+
 def _episodio_no_ar(s: str) -> bool:
     """Declaracao terminal no inicio; nao procura afirmacao dentro de negacao."""
     return _NO_AR_AFIRMATIVO.match(s) is not None
@@ -73,6 +86,8 @@ def classificar_status(status: str) -> str:
     conhecidas. Texto fora da gramatica recusa, nao e interpretado como prosa.
     Espera e nao-produzido vetam proximo. No ar afirmativo e terminal, com
     detalhes livres de publicacao depois do delimitador (ou de `desde`).
+    Agendado afirmativo no inicio tambem e terminal (ja tem post no Buffer):
+    nao gera, nao publica de novo e conta como anterior feito.
     """
     s = "".join(
         c for c in unicodedata.normalize("NFD", status)
@@ -80,6 +95,8 @@ def classificar_status(status: str) -> str:
     ).lower().strip()
     if _episodio_no_ar(s):
         return NO_AR
+    if _episodio_agendado(s):
+        return AGENDADO
     tokens = [t.strip() for t in re.split(r"[.,;]", s) if t.strip()]
     classes: set[str] = set()
     if tokens and tokens[0] in _DECLARACOES:
@@ -158,8 +175,8 @@ def escolher(episodios: list[Episodio]) -> Episodio:
 
     Anterior nao-produzido e lacuna: nao gera e nao pula para um numero maior.
     Se dois arquivos disserem proximo, recusa antes de filtrar anteriores.
-    Em andamento (avaliacao, na fila) nunca e gerado de novo. `no ar` tambem nao:
-    ja foi publicado. Como anterior, conta como feito.
+    Em andamento (avaliacao, na fila) nunca e gerado de novo. `no ar` e `agendado`
+    tambem nao: ja foram publicados/agendados. Como anterior, contam como feito.
     """
     proximos = [e for e in episodios if e.classe == PROXIMO]
     if len(proximos) > 1:
@@ -175,7 +192,7 @@ def escolher(episodios: list[Episodio]) -> Episodio:
             quem = "nao existe" if prev is None else f"{prev.id} esta nao-produzido"
             bloqueados.append(f"{e.id} (anterior {quem})")
             continue
-        if prev.classe not in (FEITO, EM_ANDAMENTO, NO_AR):
+        if prev.classe not in (FEITO, EM_ANDAMENTO, NO_AR, AGENDADO):
             bloqueados.append(
                 f"{e.id} (anterior {prev.id} esta {prev.classe}, ainda nao feito)"
             )
@@ -195,6 +212,10 @@ def pode_gerar(episodio: Episodio) -> None:
     if episodio.classe == NO_AR:
         raise Recusa(
             f"{episodio.id} ja esta no ar; nao gero e nao publico"
+        )
+    if episodio.classe == AGENDADO:
+        raise Recusa(
+            f"{episodio.id} ja esta agendado no Buffer; nao gero e nao publico de novo"
         )
     if episodio.id == "s01e11" or episodio.classe == EM_ANDAMENTO:
         raise Recusa(
