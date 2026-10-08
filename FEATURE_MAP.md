@@ -26,8 +26,8 @@ Flags do lote: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 
 ## Publicação
 
-`--publicar [--canais <subconjunto do perfil>] [--agendar ISO8601 | --rascunho] [--video-url URL]`.
-Antes do Buffer, cada episódio passa pelo `--verificar`; reprovado imprime
+`--publicar --episodio <pasta> [--canais <subconjunto do perfil>] [--agendar ISO8601 | --rascunho] [--video-url URL]`.
+Nao gera: sem `short.mp4` ja na pasta, recusa e nao chama o lote. Antes do Buffer, o episodio passa pelo `--verificar`; reprovado imprime
 `FALHA verificar: <pasta>: <motivos>` e sai com código 1. `publicar.py` também
 recusa sozinho sem `verificacao.json` com `ok=true` e sha256 igual ao do
 `short.mp4` atual. Não há flag para pular.

@@ -223,21 +223,43 @@ def test_troca_de_canal_com_mesmo_video_recusa_sem_publicar_nem_subir(tmp_path, 
     assert json.loads((tmp_path / "publicacao.json").read_text())["posts"]["youtube"]["canal"] == "yt1"
 
 
-def test_cli_sai_com_erro_se_alguma_plataforma_falhar(tmp_path, monkeypatch, capsys):
+def test_publicar_pasta_vazia_nao_chama_o_gerador(tmp_path, monkeypatch):
+    from dramamuse import cli
+
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+
+    def gerador(*a, **k):
+        raise AssertionError("gerador chamado no publicar")
+
+    monkeypatch.setattr(cli, "rodar_lote", gerador)
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar", "--episodio", str(tmp_path)])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code not in (0, None)
+
+
+def test_cli_publicar_episodio_pronto_nao_gera(tmp_path, monkeypatch, capsys):
     from dramamuse import cli, publicar, verificar
 
     monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
     monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
-    monkeypatch.setattr(cli, "rodar_lote", lambda *a, **k: [{"pasta": str(tmp_path)}])
-    monkeypatch.setattr(verificar, "verificar", lambda pasta: {"ok": True})
+
+    def gerador(*a, **k):
+        raise AssertionError("gerador chamado no publicar")
+
+    monkeypatch.setattr(cli, "rodar_lote", gerador)
+    (tmp_path / "short.mp4").write_bytes(b"video")
+    monkeypatch.setattr(verificar, "verificar", lambda pasta: {"ok": True, "motivos": []})
 
     def publica(pasta, **k):
         raise RuntimeError(f"{pasta}: publicacao incompleta (tiktok: Buffer: recusou)")
+
     monkeypatch.setattr(publicar, "publicar_episodio", publica)
-    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar"])
+    monkeypatch.setattr(
+        "sys.argv", ["dramamuse", "--publicar", "--episodio", str(tmp_path)])
     with pytest.raises(SystemExit) as e:
         cli.main()
-    assert e.value.code != 0
+    assert e.value.code not in (0, None)
     assert "FALHA publicar:" in capsys.readouterr().out
 
 
@@ -322,3 +344,27 @@ def test_capa_json_de_outro_video_cai_no_offset_padrao(tmp_path, buffer):
     publicar_episodio(pasta, rascunho=True)
     assert {p["assets"][0]["video"]["metadata"].get("thumbnailOffset") for p in buffer.posts
             if "youtube" not in p["metadata"]} == {1500}
+def test_texto_do_post_leva_credito_da_trilha_entre_descricao_e_hashtags():
+    texto = texto_do_post({**META, "credito": "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"})
+    assert texto == (f"{META['descricao']}\n\n🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)\n\n"
+                     "#terror #mistério #shortsterror")
+    assert "🎵 Faixa — Autor" in texto_do_post({**META, "credito": "Faixa — Autor"})
+    assert "🎵" not in texto_do_post(META)
+
+
+def test_credito_vem_do_manifesto_ou_da_linha_do_post_md(tmp_path):
+    from dramamuse.publicar import credito_do_episodio
+    assert credito_do_episodio(str(tmp_path)) is None
+    (tmp_path / "post.md").write_text("# T\n\ndesc\n\n🎵 Velha — Autor (fonte)\n\n#tag\n", encoding="utf-8")
+    assert credito_do_episodio(str(tmp_path)) == "🎵 Velha — Autor (fonte)"
+    (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
+    assert credito_do_episodio(str(tmp_path)) == "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"
+
+
+def test_publicar_poe_o_credito_na_legenda_das_3_redes(tmp_path, buffer):
+    pasta = _pasta_verificada(tmp_path)
+    (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
+    publicar_episodio(pasta, rascunho=True)
+    assert len(buffer.posts) == 3
+    for p in buffer.posts:
+        assert "\n\n🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)\n\n#terror" in p["text"]
