@@ -120,19 +120,25 @@ def metadata_para(servico: str, meta: dict) -> dict:
     raise ValueError(f"servico sem mapeamento de metadados: {servico}")
 
 
-def _asset_video(servico: str, url: str, meta: dict) -> dict:
+def _asset_video(servico: str, url: str, meta: dict, thumbnail_ms: int | None = None) -> dict:
+    """Capa: o Buffer recusa imagem de capa em video (`thumbnailUrl`); so aceita
+    `thumbnailOffset` (quadro do proprio video), e so no Instagram/TikTok. Com cartela
+    final (`capa.json`), o offset aponta para a capa; sem ela, THUMBNAIL_OFFSET_MS.
+    YouTube: sem campo de capa para Shorts no Buffer."""
     if servico == "youtube":
         return {"video": {"url": url,
                           "metadata": {"title": str(meta.get("titulo_post", ""))[:100]}}}
-    return {"video": {"url": url, "metadata": {"thumbnailOffset": THUMBNAIL_OFFSET_MS}}}
+    return {"video": {"url": url,
+                      "metadata": {"thumbnailOffset": thumbnail_ms or THUMBNAIL_OFFSET_MS}}}
 
 
 def montar_input(servico: str, canal_id: str, meta: dict, video_url: str,
-                 agendar: str | None = None, rascunho: bool = False) -> dict:
+                 agendar: str | None = None, rascunho: bool = False,
+                 thumbnail_ms: int | None = None) -> dict:
     entrada = {
         "text": texto_do_post(meta),
         "channelId": canal_id,
-        "assets": [_asset_video(servico, video_url, meta)],
+        "assets": [_asset_video(servico, video_url, meta, thumbnail_ms)],
         "metadata": {servico: metadata_para(servico, meta)},
         "mode": "customScheduled" if agendar else "addToQueue",
         "schedulingType": "automatic",
@@ -259,13 +265,18 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         meta = json.load(f).get("metadados", {})
     pendentes = [s for s in servicos if s not in posts]
+    from .capa import offset_da_capa
+    capa_ms = offset_da_capa(pasta, sha)
+    if capa_ms and pendentes:
+        print(f"Capa: cartela final em {capa_ms} ms (thumbnailOffset no Instagram/TikTok)")
     url = video_url or (subir_video(os.path.join(pasta, "short.mp4")) if pendentes else None)
     falhas = []
     for servico in pendentes:
         canal = canais[servico]
         try:
             post = criar_post(token, montar_input(servico, canal["id"], meta, url,
-                                                  agendar=agendar, rascunho=rascunho))
+                                                  agendar=agendar, rascunho=rascunho,
+                                                  thumbnail_ms=capa_ms))
         except Exception as e:
             falhas.append(f"{servico}: {e}")
             print(f"FALHA Buffer[{servico}] canal {canal.get('name')} ({canal['id']}): {e}")
