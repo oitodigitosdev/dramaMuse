@@ -23,13 +23,21 @@ ou de duracao toca nas falas. Se o aprovado nao cabe na duracao estimada pela ta
 real da voz, falha antes de LLM, Jev, TTS e imagem.
 
 Duracao estimada (EN): `ct.checar_duracao_estimada` roda antes do Jev e antes do
-TTS. Roteiro do LLM longo demais volta para reescrita sem gastar TTS."""
+TTS. Roteiro do LLM longo demais volta para reescrita sem gastar TTS.
+
+Episodio pronto (verificacao.json ok com o sha do short.mp4 atual, ou
+publicacao.json) nao e sobrescrito: a geracao vai para um staging ao lado e a
+pasta so e trocada no fim, com rename atomico, preservando a versao anterior em
+`<slug>.anterior-<timestamp>`."""
 from __future__ import annotations
 
 import glob
 import json
 import math
 import os
+import shutil
+import tempfile
+import time
 
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import CONTRATO, perfil_ativo
@@ -298,10 +306,63 @@ def _gancho_ass(roteiro: dict, durs: list[float]) -> tuple[str, float] | None:
     return texto, float(durs[0])
 
 
+def _episodio_pronto(pasta: str) -> str | None:
+    """Motivo pelo qual `pasta` ja e um episodio pronto, ou None. Publicado
+    (publicacao.json) ou verificado com o mesmo criterio do publicar
+    (verificacao.json ok e sha256 igual ao do short.mp4 atual)."""
+    if os.path.isfile(os.path.join(pasta, "publicacao.json")):
+        return "publicacao.json"
+    try:
+        from .publicar import exigir_verificacao
+        exigir_verificacao(pasta)
+    except (RuntimeError, OSError, ValueError):
+        return None
+    return "verificacao.json ok"
+
+
+def _nome_livre(caminho: str) -> str:
+    if not os.path.exists(caminho):
+        return caminho
+    n = 2
+    while os.path.exists(f"{caminho}-{n}"):
+        n += 1
+    return f"{caminho}-{n}"
+
+
+def _promover(staging: str, destino: str, pronto: str) -> str:
+    """Troca o episodio pronto pela versao nova do staging, com rename atomico
+    (mesmo filesystem). O anterior vira `<slug>.anterior-<timestamp>`; nunca apaga."""
+    anterior = _nome_livre(f"{destino}.anterior-{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        os.replace(destino, anterior)
+    except OSError as e:
+        raise RuntimeError(f"{destino}: nao consegui preservar a versao anterior "
+                           f"({pronto}) em {anterior}: {e}") from e
+    try:
+        os.replace(staging, destino)
+    except OSError as e:
+        raise RuntimeError(f"{destino}: falha ao promover {staging}: {e}; a versao "
+                           f"anterior esta em {anterior} (nada foi apagado)") from e
+    return anterior
+
+
+def _trazer_do_pronto(destino: str, staging: str) -> None:
+    """Copia para o staging o que o `--reaproveitar` reusa do episodio pronto."""
+    for nome in ("roteiro.json", "manifesto.json"):
+        origem = os.path.join(destino, nome)
+        if os.path.isfile(origem):
+            shutil.copy2(origem, os.path.join(staging, nome))
+    for padrao in ("cena-*.png", "imagem-*.png"):
+        for origem in glob.glob(os.path.join(destino, padrao)):
+            shutil.copy2(origem, os.path.join(staging, os.path.basename(origem)))
+
+
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
                reaproveitar: bool = False, prep=None) -> dict:
+    """Um episodio. Com `out/<slug>` ja pronto, gera em staging e so troca a
+    pasta no fim (rename atomico), preservando a versao anterior."""
     from . import temas
 
     temas.jev_offline(dry_run)
@@ -323,8 +384,46 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         checar_aprovado_cabe(do_cerebro, ct, prep.episodio.id)  # antes de LLM/Jev/TTS/imagem
         continuidade = (continuidade or "") + _bloco_aprovado(do_cerebro)
     slug = slugify(tema)
-    pasta = os.path.join(out_dir, slug)
-    os.makedirs(pasta, exist_ok=True)
+    destino = os.path.join(out_dir, slug)
+    pronto = _episodio_pronto(destino)
+    if pronto is None:
+        os.makedirs(destino, exist_ok=True)
+        return _gerar_episodio(destino, tema, voz=voz, bgm=bgm, dry_run=dry_run,
+                               duracao_max_teste=duracao_max_teste,
+                               reaproveitar=reaproveitar, prep=prep, ct=ct,
+                               do_cerebro=do_cerebro, continuidade=continuidade)
+    # Nao gera em cima do episodio pronto: staging ao lado (mesmo filesystem do
+    # destino), erro descarta o staging e o destino fica intocado.
+    os.makedirs(out_dir, exist_ok=True)
+    staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
+    try:
+        if reaproveitar:
+            _trazer_do_pronto(destino, staging)
+        resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
+                                    duracao_max_teste=duracao_max_teste,
+                                    reaproveitar=reaproveitar, prep=prep, ct=ct,
+                                    do_cerebro=do_cerebro, continuidade=continuidade)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    anterior = _promover(staging, destino, pronto)
+    print(f"Aviso: {destino} ja tinha episodio pronto ({pronto}); a versao anterior "
+          f"ficou em {anterior}")
+    return {**resultado, "pasta": destino,
+            "mp4": os.path.join(destino, os.path.basename(resultado["mp4"])),
+            "srt": os.path.join(destino, os.path.basename(resultado["srt"])),
+            "post": os.path.join(destino, os.path.basename(resultado["post"]))}
+
+
+def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
+                    bgm: str | None = None, dry_run: bool = False,
+                    duracao_max_teste: float | None = None,
+                    reaproveitar: bool = False, prep=None, ct=None,
+                    do_cerebro=None, continuidade: str | None = None) -> dict:
+    """O pipeline de um episodio em `pasta`: o destino, ou o staging do destino."""
+    from . import temas
+
+    slug = slugify(tema)
     roteiro_path = os.path.join(pasta, "roteiro.json")
 
     narracao: dict = {}
