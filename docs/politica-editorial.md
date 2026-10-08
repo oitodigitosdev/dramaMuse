@@ -14,6 +14,7 @@ As garantias são estas.
 
 - A nota mínima do Jev permanece 8, na casa decimal exibida no log. O mapeamento existente de score e o arredondamento não mudam. O corpus inclui score 7,2 de uma escala 0–9, convertido em 8,0; 7,94 exibido como 7,9 reprova e 7,96 exibido como 8,0 passa.
 - Uma resposta precisa conter `qualidade` com valor numérico finito utilizável e dentro da escala informada. Booleanos, resultado ausente, resposta vazia, lista, JSON inválido ou qualidade sem nota bloqueiam o fluxo. Um `publish_ready` alto nunca substitui a nota ausente.
+- A escala de `legend` ou `criteria` vale mesmo sem `type`. Com `score` ausente ou nulo e `noul` preenchido, o tipo inferido é `noul`, com limite 1. Validação e mapeamento usam a mesma inferência.
 - `publish_ready` e `needs_rewrite` são sinais diagnósticos opcionais. Se presentes, precisam conter um `noul` numérico finito em [0, 1]. Sua ausência não inventa aprovação nem impede uma nota válida. Não há novo limiar para esses sinais.
 - O conflito entre `publish_ready=0,99` e `needs_rewrite=0,99` aparece no motivo, mas a nota válida continua decidindo a geração. O controle com nota 10 alcança TTS interceptado. Isso caracteriza a regra atual; não afirma que o conflito seja editorialmente seguro.
 - Um recibo com `aprovado=false` veta o reaproveitamento mesmo com nota 9. Esse é o “veto apesar de nota alta” do corpus. Não é um novo veto calculado a partir dos nouls.

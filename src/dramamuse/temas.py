@@ -388,6 +388,14 @@ def _topo_escala(resposta: dict, niveis: int) -> float | None:
     return None
 
 
+def _escala_nota(resposta: dict, niveis: int) -> tuple[str, float | None]:
+    tipo = str(resposta.get("type") or "").lower()
+    if not tipo and resposta.get("noul") is not None and resposta.get("score") is None:
+        tipo = "noul"
+    topo = _topo_escala(resposta, niveis) if tipo != "noul" else None
+    return tipo, topo
+
+
 def _motivo_curto(resposta: dict, numero: float, topo: float | None) -> str:
     legend = resposta.get("legend") if isinstance(resposta.get("legend"), dict) else {}
     criterios = resposta.get("criteria") if isinstance(resposta.get("criteria"), list) else []
@@ -447,10 +455,7 @@ def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
         if isinstance(choice, str) and choice.strip():
             return 0.0, re.sub(r"\s+", " ", choice).strip()[:160]
         return 0.0, "resposta do Jev sem nota numerica"
-    tipo = str(resposta.get("type") or "").lower()
-    if not tipo and resposta.get("noul") is not None and resposta.get("score") is None:
-        tipo = "noul"
-    topo = _topo_escala(resposta, niveis) if tipo != "noul" else None
+    tipo, topo = _escala_nota(resposta, niveis)
     nota = _projetar_nota(numero, topo, tipo)
     motivo = _motivo_curto(resposta, numero, topo)
     if not motivo:
@@ -488,10 +493,8 @@ def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
         numero = next((n for valor in valores if (n := _como_float(valor)) is not None), None)
         if numero is None or not math.isfinite(numero):
             raise ValueError("qualidade sem nota numerica finita")
-        tipo = str(qualidade.get("type") or "").lower() if isinstance(qualidade, dict) else ""
-        if isinstance(qualidade, dict) and not tipo and "noul" in qualidade and "score" not in qualidade:
-            tipo = "noul"
-        topo = _topo_escala(qualidade, len(CRITERIOS_QUALIDADE_ROTEIRO)) if tipo == "score" else None
+        tipo, topo = (_escala_nota(qualidade, len(CRITERIOS_QUALIDADE_ROTEIRO))
+                      if isinstance(qualidade, dict) else ("", None))
         limite = 1 if tipo == "noul" else topo if topo is not None else 100
         if not math.isfinite(limite) or not 0 <= numero <= limite:
             raise ValueError("qualidade fora da escala")
