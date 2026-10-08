@@ -12,6 +12,8 @@ import random
 import requests
 from PIL import Image
 
+from .utils import verificar_http
+
 W, H = 1080, 1920
 
 
@@ -52,7 +54,7 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
                 "safesearch": "true", "per_page": 5},
         timeout=60,
     )
-    r.raise_for_status()
+    verificar_http(r)
     hits = r.json().get("hits", [])
     if not hits:
         raise RuntimeError("Pixabay sem resultados para o prompt")
@@ -60,7 +62,7 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
     hit = rnd.choice(hits)
     url = hit.get("largeImageURL") or hit.get("webformatURL")
     img = requests.get(url, timeout=120)
-    img.raise_for_status()
+    verificar_http(img)
     tmp = destino + ".pb"
     with open(tmp, "wb") as f:
         f.write(img.content)

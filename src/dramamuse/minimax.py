@@ -7,6 +7,8 @@ import os
 import requests
 from PIL import Image, ImageDraw
 
+from .utils import redigir, verificar_http
+
 W, H = 1080, 1920
 
 
@@ -35,7 +37,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
         _gerar_minimax(prompt, destino, base, model, key)
         return "minimax"
     except Exception as e:
-        print(f"MiniMax falhou ({type(e).__name__}: {str(e)[:120]}), "
+        print(f"MiniMax falhou ({type(e).__name__}: {redigir(str(e))[:120]}), "
               "tentando Pixabay...", flush=True)
         try:
             from . import pixabay
@@ -43,7 +45,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
             return "pixabay"
         except Exception as e2:
             raise RuntimeError(
-                f"MiniMax e Pixabay falharam: {e} / {e2}") from e2
+                redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
 
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str) -> str:
@@ -55,7 +57,7 @@ def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str) -
               "response_format": "url", "n": 1, "prompt_optimizer": True},
         timeout=180,
     )
-    r.raise_for_status()
+    verificar_http(r)
     corpo = r.json()
     url = None
     for caminho in (["images"], ["data", "image_urls"], ["data", "urls"]):
@@ -69,9 +71,9 @@ def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str) -
         except (KeyError, TypeError):
             continue
     if not url:
-        raise RuntimeError(f"Resposta MiniMax sem URL de imagem: {str(corpo)[:300]}")
+        raise RuntimeError(f"Resposta MiniMax sem URL de imagem: {redigir(str(corpo))[:300]}")
     img = requests.get(url, timeout=180)
-    img.raise_for_status()
+    verificar_http(img)
     with open(destino, "wb") as f:
         f.write(img.content)
     return destino

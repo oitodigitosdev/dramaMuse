@@ -1,0 +1,175 @@
+import os
+import traceback
+from urllib.parse import quote, quote_plus
+
+import pytest
+import requests
+
+from dramamuse import minimax, musica, pixabay, publicar, tts_gemini, utils
+
+SEGREDO = "credencial-falsa-r5a-nao-usar"
+
+
+@pytest.fixture(autouse=True)
+def ambiente_isolado(monkeypatch, tmp_path):
+    monkeypatch.setattr(os, "environ", {})
+    monkeypatch.chdir(tmp_path)
+
+    def rede_proibida(*args, **kwargs):
+        raise AssertionError("rede externa proibida")
+
+    monkeypatch.setattr(requests.sessions.Session, "request", rede_proibida)
+
+
+def resposta(corpo=None, status=200, url="https://exemplo.invalid/api"):
+    r = requests.Response()
+    r.status_code = status
+    r.url = url
+    r.json = lambda: corpo
+    return r
+
+
+@pytest.mark.parametrize("origem", ["gemini", "minimax", "buffer_graphql", "buffer_message", "buffer_inesperado"])
+def test_corpo_de_resposta_nao_expoe_chave(monkeypatch, tmp_path, capsys, origem):
+    for nome in ("GEMINI_API_KEY", "MINIMAX_API_KEY", "PIXABAY_API_KEY", "BUFFER_API_KEY"):
+        monkeypatch.setenv(nome, SEGREDO)
+    corpo = {"erro": SEGREDO}
+    if origem == "buffer_graphql":
+        corpo = {"errors": [{"message": SEGREDO}]}
+    elif origem == "buffer_message":
+        corpo = {"data": {"createPost": {"message": SEGREDO}}}
+    elif origem == "buffer_inesperado":
+        corpo = {"data": {"createPost": {"erro": SEGREDO}}}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(corpo))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(status=403))
+    destino = str(tmp_path / "artefato.wav")
+    with pytest.raises(RuntimeError) as erro:
+        if origem == "gemini":
+            tts_gemini.sintetizar("fala ficticia", destino)
+        elif origem == "minimax":
+            minimax.gerar_imagem("imagem ficticia", destino)
+        else:
+            publicar.criar_post(SEGREDO, {})
+    exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert SEGREDO not in str(erro.value)
+    assert SEGREDO not in exibido
+    assert SEGREDO not in capsys.readouterr().out
+    assert "***" in str(erro.value)
+
+
+@pytest.mark.parametrize("origem", ["gemini", "minimax", "pixabay", "buffer", "cloudinary", "musica_catalogo", "musica_download"])
+def test_erro_http_nao_expoe_chave_na_url(monkeypatch, tmp_path, capsys, origem):
+    for nome in ("GEMINI_API_KEY", "MINIMAX_API_KEY", "PIXABAY_API_KEY", "BUFFER_API_KEY",
+                 "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+        monkeypatch.setenv(nome, SEGREDO)
+    r = resposta(status=403, url=f"https://exemplo.invalid/{SEGREDO}?key={SEGREDO}")
+    monkeypatch.setattr(requests, "get", lambda *a, **k: r)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: r)
+    destino = tmp_path / "artefato.mp4"
+    destino.write_bytes(b"fixture offline")
+    with pytest.raises((requests.HTTPError, RuntimeError)) as erro:
+        if origem == "gemini":
+            tts_gemini.sintetizar("fala ficticia", str(destino))
+        elif origem == "minimax":
+            minimax.gerar_imagem("imagem ficticia", str(destino))
+        elif origem == "pixabay":
+            pixabay.buscar_imagem("imagem ficticia", str(destino))
+        elif origem == "buffer":
+            publicar.organizacao(SEGREDO)
+        elif origem == "cloudinary":
+            publicar.subir_video(str(destino))
+        elif origem == "musica_catalogo":
+            musica.garantir(str(tmp_path))
+        else:
+            monkeypatch.setattr(musica, "_catalogo", lambda pasta: [
+                {"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
+            musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1)
+    exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert SEGREDO not in str(erro.value)
+    assert SEGREDO not in exibido
+    assert SEGREDO not in capsys.readouterr().out
+    assert "403" in str(erro.value)
+    assert "***" in str(erro.value)
+
+
+@pytest.mark.parametrize("nome", ["GEMINI_API_KEY", "OUTRO_TOKEN", "OUTRO_SECRET", "BUFFER_ORG", "CLOUDINARY_CLOUD_NAME"])
+def test_redigir_valores_do_ambiente(monkeypatch, nome):
+    monkeypatch.setenv(nome, SEGREDO)
+    assert utils.redigir(f"erro {SEGREDO}; novamente {SEGREDO}") == "erro ***; novamente ***"
+
+
+def test_redigir_variantes_e_sobreposicao(monkeypatch):
+    monkeypatch.setenv("OUTRO_TOKEN", "Bearer falso+com/espaco segredo")
+    monkeypatch.setenv("OUTRO_SECRET", "falso+com/espaco")
+    valor = "falso+com/espaco segredo"
+    for variante in (valor, quote(valor, safe=""), quote_plus(valor)):
+        assert utils.redigir(f"erro {variante}") == "erro ***"
+
+
+@pytest.mark.parametrize("chave", [
+    "sk-" + "a" * 32,
+    "sk-proj-" + "b" * 48,
+    "AIza" + "c" * 35,
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmaWN0aWNpbyJ9.assinatura_falsa",
+])
+def test_redigir_formatos_conhecidos_sem_ambiente(chave):
+    assert utils.redigir(f"chave {chave}") == "chave ***"
+
+
+@pytest.mark.parametrize("texto, esperado", [
+    ("Authorization: Bearer token-falso", "Authorization: Bearer ***"),
+    ("https://exemplo.invalid/?key=falso&pagina=2", "https://exemplo.invalid/?key=***&pagina=2"),
+    ("{'api_key': 'falso', 'erro': 'negado'}", "{'api_key': '***', 'erro': 'negado'}"),
+    ("token=falso secret=outro", "token=*** secret=***"),
+    ("erro 403 sem audio na resposta", "erro 403 sem audio na resposta"),
+])
+def test_redigir_preserva_contexto(texto, esperado):
+    assert utils.redigir(texto) == esperado
+
+
+def test_redigir_ambiente_vazio_e_valores_nao_sensiveis(monkeypatch):
+    monkeypatch.setenv("OUTRO_TOKEN", "")
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    assert utils.redigir("perfil en_folclore") == "perfil en_folclore"
+
+
+def test_redigir_antes_de_truncar_corpo(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta({"erro": "x" * 180 + SEGREDO}))
+    with pytest.raises(RuntimeError) as erro:
+        tts_gemini.sintetizar("fala", str(tmp_path / "fala.wav"))
+    assert "credencial-falsa" not in str(erro.value)
+    assert "***" in str(erro.value)
+
+
+@pytest.mark.parametrize("origem", ["minimax", "pixabay"])
+def test_download_de_imagem_nao_expoe_chave(monkeypatch, tmp_path, origem):
+    monkeypatch.setenv("MINIMAX_API_KEY", SEGREDO)
+    monkeypatch.setenv("PIXABAY_API_KEY", SEGREDO)
+    url = f"https://exemplo.invalid/imagem?token={SEGREDO}"
+    falha = resposta(status=403, url=url)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta({"images": [url]}))
+
+    def get(url_pedido, **kwargs):
+        if url_pedido == "https://pixabay.com/api/":
+            return resposta({"hits": [{"largeImageURL": url}]})
+        return falha
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises((requests.HTTPError, RuntimeError)) as erro:
+        if origem == "minimax":
+            minimax.gerar_imagem("imagem", str(tmp_path / "imagem.jpg"))
+        else:
+            pixabay.buscar_imagem("imagem", str(tmp_path / "imagem.jpg"))
+    assert SEGREDO not in "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert "***" in str(erro.value)
+
+
+def test_verificar_http_preserva_tipo_resposta_e_sucesso(monkeypatch):
+    monkeypatch.setenv("OUTRO_TOKEN", SEGREDO)
+    r = resposta(status=503, url=f"https://exemplo.invalid/{SEGREDO}")
+    with pytest.raises(requests.HTTPError) as erro:
+        utils.verificar_http(r)
+    assert erro.value.response is r
+    assert str(erro.value) == "503 Server Error: None for url: https://exemplo.invalid/***"
+    assert utils.verificar_http(resposta()) is None
