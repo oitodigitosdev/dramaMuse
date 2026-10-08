@@ -63,6 +63,62 @@ def test_classifica_avaliacao_fila_proximo_e_feito():
     assert classificar_status("feito.") == "feito"
 
 
+# Frases reais de s01e11.md e s01e12.md em 2026-10-04. O parser velho recusa.
+_STATUS_E11_NO_AR = (
+    "no ar. Rev3. Buffer enviou os três, sem erro. "
+    "YouTube 2026-10-02 17:45 BRT, TikTok 2026-10-02 20:59 BRT, "
+    "Instagram 2026-10-03 06:19 BRT."
+)
+_STATUS_E12_NO_AR = (
+    "no ar. Buffer enviou os três, sem erro. "
+    "YouTube 2026-10-03 18:30 BRT, TikTok 2026-10-03 21:01 BRT, "
+    "Instagram 2026-10-04 08:02 BRT."
+)
+
+
+def test_frase_real_no_ar_e_terminal_e_nao_vira_proximo():
+    """No ar ja foi publicado: nao gera, nao publica, nao e o proximo."""
+    assert classificar_status(_STATUS_E11_NO_AR) == "no_ar"
+    assert classificar_status(_STATUS_E12_NO_AR) == "no_ar"
+    assert classificar_status("No ar.") == "no_ar"
+    assert classificar_status("já está no ar desde ontem.") == "no_ar"
+    # Negacao nao e a classe terminal. Espera continua em andamento.
+    assert classificar_status("na fila. Rev3. Não está no ar.") == "em_andamento"
+    with pytest.raises(Recusa, match="ilegivel"):
+        classificar_status("Não está no ar.")
+    # No main, proximo ainda ganha de nao-produzido. Nao afrouxar isso.
+    assert classificar_status("proximo. Rascunho, não produzido.") == "proximo"
+    with pytest.raises(Recusa, match="ilegivel"):
+        classificar_status("revisar depois")
+
+
+def test_no_ar_nao_e_escolhido_e_conta_como_anterior_publicado(tmp_path):
+    _montar(
+        tmp_path,
+        status_11=_STATUS_E11_NO_AR,
+        status_12=_STATUS_E12_NO_AR,
+        status_13="proximo. Rascunho.",
+    )
+    eps = ler_temporada(str(tmp_path))
+    por = {e.id: e.classe for e in eps}
+    assert por["s01e11"] == "no_ar"
+    assert por["s01e12"] == "no_ar"
+    escolhido = escolher(eps)
+    assert escolhido.id == "s01e13"
+    assert escolhido.id not in ("s01e11", "s01e12")
+    for eid in ("s01e11", "s01e12"):
+        ep = next(e for e in eps if e.id == eid)
+        with pytest.raises(Recusa, match="no ar"):
+            pode_gerar(ep)
+
+
+def test_so_no_ar_nao_inventa_proximo(tmp_path):
+    _montar(tmp_path, status_11=_STATUS_E11_NO_AR, status_12=_STATUS_E12_NO_AR)
+    eps = ler_temporada(str(tmp_path))
+    with pytest.raises(Recusa, match="nenhum arquivo com status proximo"):
+        escolher(eps)
+
+
 def test_seleciona_s01e12_e_le_o_mapa(tmp_path):
     _montar(tmp_path)
     eps = ler_temporada(str(tmp_path))
@@ -187,18 +243,23 @@ def test_relatorio_recusa_pulo(tmp_path):
     assert "s01e13" in rel["erro"]
 
 
-def test_clone_real_seleciona_s01e12():
-    import os
-    if not os.path.isdir(CAMINHO_PADRAO):
-        pytest.skip("clone do segundo cerebro ausente")
-    prep = preparar_geracao(CAMINHO_PADRAO)
-    assert prep.episodio.id == "s01e12"
-    assert prep.anterior.id == "s01e11"
-    assert prep.anterior.classe == "em_andamento"
-    classes = {e.id: e.classe for e in prep.episodios}
+def test_retrato_fixo_no_ar_nao_seleciona_e11_nem_e12(tmp_path):
+    """E11 e E12 no ar nao sao o proximo. Retrato fixo da S01 em 2026-10-04 (frases
+    reais), sem ler o clone vivo do segundo cerebro: o cerebro muda todo dia."""
+    _montar(tmp_path, status_11=_STATUS_E11_NO_AR, status_12=_STATUS_E12_NO_AR)
+    eps = ler_temporada(str(tmp_path))
+    classes = {e.id: e.classe for e in eps}
     assert classes["s01e10"] == "em_andamento"
-    assert classes["s01e11"] == "em_andamento"
+    assert classes["s01e11"] == "no_ar"
+    assert classes["s01e12"] == "no_ar"
     assert classes["s01e13"] == "nao_produzido"
+    frases = {e.id: e.status_linha for e in eps}
+    assert frases["s01e11"].startswith("no ar.")
+    assert frases["s01e12"].startswith("no ar.")
+    assert "Buffer enviou os três" in frases["s01e11"]
+    assert "Buffer enviou os três" in frases["s01e12"]
+    with pytest.raises(Recusa, match="nenhum arquivo com status proximo"):
+        escolher(eps)
 
 
 def test_lote_en_gera_um_so_e_ignora_a_fila(monkeypatch, tmp_path):

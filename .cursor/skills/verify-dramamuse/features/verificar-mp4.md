@@ -7,7 +7,7 @@ Verificar o mp4 tells the operator whether an existing `short.mp4` is 48 kHz AAC
 - `probe-codecs` reads codec, sample rate, size, and duration with ffprobe.
 - `probe-faststart` reports whether `moov` stands before `mdat`.
 - `probe-silence` lists `silence_start` events at -45 dB for longer than 0.25 s.
-- `verify-contract` runs `dramamuse --verificar` when the episode folder is complete, including the `trilha` check that fails on those mid-file silences.
+- `verify-contract` runs `dramamuse --verificar` when the episode folder is complete, including the `trilha` check that fails on a silence that starts after 0.5 s and before the last 2 s of the file.
 
 ## How to get to it (user POV)
 
@@ -25,15 +25,16 @@ Preconditions:
 
 - **Probe the file.** Measure codecs and silence without trusting the filename. Run `.cursor/skills/verify-dramamuse/control-dramamuse verificar --mp4 <pasta>/short.mp4 --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json`. Stdout `probe.audio_codec` is `aac`, `probe.audio_hz` is `48000`, and `probe.faststart` is true with `probe.faststart_valor` `moov antes de mdat`. `probe.silence_starts` is the raw list from `silencedetect`.
 - **Run the contract.** Use the same command when `<pasta>` contains `roteiro.json` and that same `short.mp4`. `dramamuse_verificar.exit_code` is `0` and stdout contains `APROVADO` on a good PT 40 s episode. `dramamuse_verificar.checagens_foco` includes `audio_hz` value `48000`, `faststart` value `moov antes de mdat`, `codecs` value `h264+aac`, and `trilha` ok. `files_written_by_app` lists `verificacao.json` and `prova.jpg` inside the episode folder.
-- **Reject 96 kHz or a late moov.** A remux at 96000 Hz or without `+faststart` makes `audio_aac_48k_faststart` false and, when the contract runs, `dramamuse_verificar.ok` false with a motivo starting `audio_hz:` or `faststart:`.
-- **Reject silence.** An episode whose pauses drop below -45 dB for more than 0.25 s fails `trilha` (`pausas mudas`). `probe.silence_starts` is non-empty in the middle of the file. Exit code of the harness is 1 when the contract ran and failed.
+- **Reject 96 kHz or a late moov.** A remux at 96000 Hz or without `+faststart` makes `audio_aac_48k_faststart` false and, when the contract runs, `dramamuse_verificar.ok` false with an entry in `dramamuse_verificar.motivos` starting `audio_hz:` or `faststart:`. A copy of the PT folder `out/o-pescador-que-voltou-sozinho-da-praia-deserta-enc/` (rendered before `a92b6b8`) is 96000 Hz with `moov` after `mdat`, so it fails both. `ffmpeg -i <copia>/short.mp4 -c:v copy -c:a aac -ar 48000 -movflags +faststart <outra-copia>/short.mp4` in a copied folder gives a passing one.
+- **Reject silence.** An episode whose pauses drop below -45 dB for more than 0.25 s fails `trilha` (`pausas mudas`). `probe.silence_starts` is non-empty in the middle of the file. Exit code of the harness is 1 when the contract ran and failed. Muting 2 s of a passing copy (`-af "volume=enable='between(t,10,12)':volume=0"`) is enough to see it.
 - **File only.** If the directory has no `roteiro.json`, the harness still prints `probe` and sets `dramamuse_verificar.skipped` true. Do not call that a contract pass. `ok` then reflects only AAC + 48000 + faststart.
 - **Proof.** `.cursor/skills/verify-dramamuse/evidence/verificar-mp4.json` holds `probe` and `dramamuse_verificar`, including the CLI stdout.
 
 ## Gotchas
 
 - `--verificar` on a `--dry-run` placeholder episode is expected to fail (`imagens` are placeholders, loudness and duration often miss). That failure is not a harness bug. Use a fixture that already satisfies the contract, or report the motivos as the result.
-- The silence gate is the check named `trilha`, not a separate CLI flag. No bed audio means `pausas mudas` and a failed verify.
+- The silence gate is the check named `trilha`, not a separate CLI flag. No bed audio means `pausas mudas` and a failed verify. A `manifesto.json` whose `trilha` is null also fails `trilha` even with no silence.
+- `probe.silence_starts` is every `silence_start`, including the first 0.5 s and the last 2 s. The app ignores those edges, so a non-empty list with `trilha` ok is not a contradiction.
 - Sample rate 44100 or 96000 fails `audio_hz` even when the codec name is `aac`. Faststart is independent: AAC at 48 kHz with `moov` after `mdat` still fails.
 - `dramamuse --verificar` writes into the episode folder you passed. Copy a fixture before verifying if you need the original bytes unchanged. The evidence JSON is a second copy of the report and is what cleanup must preserve.
 - Two verifies of one folder both write `verificacao.json`. Do not run them in parallel.

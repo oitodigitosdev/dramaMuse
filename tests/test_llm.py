@@ -166,7 +166,8 @@ def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en)
     assert pedidos[0][0]["content"] == llm.SYSTEM_EN
     prompt = pedidos[0][1]["content"]
     assert "first_person_confession" in prompt
-    assert "150-230 words" in prompt
+    assert "106-230 words" in prompt
+    assert "~18 words" in prompt  # alvo 127 palavras ~ 75s na voz Gemini medida
     assert 6 <= len(dados["cenas"]) <= 8
     assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
     assert all(c["estilo_voz"] for c in dados["cenas"])
@@ -294,7 +295,7 @@ def test_en_feedback_de_reescrita_volta_em_ingles(monkeypatch, temporada_en):
     assert len(pedidos) == 2
     pedido = pedidos[1][3]["content"]
     assert pedido.startswith("The script had 102 words and 4 scenes")
-    assert "Rewrite it with 150-230 words and 6-8 scenes (about 27 words per scene)" in pedido
+    assert "Rewrite it with 106-230 words and 6-8 scenes (about 18 words per scene)" in pedido
     assert len(dados["cenas"]) == 7
 
 

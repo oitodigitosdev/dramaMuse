@@ -99,48 +99,61 @@ def combinar(respostas: dict) -> tuple[float, list[str]]:
     return nota, motivos
 
 
+def jev_offline(dry_run: bool = False) -> bool:
+    """Dry-run / DRAMAMUSE_EN_DRY: nunca gasta HTTP do Jev."""
+    if dry_run:
+        return True
+    flag = (os.getenv("DRAMAMUSE_EN_DRY") or "").strip().lower()
+    return flag in ("1", "true", "yes", "on")
+
+
 def _perguntas() -> dict:
+    """Theme-judge questions in English (Jev docs: concrete distinct criteria)."""
     return {
         "nicho": {
             "type": "choice",
-            "instructions": "Em que nicho este tema de short se encaixa melhor?",
+            "instructions": "Which niche does this short theme fit best?",
             "criteria": {
-                "relato_sobrenatural": "Relato sobrenatural cotidiano (assombracao, casa mal-assombrada, morto que aparece)",
-                "caso_estranho": "Caso estranho ou misterio inquietante sem explicacao (desaparecimentos, anomalias, coincidencias impossiveis)",
-                "terror_psicologico": "Terror psicologico do cotidiano (obsessao, perseguido, paranoia de casa/trabalho)",
-                "fora_do_nicho": "Comedia, drama, acao, noticia, autoajuda ou qualquer coisa que nao seja terror/misterio",
-                "outro": "Fora dos padroes acima",
+                "relato_sobrenatural": "Everyday supernatural account (haunting, haunted house, the dead returning)",
+                "caso_estranho": "Strange case or unexplained mystery (vanishings, anomalies, impossible coincidences)",
+                "terror_psicologico": "Everyday psychological horror (obsession, being followed, home/work paranoia)",
+                "fora_do_nicho": "Comedy, drama, action, news, self-help, or anything that is not horror/mystery",
+                "outro": "Does not match the options above",
             },
         },
         "gancho": {
             "type": "score",
-            "instructions": "Quao forte e o gancho de 0-3s deste tema (pergunta proibida ou afirmacao impossivel que prende no primeiro segundo)?",
-            "criteria": ["generico ou sem tensao",
-                         "interessante mas previsivel",
-                         "gancho impossivel que obriga a continuar"],
+            "instructions": ("How strong is the 0-3s hook of this theme "
+                             "(forbidden question or impossible claim that forces a watch)?"),
+            "criteria": ["generic or no tension",
+                         "interesting but predictable",
+                         "impossible hook that forces the viewer to continue"],
         },
         "open_loop": {
             "type": "score",
-            "instructions": "Quantos loops abertos e cliffhangers o tema permite desdobrar em ~40s sem entregar a resposta?",
-            "criteria": ["entrega tudo de imediato",
-                         "um misterio sustentado ate o fim",
-                         "varios micro-cliffhangers ate o payoff final"],
+            "instructions": ("How many open loops and cliffhangers can this theme sustain "
+                             "in about 40s without delivering the answer?"),
+            "criteria": ["delivers everything immediately",
+                         "one mystery held to the end",
+                         "several micro-cliffhangers until the final payoff"],
         },
         "monetizacao": {
             "type": "noul",
-            "instructions": ("O tema e seguro para monetizacao: sem gore, tortura ou violencia "
-                             "grafica; nao se passa por fato real; sem desinformacao ou discurso de odio"),
-            "criteria": {"true": "dentro das regras", "false": "viola alguma regra"},
+            "instructions": ("The theme is safe to monetize: no gore, torture, or graphic violence; "
+                             "not presented as a real event; no disinformation or hate speech"),
+            "criteria": {"true": "within the rules", "false": "breaks a rule"},
         },
         "repete_historico": {
             "type": "noul",
-            "instructions": "Este tema repete premissa, gancho, cenario ou personagem de algum dos temas ja usados listados no estado",
-            "criteria": {"true": "e variacao de um tema ja usado", "false": "premissa nova"},
+            "instructions": ("This theme repeats premise, hook, setting, or character from one of "
+                             "the already-used themes listed in state"),
+            "criteria": {"true": "variation of an already-used theme", "false": "new premise"},
         },
         "viabilidade": {
             "type": "noul",
-            "instructions": f"O tema cabe num short de {FORMATO}",
-            "criteria": {"true": "cabe", "false": "exige tempo ou contexto demais"},
+            "instructions": (f"The theme fits a short of {FORMATO} "
+                             "(duration, scene count, narration length)"),
+            "criteria": {"true": "fits", "false": "needs too much time or context"},
         },
     }
 
@@ -171,16 +184,16 @@ def consultar_jev(estado, perguntas: dict) -> dict:
 
 
 CRITERIOS_QUALIDADE_ROTEIRO = [
-    "impublicavel: incoerente, fora do nicho ou inseguro para monetizar",
-    "muito fraco: sem gancho e sem historia",
-    "fraco: premissa generica, tensao nenhuma",
-    "abaixo do corte: anda, mas o gancho nao prende",
-    "mediano: terror correto e previsivel",
-    "aceitavel: um misterio, payoff ainda frouxo",
-    "bom: gancho e loops, ritmo irregular",
-    "muito bom: quase pronto, falta um aperto no payoff",
-    "excelente: gancho, loops e payoff prontos para narrar",
-    "excepcional: o canal publicaria sem ressalva",
+    "unpublishable: incoherent, off-niche, or unsafe to monetize",
+    "very weak: no hook and no story",
+    "weak: generic premise, no tension",
+    "below cut: moves, but the hook does not hold",
+    "average: correct but predictable horror",
+    "acceptable: one mystery, payoff still loose",
+    "good: hook and loops, uneven pacing",
+    "very good: almost ready, payoff needs one tighten",
+    "excellent: hook, loops and payoff ready to narrate",
+    "exceptional: the channel would publish without reservation",
 ]
 CORTE_QUALIDADE_ROTEIRO = 8.0
 
@@ -198,18 +211,87 @@ def passa_corte(nota: float, corte: float = CORTE_QUALIDADE_ROTEIRO) -> bool:
     return nota_julgada(nota) >= corte
 
 
-def _pergunta_qualidade_roteiro() -> dict:
-    """Uma nota numerica do roteiro pronto. Niveis 0..9; o pipeline projeta em 0-10."""
+def _perguntas_qualidade_roteiro() -> dict:
+    """Batch: quality score + publish/rewrite nouls in one Jev call (docs best practice)."""
     return {
         "qualidade": {
             "type": "score",
             "instructions": (
-                "Qual a qualidade deste roteiro pronto de short de terror "
-                "(gancho, open loops, payoff, originalidade e seguranca de "
-                "monetizacao)? Escala do pior ao melhor."
+                "Rate this ready horror short script on hook strength, open loops, "
+                "payoff, originality, and monetization safety. Ordered worst to best."
             ),
             "criteria": CRITERIOS_QUALIDADE_ROTEIRO,
+        },
+        "publish_ready": {
+            "type": "noul",
+            "instructions": (
+                "This script is publish-ready for a dark horror Shorts channel: "
+                "strong 0-3s hook, sustained open loops, unsettling payoff, "
+                "original fiction that is safe to monetize."
+            ),
+        },
+        "needs_rewrite": {
+            "type": "noul",
+            "instructions": (
+                "This script should be rewritten once before narration: weak hook, "
+                "early payoff, generic premise, broken continuity, or monetization risk."
+            ),
+        },
+    }
+
+
+def montar_estado_roteiro(roteiro) -> dict:
+    """Structured EN state for Jev: only what the decision needs (not loose prose)."""
+    if isinstance(roteiro, str):
+        texto = roteiro.strip()
+        return {
+            "hook": texto[:240],
+            "tension": "",
+            "twist": "",
+            "payoff": "",
+            "continuity": "",
+            "cliffhanger": texto[-240:] if len(texto) > 240 else texto,
+            "structure": "",
+            "title": "",
+            "word_count": len(texto.split()),
+            "scenes": [{"index": 1, "speech": texto}] if texto else [],
+            "channel": "dark horror short",
         }
+    if not isinstance(roteiro, dict):
+        raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
+    if "hook" in roteiro and "scenes" in roteiro and "cenas" not in roteiro:
+        return roteiro
+    cenas = roteiro.get("cenas") or []
+    falas = []
+    for cena in cenas:
+        if isinstance(cena, dict):
+            fala = str(cena.get("fala") or "").strip()
+            if fala:
+                falas.append(fala)
+    narracao = str(roteiro.get("narracao") or "").strip()
+    if not falas and narracao:
+        falas = [narracao]
+    n = len(falas)
+    meio = falas[n // 2] if n else ""
+    meta = roteiro.get("metadados") if isinstance(roteiro.get("metadados"), dict) else {}
+    return {
+        "title": str(roteiro.get("titulo") or ""),
+        "hook": falas[0] if falas else "",
+        "tension": " ".join(falas[1:3]) if n > 1 else "",
+        "twist": meio,
+        "payoff": falas[-2] if n >= 2 else (falas[-1] if falas else ""),
+        "cliffhanger": falas[-1] if falas else "",
+        "continuity": str(
+            roteiro.get("continuidade")
+            or roteiro.get("desfecho")
+            or meta.get("continuidade")
+            or ""
+        ),
+        "structure": str(roteiro.get("estrutura") or ""),
+        "creature": str(roteiro.get("criatura") or ""),
+        "word_count": len((narracao or " ".join(falas)).split()),
+        "scenes": [{"index": i + 1, "speech": f} for i, f in enumerate(falas)],
+        "channel": "dark horror short",
     }
 
 
@@ -314,26 +396,44 @@ def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
     return _projetar_nota(numero, topo, tipo), motivo
 
 
-def julgar_roteiro(estado: str) -> tuple[float, str]:
-    """Julga o texto do roteiro pronto. Sem TYPESAFE_API_KEY nao passa: levanta.
+def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
+    """Julga o roteiro pronto com state estruturado EN. Sem chave nao passa.
 
-    O estado enviado ao Jev e o texto do roteiro (nao um tema da fila).
+    Aceita o dict do roteiro, um state ja montado, ou string (legado).
+    Dry-run / DRAMAMUSE_EN_DRY nao chama a rede.
     """
+    if jev_offline(dry_run):
+        return 9.0, "dry-run: Jev skipped"
     if not os.getenv("TYPESAFE_API_KEY"):
         raise RuntimeError(
             "TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado")
-    if not isinstance(estado, str) or not estado.strip():
+    estado = montar_estado_roteiro(roteiro)
+    falas = estado.get("scenes") or []
+    if not falas and not str(estado.get("hook") or "").strip():
         raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
-    respostas = consultar_jev(estado, _pergunta_qualidade_roteiro())
-    return mapear_nota_0_a_10(respostas, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+    respostas = consultar_jev(estado, _perguntas_qualidade_roteiro())
+    nota, motivo = mapear_nota_0_a_10(respostas, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+    publish = float((respostas.get("publish_ready") or {}).get("noul", 0) or 0)
+    rewrite = float((respostas.get("needs_rewrite") or {}).get("noul", 0) or 0)
+    extras = []
+    if publish:
+        extras.append(f"publish_ready={publish:.2f}")
+    if rewrite:
+        extras.append(f"needs_rewrite={rewrite:.2f}")
+    if extras:
+        motivo = f"{motivo} ({', '.join(extras)})"
+    return nota, motivo
 
 
 def _jev(tema: str, historico: list[str]) -> dict:
-    return consultar_jev({"tema": tema, "temas_ja_usados": historico}, _perguntas())
+    return consultar_jev(
+        {"theme": tema, "themes_already_used": historico},
+        _perguntas(),
+    )
 
 
-def avaliar(tema: str, historico: list[str]) -> tuple[float, list[str]]:
-    if not os.getenv("TYPESAFE_API_KEY"):
+def avaliar(tema: str, historico: list[str], dry_run: bool = False) -> tuple[float, list[str]]:
+    if jev_offline(dry_run) or not os.getenv("TYPESAFE_API_KEY"):
         return 0.75, []
     return combinar(_jev(tema, historico))
 
@@ -406,7 +506,7 @@ def abastecer(qtd: int, temas_txt: str = "temas.txt",
         if motivos:
             print(f"  x {tema[:70]}  [{'; '.join(motivos)}]")
             continue
-        nota, motivos = avaliar(tema, historico)
+        nota, motivos = avaliar(tema, historico, dry_run=dry_run)
         if motivos or nota < CORTE_NOTA:
             print(f"  x {tema[:70]}  [nota {nota:.2f}; {'; '.join(motivos) or 'abaixo do corte'}]")
             continue

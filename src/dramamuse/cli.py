@@ -60,7 +60,7 @@ def main() -> None:
     ap.add_argument("--canais", default=None,
                     help="com --publicar, subconjunto dos servicos do perfil (virgula); padrao: todos")
     ap.add_argument("--agendar", default=None,
-                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T21:00:00-03:00)")
+                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T18:00:00-03:00); padrao: proximo 18:00 de Sao Paulo em todas as redes")
     ap.add_argument("--rascunho", action="store_true",
                     help="com --publicar, salva como rascunho (nao agenda)")
     ap.add_argument("--video-url", default=None,
@@ -87,9 +87,15 @@ def main() -> None:
         _publicar_ja_verificado(args)
         print("Concluido.")
         return
-    rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
-               dry_run=args.dry_run, limite=args.limite,
-               reaproveitar=args.reaproveitar)
+    from .temporada import Recusa
+    try:
+        rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
+                   dry_run=args.dry_run, limite=args.limite,
+                   reaproveitar=args.reaproveitar)
+    except Recusa as e:
+        # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
+        # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.
+        raise SystemExit(f"FALHA recusa: {e}") from None
     print("Concluido.")
 
 

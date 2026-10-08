@@ -57,7 +57,7 @@ def test_planejar_tomadas_recusa_cena_curta_demais(tmp_path):
 
 def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     temas = tmp_path / "temas.txt"
     temas.write_text("the night bus on the river road\n", encoding="utf-8")
     out = tmp_path / "out"
@@ -189,7 +189,8 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
     assert gemini == []
 
 
-def _roteiro_en_json(palavras_por_cena=26, titulo="The Night Bus"):
+def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus"):
+    # 7 x 20 = 140 palavras: cabe na duracao estimada (106-157), entao chega ao TTS
     cenas = []
     for i in range(7):
         cenas.append({
@@ -234,7 +235,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
     pedidos = []
@@ -259,7 +260,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     assert narrativas[0] == ["hushed and close"] * 7
     assert len(pedidos) == 2
     reescrita = pedidos[1][-1]["content"]
-    assert reescrita.startswith("The narration of 182 words lasted 55.0s")
+    assert reescrita.startswith("The narration of 140 words lasted 55.0s")
     assert "61-95s" in reescrita and "complete JSON only" in reescrita
     manifesto = pipeline.ler_manifesto(res["pasta"])
     assert manifesto["perfil"] == "en_folclore"
@@ -274,7 +275,7 @@ def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path,
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
-    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda estado: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 55.0]))
     pedidos = []
@@ -302,7 +303,7 @@ def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
 
-    def julgar(estado):
+    def julgar(estado, dry_run=False):
         return notas.pop(0)
 
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
