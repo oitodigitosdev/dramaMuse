@@ -223,21 +223,43 @@ def test_troca_de_canal_com_mesmo_video_recusa_sem_publicar_nem_subir(tmp_path, 
     assert json.loads((tmp_path / "publicacao.json").read_text())["posts"]["youtube"]["canal"] == "yt1"
 
 
-def test_cli_sai_com_erro_se_alguma_plataforma_falhar(tmp_path, monkeypatch, capsys):
+def test_publicar_pasta_vazia_nao_chama_o_gerador(tmp_path, monkeypatch):
+    from dramamuse import cli
+
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+
+    def gerador(*a, **k):
+        raise AssertionError("gerador chamado no publicar")
+
+    monkeypatch.setattr(cli, "rodar_lote", gerador)
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar", "--episodio", str(tmp_path)])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code not in (0, None)
+
+
+def test_cli_publicar_episodio_pronto_nao_gera(tmp_path, monkeypatch, capsys):
     from dramamuse import cli, publicar, verificar
 
     monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
     monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
-    monkeypatch.setattr(cli, "rodar_lote", lambda *a, **k: [{"pasta": str(tmp_path)}])
-    monkeypatch.setattr(verificar, "verificar", lambda pasta: {"ok": True})
+
+    def gerador(*a, **k):
+        raise AssertionError("gerador chamado no publicar")
+
+    monkeypatch.setattr(cli, "rodar_lote", gerador)
+    (tmp_path / "short.mp4").write_bytes(b"video")
+    monkeypatch.setattr(verificar, "verificar", lambda pasta: {"ok": True, "motivos": []})
 
     def publica(pasta, **k):
         raise RuntimeError(f"{pasta}: publicacao incompleta (tiktok: Buffer: recusou)")
+
     monkeypatch.setattr(publicar, "publicar_episodio", publica)
-    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar"])
+    monkeypatch.setattr(
+        "sys.argv", ["dramamuse", "--publicar", "--episodio", str(tmp_path)])
     with pytest.raises(SystemExit) as e:
         cli.main()
-    assert e.value.code != 0
+    assert e.value.code not in (0, None)
     assert "FALHA publicar:" in capsys.readouterr().out
 
 
