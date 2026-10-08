@@ -557,6 +557,7 @@ def gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = Fals
 def abastecer(qtd: int, temas_txt: str = "temas.txt",
               historico_txt: str = "temas_historico.txt",
               dry_run: bool = False) -> list[str]:
+    jev_offline(dry_run)
     historico = ler_historico([historico_txt, temas_txt])
     candidatos = gerar_candidatos(max(qtd * 3, 6), historico, dry_run=dry_run)
     juiz = "Jev (TypeSafe)" if os.getenv("TYPESAFE_API_KEY") else "heuristica local"
