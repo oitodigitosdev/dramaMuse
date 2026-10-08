@@ -260,3 +260,37 @@ def test_cli_en_gera_no_dry_run_e_sem_guard_na_geracao_real(monkeypatch):
     monkeypatch.setattr("sys.argv", ["dramamuse", "--temas", "temas.txt", "--out", "out"])
     cli.main()
     assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is False
+
+
+# --- horario padrao 18:00 Sao Paulo (Jarvis, 2026-10-08) ---
+
+@pytest.mark.parametrize("agora, esperado", [
+    ("2026-10-08T13:15:00-03:00", "2026-10-08T18:00:00-03:00"),  # antes das 18h: hoje
+    ("2026-10-08T17:29:00-03:00", "2026-10-08T18:00:00-03:00"),  # 31 min de folga: hoje
+    ("2026-10-08T17:31:00-03:00", "2026-10-09T18:00:00-03:00"),  # sem folga: amanha
+    ("2026-10-08T22:00:00-03:00", "2026-10-09T18:00:00-03:00"),  # depois das 18h: amanha
+    ("2026-10-09T00:30:00+00:00", "2026-10-09T18:00:00-03:00"),  # UTC (relogio da VPS) vira Sao Paulo
+])
+def test_proximo_horario_padrao_18h_sao_paulo(agora, esperado):
+    from datetime import datetime
+    from dramamuse.publicar import proximo_horario_padrao
+    assert proximo_horario_padrao(datetime.fromisoformat(agora)) == esperado
+
+
+def test_publicar_sem_agendar_usa_18h_em_todas_as_redes(tmp_path, buffer, monkeypatch):
+    from dramamuse import publicar
+    monkeypatch.setattr(publicar, "proximo_horario_padrao", lambda agora=None: "2026-10-08T18:00:00-03:00")
+    publicar_episodio(_pasta_verificada(tmp_path))
+    assert [(next(iter(p["metadata"])), p["mode"], p["dueAt"]) for p in buffer.posts] == [
+        ("youtube", "customScheduled", "2026-10-08T18:00:00-03:00"),
+        ("instagram", "customScheduled", "2026-10-08T18:00:00-03:00"),
+        ("tiktok", "customScheduled", "2026-10-08T18:00:00-03:00")]
+
+
+def test_agendar_explicito_e_rascunho_nao_usam_o_padrao(tmp_path, buffer, monkeypatch):
+    from dramamuse import publicar
+    def nao_chamar(agora=None):
+        raise AssertionError("nao devia usar o horario padrao")
+    monkeypatch.setattr(publicar, "proximo_horario_padrao", nao_chamar)
+    publicar_episodio(_pasta_verificada(tmp_path), agendar="2026-10-10T09:00:00-03:00")
+    assert {p["dueAt"] for p in buffer.posts} == {"2026-10-10T09:00:00-03:00"}

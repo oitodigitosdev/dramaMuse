@@ -17,12 +17,28 @@ import hashlib
 import json
 import os
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
 
 API_BUFFER = "https://api.buffer.com"
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
 THUMBNAIL_OFFSET_MS = 1500
+# Horario padrao de publicacao: 18:00 de Sao Paulo em todas as redes (Jarvis, 2026-10-08).
+# Vale quando --publicar vem sem --agendar (e sem --rascunho): todas as plataformas no mesmo horario.
+FUSO_PADRAO = ZoneInfo("America/Sao_Paulo")
+HORARIO_PADRAO = (18, 0)
+MARGEM_PADRAO = timedelta(minutes=30)  # o Buffer precisa baixar o video antes do horario
+
+
+def proximo_horario_padrao(agora: datetime | None = None) -> str:
+    """Proximo 18:00 de Sao Paulo com pelo menos 30 min de folga (hoje ou amanha), em ISO 8601."""
+    agora = (agora or datetime.now(FUSO_PADRAO)).astimezone(FUSO_PADRAO)
+    alvo = agora.replace(hour=HORARIO_PADRAO[0], minute=HORARIO_PADRAO[1], second=0, microsecond=0)
+    if alvo - agora < MARGEM_PADRAO:
+        alvo += timedelta(days=1)
+    return alvo.isoformat()
 
 
 def _graphql(token: str, query: str, variaveis: dict | None = None) -> dict:
@@ -223,6 +239,9 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
 
     exigir_verificacao(pasta)
     servicos = _perfil_da_publicacao(pasta, servicos)
+    if agendar is None and not rascunho:
+        agendar = proximo_horario_padrao()
+        print(f"Agendando no horario padrao: {agendar} (18:00 Sao Paulo, todas as redes)")
     token = os.environ.get("BUFFER_API_KEY")
     if not token:
         raise RuntimeError("BUFFER_API_KEY ausente no ambiente/.env")

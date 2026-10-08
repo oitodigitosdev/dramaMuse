@@ -25,7 +25,7 @@ def main() -> None:
     ap.add_argument("--canais", default=None,
                     help="com --publicar, subconjunto dos servicos do perfil (virgula); padrao: todos")
     ap.add_argument("--agendar", default=None,
-                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T21:00:00-03:00)")
+                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T18:00:00-03:00); padrao: proximo 18:00 de Sao Paulo em todas as redes")
     ap.add_argument("--rascunho", action="store_true",
                     help="com --publicar, salva como rascunho (nao agenda)")
     ap.add_argument("--video-url", default=None,
