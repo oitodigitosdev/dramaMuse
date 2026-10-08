@@ -345,6 +345,55 @@ def scaffold_temporada(dest: Path) -> None:
     )
 
 
+def fixture_inputs(pasta: Path) -> dict[str, str]:
+    return {
+        file.name: file.read_text(encoding="utf-8")
+        for file in sorted(pasta.iterdir())
+        if file.is_file() and (
+            re.fullmatch(r"s\d+e\d+\.md", file.name, re.IGNORECASE)
+            or file.name == "README.md"
+        )
+    }
+
+
+def conferir_fixture(pasta: Path, rel: dict) -> tuple[list[dict], dict, str | None]:
+    """Relatorio completo e, apenas no sucesso, preparo read-only do candidato."""
+    ensure_src_path()
+    from dramamuse.temporada import Recusa, preparar_geracao, relatorio
+    from dramamuse.contrato import perfil_ativo
+
+    linhas = []
+    for nome, texto in fixture_inputs(pasta).items():
+        if nome == "README.md":
+            continue
+        statuses = re.findall(r"^Status:[ \t]*(.*)$", texto, re.MULTILINE)
+        item = {"id": Path(nome).stem.lower(),
+                "status": statuses[0].strip() if len(statuses) == 1 else None}
+        if len(statuses) != 1:
+            item["status_lines"] = statuses
+        linhas.append(item)
+    preparation = {"checked": False, "ok": None}
+    esperado = relatorio(str(pasta))
+    if json.dumps(rel, sort_keys=True) != json.dumps(esperado, sort_keys=True):
+        return linhas, preparation, "selector diverge do relatorio completo da fixture"
+    if esperado["pode_gerar"]:
+        preparation = {"checked": True, "ok": False, "perfil": perfil_ativo().nome}
+        try:
+            preparo = preparar_geracao(str(pasta))
+        except Recusa as exc:
+            preparation["error"] = str(exc)
+            return linhas, preparation, f"preparar_geracao recusou candidato: {exc}"
+        recibo = preparo.recibo()
+        preparation.update({
+            "ok": True, "id": recibo["id"], "anterior": recibo["anterior"],
+            "roteiro_aprovado": recibo["roteiro_aprovado"],
+        })
+        if any(recibo[key] != esperado[key] for key in ("id", "classe", "anterior", "mapa")):
+            preparation["ok"] = False
+            return linhas, preparation, "preparar_geracao diverge do selector"
+    return linhas, preparation, None
+
+
 def cmd_season(args: argparse.Namespace) -> int:
     if not args.dry_run:
         raise HarnessError(
@@ -396,7 +445,6 @@ def cmd_season(args: argparse.Namespace) -> int:
             loaded.loader.exec_module(module)
             with contextlib.redirect_stdout(buf):
                 code = module.main(argv)
-        after = tree_digest(pasta)
         raw = buf.getvalue()
         try:
             rel = json.loads(raw)
@@ -404,10 +452,15 @@ def cmd_season(args: argparse.Namespace) -> int:
             raise HarnessError(
                 f"checar_s01.py nao devolveu JSON ({exc}). stdout={raw[:500]!r}"
             ) from exc
-        if rel.get("publicou"):
-            raise HarnessError("seletor marcou publicou=true; o harness aborta")
-        if rel.get("gerou"):
-            raise HarnessError("seletor marcou gerou=true; --gerar nao era para rodar")
+        with block_network():
+            linhas, preparation, error = conferir_fixture(pasta, rel)
+        after = tree_digest(pasta)
+        consistent = error is None or preparation.get("checked") is True
+        if code != (0 if rel.get("ok") is True else 1):
+            error = "exit_code do selector diverge do relatorio"
+            consistent = False
+        if before != after:
+            error = "fixture mudou durante o selector"
         payload = {
             "command": "season",
             "feature": "selecionar-episodio",
@@ -417,22 +470,33 @@ def cmd_season(args: argparse.Namespace) -> int:
             "network": False,
             "paid_env_stripped_count": removed,
             "origem": origem,
+            "fixture_scope": "synthetic-scaffold" if args.scaffold else "copied-fixture",
+            "limitations": "Read-only selector/preparo; nao prova estado real, qualidade editorial ou autorizacao de gerar/publicar.",
             "pasta": str(pasta),
             "app_command": [sys.executable, str(spec_path), *argv],
             "exit_code": code,
             "fixture_unchanged": before == after,
             "fixture_sha256": after,
+            "fixture_status": linhas,
+            "fixture_inputs": fixture_inputs(pasta),
+            "fixture_consistent": consistent,
+            "preparation": preparation,
             "selector": rel,
             "run_id": args.run_id,
             "scratch": str(run),
         }
-        payload["ok"] = code == 0 and before == after and rel.get("pode_gerar") is True
+        payload["ok"] = error is None and code == 0 and rel.get("pode_gerar") is True
+        harness_code = 2 if error else (0 if payload["ok"] else 1)
+        payload["harness_exit_code"] = harness_code
+        if error:
+            payload["error"] = error
+            print(error, file=sys.stderr)
         evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
         payload["evidence"] = evidence
         # rewrite so the evidence file includes its own path
         if evidence:
             write_evidence(Path(evidence), payload)
-        return emit(payload, 0 if payload["ok"] else 1)
+        return emit(payload, harness_code)
     except Exception:
         if run.exists() and not args.keep_scratch_on_error:
             shutil.rmtree(run, ignore_errors=True)
@@ -702,8 +766,7 @@ def build_parser() -> argparse.ArgumentParser:
             examples:
               control-dramamuse launch
               control-dramamuse doctor
-              control-dramamuse season --dry-run --scaffold minimal --run-id prove1 \\
-                  --evidence .cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json
+              control-dramamuse season --dry-run --scaffold minimal --run-id prove1
               control-dramamuse verificar --mp4 /tmp/ep/short.mp4 \\
                   --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json
               control-dramamuse publish-plan --dry-run --pasta /tmp/ep

@@ -37,7 +37,7 @@ Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"net
 
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
-- Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. Exit 0 when an episode is `proximo` (the earliest one wins) and its predecessor is `feito`, `em_andamento`, or `no_ar`. Exit 1 when the folder refuses (gap, skip, missing folder, a `Status:` line with no class, no `proximo`, or the pick is `s01e11`). JSON on stdout. This path does not call `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it.
+- Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. It uses `temporada.relatorio`: exactly one `proximo`, predecessor `feito`, `em_andamento`, or `no_ar`, and `pode_gerar` (never `s01e11`). Exit 1 on refusal, including ambiguity, negation, gap or two next episodes. JSON on stdout. This path does not call `preparar_geracao` or `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it.
 - Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode. Do not use it to prove the selector.
 - Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It rewrites `<pasta>/verificacao.json` and `<pasta>/prova.jpg`.
 - Publish (do not run): `.venv/bin/dramamuse --publicar` calls Buffer after `--verificar`. `--dry-run --publicar` still publishes. `--rascunho` is still a Buffer write. The harness never passes those flags.
@@ -46,8 +46,7 @@ Harness commands (repo root, JSON on stdout):
 
 ```sh
 .cursor/skills/verify-dramamuse/control-dramamuse season \
-  --dry-run --scaffold minimal --run-id <run-id> \
-  --evidence .cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json
+  --dry-run --scaffold minimal --run-id <run-id>
 
 .cursor/skills/verify-dramamuse/control-dramamuse verificar \
   --mp4 <episode>/short.mp4 \
@@ -58,7 +57,9 @@ Harness commands (repo root, JSON on stdout):
   --evidence .cursor/skills/verify-dramamuse/evidence/publicar-dry-run.json
 ```
 
-`season` loads `scripts/checar_s01.py` and calls `main()` in-process without `--gerar`, with outbound TCP blocked. `--scaffold minimal` writes verification scaffolding under the scratch temporada: `s01e11.md` status `em andamento` and `s01e12.md` status `proximo`. Pass `--pasta` instead to copy an existing fixture. Both are copied or created only under `/tmp/dramamuse-verify-<run-id>/`.
+`season` loads `scripts/checar_s01.py` and calls `main()` in-process without `--gerar`, with outbound TCP blocked. It compares the entire returned object (including complete ordered `mapa`, field presence and JSON types) with `temporada.relatorio` on the scratch. A selector success must also pass `preparar_geracao` read-only under the active `DRAMAMUSE_PERFIL`: this second gate checks the candidate's approved-script syntax/fit, not editorial quality or authorization. A preparation refusal exits 2 and preserves the original successful selector and its id, with a separate `preparation.error`. Legitimate negative selectors do not require preparation success.
+
+`--scaffold minimal` creates explicitly synthetic verification inputs: `s01e11.md` status `em andamento. Na fila. Nao gerar de novo.` and `s01e12.md` status `proximo. Rascunho.`. These are not current states of real E11/E12. Pass `--pasta` only for an existing safe fixture with no secrets. The harness copies it under `/tmp/dramamuse-verify-<run-id>/`; it does not modify the source.
 
 `verificar` always runs `ffprobe`, the faststart atom check (`moov` before `mdat`), and `ffmpeg silencedetect=n=-45dB:d=0.25`. It runs `python -m dramamuse.cli --verificar <pasta>` only when that folder already contains `roteiro.json` and the same `short.mp4`. It does not render a new episode. `dramamuse_verificar.motivos` is rebuilt from the failed `checagens` in `verificacao.json` (the app does not write `motivos` to that file), one `nome: valor (esperado ...)` string each.
 
@@ -70,14 +71,23 @@ Stable handles are CLI flags and JSON keys, not screen coordinates: `--verificar
 
 Write proof JSON only under `.cursor/skills/verify-dramamuse/evidence/` (relative to the repo root). The proof for the season selector is `evidence/selecionar-episodio.json`. `cleanup` must leave that file in place.
 
+The committed season proof is literal stdout captured from a synthetic minimal scaffold, not a hand-written historical status snapshot. `tests/test_evidence_selecao.py` reconstructs its complete `fixture_inputs` into a temporary directory and checks its hash, `fixture_status`, full selector and preparation with the current public APIs. It never reads the live clone. Historical copied E11/E12 status lines are not their present state.
+
+Every new season result includes `fixture_status` copied from scratch, `fixture_inputs` (complete episode markdown plus README when present), the whole `selector`, `fixture_consistent`, and the separate `preparation` result. Inputs must be preserved outside the repo too: a Status-only replay cannot validate approved-script preparation. `fixture_sha256` covers the entire scratch tree, including any extra fixture files; embedded inputs cover the selector's markdown, not arbitrary binary files.
+
 A passing season proof has all of:
 
 - `command` `season`, `dry_run` true, `published` false, `generated` false, `network` false
-- `fixture_unchanged` true
-- `exit_code` 0
-- `selector.pode_gerar` true, `selector.id` `s01e12`, `selector.publicou` false, `selector.gerou` false
-- `selector.anterior` `s01e11` when the minimal scaffold was used
-- `app_command` containing `scripts/checar_s01.py` and `--pasta`, and not containing `--gerar`
+- `fixture_unchanged` and `fixture_consistent` true
+- app `exit_code` 0 and `harness_exit_code` 0
+- `selector` exactly equal to `relatorio` of those inputs, with `pode_gerar` true
+- `preparation.checked` and `preparation.ok` true, with the active profile recorded
+- scaffold `selector.id` `s01e12` and `selector.anterior` `s01e11`
+- `app_command` containing `scripts/checar_s01.py` and `--pasta`, not `--gerar`
+
+Negative selector results exit 1 with their original report and complete map (or empty map on unreadable input). Do not infer that `escolher` has no candidate: `pode_gerar` can veto E11, and preparation can refuse a script after selection succeeds. Inconsistency, missing fields, partial maps or preparation divergence exit 2 with `ok` false and an explicit error.
+
+Routine season recipes intentionally omit `--evidence` so they cannot overwrite the versioned proof. Capture stdout JSON, stderr, exit, command/cwd/SHA and source/scratch hashes to a new external audit directory. Use a fresh run id and preserve the inputs; do not call launch, generate, render or publish for this proof. The skill documents behavior and adds no authorization.
 
 A passing mp4 proof has `probe.audio_codec` `aac`, `probe.audio_hz` 48000, `probe.faststart` true, and `dramamuse_verificar.checagens_foco` entries for `audio_hz`, `faststart`, `codecs`, and `trilha` when the full episode folder was verified. `trilha` is the silence gate: any silence start below -45 dB lasting more than 0.25 s in the middle of the file fails it. Capture both the ffprobe block and the `dramamuse --verificar` stdout, not only the final `ok` bit.
 
@@ -112,7 +122,7 @@ The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-d
 | `publish-plan --dry-run` | hash the episode folder and list skipped calls | refuses without `--dry-run` |
 | `cleanup --run-id` | `rm` the matching `/tmp/dramamuse-verify-*` directory | none |
 
-Exit 2 is a harness misuse (missing `--dry-run`, prod path, bad run id, evidence path outside the evidence directory). Exit 1 is a real selector refusal or a failed mp4 contract. The harness returns exit 2 instead of running if a path resolves under `/projetos/dramaMuse-prod`, `/projetos/dramaMuse-dados`, or `/projetos/dramaMuse`.
+Exit 2 is a harness misuse (missing `--dry-run`, prod path, bad run id, evidence path outside the evidence directory), inconsistent selector evidence, or a failed preparation gate. Exit 1 is a real selector refusal or a failed mp4 contract. The harness returns exit 2 instead of running if a path resolves under `/projetos/dramaMuse-prod`, `/projetos/dramaMuse-dados`, or `/projetos/dramaMuse`.
 
 ## Maintenance
 
