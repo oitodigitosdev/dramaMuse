@@ -21,3 +21,6 @@ dramamuse = "dramamuse.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+dramamuse = ["fontes/*.ttf", "fontes/*.txt"]

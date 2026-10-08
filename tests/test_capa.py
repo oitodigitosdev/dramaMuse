@@ -1,0 +1,113 @@
+import hashlib
+import json
+
+import pytest
+from PIL import Image, ImageDraw
+
+from dramamuse import capa
+
+
+def _quadro(caminho, tipo):
+    im = Image.new("RGB", (720, 1280), (20, 20, 24))
+    d = ImageDraw.Draw(im)
+    if tipo == "contraste":
+        for i in range(0, 720, 60):
+            d.rectangle((i, 400, i + 30, 900), fill=(230, 220, 200))
+    elif tipo == "claro":
+        d.rectangle((0, 0, 720, 1280), fill=(250, 250, 250))
+    im.save(caminho)
+
+
+def _episodio(tmp_path, ep="s01e13", titulo="Who Inherits the Whistle", com_recibo=True):
+    p = tmp_path / ep
+    p.mkdir()
+    _quadro(p / "imagem-01.png", "escuro")
+    _quadro(p / "imagem-02.png", "contraste")
+    _quadro(p / "imagem-03.png", "claro")
+    numero = ep.upper()
+    (p / "roteiro.json").write_text(json.dumps({
+        "titulo": titulo,
+        "metadados": {"titulo_post": f"{titulo} | The Night Road Tapes {numero}"}}))
+    if com_recibo:
+        (p / "temporada.json").write_text(json.dumps({"id": ep}))
+    return p
+
+
+def test_dados_do_episodio_numero_titulo_e_imagem_mais_forte(tmp_path):
+    d = capa.dados_do_episodio(str(_episodio(tmp_path)))
+    assert (d["temporada"], d["episodio"], d["n_temporada"], d["n_episodio"]) == ("S01", "E13", 1, 13)
+    assert d["titulo"] == "Who Inherits the Whistle"
+    assert d["serie"] == capa.SERIE_PADRAO
+    assert d["imagem"].endswith("imagem-02.png")
+
+
+def test_numero_cai_para_o_titulo_post_e_serie_vem_do_readme(tmp_path, monkeypatch):
+    p = _episodio(tmp_path, ep="s02e04", com_recibo=False)
+    temporada = tmp_path / "temporada"
+    temporada.mkdir()
+    (temporada / "README.md").write_text('---\nnome: "Outra Serie"\n---\n# x\n')
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(temporada))
+    d = capa.dados_do_episodio(str(p))
+    assert (d["temporada"], d["episodio"], d["serie"]) == ("S02", "E04", "Outra Serie")
+
+
+def test_sem_numero_recusa(tmp_path):
+    p = _episodio(tmp_path, com_recibo=False)
+    (p / "roteiro.json").write_text(json.dumps({"titulo": "X", "metadados": {"titulo_post": "X"}}))
+    with pytest.raises(ValueError, match="sem numero"):
+        capa.dados_do_episodio(str(p))
+
+
+def test_imagem_explicita_vence_a_escolha(tmp_path):
+    p = _episodio(tmp_path)
+    d = capa.dados_do_episodio(str(p), imagem=str(p / "imagem-01.png"))
+    assert d["imagem"].endswith("imagem-01.png")
+
+
+def _ambar(px):
+    return all(abs(a - b) <= 12 for a, b in zip(px, capa.AMBAR))
+
+
+def test_capa_1080x1920_com_selo_sempre_no_mesmo_lugar(tmp_path):
+    a = capa.gerar_capa(str(_episodio(tmp_path, "s01e13", "Who Inherits the Whistle")))
+    b = capa.gerar_capa(str(_episodio(tmp_path, "s01e02", "A Much Longer Title That Still Has To Fit")))
+    for caminho in (a, b):
+        im = Image.open(caminho)
+        assert im.format == "JPEG" and im.size == (1080, 1920)
+        rgb = im.convert("RGB")
+        # cantos internos do selo (fixos) sao ambar nos dois episodios
+        for xy in ((240, 590), (850, 590), (240, 735), (850, 735)):
+            assert _ambar(rgb.getpixel(xy)), (caminho, xy, rgb.getpixel(xy))
+
+
+def test_saida_png_e_recortes(tmp_path):
+    p = _episodio(tmp_path)
+    destino = capa.gerar_capa(str(p), str(tmp_path / "prev" / "e13.png"))
+    assert Image.open(destino).format == "PNG"
+    assert Image.open(capa.recorte(destino, (1, 1), str(tmp_path / "q.jpg"))).size == (1080, 1080)
+
+
+def test_titulo_cabe_em_ate_3_linhas_dentro_da_margem():
+    tam, linhas = capa.layout_titulo("The Woman Who Waited At Kilometer Forty Two")
+    assert 1 <= len(linhas) <= 3 and tam >= 80
+    tam_curto, linhas_curto = capa.layout_titulo("Lobisomem")
+    assert linhas_curto == ["LOBISOMEM"] and tam_curto >= tam
+
+
+def test_titulo_impossivel_recusa():
+    with pytest.raises(ValueError, match="nao cabe"):
+        capa.layout_titulo("Supercalifragilisticexpialidociousssssssssss")
+
+
+def test_offset_da_capa_so_vale_para_o_mesmo_video(tmp_path):
+    (tmp_path / "capa.json").write_text(json.dumps({"offset_ms": 77250, "short_sha256": "abc"}))
+    assert capa.offset_da_capa(str(tmp_path), "abc") == 77250
+    assert capa.offset_da_capa(str(tmp_path), "outro") is None
+    assert capa.offset_da_capa(str(tmp_path / "nada"), "abc") is None
+
+
+def test_cartela_recusa_episodio_ja_publicado(tmp_path):
+    p = _episodio(tmp_path)
+    (p / "publicacao.json").write_text("{}")
+    with pytest.raises(RuntimeError, match="publicacao.json"):
+        capa.cartela_final(str(p))

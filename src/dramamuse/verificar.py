@@ -356,6 +356,9 @@ def verificar(pasta: str) -> dict:
         fim = eventos[-1][1] if eventos else 0.0
         total_tomadas = sum(float(t.get("duracao_s") or 0)
                             for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
+        # cartela final da capa (capa.cartela_final): video mais longo, sem fala nem tomada
+        cartela = float(manifesto.get("cartela_final_s") or 0) if manifesto else 0.0
+        total_tomadas += cartela if contrato.tomadas else 0.0
         checagens += [
             Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),
@@ -374,7 +377,7 @@ def verificar(pasta: str) -> dict:
             _checar_legendas(mp4, eventos),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
-            faixa("fim_legenda", abs(dur - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2),
+            faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2),
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]

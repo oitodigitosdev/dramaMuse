@@ -318,6 +318,32 @@ def test_agendar_explicito_e_rascunho_nao_usam_o_padrao(tmp_path, buffer, monkey
     assert {p["dueAt"] for p in buffer.posts} == {"2026-10-10T09:00:00-03:00"}
 
 
+def test_thumbnail_ms_vale_no_instagram_e_tiktok_youtube_sem_capa():
+    for servico in ("instagram", "tiktok"):
+        entrada = montar_input(servico, "c", META, "https://x/y.mp4", thumbnail_ms=77250)
+        assert entrada["assets"][0]["video"]["metadata"] == {"thumbnailOffset": 77250}
+        assert "thumbnailUrl" not in entrada["assets"][0]["video"]
+    yt = montar_input("youtube", "c", META, "https://x/y.mp4", thumbnail_ms=77250)
+    assert "thumbnailOffset" not in yt["assets"][0]["video"]["metadata"]
+
+
+def test_publicar_usa_offset_da_cartela_so_com_capa_json_do_mesmo_video(tmp_path, buffer, capsys):
+    pasta = _pasta_verificada(tmp_path)
+    sha = hashlib.sha256(b"video").hexdigest()
+    (tmp_path / "capa.json").write_text(json.dumps({"offset_ms": 77250, "short_sha256": sha}))
+    publicar_episodio(pasta, rascunho=True)
+    offsets = {next(iter(p["metadata"])): p["assets"][0]["video"]["metadata"].get("thumbnailOffset")
+               for p in buffer.posts}
+    assert offsets == {"youtube": None, "instagram": 77250, "tiktok": 77250}
+    assert "Capa: cartela final em 77250 ms" in capsys.readouterr().out
+
+
+def test_capa_json_de_outro_video_cai_no_offset_padrao(tmp_path, buffer):
+    pasta = _pasta_verificada(tmp_path)
+    (tmp_path / "capa.json").write_text(json.dumps({"offset_ms": 77250, "short_sha256": "velho"}))
+    publicar_episodio(pasta, rascunho=True)
+    assert {p["assets"][0]["video"]["metadata"].get("thumbnailOffset") for p in buffer.posts
+            if "youtube" not in p["metadata"]} == {1500}
 def test_texto_do_post_leva_credito_da_trilha_entre_descricao_e_hashtags():
     texto = texto_do_post({**META, "credito": "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"})
     assert texto == (f"{META['descricao']}\n\n🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)\n\n"

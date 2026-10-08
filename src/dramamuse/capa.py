@@ -1,0 +1,376 @@
+"""Capa (thumbnail) do episodio: `capa.jpg` 1080x1920, mesmo layout em todo episodio.
+
+Gerada so com Pillow a partir do que o episodio ja tem (sem LLM, sem gerador de imagem):
+
+- serie: `nome:` do README.md da temporada (pasta do `temporada.json` ou DRAMAMUSE_TEMPORADA);
+  sem README, SERIE_PADRAO;
+- temporada e numero: `id` do `temporada.json` (s01e13), ou `SxxEyy` do `titulo_post`;
+- titulo: `titulo` do roteiro, ou o `titulo_post` antes do " | ";
+- imagem: o quadro mais forte entre as `imagem-NN.png` do episodio (contraste no miolo,
+  sem ser escuro demais); `--imagem` escolhe outra.
+
+Layout fixo (o publico reconhece a sequencia pela posicao, nao so pelo texto):
+- y 440: nome da serie em ambar, espacado, com fio embaixo;
+- y 560-760: selo ambar com "S01 · E13" em preto, sempre no mesmo lugar e tamanho;
+- y 782: "SEASON 1 · EPISODE 13" em creme;
+- miolo: o quadro do episodio, vivo;
+- base do quadrado (ate y 1480): titulo grande em creme com contorno preto.
+Todo texto fica no quadrado central y 420-1500 (recorte 1:1 do grid do Instagram e 3:4 do
+perfil) e em x 130-950 (longe da coluna de botoes do TikTok/Reels).
+
+Cartela final (opcional, desligada por padrao): o Buffer nao aceita imagem de capa para video
+(`thumbnailUrl` e recusado; so `metadata.thumbnailOffset`, e so Instagram/TikTok). Para a capa
+virar a miniatura, `cartela_final` emenda a capa nos ultimos 0,4 s do short.mp4, registra
+`cartela_final_s` no manifesto (o `--verificar` desconta) e grava `capa.json` com o offset e o
+sha256 do video; o `publicar` usa esse offset no Instagram e no TikTok. YouTube: o Buffer nao tem
+capa para Shorts; fica a escolha automatica do YouTube.
+
+Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
+
+    python -m dramamuse.capa PASTA [--saida ARQ] [--imagem PNG] [--id s01e13] [--titulo T] [--recortes]
+    python -m dramamuse.capa PASTA --cartela      # emenda no short.mp4 (so com o sim do Jarvis)
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import random
+import re
+import subprocess
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageStat
+
+LARGURA, ALTURA = 1080, 1920
+QUADRADO = (420, 1500)          # recorte 1:1 central (grid do Instagram)
+TEXTO_X = (130, 950)            # fora da coluna de botoes a direita
+SERIE_PADRAO = "The Night Road Tapes"
+NOME_ARQUIVO = "capa.jpg"
+FONTES = os.path.join(os.path.dirname(__file__), "fontes")
+CARTELA_S = 0.4
+
+# posicoes fixas (mesmas em todo episodio)
+Y_SERIE = 440
+SELO = (560, 760)               # topo e base do selo SxxEyy
+Y_SELO_EXTENSO = 782
+TITULO_BASE = QUADRADO[1] - 20  # base do titulo
+TITULO_TOPO = 1120              # o titulo cresce para cima ate aqui
+
+AMBAR = (244, 182, 52)
+CREME = (247, 242, 232)
+PRETO = (10, 10, 12)
+VERMELHO = (205, 40, 32)
+
+
+def _fonte(nome: str, tamanho: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(os.path.join(FONTES, nome), tamanho)
+
+
+def _ler_json(caminho: str) -> dict:
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _nome_da_serie(pasta_temporada: str | None) -> str:
+    if pasta_temporada:
+        try:
+            with open(os.path.join(pasta_temporada, "README.md"), encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            texto = ""
+        frente = re.match(r"---\n(.*?)\n---", texto, re.S)
+        if frente:
+            m = re.search(r'^nome:\s*"?([^"\n]+?)"?\s*$', frente.group(1), re.M)
+            if m:
+                return m.group(1).strip()
+    return SERIE_PADRAO
+
+
+def nota_imagem(caminho: str) -> float:
+    """Quanto o quadro funciona como capa: contraste no miolo visivel (entre o selo e o
+    titulo), penalizando quadro escuro ou estourado."""
+    im = Image.open(caminho).convert("L").resize((108, 192))
+    miolo = im.crop((10, 70, 98, 125))
+    st = ImageStat.Stat(miolo)
+    media, desvio = st.mean[0], st.stddev[0]
+    escuro = min(1.0, media / 70.0)
+    estouro = 1.0 - max(0.0, (media - 170.0) / 85.0)
+    return round(desvio * escuro * max(estouro, 0.0), 3)
+
+
+def escolher_imagem(pasta: str) -> str | None:
+    """O quadro mais forte do episodio; empate fica com o primeiro (imagem-01, o frame 0)."""
+    candidatas = sorted(glob.glob(os.path.join(pasta, "imagem-*.png"))) or \
+        sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
+    if not candidatas:
+        return None
+    return max(candidatas, key=lambda c: (nota_imagem(c), -candidatas.index(c)))
+
+
+def dados_do_episodio(pasta: str, ep_id: str | None = None, titulo: str | None = None,
+                      imagem: str | None = None, serie: str | None = None) -> dict:
+    """{serie, temporada: 'S01', episodio: 'E13', n_temporada, n_episodio, titulo, imagem}.
+    Levanta ValueError se faltar numero, titulo ou imagem."""
+    roteiro = _ler_json(os.path.join(pasta, "roteiro.json"))
+    recibo = _ler_json(os.path.join(pasta, "temporada.json"))
+    meta = roteiro.get("metadados") or {}
+    titulo_post = str(meta.get("titulo_post") or "")
+    numero = None
+    for c in (ep_id, recibo.get("id"), roteiro.get("episodio"), titulo_post):
+        m = re.search(r"s(\d{1,2})\s*e(\d{1,3})", str(c or ""), re.I)
+        if m:
+            numero = (int(m.group(1)), int(m.group(2)))
+            break
+    if numero is None:
+        raise ValueError(f"{pasta}: sem numero do episodio (temporada.json id ou SxxEyy no titulo_post)")
+    titulo = (titulo or roteiro.get("titulo") or titulo_post.split(" | ")[0]).strip()
+    if not titulo:
+        raise ValueError(f"{pasta}: sem titulo do episodio (roteiro.json titulo/titulo_post)")
+    imagem = imagem or escolher_imagem(pasta)
+    if not imagem or not os.path.exists(imagem):
+        raise ValueError(f"{pasta}: sem imagem do episodio (imagem-NN.png)")
+    pasta_temporada = recibo.get("pasta") or os.environ.get("DRAMAMUSE_TEMPORADA")
+    return {"serie": serie or _nome_da_serie(pasta_temporada),
+            "temporada": f"S{numero[0]:02d}", "episodio": f"E{numero[1]:02d}",
+            "n_temporada": numero[0], "n_episodio": numero[1],
+            "titulo": titulo, "imagem": imagem}
+
+
+# --- desenho -----------------------------------------------------------------
+
+def _fundo(imagem: str, semente: int) -> Image.Image:
+    src = Image.open(imagem).convert("RGB")
+    escala = max(LARGURA / src.width, ALTURA / src.height)
+    src = src.resize((round(src.width * escala), round(src.height * escala)), Image.LANCZOS)
+    x0, y0 = (src.width - LARGURA) // 2, (src.height - ALTURA) // 2
+    fundo = src.crop((x0, y0, x0 + LARGURA, y0 + ALTURA))
+    # contraste e brilho moderados: a miniatura e vista pequena
+    media = ImageStat.Stat(fundo.convert("L")).mean[0]
+    if media < 80:
+        fundo = ImageEnhance.Brightness(fundo).enhance(min(1.45, 80 / max(media, 1)))
+    fundo = ImageEnhance.Contrast(fundo).enhance(1.15)
+    fundo = ImageEnhance.Color(fundo).enhance(1.08)
+    # escurece topo (serie/selo) e base (titulo); miolo vivo
+    sombra = Image.new("L", (1, ALTURA))
+    for y in range(ALTURA):
+        if y < 860:
+            a = 215 - int(165 * y / 860)
+        elif y < 1060:
+            a = 50
+        elif y < 1260:
+            a = 50 + int(150 * (y - 1060) / 200)
+        else:
+            a = min(240, 200 + int(40 * (y - 1260) / 400))
+        sombra.putpixel((0, y), a)
+    sombra = sombra.resize((LARGURA, ALTURA))
+    fundo = Image.composite(Image.new("RGB", fundo.size, (5, 5, 8)), fundo, sombra)
+    vinheta = Image.new("L", (LARGURA, ALTURA), 0)
+    ImageDraw.Draw(vinheta).ellipse((-300, -160, LARGURA + 300, ALTURA + 160), fill=255)
+    fundo = Image.composite(fundo, Image.new("RGB", fundo.size, (0, 0, 0)),
+                            vinheta.filter(ImageFilter.GaussianBlur(170)))
+    random.seed(semente)
+    grao = Image.effect_noise((LARGURA // 2, ALTURA // 2), 36).resize((LARGURA, ALTURA))
+    return Image.blend(fundo, Image.merge("RGB", (grao, grao, grao)), 0.04)
+
+
+def _espacado(d: ImageDraw.ImageDraw, centro_x: float, y: float, texto: str, fonte, cor,
+              espaco: int, sombra: bool = True) -> float:
+    larguras = [d.textlength(c, font=fonte) for c in texto]
+    total = sum(larguras) + espaco * (len(texto) - 1)
+    x = centro_x - total / 2
+    for c, w in zip(texto, larguras):
+        if sombra:
+            d.text((x + 3, y + 4), c, font=fonte, fill=(0, 0, 0, 190))
+        d.text((x, y), c, font=fonte, fill=cor)
+        x += w + espaco
+    return total
+
+
+def _caber(d, texto: str, nome_fonte: str, maximo: int, minimo: int, largura: float, espaco: int = 0):
+    for tam in range(maximo, minimo - 1, -2):
+        f = _fonte(nome_fonte, tam)
+        w = sum(d.textlength(c, font=f) for c in texto) + espaco * (len(texto) - 1)
+        if w <= largura:
+            return f, tam
+    return _fonte(nome_fonte, minimo), minimo
+
+
+def _quebrar(d: ImageDraw.ImageDraw, palavras: list[str], fonte, n: int) -> tuple[list[str], float]:
+    """Melhor quebra em n linhas (menor linha mais larga)."""
+    if n == 1:
+        linha = " ".join(palavras)
+        return [linha], d.textlength(linha, font=fonte)
+    melhor = None
+    for corte in range(1, len(palavras) - n + 2):
+        cabeca = " ".join(palavras[:corte])
+        resto, larg = _quebrar(d, palavras[corte:], fonte, n - 1)
+        m = max(d.textlength(cabeca, font=fonte), larg)
+        if melhor is None or m < melhor[1]:
+            melhor = ([cabeca] + resto, m)
+    return melhor
+
+
+def layout_titulo(titulo: str) -> tuple[int, list[str]]:
+    """(tamanho da fonte, linhas) do titulo: ate 3 linhas, o maior que cabe."""
+    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    palavras = titulo.upper().split()
+    largura_max = TEXTO_X[1] - TEXTO_X[0]
+    for tam in range(200, 79, -4):
+        fonte = _fonte("BebasNeue-Regular.ttf", tam)
+        for n in range(1, min(3, len(palavras)) + 1):
+            linhas, larg = _quebrar(d, palavras, fonte, n)
+            if larg <= largura_max and n * tam * 0.9 <= TITULO_BASE - TITULO_TOPO:
+                return tam, linhas
+    raise ValueError(f"titulo nao cabe na capa: {titulo!r}")
+
+
+def desenhar(dados: dict) -> Image.Image:
+    semente = sum(map(ord, dados["temporada"] + dados["episodio"] + dados["titulo"]))
+    capa = _fundo(dados["imagem"], semente)
+    d = ImageDraw.Draw(capa, "RGBA")
+    centro = LARGURA / 2
+
+    # 1) serie
+    serie = dados["serie"].upper()
+    f_serie, _ = _caber(d, serie, "BebasNeue-Regular.ttf", 92, 60, TEXTO_X[1] - TEXTO_X[0], 8)
+    w = _espacado(d, centro, Y_SERIE, serie, f_serie, AMBAR, 8)
+    d.line((centro - w / 2, Y_SERIE + 102, centro + w / 2, Y_SERIE + 102), fill=AMBAR + (220,), width=4)
+
+    # 2) selo SxxEyy: retangulo ambar fixo, texto preto no maior tamanho que cabe
+    selo_txt = f"{dados['temporada']} · {dados['episodio']}"
+    sx0, sx1 = centro - 330, centro + 330
+    d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26, fill=(0, 0, 0, 150))
+    d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
+    d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16), fill=VERMELHO)
+    f_selo, tam = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 120, sx1 - sx0 - 150)
+    x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
+    d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
+           selo_txt, font=f_selo, fill=PRETO)
+
+    # 3) extenso
+    extenso = f"SEASON {dados['n_temporada']} · EPISODE {dados['n_episodio']}"
+    _espacado(d, centro, Y_SELO_EXTENSO, extenso, _fonte("BebasNeue-Regular.ttf", 56), CREME, 6)
+
+    # 4) titulo
+    tam, linhas = layout_titulo(dados["titulo"])
+    fonte = _fonte("BebasNeue-Regular.ttf", tam)
+    passo = tam * 0.9
+    y = TITULO_BASE - passo * len(linhas)
+    for linha in linhas:
+        lw = d.textlength(linha, font=fonte)
+        x = centro - lw / 2
+        d.text((x + 6, y + 9), linha, font=fonte, fill=(0, 0, 0, 210))
+        d.text((x, y), linha, font=fonte, fill=CREME, stroke_width=5, stroke_fill=PRETO)
+        y += passo
+    return capa
+
+
+def gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
+    """Grava a capa (JPEG 1080x1920) e devolve o caminho. Padrao: PASTA/capa.jpg."""
+    dados = dados_do_episodio(pasta, **kw)
+    destino = saida or os.path.join(pasta, NOME_ARQUIVO)
+    os.makedirs(os.path.dirname(os.path.abspath(destino)), exist_ok=True)
+    img = desenhar(dados)
+    tmp = destino + ".tmp"
+    fmt = "PNG" if destino.lower().endswith(".png") else "JPEG"
+    img.save(tmp, fmt, **({"quality": 92, "optimize": True} if fmt == "JPEG" else {}))
+    os.replace(tmp, destino)
+    return destino
+
+
+def recorte(caminho: str, proporcao: tuple[int, int], saida: str) -> str:
+    """Recorte central (ex.: 1:1 do grid do Instagram, 3:4 do perfil)."""
+    im = Image.open(caminho).convert("RGB")
+    altura = round(im.width * proporcao[1] / proporcao[0])
+    y0 = (im.height - altura) // 2
+    im.crop((0, y0, im.width, y0 + altura)).save(saida, "JPEG", quality=90)
+    return saida
+
+
+# --- cartela final + offset para o Buffer --------------------------------------
+
+def _sha256(caminho: str) -> str:
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _duracao(mp4: str) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                          "-of", "default=nw=1:nk=1", mp4], capture_output=True, text=True, check=True)
+    return float(out.stdout.strip())
+
+
+def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
+    """Emenda a capa nos ultimos `segundos` do short.mp4 (troca atomica), registra
+    `cartela_final_s` no manifesto e grava `capa.json` {offset_ms, sha256, segundos}.
+    Rode ANTES do --verificar; nunca num video ja verificado/publicado."""
+    mp4 = os.path.join(pasta, "short.mp4")
+    if os.path.exists(os.path.join(pasta, "publicacao.json")):
+        raise RuntimeError(f"{pasta}: ja tem publicacao.json; nao mexo no video publicado")
+    manifesto_p = os.path.join(pasta, "manifesto.json")
+    manifesto = _ler_json(manifesto_p)
+    if manifesto.get("cartela_final_s"):
+        raise RuntimeError(f"{pasta}: short.mp4 ja tem cartela final")
+    capa = gerar_capa(pasta)
+    dur = _duracao(mp4)
+    tmp = mp4 + ".cartela.mp4"
+    filtro = (f"[1:v]scale={LARGURA}:{ALTURA},setsar=1,fps=30,format=yuv420p[c];"
+              f"[0:v]fps=30,format=yuv420p,setsar=1[v];[v][c]concat=n=2:v=1:a=0[vo];"
+              f"[0:a]apad=pad_dur={segundos}[ao]")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", mp4, "-loop", "1", "-t", f"{segundos}",
+                    "-i", capa, "-filter_complex", filtro, "-map", "[vo]", "-map", "[ao]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
+                    "-t", f"{dur + segundos:.3f}", tmp], check=True)
+    os.replace(tmp, mp4)
+    manifesto["cartela_final_s"] = segundos
+    with open(manifesto_p, "w", encoding="utf-8") as f:
+        json.dump(manifesto, f, ensure_ascii=False, indent=2)
+    info = {"arquivo": os.path.basename(capa), "segundos": segundos,
+            "offset_ms": int(round((dur + segundos / 2) * 1000)), "short_sha256": _sha256(mp4)}
+    with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f, ensure_ascii=False, indent=2)
+    return info
+
+
+def offset_da_capa(pasta: str, sha_video: str) -> int | None:
+    """offset_ms da cartela se `capa.json` e do mesmo short.mp4; senao None."""
+    info = _ler_json(os.path.join(pasta, "capa.json"))
+    if info.get("short_sha256") == sha_video and isinstance(info.get("offset_ms"), int):
+        return info["offset_ms"]
+    return None
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="gera capa.jpg 1080x1920 do episodio")
+    ap.add_argument("pasta")
+    ap.add_argument("--saida", default=None, help="arquivo de saida (padrao: PASTA/capa.jpg; .png vira PNG)")
+    ap.add_argument("--imagem", default=None, help="quadro de fundo (padrao: o mais forte do episodio)")
+    ap.add_argument("--id", dest="ep_id", default=None, help="ex.: s01e13")
+    ap.add_argument("--titulo", default=None)
+    ap.add_argument("--serie", default=None)
+    ap.add_argument("--recortes", action="store_true", help="grava tambem -1x1.jpg e -3x4.jpg")
+    ap.add_argument("--cartela", action="store_true",
+                    help="emenda a capa no fim do short.mp4 e grava capa.json (antes do --verificar)")
+    a = ap.parse_args(argv)
+    if a.cartela:
+        print(json.dumps(cartela_final(a.pasta), ensure_ascii=False))
+        return
+    destino = gerar_capa(a.pasta, a.saida, ep_id=a.ep_id, titulo=a.titulo, imagem=a.imagem, serie=a.serie)
+    print(destino)
+    if a.recortes:
+        base = os.path.splitext(destino)[0]
+        print(recorte(destino, (1, 1), base + "-1x1.jpg"))
+        print(recorte(destino, (3, 4), base + "-3x4.jpg"))
+
+
+if __name__ == "__main__":
+    main()

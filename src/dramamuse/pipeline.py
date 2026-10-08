@@ -506,6 +506,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     if prep is not None:
         with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
             json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
+    if os.environ.get("DRAMAMUSE_CAPA") == "1":   # desligado ate o Jarvis aprovar o modelo
+        from .capa import cartela_final
+        print(f"Capa: cartela final {cartela_final(pasta)}")
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 
