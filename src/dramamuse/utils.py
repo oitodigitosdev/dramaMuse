@@ -2,7 +2,7 @@
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from urllib.parse import quote, quote_plus
 
 import requests
@@ -31,6 +31,15 @@ def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs)
     """Oculta credenciais nas falhas anteriores a uma resposta HTTP."""
     try:
         return requisicao(*args, **kwargs)
+    except requests.RequestException as erro:
+        erro.args = (redigir(str(erro)),)
+        raise erro from None
+
+
+def iterar_http(resposta: requests.Response, tamanho: int = 65536) -> Iterator[bytes]:
+    """Oculta credenciais nas falhas de leitura adiada do corpo HTTP."""
+    try:
+        yield from resposta.iter_content(tamanho)
     except requests.RequestException as erro:
         erro.args = (redigir(str(erro)),)
         raise erro from None

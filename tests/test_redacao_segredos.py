@@ -230,3 +230,105 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
     assert SEGREDO not in exibido
     assert "causa token=" not in exibido
     assert SEGREDO not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])
+@pytest.mark.parametrize("etapa", ["abertura", "corpo"])
+def test_musica_stream_protege_erro_e_permite_retentativa(monkeypatch, tmp_path, capsys, tipo, etapa):
+    monkeypatch.setenv("PIXABAY_API_KEY", SEGREDO)
+    catalogo = resposta([{"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
+    r = resposta()
+
+    def falha():
+        try:
+            raise ValueError("causa token=" + SEGREDO)
+        except ValueError as causa:
+            raise tipo("download interrompido ?key=" + SEGREDO) from causa
+
+    def blocos(tamanho):
+        yield b"parcial"
+        falha()
+
+    r.iter_content = blocos
+
+    def get(url, **kwargs):
+        if url == musica.CATALOGO_URL:
+            return catalogo
+        if etapa == "abertura":
+            falha()
+        return r
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(tipo) as erro:
+        musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1)
+    assert str(erro.value) == "download interrompido ?key=***"
+    exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert SEGREDO not in exibido
+    assert "causa token=" not in exibido
+    assert SEGREDO not in capsys.readouterr().out
+    assert not list(tmp_path.glob("*.part"))
+    assert not (tmp_path / "ghost-horror.mp3").exists()
+    assert not (tmp_path / "ghost-horror.credito.txt").exists()
+    assert not (tmp_path / "ghost-horror.humor.txt").exists()
+    r.iter_content = lambda tamanho: iter([b"faixa ", b"completa"])
+    monkeypatch.setattr(requests, "get", lambda *a, **k: r)
+    assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 1
+    assert (tmp_path / "ghost-horror.mp3").read_bytes() == b"faixa completa"
+    assert (tmp_path / "ghost-horror.humor.txt").read_text() == "relato_sobrenatural\n"
+    assert "Kevin MacLeod" in (tmp_path / "ghost-horror.credito.txt").read_text()
+    assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 0
+
+
+@pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])
+@pytest.mark.parametrize("etapa", ["iterador", "leitura"])
+def test_iterar_http_preserva_tipo_atributos_e_blocos(monkeypatch, tipo, etapa):
+    monkeypatch.setenv("OUTRO_TOKEN", SEGREDO)
+    r = resposta()
+    pedido = requests.Request("GET", "https://exemplo.invalid").prepare()
+    falha = tipo("leitura indisponivel token=" + SEGREDO, request=pedido, response=r)
+
+    def levantar():
+        try:
+            raise ValueError("causa token=" + SEGREDO)
+        except ValueError as causa:
+            raise falha from causa
+
+    def blocos(tamanho):
+        assert tamanho == 16
+        yield b"parte inicial"
+        levantar()
+
+    def criar_iterador(tamanho):
+        levantar()
+
+    r.iter_content = criar_iterador if etapa == "iterador" else blocos
+    fluxo = utils.iterar_http(r, 16)
+    if etapa == "leitura":
+        assert next(fluxo) == b"parte inicial"
+    with pytest.raises(tipo) as erro:
+        next(fluxo)
+    assert erro.value is falha
+    assert erro.value.request is pedido
+    assert erro.value.response is r
+    assert str(erro.value) == "leitura indisponivel token=***"
+    exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert SEGREDO not in exibido
+    assert "causa token=" not in exibido
+
+
+def test_iterar_http_preserva_sucesso_e_erro_inesperado():
+    r = resposta()
+    r.iter_content = lambda tamanho: iter([b"abc", b"", b"def"])
+    assert list(utils.iterar_http(r)) == [b"abc", b"", b"def"]
+    falha = ValueError("erro de programacao")
+
+    def blocos(tamanho):
+        yield b"abc"
+        raise falha
+
+    r.iter_content = blocos
+    fluxo = utils.iterar_http(r)
+    assert next(fluxo) == b"abc"
+    with pytest.raises(ValueError) as erro:
+        next(fluxo)
+    assert erro.value is falha
