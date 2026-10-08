@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, replace
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -15,9 +16,21 @@ class Checagem:
     ok: bool
     valor: str
     esperado: str
+    estado: Literal["PASS", "FAIL", "NOT_MEASURED"] | None = None
+    obrigatoria: bool = True
+
+    def __post_init__(self) -> None:
+        estado = self.estado or ("PASS" if self.ok else "FAIL")
+        if estado not in ("PASS", "FAIL", "NOT_MEASURED"):
+            raise ValueError(f"estado de checagem invalido: {estado!r}")
+        object.__setattr__(self, "estado", estado)
+        object.__setattr__(self, "ok", estado == "PASS" or
+                           (estado == "NOT_MEASURED" and not self.obrigatoria))
 
     @property
     def motivo(self) -> str:
+        if self.estado == "NOT_MEASURED":
+            return f"{self.nome}: nao medido; {self.valor} (esperado {self.esperado})"
         return f"{self.nome}: {self.valor} (esperado {self.esperado})"
 
 

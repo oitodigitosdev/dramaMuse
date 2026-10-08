@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import textwrap
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
@@ -142,6 +142,9 @@ def _origem_pelos_pixels(png: str) -> str:
 
 
 def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
+    if not pngs:
+        return Checagem("imagens", False, "sem imagens", f"todas {ORIGEM_PUBLICAVEL}",
+                        estado="NOT_MEASURED")
     registradas = manifesto.get("imagens") or []
     origens = [(registradas[i] if i < len(registradas) and registradas[i] else None)
                or _origem_pelos_pixels(p) for i, p in enumerate(pngs)]
@@ -153,6 +156,12 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
 
 
 def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checagem:
+    if not eventos:
+        return Checagem("legendas_queimadas", False, "sem eventos de legenda",
+                        "maioria com legenda", estado="NOT_MEASURED")
+    if any(fim <= ini for ini, fim, _ in eventos):
+        return Checagem("legendas_queimadas", False, "evento com duracao zero ou negativa",
+                        "eventos com duracao positiva")
     amostra = eventos[::max(1, len(eventos) // 8)][:8]
     vistos = sum(1 for ini, fim, _ in amostra if _tem_legenda(_quadro(mp4, (ini + fim) / 2)))
     return Checagem("legendas_queimadas", bool(amostra) and vistos * 2 >= len(amostra),
@@ -172,7 +181,12 @@ def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
         post = f.read()
     exigido = manifesto.get("credito") if manifesto else ("🎵" if tem_trilha else None)
     if not exigido:
-        return Checagem("credito", True, "nao exigido", "credito CC-BY no post.md")
+        dispensado = "credito" in manifesto and manifesto["credito"] is None
+        return Checagem("credito", False,
+                        "nao exigido (dispensa explicita no manifesto)" if dispensado
+                        else "sem informacao de credito no manifesto",
+                        "credito CC-BY no post.md", estado="NOT_MEASURED",
+                        obrigatoria=not dispensado)
     return Checagem("credito", exigido in post, "presente" if exigido in post
                     else "ausente no post.md", "credito CC-BY no post.md")
 
@@ -190,6 +204,7 @@ def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
 def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
     """P7/P8: imagens distintas por conteudo; tomadas com duracao, media e movimento.
     A mesma imagem pode voltar em outra tomada, mas nunca com o mesmo movimento."""
+    assert contrato.tomadas is not None and contrato.imagens is not None
     tomadas = manifesto.get("tomadas") or []
     arquivos = [os.path.join(pasta, str(t.get("imagem"))) for t in tomadas]
     faltando = sorted({os.path.basename(a) for a in arquivos if not os.path.isfile(a)})
@@ -199,7 +214,7 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     movs = [t.get("movimento") for t in tomadas]
     lo, hi = contrato.tomada_s
     seguidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
-    return [
+    checagens = [
         faixa("tomadas", len(tomadas), contrato.tomadas, casas=0),
         Checagem("tomadas_imagens", not faltando, ", ".join(faltando) or "todas presentes",
                  "imagem de cada tomada presente"),
@@ -217,6 +232,11 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
                  f"{len(set(movs) - {None})} distintos, {seguidos} repetidos em seguida",
                  f">= {contrato.movimentos_distintos_min} distintos, nunca 2x seguidas"),
     ]
+    if not tomadas:
+        checagens = [replace(c, estado="NOT_MEASURED", valor="sem tomadas")
+                     if c.nome not in ("tomadas", "imagens_distintas") else c
+                     for c in checagens]
+    return checagens
 
 
 PRIMEIRA_FALA_MAX_S = 0.35  # a 1a palavra comeca ate aqui (gancho no frame 0)
@@ -236,17 +256,58 @@ def _inicio_da_fala(audio: str) -> float | None:
 def _checar_primeira_fala(pasta: str, manifesto: dict | None = None) -> Checagem:
     esperado = f"ate {PRIMEIRA_FALA_MAX_S:g}s"
     if (manifesto or {}).get("provedor_tts") == "dry":
-        return Checagem("primeira_fala", True, "nao medido (dry-run: audio mudo)", esperado)
+        return Checagem("primeira_fala", False, "dry-run: audio mudo", esperado,
+                        estado="NOT_MEASURED")
     for nome in ("fala-01.wav", "fala-01.mp3", "narracao.mp3"):
         caminho = os.path.join(pasta, nome)
         if os.path.isfile(caminho):
-            ini = _inicio_da_fala(caminho)
+            try:
+                ini = _inicio_da_fala(caminho)
+            except (subprocess.CalledProcessError, OSError, ValueError) as e:
+                return Checagem("primeira_fala", False, f"{nome}: {type(e).__name__}",
+                                esperado, estado="NOT_MEASURED")
             if ini is None:
                 return Checagem("primeira_fala", False, f"{nome} sem voz", esperado)
             return Checagem("primeira_fala", ini <= PRIMEIRA_FALA_MAX_S,
                             f"{ini:.2f}s ({nome})", esperado)
-    return Checagem("primeira_fala", True, "nao medido (sem fala-01 nem narracao.mp3)",
-                    esperado)
+    return Checagem("primeira_fala", False, "sem fala-01 nem narracao.mp3",
+                    esperado, estado="NOT_MEASURED")
+
+
+def _segundos_ass(ts: str) -> float:
+    if not re.fullmatch(r"\d{1,2}:[0-5]\d:[0-5]\d\.\d{2}", ts.strip()):
+        raise ValueError("timestamp ASS invalido")
+    h, m, s = ts.strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def _checar_ass(pasta: str) -> Checagem:
+    esperado = "eventos ASS com duracao positiva e escapes validos"
+    try:
+        with open(os.path.join(pasta, "legendas.ass"), encoding="utf-8") as f:
+            linhas = f.read().splitlines()
+    except OSError:
+        return Checagem("legendas_ass", False, "sem legendas.ass", esperado,
+                        estado="NOT_MEASURED")
+    eventos = [l for l in linhas if l.startswith("Dialogue:")]
+    if not eventos:
+        return Checagem("legendas_ass", False, "sem eventos ASS", esperado,
+                        estado="NOT_MEASURED")
+    for linha in eventos:
+        partes = linha.split(",", 4)
+        try:
+            if len(partes) != 5 or _segundos_ass(partes[2]) <= _segundos_ass(partes[1]):
+                raise ValueError("duracao ASS invalida")
+        except ValueError:
+            return Checagem("legendas_ass", False, "evento ASS invalido: duracao/timestamp",
+                            esperado)
+        texto = partes[4]
+        # O produtor usa somente karaoke e quebras ASS; nao aceitar overrides arbitrarios.
+        literal = re.sub(r"\{\\(?:kf|ko|k)\d+\}", "", texto)
+        literal = re.sub(r"\\[Nnh]", "", literal)
+        if any(c in literal for c in "{}\\"):
+            return Checagem("legendas_ass", False, "escape/override ASS invalido", esperado)
+    return Checagem("legendas_ass", True, f"{len(eventos)} eventos ASS validos", esperado)
 
 
 def _checar_gancho(pasta: str, texto: str) -> Checagem:
@@ -263,8 +324,13 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
         partes = linha.split(",", 4)
         if (len(partes) == 5 and partes[0].startswith("Dialogue:")
                 and partes[3].strip() == "Gancho"):
-            ok = partes[1].strip() in ("0:00:00.00", "00:00:00.00") and \
-                " ".join(partes[4].split()).lower() == norma
+            try:
+                inicio, fim = _segundos_ass(partes[1]), _segundos_ass(partes[2])
+                ok = inicio == 0 and fim > inicio and \
+                    " ".join(partes[4].split()).lower() == norma and \
+                    not any(c in partes[4] for c in "{}\\")
+            except ValueError:
+                ok = False
             return Checagem("gancho_tela", ok,
                             f"Gancho {partes[1].strip()}-{partes[2].strip()}: {partes[4].strip()}",
                             esperado)
@@ -277,9 +343,11 @@ def _checar_brilho_frame0(mp4: str) -> Checagem:
         brilho = ImageStat.Stat(_quadro(mp4, 0.0).convert("L")).mean[0]
     except (subprocess.CalledProcessError, OSError) as e:
         return Checagem("brilho_frame0", True, f"aviso: nao medido ({type(e).__name__})",
-                        f"> {BRILHO_FRAME0_MIN} (aviso, nao reprova)")
+                        f"> {BRILHO_FRAME0_MIN} (aviso, nao reprova)",
+                        estado="NOT_MEASURED", obrigatoria=False)
     valor = f"{brilho:.0f}" if brilho > BRILHO_FRAME0_MIN else f"aviso: {brilho:.0f} (escuro)"
-    return Checagem("brilho_frame0", True, valor, f"> {BRILHO_FRAME0_MIN} (aviso, nao reprova)")
+    return Checagem("brilho_frame0", True, valor, f"> {BRILHO_FRAME0_MIN} (aviso, nao reprova)",
+                    obrigatoria=False)
 
 
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
@@ -325,16 +393,18 @@ def verificar(pasta: str) -> dict:
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))
-        checagens += [Checagem("arquivos", n_durs == len(cenas),
+        checagens += [Checagem("arquivos", bool(cenas) and n_durs == len(cenas),
                                f"{n_durs} duracoes de cena, {len(cenas)} cenas",
-                               "uma duracao de fala por cena"),
+                               "uma duracao de fala por cena",
+                               estado="NOT_MEASURED" if not n_durs else None),
                       *_checar_tomadas(contrato, pasta, manifesto)]
     else:
         pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
         mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
-        checagens.append(Checagem("arquivos", len(pngs) == len(mp3s) == len(cenas),
+        checagens.append(Checagem("arquivos", bool(cenas) and len(pngs) == len(mp3s) == len(cenas),
                                   f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas",
-                                  "um png e um mp3 por cena"))
+                                  "um png e um mp3 por cena",
+                                  estado="NOT_MEASURED" if not pngs and not mp3s else None))
     checagens.append(_checar_imagens(pngs, manifesto))
     dur = 0.0
     if not os.path.exists(mp4):
@@ -375,9 +445,12 @@ def verificar(pasta: str) -> dict:
               if contrato.tomadas else []),
             faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
             _checar_legendas(mp4, eventos),
+            _checar_ass(pasta),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
-            faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2),
+            faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2)
+            if eventos else Checagem("fim_legenda", False, "sem eventos de legenda",
+                                     "fim da legenda medido", estado="NOT_MEASURED"),
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
