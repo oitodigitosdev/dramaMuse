@@ -2,7 +2,7 @@
 
 O slot das 20:30 BRT na VPS é `/root/hermes-work/dramamuse-job-2030-en.sh`.
 Não aponte esse horário para `scripts/job_diario.sh` e não edite o crontab vivo.
-Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e confere com `--verificar`; não toca Buffer nem cria `publicacao.json`. Publicar é passo separado, à mão, depois do "pode ir para o ar" do Jarvis (o vídeo EN passa por auditoria em PT antes). O PR #26 (separar publicar de gerar) segue aberto.
+Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e confere com `--verificar`; não toca Buffer nem cria `publicacao.json`. Publicar é passo separado, à mão, depois do "pode ir para o ar" do Jarvis (o vídeo EN passa por auditoria em PT antes). Desde o PR #26 (2026-10-08) `--publicar` não gera: publica só a pasta `--episodio` já verificada; sem `--agendar`, agenda às 18:00 BRT nas 3 redes (PR #48).
 
 O checkout de produção continua `/projetos/dramaMuse-prod` (commit de `origin/main`
 que passou no pytest). Os dados que um job lê e escreve moram fora de qualquer
