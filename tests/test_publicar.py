@@ -294,3 +294,29 @@ def test_agendar_explicito_e_rascunho_nao_usam_o_padrao(tmp_path, buffer, monkey
     monkeypatch.setattr(publicar, "proximo_horario_padrao", nao_chamar)
     publicar_episodio(_pasta_verificada(tmp_path), agendar="2026-10-10T09:00:00-03:00")
     assert {p["dueAt"] for p in buffer.posts} == {"2026-10-10T09:00:00-03:00"}
+
+
+def test_texto_do_post_leva_credito_da_trilha_entre_descricao_e_hashtags():
+    texto = texto_do_post({**META, "credito": "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"})
+    assert texto == (f"{META['descricao']}\n\n🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)\n\n"
+                     "#terror #mistério #shortsterror")
+    assert "🎵 Faixa — Autor" in texto_do_post({**META, "credito": "Faixa — Autor"})
+    assert "🎵" not in texto_do_post(META)
+
+
+def test_credito_vem_do_manifesto_ou_da_linha_do_post_md(tmp_path):
+    from dramamuse.publicar import credito_do_episodio
+    assert credito_do_episodio(str(tmp_path)) is None
+    (tmp_path / "post.md").write_text("# T\n\ndesc\n\n🎵 Velha — Autor (fonte)\n\n#tag\n", encoding="utf-8")
+    assert credito_do_episodio(str(tmp_path)) == "🎵 Velha — Autor (fonte)"
+    (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
+    assert credito_do_episodio(str(tmp_path)) == "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"
+
+
+def test_publicar_poe_o_credito_na_legenda_das_3_redes(tmp_path, buffer):
+    pasta = _pasta_verificada(tmp_path)
+    (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
+    publicar_episodio(pasta, rascunho=True)
+    assert len(buffer.posts) == 3
+    for p in buffer.posts:
+        assert "\n\n🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)\n\n#terror" in p["text"]
