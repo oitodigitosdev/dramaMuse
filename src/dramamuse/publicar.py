@@ -22,6 +22,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from .utils import redigir, verificar_http
+
 API_BUFFER = "https://api.buffer.com"
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
 THUMBNAIL_OFFSET_MS = 1500
@@ -47,10 +49,10 @@ def _graphql(token: str, query: str, variaveis: dict | None = None) -> dict:
                                "Content-Type": "application/json"},
                       json={"query": query, "variables": variaveis or {}},
                       timeout=60)
-    r.raise_for_status()
+    verificar_http(r)
     dados = r.json()
     if dados.get("errors"):
-        raise RuntimeError(f"Buffer GraphQL: {dados['errors']}")
+        raise RuntimeError(redigir(f"Buffer GraphQL: {dados['errors']}"))
     return dados.get("data") or {}
 
 
@@ -60,11 +62,11 @@ def organizacao(token: str) -> str:
     env = os.environ.get("BUFFER_ORG")
     if env:
         if env not in orgs:
-            raise RuntimeError(f"BUFFER_ORG {env} nao esta entre as orgs da conta: {', '.join(orgs)}")
+            raise RuntimeError(redigir(f"BUFFER_ORG {env} nao esta entre as orgs da conta: {', '.join(orgs)}"))
         return env
     if len(orgs) != 1:
-        raise RuntimeError(f"{len(orgs)} orgs na conta do Buffer; defina BUFFER_ORG "
-                           f"({', '.join(orgs) or 'nenhuma'})")
+        raise RuntimeError(redigir(f"{len(orgs)} orgs na conta do Buffer; defina BUFFER_ORG "
+                                   f"({', '.join(orgs) or 'nenhuma'})"))
     return orgs[0]
 
 
@@ -97,7 +99,7 @@ def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[
         else:
             alvos[servico] = canal
     if erros:
-        raise RuntimeError("canais do Buffer: " + "; ".join(erros))
+        raise RuntimeError(redigir("canais do Buffer: " + "; ".join(erros)))
     return alvos
 
 
@@ -215,9 +217,9 @@ mutation CriarPost($input: CreatePostInput!) {
 def criar_post(token: str, entrada: dict) -> dict:
     dados = _graphql(token, MUTACAO_CRIAR_POST, {"input": entrada})["createPost"]
     if "message" in dados:
-        raise RuntimeError(f"Buffer: {dados['message']}")
+        raise RuntimeError(redigir(f"Buffer: {dados['message']}"))
     if "post" not in dados:
-        raise RuntimeError(f"Buffer: resposta inesperada: {dados}")
+        raise RuntimeError(redigir(f"Buffer: resposta inesperada: {dados}"))
     return dados["post"]
 
 
@@ -238,7 +240,7 @@ def subir_video(caminho: str) -> str:
                           data={"api_key": chave, "timestamp": ts,
                                 "signature": assinatura},
                           timeout=600)
-    r.raise_for_status()
+    verificar_http(r)
     return r.json()["secure_url"]
 
 
@@ -306,8 +308,8 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
     posts = feitos.get("posts", {}) if feitos.get("short_sha256") == sha else {}
     divergentes = [s for s in servicos if s in posts and posts[s].get("canal") != canais[s]["id"]]
     if divergentes:
-        raise RuntimeError("publicacao anterior em outro canal do Buffer: " + "; ".join(
-            f"{s}: {posts[s].get('canal')} -> {canais[s]['id']}" for s in divergentes))
+        raise RuntimeError(redigir("publicacao anterior em outro canal do Buffer: " + "; ".join(
+            f"{s}: {posts[s].get('canal')} -> {canais[s]['id']}" for s in divergentes)))
     for servico in servicos:
         if servico in posts:
             print(f"Buffer[{servico}] ja publicado: post {posts[servico]['id']}")
@@ -330,8 +332,8 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
                                                   agendar=agendar, rascunho=rascunho,
                                                   thumbnail_ms=capa_ms))
         except Exception as e:
-            falhas.append(f"{servico}: {e}")
-            print(f"FALHA Buffer[{servico}] canal {canal.get('name')} ({canal['id']}): {e}")
+            falhas.append(redigir(f"{servico}: {e}"))
+            print(redigir(f"FALHA Buffer[{servico}] canal {canal.get('name')} ({canal['id']}): {e}"))
             continue
         posts[servico] = {"id": post["id"], "canal": canal["id"], "dueAt": post.get("dueAt")}
         print(f"Buffer[{servico}] canal {canal.get('name')} ({canal['id']}) post {post['id']} "
@@ -339,5 +341,5 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
         with open(os.path.join(pasta, "publicacao.json"), "w", encoding="utf-8") as f:
             json.dump({"short_sha256": sha, "posts": posts}, f, ensure_ascii=False, indent=2)
     if falhas:
-        raise RuntimeError(f"{pasta}: publicacao incompleta ({'; '.join(falhas)})")
+        raise RuntimeError(redigir(f"{pasta}: publicacao incompleta ({'; '.join(falhas)})"))
     return [{"servico": s, **posts[s]} for s in servicos]
