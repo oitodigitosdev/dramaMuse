@@ -457,3 +457,43 @@ def test_checar_s01_cli_literal_sem_geracao(tmp_path, status, positivo):
             {"id": "s01e13", "classe": "proximo"},
         ]
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+# Frase real de s01e13.md em 2026-10-08 (agendado no Buffer para as 18:00 BRT).
+_STATUS_E13_AGENDADO = (
+    'agendado. Gerado e verificado em 2026-10-06 20:41 BRT (job 20:30); '
+    '"pode ir para o ar" do Jarvis em 2026-10-08 12:55 BRT; agendado no Buffer '
+    'para 2026-10-08 18:00 BRT nas 3 redes (ver Agendamento).'
+)
+
+
+def test_agendado_e_estado_valido_de_nao_gerar():
+    assert classificar_status(_STATUS_E13_AGENDADO) == "agendado"
+    assert classificar_status("Agendado.") == "agendado"
+    assert classificar_status("agendado para 2026-10-09 18:00 BRT.") == "agendado"
+    assert classificar_status("já agendado no Buffer.") == "agendado"
+    for ambiguo in ("não agendado.", "agendar depois", "agendadoX."):
+        with pytest.raises(Recusa, match="ilegivel"):
+            classificar_status(ambiguo)
+
+
+def test_agendado_nao_e_escolhido_e_conta_como_anterior(tmp_path):
+    _montar(tmp_path, status_11=_STATUS_E11_NO_AR, status_12=_STATUS_E12_NO_AR,
+            status_13=_STATUS_E13_AGENDADO)
+    (tmp_path / "s01e14.md").write_text("# s01e14\n\nStatus: proximo. Rascunho.\n", encoding="utf-8")
+    eps = ler_temporada(str(tmp_path))
+    por = {e.id: e.classe for e in eps}
+    assert por["s01e13"] == "agendado"
+    assert escolher(eps).id == "s01e14"
+    with pytest.raises(Recusa, match="agendado"):
+        pode_gerar(next(e for e in eps if e.id == "s01e13"))
+
+
+def test_temporada_real_de_hoje_no_ar_agendado_sem_proximo_recusa_limpa(tmp_path):
+    """E11/E12 no ar, E13 agendado, resto nao-produzido: le tudo e so diz que nao ha proximo."""
+    _montar(tmp_path, status_11=_STATUS_E11_NO_AR, status_12=_STATUS_E12_NO_AR,
+            status_13=_STATUS_E13_AGENDADO)
+    eps = ler_temporada(str(tmp_path))
+    assert {e.id: e.classe for e in eps}["s01e13"] == "agendado"
+    with pytest.raises(Recusa, match="nenhum arquivo com status proximo"):
+        escolher(eps)

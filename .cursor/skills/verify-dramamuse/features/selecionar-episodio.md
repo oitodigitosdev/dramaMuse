@@ -45,3 +45,5 @@ Preconditions:
 - `--gerar` on `scripts/checar_s01.py` runs the offline pipeline (`rodar_lote` dry-run) and writes an episode under `--out`. The harness rejects `--gerar` with exit 2. That is not a successful season proof.
 - The harness copies the fixture into `/tmp` before reading. A proof that hashed the production season instead of the scratch copy is the wrong tree.
 - Cleanup removes the scratch temporada. It does not remove the evidence JSON.
+
+- `agendado` (post ja criado no Buffer, ex.: S01E13 em 2026-10-08) e estado valido de nao gerar: terminal como `no ar`, nunca escolhido, conta como anterior feito. Temporada sem `proximo` (no ar + agendado + nao-produzido) e recusa limpa "nenhum arquivo com status proximo".
