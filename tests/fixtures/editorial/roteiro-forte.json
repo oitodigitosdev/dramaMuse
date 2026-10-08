@@ -1,0 +1,35 @@
+{
+  "titulo": "A voz atrás da porta",
+  "metadados": {
+    "titulo_post": "A porta respondeu com minha voz",
+    "descricao": "Ficção original de terror sobre um porteiro adulto no turno da noite.",
+    "hashtags": ["#terror", "#shorts"],
+    "comentario_fixado": "Você responderia à terceira batida?"
+  },
+  "cenas": [
+    {
+      "fala": "A porta trancada respondeu com minha voz antes que eu falasse. Eu estava sozinho na portaria naquela noite, segurando as únicas chaves.",
+      "prompt_imagem": "a 40-year-old doorman holding keys near a locked door at night"
+    },
+    {
+      "fala": "O rádio avisou que ninguém podia entrar no corredor vazio. Mesmo assim, ouvi três batidas, exatamente iguais às que meu pai usava.",
+      "prompt_imagem": "a radio beside a dark empty corridor at night"
+    },
+    {
+      "fala": "Meu pai morreu antes de conhecer aquele prédio. Olhei a câmera, e vi minhas costas diante da porta, sem nenhuma chave na mão.",
+      "prompt_imagem": "a security monitor showing a 40-year-old doorman facing a door at night"
+    },
+    {
+      "fala": "A figura levantou o braço. Eu mantive os meus imóveis. Então o rádio repetiu minha pergunta, embora eu ainda não tivesse perguntado nada.",
+      "prompt_imagem": "a 40-year-old doorman watching a raised arm on a security monitor at night"
+    },
+    {
+      "fala": "Escondi as chaves no bolso e desliguei a câmera. Do outro lado, minha voz pediu que eu deixasse a luz da portaria acesa.",
+      "prompt_imagem": "a 40-year-old doorman switching off a monitor in a dim lobby at night"
+    },
+    {
+      "fala": "Quando apaguei a luz, as chaves começaram a girar sozinhas. Agora a porta está aberta. Na câmera desligada, sou eu quem bate para sair.",
+      "prompt_imagem": "keys turning in a door beside an unlit security monitor at night"
+    }
+  ]
+}

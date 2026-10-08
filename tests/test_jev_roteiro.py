@@ -800,7 +800,7 @@ def _vinculo_independente(dados, dry_run=False):
     return {'schema': 'dramamuse.jev.v1',
             'roteiro_sha256': digest({k: v for k, v in dados.items() if k != 'jev'}),
             'estado_sha256': digest(temas.montar_estado_roteiro(dados)),
-            'regras_sha256': digest({'versao': 'dramamuse.jev.rules.v1',
+            'regras_sha256': digest({'versao': 'dramamuse.jev.rules.v2',
                                     'perguntas': temas._perguntas_qualidade_roteiro(),
                                     'corte': 8.0, 'arredondamento': 'nota_julgada-1-decimal-v1',
                                     'mapeamento': 'mapear_nota_0_a_10-v1',
@@ -987,7 +987,7 @@ def test_vinculo_jev_golden_literal_e_canonizacao(monkeypatch):
     esperado = {'schema': 'dramamuse.jev.v1',
                 'roteiro_sha256': '0aeb1624c5fcd5c3a3c1cd019b5f40b472186a17b18e69376e58ad6b622e1d27',
                 'estado_sha256': 'c7be5e6ce9018f2c08d56cd569143d43daa56b1afb8ffd834f68328bae6c510e',
-                'regras_sha256': '02b3f4acc727c786f493e7c0e16410a46f77e09a69e8c86d922484426e733aa8',
+                'regras_sha256': '51d8c6678dffb4dff2f2e78eaffd4520d260797377fc0a9384d78e450820dd37',
                 'modelo': 'jev-1.13.0',
                 'provedor_sha256': '46f7ed6e8fd683ca6584c47bf81bcd6a505ae9b41d7234017acc9b033ce6b1e5',
                 'origem': 'jev'}
@@ -1046,7 +1046,7 @@ def test_judge_nota_nao_finita_nao_vira_aprovacao(monkeypatch, offline_sem_rede,
     from dramamuse import temas
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
     monkeypatch.setattr(temas, 'consultar_jev', lambda *a: _resposta(score))
-    with pytest.raises(RuntimeError, match='nota Jev invalida'):
+    with pytest.raises(RuntimeError, match='resposta Jev invalida'):
         temas.julgar_roteiro(_roteiro_recibo())
 
 

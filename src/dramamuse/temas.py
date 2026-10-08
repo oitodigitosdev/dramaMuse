@@ -312,7 +312,7 @@ def vinculo_jev(roteiro: dict, dry_run: bool = False) -> dict:
     Mudanca semantica do mapeamento exige incrementar sua versao nas regras.
     """
     regras = {
-        "versao": "dramamuse.jev.rules.v1",
+        "versao": "dramamuse.jev.rules.v2",
         "perguntas": _perguntas_qualidade_roteiro(),
         "corte": CORTE_QUALIDADE_ROTEIRO,
         "arredondamento": "nota_julgada-1-decimal-v1",
@@ -388,6 +388,14 @@ def _topo_escala(resposta: dict, niveis: int) -> float | None:
     return None
 
 
+def _escala_nota(resposta: dict, niveis: int) -> tuple[str, float | None]:
+    tipo = str(resposta.get("type") or "").lower()
+    if not tipo and resposta.get("noul") is not None and resposta.get("score") is None:
+        tipo = "noul"
+    topo = _topo_escala(resposta, niveis) if tipo != "noul" else None
+    return tipo, topo
+
+
 def _motivo_curto(resposta: dict, numero: float, topo: float | None) -> str:
     legend = resposta.get("legend") if isinstance(resposta.get("legend"), dict) else {}
     criterios = resposta.get("criteria") if isinstance(resposta.get("criteria"), list) else []
@@ -447,10 +455,7 @@ def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
         if isinstance(choice, str) and choice.strip():
             return 0.0, re.sub(r"\s+", " ", choice).strip()[:160]
         return 0.0, "resposta do Jev sem nota numerica"
-    tipo = str(resposta.get("type") or "").lower()
-    if not tipo and resposta.get("noul") is not None and resposta.get("score") is None:
-        tipo = "noul"
-    topo = _topo_escala(resposta, niveis) if tipo != "noul" else None
+    tipo, topo = _escala_nota(resposta, niveis)
     nota = _projetar_nota(numero, topo, tipo)
     motivo = _motivo_curto(resposta, numero, topo)
     if not motivo:
@@ -476,10 +481,37 @@ def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
     falas = estado.get("scenes") or []
     if not falas and not str(estado.get("hook") or "").strip():
         raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
-    respostas = consultar_jev(estado, _perguntas_qualidade_roteiro())
-    nota, motivo = mapear_nota_0_a_10(respostas, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
-    publish = float((respostas.get("publish_ready") or {}).get("noul", 0) or 0)
-    rewrite = float((respostas.get("needs_rewrite") or {}).get("noul", 0) or 0)
+    try:
+        respostas = consultar_jev(estado, _perguntas_qualidade_roteiro())
+        if not isinstance(respostas, dict) or "qualidade" not in respostas:
+            raise ValueError("campo qualidade ausente")
+        qualidade = respostas["qualidade"]
+        if isinstance(qualidade, dict):
+            valores = (qualidade.get(chave) for chave in ("score", "nota", "noul", "value", "rating"))
+        else:
+            valores = (qualidade,)
+        numero = next((n for valor in valores if (n := _como_float(valor)) is not None), None)
+        if numero is None or not math.isfinite(numero):
+            raise ValueError("qualidade sem nota numerica finita")
+        tipo, topo = (_escala_nota(qualidade, len(CRITERIOS_QUALIDADE_ROTEIRO))
+                      if isinstance(qualidade, dict) else ("", None))
+        limite = 1 if tipo == "noul" else topo if topo is not None else 100
+        if not math.isfinite(limite) or not 0 <= numero <= limite:
+            raise ValueError("qualidade fora da escala")
+        nota, motivo = mapear_nota_0_a_10(qualidade, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+        probabilidades = []
+        for campo in ("publish_ready", "needs_rewrite"):
+            if campo not in respostas:
+                probabilidades.append(0.0)
+                continue
+            resposta = respostas[campo]
+            valor = _como_float(resposta.get("noul")) if isinstance(resposta, dict) else None
+            if valor is None or not math.isfinite(valor) or not 0 <= valor <= 1:
+                raise ValueError(f"{campo} sem probabilidade valida")
+            probabilidades.append(valor)
+        publish, rewrite = probabilidades
+    except (ValueError, TypeError, AttributeError, OverflowError) as e:
+        raise RuntimeError("resposta Jev invalida: roteiro sem julgamento utilizavel, episodio parado") from e
     extras = []
     if publish:
         extras.append(f"publish_ready={publish:.2f}")
