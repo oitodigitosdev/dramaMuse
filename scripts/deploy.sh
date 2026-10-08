@@ -1,40 +1,85 @@
 #!/bin/sh
-# Leva o checkout de producao para origin/main so se o pytest passar nele;
-# se falhar, volta para a versao anterior. Sem commit novo, nao faz nada.
-# Espera o job diario terminar (mesmo lock do scripts/job_diario.sh).
 set -eu
 PROD=${DRAMAMUSE_PROD:-/projetos/dramaMuse-prod}
 REPO=${DRAMAMUSE_REPO:-https://github.com/marcoscoelhov/dramaMuse.git}
-UV=$(command -v uv || echo "$HOME/.local/bin/uv")
+LOCK=${DRAMAMUSE_DEPLOY_LOCK:-/tmp/dramamuse.lock}
+UV=${DRAMAMUSE_UV:-uv}
 
-exec 9>/tmp/dramamuse.lock
-if ! flock -n 9; then
-    echo "job diario em andamento; rode o deploy depois"
-    exit 1
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+[ "$#" -eq 0 ] || fail 'usage: deploy.sh (configuration via DRAMAMUSE_* environment)'
+case "$PROD" in /*) ;; *) fail 'DRAMAMUSE_PROD must be an absolute path' ;; esac
+PROD=${PROD%/}
+[ -n "$PROD" ] || fail 'root cannot be a deployment directory'
+exec 9>"$LOCK"
+flock -n 9 || fail 'job/deploy lock busy; retry after it finishes'
+if [ -e "$PROD" ] || [ -L "$PROD" ]; then
+    git -C "$PROD" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail 'active path is not a git checkout'
+    [ -z "$(git -C "$PROD" status --porcelain)" ] || fail 'dirty active checkout; preserve and reconcile operational edits before deploy'
+    OLD=$(readlink -f "$PROD")
+    CURRENT=$(git -C "$PROD" rev-parse HEAD)
+else
+    OLD=
+    CURRENT=
 fi
-
-[ -d "$PROD/.git" ] || git clone -q "$REPO" "$PROD"
-cd "$PROD"
-git fetch -q origin main
-ATUAL=$(git rev-parse HEAD)
-ALVO=$(git rev-parse origin/main)
-
-instalar() {
-    [ -x .venv/bin/python ] || "$UV" venv -q .venv
-    "$UV" pip install -q --python .venv/bin/python -e ".[test]"
+RELEASES="$PROD.releases"
+mkdir -p "$RELEASES"
+CANDIDATE=$(mktemp -d "$RELEASES/release-XXXXXXXX")
+LINK="$PROD.next.$$"
+BACKUP=
+SWITCHED=0
+cleanup() {
+    code=$?
+    trap - EXIT HUP INT TERM
+    rm -f "$LINK"
+    if [ "$SWITCHED" -eq 0 ] && [ -n "$BACKUP" ] && [ ! -e "$PROD" ] && [ ! -L "$PROD" ]; then
+        mv "$BACKUP" "$PROD"
+    fi
+    if [ "$SWITCHED" -eq 0 ]; then
+        rm -rf "$CANDIDATE"
+    fi
+    exit "$code"
 }
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
 
-if [ "$ATUAL" = "$ALVO" ] && [ -x .venv/bin/dramamuse ]; then
-    echo "producao ja em $(git log -1 --format='%h %s')"
+git clone -q --no-hardlinks --no-checkout "$REPO" "$CANDIDATE"
+TARGET=$(git -C "$CANDIDATE" rev-parse refs/remotes/origin/main)
+if [ "$CURRENT" = "$TARGET" ] && [ -x "$PROD/.venv/bin/dramamuse" ]; then
+    printf 'already active %s\n' "$TARGET"
     exit 0
 fi
-
-git checkout -q --detach "$ALVO"
-instalar
-if ! .venv/bin/pytest -q; then
-    echo "pytest falhou em $(git rev-parse --short "$ALVO"); producao volta para $(git rev-parse --short "$ATUAL")"
-    git checkout -q --detach "$ATUAL"
-    instalar
-    exit 1
+git -C "$CANDIDATE" checkout -q --detach "$TARGET"
+if [ -n "${DRAMAMUSE_INSTALLER:-}" ]; then
+    "$DRAMAMUSE_INSTALLER" "$CANDIDATE"
+else
+    command -v ffmpeg >/dev/null || fail 'ffmpeg system dependency missing'
+    command -v ffprobe >/dev/null || fail 'ffprobe system dependency missing'
+    (cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
 fi
-echo "producao em $(git log -1 --format='%h %s')"
+if [ -n "${DRAMAMUSE_HEALTHCHECK:-}" ]; then
+    "$DRAMAMUSE_HEALTHCHECK" "$CANDIDATE"
+else
+    (cd "$CANDIDATE" && .venv/bin/python -m pytest -q && .venv/bin/dramamuse --help >/dev/null)
+fi
+[ -x "$CANDIDATE/.venv/bin/dramamuse" ] || fail 'installer did not produce the CLI'
+[ -z "$(git -C "$CANDIDATE" status --porcelain)" ] || fail 'candidate modified tracked files or added untracked files'
+if [ -n "$OLD" ]; then
+    [ -z "$(git -C "$PROD" status --porcelain)" ] || fail 'active checkout became dirty during preparation'
+    [ "$(git -C "$PROD" rev-parse HEAD)" = "$CURRENT" ] || fail 'active HEAD changed during preparation'
+    if [ ! -L "$PROD" ]; then
+        BACKUP="$RELEASES/previous-$(date +%s)-$$"
+        mv "$PROD" "$BACKUP"
+        OLD="$BACKUP"
+    fi
+    for config in .env chaves; do
+        if [ -e "$OLD/$config" ] || [ -L "$OLD/$config" ]; then
+            [ ! -e "$CANDIDATE/$config" ] && [ ! -L "$CANDIDATE/$config" ] || fail 'candidate contains an operational configuration path'
+            ln -s "$OLD/$config" "$CANDIDATE/$config"
+        fi
+    done
+fi
+ln -s "$CANDIDATE" "$LINK"
+mv -Tf "$LINK" "$PROD"
+SWITCHED=1
+printf 'active %s at %s\n' "$TARGET" "$CANDIDATE"
+[ -z "$OLD" ] || printf 'previous release retained at %s\n' "$OLD"
