@@ -173,3 +173,60 @@ def test_verificar_http_preserva_tipo_resposta_e_sucesso(monkeypatch):
     assert erro.value.response is r
     assert str(erro.value) == "503 Server Error: None for url: https://exemplo.invalid/***"
     assert utils.verificar_http(resposta()) is None
+
+
+@pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])
+@pytest.mark.parametrize("origem", [
+    "gemini", "pixabay", "pixabay_download", "buffer", "cloudinary",
+    "publicacao", "musica_catalogo", "musica_download",
+])
+def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo, origem):
+    import hashlib
+    import json
+
+    for nome in ("GEMINI_API_KEY", "PIXABAY_API_KEY", "BUFFER_API_KEY",
+                 "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+        monkeypatch.setenv(nome, SEGREDO)
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "canal-fixture")
+
+    def transporte(*args, **kwargs):
+        try:
+            raise ValueError("causa token=" + SEGREDO)
+        except ValueError as causa:
+            raise tipo("transporte indisponivel https://exemplo.invalid/?key=" + SEGREDO) from causa
+
+    monkeypatch.setattr(requests, "get", transporte)
+    monkeypatch.setattr(requests, "post", transporte)
+    destino = tmp_path / "short.mp4"
+    destino.write_bytes(b"fixture offline")
+    (tmp_path / "verificacao.json").write_text(json.dumps({
+        "ok": True, "perfil": "en_folclore",
+        "short_sha256": hashlib.sha256(destino.read_bytes()).hexdigest(),
+    }))
+    if origem == "pixabay_download":
+        def get(url, **kwargs):
+            if url == "https://pixabay.com/api/":
+                return resposta({"hits": [{"largeImageURL": "https://exemplo.invalid/imagem"}]})
+            return transporte(url, **kwargs)
+        monkeypatch.setattr(requests, "get", get)
+    if origem == "musica_download":
+        monkeypatch.setattr(musica, "_catalogo", lambda pasta: [
+            {"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
+    chamadas = {
+        "gemini": lambda: tts_gemini.sintetizar("fala ficticia", str(destino)),
+        "pixabay": lambda: pixabay.buscar_imagem("imagem ficticia", str(destino)),
+        "pixabay_download": lambda: pixabay.buscar_imagem("imagem ficticia", str(destino)),
+        "buffer": lambda: publicar.criar_post(SEGREDO, {}),
+        "cloudinary": lambda: publicar.subir_video(str(destino)),
+        "publicacao": lambda: publicar.publicar_episodio(str(tmp_path), servicos=["youtube"], rascunho=True),
+        "musica_catalogo": lambda: musica.garantir(str(tmp_path)),
+        "musica_download": lambda: musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1),
+    }
+    with pytest.raises(tipo) as erro:
+        chamadas[origem]()
+    assert str(erro.value) == "transporte indisponivel https://exemplo.invalid/?key=***"
+    exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert SEGREDO not in exibido
+    assert "causa token=" not in exibido
+    assert SEGREDO not in capsys.readouterr().out
