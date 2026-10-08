@@ -11,7 +11,9 @@ def test_perfil_pt_continua_o_contrato_de_40s():
 
 def test_perfil_en_folclore_61_a_95s_com_tomadas_e_sem_rate():
     assert EN_FOLCLORE.duracao_s == (61.0, 95.0)
-    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (150, 230))
+    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (106, 230))
+    assert EN_FOLCLORE.palavras_alvo == 127
+    assert EN_FOLCLORE.palavras_que_cabem() == (106, 157)
     assert (EN_FOLCLORE.tomadas, EN_FOLCLORE.imagens) == ((12, 22), (12, 16))
     assert (EN_FOLCLORE.tomada_s, EN_FOLCLORE.tomada_media_max_s) == ((1.8, 6.0), 4.5)
     assert EN_FOLCLORE.ajuste_ritmo_max_pct == 0

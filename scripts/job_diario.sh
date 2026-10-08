@@ -25,11 +25,21 @@ fi
 
 TEMA=$(head -1 temas.txt)
 AGUARDAR=$(TZ=America/Sao_Paulo date -d 'today 21:00' --iso-8601=seconds)
-echo "$(date -Is) gerando episodio e agendando publicacao para $AGUARDAR"
+echo "$(date -Is) gerando episodio sem publicar"
 
-# --publicar roda o --verificar antes do Buffer; reprovado imprime "FALHA verificar:"
-if ! "$DRAMAMUSE" --temas temas.txt --out out --limite 1 \
-    --publicar --agendar "$AGUARDAR"; then
+if ! "$DRAMAMUSE" --temas temas.txt --out out --limite 1; then
+    echo "$(date -Is) FALHA: episodio nao gerado; tema mantido na fila"
+    exit 1
+fi
+
+EP=$(find out -name short.mp4 -printf '%T@ %h\n' | sort -n | tail -1 | cut -d' ' -f2-)
+if [ -z "$EP" ]; then
+    echo "$(date -Is) FALHA: geracao nao deixou short.mp4; tema mantido na fila"
+    exit 1
+fi
+
+echo "$(date -Is) publicando episodio ja gerado em $EP para $AGUARDAR"
+if ! "$DRAMAMUSE" --publicar --episodio "$EP" --agendar "$AGUARDAR"; then
     echo "$(date -Is) FALHA: episodio nao publicado; tema mantido na fila"
     exit 1
 fi

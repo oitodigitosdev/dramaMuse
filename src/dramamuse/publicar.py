@@ -17,12 +17,28 @@ import hashlib
 import json
 import os
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
 
 API_BUFFER = "https://api.buffer.com"
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
 THUMBNAIL_OFFSET_MS = 1500
+# Horario padrao de publicacao: 18:00 de Sao Paulo em todas as redes (Jarvis, 2026-10-08).
+# Vale quando --publicar vem sem --agendar (e sem --rascunho): todas as plataformas no mesmo horario.
+FUSO_PADRAO = ZoneInfo("America/Sao_Paulo")
+HORARIO_PADRAO = (18, 0)
+MARGEM_PADRAO = timedelta(minutes=30)  # o Buffer precisa baixar o video antes do horario
+
+
+def proximo_horario_padrao(agora: datetime | None = None) -> str:
+    """Proximo 18:00 de Sao Paulo com pelo menos 30 min de folga (hoje ou amanha), em ISO 8601."""
+    agora = (agora or datetime.now(FUSO_PADRAO)).astimezone(FUSO_PADRAO)
+    alvo = agora.replace(hour=HORARIO_PADRAO[0], minute=HORARIO_PADRAO[1], second=0, microsecond=0)
+    if alvo - agora < MARGEM_PADRAO:
+        alvo += timedelta(days=1)
+    return alvo.isoformat()
 
 
 def _graphql(token: str, query: str, variaveis: dict | None = None) -> dict:
@@ -86,8 +102,33 @@ def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[
 
 
 def texto_do_post(meta: dict) -> str:
+    """Legenda: descricao, linha de credito da trilha (CC-BY exige atribuicao) e hashtags."""
     tags = " ".join(meta.get("hashtags", []))
-    return f"{meta.get('descricao', '').strip()}\n\n{tags}".strip()
+    credito = str(meta.get("credito") or "").strip()
+    if credito and not credito.startswith("🎵"):
+        credito = f"🎵 {credito}"
+    partes = [meta.get("descricao", "").strip(), credito, tags]
+    return "\n\n".join(p for p in partes if p)
+
+
+def credito_do_episodio(pasta: str) -> str | None:
+    """Linha "🎵 Faixa — Autor (fonte)": do manifesto (o que o --verificar exige no
+    post.md) ou, em episodio antigo, a linha 🎵 do post.md."""
+    try:
+        with open(os.path.join(pasta, "manifesto.json"), encoding="utf-8") as f:
+            cred = (json.load(f) or {}).get("credito")
+    except (OSError, ValueError):
+        cred = None
+    if cred:
+        return f"🎵 {cred.strip()}"
+    try:
+        with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
+            for linha in f:
+                if linha.strip().startswith("🎵"):
+                    return linha.strip()
+    except OSError:
+        pass
+    return None
 
 
 def metadata_para(servico: str, meta: dict) -> dict:
@@ -223,6 +264,9 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
 
     exigir_verificacao(pasta)
     servicos = _perfil_da_publicacao(pasta, servicos)
+    if agendar is None and not rascunho:
+        agendar = proximo_horario_padrao()
+        print(f"Agendando no horario padrao: {agendar} (18:00 Sao Paulo, todas as redes)")
     token = os.environ.get("BUFFER_API_KEY")
     if not token:
         raise RuntimeError("BUFFER_API_KEY ausente no ambiente/.env")
@@ -239,6 +283,9 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
             print(f"Buffer[{servico}] ja publicado: post {posts[servico]['id']}")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         meta = json.load(f).get("metadados", {})
+    credito = credito_do_episodio(pasta)
+    if credito:
+        meta = {**meta, "credito": credito}
     pendentes = [s for s in servicos if s not in posts]
     url = video_url or (subir_video(os.path.join(pasta, "short.mp4")) if pendentes else None)
     falhas = []

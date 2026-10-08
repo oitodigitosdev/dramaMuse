@@ -14,11 +14,21 @@ Perfil PT: uma imagem por cena (`cena-NN.png`) e voz edge com ajuste de ritmo.
 Perfil en_folclore: duas imagens por cena (`imagem-NN.png`), tomadas planejadas no
 render, voz Gemini com fallback edge (M5, no maximo 1 reescrita por duracao) e
 `tomadas`/`duracoes_cenas` no manifesto (o que o `--verificar` confere). O EN so
-gera o proximo episodio da temporada (continuidade do segundo cerebro)."""
+gera o proximo episodio da temporada (continuidade do segundo cerebro).
+
+Roteiro aprovado (EN): se o arquivo do episodio no segundo cerebro traz a narracao
+EN aprovada (cenas + narracao continua/JSON), as falas vao literais para o TTS. O
+LLM so escreve imagens, estilo de voz e metadados; nenhuma reescrita de qualidade
+ou de duracao toca nas falas. Se o aprovado nao cabe na duracao estimada pela taxa
+real da voz, falha antes de LLM, Jev, TTS e imagem.
+
+Duracao estimada (EN): `ct.checar_duracao_estimada` roda antes do Jev e antes do
+TTS. Roteiro do LLM longo demais volta para reescrita sem gastar TTS."""
 from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 
 from . import llm, minimax, musica, render, subs, tts
@@ -56,11 +66,15 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
 
 
 def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
-                   aprovado: bool) -> None:
-    """Deixa nota e motivo no log da rodada, no roteiro.json e no post.md."""
+                   aprovado: bool, *, vinculo: dict | None = None) -> None:
+    """Persiste so o vinculo capturado antes do julgamento desta versao."""
     from . import temas
 
     if nota is not None:
+        if not temas._nota_jev_valida(nota):
+            raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
+        if vinculo is None:
+            raise RuntimeError("vinculo Jev ausente antes do julgamento")
         nota = temas.nota_julgada(nota)
     roteiro["jev"] = {
         "nota": None if nota is None else nota,
@@ -69,6 +83,8 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
         "corte": 8,
         "aprovado": aprovado,
     }
+    if nota is not None:
+        roteiro["jev"]["vinculo"] = vinculo
     if nota is None:
         linha = f"Jev roteiro: sem nota (tentativa {tentativa}) — {motivo}"
         nota_txt = "sem nota"
@@ -116,40 +132,47 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
-def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict) -> None:
+def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
+                                 *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
     Sem nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa).
+    So dry_run explicito simula sem rede; a entrada recusa flag conflitante/invalida.
     """
     from . import temas
 
-    jev = roteiro.get("jev") if isinstance(roteiro.get("jev"), dict) else {}
-    nota = jev.get("nota") if jev else None
-    nota_f = None
-    if nota is not None and not isinstance(nota, bool):
-        try:
-            nota_f = float(nota)
-        except (TypeError, ValueError):
-            nota_f = None
-    if nota_f is not None and (
-            not temas.passa_corte(nota_f) or jev.get("aprovado") is False):
+    jev = roteiro.get("jev")
+    nota = jev.get("nota") if isinstance(jev, dict) else None
+    if type(nota) in (int, float) and math.isfinite(nota) and (
+            not temas.passa_corte(nota) or jev.get("aprovado") is False):
         raise RuntimeError(
-            f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota_f):.1f}/10 — "
+            f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado")
-    if nota_f is not None and temas.passa_corte(nota_f):
+    sem_julgamento = (jev is None or isinstance(jev, dict)
+                      and nota is None and "vinculo" not in jev)
+    if not sem_julgamento:
+        if not temas.recibo_jev_valido(jev, roteiro, dry_run):
+            raise RuntimeError(
+                "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
         return
+    if somente_cache:
+        return
+    jev = jev or {}
     try:
         tentativa = int(jev.get("tentativa") or 1)
     except (TypeError, ValueError):
         tentativa = 1
+    vinculo = temas.vinculo_jev(roteiro, dry_run)
     try:
-        nota_j, motivo = temas.julgar_roteiro(roteiro.get("narracao") or "")
+        nota_j, motivo = temas.julgar_roteiro(roteiro, dry_run=dry_run)
     except RuntimeError as e:
         _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
+    if not temas._nota_jev_valida(nota_j):
+        raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
     aprovado = temas.passa_corte(nota_j)
-    _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado)
+    _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado, vinculo=vinculo)
     if not aprovado:
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {nota_j:.1f}/10 — "
@@ -192,10 +215,96 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
             "sinteses_tts": info.get("sinteses_tts", 0)}
 
 
+def _palavras(roteiro: dict) -> int:
+    return sum(len(str(c.get("fala", "")).split()) for c in roteiro.get("cenas", []))
+
+
+def _pedido_duracao_estimada(roteiro: dict, ct) -> str | None:
+    """Antes do Jev e do TTS: None se cabe; senao o pedido de reescrita (EN)."""
+    chec = ct.checar_duracao_estimada(_palavras(roteiro))
+    if chec is None or chec.ok:
+        return None
+    p_lo, p_hi = ct.palavras_que_cabem()
+    lo, hi = ct.duracao_s
+    alvo = min(p_hi, max(p_lo, ct.palavras_alvo))
+    return (f"At the real narrator voice rate this script ({chec.valor}) would not fit "
+            f"{lo:g}-{hi:g}s. Rewrite it with {p_lo}-{p_hi} words in total (aim for "
+            f"~{alvo}), keeping the story, the scenes and every rule, and reply with "
+            "the complete JSON only.")
+
+
+def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
+    """Ultima trava antes do TTS: fora da estimativa nao narra."""
+    chec = ct.checar_duracao_estimada(_palavras(roteiro))
+    if chec is not None and not chec.ok:
+        raise RuntimeError(f"{origem} nao cabe antes do TTS: {chec.motivo}; "
+                           "nao narro, nao gero imagem")
+
+
+def _bloco_aprovado(aprovado) -> str:
+    cenas = "\n".join(f"Scene {i}: {f}" for i, f in enumerate(aprovado.falas, 1))
+    return (
+        "\nAPPROVED NARRATION (locked; the channel owner approved it word for word). "
+        "Do NOT write, rewrite, shorten, extend, merge or reorder the narration. "
+        f"Use EXACTLY {len(aprovado.falas)} scenes, in this order, and copy each fala "
+        "verbatim from the list below. Your job in this run is only: titulo, estrutura, "
+        "criatura, local, gancho, tipo_twist, desfecho, continuidade, estilo_voz per "
+        "scene, the 2 imagens per scene illustrating that fala, and metadados.\n"
+        f"{cenas}\n"
+    )
+
+
+def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
+    """Poe as falas aprovadas literais no roteiro do LLM. Pedido se o LLM errou as cenas."""
+    n = len(aprovado.falas)
+    cenas = dados.get("cenas") or []
+    if len(cenas) != n:
+        return (f"You returned {len(cenas)} scenes. The narration is approved and locked: "
+                f"return EXACTLY {n} scenes, one per approved fala, copied verbatim, each "
+                "with estilo_voz and exactly 2 imagens. Reply with the complete JSON only.")
+    for cena, fala in zip(cenas, aprovado.falas):
+        cena["fala"] = fala
+    frame0 = getattr(aprovado, "imagem_frame0", None)
+    if frame0:
+        # Frame 0 = 1a imagem da cena 1 (render.planejar_tomadas). Antes do
+        # _normalizar_en, para o prompt aprovado passar pelas mesmas regras EN.
+        imgs = cenas[0].get("imagens") if isinstance(cenas[0], dict) else None
+        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+            for chave in ("prompt_imagem", "prompt"):
+                imgs[0].pop(chave, None)
+            imgs[0]["descricao"] = frame0
+    if aprovado.titulo_post:
+        dados.setdefault("metadados", {})["titulo_post"] = aprovado.titulo_post
+    try:
+        # mesmas regras EN do roteiro do LLM (proibidos, contrato), agora nas falas aprovadas
+        llm._normalizar_en(dados, tema, ct)
+    except AssertionError as e:
+        raise RuntimeError(f"roteiro aprovado quebra regra do perfil: {e}; "
+                           "nao reescrevo o aprovado") from e
+    dados["roteiro_aprovado"] = {"literal": True, "palavras": aprovado.palavras,
+                                 "fontes": list(aprovado.fontes)}
+    texto_tela = getattr(aprovado, "texto_tela", None)
+    if texto_tela or frame0:
+        # o --verificar confere o evento "Gancho" do ASS a partir deste campo
+        dados["gancho_tela"] = {"texto": texto_tela, "imagem_frame0": frame0}
+    return None
+
+
+def _gancho_ass(roteiro: dict, durs: list[float]) -> tuple[str, float] | None:
+    """(texto, fim da cena 1) do gancho na tela, ou None (episodio sem o campo)."""
+    texto = ((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
+    if not texto or not durs:
+        return None
+    return texto, float(durs[0])
+
+
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
                reaproveitar: bool = False, prep=None) -> dict:
+    from . import temas
+
+    temas.jev_offline(dry_run)
     ct = perfil_ativo()
     if reaproveitar and ct.tomadas:
         raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
@@ -208,6 +317,11 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         pode_gerar(prep.episodio)
         tema = prep.tema
         continuidade = prep.contexto
+    do_cerebro = getattr(prep, "aprovado", None) if ct.tomadas else None
+    if do_cerebro is not None:
+        from .temporada import checar_aprovado_cabe
+        checar_aprovado_cabe(do_cerebro, ct, prep.episodio.id)  # antes de LLM/Jev/TTS/imagem
+        continuidade = (continuidade or "") + _bloco_aprovado(do_cerebro)
     slug = slugify(tema)
     pasta = os.path.join(out_dir, slug)
     os.makedirs(pasta, exist_ok=True)
@@ -219,8 +333,6 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         with open(roteiro_path, "w", encoding="utf-8") as f:
             json.dump(roteiro, f, ensure_ascii=False, indent=2)
 
-    from . import temas
-
     estado_jev = {"n": 0}
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
@@ -228,13 +340,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         tentativa = estado_jev["n"] + 1
         if retentar:
             estado_jev["n"] = tentativa
+        vinculo = temas.vinculo_jev(dados, dry_run)
         try:
-            nota, motivo = temas.julgar_roteiro(dados.get("narracao") or "")
+            nota, motivo = temas.julgar_roteiro(dados, dry_run=dry_run)
         except RuntimeError as e:
             _registrar_jev(pasta, dados, None, str(e), tentativa, False)
             raise
+        if not temas._nota_jev_valida(nota):
+            raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
         aprovado = temas.passa_corte(nota)
-        _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado)
+        _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado, vinculo=vinculo)
         if aprovado:
             return None
         # Qualidade retenta ate 3. A reescrita de duracao (retentar=False) julga
@@ -246,17 +361,36 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         return llm.feedback_qualidade(nota, motivo, ct)
 
     def antes_de_medir(dados: dict) -> str | None:
+        if do_cerebro is not None:
+            pedido = _travar_aprovado(dados, do_cerebro, tema, ct)
+            if pedido:
+                return pedido
+            # Aprovado: Jev julga uma vez; abaixo de 8 para sem reescrever as falas.
+            try:
+                return _julgar_script(dados, False)
+            except RuntimeError as e:
+                raise RuntimeError(f"{e}; roteiro aprovado nao e reescrito pelo job") from e
+        if not dry_run:
+            pedido = _pedido_duracao_estimada(dados, ct)
+            if pedido:  # longo/curto demais: reescreve antes de gastar Jev e TTS
+                return pedido
         return _julgar_script(dados, True)
 
     def antes_da_reescrita(dados: dict) -> str | None:
+        pedido = _pedido_duracao_estimada(dados, ct)
+        if pedido:  # ainda fora da estimativa: pede de novo, sem Jev e sem TTS
+            return pedido
         return _julgar_script(dados, False)
 
     # Qualidade fecha (ate 3 roteiros julgados) antes de qualquer TTS. Duracao,
     # se precisar de roteiro novo, e 1 reescrita extra, julgada, fora dessas 3.
     if reaproveitar and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
-            roteiro = _normalizar_roteiro(json.load(f), tema)
-        _exigir_jev_para_reaproveitar(pasta, roteiro)
+            roteiro = json.load(f)
+        # O normalizador perde campos: cache deve valer no RAW e no efetivo.
+        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+        roteiro = _normalizar_roteiro(roteiro, tema)
+        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
         roteiro_novo = False
     else:
         # EN: continuidade da temporada no pedido (PR 13). Sem `medir` aqui —
@@ -266,6 +400,10 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                     antes_de_medir=antes_de_medir)
         gravar()
         roteiro_novo = True
+    if do_cerebro is not None:
+        _exigir_duracao_estimada(roteiro, ct, "roteiro aprovado")
+    elif roteiro_novo and not dry_run:
+        _exigir_duracao_estimada(roteiro, ct, "roteiro")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
         narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
@@ -275,6 +413,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         # PT: o ritmo ja foi tentado dentro de narrar. EN: sem rate. Fora do
         # contrato -> 1 reescrita de duracao, julgada antes da nova sintese.
         lo, hi = ct.duracao_s
+        if do_cerebro is not None and not lo <= sum(narracao["durs"]) <= hi:
+            raise RuntimeError(f"roteiro aprovado narrado em {sum(narracao['durs']):.1f}s, "
+                               f"fora de {lo:g}-{hi:g}s; nao reescrevo o aprovado")
         if not lo <= sum(narracao["durs"]) <= hi:
             pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
                                           narracao["duracao_base"], ct)
@@ -293,6 +434,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                     gravar()
                 raise
             gravar()
+            _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
             estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
             narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
                               estilos=estilos)
@@ -326,9 +468,10 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
 
     frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
     srt = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
-    ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
+    ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"),
+                            gancho=_gancho_ass(roteiro, durs))
 
-    humor = musica.classificar_humor(roteiro.get("narracao") or tema)
+    humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
     if not dry_run:
         musica.garantir("musica", humor)
     trilha = bgm or musica.escolher("musica", slug, humor=humor)
@@ -370,13 +513,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                limite: int | None = None, reaproveitar: bool = False) -> list[dict]:
+    from . import temas
+
+    temas.jev_offline(dry_run)
     from .utils import ler_temas
 
     prep = None
     if perfil_ativo().tomadas:
         # EN: um episodio so, o proximo da temporada. A fila de temas nao escolhe.
         from .temporada import preparar_geracao
-        prep = preparar_geracao()
+        prep = preparar_geracao()  # aprovado que nao cabe ja e Recusa aqui
         temas = [prep.tema]
     else:
         temas = ler_temas(temas_txt)[:limite]

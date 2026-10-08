@@ -87,7 +87,10 @@ real: trilha a -32 dB sob a fala e -25 dB nas pausas. Descansos da faixa abaixo 
 
 ## Publicação (Buffer)
 
-`--publicar` envia cada episódio gerado ao Buffer — YouTube (título/categoria),
+`--publicar` nao gera. Ele so publica a pasta `--episodio` se ela ja tem
+`short.mp4` que passou na verificacao. Sem esse arquivo o comando recusa e nao
+chama o gerador. O lote (`--temas`) continua sendo o outro comando. A publicacao
+em si manda o episodio pronto ao Buffer — YouTube (título/categoria),
 Instagram Reels e TikTok, um `createPost` por canal com os metadados da rede.
 `--agendar` aceita data ISO 8601 e agenda de verdade (`customScheduled`+`dueAt`);
 `--rascunho` salva sem agendar (validação); `--canais` restringe os alvos a um
@@ -102,8 +105,9 @@ em `publicacao.json` e o comando sai com código 1; rodar de novo com o mesmo
 `short.mp4` só cria o que faltou.
 
 ```
-dramamuse --temas temas.txt --out out --limite 1 --publicar --agendar 2026-09-24T21:00:00-03:00
-dramamuse --temas temas.txt --out out --reaproveitar --publicar --rascunho --canais youtube
+dramamuse --temas temas.txt --out out --limite 1
+dramamuse --publicar --episodio out/<slug> --agendar 2026-09-24T21:00:00-03:00
+dramamuse --publicar --episodio out/<slug> --rascunho --canais youtube
 ```
 
 Variáveis: `BUFFER_API_KEY`, `DRAMAMUSE_PERFIL`, `BUFFER_CHANNEL_*` (obrigatórias),

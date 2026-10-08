@@ -226,17 +226,29 @@ def git_sha() -> str:
     return r.stdout.strip()
 
 
+def find_uv() -> str | None:
+    """uv no PATH ou em ~/.local/bin (ssh nao interativo na VPS nao le .profile)."""
+    found = shutil.which("uv")
+    if found:
+        return found
+    local = Path.home() / ".local" / "bin" / "uv"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    return None
+
+
 def cmd_launch(_args: argparse.Namespace) -> int:
     """Install the editable checkout. No server is left running."""
-    if not shutil.which("uv"):
-        raise HarnessError("uv nao esta no PATH; o repo documenta `uv venv`")
+    uv = find_uv()
+    if not uv:
+        raise HarnessError("uv nao esta no PATH nem em ~/.local/bin; o repo documenta `uv venv`")
     venv = ROOT / ".venv"
     if not venv.exists():
-        r = subprocess.run(["uv", "venv", str(venv)], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run([uv, "venv", str(venv)], cwd=ROOT, capture_output=True, text=True)
         if r.returncode != 0:
             raise HarnessError(f"uv venv falhou: {r.stderr.strip() or r.stdout.strip()}")
     r = subprocess.run(
-        ["uv", "pip", "install", "--python", str(venv / "bin" / "python"), "-e", ".[test]"],
+        [uv, "pip", "install", "--python", str(venv / "bin" / "python"), "-e", ".[test]"],
         cwd=ROOT, capture_output=True, text=True,
     )
     if r.returncode != 0:
@@ -253,6 +265,7 @@ def cmd_launch(_args: argparse.Namespace) -> int:
         "ready": ready,
         "help_exit_code": help_run.returncode,
         "server": None,
+        "uv": uv,
         "note": "CLI curto: nenhum processo ficou no ar. Cada drive e um processo novo.",
     }
     if not ready:
@@ -267,7 +280,21 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     refuse_prod(ROOT)
     removed = strip_paid_env()
     with block_network():
-        imported = import_tree()
+        try:
+            imported = import_tree()
+        except Exception as exc:  # ImportError, SyntaxError, erro no import do app
+            print(f"import falhou: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return emit({
+                "command": "doctor",
+                "ok": False,
+                "repo": str(ROOT),
+                "executable": sys.executable,
+                "importable": False,
+                "prod_checkout_used": False,
+                "network": False,
+                "read_only": True,
+                "error": f"import falhou: {type(exc).__name__}: {exc}",
+            }, 1)
         sha = git_sha()
         ffprobe = shutil.which("ffprobe")
         ffmpeg = shutil.which("ffmpeg")
@@ -308,7 +335,7 @@ def scaffold_temporada(dest: Path) -> None:
     )
     (dest / "s01e12.md").write_text(
         "---\ntipo: episodio\n---\n# S01E12\n\n"
-        "Status: proximo. Rascunho, não produzido.\n\n"
+        "Status: proximo. Rascunho.\n\n"
         "## Esboço\n\nGancho: o gravador liga sozinho.\n",
         encoding="utf-8",
     )
@@ -316,6 +343,55 @@ def scaffold_temporada(dest: Path) -> None:
         "fixture de verificacao. nao e a temporada de producao.\n",
         encoding="utf-8",
     )
+
+
+def fixture_inputs(pasta: Path) -> dict[str, str]:
+    return {
+        file.name: file.read_text(encoding="utf-8")
+        for file in sorted(pasta.iterdir())
+        if file.is_file() and (
+            re.fullmatch(r"s\d+e\d+\.md", file.name, re.IGNORECASE)
+            or file.name == "README.md"
+        )
+    }
+
+
+def conferir_fixture(pasta: Path, rel: dict) -> tuple[list[dict], dict, str | None]:
+    """Relatorio completo e, apenas no sucesso, preparo read-only do candidato."""
+    ensure_src_path()
+    from dramamuse.temporada import Recusa, preparar_geracao, relatorio
+    from dramamuse.contrato import perfil_ativo
+
+    linhas = []
+    for nome, texto in fixture_inputs(pasta).items():
+        if nome == "README.md":
+            continue
+        statuses = re.findall(r"^Status:[ \t]*(.*)$", texto, re.MULTILINE)
+        item = {"id": Path(nome).stem.lower(),
+                "status": statuses[0].strip() if len(statuses) == 1 else None}
+        if len(statuses) != 1:
+            item["status_lines"] = statuses
+        linhas.append(item)
+    preparation = {"checked": False, "ok": None}
+    esperado = relatorio(str(pasta))
+    if json.dumps(rel, sort_keys=True) != json.dumps(esperado, sort_keys=True):
+        return linhas, preparation, "selector diverge do relatorio completo da fixture"
+    if esperado["pode_gerar"]:
+        preparation = {"checked": True, "ok": False, "perfil": perfil_ativo().nome}
+        try:
+            preparo = preparar_geracao(str(pasta))
+        except Recusa as exc:
+            preparation["error"] = str(exc)
+            return linhas, preparation, f"preparar_geracao recusou candidato: {exc}"
+        recibo = preparo.recibo()
+        preparation.update({
+            "ok": True, "id": recibo["id"], "anterior": recibo["anterior"],
+            "roteiro_aprovado": recibo["roteiro_aprovado"],
+        })
+        if any(recibo[key] != esperado[key] for key in ("id", "classe", "anterior", "mapa")):
+            preparation["ok"] = False
+            return linhas, preparation, "preparar_geracao diverge do selector"
+    return linhas, preparation, None
 
 
 def cmd_season(args: argparse.Namespace) -> int:
@@ -369,7 +445,6 @@ def cmd_season(args: argparse.Namespace) -> int:
             loaded.loader.exec_module(module)
             with contextlib.redirect_stdout(buf):
                 code = module.main(argv)
-        after = tree_digest(pasta)
         raw = buf.getvalue()
         try:
             rel = json.loads(raw)
@@ -377,10 +452,15 @@ def cmd_season(args: argparse.Namespace) -> int:
             raise HarnessError(
                 f"checar_s01.py nao devolveu JSON ({exc}). stdout={raw[:500]!r}"
             ) from exc
-        if rel.get("publicou"):
-            raise HarnessError("seletor marcou publicou=true; o harness aborta")
-        if rel.get("gerou"):
-            raise HarnessError("seletor marcou gerou=true; --gerar nao era para rodar")
+        with block_network():
+            linhas, preparation, error = conferir_fixture(pasta, rel)
+        after = tree_digest(pasta)
+        consistent = error is None or preparation.get("checked") is True
+        if code != (0 if rel.get("ok") is True else 1):
+            error = "exit_code do selector diverge do relatorio"
+            consistent = False
+        if before != after:
+            error = "fixture mudou durante o selector"
         payload = {
             "command": "season",
             "feature": "selecionar-episodio",
@@ -390,22 +470,33 @@ def cmd_season(args: argparse.Namespace) -> int:
             "network": False,
             "paid_env_stripped_count": removed,
             "origem": origem,
+            "fixture_scope": "synthetic-scaffold" if args.scaffold else "copied-fixture",
+            "limitations": "Read-only selector/preparo; nao prova estado real, qualidade editorial ou autorizacao de gerar/publicar.",
             "pasta": str(pasta),
             "app_command": [sys.executable, str(spec_path), *argv],
             "exit_code": code,
             "fixture_unchanged": before == after,
             "fixture_sha256": after,
+            "fixture_status": linhas,
+            "fixture_inputs": fixture_inputs(pasta),
+            "fixture_consistent": consistent,
+            "preparation": preparation,
             "selector": rel,
             "run_id": args.run_id,
             "scratch": str(run),
         }
-        payload["ok"] = code == 0 and before == after and rel.get("pode_gerar") is True
+        payload["ok"] = error is None and code == 0 and rel.get("pode_gerar") is True
+        harness_code = 2 if error else (0 if payload["ok"] else 1)
+        payload["harness_exit_code"] = harness_code
+        if error:
+            payload["error"] = error
+            print(error, file=sys.stderr)
         evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
         payload["evidence"] = evidence
         # rewrite so the evidence file includes its own path
         if evidence:
             write_evidence(Path(evidence), payload)
-        return emit(payload, 0 if payload["ok"] else 1)
+        return emit(payload, harness_code)
     except Exception:
         if run.exists() and not args.keep_scratch_on_error:
             shutil.rmtree(run, ignore_errors=True)
@@ -494,7 +585,13 @@ def cmd_verificar(args: argparse.Namespace) -> int:
         if ver_path.is_file():
             rel = json.loads(ver_path.read_text(encoding="utf-8"))
         interessam = []
+        motivos = None
         if rel:
+            # verificacao.json nao grava motivos; refaz como Checagem.motivo
+            motivos = [
+                f"{c.get('nome')}: {c.get('valor')} (esperado {c.get('esperado')})"
+                for c in rel.get("checagens", []) if not c.get("ok")
+            ]
             interessam = [
                 c for c in rel.get("checagens", [])
                 if c.get("nome") in ("audio_hz", "faststart", "codecs", "trilha")
@@ -505,7 +602,7 @@ def cmd_verificar(args: argparse.Namespace) -> int:
             "stderr": proc.stderr[-2000:],
             "ok": bool(rel and rel.get("ok")),
             "checagens_foco": interessam,
-            "motivos": (rel or {}).get("motivos"),
+            "motivos": motivos,
             "verificacao_json": str(ver_path) if ver_path.is_file() else None,
             "prova_jpg": str(pasta / "prova.jpg") if (pasta / "prova.jpg").is_file() else None,
             "episode_tree_changed": before != after,
@@ -600,6 +697,7 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
             "short_sha256 igual ao sha256 do short.mp4 atual",
             "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
             "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
+            "BUFFER_ORG quando a conta do Buffer tem mais de uma org",
             "upload Cloudinary, a menos que o operador passe --video-url",
         ],
         "not_called": [
@@ -668,8 +766,7 @@ def build_parser() -> argparse.ArgumentParser:
             examples:
               control-dramamuse launch
               control-dramamuse doctor
-              control-dramamuse season --dry-run --scaffold minimal --run-id prove1 \\
-                  --evidence .cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json
+              control-dramamuse season --dry-run --scaffold minimal --run-id prove1
               control-dramamuse verificar --mp4 /tmp/ep/short.mp4 \\
                   --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json
               control-dramamuse publish-plan --dry-run --pasta /tmp/ep

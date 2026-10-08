@@ -73,7 +73,7 @@ def test_filtro_audio_tem_ducking_fades_e_loop():
     assert "silenceremove=start_periods=1:start_duration=0.2:start_threshold=-45dB:" in grafico
     assert "stop_periods=-1:stop_duration=0.25:stop_threshold=-45dB" in grafico
     assert grafico.index("silenceremove=") < grafico.index("aloop=")
-    assert "afade=t=in:d=1" in grafico
+    assert "afade=t=in:d=0.15," in grafico  # trilha entra no frame 0 com o gancho
     assert "afade=t=out:st=31.600:d=1.5" in grafico
     assert "aloop=loop=-1" in grafico
     assert "amix=inputs=2:duration=first:normalize=0" in grafico
@@ -156,3 +156,14 @@ def test_filtro_audio_tira_descanso_mudo_da_trilha(tmp_path):
     inicios = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
     miolo = [t for t in inicios if 0.5 <= t <= 4.0]
     assert miolo == []
+
+
+def test_classificar_humor_dry_run_nao_chama_jev(monkeypatch):
+    from dramamuse import musica, temas
+    chamadas = []
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
+    assert musica.classificar_humor("haunted hallway narration", dry_run=True) == "noturno_neutro"
+    assert chamadas == []
+    assert "haunting" in musica.CRITERIOS_HUMOR["relato_sobrenatural"]
+    assert "assombracao" not in musica.CRITERIOS_HUMOR["relato_sobrenatural"]

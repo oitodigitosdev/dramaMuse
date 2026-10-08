@@ -1,10 +1,43 @@
-"""CLI: dramamuse --temas temas.txt --out out [--dry-run]"""
+"""CLI: dramamuse --temas temas.txt --out out [--dry-run]
+
+Gerar e publicar sao comandos separados. --publicar nao chama o gerador:
+so publica a pasta --episodio se ela ja tem short.mp4 que passou na verificacao.
+"""
 from __future__ import annotations
 
 import argparse
+import os
 
 from .pipeline import rodar_lote
 from .utils import carregar_dotenv
+
+
+def _publicar_ja_verificado(args) -> None:
+    """Publica um episodio pronto. Nao chama rodar_lote."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso publicar sem --episodio. Gerar (--temas) e publicar sao comandos separados."
+        )
+    short = os.path.join(pasta, "short.mp4")
+    if not os.path.isdir(pasta) or not os.path.isfile(short):
+        raise SystemExit(
+            f"recuso publicar: {pasta} nao e um episodio ja gerado (sem short.mp4)"
+        )
+    from .publicar import publicar_episodio
+    from .verificar import verificar
+
+    rel = verificar(pasta)
+    if not rel["ok"]:
+        print(f"FALHA verificar: {pasta}: {'; '.join(rel.get('motivos') or [])}")
+        raise SystemExit(1)
+    servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
+    try:
+        publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
+                          rascunho=args.rascunho, video_url=args.video_url)
+    except RuntimeError as e:
+        print(f"FALHA publicar: {e}")
+        raise SystemExit(1)
 
 
 def main() -> None:
@@ -21,11 +54,13 @@ def main() -> None:
     ap.add_argument("--reaproveitar", action="store_true",
                     help="reusa roteiro.json e cena-*.png existentes (sem gastar LLM/MiniMax)")
     ap.add_argument("--publicar", action="store_true",
-                    help="apos gerar, publica cada episodio no Buffer")
+                    help="publica a pasta --episodio ja gerada e verificada; nao gera")
+    ap.add_argument("--episodio", default=None,
+                    help="com --publicar, pasta do episodio pronto (precisa de short.mp4)")
     ap.add_argument("--canais", default=None,
                     help="com --publicar, subconjunto dos servicos do perfil (virgula); padrao: todos")
     ap.add_argument("--agendar", default=None,
-                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T21:00:00-03:00)")
+                    help="com --publicar, data ISO 8601 da publicacao (ex.: 2026-09-24T18:00:00-03:00); padrao: proximo 18:00 de Sao Paulo em todas as redes")
     ap.add_argument("--rascunho", action="store_true",
                     help="com --publicar, salva como rascunho (nao agenda)")
     ap.add_argument("--video-url", default=None,
@@ -48,28 +83,19 @@ def main() -> None:
         abastecer(args.abastecer_temas, temas_txt=args.temas, dry_run=args.dry_run)
         print("Concluido.")
         return
-    resultados = rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
-                            dry_run=args.dry_run, limite=args.limite,
-                            reaproveitar=args.reaproveitar)
     if args.publicar:
-        from .publicar import publicar_episodio
-        from .verificar import verificar
-        servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
-        falhas = []
-        for r in resultados:
-            rel = verificar(r["pasta"])
-            if not rel["ok"]:
-                print(f"FALHA verificar: {r['pasta']}: {'; '.join(rel['motivos'])}")
-                falhas.append(r["pasta"])
-                continue
-            try:
-                publicar_episodio(r["pasta"], servicos=servicos, agendar=args.agendar,
-                                  rascunho=args.rascunho, video_url=args.video_url)
-            except RuntimeError as e:
-                print(f"FALHA publicar: {e}")
-                falhas.append(r["pasta"])
-        if falhas:
-            raise SystemExit(f"{len(falhas)} episodio(s) reprovado(s) ou com publicacao incompleta")
+        _publicar_ja_verificado(args)
+        print("Concluido.")
+        return
+    from .temporada import Recusa
+    try:
+        rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
+                   dry_run=args.dry_run, limite=args.limite,
+                   reaproveitar=args.reaproveitar)
+    except Recusa as e:
+        # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
+        # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.
+        raise SystemExit(f"FALHA recusa: {e}") from None
     print("Concluido.")
 
 

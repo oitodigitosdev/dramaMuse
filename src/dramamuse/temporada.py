@@ -19,9 +19,11 @@ FEITO = "feito"
 EM_ANDAMENTO = "em_andamento"
 PROXIMO = "proximo"
 NAO_PRODUZIDO = "nao_produzido"
+NO_AR = "no_ar"
+AGENDADO = "agendado"
 
 _ARQ = re.compile(r"^s(\d+)e(\d+)\.md$", re.IGNORECASE)
-_STATUS = re.compile(r"^Status:\s*(.+)$", re.MULTILINE)
+_STATUS = re.compile(r"^Status:[ \t]*(.*)$", re.MULTILINE)
 
 
 class Recusa(RuntimeError):
@@ -36,21 +38,85 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
 
 
+_DECLARACOES = {
+    "proximo": PROXIMO,
+    "feito": FEITO,
+    "concluido": FEITO,
+    "em andamento": EM_ANDAMENTO,
+    "na fila": EM_ANDAMENTO,
+    "avaliacao": EM_ANDAMENTO,
+    "em avaliacao": EM_ANDAMENTO,
+    "aguardando aprovacao": EM_ANDAMENTO,
+    "publicado": EM_ANDAMENTO,
+    "nao-produzido": NAO_PRODUZIDO,
+    "nao produzido": NAO_PRODUZIDO,
+}
+_ANOTACOES = {
+    "rascunho", "sem roteiro", "sem artefato", "nao publicado",
+    "nao esta no ar", "nao gerar de novo",
+    "roteiro en+espelho pt **aprovado**",
+}
+_NO_AR_AFIRMATIVO = re.compile(
+    r"^(?:no ar|(?:ja )?esta no ar|ja no ar|continua no ar|segue no ar)"
+    r"(?:\s*(?:[.,;]|$)| desde\b)"
+)
+
+
+# Agendado no Buffer (pode ir do Jarvis dado, post criado): terminal como no ar,
+# com detalhes livres depois do delimitador ou de para/no/na/em/desde.
+_AGENDADO_AFIRMATIVO = re.compile(
+    r"^(?:agendado|ja agendado|esta agendado|ja esta agendado)"
+    r"(?:\s*(?:[.,;]|$)| (?:para|no|na|em|desde)\b)"
+)
+
+
+def _episodio_agendado(s: str) -> bool:
+    return _AGENDADO_AFIRMATIVO.match(s) is not None
+
+
+def _episodio_no_ar(s: str) -> bool:
+    """Declaracao terminal no inicio; nao procura afirmacao dentro de negacao."""
+    return _NO_AR_AFIRMATIVO.match(s) is not None
+
+
 def classificar_status(status: str) -> str:
-    """Le a linha Status. `proximo` ganha de `nao produzido` no mesmo texto
-    (o rascunho do S01E12 diz os dois). Avaliacao e fila sao em andamento,
-    nao episodio novo e nao feito."""
-    s = _sem_acento(status)
-    if re.search(r"\bproximo\b", s):
-        return PROXIMO
-    if "nao-produzido" in s or re.search(r"\bnao produzido\b", s):
-        return NAO_PRODUZIDO
-    if re.search(r"\bfeito\b", s) or "concluido" in s:
-        return FEITO
-    if any(marca in s for marca in ("em andamento", "na fila", "avaliacao")):
-        return EM_ANDAMENTO
-    if "publicado" in s and "nao publicado" not in s:
-        return EM_ANDAMENTO
+    """Estados afirmativos completos, separados por ponto, virgula ou ponto-e-virgula.
+
+    O primeiro token declara o estado; os demais sao estados ou anotacoes
+    conhecidas. Texto fora da gramatica recusa, nao e interpretado como prosa.
+    Espera e nao-produzido vetam proximo. No ar afirmativo e terminal, com
+    detalhes livres de publicacao depois do delimitador (ou de `desde`).
+    Agendado afirmativo no inicio tambem e terminal (ja tem post no Buffer):
+    nao gera, nao publica de novo e conta como anterior feito.
+    """
+    s = "".join(
+        c for c in unicodedata.normalize("NFD", status)
+        if not unicodedata.combining(c)
+    ).lower().strip()
+    if _episodio_no_ar(s):
+        return NO_AR
+    if _episodio_agendado(s):
+        return AGENDADO
+    tokens = [t.strip() for t in re.split(r"[.,;]", s) if t.strip()]
+    classes: set[str] = set()
+    if tokens and tokens[0] in _DECLARACOES:
+        for token in tokens:
+            if _episodio_no_ar(token):
+                classes.add(NO_AR)
+            elif token in _DECLARACOES:
+                classes.add(_DECLARACOES[token])
+            elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
+                break
+        else:
+            if PROXIMO in classes and "nao gerar de novo" in tokens:
+                raise Recusa(f"status ilegivel ({status!r}): proximo com nao gerar de novo")
+            if NO_AR in classes:
+                return NO_AR
+            if FEITO in classes and classes.intersection({PROXIMO, NAO_PRODUZIDO}):
+                raise Recusa(f"status ilegivel ({status!r}): declaracoes conflitantes")
+            for classe in (EM_ANDAMENTO, NAO_PRODUZIDO, FEITO, PROXIMO):
+                if classe in classes:
+                    return classe
     raise Recusa(
         f"status ilegivel ({status!r}): sem classe clara o app nao inventa episodio"
     )
@@ -81,12 +147,13 @@ def ler_temporada(pasta: str | None = None) -> list[Episodio]:
             continue
         caminho = os.path.join(pasta, nome)
         texto = open(caminho, encoding="utf-8").read()
-        st = _STATUS.search(texto)
-        if not st:
+        linhas_status = _STATUS.findall(texto)
+        if len(linhas_status) != 1:
             raise Recusa(
-                f"{nome} sem linha Status: o app nao inventa o estado do episodio"
+                f"{nome} precisa de uma unica linha Status: "
+                "o app nao inventa o estado do episodio"
             )
-        status = st.group(1).strip()
+        status = linhas_status[0].strip()
         temp, num = int(m.group(1)), int(m.group(2))
         achados.append(Episodio(
             temporada=temp, numero=num, id=f"s{temp:02d}e{num:02d}",
@@ -107,9 +174,13 @@ def escolher(episodios: list[Episodio]) -> Episodio:
     """Unico geravel: status proximo e anterior feito ou em andamento.
 
     Anterior nao-produzido e lacuna: nao gera e nao pula para um numero maior.
-    Se dois arquivos disserem proximo, fica so o mais cedo. Em andamento
-    (avaliacao, na fila) nunca e gerado de novo.
+    Se dois arquivos disserem proximo, recusa antes de filtrar anteriores.
+    Em andamento (avaliacao, na fila) nunca e gerado de novo. `no ar` e `agendado`
+    tambem nao: ja foram publicados/agendados. Como anterior, contam como feito.
     """
+    proximos = [e for e in episodios if e.classe == PROXIMO]
+    if len(proximos) > 1:
+        raise Recusa("mais de um arquivo com status proximo; nao escolho entre eles")
     por = {e.numero: e for e in episodios}
     candidatos: list[Episodio] = []
     bloqueados: list[str] = []
@@ -121,7 +192,7 @@ def escolher(episodios: list[Episodio]) -> Episodio:
             quem = "nao existe" if prev is None else f"{prev.id} esta nao-produzido"
             bloqueados.append(f"{e.id} (anterior {quem})")
             continue
-        if prev.classe not in (FEITO, EM_ANDAMENTO):
+        if prev.classe not in (FEITO, EM_ANDAMENTO, NO_AR, AGENDADO):
             bloqueados.append(
                 f"{e.id} (anterior {prev.id} esta {prev.classe}, ainda nao feito)"
             )
@@ -138,6 +209,14 @@ def escolher(episodios: list[Episodio]) -> Episodio:
 
 def pode_gerar(episodio: Episodio) -> None:
     """Ultimo portao antes de qualquer geracao. Nunca o S01E11 e nunca lacuna."""
+    if episodio.classe == NO_AR:
+        raise Recusa(
+            f"{episodio.id} ja esta no ar; nao gero e nao publico"
+        )
+    if episodio.classe == AGENDADO:
+        raise Recusa(
+            f"{episodio.id} ja esta agendado no Buffer; nao gero e nao publico de novo"
+        )
     if episodio.id == "s01e11" or episodio.classe == EM_ANDAMENTO:
         raise Recusa(
             f"{episodio.id} esta em andamento; nao gero de novo e nao publico outra copia"
@@ -172,6 +251,164 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
 
 
 @dataclass(frozen=True)
+class RoteiroAprovado:
+    """Narracao EN que o Jarvis aprovou no arquivo do episodio. O job usa como esta."""
+    falas: tuple[str, ...]
+    narracao: str
+    titulo_post: str | None
+    fontes: tuple[str, ...]
+    # Opcionais, so na `### Cena 1` do roteiro aprovado (fora da tabela EN | PT):
+    #   Texto na tela: `NEVER TAKE ...`      -> evento "Gancho" no topo desde 0 s
+    #   Imagem do frame 0: `cinematic ...`   -> prompt da 1a imagem da cena 1 (frame 0)
+    # Sem as linhas: None e o comportamento antigo (episodios velhos nao mudam).
+    texto_tela: str | None = None
+    imagem_frame0: str | None = None
+
+    @property
+    def palavras(self) -> int:
+        return len(self.narracao.split())
+
+
+_PROPOSTA = ("enxuta", "proposta", "aguardando", "rascunho")
+
+
+def _secoes(texto: str) -> list[tuple[int, str, str]]:
+    """(nivel, titulo sem acento, corpo) de cada cabecalho markdown fora de cerca."""
+    secoes: list[tuple[int, str, list[str]]] = []
+    cerca = False
+    for linha in texto.splitlines():
+        if linha.lstrip().startswith("```"):
+            cerca = not cerca
+        m = None if cerca else re.match(r"^(#{1,6})\s+(.*)$", linha)
+        if m:
+            secoes.append((len(m.group(1)), _sem_acento(m.group(2)).strip(), []))
+        elif secoes:
+            secoes[-1][2].append(linha)
+    return [(n, t, "\n".join(c)) for n, t, c in secoes]
+
+
+def _primeira_cerca(corpo: str, lingua: str = "") -> str | None:
+    m = re.search(r"^```" + lingua + r"[^\n]*\n(.*?)^```", corpo, re.M | re.S)
+    return m.group(1).strip() if m else None
+
+
+def _linhas_en(corpo: str) -> str:
+    """Primeira coluna (EN) das linhas de dados da tabela | EN | PT |."""
+    falas = []
+    for linha in corpo.splitlines():
+        linha = linha.strip()
+        if not linha.startswith("|"):
+            continue
+        celulas = [c.strip() for c in linha.strip("|").split("|")]
+        if not celulas or not celulas[0]:
+            continue
+        if re.fullmatch(r":?-{3,}:?", celulas[0]) or celulas[0].lower() == "en":
+            continue
+        falas.append(celulas[0])
+    return " ".join(falas)
+
+
+def _junta(texto: str) -> str:
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+def _campo_crase(corpo: str, rotulo: str) -> str | None:
+    """Valor entre crases da linha `Rotulo: `valor`` (com ou sem marcador de lista)."""
+    m = re.search(r"^\s*(?:[-*]\s*)?" + rotulo + r"\s*:\s*`([^`]+)`", corpo, re.M | re.I)
+    return _junta(m.group(1)) if m and m.group(1).strip() else None
+
+
+def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | None:
+    """Le o roteiro EN aprovado do arquivo do episodio, se houver.
+
+    Fontes: `### Cena N` (coluna EN) dentro de `## Roteiro EN ...`, o bloco de
+    `Narracao EN continua` e o `narration` do JSON em `## Estado estruturado EN`.
+    Secao com enxuta/proposta/aguardando/rascunho no titulo nao conta: proposta nao
+    e roteiro aprovado. Sem nenhuma fonte devolve None (o LLM escreve, como antes).
+    Fontes que nao batem, ou narracao sem cenas, e Recusa: o app nao escolhe.
+    Na `### Cena 1`, fora da tabela, as linhas opcionais `Texto na tela: `...`` e
+    `Imagem do frame 0: `...`` viram `texto_tela` e `imagem_frame0`.
+    """
+    import json
+
+    secoes = _secoes(texto)
+    pai = ""
+    cenas: list[tuple[int, str]] = []
+    continua = None
+    json_narr = None
+    texto_tela = imagem_frame0 = None
+    for nivel, titulo, corpo in secoes:
+        if nivel <= 2:
+            pai = titulo
+        proposta = any(p in titulo for p in _PROPOSTA) or (
+            nivel > 2 and any(p in pai for p in _PROPOSTA))
+        if proposta:
+            continue
+        m = re.match(r"cena\s+(\d+)\b", titulo)
+        if nivel > 2 and m and pai.startswith("roteiro en"):
+            fala = _junta(_linhas_en(corpo))
+            if fala:
+                cenas.append((int(m.group(1)), fala))
+            if int(m.group(1)) == 1 and texto_tela is None and imagem_frame0 is None:
+                texto_tela = _campo_crase(corpo, "Texto na tela")
+                imagem_frame0 = _campo_crase(corpo, "Imagem do frame 0")
+            continue
+        if continua is None and titulo.startswith("narracao en continua"):
+            continua = _primeira_cerca(corpo)
+            continue
+        if json_narr is None and titulo.startswith("estado estruturado en"):
+            bloco = _primeira_cerca(corpo, "json")
+            if bloco:
+                try:
+                    dado = json.loads(bloco)
+                except json.JSONDecodeError as e:
+                    raise Recusa(f"{nome}: JSON do estado EN ilegivel ({e}); nao escolho roteiro") from e
+                if isinstance(dado, dict) and str(dado.get("narration") or "").strip():
+                    json_narr = str(dado["narration"])
+    if not cenas and continua is None and json_narr is None:
+        return None
+    if not cenas:
+        raise Recusa(
+            f"{nome}: tem narracao EN aprovada mas nao tem as cenas (### Cena N com a "
+            "tabela EN | PT). Nao divido nem reescrevo o roteiro aprovado sozinho.")
+    numeros = [n for n, _ in cenas]
+    if numeros != list(range(1, len(cenas) + 1)):
+        raise Recusa(f"{nome}: cenas do roteiro aprovado fora de ordem ou faltando ({numeros})")
+    falas = tuple(f for _, f in cenas)
+    narracao = _junta(" ".join(falas))
+    fontes = ["cenas"]
+    for rotulo, outra in (("narracao continua", continua), ("narration do JSON", json_narr)):
+        if outra is None:
+            continue
+        if _junta(outra) != narracao:
+            raise Recusa(
+                f"{nome}: {rotulo} nao bate com as cenas do roteiro aprovado. "
+                "Nao escolho qual vale: alinhe o arquivo do episodio.")
+        fontes.append(rotulo)
+    m = re.search(r"T[ií]tulo do post[^`\n]*`([^`]+)`", texto)
+    return RoteiroAprovado(falas=falas, narracao=narracao,
+                           titulo_post=m.group(1).strip() if m else None,
+                           fontes=tuple(fontes), texto_tela=texto_tela,
+                           imagem_frame0=imagem_frame0)
+
+
+def checar_aprovado_cabe(aprovado: RoteiroAprovado, ct, nome: str = "episodio") -> None:
+    """Falha cedo (antes de LLM, Jev, TTS e imagem) se o aprovado nao cabe no perfil."""
+    erros = []
+    lo, hi = ct.cenas
+    if not lo <= len(aprovado.falas) <= hi:
+        erros.append(f"cenas: {len(aprovado.falas)} (esperado {lo} a {hi})")
+    chec = ct.checar_duracao_estimada(aprovado.palavras)
+    if chec is not None and not chec.ok:
+        erros.append(chec.motivo)
+    if erros:
+        raise Recusa(
+            f"{nome}: roteiro aprovado nao cabe no perfil {ct.nome}: {'; '.join(erros)}. "
+            "Paro antes de LLM, Jev, TTS e imagem. Nao reescrevo o roteiro aprovado: "
+            "precisa de uma versao aprovada que caiba.")
+
+
+@dataclass(frozen=True)
 class Preparo:
     pasta: str
     episodios: tuple[Episodio, ...]
@@ -179,6 +416,7 @@ class Preparo:
     anterior: Episodio
     contexto: str
     tema: str
+    aprovado: RoteiroAprovado | None = None
 
     def recibo(self) -> dict:
         return {
@@ -189,6 +427,11 @@ class Preparo:
             "anterior_classe": self.anterior.classe,
             "publicado": False,
             "mapa": [{"id": e.id, "classe": e.classe} for e in self.episodios],
+            "roteiro_aprovado": None if self.aprovado is None else {
+                "palavras": self.aprovado.palavras,
+                "cenas": len(self.aprovado.falas),
+                "fontes": list(self.aprovado.fontes),
+            },
         }
 
 
@@ -199,9 +442,14 @@ def preparar_geracao(pasta: str | None = None) -> Preparo:
     pode_gerar(episodio)
     anterior = _anterior(episodios, episodio)
     tema = f"{episodio.id} season outline"
+    aprovado = roteiro_aprovado(episodio.texto, episodio.id)
+    if aprovado is not None:
+        from .contrato import perfil_ativo
+        checar_aprovado_cabe(aprovado, perfil_ativo(), episodio.id)
     return Preparo(
         pasta=pasta, episodios=tuple(episodios), episodio=episodio,
         anterior=anterior, contexto=contexto(episodios, episodio), tema=tema,
+        aprovado=aprovado,
     )
 
 
