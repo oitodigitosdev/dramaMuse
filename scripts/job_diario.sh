@@ -1,8 +1,6 @@
 #!/bin/sh
-# Job diario do DramaMuse: 1 episodio por rodada (fila em temas.txt) e
-# publicacao simultanea no Buffer (YouTube/Instagram/TikTok) agendada para as
-# 21h de America/Sao_Paulo. Cron (20h30 BRT, UTC-3 fixo), ver DEPLOY.md:
-#   30 23 * * * DRAMAMUSE_DADOS=/projetos/dramaMuse-dados /projetos/dramaMuse-prod/scripts/job_diario.sh >> /projetos/dramaMuse-dados/out/job.log 2>&1
+# Fila PT antiga (temas.txt). Nao e o cron das 20:30.
+# O slot vivo e /root/hermes-work/dramamuse-job-2030-en.sh. Nao instale este script nele e nao edite o crontab.
 # O codigo vem do checkout onde este script esta; fila, historico, musica/,
 # out/, .env e chaves vem de DRAMAMUSE_DADOS (padrao: o proprio checkout).
 set -e
