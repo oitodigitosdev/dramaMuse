@@ -491,8 +491,14 @@ def avaliar_saida(out_dir: str, esperado_id: str) -> dict:
             "terminou": False, "id": None, "id_certo": False, "publicou": False,
             "erro": f"geracao nao terminou: sem temporada.json em {out_dir}",
         }
-    with open(recibo_path, encoding="utf-8") as f:
-        recibo = json.load(f)
+    try:
+        with open(recibo_path, encoding="utf-8") as f:
+            recibo = json.load(f)
+        if not isinstance(recibo, dict):
+            raise ValueError("invalid season receipt")
+    except (OSError, ValueError):
+        return {"terminou": False, "id": None, "id_certo": False, "publicou": False,
+                "erro": "temporada.json ilegivel"}
     gerado = recibo.get("id")
     publicou = bool(recibo.get("publicado"))
     certo = gerado == esperado_id
@@ -503,6 +509,16 @@ def avaliar_saida(out_dir: str, esperado_id: str) -> dict:
         erro = f"{gerado} foi marcado como publicado; este job nao publica"
     elif not os.path.exists(os.path.join(out_dir, "roteiro.json")):
         erro = f"{gerado} sem roteiro.json: geracao nao terminou"
+    if erro is None:
+        from . import artifacts
+        try:
+            with artifacts.slot(out_dir):
+                artifacts.verified(out_dir)
+            if os.path.exists(os.path.join(out_dir, "publicacao.json")) or os.path.exists(os.path.join(out_dir, "publicacao-tentativa.json")):
+                publicou = True
+                erro = f"{gerado} tem tentativa ou historico de publicacao; este job nao publica"
+        except (OSError, RuntimeError, ValueError) as exc:
+            erro = f"{gerado}: artefatos sem verificacao atual: {exc}"
     return {
         "terminou": erro is None, "id": gerado, "id_certo": certo,
         "publicou": publicou, "erro": erro,

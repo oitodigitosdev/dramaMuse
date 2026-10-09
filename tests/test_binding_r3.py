@@ -77,12 +77,13 @@ def test_verified_bundle_and_literal_intent_reach_proven_adapter(tmp_path, monke
     monkeypatch.setattr(publicar, "_host_verified", host)
     monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {"id": "post-1", "dueAt": wire.get("dueAt")})
     result = publicar.publicar_episodio(str(pasta), ["youtube"], agendar="2026-10-09T18:00:00-03:00")
-    assert result == [{"servico": "youtube", "id": "post-1", "canal": "exact-youtube", "dueAt": "2026-10-09T18:00:00-03:00"}]
+    assert result == [{"servico": "youtube", "id": "post-1", "canal": "exact-youtube", "dueAt": "2026-10-09T18:00:00-03:00", "estado_editorial": "aceito"}]
     assert seen[0]["text"] == "Original\n\n#story"
     assert seen[0]["channelId"] == "exact-youtube"
     assert seen[0]["assets"] == [{"video": {"url": "https://immutable.test/video.mp4", "metadata": {"title": "Title"}}}]
     assert seen[0]["dueAt"] == "2026-10-09T18:00:00-03:00"
-    assert json.loads((pasta / "publicacao-tentativa.json").read_text())["organization"] == "exact-org"
+    journal = json.loads((pasta / "publicacao.json").read_text())
+    assert journal["operacoes"][0]["intencao"]["organization"] == "exact-org"
 
 
 def test_lost_response_blocks_second_create(tmp_path, monkeypatch):
@@ -94,12 +95,13 @@ def test_lost_response_blocks_second_create(tmp_path, monkeypatch):
         seen.append(wire)
         raise TimeoutError("accepted but response lost")
     monkeypatch.setattr(publicar, "criar_post", lost)
-    with pytest.raises(TimeoutError):
+    with pytest.raises(RuntimeError, match="publicacao incompleta"):
         publicar.publicar_episodio(str(pasta), ["youtube"])
-    with pytest.raises(RuntimeError, match="blind retry"):
+    with pytest.raises(RuntimeError, match="incerto"):
         publicar.publicar_episodio(str(pasta), ["youtube"])
     assert len(seen) == 1
-    assert json.loads((pasta / "publicacao-tentativa.json").read_text())["state"] == "uncertain"
+    journal = json.loads((pasta / "publicacao.json").read_text())
+    assert journal["operacoes"][0]["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
 
 
 def test_external_video_url_rejected_without_network(tmp_path, monkeypatch):
@@ -253,8 +255,7 @@ def test_two_publishers_create_exactly_one_remote_post(tmp_path, monkeypatch):
         worker.join(5)
         assert worker.exitcode == 0
     outcomes = [results.get(timeout=1) for _ in workers]
-    assert "confirmed" in outcomes
-    assert sum("blind retry" in outcome for outcome in outcomes) == 1
+    assert outcomes.count("confirmed") == 2
     assert count.read_text() == "accepted\n"
 
 
@@ -327,9 +328,12 @@ def test_generation_cannot_replace_slot_during_publication(tmp_path, monkeypatch
     generator.join(5)
     assert publisher.exitcode == generator.exitcode == 0
     assert publish_results.get(timeout=1) == "confirmed"
-    assert "reconciliation before replacement" in generation_results.get(timeout=1)
-    assert (pasta / "short.mp4").read_bytes() == b"video"
-    assert json.loads((pasta / "publicacao.json").read_text())["posts"]["youtube"]["id"] == "post-1"
+    assert generation_results.get(timeout=1) == "promoted"
+    anteriores = list(tmp_path.glob("theme.anterior-*"))
+    assert len(anteriores) == 1
+    assert (anteriores[0] / "short.mp4").read_bytes() == b"video"
+    assert json.loads((anteriores[0] / "publicacao.json").read_text())["posts"]["youtube"]["id"] == "post-1"
+    assert (pasta / "short.mp4").read_bytes() == b"new video"
 
 
 def test_verifier_policy_change_invalidates_approval(tmp_path, monkeypatch):

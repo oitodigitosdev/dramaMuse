@@ -196,11 +196,11 @@ def test_servico_fora_do_perfil_falha(tmp_path, buffer):
 def test_failure_blocks_blind_retry_until_reconciliation(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     buffer.falhar = {"instagram"}
-    with pytest.raises(RuntimeError, match="instagram recusou"):
+    with pytest.raises(RuntimeError, match="publicacao incompleta"):
         publicar_episodio(pasta)
     assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube"]
     buffer.falhar = set()
-    with pytest.raises(RuntimeError, match="blind retry"):
+    with pytest.raises(RuntimeError, match="incerto"):
         publicar_episodio(pasta)
     assert len(buffer.posts) == 1
 
@@ -210,7 +210,7 @@ def test_servicos_repetidos_criam_um_post_por_canal(tmp_path, buffer):
     resultado = publicar_episodio(pasta, servicos=["youtube", "youtube"])
     assert [(p["channelId"], next(iter(p["metadata"]))) for p in buffer.posts] == [
         ("yt1", "youtube")]
-    assert resultado == [{"servico": "youtube", "id": "p-youtube", "canal": "yt1", "dueAt": None}]
+    assert resultado == [{"servico": "youtube", "id": "p-youtube", "canal": "yt1", "dueAt": None, "estado_editorial": "aceito"}]
     assert json.loads((tmp_path / "publicacao.json").read_text())["posts"]["youtube"]["canal"] == "yt1"
 
 
@@ -218,7 +218,7 @@ def test_troca_de_canal_com_mesmo_video_recusa_sem_publicar_nem_subir(tmp_path, 
     pasta = _pasta_verificada(tmp_path)
     publicar_episodio(pasta, servicos=["youtube"])
     monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "yt2")
-    with pytest.raises(RuntimeError, match="blind retry"):
+    with pytest.raises(RuntimeError, match="intencao"):
         publicar_episodio(pasta, servicos=["youtube", "instagram"])
     assert [p["channelId"] for p in buffer.posts] == ["yt1"]
     assert buffer.uploads == 1
