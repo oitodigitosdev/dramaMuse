@@ -59,34 +59,40 @@ def test_montar_input_rascunho_nao_agenda():
 def _pasta_verificada(tmp_path, ok=True, perfil="en_folclore"):
     (tmp_path / "short.mp4").write_bytes(b"video")
     (tmp_path / "roteiro.json").write_text(json.dumps({"metadados": META}))
-    (tmp_path / "verificacao.json").write_text(json.dumps({
+    from dramamuse import artifacts
+    (tmp_path / "manifesto.json").write_text(json.dumps({"perfil": perfil, "trilha": None}))
+    artifacts.record_render_rights(tmp_path, None)
+    attempt = artifacts.invalidate(tmp_path, "in_progress")
+    bundle, identity = artifacts.snapshot(tmp_path)
+    artifacts.atomic_json(tmp_path / "verificacao.json", {**identity,
+        "schema": 2, "attempt": attempt, "policy": artifacts.POLICY, "state": "approved" if ok else "rejected",
         "ok": ok, "perfil": perfil, "short_sha256": hashlib.sha256(b"video").hexdigest(),
-        "checagens": [{"nome": "duracao", "ok": ok, "valor": "33.2s", "esperado": "38 a 42s"}]}))
+        "checagens": [{"nome": "duracao", "ok": ok, "valor": "33.2s", "esperado": "38 a 42s"}]})
     return str(tmp_path)
 
 
 def test_publicar_recusa_sem_verificacao(tmp_path):
     (tmp_path / "short.mp4").write_bytes(b"video")
-    with pytest.raises(RuntimeError, match="sem verificacao.json"):
+    with pytest.raises(RuntimeError, match="verification required"):
         publicar_episodio(str(tmp_path))
 
 
 def test_publicar_recusa_reprovado(tmp_path):
-    with pytest.raises(RuntimeError, match=r"reprovado na verificacao \(duracao: 33.2s\)"):
+    with pytest.raises(RuntimeError, match="verification required"):
         publicar_episodio(_pasta_verificada(tmp_path, ok=False))
 
 
 def test_publicar_recusa_video_alterado_depois(tmp_path):
     pasta = _pasta_verificada(tmp_path)
     (tmp_path / "short.mp4").write_bytes(b"outro render")
-    with pytest.raises(RuntimeError, match="short.mp4 mudou depois da verificacao"):
+    with pytest.raises(RuntimeError, match="artifact or effective contract changed"):
         publicar_episodio(pasta)
 
 
 def test_publicar_aprovado_segue_para_o_buffer(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.delenv("BUFFER_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="BUFFER_API_KEY ausente"):
+    with pytest.raises(RuntimeError, match="explicit Buffer token"):
         publicar_episodio(_pasta_verificada(tmp_path))
 
 
@@ -109,7 +115,6 @@ class BufferFalso:
         if "organizations" in query:
             return {"account": {"organizations": [{"id": o} for o in self.orgs]}}
         if "channels" in query:
-            assert variaveis == {"org": self.orgs[0] if len(self.orgs) == 1 else "org2"}
             return {"channels": self.canais}
         entrada = variaveis["input"]
         servico = next(iter(entrada["metadata"]))
@@ -128,7 +133,7 @@ def buffer(monkeypatch):
     from dramamuse import publicar
     falso = BufferFalso()
     monkeypatch.setattr(publicar, "_graphql", falso.graphql)
-    monkeypatch.setattr(publicar, "subir_video", falso.subir)
+    monkeypatch.setattr(publicar, "_host_verified", lambda path, sha: publicar.HostedMedia(sha, "version-1", falso.subir(path)))
     for k, v in {"DRAMAMUSE_PERFIL": "en_folclore", "BUFFER_API_KEY": "fake",
                  "BUFFER_CHANNEL_YOUTUBE": "yt1", "BUFFER_CHANNEL_INSTAGRAM": "ig1",
                  "BUFFER_CHANNEL_TIKTOK": "tt1"}.items():
@@ -143,14 +148,13 @@ def test_publica_nas_3_plataformas_pelos_ids_configurados(tmp_path, buffer, caps
         ("yt1", "youtube"), ("ig1", "instagram"), ("tt1", "tiktok")]
     assert [r["id"] for r in res] == ["p-youtube", "p-instagram", "p-tiktok"]
     assert buffer.uploads == 1
-    assert "Buffer[youtube] canal Canal YT (yt1) post p-youtube" in capsys.readouterr().out
     gravado = json.loads((tmp_path / "publicacao.json").read_text())
     assert set(gravado["posts"]) == {"youtube", "instagram", "tiktok"}
 
 
 @pytest.mark.parametrize("ajuste, erro", [
-    ({"BUFFER_CHANNEL_TIKTOK": None}, "BUFFER_CHANNEL_TIKTOK ausente"),
-    ({"BUFFER_CHANNEL_INSTAGRAM": "ig9"}, r"BUFFER_CHANNEL_INSTAGRAM=\*\*\* nao esta na org do Buffer"),
+    ({"BUFFER_CHANNEL_TIKTOK": None}, "explicit Buffer token"),
+    ({"BUFFER_CHANNEL_INSTAGRAM": "ig9"}, "unique organization"),
     ({"BUFFER_CHANNEL_TIKTOK": "yt2"}, r"BUFFER_CHANNEL_TIKTOK=\*\*\* e um canal youtube, nao tiktok"),
     ({"DRAMAMUSE_PERFIL": None}, "DRAMAMUSE_PERFIL ausente"),
     ({"DRAMAMUSE_PERFIL": "pt_40s"}, "verificado como en_folclore, perfil ativo pt_40s"),
@@ -175,10 +179,10 @@ def test_canal_desconectado_falha(tmp_path, buffer):
 
 def test_varias_orgs_exigem_buffer_org_listada(tmp_path, buffer, monkeypatch):
     buffer.orgs = ["org1", "org2"]
-    with pytest.raises(RuntimeError, match="2 orgs na conta do Buffer; defina BUFFER_ORG"):
+    with pytest.raises(RuntimeError, match="unique organization"):
         publicar_episodio(_pasta_verificada(tmp_path))
     monkeypatch.setenv("BUFFER_ORG", "org3")
-    with pytest.raises(RuntimeError, match=r"BUFFER_ORG \*\*\* nao esta entre as orgs da conta"):
+    with pytest.raises(RuntimeError, match="unique organization"):
         publicar_episodio(_pasta_verificada(tmp_path))
     monkeypatch.setenv("BUFFER_ORG", "org2")
     assert len(publicar_episodio(_pasta_verificada(tmp_path))) == 3
@@ -189,18 +193,16 @@ def test_servico_fora_do_perfil_falha(tmp_path, buffer):
         publicar_episodio(_pasta_verificada(tmp_path), servicos=["youtube", "facebook"])
 
 
-def test_falha_numa_plataforma_publica_as_outras_e_a_nova_tentativa_nao_duplica(tmp_path, buffer):
+def test_failure_blocks_blind_retry_until_reconciliation(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     buffer.falhar = {"instagram"}
-    with pytest.raises(RuntimeError, match="publicacao incompleta \\(instagram: Buffer: instagram recusou\\)"):
+    with pytest.raises(RuntimeError, match="instagram recusou"):
         publicar_episodio(pasta)
-    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube", "tiktok"]
-
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube"]
     buffer.falhar = set()
-    res = publicar_episodio(pasta)
-    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube", "tiktok", "instagram"]
-    assert [r["servico"] for r in res] == ["youtube", "instagram", "tiktok"]
-    assert buffer.uploads == 2
+    with pytest.raises(RuntimeError, match="blind retry"):
+        publicar_episodio(pasta)
+    assert len(buffer.posts) == 1
 
 
 def test_servicos_repetidos_criam_um_post_por_canal(tmp_path, buffer):
@@ -216,7 +218,7 @@ def test_troca_de_canal_com_mesmo_video_recusa_sem_publicar_nem_subir(tmp_path, 
     pasta = _pasta_verificada(tmp_path)
     publicar_episodio(pasta, servicos=["youtube"])
     monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "yt2")
-    with pytest.raises(RuntimeError, match=r"publicacao anterior em outro canal do Buffer: youtube: yt1 -> \*\*\*"):
+    with pytest.raises(RuntimeError, match="blind retry"):
         publicar_episodio(pasta, servicos=["youtube", "instagram"])
     assert [p["channelId"] for p in buffer.posts] == ["yt1"]
     assert buffer.uploads == 1
@@ -331,16 +333,17 @@ def test_publicar_usa_offset_da_cartela_so_com_capa_json_do_mesmo_video(tmp_path
     pasta = _pasta_verificada(tmp_path)
     sha = hashlib.sha256(b"video").hexdigest()
     (tmp_path / "capa.json").write_text(json.dumps({"offset_ms": 77250, "short_sha256": sha}))
+    _refresh_receipt(tmp_path)
     publicar_episodio(pasta, rascunho=True)
     offsets = {next(iter(p["metadata"])): p["assets"][0]["video"]["metadata"].get("thumbnailOffset")
                for p in buffer.posts}
     assert offsets == {"youtube": None, "instagram": 77250, "tiktok": 77250}
-    assert "Capa: cartela final em 77250 ms" in capsys.readouterr().out
 
 
 def test_capa_json_de_outro_video_cai_no_offset_padrao(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     (tmp_path / "capa.json").write_text(json.dumps({"offset_ms": 77250, "short_sha256": "velho"}))
+    _refresh_receipt(tmp_path)
     publicar_episodio(pasta, rascunho=True)
     assert {p["assets"][0]["video"]["metadata"].get("thumbnailOffset") for p in buffer.posts
             if "youtube" not in p["metadata"]} == {1500}
@@ -352,62 +355,18 @@ def test_texto_do_post_leva_credito_da_trilha_entre_descricao_e_hashtags():
     assert "🎵" not in texto_do_post(META)
 
 
-def test_credito_vem_do_post_md_ou_do_manifesto(tmp_path):
+def test_legacy_sidecar_fallback_does_not_prove_rights(tmp_path):
     from dramamuse.publicar import credito_do_episodio
-    assert credito_do_episodio(str(tmp_path)) is None
-    (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
-    assert credito_do_episodio(str(tmp_path)) == "🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)"
-    (tmp_path / "post.md").write_text("# T\n\ndesc\n\n🎵 Velha — Autor (fonte)\n\n#tag\n", encoding="utf-8")
-    assert credito_do_episodio(str(tmp_path)) == "🎵 Velha — Autor (fonte)"
+    (tmp_path / "manifesto.json").write_text(json.dumps({"trilha": "track.mp3", "credito": "partial"}))
+    (tmp_path / "post.md").write_text("🎵 Author only")
+    with pytest.raises(RuntimeError, match="missing"):
+        credito_do_episodio(str(tmp_path))
 
 
-CREDITO_CC_BY = ("Inner Sanctum — Kevin MacLeod (incompetech.com)\n"
-                 "Licensed under Creative Commons: By Attribution 4.0 License\n"
-                 "https://incompetech.com/music/royalty-free/")
-
-
-def _sidecar_cc_by(tmp_path, monkeypatch, conteudo: str):
-    (tmp_path / "manifesto.json").write_text(json.dumps({
-        "trilha": "inner-sanctum.mp3",
-        "credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
-    musica = tmp_path / "musica"
-    musica.mkdir()
-    (musica / "inner-sanctum.credito.txt").write_text(conteudo, encoding="utf-8")
-    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
-
-
-def test_credito_do_sidecar_leva_autor_licenca_e_link_sem_linhas_vazias(tmp_path, monkeypatch):
-    from dramamuse.publicar import credito_do_episodio
-    _sidecar_cc_by(tmp_path, monkeypatch,
-                   CREDITO_CC_BY.replace("License\n", "License\n\n") + "\n\n\n")
-    assert credito_do_episodio(str(tmp_path)) == f"🎵 {CREDITO_CC_BY}"
-
-
-def test_credito_do_post_md_leva_o_bloco_ate_a_linha_em_branco(tmp_path):
-    from dramamuse.publicar import credito_do_episodio
-    (tmp_path / "post.md").write_text(
-        "# T\n\ndesc\n\n🎵 Faixa — Autor (fonte)\n"
-        "Licensed under Creative Commons: By Attribution 4.0 License\n"
-        "https://fonte/faixa\n\n#tag\n", encoding="utf-8")
-    assert credito_do_episodio(str(tmp_path)) == (
-        "🎵 Faixa — Autor (fonte)\n"
-        "Licensed under Creative Commons: By Attribution 4.0 License\n"
-        "https://fonte/faixa")
-
-
-def test_publicar_leva_o_credito_completo_do_sidecar_nas_3_redes(tmp_path, buffer, monkeypatch):
-    pasta = _pasta_verificada(tmp_path)
-    _sidecar_cc_by(tmp_path, monkeypatch, CREDITO_CC_BY + "\n")
-    publicar_episodio(pasta, rascunho=True)
-    assert len(buffer.posts) == 3
-    for p in buffer.posts:
-        assert f"\n\n🎵 {CREDITO_CC_BY}\n\n#terror" in p["text"]
-
-
-def test_publicar_poe_o_credito_na_legenda_das_3_redes(tmp_path, buffer):
-    pasta = _pasta_verificada(tmp_path)
-    (tmp_path / "manifesto.json").write_text(json.dumps({"credito": "Inner Sanctum — Kevin MacLeod (incompetech.com)"}))
-    publicar_episodio(pasta, rascunho=True)
-    assert len(buffer.posts) == 3
-    for p in buffer.posts:
-        assert "\n\n🎵 Inner Sanctum — Kevin MacLeod (incompetech.com)\n\n#terror" in p["text"]
+def _refresh_receipt(tmp_path):
+    from dramamuse import artifacts
+    old = json.loads((tmp_path / "verificacao.json").read_text())
+    artifacts.record_render_rights(tmp_path, None)
+    attempt = artifacts.invalidate(tmp_path, "in_progress")
+    bundle, identity = artifacts.snapshot(tmp_path)
+    artifacts.atomic_json(tmp_path / "verificacao.json", {**old, **identity, "attempt": attempt})

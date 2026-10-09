@@ -17,3 +17,35 @@ def temporada_en(tmp_path, monkeypatch):
         encoding="utf-8")
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     return pasta
+
+
+@pytest.fixture
+def tentativa(monkeypatch):
+    """Observa a tentativa privada sem impedir sua limpeza ou promoção."""
+    from pathlib import Path
+    from dramamuse import pipeline
+
+    dados, falhas = {}, []
+    gerar = pipeline._gerar_episodio
+
+    def arquivos(pasta):
+        return {str(p.relative_to(pasta)): p.read_bytes()
+                for p in pasta.rglob("*") if p.is_file()}
+
+    def observar(pasta, *args, **kwargs):
+        stage = Path(pasta)
+        slug = stage.name.split(".staging-", 1)[0][1:]
+        canonico = stage.parent / slug
+        antes = arquivos(canonico)
+        try:
+            return gerar(pasta, *args, **kwargs)
+        except BaseException:
+            dados.update(arquivos(stage))
+            falhas.append((stage, canonico, antes))
+            raise
+
+    monkeypatch.setattr(pipeline, "_gerar_episodio", observar)
+    yield dados
+    for stage, canonico, antes in falhas:
+        assert not stage.exists()
+        assert arquivos(canonico) == antes

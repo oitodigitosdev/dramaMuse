@@ -70,7 +70,7 @@ def test_episodio_pronto_e_o_verificado_ou_publicado(tmp_path):
     pasta = _pasta_pronta(tmp_path, "com-pub")
     assert pipeline._episodio_pronto(str(pasta)) is not None
     (pasta / "publicacao.json").unlink()
-    assert pipeline._episodio_pronto(str(pasta)) is not None  # verificacao ok com o sha igual
+    assert pipeline._episodio_pronto(str(pasta)) is None  # legacy video-only approval is refused
     (pasta / "short.mp4").write_bytes(b"outro video")
     assert pipeline._episodio_pronto(str(pasta)) is None  # sha mudou: nao esta verificado
     (pasta / "short.mp4").write_bytes(b"short antigo verificado")
@@ -133,9 +133,8 @@ def test_reaproveitar_episodio_pronto_le_a_versao_preservada(tmp_path, monkeypat
     assert list(tmp_path.glob(".*.staging-*")) == []
 
 
-def test_episodio_nao_verificado_e_gerado_no_lugar(tmp_path, monkeypatch):
-    """Sem verificacao ok nem publicacao.json nao ha o que preservar: escreve no
-    lugar, como sempre (o roteiro julgado fica na pasta mesmo se a geracao falhar)."""
+def test_failed_render_preserves_even_unverified_canonical_episode(tmp_path, monkeypatch):
+    """A failed private render preserves the canonical inputs."""
     pasta = tmp_path / "tema"
     pasta.mkdir()
     (pasta / "short.mp4").write_bytes(b"dry-run antigo")
@@ -144,8 +143,7 @@ def test_episodio_nao_verificado_e_gerado_no_lugar(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="parei no TTS"):
         pipeline.rodar_tema("tema", str(tmp_path), dry_run=True)
     dados = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
-    assert dados["jev"]["aprovado"] is True
-    assert dados["titulo"] != "ANTIGO"
+    assert dados == {"titulo": "ANTIGO"}
     assert (pasta / "short.mp4").read_bytes() == b"dry-run antigo"
     assert list(tmp_path.glob("tema.anterior-*")) == []
     assert list(tmp_path.glob(".*.staging-*")) == []

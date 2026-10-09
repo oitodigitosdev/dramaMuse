@@ -25,12 +25,6 @@ def _publicar_ja_verificado(args) -> None:
             f"recuso publicar: {pasta} nao e um episodio ja gerado (sem short.mp4)"
         )
     from .publicar import publicar_episodio
-    from .verificar import verificar
-
-    rel = verificar(pasta)
-    if not rel["ok"]:
-        print(f"FALHA verificar: {pasta}: {'; '.join(rel.get('motivos') or [])}")
-        raise SystemExit(1)
     servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
     try:
         publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
@@ -64,7 +58,7 @@ def main() -> None:
     ap.add_argument("--rascunho", action="store_true",
                     help="com --publicar, salva como rascunho (nao agenda)")
     ap.add_argument("--video-url", default=None,
-                    help="com --publicar, URL publica do video (pula upload ao Cloudinary)")
+                    help="com --publicar, URL externa recusada; exige hospedagem vinculada aos bytes verificados")
     ap.add_argument("--abastecer-temas", type=int, default=None, metavar="N",
                     help="so abastece a fila de temas com N temas novos (Muse Spark + Jev) e sai")
     ap.add_argument("--verificar", default=None, metavar="PASTA",

@@ -177,18 +177,16 @@ def _checar_trilha(mp4: str, dur: float, manifesto: dict) -> Checagem:
 
 
 def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
-    with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
-        post = f.read()
-    exigido = manifesto.get("credito") if manifesto else ("🎵" if tem_trilha else None)
-    if not exigido:
-        dispensado = "credito" in manifesto and manifesto["credito"] is None
-        return Checagem("credito", False,
-                        "nao exigido (dispensa explicita no manifesto)" if dispensado
-                        else "sem informacao de credito no manifesto",
-                        "credito CC-BY no post.md", estado="NOT_MEASURED",
-                        obrigatoria=not dispensado)
-    return Checagem("credito", exigido in post, "presente" if exigido in post
-                    else "ausente no post.md", "credito CC-BY no post.md")
+    from .artifacts import rights
+    try:
+        evidence = rights(pasta, manifesto)
+        post = open(os.path.join(pasta, "post.md"), encoding="utf-8").read()
+        ok = evidence is None or evidence in post
+        return Checagem("credito", ok, "complete" if ok else "incomplete preview",
+                        "complete episode-owned rights evidence")
+    except (RuntimeError, OSError) as exc:
+        return Checagem("credito", False, str(exc), "complete episode-owned rights evidence",
+                        estado="NOT_MEASURED" if "missing" in str(exc) or "lacks" in str(exc) else None)
 
 
 def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
@@ -206,7 +204,8 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     A mesma imagem pode voltar em outra tomada, mas nunca com o mesmo movimento."""
     assert contrato.tomadas is not None and contrato.imagens is not None
     tomadas = manifesto.get("tomadas") or []
-    arquivos = [os.path.join(pasta, str(t.get("imagem"))) for t in tomadas]
+    from .artifacts import owned_image
+    arquivos = [str(owned_image(pasta, t.get("imagem"))) for t in tomadas]
     faltando = sorted({os.path.basename(a) for a in arquivos if not os.path.isfile(a)})
     hashes = {a: sha256_arquivo(a) for a in set(arquivos) if os.path.isfile(a)}
     pares = [(hashes.get(a, a), t.get("movimento")) for a, t in zip(arquivos, tomadas)]
@@ -379,7 +378,7 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
     return destino
 
 
-def verificar(pasta: str) -> dict:
+def _medir(pasta: str) -> dict:
     mp4 = os.path.join(pasta, "short.mp4")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
@@ -462,9 +461,26 @@ def verificar(pasta: str) -> dict:
     relatorio = {"ok": ok, "perfil": contrato.nome,
                  "short_sha256": sha256_arquivo(mp4) if os.path.exists(mp4) else None,
                  "checagens": [asdict(c) for c in checagens]}
-    with open(os.path.join(pasta, "verificacao.json"), "w", encoding="utf-8") as f:
-        json.dump(relatorio, f, ensure_ascii=False, indent=2)
     if os.path.exists(mp4):
         relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
     relatorio["motivos"] = motivos
     return relatorio
+
+
+def verificar(pasta: str) -> dict:
+    from . import artifacts
+    with artifacts.slot(pasta):
+        attempt = artifacts.invalidate(pasta, "in_progress")
+        artifacts.materialize_rights(pasta)
+        bundle, identity = artifacts.snapshot(pasta)
+        report = _medir(str(bundle))
+        report.update(identity)
+        report.update(schema=2, policy=artifacts.POLICY, attempt=attempt,
+                      state="approved" if report["ok"] else "rejected")
+        if artifacts.inventory(pasta) != identity["inventory"]:
+            raise RuntimeError("artifact changed during verification")
+        if report.get("prova"):
+            import shutil
+            shutil.copyfile(report["prova"], os.path.join(pasta, "prova.jpg"))
+        artifacts.atomic_json(os.path.join(pasta, "verificacao.json"), report)
+        return report
