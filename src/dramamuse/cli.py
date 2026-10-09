@@ -27,8 +27,12 @@ def _publicar_ja_verificado(args) -> None:
     from .publicar import publicar_episodio
     servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
     try:
-        publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
+        resultados = publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
                           rascunho=args.rascunho, video_url=args.video_url)
+        for resultado in resultados or []:
+            estado = resultado.get("estado_editorial") or "aceito"
+            horario = f" — {resultado['dueAt']}" if resultado.get("dueAt") else ""
+            print(f"{resultado['servico']}: {estado}{horario}")
     except RuntimeError as e:
         print(f"FALHA publicar: {e}")
         raise SystemExit(1)
