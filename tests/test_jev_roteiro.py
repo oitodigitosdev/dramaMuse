@@ -189,9 +189,7 @@ def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path):
     assert chamadas == []
     assert tts_calls == []
     assert imagens == []
-    post = (tmp_path / "tema" / "post.md").read_text(encoding="utf-8")
-    assert "TYPESAFE_API_KEY ausente" in post
-    assert "reprovado" in post
+    assert not (tmp_path / "tema").exists()
 
 
 def test_reprovado_deixa_o_tema_na_cabeca_da_fila(monkeypatch, tmp_path):
@@ -1126,10 +1124,20 @@ def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_s
 
 def test_falha_sem_nota_nao_persiste_vinculo_autorizante(monkeypatch, tmp_path, offline_sem_rede):
     _cache_recibo(tmp_path, _roteiro_recibo())
-    with pytest.raises(RuntimeError) as exc:
+    caminho = tmp_path / 'tema' / 'roteiro.json'
+    antes = caminho.read_bytes()
+    with pytest.raises(RuntimeError, match='TYPESAFE_API_KEY ausente'):
         pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=True)
-    assert str(exc.value) == 'TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado'
-    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
-    assert final['jev']['nota'] is None
-    assert final['jev']['aprovado'] is False
-    assert 'vinculo' not in final['jev']
+    assert caminho.read_bytes() == antes
+    assert not (tmp_path / '.budgets').exists()
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

@@ -133,3 +133,182 @@ def test_llm_transporte_oculta_url_e_header(monkeypatch):
         llm._chamar_llm("https://fixture.invalid", "fixture", segredo, [])
     assert segredo not in str(erro.value)
     assert segredo not in "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+
+
+@pytest.mark.parametrize("valor", ["0", "-1", "invalid", "nan"])
+def test_config_orcamento_invalida_sem_api_ou_arquivo(monkeypatch, tmp_path, valor):
+    from dramamuse import pipeline
+    monkeypatch.setenv("DRAMAMUSE_MAX_REQUESTS", valor)
+    chamadas = []
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: chamadas.append(1))
+    with pytest.raises(ValueError, match="DRAMAMUSE_MAX_REQUESTS"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+    assert chamadas == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("valor", ["0", "-1", "nan", "inf"])
+def test_timeout_invalido_recusa_antes_de_api(monkeypatch, tmp_path, valor):
+    from dramamuse import pipeline
+    monkeypatch.setenv("DRAMAMUSE_RENDER_TIMEOUT_S", valor)
+    chamadas = []
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: chamadas.append(1))
+    with pytest.raises(ValueError, match="DRAMAMUSE_RENDER_TIMEOUT_S"):
+        pipeline.rodar_tema("tema", str(tmp_path), dry_run=True)
+    assert chamadas == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_execucao_concorrente_recusa_mesmo_episodio(tmp_path):
+    from dramamuse.custo import execucao, reservar, contagens
+    import threading
+    destino = tmp_path / "episode"
+    erros = []
+    def concorrente():
+        try:
+            with execucao(destino, limite=8):
+                reservar("tts")
+        except RuntimeError as erro:
+            erros.append(str(erro))
+    with execucao(destino, limite=8):
+        reservar("llm")
+        worker = threading.Thread(target=concorrente)
+        worker.start()
+        worker.join(timeout=3)
+        assert not worker.is_alive()
+        assert erros == ["Geracao do episodio ja esta em execucao"]
+        assert contagens() == {"llm": 1}
+
+
+def test_escopo_nao_pode_contar_outro_episodio(tmp_path):
+    from dramamuse.custo import execucao
+    with execucao(tmp_path / "one", limite=1):
+        with pytest.raises(RuntimeError, match="Outro episodio"):
+            with execucao(tmp_path / "two", limite=1):
+                pass
+
+
+def _cache_aprovado(pasta):
+    from dramamuse import pipeline, temas
+    dados = pipeline._normalizar_roteiro({
+        "titulo": "Night", "cenas": [{"fala": " ".join(["noite"] * 22),
+                                    "prompt_imagem": "a man at night"}] * 6,
+    }, "tema")
+    dados["jev"] = {"nota": 9.0, "corte": 8, "aprovado": True,
+                    "vinculo": temas.vinculo_jev(dados, False)}
+    pasta.mkdir()
+    (pasta / "roteiro.json").write_text(json.dumps(dados))
+    return dados
+
+
+def test_cache_aprovado_dispensa_muse_e_jev_mas_nao_minimax(monkeypatch, tmp_path):
+    from dramamuse import pipeline, temas
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture")
+    for nome in ("META_API_KEY", "MUSE", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(nome, raising=False)
+    _cache_aprovado(tmp_path / "tema")
+    chamadas = []
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: chamadas.append("muse"))
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: chamadas.append("jev"))
+    def tts(*args, **kwargs):
+        chamadas.append("tts")
+        raise RuntimeError("fronteira TTS")
+    monkeypatch.setattr(pipeline, "narrar", tts)
+    with pytest.raises(RuntimeError, match="fronteira TTS"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert chamadas == ["tts"]
+    chamadas.clear()
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    with pytest.raises(RuntimeError, match="MINIMAX_API_KEY"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert chamadas == []
+
+
+def test_recibo_obsoleto_recusa_sem_reservas_e_cache_intacto(monkeypatch, tmp_path):
+    from dramamuse import pipeline
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture")
+    pasta = tmp_path / "tema"
+    dados = _cache_aprovado(pasta)
+    dados["cenas"][0] = {**dados["cenas"][0], "fala": "fala alterada"}
+    caminho = pasta / "roteiro.json"
+    caminho.write_text(json.dumps(dados))
+    antes = caminho.read_bytes()
+    chamadas = []
+    monkeypatch.setattr(pipeline, "narrar", lambda *a, **k: chamadas.append("tts"))
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: chamadas.append("muse"))
+    with pytest.raises(RuntimeError, match="recibo Jev"):
+        pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
+    assert chamadas == []
+    assert caminho.read_bytes() == antes
+    assert not (tmp_path / ".budgets").exists()
+
+
+def _resposta_musica(blocos):
+    class Resposta:
+        def raise_for_status(self):
+            pass
+        def iter_content(self, tamanho):
+            yield from blocos()
+    return Resposta()
+
+
+def test_download_interrompido_nao_deixa_audio_ou_sidecars(monkeypatch, tmp_path):
+    from dramamuse import musica
+    import requests
+    def blocos():
+        yield b"parcial"
+        raise requests.ConnectionError("interrompido")
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _resposta_musica(blocos))
+    with pytest.raises(requests.ConnectionError):
+        musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("duracao", ["nan", "0", "-2"])
+def test_download_audio_invalido_nao_promove(monkeypatch, tmp_path, duracao):
+    from dramamuse import musica
+    monkeypatch.setattr(musica.requests, "get",
+                        lambda *a, **k: _resposta_musica(lambda: iter([b"fake"])))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
+                        subprocess.CompletedProcess(a, 0, duracao, ""))
+    with pytest.raises(ValueError, match="audio valido"):
+        musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_falha_promocao_sidecar_desfaz_arquivos_novos(monkeypatch, tmp_path):
+    from dramamuse import musica
+    monkeypatch.setattr(musica.requests, "get",
+                        lambda *a, **k: _resposta_musica(lambda: iter([b"fake"])))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
+                        subprocess.CompletedProcess(a, 0, "1", ""))
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    original = os.replace
+    def replace(origem, destino):
+        if str(destino).endswith(".humor.txt"):
+            raise OSError("promocao interrompida")
+        return original(origem, destino)
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(OSError, match="promocao interrompida"):
+        musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_minimax_bytes_invalidos_preservam_imagem_anterior(monkeypatch, tmp_path):
+    from dramamuse import minimax
+    class Resposta:
+        content = b"not an image"
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"images": ["https://fixture.invalid/image"]}
+    monkeypatch.setattr(minimax.requests, "get", lambda *a, **k: Resposta())
+    monkeypatch.setattr(minimax.requests, "post", lambda *a, **k: Resposta())
+    destino = tmp_path / "image.png"
+    destino.write_bytes(b"previous approved bytes")
+    with pytest.raises(Exception):
+        minimax._gerar_minimax("prompt", str(destino), "https://fixture.invalid", "m", "fake")
+    assert destino.read_bytes() == b"previous approved bytes"
+    assert list(tmp_path.iterdir()) == [destino]

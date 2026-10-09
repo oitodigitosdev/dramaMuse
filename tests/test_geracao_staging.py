@@ -149,3 +149,14 @@ def test_episodio_nao_verificado_e_gerado_no_lugar(tmp_path, monkeypatch):
     assert (pasta / "short.mp4").read_bytes() == b"dry-run antigo"
     assert list(tmp_path.glob("tema.anterior-*")) == []
     assert list(tmp_path.glob(".*.staging-*")) == []
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

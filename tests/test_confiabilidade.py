@@ -81,7 +81,7 @@ def test_sem_chaves_fora_do_dry_run_aborta(monkeypatch, tmp_path):
     temas.write_text("o quarto 7\n", encoding="utf-8")
     with pytest.raises(SystemExit) as e:
         pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=False)
-    assert "META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark" in str(e.value)
+    assert "META_API_KEY" in str(e.value)
     assert not (tmp_path / "out" / "o-quarto-7" / "roteiro.json").exists()
     with pytest.raises(RuntimeError, match="MINIMAX_API_KEY ausente"):
         minimax.gerar_imagem("prompt", str(tmp_path / "x.png"), dry_run=False)

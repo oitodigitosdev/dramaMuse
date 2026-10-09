@@ -31,6 +31,7 @@ def offline(monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "0")
     monkeypatch.setenv("META_API_KEY", "fixture-offline")
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_BASE", "https://editorial.invalid/v1")
     monkeypatch.setenv("TYPESAFE_MODELO", "jev-fixture")

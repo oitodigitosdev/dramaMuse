@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import math
 import tempfile
+from pathlib import Path
 import time
 from urllib.parse import quote
 
@@ -186,7 +188,8 @@ def _baixar_faixa(peca: dict, pasta: str) -> str | None:
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
                                 "format=duration", "-of", "csv=p=0", temporario],
                                capture_output=True, text=True, check=True, timeout=30)
-        if float(probe.stdout.strip()) <= 0:
+        duracao = float(probe.stdout.strip())
+        if not math.isfinite(duracao) or duracao <= 0:
             raise ValueError("Download de musica sem audio valido")
         titulo = str(peca.get("title", "")).strip()
         texto = _texto_da_peca(peca)
@@ -202,9 +205,27 @@ def _baixar_faixa(peca: dict, pasta: str) -> str | None:
                 f.write(conteudo)
                 f.flush()
                 os.fsync(f.fileno())
-        for parcial, final in pendentes:
-            os.replace(parcial, final)
-        os.replace(temporario, destino)
+        anteriores = {final: Path(final).read_bytes() if os.path.exists(final) else None
+                      for _, final in pendentes}
+        promovidos = []
+        try:
+            for parcial, final in pendentes:
+                os.replace(parcial, final)
+                promovidos.append(final)
+            os.replace(temporario, destino)
+        except BaseException:
+            for final in promovidos:
+                anterior = anteriores[final]
+                if anterior is None:
+                    os.unlink(final)
+                else:
+                    with tempfile.NamedTemporaryFile(dir=pasta, delete=False) as f:
+                        rollback = f.name
+                        f.write(anterior)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(rollback, final)
+            raise
     finally:
         for parcial in ([temporario] if temporario else []) + [p for p, _ in pendentes]:
             if os.path.exists(parcial):
