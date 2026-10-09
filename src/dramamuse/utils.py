@@ -1,6 +1,57 @@
 """Utilidades pequenas e testaveis."""
+import os
 import re
 import unicodedata
+from collections.abc import Callable, Iterator
+from urllib.parse import quote, quote_plus
+
+import requests
+
+
+def redigir(texto: str) -> str:
+    """Oculta credenciais do ambiente e formatos conhecidos em mensagens de erro."""
+    valores = set()
+    for nome, valor in os.environ.items():
+        if nome.endswith(("_API_KEY", "_TOKEN", "_SECRET")) or nome.startswith(("BUFFER_", "CLOUDINARY_")):
+            for segredo in (valor, sem_bearer(valor)):
+                if segredo:
+                    valores.update((segredo, quote(segredo, safe=""), quote_plus(segredo)))
+    if valores:
+        padrao = "|".join(re.escape(v) for v in sorted(valores, key=len, reverse=True))
+        texto = re.sub(padrao, "***", texto)
+    texto = re.sub(r"\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{35}|"
+                   r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", "***", texto)
+    texto = re.sub(r"(?i)(\bBearer\s+)[^\s\"'&,;<>]+", r"\1***", texto)
+    return re.sub(r"(?i)(\b(?:[A-Z0-9_]*api[_-]?key|[A-Z0-9_]*token|"
+                  r"[A-Z0-9_]*secret|key|signature)[\"']?\s*[:=]\s*[\"']?)"
+                  r"[^\s\"'&,;}<>]+", r"\1***", texto)
+
+
+def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs) -> requests.Response:
+    """Oculta credenciais nas falhas anteriores a uma resposta HTTP."""
+    try:
+        return requisicao(*args, **kwargs)
+    except requests.RequestException as erro:
+        erro.args = (redigir(str(erro)),)
+        raise erro from None
+
+
+def iterar_http(resposta: requests.Response, tamanho: int = 65536) -> Iterator[bytes]:
+    """Oculta credenciais nas falhas de leitura adiada do corpo HTTP."""
+    try:
+        yield from resposta.iter_content(tamanho)
+    except requests.RequestException as erro:
+        erro.args = (redigir(str(erro)),)
+        raise erro from None
+
+
+def verificar_http(resposta: requests.Response) -> None:
+    """Mantem HTTPError, mas impede que a URL exponha credenciais na mensagem."""
+    try:
+        resposta.raise_for_status()
+    except requests.HTTPError as erro:
+        erro.args = (redigir(str(erro)),)
+        raise erro from None
 
 
 def slugify(texto: str, limite: int = 50) -> str:

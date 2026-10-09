@@ -14,10 +14,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import time
 from urllib.parse import quote
 
 import requests
+
+from .utils import executar_http, iterar_http, verificar_http
 
 EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 PREFERIDAS = ("dark", "horror", "terror", "ambient", "suspense", "sombria", "misterio", "ghost", "night", "bump", "crypt", "haunt", "eerie", "noite", "fear", "dread")
@@ -138,8 +141,8 @@ def _catalogo(pasta: str) -> list[dict]:
             time.time() - os.path.getmtime(cache) < DIAS_CACHE_CATALOGO * 86400:
         with open(cache, encoding="utf-8") as f:
             return json.load(f)
-    r = requests.get(CATALOGO_URL, timeout=60)
-    r.raise_for_status()
+    r = executar_http(requests.get, CATALOGO_URL, timeout=60)
+    verificar_http(r)
     dados = r.json()
     with open(cache, "w", encoding="utf-8") as f:
         json.dump(dados, f)
@@ -168,11 +171,18 @@ def _baixar_faixa(peca: dict, pasta: str) -> str | None:
     destino = os.path.join(pasta, _arquivo_de(peca))
     if os.path.exists(destino):
         return None
-    r = requests.get(MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300)
-    r.raise_for_status()
-    with open(destino, "wb") as f:
-        for bloco in r.iter_content(65536):
-            f.write(bloco)
+    r = executar_http(requests.get, MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300)
+    verificar_http(r)
+    temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=pasta, suffix=".part", delete=False) as f:
+            temporario = f.name
+            for bloco in iterar_http(r):
+                f.write(bloco)
+        os.replace(temporario, destino)
+    finally:
+        if temporario and os.path.exists(temporario):
+            os.unlink(temporario)
     titulo = str(peca.get("title", "")).strip()
     with open(os.path.splitext(destino)[0] + ".credito.txt", "w", encoding="utf-8") as f:
         f.write(f"{titulo} — {CRED_PADRAO}\n")

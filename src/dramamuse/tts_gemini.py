@@ -14,6 +14,8 @@ import os
 
 import requests
 
+from .utils import executar_http, redigir, verificar_http
+
 BASE_PADRAO = "https://generativelanguage.googleapis.com"
 MODELO_PADRAO = "gemini-3.8-flash-tts"
 # voz pronta provisoria ate o teste cego (M6) escolher entre as vozes do Gemini;
@@ -51,13 +53,13 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
         "generation_config": {"speech_config": [
             {"voice": _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)}]},
     }
-    r = requests.post(
+    r = executar_http(requests.post,
         f"{_ambiente('GEMINI_TTS_BASE', BASE_PADRAO).rstrip('/')}/v1beta/interactions",
         headers={"x-goog-api-key": chave(), "Content-Type": "application/json"},
         json=corpo,
         timeout=TIMEOUT_S,
     )
-    r.raise_for_status()
+    verificar_http(r)
     with open(destino, "wb") as f:
         f.write(_audio_da_resposta(r.json()))
 
@@ -69,5 +71,5 @@ def _audio_da_resposta(corpo: dict) -> bytes:
               for item in (passo.get("content") or [])
               if item.get("type") == "audio" and item.get("data")]
     if not blocos:
-        raise RuntimeError(f"interactions sem audio na resposta: {str(corpo)[:200]}")
+        raise RuntimeError(f"interactions sem audio na resposta: {redigir(str(corpo))[:200]}")
     return base64.b64decode(blocos[-1]["data"])

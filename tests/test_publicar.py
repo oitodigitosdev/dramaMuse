@@ -150,8 +150,8 @@ def test_publica_nas_3_plataformas_pelos_ids_configurados(tmp_path, buffer, caps
 
 @pytest.mark.parametrize("ajuste, erro", [
     ({"BUFFER_CHANNEL_TIKTOK": None}, "BUFFER_CHANNEL_TIKTOK ausente"),
-    ({"BUFFER_CHANNEL_INSTAGRAM": "ig9"}, "BUFFER_CHANNEL_INSTAGRAM=ig9 nao esta na org do Buffer"),
-    ({"BUFFER_CHANNEL_TIKTOK": "yt2"}, "BUFFER_CHANNEL_TIKTOK=yt2 e um canal youtube, nao tiktok"),
+    ({"BUFFER_CHANNEL_INSTAGRAM": "ig9"}, r"BUFFER_CHANNEL_INSTAGRAM=\*\*\* nao esta na org do Buffer"),
+    ({"BUFFER_CHANNEL_TIKTOK": "yt2"}, r"BUFFER_CHANNEL_TIKTOK=\*\*\* e um canal youtube, nao tiktok"),
     ({"DRAMAMUSE_PERFIL": None}, "DRAMAMUSE_PERFIL ausente"),
     ({"DRAMAMUSE_PERFIL": "pt_40s"}, "verificado como en_folclore, perfil ativo pt_40s"),
 ])
@@ -168,7 +168,7 @@ def test_configuracao_errada_falha_antes_de_subir_o_video(tmp_path, buffer, monk
 
 def test_canal_desconectado_falha(tmp_path, buffer):
     buffer.canais = [dict(c, isDisconnected=c["id"] == "ig1") for c in CANAIS]
-    with pytest.raises(RuntimeError, match=r"BUFFER_CHANNEL_INSTAGRAM=ig1 \(canal.ig\) desconectado"):
+    with pytest.raises(RuntimeError, match=r"BUFFER_CHANNEL_INSTAGRAM=\*\*\* \(canal.ig\) desconectado"):
         publicar_episodio(_pasta_verificada(tmp_path))
     assert buffer.posts == []
 
@@ -178,7 +178,7 @@ def test_varias_orgs_exigem_buffer_org_listada(tmp_path, buffer, monkeypatch):
     with pytest.raises(RuntimeError, match="2 orgs na conta do Buffer; defina BUFFER_ORG"):
         publicar_episodio(_pasta_verificada(tmp_path))
     monkeypatch.setenv("BUFFER_ORG", "org3")
-    with pytest.raises(RuntimeError, match="BUFFER_ORG org3 nao esta entre as orgs da conta"):
+    with pytest.raises(RuntimeError, match=r"BUFFER_ORG \*\*\* nao esta entre as orgs da conta"):
         publicar_episodio(_pasta_verificada(tmp_path))
     monkeypatch.setenv("BUFFER_ORG", "org2")
     assert len(publicar_episodio(_pasta_verificada(tmp_path))) == 3
@@ -216,7 +216,7 @@ def test_troca_de_canal_com_mesmo_video_recusa_sem_publicar_nem_subir(tmp_path, 
     pasta = _pasta_verificada(tmp_path)
     publicar_episodio(pasta, servicos=["youtube"])
     monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "yt2")
-    with pytest.raises(RuntimeError, match="publicacao anterior em outro canal do Buffer: youtube: yt1 -> yt2"):
+    with pytest.raises(RuntimeError, match=r"publicacao anterior em outro canal do Buffer: youtube: yt1 -> \*\*\*"):
         publicar_episodio(pasta, servicos=["youtube", "instagram"])
     assert [p["channelId"] for p in buffer.posts] == ["yt1"]
     assert buffer.uploads == 1
