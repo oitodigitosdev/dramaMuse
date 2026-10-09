@@ -232,9 +232,14 @@ def _normalizar(dados: dict, tema: str) -> dict:
     for cena in dados["cenas"]:
         if not isinstance(cena, dict):
             raise ValueError("LLM fora do contrato: cena exige objeto")
+        cena = {str(k).lower(): v for k, v in cena.items()}
         for campo in ("fala", "prompt_imagem", "prompt", "imagem", "estilo_voz"):
             if campo in cena and not isinstance(cena[campo], str):
                 raise ValueError(f"LLM fora do contrato: {campo} exige texto")
+    if not isinstance(dados.get("metadados") or {}, dict):
+        raise ValueError("LLM fora do contrato: metadados exige objeto")
+    if "titulo" in dados and not isinstance(dados["titulo"], str):
+        raise ValueError("LLM fora do contrato: titulo exige texto")
     ct = perfil_ativo()
     if ct.tomadas:
         return _normalizar_en(dados, tema, ct)
@@ -283,6 +288,9 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
             if not (isinstance(item, dict)):
                 raise ValueError("LLM fora do contrato: imagem EN precisa ser objeto")
             d = {str(k).lower(): v for k, v in item.items()}
+            for campo in ("descricao", "prompt_imagem", "prompt", "personagens", "enquadramento"):
+                if campo in d and not isinstance(d[campo], str):
+                    raise ValueError(f"LLM fora do contrato: imagem {campo} exige texto")
             desc = str(d.get("descricao") or d.get("prompt_imagem") or d.get("prompt") or "").strip()
             if not (desc):
                 raise ValueError("LLM fora do contrato: imagem EN sem descricao")

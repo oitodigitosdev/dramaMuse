@@ -19,6 +19,7 @@ from typing import Literal
 from . import tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
+from .utils import redigir
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -151,7 +152,7 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
             if tem_audio:
                 dur = duracao_audio(destino)
                 return _montar_sentencas(palavras, frases_raw, texto, dur), dur
-        raise RuntimeError(f"edge-tts falhou 3x ({erro}) para: {texto[:60]!r}")
+        raise RuntimeError(f"edge-tts falhou 3x ({redigir(str(erro))}) para: {texto[:60]!r}")
     marcas, dur = _silencio_estimado(texto, destino)
     return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
 
@@ -249,7 +250,7 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
             if retries >= RETRIES_CENA_MAX:
                 raise
             retries += 1
-            print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {str(e)[:120]}), "
+            print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
             tts_gemini.sintetizar(fala, dest, estilo)
@@ -278,7 +279,7 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
         except OrcamentoEsgotado:
             raise
         except Exception as e:
-            print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {str(e)[:120]}); "
+            print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {redigir(str(e))[:120]}); "
                   "episodio inteiro no fallback edge", flush=True)
             for velho in glob.glob(os.path.join(pasta, "fala-*.wav")):
                 os.remove(velho)
