@@ -141,7 +141,7 @@ def _catalogo(pasta: str) -> list[dict]:
             time.time() - os.path.getmtime(cache) < DIAS_CACHE_CATALOGO * 86400:
         with open(cache, encoding="utf-8") as f:
             return json.load(f)
-    r = executar_http(requests.get, CATALOGO_URL, timeout=60)
+    r = executar_http(requests.get, CATALOGO_URL, timeout=60, _servico="musica")
     verificar_http(r)
     dados = r.json()
     with open(cache, "w", encoding="utf-8") as f:
@@ -171,27 +171,44 @@ def _baixar_faixa(peca: dict, pasta: str) -> str | None:
     destino = os.path.join(pasta, _arquivo_de(peca))
     if os.path.exists(destino):
         return None
-    r = executar_http(requests.get, MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300)
+    r = executar_http(requests.get, MP3_URL + quote(str(peca["filename"])), stream=True, timeout=300, _servico="musica")
     verificar_http(r)
     temporario = None
+    pendentes = []
     try:
-        with tempfile.NamedTemporaryFile(dir=pasta, suffix=".part", delete=False) as f:
+        with tempfile.NamedTemporaryFile(dir=pasta, suffix=".mp3.part", delete=False) as f:
             temporario = f.name
             for bloco in iterar_http(r):
                 f.write(bloco)
+            f.flush()
+            os.fsync(f.fileno())
+        import subprocess
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                                "format=duration", "-of", "csv=p=0", temporario],
+                               capture_output=True, text=True, check=True, timeout=30)
+        if float(probe.stdout.strip()) <= 0:
+            raise ValueError("Download de musica sem audio valido")
+        titulo = str(peca.get("title", "")).strip()
+        texto = _texto_da_peca(peca)
+        rotulo = classificar_faixa(texto) if os.getenv("TYPESAFE_API_KEY") else "noturno_neutro"
+        if rotulo == "noturno_neutro":
+            rotulo = _mapear_palavras(texto)
+        for sufixo, conteudo in ((".credito.txt", f"{titulo} — {CRED_PADRAO}\n"),
+                                 (".humor.txt", rotulo + "\n")):
+            final = os.path.splitext(destino)[0] + sufixo
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=pasta,
+                                             suffix=".part", delete=False) as f:
+                pendentes.append((f.name, final))
+                f.write(conteudo)
+                f.flush()
+                os.fsync(f.fileno())
+        for parcial, final in pendentes:
+            os.replace(parcial, final)
         os.replace(temporario, destino)
     finally:
-        if temporario and os.path.exists(temporario):
-            os.unlink(temporario)
-    titulo = str(peca.get("title", "")).strip()
-    with open(os.path.splitext(destino)[0] + ".credito.txt", "w", encoding="utf-8") as f:
-        f.write(f"{titulo} — {CRED_PADRAO}\n")
-    texto = _texto_da_peca(peca)
-    rotulo = classificar_faixa(texto) if os.getenv("TYPESAFE_API_KEY") else "noturno_neutro"
-    if rotulo == "noturno_neutro":
-        rotulo = _mapear_palavras(texto)
-    with open(os.path.splitext(destino)[0] + ".humor.txt", "w", encoding="utf-8") as f:
-        f.write(rotulo + "\n")
+        for parcial in ([temporario] if temporario else []) + [p for p, _ in pendentes]:
+            if os.path.exists(parcial):
+                os.unlink(parcial)
     print(f"Baixada [{rotulo}]: {os.path.basename(destino)}")
     return destino
 

@@ -270,10 +270,19 @@ def test_musica_stream_protege_erro_e_permite_retentativa(monkeypatch, tmp_path,
     assert not (tmp_path / "ghost-horror.mp3").exists()
     assert not (tmp_path / "ghost-horror.credito.txt").exists()
     assert not (tmp_path / "ghost-horror.humor.txt").exists()
-    r.iter_content = lambda tamanho: iter([b"faixa ", b"completa"])
+    import io
+    import wave
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\0\0" * 800)
+    audio = buffer.getvalue()
+    r.iter_content = lambda tamanho: iter([audio])
     monkeypatch.setattr(requests, "get", lambda *a, **k: r)
     assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 1
-    assert (tmp_path / "ghost-horror.mp3").read_bytes() == b"faixa completa"
+    assert (tmp_path / "ghost-horror.mp3").read_bytes() == audio
     assert (tmp_path / "ghost-horror.humor.txt").read_text() == "relato_sobrenatural\n"
     assert "Kevin MacLeod" in (tmp_path / "ghost-horror.credito.txt").read_text()
     assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 0

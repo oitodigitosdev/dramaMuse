@@ -29,6 +29,8 @@ def redigir(texto: str) -> str:
 
 def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs) -> requests.Response:
     """Oculta credenciais nas falhas anteriores a uma resposta HTTP."""
+    from .custo import reservar
+    reservar(kwargs.pop("_servico", "http"))
     try:
         return requisicao(*args, **kwargs)
     except requests.RequestException as erro:

@@ -17,6 +17,7 @@ import time
 from typing import Literal
 
 from . import tts_gemini
+from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
@@ -62,6 +63,7 @@ async def _falar(texto: str, voz: str, destino: str, ritmo: int = RITMO_PCT,
                  ) -> tuple[list[dict], list[dict], bool]:
     """Retorna (palavras, frases_brutas, tem_audio). Tempos em ms, locais ao arquivo."""
     import edge_tts
+    reservar("tts_edge")
 
     palavras: list[dict] = []
     frases: list[dict] = []
@@ -141,6 +143,8 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
             try:
                 palavras, frases_raw, tem_audio = asyncio.run(
                     _falar(texto, voz, destino, ritmo, boundary))
+            except OrcamentoEsgotado:
+                raise
             except Exception as e:  # rede instavel: tenta de novo
                 erro = e
                 continue
@@ -239,6 +243,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
         try:
             tts_gemini.sintetizar(fala, dest, estilo)
+        except OrcamentoEsgotado:
+            raise
         except Exception as e:
             if retries >= RETRIES_CENA_MAX:
                 raise
@@ -269,6 +275,8 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
             audio, marcas, sentencas, durs = _sintetizar_gemini(falas, pasta, estilos)
             return audio, marcas, sentencas, durs, {"provedor_tts": "gemini",
                                                     "sinteses_tts": 1}
+        except OrcamentoEsgotado:
+            raise
         except Exception as e:
             print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {str(e)[:120]}); "
                   "episodio inteiro no fallback edge", flush=True)

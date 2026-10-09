@@ -165,6 +165,7 @@ def _perguntas() -> dict:
 
 def consultar_jev(estado, perguntas: dict) -> dict:
     """Uma chamada ao Jev (state + questions tipadas) -> answers com probabilidades."""
+    from .utils import executar_http, verificar_http
     chave = os.environ["TYPESAFE_API_KEY"]
     corpo = {
         "state": estado,
@@ -175,11 +176,11 @@ def consultar_jev(estado, perguntas: dict) -> dict:
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
-            r = requests.post(url,
+            r = executar_http(requests.post, url,
                               headers={"Authorization": f"Bearer {chave}",
                                        "Content-Type": "application/json"},
-                              json=corpo, timeout=30)
-            r.raise_for_status()
+                              json=corpo, timeout=30, _servico="jev")
+            verificar_http(r)
             return r.json().get("answers", {})
         except requests.RequestException as e:  # 5xx/timeout: transitório
             ultimo_erro = e

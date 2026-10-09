@@ -58,7 +58,7 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
         headers={"x-goog-api-key": chave(), "Content-Type": "application/json"},
         json=corpo,
         timeout=TIMEOUT_S,
-    )
+     _servico="tts_gemini")
     verificar_http(r)
     with open(destino, "wb") as f:
         f.write(_audio_da_resposta(r.json()))

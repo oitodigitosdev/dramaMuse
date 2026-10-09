@@ -67,3 +67,46 @@ def test_render_timeout_mata_processo_e_limpa(monkeypatch, tmp_path):
     with pytest.raises(TimeoutError, match="render"):
         render.montar(["image.png"], "audio.mp3", "subs.ass", str(saida), [1])
     assert not list(tmp_path.glob("short.mp4*"))
+
+
+def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path):
+    from dramamuse import tts, tts_gemini
+    from dramamuse.custo import execucao, contagens
+    import base64
+    import requests
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    chamadas = []
+    class Resposta:
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"steps": [{"type": "model_output", "content": [
+                {"type": "audio", "data": base64.b64encode(b"fixture").decode()}]}]}
+    def post(*args, **kwargs):
+        chamadas.append(1)
+        if len(chamadas) == 2:
+            raise requests.Timeout("timeout fixture")
+        return Resposta()
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(tts, "duracao_audio", lambda *a: 1)
+    monkeypatch.setattr(tts, "cortar_silencio_inicial", lambda *a: False)
+    monkeypatch.setattr(tts, "_concatenar", lambda *a: "narracao.mp3")
+    monkeypatch.setattr(tts.time, "sleep", lambda *a: None)
+    with execucao(tmp_path / "episode", limite=8):
+        tts._sintetizar_gemini(["scene"] * 7, str(tmp_path), None)
+        assert len(chamadas) == 8
+        assert contagens() == {"tts_gemini": 8}
+
+
+def test_orcamento_nao_dispara_fallback(monkeypatch, tmp_path):
+    from dramamuse import tts
+    from dramamuse.custo import execucao, OrcamentoEsgotado, reservar
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    monkeypatch.setattr(tts, "_sintetizar_gemini", lambda *a: reservar("tts_gemini"))
+    chamadas = []
+    monkeypatch.setattr(tts, "_sintetizar_edge", lambda *a, **k: chamadas.append(1))
+    with execucao(tmp_path / "episode", limite=1):
+        reservar("llm")
+        with pytest.raises(OrcamentoEsgotado):
+            tts._sintetizar_en(["scene"], str(tmp_path), "voz")
+    assert chamadas == []

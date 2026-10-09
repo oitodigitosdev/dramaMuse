@@ -177,7 +177,7 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
     )
 
 
-def _feedback(dados: dict, erro: AssertionError, ct) -> str:
+def _feedback(dados: dict, erro: ValueError, ct) -> str:
     (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
     cenas = [c for c in dados.get("cenas", []) if isinstance(c, dict)]
     palavras = sum(len(str(c.get("fala", "")).split()) for c in cenas)
@@ -227,6 +227,14 @@ def feedback_qualidade(nota: float, motivo: str, ct=None) -> str:
 
 
 def _normalizar(dados: dict, tema: str) -> dict:
+    if not isinstance(dados, dict) or not isinstance(dados.get("cenas"), list):
+        raise ValueError("LLM fora do contrato: cenas exige lista")
+    for cena in dados["cenas"]:
+        if not isinstance(cena, dict):
+            raise ValueError("LLM fora do contrato: cena exige objeto")
+        for campo in ("fala", "prompt_imagem", "prompt", "imagem", "estilo_voz"):
+            if campo in cena and not isinstance(cena[campo], str):
+                raise ValueError(f"LLM fora do contrato: {campo} exige texto")
     ct = perfil_ativo()
     if ct.tomadas:
         return _normalizar_en(dados, tema, ct)
@@ -238,13 +246,15 @@ def _normalizar(dados: dict, tema: str) -> dict:
         cenas.append({"fala": str(fala).strip(), "prompt_imagem": str(prompt).strip()})
     dados["cenas"] = cenas
     for c in cenas:
-        assert c.get("fala") and c.get("prompt_imagem"), "LLM fora do contrato: cena incompleta"
+        if not (c.get("fala") and c.get("prompt_imagem")):
+            raise ValueError("LLM fora do contrato: cena incompleta")
     falas = " ".join(c["fala"] for c in cenas)
     textos = {"falas": _sem_acento(falas),
               "tudo": _sem_acento(falas + " " + " ".join(c["prompt_imagem"] for c in cenas))}
     for regra, (onde, padrao) in PROIBIDOS.items():
         achado = re.search(padrao, textos[onde])
-        assert not achado, f"LLM quebrou regra ({regra}): {achado.group(0)!r}"
+        if not (not achado):
+            raise ValueError(f"LLM quebrou regra ({regra}): {achado.group(0)!r}")
     dados["narracao"] = re.sub(r"\s+", " ", falas).strip()  # fonte unica da verdade
     meta = dados.get("metadados") or {}
     meta.setdefault("titulo_post", dados.get("titulo", tema)[:100])
@@ -253,7 +263,8 @@ def _normalizar(dados: dict, tema: str) -> dict:
     meta.setdefault("comentario_fixado", "Voce apagaria a luz?")
     dados["metadados"] = meta
     erros = ct.erros_roteiro(dados)
-    assert not erros, f"LLM fora do contrato: {'; '.join(erros)}"
+    if not (not erros):
+        raise ValueError(f"LLM fora do contrato: {'; '.join(erros)}")
     return dados
 
 
@@ -265,24 +276,28 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
         baixo = {str(k).lower(): v for k, v in c.items()}
         fala = str(baixo.get("fala", "")).strip()
         imgs_raw = baixo.get("imagens") or []
-        assert isinstance(imgs_raw, list) and len(imgs_raw) == 2, \
-            "LLM fora do contrato: cena EN exige exatamente 2 imagens"
+        if not (isinstance(imgs_raw, list) and len(imgs_raw) == 2):
+            raise ValueError("LLM fora do contrato: cena EN exige exatamente 2 imagens")
         imgs = []
         for item in imgs_raw:
-            assert isinstance(item, dict), "LLM fora do contrato: imagem EN precisa ser objeto"
+            if not (isinstance(item, dict)):
+                raise ValueError("LLM fora do contrato: imagem EN precisa ser objeto")
             d = {str(k).lower(): v for k, v in item.items()}
             desc = str(d.get("descricao") or d.get("prompt_imagem") or d.get("prompt") or "").strip()
-            assert desc, "LLM fora do contrato: imagem EN sem descricao"
+            if not (desc):
+                raise ValueError("LLM fora do contrato: imagem EN sem descricao")
             anc = d.get("ancora")
-            assert (isinstance(anc, (int, float)) and not isinstance(anc, bool)
-                    and 0.0 <= float(anc) <= 1.0), \
-                "LLM fora do contrato: imagem EN sem ancora numerica entre 0 e 1"
+            if not (isinstance(anc, (int, float)) and not isinstance(anc, bool)
+                    and 0.0 <= float(anc) <= 1.0):
+                raise ValueError("LLM fora do contrato: imagem EN sem ancora numerica entre 0 e 1")
             imgs.append({"ancora": float(anc), "descricao": desc,
                          "personagens": str(d.get("personagens") or "").strip(),
                          "enquadramento": str(d.get("enquadramento") or "").strip()})
-        assert fala, "LLM fora do contrato: cena EN sem fala"
+        if not (fala):
+            raise ValueError("LLM fora do contrato: cena EN sem fala")
         estilo = str(baixo.get("estilo_voz") or "").strip()
-        assert estilo, "LLM fora do contrato: cena EN sem estilo_voz"
+        if not (estilo):
+            raise ValueError("LLM fora do contrato: cena EN sem estilo_voz")
         cenas.append({"fala": fala, "estilo_voz": estilo, "imagens": imgs})
     dados["cenas"] = cenas
     falas = " ".join(c["fala"] for c in cenas)
@@ -302,10 +317,12 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
                                   + " " + meta_texto)}
     for regra, (onde, padrao) in PROIBIDOS_EN.items():
         achado = re.search(padrao, textos[onde])
-        assert not achado, f"LLM quebrou regra EN ({regra}): {achado.group(0)!r}"
+        if not (not achado):
+            raise ValueError(f"LLM quebrou regra EN ({regra}): {achado.group(0)!r}")
     dados["narracao"] = re.sub(r"\s+", " ", falas).strip()  # fonte unica da verdade
     erros = ct.erros_roteiro(dados)
-    assert not erros, f"LLM fora do contrato: {'; '.join(erros)}"
+    if not (not erros):
+        raise ValueError(f"LLM fora do contrato: {'; '.join(erros)}")
     return dados
 
 
@@ -447,11 +464,14 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if revisao:  # reescrita pontual: retoma a conversa com o roteiro anterior e o pedido
         mensagens += [{"role": "assistant", "content": revisao[0]},
                       {"role": "user", "content": revisao[1]}]
+    from .custo import OrcamentoEsgotado
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
             texto = _chamar_llm(base, model, chave, mensagens)
             dados = _extrair_json(texto)
+        except OrcamentoEsgotado:
+            raise
         except Exception as e:  # rede ou JSON truncado/invalido: transiente, tenta de novo
             ultimo_erro = e
             print(f"LLM tentativa {tentativa + 1} falhou "
@@ -459,7 +479,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             continue
         try:
             dados = _normalizar(dados, tema)
-        except AssertionError as e:  # fora do contrato: devolve o erro medido na conversa
+        except ValueError as e:  # fora do contrato: devolve o erro medido na conversa
             ultimo_erro, pedido = e, _feedback(dados, e, ct)
         else:
             pedido = antes_de_medir(dados) if antes_de_medir else None
@@ -476,7 +496,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
 
 
 def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str:
-    r = requests.post(
+    from .utils import executar_http, verificar_http
+    r = executar_http(requests.post,
         f"{base}/chat/completions",
         headers={"Authorization": f"Bearer {chave}"},
         json={
@@ -487,8 +508,8 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str
             "reasoning_effort": "minimal",  # raciocinio sempre ligado; minimal economiza ~75%
         },
         timeout=180,
-    )
-    r.raise_for_status()
+     _servico="llm")
+    verificar_http(r)
     corpo = r.json()
     texto = corpo["choices"][0]["message"].get("content")
     if not texto:

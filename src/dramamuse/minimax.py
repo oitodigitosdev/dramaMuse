@@ -3,11 +3,13 @@ fora dele a falta de MINIMAX_API_KEY aborta."""
 from __future__ import annotations
 
 import os
+import tempfile
 
 import requests
 from PIL import Image, ImageDraw
 
-from .utils import redigir, verificar_http
+from .custo import OrcamentoEsgotado
+from .utils import executar_http, redigir, verificar_http
 
 W, H = 1080, 1920
 
@@ -36,6 +38,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
     try:
         _gerar_minimax(prompt, destino, base, model, key)
         return "minimax"
+    except OrcamentoEsgotado:
+        raise
     except Exception as e:
         print(f"MiniMax falhou ({type(e).__name__}: {redigir(str(e))[:120]}), "
               "tentando Pixabay...", flush=True)
@@ -43,6 +47,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
             from . import pixabay
             pixabay.buscar_imagem(prompt, destino, seed=destino)
             return "pixabay"
+        except OrcamentoEsgotado:
+            raise
         except Exception as e2:
             raise RuntimeError(
                 redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
@@ -50,13 +56,13 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str) -> str:
     # Endpoint e formato conforme API MiniMax image-01.
-    r = requests.post(
+    r = executar_http(requests.post,
         f"{base}/image_generation",
         headers={"Authorization": f"Bearer {key}"},
         json={"model": model, "prompt": prompt, "aspect_ratio": "9:16",
               "response_format": "url", "n": 1, "prompt_optimizer": True},
         timeout=180,
-    )
+     _servico="minimax")
     verificar_http(r)
     corpo = r.json()
     url = None
@@ -72,8 +78,20 @@ def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str) -
             continue
     if not url:
         raise RuntimeError(f"Resposta MiniMax sem URL de imagem: {redigir(str(corpo))[:300]}")
-    img = requests.get(url, timeout=180)
+    img = executar_http(requests.get, url, timeout=180, _servico="minimax")
     verificar_http(img)
-    with open(destino, "wb") as f:
-        f.write(img.content)
+    temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(destino)),
+                                         suffix=".part", delete=False) as f:
+            temporario = f.name
+            f.write(img.content)
+            f.flush()
+            os.fsync(f.fileno())
+        with Image.open(temporario) as imagem:
+            imagem.verify()
+        os.replace(temporario, destino)
+    finally:
+        if temporario and os.path.exists(temporario):
+            os.unlink(temporario)
     return destino
