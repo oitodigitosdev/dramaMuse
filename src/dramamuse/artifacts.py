@@ -91,9 +91,11 @@ def contract(pasta):
 
 def invalidate(pasta, state="rejected"):
     path = Path(pasta)
+    attempt = uuid.uuid4().hex
     if path.is_dir():
         atomic_json(path / "verificacao.json", {"ok": False, "schema": 2, "state": state,
-                    "policy": POLICY, "attempt": uuid.uuid4().hex})
+                    "policy": POLICY, "attempt": attempt})
+    return attempt
 
 
 def snapshot(pasta):
@@ -119,7 +121,8 @@ def verified(pasta):
     try:
         receipt = json.loads((pasta / "verificacao.json").read_text())
         if (receipt.get("schema") != 2 or not receipt.get("ok") or
-                receipt.get("state") != "approved" or receipt.get("policy") != POLICY):
+                receipt.get("state") != "approved" or receipt.get("policy") != POLICY or
+                not isinstance(receipt.get("attempt"), str) or not receipt["attempt"]):
             raise ValueError("missing current approval")
         identity = {k: receipt[k] for k in ("inventory", "contract", "policy")}
         if digest(identity) != receipt["bundle_id"]:

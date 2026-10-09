@@ -469,12 +469,12 @@ def _medir(pasta: str) -> dict:
 def verificar(pasta: str) -> dict:
     from . import artifacts
     with artifacts.slot(pasta):
-        artifacts.invalidate(pasta, "in_progress")
+        attempt = artifacts.invalidate(pasta, "in_progress")
         artifacts.materialize_rights(pasta)
         bundle, identity = artifacts.snapshot(pasta)
         report = _medir(str(bundle))
         report.update(identity)
-        report.update(schema=2, policy=artifacts.POLICY,
+        report.update(schema=2, policy=artifacts.POLICY, attempt=attempt,
                       state="approved" if report["ok"] else "rejected")
         if artifacts.inventory(pasta) != identity["inventory"]:
             raise RuntimeError("artifact changed during verification")
