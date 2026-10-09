@@ -394,8 +394,10 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     destino = os.path.join(out_dir, slug)
     from . import artifacts
     os.makedirs(out_dir, exist_ok=True)
-    staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
     with artifacts.slot(destino):
+        from .publicar import exigir_sem_publicacao_pendente
+        exigir_sem_publicacao_pendente(destino)
+        staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
         expected = artifacts.inventory(destino)
         pronto = _episodio_pronto(destino)
         if reaproveitar:
@@ -412,10 +414,11 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if artifacts.inventory(destino) != expected:
             shutil.rmtree(staging, ignore_errors=True)
             raise RuntimeError("episode changed during generation; refusing promotion")
-        marker = os.path.join(destino, "publicacao-tentativa.json")
-        if os.path.exists(marker):
+        try:
+            exigir_sem_publicacao_pendente(destino)
+        except RuntimeError:
             shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError("publication attempt requires reconciliation before replacement")
+            raise
         if os.path.isdir(destino):
             anterior = _promover(staging, destino, pronto or "incomplete")
         else:

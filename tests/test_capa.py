@@ -109,5 +109,5 @@ def test_offset_da_capa_so_vale_para_o_mesmo_video(tmp_path):
 def test_cartela_recusa_episodio_ja_publicado(tmp_path):
     p = _episodio(tmp_path)
     (p / "publicacao.json").write_text("{}")
-    with pytest.raises(RuntimeError, match="publicacao.json"):
+    with pytest.raises(RuntimeError, match="publicacao incerto ou pendente"):
         capa.cartela_final(str(p))

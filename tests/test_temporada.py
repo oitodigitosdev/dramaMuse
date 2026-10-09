@@ -227,6 +227,8 @@ def test_relatorio_e_saida_nao_publicam(tmp_path):
         "id": "s01e12", "publicado": False,
     }), encoding="utf-8")
     (pasta / "roteiro.json").write_text("{}", encoding="utf-8")
+    from test_publicar import _pasta_verificada
+    _pasta_verificada(pasta)
     saida = avaliar_saida(str(pasta), "s01e12")
     assert saida["terminou"] is True and saida["publicou"] is False
     assert saida["id_certo"] is True

@@ -239,6 +239,15 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
         "musica_catalogo": lambda: musica.garantir(str(tmp_path)),
         "musica_download": lambda: musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1),
     }
+    if origem == "publicacao":
+        with pytest.raises(RuntimeError, match="publicacao incompleta") as erro:
+            chamadas[origem]()
+        exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+        assert SEGREDO not in str(erro.value)
+        assert SEGREDO not in exibido
+        assert SEGREDO not in (tmp_path / "publicacao.json").read_text()
+        assert SEGREDO not in capsys.readouterr().out
+        return
     with pytest.raises(tipo) as erro:
         chamadas[origem]()
     assert str(erro.value) == "transporte indisponivel https://exemplo.invalid/?key=***"
