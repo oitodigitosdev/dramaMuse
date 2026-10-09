@@ -73,3 +73,11 @@ def tentativa(monkeypatch):
     for stage, canonico, antes in falhas:
         assert not stage.exists()
         assert arquivos(canonico) == antes
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

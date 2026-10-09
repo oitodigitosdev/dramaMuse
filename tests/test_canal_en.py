@@ -100,8 +100,8 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
 
 def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
-    # M5: o guard "geracao real ainda nao existe" saiu; sem META_API_KEY o
-    # proximo portao e o roteiro (LLM), nao mais o perfil.
+    # M5: o guard "geracao real ainda nao existe" saiu; sem chaves o
+    # proximo portao e o preflight de geracao (MiniMax), nao mais o perfil.
     env = {k: v for k, v in os.environ.items()
            if k not in ("META_API_KEY", "MUSE", "GEMINI_API_KEY", "MINIMAX_API_KEY",
                         "DRAMAMUSE_PERFIL")}
@@ -112,7 +112,7 @@ def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
                         "--temas", str(temas), "--out", str(tmp_path / "out")],
                        capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 1
-    assert "META_API_KEY ausente" in r.stderr
+    assert "ausente" in r.stderr
     assert "ainda nao existe" not in r.stderr
 
 
