@@ -50,7 +50,12 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     dest = os.path.join(pasta, "post.md")
     tags = " ".join(meta.get("hashtags", []))
     cred = musica.credito(trilha)
-    linha_cred = f"\n\n🎵 {cred.splitlines()[0]}" if cred else ""
+    if trilha and cred:
+        from .artifacts import rights
+        with open(os.path.join(pasta, "credito.txt"), "w", encoding="utf-8") as evidence:
+            evidence.write(cred)
+        cred = rights(pasta, {"trilha": os.path.basename(trilha)})
+    linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:
         linha_jev = f"Jev: {float(jev['nota']):.1f}/10 — {jev.get('motivo', '')}\n"
     else:
@@ -385,20 +390,15 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         continuidade = (continuidade or "") + _bloco_aprovado(do_cerebro)
     slug = slugify(tema)
     destino = os.path.join(out_dir, slug)
-    pronto = _episodio_pronto(destino)
-    if pronto is None:
-        os.makedirs(destino, exist_ok=True)
-        return _gerar_episodio(destino, tema, voz=voz, bgm=bgm, dry_run=dry_run,
-                               duracao_max_teste=duracao_max_teste,
-                               reaproveitar=reaproveitar, prep=prep, ct=ct,
-                               do_cerebro=do_cerebro, continuidade=continuidade)
-    # Nao gera em cima do episodio pronto: staging ao lado (mesmo filesystem do
-    # destino), erro descarta o staging e o destino fica intocado.
+    from . import artifacts
     os.makedirs(out_dir, exist_ok=True)
     staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
-    try:
+    with artifacts.slot(destino):
+        expected = artifacts.inventory(destino)
+        pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
+    try:
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
@@ -406,9 +406,18 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    anterior = _promover(staging, destino, pronto)
-    print(f"Aviso: {destino} ja tinha episodio pronto ({pronto}); a versao anterior "
-          f"ficou em {anterior}")
+    with artifacts.slot(destino):
+        if artifacts.inventory(destino) != expected:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise RuntimeError("episode changed during generation; refusing promotion")
+        marker = os.path.join(destino, "publicacao-tentativa.json")
+        if os.path.exists(marker):
+            shutil.rmtree(staging, ignore_errors=True)
+            raise RuntimeError("publication attempt requires reconciliation before replacement")
+        if os.path.isdir(destino):
+            anterior = _promover(staging, destino, pronto or "incomplete")
+        else:
+            os.rename(staging, destino)
     return {**resultado, "pasta": destino,
             "mp4": os.path.join(destino, os.path.basename(resultado["mp4"])),
             "srt": os.path.join(destino, os.path.basename(resultado["srt"])),
@@ -587,12 +596,14 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     else:
         mp4 = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
                             durs=durs, bgm=trilha)
+    from .artifacts import record_render_rights
+    record_render_rights(pasta, trilha)
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct,
                          jev=roteiro.get("jev"))
     cred = musica.credito(trilha)
     manifesto = {"perfil": ct.nome, "imagens": origens, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,
-                 "credito": cred.splitlines()[0] if cred else None,
+                 "credito": cred if cred else None,
                  "ritmo": f"{narracao['ritmo']:+d}%",
                  "duracao_narracao_s": round(sum(durs), 2),
                  "provedor_tts": narracao.get("provedor_tts"),

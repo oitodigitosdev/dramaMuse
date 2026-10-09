@@ -270,7 +270,7 @@ def desenhar(dados: dict) -> Image.Image:
     return capa
 
 
-def gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
+def _gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
     """Grava a capa (JPEG 1080x1920) e devolve o caminho. Padrao: PASTA/capa.jpg."""
     dados = dados_do_episodio(pasta, **kw)
     destino = saida or os.path.join(pasta, NOME_ARQUIVO)
@@ -281,6 +281,13 @@ def gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
     img.save(tmp, fmt, **({"quality": 92, "optimize": True} if fmt == "JPEG" else {}))
     os.replace(tmp, destino)
     return destino
+
+
+def gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
+    from . import artifacts
+    with artifacts.slot(pasta):
+        artifacts.invalidate(pasta)
+        return _gerar_capa(pasta, saida, **kw)
 
 
 def recorte(caminho: str, proporcao: tuple[int, int], saida: str) -> str:
@@ -308,7 +315,7 @@ def _duracao(mp4: str) -> float:
     return float(out.stdout.strip())
 
 
-def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
+def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     """Emenda a capa nos ultimos `segundos` do short.mp4 (troca atomica), registra
     `cartela_final_s` no manifesto e grava `capa.json` {offset_ms, sha256, segundos}.
     Rode ANTES do --verificar; nunca num video ja verificado/publicado."""
@@ -319,7 +326,7 @@ def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     manifesto = _ler_json(manifesto_p)
     if manifesto.get("cartela_final_s"):
         raise RuntimeError(f"{pasta}: short.mp4 ja tem cartela final")
-    capa = gerar_capa(pasta)
+    capa = _gerar_capa(pasta)
     dur = _duracao(mp4)
     tmp = mp4 + ".cartela.mp4"
     filtro = (f"[1:v]scale={LARGURA}:{ALTURA},setsar=1,fps=30,format=yuv420p[c];"
@@ -331,6 +338,9 @@ def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
                     "-t", f"{dur + segundos:.3f}", tmp], check=True)
     os.replace(tmp, mp4)
+    from .artifacts import record_render_rights
+    if manifesto.get("trilha") is None and "trilha" in manifesto:
+        record_render_rights(pasta, None)
     manifesto["cartela_final_s"] = segundos
     with open(manifesto_p, "w", encoding="utf-8") as f:
         json.dump(manifesto, f, ensure_ascii=False, indent=2)
@@ -339,6 +349,13 @@ def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
     return info
+
+
+def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
+    from . import artifacts
+    with artifacts.slot(pasta):
+        artifacts.invalidate(pasta)
+        return _cartela_final(pasta, segundos)
 
 
 def offset_da_capa(pasta: str, sha_video: str) -> int | None:

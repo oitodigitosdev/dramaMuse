@@ -26,3 +26,259 @@ def test_failed_reverification_revokes_previous_approval(tmp_path):
     with pytest.raises(ValueError):
         verificar.verificar(str(pasta))
     assert json.loads((pasta / "verificacao.json").read_text())["ok"] is False
+
+
+def approve(tmp_path, monkeypatch):
+    pasta = episode(tmp_path)
+    (pasta / "roteiro.json").write_text(json.dumps({"metadados": {"descricao": "Original", "titulo_post": "Title", "hashtags": ["#story"]}}))
+    (pasta / "post.md").write_text("Original")
+    from dramamuse.artifacts import record_render_rights
+    record_render_rights(pasta, None)
+    monkeypatch.setattr(verificar, "_medir", lambda path: {"ok": True, "perfil": "pt_40s", "short_sha256": verificar.sha256_arquivo(str(Path(path) / "short.mp4")), "checagens": []})
+    verificar.verificar(str(pasta))
+    return pasta
+
+
+@pytest.mark.parametrize("file", ["roteiro.json", "manifesto.json", "legendas.srt", "legendas.ass", "credito.txt", "capa.json", "post.md", "fala-01.wav"])
+def test_every_changed_input_revokes_publication_before_network(tmp_path, monkeypatch, file):
+    pasta = approve(tmp_path, monkeypatch)
+    (pasta / file).write_text("changed")
+    monkeypatch.setattr(publicar, "canais_do_perfil", lambda *args: pytest.fail("network touched stale approval"))
+    with pytest.raises(RuntimeError, match="verification required"):
+        publicar.publicar_episodio(str(pasta))
+
+
+def test_failed_proof_revokes_old_approval(tmp_path, monkeypatch):
+    pasta = approve(tmp_path, monkeypatch)
+    def fail(path):
+        raise OSError("proof failed")
+    monkeypatch.setattr(verificar, "_medir", fail)
+    with pytest.raises(OSError):
+        verificar.verificar(str(pasta))
+    with pytest.raises(RuntimeError):
+        publicar.exigir_verificacao(str(pasta))
+
+
+def transport(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setenv("BUFFER_API_KEY", "fake")
+    monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "exact-youtube")
+    monkeypatch.setattr(publicar, "canais_do_perfil", lambda token, services: {"youtube": {"id": "exact-youtube", "organizationId": "exact-org"}})
+
+
+def test_verified_bundle_and_literal_intent_reach_proven_adapter(tmp_path, monkeypatch):
+    pasta = approve(tmp_path, monkeypatch)
+    transport(monkeypatch)
+    seen = []
+    def host(path, expected):
+        assert Path(path).parent != pasta
+        assert Path(path).read_bytes() == b"video"
+        return publicar.HostedMedia(expected, "immutable-17", "https://immutable.test/video.mp4")
+    monkeypatch.setattr(publicar, "_host_verified", host)
+    monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {"id": "post-1", "dueAt": wire.get("dueAt")})
+    result = publicar.publicar_episodio(str(pasta), ["youtube"], agendar="2026-10-09T18:00:00-03:00")
+    assert result == [{"servico": "youtube", "id": "post-1", "canal": "exact-youtube", "dueAt": "2026-10-09T18:00:00-03:00"}]
+    assert seen[0]["text"] == "Original\n\n#story"
+    assert seen[0]["channelId"] == "exact-youtube"
+    assert seen[0]["assets"] == [{"video": {"url": "https://immutable.test/video.mp4", "metadata": {"title": "Title"}}}]
+    assert seen[0]["dueAt"] == "2026-10-09T18:00:00-03:00"
+    assert json.loads((pasta / "publicacao-tentativa.json").read_text())["organization"] == "exact-org"
+
+
+def test_lost_response_blocks_second_create(tmp_path, monkeypatch):
+    pasta = approve(tmp_path, monkeypatch)
+    transport(monkeypatch)
+    monkeypatch.setattr(publicar, "_host_verified", lambda path, sha: publicar.HostedMedia(sha, "immutable-17", "https://immutable.test/video.mp4"))
+    seen = []
+    def lost(token, wire):
+        seen.append(wire)
+        raise TimeoutError("accepted but response lost")
+    monkeypatch.setattr(publicar, "criar_post", lost)
+    with pytest.raises(TimeoutError):
+        publicar.publicar_episodio(str(pasta), ["youtube"])
+    with pytest.raises(RuntimeError, match="blind retry"):
+        publicar.publicar_episodio(str(pasta), ["youtube"])
+    assert len(seen) == 1
+    assert json.loads((pasta / "publicacao-tentativa.json").read_text())["state"] == "uncertain"
+
+
+def test_external_video_url_rejected_without_network(tmp_path, monkeypatch):
+    pasta = approve(tmp_path, monkeypatch)
+    monkeypatch.setattr(publicar, "canais_do_perfil", lambda *a: pytest.fail("network"))
+    with pytest.raises(RuntimeError, match="external video URL"):
+        publicar.publicar_episodio(str(pasta), video_url="https://other.test/video.mp4")
+
+
+def test_default_host_blocks_before_create(tmp_path, monkeypatch):
+    pasta = approve(tmp_path, monkeypatch)
+    transport(monkeypatch)
+    monkeypatch.setattr(publicar, "criar_post", lambda *a: pytest.fail("unbound create"))
+    with pytest.raises(RuntimeError, match="immutable"):
+        publicar.publicar_episodio(str(pasta), ["youtube"])
+
+
+def test_full_credit_preview_and_publication_are_identical(tmp_path, monkeypatch):
+    from dramamuse import pipeline, musica
+    track = tmp_path / "music.mp3"
+    track.write_bytes(b"music")
+    (tmp_path / "music.credito.txt").write_text("Track by Author\nhttps://source.test/song\nCC-BY 4.0")
+    pipeline.escrever_post(str(tmp_path), {"descricao": "Story"}, 40, trilha=str(track))
+    (tmp_path / "manifesto.json").write_text(json.dumps({"trilha": "music.mp3"}))
+    expected = "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/"
+    assert expected in (tmp_path / "post.md").read_text()
+    assert publicar.texto_do_post({"descricao": "Story", "credito": publicar.credito_do_episodio(str(tmp_path))}) == "Story\n\n🎵 " + expected
+
+
+def test_missing_track_rights_never_inherits_waiver(tmp_path):
+    from dramamuse.artifacts import rights
+    with pytest.raises(RuntimeError, match="missing"):
+        rights(tmp_path, {"trilha": "music.mp3", "credito": None})
+
+
+def test_contract_change_invalidates_approval(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from dramamuse import artifacts
+    pasta = approve(tmp_path, monkeypatch)
+    original = artifacts.perfil
+    monkeypatch.setattr(artifacts, "perfil", lambda name: replace(original(name), fps=60))
+    with pytest.raises(RuntimeError, match="contract changed"):
+        publicar.exigir_verificacao(str(pasta))
+
+
+def _lease_worker(path, entered, released):
+    from dramamuse.artifacts import slot
+    with slot(path):
+        entered.set()
+        released.wait(5)
+
+
+def test_slot_lease_survives_directory_rename(tmp_path):
+    import multiprocessing
+    from dramamuse.artifacts import slot
+    context = multiprocessing.get_context("fork")
+    destination = tmp_path / "episode"
+    destination.mkdir()
+    entered, released = context.Event(), context.Event()
+    child = context.Process(target=_lease_worker, args=(str(destination), entered, released))
+    with slot(destination):
+        destination.rename(tmp_path / "archive")
+        destination.mkdir()
+        child.start()
+        assert not entered.wait(0.2)
+    assert entered.wait(3)
+    released.set()
+    child.join(3)
+    assert child.exitcode == 0
+
+
+def test_known_credit_schema_gets_license_uri(tmp_path):
+    from dramamuse.artifacts import rights
+    from dramamuse.musica import CRED_PADRAO
+    (tmp_path / "credito.txt").write_text("Track " + CRED_PADRAO)
+    credit = rights(tmp_path, {"trilha": "track.mp3"})
+    assert "Kevin MacLeod" in credit
+    assert "https://creativecommons.org/licenses/by/4.0/" in credit
+
+
+def test_license_missing_refused(tmp_path):
+    from dramamuse.artifacts import rights
+    (tmp_path / "credito.txt").write_text("Track by Author\nhttps://source.test")
+    with pytest.raises(RuntimeError, match="license"):
+        rights(tmp_path, {"trilha": "track.mp3"})
+
+
+def test_no_track_metadata_alone_cannot_waive_rights(tmp_path):
+    from dramamuse.artifacts import rights
+    (tmp_path / "short.mp4").write_bytes(b"video")
+    with pytest.raises(RuntimeError, match="render evidence"):
+        rights(tmp_path, {"trilha": None, "credito": None})
+
+
+def test_author_missing_cannot_be_replaced_by_source_and_license(tmp_path):
+    from dramamuse.artifacts import rights
+    (tmp_path / "credito.txt").write_text("https://source.test/song\nCC-BY 4.0")
+    with pytest.raises(RuntimeError, match="author"):
+        rights(tmp_path, {"trilha": "song.mp3"})
+
+
+def test_full_credit_literal_wire_on_all_destinations(tmp_path, monkeypatch):
+    from dramamuse import artifacts
+    pasta = approve(tmp_path, monkeypatch)
+    transport(monkeypatch)
+    credit = "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/"
+    (pasta / "credito.txt").write_text(credit)
+    (pasta / "post.md").write_text("Original\n\n🎵 " + credit + "\n\n#story")
+    (pasta / "manifesto.json").write_text(json.dumps({"perfil": "pt_40s", "trilha": "song.mp3"}))
+    verificar.verificar(str(pasta))
+    monkeypatch.setenv("BUFFER_CHANNEL_INSTAGRAM", "exact-instagram")
+    monkeypatch.setenv("BUFFER_CHANNEL_TIKTOK", "exact-tiktok")
+    monkeypatch.setattr(publicar, "canais_do_perfil", lambda token, services: {s: {"id": "exact-" + s, "organizationId": "exact-org"} for s in services})
+    monkeypatch.setattr(publicar, "_host_verified", lambda p, sha: publicar.HostedMedia(sha, "immutable-17", "https://immutable.test/video.mp4"))
+    seen = []
+    monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {"id": wire["channelId"]})
+    publicar.publicar_episodio(str(pasta), rascunho=True)
+    assert len(seen) == 3
+    assert [wire["channelId"] for wire in seen] == ["exact-youtube", "exact-instagram", "exact-tiktok"]
+    for wire in seen:
+        assert wire["text"] == "Original\n\n🎵 " + credit + "\n\n#story"
+        assert "dueAt" not in wire
+        assert wire["saveToDraft"] is True
+
+
+def _publish_worker(path, results):
+    try:
+        publicar.publicar_episodio(path, ["youtube"], rascunho=True)
+        results.put("confirmed")
+    except RuntimeError as exc:
+        results.put(str(exc))
+
+
+def test_two_publishers_create_exactly_one_remote_post(tmp_path, monkeypatch):
+    import multiprocessing
+    pasta = approve(tmp_path, monkeypatch)
+    transport(monkeypatch)
+    count = tmp_path.parent / (tmp_path.name + "-creates.log")
+    monkeypatch.setattr(publicar, "_host_verified", lambda p, sha: publicar.HostedMedia(sha, "immutable-17", "https://immutable.test/video.mp4"))
+    def create(token, wire):
+        with count.open("a") as f:
+            f.write("accepted\n")
+        return {"id": "post-1"}
+    monkeypatch.setattr(publicar, "criar_post", create)
+    context = multiprocessing.get_context("fork")
+    results = context.Queue()
+    workers = [context.Process(target=_publish_worker, args=(str(pasta), results)) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(5)
+        assert worker.exitcode == 0
+    outcomes = [results.get(timeout=1) for _ in workers]
+    assert "confirmed" in outcomes
+    assert sum("blind retry" in outcome for outcome in outcomes) == 1
+    assert count.read_text() == "accepted\n"
+
+
+def test_independent_slots_do_not_serialize(tmp_path):
+    import multiprocessing
+    from dramamuse.artifacts import slot
+    context = multiprocessing.get_context("fork")
+    entered, released = context.Event(), context.Event()
+    child = context.Process(target=_lease_worker, args=(str(tmp_path / "other"), entered, released))
+    with slot(tmp_path / "episode"):
+        child.start()
+        assert entered.wait(3)
+        released.set()
+        child.join(3)
+    assert child.exitcode == 0
+
+
+def test_cli_publish_never_silently_reverifies_changed_inputs(tmp_path, monkeypatch):
+    from dramamuse import cli
+    pasta = approve(tmp_path, monkeypatch)
+    (pasta / "roteiro.json").write_text("changed")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(verificar, "verificar", lambda *a: pytest.fail("silent reapproval"))
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar", "--episodio", str(pasta)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
