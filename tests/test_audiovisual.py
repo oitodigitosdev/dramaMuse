@@ -82,3 +82,18 @@ def test_estimated_manifest_cannot_manufacture_alignment(video):
 def test_invalid_observation_policy_rejected(limites):
     with pytest.raises(ValueError):
         PoliticaAV(**limites)
+
+
+@pytest.mark.parametrize("config", [None, {"inventado": True}, {"semantica_obrigatoria": "false"}, {"altura_glifo_min_relativa": True}, {"texto_obrigatorio": False}])
+def test_manifest_policy_cannot_silently_remove_required_measurement(config):
+    from dramamuse.audiovisual import politica
+    with pytest.raises(ValueError):
+        politica({"politica_av": config})
+
+
+def test_profile_motion_obligation_and_explicit_unknown_policy():
+    from dramamuse.audiovisual import politica
+    assert politica({}, True).movimento_obrigatorio is True
+    assert politica({"politica_av": {"semantica_obrigatoria": True}}).semantica_obrigatoria is True
+    with pytest.raises(ValueError):
+        politica({"politica_av": {"movimento_obrigatorio": False}}, True)

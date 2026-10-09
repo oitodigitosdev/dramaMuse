@@ -456,11 +456,15 @@ def _medir(pasta: str) -> dict:
     texto_gancho = str((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
     if texto_gancho:
         checagens.append(_checar_gancho(pasta, texto_gancho))
+    from . import audiovisual
+    politica_av = audiovisual.politica(manifesto, bool(contrato.tomadas))
+    checks_av, detalhes_av = audiovisual.medir(pasta, roteiro, manifesto, eventos, politica_av)
+    checagens.extend(checks_av)
     ok = all(c.ok for c in checagens)
     motivos = [c.motivo for c in checagens if not c.ok]
     relatorio = {"ok": ok, "perfil": contrato.nome,
                  "short_sha256": sha256_arquivo(mp4) if os.path.exists(mp4) else None,
-                 "checagens": [asdict(c) for c in checagens]}
+                 "checagens": [asdict(c) for c in checagens], "audiovisual": detalhes_av}
     if os.path.exists(mp4):
         relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
     relatorio["motivos"] = motivos

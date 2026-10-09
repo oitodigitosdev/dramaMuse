@@ -32,6 +32,25 @@ class PoliticaAV:
             raise ValueError("limites de observacao invalidos")
 
 
+def politica(manifesto: dict, tomadas_obrigatorias: bool = False) -> PoliticaAV:
+    config = manifesto.get("politica_av", {})
+    if not isinstance(config, dict):
+        raise ValueError("politica_av deve ser um objeto")
+    allowed = set(PoliticaAV.__dataclass_fields__) - {"versao"}
+    if set(config) - allowed:
+        raise ValueError("campo desconhecido em politica_av")
+    for name, value in config.items():
+        if name.endswith("_obrigatorio") or name.endswith("_obrigatoria"):
+            if not isinstance(value, bool):
+                raise ValueError("obrigacao audiovisual deve ser booleana")
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("limite audiovisual deve ser numero finito")
+    values = {"movimento_obrigatorio": tomadas_obrigatorias, **config}
+    if config.get("texto_obrigatorio") is False or (tomadas_obrigatorias and config.get("movimento_obrigatorio") is False):
+        raise ValueError("politica nao pode remover obrigacoes do perfil")
+    return PoliticaAV(**values)
+
+
 def _tokens(texto: str) -> list[str]:
     normal = unicodedata.normalize("NFKD", texto.casefold())
     normal = "".join(c for c in normal if not unicodedata.combining(c))

@@ -20,3 +20,19 @@ Primary references checked during implementation.
 
 - https://cloudinary.com/documentation/upload_parameters
 - https://cloudinary.com/documentation/image_upload_api_reference
+
+
+The runtime requires ffmpeg, tesseract-ocr and tesseract-ocr-eng. Verification reads
+only the copied bundle. Decoded MP4 samples must contain each expected caption and
+hook token sequence, with observed glyph height and at most two caption lines.
+Profiles declaring shots also require measured interior pixel changes. These are
+sampled engineering observations, not calibrated readability or semantic review.
+
+The optional manifesto.politica_av object can require alinhamento_obrigatorio,
+semantica_obrigatoria or revisao_integral_obrigatoria. These currently remain
+NOT_MEASURED and block when required; CLI always displays that state explicitly.
+Default mandatory text and profile motion obligations cannot be disabled. Policy
+parameters, algorithm source identity and timing provenance are bound to approval;
+changing the manifest, alignment sidecar or verifier implementation requires a new
+explicit verification. Missing OCR fails mandatory text measurement. No verification
+report establishes actual spoken-word alignment or a complete audiovisual review.

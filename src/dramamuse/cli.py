@@ -69,7 +69,7 @@ def main() -> None:
         from .verificar import verificar
         rel = verificar(args.verificar)
         for c in rel["checagens"]:
-            print(f"{'ok   ' if c['ok'] else 'FALHA'} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
+            print(f"{'NOT_MEASURED' if c.get('estado') == 'NOT_MEASURED' else ('ok   ' if c['ok'] else 'FALHA')} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
         print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
         raise SystemExit(0 if rel["ok"] else 1)
     if args.abastecer_temas:
