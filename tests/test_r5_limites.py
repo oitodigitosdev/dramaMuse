@@ -399,7 +399,16 @@ def test_timeout_mata_filho_do_ffmpeg(monkeypatch, tmp_path):
                       str(tmp_path / "short.mp4"), [1])
     filho = int(pidfile.read_text())
     status = Path(f"/proc/{filho}/status")
-    assert not status.exists() or "State:\tZ" in status.read_text()
+    import time
+    def terminou():
+        try:
+            return "State:\tZ" in status.read_text()
+        except FileNotFoundError:
+            return True
+    deadline = time.monotonic() + 1
+    while not terminou() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert terminou()
     assert not list(tmp_path.glob("short.mp4*"))
 
 
