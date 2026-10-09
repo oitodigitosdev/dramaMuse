@@ -143,11 +143,13 @@ def test_sem_legenda_queimada_reprova(tmp_path):
         "legendas_queimadas: 0/6 quadros com legenda (esperado maioria com legenda)"]
 
 
-def test_episodio_antigo_sem_manifesto_usa_pixels(copia_boa):
+def test_episodio_sem_manifesto_revoga_recibo(copia_boa):
     os.remove(os.path.join(copia_boa, "manifesto.json"))
     minimax._placeholder("x", os.path.join(copia_boa, "cena-05.png"))
-    rel = verificar(copia_boa)
-    assert rel["motivos"] == ["imagens: cena-05 placeholder (esperado todas minimax)"]
+    with pytest.raises(FileNotFoundError):
+        verificar(copia_boa)
+    with open(copia_boa / "verificacao.json") as f:
+        assert json.load(f)["ok"] is False
 
 
 def _manifesto(pasta, **mudancas):
@@ -253,8 +255,10 @@ def test_media_alta_e_movimento_seguido_reprovam(copia_en):
 
 def test_imagem_da_tomada_ausente_reprova(copia_en):
     os.remove(os.path.join(copia_en, "imagem-05.png"))
-    motivos = verificar(copia_en)["motivos"]
-    assert "tomadas_imagens: imagem-05.png (esperado imagem de cada tomada presente)" in motivos
+    with pytest.raises(RuntimeError, match="manifest image missing or symlink refused: imagem-05.png"):
+        verificar(copia_en)
+    with open(copia_en / "verificacao.json") as f:
+        assert json.load(f)["ok"] is False
 
 
 @pytest.mark.parametrize("movimento", ["", "  "])
