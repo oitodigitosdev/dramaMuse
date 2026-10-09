@@ -62,9 +62,10 @@ def _pasta_verificada(tmp_path, ok=True, perfil="en_folclore"):
     from dramamuse import artifacts
     (tmp_path / "manifesto.json").write_text(json.dumps({"perfil": perfil, "trilha": None}))
     artifacts.record_render_rights(tmp_path, None)
+    attempt = artifacts.invalidate(tmp_path, "in_progress")
     bundle, identity = artifacts.snapshot(tmp_path)
     artifacts.atomic_json(tmp_path / "verificacao.json", {**identity,
-        "schema": 2, "attempt": "fixture-approved", "policy": artifacts.POLICY, "state": "approved" if ok else "rejected",
+        "schema": 2, "attempt": attempt, "policy": artifacts.POLICY, "state": "approved" if ok else "rejected",
         "ok": ok, "perfil": perfil, "short_sha256": hashlib.sha256(b"video").hexdigest(),
         "checagens": [{"nome": "duracao", "ok": ok, "valor": "33.2s", "esperado": "38 a 42s"}]})
     return str(tmp_path)
@@ -366,5 +367,6 @@ def _refresh_receipt(tmp_path):
     from dramamuse import artifacts
     old = json.loads((tmp_path / "verificacao.json").read_text())
     artifacts.record_render_rights(tmp_path, None)
+    attempt = artifacts.invalidate(tmp_path, "in_progress")
     bundle, identity = artifacts.snapshot(tmp_path)
-    artifacts.atomic_json(tmp_path / "verificacao.json", {**old, **identity})
+    artifacts.atomic_json(tmp_path / "verificacao.json", {**old, **identity, "attempt": attempt})

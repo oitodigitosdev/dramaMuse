@@ -88,3 +88,24 @@ def test_prior_receipt_cannot_be_restored_after_failed_new_attempt(tmp_path, mon
     (tmp_path / 'verificacao.json').write_bytes(prior)
     with pytest.raises(RuntimeError, match='attempt'):
         artifacts.verified(tmp_path)
+
+
+@pytest.mark.parametrize('attribution', ['Song by https://source.test/author', 'Song — https://source.test/author'])
+def test_source_url_cannot_replace_named_author(tmp_path, attribution):
+    (tmp_path / 'credito.txt').write_text(attribution + '\nhttps://source.test/song\nCC-BY 4.0')
+    with pytest.raises(RuntimeError, match='author'):
+        artifacts.rights(tmp_path, {'trilha': 'song.mp3'})
+
+
+def test_failed_receipt_write_still_revokes_old_attempt(tmp_path, monkeypatch):
+    approve(tmp_path, monkeypatch)
+    original = artifacts.atomic_json
+    def fail_receipt(path, value):
+        if str(path).endswith('/verificacao.json'):
+            raise OSError('fixture receipt persistence failed')
+        original(path, value)
+    monkeypatch.setattr(artifacts, 'atomic_json', fail_receipt)
+    with pytest.raises(OSError):
+        verificar.verificar(str(tmp_path))
+    with pytest.raises(RuntimeError, match='attempt'):
+        artifacts.verified(tmp_path)

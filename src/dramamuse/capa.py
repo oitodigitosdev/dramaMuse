@@ -326,6 +326,8 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     manifesto = _ler_json(manifesto_p)
     if manifesto.get("cartela_final_s"):
         raise RuntimeError(f"{pasta}: short.mp4 ja tem cartela final")
+    from .artifacts import rights
+    no_background = rights(pasta, manifesto) is None
     capa = _gerar_capa(pasta)
     dur = _duracao(mp4)
     tmp = mp4 + ".cartela.mp4"
@@ -339,7 +341,7 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
                     "-t", f"{dur + segundos:.3f}", tmp], check=True)
     os.replace(tmp, mp4)
     from .artifacts import record_render_rights
-    if manifesto.get("trilha") is None and "trilha" in manifesto:
+    if no_background:
         record_render_rights(pasta, None)
     manifesto["cartela_final_s"] = segundos
     with open(manifesto_p, "w", encoding="utf-8") as f:

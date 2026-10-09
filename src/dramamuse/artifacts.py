@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import uuid
 import re
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -82,6 +83,21 @@ def inventory(pasta):
     return result
 
 
+def owned_image(pasta, name):
+    if not isinstance(name, str) or not re.fullmatch(r"(?:imagem|cena)-[0-9]+\.png", name):
+        raise RuntimeError("manifest image must be an owned inventory basename")
+    path = Path(pasta) / name
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError(f"manifest image missing or symlink refused: {name}")
+    return path
+
+
+def validate_dependencies(pasta):
+    manifest = json.loads((Path(pasta) / "manifesto.json").read_text())
+    for tomada in manifest.get("tomadas") or []:
+        owned_image(pasta, tomada.get("imagem"))
+
+
 def contract(pasta):
     manifest = json.loads((Path(pasta) / "manifesto.json").read_text())
     from .contrato import perfil_ativo
@@ -93,6 +109,7 @@ def invalidate(pasta, state="rejected"):
     path = Path(pasta)
     attempt = uuid.uuid4().hex
     if path.is_dir():
+        atomic_json(path / ".verificacao-attempt.json", {"attempt": attempt})
         atomic_json(path / "verificacao.json", {"ok": False, "schema": 2, "state": state,
                     "policy": POLICY, "attempt": attempt})
     return attempt
@@ -107,6 +124,7 @@ def verifier_policy():
 def snapshot(pasta):
     pasta = Path(pasta)
     files = inventory(pasta)
+    validate_dependencies(pasta)
     ct = contract(pasta)
     identity = {"inventory": files, "contract": ct, "policy": POLICY,
                 "verifier_policy": verifier_policy()}
@@ -131,6 +149,9 @@ def verified(pasta):
                 receipt.get("state") != "approved" or receipt.get("policy") != POLICY or
                 not isinstance(receipt.get("attempt"), str) or not receipt["attempt"]):
             raise ValueError("missing current approval")
+        active = json.loads((pasta / ".verificacao-attempt.json").read_text())
+        if active.get("attempt") != receipt["attempt"]:
+            raise ValueError("active verification attempt changed")
         identity = {k: receipt[k] for k in ("inventory", "contract", "policy", "verifier_policy")}
         if receipt["verifier_policy"] != verifier_policy():
             raise ValueError("effective verifier policy changed")
@@ -148,6 +169,8 @@ def verified(pasta):
         if (inventory(pasta) != receipt["inventory"] or inventory(bundle) != receipt["inventory"]
                 or contract(pasta) != receipt["contract"]):
             raise ValueError("artifact or effective contract changed")
+        validate_dependencies(pasta)
+        validate_dependencies(bundle)
         return bundle, receipt
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError(f"{pasta}: explicit verification required ({exc})") from None
@@ -174,10 +197,15 @@ def rights(pasta, manifest):
             if uri not in text:
                 text += "\n" + uri
     attribution = text.splitlines()[0] if text else ""
-    author = ("Kevin MacLeod" in attribution or
-              re.search(r"(?<![\w-])by\s+[A-Za-z][^\n]+", attribution, re.I) or
-              re.search(r"[^\n]+ [—–] [^\n]+", attribution))
-    source = re.findall(r"https?://[^\s]+", text)
+    named = re.search(r"(?<![\w-])by\s+(.+)$", attribution, re.I)
+    separated = re.fullmatch(r".+ [—–] (.+)", attribution)
+    author_name = named.group(1) if named else separated.group(1) if separated else ""
+    author = ("Kevin MacLeod (incompetech.com)" in attribution or
+              (bool(re.search(r"[^\W\d_]", author_name)) and "://" not in author_name))
+    uris = [urlsplit(uri.rstrip(".,)")) for uri in re.findall(r"https?://[^\s]+", text)]
+    source = [uri for uri in uris if uri.scheme in ("http", "https") and uri.hostname
+              and not uri.username and not uri.password
+              and uri.hostname.lower().rstrip(".") not in ("creativecommons.org", "www.creativecommons.org")]
     license_known = ("cc-by 4.0" in text.lower() or "By Attribution 4.0 License" in text)
     if not author or not source or not license_known:
         raise RuntimeError("complete author/source/supported license evidence required")
