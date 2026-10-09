@@ -119,3 +119,17 @@ def test_origem_tempos_declara_estimativas():
     assert tts._montar_sentencas([], [], "hello", 1)[0]["origem_tempos"] == "estimated_duration_distribution"
     frase = [{"text": "hello", "offset": 0, "duration": 1000000}]
     assert tts._montar_sentencas([], frase, "hello", 1)[0]["origem_tempos"] == "estimated_sentence_distribution"
+
+
+def test_llm_transporte_oculta_url_e_header(monkeypatch):
+    import requests
+    import traceback
+    segredo = "fixture-r5-secret"
+    monkeypatch.setenv("META_API_KEY", segredo)
+    def post(*args, **kwargs):
+        raise requests.ConnectionError("URL ?key=" + segredo + " header Authorization: Bearer " + segredo)
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(requests.ConnectionError) as erro:
+        llm._chamar_llm("https://fixture.invalid", "fixture", segredo, [])
+    assert segredo not in str(erro.value)
+    assert segredo not in "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
