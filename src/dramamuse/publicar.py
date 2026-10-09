@@ -187,7 +187,7 @@ def montar_input(servico: str, canal_id: str, meta: dict, video_url: str,
 MUTACAO_CRIAR_POST = """
 mutation CriarPost($input: CreatePostInput!) {
   createPost(input: $input) {
-    ... on PostActionSuccess { post { id text dueAt } }
+    ... on PostActionSuccess { post { id text dueAt channelId status } }
     ... on MutationError { message }
   }
 }
@@ -249,84 +249,261 @@ def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | No
 
 
 def _ler_publicacao(pasta: str) -> dict:
-    caminho = os.path.join(pasta, "publicacao.json")
-    if not os.path.exists(caminho):
-        return {}
-    with open(caminho, encoding="utf-8") as f:
-        return json.load(f)
+    from .journal_publicacao import Journal
+    return Journal(pasta).data or {}
+
+
+def exigir_sem_publicacao_pendente(pasta: str) -> None:
+    from .journal_publicacao import Journal
+    if Journal(pasta).pending():
+        raise RuntimeError("publicacao incerto ou pendente exige reconciliacao antes de alterar episodio")
+
+
+def estado_publicacao(pasta: str) -> str | None:
+    from . import artifacts
+    from .journal_publicacao import Journal
+    with artifacts.slot(pasta):
+        journal = Journal(pasta)
+        if journal.legacy or journal.legacy_marker is not None:
+            return "incerto"
+        return journal.data.get("resumo") if journal.data else None
+
+
+def _valid_schedule(schedule):
+    if schedule:
+        try:
+            parsed = datetime.fromisoformat(schedule.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError()
+        except (TypeError, ValueError):
+            raise RuntimeError("schedule must be ISO8601 with timezone") from None
+
+
+def _same_schedule(a, b):
+    try:
+        _valid_schedule(a)
+        _valid_schedule(b)
+        return bool(a and b and datetime.fromisoformat(a.replace("Z", "+00:00")) ==
+                    datetime.fromisoformat(b.replace("Z", "+00:00")))
+    except (TypeError, ValueError, RuntimeError):
+        return False
+
+
+def _matches_observed_content(observed, operation, service):
+    return (observed.get("text") == operation["intencao"]["templates"][service]["text"] and
+            observed.get("assets") == [{"source": operation["hosted"]["url"], "type": "video"}])
+
+
+def _post_result(post, channel):
+    if not isinstance(post, dict) or not isinstance(post.get("id"), str) or not post["id"]:
+        raise RuntimeError("provider response does not prove post identity")
+    if post.get("channelId", channel) != channel:
+        raise RuntimeError("provider returned different exact destination")
+    editorial = {"draft": "rascunho", "scheduled": "agendado", "sent": "no_ar"}.get(post.get("status"), "aceito")
+    return {"id": post["id"], "canal": channel, "dueAt": post.get("dueAt"),
+            "estado_editorial": editorial}
 
 
 def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None = None,
                       agendar: str | None = None, rascunho: bool = False,
                       video_url: str | None = None) -> list[dict]:
     from . import artifacts
+    from .journal_publicacao import Journal
     if video_url is not None:
         raise RuntimeError("external video URL cannot prove approved immutable media identity")
     if rascunho and agendar:
         raise RuntimeError("draft cannot carry a publication schedule")
     with artifacts.slot(pasta):
+        journal = Journal(pasta)
         bundle, receipt = artifacts.verified(pasta)
         servicos = _perfil_da_publicacao(pasta, servicos)
-        schedule = agendar or (None if rascunho else proximo_horario_padrao())
-        if schedule:
-            try:
-                parsed = datetime.fromisoformat(schedule.replace("Z", "+00:00"))
-                if parsed.tzinfo is None:
-                    raise ValueError("timezone required")
-            except (TypeError, ValueError):
-                raise RuntimeError("schedule must be ISO8601 with timezone") from None
-        with open(bundle / "roteiro.json", encoding="utf-8") as f:
-            meta = dict(json.load(f).get("metadados", {}))
-        meta["credito"] = credito_do_episodio(str(bundle))
-        title, description, tags = meta.get("titulo_post"), meta.get("descricao"), meta.get("hashtags", [])
-        if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 100 or
-                not isinstance(description, str) or not description.strip() or
-                not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags)):
-            raise RuntimeError("invalid approved publication metadata")
+        journal.migrate(servicos, receipt["short_sha256"])
         token = os.environ.get("BUFFER_API_KEY")
         ids = {service: os.environ.get(f"BUFFER_CHANNEL_{service.upper()}") for service in servicos}
         if not token or not all(ids.values()):
             raise RuntimeError("explicit Buffer token and exact destination IDs required")
-        marker = os.path.join(pasta, "publicacao-tentativa.json")
-        if os.path.exists(marker) or _ler_publicacao(pasta):
-            raise RuntimeError("existing publication requires journal reconciliation; refusing blind retry")
-        from .capa import offset_da_capa
-        offset = offset_da_capa(str(bundle), receipt["short_sha256"])
-        templates = {service: montar_input(service, ids[service], meta, "verified-media",
-                      agendar=schedule, rascunho=rascunho, thumbnail_ms=offset) for service in servicos}
-        canonical = json.dumps(templates, sort_keys=True, ensure_ascii=False)
-        canais = canais_do_perfil(token, servicos)
-        if any(canais[service]["id"] != ids[service] for service in servicos):
-            raise RuntimeError("resolved destination differs from prepared intention")
-        intention = {"organization": canais[servicos[0]]["organizationId"], "schema": 2, "bundle_id": receipt["bundle_id"],
-                     "receipt_sha256": artifacts.sha(os.path.join(pasta, "verificacao.json")),
-                     "destinations": ids, "schedule": schedule, "draft": rascunho,
-                     "templates": json.loads(canonical), "state": "prepared"}
-        artifacts.atomic_json(marker, intention)
-        hosted = _host_verified(str(bundle / "short.mp4"), receipt["short_sha256"])
-        if not isinstance(hosted, HostedMedia) or hosted.video_sha256 != receipt["short_sha256"]:
-            raise RuntimeError("hosting adapter did not bind immutable approved media")
-        intention["hosted"] = asdict(hosted)
-        posts = {}
-        for service in servicos:
-            wire = json.loads(canonical)[service]
-            wire["assets"][0]["video"]["url"] = hosted.url
-            intention.update(state="attempting", service=service, wire=wire,
-                             wire_sha256=artifacts.digest(wire), posts=posts)
-            artifacts.atomic_json(marker, intention)
-            try:
-                post = criar_post(token, wire)
-            except BaseException:
-                intention["state"] = "uncertain"
-                artifacts.atomic_json(marker, intention)
-                raise
-            posts[service] = {"id": post["id"], "canal": ids[service], "dueAt": post.get("dueAt")}
-            intention.update(state="confirmed", posts=posts)
-            artifacts.atomic_json(marker, intention)
-            artifacts.atomic_json(os.path.join(pasta, "publicacao.json"),
-                                  {"short_sha256": receipt["short_sha256"], "posts": posts,
-                                   "bundle_id": receipt["bundle_id"]})
-        return [{"servico": service, **posts[service]} for service in servicos]
+        if journal.data:
+            intention = journal.operation["intencao"]
+            if intention.get("legacy"):
+                raise RuntimeError("publicacao incerto: legacy exige prova causal")
+            if (intention["bundle_id"] != receipt["bundle_id"] or
+                    intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json")) or
+                    intention["short_sha256"] != receipt["short_sha256"] or
+                    any(intention["destinations"].get(s) != ids[s] for s in servicos) or
+                    (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"])):
+                raise RuntimeError("intencao de publicacao mudou; historico preservado")
+            if intention["draft"] != rascunho or (agendar and intention["schedule"] != agendar):
+                if intention["draft"] and not rascunho and agendar:
+                    return _agendar_rascunho_locked(pasta, journal, servicos, agendar)
+                raise RuntimeError("intencao mudou; horario explicito necessario para editar rascunho")
+            if any(journal.operation["destinos"][s]["estado"]["tipo"] == "incerto" for s in servicos):
+                raise RuntimeError("publicacao incerto exige reconciliacao causal; retry bloqueado")
+        else:
+            schedule = agendar or (None if rascunho else proximo_horario_padrao())
+            _valid_schedule(schedule)
+            with open(bundle / "roteiro.json", encoding="utf-8") as f:
+                meta = dict(json.load(f).get("metadados", {}))
+            meta["credito"] = credito_do_episodio(str(bundle))
+            title, description, tags = meta.get("titulo_post"), meta.get("descricao"), meta.get("hashtags", [])
+            if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 100 or
+                    not isinstance(description, str) or not description.strip() or
+                    not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags)):
+                raise RuntimeError("invalid approved publication metadata")
+            from .capa import offset_da_capa
+            offset = offset_da_capa(str(bundle), receipt["short_sha256"])
+            templates = {service: montar_input(service, ids[service], meta, "verified-media",
+                          agendar=schedule, rascunho=rascunho, thumbnail_ms=offset) for service in servicos}
+            canais = canais_do_perfil(token, servicos)
+            orgs = {canais[s]["organizationId"] for s in servicos}
+            if len(orgs) != 1 or any(canais[s]["id"] != ids[s] for s in servicos):
+                raise RuntimeError("resolved destination differs from prepared intention")
+            intention = {"organization": orgs.pop(), "bundle_id": receipt["bundle_id"],
+                         "short_sha256": receipt["short_sha256"], "perfil": receipt["perfil"],
+                         "receipt_sha256": artifacts.sha(os.path.join(pasta, "verificacao.json")),
+                         "destinations": ids, "schedule": schedule, "draft": rascunho,
+                         "templates": templates}
+            journal.prepare(intention)
+        pending = [s for s in servicos if journal.operation["destinos"][s]["estado"]["tipo"] != "confirmado"]
+        if pending:
+            if "hosted" not in journal.operation:
+                hosted = _host_verified(str(bundle / "short.mp4"), receipt["short_sha256"])
+                if not isinstance(hosted, HostedMedia) or hosted.video_sha256 != receipt["short_sha256"]:
+                    raise RuntimeError("hosting adapter did not bind immutable approved media")
+                journal.operation["hosted"] = asdict(hosted)
+                journal.operation["hosted_sha256"] = artifacts.digest(asdict(hosted))
+                journal.save()
+            hosted = journal.operation["hosted"]
+            for service in pending:
+                wire = json.loads(json.dumps(intention["templates"][service]))
+                wire["assets"][0]["video"]["url"] = hosted["url"]
+                journal.attempting(service, wire)
+                try:
+                    post = _post_result(criar_post(token, wire), ids[service])
+                except Exception:
+                    journal.uncertain(service, "resultado remoto desconhecido")
+                    raise RuntimeError("publicacao incompleta: resultado incerto; nenhuma repeticao automatica") from None
+                journal.confirmed(service, post)
+        return [{"servico": service, **journal.operation["destinos"][service]["estado"]["post"]}
+                for service in servicos]
+
+
+QUERY_POST = """query Post($input: PostInput!) {
+  post(input: $input) { id channelId channelService status dueAt text assets { source type } }
+}"""
+MUTACAO_EDITAR_POST = """mutation EditarPost($input: EditPostInput!) {
+  editPost(input: $input) {
+    ... on PostActionSuccess { post { id channelId status dueAt } }
+    ... on MutationError { message }
+  }
+}"""
+
+
+def consultar_post(token, post_id):
+    return _graphql(token, QUERY_POST, {"input": {"id": post_id}})["post"]
+
+
+def editar_post(token, entrada):
+    result = _graphql(token, MUTACAO_EDITAR_POST, {"input": entrada})["editPost"]
+    if "post" not in result:
+        raise RuntimeError(redigir(f"Buffer editPost: {result.get('message', 'resposta inesperada')}"))
+    return result["post"]
+
+
+def reconciliar_publicacao(pasta, servico, evidencia=None):
+    """Observe known IDs. Caller-supplied searches never prove causal noncreation."""
+    from . import artifacts
+    from .journal_publicacao import Journal
+    if evidencia is not None:
+        raise RuntimeError("evidencia causal deve vir do adaptador remoto, nunca de busca fornecida pelo chamador")
+    with artifacts.slot(pasta):
+        journal = Journal(pasta)
+        if not journal.data or journal.legacy or servico not in journal.operation["destinos"]:
+            raise RuntimeError("journal sem destino reconciliavel")
+        dest = journal.operation["destinos"][servico]
+        state = dest["estado"]
+        post_id = (state.get("post") or {}).get("id") or state.get("post_id")
+        if not post_id or journal.operation["intencao"].get("legacy"):
+            raise RuntimeError("incerto sem identificador causal documentado; busca vazia nao autoriza create")
+        token = os.environ.get("BUFFER_API_KEY")
+        if not token:
+            raise RuntimeError("BUFFER_API_KEY ausente")
+        try:
+            observed = consultar_post(token, post_id)
+            if observed.get("id") != post_id or observed.get("channelId") != dest["canal"] or observed.get("channelService") != servico or not _matches_observed_content(observed, journal.operation, servico):
+                raise RuntimeError("observacao nao corresponde ao destino causal")
+            result = _post_result(observed, dest["canal"])
+            if result["estado_editorial"] == "aceito":
+                raise RuntimeError("estado remoto nao conclusivo")
+        except Exception:
+            journal.uncertain(servico, "consulta remota sem conclusao")
+            raise RuntimeError("incerto: observacao remota nao conclusiva; ID preservado") from None
+        journal.confirmed(servico, result)
+        return result
+
+
+def agendar_rascunho(pasta, servicos, agendar):
+    """Explicit transition edits each existing draft ID, never creates another post."""
+    from . import artifacts
+    from .journal_publicacao import Journal
+    with artifacts.slot(pasta):
+        return _agendar_rascunho_locked(pasta, Journal(pasta), servicos, agendar)
+
+
+def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
+    from . import artifacts
+    _valid_schedule(agendar)
+    if not agendar:
+        raise RuntimeError("agendar exige horario explicito")
+    _, receipt = artifacts.verified(pasta)
+    if not journal.data or journal.legacy:
+        raise RuntimeError("journal de rascunho necessario")
+    op = journal.operation
+    intention = op["intencao"]
+    if (intention.get("legacy") or not intention["draft"] or
+            intention["bundle_id"] != receipt["bundle_id"] or
+            intention["short_sha256"] != receipt["short_sha256"] or
+            intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json"))):
+        raise RuntimeError("intencao de rascunho diverge do artefato aprovado")
+    token = os.environ.get("BUFFER_API_KEY")
+    if not token:
+        raise RuntimeError("BUFFER_API_KEY ausente")
+    for service in servicos:
+        if (service not in op["destinos"] or
+                os.environ.get("BUFFER_CHANNEL_" + service.upper()) != op["destinos"][service]["canal"]):
+            raise RuntimeError("intencao nao contem destino exato ativo")
+        dest = op["destinos"][service]
+        state = dest["estado"]
+        transition = dest.get("agendamento")
+        if transition and transition["dueAt"] != agendar:
+            raise RuntimeError("intencao de agendamento mudou")
+        if state["tipo"] != "confirmado":
+            raise RuntimeError("incerto exige reconciliacao antes de editar")
+        post_id = state["post"]["id"]
+        observed = consultar_post(token, post_id)
+        if (observed.get("id") != post_id or observed.get("channelId") != dest["canal"] or
+                observed.get("channelService") != service or not _matches_observed_content(observed, op, service)):
+            raise RuntimeError("intencao: destino remoto divergente")
+        if transition and observed.get("status") == "scheduled" and _same_schedule(observed.get("dueAt"), agendar):
+            journal.confirmed(service, _post_result(observed, dest["canal"]))
+            continue
+        if observed.get("status") != "draft":
+            raise RuntimeError("intencao: post existente nao e rascunho")
+        wire = {"id": post_id, "mode": "customScheduled", "dueAt": agendar,
+                "saveToDraft": False, "schedulingType": "automatic"}
+        dest["agendamento"] = {"dueAt": agendar, "post_id": post_id,
+                               "wire_sha256": artifacts.digest(wire)}
+        journal.attempting(service, wire, action="edit", post_id=post_id)
+        try:
+            response = editar_post(token, wire)
+            if (response.get("id") != post_id or response.get("status") != "scheduled" or
+                    not _same_schedule(response.get("dueAt"), agendar)):
+                raise RuntimeError("edit response did not confirm exact scheduled ID")
+            result = _post_result(response, dest["canal"])
+        except Exception:
+            journal.uncertain(service, "edicao de agendamento sem conclusao")
+            raise RuntimeError("publicacao incompleta: edicao incerto; ID preservado") from None
+        journal.confirmed(service, result)
+    return [{"servico": s, **op["destinos"][s]["estado"]["post"]} for s in servicos]
 
 
 @dataclass(frozen=True)

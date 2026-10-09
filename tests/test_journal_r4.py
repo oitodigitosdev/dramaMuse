@@ -80,18 +80,18 @@ def test_schedule_frozen_after_host_failure(ready, monkeypatch):
         publicar.publicar_episodio(ready, ['youtube'])
     monkeypatch.setattr(publicar, '_host_verified', lambda path, sha: publicar.HostedMedia(sha, 'v1', 'https://offline.invalid/v'))
     seen = []
-    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: seen.append(wire) or {'id': 'one'})
+    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: seen.append(wire) or {'id': 'one', 'status': 'scheduled', 'dueAt': wire['dueAt']})
     publicar.publicar_episodio(ready, ['youtube'])
     assert seen[0]['dueAt'] == '2026-10-09T18:00:00-03:00'
     assert journal(ready)['resumo'] == 'agendado'
 
 
-def test_draft_schedule_change_requires_remote_transition_not_new_create(ready, monkeypatch):
+def test_draft_schedule_change_requires_explicit_schedule_not_new_create(ready, monkeypatch):
     seen = []
-    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: seen.append(wire) or {'id': 'draft'})
+    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: seen.append(wire) or {'id': 'draft', 'status': 'draft'})
     publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
     with pytest.raises(RuntimeError, match='intencao'):
-        publicar.publicar_episodio(ready, ['youtube'], agendar='2026-10-09T18:00:00-03:00')
+        publicar.publicar_episodio(ready, ['youtube'])
     assert journal(ready)['resumo'] == 'rascunho'
     assert len(seen) == 1
 
@@ -143,3 +143,155 @@ def test_reconcile_requires_exact_causal_receipt(ready, monkeypatch):
     with pytest.raises(RuntimeError, match='causal'):
         publicar.reconciliar_publicacao(ready, 'youtube', {'search_empty': True})
     assert journal(ready)['resumo'] == 'incerto'
+
+
+def test_confirmed_status_not_inferred_from_dueat(ready, monkeypatch):
+    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: {'id': 'known', 'dueAt': '2000-01-01T00:00:00Z'})
+    publicar.publicar_episodio(ready, ['youtube'], agendar='2000-01-01T00:00:00Z')
+    assert journal(ready)['resumo'] == 'aceito'
+
+
+def test_same_episode_concurrent_public_calls_create_once(ready, monkeypatch, tmp_path):
+    accepted = tmp_path / 'accepted.txt'
+    def create(token, wire):
+        import time
+        with accepted.open('a') as stream:
+            stream.write('accepted\n')
+        time.sleep(.1)
+        return {'id': 'unique', 'status': 'draft'}
+    monkeypatch.setattr(publicar, 'criar_post', create)
+    ctx = multiprocessing.get_context('fork')
+    gate = ctx.Event()
+    results = ctx.Queue()
+    def publish():
+        gate.wait()
+        try:
+            results.put(publicar.publicar_episodio(ready, ['youtube'], rascunho=True)[0]['id'])
+        except Exception as exc:
+            results.put(type(exc).__name__)
+    children = [ctx.Process(target=publish) for _ in range(2)]
+    for child in children:
+        child.start()
+    gate.set()
+    for child in children:
+        child.join(10)
+        assert child.exitcode == 0
+    assert [results.get(timeout=2) for _ in children] == ['unique', 'unique']
+    assert accepted.read_text().splitlines() == ['accepted']
+
+
+def test_response_saved_failure_blocks_second_create(ready, monkeypatch):
+    accepted = []
+    original = artifacts.atomic_json
+    def fail_confirmed(path, value):
+        if any(d['estado']['tipo'] == 'confirmado' for op in value.get('operacoes', []) for d in op['destinos'].values()):
+            raise OSError('disk failed after remote accept')
+        return original(path, value)
+    monkeypatch.setattr(artifacts, 'atomic_json', fail_confirmed)
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: accepted.append('one') or {'id': 'one'})
+    with pytest.raises(OSError):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    monkeypatch.setattr(artifacts, 'atomic_json', original)
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    assert accepted == ['one']
+
+
+@pytest.mark.parametrize('name', ['short.mp4', 'roteiro.json'])
+def test_altered_publication_artifact_refuses_without_network(ready, monkeypatch, name):
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'one'})
+    publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    old = journal(ready)
+    (Path(ready) / name).write_bytes(b'corrupted or changed')
+    monkeypatch.setattr(publicar, 'canais_do_perfil', lambda *a: pytest.fail('unexpected network'))
+    with pytest.raises(RuntimeError):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    assert journal(ready) == old
+
+
+def test_exact_id_draft_becomes_scheduled_through_edit_not_create(ready, monkeypatch):
+    created, edited = [], []
+    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: created.append(wire) or {'id': 'draft', 'status': 'draft'})
+    publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    schedule = '2026-10-09T18:00:00-03:00'
+    remote = {'id': 'draft', 'channelId': 'youtube-id', 'channelService': 'youtube', 'status': 'draft',
+              'text': journal(ready)['operacoes'][0]['intencao']['templates']['youtube']['text'],
+              'assets': [{'source': 'https://offline.invalid/video.mp4', 'type': 'video'}]}
+    monkeypatch.setattr(publicar, 'consultar_post', lambda *a: dict(remote))
+    def edit(token, wire):
+        assert wire == {'id': 'draft', 'mode': 'customScheduled', 'dueAt': schedule,
+                        'saveToDraft': False, 'schedulingType': 'automatic'}
+        assert journal(ready)['operacoes'][0]['destinos']['youtube']['estado']['tipo'] == 'tentando'
+        edited.append(wire)
+        remote.update(status='scheduled', dueAt=schedule)
+        return dict(remote)
+    monkeypatch.setattr(publicar, 'editar_post', edit)
+    result = publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+    assert result[0]['id'] == 'draft'
+    publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+    assert len(created) == len(edited) == 1
+    assert journal(ready)['resumo'] == 'agendado'
+
+
+def test_lost_edit_response_retains_id_and_recovers_by_exact_query(ready, monkeypatch):
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'draft', 'status': 'draft'})
+    publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    schedule = '2026-10-09T18:00:00-03:00'
+    remote = {'id': 'draft', 'channelId': 'youtube-id', 'channelService': 'youtube', 'status': 'draft',
+              'text': journal(ready)['operacoes'][0]['intencao']['templates']['youtube']['text'],
+              'assets': [{'source': 'https://offline.invalid/video.mp4', 'type': 'video'}]}
+    monkeypatch.setattr(publicar, 'consultar_post', lambda *a: dict(remote))
+    def lost(*a):
+        remote.update(status='scheduled', dueAt=schedule)
+        raise TimeoutError('edit accepted')
+    monkeypatch.setattr(publicar, 'editar_post', lost)
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+    assert journal(ready)['posts']['youtube']['id'] == 'draft'
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+    assert publicar.reconciliar_publicacao(ready, 'youtube')['estado_editorial'] == 'agendado'
+    monkeypatch.setattr(publicar, 'editar_post', lambda *a: pytest.fail('repeated edit'))
+    publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+
+
+def test_provider_query_and_edit_wire_matches_documented_schema(monkeypatch):
+    calls = []
+    def graphql(token, query, variables):
+        calls.append((query, variables))
+        if 'editPost(' in query:
+            return {'editPost': {'post': {'id': 'existing'}}}
+        return {'post': {'id': 'existing'}}
+    monkeypatch.setattr(publicar, '_graphql', graphql)
+    publicar.consultar_post('fake', 'existing')
+    wire = {'id': 'existing', 'saveToDraft': False, 'mode': 'customScheduled', 'dueAt': '2026-10-09T21:00:00Z', 'schedulingType': 'automatic'}
+    publicar.editar_post('fake', wire)
+    assert calls[0][1] == {'input': {'id': 'existing'}}
+    assert 'PostInput!' in calls[0][0] and 'channelId channelService status dueAt text' in calls[0][0]
+    assert calls[1][1] == {'input': wire}
+    assert 'EditPostInput!' in calls[1][0] and 'editPost(input: $input)' in calls[1][0]
+
+
+
+
+def test_unobserved_scheduled_or_sent_response_remains_accepted(ready, monkeypatch):
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'known', 'status': 'error'})
+    publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    assert journal(ready)['resumo'] == 'aceito'
+    monkeypatch.setattr(publicar, 'consultar_post', lambda *a: {
+        'id': 'known', 'channelId': 'youtube-id', 'channelService': 'youtube', 'status': 'error'})
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.reconciliar_publicacao(ready, 'youtube')
+    assert journal(ready)['posts']['youtube']['id'] == 'known'
+    assert journal(ready)['operacoes'][0]['destinos']['youtube']['estado']['post_id'] == 'known'
+
+
+def test_changed_host_binding_is_not_reused(ready, monkeypatch):
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: (_ for _ in ()).throw(TimeoutError('lost')))
+    with pytest.raises(RuntimeError):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    data = journal(ready)
+    data['operacoes'][0]['hosted']['url'] = 'https://different.invalid/video.mp4'
+    (Path(ready) / 'publicacao.json').write_text(json.dumps(data))
+    with pytest.raises(RuntimeError, match='journal'):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)

@@ -7,11 +7,6 @@ import pytest
 from dramamuse import publicar
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="issue #38: desenho apenas; retry de resposta perdida ainda duplica",
-)
 def test_resposta_perdida_exige_reconciliacao_antes_de_retry(tmp_path, monkeypatch):
     def rede_proibida(*args, **kwargs):
         pytest.fail("rede externa proibida neste contrato")
@@ -22,17 +17,13 @@ def test_resposta_perdida_exige_reconciliacao_antes_de_retry(tmp_path, monkeypat
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("BUFFER_API_KEY", "fake-offline")
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+    from test_publicar import _pasta_verificada
+    monkeypatch.setenv("BUFFER_CHANNEL_YOUTUBE", "canal-falso")
     monkeypatch.setattr(publicar, "canais_do_perfil", lambda *args: {
-        "youtube": {"id": "canal-falso", "name": "Fixture offline"},
-    })
-    (tmp_path / "short.mp4").write_bytes(b"fixture, nao e video publicavel")
-    (tmp_path / "roteiro.json").write_text(
-        json.dumps({"metadados": {"titulo_post": "Fixture offline"}}), encoding="utf-8")
-    (tmp_path / "verificacao.json").write_text(json.dumps({
-        "ok": True,
-        "perfil": "en_folclore",
-        "short_sha256": hashlib.sha256(b"fixture, nao e video publicavel").hexdigest(),
-    }), encoding="utf-8")
+        "youtube": {"id": "canal-falso", "organizationId": "org-falsa"}})
+    _pasta_verificada(tmp_path)
+    monkeypatch.setattr(publicar, "_host_verified", lambda path, sha: publicar.HostedMedia(
+        sha, "immutable-offline-version", "https://fixture.invalid/short.mp4"))
     aceitos = []
 
     def aceitar_e_perder_resposta(token, entrada):
@@ -44,7 +35,6 @@ def test_resposta_perdida_exige_reconciliacao_antes_de_retry(tmp_path, monkeypat
     monkeypatch.setattr(publicar, "criar_post", aceitar_e_perder_resposta)
     argumentos = {
         "servicos": ["youtube"], "rascunho": True,
-        "video_url": "https://fixture.invalid/short.mp4",
     }
     with pytest.raises(RuntimeError, match="publicacao incompleta"):
         publicar.publicar_episodio(str(tmp_path), **argumentos)
