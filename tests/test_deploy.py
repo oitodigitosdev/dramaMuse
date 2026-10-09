@@ -108,3 +108,29 @@ def test_lock_contention_refuses_before_clone(deployment):
     assert result.returncode != 0
     assert git(prod, 'rev-parse', 'HEAD') == old
     assert not (prod.parent / 'active.releases').exists()
+
+
+@pytest.mark.parametrize("existing_release", [False, True])
+@pytest.mark.parametrize("boundary", ["before", "after"])
+def test_term_at_link_replacement_retains_usable_active_release(deployment, tmp_path, existing_release, boundary):
+    prod, source, old, target, env = deployment
+    if existing_release:
+        assert run(env).returncode == 0
+        old = target
+        (source / "version").write_text("third\n")
+        git(source, "commit", "-am", "third")
+        target = git(source, "rev-parse", "HEAD")
+    wrappers = tmp_path / "bin"
+    wrappers.mkdir()
+    wrapper = wrappers / "mv"
+    action = '/usr/bin/mv "$@"; kill -TERM "$PPID"; exit 0' if boundary == "after" else 'kill -TERM "$PPID"; exit 47'
+    wrapper.write_text('#!/bin/sh\ncase "$1" in -Tf) ' + action + ';; esac\nexec /usr/bin/mv "$@"\n')
+    wrapper.chmod(0o755)
+    result = run(dict(env, PATH=str(wrappers) + ":" + env["PATH"]))
+    assert result.returncode == 130, result.stderr + result.stdout
+    assert prod.exists(), "active link must not dangle after cleanup"
+    assert git(prod, "rev-parse", "HEAD") == (target if boundary == "after" else old)
+    assert (prod / ".env").read_text() == "fixture config, no secret\n"
+    assert (prod / "chaves" / "fixture").read_text() == "configuration\n"
+    if boundary == "after" or existing_release:
+        assert subprocess.run([str(prod / ".venv/bin/dramamuse"), "--help"]).returncode == 0
