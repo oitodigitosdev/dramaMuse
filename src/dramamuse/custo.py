@@ -151,9 +151,18 @@ def geracao(funcao):
         preflight(dry_run)
         if dry_run:
             return funcao(*args, **kwargs)
-        destino = Path(valores.arguments["out_dir"]) / slugify(valores.arguments["tema"])
+        from .contrato import perfil_ativo
+        tema = valores.arguments["tema"]
+        if perfil_ativo().tomadas:
+            prep = valores.arguments["prep"]
+            if prep is None:
+                from .temporada import preparar_geracao
+                prep = preparar_geracao()
+                valores.arguments["prep"] = prep
+            tema = prep.tema
+        destino = Path(valores.arguments["out_dir"]) / slugify(tema)
         with execucao(destino):
-            resultado = funcao(*args, **kwargs)
+            resultado = funcao(*valores.args, **valores.kwargs)
             concluir()
             return resultado
     return executar

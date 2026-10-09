@@ -110,3 +110,12 @@ def test_orcamento_nao_dispara_fallback(monkeypatch, tmp_path):
         with pytest.raises(OrcamentoEsgotado):
             tts._sintetizar_en(["scene"], str(tmp_path), "voz")
     assert chamadas == []
+
+
+def test_origem_tempos_declara_estimativas():
+    from dramamuse import tts
+    palavra = [{"word": "hello", "start_ms": 0, "end_ms": 100}]
+    assert tts._montar_sentencas(palavra, [], "hello", 1)[0]["origem_tempos"] == "provider_word_boundary"
+    assert tts._montar_sentencas([], [], "hello", 1)[0]["origem_tempos"] == "estimated_duration_distribution"
+    frase = [{"text": "hello", "offset": 0, "duration": 1000000}]
+    assert tts._montar_sentencas([], frase, "hello", 1)[0]["origem_tempos"] == "estimated_sentence_distribution"

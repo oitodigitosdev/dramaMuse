@@ -96,21 +96,25 @@ def _montar_sentencas(palavras: list[dict], frases_raw: list[dict],
             dentro = [p for p in palavras if ini - 0.05 <= p["start_ms"] / 1000 <= fim + 0.05]
             if dentro:
                 sents.append({"inicio": dentro[0]["start_ms"] / 1000.0,
-                              "fim": dentro[-1]["end_ms"] / 1000.0, "palavras": dentro})
+                              "fim": dentro[-1]["end_ms"] / 1000.0, "palavras": dentro,
+                              "origem_tempos": "provider_word_boundary"})
         if sents:
             return sents
     if palavras:
         return [{"inicio": palavras[0]["start_ms"] / 1000.0,
-                 "fim": palavras[-1]["end_ms"] / 1000.0, "palavras": palavras}]
+                 "fim": palavras[-1]["end_ms"] / 1000.0, "palavras": palavras,
+                 "origem_tempos": "provider_word_boundary"}]
     if frases_raw:
         sents = []
         for fr in frases_raw:
             ini, fim = fr["offset"] // 10000, (fr["offset"] + fr["duration"]) // 10000
             sents.append({"inicio": ini / 1000.0, "fim": fim / 1000.0,
-                          "palavras": distribuir_palavras(fr["text"], ini, fim)})
+                          "palavras": distribuir_palavras(fr["text"], ini, fim),
+                          "origem_tempos": "estimated_sentence_distribution"})
         return sents
     return [{"inicio": 0.0, "fim": dur,
-             "palavras": distribuir_palavras(texto, 0, int(dur * 1000))}]
+             "palavras": distribuir_palavras(texto, 0, int(dur * 1000)),
+             "origem_tempos": "estimated_duration_distribution"}]
 
 
 def _silencio_estimado(texto: str, destino: str) -> tuple[list[dict], float]:
@@ -154,7 +158,8 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
                 return _montar_sentencas(palavras, frases_raw, texto, dur), dur
         raise RuntimeError(f"edge-tts falhou 3x ({redigir(str(erro))}) para: {texto[:60]!r}")
     marcas, dur = _silencio_estimado(texto, destino)
-    return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
+    return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
+             "origem_tempos": "estimated_dry_run"}], dur
 
 
 def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
@@ -169,6 +174,7 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
         sents, dur = sintetizar_um(i, fala, dest)
         for s in sents:
             sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
+                              "origem_tempos": s.get("origem_tempos", "unknown"),
                               "palavras": [
                                   {"word": p["word"],
                                    "start_ms": p["start_ms"] + int(t_acum * 1000),
@@ -258,7 +264,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
             cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
         dur = duracao_audio(dest)
         return [{"inicio": 0.0, "fim": dur,
-                 "palavras": distribuir_palavras(fala, 0, int(dur * 1000))}], dur
+                 "palavras": distribuir_palavras(fala, 0, int(dur * 1000)),
+                 "origem_tempos": "estimated_duration_distribution"}], dur
 
     partes, marcas, sentencas, durs = _coletar(
         falas, pasta,
