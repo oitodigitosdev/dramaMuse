@@ -81,11 +81,22 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
     rel = verificar(pasta)
     assert rel["perfil"] == "en_folclore"
-    # no dry-run so a origem placeholder reprova (nunca publicavel, como no PT); a trilha
-    # pode reprovar quando a faixa legada do sorteio tem trecho mudo (catalogo EN = M16)
+    # Placeholders e audio mudo de dry-run nunca sao evidencia publicavel.
+    # A trilha tambem pode reprovar se a faixa legada sorteada tiver trecho mudo.
     falhas = [c["nome"] for c in rel["checagens"] if not c["ok"]]
-    assert "imagens" in falhas and set(falhas) <= {"imagens", "trilha"}, falhas
+    assert {"imagens", "primeira_fala"} <= set(falhas), falhas
+    assert set(falhas) <= {"imagens", "primeira_fala", "trilha"}, falhas
+    assert manifesto["provedor_tts"] == "dry"
+    primeira_fala = next(c for c in rel["checagens"] if c["nome"] == "primeira_fala")
+    assert primeira_fala["ok"] is False
+    assert primeira_fala["estado"] == "NOT_MEASURED"
+    assert primeira_fala["obrigatoria"] is True
+    assert primeira_fala["valor"] == "dry-run: audio mudo"
     assert rel["ok"] is False
+    with open(os.path.join(pasta, "verificacao.json"), encoding="utf-8") as f:
+        recibo = json.load(f)
+    assert recibo["ok"] is False
+    assert recibo["checagens"] == rel["checagens"]
 
 
 def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
