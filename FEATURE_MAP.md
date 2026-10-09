@@ -120,3 +120,15 @@ nas portas 8899 e 8900, só no IP da tailnet (nada público). Conferir: abrir
 
 `pytest -q`: tudo offline. Os testes do `--verificar` geram mídia real com
 ffmpeg (sem ffprobe mockado).
+
+## Instalação, deploy e verificação operacional
+
+| Superfície | Artefato | Verificação |
+|---|---|---|
+| Instalação congelada | `uv.lock`, `.venv` própria | `uv lock --check`, `uv sync --frozen --extra test`, `dramamuse --help` |
+| Deploy transacional | `scripts/deploy.sh`, releases isoladas e link ativo | `tests/test_deploy.py`, remoto Git local, falhas de instalação e healthcheck |
+| Configuração operacional | `.env`, `chaves`, alterações locais em `llm.py` | fixtures conferem bytes e recusa de checkout sujo antes da instalação |
+| Wrapper EN | `scripts/dramamuse-job-2030-en.sh`, modo 100755 | `tests/test_wrapper_2030.py`, `tests/test_cron_2030.py` |
+| CI sem rede nos testes | `.github/workflows/offline.yml` | instalação congelada, FFmpeg, CLI real, `unshare --net` e suíte completa |
+
+Provas em fixture não validam cron vivo, mídia real, APIs pagas ou publicação. O runbook operacional está em `DEPLOY.md`.

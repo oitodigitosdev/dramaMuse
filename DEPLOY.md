@@ -1,87 +1,70 @@
-# Deploy: checkout de produção separado
+# Instalar e atualizar uma release isolada
 
-O slot das 20:30 BRT na VPS é `/root/hermes-work/dramamuse-job-2030-en.sh`.
-Não aponte esse horário para `scripts/job_diario.sh` e não edite o crontab vivo.
-Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e confere com `--verificar`; não toca Buffer nem cria `publicacao.json`. Publicar é passo separado, à mão, depois do "pode ir para o ar" do Jarvis (o vídeo EN passa por auditoria em PT antes). Desde o PR #26 (2026-10-08) `--publicar` não gera: publica só a pasta `--episodio` já verificada; sem `--agendar`, agenda às 18:00 BRT nas 3 redes (PR #48).
+Instale Python 3.10 ou superior, Git, `flock`, FFmpeg com `ffprobe`, e `uv==0.12.24` no ambiente de ferramentas. O lockfile `uv.lock` congela dependências Python. FFmpeg é dependência de sistema e não aparece nesse lockfile. A CI instala FFmpeg antes da suíte.
 
-## Referência versionada do wrapper
+## Conferir um checkout limpo
 
-`scripts/dramamuse-job-2030-en.sh` é a referência do job das 20:30 BRT no repo,
-com modo executável. O cron continua usando a cópia viva em
-`/root/hermes-work/dramamuse-job-2030-en.sh`. Atualizar o repo ou executar
-`scripts/deploy.sh` não instala esse wrapper.
-
-A instalação é manual, apenas com autorização do Jarvis, fora da janela
-20h20–21h10 BRT e sem job em execução. Compare a referência revisada com o vivo,
-guarde uma cópia para rollback e instale com modo 755 no mesmo caminho vivo.
-Não altere o crontab. Para rollback, restaure a cópia guardada nesse caminho,
-também apenas com autorização. Não execute o wrapper para testar em dados reais.
-
-`tests/test_wrapper_2030.py` confere geração sem publicação, lock compartilhado
-em `/tmp/dramamuse.lock`, recusa de perfil diferente de `en_folclore`, saídas
-`JA_PUBLICADO`/`JA_GERADO`/`PULADO`, exportação de `DRAMAMUSE_CAPA` e sintaxe
-com `sh -n`. Os testes usam fixtures isoladas, sem APIs ou dados de produção.
-
-O checkout de produção continua `/projetos/dramaMuse-prod` (commit de `origin/main`
-que passou no pytest). Os dados que um job lê e escreve moram fora de qualquer
-checkout, em `/projetos/dramaMuse-dados`:
-
-| Dado | Quem escreve |
-|---|---|
-| `temas.txt`, `temas_historico.txt` | job (consome a fila), `--abastecer-temas` |
-| `out/` (episódios, `job.log`) | pipeline, `--verificar`, cron |
-| `musica/` (faixas, sidecars, `.catalogo.json`) | biblioteca automática |
-| `.env`, `chaves` | você |
-
-`scripts/job_diario.sh` é a fila PT antiga. Usa o código do checkout onde está
-e roda dentro de `DRAMAMUSE_DADOS` (sem a variável, o próprio checkout). Não é
-o cron das 20:30: esse é `/root/hermes-work/dramamuse-job-2030-en.sh`.
-`/projetos/dramaMuse` continua sendo o checkout de desenvolvimento.
-
-## Migração (uma vez, na VPS)
-
-Com os dois PRs no `main`, fora da janela do job (20h20-21h10 BRT):
+Em um clone próprio, execute:
 
 ```sh
-pgrep -f dramamuse-job-2030-en.sh || echo "job das 20:30 parado"
-
-# 1. dados compartilhados (cópia: o checkout antigo fica intacto para rollback)
-mkdir -p /projetos/dramaMuse-dados
-cd /projetos/dramaMuse
-cp -a .env chaves temas.txt temas_historico.txt musica out /projetos/dramaMuse-dados/
-# o publicar exige perfil e ID de cada canal: acrescente ao .env de dados
-# DRAMAMUSE_PERFIL, BUFFER_CHANNEL_YOUTUBE, BUFFER_CHANNEL_INSTAGRAM,
-# BUFFER_CHANNEL_TIKTOK (e BUFFER_ORG se a conta tiver mais de uma org)
-
-# 2. checkout de produção, venv e pytest
-git clone https://github.com/marcoscoelhov/dramaMuse.git /projetos/dramaMuse-prod
-/projetos/dramaMuse-prod/scripts/deploy.sh
-
-# 3. produção enxerga os dados: deve imprimir REPROVADO (33s < 38s), código 1
-cd /projetos/dramaMuse-dados
-/projetos/dramaMuse-prod/.venv/bin/dramamuse --verificar out/a-baba-atendeu-o-interfone-as-3-da-manha-e-ouviu-a
-
-# 4. nao edite o crontab. O slot 30 23 UTC (20:30 BRT) ja roda
-# /root/hermes-work/dramamuse-job-2030-en.sh
-# Nao aponte esse horario para temas.txt.
+uv lock --check
+uv sync --frozen --extra test
+.venv/bin/dramamuse --help
+.venv/bin/python -m pytest -q
 ```
 
-Depois disso a fila é `/projetos/dramaMuse-dados/temas.txt`, o log é
-`/projetos/dramaMuse-dados/out/job.log` e os previews da tailnet apontam
-`--directory` para `/projetos/dramaMuse-dados/out/<slug>`. O `temas.txt` e o
-`out/` do checkout de desenvolvimento deixam de ser usados pelo job.
+`uv lock --check` recusa um manifesto incompatível com o lockfile. `uv sync --frozen` instala as versões e hashes registrados sem regenerar o lockfile. A primeira instalação baixa os pacotes. Depois, `uv sync --offline --frozen --extra test` usa o cache. A suíte não depende de serviços externos. A CI desliga a rede com `unshare --net` durante os testes, inclusive regressões negativas de deploy e publicação.
 
-Não restaure um crontab antigo por cima de `/root/hermes-work/dramamuse-job-2030-en.sh`.
+## Preparar uma atualização
 
-## Deploys seguintes
+Execute `scripts/deploy.sh` somente com autorização operacional e fora da janela 20h20–21h10 BRT. Merge não autoriza deploy, instalação de wrapper, cron, publicação, APIs pagas, ou alterações de serviço.
 
-Depois de cada merge no `main`:
+O padrão continua `/projetos/dramaMuse-prod`, com dados fora do checkout em `/projetos/dramaMuse-dados`. O script mantém o lock `/tmp/dramamuse.lock` compartilhado com os jobs. Se o lock estiver ocupado, sai com código 1 antes de clonar. Checkout ativo sujo também é recusado antes da instalação. Isso inclui alterações locais em `src/dramamuse/llm.py`. Preserve essas alterações e reconcilie a configuração com autorização antes de tentar novamente. O script nunca executa reset ou sobrescreve o arquivo operacional.
 
 ```sh
-/projetos/dramaMuse-prod/scripts/deploy.sh
+DRAMAMUSE_UV=/caminho/para/uv scripts/deploy.sh
 ```
 
-Sem commit novo, não faz nada. Com commit novo, troca de versão, instala e
-roda o pytest; se falhar, volta para o commit anterior e sai com código 1.
-Recusa rodar enquanto o job diário roda, e o job espera até 15 min por um
-deploy em andamento (lock em `/tmp/dramamuse.lock`).
+O script clona `origin/main` em uma pasta nova de `/projetos/dramaMuse-prod.releases`, instala uma venv própria, roda toda a suíte, e confere `dramamuse --help`. Falha de instalação ou healthcheck remove somente a candidata e mantém código, venv, configuração e link ativo anteriores. O healthcheck roda antes de conectar configuração operacional à candidata.
+
+Na primeira atualização de um checkout limpo, o script retém a pasta original em `previous-*` e substitui o caminho ativo por um link. Em atualizações seguintes, troca o link com `mv -T`. `.env` e `chaves` continuam na release anterior e a nova release recebe links para esses caminhos, sem ler seus valores. Não descarte releases anteriores enquanto contiverem configuração ou forem destino desses links. Dados, cron e wrapper vivo não são migrados pelo script.
+
+HUP, INT e TERM antes da troca final mantêm ou restauram a release anterior; depois da troca retêm a candidata instalada, inclusive se o sinal chega antes de qualquer próximo comando. O exit 130 indica interrupção, não que a release anterior ainda esteja ativa: confira o destino do link e a CLI antes de decidir outro passo.
+
+SIGKILL e queda de energia não executam cleanup. Na primeira conversão de pasta para link, existe um intervalo entre o rename da pasta para `previous-*` e a ativação do link. Uma interrupção não tratável nesse intervalo exige recuperar manualmente a pasta retida sob o mesmo lock, depois de conferir os caminhos. Não execute deploy de novo sobre um caminho ausente sem essa inspeção. A conversão inicial não oferece disponibilidade contínua nem recuperação automática de crash. Atualizações entre links mantêm o link anterior ou novo através do rename atômico; ambos apontam para releases retidas. Não há garantia de durabilidade contra queda de energia.
+
+Sem mudança em `origin/main` e com CLI instalada, imprime `already active` e sai com código 0. O código 0 de deploy comprova instalação e healthcheck. Não comprova geração paga, qualidade editorial, publicação ou execução do cron.
+
+## Restaurar uma release anterior
+
+Com autorização, confirme que o caminho impresso como `previous release retained` é uma release íntegra com venv disponível. Pare se o checkout ativo estiver sujo. Mantenha o mesmo lock durante a troca. Use o caminho absoluto da release retida:
+
+```sh
+flock -n /tmp/dramamuse.lock sh -eu -c '
+  test -x "$1/.venv/bin/dramamuse"
+  test -z "$(git -C "$2" status --porcelain)"
+  ln -s "$1" "$2.rollback"
+  mv -Tf "$2.rollback" "$2"
+' sh /caminho/da/release/anterior /projetos/dramaMuse-prod
+```
+
+Essa troca restaura código e venv juntos. Não altera dados externos, cron, serviços ou configuração. Releases já instaladas também dependem de configuração existente. Não apague a pasta anterior como parte do rollback.
+
+## Configurar fixtures
+
+| Variável | Padrão | Contrato |
+|---|---|---|
+| `DRAMAMUSE_PROD` | `/projetos/dramaMuse-prod` | Caminho absoluto ativo |
+| `DRAMAMUSE_REPO` | URL GitHub do repo | Remoto com branch `main` |
+| `DRAMAMUSE_DEPLOY_LOCK` | `/tmp/dramamuse.lock` | Arquivo de lock próprio em fixtures |
+| `DRAMAMUSE_UV` | `uv` | Executável para instalação congelada |
+| `DRAMAMUSE_INSTALLER` | não definido | Executável recebe a pasta candidata como primeiro argumento |
+| `DRAMAMUSE_HEALTHCHECK` | não definido | Executável recebe a pasta candidata como primeiro argumento |
+
+Os dois hooks substituem gates reais para injetar falhas em fixtures. Não os defina em um deploy operacional. Um sucesso com hooks demonstra transação, não instalação Python real. `tests/test_deploy.py` executa o shell real contra remotos Git locais e usa lock próprio.
+
+## Conferir a referência do wrapper
+
+O cron das 20:30 BRT usa `/root/hermes-work/dramamuse-job-2030-en.sh`. A referência executável versionada é `scripts/dramamuse-job-2030-en.sh`. Ela somente gera e verifica. Não publica e não instala por deploy. `scripts/job_diario.sh` é a fila PT antiga e não deve substituir esse slot.
+
+`tests/test_wrapper_2030.py` e `tests/test_cron_2030.py` verificam o wrapper em fixtures. A comparação da referência com a cópia viva exige leitura autorizada. A instalação manual da referência exige autorização separada, backup e rollback para o mesmo caminho, com modo 755. Não altere o crontab nem execute o wrapper para testar em dados reais.
