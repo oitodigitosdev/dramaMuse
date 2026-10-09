@@ -1,0 +1,28 @@
+name: Offline regressions
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install system media tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install pinned environment tool
+        run: python -m pip install uv==0.12.24
+      - name: Check and install frozen dependencies
+        run: uv lock --check && uv sync --frozen --extra test
+      - name: Check real CLI and executable wrapper
+        run: |
+          .venv/bin/dramamuse --help
+          test -x scripts/dramamuse-job-2030-en.sh
+          sh -n scripts/dramamuse-job-2030-en.sh scripts/deploy.sh
+      - name: Run all regressions without a network interface
+        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q

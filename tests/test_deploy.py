@@ -1,0 +1,136 @@
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'deploy.sh'
+
+
+def git(path, *args):
+    return subprocess.check_output(['git', '-C', str(path), *args], text=True).strip()
+
+
+@pytest.fixture
+def deployment(tmp_path):
+    source = tmp_path / 'source'
+    source.mkdir()
+    git(source, 'init', '-b', 'main')
+    git(source, 'config', 'user.email', 'fixture@example.invalid')
+    git(source, 'config', 'user.name', 'fixture')
+    (source / 'src').mkdir()
+    (source / 'src' / 'llm.py').write_text('original\n')
+    (source / '.gitignore').write_text('.venv/\n.env\nchaves\n')
+    (source / 'uv.lock').write_text('fixture lock\n')
+    git(source, 'add', '.')
+    git(source, 'commit', '-m', 'first')
+    prod = tmp_path / 'active'
+    subprocess.run(['git', 'clone', str(source), str(prod)], check=True, capture_output=True)
+    old = git(prod, 'rev-parse', 'HEAD')
+    (prod / '.env').write_text('fixture config, no secret\n')
+    (prod / 'chaves').mkdir()
+    (prod / 'chaves' / 'fixture').write_text('configuration\n')
+    (source / 'version').write_text('new\n')
+    git(source, 'add', '.')
+    git(source, 'commit', '-m', 'second')
+    target = git(source, 'rev-parse', 'HEAD')
+    install = tmp_path / 'install'
+    install.write_text('#!/bin/sh\nset -eu\n[ "${FAIL_INSTALL:-0}" = 0 ] || exit 37\nmkdir -p "$1/.venv/bin"\nprintf "#!/bin/sh\\nexit 0\\n" > "$1/.venv/bin/dramamuse"\nchmod +x "$1/.venv/bin/dramamuse"\n')
+    install.chmod(0o755)
+    health = tmp_path / 'health'
+    health.write_text('#!/bin/sh\nset -eu\n[ -x "$1/.venv/bin/dramamuse" ]\n[ "${FAIL_HEALTH:-0}" = 0 ] || exit 43\n')
+    health.chmod(0o755)
+    env = dict(os.environ, DRAMAMUSE_PROD=str(prod), DRAMAMUSE_REPO=str(source),
+               DRAMAMUSE_DEPLOY_LOCK=str(tmp_path / 'lock'),
+               DRAMAMUSE_INSTALLER=str(install), DRAMAMUSE_HEALTHCHECK=str(health))
+    return prod, source, old, target, env
+
+
+def run(env, *args):
+    return subprocess.run(['sh', str(SCRIPT), *args], env=env, text=True, capture_output=True)
+
+
+def test_clean_checkout_switch_preserves_configuration_and_previous_release(deployment):
+    prod, source, old, target, env = deployment
+    result = run(env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+    assert (prod / '.env').read_text() == 'fixture config, no secret\n'
+    assert (prod / 'chaves' / 'fixture').read_text() == 'configuration\n'
+    previous = next((prod.parent / 'active.releases').glob('previous-*'))
+    assert git(previous, 'rev-parse', 'HEAD') == old
+    assert run(env).returncode == 0
+    assert len(list((prod.parent / 'active.releases').glob('release-*'))) == 1
+
+
+@pytest.mark.parametrize('failure', ['FAIL_INSTALL', 'FAIL_HEALTH'])
+def test_failed_candidate_leaves_checkout_and_environment_untouched(deployment, failure):
+    prod, source, old, target, env = deployment
+    (prod / '.venv').mkdir()
+    (prod / '.venv' / 'original').write_text('old environment\n')
+    result = run(dict(env, **{failure: '1'}))
+    assert result.returncode != 0
+    assert not prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert (prod / '.venv' / 'original').read_text() == 'old environment\n'
+    assert (prod / '.env').read_text() == 'fixture config, no secret\n'
+
+
+def test_dirty_llm_is_refused_without_losing_edit(deployment):
+    prod, source, old, target, env = deployment
+    (prod / 'src' / 'llm.py').write_text('operational edit\n')
+    result = run(env)
+    assert result.returncode != 0
+    assert 'dirty' in result.stderr.lower()
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert (prod / 'src' / 'llm.py').read_text() == 'operational edit\n'
+
+
+def test_failed_healthcheck_after_release_switch_keeps_active_release(deployment):
+    prod, source, old, target, env = deployment
+    assert run(env).returncode == 0
+    active = prod.resolve()
+    (source / 'version').write_text('third\n')
+    git(source, 'commit', '-am', 'third')
+    result = run(dict(env, FAIL_HEALTH='1'))
+    assert result.returncode != 0
+    assert prod.resolve() == active
+    assert git(prod, 'rev-parse', 'HEAD') == target
+
+
+def test_lock_contention_refuses_before_clone(deployment):
+    prod, source, old, target, env = deployment
+    with open(env['DRAMAMUSE_DEPLOY_LOCK'], 'w') as lock:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = run(env)
+    assert result.returncode != 0
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert not (prod.parent / 'active.releases').exists()
+
+
+@pytest.mark.parametrize("existing_release", [False, True])
+@pytest.mark.parametrize("boundary", ["before", "after"])
+def test_term_at_link_replacement_retains_usable_active_release(deployment, tmp_path, existing_release, boundary):
+    prod, source, old, target, env = deployment
+    if existing_release:
+        assert run(env).returncode == 0
+        old = target
+        (source / "version").write_text("third\n")
+        git(source, "commit", "-am", "third")
+        target = git(source, "rev-parse", "HEAD")
+    wrappers = tmp_path / "bin"
+    wrappers.mkdir()
+    wrapper = wrappers / "mv"
+    action = '/usr/bin/mv "$@"; kill -TERM "$PPID"; exit 0' if boundary == "after" else 'kill -TERM "$PPID"; exit 47'
+    wrapper.write_text('#!/bin/sh\ncase "$1" in -Tf) ' + action + ';; esac\nexec /usr/bin/mv "$@"\n')
+    wrapper.chmod(0o755)
+    result = run(dict(env, PATH=str(wrappers) + ":" + env["PATH"]))
+    assert result.returncode == 130, result.stderr + result.stdout
+    assert prod.exists(), "active link must not dangle after cleanup"
+    assert git(prod, "rev-parse", "HEAD") == (target if boundary == "after" else old)
+    assert (prod / ".env").read_text() == "fixture config, no secret\n"
+    assert (prod / "chaves" / "fixture").read_text() == "configuration\n"
+    if boundary == "after" or existing_release:
+        assert subprocess.run([str(prod / ".venv/bin/dramamuse"), "--help"]).returncode == 0

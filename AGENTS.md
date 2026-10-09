@@ -7,9 +7,9 @@ Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (proto
 ## O que é
 
 CLI em Python (`dramamuse`) que gera shorts de terror 9:16 (roteiro LLM → voz → imagens MiniMax →
-legenda karaokê → trilha → render ffmpeg → `--verificar` → Buffer). Produção roda na VPS por cron,
-1 episódio por dia em PT (38–42s). Em andamento: conversão para canal em inglês de terror com folclore
-brasileiro (perfil `en_folclore`, spec em `docs/spec-ingles-folclore.md`).
+legenda karaokê → trilha → render ffmpeg → `--verificar` → Buffer). O cron EN das 20:30 BRT somente gera e verifica. Publicação exige autorização separada.
+O perfil `en_folclore` tem a spec em `docs/spec-ingles-folclore.md`. A implantação vigente
+não é inferida do estado deste checkout.
 
 ## Mapa do repo
 
@@ -21,7 +21,7 @@ brasileiro (perfil `en_folclore`, spec em `docs/spec-ingles-folclore.md`).
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
 | `src/dramamuse/pipeline.py`, `llm.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline |
 | `scripts/job_diario.sh` | fila PT antiga (`temas.txt`); não é o cron vivo |
-| `scripts/deploy.sh` | leva o checkout de produção para `origin/main` só com pytest verde; rollback automático |
+| `scripts/deploy.sh` | prepara release e venv isoladas, recusa checkout sujo, mantém versão anterior em falhas |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
 | `docs/HANDOFF.md` | estado atual, decisões do Jarvis, próximos passos, runbooks, riscos, perguntas |
 | `docs/spec-ingles-folclore.md` | spec do canal EN (cópia versionada; a original muda fora do repo) |
@@ -97,3 +97,7 @@ Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projet
 Fim: registre em `segundo-cerebro/diario/AAAA-MM-DD.md` e atualize o projeto/decisões lá (commit
 `[hermes] ...`, nunca segredo, nunca force-push). Se o estado técnico mudou, atualize `docs/HANDOFF.md`
 numa branch `docs/handoff` e abra/atualize o PR (sem merge).
+
+## Instalação e regressões offline
+
+Use `uv lock --check` e `uv sync --frozen --extra test` em venv própria. FFmpeg e ffprobe são dependências de sistema. A CI desliga a rede durante toda a suíte. Os testes de deploy usam remoto Git e lock próprios, nunca o lock operacional. Consulte `DEPLOY.md` para transação, configuração preservada e rollback. Merge não instala código, wrapper ou cron.
