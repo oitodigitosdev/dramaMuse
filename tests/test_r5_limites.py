@@ -312,3 +312,89 @@ def test_minimax_bytes_invalidos_preservam_imagem_anterior(monkeypatch, tmp_path
         minimax._gerar_minimax("prompt", str(destino), "https://fixture.invalid", "m", "fake")
     assert destino.read_bytes() == b"previous approved bytes"
     assert list(tmp_path.iterdir()) == [destino]
+
+
+def test_candidatos_conta_tres_tentativas_e_redige_erro(monkeypatch, tmp_path):
+    from dramamuse import temas
+    import requests
+    segredo = "fixture-candidate-secret"
+    monkeypatch.setenv("META_API_KEY", segredo)
+    monkeypatch.setenv("DRAMAMUSE_OPERATION_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DRAMAMUSE_MAX_REQUESTS", "3")
+    chamadas = []
+    def post(*args, **kwargs):
+        chamadas.append(1)
+        raise requests.ConnectionError("url ?key=" + segredo)
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(RuntimeError) as erro:
+        temas.gerar_candidatos(3, [])
+    assert segredo not in str(erro.value)
+    assert len(chamadas) == 3
+    journal = next(tmp_path.glob(".budgets/*/run.json"))
+    dados = json.loads(journal.read_text())
+    assert dados["reservas"] == {"llm_temas": 3}
+    assert dados["concluido"] is False
+    from dramamuse.custo import OrcamentoEsgotado
+    with pytest.raises(OrcamentoEsgotado):
+        temas.gerar_candidatos(3, [])
+    assert len(chamadas) == 3
+
+
+def test_abastecer_exaustao_nao_grava_fila_e_inclui_jev_no_mesmo_run(monkeypatch, tmp_path):
+    from dramamuse import temas
+    from dramamuse.custo import OrcamentoEsgotado
+    import requests
+    monkeypatch.setenv("META_API_KEY", "fixture")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
+    monkeypatch.setenv("DRAMAMUSE_MAX_REQUESTS", "1")
+    monkeypatch.delenv("DRAMAMUSE_EN_DRY", raising=False)
+    chamadas = []
+    class Resposta:
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps({"temas": [
+                "O vigia encontrou uma porta no corredor vazio que desaparecia toda vez que ele piscava"]})}}]}
+    def post(*args, **kwargs):
+        chamadas.append(args[0])
+        return Resposta()
+    monkeypatch.setattr(requests, "post", post)
+    fila = tmp_path / "temas.txt"
+    with pytest.raises(OrcamentoEsgotado):
+        temas.abastecer(1, str(fila), str(tmp_path / "historico.txt"))
+    assert len(chamadas) == 1
+    assert not fila.exists()
+    journal = next(tmp_path.glob(".budgets/*/run.json"))
+    assert json.loads(journal.read_text())["reservas"] == {"llm_temas": 1}
+
+
+def test_candidatos_sem_chave_nao_cria_registro(monkeypatch, tmp_path):
+    from dramamuse import temas
+    monkeypatch.setenv("DRAMAMUSE_OPERATION_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("META_API_KEY", raising=False)
+    monkeypatch.delenv("MUSE", raising=False)
+    chamadas = []
+    monkeypatch.setattr(temas.requests, "post", lambda *a, **k: chamadas.append(1))
+    with pytest.raises(RuntimeError, match="META_API_KEY ausente"):
+        temas.gerar_candidatos(3, [])
+    assert chamadas == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_timeout_mata_filho_do_ffmpeg(monkeypatch, tmp_path):
+    from dramamuse import render
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    pidfile = tmp_path / "child.pid"
+    ffmpeg = bindir / "ffmpeg"
+    ffmpeg.write_text(f'#!/bin/sh\nsleep 30 &\necho $! > "{pidfile}"\nwait\n')
+    ffmpeg.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("DRAMAMUSE_RENDER_TIMEOUT_S", "0.2")
+    with pytest.raises(TimeoutError):
+        render.montar(["image.png"], "audio.mp3", "subs.ass",
+                      str(tmp_path / "short.mp4"), [1])
+    filho = int(pidfile.read_text())
+    status = Path(f"/proc/{filho}/status")
+    assert not status.exists() or "State:\tZ" in status.read_text()
+    assert not list(tmp_path.glob("short.mp4*"))

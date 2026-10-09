@@ -133,6 +133,17 @@ def execucao(destino, limite=None):
             _ATUAL.reset(token)
 
 
+@contextlib.contextmanager
+def operacao(destino, dry_run=False):
+    limite_requests()
+    if dry_run or _ATUAL.get() is not None:
+        yield _ATUAL.get()
+        return
+    with execucao(destino) as dono:
+        yield dono
+        concluir()
+
+
 def reservar(servico: str):
     dono = _ATUAL.get()
     if dono is not None:
