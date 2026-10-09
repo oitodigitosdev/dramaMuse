@@ -1,0 +1,185 @@
+"""Observed MP4 samples, separate from unmeasured editorial judgments."""
+from __future__ import annotations
+
+import csv
+import io
+import math
+import os
+import re
+import shutil
+import subprocess
+import unicodedata
+from dataclasses import asdict, dataclass
+
+from PIL import Image, ImageChops, ImageStat
+
+from .contrato import Checagem
+
+
+@dataclass(frozen=True)
+class PoliticaAV:
+    versao: str = "av-amostras-v1"
+    texto_obrigatorio: bool = True
+    movimento_obrigatorio: bool = False
+    alinhamento_obrigatorio: bool = False
+    semantica_obrigatoria: bool = False
+    revisao_integral_obrigatoria: bool = False
+    altura_glifo_min_relativa: float = 0.02
+    mudanca_pixel_min: float = 1.0
+
+    def __post_init__(self):
+        if not 0 < self.altura_glifo_min_relativa < 1 or not 0 < self.mudanca_pixel_min < 255:
+            raise ValueError("limites de observacao invalidos")
+
+
+def _tokens(texto: str) -> list[str]:
+    normal = unicodedata.normalize("NFKD", texto.casefold())
+    normal = "".join(c for c in normal if not unicodedata.combining(c))
+    return re.findall(r"[^\W_]+", normal)
+
+
+def _quadro(mp4: str, tempo: float) -> Image.Image:
+    resultado = subprocess.run(
+        ["ffmpeg", "-v", "error", "-threads", "1", "-ss", f"{tempo:.4f}",
+         "-i", mp4, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+        capture_output=True, check=True, timeout=30)
+    with Image.open(io.BytesIO(resultado.stdout)) as imagem:
+        return imagem.convert("RGB")
+
+
+def _ocr(imagem: Image.Image) -> list[dict]:
+    executavel = shutil.which(os.getenv("DRAMAMUSE_TESSERACT", "tesseract"))
+    if not executavel:
+        raise FileNotFoundError("tesseract indisponivel")
+    buffer = io.BytesIO()
+    imagem.save(buffer, format="PNG")
+    resultado = subprocess.run(
+        [executavel, "stdin", "stdout", "-l", "eng", "--psm", "6", "tsv"],
+        input=buffer.getvalue(), capture_output=True, check=True, timeout=30)
+    linhas = csv.DictReader(io.StringIO(resultado.stdout.decode()), delimiter="\t")
+    return [dict(texto=l["text"], altura=int(l["height"]),
+                 linha=(l["block_num"], l["par_num"], l["line_num"]))
+            for l in linhas if l.get("level") == "5" and _tokens(l.get("text", ""))]
+
+
+def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
+           politica: PoliticaAV) -> dict:
+    quadro = _quadro(mp4, tempo)
+    largura, altura = quadro.size
+    recorte = quadro.crop((0, 0 if gancho else int(altura * 0.60),
+                           largura, int(altura * 0.55) if gancho else altura))
+    palavras = _ocr(recorte)
+    visto = [t for palavra in palavras for t in _tokens(palavra["texto"])]
+    alvo = _tokens(esperado)
+    inicio = next((i for i in range(len(visto) - len(alvo) + 1)
+                   if visto[i:i + len(alvo)] == alvo), None) if alvo else None
+    presente = inicio is not None
+    # OCR words can contain punctuation, so match glyphs through their token spans.
+    indices = []
+    pos = 0
+    for i, palavra in enumerate(palavras):
+        fim = pos + len(_tokens(palavra["texto"]))
+        if presente and pos < inicio + len(alvo) and fim > inicio:
+            indices.append(i)
+        pos = fim
+    observadas = [palavras[i] for i in indices]
+    altura_min = min((p["altura"] for p in observadas), default=0)
+    linhas = len({p["linha"] for p in observadas})
+    legivel = presente and altura_min / altura >= politica.altura_glifo_min_relativa
+    if not gancho:
+        legivel = legivel and linhas <= 2
+    return {"tempo_s": tempo, "esperado": esperado,
+            "texto_ocr": " ".join(p["texto"] for p in palavras),
+            "texto_presente": presente, "altura_glifo_min_px": altura_min,
+            "altura_quadro_px": altura, "linhas": linhas, "legibilidade_geometrica": legivel}
+
+
+def medir(pasta: str, roteiro: dict, manifesto: dict,
+          eventos: list[tuple[float, float, str]],
+          politica: PoliticaAV = PoliticaAV()) -> tuple[list[Checagem], dict]:
+    mp4 = os.path.join(pasta, "short.mp4")
+    checagens: list[Checagem] = []
+    detalhes = {"politica": politica.versao, "parametros_politica": asdict(politica), "metodo_texto": "tesseract-MP4-amostras",
+                "amostras_texto": [], "amostras_movimento": [],
+                "limites": ["OCR em amostras, nao revisao audiovisual integral",
+                             "altura de glifo nao mede compreensao nem contraste integral",
+                             "mudanca de pixels nao comprova movimento estetico ou semantica",
+                             "nao mede palavras faladas nem alinhamento audio-legenda"]}
+    pedidos = [(float(ini + fim) / 2, texto, False)
+               for ini, fim, texto in eventos if math.isfinite(ini) and math.isfinite(fim) and fim > ini >= 0]
+    gancho = (roteiro.get("gancho_tela") or {}).get("texto", "")
+    if gancho:
+        # The first decoded frame is the only point whose start is guaranteed.
+        pedidos.append((0.0, gancho, True))
+    amostras = detalhes["amostras_texto"]
+    erros = []
+    for tempo, texto, eh_gancho in pedidos:
+        try:
+            amostra = _texto(mp4, tempo, texto, eh_gancho, politica)
+            amostra["tipo"] = "gancho" if eh_gancho else "legenda"
+            amostras.append(amostra)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as erro:
+            erros.append(type(erro).__name__)
+    if erros or not pedidos:
+        estado = "NOT_MEASURED"
+        valor = f"{len(amostras)}/{len(pedidos)} amostras; erros=" + (",".join(erros) or "sem eventos")
+        for nome in ("texto_no_mp4", "legibilidade_amostrada"):
+            checagens.append(Checagem(nome, False, valor, "todas as amostras medidas",
+                                      estado=estado, obrigatoria=politica.texto_obrigatorio))
+    else:
+        presentes = sum(a["texto_presente"] for a in amostras)
+        legiveis = sum(a["legibilidade_geometrica"] for a in amostras)
+        checagens += [
+            Checagem("texto_no_mp4", presentes == len(pedidos),
+                     f"{presentes}/{len(pedidos)} textos exatos em amostras",
+                     "texto esperado presente em cada amostra", obrigatoria=politica.texto_obrigatorio),
+            Checagem("legibilidade_amostrada", legiveis == len(pedidos),
+                     f"{legiveis}/{len(pedidos)} amostras com glifos e linhas conformes",
+                     f"glifos >= {politica.altura_glifo_min_relativa:g} da altura; legenda <=2 linhas",
+                     obrigatoria=politica.texto_obrigatorio)]
+    inicio = 0.0
+    tomadas = manifesto.get("tomadas") or []
+    erros_mov = []
+    for tomada in tomadas:
+        try:
+            duracao = float(tomada["duracao_s"])
+            if not math.isfinite(duracao) or duracao <= 0:
+                raise ValueError("duracao invalida")
+            tempos = [inicio + duracao * frac for frac in (0.2, 0.5, 0.8)]
+            quadros = []
+            for tempo in tempos:
+                imagem = _quadro(mp4, tempo).convert("L")
+                w, h = imagem.size
+                quadros.append(imagem.crop((int(w * .1), int(h * .35),
+                                            int(w * .9), int(h * .65))).resize((160, 96)))
+            mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
+                        for a, b in zip(quadros, quadros[1:])]
+            detalhes["amostras_movimento"].append({"inicio_s": inicio,
+                "tempos_s": tempos, "mudanca_pixel_media": mudancas,
+                "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas)})
+            inicio += duracao
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
+            erros_mov.append(type(erro).__name__)
+    medidas = detalhes["amostras_movimento"]
+    if erros_mov or not tomadas:
+        checagens.append(Checagem("movimento_no_mp4", False,
+            f"{len(medidas)}/{len(tomadas)} tomadas; erros=" + (",".join(erros_mov) or "sem tomadas"),
+            "mudanca de pixels no interior de cada tomada", estado="NOT_MEASURED",
+            obrigatoria=politica.movimento_obrigatorio))
+    else:
+        movem = sum(m["movimento_observado"] for m in medidas)
+        checagens.append(Checagem("movimento_no_mp4", movem == len(tomadas),
+            f"{movem}/{len(tomadas)} tomadas com mudanca de pixels >= {politica.mudanca_pixel_min:g}",
+            "mudanca medida em ambas as comparacoes interiores", obrigatoria=politica.movimento_obrigatorio))
+    sentencas = (roteiro.get("narracao") or {}).get("sentencas") or []
+    origens = sorted({str(s.get("origem_tempos", "unknown")) for s in sentencas})
+    detalhes["origens_tempos"] = origens or ["unknown"]
+    detalhes["alinhamento"] = "timings do provedor ou estimativas nao medem alinhamento no MP4"
+    for nome, obrigatoria in (
+            ("alinhamento_audio_legenda", politica.alinhamento_obrigatorio),
+            ("relacao_imagem_fala", politica.semantica_obrigatoria),
+            ("revisao_audiovisual_integral", politica.revisao_integral_obrigatoria)):
+        checagens.append(Checagem(nome, False, "nenhum avaliador medido e calibrado disponivel",
+                                  "evidencia automatica vinculada ao MP4 e politica",
+                                  estado="NOT_MEASURED", obrigatoria=obrigatoria))
+    return checagens, detalhes
