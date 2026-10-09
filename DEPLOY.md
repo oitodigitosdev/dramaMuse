@@ -29,6 +29,10 @@ O script clona `origin/main` em uma pasta nova de `/projetos/dramaMuse-prod.rele
 
 Na primeira atualização de um checkout limpo, o script retém a pasta original em `previous-*` e substitui o caminho ativo por um link. Em atualizações seguintes, troca o link com `mv -T`. `.env` e `chaves` continuam na release anterior e a nova release recebe links para esses caminhos, sem ler seus valores. Não descarte releases anteriores enquanto contiverem configuração ou forem destino desses links. Dados, cron e wrapper vivo não são migrados pelo script.
 
+HUP, INT e TERM antes da troca final mantêm ou restauram a release anterior; depois da troca retêm a candidata instalada, inclusive se o sinal chega antes de qualquer próximo comando. O exit 130 indica interrupção, não que a release anterior ainda esteja ativa: confira o destino do link e a CLI antes de decidir outro passo.
+
+SIGKILL e queda de energia não executam cleanup. Na primeira conversão de pasta para link, existe um intervalo entre o rename da pasta para `previous-*` e a ativação do link. Uma interrupção não tratável nesse intervalo exige recuperar manualmente a pasta retida sob o mesmo lock, depois de conferir os caminhos. Não execute deploy de novo sobre um caminho ausente sem essa inspeção. A conversão inicial não oferece disponibilidade contínua nem recuperação automática de crash. Atualizações entre links mantêm o link anterior ou novo através do rename atômico; ambos apontam para releases retidas. Não há garantia de durabilidade contra queda de energia.
+
 Sem mudança em `origin/main` e com CLI instalada, imprime `already active` e sai com código 0. O código 0 de deploy comprova instalação e healthcheck. Não comprova geração paga, qualidade editorial, publicação ou execução do cron.
 
 ## Restaurar uma release anterior

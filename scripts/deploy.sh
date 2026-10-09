@@ -26,15 +26,18 @@ mkdir -p "$RELEASES"
 CANDIDATE=$(mktemp -d "$RELEASES/release-XXXXXXXX")
 LINK="$PROD.next.$$"
 BACKUP=
-SWITCHED=0
 cleanup() {
     code=$?
     trap - EXIT HUP INT TERM
     rm -f "$LINK"
-    if [ "$SWITCHED" -eq 0 ] && [ -n "$BACKUP" ] && [ ! -e "$PROD" ] && [ ! -L "$PROD" ]; then
+    ACTIVE=0
+    if [ -L "$PROD" ] && [ "$(readlink "$PROD")" = "$CANDIDATE" ]; then
+        ACTIVE=1
+    fi
+    if [ "$ACTIVE" -eq 0 ] && [ -n "$BACKUP" ] && [ ! -e "$PROD" ] && [ ! -L "$PROD" ]; then
         mv "$BACKUP" "$PROD"
     fi
-    if [ "$SWITCHED" -eq 0 ]; then
+    if [ "$ACTIVE" -eq 0 ]; then
         rm -rf "$CANDIDATE"
     fi
     exit "$code"
@@ -80,6 +83,5 @@ if [ -n "$OLD" ]; then
 fi
 ln -s "$CANDIDATE" "$LINK"
 mv -Tf "$LINK" "$PROD"
-SWITCHED=1
 printf 'active %s at %s\n' "$TARGET" "$CANDIDATE"
 [ -z "$OLD" ] || printf 'previous release retained at %s\n' "$OLD"
