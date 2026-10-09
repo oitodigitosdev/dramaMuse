@@ -98,11 +98,18 @@ def invalidate(pasta, state="rejected"):
     return attempt
 
 
+def verifier_policy():
+    root = Path(__file__).parent
+    names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py", "audiovisual.py")
+    return {name: sha(root / name) if (root / name).is_file() else None for name in names}
+
+
 def snapshot(pasta):
     pasta = Path(pasta)
     files = inventory(pasta)
     ct = contract(pasta)
-    identity = {"inventory": files, "contract": ct, "policy": POLICY}
+    identity = {"inventory": files, "contract": ct, "policy": POLICY,
+                "verifier_policy": verifier_policy()}
     bundle_id = digest(identity)
     root = pasta.parent / ".bundles"
     root.mkdir(exist_ok=True)
@@ -124,7 +131,9 @@ def verified(pasta):
                 receipt.get("state") != "approved" or receipt.get("policy") != POLICY or
                 not isinstance(receipt.get("attempt"), str) or not receipt["attempt"]):
             raise ValueError("missing current approval")
-        identity = {k: receipt[k] for k in ("inventory", "contract", "policy")}
+        identity = {k: receipt[k] for k in ("inventory", "contract", "policy", "verifier_policy")}
+        if receipt["verifier_policy"] != verifier_policy():
+            raise ValueError("effective verifier policy changed")
         if digest(identity) != receipt["bundle_id"]:
             raise ValueError("receipt identity corrupted")
         if (receipt.get("short_sha256") != receipt["inventory"].get("short.mp4") or

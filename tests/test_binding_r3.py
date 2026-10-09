@@ -330,3 +330,11 @@ def test_generation_cannot_replace_slot_during_publication(tmp_path, monkeypatch
     assert "reconciliation before replacement" in generation_results.get(timeout=1)
     assert (pasta / "short.mp4").read_bytes() == b"video"
     assert json.loads((pasta / "publicacao.json").read_text())["posts"]["youtube"]["id"] == "post-1"
+
+
+def test_verifier_policy_change_invalidates_approval(tmp_path, monkeypatch):
+    from dramamuse import artifacts
+    pasta = approve(tmp_path, monkeypatch)
+    monkeypatch.setattr(artifacts, "verifier_policy", lambda: {"verificar.py": "updated-policy"})
+    with pytest.raises(RuntimeError, match="policy changed"):
+        publicar.exigir_verificacao(str(pasta))
