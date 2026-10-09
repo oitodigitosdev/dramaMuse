@@ -304,6 +304,42 @@ def _post_result(post, channel):
             "estado_editorial": editorial}
 
 
+def _validate_active_binding(pasta, journal, services, receipt):
+    from . import artifacts
+    _perfil_da_publicacao(pasta, services)
+    token = os.environ.get("BUFFER_API_KEY")
+    ids = {s: os.environ.get("BUFFER_CHANNEL_" + s.upper()) for s in services}
+    if not token or not all(ids.values()):
+        raise RuntimeError("explicit Buffer token and exact destination IDs required")
+    if journal.data:
+        intention = journal.operation["intencao"]
+        if intention.get("legacy"):
+            raise RuntimeError("publicacao incerto: legacy exige prova causal")
+        if (intention["bundle_id"] != receipt["bundle_id"] or
+                intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json")) or
+                intention["short_sha256"] != receipt["short_sha256"] or
+                intention["perfil"] != receipt["perfil"] or
+                any(intention["destinations"].get(s) != ids[s] for s in services) or
+                (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"])):
+            raise RuntimeError("intencao de publicacao mudou; historico preservado")
+    return token, ids
+
+
+def _observed_intention(post, channel, wire, conclusive=False):
+    result = _post_result(post, channel)
+    status = post.get("status")
+    if status == "draft":
+        matches = bool(wire.get("saveToDraft"))
+    elif status in {"scheduled", "sent"}:
+        matches = not wire.get("saveToDraft") and (
+            not wire.get("dueAt") or _same_schedule(post.get("dueAt"), wire["dueAt"]))
+    else:
+        matches = not conclusive
+    if not matches:
+        raise RuntimeError("observacao remota diverge da intencao congelada")
+    return result
+
+
 def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None = None,
                       agendar: str | None = None, rascunho: bool = False,
                       video_url: str | None = None) -> list[dict]:
@@ -318,21 +354,10 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
         bundle, receipt = artifacts.verified(pasta)
         servicos = _perfil_da_publicacao(pasta, servicos)
         journal.migrate(servicos, receipt["short_sha256"])
-        token = os.environ.get("BUFFER_API_KEY")
-        ids = {service: os.environ.get(f"BUFFER_CHANNEL_{service.upper()}") for service in servicos}
-        if not token or not all(ids.values()):
-            raise RuntimeError("explicit Buffer token and exact destination IDs required")
+        token, ids = _validate_active_binding(pasta, journal, servicos, receipt)
         if journal.data:
             intention = journal.operation["intencao"]
-            if intention.get("legacy"):
-                raise RuntimeError("publicacao incerto: legacy exige prova causal")
-            if (intention["bundle_id"] != receipt["bundle_id"] or
-                    intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json")) or
-                    intention["short_sha256"] != receipt["short_sha256"] or
-                    any(intention["destinations"].get(s) != ids[s] for s in servicos) or
-                    (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"])):
-                raise RuntimeError("intencao de publicacao mudou; historico preservado")
-            if intention["draft"] != rascunho or (agendar and intention["schedule"] != agendar):
+            if intention["draft"] != rascunho or (agendar and not _same_schedule(intention["schedule"], agendar)):
                 if intention["draft"] and not rascunho and agendar:
                     return _agendar_rascunho_locked(pasta, journal, servicos, agendar)
                 raise RuntimeError("intencao mudou; horario explicito necessario para editar rascunho")
@@ -377,10 +402,14 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
                 wire = json.loads(json.dumps(intention["templates"][service]))
                 wire["assets"][0]["video"]["url"] = hosted["url"]
                 journal.attempting(service, wire)
+                response = None
                 try:
-                    post = _post_result(criar_post(token, wire), ids[service])
+                    response = criar_post(token, wire)
+                    post = _observed_intention(response, ids[service], wire)
                 except Exception:
-                    journal.uncertain(service, "resultado remoto desconhecido")
+                    identity = response.get("id") if isinstance(response, dict) else None
+                    journal.uncertain(service, "resultado remoto desconhecido",
+                                      post_id=identity if isinstance(identity, str) and identity else None)
                     raise RuntimeError("publicacao incompleta: resultado incerto; nenhuma repeticao automatica") from None
                 journal.confirmed(service, post)
         return [{"servico": service, **journal.operation["destinos"][service]["estado"]["post"]}
@@ -424,16 +453,13 @@ def reconciliar_publicacao(pasta, servico, evidencia=None):
         post_id = (state.get("post") or {}).get("id") or state.get("post_id")
         if not post_id or journal.operation["intencao"].get("legacy"):
             raise RuntimeError("incerto sem identificador causal documentado; busca vazia nao autoriza create")
-        token = os.environ.get("BUFFER_API_KEY")
-        if not token:
-            raise RuntimeError("BUFFER_API_KEY ausente")
+        _, receipt = artifacts.verified(pasta)
+        token, _ = _validate_active_binding(pasta, journal, [servico], receipt)
         try:
             observed = consultar_post(token, post_id)
             if observed.get("id") != post_id or observed.get("channelId") != dest["canal"] or observed.get("channelService") != servico or not _matches_observed_content(observed, journal.operation, servico):
                 raise RuntimeError("observacao nao corresponde ao destino causal")
-            result = _post_result(observed, dest["canal"])
-            if result["estado_editorial"] == "aceito":
-                raise RuntimeError("estado remoto nao conclusivo")
+            result = _observed_intention(observed, dest["canal"], dest["wire"], conclusive=True)
         except Exception:
             journal.uncertain(servico, "consulta remota sem conclusao")
             raise RuntimeError("incerto: observacao remota nao conclusiva; ID preservado") from None
@@ -459,14 +485,9 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
         raise RuntimeError("journal de rascunho necessario")
     op = journal.operation
     intention = op["intencao"]
-    if (intention.get("legacy") or not intention["draft"] or
-            intention["bundle_id"] != receipt["bundle_id"] or
-            intention["short_sha256"] != receipt["short_sha256"] or
-            intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json"))):
+    token, _ = _validate_active_binding(pasta, journal, servicos, receipt)
+    if not intention["draft"]:
         raise RuntimeError("intencao de rascunho diverge do artefato aprovado")
-    token = os.environ.get("BUFFER_API_KEY")
-    if not token:
-        raise RuntimeError("BUFFER_API_KEY ausente")
     for service in servicos:
         if (service not in op["destinos"] or
                 os.environ.get("BUFFER_CHANNEL_" + service.upper()) != op["destinos"][service]["canal"]):
@@ -474,7 +495,7 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
         dest = op["destinos"][service]
         state = dest["estado"]
         transition = dest.get("agendamento")
-        if transition and transition["dueAt"] != agendar:
+        if transition and not _same_schedule(transition["dueAt"], agendar):
             raise RuntimeError("intencao de agendamento mudou")
         if state["tipo"] != "confirmado":
             raise RuntimeError("incerto exige reconciliacao antes de editar")
@@ -495,10 +516,9 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
         journal.attempting(service, wire, action="edit", post_id=post_id)
         try:
             response = editar_post(token, wire)
-            if (response.get("id") != post_id or response.get("status") != "scheduled" or
-                    not _same_schedule(response.get("dueAt"), agendar)):
+            if response.get("id") != post_id:
                 raise RuntimeError("edit response did not confirm exact scheduled ID")
-            result = _post_result(response, dest["canal"])
+            result = _observed_intention(response, dest["canal"], wire, conclusive=True)
         except Exception:
             journal.uncertain(service, "edicao de agendamento sem conclusao")
             raise RuntimeError("publicacao incompleta: edicao incerto; ID preservado") from None

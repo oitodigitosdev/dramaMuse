@@ -89,3 +89,24 @@ def test_all_public_entries_refuse_changed_context_before_network(ready, monkeyp
         else:
             publicar.reconciliar_publicacao(ready, 'youtube')
     assert journal(ready)['resumo'] == 'rascunho'
+
+
+@pytest.mark.parametrize('observed_time,success', [(WRONG, False), ('2026-10-10T21:00:00Z', True)])
+def test_divergent_create_reconciles_only_exact_frozen_creation(ready, monkeypatch, observed_time, success):
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'created', 'status': 'scheduled', 'dueAt': WRONG})
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=SCHEDULE)
+    op = journal(ready)['operacoes'][0]
+    observed = {'id': 'created', 'channelId': 'youtube-id', 'channelService': 'youtube',
+                'status': 'scheduled', 'dueAt': observed_time,
+                'text': op['intencao']['templates']['youtube']['text'],
+                'assets': [{'source': op['hosted']['url'], 'type': 'video'}]}
+    monkeypatch.setattr(publicar, 'consultar_post', lambda *a: observed)
+    if success:
+        assert publicar.reconciliar_publicacao(ready, 'youtube')['id'] == 'created'
+        assert journal(ready)['resumo'] == 'agendado'
+    else:
+        with pytest.raises(RuntimeError, match='incerto'):
+            publicar.reconciliar_publicacao(ready, 'youtube')
+        assert journal(ready)['resumo'] == 'incerto'
+    assert len(journal(ready)['operacoes'][0]['destinos']['youtube']['tentativas']) == 1

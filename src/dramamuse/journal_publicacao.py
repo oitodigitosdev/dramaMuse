@@ -165,10 +165,10 @@ class Journal:
         dest['estado'] = {'tipo': 'tentando', 'tentativa_id': attempt['id'], 'post_id': post_id}
         self.save()
 
-    def uncertain(self, service, reason):
+    def uncertain(self, service, reason, post_id=None):
         dest = self.operation['destinos'][service]
         dest['estado'] = {'tipo': 'incerto', 'motivo': reason,
-                          'post_id': (dest['estado'].get('post') or {}).get('id') or dest['estado'].get('post_id')}
+                          'post_id': post_id or (dest['estado'].get('post') or {}).get('id') or dest['estado'].get('post_id')}
         self.save()
 
     def confirmed(self, service, post):
