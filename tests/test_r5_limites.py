@@ -398,3 +398,14 @@ def test_timeout_mata_filho_do_ffmpeg(monkeypatch, tmp_path):
     status = Path(f"/proc/{filho}/status")
     assert not status.exists() or "State:\tZ" in status.read_text()
     assert not list(tmp_path.glob("short.mp4*"))
+
+
+@pytest.mark.parametrize("campo,valor", [
+    ("metadados", False), ("metadados", 0), ("titulo", 123),
+    ("metadados", {"descricao": 123}), ("metadados", {"hashtags": ["#horror", 42]}),
+    ("gancho", 12), ("continuidade", []),
+])
+def test_schema_nao_coage_metadados_numericos(campo, valor):
+    dados = {"cenas": [{"fala": "fala", "prompt_imagem": "night"}], campo: valor}
+    with pytest.raises(ValueError, match="LLM fora do contrato"):
+        llm._normalizar(dados, "tema")

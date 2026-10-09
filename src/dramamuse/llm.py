@@ -236,10 +236,18 @@ def _normalizar(dados: dict, tema: str) -> dict:
         for campo in ("fala", "prompt_imagem", "prompt", "imagem", "estilo_voz"):
             if campo in cena and not isinstance(cena[campo], str):
                 raise ValueError(f"LLM fora do contrato: {campo} exige texto")
-    if not isinstance(dados.get("metadados") or {}, dict):
+    meta = dados.get("metadados")
+    if meta is not None and not isinstance(meta, dict):
         raise ValueError("LLM fora do contrato: metadados exige objeto")
-    if "titulo" in dados and not isinstance(dados["titulo"], str):
-        raise ValueError("LLM fora do contrato: titulo exige texto")
+    for campo in ("titulo_post", "descricao", "comentario_fixado", "formato_titulo", "folklore_note"):
+        if campo in (meta or {}) and not isinstance(meta[campo], str):
+            raise ValueError(f"LLM fora do contrato: metadados {campo} exige texto")
+    if meta is not None and "hashtags" in meta:
+        if not isinstance(meta["hashtags"], list) or any(not isinstance(tag, str) for tag in meta["hashtags"]):
+            raise ValueError("LLM fora do contrato: hashtags exige lista de textos")
+    for campo in ("titulo", "estrutura", "criatura", "local", "gancho", "tipo_twist", "desfecho", "continuidade"):
+        if campo in dados and not isinstance(dados[campo], str):
+            raise ValueError(f"LLM fora do contrato: {campo} exige texto")
     ct = perfil_ativo()
     if ct.tomadas:
         return _normalizar_en(dados, tema, ct)
