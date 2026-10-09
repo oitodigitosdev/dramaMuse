@@ -3,6 +3,7 @@
 Nao gasta Jev, MiniMax, Gemini nem TTS: consultar_jev e a sintese sao mocks.
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -125,7 +126,7 @@ def test_passa_na_primeira_tentativa(monkeypatch, tmp_path):
     assert imagens
 
 
-def test_passa_na_terceira_tentativa(monkeypatch, tmp_path):
+def test_passa_na_terceira_tentativa(monkeypatch, tmp_path, tentativa):
     from dramamuse import minimax
     pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [0, 4, 9])
 
@@ -143,14 +144,14 @@ def test_passa_na_terceira_tentativa(monkeypatch, tmp_path):
     assert "average" in pedidos[2][-1]["content"]
     assert "minimo 8" in pedidos[1][-1]["content"]
     pasta = tmp_path / "tema"
-    post = (pasta / "post.md").read_text(encoding="utf-8")
+    post = tentativa["post.md"].decode("utf-8")
     assert "Jev:" in post
-    roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 10.0
     assert roteiro["jev"]["aprovado"] is True
 
 
-def test_tres_reprovacoes_param_antes_de_tts_e_imagem(monkeypatch, tmp_path):
+def test_tres_reprovacoes_param_antes_de_tts_e_imagem(monkeypatch, tmp_path, tentativa):
     pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [1, 3, 6])
     with pytest.raises(RuntimeError, match=r"roteiro reprovado pelo Jev: 6\.7/10 apos 3 tentativas"):
         pipeline.rodar_tema("tema", str(tmp_path))
@@ -158,10 +159,10 @@ def test_tres_reprovacoes_param_antes_de_tts_e_imagem(monkeypatch, tmp_path):
     assert len(estados) == 3
     assert tts_calls == []
     assert imagens == []
-    post = (tmp_path / "tema" / "post.md").read_text(encoding="utf-8")
+    post = tentativa["post.md"].decode("utf-8")
     assert "6.7/10" in post
     assert "reprovado" in post
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["aprovado"] is False
 
 
@@ -174,7 +175,7 @@ def test_abaixo_de_8_nao_chama_tts_nem_imagem_na_primeira(monkeypatch, tmp_path)
     assert imagens == []
 
 
-def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path):
+def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path, tentativa):
     from dramamuse import llm, minimax, temas, tts
     monkeypatch.setenv("META_API_KEY", "fake")
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
@@ -189,7 +190,7 @@ def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path):
     assert chamadas == []
     assert tts_calls == []
     assert imagens == []
-    post = (tmp_path / "tema" / "post.md").read_text(encoding="utf-8")
+    post = tentativa["post.md"].decode("utf-8")
     assert "TYPESAFE_API_KEY ausente" in post
     assert "reprovado" in post
 
@@ -253,7 +254,7 @@ def test_reaproveitar_aprovado_falso_com_nota_alta_nao_segue(monkeypatch, tmp_pa
     assert tts_calls == []
 
 
-def test_reaproveitar_sem_nota_reprova_antes_de_tts(monkeypatch, tmp_path):
+def test_reaproveitar_sem_nota_reprova_antes_de_tts(monkeypatch, tmp_path, tentativa):
     from dramamuse import minimax, temas, tts
     _gravar_roteiro(tmp_path, None)
     tts_calls, imagens = [], []
@@ -265,12 +266,12 @@ def test_reaproveitar_sem_nota_reprova_antes_de_tts(monkeypatch, tmp_path):
         pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
     assert tts_calls == []
     assert imagens == []
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["aprovado"] is False
     assert roteiro["jev"]["nota"] == 5.0
 
 
-def test_reaproveitar_sem_nota_aprovado_so_entao_narra(monkeypatch, tmp_path):
+def test_reaproveitar_sem_nota_aprovado_so_entao_narra(monkeypatch, tmp_path, tentativa):
     from dramamuse import minimax, temas, tts
     _gravar_roteiro(tmp_path)  # sem chave jev
     tts_calls, imagens = [], []
@@ -287,7 +288,7 @@ def test_reaproveitar_sem_nota_aprovado_so_entao_narra(monkeypatch, tmp_path):
         pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
     assert tts_calls
     assert imagens
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 8.5
     assert roteiro["jev"]["aprovado"] is True
 
@@ -420,7 +421,7 @@ def test_nota_7_96_exibida_como_8_passa_e_7_94_nao():
     assert passa_corte(mapear_nota_0_a_10(_resposta(7.2))[0])
 
 
-def test_8_4_que_cabe_nao_e_substituido(monkeypatch, tmp_path):
+def test_8_4_que_cabe_nao_e_substituido(monkeypatch, tmp_path, tentativa):
     """Nota exibida 8.4 passa na 1a e o roteiro fica, se a duracao ja cabe."""
     from dramamuse import minimax
     pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [7.56])
@@ -435,13 +436,13 @@ def test_8_4_que_cabe_nao_e_substituido(monkeypatch, tmp_path):
     assert len(pedidos) == 1
     assert len(estados) == 1
     assert tts_calls
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 8.4
     assert roteiro["jev"]["aprovado"] is True
     assert roteiro["jev"]["tentativa"] == 1
 
 
-def test_segunda_nota_exibida_8_nao_para_no_teto_de_3(monkeypatch, tmp_path):
+def test_segunda_nota_exibida_8_nao_para_no_teto_de_3(monkeypatch, tmp_path, tentativa):
     """7.9 na 1a retenta; 7.96 na 2a (log 8.0) passa. Nao reprova apos 2 de 3."""
     from dramamuse import minimax
     pedidos, estados, imagens, tts_calls = _preparar(monkeypatch, tmp_path, [7.15, 7.16])
@@ -456,13 +457,13 @@ def test_segunda_nota_exibida_8_nao_para_no_teto_de_3(monkeypatch, tmp_path):
     assert len(pedidos) == 2
     assert len(estados) == 2
     assert tts_calls
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 8.0
     assert roteiro["jev"]["aprovado"] is True
     assert roteiro["jev"]["tentativa"] == 2
 
 
-def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path):
+def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path, tentativa):
     """Caso de 2026-10-02: 8.4 passa, a reescrita projeta 7.96 e o log diz 8.0.
 
     8.0 tem de seguir para a nova narracao. Nao e reprovado apos 2 tentativas.
@@ -502,12 +503,12 @@ def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path):
     assert tts_pos and tts_pos[0] > jev_pos[0]
     # a narracao da reescrita so roda depois da nota exibida 8.0
     assert any(t > jev_pos[1] for t in tts_pos)
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 8.0
     assert roteiro["jev"]["aprovado"] is True
 
 
-def test_reescrita_reprovada_nao_apaga_o_roteiro_aprovado(monkeypatch, tmp_path):
+def test_reescrita_reprovada_nao_apaga_o_roteiro_aprovado(monkeypatch, tmp_path, tentativa):
     """Duracao fora pede reescrita, mas nota exibida < 8 nao descarta o 8.4."""
     from dramamuse import llm, minimax, temas, tts
     monkeypatch.setenv("META_API_KEY", "fake")
@@ -532,7 +533,7 @@ def test_reescrita_reprovada_nao_apaga_o_roteiro_aprovado(monkeypatch, tmp_path)
         pipeline.rodar_tema("tema", str(tmp_path))
     assert ordem.count("llm") == 2
     assert ordem.count("jev") == 2
-    roteiro = json.loads((tmp_path / "tema" / "roteiro.json").read_text(encoding="utf-8"))
+    roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 8.4
     assert roteiro["jev"]["aprovado"] is True
     assert len(roteiro["narracao"].split()) == 102
@@ -742,7 +743,7 @@ def test_offline_simulacao_so_com_bool_explicito(monkeypatch, offline_sem_rede, 
                          [(f, True) for f in _FLAGS_FALSE + _FLAGS_TRUE])
 @pytest.mark.parametrize('entrada', ['tema', 'lote'])
 def test_offline_pipeline_valido_chega_depois_do_judge(monkeypatch, tmp_path,
-                                                      offline_sem_rede, flag, dry_run, entrada):
+                                                      offline_sem_rede, flag, dry_run, entrada, tentativa):
     from dramamuse import tts
     _flag_offline(monkeypatch, flag)
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
@@ -763,7 +764,7 @@ def test_offline_pipeline_valido_chega_depois_do_judge(monkeypatch, tmp_path,
         with pytest.raises(SystemExit) as exc:
             pipeline.rodar_lote(str(fila), str(tmp_path / 'out'), dry_run=dry_run)
         assert str(exc.value) == 'Falhas:\ntema: sentinela depois do judge'
-    dados = json.loads((tmp_path / 'out' / 'tema' / 'roteiro.json').read_text())
+    dados = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert dados['jev']['nota'] == (9.0 if dry_run else 8.0)
     assert dados['jev']['motivo'] == ('dry-run: Jev skipped' if dry_run else
                                       'very good: almost ready, payoff needs one tighten')
@@ -927,6 +928,9 @@ def test_recibo_cache_invalido_recusa_literal_sem_efeitos(monkeypatch, tmp_path,
         dados['jev'] = 'registro malformado'
     fila = _cache_recibo(tmp_path, dados)
     calls = _upstreams_recibo(monkeypatch)
+    from dramamuse import artifacts
+    with artifacts.slot(tmp_path / 'tema'):
+        pass
     antes = {str(p): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
     _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila), _ERRO_RECIBO)
     assert calls == []
@@ -1006,7 +1010,7 @@ def test_vinculo_jev_golden_literal_e_canonizacao(monkeypatch):
 @pytest.mark.parametrize('jev', [None, {}, {'nota': None}, {'nota': None, 'aprovado': False}])
 @pytest.mark.parametrize('entrada', ['tema', 'lote'])
 def test_recibo_sem_julgamento_julga_e_persiste_vinculo(monkeypatch, tmp_path,
-                                                       offline_sem_rede, jev, entrada):
+                                                       offline_sem_rede, jev, entrada, tentativa):
     from dramamuse import temas
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
@@ -1022,7 +1026,7 @@ def test_recibo_sem_julgamento_julga_e_persiste_vinculo(monkeypatch, tmp_path,
 
     monkeypatch.setattr(temas, 'consultar_jev', transporte)
     _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila), _TTS_RECIBO)
-    persistido = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    persistido = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert persistido['jev']['nota'] == 8.0
     assert persistido['jev']['aprovado'] is True
     assert persistido['jev']['vinculo'] == _vinculo_independente(dados)
@@ -1052,7 +1056,7 @@ def test_judge_nota_nao_finita_nao_vira_aprovacao(monkeypatch, offline_sem_rede,
 
 @pytest.mark.parametrize('reescrita_aprovada', [True, False])
 def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
-                                                       offline_sem_rede, reescrita_aprovada):
+                                                       offline_sem_rede, reescrita_aprovada, tentativa):
     from dramamuse import llm, minimax, temas, tts
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
     monkeypatch.setenv('META_API_KEY', 'fake')
@@ -1068,7 +1072,7 @@ def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
         return _resposta(7.56 if len(estados) == 1 else (7.2 if reescrita_aprovada else 1))
 
     def sintetizar(falas, pasta, *args):
-        dados = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+        dados = json.loads((Path(pasta) / 'roteiro.json').read_text())
         narrados.append(dados)
         durs = [5.0 if len(narrados) <= 2 else 6.8] * 6
         return 'fake.mp3', [], [], durs, {}
@@ -1082,7 +1086,7 @@ def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
         pipeline.rodar_tema('tema', str(tmp_path))
     assert str(exc.value) == ('sentinela imagem depois das versoes julgadas' if reescrita_aprovada else
                              'roteiro reprovado pelo Jev: 1.1/10 apos 2 tentativas — very weak: no hook and no story')
-    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    final = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert len(estados) == 2
     assert len(narrados) == (3 if reescrita_aprovada else 2)
     assert narrados[0]['jev']['nota'] == 8.4
@@ -1099,7 +1103,7 @@ def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
 
 
 @pytest.mark.parametrize('reaproveitar', [True, False])
-def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_sem_rede, reaproveitar):
+def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_sem_rede, reaproveitar, tentativa):
     from dramamuse import llm, temas, tts
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
     monkeypatch.setenv('META_API_KEY', 'fake')
@@ -1118,18 +1122,18 @@ def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_s
     with pytest.raises(RuntimeError) as exc:
         pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=reaproveitar)
     assert str(exc.value) == _TTS_RECIBO
-    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    final = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert final['jev']['vinculo']['modelo'] == 'fake-antes-do-judge'
     monkeypatch.setenv('TYPESAFE_MODELO', 'fake-antes-do-judge')
     assert final['jev']['vinculo'] == _vinculo_independente(final)
 
 
-def test_falha_sem_nota_nao_persiste_vinculo_autorizante(monkeypatch, tmp_path, offline_sem_rede):
+def test_falha_sem_nota_nao_persiste_vinculo_autorizante(monkeypatch, tmp_path, offline_sem_rede, tentativa):
     _cache_recibo(tmp_path, _roteiro_recibo())
     with pytest.raises(RuntimeError) as exc:
         pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=True)
     assert str(exc.value) == 'TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado'
-    final = json.loads((tmp_path / 'tema' / 'roteiro.json').read_text())
+    final = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert final['jev']['nota'] is None
     assert final['jev']['aprovado'] is False
     assert 'vinculo' not in final['jev']
