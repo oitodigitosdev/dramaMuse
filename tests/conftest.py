@@ -17,3 +17,27 @@ def temporada_en(tmp_path, monkeypatch):
         encoding="utf-8")
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     return pasta
+
+
+@pytest.fixture
+def audio_wav():
+    import io
+    import wave
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(24000)
+        f.writeframes(b"\0\0" * 2400)
+    return out.getvalue()
+
+
+@pytest.fixture
+def audio_mp3(tmp_path):
+    import subprocess
+    destino = tmp_path / "fixture-audio.mp3"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=f=440:d=0.1", "-c:a", "libmp3lame", str(destino)], check=True)
+    audio = destino.read_bytes()
+    destino.unlink()
+    return audio

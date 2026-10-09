@@ -93,3 +93,41 @@ def test_music_video_only_rejected_without_sidecar_changes(tmp_path, monkeypatch
         musica._baixar_faixa({'title': 'Track', 'filename': 'track.mp3'}, str(dest))
     assert old.read_bytes() == b'previous credit'
     assert list(dest.iterdir()) == [old]
+
+
+@pytest.mark.parametrize("valido", [False, True])
+def test_edge_real_decoder_and_budget(tmp_path, monkeypatch, audio_mp3, valido):
+    import edge_tts
+    class Communication:
+        async def stream(self):
+            yield {"type": "audio", "data": audio_mp3 if valido else b"garbage"}
+            yield {"type": "WordBoundary", "text": "literal", "offset": 0, "duration": 1000000}
+    monkeypatch.setattr(edge_tts, "Communicate", lambda *a, **k: Communication())
+    dest = tmp_path / "speech.mp3"
+    dest.write_bytes(b"previous literal bytes")
+    with custo.execucao(tmp_path / "episode", limite=3):
+        if valido:
+            sents, duration = tts._sintetizar_um("literal", str(dest), "voice", False)
+            assert duration > 0
+            assert sents[0]["origem_tempos"] == "provider_word_boundary"
+            assert dest.read_bytes() == audio_mp3
+            assert custo.contagens() == {"tts_edge": 1}
+        else:
+            with pytest.raises(RuntimeError, match="falhou 3x"):
+                tts._sintetizar_um("literal", str(dest), "voice", False)
+            assert dest.read_bytes() == b"previous literal bytes"
+            assert custo.contagens() == {"tts_edge": 3}
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_aggregation_failure_preserves_previous_narration(tmp_path, audio_mp3):
+    first = tmp_path / "first.mp3"
+    first.write_bytes(audio_mp3)
+    invalid = tmp_path / "invalid.mp3"
+    invalid.write_bytes(b"garbage")
+    final = tmp_path / "narracao.mp3"
+    final.write_bytes(b"previous literal narration")
+    with pytest.raises((ValueError, subprocess.SubprocessError)):
+        tts._concatenar([str(first), str(invalid)], str(tmp_path))
+    assert final.read_bytes() == b"previous literal narration"
+    assert set(tmp_path.iterdir()) == {first, invalid, final}

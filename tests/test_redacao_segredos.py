@@ -234,7 +234,7 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
 
 @pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])
 @pytest.mark.parametrize("etapa", ["abertura", "corpo"])
-def test_musica_stream_protege_erro_e_permite_retentativa(monkeypatch, tmp_path, capsys, tipo, etapa):
+def test_musica_stream_protege_erro_e_permite_retentativa(monkeypatch, tmp_path, capsys, tipo, etapa, audio_mp3):
     monkeypatch.setenv("PIXABAY_API_KEY", SEGREDO)
     catalogo = resposta([{"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
     r = resposta()
@@ -270,15 +270,7 @@ def test_musica_stream_protege_erro_e_permite_retentativa(monkeypatch, tmp_path,
     assert not (tmp_path / "ghost-horror.mp3").exists()
     assert not (tmp_path / "ghost-horror.credito.txt").exists()
     assert not (tmp_path / "ghost-horror.humor.txt").exists()
-    import io
-    import wave
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(8000)
-        wav.writeframes(b"\0\0" * 800)
-    audio = buffer.getvalue()
+    audio = audio_mp3
     r.iter_content = lambda tamanho: iter([audio])
     monkeypatch.setattr(requests, "get", lambda *a, **k: r)
     assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 1

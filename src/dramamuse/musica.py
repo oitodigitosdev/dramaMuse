@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import math
 import tempfile
 from pathlib import Path
 import time
@@ -22,7 +21,7 @@ from urllib.parse import quote
 
 import requests
 
-from .utils import executar_http, iterar_http, verificar_http
+from .utils import executar_http, iterar_http, verificar_http, validar_audio
 
 EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 PREFERIDAS = ("dark", "horror", "terror", "ambient", "suspense", "sombria", "misterio", "ghost", "night", "bump", "crypt", "haunt", "eerie", "noite", "fear", "dread")
@@ -184,13 +183,7 @@ def _baixar_faixa(peca: dict, pasta: str) -> str | None:
                 f.write(bloco)
             f.flush()
             os.fsync(f.fileno())
-        import subprocess
-        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                                "format=duration", "-of", "csv=p=0", temporario],
-                               capture_output=True, text=True, check=True, timeout=30)
-        duracao = float(probe.stdout.strip())
-        if not math.isfinite(duracao) or duracao <= 0:
-            raise ValueError("Download de musica sem audio valido")
+        validar_audio(temporario, "mp3")
         titulo = str(peca.get("title", "")).strip()
         texto = _texto_da_peca(peca)
         rotulo = classificar_faixa(texto) if os.getenv("TYPESAFE_API_KEY") else "noturno_neutro"

@@ -14,12 +14,14 @@ import glob
 import os
 import subprocess
 import time
+import tempfile
+from pathlib import Path
 from typing import Literal
 
 from . import tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
-from .utils import redigir
+from .utils import redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -144,18 +146,23 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
     if not dry_run:
         erro: object = "sem audio"
         for _ in range(3):
-            open(destino, "wb").close()
+            with tempfile.NamedTemporaryFile(dir=Path(destino).parent, suffix=".mp3.part", delete=False) as f:
+                temporario = f.name
             try:
                 palavras, frases_raw, tem_audio = asyncio.run(
-                    _falar(texto, voz, destino, ritmo, boundary))
+                    _falar(texto, voz, temporario, ritmo, boundary))
+                if tem_audio:
+                    dur = validar_audio(temporario, "mp3")
+                    sentencas = _montar_sentencas(palavras, frases_raw, texto, dur)
+                    os.replace(temporario, destino)
+                    return sentencas, dur
             except OrcamentoEsgotado:
                 raise
-            except Exception as e:  # rede instavel: tenta de novo
+            except Exception as e:
                 erro = e
-                continue
-            if tem_audio:
-                dur = duracao_audio(destino)
-                return _montar_sentencas(palavras, frases_raw, texto, dur), dur
+            finally:
+                if os.path.exists(temporario):
+                    os.unlink(temporario)
         raise RuntimeError(f"edge-tts falhou 3x ({redigir(str(erro))}) para: {texto[:60]!r}")
     marcas, dur = _silencio_estimado(texto, destino)
     return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
@@ -188,15 +195,24 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
 
 
 def _concatenar(partes: list[str], pasta: str) -> str:
-    lista = os.path.join(pasta, "falas.txt")
-    with open(lista, "w") as f:
-        for p in partes:
-            f.write(f"file '{os.path.abspath(p)}'\n")
     final = os.path.join(pasta, "narracao.mp3")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
-                    "-i", lista, "-c:a", "libmp3lame", final], check=True)
-    os.remove(lista)
-    return final
+    lista = temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=pasta, suffix=".txt", delete=False) as f:
+            lista = f.name
+            for p in partes:
+                f.write(f"file '{os.path.abspath(p)}'\n")
+        with tempfile.NamedTemporaryFile(dir=pasta, suffix=".mp3", delete=False) as f:
+            temporario = f.name
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-xerror", "-f", "concat", "-safe", "0",
+                        "-i", lista, "-c:a", "libmp3lame", temporario], check=True, timeout=120)
+        validar_audio(temporario, "mp3")
+        os.replace(temporario, final)
+        return final
+    finally:
+        for caminho in (lista, temporario):
+            if caminho and os.path.exists(caminho):
+                os.unlink(caminho)
 
 
 def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,

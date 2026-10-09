@@ -69,7 +69,7 @@ def test_render_timeout_mata_processo_e_limpa(monkeypatch, tmp_path):
     assert not list(tmp_path.glob("short.mp4*"))
 
 
-def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path):
+def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path, audio_wav):
     from dramamuse import tts, tts_gemini
     from dramamuse.custo import execucao, contagens
     import base64
@@ -82,7 +82,7 @@ def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path):
             pass
         def json(self):
             return {"steps": [{"type": "model_output", "content": [
-                {"type": "audio", "data": base64.b64encode(b"fixture").decode()}]}]}
+                {"type": "audio", "data": base64.b64encode(audio_wav).decode()}]}]}
     def post(*args, **kwargs):
         chamadas.append(1)
         if len(chamadas) == 2:
@@ -275,7 +275,7 @@ def test_download_audio_invalido_nao_promove(monkeypatch, tmp_path, duracao):
     monkeypatch.setattr(musica.requests, "get",
                         lambda *a, **k: _resposta_musica(lambda: iter([b"fake"])))
     monkeypatch.setattr(subprocess, "run", lambda *a, **k:
-                        subprocess.CompletedProcess(a, 0, duracao, ""))
+                        subprocess.CompletedProcess(a, 0, json.dumps({"format": {"duration": duracao, "format_name": "mp3"}, "streams": [{"codec_type": "audio"}]}), ""))
     with pytest.raises(ValueError, match="audio valido"):
         musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
     assert list(tmp_path.iterdir()) == []
@@ -285,8 +285,7 @@ def test_falha_promocao_sidecar_desfaz_arquivos_novos(monkeypatch, tmp_path):
     from dramamuse import musica
     monkeypatch.setattr(musica.requests, "get",
                         lambda *a, **k: _resposta_musica(lambda: iter([b"fake"])))
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
-                        subprocess.CompletedProcess(a, 0, "1", ""))
+    monkeypatch.setattr(musica, "validar_audio", lambda *a: 1)
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     original = os.replace
     def replace(origem, destino):
