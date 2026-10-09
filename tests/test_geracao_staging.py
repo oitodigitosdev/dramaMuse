@@ -20,10 +20,32 @@ def _pasta_pronta(tmp_path, nome="tema"):
     (pasta / "verificacao.json").write_text(
         json.dumps({"ok": True, "perfil": "pt_40s", "short_sha256": sha, "checagens": []}),
         encoding="utf-8")
-    (pasta / "publicacao.json").write_text(
-        json.dumps({"short_sha256": sha,
-                    "posts": {"youtube": {"id": "post-antigo", "canal": "canal-antigo"}}}),
-        encoding="utf-8")
+    from dramamuse import artifacts
+    intention = {
+        "draft": True,
+        "schedule": None,
+        "short_sha256": sha,
+        "destinations": {"youtube": "canal-antigo"},
+        "templates": {"youtube": {"channelId": "canal-antigo"}},
+    }
+    (pasta / "publicacao.json").write_text(json.dumps({
+        "schema_version": 2,
+        "revisao": 1,
+        "short_sha256": sha,
+        "bundle_id": "bundle-antigo",
+        "resumo": "aceito",
+        "posts": {"youtube": {"id": "post-antigo", "canal": "canal-antigo"}},
+        "operacoes": [{
+            "id": "op-antiga",
+            "intencao": intention,
+            "intencao_sha256": artifacts.digest(intention),
+            "destinos": {"youtube": {
+                "canal": "canal-antigo",
+                "estado": {"tipo": "confirmado", "post": {"id": "post-antigo", "canal": "canal-antigo"}},
+                "tentativas": [],
+            }},
+        }],
+    }), encoding="utf-8")
     return pasta
 
 
