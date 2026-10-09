@@ -204,6 +204,22 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
         "ok": True, "perfil": "en_folclore",
         "short_sha256": hashlib.sha256(destino.read_bytes()).hexdigest(),
     }))
+    if origem == "publicacao":
+        from pathlib import Path
+        from dramamuse import artifacts, verificar
+        (tmp_path / "roteiro.json").write_text(json.dumps({"metadados": {
+            "titulo_post": "Fixture", "descricao": "Fixture offline", "hashtags": []}}))
+        (tmp_path / "manifesto.json").write_text(json.dumps({
+            "perfil": "en_folclore", "trilha": None, "credito": None}))
+        artifacts.record_render_rights(tmp_path, None)
+        monkeypatch.setattr(verificar, "_medir", lambda pasta: {
+            "ok": True, "perfil": "en_folclore", "checagens": [],
+            "short_sha256": artifacts.sha(Path(pasta) / "short.mp4")})
+        verificar.verificar(str(tmp_path))
+        monkeypatch.setattr(publicar, "canais_do_perfil", lambda *args: {
+            "youtube": {"id": "canal-fixture", "organizationId": "org-fixture"}})
+        monkeypatch.setattr(publicar, "_host_verified", lambda path, sha: publicar.HostedMedia(
+            sha, "fixture-version-1", "https://fixture.invalid/video.mp4"))
     if origem == "pixabay_download":
         def get(url, **kwargs):
             if url == "https://pixabay.com/api/":

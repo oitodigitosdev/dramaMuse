@@ -42,7 +42,7 @@ def roteiro():
 
 
 @pytest.mark.parametrize("caso", CORPUS["casos"], ids=lambda caso: caso["id"])
-def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path):
+def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
     dados = roteiro()
     geracoes, julgamentos, tts = [], [], []
 
@@ -90,13 +90,13 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path):
     assert bool(tts) is caso["atinge_tts"]
     assert len(julgamentos) == caso["julgamentos"]
     assert len(geracoes) == (caso["julgamentos"] if caso["modo"] == "geracao" else 0)
-    salvo = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    salvo = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     if caso["modo"] == "geracao":
         assert salvo["jev"]["aprovado"] is caso["atinge_tts"]
         assert salvo["jev"]["tentativa"] == caso["julgamentos"]
         assert salvo["jev"]["corte"] == 8
         assert salvo["jev"]["nota"] == caso.get("nota")
-        post = (pasta / "post.md").read_text(encoding="utf-8")
+        post = tentativa["post.md"].decode("utf-8")
         assert f"Status: {'aprovado' if caso['atinge_tts'] else 'reprovado'}" in post
         if caso["id"] == "conflito-publish-rewrite":
             assert "publish_ready=0.99, needs_rewrite=0.99" in post

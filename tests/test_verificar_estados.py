@@ -13,7 +13,7 @@ def episodio(tmp_path, monkeypatch):
     roteiro = {"cenas": [{"fala": " ".join(["word"] * 18)} for _ in range(6)],
                "metadados": {"titulo_post": "Fixture offline"}}
     manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
-                 "trilha": "fixture.mp3", "credito": "Credito fixture",
+                 "trilha": "fixture.mp3", "credito": "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/",
                  "duracoes_cenas": [12.5] * 6,
                  "tomadas": [{"imagem": f"imagem-{i % 12 + 1:02d}.png", "duracao_s": 75 / 18,
                               "movimento": ["zoom_in", "pan_left", "zoom_out", "pan_up",
@@ -25,7 +25,8 @@ def episodio(tmp_path, monkeypatch):
         Image.new("RGB", (2, 2), (i, 20, 30)).save(tmp_path / f"imagem-{i + 1:02d}.png")
     (tmp_path / "short.mp4").write_bytes(b"fixture sem video real")
     (tmp_path / "narracao.mp3").write_bytes(b"fixture sem audio real")
-    (tmp_path / "post.md").write_text("Credito fixture", encoding="utf-8")
+    (tmp_path / "post.md").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
+    (tmp_path / "credito.txt").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "legendas.srt").write_text(
         "1\n00:00:00,000 --> 00:01:15,000\nword\n", encoding="utf-8")
     subs.escrever_ass([{"inicio": 0.0, "fim": 75.0,
@@ -129,12 +130,12 @@ def test_credito_sem_informacao_nao_aprova(tmp_path):
     assert c.estado == "NOT_MEASURED"
 
 
-def test_credito_explicitamente_dispensado_nao_bloqueia(tmp_path):
+def test_null_credit_for_existing_track_never_waives_evidence(tmp_path):
     (tmp_path / "post.md").write_text("post", encoding="utf-8")
     c = verificar._checar_credito(str(tmp_path), {"trilha": "fixture.mp3", "credito": None}, True)
-    assert c.ok is True
+    assert c.ok is False
     assert c.estado == "NOT_MEASURED"
-    assert c.obrigatoria is False
+    assert c.obrigatoria is True
 
 
 def test_brilho_informativo_nao_medido_nao_bloqueia(monkeypatch):

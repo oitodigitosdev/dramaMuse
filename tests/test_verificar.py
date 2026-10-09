@@ -13,7 +13,7 @@ from dramamuse import minimax, subs
 from dramamuse.verificar import verificar
 
 CENAS = 6
-CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)"
+CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttps://incompetech.com/\nhttps://creativecommons.org/licenses/by/4.0/"
 
 
 MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
@@ -70,6 +70,11 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
                     "-movflags", "+faststart", "-t", str(dur),
                     os.path.join(pasta, "short.mp4")], check=True)
+    from dramamuse.artifacts import record_render_rights
+    record_render_rights(pasta, "fixture.mp3" if trilha else None)
+    if trilha:
+        with open(os.path.join(pasta, "credito.txt"), "w", encoding="utf-8") as f:
+            f.write(CREDITO)
     with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
         f.write(f"# titulo\n\ndescricao\n\n🎵 {CREDITO}\n" if trilha else "# titulo\n")
     manifesto = {"perfil": "en_folclore" if tomadas else "pt_40s",
@@ -138,11 +143,13 @@ def test_sem_legenda_queimada_reprova(tmp_path):
         "legendas_queimadas: 0/6 quadros com legenda (esperado maioria com legenda)"]
 
 
-def test_episodio_antigo_sem_manifesto_usa_pixels(copia_boa):
+def test_episodio_sem_manifesto_revoga_recibo(copia_boa):
     os.remove(os.path.join(copia_boa, "manifesto.json"))
     minimax._placeholder("x", os.path.join(copia_boa, "cena-05.png"))
-    rel = verificar(copia_boa)
-    assert rel["motivos"] == ["imagens: cena-05 placeholder (esperado todas minimax)"]
+    with pytest.raises(FileNotFoundError):
+        verificar(copia_boa)
+    with open(copia_boa / "verificacao.json") as f:
+        assert json.load(f)["ok"] is False
 
 
 def _manifesto(pasta, **mudancas):
@@ -248,8 +255,10 @@ def test_media_alta_e_movimento_seguido_reprovam(copia_en):
 
 def test_imagem_da_tomada_ausente_reprova(copia_en):
     os.remove(os.path.join(copia_en, "imagem-05.png"))
-    motivos = verificar(copia_en)["motivos"]
-    assert "tomadas_imagens: imagem-05.png (esperado imagem de cada tomada presente)" in motivos
+    with pytest.raises(RuntimeError, match="manifest image missing or symlink refused: imagem-05.png"):
+        verificar(copia_en)
+    with open(copia_en / "verificacao.json") as f:
+        assert json.load(f)["ok"] is False
 
 
 @pytest.mark.parametrize("movimento", ["", "  "])

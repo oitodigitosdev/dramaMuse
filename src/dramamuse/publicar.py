@@ -18,6 +18,7 @@ import json
 import os
 import time
 from datetime import datetime, timedelta
+from dataclasses import dataclass, asdict
 from zoneinfo import ZoneInfo
 
 import requests
@@ -83,7 +84,19 @@ def listar_canais(token: str, org: str) -> list[dict]:
 def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[str, dict]:
     """servico -> canal do Buffer, so pelo ID em BUFFER_CHANNEL_<SERVICO>.
     Nunca escolhe canal pelo tipo; junta todos os problemas num erro so."""
-    canais = {c["id"]: c for c in listar_canais(token, organizacao(token))}
+    orgs = _graphql(token, "query { account { organizations { id } } }")["account"]["organizations"]
+    configured = os.environ.get("BUFFER_ORG")
+    exact_ids = {os.environ.get(f"BUFFER_CHANNEL_{service.upper()}") for service in servicos}
+    candidates = []
+    for org in orgs:
+        if configured and org["id"] != configured:
+            continue
+        channels = {c["id"]: {**c, "organizationId": org["id"]} for c in listar_canais(token, org["id"])}
+        if exact_ids <= channels.keys():
+            candidates.append(channels)
+    if len(candidates) != 1:
+        raise RuntimeError("configured exact channel IDs must belong to one unique organization")
+    canais = candidates[0]
     alvos, erros = {}, []
     for servico in servicos:
         var = f"BUFFER_CHANNEL_{servico.upper()}"
@@ -119,42 +132,9 @@ def _linhas_credito(texto: str | None) -> str:
 
 
 def credito_do_episodio(pasta: str) -> str | None:
-    """Credito da trilha com a atribuicao completa (CC-BY exige autor e licenca):
-    o sidecar <faixa>.credito.txt da trilha do manifesto (DRAMAMUSE_DADOS/musica),
-    senao o bloco 🎵 do post.md ate a linha em branco, senao a 1a linha do
-    manifesto (o que o --verificar exige no post.md)."""
-    manifesto = {}
-    try:
-        with open(os.path.join(pasta, "manifesto.json"), encoding="utf-8") as f:
-            manifesto = json.load(f) or {}
-    except (OSError, ValueError):
-        pass
-    trilha = manifesto.get("trilha")
-    if trilha:
-        from . import musica
-
-        dados = os.environ.get("DRAMAMUSE_DADOS") or "."
-        bloco = _linhas_credito(musica.credito(os.path.join(dados, "musica", str(trilha))))
-        if bloco:
-            return f"🎵 {bloco}"
-    try:
-        with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
-            bloco, dentro = [], False
-            for linha in f:
-                texto = linha.strip()
-                if not dentro:
-                    if not texto.startswith("🎵"):
-                        continue
-                    dentro = True
-                if not texto:
-                    break
-                bloco.append(texto)
-        if bloco:
-            return "\n".join(bloco)
-    except OSError:
-        pass
-    cred = _linhas_credito(manifesto.get("credito"))
-    return f"🎵 {cred.splitlines()[0]}" if cred else None
+    from .artifacts import rights
+    with open(os.path.join(pasta, "manifesto.json"), encoding="utf-8") as f:
+        return rights(pasta, json.load(f))
 
 
 def metadata_para(servico: str, meta: dict) -> dict:
@@ -245,19 +225,8 @@ def subir_video(caminho: str) -> str:
 
 
 def exigir_verificacao(pasta: str) -> None:
-    """So publica o short.mp4 exato que passou no `--verificar`."""
-    from .verificar import sha256_arquivo
-
-    caminho = os.path.join(pasta, "verificacao.json")
-    if not os.path.exists(caminho):
-        raise RuntimeError(f"{pasta}: sem verificacao.json; rode dramamuse --verificar {pasta}")
-    with open(caminho, encoding="utf-8") as f:
-        rel = json.load(f)
-    if not rel.get("ok"):
-        motivos = [f"{c['nome']}: {c['valor']}" for c in rel.get("checagens", []) if not c["ok"]]
-        raise RuntimeError(f"{pasta}: reprovado na verificacao ({'; '.join(motivos)})")
-    if rel.get("short_sha256") != sha256_arquivo(os.path.join(pasta, "short.mp4")):
-        raise RuntimeError(f"{pasta}: short.mp4 mudou depois da verificacao; verifique de novo")
+    from .artifacts import verified
+    verified(pasta)
 
 
 def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | None):
@@ -290,56 +259,86 @@ def _ler_publicacao(pasta: str) -> dict:
 def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None = None,
                       agendar: str | None = None, rascunho: bool = False,
                       video_url: str | None = None) -> list[dict]:
-    """Cria um post por servico do perfil. Tenta todos; se algum falhar, grava os
-    que entraram e levanta RuntimeError com os que faltaram."""
-    from .verificar import sha256_arquivo
+    from . import artifacts
+    if video_url is not None:
+        raise RuntimeError("external video URL cannot prove approved immutable media identity")
+    if rascunho and agendar:
+        raise RuntimeError("draft cannot carry a publication schedule")
+    with artifacts.slot(pasta):
+        bundle, receipt = artifacts.verified(pasta)
+        servicos = _perfil_da_publicacao(pasta, servicos)
+        schedule = agendar or (None if rascunho else proximo_horario_padrao())
+        if schedule:
+            try:
+                parsed = datetime.fromisoformat(schedule.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError("timezone required")
+            except (TypeError, ValueError):
+                raise RuntimeError("schedule must be ISO8601 with timezone") from None
+        with open(bundle / "roteiro.json", encoding="utf-8") as f:
+            meta = dict(json.load(f).get("metadados", {}))
+        meta["credito"] = credito_do_episodio(str(bundle))
+        title, description, tags = meta.get("titulo_post"), meta.get("descricao"), meta.get("hashtags", [])
+        if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 100 or
+                not isinstance(description, str) or not description.strip() or
+                not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags)):
+            raise RuntimeError("invalid approved publication metadata")
+        token = os.environ.get("BUFFER_API_KEY")
+        ids = {service: os.environ.get(f"BUFFER_CHANNEL_{service.upper()}") for service in servicos}
+        if not token or not all(ids.values()):
+            raise RuntimeError("explicit Buffer token and exact destination IDs required")
+        marker = os.path.join(pasta, "publicacao-tentativa.json")
+        if os.path.exists(marker) or _ler_publicacao(pasta):
+            raise RuntimeError("existing publication requires journal reconciliation; refusing blind retry")
+        from .capa import offset_da_capa
+        offset = offset_da_capa(str(bundle), receipt["short_sha256"])
+        templates = {service: montar_input(service, ids[service], meta, "verified-media",
+                      agendar=schedule, rascunho=rascunho, thumbnail_ms=offset) for service in servicos}
+        canonical = json.dumps(templates, sort_keys=True, ensure_ascii=False)
+        canais = canais_do_perfil(token, servicos)
+        if any(canais[service]["id"] != ids[service] for service in servicos):
+            raise RuntimeError("resolved destination differs from prepared intention")
+        intention = {"organization": canais[servicos[0]]["organizationId"], "schema": 2, "bundle_id": receipt["bundle_id"],
+                     "receipt_sha256": artifacts.sha(os.path.join(pasta, "verificacao.json")),
+                     "destinations": ids, "schedule": schedule, "draft": rascunho,
+                     "templates": json.loads(canonical), "state": "prepared"}
+        artifacts.atomic_json(marker, intention)
+        hosted = _host_verified(str(bundle / "short.mp4"), receipt["short_sha256"])
+        if not isinstance(hosted, HostedMedia) or hosted.video_sha256 != receipt["short_sha256"]:
+            raise RuntimeError("hosting adapter did not bind immutable approved media")
+        intention["hosted"] = asdict(hosted)
+        posts = {}
+        for service in servicos:
+            wire = json.loads(canonical)[service]
+            wire["assets"][0]["video"]["url"] = hosted.url
+            intention.update(state="attempting", service=service, wire=wire,
+                             wire_sha256=artifacts.digest(wire), posts=posts)
+            artifacts.atomic_json(marker, intention)
+            try:
+                post = criar_post(token, wire)
+            except BaseException:
+                intention["state"] = "uncertain"
+                artifacts.atomic_json(marker, intention)
+                raise
+            posts[service] = {"id": post["id"], "canal": ids[service], "dueAt": post.get("dueAt")}
+            intention.update(state="confirmed", posts=posts)
+            artifacts.atomic_json(marker, intention)
+            artifacts.atomic_json(os.path.join(pasta, "publicacao.json"),
+                                  {"short_sha256": receipt["short_sha256"], "posts": posts,
+                                   "bundle_id": receipt["bundle_id"]})
+        return [{"servico": service, **posts[service]} for service in servicos]
 
-    exigir_verificacao(pasta)
-    servicos = _perfil_da_publicacao(pasta, servicos)
-    if agendar is None and not rascunho:
-        agendar = proximo_horario_padrao()
-        print(f"Agendando no horario padrao: {agendar} (18:00 Sao Paulo, todas as redes)")
-    token = os.environ.get("BUFFER_API_KEY")
-    if not token:
-        raise RuntimeError("BUFFER_API_KEY ausente no ambiente/.env")
-    canais = canais_do_perfil(token, servicos)
-    sha = sha256_arquivo(os.path.join(pasta, "short.mp4"))
-    feitos = _ler_publicacao(pasta)
-    posts = feitos.get("posts", {}) if feitos.get("short_sha256") == sha else {}
-    divergentes = [s for s in servicos if s in posts and posts[s].get("canal") != canais[s]["id"]]
-    if divergentes:
-        raise RuntimeError(redigir("publicacao anterior em outro canal do Buffer: " + "; ".join(
-            f"{s}: {posts[s].get('canal')} -> {canais[s]['id']}" for s in divergentes)))
-    for servico in servicos:
-        if servico in posts:
-            print(f"Buffer[{servico}] ja publicado: post {posts[servico]['id']}")
-    with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
-        meta = json.load(f).get("metadados", {})
-    credito = credito_do_episodio(pasta)
-    if credito:
-        meta = {**meta, "credito": credito}
-    pendentes = [s for s in servicos if s not in posts]
-    from .capa import offset_da_capa
-    capa_ms = offset_da_capa(pasta, sha)
-    if capa_ms and pendentes:
-        print(f"Capa: cartela final em {capa_ms} ms (thumbnailOffset no Instagram/TikTok)")
-    url = video_url or (subir_video(os.path.join(pasta, "short.mp4")) if pendentes else None)
-    falhas = []
-    for servico in pendentes:
-        canal = canais[servico]
-        try:
-            post = criar_post(token, montar_input(servico, canal["id"], meta, url,
-                                                  agendar=agendar, rascunho=rascunho,
-                                                  thumbnail_ms=capa_ms))
-        except Exception as e:
-            falhas.append(redigir(f"{servico}: {e}"))
-            print(redigir(f"FALHA Buffer[{servico}] canal {canal.get('name')} ({canal['id']}): {e}"))
-            continue
-        posts[servico] = {"id": post["id"], "canal": canal["id"], "dueAt": post.get("dueAt")}
-        print(f"Buffer[{servico}] canal {canal.get('name')} ({canal['id']}) post {post['id']} "
-              f"dueAt={post.get('dueAt')} rascunho={rascunho}")
-        with open(os.path.join(pasta, "publicacao.json"), "w", encoding="utf-8") as f:
-            json.dump({"short_sha256": sha, "posts": posts}, f, ensure_ascii=False, indent=2)
-    if falhas:
-        raise RuntimeError(redigir(f"{pasta}: publicacao incompleta ({'; '.join(falhas)})"))
-    return [{"servico": s, **posts[s]} for s in servicos]
+@dataclass(frozen=True)
+class HostedMedia:
+    video_sha256: str
+    resource_version: str
+    url: str
+
+    def __post_init__(self):
+        if len(self.video_sha256) != 64 or not self.resource_version or not self.url.startswith("https://"):
+            raise ValueError("invalid immutable hosting binding")
+
+
+def _host_verified(caminho: str, expected_sha: str) -> HostedMedia:
+    raise RuntimeError("Cloudinary versioned URL is not an immutable resource guarantee; "
+                       "configure an immutable byte-preserving hosting adapter before Buffer creation")

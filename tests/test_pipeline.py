@@ -92,8 +92,13 @@ def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
         pedidos.append(mensagens)
         return _roteiro_json(18 if len(pedidos) == 1 else 22)  # 108 palavras = 33,2s
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
-    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: (_ for _ in ()).throw(
-        RuntimeError("parou nas imagens")))
+    rendered_scripts = []
+    def refuse_image(prompt, destino, **kwargs):
+        from pathlib import Path
+        import json
+        rendered_scripts.append(json.loads((Path(destino).parent / "roteiro.json").read_text()))
+        raise RuntimeError("parou nas imagens")
+    monkeypatch.setattr(minimax, "gerar_imagem", refuse_image)
 
     import pytest
     with pytest.raises(RuntimeError, match="parou nas imagens"):
@@ -104,9 +109,8 @@ def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
         "A narracao de 108 palavras durou 33,2s; precisa de 38-42s. Reescreva mantendo a "
         "historia com ~130 palavras (cerca de 22 por cena), seguindo todas as regras, "
         "e responda so o JSON completo.")}
-    import json
-    with open(tmp_path / "tema" / "roteiro.json", encoding="utf-8") as f:
-        assert len(json.load(f)["narracao"].split()) == 132
+    assert len(rendered_scripts[0]["narracao"].split()) == 132
+    assert not (tmp_path / "tema").exists()
 
 
 def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path):

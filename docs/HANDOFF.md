@@ -1,12 +1,24 @@
 # HANDOFF — dramaMuse
 
+## Continuidade da revisão de 08/10/2026
+
+A revisão R1–R7 separa merge de implantação. Consulte os issues #34–#41 e a análise de 08/10 no segundo cérebro para status de revisão e PRs. Use `git fetch origin` e `gh pr list` para conferir a main e os PRs atuais. Os SHAs e estados abaixo de setembro são histórico, não leitura atual da VPS.
+
+O deploy agora prepara código e venv em release isolada e mantém a versão anterior se instalação ou healthcheck falharem. Checkout sujo é recusado, inclusive `llm.py` operacional. A instalação usa `uv lock --check` e `uv sync --frozen --extra test`. O workflow `offline.yml` inclui FFmpeg e bloqueia a rede durante os testes. O runbook atualizado está em `DEPLOY.md`.
+
+A referência do wrapper EN está versionada e é executável. Instalação do wrapper vivo não acompanha merge ou deploy. Testes e geração de fixtures não confirmam comportamento em produção, calibração editorial real, custos, nem serviços externos. Nenhum episódio aprovado, configuração operacional, cron, serviço ou publicação deve mudar sem autorização específica.
+
+Revalide implantação e dados antes de qualquer ação operacional. Não transforme os passos históricos da conversão EN em autorização atual.
+
+## Registro histórico de setembro de 2026
+
 Última atualização: 26/09/2026. Estado e decisões gerais: `marcoscoelhov/segundo-cerebro`, páginas `projetos/dramamuse.md`, `projetos/dramamuse-pendencias.md` e `projetos/dramamuse-canal-en.md`. Regras de trabalho: `AGENTS.md`. Esta página corrige o estado pré-migração; a spec `docs/spec-ingles-folclore.md` contém planejamento histórico, não autoriza execução.
 
 ## Como continuar
 
 Faça `git pull --ff-only` no segundo cérebro, leia `README.md`, `index.md`, `perfil/jarvis.md` e as páginas do dramaMuse; depois `git fetch` no repo e leia `AGENTS.md` e este HANDOFF. Trabalhe numa worktree própria, nunca em `/projetos/*`. Não mexa na branch publicada de outro agente. Sem merge, deploy, cron, publicação, chamada paga, serviço ou mensagem externa sem ok explícito do Jarvis. Não leia nem copie segredos; relate medição separada de estimativa. Registre o trabalho no diário do segundo cérebro.
 
-## Estado atual (26/09/2026)
+## Estado observado em 26/09/2026
 
 | Onde | Estado |
 |---|---|
@@ -36,7 +48,7 @@ Faça `git pull --ff-only` no segundo cérebro, leia `README.md`, `index.md`, `p
 
 ## Runbooks e riscos
 
-A migração do PR #2 **já ocorreu**; `DEPLOY.md` §"Migração" descreve o procedimento histórico e §"Deploys seguintes" descreve deploys futuros, todos condicionados a ok do Jarvis. Rollback histórico do cron: `crontab /root/crontab.antes-prod-2026-09-25` (apenas com autorização); o checkout antigo não recebeu os episódios novos. `scripts/deploy.sh` tem rollback automático de código se testes falharem.
+A migração do PR #2 ocorreu em setembro. O runbook atual de releases isoladas está em `DEPLOY.md` e exige autorização operacional. O backup histórico do cron não autoriza restauração e não substitui o wrapper EN; o checkout antigo não recebeu os episódios novos. `scripts/deploy.sh` tem rollback automático de código se testes falharem.
 
 Riscos: cron PT sobrevivente após a virada EN; posts duplicados/IDs no PR #3; músicas Pixabay com Content ID tardio; mapeamento de `isAiGenerated` do Buffer para rótulos nativos não documentado; juiz Jev com falso negativo; fontes ⚠️; integração e custo do TTS ainda não medidos; disco/swap da VPS observados em 25/09, não medidos nesta revisão. Não transformar números históricos em leitura atual.
 
