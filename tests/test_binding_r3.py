@@ -282,3 +282,51 @@ def test_cli_publish_never_silently_reverifies_changed_inputs(tmp_path, monkeypa
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 1
+
+
+def _generate_worker(out, started, results):
+    from dramamuse import pipeline
+    started.set()
+    try:
+        pipeline.rodar_tema("theme", out, dry_run=True)
+        results.put("promoted")
+    except RuntimeError as exc:
+        results.put(str(exc))
+
+
+def test_generation_cannot_replace_slot_during_publication(tmp_path, monkeypatch):
+    import multiprocessing
+    from dramamuse import pipeline
+    folder = tmp_path / "theme"
+    folder.mkdir()
+    pasta = approve(folder, monkeypatch)
+    transport(monkeypatch)
+    context = multiprocessing.get_context("fork")
+    in_create, release, generation_started = context.Event(), context.Event(), context.Event()
+    publish_results, generation_results = context.Queue(), context.Queue()
+    monkeypatch.setattr(publicar, "_host_verified", lambda p, sha: publicar.HostedMedia(sha, "immutable-17", "https://immutable.test/video.mp4"))
+    def create(token, wire):
+        in_create.set()
+        assert release.wait(5)
+        return {"id": "post-1"}
+    monkeypatch.setattr(publicar, "criar_post", create)
+    def render(path, *args, **kwargs):
+        for name, data in (("short.mp4", b"new video"), ("legendas.srt", b"new captions"), ("post.md", b"new text")):
+            (Path(path) / name).write_bytes(data)
+        return {"mp4": str(Path(path) / "short.mp4"), "srt": str(Path(path) / "legendas.srt"), "post": str(Path(path) / "post.md")}
+    monkeypatch.setattr(pipeline, "_gerar_episodio", render)
+    publisher = context.Process(target=_publish_worker, args=(str(pasta), publish_results))
+    generator = context.Process(target=_generate_worker, args=(str(tmp_path), generation_started, generation_results))
+    publisher.start()
+    assert in_create.wait(3)
+    generator.start()
+    assert generation_started.wait(3)
+    assert (pasta / "short.mp4").read_bytes() == b"video"
+    release.set()
+    publisher.join(5)
+    generator.join(5)
+    assert publisher.exitcode == generator.exitcode == 0
+    assert publish_results.get(timeout=1) == "confirmed"
+    assert "reconciliation before replacement" in generation_results.get(timeout=1)
+    assert (pasta / "short.mp4").read_bytes() == b"video"
+    assert json.loads((pasta / "publicacao.json").read_text())["posts"]["youtube"]["id"] == "post-1"
