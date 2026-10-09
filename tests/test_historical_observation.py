@@ -108,3 +108,49 @@ def test_historical_context_mismatch_without_receipt_has_zero_queries(ready, mon
     with pytest.raises(RuntimeError):
         publicar.reconciliar_publicacao(ready, 'youtube')
     assert journal(ready)['resumo'] == 'incerto'
+
+
+def test_known_create_reconciles_historical_wire_after_policy_upgrade(ready, monkeypatch):
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'created', 'status': 'scheduled', 'dueAt': WRONG})
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=SCHEDULE)
+    op = journal(ready)['operacoes'][0]
+    original_intention = op['intencao_sha256']
+    remote = {'id': 'created', 'channelId': 'youtube-id', 'channelService': 'youtube', 'status': 'scheduled',
+              'dueAt': SCHEDULE, 'text': op['intencao']['templates']['youtube']['text'],
+              'assets': [{'source': op['hosted']['url'], 'type': 'video'}]}
+    (Path(ready) / 'verificacao.json').unlink()
+    prohibit_mutations(monkeypatch)
+    queries = []
+    monkeypatch.setattr(publicar, 'consultar_post', lambda token, ident: queries.append(ident) or remote)
+    assert publicar.reconciliar_publicacao(ready, 'youtube')['id'] == 'created'
+    assert queries == ['created']
+    assert journal(ready)['resumo'] == 'agendado'
+    assert journal(ready)['operacoes'][0]['intencao_sha256'] == original_intention
+
+
+@pytest.mark.parametrize('legacy', [True, False])
+def test_missing_full_causal_identity_never_queries(ready, monkeypatch, legacy):
+    def lose(*a):
+        raise TimeoutError('unknown create result')
+    monkeypatch.setattr(publicar, 'criar_post', lose)
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    if legacy:
+        (Path(ready) / 'publicacao.json').write_text(json.dumps({'posts': {'youtube': {'id': 'legacy-id'}}}))
+    prohibit_mutations(monkeypatch)
+    monkeypatch.setattr(publicar, 'consultar_post', lambda *a: pytest.fail('query without causal intent'))
+    with pytest.raises(RuntimeError):
+        publicar.reconciliar_publicacao(ready, 'youtube')
+
+
+def test_remote_account_org_must_match_historical_intention(ready, monkeypatch):
+    lost_edit(ready, monkeypatch)
+    monkeypatch.delenv('BUFFER_ORG', raising=False)
+    monkeypatch.setattr(publicar, 'canais_do_perfil', lambda *a: {
+        'youtube': {'id': 'youtube-id', 'organizationId': 'wrong-remote-org'}})
+    prohibit_mutations(monkeypatch)
+    monkeypatch.setattr(publicar, 'consultar_post', lambda *a: pytest.fail('post query in wrong remote org'))
+    with pytest.raises(RuntimeError, match='organizacao'):
+        publicar.reconciliar_publicacao(ready, 'youtube')
+    assert journal(ready)['resumo'] == 'incerto'
