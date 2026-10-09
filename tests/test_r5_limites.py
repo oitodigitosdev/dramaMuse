@@ -75,6 +75,7 @@ def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path):
     import base64
     import requests
     monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     chamadas = []
     class Resposta:
         def raise_for_status(self):
@@ -93,7 +94,8 @@ def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "_concatenar", lambda *a: "narracao.mp3")
     monkeypatch.setattr(tts.time, "sleep", lambda *a: None)
     with execucao(tmp_path / "episode", limite=8):
-        tts._sintetizar_gemini(["scene"] * 7, str(tmp_path), None)
+        resultado = tts.sintetizar_cenas(["scene"] * 7, str(tmp_path))
+        assert resultado[-1]["provedor_tts"] == "gemini"
         assert len(chamadas) == 8
         assert contagens() == {"tts_gemini": 8}
 
@@ -101,6 +103,7 @@ def test_sete_requests_gemini_e_retry_contabilizados(monkeypatch, tmp_path):
 def test_orcamento_nao_dispara_fallback(monkeypatch, tmp_path):
     from dramamuse import tts
     from dramamuse.custo import execucao, OrcamentoEsgotado, reservar
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
     monkeypatch.setattr(tts, "_sintetizar_gemini", lambda *a: reservar("tts_gemini"))
     chamadas = []
@@ -108,7 +111,7 @@ def test_orcamento_nao_dispara_fallback(monkeypatch, tmp_path):
     with execucao(tmp_path / "episode", limite=1):
         reservar("llm")
         with pytest.raises(OrcamentoEsgotado):
-            tts._sintetizar_en(["scene"], str(tmp_path), "voz")
+            tts.sintetizar_cenas(["scene"], str(tmp_path), "voz")
     assert chamadas == []
 
 
