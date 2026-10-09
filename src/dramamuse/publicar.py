@@ -325,6 +325,25 @@ def _validate_active_binding(pasta, journal, services, receipt):
     return token, ids
 
 
+def _historical_observation_token(proof):
+    from .contrato import perfil
+    active_profile = os.environ.get("DRAMAMUSE_PERFIL")
+    if (not active_profile or active_profile != proof.profile or
+            proof.service not in perfil(active_profile).servicos):
+        raise RuntimeError("perfil ativo diverge da intencao historica")
+    token = os.environ.get("BUFFER_API_KEY")
+    channel = os.environ.get("BUFFER_CHANNEL_" + proof.service.upper())
+    configured_org = os.environ.get("BUFFER_ORG")
+    if (not token or channel != proof.channel or
+            (configured_org and configured_org != proof.organization)):
+        raise RuntimeError("contexto ativo diverge da intencao historica")
+    channels = canais_do_perfil(token, [proof.service])
+    active = channels[proof.service]
+    if active["id"] != proof.channel or active["organizationId"] != proof.organization:
+        raise RuntimeError("organizacao remota diverge da intencao historica")
+    return token
+
+
 def _observed_intention(post, channel, wire, conclusive=False):
     result = _post_result(post, channel)
     status = post.get("status")
@@ -448,18 +467,15 @@ def reconciliar_publicacao(pasta, servico, evidencia=None):
         journal = Journal(pasta)
         if not journal.data or journal.legacy or servico not in journal.operation["destinos"]:
             raise RuntimeError("journal sem destino reconciliavel")
-        dest = journal.operation["destinos"][servico]
-        state = dest["estado"]
-        post_id = (state.get("post") or {}).get("id") or state.get("post_id")
-        if not post_id or journal.operation["intencao"].get("legacy"):
-            raise RuntimeError("incerto sem identificador causal documentado; busca vazia nao autoriza create")
-        _, receipt = artifacts.verified(pasta)
-        token, _ = _validate_active_binding(pasta, journal, [servico], receipt)
+        proof = journal.observation(servico)
+        token = _historical_observation_token(proof)
         try:
-            observed = consultar_post(token, post_id)
-            if observed.get("id") != post_id or observed.get("channelId") != dest["canal"] or observed.get("channelService") != servico or not _matches_observed_content(observed, journal.operation, servico):
+            observed = consultar_post(token, proof.post_id)
+            if (observed.get("id") != proof.post_id or observed.get("channelId") != proof.channel or
+                    observed.get("channelService") != proof.service or observed.get("text") != proof.text or
+                    observed.get("assets") != [{"source": proof.media_url, "type": "video"}]):
                 raise RuntimeError("observacao nao corresponde ao destino causal")
-            result = _observed_intention(observed, dest["canal"], dest["wire"], conclusive=True)
+            result = _observed_intention(observed, proof.channel, proof.wire, conclusive=True)
         except Exception:
             journal.uncertain(servico, "consulta remota sem conclusao")
             raise RuntimeError("incerto: observacao remota nao conclusiva; ID preservado") from None

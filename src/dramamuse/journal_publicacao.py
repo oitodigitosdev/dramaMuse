@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -69,6 +70,18 @@ def _summary(op):
     return next(iter(editorial)) if len(editorial) == 1 else 'parcial'
 
 
+@dataclass(frozen=True)
+class HistoricalObservation:
+    post_id: str
+    service: str
+    channel: str
+    organization: str
+    profile: str
+    text: str
+    media_url: str
+    wire: dict
+
+
 class Journal:
     def __init__(self, pasta):
         self.path = Path(pasta) / 'publicacao.json'
@@ -101,6 +114,57 @@ class Journal:
     @property
     def operation(self):
         return self.data['operacoes'][0]
+
+    def observation(self, service):
+        """Historical evidence permits exact-ID observation, never a new mutation."""
+        try:
+            if not self.data or self.legacy or self.legacy_marker is not None:
+                raise ValueError()
+            op = self.operation
+            intent = op['intencao']
+            if intent.get('legacy'):
+                raise ValueError()
+            for key in ('organization', 'perfil', 'bundle_id', 'receipt_sha256', 'short_sha256'):
+                if not isinstance(intent[key], str) or not intent[key]:
+                    raise ValueError()
+            for key in ('receipt_sha256', 'short_sha256'):
+                if len(intent[key]) != 64 or any(c not in '0123456789abcdef' for c in intent[key]):
+                    raise ValueError()
+            dest = op['destinos'][service]
+            state = dest['estado']
+            if state['tipo'] not in {'incerto', 'confirmado'}:
+                raise ValueError()
+            post_id = (state.get('post') or {}).get('id') or state.get('post_id')
+            if not isinstance(post_id, str) or not post_id:
+                raise ValueError()
+            hosted = op['hosted']
+            if (not isinstance(hosted['resource_version'], str) or not hosted['resource_version'] or
+                    not isinstance(hosted['url'], str) or not hosted['url'].startswith('https://')):
+                raise ValueError()
+            wire = dest['wire']
+            attempt = dest['tentativas'][-1]
+            if attempt['wire_sha256'] != artifacts.digest(wire):
+                raise ValueError()
+            if attempt['acao'] == 'create':
+                expected = json.loads(json.dumps(intent['templates'][service]))
+                expected['assets'][0]['video']['url'] = hosted['url']
+                if wire != expected:
+                    raise ValueError()
+            elif attempt['acao'] == 'edit':
+                schedule = dest['agendamento']
+                expected = {'id': post_id, 'mode': 'customScheduled', 'dueAt': schedule['dueAt'],
+                            'saveToDraft': False, 'schedulingType': 'automatic'}
+                if (wire != expected or attempt['post_id'] != post_id or schedule['post_id'] != post_id or
+                        schedule['wire_sha256'] != artifacts.digest(wire) or
+                        attempt['anterior']['tipo'] != 'confirmado' or
+                        attempt['anterior']['post']['id'] != post_id):
+                    raise ValueError()
+            else:
+                raise ValueError()
+            return HistoricalObservation(post_id, service, dest['canal'], intent['organization'],
+                intent['perfil'], intent['templates'][service]['text'], hosted['url'], wire)
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise RuntimeError('incerto: journal sem vinculacao historica causal completa') from None
 
     def migrate(self, requested, short_sha):
         if not self.legacy and self.legacy_marker is None:
