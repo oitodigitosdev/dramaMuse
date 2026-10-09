@@ -1,4 +1,3 @@
-from pathlib import Path
 import subprocess
 
 import pytest
@@ -77,3 +76,9 @@ def test_estimated_manifest_cannot_manufacture_alignment(video):
     check = next(c for c in checks if c.nome == "alinhamento_audio_legenda")
     assert check.estado == "NOT_MEASURED"
     assert check.ok is False
+
+
+@pytest.mark.parametrize("limites", [dict(altura_glifo_min_relativa=0), dict(mudanca_pixel_min=0), dict(mudanca_pixel_min=float("nan"))])
+def test_invalid_observation_policy_rejected(limites):
+    with pytest.raises(ValueError):
+        PoliticaAV(**limites)
