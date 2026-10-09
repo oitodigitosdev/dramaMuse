@@ -8,7 +8,7 @@ from dramamuse.audiovisual import PoliticaAV, medir
 @pytest.fixture
 def video(tmp_path):
     def criar(gancho=True, fonte=24, movendo=True):
-        entrada = "testsrc2=size=360x640:rate=10:duration=2" if movendo else "color=c=gray:s=360x640:r=10:d=2"
+        entrada = "nullsrc=size=360x640:rate=10:duration=2,geq=lum='128+100*sin(X/12+T)':cb=128:cr=128" if movendo else "color=c=gray:s=360x640:r=10:d=2"
         filtros = ["drawbox=x=0:y=0:w=iw:h=220:color=black:t=fill",
                    "drawbox=x=0:y=390:w=iw:h=250:color=black:t=fill",
                    f"drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text=hello world:fontcolor=white:fontsize={fonte}:x=40:y=500"]

@@ -263,8 +263,10 @@ def test_media_alta_e_movimento_seguido_reprovam(copia_en):
 
 def test_imagem_da_tomada_ausente_reprova(copia_en):
     os.remove(os.path.join(copia_en, "imagem-05.png"))
-    motivos = verificar(copia_en)["motivos"]
-    assert "tomadas_imagens: imagem-05.png (esperado imagem de cada tomada presente)" in motivos
+    with pytest.raises(RuntimeError, match="manifest image missing or symlink refused: imagem-05.png"):
+        verificar(copia_en)
+    rel = json.loads(open(os.path.join(copia_en, "verificacao.json")).read())
+    assert rel["ok"] is False and rel["state"] == "in_progress"
 
 
 @pytest.mark.parametrize("movimento", ["", "  "])
