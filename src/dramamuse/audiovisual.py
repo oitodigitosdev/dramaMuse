@@ -170,7 +170,7 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                 imagem = _quadro(mp4, tempo).convert("L")
                 w, h = imagem.size
                 quadros.append(imagem.crop((int(w * .1), int(h * .35),
-                                            int(w * .9), int(h * .65))).resize((160, 96)))
+                                            int(w * .9), int(h * .55))).resize((160, 96)))
             mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
                         for a, b in zip(quadros, quadros[1:])]
             detalhes["amostras_movimento"].append({"inicio_s": inicio,

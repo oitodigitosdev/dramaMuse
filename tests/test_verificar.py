@@ -58,7 +58,7 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
 
     voz = f"0.3*sin(2*PI*220*t)*lt(mod(t\\,{cena_s:.3f})\\,{cena_s - 0.9:.3f})"
-    visual = f"testsrc2=size=1080x1920:rate=30:duration={dur}" if tomadas else f"color=c=0x0a0a14:s=1080x1920:r=30:d={dur}"
+    visual = f"nullsrc=size=360x640:rate=30:duration={dur},geq=lum='128+100*sin(X/12+T)':cb=128:cr=128,scale=1080:1920" if tomadas else f"color=c=0x0a0a14:s=1080x1920:r=30:d={dur}"
     entradas = ["-f", "lavfi", "-i", visual,
                 "-f", "lavfi", "-i", f"aevalsrc={voz}:s=44100:d={dur}"]
     audio = "[1:a]"
@@ -148,11 +148,16 @@ def test_sem_legenda_queimada_reprova(tmp_path):
     assert checks["legibilidade_amostrada"]["estado"] == "FAIL"
 
 
-def test_episodio_antigo_sem_manifesto_usa_pixels(copia_boa):
+def test_episodio_sem_manifesto_recusa_e_revoga_recibo(copia_boa):
+    verificar(copia_boa)
     os.remove(os.path.join(copia_boa, "manifesto.json"))
-    minimax._placeholder("x", os.path.join(copia_boa, "cena-05.png"))
-    rel = verificar(copia_boa)
-    assert rel["motivos"] == ["imagens: cena-05 placeholder (esperado todas minimax)"]
+    with pytest.raises(FileNotFoundError, match="manifesto.json"):
+        verificar(copia_boa)
+    rel = json.loads(open(os.path.join(copia_boa, "verificacao.json")).read())
+    assert rel["ok"] is False and rel["state"] == "in_progress"
+    from dramamuse import artifacts
+    with pytest.raises(RuntimeError, match="verification required"):
+        artifacts.verified(copia_boa)
 
 
 def _manifesto(pasta, **mudancas):

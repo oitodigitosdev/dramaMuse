@@ -97,3 +97,13 @@ def test_profile_motion_obligation_and_explicit_unknown_policy():
     assert politica({"politica_av": {"semantica_obrigatoria": True}}).semantica_obrigatoria is True
     with pytest.raises(ValueError):
         politica({"politica_av": {"movimento_obrigatorio": False}}, True)
+
+
+def test_animated_caption_region_cannot_manufacture_scene_motion(tmp_path):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=360x640:r=10:d=2",
+                    "-vf", "drawbox=x=0:y=390:w=iw:h=30:color=white:t=fill:enable='between(t,0.5,1.5)'",
+                    "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", str(tmp_path / "short.mp4")], check=True)
+    checks, details = medir(str(tmp_path), {}, {"tomadas": [{"duracao_s": 2}]}, [], PoliticaAV(movimento_obrigatorio=True))
+    check = next(c for c in checks if c.nome == "movimento_no_mp4")
+    assert check.estado == "FAIL"
+    assert details["amostras_movimento"][0]["mudanca_pixel_media"] == [0, 0]
