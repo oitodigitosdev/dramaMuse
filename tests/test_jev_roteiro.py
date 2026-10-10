@@ -866,7 +866,7 @@ def _upstreams_recibo(monkeypatch):
                                  'nota-fora', 'aprovado-ausente', 'aprovado-numero',
                                  'corte-bool', 'corte-diferente', 'corte-nan', 'corte-inf',
                                  'origem', 'jev-string', 'nota-none-vinculada',
-                                 'vinculo-string', 'corte-ausente', 'raw-extra-vinculado'])
+                                 'vinculo-string', 'corte-ausente'])
 def test_recibo_cache_invalido_recusa_literal_sem_efeitos(monkeypatch, tmp_path,
                                                          offline_sem_rede, entrada, caso):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
@@ -920,9 +920,6 @@ def test_recibo_cache_invalido_recusa_literal_sem_efeitos(monkeypatch, tmp_path,
         dados['jev'].pop('corte')
     elif caso == 'vinculo-string':
         dados['jev']['vinculo'] = 'malformado'
-    elif caso == 'raw-extra-vinculado':
-        dados['cenas'][0]['extra'] = 'campo descartavel vinculado no RAW'
-        dados['jev']['vinculo'] = _vinculo_independente(dados)
     elif caso == 'origem':
         dados['jev']['vinculo']['origem'] = 'fake'
     elif caso == 'jev-string':
@@ -953,6 +950,20 @@ def test_recibo_cache_canonico_valido_chega_tts_sem_rejudge(monkeypatch, tmp_pat
     _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila, dry_run), _TTS_RECIBO)
     assert calls == ['tts']
     assert (tmp_path / 'tema' / 'roteiro.json').read_bytes() == antes
+
+
+def test_recibo_vinculado_ao_raw_inteiro_autoriza_reuso(monkeypatch, tmp_path, offline_sem_rede):
+    """O normalizador preserva os campos da cena: o RAW efetivo e o mesmo salvo,
+    entao recibo vinculado ao roteiro como o app grava (com extras) autoriza."""
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    dados = _roteiro_recibo()
+    dados['cenas'][0]['extra'] = 'campo descartavel vinculado no RAW'
+    dados['jev'] = {'nota': 9.0, 'motivo': 'ok', 'tentativa': 1, 'corte': 8.0,
+                    'aprovado': True, 'vinculo': _vinculo_independente(dados)}
+    fila = _cache_recibo(tmp_path, dados)
+    calls = _upstreams_recibo(monkeypatch)
+    _esperar_recibo('tema', lambda: _entrada_recibo('tema', tmp_path, fila), _TTS_RECIBO)
+    assert calls == ['tts']
 
 
 @pytest.mark.parametrize('contexto', ['modelo', 'base', 'perfil', 'perguntas', 'corte-regra'])

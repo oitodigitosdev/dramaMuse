@@ -115,18 +115,24 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
 
 
 def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
-    """Tolera roteiros legados: cena com `legenda`/`texto` vira `fala`;
-    metadados ausentes ganham padroes (post.md nunca quebra). O resultado
-    precisa caber no CONTRATO, como o roteiro recem-gerado."""
+    """Tolera roteiros legados sem descartar o que o recibo Jev vincula: cena com
+    `legenda`/`texto` ganha `fala`; `prompt_imagem` cai de `prompt`/`imagem` quando
+    falta; `imagens`, `estilo_voz` e o resto da cena ficam como estao (reconstruir
+    a cena invalidava, so por normalizar, um recibo valido da forma EN).
+    O resultado precisa caber no CONTRATO, como o roteiro recem-gerado."""
     cenas = []
     for c in roteiro.get("cenas", []):
         baixo = {str(k).lower(): v for k, v in c.items()}
         fala = baixo.get("fala") or baixo.get("legenda") or baixo.get("texto") or ""
-        prompt = (baixo.get("prompt_imagem") or baixo.get("prompt")
-                  or baixo.get("imagem") or "")
-        if str(fala).strip():
-            cenas.append({"fala": str(fala).strip(),
-                          "prompt_imagem": str(prompt).strip()})
+        if not str(fala).strip():
+            continue
+        cena = dict(c)
+        cena["fala"] = str(fala).strip()
+        if not cena.get("prompt_imagem"):
+            prompt = (baixo.get("prompt_imagem") or baixo.get("prompt")
+                      or baixo.get("imagem") or "")
+            cena["prompt_imagem"] = str(prompt).strip()
+        cenas.append(cena)
     roteiro["cenas"] = cenas
     if not cenas:
         raise ValueError("roteiro sem falas aproveitaveis")
@@ -507,7 +513,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     if (reaproveitar or retomando) and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = json.load(f)
-        # O normalizador perde campos: cache deve valer no RAW e no efetivo.
+        # O normalizador preserva os campos da cena: RAW e efetivo ficam
+        # equivalentes e o recibo Jev vale nos dois.
         _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
         roteiro = _normalizar_roteiro(roteiro, tema)
         _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
