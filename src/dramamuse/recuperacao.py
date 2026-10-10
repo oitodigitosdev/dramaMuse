@@ -192,10 +192,18 @@ def retomar(origem: str, staging: str) -> dict | None:
 
 
 def preservar(staging: str, destino: str, pronto: str | None) -> None:
-    """Guarda o incompleto no destino. Não substitui episódio pronto nem publicação."""
+    """Guarda o incompleto no destino. Não substitui episódio pronto, publicação,
+    nem um canônico que já existia sem sidecar de recuperação."""
     if pronto or os.path.isfile(os.path.join(destino, "publicacao.json")):
         return
     if not os.path.isfile(caminho(staging)):
         return
+    if os.path.isdir(destino) and not os.path.isfile(caminho(destino)):
+        try:
+            next(os.scandir(destino))
+        except StopIteration:
+            pass
+        else:
+            return
     os.makedirs(destino, exist_ok=True)
     retomar(staging, destino)

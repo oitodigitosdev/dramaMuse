@@ -167,5 +167,6 @@ def test_failed_render_preserves_even_unverified_canonical_episode(tmp_path, mon
     dados = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
     assert dados == {"titulo": "ANTIGO"}
     assert (pasta / "short.mp4").read_bytes() == b"dry-run antigo"
+    assert not (pasta / "recuperacao.json").exists()
     assert list(tmp_path.glob("tema.anterior-*")) == []
     assert list(tmp_path.glob(".*.staging-*")) == []

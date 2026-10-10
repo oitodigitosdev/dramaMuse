@@ -7,7 +7,8 @@ quando o artefato é aceito (TTS: duração no contrato, inclusive após a únic
 reescrita de duração). Cada `rodar_tema` tenta o estágio quebrado uma vez; o
 teto é 2. Esgotamento levanta `recuperacao.Esgotada` e não publica. Crash deixa
 o sidecar; a próxima `rodar_tema` retoma sem repetir etapa concluída com
-`saidas` serializada. Para limpar um episódio esgotado, apague `recuperacao.json`
+`saidas` serializada. Um destino que já existia sem `recuperacao.json` não é
+sobrescrito (episódio canônico, mesmo não verificado). Para limpar um episódio esgotado, apague `recuperacao.json`
 (e os artefatos da etapa) no destino.
 
 Isto não calibra qualidade, não chama API paga e não substitui `--verificar`.

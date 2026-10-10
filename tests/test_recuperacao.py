@@ -196,6 +196,20 @@ def test_reescrita_de_duracao_retoma_take_aceito(geracao, monkeypatch):
     assert not os.path.isfile(os.path.join(res["pasta"], "publicacao.json"))
 
 
+def test_falha_nao_sobrescreve_canonico_sem_sidecar(geracao, monkeypatch):
+    pasta = geracao / "o-quarto-7-estava-ocupado"
+    pasta.mkdir()
+    (pasta / "short.mp4").write_bytes(b"antigo")
+    (pasta / "roteiro.json").write_text('{"titulo": "ANTIGO"}', encoding="utf-8")
+    monkeypatch.setattr(tts, "sintetizar_cenas",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("parei no TTS")))
+    with pytest.raises(RuntimeError, match="parei no TTS"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao), dry_run=True)
+    assert json.loads((pasta / "roteiro.json").read_text(encoding="utf-8")) == {"titulo": "ANTIGO"}
+    assert (pasta / "short.mp4").read_bytes() == b"antigo"
+    assert not (pasta / "recuperacao.json").exists()
+
+
 def test_falha_de_imagem_invalida_render(tmp_path):
     pasta = tmp_path / "ep"
     pasta.mkdir()
