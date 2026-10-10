@@ -74,3 +74,27 @@ def test_long_phrase_keeps_all_words_with_nonoverlapping_ass_times(tmp_path):
                  if line.startswith("Dialogue: 0,")]
     assert all(start < end for start, end in intervals)
     assert all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:]))
+
+
+@pytest.mark.parametrize("writer", [subs.escrever_srt, subs.escrever_ass])
+@pytest.mark.parametrize("case", ["different", "three_lines", "wide", "wrong_marks", "empty_line", "five_words"])
+def test_writers_reject_invalid_stored_lines_before_opening(tmp_path, writer, case):
+    words = marks("actual")
+    lines = [marks("different")]
+    if case == "three_lines":
+        words = marks("a b c")
+        lines = [[word] for word in words]
+    elif case == "wide":
+        words = marks("W" * 80)
+        lines = [words]
+    elif case == "wrong_marks":
+        lines = [[dict(words[0], end_ms=301)]]
+    elif case == "empty_line":
+        lines = [[], words]
+    elif case == "five_words":
+        words = marks("a b c d e")
+        lines = [words]
+    destination = tmp_path / "subtitle"
+    with pytest.raises(ValueError, match="linhas"):
+        writer([{"inicio": 0, "fim": 1, "palavras": words, "linhas": lines}], str(destination))
+    assert not destination.exists()
