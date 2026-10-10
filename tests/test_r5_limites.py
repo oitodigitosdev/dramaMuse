@@ -402,7 +402,7 @@ def test_timeout_mata_filho_do_ffmpeg(monkeypatch, tmp_path):
     def terminou():
         try:
             return "State:\tZ" in status.read_text()
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError, OSError):
             return True
     deadline = time.monotonic() + 1
     while not terminou() and time.monotonic() < deadline:
