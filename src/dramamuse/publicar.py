@@ -541,7 +541,6 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
         journal.confirmed(service, result)
     return [{"servico": s, **op["destinos"][s]["estado"]["post"]} for s in servicos]
 
-
 @dataclass(frozen=True)
 class HostedMedia:
     video_sha256: str

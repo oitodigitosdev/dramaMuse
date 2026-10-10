@@ -29,7 +29,7 @@ def test_ban_metalinguagem_na_narracao():
             + [{"fala": "Historia inventada para arrepiar. Voce entraria?",
                 "prompt_imagem": "x"}],
             "metadados": {}}
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         _normalizar(ruim, "tema")
 
 
@@ -82,7 +82,7 @@ def test_tres_roteiros_fora_do_contrato_falham_com_o_ultimo_erro(monkeypatch):
 ])
 def test_regras_de_idade_horario_e_caso_real(fala, prompt, violacao):
     falas = [f"{fala} {_palavras(13)}"] + [_palavras(18)] * 5
-    with pytest.raises(AssertionError) as e:
+    with pytest.raises(ValueError) as e:
         llm._normalizar(_roteiro(falas, prompt=prompt), "tema")
     assert str(e.value) == f"LLM quebrou regra {violacao}"
 
@@ -202,7 +202,7 @@ def test_en_poucas_palavras_reprova(monkeypatch):
         for c in r["cenas"]:
             c["fala"] = "too short"
 
-    with pytest.raises(AssertionError, match="palavras: 14"):
+    with pytest.raises(ValueError, match="palavras: 14"):
         _en_em(curtas)
 
 
@@ -212,7 +212,7 @@ def test_en_cenas_de_menos_reprova(monkeypatch):
     def menos(r):
         r["cenas"] = r["cenas"][:4]
 
-    with pytest.raises(AssertionError, match="cenas: 4"):
+    with pytest.raises(ValueError, match="cenas: 4"):
         _en_em(menos)
 
 
@@ -222,7 +222,7 @@ def test_en_cena_sem_duas_imagens_reprova(monkeypatch):
     def uma(r):
         r["cenas"][0]["imagens"] = r["cenas"][0]["imagens"][:1]
 
-    with pytest.raises(AssertionError, match="exatamente 2 imagens"):
+    with pytest.raises(ValueError, match="exatamente 2 imagens"):
         _en_em(uma)
 
 
@@ -236,7 +236,7 @@ def test_en_ancora_invalida_reprova(monkeypatch, valor):
         else:
             r["cenas"][2]["imagens"][1]["ancora"] = valor
 
-    with pytest.raises(AssertionError, match="ancora"):
+    with pytest.raises(ValueError, match="ancora"):
         _en_em(ruina)
 
 
@@ -246,7 +246,7 @@ def test_en_cena_sem_estilo_voz_reprova(monkeypatch):
     def sem_estilo(r):
         del r["cenas"][0]["estilo_voz"]
 
-    with pytest.raises(AssertionError, match="estilo_voz"):
+    with pytest.raises(ValueError, match="estilo_voz"):
         _en_em(sem_estilo)
 
 
@@ -263,7 +263,7 @@ def test_en_proibidos_reprovam(monkeypatch, injecao, regra):
     def injetar(r):
         r["cenas"][0]["fala"] += " " + injecao
 
-    with pytest.raises(AssertionError, match=regra):
+    with pytest.raises(ValueError, match=regra):
         _en_em(injetar)
 
 
@@ -273,7 +273,7 @@ def test_en_ano_no_folklore_note_reprova(monkeypatch):
     def nota(r):
         r["metadados"]["folklore_note"] = "First recorded in 1917 along the coast."
 
-    with pytest.raises(AssertionError, match="ano explicito"):
+    with pytest.raises(ValueError, match="ano explicito"):
         _en_em(nota)
 
 

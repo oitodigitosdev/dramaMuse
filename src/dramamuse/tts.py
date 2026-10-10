@@ -14,10 +14,14 @@ import glob
 import os
 import subprocess
 import time
+import tempfile
+from pathlib import Path
 from typing import Literal
 
 from . import tts_gemini
+from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
+from .utils import redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -62,6 +66,7 @@ async def _falar(texto: str, voz: str, destino: str, ritmo: int = RITMO_PCT,
                  ) -> tuple[list[dict], list[dict], bool]:
     """Retorna (palavras, frases_brutas, tem_audio). Tempos em ms, locais ao arquivo."""
     import edge_tts
+    reservar("tts_edge")
 
     palavras: list[dict] = []
     frases: list[dict] = []
@@ -93,21 +98,25 @@ def _montar_sentencas(palavras: list[dict], frases_raw: list[dict],
             dentro = [p for p in palavras if ini - 0.05 <= p["start_ms"] / 1000 <= fim + 0.05]
             if dentro:
                 sents.append({"inicio": dentro[0]["start_ms"] / 1000.0,
-                              "fim": dentro[-1]["end_ms"] / 1000.0, "palavras": dentro})
+                              "fim": dentro[-1]["end_ms"] / 1000.0, "palavras": dentro,
+                              "origem_tempos": "provider_word_boundary"})
         if sents:
             return sents
     if palavras:
         return [{"inicio": palavras[0]["start_ms"] / 1000.0,
-                 "fim": palavras[-1]["end_ms"] / 1000.0, "palavras": palavras}]
+                 "fim": palavras[-1]["end_ms"] / 1000.0, "palavras": palavras,
+                 "origem_tempos": "provider_word_boundary"}]
     if frases_raw:
         sents = []
         for fr in frases_raw:
             ini, fim = fr["offset"] // 10000, (fr["offset"] + fr["duration"]) // 10000
             sents.append({"inicio": ini / 1000.0, "fim": fim / 1000.0,
-                          "palavras": distribuir_palavras(fr["text"], ini, fim)})
+                          "palavras": distribuir_palavras(fr["text"], ini, fim),
+                          "origem_tempos": "estimated_sentence_distribution"})
         return sents
     return [{"inicio": 0.0, "fim": dur,
-             "palavras": distribuir_palavras(texto, 0, int(dur * 1000))}]
+             "palavras": distribuir_palavras(texto, 0, int(dur * 1000)),
+             "origem_tempos": "estimated_duration_distribution"}]
 
 
 def _silencio_estimado(texto: str, destino: str) -> tuple[list[dict], float]:
@@ -137,19 +146,27 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
     if not dry_run:
         erro: object = "sem audio"
         for _ in range(3):
-            open(destino, "wb").close()
+            with tempfile.NamedTemporaryFile(dir=Path(destino).parent, suffix=".mp3.part", delete=False) as f:
+                temporario = f.name
             try:
                 palavras, frases_raw, tem_audio = asyncio.run(
-                    _falar(texto, voz, destino, ritmo, boundary))
-            except Exception as e:  # rede instavel: tenta de novo
+                    _falar(texto, voz, temporario, ritmo, boundary))
+                if tem_audio:
+                    dur = validar_audio(temporario, "mp3")
+                    sentencas = _montar_sentencas(palavras, frases_raw, texto, dur)
+                    os.replace(temporario, destino)
+                    return sentencas, dur
+            except OrcamentoEsgotado:
+                raise
+            except Exception as e:
                 erro = e
-                continue
-            if tem_audio:
-                dur = duracao_audio(destino)
-                return _montar_sentencas(palavras, frases_raw, texto, dur), dur
-        raise RuntimeError(f"edge-tts falhou 3x ({erro}) para: {texto[:60]!r}")
+            finally:
+                if os.path.exists(temporario):
+                    os.unlink(temporario)
+        raise RuntimeError(f"edge-tts falhou 3x ({redigir(str(erro))}) para: {texto[:60]!r}")
     marcas, dur = _silencio_estimado(texto, destino)
-    return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
+    return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
+             "origem_tempos": "estimated_dry_run"}], dur
 
 
 def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
@@ -164,6 +181,7 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
         sents, dur = sintetizar_um(i, fala, dest)
         for s in sents:
             sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
+                              "origem_tempos": s.get("origem_tempos", "unknown"),
                               "palavras": [
                                   {"word": p["word"],
                                    "start_ms": p["start_ms"] + int(t_acum * 1000),
@@ -177,15 +195,24 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
 
 
 def _concatenar(partes: list[str], pasta: str) -> str:
-    lista = os.path.join(pasta, "falas.txt")
-    with open(lista, "w") as f:
-        for p in partes:
-            f.write(f"file '{os.path.abspath(p)}'\n")
     final = os.path.join(pasta, "narracao.mp3")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
-                    "-i", lista, "-c:a", "libmp3lame", final], check=True)
-    os.remove(lista)
-    return final
+    lista = temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=pasta, suffix=".txt", delete=False) as f:
+            lista = f.name
+            for p in partes:
+                f.write(f"file '{os.path.abspath(p)}'\n")
+        with tempfile.NamedTemporaryFile(dir=pasta, suffix=".mp3", delete=False) as f:
+            temporario = f.name
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-xerror", "-f", "concat", "-safe", "0",
+                        "-i", lista, "-c:a", "libmp3lame", temporario], check=True, timeout=120)
+        validar_audio(temporario, "mp3")
+        os.replace(temporario, final)
+        return final
+    finally:
+        for caminho in (lista, temporario):
+            if caminho and os.path.exists(caminho):
+                os.unlink(caminho)
 
 
 def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
@@ -239,11 +266,13 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
         try:
             tts_gemini.sintetizar(fala, dest, estilo)
+        except OrcamentoEsgotado:
+            raise
         except Exception as e:
             if retries >= RETRIES_CENA_MAX:
                 raise
             retries += 1
-            print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {str(e)[:120]}), "
+            print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
             tts_gemini.sintetizar(fala, dest, estilo)
@@ -251,7 +280,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
             cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
         dur = duracao_audio(dest)
         return [{"inicio": 0.0, "fim": dur,
-                 "palavras": distribuir_palavras(fala, 0, int(dur * 1000))}], dur
+                 "palavras": distribuir_palavras(fala, 0, int(dur * 1000)),
+                 "origem_tempos": "estimated_duration_distribution"}], dur
 
     partes, marcas, sentencas, durs = _coletar(
         falas, pasta,
@@ -269,8 +299,10 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
             audio, marcas, sentencas, durs = _sintetizar_gemini(falas, pasta, estilos)
             return audio, marcas, sentencas, durs, {"provedor_tts": "gemini",
                                                     "sinteses_tts": 1}
+        except OrcamentoEsgotado:
+            raise
         except Exception as e:
-            print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {str(e)[:120]}); "
+            print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {redigir(str(e))[:120]}); "
                   "episodio inteiro no fallback edge", flush=True)
             for velho in glob.glob(os.path.join(pasta, "fala-*.wav")):
                 os.remove(velho)

@@ -29,8 +29,15 @@ def redigir(texto: str) -> str:
 
 def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs) -> requests.Response:
     """Oculta credenciais nas falhas anteriores a uma resposta HTTP."""
+    from .custo import reservar
+    reservar(kwargs.pop("_servico", "http"))
     try:
-        return requisicao(*args, **kwargs)
+        kwargs["allow_redirects"] = False
+        resposta = requisicao(*args, **kwargs)
+        status = getattr(resposta, "status_code", None)
+        if isinstance(status, int) and 300 <= status < 400:
+            raise requests.HTTPError(f"Redirecionamento HTTP recusado ({status})", response=resposta)
+        return resposta
     except requests.RequestException as erro:
         erro.args = (redigir(str(erro)),)
         raise erro from None
@@ -93,3 +100,34 @@ def carregar_dotenv(caminho: str | None = None) -> str | None:
 def sem_bearer(valor: str) -> str:
     valor = (valor or "").strip().strip("'\"")
     return valor[len("Bearer "):] if valor.startswith("Bearer ") else valor
+
+
+def validar_audio(caminho: str, formato: str) -> float:
+    """Valida o formato contratado e decodifica todo o audio antes da promocao."""
+    import json
+    import math
+    import subprocess
+
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration,format_name:stream=codec_type", "-of", "json", caminho],
+            capture_output=True, text=True, check=True, timeout=30)
+        dados = json.loads(probe.stdout)
+        duracao = float(dados["format"]["duration"])
+        streams = dados.get("streams", [])
+        if (formato not in dados["format"]["format_name"].split(",")
+                or not streams or any(s.get("codec_type") != "audio" for s in streams)
+                or not math.isfinite(duracao) or duracao <= 0):
+            raise ValueError("Audio invalido")
+        decode = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", caminho,
+             "-map", "0:a", "-progress", "pipe:1", "-f", "null", "-"],
+            capture_output=True, text=True, check=True, timeout=120)
+        tempos = [int(linha.split("=", 1)[1]) for linha in decode.stdout.splitlines()
+                  if linha.startswith("out_time_us=")]
+        if not tempos or max(tempos) <= 0:
+            raise ValueError("Audio sem amostras decodificadas")
+        return duracao
+    except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as erro:
+        raise ValueError("Arquivo sem audio valido no formato " + formato) from erro

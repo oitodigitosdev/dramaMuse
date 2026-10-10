@@ -31,6 +31,7 @@ def offline(monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "0")
     monkeypatch.setenv("META_API_KEY", "fixture-offline")
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_BASE", "https://editorial.invalid/v1")
     monkeypatch.setenv("TYPESAFE_MODELO", "jev-fixture")
@@ -89,7 +90,10 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
     assert bool(tts) is caso["atinge_tts"]
     assert len(julgamentos) == caso["julgamentos"]
     assert len(geracoes) == (caso["julgamentos"] if caso["modo"] == "geracao" else 0)
-    salvo = json.loads(tentativa["roteiro.json"].decode("utf-8"))
+    if "roteiro.json" in tentativa:
+        salvo = json.loads(tentativa["roteiro.json"].decode("utf-8"))
+    else:
+        salvo = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
     if caso["modo"] == "geracao":
         assert salvo["jev"]["aprovado"] is caso["atinge_tts"]
         assert salvo["jev"]["tentativa"] == caso["julgamentos"]

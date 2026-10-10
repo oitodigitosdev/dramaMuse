@@ -157,3 +157,14 @@ def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatc
 
     assert len(pedidos) == 1
     assert chamadas == [10, 4]
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

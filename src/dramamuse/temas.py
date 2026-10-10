@@ -13,12 +13,15 @@ import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import re
 import unicodedata
 from difflib import SequenceMatcher
 
 import requests
 
+from .custo import OrcamentoEsgotado, limite_requests, operacao
+from .utils import executar_http, redigir, verificar_http
 from .contrato import CONTRATO, perfil_ativo
 from .llm import METALINGUAGEM_BANIDA, _extrair_json
 
@@ -165,6 +168,7 @@ def _perguntas() -> dict:
 
 def consultar_jev(estado, perguntas: dict) -> dict:
     """Uma chamada ao Jev (state + questions tipadas) -> answers com probabilidades."""
+    from .utils import executar_http, verificar_http
     chave = os.environ["TYPESAFE_API_KEY"]
     corpo = {
         "state": estado,
@@ -175,11 +179,11 @@ def consultar_jev(estado, perguntas: dict) -> dict:
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
-            r = requests.post(url,
+            r = executar_http(requests.post, url,
                               headers={"Authorization": f"Bearer {chave}",
                                        "Content-Type": "application/json"},
-                              json=corpo, timeout=30)
-            r.raise_for_status()
+                              json=corpo, timeout=30, _servico="jev")
+            verificar_http(r)
             return r.json().get("answers", {})
         except requests.RequestException as e:  # 5xx/timeout: transitório
             ultimo_erro = e
@@ -543,7 +547,21 @@ def _candidatos_modelo() -> list[str]:
     ]
 
 
+def _preflight_candidatos(dry_run):
+    from .utils import sem_bearer
+    limite_requests()
+    if not dry_run and not sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", "")):
+        raise RuntimeError("META_API_KEY ausente: gerar candidatos exige o Muse Spark")
+
+
 def gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = False) -> list[str]:
+    _preflight_candidatos(dry_run)
+    registro = Path(os.getenv("DRAMAMUSE_OPERATION_STATE_DIR", ".operations")) / "temas-candidatos"
+    with operacao(registro, dry_run):
+        return _gerar_candidatos(quantidade, historico, dry_run)
+
+
+def _gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = False) -> list[str]:
     from .utils import sem_bearer
 
     chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
@@ -559,7 +577,7 @@ def gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = Fals
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
-            r = requests.post(
+            r = executar_http(requests.post,
                 f"{base}/chat/completions",
                 headers={"Authorization": f"Bearer {chave}"},
                 json={"model": model,
@@ -567,9 +585,9 @@ def gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = Fals
                                    {"role": "user", "content": usuario}],
                       "temperature": 0.9, "max_tokens": 2000,
                       "reasoning_effort": "minimal"},
-                timeout=180,
+                timeout=180, _servico="llm_temas",
             )
-            r.raise_for_status()
+            verificar_http(r)
             texto = r.json()["choices"][0]["message"].get("content") or ""
             dados = _extrair_json(texto)
             temas = [re.sub(r"\s+", " ", str(t)).strip() for t in dados.get("temas", [])]
@@ -579,16 +597,27 @@ def gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = Fals
             if temas:
                 return temas[:quantidade]
             raise RuntimeError("LLM sem temas aproveitaveis")
+        except OrcamentoEsgotado:
+            raise
         except Exception as e:
             ultimo_erro = e
             print(f"Temas: tentativa {tentativa + 1} falhou "
                   f"({type(e).__name__}), repetindo...", flush=True)
-    raise RuntimeError(f"Muse Spark falhou 3x: {ultimo_erro}")
+    raise RuntimeError(redigir(f"Muse Spark falhou 3x: {ultimo_erro}")) from None
 
 
 def abastecer(qtd: int, temas_txt: str = "temas.txt",
               historico_txt: str = "temas_historico.txt",
               dry_run: bool = False) -> list[str]:
+    jev_offline(dry_run)
+    _preflight_candidatos(dry_run)
+    with operacao(temas_txt, dry_run):
+        return _abastecer(qtd, temas_txt, historico_txt, dry_run)
+
+
+def _abastecer(qtd: int, temas_txt: str = "temas.txt",
+               historico_txt: str = "temas_historico.txt",
+               dry_run: bool = False) -> list[str]:
     jev_offline(dry_run)
     historico = ler_historico([historico_txt, temas_txt])
     candidatos = gerar_candidatos(max(qtd * 3, 6), historico, dry_run=dry_run)

@@ -20,6 +20,30 @@ def temporada_en(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def audio_wav():
+    import io
+    import wave
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(24000)
+        f.writeframes(b"\0\0" * 2400)
+    return out.getvalue()
+
+
+@pytest.fixture
+def audio_mp3(tmp_path):
+    import subprocess
+    destino = tmp_path / "fixture-audio.mp3"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=f=440:d=0.1", "-c:a", "libmp3lame", str(destino)], check=True)
+    audio = destino.read_bytes()
+    destino.unlink()
+    return audio
+
+
+@pytest.fixture
 def tentativa(monkeypatch):
     """Observa a tentativa privada sem impedir sua limpeza ou promoção."""
     from pathlib import Path
@@ -49,3 +73,11 @@ def tentativa(monkeypatch):
     for stage, canonico, antes in falhas:
         assert not stage.exists()
         assert arquivos(canonico) == antes
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

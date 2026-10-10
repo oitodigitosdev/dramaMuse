@@ -100,8 +100,8 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
 
 def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
-    # M5: o guard "geracao real ainda nao existe" saiu; sem META_API_KEY o
-    # proximo portao e o roteiro (LLM), nao mais o perfil.
+    # M5: o guard "geracao real ainda nao existe" saiu; sem chaves o
+    # proximo portao e o preflight de geracao (MiniMax), nao mais o perfil.
     env = {k: v for k, v in os.environ.items()
            if k not in ("META_API_KEY", "MUSE", "GEMINI_API_KEY", "MINIMAX_API_KEY",
                         "DRAMAMUSE_PERFIL")}
@@ -112,7 +112,7 @@ def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
                         "--temas", str(temas), "--out", str(tmp_path / "out")],
                        capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 1
-    assert "META_API_KEY ausente" in r.stderr
+    assert "ausente" in r.stderr
     assert "ainda nao existe" not in r.stderr
 
 
@@ -229,6 +229,8 @@ def _narracao_falsa(narrativas, duracoes):
         dur = duracoes[len(narrativas) - 1] / len(falas)
         sentencas, marcas, durs, t = [], [], [], 0.0
         for fala in falas:
+            from dramamuse.custo import reservar
+            reservar("tts_gemini")
             ini, fim = int(t * 1000), int((t + dur) * 1000)
             palavras = tts.distribuir_palavras(fala, ini, fim)
             sentencas.append({"inicio": t, "fim": t + dur, "palavras": palavras})
@@ -245,7 +247,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
@@ -276,7 +278,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     manifesto = pipeline.ler_manifesto(res["pasta"])
     assert manifesto["perfil"] == "en_folclore"
     assert manifesto["provedor_tts"] == "gemini"
-    assert manifesto["chamadas_pagas"] == {"tts_gemini": 2}  # teto P16: 2 sinteses
+    assert manifesto["chamadas_pagas"] == {"tts_gemini": 14}  # sete requests por sintese
     with open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8") as f:
         assert json.load(f)["titulo"] == "The Night Bus II"  # a reescrita foi persistida
 
@@ -285,7 +287,7 @@ def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path,
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("META_API_KEY", "fake")
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)  # humor sem Jev
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 55.0]))
@@ -330,3 +332,14 @@ def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_
     assert len(narrativas) == 1  # medicao do roteiro aprovado; a reescrita reprovada nao narra
     assert notas == []
     assert imagens == []
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

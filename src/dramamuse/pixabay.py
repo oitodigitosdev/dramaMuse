@@ -7,6 +7,7 @@ na raiz do projeto). Imagens reais de horror em orientação vertical.
 from __future__ import annotations
 
 import os
+import tempfile
 import random
 
 import requests
@@ -53,7 +54,7 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
                 "image_type": "photo", "orientation": "vertical",
                 "safesearch": "true", "per_page": 5},
         timeout=60,
-    )
+     _servico="pixabay")
     verificar_http(r)
     hits = r.json().get("hits", [])
     if not hits:
@@ -61,12 +62,18 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
     rnd = random.Random(seed or prompt)
     hit = rnd.choice(hits)
     url = hit.get("largeImageURL") or hit.get("webformatURL")
-    img = executar_http(requests.get, url, timeout=120)
+    img = executar_http(requests.get, url, timeout=120, _servico="pixabay")
     verificar_http(img)
-    tmp = destino + ".pb"
-    with open(tmp, "wb") as f:
-        f.write(img.content)
+    tmp = None
+    preparado = None
     try:
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(destino)),
+                                         suffix=".part", delete=False) as f:
+            tmp = f.name
+            f.write(img.content)
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(destino)),
+                                         suffix=".png", delete=False) as f:
+            preparado = f.name
         with Image.open(tmp) as im:
             im = im.convert("RGB")
             # cobre 9:16 cortando o excesso (como o Ken Burns espera retrato)
@@ -80,9 +87,11 @@ def buscar_imagem(prompt: str, destino: str, seed: str = "") -> str:
                 nh = int(pw / alvo)
                 y0 = (ph - nh) // 2
                 im = im.crop((0, y0, pw, y0 + nh))
-            im.resize((W, H), Image.LANCZOS).save(destino)
+            im.resize((W, H), Image.LANCZOS).save(preparado)
+        os.replace(preparado, destino)
     finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        for parcial in (tmp, preparado):
+            if parcial and os.path.exists(parcial):
+                os.remove(parcial)
     print(f"Pixabay fallback: {hit.get('id')} {hit.get('tags','')[:60]}", flush=True)
     return destino

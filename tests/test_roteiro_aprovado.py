@@ -201,7 +201,7 @@ class _Gastos:
         self.notas = list(notas or [])
         monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
         monkeypatch.setenv("META_API_KEY", "fake")
-        monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+        monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
         monkeypatch.delenv("DRAMAMUSE_EN_DRY", raising=False)
 
         def chamar(base, model, chave, mensagens):
@@ -447,3 +447,14 @@ def test_dry_run_com_gancho_poe_o_evento_e_o_prompt(tmp_path, monkeypatch):
     assert g.img[0] == FRAME0
     ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
     assert f",Gancho,{TEXTO_TELA}" in ass and "Dialogue: 1,0:00:00.00," in ass
+
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def configuracao_provedores_fake(monkeypatch, request):
+    from dramamuse import musica
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(nome, "fixture-offline")
+    if not request.node.name.startswith("test_offline_"):
+        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

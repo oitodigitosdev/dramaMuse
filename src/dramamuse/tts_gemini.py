@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import base64
 import os
+import tempfile
+from pathlib import Path
 
 import requests
 
-from .utils import executar_http, redigir, verificar_http
+from .utils import executar_http, redigir, verificar_http, validar_audio
 
 BASE_PADRAO = "https://generativelanguage.googleapis.com"
 MODELO_PADRAO = "gemini-3.8-flash-tts"
@@ -58,10 +60,21 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
         headers={"x-goog-api-key": chave(), "Content-Type": "application/json"},
         json=corpo,
         timeout=TIMEOUT_S,
-    )
+     _servico="tts_gemini")
     verificar_http(r)
-    with open(destino, "wb") as f:
-        f.write(_audio_da_resposta(r.json()))
+    audio = _audio_da_resposta(r.json())
+    temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=Path(destino).parent, suffix=".wav.part", delete=False) as f:
+            temporario = f.name
+            f.write(audio)
+            f.flush()
+            os.fsync(f.fileno())
+        validar_audio(temporario, "wav")
+        os.replace(temporario, destino)
+    finally:
+        if temporario and os.path.exists(temporario):
+            os.unlink(temporario)
 
 
 def _audio_da_resposta(corpo: dict) -> bytes:
@@ -72,4 +85,4 @@ def _audio_da_resposta(corpo: dict) -> bytes:
               if item.get("type") == "audio" and item.get("data")]
     if not blocos:
         raise RuntimeError(f"interactions sem audio na resposta: {redigir(str(corpo))[:200]}")
-    return base64.b64decode(blocos[-1]["data"])
+    return base64.b64decode(blocos[-1]["data"], validate=True)
