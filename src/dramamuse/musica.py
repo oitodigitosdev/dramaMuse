@@ -112,6 +112,25 @@ def credito(faixa: str | None) -> str | None:
     return None
 
 
+def credito_para_uso(faixa: str | None) -> str | None:
+    """Credito do sidecar validado para uso na geracao, antes de TTS/imagem.
+
+    A regra e a mesma do `artifacts.validar_credito_texto` (autor, fonte e licenca);
+    aqui ela roda cedo para a recusa da trilha nao chegar depois do gasto. Trilha
+    escolhida sem sidecar e sem evidencia valida levanta: nunca gasta antes disso."""
+    if not faixa:
+        return None
+    nome = os.path.basename(faixa)
+    texto = credito(faixa)
+    if texto is None:
+        raise RuntimeError(f"trilha {nome}: sem credito.txt (evidencia obrigatoria)")
+    from .artifacts import validar_credito_texto
+    try:
+        return validar_credito_texto(texto)
+    except RuntimeError as exc:
+        raise RuntimeError(f"trilha {nome}: credito incompleto ({exc})") from exc
+
+
 # --- biblioteca automatica (incompetech: catalogo para agentes + MP3 direto, CC-BY) ---
 
 CATALOGO_URL = "https://incompetech.com/music/royalty-free/pieces.json"

@@ -525,6 +525,25 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     elif roteiro_novo and not dry_run:
         _exigir_duracao_estimada(roteiro, ct, "roteiro")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+
+    humor = ""
+    trilha = bgm
+
+    def _escolher_trilha() -> None:
+        """Escolhe a trilha e valida o credito antes de TTS/imagem: evidencia
+        incompleta recusa sem gastar (o escrever_post repete a checagem final).
+        O provisionamento da biblioteca (`garantir`) nao entra aqui: ele abastece
+        os proximos episodios e continua depois das legendas."""
+        nonlocal humor, trilha
+        humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
+        trilha = bgm or musica.escolher("musica", slug, humor=humor)
+        if trilha is None:
+            print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
+        else:
+            musica.credito_para_uso(trilha)
+            print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
+
+    _escolher_trilha()
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
         def _saida_tts(n: dict) -> dict:
             audio = n.get("audio") or "narracao.mp3"
@@ -571,6 +590,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             rec.salvar(pasta, estado)
             _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
             estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+            _escolher_trilha()  # roteiro reescrito: reescolhe e revalida antes de narrar
             n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
                        estilos=estilos)
             if not lo <= sum(n["durs"]) <= hi:
@@ -631,14 +651,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     srt = os.path.join(pasta, "legendas.srt")
     ass = os.path.join(pasta, "legendas.ass")
 
-    humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
     if not dry_run:
-        musica.garantir("musica", humor)
-    trilha = bgm or musica.escolher("musica", slug, humor=humor)
-    if trilha is None:
-        print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
-    else:
-        print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
+        musica.garantir("musica", humor)  # abastece a biblioteca para os proximos episodios
+
     def _render():
         if ct.tomadas:
             toms = render.planejar_tomadas(durs, imagens)

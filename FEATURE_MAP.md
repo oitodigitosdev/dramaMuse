@@ -14,7 +14,7 @@ os valores ficam no `.env` e em `chaves`, fora do git.
 | Voz (edge-tts, `pt-BR-AntonioNeural`, base +10%), logo após o roteiro | `tts.py`, `pipeline.narrar` | `fala-NN.mp3`, `narracao.mp3`; rate e duração no `manifesto.json` | fora de 38-42s: rate de 0% a +20%, depois reescrita pelo LLM (3 tentativas); silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` (720x1280) | Pixabay: gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
-| Trilha (humor via Jev + incompetech) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | `--verificar`: trilha, credito |
+| Trilha (humor via Jev + incompetech) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14) | `render.py` | `short.mp4` 1080x1920 30fps | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
 | Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado) |

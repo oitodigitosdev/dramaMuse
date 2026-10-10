@@ -24,7 +24,9 @@ def offline(monkeypatch):
     monkeypatch.setattr(requests.sessions.Session, "request", proibido)
     monkeypatch.setattr(llm, "_chamar_llm", proibido)
     monkeypatch.setattr(minimax, "gerar_imagem", proibido)
-    monkeypatch.setattr(musica, "escolher", proibido)
+    # A escolha da trilha e leitura local (sem rede) e roda antes do TTS; sem
+    # faixa, o caso segue ate a fronteira que ele testa. Baixar biblioteca nao.
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
     monkeypatch.setattr(musica, "garantir", proibido)
     monkeypatch.setattr(render, "montar", proibido)
     monkeypatch.setattr(render, "montar_tomadas", proibido)

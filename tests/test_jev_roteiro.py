@@ -71,6 +71,8 @@ def _preparar(monkeypatch, tmp_path, notas):
         return _roteiro_json()
 
     def jev_falso(estado, perguntas):
+        if "humor" in perguntas:  # a trilha e escolhida (e validada) antes do TTS
+            return {"humor": {"choice": "noturno_neutro"}}
         estados.append(estado)
         assert isinstance(estado, dict)
         assert "hook" in estado and "cliffhanger" in estado
