@@ -110,7 +110,12 @@ def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
         "historia com ~130 palavras (cerca de 22 por cena), seguindo todas as regras, "
         "e responda so o JSON completo.")}
     assert len(rendered_scripts[0]["narracao"].split()) == 132
-    assert not (tmp_path / "tema").exists()
+    pasta = tmp_path / "tema"
+    if pasta.exists():
+        import json as _json
+        assert not (pasta / "publicacao.json").exists()
+        rec = _json.loads((pasta / "recuperacao.json").read_text(encoding="utf-8"))
+        assert rec["esgotada"] == "imagens"
 
 
 def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path):

@@ -72,7 +72,20 @@ def tentativa(monkeypatch):
     yield dados
     for stage, canonico, antes in falhas:
         assert not stage.exists()
-        assert arquivos(canonico) == antes
+        depois = arquivos(canonico)
+        assert "publicacao.json" not in depois
+        recuperacao = {
+            k: v for k, v in depois.items()
+            if k not in antes and (
+                k == "recuperacao.json"
+                or k in {"roteiro.json", "post.md", "narracao.mp3",
+                         "legendas.srt", "legendas.ass", "manifesto.json"}
+                or k.startswith(("cena-", "imagem-", "fala-"))
+            )
+        }
+        for k in recuperacao:
+            depois.pop(k)
+        assert depois == antes
 
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):

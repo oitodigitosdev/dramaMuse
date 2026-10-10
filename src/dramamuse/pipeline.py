@@ -402,12 +402,17 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
+        from . import recuperacao as rec
+        if not pronto:
+            rec.retomar(destino, staging)
     try:
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
                                     do_cerebro=do_cerebro, continuidade=continuidade)
     except BaseException:
+        from . import recuperacao as rec
+        rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
         raise
     with artifacts.slot(destino):
@@ -439,6 +444,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     slug = slugify(tema)
     roteiro_path = os.path.join(pasta, "roteiro.json")
+    from . import recuperacao as rec
+    retomando = os.path.isfile(rec.caminho(pasta)) and os.path.isfile(roteiro_path)
 
     narracao: dict = {}
 
@@ -497,7 +504,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     # Qualidade fecha (ate 3 roteiros julgados) antes de qualquer TTS. Duracao,
     # se precisar de roteiro novo, e 1 reescrita extra, julgada, fora dessas 3.
-    if reaproveitar and os.path.exists(roteiro_path):
+    if (reaproveitar or retomando) and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = json.load(f)
         # O normalizador perde campos: cache deve valer no RAW e no efetivo.
@@ -519,8 +526,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         _exigir_duracao_estimada(roteiro, ct, "roteiro")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
-        narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+        def _tts():
+            return narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
                           estilos=estilos)
+
+        bruto = rec.executar(pasta, "tts", _tts)
+        audio_nome = os.path.basename(bruto["audio"]) if isinstance(bruto, dict) and bruto.get("audio") else "narracao.mp3"
+        narracao = {**bruto, "audio": os.path.join(pasta, audio_nome)}
     sinteses_tts = narracao.get("sinteses_tts", 0)
     if roteiro_novo and not dry_run:
         # PT: o ritmo ja foi tentado dentro de narrar. EN: sem rate. Fora do
@@ -559,30 +571,49 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
-    if ct.tomadas:
-        for cena in roteiro["cenas"]:
-            for img in cena["imagens"]:
-                dest = os.path.join(pasta, f"imagem-{len(imagens) + 1:02d}.png")
-                origens.append(minimax.gerar_imagem(img["descricao"], dest, dry_run=dry_run))
-                imagens.append(dest)
+
+    def _imagens():
+        feitos, orig = [], []
+        if ct.tomadas:
+            for cena in roteiro["cenas"]:
+                for img in cena["imagens"]:
+                    dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
+                    orig.append(minimax.gerar_imagem(img["descricao"], dest, dry_run=dry_run))
+                    feitos.append(dest)
+        else:
+            for i, cena in enumerate(roteiro["cenas"], 1):
+                dest = os.path.join(pasta, f"cena-{i:02d}.png")
+                if reaproveitar and os.path.exists(dest):
+                    orig.append(origens_antigas[i - 1] if i <= len(origens_antigas) else None)
+                else:
+                    orig.append(minimax.gerar_imagem(cena["prompt_imagem"], dest, dry_run=dry_run))
+                feitos.append(dest)
+        return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
+
+    img_saida = rec.executar(pasta, "imagens", _imagens)
+    if img_saida and img_saida.get("imagens"):
+        imagens = [os.path.join(pasta, n) for n in img_saida["imagens"]]
+        origens = img_saida.get("origens") or []
     else:
-        for i, cena in enumerate(roteiro["cenas"], 1):
-            dest = os.path.join(pasta, f"cena-{i:02d}.png")
-            if reaproveitar and os.path.exists(dest):
-                origens.append(origens_antigas[i - 1] if i <= len(origens_antigas) else None)
-            else:
-                origens.append(minimax.gerar_imagem(cena["prompt_imagem"], dest, dry_run=dry_run))
-            imagens.append(dest)
+        padrao = "imagem-*.png" if ct.tomadas else "cena-*.png"
+        imagens = sorted(glob.glob(os.path.join(pasta, padrao)))
+        origens = origens_antigas
 
     audio, marcas, sentencas, durs = (narracao[k] for k in ("audio", "marcas", "sentencas", "durs"))
     dur = sum(durs)
     if duracao_max_teste:
         dur = min(dur, duracao_max_teste)
 
-    frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
-    srt = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
-    ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"),
-                            gancho=_gancho_ass(roteiro, durs))
+    def _legendas():
+        frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
+        srt_p = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
+        ass_p = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"),
+                                  gancho=_gancho_ass(roteiro, durs))
+        return {"srt": os.path.basename(srt_p), "ass": os.path.basename(ass_p)}
+
+    rec.executar(pasta, "legendas", _legendas)
+    srt = os.path.join(pasta, "legendas.srt")
+    ass = os.path.join(pasta, "legendas.ass")
 
     humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
     if not dry_run:
@@ -592,15 +623,21 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
     else:
         print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
-    tomadas = None
-    if ct.tomadas:
-        tomadas = render.planejar_tomadas(durs, imagens)
-        print(f"Tomadas: {len(tomadas)} em {len(imagens)} imagens")
-        mp4 = render.montar_tomadas(pasta, tomadas, audio, ass,
-                                    os.path.join(pasta, "short.mp4"), bgm=trilha)
-    else:
-        mp4 = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                            durs=durs, bgm=trilha)
+    def _render():
+        if ct.tomadas:
+            toms = render.planejar_tomadas(durs, imagens)
+            print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
+            mp = render.montar_tomadas(pasta, toms, audio, ass,
+                                      os.path.join(pasta, "short.mp4"), bgm=trilha)
+        else:
+            toms = None
+            mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
+                               durs=durs, bgm=trilha)
+        return {"mp4": os.path.basename(mp), "tomadas": toms}
+
+    rend = rec.executar(pasta, "render", _render) or {}
+    tomadas = rend.get("tomadas")
+    mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
     from .artifacts import record_render_rights
     record_render_rights(pasta, trilha)
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct,
