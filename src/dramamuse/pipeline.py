@@ -39,6 +39,7 @@ import shutil
 import tempfile
 import time
 
+from . import custo
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import CONTRATO, perfil_ativo
 from .utils import slugify
@@ -362,6 +363,7 @@ def _trazer_do_pronto(destino: str, staging: str) -> None:
             shutil.copy2(origem, os.path.join(staging, os.path.basename(origem)))
 
 
+@custo.geracao
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
@@ -610,7 +612,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                  "ritmo": f"{narracao['ritmo']:+d}%",
                  "duracao_narracao_s": round(sum(durs), 2),
                  "provedor_tts": narracao.get("provedor_tts"),
-                 "chamadas_pagas": {"tts_gemini": sinteses_tts}}
+                 "requests_provedores": custo.contagens(),
+                 "chamadas_pagas": {"tts_gemini": custo.contagens().get("tts_gemini", 0)}}
     if tomadas is not None:
         manifesto["tomadas"] = tomadas
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]

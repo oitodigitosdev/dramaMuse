@@ -33,8 +33,8 @@ def _corpo_audio(*blocos: bytes):
 def _capturar(monkeypatch, resposta):
     capturado = {}
 
-    def post_falso(url, headers=None, json=None, timeout=None):
-        capturado.update({"url": url, "headers": headers, "json": json, "timeout": timeout})
+    def post_falso(url, headers=None, json=None, timeout=None, allow_redirects=True):
+        capturado.update({"url": url, "headers": headers, "json": json, "timeout": timeout, "allow_redirects": allow_redirects})
         return resposta
 
     monkeypatch.setattr(tts_gemini.requests, "post", post_falso)
@@ -46,17 +46,18 @@ def _ambiente_limpo(monkeypatch):
         monkeypatch.delenv(nome, raising=False)
 
 
-def test_payload_e_wav(monkeypatch, tmp_path):
+def test_payload_e_wav(monkeypatch, tmp_path, audio_wav):
     monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
     _ambiente_limpo(monkeypatch)
-    capturado = _capturar(monkeypatch, _Resposta(_corpo_audio(b"RIFF....wav")))
+    capturado = _capturar(monkeypatch, _Resposta(_corpo_audio(audio_wav)))
     destino = str(tmp_path / "fala-01.wav")
 
     tts_gemini.sintetizar("Have a wonderful day!", destino, "hushed and close")
 
-    assert open(destino, "rb").read() == b"RIFF....wav"
+    assert open(destino, "rb").read() == audio_wav
     assert capturado["url"] == ("https://generativelanguage.googleapis.com"
                                 "/v1beta/interactions")
+    assert capturado["allow_redirects"] is False
     assert capturado["headers"]["x-goog-api-key"] == "chave-fake"
     corpo = capturado["json"]
     assert corpo["model"] == "gemini-3.8-flash-tts"
@@ -68,12 +69,12 @@ def test_payload_e_wav(monkeypatch, tmp_path):
     assert corpo["generation_config"]["speech_config"] == [{"voice": "Kore"}]
 
 
-def test_voz_e_modelo_por_env(monkeypatch, tmp_path):
+def test_voz_e_modelo_por_env(monkeypatch, tmp_path, audio_wav):
     monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
     monkeypatch.setenv("GEMINI_TTS_VOZ", "Puck")
     monkeypatch.setenv("GEMINI_TTS_MODELO", "gemini-3.8-flash-tts-experimental")
     monkeypatch.setenv("GEMINI_TTS_BASE", "https://exemplo.test/")
-    capturado = _capturar(monkeypatch, _Resposta(_corpo_audio(b"wav")))
+    capturado = _capturar(monkeypatch, _Resposta(_corpo_audio(audio_wav)))
 
     tts_gemini.sintetizar("x", str(tmp_path / "x.wav"))
 
@@ -83,14 +84,14 @@ def test_voz_e_modelo_por_env(monkeypatch, tmp_path):
     assert "annotations" not in capturado["json"]["input"][0]["content"][0]
 
 
-def test_usa_o_ultimo_bloco_de_audio(monkeypatch, tmp_path):
+def test_usa_o_ultimo_bloco_de_audio(monkeypatch, tmp_path, audio_wav):
     monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
-    _capturar(monkeypatch, _Resposta(_corpo_audio(b"primeiro", b"ultimo")))
+    _capturar(monkeypatch, _Resposta(_corpo_audio(b"primeiro", audio_wav)))
     destino = str(tmp_path / "x.wav")
 
     tts_gemini.sintetizar("x", destino)
 
-    assert open(destino, "rb").read() == b"ultimo"
+    assert open(destino, "rb").read() == audio_wav
 
 
 def test_sem_chave_erro_claro(monkeypatch, tmp_path):

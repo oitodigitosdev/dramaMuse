@@ -3,6 +3,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+import contextvars
+import functools
+import math
+import signal
+import time
 
 from .contrato import CONTRATO
 
@@ -14,8 +19,45 @@ ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"]
 FADE_IN_TRILHA_S = 0.15
 
 
+_DEADLINE = contextvars.ContextVar("render_deadline", default=None)
+
+
+def _limitar(funcao):
+    @functools.wraps(funcao)
+    def executar(*args, **kwargs):
+        limite = float(os.getenv("DRAMAMUSE_RENDER_TIMEOUT_S", "1200"))
+        if not math.isfinite(limite) or limite <= 0:
+            raise ValueError("DRAMAMUSE_RENDER_TIMEOUT_S exige numero positivo finito")
+        token = _DEADLINE.set(time.monotonic() + limite)
+        try:
+            return funcao(*args, **kwargs)
+        finally:
+            _DEADLINE.reset(token)
+    return executar
+
+
+def _executar(cmd, check=False, capture_output=False, text=False):
+    deadline = _DEADLINE.get()
+    restante = max(0, deadline - time.monotonic()) if deadline else 1200
+    if restante <= 0:
+        raise TimeoutError("render ultrapassou timeout total")
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE if capture_output else None,
+                          stderr=subprocess.PIPE if capture_output else None,
+                          text=text, start_new_session=True) as processo:
+        try:
+            stdout, stderr = processo.communicate(timeout=restante)
+        except subprocess.TimeoutExpired:
+            os.killpg(processo.pid, signal.SIGKILL)
+            processo.communicate()
+            raise TimeoutError("render ultrapassou timeout total") from None
+        resultado = subprocess.CompletedProcess(cmd, processo.returncode, stdout, stderr)
+        if check:
+            resultado.check_returncode()
+        return resultado
+
+
 def _rodar(cmd: list[str]) -> None:
-    subprocess.run(cmd, check=True)
+    _executar(cmd, check=True)
 
 
 def filtro_audio(total: float) -> str:
@@ -38,6 +80,7 @@ def filtro_audio(total: float) -> str:
     )
 
 
+@_limitar
 def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None) -> str:
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
@@ -52,6 +95,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                 zoom = f"z='1+0.12*on/{frames}'"
             else:
                 zoom = f"z='1.12-0.12*on/{frames}'"
+            segs.append(seg)
             _rodar(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
                     "-vf", ("scale=2160:3840:force_original_aspect_ratio=increase,"
                             "crop=2160:3840,"
@@ -60,7 +104,6 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                             f"s={W}x{H}:fps={FPS}"),
                     "-frames:v", str(frames), "-c:v", "libx264",
                     "-pix_fmt", "yuv420p", seg])
-            segs.append(seg)
         lista = f"{saida}.lista.txt"
         with open(lista, "w") as f:
             for s in segs:
@@ -78,7 +121,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-shortest", f"{saida}.av.mp4"])
-        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
+        r = _executar(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
                             "-vf", f"ass={os.path.abspath(ass)}",
                             "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
                             *ARGS_MP4_FINAL, saida], capture_output=True, text=True)
@@ -87,6 +130,10 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                 os.remove(saida)
             raise RuntimeError(f"falha ao queimar legenda/loudnorm (libass?): {r.stderr.strip()[-300:]}")
         return saida
+    except TimeoutError:
+        if os.path.exists(saida):
+            os.remove(saida)
+        raise
     finally:
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
@@ -186,6 +233,7 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str]) -> list[dict]:
     return tomadas
 
 
+@_limitar
 def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida: str,
                    bgm: str | None = None) -> str:
     """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
@@ -198,11 +246,11 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             img = os.path.join(pasta, str(t["imagem"]))
             frames = max(1, round(float(t["duracao_s"]) * FPS))
             seg = f"{saida}.seg{i}.mp4"
+            segs.append(seg)
             _rodar(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
                     "-vf", _filtro_tomada(str(t["movimento"]), frames),
                     "-frames:v", str(frames), "-c:v", "libx264",
                     "-pix_fmt", "yuv420p", seg])
-            segs.append(seg)
         lista = f"{saida}.lista.txt"
         with open(lista, "w") as f:
             for s in segs:
@@ -219,7 +267,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
-        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
+        r = _executar(["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
                             "-vf", f"ass={os.path.abspath(ass)}",
                             "-af", _loudnorm_medido(f"{saida}.av.mp4"),
                             "-t", lim, *ARGS_MP4_FINAL, saida], capture_output=True, text=True)
@@ -228,6 +276,10 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                 os.remove(saida)
             raise RuntimeError(f"falha ao queimar legenda/loudnorm (libass?): {r.stderr.strip()[-300:]}")
         return saida
+    except TimeoutError:
+        if os.path.exists(saida):
+            os.remove(saida)
+        raise
     finally:
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
@@ -240,7 +292,7 @@ def _loudnorm_medido(caminho: str) -> str:
     quietos, ex. trilha legada com um trecho mudo)."""
     import json as _json
 
-    r = subprocess.run(["ffmpeg", "-nostats", "-i", caminho, "-vn", "-af",
+    r = _executar(["ffmpeg", "-nostats", "-i", caminho, "-vn", "-af",
                         "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
                         "-f", "null", "-"], capture_output=True, text=True)
     try:
