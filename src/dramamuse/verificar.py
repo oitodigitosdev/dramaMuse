@@ -301,7 +301,10 @@ def _checar_ass(pasta: str) -> Checagem:
             return Checagem("legendas_ass", False, "evento ASS invalido: duracao/timestamp",
                             esperado)
         texto = partes[4]
-        # O produtor usa somente karaoke e quebras ASS; nao aceitar overrides arbitrarios.
+        # O produtor usa karaoke, quebras ASS e, na legenda medida, um unico
+        # {\q2} no inicio para o libass nao refluir a linha. Outro override recusa.
+        if texto.startswith(r"{\q2}"):
+            texto = texto[5:]
         literal = re.sub(r"\{\\(?:kf|ko|k)\d+\}", "", texto)
         literal = re.sub(r"\\[Nnh]", "", literal)
         if any(c in literal for c in "{}\\"):

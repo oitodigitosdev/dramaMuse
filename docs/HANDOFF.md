@@ -1,5 +1,12 @@
 # HANDOFF — dramaMuse
 
+## Validação isolada de layout em 10/10/2026
+
+O layout inferior mede largura antes de serializar e conserva as marcas das palavras.
+Eventos usam até duas linhas de quatro palavras. A validação de render deste ajuste
+usa assets E13 copiados e timings reconstruídos do ASS como fixture identificada.
+Isto não confirma um job novo com TTS/APIs reais nem autoriza produção.
+
 ## Continuidade da revisão de 08/10/2026
 
 A revisão R1–R7 separa merge de implantação. Consulte os issues #34–#41 e a análise de 08/10 no segundo cérebro para status de revisão e PRs. Use `git fetch origin` e `gh pr list` para conferir a main e os PRs atuais. Os SHAs e estados abaixo de setembro são histórico, não leitura atual da VPS.
