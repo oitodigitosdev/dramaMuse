@@ -138,6 +138,12 @@ def _planejar(frases: list[dict]) -> list[dict]:
     eventos = []
     for frase in frases:
         if "linhas" in frase:
+            armazenadas = frase["linhas"]
+            if (not 1 <= len(armazenadas) <= LINHAS_POR_EVENTO
+                    or any(not linha or _quebras(linha, fonte) != [linha]
+                           for linha in armazenadas)
+                    or [p for linha in armazenadas for p in linha] != frase["palavras"]):
+                raise ValueError("Plano de linhas inconsistente com palavras ou largura da legenda")
             eventos.append(frase)
             continue
         palavras = frase["palavras"]
