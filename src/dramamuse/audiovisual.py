@@ -190,7 +190,8 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
         checagens.append(Checagem("movimento_no_mp4", movem == len(tomadas),
             f"{movem}/{len(tomadas)} tomadas com mudanca de pixels >= {politica.mudanca_pixel_min:g}",
             "mudanca medida em ambas as comparacoes interiores", obrigatoria=politica.movimento_obrigatorio))
-    sentencas = (roteiro.get("narracao") or {}).get("sentencas") or []
+    narracao = roteiro.get("narracao")
+    sentencas = narracao.get("sentencas") or [] if isinstance(narracao, dict) else []
     origens = sorted({str(s.get("origem_tempos", "unknown")) for s in sentencas})
     detalhes["origens_tempos"] = origens or ["unknown"]
     detalhes["alinhamento"] = "timings do provedor ou estimativas nao medem alinhamento no MP4"

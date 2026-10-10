@@ -107,3 +107,13 @@ def test_animated_caption_region_cannot_manufacture_scene_motion(tmp_path):
     check = next(c for c in checks if c.nome == "movimento_no_mp4")
     assert check.estado == "FAIL"
     assert details["amostras_movimento"][0]["mudanca_pixel_media"] == [0, 0]
+
+def test_string_narracao_does_not_crash_or_pass(video):
+    checks, _ = medir(str(video()), {"narracao": "plain spoken text without sentence objects"},
+                      {"tomadas": [{"duracao_s": 2}]},
+                      [(0, 2, "hello world")], PoliticaAV(alinhamento_obrigatorio=True))
+    by_name = {c.nome: c for c in checks}
+    assert by_name["alinhamento_audio_legenda"].estado == "NOT_MEASURED"
+    assert by_name["alinhamento_audio_legenda"].ok is False
+    assert by_name["relacao_imagem_fala"].estado == "NOT_MEASURED"
+
