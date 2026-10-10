@@ -8,13 +8,9 @@ Music attribution belongs to `credito.txt` inside the episode. The supported par
 
 Publication freezes the selected exact channel IDs, concrete organization, next18h default or explicit schedule, draft state, full caption, per-service metadata and thumbnail before upload. The asset substitution accepts only a typed `HostedMedia` capability binding the approved SHA, immutable resource version and URL. Arbitrary `--video-url` is refused. A durable attempt marker precedes createPost. Timeout or process interruption blocks another create; full reconciliation and recovery remain the separate R4 package.
 
-## Hosting gate remains open
+## Hosting gate remains fail-closed without proven S3
 
-The current Cloudinary adapter cannot demonstrate immutable delivery identity. Buffer creation therefore stops with an explicit hosting error. Offline tests use a proven adapter fixture to exercise exact owned bytes and literal wire payloads. They do not prove a real upload or Buffer delivery.
-
-Cloudinary documents raw uploads preserving files without transformations and `overwrite=false` refusing replacement by that request. Its versioned URLs are cache/version controls, not a documented immutable resource contract. Another authenticated overwrite can replace the public ID. A one-time download comparison does not prove the bytes Buffer will retrieve later. No production configuration, upload, deploy or credentials were changed.
-
-A future hosting adapter must provide byte-preserving immutable resource/version semantics and parse its response at the adapter boundary. Until then #37 is not complete as an operational publishing workflow.
+`_host_verified` calls `host_s3.hospedar`. Missing extra `s3`, bucket, region or explicit credentials refuse before Buffer create. Cloudinary is not used. The adapter does not create AWS resources. Live bucket identity is unproven; offline tests cover fail-closed config and, when botocore is present, the four-request version protocol against a fake transport. See `docs/S3_HOSTING.md`.
 
 Primary references checked during implementation.
 

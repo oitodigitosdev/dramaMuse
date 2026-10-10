@@ -144,6 +144,11 @@ def operacao(destino, dry_run=False):
         concluir()
 
 
+def ativo(destino=None):
+    dono = _ATUAL.get()
+    return dono is not None and (destino is None or dono.destino == Path(destino).resolve())
+
+
 def reservar(servico: str):
     dono = _ATUAL.get()
     if dono is not None:
