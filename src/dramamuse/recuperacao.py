@@ -1,0 +1,209 @@
+"""Recuperação por etapa: tenta de novo só o estágio quebrado, com teto e orçamento.
+
+O sidecar `recuperacao.json` no destino incompleto é a autoridade. Um crash
+volta a ler esse arquivo; etapas já concluídas com artefato no disco não gastam
+de novo. Falha invalida dependentes. Esgotamento deixa estado explícito e não
+publica. Este módulo não fala com Buffer, S3 ou APIs pagas.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import shutil
+
+SCHEMA = 1
+POLICY = "recuperacao-por-etapa-v1"
+ARQUIVO = "recuperacao.json"
+ETAPAS = ("tts", "imagens", "legendas", "render")
+TETO = {etapa: 2 for etapa in ETAPAS}
+DEPENDENTES = {
+    "tts": ("legendas", "render", "verificar"),
+    "imagens": ("render", "verificar"),
+    "legendas": ("render", "verificar"),
+    "render": ("verificar",),
+}
+ARTEFATOS = {
+    "tts": ("narracao.mp3", "fala-*.mp3", "fala-*.wav"),
+    "imagens": ("cena-*.png", "imagem-*.png"),
+    "legendas": ("legendas.srt", "legendas.ass"),
+    "render": ("short.mp4",),
+    "verificar": ("verificacao.json",),
+}
+
+
+class Esgotada(RuntimeError):
+    """A etapa atingiu o teto de tentativas. O episódio não avança nem publica."""
+
+
+class Permanente(RuntimeError):
+    """Falha de contrato que não entra no teto nem retenta nesta execução."""
+
+
+def caminho(pasta: str) -> str:
+    return os.path.join(pasta, ARQUIVO)
+
+
+def novo() -> dict:
+    return {
+        "schema": SCHEMA,
+        "policy": POLICY,
+        "tentativas": {etapa: 0 for etapa in ETAPAS},
+        "teto": dict(TETO),
+        "concluidas": [],
+        "esgotada": None,
+        "ultimo_erro": None,
+        "saidas": {},
+    }
+
+
+def carregar(pasta: str) -> dict:
+    path = caminho(pasta)
+    if not os.path.isfile(path):
+        return novo()
+    with open(path, encoding="utf-8") as f:
+        dados = json.load(f)
+    if dados.get("schema") != SCHEMA or dados.get("policy") != POLICY:
+        raise RuntimeError("recuperacao.json invalido; recusando retomar geracao")
+    for campo in ("tentativas", "teto", "concluidas", "saidas"):
+        if campo not in dados:
+            raise RuntimeError("recuperacao.json invalido; recusando retomar geracao")
+    return dados
+
+
+def salvar(pasta: str, estado: dict) -> None:
+    os.makedirs(pasta, exist_ok=True)
+    dest = caminho(pasta)
+    tmp = dest + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(estado, f, ensure_ascii=False, indent=2, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, dest)
+
+
+def _apagar_padroes(pasta: str, padroes: tuple[str, ...]) -> None:
+    for padrao in padroes:
+        for alvo in glob.glob(os.path.join(pasta, padrao)):
+            if os.path.isfile(alvo) or os.path.islink(alvo):
+                os.unlink(alvo)
+
+
+def artefatos_presentes(pasta: str, etapa: str) -> bool:
+    encontrados = []
+    for padrao in ARTEFATOS[etapa]:
+        encontrados.extend(glob.glob(os.path.join(pasta, padrao)))
+    return any(os.path.isfile(p) for p in encontrados)
+
+
+def invalidar_dependentes(pasta: str, etapa: str, estado: dict) -> None:
+    for dep in DEPENDENTES.get(etapa, ()):
+        _apagar_padroes(pasta, ARTEFATOS[dep])
+        if dep in estado["concluidas"]:
+            estado["concluidas"] = [c for c in estado["concluidas"] if c != dep]
+        estado.get("saidas", {}).pop(dep, None)
+
+
+def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
+    estado = carregar(pasta)
+    if etapa not in estado["concluidas"]:
+        estado["concluidas"].append(etapa)
+    if saida is not None:
+        estado.setdefault("saidas", {})[etapa] = saida
+    estado["ultimo_erro"] = None
+    salvar(pasta, estado)
+    return estado
+
+
+def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
+    estado = carregar(pasta)
+    estado["tentativas"][etapa] = int(estado["tentativas"].get(etapa, 0)) + 1
+    estado["ultimo_erro"] = f"{etapa}: {erro}"
+    if etapa in estado["concluidas"]:
+        estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]
+    invalidar_dependentes(pasta, etapa, estado)
+    if estado["tentativas"][etapa] >= int(estado["teto"][etapa]):
+        estado["esgotada"] = etapa
+        salvar(pasta, estado)
+        raise Esgotada(
+            f"recuperacao esgotada na etapa {etapa} apos "
+            f"{estado['tentativas'][etapa]} tentativas — {erro}"
+        ) from erro
+    salvar(pasta, estado)
+    return estado
+
+
+def pode_pular(pasta: str, etapa: str) -> bool:
+    estado = carregar(pasta)
+    if etapa not in estado["concluidas"] or not artefatos_presentes(pasta, etapa):
+        return False
+    if etapa == "tts":
+        saida = estado.get("saidas", {}).get("tts")
+        return isinstance(saida, dict) and "durs" in saida
+    return True
+
+
+def executar(pasta: str, etapa: str, produzir):
+    """Roda `produzir` uma vez. Falha transiente fica no sidecar; a próxima
+    `rodar_tema` retoma. Esgotamento e falha permanente não retentam aqui."""
+    estado = carregar(pasta)
+    if estado.get("esgotada"):
+        raise Esgotada(
+            f"recuperacao esgotada na etapa {estado['esgotada']}; recusando nova geracao"
+        )
+    if pode_pular(pasta, etapa):
+        return estado.get("saidas", {}).get(etapa)
+    try:
+        saida = produzir()
+    except (Esgotada, Permanente):
+        raise
+    except Exception as erro:
+        registrar_falha(pasta, etapa, erro)
+        raise
+    marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
+    return saida
+
+
+def _jsonizavel(valor) -> bool:
+    try:
+        json.dumps(valor)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def retomar(origem: str, staging: str) -> dict | None:
+    """Copia sidecar e artefatos de um destino incompleto para o staging."""
+    if not os.path.isfile(caminho(origem)):
+        return None
+    estado = carregar(origem)
+    os.makedirs(staging, exist_ok=True)
+    nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
+             "legendas.srt", "legendas.ass", "narracao.mp3", "temporada.json"]
+    for nome in nomes:
+        src = os.path.join(origem, nome)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(staging, nome))
+    for padrao in ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png"):
+        for src in glob.glob(os.path.join(origem, padrao)):
+            shutil.copy2(src, os.path.join(staging, os.path.basename(src)))
+    salvar(staging, estado)
+    return estado
+
+
+def preservar(staging: str, destino: str, pronto: str | None) -> None:
+    """Guarda o incompleto no destino. Não substitui episódio pronto, publicação,
+    nem um canônico que já existia sem sidecar de recuperação."""
+    if pronto or os.path.isfile(os.path.join(destino, "publicacao.json")):
+        return
+    if not os.path.isfile(caminho(staging)):
+        return
+    if os.path.isdir(destino) and not os.path.isfile(caminho(destino)):
+        try:
+            next(os.scandir(destino))
+        except StopIteration:
+            pass
+        else:
+            return
+    os.makedirs(destino, exist_ok=True)
+    retomar(staging, destino)
