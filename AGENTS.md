@@ -1,7 +1,8 @@
 # AGENTS.md — dramaMuse
 
 Instruções para qualquer agente (Hermes, Grok Bot, Cursor, Claude) que trabalhe neste repo.
-Estado do projeto, decisões e próximos passos: **`docs/HANDOFF.md`** (leia antes de começar).
+Estado, decisões e próximos passos: **fonte única no segundo-cérebro** (`projetos/dramamuse.md`
+e `projetos/dramamuse-pendencias.md`); como retomar: **`docs/HANDOFF.md`**.
 Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (protocolo no fim deste arquivo).
 
 ## O que é
@@ -23,7 +24,7 @@ não é inferida do estado deste checkout.
 | `scripts/job_diario.sh` | fila PT antiga (`temas.txt`); não é o cron vivo |
 | `scripts/deploy.sh` | prepara release e venv isoladas, recusa checkout sujo, mantém versão anterior em falhas |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
-| `docs/HANDOFF.md` | estado atual, decisões do Jarvis, próximos passos, runbooks, riscos, perguntas |
+| `docs/HANDOFF.md` | como retomar e o que é estável; o estado vigente mora no segundo-cérebro (não duplicar aqui) |
 | `docs/spec-ingles-folclore.md` | spec do canal EN (cópia versionada; a original muda fora do repo) |
 | `.agents/skills/` | skills do projeto (formato SKILL.md, agentskills.io); Hermes carrega depois de `hermes skills trust` |
 | `tests/` | pytest, tudo offline; os testes do verificar geram mídia real com ffmpeg |
@@ -66,6 +67,29 @@ só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de prop�
    Pode citar o **nome** da variável.
 9. **Não edite** a branch de um PR aberto que outro trabalho está tocando, nem a spec original fora do repo.
 10. Fale com o Jarvis em **pt-BR casual, direto, frases completas**. Sem enrolação, sem elogio.
+11. **Trilha só entra com crédito completo** (autor + fonte + licença) e a checagem roda
+    **antes** de TTS/imagem (`musica.credito_para_uso`); a biblioteca `musica/` é coberta
+    por teste na CI.
+12. **Retomada e reuso de roteiro são validados com a forma real do artefato**: o recibo
+    Jev vincula o roteiro como o app grava (cenas EN com `imagens`/`estilo_voz`); não
+    reconstrua a forma "canônica" com perdas.
+
+## Regras e o que as aplica
+
+Cada regra acima precisa de algo que a aplique sem depender de julgamento; o que ainda
+não tem automação fica com a revisão do PR. Erro repetido: conserte na origem (não só na
+doc) e atualize esta tabela no mesmo PR.
+
+| Regra | O que aplica |
+|---|---|
+| pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` roda a suíte inteira (ffmpeg + tesseract, `unshare --net`) em todo PR; relate o `N passed` medido |
+| Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
+| Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
+| Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
+| Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
+| Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
+| Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
+| Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
 
 ## Proibido sem ok explícito do Jarvis
 
