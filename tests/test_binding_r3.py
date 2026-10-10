@@ -115,7 +115,7 @@ def test_default_host_blocks_before_create(tmp_path, monkeypatch):
     pasta = approve(tmp_path, monkeypatch)
     transport(monkeypatch)
     monkeypatch.setattr(publicar, "criar_post", lambda *a: pytest.fail("unbound create"))
-    with pytest.raises(RuntimeError, match="immutable"):
+    with pytest.raises(RuntimeError, match="DRAMAMUSE_S3"):
         publicar.publicar_episodio(str(pasta), ["youtube"])
 
 

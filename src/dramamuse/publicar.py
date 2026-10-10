@@ -19,6 +19,7 @@ import os
 import time
 from datetime import datetime, timedelta
 from dataclasses import dataclass, asdict
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
@@ -553,5 +554,7 @@ class HostedMedia:
 
 
 def _host_verified(caminho: str, expected_sha: str) -> HostedMedia:
-    raise RuntimeError("Cloudinary versioned URL is not an immutable resource guarantee; "
-                       "configure an immutable byte-preserving hosting adapter before Buffer creation")
+    from . import host_s3
+    hosted = host_s3.hospedar(Path(caminho), expected_sha=expected_sha,
+                              config=host_s3.configurar_do_ambiente())
+    return HostedMedia(hosted.video_sha256, hosted.resource_version, hosted.url)
