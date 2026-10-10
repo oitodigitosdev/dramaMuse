@@ -75,7 +75,7 @@ def _ocr(imagem: Image.Image) -> list[dict]:
     resultado = subprocess.run(
         [executavel, "stdin", "stdout", "-l", "eng", "--psm", "6", "tsv"],
         input=buffer.getvalue(), capture_output=True, check=True, timeout=30)
-    linhas = csv.DictReader(io.StringIO(resultado.stdout.decode()), delimiter="\t")
+    linhas = csv.DictReader(io.StringIO(resultado.stdout.decode()), delimiter="\t", quoting=csv.QUOTE_NONE)
     return [dict(texto=l["text"], altura=int(l["height"]),
                  linha=(l["block_num"], l["par_num"], l["line_num"]))
             for l in linhas if l.get("level") == "5" and _tokens(l.get("text", ""))]
