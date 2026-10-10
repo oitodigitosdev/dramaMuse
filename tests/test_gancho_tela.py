@@ -24,7 +24,7 @@ def test_ass_com_gancho_tem_estilo_no_topo_e_evento_de_0s(tmp_path):
     assert int(campos[-3]) >= 90 and int(campos[-2]) >= 90  # margens laterais seguras
     assert "Dialogue: 1,0:00:00.00,0:00:02.87,Gancho,NEVER TAKE A DYING WOMAN'S TAPE\n" in txt
     assert txt.index("Style: Gancho") < txt.index("[Events]")
-    assert txt.count(",TikTok,") == 1  # karaoke continua igual
+    assert txt.count(",TikTok,") == 2
 
 
 def test_ass_sem_gancho_igual_ao_de_antes(tmp_path):

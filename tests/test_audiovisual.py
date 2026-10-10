@@ -117,3 +117,31 @@ def test_string_narracao_does_not_crash_or_pass(video):
     assert by_name["alinhamento_audio_legenda"].ok is False
     assert by_name["relacao_imagem_fala"].estado == "NOT_MEASURED"
 
+
+def test_literal_ocr_quote_does_not_hide_following_caption(monkeypatch, tmp_path):
+    from PIL import Image
+    from dramamuse import audiovisual
+
+    tsv = (
+        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+        '5\t1\t1\t1\t1\t1\t0\t0\t10\t10\t0\t"\n'
+        "5\t1\t1\t1\t2\t1\t0\t100\t100\t40\t96\twhoever\n"
+        "5\t1\t1\t1\t2\t2\t110\t100\t100\t40\t96\thears\n"
+        "5\t1\t1\t1\t2\t3\t220\t100\t30\t40\t96\tit\n"
+        "5\t1\t1\t1\t2\t4\t260\t100\t100\t40\t96\tpromises\n"
+        "5\t1\t1\t1\t3\t1\t0\t150\t100\t40\t96\ttobacco\n"
+        "5\t1\t1\t1\t3\t2\t110\t150\t50\t40\t96\tfor\n"
+        "5\t1\t1\t1\t3\t3\t170\t150\t100\t40\t96\ttomorrow;\n"
+    )
+    monkeypatch.setattr(audiovisual, "_quadro", lambda *args: Image.new("RGB", (360, 640)))
+    monkeypatch.setattr(audiovisual.shutil, "which", lambda name: "tesseract")
+    monkeypatch.setattr(audiovisual.subprocess, "run", lambda *args, **kwargs:
+                        subprocess.CompletedProcess(args[0], 0, stdout=tsv.encode()))
+
+    checks, details = medir(str(tmp_path), {}, {},
+                           [(0, 2, "whoever hears it promises tobacco for tomorrow;")])
+    by_name = {check.nome: check for check in checks}
+    assert by_name["texto_no_mp4"].estado == "PASS"
+    assert by_name["legibilidade_amostrada"].estado == "PASS"
+    assert details["amostras_texto"][0]["texto_ocr"] == "whoever hears it promises tobacco for tomorrow;"
+    assert details["amostras_texto"][0]["linhas"] == 2
