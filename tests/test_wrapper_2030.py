@@ -101,22 +101,22 @@ def test_recusa_perfil_diferente_antes_de_ler_dados(job_isolado):
     assert not (dados / "chamada-cli.json").exists()
 
 
-@pytest.mark.parametrize("marcador", ["JA_PUBLICADO", "JA_GERADO"])
+@pytest.mark.parametrize("marcador", ["PUBLICACAO_INCERTO", "JA_GERADO"])
 def test_episodio_existente_nao_chama_geracao(job_isolado, marcador):
     dados, _, rodar = job_isolado
     pasta = dados / "out" / "episodio-fixture"
     pasta.mkdir(parents=True)
     (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}), encoding="utf-8")
-    if marcador == "JA_PUBLICADO":
+    if marcador == "PUBLICACAO_INCERTO":
         (pasta / "publicacao.json").write_text(
             json.dumps({"posts": {"youtube": "post-fixture"}}), encoding="utf-8",
         )
     else:
-        (pasta / "verificacao.json").write_text('{"ok": true}', encoding="utf-8")
-        (pasta / "short.mp4").write_bytes(b"fixture, nao e video real")
+        from test_publicar import _pasta_verificada
+        _pasta_verificada(pasta)
     antes = {p.name: p.read_bytes() for p in pasta.iterdir()}
     resultado = rodar()
-    assert resultado.returncode == 0, resultado.stderr
+    assert resultado.returncode == (1 if marcador == "PUBLICACAO_INCERTO" else 0), resultado.stderr
     assert f"{marcador} s01e21 out/episodio-fixture" in resultado.stdout
     assert not (dados / "chamada-cli.json").exists()
     assert antes == {p.name: p.read_bytes() for p in pasta.iterdir()}
@@ -160,3 +160,20 @@ def test_geracao_exporta_capa_e_propaga_falha_sem_publicar(job_isolado, capa):
     }
     assert "FALHA: geracao EN s01e21 saiu com codigo 97" in resultado.stdout
     assert not (dados / "out").exists()
+
+
+@pytest.mark.parametrize("video", [False, True])
+def test_relatorio_legado_nao_vira_ja_gerado(job_isolado, video):
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / "episodio-fixture"
+    pasta.mkdir(parents=True)
+    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}))
+    (pasta / "roteiro.json").write_text("{}")
+    (pasta / "verificacao.json").write_text('{"ok": true, "short_sha256": "old"}')
+    if video:
+        (pasta / "short.mp4").write_bytes(b"corrupted")
+    result = rodar(DRAMAMUSE_EN_DRY="1")
+    assert result.returncode == 0, result.stderr
+    assert "JA_GERADO" not in result.stdout
+    assert "SELECIONADO s01e21" in result.stdout
+    assert not (dados / "chamada-cli.json").exists()

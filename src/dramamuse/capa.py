@@ -286,6 +286,10 @@ def _gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
 def gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
     from . import artifacts
     with artifacts.slot(pasta):
+        from .publicar import exigir_sem_publicacao_pendente
+        exigir_sem_publicacao_pendente(pasta)
+        if os.path.exists(os.path.join(pasta, "publicacao.json")):
+            raise RuntimeError("existing publication history protects verified media from cover edits")
         artifacts.invalidate(pasta)
         return _gerar_capa(pasta, saida, **kw)
 
@@ -356,6 +360,10 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
 def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     from . import artifacts
     with artifacts.slot(pasta):
+        from .publicar import exigir_sem_publicacao_pendente
+        exigir_sem_publicacao_pendente(pasta)
+        if os.path.exists(os.path.join(pasta, "publicacao.json")):
+            raise RuntimeError("existing publication history protects verified media from cover edits")
         artifacts.invalidate(pasta)
         return _cartela_final(pasta, segundos)
 

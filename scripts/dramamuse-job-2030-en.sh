@@ -7,8 +7,8 @@
 # ar" de cada episodio e do Jarvis, depois da auditoria em PT do video EN.
 # (Ate 2026-10-06 este job publicava com --publicar --agendar 21:00 BRT.)
 # Nao le temas.txt. Nao gera nao-produzido, avaliacao ou na fila (E10/E11).
-# Nao regera um id que ja tenha publicacao.json (JA_PUBLICADO) nem um id ja gerado
-# e aprovado no --verificar que aguarda o sim do Jarvis (JA_GERADO): nao gasta de
+# Nao regera um id com historico de publicacao (estado PUBLICACAO_*) nem um id ja gerado
+# e com recibo integral atual (JA_GERADO): nao gasta de
 # novo nem sobrescreve o short.mp4 em auditoria. Para regerar, mova a pasta.
 # Exit != 0 do dramamuse ou do --verificar sai com o mesmo codigo e linha FALHA.
 # DRAMAMUSE_EN_DRY=1 imprime o seletor e sai: sem LLM, imagem, TTS ou Buffer.
@@ -48,7 +48,7 @@ from dramamuse.utils import carregar_dotenv
 
 carregar_dotenv()
 from dramamuse.contrato import perfil_ativo
-from dramamuse.temporada import Recusa, preparar_geracao
+from dramamuse.temporada import Recusa, preparar_geracao, avaliar_saida
 from dramamuse import tts_gemini
 
 ct = perfil_ativo()
@@ -89,22 +89,18 @@ for recibo in glob.glob(os.path.join("out", "*", "temporada.json")):
         continue
     if data.get("id") != ep.id:
         continue
-    pub = os.path.join(pasta, "publicacao.json")
-    if not os.path.isfile(pub):
-        try:
-            ver = json.load(open(os.path.join(pasta, "verificacao.json"), encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            ver = {}
-        if ver.get("ok") and os.path.isfile(os.path.join(pasta, "short.mp4")):
-            gerado = pasta
-        continue
+    from dramamuse.publicar import estado_publicacao
     try:
-        posts = json.load(open(pub, encoding="utf-8")).get("posts") or {}
-    except (OSError, json.JSONDecodeError):
-        posts = {}
-    if posts:
-        sys.stdout.write(f"JA_PUBLICADO {ep.id} {pasta}\n")
+        status = estado_publicacao(pasta)
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.stderr.write(f"recusa: journal invalido em {pasta}: {exc}\n")
+        sys.exit(1)
+    if status is not None:
+        sys.stdout.write(f"PUBLICACAO_{status.upper()} {ep.id} {pasta}\n")
         sys.exit(0)
+    validity = avaliar_saida(pasta, ep.id)
+    if validity["terminou"]:
+        gerado = pasta
 if gerado:
     sys.stdout.write(f"JA_GERADO {ep.id} {gerado}\n")
     sys.exit(0)
@@ -118,8 +114,12 @@ PY
 
 echo "$(date -Is) $SEL"
 case "$SEL" in
-    JA_PUBLICADO\ *)
-        echo "$(date -Is) nada a publicar; esse episodio ja tem publicacao.json"
+    PUBLICACAO_INCERTO\ *|PUBLICACAO_PARCIAL\ *|PUBLICACAO_PREPARADO\ *)
+        echo "$(date -Is) FALHA: publicacao pendente exige reconciliacao; geracao bloqueada"
+        exit 1
+        ;;
+    PUBLICACAO_*|JA_PUBLICADO\ *)
+        echo "$(date -Is) nada a publicar; esse episodio tem historico de publicacao; veja o estado observado acima"
         exit 0
         ;;
     JA_GERADO\ *)
