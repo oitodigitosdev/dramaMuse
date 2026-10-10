@@ -53,17 +53,20 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
         frases.append({"inicio": ini, "fim": fim, "palavras": [
             {"word": "palavra", "start_ms": int((ini + k * passo) * 1000),
              "end_ms": int((ini + (k + 1) * passo) * 1000)} for k in range(18)]})
+    frases = subs.eventos_de_frases(frases)
     subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
     ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
 
     voz = f"0.3*sin(2*PI*220*t)*lt(mod(t\\,{cena_s:.3f})\\,{cena_s - 0.9:.3f})"
-    entradas = ["-f", "lavfi", "-i", f"color=c=0x0a0a14:s=1080x1920:r=30:d={dur}",
+    visual = f"nullsrc=size=360x640:rate=30:duration={dur},geq=lum='128+100*sin(X/12+T)':cb=128:cr=128,scale=1080:1920" if tomadas else f"color=c=0x0a0a14:s=1080x1920:r=30:d={dur}"
+    entradas = ["-f", "lavfi", "-i", visual,
                 "-f", "lavfi", "-i", f"aevalsrc={voz}:s=44100:d={dur}"]
     audio = "[1:a]"
     if trilha:
         entradas += ["-f", "lavfi", "-i", f"anoisesrc=a=0.02:d={dur}"]
         audio = "[1:a][2:a]amix=inputs=2:normalize=0,"
-    video = f"[0:v]ass={os.path.abspath(ass)}[v]" if legenda else "[0:v]null[v]"
+    fundo = "drawbox=x=0:y=ih*0.60:w=iw:h=ih*0.40:color=0x0a0a14:t=fill," if tomadas else ""
+    video = f"[0:v]{fundo}ass={os.path.abspath(ass)}[v]" if legenda else "[0:v]null[v]"
     subprocess.run(["ffmpeg", "-y", "-v", "error", *entradas, "-filter_complex",
                     f"{video};{audio}loudnorm=I=-14:TP=-1.5:LRA=11[a]",
                     "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
@@ -139,17 +142,22 @@ def test_imagem_placeholder_reprova(copia_boa):
 
 def test_sem_legenda_queimada_reprova(tmp_path):
     rel = verificar(_episodio(tmp_path / "ep", legenda=False))
-    assert rel["motivos"] == [
-        "legendas_queimadas: 0/6 quadros com legenda (esperado maioria com legenda)"]
+    checks = {c["nome"]: c for c in rel["checagens"]}
+    assert checks["legendas_queimadas"]["estado"] == "FAIL"
+    assert checks["texto_no_mp4"]["estado"] == "FAIL"
+    assert checks["legibilidade_amostrada"]["estado"] == "FAIL"
 
 
-def test_episodio_sem_manifesto_revoga_recibo(copia_boa):
+def test_episodio_sem_manifesto_recusa_e_revoga_recibo(copia_boa):
+    verificar(copia_boa)
     os.remove(os.path.join(copia_boa, "manifesto.json"))
-    minimax._placeholder("x", os.path.join(copia_boa, "cena-05.png"))
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match="manifesto.json"):
         verificar(copia_boa)
-    with open(copia_boa / "verificacao.json") as f:
-        assert json.load(f)["ok"] is False
+    rel = json.loads(open(os.path.join(copia_boa, "verificacao.json")).read())
+    assert rel["ok"] is False and rel["state"] == "in_progress"
+    from dramamuse import artifacts
+    with pytest.raises(RuntimeError, match="verification required"):
+        artifacts.verified(copia_boa)
 
 
 def _manifesto(pasta, **mudancas):
@@ -257,8 +265,8 @@ def test_imagem_da_tomada_ausente_reprova(copia_en):
     os.remove(os.path.join(copia_en, "imagem-05.png"))
     with pytest.raises(RuntimeError, match="manifest image missing or symlink refused: imagem-05.png"):
         verificar(copia_en)
-    with open(copia_en / "verificacao.json") as f:
-        assert json.load(f)["ok"] is False
+    rel = json.loads(open(os.path.join(copia_en, "verificacao.json")).read())
+    assert rel["ok"] is False and rel["state"] == "in_progress"
 
 
 @pytest.mark.parametrize("movimento", ["", "  "])
@@ -339,3 +347,32 @@ def test_args_do_render_saem_48k_faststart_e_o_loudnorm_sem_ar_sai_96k(tmp_path)
     assert _moov_antes_de_mdat(str(bom)) is True
     assert hz(ruim)[0] == 96000
     assert _moov_antes_de_mdat(str(ruim)) is False
+
+
+def test_cli_reports_optional_unknown_and_required_alignment(copia_boa):
+    r = subprocess.run([sys.executable, "-m", "dramamuse.cli", "--verificar", copia_boa],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "NOT_MEASURED alinhamento_audio_legenda" in r.stdout
+    assert "NOT_MEASURED relacao_imagem_fala" in r.stdout
+    from dramamuse import artifacts
+    artifacts.verified(copia_boa)
+    _manifesto(copia_boa, politica_av={"alinhamento_obrigatorio": True})
+    with pytest.raises(RuntimeError, match="verification required"):
+        artifacts.verified(copia_boa)
+    r = subprocess.run([sys.executable, "-m", "dramamuse.cli", "--verificar", copia_boa],
+                       capture_output=True, text=True)
+    assert r.returncode == 1
+    assert "NOT_MEASURED alinhamento_audio_legenda" in r.stdout
+    rel = json.loads(open(os.path.join(copia_boa, "verificacao.json")).read())
+    check = next(c for c in rel["checagens"] if c["nome"] == "alinhamento_audio_legenda")
+    assert check["obrigatoria"] is True and check["ok"] is False
+
+
+def test_cli_missing_ocr_is_required_not_measured(copia_boa):
+    env = dict(os.environ, DRAMAMUSE_TESSERACT="/not-installed/tesseract")
+    r = subprocess.run([sys.executable, "-m", "dramamuse.cli", "--verificar", copia_boa],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 1
+    assert "NOT_MEASURED texto_no_mp4" in r.stdout
+    assert "NOT_MEASURED legibilidade_amostrada" in r.stdout

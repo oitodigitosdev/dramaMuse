@@ -27,8 +27,12 @@ def _publicar_ja_verificado(args) -> None:
     from .publicar import publicar_episodio
     servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
     try:
-        publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
+        resultados = publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
                           rascunho=args.rascunho, video_url=args.video_url)
+        for resultado in resultados or []:
+            estado = resultado.get("estado_editorial") or "aceito"
+            horario = f" — {resultado['dueAt']}" if resultado.get("dueAt") else ""
+            print(f"{resultado['servico']}: {estado}{horario}")
     except RuntimeError as e:
         print(f"FALHA publicar: {e}")
         raise SystemExit(1)
@@ -69,7 +73,7 @@ def main() -> None:
         from .verificar import verificar
         rel = verificar(args.verificar)
         for c in rel["checagens"]:
-            print(f"{'ok   ' if c['ok'] else 'FALHA'} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
+            print(f"{'NOT_MEASURED' if c.get('estado') == 'NOT_MEASURED' else ('ok   ' if c['ok'] else 'FALHA')} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
         print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
         raise SystemExit(0 if rel["ok"] else 1)
     if args.abastecer_temas:

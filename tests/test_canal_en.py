@@ -85,7 +85,15 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     # A trilha tambem pode reprovar se a faixa legada sorteada tiver trecho mudo.
     falhas = [c["nome"] for c in rel["checagens"] if not c["ok"]]
     assert {"imagens", "primeira_fala"} <= set(falhas), falhas
-    assert set(falhas) <= {"imagens", "primeira_fala", "trilha"}, falhas
+    # Dry-run placeholders also fail the R6 audiovisual measurements (OCR/motion).
+    # Those failures must not be treated as evidence of a publishable episode.
+    permitidas = {
+        "imagens", "primeira_fala", "trilha",
+        "texto_no_mp4", "legibilidade_amostrada", "movimento_no_mp4",
+        "alinhamento_audio_legenda", "relacao_imagem_fala",
+        "revisao_audiovisual_integral",
+    }
+    assert set(falhas) <= permitidas, falhas
     assert manifesto["provedor_tts"] == "dry"
     primeira_fala = next(c for c in rel["checagens"] if c["nome"] == "primeira_fala")
     assert primeira_fala["ok"] is False

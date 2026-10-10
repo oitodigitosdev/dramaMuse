@@ -4,7 +4,7 @@ from dataclasses import asdict
 import pytest
 from PIL import Image
 
-from dramamuse import subs, verificar
+from dramamuse import audiovisual, subs, verificar
 from dramamuse.contrato import Checagem, EN_FOLCLORE
 
 
@@ -42,6 +42,8 @@ def episodio(tmp_path, monkeypatch):
     monkeypatch.setattr(verificar, "_pausas_mudas", lambda *_: 0)
     monkeypatch.setattr(verificar, "_inicio_da_fala", lambda _: 0.0)
     monkeypatch.setattr(verificar, "_quadro", lambda *_: Image.new("RGB", (100, 100), "yellow"))
+    # This fixture isolates legacy verifier states with mocked media; real OCR is covered separately.
+    monkeypatch.setattr(audiovisual, "medir", lambda *_: ([], {"fixture": "legacy-state-unit"}))
     return tmp_path
 
 

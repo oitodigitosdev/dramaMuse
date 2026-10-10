@@ -18,7 +18,7 @@ from .contrato import perfil
 
 POLICY = "artifact-binding-v2"
 FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "legendas.srt",
-         "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3")
+         "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
 
 
@@ -118,7 +118,10 @@ def invalidate(pasta, state="rejected"):
 def verifier_policy():
     root = Path(__file__).parent
     names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py", "audiovisual.py")
-    return {name: sha(root / name) if (root / name).is_file() else None for name in names}
+    from .audiovisual import PoliticaAV
+    return {"source": {name: sha(root / name) if (root / name).is_file() else None for name in names},
+            "audiovisual_defaults": asdict(PoliticaAV()),
+            "profile_motion": "required-when-contract-declares-shots"}
 
 
 def snapshot(pasta):
