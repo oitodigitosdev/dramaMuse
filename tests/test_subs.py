@@ -12,7 +12,6 @@ def test_frases_e_arquivos(tmp_path):
     txt_ass = open(ass, encoding="utf-8").read()
     assert "w0" in txt_srt and "Dialogue" in txt_ass
     assert r"\N" in txt_ass  # evento quebrado em 2 linhas
-    assert "Arial,56," in txt_ass  # template TikTok inferior
     assert "PlayResX: 1080" in txt_ass and "PlayResY: 1920" in txt_ass  # escala 1:1
 
 

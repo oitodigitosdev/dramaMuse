@@ -142,3 +142,9 @@ anti-repetição entre episódios.
 source .venv/bin/activate
 pytest -q
 ```
+
+As legendas inferiores são repartidas pela largura medida da fonte, com até duas
+linhas e quatro palavras por linha. SRT e ASS compartilham as mesmas linhas e
+preservam as marcas das palavras. Token maior que a largura útil é recusado.
+A medição e o render usam DejaVu Sans Mono Bold 84. A fonte
+`DejaVuSansMono-Bold.ttf` precisa estar instalada. Sem ela, a geração aborta.
