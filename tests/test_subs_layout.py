@@ -20,6 +20,12 @@ def test_real_long_caption_has_measured_lines_and_keeps_marks(tmp_path):
     text = (tmp_path / "subtitle.ass").read_text()
     assert "TikTok,DejaVu Sans Mono,84," in text
     assert r"TikTok,{\q2}" in text
+    from dramamuse.verificar import _checar_ass
+    (tmp_path / "legendas.ass").write_text(text)
+    assert _checar_ass(str(tmp_path)).ok
+    (tmp_path / "legendas.ass").write_text(text.replace(r"{\q2}", r"{\q2}{\an5}", 1))
+    recusa = _checar_ass(str(tmp_path))
+    assert recusa.ok is False and "override" in recusa.valor
 
 
 def test_unrenderable_token_is_rejected_before_subtitles_are_written(tmp_path):
