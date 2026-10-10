@@ -77,27 +77,32 @@ def test_imagem_falha_uma_vez_e_so_repete_a_etapa(geracao, monkeypatch):
 
     def img(prompt, destino, dry_run=False):
         chamadas["img"] += 1
-        if chamadas["img"] <= 6:  # primeira passagem completa falha na 1a cena? 6 cenas
-            if chamadas["img"] == 1:
-                raise RuntimeError("minimax 502")
+        if chamadas["img"] == 1:
+            raise RuntimeError("minimax 502")
         return _png(prompt, destino, dry_run=dry_run)
 
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", img)
+    with pytest.raises(RuntimeError, match="minimax 502"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    tts_antes = chamadas["tts"]
+    assert tts_antes >= 1
     res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     assert os.path.isfile(res["mp4"])
     estado = json.loads(open(os.path.join(res["pasta"], "recuperacao.json"), encoding="utf-8").read())
     assert estado["policy"] == recuperacao.POLICY
     assert "imagens" in estado["concluidas"]
     assert estado["esgotada"] is None
-    assert chamadas["tts"] >= 1
-    assert chamadas["img"] > 6  # primeira cena falhou e a etapa recomeçou
+    assert chamadas["tts"] == tts_antes
+    assert chamadas["img"] > 6  # primeira cena falhou; a retomada recomeça a etapa
     assert not os.path.isfile(os.path.join(res["pasta"], "publicacao.json"))
 
 
 def test_esgotamento_deixa_estado_explicito_sem_publicar(geracao, monkeypatch):
     monkeypatch.setattr(minimax, "gerar_imagem",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("minimax 502")))
+    with pytest.raises(RuntimeError, match="minimax 502"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     with pytest.raises(recuperacao.Esgotada, match="recuperacao esgotada na etapa imagens"):
         pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     pasta = geracao / "o-quarto-7-estava-ocupado"
@@ -139,6 +144,56 @@ def test_restart_nao_repete_tts(geracao, monkeypatch):
     final = recuperacao.carregar(res2["pasta"])
     assert "tts" in final["concluidas"]
     assert "render" in final["concluidas"]
+
+
+def test_reescrita_de_duracao_retoma_take_aceito(geracao, monkeypatch):
+    """Take rejeitado não fecha TTS; resume usa o take de 38–42s e não sintetiza de novo."""
+    pps = 3.25
+    tts_n = {"n": 0}
+    pedidos = []
+
+    def roteiro(n):
+        return json.dumps({
+            "titulo": "t",
+            "metadados": {"titulo_post": "O porteiro abriu a caixa"},
+            "cenas": [{"fala": " ".join(["noite"] * n),
+                       "prompt_imagem": "a 40-year-old man"}] * 6,
+        })
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        tts_n["n"] += 1
+        durs = [len(f.split()) / pps * 1.10 / (1 + ritmo / 100) for f in falas]
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        dest = os.path.join(pasta, "narracao.mp3")
+        with open(dest, "wb") as f:
+            f.write(bytes([tts_n["n"]]))
+        return dest, [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 1}
+
+    def llm_falso(*a, **k):
+        pedidos.append(a)
+        return roteiro(18 if len(pedidos) == 1 else 22)
+
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt("crash apos tts")))
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    pasta = geracao / "o-quarto-7-estava-ocupado"
+    estado = recuperacao.carregar(str(pasta))
+    assert "tts" in estado["concluidas"]
+    saida = estado["saidas"]["tts"]
+    assert 38 <= sum(saida["durs"]) <= 42
+    tts_antes = tts_n["n"]
+    assert tts_antes >= 3
+    assert (pasta / "narracao.mp3").read_bytes() == bytes([tts_antes])
+    monkeypatch.setattr(minimax, "gerar_imagem", _png)
+    res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    assert tts_n["n"] == tts_antes
+    manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+    assert 38 <= manifesto["duracao_narracao_s"] <= 42
+    assert os.path.isfile(res["mp4"])
+    assert not os.path.isfile(os.path.join(res["pasta"], "publicacao.json"))
 
 
 def test_falha_de_imagem_invalida_render(tmp_path):

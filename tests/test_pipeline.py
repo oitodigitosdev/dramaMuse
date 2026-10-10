@@ -115,7 +115,10 @@ def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
         import json as _json
         assert not (pasta / "publicacao.json").exists()
         rec = _json.loads((pasta / "recuperacao.json").read_text(encoding="utf-8"))
-        assert rec["esgotada"] == "imagens"
+        assert rec["esgotada"] is None
+        assert rec["tentativas"]["imagens"] == 1
+        assert "tts" in rec["concluidas"]
+        assert 38 <= sum(rec["saidas"]["tts"]["durs"]) <= 42
 
 
 def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path):

@@ -36,6 +36,10 @@ class Esgotada(RuntimeError):
     """A etapa atingiu o teto de tentativas. O episódio não avança nem publica."""
 
 
+class Permanente(RuntimeError):
+    """Falha de contrato que não entra no teto nem retenta nesta execução."""
+
+
 def caminho(pasta: str) -> str:
     return os.path.join(pasta, ARQUIVO)
 
@@ -131,11 +135,17 @@ def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
 
 def pode_pular(pasta: str, etapa: str) -> bool:
     estado = carregar(pasta)
-    return etapa in estado["concluidas"] and artefatos_presentes(pasta, etapa)
+    if etapa not in estado["concluidas"] or not artefatos_presentes(pasta, etapa):
+        return False
+    if etapa == "tts":
+        saida = estado.get("saidas", {}).get("tts")
+        return isinstance(saida, dict) and "durs" in saida
+    return True
 
 
 def executar(pasta: str, etapa: str, produzir):
-    """Roda `produzir` com teto. Devolve a saída cacheada se a etapa já fechou."""
+    """Roda `produzir` uma vez. Falha transiente fica no sidecar; a próxima
+    `rodar_tema` retoma. Esgotamento e falha permanente não retentam aqui."""
     estado = carregar(pasta)
     if estado.get("esgotada"):
         raise Esgotada(
@@ -143,16 +153,15 @@ def executar(pasta: str, etapa: str, produzir):
         )
     if pode_pular(pasta, etapa):
         return estado.get("saidas", {}).get(etapa)
-    while True:
-        try:
-            saida = produzir()
-        except Esgotada:
-            raise
-        except Exception as erro:
-            registrar_falha(pasta, etapa, erro)
-            continue
-        marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
-        return saida
+    try:
+        saida = produzir()
+    except (Esgotada, Permanente):
+        raise
+    except Exception as erro:
+        registrar_falha(pasta, etapa, erro)
+        raise
+    marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
+    return saida
 
 
 def _jsonizavel(valor) -> bool:

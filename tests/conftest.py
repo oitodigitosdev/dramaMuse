@@ -74,17 +74,23 @@ def tentativa(monkeypatch):
         assert not stage.exists()
         depois = arquivos(canonico)
         assert "publicacao.json" not in depois
-        recuperacao = {
-            k: v for k, v in depois.items()
-            if k not in antes and (
-                k == "recuperacao.json"
-                or k in {"roteiro.json", "post.md", "narracao.mp3",
-                         "legendas.srt", "legendas.ass", "manifesto.json"}
-                or k.startswith(("cena-", "imagem-", "fala-"))
-            )
-        }
-        for k in recuperacao:
-            depois.pop(k)
+        permitidos = {"recuperacao.json", "roteiro.json", "post.md", "narracao.mp3",
+                      "narracao.json", "legendas.srt", "legendas.ass", "manifesto.json"}
+
+        def da_recuperacao(k):
+            return k in permitidos or k.startswith(("cena-", "imagem-", "fala-"))
+
+        if "recuperacao.json" in depois:
+            for k in [k for k in depois if da_recuperacao(k)]:
+                depois.pop(k)
+            antes = {k: v for k, v in antes.items() if not da_recuperacao(k)}
+        else:
+            extra = {
+                k: v for k, v in depois.items()
+                if k not in antes and da_recuperacao(k)
+            }
+            for k in extra:
+                depois.pop(k)
         assert depois == antes
 
 @pytest.fixture(autouse=True)

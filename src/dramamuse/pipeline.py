@@ -526,24 +526,33 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         _exigir_duracao_estimada(roteiro, ct, "roteiro")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
-        def _tts():
-            return narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
-                          estilos=estilos)
+        def _saida_tts(n: dict) -> dict:
+            audio = n.get("audio") or "narracao.mp3"
+            return {**n, "audio": os.path.basename(audio)}
 
-        bruto = rec.executar(pasta, "tts", _tts)
-        audio_nome = os.path.basename(bruto["audio"]) if isinstance(bruto, dict) and bruto.get("audio") else "narracao.mp3"
-        narracao = {**bruto, "audio": os.path.join(pasta, audio_nome)}
-    sinteses_tts = narracao.get("sinteses_tts", 0)
-    if roteiro_novo and not dry_run:
-        # PT: o ritmo ja foi tentado dentro de narrar. EN: sem rate. Fora do
-        # contrato -> 1 reescrita de duracao, julgada antes da nova sintese.
-        lo, hi = ct.duracao_s
-        if do_cerebro is not None and not lo <= sum(narracao["durs"]) <= hi:
-            raise RuntimeError(f"roteiro aprovado narrado em {sum(narracao['durs']):.1f}s, "
-                               f"fora de {lo:g}-{hi:g}s; nao reescrevo o aprovado")
-        if not lo <= sum(narracao["durs"]) <= hi:
+        def _tts():
+            nonlocal roteiro, estilos
+            n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+                       estilos=estilos)
+            if dry_run:
+                return _saida_tts(n)
+            lo, hi = ct.duracao_s
+            if lo <= sum(n["durs"]) <= hi:
+                return _saida_tts(n)
+            if do_cerebro is not None:
+                raise rec.Permanente(
+                    f"roteiro aprovado narrado em {sum(n['durs']):.1f}s, "
+                    f"fora de {lo:g}-{hi:g}s; nao reescrevo o aprovado")
+            estado = rec.carregar(pasta)
+            if estado.get("reescrita_duracao") or not roteiro_novo:
+                raise rec.Permanente(
+                    f"episodio rejeitado: narracao de {sum(n['durs']):.1f}s fora de "
+                    f"{lo:g}-{hi:g}s depois da reescrita")
+            rec.registrar_falha(
+                pasta, "tts",
+                RuntimeError(f"narracao de {sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s"))
             pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
-                                          narracao["duracao_base"], ct)
+                                          n["duracao_base"], ct)
             aprovado_antes = roteiro
             try:
                 roteiro = llm.gerar_roteiro(
@@ -551,24 +560,31 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
                     continuidade=continuidade,
                     antes_de_medir=antes_da_reescrita)
-            except RuntimeError:
-                # A reescrita so substitui o roteiro se for aceita. Nota < 8
-                # (ou falha do modelo) nao apaga o script que ja tinha passado.
+            except RuntimeError as e:
                 if (aprovado_antes.get("jev") or {}).get("aprovado"):
                     roteiro = aprovado_antes
                     gravar()
-                raise
+                raise rec.Permanente(str(e)) from e
             gravar()
+            estado = rec.carregar(pasta)
+            estado["reescrita_duracao"] = True
+            rec.salvar(pasta, estado)
             _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
             estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
-            narracao = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
-                              estilos=estilos)
-            sinteses_tts += narracao.get("sinteses_tts", 0)
-            if not lo <= sum(narracao["durs"]) <= hi:
-                raise RuntimeError(f"episodio rejeitado: narracao de "
-                                   f"{sum(narracao['durs']):.1f}s fora de {lo:g}-{hi:g}s "
-                                   "depois da reescrita")
+            n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+                       estilos=estilos)
+            if not lo <= sum(n["durs"]) <= hi:
+                raise rec.Permanente(
+                    f"episodio rejeitado: narracao de "
+                    f"{sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s "
+                    "depois da reescrita")
+            return _saida_tts(n)
 
+        bruto = rec.executar(pasta, "tts", _tts)
+        if not isinstance(bruto, dict) or "durs" not in bruto:
+            raise RuntimeError("tts sem saida serializada; recusando retomar")
+        audio_nome = os.path.basename(bruto.get("audio") or "narracao.mp3")
+        narracao = {**bruto, "audio": os.path.join(pasta, audio_nome)}
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
 
