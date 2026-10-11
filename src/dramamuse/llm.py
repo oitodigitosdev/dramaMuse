@@ -519,9 +519,9 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str
         json={
             "model": model,
             "messages": mensagens,
-            "temperature": 0.9,
-            "max_tokens": 8000,  # M3: o JSON EN (7 cenas, 2 imagens por cena) e maior
-            "reasoning_effort": "minimal",  # raciocinio sempre ligado; minimal economiza ~75%
+            # gpt-6.1-sol: sem temperature, sem minimal
+            "max_completion_tokens": 4000,
+            "reasoning_effort": "medium",
         },
         timeout=180,
      _servico="llm")

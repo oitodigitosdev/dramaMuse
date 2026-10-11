@@ -94,6 +94,34 @@ def test_noite_adultos_e_baba_passam():
     assert dados["narracao"].startswith("A babá atendeu às três da manhã")
 
 
+def test_chamar_llm_envia_parametros_do_gpt61(monkeypatch):
+    import requests
+
+    enviados = {}
+
+    def transporte(url, **kwargs):
+        enviados["url"] = url
+        enviados.update(kwargs)
+        resposta = requests.Response()
+        resposta.status_code = 200
+        resposta._content = json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode()
+        return resposta
+
+    monkeypatch.setattr(requests, "post", transporte)
+    texto = llm._chamar_llm("https://fixture.invalid/v1", "gpt-6.1-sol", "chave-fake",
+                            [{"role": "user", "content": "oi"}])
+
+    assert texto == "{}"
+    assert enviados["url"] == "https://fixture.invalid/v1/chat/completions"
+    payload = enviados["json"]
+    assert payload["model"] == "gpt-6.1-sol"
+    assert payload["messages"] == [{"role": "user", "content": "oi"}]
+    assert payload["max_completion_tokens"] == 4000
+    assert payload["reasoning_effort"] == "medium"
+    assert "temperature" not in payload
+    assert "max_tokens" not in payload
+
+
 # --- perfil en_folclore (M3): roteiro EN real, validacoes e feedback ---------------
 
 _FALAS_EN = [
