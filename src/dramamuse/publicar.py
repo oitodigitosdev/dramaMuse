@@ -1,9 +1,10 @@
 """Publica episodios no Buffer (GraphQL): video + metadados por plataforma.
 
 Exige BUFFER_API_KEY (https://publish.buffer.com/settings/api) e, para subir o
-mp4, CLOUDINARY_CLOUD_NAME/CLOUDINARY_API_KEY/CLOUDINARY_API_SECRET — o Buffer
-nao tem upload: ele so baixa a midia de uma URL publica e estavel no momento
-da publicacao (guia "Hosting Media").
+mp4, o host de DRAMAMUSE_HOST: `cloudinary` (padrao; CLOUDINARY_CLOUD_NAME/
+CLOUDINARY_API_KEY/CLOUDINARY_API_SECRET) ou `s3` (DRAMAMUSE_S3_* mais o extra
+s3) — o Buffer nao tem upload: ele so baixa a midia de uma URL publica e
+estavel no momento da publicacao (guia "Hosting Media").
 
 Canais so por ID: DRAMAMUSE_PERFIL explicito, BUFFER_CHANNEL_<SERVICO> para
 cada servico do perfil e BUFFER_ORG quando a conta tem mais de uma org. Tudo e
@@ -554,7 +555,38 @@ class HostedMedia:
 
 
 def _host_verified(caminho: str, expected_sha: str) -> HostedMedia:
-    from . import host_s3
-    hosted = host_s3.hospedar(Path(caminho), expected_sha=expected_sha,
-                              config=host_s3.configurar_do_ambiente())
+    host = os.environ.get("DRAMAMUSE_HOST", "cloudinary")
+    if host == "cloudinary":
+        from . import host_cloudinary
+        hosted = host_cloudinary.hospedar(Path(caminho), expected_sha=expected_sha,
+                                          config=host_cloudinary.configurar_do_ambiente())
+    elif host == "s3":
+        from . import host_s3
+        hosted = host_s3.hospedar(Path(caminho), expected_sha=expected_sha,
+                                  config=host_s3.configurar_do_ambiente())
+    else:
+        raise RuntimeError("DRAMAMUSE_HOST desconhecido; use 'cloudinary' ou 's3'")
     return HostedMedia(hosted.video_sha256, hosted.resource_version, hosted.url)
+
+
+def parse_binding(data) -> HostedMedia:
+    """Le um binding persistido de midia hospedada: S3 antigo ou Cloudinary.
+
+    Formato desconhecido falha fechado; nenhum post e autorizado sem um
+    binding reconhecido."""
+    from . import host_cloudinary, host_s3
+    try:
+        if not isinstance(data, dict) or set(data) != {"video_sha256", "resource_version", "url"}:
+            raise ValueError()
+        schema = json.loads(data["resource_version"])
+        if not isinstance(schema, dict):
+            raise ValueError()
+        if "cloudinary_version" in schema:
+            hosted = host_cloudinary.parse_binding(data)
+        elif "s3_version" in schema:
+            hosted = host_s3.parse_binding(data)
+        else:
+            raise ValueError()
+        return HostedMedia(hosted.video_sha256, hosted.resource_version, hosted.url)
+    except (ValueError, TypeError, KeyError):
+        raise RuntimeError("binding de hospedagem persistido desconhecido; nenhuma mutacao autorizada") from None

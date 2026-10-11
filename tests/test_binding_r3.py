@@ -114,8 +114,10 @@ def test_external_video_url_rejected_without_network(tmp_path, monkeypatch):
 def test_default_host_blocks_before_create(tmp_path, monkeypatch):
     pasta = approve(tmp_path, monkeypatch)
     transport(monkeypatch)
+    for key in ('CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'DRAMAMUSE_HOST'):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(publicar, "criar_post", lambda *a: pytest.fail("unbound create"))
-    with pytest.raises(RuntimeError, match="DRAMAMUSE_S3"):
+    with pytest.raises(RuntimeError, match="Cloudinary"):
         publicar.publicar_episodio(str(pasta), ["youtube"])
 
 
