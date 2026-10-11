@@ -68,6 +68,7 @@ def test_config_missing_is_local(monkeypatch):
         if k.startswith('DRAMAMUSE_S3_'): monkeypatch.delenv(k)
     with pytest.raises(RuntimeError, match='DRAMAMUSE_S3'):
         host_s3.configurar_do_ambiente()
+    monkeypatch.setenv('DRAMAMUSE_HOST', 's3')
     with pytest.raises(RuntimeError, match='DRAMAMUSE_S3'):
         publicar._host_verified('short.mp4', '0' * 64)
 

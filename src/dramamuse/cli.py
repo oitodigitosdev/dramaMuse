@@ -24,11 +24,17 @@ def _publicar_ja_verificado(args) -> None:
         raise SystemExit(
             f"recuso publicar: {pasta} nao e um episodio ja gerado (sem short.mp4)"
         )
+    from pathlib import Path
+
+    from . import custo
     from .publicar import publicar_episodio
     servicos = [s.strip() for s in args.canais.split(",") if s.strip()] if args.canais else None
     try:
-        resultados = publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
-                          rascunho=args.rascunho, video_url=args.video_url)
+        # o host exige owner de orcamento ativo; mesmo destino/limite da geracao
+        with custo.execucao(Path(pasta)):
+            resultados = publicar_episodio(pasta, servicos=servicos, agendar=args.agendar,
+                              rascunho=args.rascunho, video_url=args.video_url)
+            custo.concluir()
         for resultado in resultados or []:
             estado = resultado.get("estado_editorial") or "aceito"
             horario = f" — {resultado['dueAt']}" if resultado.get("dueAt") else ""

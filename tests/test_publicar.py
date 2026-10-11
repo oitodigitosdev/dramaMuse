@@ -1,8 +1,10 @@
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
+from dramamuse import publicar
 from dramamuse.publicar import metadata_para, montar_input, publicar_episodio, texto_do_post
 
 META = {
@@ -370,3 +372,47 @@ def _refresh_receipt(tmp_path):
     attempt = artifacts.invalidate(tmp_path, "in_progress")
     bundle, identity = artifacts.snapshot(tmp_path)
     artifacts.atomic_json(tmp_path / "verificacao.json", {**old, **identity, "attempt": attempt})
+
+
+def _episodio_offline(tmp_path, monkeypatch):
+    """Pasta verificada + Buffer e Cloudinary fake, sem rede."""
+    pasta = _pasta_verificada(tmp_path)
+    corpo = (tmp_path / "short.mp4").read_bytes()
+    from test_host_cloudinary import resposta, transporte, upload_bytes
+    registros = transporte(monkeypatch, upload=resposta(upload_bytes(bytes=len(corpo))),
+                           download=resposta(corpo))
+    falso = BufferFalso()
+    monkeypatch.setattr(publicar, "_graphql", falso.graphql)
+    for k, v in {"DRAMAMUSE_PERFIL": "en_folclore", "BUFFER_API_KEY": "fake",
+                 "BUFFER_CHANNEL_YOUTUBE": "yt1", "BUFFER_CHANNEL_INSTAGRAM": "ig1",
+                 "BUFFER_CHANNEL_TIKTOK": "tt1", "CLOUDINARY_CLOUD_NAME": "offline-cloud",
+                 "CLOUDINARY_API_KEY": "fake-key", "CLOUDINARY_API_SECRET": "fake-secret"}.items():
+        monkeypatch.setenv(k, v)
+    for k in ("BUFFER_ORG", "DRAMAMUSE_HOST", "DRAMAMUSE_MAX_REQUESTS"):
+        monkeypatch.delenv(k, raising=False)
+    return pasta, falso, registros
+
+
+def test_cli_publicar_abre_escopo_de_custo_para_o_host(tmp_path, monkeypatch):
+    from dramamuse import cli
+    from test_host_cloudinary import SECURE_URL
+    pasta, falso, registros = _episodio_offline(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--publicar", "--episodio", pasta, "--rascunho"])
+    cli.main()
+    assert [r[0] for r in registros] == ["POST", "GET"]
+    assert registros[0][1].endswith("/video/upload")
+    assert len(falso.posts) == 3
+    assert {p["assets"][0]["video"]["url"] for p in falso.posts} == {SECURE_URL}
+    chave = hashlib.sha256(str(Path(pasta).resolve()).encode()).hexdigest()
+    run = json.loads((tmp_path.parent / ".budgets" / chave / "run.json").read_text())
+    assert run["limite"] == 100
+    assert run["reservas"] == {"cloudinary": 2}
+    assert run["concluido"] is True
+
+
+def test_publicar_sem_escopo_de_custo_continua_fechado(tmp_path, monkeypatch):
+    pasta, falso, registros = _episodio_offline(tmp_path, monkeypatch)
+    with pytest.raises(RuntimeError, match="orcamento"):
+        publicar_episodio(pasta, rascunho=True)
+    assert registros == [] and falso.posts == []
