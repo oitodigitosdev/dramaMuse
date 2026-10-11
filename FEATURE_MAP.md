@@ -18,7 +18,7 @@ os valores ficam no `.env` e em `chaves`, fora do git.
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14) | `render.py` | `short.mp4` 1080x1920 30fps | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
 | Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado) |
-| Publicação (Cloudinary + Buffer) | `publicar.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
+| Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
 
 Flags do lote: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (reusa `roteiro.json` e `cena-*.png`; o roteiro precisa caber no contrato),
@@ -32,12 +32,18 @@ Nao gera: sem `short.mp4` ja na pasta, recusa e nao chama o lote. Antes do Buffe
 recusa sozinho sem `verificacao.json` com `ok=true` e sha256 igual ao do
 `short.mp4` atual. Não há flag para pular.
 
-Canal só por ID, conferido na org antes do upload; posts criados ficam em
-`publicacao.json` e uma nova tentativa com o mesmo `short.mp4` só cria o que
-faltou. Variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
+Canal só por ID, conferido na org antes do upload; o mp4 sobe pelo host de
+`DRAMAMUSE_HOST` — `cloudinary` (padrão) ou `s3`; qualquer outro valor aborta
+antes do upload. `cloudinary` usa `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
+`CLOUDINARY_API_SECRET` e `DRAMAMUSE_CLOUDINARY_TIMEOUT_S` (padrão 600); `s3`
+usa `DRAMAMUSE_S3_BUCKET`, `DRAMAMUSE_S3_REGION`, `DRAMAMUSE_S3_ACCESS_KEY_ID`,
+`DRAMAMUSE_S3_SECRET_ACCESS_KEY` (opcionais `DRAMAMUSE_S3_SESSION_TOKEN`,
+`DRAMAMUSE_S3_PREFIX`, `DRAMAMUSE_S3_TIMEOUT_S`) e exige o extra `s3`. O upload
+confere bytes, versão e SHA-256 da mídia servida antes de qualquer post; posts
+criados ficam em `publicacao.json` e uma nova tentativa com o mesmo `short.mp4`
+só cria o que faltou. Outras variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
 `BUFFER_CHANNEL_YOUTUBE`, `BUFFER_CHANNEL_INSTAGRAM`, `BUFFER_CHANNEL_TIKTOK`,
-`BUFFER_ORG` (obrigatória com mais de uma org), `CLOUDINARY_CLOUD_NAME`,
-`CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
+`BUFFER_ORG` (obrigatória com mais de uma org).
 
 ## Perfis
 
