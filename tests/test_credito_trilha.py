@@ -1,0 +1,89 @@
+"""Credito de trilha: recusa antes do gasto e biblioteca do repo sob a mesma regra.
+
+Regressao real (2026-10-10): `musica/dark-ambient-scp-unseen-presence` sem URL de
+fonte foi escolhida numa geracao e o `rights` so recusou no escrever_post — depois
+de LLM, Jev, TTS, imagens e render. A mesma regra, olhada antes, teria recusado
+de graca.
+"""
+import glob
+import json
+import os
+
+import pytest
+
+from dramamuse import llm, minimax, musica, pipeline, render, subs, tts
+
+
+def _roteiro_pt():
+    return json.dumps({
+        "titulo": "t",
+        "metadados": {"titulo_post": "O porteiro abriu a caixa"},
+        "cenas": [{"fala": " ".join(["noite"] * 22),
+                   "prompt_imagem": "a 40-year-old man"}] * 6,
+    })
+
+
+def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
+    """Trilha escolhida com credito incompleto: nenhum TTS, imagem ou render roda."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    efeitos = {"llm": 0, "tts": 0, "imagem": 0, "render": 0}
+
+    def llm_conta(*a, **k):
+        efeitos["llm"] += 1
+        return _roteiro_pt()
+
+    def tts_conta(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        efeitos["tts"] += 1
+        durs = [6.8] * len(falas)
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        dest = os.path.join(pasta, "narracao.mp3")
+        with open(dest, "wb") as f:
+            f.write(b"RIFF")
+        return dest, [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 1}
+
+    def img_conta(prompt, destino, dry_run=False, **kwargs):
+        efeitos["imagem"] += 1
+        with open(destino, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n")
+        return "minimax"
+
+    def render_conta(imagens, audio, ass, destino, durs=None, bgm=None):
+        efeitos["render"] += 1
+        with open(destino, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return destino
+
+    off = {"llm": 0, "tts": 0, "imagem": 0, "render": 0}
+    monkeypatch.setattr(llm, "_chamar_llm", llm_conta)
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
+    monkeypatch.setattr(minimax, "gerar_imagem", img_conta)
+    monkeypatch.setattr(render, "montar", render_conta)
+    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
+    monkeypatch.setattr(subs, "escrever_srt",
+                        lambda frases, dest: (open(dest, "w", encoding="utf-8").write("1\n"), dest)[1])
+    monkeypatch.setattr(subs, "escrever_ass",
+                        lambda frases, dest, gancho=None: (
+                            open(dest, "w", encoding="utf-8").write("Dialogue:"), dest)[1])
+    faixa = tmp_path / "trilha-ruim.mp3"
+    faixa.write_bytes(b"x")
+    (tmp_path / "trilha-ruim.credito.txt").write_text(
+        "Track — Autor (sem licenca e sem URL)", encoding="utf-8")
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa))
+
+    with pytest.raises(RuntimeError, match="trilha trilha-ruim.mp3: credito"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(tmp_path))
+    assert efeitos["tts"] == off["tts"], efeitos
+    assert efeitos["imagem"] == off["imagem"], efeitos
+    assert efeitos["render"] == off["render"], efeitos
+
+
+def test_biblioteca_do_repo_tem_credito_completo():
+    """Toda faixa versionada em musica/ tem sidecar com autor, fonte e licenca."""
+    raiz = os.path.join(os.path.dirname(__file__), os.pardir, "musica")
+    faixas = sorted(glob.glob(os.path.join(raiz, "*.mp3")))
+    assert faixas, "biblioteca musica/ do repo ausente"
+    for faixa in faixas:
+        texto = musica.credito_para_uso(faixa)
+        assert "https://incompetech.com/" in texto, faixa
+        assert "creativecommons.org/licenses/by/4.0/" in texto, faixa

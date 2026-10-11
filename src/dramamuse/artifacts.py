@@ -194,7 +194,15 @@ def rights(pasta, manifest):
     evidence = pasta / "credito.txt"
     if not evidence.is_file():
         raise RuntimeError("track rights evidence missing")
-    text = evidence.read_text().strip()
+    return validar_credito_texto(evidence.read_text())
+
+
+def validar_credito_texto(texto: str) -> str:
+    """Normaliza e valida a evidencia CC-BY: autor, fonte com URL propria e licenca
+    suportada. A mesma funcao serve o `--verificar` (via `rights`) e a geracao
+    (via `musica.credito_para_uso`), que recusa antes de TTS/imagem quando falta
+    qualquer uma; o texto devolvido e o que o post.md precisa conter."""
+    text = texto.strip()
     if "Kevin MacLeod (incompetech.com)" in text and "By Attribution 4.0 License" in text:
         for uri in ("https://incompetech.com/", "https://creativecommons.org/licenses/by/4.0/"):
             if uri not in text:

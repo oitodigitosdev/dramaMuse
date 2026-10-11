@@ -1,4 +1,2 @@
 SCP-x2x (Unseen Presence) — Kevin MacLeod (incompetech.com)
-Licenciado em Creative Commons Attribution 4.0 (CC-BY 4.0).
-Credito obrigatorio na descricao do video.
-Uso comercial e monetizacao permitidos com atribuicao.
+Licensed under Creative Commons: By Attribution 4.0 License
