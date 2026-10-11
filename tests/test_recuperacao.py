@@ -222,3 +222,83 @@ def test_falha_de_imagem_invalida_render(tmp_path):
     assert not (pasta / "verificacao.json").exists()
     estado = recuperacao.carregar(str(pasta))
     assert "render" not in estado["concluidas"]
+
+
+def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, temporada_en):
+    """Roteiro EN na forma que o app grava (imagens/estilo_voz por cena) e recibo
+    Jev valido: retomar nao pode invalidar o recibo so por normalizar.
+
+    Regressao real (2026-10-10): `_normalizar_roteiro` reconstruia cada cena como
+    {"fala", "prompt_imagem"} — perdia `imagens` e `estilo_voz` — e o vinculo do
+    recibo virava obsoleto; o episodio ja pago ficava preso sem retomar."""
+    from dramamuse import temas
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    cenas = [
+        {"fala": " ".join(["night"] * 20),
+         "prompt_imagem": f"scene {i}",
+         "imagens": [{"descricao": f"scene {i} a", "ancora": 0.1},
+                     {"descricao": f"scene {i} b", "ancora": 0.9}],
+         "estilo_voz": "nervous"}
+        for i in range(6)
+    ]
+    roteiro = {
+        "titulo": "t",
+        "narracao": " ".join(c["fala"] for c in cenas),
+        "metadados": {"titulo_post": "The night bus", "descricao": "t",
+                      "hashtags": ["#terror"], "comentario_fixado": "?"},
+        "cenas": cenas,
+    }
+    roteiro["jev"] = {"nota": 9.0, "motivo": "ok", "tentativa": 1,
+                      "corte": temas.CORTE_QUALIDADE_ROTEIRO, "aprovado": True,
+                      "vinculo": temas.vinculo_jev(roteiro, False)}
+    assert temas.recibo_jev_valido(roteiro["jev"], roteiro)
+
+    pasta = tmp_path / "s01e12-season-outline"
+    pasta.mkdir()
+    (pasta / "roteiro.json").write_text(json.dumps(roteiro, ensure_ascii=False),
+                                        encoding="utf-8")
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    recuperacao.marcar_ok(str(pasta), "tts", {"audio": "narracao.mp3",
+                                              "durs": [13.0] * 6, "ritmo": 10,
+                                              "provedor_tts": "gemini",
+                                              "marcas": [], "sentencas": []})
+    nomes = []
+    for i in range(12):
+        nome = f"imagem-{i + 1:02d}.png"
+        (pasta / nome).write_bytes(b"\x89PNG\r\n\x1a\n")
+        nomes.append(nome)
+    recuperacao.marcar_ok(str(pasta), "imagens", {"imagens": nomes,
+                                                  "origens": ["minimax"] * 12})
+    (pasta / "narracao.mp3").write_bytes(b"RIFF")
+    (pasta / "fala-01.mp3").write_bytes(b"RIFF")
+    (pasta / "legendas.srt").write_text("1\n", encoding="utf-8")
+    (pasta / "legendas.ass").write_text("Dialogue:", encoding="utf-8")
+    recuperacao.marcar_ok(str(pasta), "legendas", {"srt": "legendas.srt",
+                                                   "ass": "legendas.ass"})
+
+    upstream = {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}
+
+    def conta(nome):
+        def falha(*a, **k):
+            upstream[nome] += 1
+            raise AssertionError(f"{nome} nao pode rodar na retomada")
+        return falha
+
+    monkeypatch.setattr("dramamuse.llm._chamar_llm", conta("llm"))
+    monkeypatch.setattr("dramamuse.tts.sintetizar_cenas", conta("tts"))
+    monkeypatch.setattr("dramamuse.minimax.gerar_imagem", conta("imagem"))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", conta("jev"))
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
+
+    def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None):
+        with open(saida, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return saida
+
+    monkeypatch.setattr("dramamuse.render.montar_tomadas", montar_tomadas)
+
+    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
+    assert os.path.isfile(res["mp4"])
+    assert upstream == {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}, upstream
