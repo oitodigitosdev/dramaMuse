@@ -45,10 +45,10 @@ SYSTEM = (
     "Responda SOMENTE JSON valido, sem markdown extra."
 )
 
-# perfil en_folclore (M3): a voz do canal em ingles. A biblia/universo (M2) entra no
-# contexto quando os arquivos existirem em DRAMAMUSE_DADOS.
+# perfil en_folclore (M3): a voz do canal em ingles. A biblia/universo (M2) entra
+# no contexto via temporada.contexto (biblia + plano + o que ja saiu).
 SYSTEM_EN = (
-    "You are the writer for \"The Brazilian Night\", an English-language horror shorts "
+    "You are the writer for \"The Night Road Tapes\", an English-language horror shorts "
     "channel. The narrator collects recorded testimonies (tapes, radio logs, diaries) "
     "from people across Brazil; each episode is one complete account of a brush with a "
     "creature or curse of Brazilian folklore. Write for retention in short-form video: "
@@ -163,7 +163,8 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
         "and imagens: EXACTLY 2 items, each with ancora (number from 0 to 1: where in the "
         "scene this image first shows up), descricao (image prompt), personagens and "
         "enquadramento (shot type);\n"
-        "metadados: titulo_post (max 100 chars), descricao (2-3 lines + question CTA), "
+        "metadados: titulo_post (max 100 chars, format \"<Title> | The Night Road Tapes "
+        "S01ENN\" with this episode's number), descricao (2-3 lines + question CTA), "
         "hashtags (3-5), comentario_fixado (question that splits opinions), "
         "formato_titulo (one of: question, impossible claim, quote, place + creature, "
         "numbered rule), folklore_note (2-3 sentences about the real legend behind the "

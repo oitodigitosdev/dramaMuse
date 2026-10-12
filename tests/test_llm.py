@@ -443,3 +443,14 @@ def test_feedback_duracao_pt_continua_em_portugues():
     from dramamuse.contrato import PT_40S
     pedido = llm.feedback_duracao(120, 30.0, ct=PT_40S)
     assert pedido.startswith("A narracao de 120 palavras durou 30,0s; precisa de 38-42s")
+
+
+def test_system_en_e_da_temporada_night_road_tapes():
+    assert "The Night Road Tapes" in llm.SYSTEM_EN
+    assert "Brazilian Night" not in llm.SYSTEM_EN
+
+
+def test_en_prompt_pede_o_titulo_com_a_temporada():
+    from dramamuse.contrato import EN_FOLCLORE
+    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE)
+    assert "<Title> | The Night Road Tapes S01ENN" in pedido

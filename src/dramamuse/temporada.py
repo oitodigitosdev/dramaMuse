@@ -2,7 +2,9 @@
 
 A pasta (padrao no clone da VPS) diz o que esta feito, em andamento ou proximo.
 Sem ela, ou sem um unico arquivo `proximo` cujo anterior nao seja lacuna, o app
-nao inventa episodio e nao gera.
+nao inventa episodio e nao gera. O `contexto` da geracao le a biblia da temporada
+(`README.md` da pasta), a ficha do episodio no plano (`docs/canal-en/S01.json`,
+`sNNeNN.md`) e o resumo compacto de tudo que ja saiu ou esta agendado.
 """
 from __future__ import annotations
 
@@ -10,10 +12,18 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 CAMINHO_PADRAO = (
     "/root/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/s01"
 )
+
+# Plano da temporada no repo do app, resolvido a partir do pacote;
+# DRAMAMUSE_PLANO_TEMPORADA aponta outro arquivo (testes, fixtures).
+PLANO_PADRAO = Path(__file__).resolve().parents[2] / "docs" / "canal-en" / "S01.json"
+# Teto do resumo de um episodio no bloco AIRED SO FAR e do trecho de roteiro nele.
+TETO_RESUMO_EPISODIO = 1500
+TETO_SCRIPT_RESUMO = 1100
 
 FEITO = "feito"
 EM_ANDAMENTO = "em_andamento"
@@ -234,6 +244,146 @@ def _anterior(episodios: list[Episodio], episodio: Episodio) -> Episodio:
     raise Recusa(f"{episodio.id} sem episodio anterior")
 
 
+def caminho_plano() -> Path:
+    """Arquivo do plano da temporada; o env DRAMAMUSE_PLANO_TEMPORADA manda."""
+    return Path(os.environ.get("DRAMAMUSE_PLANO_TEMPORADA") or PLANO_PADRAO)
+
+
+def _titulo_do_arquivo(texto: str) -> str | None:
+    """Titulo do episodio no H1 do proprio arquivo (`# S01E13 — Titulo / PT`)."""
+    for linha in texto.splitlines():
+        m = re.match(r"^#\s+(.+?)\s*$", linha)
+        if not m:
+            continue
+        titulo = m.group(1)
+        sem_id = re.match(r"^s\d+e\d+\s*[—–-]\s*(.+)$", titulo, re.IGNORECASE)
+        if sem_id:
+            titulo = sem_id.group(1)
+        elif re.fullmatch(r"s\d+e\d+", titulo, re.IGNORECASE):
+            return None
+        return titulo.split(" / ")[0].strip() or None
+    return None
+
+
+def _ficha_no_texto(texto: str) -> dict[str, str]:
+    """Criatura e local do episodio, so quando o proprio arquivo declara: `creature`/
+    `location` do JSON em `## Estado estruturado EN` ou as linhas `Criatura: ...` /
+    `Local: ...` (no inicio da linha ou depois de fim de frase, para nao pegar prosa
+    como "nem qual criatura: ..."). Sem declaracao o campo fica ausente (o resumo
+    nao inventa)."""
+    import json
+
+    ficha: dict[str, str] = {}
+    for _, titulo, corpo in _secoes(texto):
+        if not titulo.startswith("estado estruturado en"):
+            continue
+        bloco = _primeira_cerca(corpo, "json")
+        if bloco:
+            try:
+                dado = json.loads(bloco)
+            except ValueError:
+                dado = None
+            if isinstance(dado, dict):
+                for campo, rotulo in (("creature", "criatura"), ("location", "local")):
+                    valor = dado.get(campo)
+                    if isinstance(valor, str) and valor.strip():
+                        ficha[rotulo] = _junta(valor)
+        break
+    padroes = (
+        ("criatura",
+         r"(?:^|(?<=\. ))(?:[-*]\s*)?criatura(?:\s+no\s+arquivo)?\s*:\s*([^.\n]{2,80})"),
+        ("local",
+         r"(?:^|(?<=\. ))(?:[-*]\s*)?local\s*:\s*([^.\n]{2,140})"),
+    )
+    for campo, padrao in padroes:
+        if campo in ficha:
+            continue
+        m = re.search(padrao, texto, re.IGNORECASE | re.MULTILINE)
+        if m:
+            ficha[campo] = _junta(m.group(1))
+    return ficha
+
+
+def _trecho_aprovado(aprovado: RoteiroAprovado, teto: int = TETO_SCRIPT_RESUMO) -> str:
+    texto = _junta(" ".join(aprovado.falas))
+    if len(texto) <= teto:
+        return texto
+    corte = 300
+    return f"{texto[: teto - corte]} [...] {texto[-corte:]}"
+
+
+def _resumo_episodio(episodio: Episodio, teto: int = TETO_RESUMO_EPISODIO) -> str:
+    """Resumo do episodio para o AIRED SO FAR: id, classe, titulo, criatura/local
+    declarados e o roteiro aprovado (inicio e fim), com teto de tamanho."""
+    linha = f"- {episodio.id} ({episodio.classe})"
+    titulo = _titulo_do_arquivo(episodio.texto)
+    if titulo:
+        linha += f": {titulo}"
+    ficha = _ficha_no_texto(episodio.texto)
+    if ficha.get("criatura"):
+        linha += f" — creature: {ficha['criatura']}"
+    if ficha.get("local"):
+        linha += f"; place: {ficha['local']}"
+    try:
+        aprovado = roteiro_aprovado(episodio.texto, episodio.id)
+    except Recusa as exc:
+        linha += f"\n  approved script unavailable: {exc}"
+    else:
+        if aprovado is not None:
+            linha += ("\n  approved script (hook and ending): "
+                      + _trecho_aprovado(aprovado))
+    if len(linha) > teto:
+        linha = linha[: teto - 1] + "…"
+    return linha
+
+
+def _biblia(episodio: Episodio) -> str:
+    caminho = os.path.join(os.path.dirname(episodio.caminho), "README.md")
+    try:
+        texto = open(caminho, encoding="utf-8").read().strip()
+    except OSError:
+        return f"SEASON BIBLE: unavailable ({caminho} not readable).\n"
+    return f"SEASON BIBLE ({caminho}):\n{texto}\n"
+
+
+def _plano_do_episodio(episodio: Episodio) -> str:
+    import json
+
+    caminho = caminho_plano()
+    try:
+        dado = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"EPISODE PLAN: unavailable ({caminho}: {type(exc).__name__})\n"
+    itens = dado.get("episodios") if isinstance(dado, dict) else None
+    alvo = None
+    if isinstance(itens, list):
+        alvo = next((i for i in itens
+                     if isinstance(i, dict)
+                     and (i.get("n") == episodio.numero
+                          or str(i.get("id", "")).lower() == episodio.id)), None)
+    if alvo is None:
+        return f"EPISODE PLAN: unavailable ({caminho}: no entry for {episodio.id})\n"
+    return (f"EPISODE PLAN ({caminho}, episode {episodio.numero}; plan, not proof "
+            "it was produced):\n"
+            + json.dumps(alvo, ensure_ascii=False, indent=2) + "\n")
+
+
+def _no_ar_ate_agora(episodios: list[Episodio]) -> str:
+    """Tudo que saiu ou esta agendado, compacto; em andamento so como nao repetir."""
+    blocos = []
+    for e in episodios:
+        if e.classe in (NO_AR, AGENDADO, FEITO):
+            blocos.append(_resumo_episodio(e))
+        elif e.classe == EM_ANDAMENTO:
+            blocos.append(f"- {e.id} ({e.classe}): do not repeat; "
+                          "do not publish another copy.")
+    if not blocos:
+        return "AIRED SO FAR: none.\n"
+    return ("AIRED SO FAR (already aired or scheduled; do not repeat, do not "
+            "republish, and keep each ending intact):\n"
+            + "\n".join(blocos) + "\n")
+
+
 def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
     anterior = _anterior(episodios, episodio)
     mapa = ", ".join(f"{e.id}={e.classe}" for e in episodios)
@@ -241,6 +391,9 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         f"Write only {episodio.id}. Status: proximo. "
         "Do not write a second episode in this run.\n"
         f"Status map: {mapa}\n"
+        f"{_biblia(episodio)}"
+        f"{_plano_do_episodio(episodio)}"
+        f"{_no_ar_ate_agora(episodios)}"
         f"{anterior.id} is {anterior.classe}: continuity facts, not a new script. "
         "Do not republish it and do not open its ending.\n"
         "CONTINUITY FACTS (previous episode file):\n"

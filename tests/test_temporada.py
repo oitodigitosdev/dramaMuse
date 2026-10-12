@@ -677,3 +677,111 @@ def test_verificacao_e_incompativel_com_gerar(tmp_path):
     run = _rodar_check(_repo(), "--verificacao", "--gerar", "--pasta", str(tmp_path))
     assert run.returncode == 2
     assert "--verificacao" in run.stderr and "--gerar" in run.stderr
+
+
+# --- contexto: biblia, plano do episodio e resumo do que ja saiu -------------------
+
+def _temporada_com_contexto(pasta):
+    (pasta / "README.md").write_text(
+        "# Biblia de teste\n\nBIBLE-MARKER: o coletor e as fitas da estrada.\n",
+        encoding="utf-8")
+    (pasta / "s01e10.md").write_text(_arquivo(10, "avaliação, não publicado."),
+                                     encoding="utf-8")
+    (pasta / "s01e11.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E11 — Don't Open the Corral Gate\n\n"
+        "Status: no ar. Rev3.\n\n"
+        "Criatura no arquivo: lobisomem. Local: Vale do Jequitinhonha, Minas Gerais.\n",
+        encoding="utf-8")
+    (pasta / "s01e12.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E12 — The Forest Took It Back\n\n"
+        "Status: no ar.\n\n"
+        "Gancho para o 13, sem entregar quem fala nem qual criatura: o gravador "
+        "liga sozinho numa fita.\n\n"
+        "Criatura: curupira. Local: perto de Santarém, Pará, cabine na BR-163.\n",
+        encoding="utf-8")
+    narracao = "Never take a tape from a dying woman. Come back tomorrow."
+    (pasta / "s01e13.md").write_text(
+        "---\ntipo: episodio\n---\n"
+        "# S01E13 — Who Inherits the Whistle / Quem herda o assobio\n\n"
+        "Status: agendado.\n\nE13-BODY-MARKER.\n\n"
+        "## Roteiro EN — teste\n\n"
+        "### Cena 1\n\n| Never take a tape from a dying woman. | PT |\n\n"
+        "### Cena 2\n\n| Come back tomorrow. | PT |\n\n"
+        "## Estado estruturado EN\n\n```json\n"
+        + json.dumps({"creature": "matinta_perera",
+                      "location": "Soure, Marajo Island, Para",
+                      "narration": narracao})
+        + "\n```\n",
+        encoding="utf-8")
+    (pasta / "s01e14.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E14\n\nStatus: proximo. Rascunho.\n\n"
+        "DRAFT-OUTLINE-MARKER: continua do fim do E13.\n", encoding="utf-8")
+
+
+def test_contexto_traz_biblia_plano_e_o_que_ja_saiu(monkeypatch, tmp_path):
+    pasta = tmp_path / "s01"
+    pasta.mkdir()
+    _temporada_com_contexto(pasta)
+    plano = tmp_path / "S01-teste.json"
+    plano.write_text(json.dumps({
+        "id": "S01",
+        "episodios": [{
+            "n": 14, "id": "S01E14", "criatura": "saci",
+            "estrutura": "radio_transcript",
+            "local": "Serra da Canastra, Minas Gerais (cheese farm)",
+            "premissa": "A farm's walkie-talkie log during a power cut.",
+            "continuidade": "objeto:gravador", "status": "pendente",
+        }],
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("DRAMAMUSE_PLANO_TEMPORADA", str(plano))
+    prep = preparar_geracao(str(pasta))
+    ctx = prep.contexto
+    assert prep.episodio.id == "s01e14" and prep.anterior.id == "s01e13"
+    assert "SEASON BIBLE" in ctx and "BIBLE-MARKER" in ctx
+    assert "EPISODE PLAN" in ctx
+    assert '"criatura": "saci"' in ctx and '"status": "pendente"' in ctx
+    assert "AIRED SO FAR" in ctx
+    assert ("- s01e11 (no_ar): Don't Open the Corral Gate — creature: lobisomem; "
+            "place: Vale do Jequitinhonha, Minas Gerais") in ctx
+    assert ("- s01e12 (no_ar): The Forest Took It Back — creature: curupira; "
+            "place: perto de Santarém, Pará, cabine na BR-163") in ctx
+    assert ("- s01e13 (agendado): Who Inherits the Whistle — creature: matinta_perera; "
+            "place: Soure, Marajo Island, Para") in ctx
+    assert ("approved script (hook and ending): Never take a tape from a dying woman. "
+            "Come back tomorrow.") in ctx
+    assert "- s01e10 (em_andamento): do not repeat" in ctx
+    assert "CONTINUITY FACTS" in ctx and "E13-BODY-MARKER" in ctx
+    assert "DRAFT OUTLINE" in ctx and "DRAFT-OUTLINE-MARKER" in ctx
+
+
+def test_contexto_avisa_biblia_e_plano_ausentes_sem_falhar(monkeypatch, tmp_path):
+    pasta = tmp_path / "s01"
+    pasta.mkdir()
+    (pasta / "s01e13.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E13\n\nStatus: agendado.\n\nx\n",
+        encoding="utf-8")
+    (pasta / "s01e14.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E14\n\nStatus: proximo. Rascunho.\n\ny\n",
+        encoding="utf-8")
+    monkeypatch.setenv("DRAMAMUSE_PLANO_TEMPORADA", str(tmp_path / "sem-plano.json"))
+    prep = preparar_geracao(str(pasta))
+    assert "SEASON BIBLE: unavailable" in prep.contexto
+    assert "EPISODE PLAN: unavailable" in prep.contexto
+    assert str(tmp_path / "sem-plano.json") in prep.contexto
+
+
+def test_resumo_do_episodio_respeita_o_teto(tmp_path):
+    from dramamuse import temporada
+    pasta = tmp_path / "s01"
+    pasta.mkdir()
+    falas = [" ".join(["word"] * 40) for _ in range(7)]
+    corpo = "\n".join(
+        f"### Cena {i}\n\n| {fala} | pt |\n" for i, fala in enumerate(falas, 1))
+    (pasta / "s01e13.md").write_text(
+        "---\ntipo: episodio\n---\n# S01E13 — A Long One\n\nStatus: agendado.\n\n"
+        "## Roteiro EN — teste\n\n" + corpo + "\n", encoding="utf-8")
+    ep = next(e for e in temporada.ler_temporada(str(pasta)) if e.id == "s01e13")
+    resumo = temporada._resumo_episodio(ep)
+    assert resumo.startswith("- s01e13 (agendado): A Long One")
+    assert len(resumo) <= temporada.TETO_RESUMO_EPISODIO == 1500
+    assert " [...] " in resumo
