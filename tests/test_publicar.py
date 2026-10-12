@@ -58,6 +58,13 @@ def test_montar_input_rascunho_nao_agenda():
     assert entrada["assets"][0]["video"]["metadata"]["thumbnailOffset"] == 1500
 
 
+def test_montar_input_recusa_fila_fora_de_rascunho():
+    with pytest.raises(ValueError, match="addToQueue"):
+        montar_input("youtube", "canal1", META, "https://x/y.mp4")
+    with pytest.raises(ValueError, match="addToQueue"):
+        montar_input("youtube", "canal1", META, "https://x/y.mp4", agendar="")
+
+
 def _pasta_verificada(tmp_path, ok=True, perfil="en_folclore"):
     (tmp_path / "short.mp4").write_bytes(b"video")
     (tmp_path / "roteiro.json").write_text(json.dumps({"metadados": META}))
@@ -148,6 +155,8 @@ def test_publica_nas_3_plataformas_pelos_ids_configurados(tmp_path, buffer, caps
     res = publicar_episodio(_pasta_verificada(tmp_path), rascunho=True)
     assert [(p["channelId"], next(iter(p["metadata"]))) for p in buffer.posts] == [
         ("yt1", "youtube"), ("ig1", "instagram"), ("tt1", "tiktok")]
+    assert [(p["mode"], p["saveToDraft"], "dueAt" in p) for p in buffer.posts] == [
+        ("addToQueue", True, False)] * 3
     assert [r["id"] for r in res] == ["p-youtube", "p-instagram", "p-tiktok"]
     assert buffer.uploads == 1
     gravado = json.loads((tmp_path / "publicacao.json").read_text())
@@ -293,9 +302,14 @@ def test_cli_en_gera_no_dry_run_e_sem_guard_na_geracao_real(monkeypatch):
 @pytest.mark.parametrize("agora, esperado", [
     ("2026-10-08T13:15:00-03:00", "2026-10-08T18:00:00-03:00"),  # antes das 18h: hoje
     ("2026-10-08T17:29:00-03:00", "2026-10-08T18:00:00-03:00"),  # 31 min de folga: hoje
+    ("2026-10-08T17:30:00-03:00", "2026-10-08T18:00:00-03:00"),  # exatamente 30 min de folga: hoje
     ("2026-10-08T17:31:00-03:00", "2026-10-09T18:00:00-03:00"),  # sem folga: amanha
     ("2026-10-08T22:00:00-03:00", "2026-10-09T18:00:00-03:00"),  # depois das 18h: amanha
     ("2026-10-09T00:30:00+00:00", "2026-10-09T18:00:00-03:00"),  # UTC (relogio da VPS) vira Sao Paulo
+    ("2026-01-15T10:00:00-03:00", "2026-01-15T18:00:00-03:00"),  # janeiro: Brasil sem horario de verao
+    ("2026-07-15T10:00:00-03:00", "2026-07-15T18:00:00-03:00"),  # julho: mesmo offset -03
+    ("2026-01-16T02:50:00+00:00", "2026-01-16T18:00:00-03:00"),  # 23:50 BRT do dia 15: vira o dia em UTC
+    ("2026-07-16T00:10:00+00:00", "2026-07-16T18:00:00-03:00"),  # 21:10 BRT do dia 15 (UTC ja e dia 16)
 ])
 def test_proximo_horario_padrao_18h_sao_paulo(agora, esperado):
     from datetime import datetime
@@ -313,6 +327,25 @@ def test_publicar_sem_agendar_usa_18h_em_todas_as_redes(tmp_path, buffer, monkey
         ("tiktok", "customScheduled", "2026-10-08T18:00:00-03:00")]
 
 
+@pytest.mark.parametrize("agora, esperado", [
+    ("2026-01-15T10:00:00-03:00", "2026-01-15T18:00:00-03:00"),  # janeiro, sem horario de verao
+    ("2026-07-16T00:10:00+00:00", "2026-07-16T18:00:00-03:00"),  # 21:10 BRT do dia 15 (UTC ja virou)
+])
+def test_publicar_sem_agendar_mesmo_instante_18h_brt(tmp_path, buffer, monkeypatch, agora, esperado):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from dramamuse import publicar
+    real = publicar.proximo_horario_padrao
+    monkeypatch.setattr(publicar, "proximo_horario_padrao",
+                        lambda _agora=None: real(datetime.fromisoformat(agora)))
+    publicar_episodio(_pasta_verificada(tmp_path))
+    assert len(buffer.posts) == 3
+    assert {p["mode"] for p in buffer.posts} == {"customScheduled"}
+    assert {p["dueAt"] for p in buffer.posts} == {esperado}
+    assert (datetime.fromisoformat(esperado)
+            .astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")) == "18:00"
+
+
 def test_agendar_explicito_e_rascunho_nao_usam_o_padrao(tmp_path, buffer, monkeypatch):
     from dramamuse import publicar
     def nao_chamar(agora=None):
@@ -323,11 +356,14 @@ def test_agendar_explicito_e_rascunho_nao_usam_o_padrao(tmp_path, buffer, monkey
 
 
 def test_thumbnail_ms_vale_no_instagram_e_tiktok_youtube_sem_capa():
+    agendado = "2026-10-08T18:00:00-03:00"
     for servico in ("instagram", "tiktok"):
-        entrada = montar_input(servico, "c", META, "https://x/y.mp4", thumbnail_ms=77250)
+        entrada = montar_input(servico, "c", META, "https://x/y.mp4",
+                               agendar=agendado, thumbnail_ms=77250)
         assert entrada["assets"][0]["video"]["metadata"] == {"thumbnailOffset": 77250}
         assert "thumbnailUrl" not in entrada["assets"][0]["video"]
-    yt = montar_input("youtube", "c", META, "https://x/y.mp4", thumbnail_ms=77250)
+    yt = montar_input("youtube", "c", META, "https://x/y.mp4",
+                      agendar=agendado, thumbnail_ms=77250)
     assert "thumbnailOffset" not in yt["assets"][0]["video"]["metadata"]
 
 

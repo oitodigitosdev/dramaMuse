@@ -168,6 +168,11 @@ def _asset_video(servico: str, url: str, meta: dict, thumbnail_ms: int | None = 
 def montar_input(servico: str, canal_id: str, meta: dict, video_url: str,
                  agendar: str | None = None, rascunho: bool = False,
                  thumbnail_ms: int | None = None) -> dict:
+    if not agendar and not rascunho:
+        raise ValueError(
+            "non-draft post without an explicit dueAt: mode would be addToQueue and each "
+            "network would publish at its own queue time; pass agendar= or rascunho=True"
+        )
     entrada = {
         "text": texto_do_post(meta),
         "channelId": canal_id,
