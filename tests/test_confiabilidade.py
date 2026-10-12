@@ -49,10 +49,10 @@ def test_minimax_e_pixabay_falham_erro_claro(monkeypatch):
 
 
 def test_llm_tenta_de_novo_ate_dar(monkeypatch):
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     n = {"i": 0}
 
-    def instavel(base, model, chave, mensagens):
+    def instavel(base, model, chave, mensagens, **k):
         n["i"] += 1
         if n["i"] < 2:
             raise ValueError("json truncado")
@@ -63,9 +63,9 @@ def test_llm_tenta_de_novo_ate_dar(monkeypatch):
 
 
 def test_llm_falha_3x_erro_claro(monkeypatch):
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setattr(llm, "_chamar_llm",
-                        lambda *a: (_ for _ in ()).throw(ValueError("sempre")))
+                        lambda *a, **k: (_ for _ in ()).throw(ValueError("sempre")))
     try:
         llm.gerar_roteiro("x", dry_run=False)
         raise AssertionError("devia levantar")
@@ -74,9 +74,10 @@ def test_llm_falha_3x_erro_claro(monkeypatch):
 
 
 def test_sem_chaves_fora_do_dry_run_aborta(monkeypatch, tmp_path):
-    monkeypatch.delenv("META_API_KEY", raising=False)
-    monkeypatch.delenv("MUSE", raising=False)
+    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
+    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
     monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
     temas = tmp_path / "temas.txt"
     temas.write_text("o quarto 7\n", encoding="utf-8")
     with pytest.raises(SystemExit) as e:

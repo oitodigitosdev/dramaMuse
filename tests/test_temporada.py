@@ -198,10 +198,10 @@ def test_gerar_roteiro_en_embute_o_esboco_sem_rede(monkeypatch, tmp_path):
     _montar(tmp_path)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(tmp_path))
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     vistos = []
 
-    def falso(base, model, chave, mensagens):
+    def falso(base, model, chave, mensagens, **k):
         vistos.append(mensagens[1]["content"])
         return "{}"
 

@@ -14,7 +14,7 @@ cena, zoom Ken Burns suave + trilha baixa.
 python3 -m venv .venv  # ou: uv venv && uv pip install -e ".[test]"
 source .venv/bin/activate
 pip install -e ".[test]"
-cp .env.example .env   # preencha MINIMAX_API_KEY e META_API_KEY
+cp .env.example .env   # preencha MINIMAX_API_KEY e a credencial do roteiro (Command Code)
 ```
 
 ## Uso
@@ -23,7 +23,7 @@ cp .env.example .env   # preencha MINIMAX_API_KEY e META_API_KEY
 source .venv/bin/activate
 # sem gastar nada (placeholders offline):
 dramamuse --temas temas.txt --out out --dry-run --limite 1
-# valendo (MiniMax + edge-tts + Muse Spark contributor):
+# valendo (MiniMax + edge-tts + DeepSeek V4.1 no provider Command Code):
 dramamuse --temas temas.txt --out out --limite 2
 dramamuse --temas temas.txt --out out --musica trilha.mp3
 # refazer só voz/legenda/video reaproveitando roteiro+imagens (sem gastar):
@@ -31,13 +31,18 @@ dramamuse --temas temas.txt --out out --limite 1 --reaproveitar
 ```
 
 Variáveis: `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
-`META_API_KEY`, `META_API_BASE`, `MUSE_SPARK_MODEL` (padrão `muse-spark-1.3`).
-Sem as chaves o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
+`COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou o `apiKey` de
+`~/.commandcode/auth.json`) e `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`
+(padrão `deepseek/deepseek-v4.1-flash`), `DRAMAMUSE_LLM_EFFORT` (off/low/high/max,
+padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS` (padrão 32000) para o roteiro;
+`META_API_KEY`, `META_API_BASE`, `MUSE_SPARK_MODEL` (padrão `muse-spark-1.3`)
+só para o `--abastecer-temas`.
+Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
 A narração sai logo depois do roteiro, antes de qualquer imagem: fora de
 38-42s ela é refeita com o rate do edge-tts calculado da medição (de 0% a +20%,
-base +10%); se nem assim couber, a duração medida volta ao Muse Spark na mesma
+base +10%); se nem assim couber, a duração medida volta ao DeepSeek na mesma
 conversa pedindo ~N palavras (3 tentativas no total) e o episódio falha antes
 do MiniMax se nunca couber. `manifesto.json` guarda o rate e a duração finais.
 

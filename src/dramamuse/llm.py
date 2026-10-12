@@ -1,9 +1,9 @@
-"""Roteiro + cenas via Muse Spark (tier contributor, OpenAI-compatible), por perfil.
+"""Roteiro + cenas via DeepSeek V4.1 no provider Command Code (OpenAI-compatible), por perfil.
 
 O perfil PT usa o SYSTEM/prompt de sempre; o en_folclore tem SYSTEM/prompt proprios em
 ingles (M3 da spec), com JSON de 2 imagens por cena e PROIBIDOS EN. Com dry_run=True usa
 um roteiro modelo deterministico, para o pipeline ser testavel offline; fora do dry-run
-a falta de META_API_KEY aborta.
+a falta da credencial do provider (COMMANDCODE_API_KEY ou ~/.commandcode/auth.json) aborta.
 """
 from __future__ import annotations
 
@@ -11,11 +11,20 @@ import json
 import os
 import re
 import unicodedata
-from typing import Callable
+from pathlib import Path
+from typing import Callable, NamedTuple
 
 import requests
 
 from .contrato import perfil_ativo
+
+# Roteiro no provider Command Code (OpenAI-compatible): DeepSeek V4.1.
+EFFORTS_LLM = ("off", "low", "high", "max")
+EFFORT_LLM_PADRAO = "max"
+BASE_LLM_PADRAO = "https://api.commandcode.ai/provider/v1"
+MODELO_LLM_PADRAO = "deepseek/deepseek-v4.1-flash"
+MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
+TIMEOUT_LLM_S = 600
 
 SYSTEM = (
     "Voce e o roteirista de um canal dark de terror brasileiro (publico 18-34, "
@@ -450,8 +459,6 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     tentativas). `revisao` = (json do roteiro anterior, pedido) continua a conversa numa
     reescrita pontual (M5: duracao fora do contrato do EN). No en_folclore, sem
     `continuidade`, le a temporada e recusa inventar. `antes_de_medir`, se vier, julga o roteiro valido e devolve o pedido de reescrita ou None; so entao o `medir` (TTS) roda. O pipeline nao usa `medir` nas 3 tentativas de qualidade: a duracao e uma reescrita extra, julgada antes da narracao."""
-    from .utils import sem_bearer
-
     ct = perfil_ativo()
     if ct.tomadas and continuidade is None and not dry_run:
         from .temporada import preparar_geracao
@@ -466,11 +473,11 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
                     return dados
             raise RuntimeError(pedido)
         return dados
-    chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
-    if not chave:
-        raise RuntimeError("META_API_KEY ausente: sem --dry-run o roteiro exige o Muse Spark")
-    base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
-    model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
+    cfg = _config_llm()
+    if not cfg.chave:
+        raise RuntimeError(
+            "COMMANDCODE_API_KEY ausente: sem --dry-run o roteiro exige a credencial do "
+            "Command Code (env COMMANDCODE_API_KEY ou ~/.commandcode/auth.json)")
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
         sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct, continuidade)
     else:
@@ -484,7 +491,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     ultimo_erro: Exception | None = None
     for tentativa in range(3):
         try:
-            texto = _chamar_llm(base, model, chave, mensagens)
+            texto = _chamar_llm(cfg.base, cfg.model, cfg.chave, mensagens,
+                                effort=cfg.effort, max_tokens=cfg.max_tokens)
             dados = _extrair_json(texto)
         except OrcamentoEsgotado:
             raise
@@ -508,10 +516,59 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
               flush=True)
         mensagens = mensagens + [{"role": "assistant", "content": texto},
                                  {"role": "user", "content": pedido}]
-    raise RuntimeError(f"Muse Spark falhou 3x: {ultimo_erro}")
+    raise RuntimeError(f"DeepSeek falhou 3x: {ultimo_erro}")
 
 
-def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str:
+class ConfigLLM(NamedTuple):
+    base: str
+    model: str
+    chave: str
+    effort: str
+    max_tokens: int
+
+
+def _chave_do_arquivo() -> str:
+    """apiKey de ~/.commandcode/auth.json (login do provider), quando existir."""
+    try:
+        dados = json.loads(
+            (Path.home() / ".commandcode" / "auth.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(dados, dict):
+        return ""
+    return str(dados.get("apiKey") or "")
+
+
+def _chave_llm() -> str:
+    from .utils import sem_bearer
+
+    return sem_bearer(os.getenv("COMMANDCODE_API_KEY", "")
+                      or os.getenv("COMMAND_CODE_API_KEY", "")
+                      or _chave_do_arquivo())
+
+
+def _config_llm() -> ConfigLLM:
+    """Provider, modelo, credencial, effort e teto de tokens do ambiente."""
+    effort = os.getenv("DRAMAMUSE_LLM_EFFORT", EFFORT_LLM_PADRAO)
+    if effort not in EFFORTS_LLM:
+        raise RuntimeError(f"DRAMAMUSE_LLM_EFFORT invalido: {effort!r} "
+                           f"(aceita {'/'.join(EFFORTS_LLM)})")
+    try:
+        max_tokens = int(os.getenv("DRAMAMUSE_LLM_MAX_TOKENS", str(MAX_TOKENS_LLM_PADRAO)))
+    except ValueError:
+        raise RuntimeError("DRAMAMUSE_LLM_MAX_TOKENS exige inteiro") from None
+    return ConfigLLM(
+        base=os.getenv("DRAMAMUSE_LLM_BASE", BASE_LLM_PADRAO).rstrip("/"),
+        model=os.getenv("DRAMAMUSE_LLM_MODEL", MODELO_LLM_PADRAO),
+        chave=_chave_llm(),
+        effort=effort,
+        max_tokens=max_tokens,
+    )
+
+
+def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
+                effort: str = EFFORT_LLM_PADRAO,
+                max_tokens: int = MAX_TOKENS_LLM_PADRAO) -> str:
     from .utils import executar_http, verificar_http
     r = executar_http(requests.post,
         f"{base}/chat/completions",
@@ -519,18 +576,19 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict]) -> str
         json={
             "model": model,
             "messages": mensagens,
-            # gpt-6.1-sol: sem temperature, sem minimal
-            "max_completion_tokens": 4000,
-            "reasoning_effort": "medium",
+            # DeepSeek V4.1: sem temperature; o effort gasta tokens de raciocinio
+            "max_completion_tokens": max_tokens,
+            "reasoning_effort": effort,
         },
-        timeout=180,
+        timeout=TIMEOUT_LLM_S,
      _servico="llm")
     verificar_http(r)
     corpo = r.json()
-    texto = corpo["choices"][0]["message"].get("content")
+    escolha = corpo["choices"][0]
+    texto = escolha["message"].get("content")  # so content: reasoning_content nao vale
     if not texto:
         raise RuntimeError(
-            f"Muse Spark sem conteudo (finish={corpo['choices'][0].get('finish_reason')}, "
+            f"DeepSeek sem conteudo (finish={escolha.get('finish_reason')}, "
             f"usage={corpo.get('usage')})"
         )
     return texto
