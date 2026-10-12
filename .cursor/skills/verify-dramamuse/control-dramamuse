@@ -3,7 +3,8 @@
 
 The harness never publishes and never calls OpenAI, Gemini, TypeSafe, Command
 Code, Buffer, or Cloudinary. Season selection is a dry-run read of a temporada fixture.
-`publish-plan` only reports what a real publish would skip.
+`publish-plan` only reports what a real publish would skip and, offline, the
+schedule it would use (same 18:00 BRT instant on youtube, tiktok, instagram).
 """
 from __future__ import annotations
 
@@ -19,7 +20,9 @@ import socket
 import subprocess
 import sys
 import textwrap
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[3]
 EVIDENCE_DIR = ROOT / ".cursor" / "skills" / "verify-dramamuse" / "evidence"
@@ -68,6 +71,12 @@ SKIPPED_PUBLISH = [
     {"name": "gemini", "endpoint": None, "calls": [], "skipped": True},
     {"name": "typesafe", "endpoint": None, "calls": [], "skipped": True},
 ]
+PLAN_SERVICES = ("youtube", "tiktok", "instagram")
+PLAN_META = {
+    "titulo_post": "publish-plan (dry-run)",
+    "descricao": "plano offline de horario; nenhum post e criado",
+    "hashtags": ["#dry-run"],
+}
 
 
 class HarnessError(Exception):
@@ -649,6 +658,18 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
             "arranca: nao chama Buffer, Cloudinary, OpenAI, Gemini nem TypeSafe, "
             "e nao escreve publicacao.json."
         )
+    agora = None
+    if args.agora:
+        try:
+            agora = datetime.fromisoformat(args.agora.replace("Z", "+00:00"))
+        except ValueError:
+            raise HarnessError(
+                f"--agora invalido: {args.agora!r}; use ISO 8601 (ex.: 2026-10-12T21:00:00Z)"
+            ) from None
+        if agora.tzinfo is None:
+            raise HarnessError(
+                "--agora precisa de offset explicito (ex.: 2026-10-12T21:00:00Z)"
+            )
     if args.pasta:
         pasta = refuse_prod(Path(args.pasta))
         if not pasta.is_dir():
@@ -680,19 +701,40 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
             "buffer": publicar.API_BUFFER,
             "create_post_defined": "createPost" in publicar.MUTACAO_CRIAR_POST,
         }
+        due = publicar.proximo_horario_padrao(agora)
+        servicos = {}
+        for servico in PLAN_SERVICES:
+            entrada = publicar.montar_input(
+                servico, f"planejado-{servico}", PLAN_META, "verified-media", agendar=due)
+            servicos[servico] = {
+                "mode": entrada["mode"],
+                "dueAt": entrada["dueAt"],
+                "dueAt_brt": datetime.fromisoformat(entrada["dueAt"]).astimezone(
+                    ZoneInfo("America/Sao_Paulo")).strftime("%H:%M"),
+            }
+        instantes = {datetime.fromisoformat(v["dueAt"]) for v in servicos.values()}
+        schedule = {
+            "agora": agora.isoformat() if agora else None,
+            "proximo": due,
+            "servicos": servicos,
+            "all_1800_brt": all(v["dueAt_brt"] == "18:00" for v in servicos.values()),
+            "same_instant": len(instantes) == 1,
+        }
     after = tree_digest(pasta) if pasta else None
     changed = before != after
+    horario_ok = schedule["all_1800_brt"] and schedule["same_instant"]
     payload = {
         "command": "publish-plan",
         "feature": "publicar-dry-run",
         "dry_run": True,
-        "ok": not changed,
+        "ok": not changed and horario_ok,
         "published": False,
         "network": False,
         "paid_env_stripped_count": removed,
         "pasta": str(pasta) if pasta else None,
         "files_changed": changed,
         "observed": observed,
+        "schedule": schedule,
         "would_skip": SKIPPED_PUBLISH,
         "would_require_before_any_post": [
             "dramamuse --verificar grava verificacao.json com ok=true",
@@ -717,6 +759,11 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
     }
     if changed:
         payload["error"] = "a pasta do episodio mudou durante o dry-run; isso nao era para acontecer"
+    elif not horario_ok:
+        payload["error"] = (
+            "o schedule nao garante 18:00 BRT no mesmo instante nas 3 redes "
+            "(all_1800_brt/same_instant)"
+        )
     evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
     payload["evidence"] = evidence
     if evidence:
@@ -759,7 +806,8 @@ def build_parser() -> argparse.ArgumentParser:
             only reads a temporada fixture (no --gerar, no network). verificar
             ffprobes an mp4 and, when the episode folder is complete, runs
             dramamuse --verificar. publish-plan --dry-run lists the Buffer and
-            Cloudinary calls it refuses to make.
+            Cloudinary calls it refuses to make and builds the offline schedule
+            (same 18:00 BRT instant on youtube, tiktok, and instagram).
 
             This tool never passes --publicar and never calls OpenAI, Gemini,
             TypeSafe, Buffer, or Cloudinary.
@@ -823,16 +871,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "publish-plan",
-        help="dry-run do que a publicacao pularia; nao chama Buffer nem Cloudinary",
+        help="dry-run do que a publicacao pularia e do schedule 18:00 BRT; sem Buffer nem Cloudinary",
         description=textwrap.dedent("""\
             Nao chama publicar_episodio. Compara o hash da pasta antes e depois
-            para mostrar que publicacao.json nao foi escrito. --dry-run e
-            obrigatorio.
+            para mostrar que publicacao.json nao foi escrito. Monta o bloco
+            schedule offline (montar_input nas 3 redes, 18:00 BRT no mesmo
+            instante). --dry-run e obrigatorio.
         """),
     )
     p.add_argument("--dry-run", action="store_true",
                    help="obrigatorio. Sem isto o comando recusa antes de ler a pasta.")
     p.add_argument("--pasta", help="pasta de episodio local, so para observar arquivos")
+    p.add_argument("--agora",
+                   help="ISO 8601 com offset para congelar o relogio do schedule (ex.: 2026-10-12T21:00:00Z)")
     p.add_argument("--evidence", help="JSON de prova dentro da pasta evidence/")
     p.set_defaults(func=cmd_publish_plan)
 

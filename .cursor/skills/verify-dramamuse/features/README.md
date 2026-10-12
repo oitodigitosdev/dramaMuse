@@ -25,7 +25,7 @@ This directory is the maintained source for verifying the operator-facing behavi
 - Capture the command, the JSON stdout, and the exit code.
 - Season proof includes `selector` (the app's JSON) and `fixture_unchanged`.
 - mp4 proof includes the ffprobe block and, when the episode folder is complete, the `dramamuse --verificar` stdout plus the focused checks `audio_hz`, `faststart`, `codecs`, and `trilha`.
-- Publish proof includes `files_changed: false` and the `would_skip` list. A dry-run that writes `publicacao.json` is a failure.
+- Publish proof includes `files_changed: false`, the `would_skip` list, and `schedule.all_1800_brt`/`schedule.same_instant` true. A dry-run that writes `publicacao.json` is a failure.
 - Record the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`) on the artifact.
 - Report an unreachable path with the command you ran and the unmet precondition. Do not mark a skipped entry point verified via a different path.
 
