@@ -499,3 +499,181 @@ def test_temporada_real_de_hoje_no_ar_agendado_sem_proximo_recusa_limpa(tmp_path
     assert {e.id: e.classe for e in eps}["s01e13"] == "agendado"
     with pytest.raises(Recusa, match="nenhum arquivo com status proximo"):
         escolher(eps)
+
+
+def _escreve_episodio(pasta, nome, status):
+    (pasta / nome).write_text(
+        f"---\ntipo: episodio\natualizado: 2026-10-12\n---\n# {nome[:-3]}\n\n"
+        f"Status: {status}\n\nEsboço sintético de teste, sem história real.\n",
+        encoding="utf-8")
+
+
+def _escreve_sem_status(pasta, nome):
+    (pasta / nome).write_text(
+        f"---\ntipo: episodio\n---\n# {nome[:-3]}\n\nSem linha de Status.\n",
+        encoding="utf-8")
+
+
+def _estado_real_de_hoje(tmp_path):
+    """Retrato do cérebro desde 2026-10-09: e11/e12 no ar, e13 agendado, resto nao-produzido."""
+    _montar(tmp_path, status_11=_STATUS_E11_NO_AR, status_12=_STATUS_E12_NO_AR,
+            status_13=_STATUS_E13_AGENDADO)
+
+
+def _repo():
+    from pathlib import Path
+    return Path(__file__).resolve().parents[1]
+
+
+def _rodar_check(repo, *args, env_extra=None):
+    import os
+    import subprocess
+    import sys
+
+    env = {"PATH": os.defpath, "PYTHONPATH": str(repo / "src")}
+    env.update(env_extra or {})
+    return subprocess.run(
+        [sys.executable, str(repo / "scripts/checar_s01.py"), *args],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=30,
+    )
+
+
+def test_verificacao_aceita_sem_proximo_como_estado_legitimo(tmp_path):
+    """Cerebro legivel sem nenhum proximo: ok, estado sem_proximo, fixture aprovada."""
+    _estado_real_de_hoje(tmp_path)
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path))
+    assert run.returncode == 0, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["ok"] is True
+    assert rel["pode_gerar"] is False
+    assert rel["estado"] == "sem_proximo"
+    assert rel["fonte"] == "cerebro"
+    assert rel["erro"] is None
+    assert rel["id"] is None and "anterior" not in rel
+    assert [item["id"] for item in rel["mapa"]] == [f"s01e{n:02d}" for n in range(1, 31)]
+    classes = {item["id"]: item["classe"] for item in rel["mapa"]}
+    assert classes["s01e10"] == "em_andamento"
+    assert classes["s01e11"] == "no_ar" and classes["s01e12"] == "no_ar"
+    assert classes["s01e13"] == "agendado"
+    assert classes["s01e14"] == "nao_produzido" and classes["s01e30"] == "nao_produzido"
+    assert rel["fixture"]["ok"] is True and rel["fixture"]["pode_gerar"] is True
+    assert rel["fixture"]["id"] == "s01e02"
+    assert rel["fixture"]["pasta"].endswith("tests/fixtures/s01-teste")
+
+
+def test_verificacao_sem_pasta_cai_na_fixture(tmp_path):
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path / "ausente"))
+    assert run.returncode == 0, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["ok"] is True and rel["pode_gerar"] is True
+    assert rel["fonte"] == "fixture"
+    assert rel["id"] == "s01e02" and rel["anterior"] == "s01e01"
+    assert rel["mapa"] == [
+        {"id": "s01e01", "classe": "feito"},
+        {"id": "s01e02", "classe": "proximo"},
+    ]
+    assert rel["pasta"].endswith("tests/fixtures/s01-teste")
+    assert rel["publicou"] is False and rel["gerou"] is False
+
+
+def test_verificacao_pasta_sem_snneNN_cai_na_fixture(tmp_path):
+    (tmp_path / "README.md").write_text("não é episódio\n", encoding="utf-8")
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path))
+    assert run.returncode == 0, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["fonte"] == "fixture" and rel["ok"] is True
+    assert rel["id"] == "s01e02"
+
+
+def test_verificacao_com_proximo_valido_e_o_de_sempre_mais_fonte(tmp_path):
+    _montar(tmp_path)
+    sem = json.loads(_rodar_check(_repo(), "--pasta", str(tmp_path)).stdout)
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path))
+    assert run.returncode == 0, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["fonte"] == "cerebro"
+    assert "estado" not in rel and "fixture" not in rel
+    assert {k: v for k, v in rel.items() if k != "fonte"} == sem
+
+
+_CASOS_DEFEITO = [
+    ("status ilegivel", {"s01e11.md": "feito.", "s01e12.md": "revisar depois"},
+     "ilegivel"),
+    ("dois proximos", {"s01e11.md": "feito.", "s01e12.md": "proximo. Rascunho.",
+                       "s01e13.md": "proximo. Rascunho."}, "mais de um"),
+    ("pulo apos nao-produzido", {"s01e11.md": "feito.",
+                                 "s01e12.md": "nao-produzido. Sem roteiro.",
+                                 "s01e13.md": "proximo. Rascunho."}, "Recuso pular"),
+    ("numero repetido", {"s01e11.md": "feito.", "s01e12.md": "proximo. Rascunho.",
+                         "s01e13.md": "nao-produzido.", "s1e13.md": "nao-produzido."},
+     "repetido"),
+]
+
+
+@pytest.mark.parametrize("caso,arquivos,trecho", _CASOS_DEFEITO,
+                         ids=[c[0] for c in _CASOS_DEFEITO])
+def test_verificacao_nao_esconde_defeito_real(tmp_path, caso, arquivos, trecho):
+    for nome, status in arquivos.items():
+        _escreve_episodio(tmp_path, nome, status)
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path))
+    assert run.returncode == 1, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["ok"] is False and rel["pode_gerar"] is False
+    assert rel["fonte"] == "cerebro"
+    assert "estado" not in rel and "fixture" not in rel
+    assert trecho in rel["erro"]
+
+
+def test_verificacao_defeito_sem_linha_status(tmp_path):
+    _escreve_episodio(tmp_path, "s01e11.md", "feito.")
+    _escreve_sem_status(tmp_path, "s01e12.md")
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path))
+    assert run.returncode == 1, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["ok"] is False
+    assert "Status" in rel["erro"]
+
+
+def test_sem_verificacao_sem_proximo_continua_falhando(tmp_path):
+    _estado_real_de_hoje(tmp_path)
+    run = _rodar_check(_repo(), "--pasta", str(tmp_path))
+    assert run.returncode == 1
+    rel = json.loads(run.stdout)
+    assert rel["ok"] is False and rel["pode_gerar"] is False
+    assert "nenhum arquivo com status proximo" in rel["erro"]
+    assert not ({"fonte", "estado", "fixture"} & set(rel))
+
+
+def test_verificacao_fixture_trocavel_por_env(tmp_path):
+    alt = tmp_path / "fixture-alt"
+    alt.mkdir()
+    _escreve_episodio(alt, "s01e01.md", "feito.")
+    _escreve_episodio(alt, "s01e02.md", "feito.")
+    _escreve_episodio(alt, "s01e03.md", "proximo. Rascunho.")
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path / "ausente"),
+                       env_extra={"DRAMAMUSE_S01_FIXTURE": str(alt)})
+    assert run.returncode == 0, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["fonte"] == "fixture" and rel["id"] == "s01e03"
+    assert rel["pasta"] == str(alt)
+
+
+def test_verificacao_ok_exige_fixture_aprovada(tmp_path):
+    ruim = tmp_path / "fixture-ruim"
+    ruim.mkdir()
+    _escreve_episodio(ruim, "s01e01.md", "proximo. Rascunho.")
+    _estado_real_de_hoje(tmp_path)
+    run = _rodar_check(_repo(), "--verificacao", "--pasta", str(tmp_path),
+                       env_extra={"DRAMAMUSE_S01_FIXTURE": str(ruim)})
+    assert run.returncode == 1, run.stdout
+    rel = json.loads(run.stdout)
+    assert rel["ok"] is False
+    assert rel["estado"] == "sem_proximo"
+    assert rel["fixture"]["pode_gerar"] is False
+    assert "fixture" in rel["erro"]
+
+
+def test_verificacao_e_incompativel_com_gerar(tmp_path):
+    run = _rodar_check(_repo(), "--verificacao", "--gerar", "--pasta", str(tmp_path))
+    assert run.returncode == 2
+    assert "--verificacao" in run.stderr and "--gerar" in run.stderr
