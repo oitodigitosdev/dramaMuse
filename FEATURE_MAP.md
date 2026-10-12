@@ -83,6 +83,16 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
   `gancho_tela` (só com o campo) exige o evento Gancho em 0 s com o texto;
   `brilho_frame0` > 20 é só aviso, não reprova.
 
+### Contexto da temporada (EN)
+
+`temporada.contexto()` monta o contexto do roteiro EN com cinco blocos: `SEASON BIBLE`
+(o `README.md` da própria pasta da temporada), `EPISODE PLAN` (a ficha `n` do episódio em
+`docs/canal-en/S01.json`; `DRAMAMUSE_PLANO_TEMPORADA` aponta outro arquivo), `AIRED SO FAR`
+(resumo compacto de tudo com status `no_ar`/`agendado`/`feito`; `em_andamento` só como
+"do not repeat"; até 1500 caracteres por episódio), `CONTINUITY FACTS` (arquivo do episódio
+anterior) e `DRAFT OUTLINE` (arquivo do episódio). Plano ou biblia ausentes viram aviso no
+próprio contexto, sem derrubar a geração.
+
 ## Fila de temas
 
 `dramamuse --abastecer-temas N` (`temas.py`): Muse Spark propõe, difflib corta
