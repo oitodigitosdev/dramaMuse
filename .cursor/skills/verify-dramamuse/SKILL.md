@@ -95,6 +95,12 @@ A passing publish-plan proof has `files_changed` false, `published` false, `netw
 
 Do not treat pytest as a substitute for these artifacts. `.venv/bin/pytest -q` is the offline regression suite and does not write this evidence directory.
 
+## PR evidence packet (`scripts/evidencia_pr.sh`)
+
+`scripts/evidencia_pr.sh <PR> <saida_dir> [mp4]` (bash, idempotent) runs the doctor, season, and verificar recipes above and writes one packet per PR into `<saida_dir>/pr-<PR>/`: `frame.png` (ffmpeg frame ~1 s in), `frame-ocr.txt` (`tesseract -l eng`), `control-doctor.json`, `control-season.json` (`season --dry-run --scaffold minimal --run-id pr<PR>`, then `cleanup --run-id`), `control-verificar.json` (the `verificar --mp4` stdout), and `resumo.txt` (mp4 sha256, paths, per-step exit codes, first OCR lines). It appends one line to `<saida_dir>/index.md`, replacing this PR's previous line on a re-run, and exits non-zero when any piece is missing.
+
+With no `[mp4]` it picks the newest `short.mp4` under `$DRAMAMUSE_DADOS/out` (default `/projetos/dramaMuse-dados`, read-only) and copies it to a scratch dir before driving the harness: `verificar` refuses mp4 paths under `/projetos/*`, and `--evidence` only accepts the repo `evidence/` directory, so the captured stdout is the proof. It runs `launch` first when `.venv/bin/dramamuse` is missing and never publishes. Needs `ffmpeg`, `ffprobe`, and `tesseract` with `eng`.
+
 ## Cleanup
 
 Kill nothing by process name. This harness does not daemonize. After a season drive, delete only the scratch directory for that run id:
