@@ -42,7 +42,7 @@ def _mp4(imagens, audio, ass, destino, durs=None, bgm=None):
 @pytest.fixture
 def geracao(monkeypatch, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
-    monkeypatch.setenv("META_API_KEY", "fixture-offline")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fixture-offline")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))

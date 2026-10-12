@@ -27,7 +27,7 @@ Antes de dizer que uma mudança funciona "de verdade" (além do pytest), ou para
    - episódio real copiado (só leitura na origem): `cp -a /projetos/dramaMuse/out/<slug> "$SNAP/out/"` e então `.venv/bin/dramamuse --verificar out/<slug>`;
    - refazer voz/legenda/render de um episódio copiado: `--reaproveitar` usa o `roteiro.json` e as `cena-*.png` existentes (edge-tts é grátis). Rode com `--temas` apontando para um arquivo com o tema daquele episódio;
    - abastecer temas offline: `.venv/bin/dramamuse --abastecer-temas 3 --temas /tmp/temas-teste.txt --dry-run`.
-4. Precisa de API paga (Muse Spark, Jev, Gemini, MiniMax) ou de Cloudinary/Buffer? **Pare e peça ok ao Jarvis**, dizendo qual chamada, quantas vezes e custo estimado. Com ok, as chaves entram por variável de ambiente que o Jarvis indicar; você não abre nem copia o arquivo de chaves.
+4. Precisa de API paga (DeepSeek do roteiro no provider Command Code, Muse Spark, Jev, Gemini, MiniMax) ou de Cloudinary/Buffer? **Pare e peça ok ao Jarvis**, dizendo qual chamada, quantas vezes e custo estimado. Com ok, as chaves entram por variável de ambiente que o Jarvis indicar; você não abre nem copia o arquivo de chaves.
 5. No fim: `rm -rf "$SNAP"` e relate o que foi medido (comandos + saídas) vs estimado.
 
 ## Pitfalls

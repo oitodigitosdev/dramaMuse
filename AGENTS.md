@@ -97,7 +97,7 @@ doc) e atualize esta tabela no mesmo PR.
 - deploy (`scripts/deploy.sh`), migração para `/projetos/dramaMuse-prod`, qualquer mudança na VPS de produção;
 - mudança de cron (`crontab`), ligar/desligar serviços (shortsflow incluído);
 - publicação (Buffer, `--publicar`, rascunho incluso) e upload ao Cloudinary;
-- chamadas pagas: MiniMax, Gemini, Muse Spark em lote, Jev além do teste;
+- chamadas pagas: MiniMax, Gemini, Muse Spark em lote, DeepSeek do roteiro (provider Command Code), Jev além do teste;
 - mensagem externa (e-mail, Telegram para terceiros, post, comentário em rede social);
 - mexer no Hermes do PC do Jarvis.
 

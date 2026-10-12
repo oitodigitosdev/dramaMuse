@@ -200,11 +200,11 @@ class _Gastos:
         self.respostas = list(respostas or [])
         self.notas = list(notas or [])
         monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-        monkeypatch.setenv("META_API_KEY", "fake")
+        monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
         monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
         monkeypatch.delenv("DRAMAMUSE_EN_DRY", raising=False)
 
-        def chamar(base, model, chave, mensagens):
+        def chamar(base, model, chave, mensagens, **k):
             self.llm.append(mensagens)
             return self.respostas.pop(0)
 
@@ -454,7 +454,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
-    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

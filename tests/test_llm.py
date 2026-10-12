@@ -43,11 +43,11 @@ def _palavras(n):
 
 
 def test_roteiro_curto_volta_com_feedback_e_segunda_resposta_vale(monkeypatch):
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     curto = json.dumps(_roteiro([_palavras(24)] * 3 + [_palavras(25)]))
     pedidos = []
 
-    def falso(base, model, chave, mensagens):
+    def falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return curto if len(pedidos) == 1 else json.dumps(_roteiro([_palavras(18)] * 6))
     monkeypatch.setattr(llm, "_chamar_llm", falso)
@@ -66,8 +66,8 @@ def test_roteiro_curto_volta_com_feedback_e_segunda_resposta_vale(monkeypatch):
 
 
 def test_tres_roteiros_fora_do_contrato_falham_com_o_ultimo_erro(monkeypatch):
-    monkeypatch.setenv("META_API_KEY", "fake")
-    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: json.dumps(_roteiro([_palavras(10)] * 6)))
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: json.dumps(_roteiro([_palavras(10)] * 6)))
     with pytest.raises(RuntimeError, match=r"falhou 3x: .*palavras: 60 \(esperado 90 a 140\)"):
         llm.gerar_roteiro("tema", dry_run=False)
 
@@ -94,7 +94,7 @@ def test_noite_adultos_e_baba_passam():
     assert dados["narracao"].startswith("A babá atendeu às três da manhã")
 
 
-def test_chamar_llm_envia_parametros_do_gpt61(monkeypatch):
+def test_chamar_llm_envia_parametros_do_deepseek(monkeypatch):
     import requests
 
     enviados = {}
@@ -108,18 +108,122 @@ def test_chamar_llm_envia_parametros_do_gpt61(monkeypatch):
         return resposta
 
     monkeypatch.setattr(requests, "post", transporte)
-    texto = llm._chamar_llm("https://fixture.invalid/v1", "gpt-6.1-sol", "chave-fake",
-                            [{"role": "user", "content": "oi"}])
+    texto = llm._chamar_llm("https://fixture.invalid/v1", "deepseek/deepseek-v4.1-flash",
+                            "chave-fake", [{"role": "user", "content": "oi"}],
+                            effort="high", max_tokens=1234)
 
     assert texto == "{}"
     assert enviados["url"] == "https://fixture.invalid/v1/chat/completions"
     payload = enviados["json"]
-    assert payload["model"] == "gpt-6.1-sol"
+    assert payload["model"] == "deepseek/deepseek-v4.1-flash"
     assert payload["messages"] == [{"role": "user", "content": "oi"}]
-    assert payload["max_completion_tokens"] == 4000
-    assert payload["reasoning_effort"] == "medium"
+    assert payload["max_completion_tokens"] == 1234
+    assert payload["reasoning_effort"] == "high"
     assert "temperature" not in payload
     assert "max_tokens" not in payload
+    assert enviados["timeout"] == 600
+
+
+def test_config_llm_usa_os_padroes_do_deepseek(monkeypatch):
+    for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
+                 "DRAMAMUSE_LLM_MAX_TOKENS"):
+        monkeypatch.delenv(nome, raising=False)
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    cfg = llm._config_llm()
+    assert cfg.base == "https://api.commandcode.ai/provider/v1"
+    assert cfg.model == "deepseek/deepseek-v4.1-flash"
+    assert cfg.effort == "max"
+    assert cfg.max_tokens == 32000
+    assert cfg.chave == "fake"
+
+
+def test_config_llm_le_o_ambiente(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_LLM_BASE", "https://outro.invalid/v1/")
+    monkeypatch.setenv("DRAMAMUSE_LLM_MODEL", "modelo-x")
+    monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", "low")
+    monkeypatch.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "999")
+    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
+    monkeypatch.setenv("COMMAND_CODE_API_KEY", "Bearer fake-2")
+    cfg = llm._config_llm()
+    assert cfg.base == "https://outro.invalid/v1"
+    assert cfg.model == "modelo-x"
+    assert cfg.effort == "low"
+    assert cfg.max_tokens == 999
+    assert cfg.chave == "fake-2"
+
+
+@pytest.mark.parametrize("valor", ["off", "low", "high", "max"])
+def test_config_llm_aceita_o_registro_de_effort(monkeypatch, valor):
+    monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", valor)
+    assert llm._config_llm().effort == valor
+
+
+@pytest.mark.parametrize("valor", ["medium", "minimal", "alta", ""])
+def test_config_llm_recusa_effort_fora_do_registro(monkeypatch, valor):
+    monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", valor)
+    with pytest.raises(RuntimeError, match="DRAMAMUSE_LLM_EFFORT"):
+        llm._config_llm()
+
+
+def test_config_llm_recusa_max_tokens_nao_inteiro(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "muito")
+    with pytest.raises(RuntimeError, match="DRAMAMUSE_LLM_MAX_TOKENS"):
+        llm._config_llm()
+
+
+def test_chave_llm_prefere_o_env_e_cai_no_auth_json(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pasta = tmp_path / ".commandcode"
+    pasta.mkdir()
+    (pasta / "auth.json").write_text(json.dumps({"apiKey": "do-arquivo"}), encoding="utf-8")
+    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
+    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
+    assert llm._chave_llm() == "do-arquivo"
+    monkeypatch.setenv("COMMAND_CODE_API_KEY", "Bearer do-alias")
+    assert llm._chave_llm() == "do-alias"
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "do-principal")
+    assert llm._chave_llm() == "do-principal"
+
+
+@pytest.mark.parametrize("conteudo", ["{quebrado", "", "null"])
+def test_chave_llm_ignora_auth_json_invalido(monkeypatch, tmp_path, conteudo):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pasta = tmp_path / ".commandcode"
+    pasta.mkdir()
+    (pasta / "auth.json").write_text(conteudo, encoding="utf-8")
+    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
+    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
+    assert llm._chave_llm() == ""
+
+
+def test_chamar_llm_usa_so_content_e_ignora_reasoning(monkeypatch):
+    import requests
+
+    def transporte(url, **kwargs):
+        resposta = requests.Response()
+        resposta.status_code = 200
+        resposta._content = json.dumps({"choices": [{"message": {
+            "reasoning_content": "pensando...", "content": '{"ok": true}'}}]}).encode()
+        return resposta
+
+    monkeypatch.setattr(requests, "post", transporte)
+    assert llm._chamar_llm("https://fixture.invalid/v1", "m", "k", []) == '{"ok": true}'
+
+
+def test_chamar_llm_sem_content_aborta_com_finish_e_usage(monkeypatch):
+    import requests
+
+    def transporte(url, **kwargs):
+        resposta = requests.Response()
+        resposta.status_code = 200
+        resposta._content = json.dumps({"choices": [{
+            "message": {"reasoning_content": "so raciocinio", "content": ""},
+            "finish_reason": "length"}], "usage": {"completion_tokens": 10}}).encode()
+        return resposta
+
+    monkeypatch.setattr(requests, "post", transporte)
+    with pytest.raises(RuntimeError, match=r"DeepSeek sem conteudo \(finish=length"):
+        llm._chamar_llm("https://fixture.invalid/v1", "m", "k", [])
 
 
 # --- perfil en_folclore (M3): roteiro EN real, validacoes e feedback ---------------
@@ -181,10 +285,10 @@ def _en_em(mudanca) -> dict:
 
 def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     pedidos = []
 
-    def falso(base, model, chave, mensagens):
+    def falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return json.dumps(_bom_roteiro_en())
 
@@ -217,9 +321,10 @@ def test_en_dry_run_modelo_no_contrato(monkeypatch):
 
 def test_en_sem_chave_aborta(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.delenv("META_API_KEY", raising=False)
-    monkeypatch.delenv("MUSE", raising=False)
-    with pytest.raises(RuntimeError, match="META_API_KEY ausente"):
+    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
+    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
+    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
+    with pytest.raises(RuntimeError, match="COMMANDCODE_API_KEY ausente"):
         llm.gerar_roteiro("tema", dry_run=False)
 
 
@@ -307,13 +412,13 @@ def test_en_ano_no_folklore_note_reprova(monkeypatch):
 
 def test_en_feedback_de_reescrita_volta_em_ingles(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     ruim = json.loads(json.dumps(_bom_roteiro_en()))
     ruim["cenas"] = ruim["cenas"][:4]
     respostas = [json.dumps(ruim), json.dumps(_bom_roteiro_en())]
     pedidos = []
 
-    def falso(base, model, chave, mensagens):
+    def falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return respostas[len(pedidos) - 1]
 

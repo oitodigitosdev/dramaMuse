@@ -83,12 +83,12 @@ def _roteiro_json(palavras_por_cena):
 
 def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
     from dramamuse import llm, minimax, pipeline, tts
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
     pedidos = []
 
-    def llm_falso(base, model, chave, mensagens):
+    def llm_falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return _roteiro_json(18 if len(pedidos) == 1 else 22)  # 108 palavras = 33,2s
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
@@ -125,14 +125,14 @@ def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path)
     """Duracao nao consome as 3 tentativas de qualidade: 1 roteiro aprovado + 1
     reescrita julgada. Se ainda nao cabe, rejeita sem imagem (e sem publicar)."""
     from dramamuse import llm, minimax, pipeline, tts
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     julgamentos = []
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
                         lambda *a, **k: julgamentos.append(a[0] if a else None) or (9.0, "ok"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso([]))
     pedidos = []
     monkeypatch.setattr(llm, "_chamar_llm",
-                        lambda *a: pedidos.append(a) or _roteiro_json(17))  # 102 palavras
+                        lambda *a, **k: pedidos.append(a) or _roteiro_json(17))  # 102 palavras
     imagens = []
     monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
 
@@ -147,7 +147,7 @@ def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path)
 def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatch, tmp_path):
     import json
     from dramamuse import llm, minimax, pipeline, tts
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     chamadas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(chamadas, pps=2.6))  # 37,7s
@@ -155,7 +155,7 @@ def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatc
     roteiro = json.dumps({"titulo": "t", "metadados": {"titulo_post": "O motorista olhou o banco"},
                           "cenas": [{"fala": " ".join(["noite"] * 14),
                                      "prompt_imagem": "a 40-year-old man"}] * 7})
-    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: pedidos.append(a) or roteiro)
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: pedidos.append(a) or roteiro)
     monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: (_ for _ in ()).throw(
         RuntimeError("parou nas imagens")))
 
@@ -172,7 +172,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
-    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

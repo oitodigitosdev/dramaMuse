@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """control-dramamuse: drive the dramaMuse CLI for verification.
 
-The harness never publishes and never calls OpenAI, Gemini, TypeSafe, Buffer,
-or Cloudinary. Season selection is a dry-run read of a temporada fixture.
+The harness never publishes and never calls OpenAI, Gemini, TypeSafe, Command
+Code, Buffer, or Cloudinary. Season selection is a dry-run read of a temporada fixture.
 `publish-plan` only reports what a real publish would skip.
 """
 from __future__ import annotations
@@ -35,6 +35,8 @@ PAID_ENV = (
     "CLOUDINARY_CLOUD_NAME",
     "CLOUDINARY_API_KEY",
     "CLOUDINARY_API_SECRET",
+    "COMMANDCODE_API_KEY",
+    "COMMAND_CODE_API_KEY",
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",

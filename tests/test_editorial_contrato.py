@@ -32,7 +32,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(render, "montar_tomadas", proibido)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "0")
-    monkeypatch.setenv("META_API_KEY", "fixture-offline")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fixture-offline")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_BASE", "https://editorial.invalid/v1")
@@ -48,7 +48,7 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
     dados = roteiro()
     geracoes, julgamentos, tts = [], [], []
 
-    def gerar(*args):
+    def gerar(*args, **kwargs):
         geracoes.append(args)
         return json.dumps(dados, ensure_ascii=False)
 

@@ -10,7 +10,7 @@ os valores ficam no `.env` e em `chaves`, fora do git.
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
-| Roteiro (Muse Spark) | `llm.py`, `contrato.py` | `roteiro.json` | roteiro modelo "quarto sete": **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post` |
+| Roteiro (DeepSeek V4.1 no provider Command Code) | `llm.py`, `contrato.py` | `roteiro.json` | roteiro modelo "quarto sete": **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post` |
 | Voz (edge-tts, `pt-BR-AntonioNeural`, base +10%), logo após o roteiro | `tts.py`, `pipeline.narrar` | `fala-NN.mp3`, `narracao.mp3`; rate e duração no `manifesto.json` | fora de 38-42s: rate de 0% a +20%, depois reescrita pelo LLM (3 tentativas); silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` (720x1280) | Pixabay: gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
@@ -91,11 +91,14 @@ repetição contra `temas_historico.txt` e a fila, Jev julga. Sem
 
 ## Variáveis de ambiente
 
-`META_API_KEY` (ou `MUSE`), `META_API_BASE`, `MUSE_SPARK_MODEL`,
-`MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`, `PIXABAY_API_KEY` (ou linha
-`pixabay=` em `chaves`), `TYPESAFE_API_KEY`, `TYPESAFE_BASE`, `TYPESAFE_MODELO`,
-mais as da publicação acima. Sem `META_API_KEY` ou `MINIMAX_API_KEY` fora do
-`--dry-run`, o episódio aborta.
+`COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou o `apiKey` de
+`~/.commandcode/auth.json`), `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`,
+`DRAMAMUSE_LLM_EFFORT` (off/low/high/max, padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS`
+para o roteiro; `META_API_KEY` (ou `MUSE`), `META_API_BASE`, `MUSE_SPARK_MODEL`
+para o `--abastecer-temas`; `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
+`PIXABAY_API_KEY` (ou linha `pixabay=` em `chaves`), `TYPESAFE_API_KEY`,
+`TYPESAFE_BASE`, `TYPESAFE_MODELO`, mais as da publicação acima. Sem a credencial
+do roteiro ou `MINIMAX_API_KEY` fora do `--dry-run`, o episódio aborta.
 
 ## Job das 20:30 (VPS)
 

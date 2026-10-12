@@ -111,7 +111,8 @@ def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
     # M5: o guard "geracao real ainda nao existe" saiu; sem chaves o
     # proximo portao e o preflight de geracao (MiniMax), nao mais o perfil.
     env = {k: v for k, v in os.environ.items()
-           if k not in ("META_API_KEY", "MUSE", "GEMINI_API_KEY", "MINIMAX_API_KEY",
+           if k not in ("META_API_KEY", "MUSE", "COMMANDCODE_API_KEY",
+                        "COMMAND_CODE_API_KEY", "GEMINI_API_KEY", "MINIMAX_API_KEY",
                         "DRAMAMUSE_PERFIL")}
     env["DRAMAMUSE_PERFIL"] = "en_folclore"
     temas = tmp_path / "temas.txt"
@@ -254,14 +255,14 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
     pedidos = []
 
-    def llm_falso(base, model, chave, mensagens):
+    def llm_falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return _roteiro_en_json(titulo="The Night Bus" if len(pedidos) == 1 else "The Night Bus II")
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
@@ -294,14 +295,14 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
 def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path, temporada_en):
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 55.0]))
     pedidos = []
 
-    def llm_falso(base, model, chave, mensagens):
+    def llm_falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return _roteiro_en_json()
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
@@ -320,7 +321,7 @@ def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_
     """A 4a script (so duracao) passa pelo mesmo corte >= 8 antes da nova narracao."""
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("META_API_KEY", "fake")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
 
@@ -330,7 +331,7 @@ def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
     narrativas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
-    monkeypatch.setattr(llm, "_chamar_llm", lambda *a: _roteiro_en_json())
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_en_json())
     imagens = []
     monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
 
@@ -347,7 +348,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
-    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
