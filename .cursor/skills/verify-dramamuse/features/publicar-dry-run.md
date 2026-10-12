@@ -8,6 +8,7 @@ Publicar posts one verified `short.mp4` per profile channel on Buffer after a Cl
 - `publish-skip-cloudinary` does not upload the mp4.
 - `publish-skip-file` does not create or rewrite `publicacao.json`.
 - `publish-observe` hashes the episode folder before and after so a write cannot hide behind the flag name.
+- `publish-plan-schedule` builds the default schedule offline (`montar_input` for youtube, tiktok, instagram): `customScheduled` at the same 18:00 BRT `dueAt`, never `addToQueue`.
 
 ## How to get to it (user POV)
 
@@ -27,9 +28,10 @@ Preconditions:
 
 - **Show the skips.** Ask what a publish would have done. Run `.cursor/skills/verify-dramamuse/control-dramamuse publish-plan --dry-run --pasta <episodio> --evidence .cursor/skills/verify-dramamuse/evidence/publicar-dry-run.json`. Exit code `0`. `published` is false, `network` is false, `files_changed` is false. `would_skip` contains `buffer_graphql` (endpoint `https://api.buffer.com`), `cloudinary_upload`, `publicacao_json`, `openai`, `gemini`, and `typesafe`, each with `skipped` true.
 - **Confirm the functions stayed uncalled.** `not_called` lists `publicar_episodio`, `subir_video`, `criar_post`, `organizacao`, and `listar_canais`. `endpoints_seen_in_source.buffer` is `https://api.buffer.com` because the module constant was read, not because a request was sent.
+- **Check the schedule.** `schedule.servicos` has `youtube`, `tiktok`, and `instagram`, each `mode` `customScheduled`, the same `dueAt`, and `dueAt_brt` `18:00`. `schedule.all_1800_brt` and `schedule.same_instant` are true and `ok` requires both. `--agora <ISO 8601 with offset>` freezes the clock; without it the plan uses the current time.
 - **Observe the folder.** When `<episodio>` already has `verificacao.json` or `publicacao.json`, `observed` reports those booleans and `files_changed` is still false. A new `publicacao.json` after the command is a failed proof (`ok` false, exit 1).
 - **Refusal without the flag.** Run the same command without `--dry-run`. Exit code `2`, stderr explains that Buffer and Cloudinary were not called, and the episode folder's hash is unchanged because the command returns before reading it.
-- **Proof.** `.cursor/skills/verify-dramamuse/evidence/publicar-dry-run.json` contains `would_skip`, `files_changed`, and `cli_gotcha`.
+- **Proof.** `.cursor/skills/verify-dramamuse/evidence/publicar-dry-run.json` contains `would_skip`, `files_changed`, `schedule`, and `cli_gotcha`.
 
 ## Gotchas
 

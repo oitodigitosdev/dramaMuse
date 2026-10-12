@@ -63,7 +63,7 @@ Harness commands (repo root, JSON on stdout):
 
 `verificar` always runs `ffprobe`, the faststart atom check (`moov` before `mdat`), and `ffmpeg silencedetect=n=-45dB:d=0.25`. It runs `python -m dramamuse.cli --verificar <pasta>` only when that folder already contains `roteiro.json` and the same `short.mp4`. It does not render a new episode. `dramamuse_verificar.motivos` is rebuilt from the failed `checagens` in `verificacao.json` (the app does not write `motivos` to that file), one `nome: valor (esperado ...)` string each.
 
-`publish-plan` imports `dramamuse.publicar` only to read `API_BUFFER` and the createPost mutation text. It does not call `publicar_episodio`, `subir_video`, `criar_post`, `organizacao`, or `listar_canais`.
+`publish-plan` imports `dramamuse.publicar` to read `API_BUFFER` and the createPost mutation text and to build the `schedule` block offline: `proximo_horario_padrao()` plus `montar_input()` for youtube, tiktok, and instagram (placeholder metadata), so every service shows `mode` `customScheduled` at the same 18:00 BRT `dueAt`. `--agora <ISO 8601 with offset>` freezes the clock for a deterministic run. It does not call `publicar_episodio`, `subir_video`, `criar_post`, `organizacao`, or `listar_canais`.
 
 Stable handles are CLI flags and JSON keys, not screen coordinates: `--verificar`, `--pasta`, `pode_gerar`, `id`, `publicou`, `audio_hz`, `faststart`, `trilha`.
 
@@ -91,7 +91,7 @@ Routine season recipes intentionally omit `--evidence` so they cannot overwrite 
 
 A passing mp4 proof has `probe.audio_codec` `aac`, `probe.audio_hz` 48000, `probe.faststart` true, and `dramamuse_verificar.checagens_foco` entries for `audio_hz`, `faststart`, `codecs`, and `trilha` when the full episode folder was verified. `trilha` is the silence gate: any silence start below -45 dB lasting more than 0.25 s in the middle of the file fails it. Capture both the ffprobe block and the `dramamuse --verificar` stdout, not only the final `ok` bit.
 
-A passing publish-plan proof has `files_changed` false, `published` false, `network` false, and `would_skip` naming `buffer_graphql`, `cloudinary_upload`, and `publicacao_json`. Trust the before/after tree hash, not the flag name. `dramamuse --dry-run` on the generator still avoids the network inside the pipeline; the same flag on the CLI does not suppress `--publicar`.
+A passing publish-plan proof has `files_changed` false, `published` false, `network` false, and `would_skip` naming `buffer_graphql`, `cloudinary_upload`, and `publicacao_json`. `ok` also requires `schedule.all_1800_brt` and `schedule.same_instant`; each `schedule.servicos.<service>` carries `mode` `customScheduled`, `dueAt`, and `dueAt_brt` `18:00`. Trust the before/after tree hash, not the flag name. `dramamuse --dry-run` on the generator still avoids the network inside the pipeline; the same flag on the CLI does not suppress `--publicar`.
 
 Do not treat pytest as a substitute for these artifacts. `.venv/bin/pytest -q` is the offline regression suite and does not write this evidence directory.
 
