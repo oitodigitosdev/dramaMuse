@@ -175,22 +175,28 @@ def test_preparar_geracao_leva_o_aprovado_que_cabe(tmp_path, monkeypatch):
 
 # --- pipeline ---------------------------------------------------------------
 
-def _roteiro_llm(falas, titulo="LLM title"):
+def _roteiro_llm(falas, titulo="LLM title", gancho_tela=None):
     cenas = [{"fala": f, "estilo_voz": "hushed",
               "imagens": [{"ancora": 0.0, "descricao": f"night ferry queue, shot a {i}",
                            "personagens": "one 46-year-old trucker", "enquadramento": "wide"},
                           {"ancora": 0.5, "descricao": f"night ferry queue, shot b {i}",
                            "personagens": "none", "enquadramento": "close-up"}]}
              for i, f in enumerate(falas)]
-    return json.dumps({"titulo": "Who Inherits the Whistle", "estrutura": "interview",
-                       "criatura": "matinta_perera", "local": "Soure", "gancho": "g",
-                       "tipo_twist": "t", "desfecho": "d", "continuidade": "c",
-                       "cenas": cenas,
-                       "metadados": {"titulo_post": titulo, "descricao": "desc",
-                                     "hashtags": ["#horror"], "comentario_fixado": "?"}})
+    dados = {"titulo": "Who Inherits the Whistle", "estrutura": "interview",
+             "criatura": "matinta_perera", "local": "Soure", "gancho": "g",
+             "tipo_twist": "t", "desfecho": "d", "continuidade": "c",
+             "cenas": cenas,
+             "metadados": {"titulo_post": titulo, "descricao": "desc",
+                           "hashtags": ["#horror"], "comentario_fixado": "?"}}
+    if gancho_tela is not None:
+        dados["gancho_tela"] = gancho_tela
+    return json.dumps(dados)
 
 
 def _fala_llm(i, n):
+    abertura = ("I saw it again tonight.", "The radio played it again.")[i] if i < 2 else ""
+    if abertura:
+        return abertura + " " + " ".join(["night"] * (n - len(abertura.split())))
     return f"Paraphrased scene {i} " + " ".join(["night"] * (n - 3))
 
 
@@ -339,8 +345,10 @@ def test_dry_run_com_aprovado_narra_o_aprovado(tmp_path, monkeypatch):
 def test_sem_aprovado_roteiro_longo_reescreve_antes_do_jev_e_do_tts(tmp_path, monkeypatch, temporada_en):
     """Comportamento do LLM mantido, mas 169+ palavras nao chegam ao TTS para falhar depois."""
     g = _Gastos(monkeypatch, duracao=80.0, respostas=[
-        _roteiro_llm([_fala_llm(i, 26) for i in range(7)]),   # 182 palavras ~105-110s
-        _roteiro_llm([_fala_llm(i, 19) for i in range(7)])])  # 133 palavras ~77-80s
+        _roteiro_llm([_fala_llm(i, 26) for i in range(7)],       # 182 palavras ~105-110s
+                     gancho_tela="COUNT THE GRAVES"),
+        _roteiro_llm([_fala_llm(i, 19) for i in range(7)],       # 133 palavras ~77-80s
+                     gancho_tela="COUNT THE GRAVES")])
     res = pipeline.rodar_tema("x", str(tmp_path / "out"))
     assert len(g.llm) == 2
     pedido = g.llm[1][-1]["content"]
@@ -425,8 +433,10 @@ def test_gancho_vai_para_o_ass_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
 
 
 def test_sem_gancho_no_arquivo_o_ass_e_o_de_antes(tmp_path, monkeypatch):
+    """O aprovado manda na tela: sem `Texto na tela`, nem um gancho do LLM entra."""
     g = _Gastos(monkeypatch, duracao=85.0,
-                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)],
+                                        gancho_tela="LLM INVENTED HOOK")])
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))

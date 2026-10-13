@@ -16,6 +16,11 @@ render, voz Gemini com fallback edge (M5, no maximo 1 reescrita por duracao) e
 `tomadas`/`duracoes_cenas` no manifesto (o que o `--verificar` confere). O EN so
 gera o proximo episodio da temporada (continuidade do segundo cerebro).
 
+Abertura (EN): o roteiro novo do LLM passa por `abertura.checar_abertura`
+(exigindo `gancho_tela`, normalizado do formato do LLM) antes do Jev; ate 2
+reescritas e a 3a falha para o episodio sem TTS nem imagem; o aprovado literal e
+o modelo placeholder do dry-run nao passam por esse portao.
+
 Roteiro aprovado (EN): se o arquivo do episodio no segundo cerebro traz a narracao
 EN aprovada (cenas + narracao continua/JSON), as falas vao literais para o TTS. O
 LLM so escreve imagens, estilo de voz e metadados; nenhuma reescrita de qualidade
@@ -39,6 +44,7 @@ import shutil
 import tempfile
 import time
 
+from . import abertura
 from . import custo
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import CONTRATO, perfil_ativo
@@ -261,6 +267,34 @@ def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
                            "nao narro, nao gero imagem")
 
 
+def _pedido_abertura(problemas: list[str]) -> str:
+    """Pedido de reescrita (EN) quando os 5 primeiros segundos quebram as regras."""
+    return (
+        "The first 5 seconds break the hook rules:\n"
+        + "\n".join(f"- {p}" for p in problemas)
+        + "\nRewrite the opening only (the first sentence of scenes 1 and 2 and the "
+        "on-screen hook), keeping the rest of the story, the scenes and every rule.\n"
+        "HOOK RULES (first 5 seconds):\n"
+        + abertura.REGRAS_GANCHO
+        + "\nReply with the complete JSON only."
+    )
+
+
+def _normalizar_gancho_tela(dados: dict) -> None:
+    """`gancho_tela` do LLM: string vira `{"texto", "imagem_frame0"}` como o pipeline
+    grava (o `--verificar` le `texto`); dict fica como veio."""
+    gancho = dados.get("gancho_tela")
+    if not isinstance(gancho, str):
+        return
+    frame0 = ""
+    cenas = dados.get("cenas")
+    if isinstance(cenas, list) and cenas and isinstance(cenas[0], dict):
+        imgs = cenas[0].get("imagens")
+        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+            frame0 = str(imgs[0].get("descricao") or "").strip()
+    dados["gancho_tela"] = {"texto": gancho.strip(), "imagem_frame0": frame0}
+
+
 def _bloco_aprovado(aprovado) -> str:
     cenas = "\n".join(f"Scene {i}: {f}" for i, f in enumerate(aprovado.falas, 1))
     return (
@@ -307,6 +341,9 @@ def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
     if texto_tela or frame0:
         # o --verificar confere o evento "Gancho" do ASS a partir deste campo
         dados["gancho_tela"] = {"texto": texto_tela, "imagem_frame0": frame0}
+    else:
+        # aprovado sem texto aprovado: o gancho que o LLM mandou nao vira tela
+        dados.pop("gancho_tela", None)
     return None
 
 
@@ -460,9 +497,31 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             json.dump(roteiro, f, ensure_ascii=False, indent=2)
 
     estado_jev = {"n": 0}
+    # Abertura (first 5 seconds): so no roteiro novo do LLM do en_folclore; o
+    # aprovado literal e o modelo placeholder do dry-run nao passam pelo portao.
+    estado_abertura = {"n": 0}
+    gate_abertura = ct.tomadas and do_cerebro is None and not dry_run
+
+    def _portao_abertura(dados: dict) -> str | None:
+        """Pedido de reescrita quando a abertura quebra as regras; na 3a, para o episodio."""
+        problemas = abertura.checar_abertura(dados, exigir_gancho_tela=True)
+        if not problemas:
+            return None
+        estado_abertura["n"] += 1
+        print(f"ABERTURA tentativa {estado_abertura['n']} recusada: "
+              f"{'; '.join(problemas)}", flush=True)
+        if estado_abertura["n"] >= 3:
+            raise rec.Permanente(f"abertura reprovada 3x: {'; '.join(problemas)}")
+        return _pedido_abertura(problemas)
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
-        """Gate do roteiro pronto. Retentar no maximo 3; reescrita de duracao julga 1 vez."""
+        """Gate do roteiro pronto. Abertura (EN, roteiro novo) antes do Jev; retentar
+        no maximo 3; reescrita de duracao julga 1 vez."""
+        _normalizar_gancho_tela(dados)
+        if gate_abertura:
+            pedido = _portao_abertura(dados)
+            if pedido:
+                return pedido
         tentativa = estado_jev["n"] + 1
         if retentar:
             estado_jev["n"] = tentativa

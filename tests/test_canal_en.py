@@ -212,12 +212,22 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
     assert gemini == []
 
 
-def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus"):
-    # 7 x 20 = 140 palavras: cabe na duracao estimada (106-157), entao chega ao TTS
+def _fala_curta(abertura, palavras):
+    """Fala de `palavras` cuja 1a frase e `abertura` (regras de abertura EN)."""
+    return " ".join([abertura, *(["river"] * (palavras - len(abertura.split())))])
+
+
+def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus",
+                     aberturas=("I saw it again tonight.", "The radio played it again."),
+                     gancho_tela="IT CAME BACK TONIGHT"):
+    # 7 x 20 = 140 palavras: cabe na duracao estimada (106-157) e no portao de
+    # abertura (1a frase curta das cenas 1-2 + gancho_tela), entao chega ao TTS
     cenas = []
     for i in range(7):
+        fala = (_fala_curta(aberturas[i], palavras_por_cena) if i < 2 else
+                f"Scene {i} " + " ".join(["river"] * (palavras_por_cena - 2)))
         cenas.append({
-            "fala": f"Scene {i} " + " ".join(["river"] * (palavras_por_cena - 2)),
+            "fala": fala,
             "estilo_voz": "hushed and close",
             "imagens": [
                 {"ancora": 0.25, "descricao": f"fog over the river road, take one, scene {i}",
@@ -225,13 +235,16 @@ def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus"):
                 {"ancora": 0.65, "descricao": f"dented dashboard at night, take two, scene {i}",
                  "personagens": "none", "enquadramento": "close-up"},
             ]})
-    return json.dumps({
+    dados = {
         "titulo": titulo, "estrutura": "found_diary", "criatura": "boiuna",
         "local": "the river road", "gancho": "hook", "tipo_twist": "twist",
         "desfecho": "ending", "continuidade": "tape 7", "cenas": cenas,
         "metadados": {"titulo_post": titulo, "descricao": "desc",
                       "hashtags": ["#horror"], "comentario_fixado": "Would you drive it?",
-                      "formato_titulo": "question", "folklore_note": "note"}})
+                      "formato_titulo": "question", "folklore_note": "note"}}
+    if gancho_tela is not None:
+        dados["gancho_tela"] = gancho_tela
+    return json.dumps(dados)
 
 
 def _narracao_falsa(narrativas, duracoes):
@@ -355,3 +368,140 @@ def configuracao_provedores_fake(monkeypatch, request):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
+
+
+# --- portao de abertura dos 5 s (roteiro novo do LLM, antes do Jev e do TTS) ---
+
+ABERTURA_RUIM = "I dig graves on the old cemetery road outside Ouro Preto."
+ABERTURA_BOA = "The shovel was already waiting at the graves."
+
+
+def _gastos_abertura(monkeypatch, respostas, duracao=70.0):
+    """Pipeline EN com o LLM em sequencia, Jev ok e os gastos registrados em `eventos`."""
+    from PIL import Image
+    from dramamuse import llm, minimax, musica
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
+    eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": []}
+
+    def llm_falso(base, model, chave, mensagens, **k):
+        eventos["ordem"].append("llm")
+        eventos["llm"].append(mensagens)
+        return respostas.pop(0)
+
+    def julgar(dados, dry_run=False):
+        eventos["ordem"].append("jev")
+        eventos["jev"].append([c["fala"] for c in dados["cenas"]])
+        return (9.0, "ok")
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        eventos["ordem"].append("tts")
+        eventos["tts"].append(list(falas))
+        dur = duracao / len(falas)
+        sentencas, marcas, durs, t = [], [], [], 0.0
+        for fala in falas:
+            p = tts.distribuir_palavras(fala, int(t * 1000), int((t + dur) * 1000))
+            sentencas.append({"inicio": t, "fim": t + dur, "palavras": p})
+            marcas.extend(p)
+            durs.append(dur)
+            t += dur
+        return ("narracao.mp3", marcas, sentencas, durs,
+                {"provedor_tts": "gemini", "sinteses_tts": 1})
+
+    def imagem(prompt, destino, dry_run=False):
+        eventos["ordem"].append("img")
+        eventos["img"].append(prompt)
+        Image.new("RGB", (32, 32), (10, 10, 20)).save(destino)
+        return "minimax"
+
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    monkeypatch.setattr(minimax, "gerar_imagem", imagem)
+    monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(render, "montar_tomadas",
+                        lambda pasta, tomadas, audio, ass, saida, bgm=None:
+                        (open(saida, "wb").close(), saida)[1])
+    return eventos
+
+
+def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, temporada_en):
+    v1 = json.loads(_roteiro_en_json(
+        titulo="The Graves", gancho_tela=None,
+        aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM)))
+    v2 = json.loads(_roteiro_en_json(
+        titulo="The Graves", gancho_tela="THE GRAVES WERE ALREADY OPEN",
+        aberturas=("Never take a tape from a dying woman.", ABERTURA_BOA)))
+    eventos = _gastos_abertura(monkeypatch, [json.dumps(v1), json.dumps(v2)])
+
+    res = pipeline.rodar_tema("the graves", str(tmp_path / "out"))
+
+    assert len(eventos["llm"]) == 2
+    pedido = eventos["llm"][1][-1]["content"]
+    assert "cena 2: 1a frase com 11 palavras (max 10)" in pedido
+    assert "outside Ouro Preto" in pedido
+    assert "gancho_tela ausente" in pedido
+    assert "HOOK RULES (first 5 seconds):" in pedido
+    assert "On-screen text at frame 0: at most 6 words." in pedido
+    assert "complete JSON only" in pedido
+    # o Jev e o TTS so veem a versao corrigida (nada de narracao antes disso)
+    assert eventos["ordem"][:4] == ["llm", "llm", "jev", "tts"]
+    assert len(eventos["jev"]) == 1
+    assert eventos["tts"] == [[c["fala"] for c in v2["cenas"]]]
+    roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
+    assert [c["fala"] for c in roteiro["cenas"]] == [c["fala"] for c in v2["cenas"]]
+    assert roteiro["gancho_tela"]["texto"] == "THE GRAVES WERE ALREADY OPEN"
+
+
+def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
+                                                          temporada_en, capsys):
+    from dramamuse import recuperacao as rec
+    ruim = _roteiro_en_json(
+        titulo="The Graves", gancho_tela=None,
+        aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM))
+    eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim])
+
+    with pytest.raises(RuntimeError, match="abertura reprovada 3x") as exc:
+        pipeline.rodar_tema("the graves", str(tmp_path / "out"))
+
+    assert isinstance(exc.value, rec.Permanente)
+    assert "cena 2: 1a frase com 11 palavras" in str(exc.value)
+    assert len(eventos["llm"]) == 3
+    assert (eventos["jev"], eventos["tts"], eventos["img"]) == ([], [], [])
+    saida = capsys.readouterr().out
+    assert "ABERTURA tentativa 1 recusada: cena 2: 1a frase com 11 palavras" in saida
+    assert "ABERTURA tentativa 3 recusada" in saida
+
+
+def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(monkeypatch, tmp_path, temporada_en):
+    eventos = _gastos_abertura(monkeypatch, [
+        _roteiro_en_json(titulo="The Ferry", gancho_tela="NEVER TAKE A TAPE")])
+
+    res = pipeline.rodar_tema("the ferry", str(tmp_path / "out"))
+
+    roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
+    assert roteiro["gancho_tela"] == {
+        "texto": "NEVER TAKE A TAPE",
+        "imagem_frame0": "fog over the river road, take one, scene 0"}
+    ass = open(os.path.join(res["pasta"], "legendas.ass"), encoding="utf-8").read()
+    assert ",Gancho,NEVER TAKE A TAPE" in ass
+    assert "Dialogue: 1,0:00:00.00," in ass
+
+
+def test_normalizar_gancho_tela_string_usa_a_1a_imagem_da_cena_1():
+    dados = {"gancho_tela": "  NEVER TAKE A TAPE  ",
+             "cenas": [{"imagens": [{"descricao": " first frame "},
+                                    {"descricao": "second"}]},
+                       {"imagens": [{"descricao": "third"}]}]}
+    pipeline._normalizar_gancho_tela(dados)
+    assert dados["gancho_tela"] == {"texto": "NEVER TAKE A TAPE",
+                                    "imagem_frame0": "first frame"}
+
+
+def test_normalizar_gancho_tela_dict_fica_como_veio():
+    dados = {"gancho_tela": {"texto": "X", "imagem_frame0": "y"},
+             "cenas": [{"imagens": [{"descricao": "first frame"}]}]}
+    pipeline._normalizar_gancho_tela(dados)
+    assert dados["gancho_tela"] == {"texto": "X", "imagem_frame0": "y"}

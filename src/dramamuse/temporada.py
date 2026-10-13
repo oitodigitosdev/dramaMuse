@@ -5,7 +5,8 @@ Sem ela, ou sem um unico arquivo `proximo` cujo anterior nao seja lacuna, o app
 nao inventa episodio e nao gera. O `contexto` da geracao le a biblia da temporada
 (`README.md` da pasta), a ficha do episodio no plano (`docs/canal-en/S01.json`,
 `sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado e as
-regras de gancho (`abertura.REGRAS_GANCHO`, bloco "HOOK RULES").
+regras de gancho (`abertura.REGRAS_GANCHO` + pedido do campo `gancho_tela`,
+bloco "HOOK RULES").
 """
 from __future__ import annotations
 
@@ -395,6 +396,8 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         "Do not write a second episode in this run.\n"
         f"Status map: {mapa}\n"
         f"HOOK RULES (first 5 seconds):\n{REGRAS_GANCHO}\n"
+        "Return the top-level JSON field "
+        '"gancho_tela": "<on-screen hook text, max 6 words, uppercase>".\n'
         f"{_biblia(episodio)}"
         f"{_plano_do_episodio(episodio)}"
         f"{_no_ar_ate_agora(episodios)}"

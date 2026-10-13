@@ -116,3 +116,29 @@ def test_contexto_leva_o_bloco_hook_rules(temporada_en):
     contexto = preparar_geracao().contexto
     assert "HOOK RULES (first 5 seconds):" in contexto
     assert REGRAS_GANCHO in contexto
+
+
+def test_contexto_pede_o_campo_gancho_tela(temporada_en):
+    from dramamuse.temporada import preparar_geracao
+    contexto = preparar_geracao().contexto
+    assert '"gancho_tela": "<on-screen hook text, max 6 words, uppercase>"' in contexto
+
+
+def test_exigir_gancho_tela_nao_muda_o_padrao_do_verificar():
+    roteiro = {"cenas": [{"fala": "The tape knew what I was stealing."},
+                         {"fala": "my voice said, the yellow cup was there."}]}
+    assert checar_abertura(roteiro) == []
+    assert checar_abertura(roteiro, exigir_gancho_tela=True) == [
+        "gancho_tela ausente: falta o texto na tela (max 6 palavras)"]
+
+
+def test_exigir_gancho_tela_string_sem_normalizar_tambem_falha():
+    roteiro = {"cenas": [{"fala": "The tape knew what I was stealing."}],
+               "gancho_tela": "NEVER TAKE A TAPE"}
+    assert checar_abertura(roteiro) == []
+    assert checar_abertura(roteiro, exigir_gancho_tela=True) == [
+        "gancho_tela ausente: falta o texto na tela (max 6 palavras)"]
+
+
+def test_exigir_gancho_tela_aceita_o_texto_normalizado():
+    assert checar_abertura(_e13(), exigir_gancho_tela=True) == []

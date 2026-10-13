@@ -9,11 +9,12 @@ Canastra cheese farm. The radio log starts: ...", E14) ou exposicao (E11 cena 2,
 
 `REGRAS_GANCHO` e o texto em ingles que entra no contexto da geracao
 (`temporada.contexto`, bloco "HOOK RULES (first 5 seconds):"). `checar_abertura`
-mede o roteiro e devolve a lista de problemas (vazia = ok); `--verificar` usa no
-perfil en_folclore. As regras sao conservadoras: contam a 1a frase das duas
-primeiras cenas (ate o primeiro . ? ! ou —), reconhecem so os prefixos literais
-de cenario/moldura medidos e comparam a frase com o `titulo`; nada de julgar
-semantica, lugar/regiao ou o meio da frase.
+mede o roteiro e devolve a lista de problemas (vazia = ok); o pipeline usa no
+roteiro novo do LLM (en_folclore), antes do Jev, exigindo `gancho_tela`, e o
+`--verificar` usa sem exigir (episodios antigos nao quebram). As regras sao
+conservadoras: contam a 1a frase das duas primeiras cenas (ate o primeiro . ? !
+ou —), reconhecem so os prefixos literais de cenario/moldura medidos e comparam
+a frase com o `titulo`; nada de julgar semantica, lugar/regiao ou o meio da frase.
 """
 from __future__ import annotations
 
@@ -86,12 +87,14 @@ def _problemas_da_cena(numero: int, fala: str, titulo: list[str]) -> list[str]:
     return problemas
 
 
-def checar_abertura(roteiro: dict) -> list[str]:
+def checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> list[str]:
     """Problemas de gancho dos 5 primeiros segundos (vazio = ok).
 
     Mede a 1a frase das duas primeiras cenas e o `gancho_tela` do roteiro como o
     pipeline grava (`{"texto": ..., "imagem_frame0": ...}`). Semantica (prova
     estranha, cold open) fica no prompt; aqui so o que da para medir sem julgar.
+    `exigir_gancho_tela=True` (roteiro novo do LLM, antes do Jev): sem texto no
+    gancho e problema; o `--verificar` chama sem exigir (episodios antigos).
     """
     cenas = roteiro.get("cenas") or []
     if not (isinstance(cenas, list) and cenas
@@ -108,9 +111,13 @@ def checar_abertura(roteiro: dict) -> list[str]:
             problemas.extend(_problemas_da_cena(numero, fala, titulo))
     gancho = roteiro.get("gancho_tela")
     texto = str((gancho or {}).get("texto") or "").strip() if isinstance(gancho, dict) else ""
-    if texto:
-        n = len(texto.split())
-        if n > MAX_PALAVRAS_GANCHO_TELA:
+    if not texto:
+        if exigir_gancho_tela:
             problemas.append(
-                f"gancho_tela com {n} palavras (max {MAX_PALAVRAS_GANCHO_TELA}): {texto!r}")
+                "gancho_tela ausente: falta o texto na tela "
+                f"(max {MAX_PALAVRAS_GANCHO_TELA} palavras)")
+    elif len(texto.split()) > MAX_PALAVRAS_GANCHO_TELA:
+        problemas.append(
+            f"gancho_tela com {len(texto.split())} palavras "
+            f"(max {MAX_PALAVRAS_GANCHO_TELA}): {texto!r}")
     return problemas
