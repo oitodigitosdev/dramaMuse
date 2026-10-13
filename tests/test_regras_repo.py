@@ -1,0 +1,39 @@
+"""Regras do /correct: cada teste trava um erro que agentes repetiram (tabela em AGENTS.md)."""
+import glob
+import os
+import re
+
+import pytest
+
+from dramamuse.artifacts import validar_credito_texto
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.mark.parametrize("sidecar", sorted(glob.glob(os.path.join(RAIZ, "musica", "*.credito.txt"))))
+def test_credito_da_biblioteca_no_formato_validado(sidecar):
+    # 10/10 e 12/10: credito sem fonte / em PT so reprovou na hora de gerar o E14.
+    texto = open(sidecar, encoding="utf-8").read().strip()
+    try:
+        validar_credito_texto(texto)
+    except RuntimeError as exc:
+        pytest.fail(f"{os.path.basename(sidecar)}: {exc}. Use o formato de musica.CRED_PADRAO: "
+                    "'<Faixa> - Kevin MacLeod (incompetech.com)' + "
+                    "'Licensed under Creative Commons: By Attribution 4.0 License'.")
+
+
+NOME_ANTIGO = re.compile(r"brazilian\s+night", re.I)
+
+
+def test_codigo_nao_usa_nome_antigo_do_canal():
+    # E12 foi ao ar como "The Brazilian Night"; o prompt manteve o nome ate o PR #82.
+    achados = []
+    arquivos = glob.glob(os.path.join(RAIZ, "src", "**", "*.py"), recursive=True)
+    arquivos += glob.glob(os.path.join(RAIZ, "scripts", "*"))
+    for caminho in arquivos:
+        if os.path.isfile(caminho):
+            with open(caminho, encoding="utf-8", errors="ignore") as f:
+                if NOME_ANTIGO.search(f.read()):
+                    achados.append(os.path.relpath(caminho, RAIZ))
+    assert not achados, (f"nome antigo do canal em {achados}: use capa.SERIE_PADRAO "
+                         "('The Night Road Tapes')")

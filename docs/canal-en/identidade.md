@@ -1,3 +1,5 @@
+> **Substituido:** o canal se chama **The Night Road Tapes** (`capa.SERIE_PADRAO`). "The Brazilian Night" e historico; nao use.
+
 # Identidade EN do canal
 
 **Aprovado pelo Jarvis em 25/09/2026: nome "The Brazilian Night" (@thebraziliannight).**
