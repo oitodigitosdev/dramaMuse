@@ -23,6 +23,7 @@ from dataclasses import asdict, replace
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
+from .abertura import checar_abertura
 from .contrato import Checagem, Contrato, faixa, perfil, perfil_ativo
 from .pipeline import ler_manifesto
 
@@ -339,6 +340,13 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
     return Checagem("gancho_tela", False, "sem evento Gancho no legendas.ass", esperado)
 
 
+def _checar_abertura(roteiro: dict) -> Checagem:
+    """Gancho dos 5 primeiros segundos do EN (`abertura.checar_abertura`)."""
+    problemas = checar_abertura(roteiro)
+    return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
+                    "1a frase <= 10 palavras, sem cenario/moldura, gancho_tela <= 6 palavras")
+
+
 def _checar_brilho_frame0(mp4: str) -> Checagem:
     """So aviso (ok sempre): frame 0 quase preto nao reprova hoje."""
     try:
@@ -392,6 +400,8 @@ def _medir(pasta: str) -> dict:
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []
 
     checagens = contrato.checar_roteiro(roteiro)
+    if contrato.nome == "en_folclore":
+        checagens.append(_checar_abertura(roteiro))
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))

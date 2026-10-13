@@ -36,6 +36,9 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     os.makedirs(pasta, exist_ok=True)
     cena_s = dur / CENAS
     falas = [" ".join(["palavra"] * palavras) + "." for _ in range(CENAS)]
+    if tomadas:  # en_folclore: abertura das 2 primeiras cenas dentro das regras (abertura.py)
+        falas[0] = falas[1] = ("Palavra palavra palavra. "
+                               + " ".join(["palavra"] * (palavras - 3)) + ".")
     roteiro = {"titulo": "t", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas],
                "metadados": {"titulo_post": "O porteiro abriu a caixa (voce abriria?)"}}
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:

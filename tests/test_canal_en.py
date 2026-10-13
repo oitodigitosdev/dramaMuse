@@ -92,6 +92,9 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
         "texto_no_mp4", "legibilidade_amostrada", "movimento_no_mp4",
         "alinhamento_audio_legenda", "relacao_imagem_fala",
         "revisao_audiovisual_integral",
+        # O roteiro modelo do dry-run (llm.py) nao segue as regras de abertura:
+        # o --verificar mede e reprova, e isso e esperado fora de producao.
+        "abertura",
     }
     assert set(falhas) <= permitidas, falhas
     assert manifesto["provedor_tts"] == "dry"

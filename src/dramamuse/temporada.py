@@ -4,7 +4,8 @@ A pasta (padrao no clone da VPS) diz o que esta feito, em andamento ou proximo.
 Sem ela, ou sem um unico arquivo `proximo` cujo anterior nao seja lacuna, o app
 nao inventa episodio e nao gera. O `contexto` da geracao le a biblia da temporada
 (`README.md` da pasta), a ficha do episodio no plano (`docs/canal-en/S01.json`,
-`sNNeNN.md`) e o resumo compacto de tudo que ja saiu ou esta agendado.
+`sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado e as
+regras de gancho (`abertura.REGRAS_GANCHO`, bloco "HOOK RULES").
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+
+from .abertura import REGRAS_GANCHO
 
 CAMINHO_PADRAO = (
     "/root/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/s01"
@@ -391,6 +394,7 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         f"Write only {episodio.id}. Status: proximo. "
         "Do not write a second episode in this run.\n"
         f"Status map: {mapa}\n"
+        f"HOOK RULES (first 5 seconds):\n{REGRAS_GANCHO}\n"
         f"{_biblia(episodio)}"
         f"{_plano_do_episodio(episodio)}"
         f"{_no_ar_ate_agora(episodios)}"

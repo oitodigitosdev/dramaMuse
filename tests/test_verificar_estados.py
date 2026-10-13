@@ -10,7 +10,9 @@ from dramamuse.contrato import Checagem, EN_FOLCLORE
 
 @pytest.fixture
 def episodio(tmp_path, monkeypatch):
-    roteiro = {"cenas": [{"fala": " ".join(["word"] * 18)} for _ in range(6)],
+    abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 15)
+    roteiro = {"cenas": [{"fala": abertura}, {"fala": abertura}] +
+               [{"fala": " ".join(["word"] * 18)} for _ in range(4)],
                "metadados": {"titulo_post": "Fixture offline"}}
     manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
                  "trilha": "fixture.mp3", "credito": "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/",

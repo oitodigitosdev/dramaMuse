@@ -81,16 +81,21 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
   (`tts.cortar_silencio_inicial`, fica 50 ms); a trilha entra com fade de 0,15 s.
 - `--verificar` (EN): `primeira_fala` ≤ 0,35 s (mede `fala-01`; dry-run não mede);
   `gancho_tela` (só com o campo) exige o evento Gancho em 0 s com o texto;
+  `abertura` exige a 1a frase das duas primeiras cenas ≤10 palavras, sem cenário/moldura
+  e sem repetir o título, com `gancho_tela` ≤6 palavras (`abertura.checar_abertura`);
   `brilho_frame0` > 20 é só aviso, não reprova.
 
 ### Contexto da temporada (EN)
 
-`temporada.contexto()` monta o contexto do roteiro EN com cinco blocos: `SEASON BIBLE`
+`temporada.contexto()` monta o contexto do roteiro EN com `SEASON BIBLE`
 (o `README.md` da própria pasta da temporada), `EPISODE PLAN` (a ficha `n` do episódio em
 `docs/canal-en/S01.json`; `DRAMAMUSE_PLANO_TEMPORADA` aponta outro arquivo), `AIRED SO FAR`
 (resumo compacto de tudo com status `no_ar`/`agendado`/`feito`; `em_andamento` só como
 "do not repeat"; até 1500 caracteres por episódio), `CONTINUITY FACTS` (arquivo do episódio
-anterior) e `DRAFT OUTLINE` (arquivo do episódio). Plano ou biblia ausentes viram aviso no
+anterior), `DRAFT OUTLINE` (arquivo do episódio) e `HOOK RULES (first 5 seconds)`
+(`abertura.REGRAS_GANCHO`: 1a frase ≤10 palavras, conflito em 1a pessoa no momento mais
+intenso, 2a frase com prova estranha concreta, lugar/região só depois de ~8 s, frame 0 no
+objeto/ameaça e texto na tela ≤6 palavras). Plano ou biblia ausentes viram aviso no
 próprio contexto, sem derrubar a geração.
 
 ## Fila de temas
