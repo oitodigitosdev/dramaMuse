@@ -1,0 +1,47 @@
+"""Regression for E14: burned subtitles over busy backgrounds were OCR false negatives."""
+import random
+import shutil
+
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from dramamuse import audiovisual as av
+
+pytestmark = pytest.mark.skipif(not shutil.which("tesseract"), reason="tesseract ausente")
+FONTE = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+
+
+def _ruido(w=1080, h=768, seed=14):
+    rnd = random.Random(seed)
+    im = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(im)
+    for _ in range(4000):
+        x, y = rnd.randrange(w), rnd.randrange(h)
+        c = tuple(rnd.randrange(40, 170) for _ in range(3))
+        d.line((x, y, x + rnd.randrange(-40, 40), y + rnd.randrange(-40, 40)), fill=c, width=3)
+    return im
+
+
+def _com_legenda(texto):
+    im = _ruido()
+    d = ImageDraw.Draw(im)
+    fonte = ImageFont.truetype(FONTE, 84)
+    d.text((140, 500), texto, font=fonte, fill=(255, 255, 0), stroke_width=2, stroke_fill=(0, 0, 0))
+    return im
+
+
+def _rodar(monkeypatch, imagem, esperado):
+    quadro = Image.new("RGB", (1080, 1920))
+    quadro.paste(imagem, (0, 1152))
+    monkeypatch.setattr(av, "_quadro", lambda mp4, t: quadro)
+    return av._texto("x.mp4", 1.0, esperado, False, av.PoliticaAV())
+
+
+def test_legenda_sobre_fundo_ruidoso_e_encontrada(monkeypatch):
+    r = _rodar(monkeypatch, _com_legenda("cheese farm."), "cheese farm.")
+    assert r["texto_presente"] and r["legibilidade_geometrica"], r
+
+
+def test_mascara_nao_inventa_legenda_ausente(monkeypatch):
+    r = _rodar(monkeypatch, _ruido(), "cheese farm.")
+    assert not r["texto_presente"] and not r["legibilidade_geometrica"]
