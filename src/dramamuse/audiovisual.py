@@ -81,13 +81,36 @@ def _ocr(imagem: Image.Image) -> list[dict]:
             for l in linhas if l.get("level") == "5" and _tokens(l.get("text", ""))]
 
 
+def _mascara_legenda(imagem: Image.Image, limiar: int = 190) -> Image.Image:
+    """Keep only subtitle-coloured pixels (white and yellow both have high R and G).
+
+    Busy backgrounds make tesseract miss burned subtitles that are plainly visible
+    (E14: 7/41 false negatives). The mask removes the background, so text that was
+    not rendered in subtitle colours still cannot be found."""
+    r, g, _ = imagem.split()
+    r = r.point(lambda v: 255 if v > limiar else 0)
+    g = g.point(lambda v: 255 if v > limiar else 0)
+    texto = ImageChops.multiply(r, g)
+    return ImageChops.invert(texto).convert("RGB")
+
+
 def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
            politica: PoliticaAV) -> dict:
     quadro = _quadro(mp4, tempo)
     largura, altura = quadro.size
     recorte = quadro.crop((0, 0 if gancho else int(altura * 0.60),
                            largura, int(altura * 0.55) if gancho else altura))
-    palavras = _ocr(recorte)
+    bruto = _medir_texto(_ocr(recorte), tempo, esperado, gancho, altura, politica)
+    if bruto["texto_presente"] and bruto["legibilidade_geometrica"]:
+        return {**bruto, "ocr": "bruto"}
+    mascarado = _medir_texto(_ocr(_mascara_legenda(recorte)), tempo, esperado, gancho, altura, politica)
+    if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
+        return {**mascarado, "ocr": "mascara_legenda", "texto_ocr_bruto": bruto["texto_ocr"]}
+    return {**bruto, "ocr": "bruto", "texto_ocr_mascara": mascarado["texto_ocr"]}
+
+
+def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool,
+                 altura: int, politica: PoliticaAV) -> dict:
     visto = [t for palavra in palavras for t in _tokens(palavra["texto"])]
     alvo = _tokens(esperado)
     inicio = next((i for i in range(len(visto) - len(alvo) + 1)
