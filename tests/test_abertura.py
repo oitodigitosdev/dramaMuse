@@ -1,9 +1,3 @@
-"""Gancho dos 5 primeiros segundos: E12/E13 reais passam, E14 real falha.
-
-Falas reais dos episodios como fixture; as regras e os limites vivem em
-`abertura.py` (REGRAS_GANCHO e checar_abertura), usados pelo contexto da geracao
-e pelo --verificar do perfil en_folclore.
-"""
 from dramamuse.abertura import (
     MAX_PALAVRAS_FRASE,
     MAX_PALAVRAS_GANCHO_TELA,

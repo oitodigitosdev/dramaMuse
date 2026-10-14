@@ -341,7 +341,6 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
 
 
 def _checar_abertura(roteiro: dict) -> Checagem:
-    """Gancho dos 5 primeiros segundos do EN (`abertura.checar_abertura`)."""
     problemas = checar_abertura(roteiro)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
                     "1a frase <= 10 palavras, sem cenario/moldura, gancho_tela <= 6 palavras")

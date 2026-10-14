@@ -268,7 +268,6 @@ def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
 
 
 def _pedido_abertura(problemas: list[str]) -> str:
-    """Pedido de reescrita (EN) quando os 5 primeiros segundos quebram as regras."""
     return (
         "The first 5 seconds break the hook rules:\n"
         + "\n".join(f"- {p}" for p in problemas)
@@ -503,7 +502,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     gate_abertura = ct.tomadas and do_cerebro is None and not dry_run
 
     def _portao_abertura(dados: dict) -> str | None:
-        """Pedido de reescrita quando a abertura quebra as regras; na 3a, para o episodio."""
         problemas = abertura.checar_abertura(dados, exigir_gancho_tela=True)
         if not problemas:
             return None
@@ -515,8 +513,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         return _pedido_abertura(problemas)
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
-        """Gate do roteiro pronto. Abertura (EN, roteiro novo) antes do Jev; retentar
-        no maximo 3; reescrita de duracao julga 1 vez."""
+        """Gate do roteiro pronto. Retentar no maximo 3; reescrita de duracao julga 1 vez."""
         _normalizar_gancho_tela(dados)
         if gate_abertura:
             pedido = _portao_abertura(dados)

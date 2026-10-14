@@ -1,26 +1,8 @@
-"""Regras dos 5 primeiros segundos do roteiro EN (gancho de retencao).
-
-Dados reais (set-out/2026): no YouTube o publico sai aos 9-10 s (~12% assistido).
-As aberturas que prendem trazem conflito em 1a pessoa de cara (E12 "The tape knew
-what I was stealing."; E13 "Never take a tape from a dying woman.") e uma prova
-estranha concreta logo depois; as que perdem abrem com cenario ("Power cut on a
-Canastra cheese farm. The radio log starts: ...", E14) ou exposicao (E11 cena 2,
-"I live in Brazil's Jequitinhonha Valley. On certain Fridays...").
-
-`REGRAS_GANCHO` e o texto em ingles que entra no contexto da geracao
-(`temporada.contexto`, bloco "HOOK RULES (first 5 seconds):"). `checar_abertura`
-mede o roteiro e devolve a lista de problemas (vazia = ok); o pipeline usa no
-roteiro novo do LLM (en_folclore), antes do Jev, exigindo `gancho_tela`, e o
-`--verificar` usa sem exigir (episodios antigos nao quebram). As regras sao
-conservadoras: contam a 1a frase das duas primeiras cenas (ate o primeiro . ? !
-ou —), reconhecem so os prefixos literais de cenario/moldura medidos e comparam
-a frase com o `titulo`; nada de julgar semantica, lugar/regiao ou o meio da frase.
-"""
+"""So mede o que da para medir sem julgar semantica; o resto fica no prompt."""
 from __future__ import annotations
 
 import re
 
-# Texto em ingles para o prompt do roteiro EN (o contexto da geracao monta o bloco).
 REGRAS_GANCHO = (
     "- First sentence (up to the first . ? ! or em dash): at most 10 words, "
     "about 2 seconds of speech.\n"
@@ -37,12 +19,9 @@ REGRAS_GANCHO = (
 )
 
 MAX_PALAVRAS_FRASE = 10  # ~2 s de fala
-MAX_PALAVRAS_GANCHO_TELA = 6  # texto na tela no frame 0
+MAX_PALAVRAS_GANCHO_TELA = 6
 
-# Inicios de cenario/tempo/moldura listados a partir dos episodios reais (E14 abre
-# com "Power cut ..."). Conservador: so o inicio da 1a frase, literal, com palavra
-# completa; lugar/regiao depois da 5a palavra nao e checado (o prompt pede, a
-# checagem nao arrisca falso positivo).
+# So prefixos literais: checar lugar no meio da frase daria falso positivo.
 _PREFIXOS_CENARIO = re.compile(
     r"^(?:power cut|on a|on the|in a|in the|outside|last night|one night|"
     r"it was|it is|midnight|diary entry|tape|recording|this is|welcome|"
@@ -88,14 +67,6 @@ def _problemas_da_cena(numero: int, fala: str, titulo: list[str]) -> list[str]:
 
 
 def checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> list[str]:
-    """Problemas de gancho dos 5 primeiros segundos (vazio = ok).
-
-    Mede a 1a frase das duas primeiras cenas e o `gancho_tela` do roteiro como o
-    pipeline grava (`{"texto": ..., "imagem_frame0": ...}`). Semantica (prova
-    estranha, cold open) fica no prompt; aqui so o que da para medir sem julgar.
-    `exigir_gancho_tela=True` (roteiro novo do LLM, antes do Jev): sem texto no
-    gancho e problema; o `--verificar` chama sem exigir (episodios antigos).
-    """
     cenas = roteiro.get("cenas") or []
     if not (isinstance(cenas, list) and cenas
             and isinstance(cenas[0], dict)

@@ -213,7 +213,6 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
 
 
 def _fala_curta(abertura, palavras):
-    """Fala de `palavras` cuja 1a frase e `abertura` (regras de abertura EN)."""
     return " ".join([abertura, *(["river"] * (palavras - len(abertura.split())))])
 
 
@@ -370,14 +369,12 @@ def configuracao_provedores_fake(monkeypatch, request):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
 
-# --- portao de abertura dos 5 s (roteiro novo do LLM, antes do Jev e do TTS) ---
 
 ABERTURA_RUIM = "I dig graves on the old cemetery road outside Ouro Preto."
 ABERTURA_BOA = "The shovel was already waiting at the graves."
 
 
 def _gastos_abertura(monkeypatch, respostas, duracao=70.0):
-    """Pipeline EN com o LLM em sequencia, Jev ok e os gastos registrados em `eventos`."""
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
@@ -446,7 +443,6 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, tempora
     assert "HOOK RULES (first 5 seconds):" in pedido
     assert "On-screen text at frame 0: at most 6 words." in pedido
     assert "complete JSON only" in pedido
-    # o Jev e o TTS so veem a versao corrigida (nada de narracao antes disso)
     assert eventos["ordem"][:4] == ["llm", "llm", "jev", "tts"]
     assert len(eventos["jev"]) == 1
     assert eventos["tts"] == [[c["fala"] for c in v2["cenas"]]]
