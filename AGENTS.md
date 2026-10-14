@@ -73,6 +73,13 @@ só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de prop�
 12. **Retomada e reuso de roteiro são validados com a forma real do artefato**: o recibo
     Jev vincula o roteiro como o app grava (cenas EN com `imagens`/`estilo_voz`); não
     reconstrua a forma "canônica" com perdas.
+13. **A abertura (EN) vale desde o primeiro frame**: 1a frase das duas primeiras cenas com
+    até 10 palavras, sem cenário/moldura ("On a", "In the", "I live in", "tape", "recording");
+    `gancho_tela` com até 6 palavras; o contexto do roteiro leva as `REGRAS_GANCHO` + o campo
+    `gancho_tela`; o roteiro NOVO do LLM passa por `abertura.checar_abertura`
+    (`exigir_gancho_tela=True`) antes do Jev, com até 2 reescritas (recusa loga
+    `ABERTURA tentativa N recusada`; a 3a para sem TTS/imagem: `abertura reprovada 3x`);
+    o `--verificar` reprova (`abertura`) fora disso, sem exigir o campo.
 
 ## Regras e o que as aplica
 
@@ -86,6 +93,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
+| Abertura (EN) de até 10 palavras, sem cenário, `gancho_tela` ≤ 6 (13) | `abertura.checar_abertura` com `exigir_gancho_tela` no pipeline (antes do Jev/TTS, máx. 2 reescritas) e sem exigir no `--verificar` + `tests/test_abertura.py`/`tests/test_canal_en.py` na CI |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |
