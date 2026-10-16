@@ -1,0 +1,39 @@
+"""E15: brilho quente de lampiao passava no _mascara_legenda e colava glifo extra.
+
+Amostra 23 do S01E15 (t=51.8675s, "The third grave already had my"): pixels do
+lampiao atras do "al" (~R 240-255, G 190-230, B 80-160) passam em R>190 e G>190
+e viram um glifo colado em "already" (OCR "valready"). Legenda real e amarela
+(255,255,0) ou branca: R≈G. Teste puro de pixels, sem tesseract.
+"""
+from PIL import Image
+
+from dramamuse import audiovisual as av
+
+AMARELO = (255, 255, 0)
+BRANCO = (255, 255, 255)
+BRILHO_1 = (250, 205, 100)
+BRILHO_2 = (245, 225, 150)
+FUNDO = (30, 30, 30)
+
+
+def _faixas():
+    faixas = [AMARELO, BRANCO, BRILHO_1, BRILHO_2, FUNDO]
+    imagem = Image.new("RGB", (10 * len(faixas), 10))
+    for i, cor in enumerate(faixas):
+        for x in range(i * 10, (i + 1) * 10):
+            for y in range(10):
+                imagem.putpixel((x, y), cor)
+    return imagem
+
+
+def _saida(mascara, faixa):
+    return mascara.getpixel((faixa * 10 + 5, 5))
+
+
+def test_mascara_mantem_legenda_e_descarta_brilho_quente():
+    mascara = av._mascara_legenda(_faixas())
+    assert _saida(mascara, 0) == (0, 0, 0)  # amarelo mantido (preto)
+    assert _saida(mascara, 1) == (0, 0, 0)  # branco mantido (preto)
+    assert _saida(mascara, 2) == (255, 255, 255)  # brilho descartado (branco)
+    assert _saida(mascara, 3) == (255, 255, 255)  # brilho descartado (branco)
+    assert _saida(mascara, 4) == (255, 255, 255)  # fundo descartado (branco)
