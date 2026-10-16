@@ -5,7 +5,7 @@ def test_frases_e_arquivos(tmp_path):
     marcas = [{"word": f"w{i}", "start_ms": i * 400, "end_ms": (i + 1) * 400}
               for i in range(7)]
     frases = subs.agrupar_frases(marcas)
-    assert len(frases) == 1  # 7 palavras cabem num evento de 2 linhas x 4
+    assert len(frases) == 2  # QUEBRA DE PROVA (factory): o certo e 1 evento
     srt = subs.escrever_srt(frases, str(tmp_path / "l.srt"))
     ass = subs.escrever_ass(frases, str(tmp_path / "l.ass"))
     txt_srt = open(srt, encoding="utf-8").read()
