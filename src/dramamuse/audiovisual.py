@@ -81,16 +81,21 @@ def _ocr(imagem: Image.Image) -> list[dict]:
             for l in linhas if l.get("level") == "5" and _tokens(l.get("text", ""))]
 
 
-def _mascara_legenda(imagem: Image.Image, limiar: int = 190) -> Image.Image:
+def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: int = 16) -> Image.Image:
     """Keep only subtitle-coloured pixels (white and yellow both have high R and G).
 
     Busy backgrounds make tesseract miss burned subtitles that are plainly visible
     (E14: 7/41 false negatives). The mask removes the background, so text that was
-    not rendered in subtitle colours still cannot be found."""
-    r, g, _ = imagem.split()
-    r = r.point(lambda v: 255 if v > limiar else 0)
-    g = g.point(lambda v: 255 if v > limiar else 0)
-    texto = ImageChops.multiply(r, g)
+    not rendered in subtitle colours still cannot be found. Pixels are also
+    required to have |R-G| <= tolerancia_croma: real subtitles are yellow
+    (R=G=255) or white, while warm glows (E15: lamp light behind the "al" of
+    "already", ~R 240-255, G 190-230) pass R>190 and G>190 and would otherwise
+    glue a phantom glyph onto the word."""
+    vermelho, verde, _ = imagem.split()
+    croma = ImageChops.difference(vermelho, verde).point(lambda v: 255 if v <= tolerancia_croma else 0)
+    r = vermelho.point(lambda v: 255 if v > limiar else 0)
+    g = verde.point(lambda v: 255 if v > limiar else 0)
+    texto = ImageChops.multiply(ImageChops.multiply(r, g), croma)
     return ImageChops.invert(texto).convert("RGB")
 
 
