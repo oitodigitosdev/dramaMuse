@@ -24,5 +24,9 @@ jobs:
           .venv/bin/dramamuse --help
           test -x scripts/dramamuse-job-2030-en.sh
           sh -n scripts/dramamuse-job-2030-en.sh scripts/deploy.sh
+      - name: Install pinned static analysis tools
+        run: uv pip install --python .venv/bin/python ruff==0.17.1 mypy==2.4.0 shellcheck-py==0.11.0.1
+      - name: Reject new static diagnostics offline
+        run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
       - name: Run all regressions without a network interface
         run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q
