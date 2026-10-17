@@ -108,6 +108,7 @@ def parse_binding(data) -> HostedMedia:
     try:
         if not isinstance(data,dict) or set(data)!={'video_sha256','resource_version','url'}:
             raise ValueError()
+        _parse_version(data['resource_version'])
         return HostedMedia(**data)
     except (ValueError,TypeError,KeyError):
         raise RuntimeError('binding S3 persistido invalido; nenhuma mutacao autorizada') from None
