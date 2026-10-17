@@ -1,0 +1,5 @@
+[
+  {"id":"pr83-local-frame","file":"pr-83.jpg","expected":"Power cut on a Canastra","state":"PASS","source":"/root/hermes-work/rotinas-vps/evidencias/pr-83/frame.png","source_mp4_sha256":"a405128087ad567cb1eaaac9cbb1b5cb549afe1fb3f22c29ce968d4ab1869e53","time_s":1.0,"publication":"not confirmed"},
+  {"id":"pr88-local-frame","file":"pr-88.jpg","expected":"I dug the same man three","state":"PASS","source":"/root/hermes-work/rotinas-vps/evidencias/pr-88/frame.png","source_mp4_sha256":"304ef8528bcbb28cb14f8bbcfd4ba9eb1af2c1cc9f0480c8e0b14a8ed7a55200","time_s":1.0,"publication":"not confirmed"},
+  {"id":"negative-no-subtitle","file":"no-subtitle.png","expected":"The third grave already had my","state":"FAIL","source":"synthetic black negative control","time_s":0.0,"publication":"not applicable"}
+]
