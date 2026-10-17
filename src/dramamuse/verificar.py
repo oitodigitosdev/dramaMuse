@@ -20,12 +20,15 @@ import re
 import subprocess
 import textwrap
 from dataclasses import asdict, replace
+from typing import Literal, TypeAlias
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
 from .abertura import checar_abertura
 from .contrato import Checagem, Contrato, faixa, perfil, perfil_ativo
 from .pipeline import ler_manifesto
+
+EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
 ORIGEM_PUBLICAVEL = "minimax"
 # faixa da legenda: MarginV 160 no terco inferior, 2 linhas de 56px

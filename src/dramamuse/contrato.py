@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .verificar import EstadoChecagem
 
 
 @dataclass(frozen=True)
@@ -16,7 +19,7 @@ class Checagem:
     ok: bool
     valor: str
     esperado: str
-    estado: Literal["PASS", "FAIL", "NOT_MEASURED"] | None = None
+    estado: EstadoChecagem | None = None
     obrigatoria: bool = True
 
     def __post_init__(self) -> None:

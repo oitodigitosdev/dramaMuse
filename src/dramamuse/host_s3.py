@@ -22,6 +22,7 @@ from urllib.parse import quote
 import requests
 
 from . import custo
+from .hospedagem import HostedMedia as HostedMedia
 
 # This adapter intentionally supports commercial general-purpose buckets only.
 _REGIONS = frozenset('us-east-1 us-east-2 us-west-1 us-west-2 af-south-1 ap-east-1 ap-east-2 ap-south-1 ap-south-2 ap-southeast-1 ap-southeast-2 ap-southeast-3 ap-southeast-4 ap-southeast-5 ap-southeast-6 ap-southeast-7 ap-northeast-1 ap-northeast-2 ap-northeast-3 ca-central-1 ca-west-1 eu-central-1 eu-central-2 eu-west-1 eu-west-2 eu-west-3 eu-north-1 eu-south-1 eu-south-2 il-central-1 me-south-1 me-central-1 mx-central-1 sa-east-1'.split())
@@ -101,22 +102,6 @@ def _parse_version(binding):
     if binding!=version.binding:
         raise ValueError('noncanonical resource binding')
     return version
-
-
-@dataclass(frozen=True)
-class HostedMedia:
-    video_sha256: str
-    resource_version: str
-    url: str
-
-    def __post_init__(self):
-        try:
-            if not isinstance(self.video_sha256,str) or not re.fullmatch('[0-9a-f]{64}',self.video_sha256):
-                raise ValueError()
-            if _parse_version(self.resource_version).url != self.url:
-                raise ValueError()
-        except (ValueError,TypeError,KeyError):
-            raise ValueError('invalid immutable S3 binding') from None
 
 
 def parse_binding(data) -> HostedMedia:

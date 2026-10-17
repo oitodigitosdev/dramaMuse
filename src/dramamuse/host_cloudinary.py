@@ -19,6 +19,7 @@ from pathlib import Path
 import requests
 
 from . import custo
+from .hospedagem import HostedMedia as HostedMedia
 from .utils import executar_http, iterar_http, verificar_http
 
 
@@ -71,24 +72,6 @@ def _parse_version(binding):
     if binding != _canonical(cloud, public_id, version):
         raise ValueError('noncanonical resource binding')
     return cloud, public_id, version
-
-
-@dataclass(frozen=True)
-class HostedMedia:
-    video_sha256: str
-    resource_version: str
-    url: str
-
-    def __post_init__(self):
-        try:
-            if not isinstance(self.video_sha256, str) or not re.fullmatch('[0-9a-f]{64}', self.video_sha256):
-                raise ValueError()
-            _, _, version = _parse_version(self.resource_version)
-            if (not isinstance(self.url, str) or not self.url.startswith('https://')
-                    or f'/v{version}/' not in self.url):
-                raise ValueError()
-        except (ValueError, TypeError, KeyError):
-            raise ValueError('invalid immutable Cloudinary binding') from None
 
 
 def parse_binding(data) -> HostedMedia:

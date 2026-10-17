@@ -1,5 +1,4 @@
 {
-  "src/dramamuse/audiovisual.py:arg-type:Argument \"estado\" to \"Checagem\" has incompatible type \"str\"; expected \"Literal['PASS', 'FAIL', 'NOT_MEASURED'] | None\"": 1,
   "src/dramamuse/audiovisual.py:attr-defined:\"Collection[str]\" has no attribute \"append\"": 2,
   "src/dramamuse/audiovisual.py:index:Invalid index type \"str\" for \"str\"; expected type \"SupportsIndex | slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]\"": 3,
   "src/dramamuse/audiovisual.py:misc:Generator has incompatible item type \"str\"; expected \"bool\"": 3,
@@ -23,7 +22,6 @@
   "src/dramamuse/pipeline.py:var-annotated:Need type annotation for \"origens\" (hint: \"origens: list[<type>] = ...\")": 1,
   "src/dramamuse/pixabay.py:assignment:Incompatible types in assignment (expression has type \"Image\", variable has type \"ImageFile\")": 3,
   "src/dramamuse/pixabay.py:attr-defined:Module has no attribute \"LANCZOS\"": 1,
-  "src/dramamuse/publicar.py:assignment:Incompatible types in assignment (expression has type \"dramamuse.host_s3.HostedMedia\", variable has type \"dramamuse.host_cloudinary.HostedMedia\")": 2,
   "src/dramamuse/temas.py:arg-type:Argument 1 to \"isfinite\" has incompatible type \"object\"; expected \"SupportsFloat | SupportsIndex\"": 1,
   "src/dramamuse/temas.py:arg-type:Argument 1 to \"len\" has incompatible type \"Any | list[Any] | None\"; expected \"Sized\"": 1,
   "src/dramamuse/temas.py:arg-type:Argument 1 to \"passa_corte\" has incompatible type \"Any | None\"; expected \"float\"": 1,

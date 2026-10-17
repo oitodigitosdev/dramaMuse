@@ -10,10 +10,14 @@ import shutil
 import subprocess
 import unicodedata
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING
 
 from PIL import Image, ImageChops, ImageStat
 
 from .contrato import Checagem
+
+if TYPE_CHECKING:
+    from .verificar import EstadoChecagem
 
 
 @dataclass(frozen=True)
@@ -168,7 +172,7 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as erro:
             erros.append(type(erro).__name__)
     if erros or not pedidos:
-        estado = "NOT_MEASURED"
+        estado: EstadoChecagem = "NOT_MEASURED"
         valor = f"{len(amostras)}/{len(pedidos)} amostras; erros=" + (",".join(erros) or "sem eventos")
         for nome in ("texto_no_mp4", "legibilidade_amostrada"):
             checagens.append(Checagem(nome, False, valor, "todas as amostras medidas",
