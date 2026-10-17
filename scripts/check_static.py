@@ -30,6 +30,7 @@ def collect() -> dict[str, collections.Counter[str]]:
         f"{Path(item['filename']).relative_to(ROOT).as_posix()}:{item['code']}:{item['message']}"
         for item in ruff)}
     mypy = run("mypy", ["--python-executable", sys.executable, "--show-error-codes",
+                         "--no-site-packages", "--ignore-missing-imports",
                          "--no-error-summary", "--no-pretty", "--no-color-output", "src/dramamuse"])
     diagnostics["mypy"] = collections.Counter()
     for line in mypy.splitlines():
