@@ -21,6 +21,8 @@ def run(tool: str, args: list[str]) -> str:
         raise RuntimeError(f"Install the pinned static tools before running {tool}: {error}") from error
     if result.returncode not in (0, 1):
         raise RuntimeError(f"{tool} could not analyze the project: {result.stdout}{result.stderr}")
+    if result.returncode == 1 and not result.stdout.strip():
+        raise RuntimeError(f"{tool} failed without diagnostics: {result.stderr}")
     return result.stdout
 
 
