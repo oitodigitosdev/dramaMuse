@@ -468,3 +468,25 @@ def configuracao_provedores_fake(monkeypatch, request):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
+
+
+def test_legenda_com_prefixo_de_estilo_sai_limpa_e_o_recibo_jev_vale(tmp_path, monkeypatch):
+    """Caso S01E15 (17/10/2026): o LLM poe o prefixo de estilo da imagem na legenda do post."""
+    from dramamuse import temas as temas_mod
+    from dramamuse.legenda import termos_de_prompt
+    resposta = json.loads(_roteiro_llm([_fala_llm(i, 22) for i in range(7)]))
+    resposta["metadados"]["descricao"] = (
+        "cinematic dark horror, photorealistic, night, fog, 9:16 vertical — a trucker's "
+        "confession, recorded at the ferry queue in Soure.\nWould you wait for the whistle?")
+    _Gastos(monkeypatch, duracao=85.0, respostas=[json.dumps(resposta)])
+    pasta = _temporada(tmp_path, _md(E13_ENXUTA))
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
+    prep = preparar_geracao(str(pasta))
+    res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), prep=prep)
+    roteiro = json.load(open(f"{res['pasta']}/roteiro.json", encoding="utf-8"))
+    descricao = roteiro["metadados"]["descricao"]
+    assert descricao.startswith("A trucker's confession, recorded at the ferry queue")
+    assert termos_de_prompt(descricao) == []
+    post = open(f"{res['pasta']}/post.md", encoding="utf-8").read()
+    assert "photorealistic" not in post and "9:16" not in post
+    assert temas_mod.recibo_jev_valido(roteiro["jev"], roteiro)

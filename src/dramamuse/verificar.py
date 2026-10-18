@@ -25,6 +25,7 @@ from typing import Literal, TypeAlias
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
 from .abertura import checar_abertura
+from .legenda import termos_de_prompt
 from .contrato import Checagem, Contrato, faixa, perfil, perfil_ativo
 from .pipeline import ler_manifesto
 
@@ -343,6 +344,22 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
     return Checagem("gancho_tela", False, "sem evento Gancho no legendas.ass", esperado)
 
 
+def _checar_legenda_sem_prompt(pasta: str, roteiro: dict) -> Checagem:
+    """Reprova legenda/titulo com texto de prompt de imagem (S01E15 foi ao ar assim)."""
+    meta = roteiro.get("metadados") or {}
+    partes = [str(meta.get(k) or "") for k in ("titulo_post", "descricao", "comentario_fixado")]
+    partes += [str(h) for h in meta.get("hashtags") or []]
+    try:
+        with open(os.path.join(pasta, "post.md"), encoding="utf-8") as f:
+            partes.append(f.read().split("\n---\n", 1)[0])
+    except OSError:
+        pass
+    termos = termos_de_prompt("\n".join(partes))
+    return Checagem("legenda_sem_prompt", not termos,
+                    ("termos de prompt: " + ", ".join(termos)) if termos else "sem termos de prompt",
+                    "titulo/legenda/comentario sem texto de prompt de imagem")
+
+
 def _checar_abertura(roteiro: dict) -> Checagem:
     problemas = checar_abertura(roteiro)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
@@ -402,6 +419,7 @@ def _medir(pasta: str) -> dict:
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []
 
     checagens = contrato.checar_roteiro(roteiro)
+    checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
     if contrato.tomadas:

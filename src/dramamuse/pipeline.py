@@ -46,6 +46,7 @@ import time
 
 from . import abertura
 from . import custo
+from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import CONTRATO, perfil_ativo
 from .utils import slugify
@@ -514,6 +515,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
         """Gate do roteiro pronto. Retentar no maximo 3; reescrita de duracao julga 1 vez."""
+        # legenda do post sem o prefixo de estilo do prompt de imagem (S01E15),
+        # antes do vinculo Jev: o recibo vale para a legenda que vai ao ar
+        legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
         if gate_abertura:
             pedido = _portao_abertura(dados)
