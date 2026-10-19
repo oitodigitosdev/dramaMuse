@@ -48,6 +48,7 @@ from . import abertura
 from . import custo
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
+from . import seriado
 from .contrato import CONTRATO, perfil_ativo
 from .utils import slugify
 
@@ -280,6 +281,22 @@ def _pedido_abertura(problemas: list[str]) -> str:
     )
 
 
+def _pedido_coesao(problemas: list[str]) -> str:
+    return (
+        "This chapter does not continue the previous one as a serial:\n"
+        + "\n".join(f"- {p}" for p in problemas)
+        + "\nRewrite it as the next chapter of the same series, keeping the same "
+        "narrator, the same night cab and the same recorder. The first spoken line "
+        "must continue the previous chapter's last spoken hook, advance exactly one "
+        "open thread, and the last spoken line must be the hook the next chapter is "
+        "required to open. Do not resolve the season and do not repeat an aired "
+        "episode.\n"
+        "SERIAL RULES:\n"
+        + seriado.REGRAS_SERIADO
+        + "\nReply with the complete JSON only."
+    )
+
+
 def _normalizar_gancho_tela(dados: dict) -> None:
     """`gancho_tela` do LLM: string vira `{"texto", "imagem_frame0"}` como o pipeline
     grava (o `--verificar` le `texto`); dict fica como veio."""
@@ -302,7 +319,8 @@ def _bloco_aprovado(aprovado) -> str:
         "Do NOT write, rewrite, shorten, extend, merge or reorder the narration. "
         f"Use EXACTLY {len(aprovado.falas)} scenes, in this order, and copy each fala "
         "verbatim from the list below. Your job in this run is only: titulo, estrutura, "
-        "criatura, local, gancho, tipo_twist, desfecho, continuidade, estilo_voz per "
+        "criatura, local, gancho, tipo_twist, desfecho, abre_do_anterior, "
+        "fio_que_avanca, gancho_proximo, estilo_voz per "
         "scene, the 2 imagens per scene illustrating that fala, and metadados.\n"
         f"{cenas}\n"
     )
@@ -500,6 +518,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     # Abertura (first 5 seconds): so no roteiro novo do LLM do en_folclore; o
     # aprovado literal e o modelo placeholder do dry-run nao passam pelo portao.
     estado_abertura = {"n": 0}
+    # Coesao do seriado: portao proprio, depois da abertura e antes do Jev.
+    estado_coesao = {"n": 0}
     gate_abertura = ct.tomadas and do_cerebro is None and not dry_run
 
     def _portao_abertura(dados: dict) -> str | None:
@@ -513,6 +533,18 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             raise rec.Permanente(f"abertura reprovada 3x: {'; '.join(problemas)}")
         return _pedido_abertura(problemas)
 
+    def _portao_coesao(dados: dict) -> str | None:
+        anterior = getattr(getattr(prep, "anterior", None), "texto", "")
+        problemas = seriado.checar_coesao(dados, anterior)
+        if not problemas:
+            return None
+        estado_coesao["n"] += 1
+        print(f"COESAO tentativa {estado_coesao['n']} recusada: "
+              f"{'; '.join(problemas)}", flush=True)
+        if estado_coesao["n"] >= 3:
+            raise rec.Permanente(f"coesao reprovada 3x: {'; '.join(problemas)}")
+        return _pedido_coesao(problemas)
+
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
         """Gate do roteiro pronto. Retentar no maximo 3; reescrita de duracao julga 1 vez."""
         # legenda do post sem o prefixo de estilo do prompt de imagem (S01E15),
@@ -521,6 +553,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         _normalizar_gancho_tela(dados)
         if gate_abertura:
             pedido = _portao_abertura(dados)
+            if pedido:
+                return pedido
+            pedido = _portao_coesao(dados)
             if pedido:
                 return pedido
         tentativa = estado_jev["n"] + 1

@@ -186,6 +186,14 @@ def observar_abastecer(tmp_path, monkeypatch):
     return observar, fila, historico, efeitos, payloads, dotenv
 
 
+def _sem_efeito_do_cli_legado(erro, efeitos, payloads, dotenv):
+    assert "forma legada removida" in str(erro.value)
+    assert dict(efeitos) == {"historico": 0, "candidatos": 0, "dedup": 0,
+                             "avaliacao": 0, "transporte": 0, "io": 0, "socket": 0}
+    assert payloads == []
+    assert dotenv == ["neutralizado"]
+
+
 @pytest.mark.parametrize("entrada", ["api", "cli"])
 @pytest.mark.parametrize("cenario", ["elegivel", "duplicados", "vazio"])
 @pytest.mark.parametrize("flag,dry_run,mensagem", RECUSAS_OFFLINE)
@@ -200,13 +208,19 @@ def test_abastecer_recusa_offline_antes_de_qualquer_efeito(
         fila.unlink()
         historico.unlink()
     antes = {p.name: p.read_bytes() for p in fila.parent.iterdir() if p.is_file()}
+    if entrada == "cli":
+        with pytest.raises(SystemExit) as erro:
+            observar(entrada, candidatos, dry_run)
+        _sem_efeito_do_cli_legado(erro, efeitos, payloads, dotenv)
+        assert {p.name: p.read_bytes() for p in fila.parent.iterdir() if p.is_file()} == antes
+        return
     with pytest.raises(RuntimeError) as erro:
         observar(entrada, candidatos, dry_run)
     assert str(erro.value) == mensagem
     assert dict(efeitos) == {"historico": 0, "candidatos": 0, "dedup": 0,
                              "avaliacao": 0, "transporte": 0, "io": 0, "socket": 0}
     assert payloads == []
-    assert dotenv == (["neutralizado"] if entrada == "cli" else [])
+    assert dotenv == []
     assert {p.name: p.read_bytes() for p in fila.parent.iterdir() if p.is_file()} == antes
 
 
@@ -222,6 +236,13 @@ def test_abastecer_flag_falsy_preserva_execucao_real_com_transporte_fake(
     monkeypatch.setenv("META_API_KEY", "sentinela-fake-sem-credencial")
     monkeypatch.setenv("TYPESAFE_API_KEY", "sentinela-fake-sem-credencial")
     historico_antes = historico.read_bytes()
+    if entrada == "cli":
+        with pytest.raises(SystemExit) as erro:
+            observar(entrada, [TEMA_NOVO], False)
+        _sem_efeito_do_cli_legado(erro, efeitos, payloads, dotenv)
+        assert fila.read_text(encoding="utf-8") == "tema existente na fila\n"
+        assert historico.read_bytes() == historico_antes
+        return
     resultado = observar(entrada, [TEMA_NOVO], False)
     assert resultado == ([TEMA_NOVO] if entrada == "api" else None)
     assert fila.read_text(encoding="utf-8") == "tema existente na fila\n" + TEMA_NOVO + "\n"
@@ -248,6 +269,13 @@ def test_abastecer_truthy_com_dry_run_preserva_simulacao(
     monkeypatch.setenv("META_API_KEY", "sentinela-fake-sem-credencial")
     monkeypatch.setenv("TYPESAFE_API_KEY", "sentinela-fake-sem-credencial")
     historico_antes = historico.read_bytes()
+    if entrada == "cli":
+        with pytest.raises(SystemExit) as erro:
+            observar(entrada, [TEMA_NOVO], True)
+        _sem_efeito_do_cli_legado(erro, efeitos, payloads, dotenv)
+        assert fila.read_text(encoding="utf-8") == "tema existente na fila\n"
+        assert historico.read_bytes() == historico_antes
+        return
     resultado = observar(entrada, [TEMA_NOVO], True)
     tema_modelo = ("O cachorro do casal latia para a janela fechada do quarto às 3h "
                    "e hoje a janela abriu sozinha antes do latido")
@@ -260,3 +288,62 @@ def test_abastecer_truthy_com_dry_run_preserva_simulacao(
     assert efeitos["transporte"] == efeitos["socket"] == 0 and payloads == []
     assert "  + [0.75] " + tema_modelo in capsys.readouterr().out
     assert dotenv == (["neutralizado"] if entrada == "cli" else [])
+
+
+# --- CLI: geracao diaria e formas legadas -----------------------------------
+
+def test_cli_geracao_sem_perfil_usa_en_folclore(monkeypatch):
+    from dramamuse import cli
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    chamadas = []
+    monkeypatch.setattr(cli, "rodar_lote",
+                        lambda *a, **k: chamadas.append((a, k)) or [])
+    monkeypatch.setattr(sys, "argv",
+                        ["dramamuse", "--out", "out", "--dry-run"])
+    cli.main()
+    assert os.environ["DRAMAMUSE_PERFIL"] == "en_folclore"
+    assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is True
+
+
+def test_cli_geracao_com_pt_40s_e_forma_legada(monkeypatch):
+    from dramamuse import cli
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(cli, "rodar_lote",
+                        lambda *a, **k: pytest.fail("forma legada nao pode gerar"))
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--out", "out"])
+    with pytest.raises(SystemExit, match="forma legada removida"):
+        cli.main()
+
+
+def test_cli_abastecer_temas_sai_antes_de_chamar_a_api(monkeypatch):
+    from dramamuse import cli, temas
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(temas, "abastecer",
+                        lambda *a, **k: pytest.fail("temas.abastecer foi chamado"))
+    monkeypatch.setattr(sys, "argv",
+                        ["dramamuse", "--abastecer-temas", "5"])
+    with pytest.raises(SystemExit) as erro:
+        cli.main()
+    assert "forma legada removida" in str(erro.value)
+
+
+def test_cli_publicar_e_verificar_nao_mudam_o_perfil(monkeypatch):
+    from dramamuse import cli, verificar
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(cli, "_publicar_ja_verificado", lambda args: None)
+    monkeypatch.setattr(verificar, "verificar",
+                        lambda pasta: {"ok": True, "checagens": [], "prova": ""})
+
+    monkeypatch.setattr(sys, "argv",
+                        ["dramamuse", "--publicar", "--episodio", "x"])
+    cli.main()
+    assert "DRAMAMUSE_PERFIL" not in os.environ
+
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--verificar", "x"])
+    with pytest.raises(SystemExit) as erro:
+        cli.main()
+    assert erro.value.code == 0
+    assert "DRAMAMUSE_PERFIL" not in os.environ

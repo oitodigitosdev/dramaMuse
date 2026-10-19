@@ -49,9 +49,13 @@ SYSTEM = (
 # no contexto via temporada.contexto (biblia + plano + o que ja saiu).
 SYSTEM_EN = (
     "You are the writer for \"The Night Road Tapes\", an English-language horror shorts "
-    "channel. The narrator collects recorded testimonies (tapes, radio logs, diaries) "
-    "from people across Brazil; each episode is one complete account of a brush with a "
-    "creature or curse of Brazilian folklore. Write for retention in short-form video: "
+    "channel told as one continuous series. The narrator is the same truck driver in the "
+    "same night cab, with the same recorder, collecting testimonies (tapes, radio logs, "
+    "diaries) from people across Brazil. Every episode is the next chapter of that one "
+    "series: the state of the previous chapter carries over, the first spoken line "
+    "continues the last spoken hook, exactly one open thread advances, and the last "
+    "spoken line is the hook the next chapter must open. Never resolve the season. "
+    "Write for retention in short-form video: "
     "open with a hook in the first sentence, hold one open loop at a time, land an "
     "unsettling payoff and close with a question that splits opinions. "
     "The story is 100% original fiction and must NEVER sound like a true event: no "
@@ -155,7 +159,10 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
         "criatura (the Brazilian folklore creature, short id); "
         "local (Brazilian region/place + scene, ex: 'Belem, Para (Ver-o-Peso market at closing time)'); "
         "gancho (one-line hook); tipo_twist; desfecho (one-line ending); "
-        "continuidade (one small callback to the narrator's recordings);\n"
+        "abre_do_anterior (the first spoken line, continuing the previous chapter's "
+        "last spoken hook); fio_que_avanca (the one open thread this chapter "
+        "advances); gancho_proximo (the last spoken line: the hook the next chapter "
+        "must open);\n"
         f"cenas: array of {cenas} scenes (accept {min_c}-{max_c} if the story needs, keeping "
         f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total, about "
         f"{ct.duracao_alvo_s:g} seconds narrated, English, no emojis), "
@@ -176,7 +183,8 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
         "Every human in an image descricao is an adult with an explicit age (ex: 'a 40-year-old bus "
         "driver', 'a 60-year-old doorman'); never child, kid, teen, young girl or young boy. "
         "Each image must illustrate the beat of its fala. The story happens at night or "
-        "before dawn."
+        "before dawn. The first fala continues abre_do_anterior, and the last sentence "
+        "of the narration must be gancho_proximo."
     )
     if not continuidade:
         return pedido
@@ -258,7 +266,9 @@ def _normalizar(dados: dict, tema: str) -> dict:
     if meta is not None and "hashtags" in meta:
         if not isinstance(meta["hashtags"], list) or any(not isinstance(tag, str) for tag in meta["hashtags"]):
             raise ValueError("LLM fora do contrato: hashtags exige lista de textos")
-    for campo in ("titulo", "estrutura", "criatura", "local", "gancho", "tipo_twist", "desfecho", "continuidade"):
+    for campo in ("titulo", "estrutura", "criatura", "local", "gancho", "tipo_twist",
+                  "desfecho", "continuidade", "abre_do_anterior", "fio_que_avanca",
+                  "gancho_proximo"):
         if campo in dados and not isinstance(dados[campo], str):
             raise ValueError(f"LLM fora do contrato: {campo} exige texto")
     ct = perfil_ativo()
@@ -297,6 +307,9 @@ def _normalizar(dados: dict, tema: str) -> dict:
 def _normalizar_en(dados: dict, tema: str, ct) -> dict:
     """Cena do en_folclore: `fala` + exatamente 2 `imagens` (ancora, descricao,
     personagens, enquadramento). As regras EN substituem as PT (P12/P13)."""
+    for campo in ("abre_do_anterior", "fio_que_avanca", "gancho_proximo"):
+        if campo in dados and not isinstance(dados[campo], str):
+            raise ValueError(f"LLM fora do contrato: {campo} exige texto")
     cenas = []
     for c in dados.get("cenas", []):
         baixo = {str(k).lower(): v for k, v in c.items()}
