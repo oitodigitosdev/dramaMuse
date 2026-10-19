@@ -294,6 +294,21 @@ def _normalizar(dados: dict, tema: str) -> dict:
     return dados
 
 
+def _texto_descritivo(valor) -> str:
+    """Texto dos campos descritivos da imagem (`personagens`, `enquadramento`).
+
+    O pipeline desenha a imagem a partir da `descricao`; esses dois campos sao anotacao
+    para quem le o roteiro. Quando o modelo devolve lista, numero ou nulo, vira texto em
+    vez de derrubar o episodio (job de 2026-10-19: `imagem personagens exige texto`)."""
+    if valor is None:
+        return ""
+    if isinstance(valor, str):
+        return valor.strip()
+    if isinstance(valor, (list, tuple)):
+        return ", ".join(t for t in (_texto_descritivo(v) for v in valor) if t)
+    return str(valor).strip()
+
+
 def _normalizar_en(dados: dict, tema: str, ct) -> dict:
     """Cena do en_folclore: `fala` + exatamente 2 `imagens` (ancora, descricao,
     personagens, enquadramento). As regras EN substituem as PT (P12/P13)."""
@@ -309,7 +324,7 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
             if not (isinstance(item, dict)):
                 raise ValueError("LLM fora do contrato: imagem EN precisa ser objeto")
             d = {str(k).lower(): v for k, v in item.items()}
-            for campo in ("descricao", "prompt_imagem", "prompt", "personagens", "enquadramento"):
+            for campo in ("descricao", "prompt_imagem", "prompt"):
                 if campo in d and not isinstance(d[campo], str):
                     raise ValueError(f"LLM fora do contrato: imagem {campo} exige texto")
             desc = str(d.get("descricao") or d.get("prompt_imagem") or d.get("prompt") or "").strip()
@@ -320,8 +335,8 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
                     and 0.0 <= float(anc) <= 1.0):
                 raise ValueError("LLM fora do contrato: imagem EN sem ancora numerica entre 0 e 1")
             imgs.append({"ancora": float(anc), "descricao": desc,
-                         "personagens": str(d.get("personagens") or "").strip(),
-                         "enquadramento": str(d.get("enquadramento") or "").strip()})
+                         "personagens": _texto_descritivo(d.get("personagens")),
+                         "enquadramento": _texto_descritivo(d.get("enquadramento"))})
         if not (fala):
             raise ValueError("LLM fora do contrato: cena EN sem fala")
         estilo = str(baixo.get("estilo_voz") or "").strip()
