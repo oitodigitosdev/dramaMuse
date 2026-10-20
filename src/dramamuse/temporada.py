@@ -4,9 +4,10 @@ A pasta (padrao no clone da VPS) diz o que esta feito, em andamento ou proximo.
 Sem ela, ou sem um unico arquivo `proximo` cujo anterior nao seja lacuna, o app
 nao inventa episodio e nao gera. O `contexto` da geracao le a biblia da temporada
 (`README.md` da pasta), a ficha do episodio no plano (`docs/canal-en/S01.json`,
-`sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado e as
+`sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado, as
 regras de gancho (`abertura.REGRAS_GANCHO` + pedido do campo `gancho_tela`,
-bloco "HOOK RULES").
+bloco "HOOK RULES") e as regras do seriado (`seriado.REGRAS_SERIADO` + os tres
+campos de continuidade: `abre_do_anterior`, `fio_que_avanca`, `gancho_proximo`).
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .abertura import REGRAS_GANCHO
+from .seriado import REGRAS_SERIADO
 
 CAMINHO_PADRAO = (
     "/root/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/s01"
@@ -398,6 +400,13 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         f"HOOK RULES (first 5 seconds):\n{REGRAS_GANCHO}\n"
         "Return the top-level JSON field "
         '"gancho_tela": "<on-screen hook text, max 6 words, uppercase>".\n'
+        f"SERIAL RULES (next chapter of the series):\n{REGRAS_SERIADO}\n"
+        "Return the top-level JSON fields "
+        '"abre_do_anterior": "<first spoken line continuing the previous '
+        "chapter's last spoken hook>\", "
+        '"fio_que_avanca": "<the one open thread advanced in this chapter>", '
+        '"gancho_proximo": "<the last spoken line: the hook the next chapter '
+        'must open>".\n'
         f"{_biblia(episodio)}"
         f"{_plano_do_episodio(episodio)}"
         f"{_no_ar_ate_agora(episodios)}"

@@ -212,19 +212,34 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
     assert gemini == []
 
 
-def _fala_curta(abertura, palavras):
-    return " ".join([abertura, *(["river"] * (palavras - len(abertura.split())))])
+def _fala_curta(abertura, palavras, recheio="river"):
+    """Fala de exatamente `palavras`, com `abertura` na 1a frase e `recheio` no corpo."""
+    inicio = abertura.split()
+    corpo = recheio.split()
+    faltam = palavras - len(inicio)
+    corpo = (corpo * (faltam // len(corpo) + 1))[:faltam]
+    return " ".join([*inicio, *corpo])
 
 
 def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus",
                      aberturas=("I saw it again tonight.", "The radio played it again."),
                      gancho_tela="IT CAME BACK TONIGHT"):
     # 7 x 20 = 140 palavras: cabe na duracao estimada (106-157) e no portao de
-    # abertura (1a frase curta das cenas 1-2 + gancho_tela), entao chega ao TTS
+    # abertura (1a frase curta das cenas 1-2 + gancho_tela), entao chega ao TTS.
+    # A 1a fala retoma `abre_do_anterior` e a ultima frase fecha com
+    # `gancho_proximo`, como o portao de coesao exige.
     cenas = []
     for i in range(7):
-        fala = (_fala_curta(aberturas[i], palavras_por_cena) if i < 2 else
-                f"Scene {i} " + " ".join(["river"] * (palavras_por_cena - 2)))
+        if i == 0:
+            fala = _fala_curta(aberturas[i], palavras_por_cena,
+                               recheio="shadow by the corral gate returned")
+        elif i < 2:
+            fala = _fala_curta(aberturas[i], palavras_por_cena)
+        elif i == 6:
+            fala = _fala_curta(f"Scene {i}", palavras_por_cena,
+                               recheio="the river keeps this scene alive")
+        else:
+            fala = f"Scene {i} " + " ".join(["river"] * (palavras_por_cena - 2))
         cenas.append({
             "fala": fala,
             "estilo_voz": "hushed and close",
@@ -238,6 +253,9 @@ def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus",
         "titulo": titulo, "estrutura": "found_diary", "criatura": "boiuna",
         "local": "the river road", "gancho": "hook", "tipo_twist": "twist",
         "desfecho": "ending", "continuidade": "tape 7", "cenas": cenas,
+        "abre_do_anterior": "The shadow by the corral gate returned.",
+        "fio_que_avanca": "The driver advances one thread.",
+        "gancho_proximo": "The river keeps this scene alive.",
         "metadados": {"titulo_post": titulo, "descricao": "desc",
                       "hashtags": ["#horror"], "comentario_fixado": "Would you drive it?",
                       "formato_titulo": "question", "folklore_note": "note"}}

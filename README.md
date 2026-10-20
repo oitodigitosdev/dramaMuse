@@ -1,12 +1,16 @@
-# DramaMuse — shorts de terror 100% automatizados
+# DramaMuse — serie de terror diaria
 
-CLI local: `temas.txt` (1 tema por linha) → pasta por episódio com
-`short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` + `post.md` + imagens + narração.
+App de serie: gera **um capitulo por dia** de *The Night Road Tapes*, o proximo
+da temporada. Cada capitulo continua o anterior (mesmo caminhoneiro, mesma
+cabine noturna, mesmo gravador; a primeira fala continua o gancho falado do
+capitulo anterior e a ultima fala e o gancho que o proximo abre). Saida: pasta
+por episodio com `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` +
+`post.md` + imagens + narracao.
 
-Contrato: 38-42s (alvo 40s, ~120 palavras), 5-7 cenas, PT-BR, voz masculina fixa
-em ritmo agil, visual MiniMax fotorrealista escuro com continuidade, karaokê
-palavra-por-palavra no terço inferior, cada imagem sincronizada com a fala da
-cena, zoom Ken Burns suave + trilha baixa.
+Contrato da serie (`en_folclore`): 61-95s, 6-8 cenas, 106-230 palavras, 12-16
+imagens e 12-22 tomadas. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
+continua no codigo para o pipeline interno e os testes, mas a geracao diaria e
+a serie EN.
 
 ## Setup (ambiente dentro do projeto)
 
@@ -21,30 +25,27 @@ cp .env.example .env   # preencha MINIMAX_API_KEY e a credencial do roteiro (Com
 
 ```
 source .venv/bin/activate
-# sem gastar nada (placeholders offline):
-dramamuse --temas temas.txt --out out --dry-run --limite 1
-# valendo (MiniMax + edge-tts + DeepSeek V4.1 no provider Command Code):
-dramamuse --temas temas.txt --out out --limite 2
-dramamuse --temas temas.txt --out out --musica trilha.mp3
-# refazer só voz/legenda/video reaproveitando roteiro+imagens (sem gastar):
-dramamuse --temas temas.txt --out out --limite 1 --reaproveitar
+# sem gastar nada (placeholders offline): o proximo capitulo da serie
+dramamuse --out out --dry-run
+# valendo (MiniMax + edge-tts/Gemini + DeepSeek V4.1 no provider Command Code):
+dramamuse --out out
+# publicar um episodio ja gerado e verificado (comando separado):
+dramamuse --publicar --episodio out/<slug>
 ```
 
 Variáveis: `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou o `apiKey` de
 `~/.commandcode/auth.json`) e `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`
 (padrão `deepseek/deepseek-v4.1-flash`), `DRAMAMUSE_LLM_EFFORT` (off/low/high/max,
-padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS` (padrão 32000) para o roteiro;
-`META_API_KEY`, `META_API_BASE`, `MUSE_SPARK_MODEL` (padrão `muse-spark-1.3`)
-só para o `--abastecer-temas`.
+padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS` (padrão 32000) para o roteiro.
 Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
-A narração sai logo depois do roteiro, antes de qualquer imagem: fora de
-38-42s ela é refeita com o rate do edge-tts calculado da medição (de 0% a +20%,
-base +10%); se nem assim couber, a duração medida volta ao DeepSeek na mesma
-conversa pedindo ~N palavras (3 tentativas no total) e o episódio falha antes
-do MiniMax se nunca couber. `manifesto.json` guarda o rate e a duração finais.
+A narração sai logo depois do roteiro, antes de qualquer imagem. No perfil EN a
+duração estimada é conferida antes do Jev/TTS e, se a primeira síntese ficar
+fora de 61-95s, há no máximo uma reescrita de duração; se ainda não couber, o
+episódio falha antes do MiniMax. `manifesto.json` guarda a duração e o provedor
+de voz finais.
 
 ## Verificação (`--verificar`)
 
@@ -52,15 +53,16 @@ do MiniMax se nunca couber. `manifesto.json` guarda o rate e a duração finais.
 dramamuse --verificar out/<slug>   # codigo 1 se reprovar
 ```
 
-Mede o episódio pronto contra o contrato (`src/dramamuse/contrato.py`, a mesma
-tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac LC 48 kHz com moov antes do mdat, 38-42s e
--16 a -13 LUFS; roteiro com 5-7 cenas, 90-140 palavras e `titulo_post` até 100
-caracteres; um `cena-*.png` e um `fala-*.mp3` por cena; imagens só do MiniMax
-(nada de placeholder ou Pixabay); legenda de fato queimada; trilha audível nas
-pausas e crédito CC-BY no `post.md` quando a faixa exige; fim do `.srt` a até
-0,5s do fim do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena
-com a fala). `--publicar` roda a verificação antes e o Buffer só recebe o
-`short.mp4` exato que passou (sha256 no `verificacao.json`).
+Mede o episódio pronto contra o contrato do perfil (`src/dramamuse/contrato.py`,
+a mesma tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac LC
+48 kHz com moov antes do mdat, duração e loudness da tabela; roteiro com as
+cenas, palavras e `titulo_post` do perfil; uma imagem e um `fala-*.mp3` por cena
+(EN: duas imagens por cena, `imagem-*.png`); imagens só do MiniMax (nada de
+placeholder ou Pixabay); legenda de fato queimada; trilha audível nas pausas e
+crédito CC-BY no `post.md` quando a faixa exige; fim do `.srt` a até 0,5s do fim
+do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena com a fala).
+`--publicar` roda a verificação antes e o Buffer só recebe o `short.mp4` exato
+que passou (sha256 no `verificacao.json`).
 
 ## Trilha de fundo
 
@@ -94,7 +96,7 @@ real: trilha a -32 dB sob a fala e -25 dB nas pausas. Descansos da faixa abaixo 
 
 `--publicar` nao gera. Ele so publica a pasta `--episodio` se ela ja tem
 `short.mp4` que passou na verificacao. Sem esse arquivo o comando recusa e nao
-chama o gerador. O lote (`--temas`) continua sendo o outro comando. A publicacao
+chama o gerador. A geracao do proximo capitulo (`--out`) e o outro comando. A publicacao
 em si manda o episodio pronto ao Buffer — YouTube (título/categoria),
 Instagram Reels e TikTok, um `createPost` por canal com os metadados da rede.
 `--agendar` aceita data ISO 8601 e agenda de verdade (`customScheduled`+`dueAt`);
@@ -110,7 +112,7 @@ em `publicacao.json` e o comando sai com código 1; rodar de novo com o mesmo
 `short.mp4` só cria o que faltou.
 
 ```
-dramamuse --temas temas.txt --out out --limite 1
+dramamuse --out out
 dramamuse --publicar --episodio out/<slug> --agendar 2026-09-24T21:00:00-03:00
 dramamuse --publicar --episodio out/<slug> --rascunho --canais youtube
 ```
@@ -122,24 +124,24 @@ baixa a mídia de uma URL pública e estável no momento de publicar (por isso o
 upload ao Cloudinary) — `--video-url` pula o upload quando o mp4 já está
 hospedado.
 
-## Fila de temas (abastecimento automático)
+## Seriado: o proximo capitulo
 
-`--abastecer-temas N` repõe a fila `temas.txt` sem fugir do nicho nem do padrão
-viral e com mínimo de repetição: o Muse Spark propõe candidatos em lote (regras
-virais + histórico no prompt), um piso de similaridade (difflib) corta o que
-parece com `temas_historico.txt` ou com a própria fila, e o **Jev** (TypeSafe,
-System One) julga cada candidato com decisões tipadas calibradas — nicho
-(Choice), gancho de 0-3s e open loop (Score), monetização/repetição/viabilidade
-de 40s (Noul) — combinados em nota no código (corte 0.6). Sem
-`TYPESAFE_API_KEY` o juiz cai para a heurística local (só o dedup).
+A geracao diaria le a pasta da temporada no segundo cerebro e escreve **so o
+proximo capitulo** (`Status: proximo`), com o anterior como fato de continuidade.
+Nao existe mais fila avulsa: `--abastecer-temas` e `temas.txt` foram removidos da
+porta de entrada e saem com "forma legada removida". O contrato `pt_40s` e a
+funcao interna `temas.abastecer` continuam no codigo para o pipeline e os testes,
+mas nao ha comando de CLI para gerar tema solto.
 
-```
-dramamuse --abastecer-temas 5
-```
+O capitulo novo passa por dois portoes antes do Jev: abertura (primeiros 5s) e
+coesao do seriado (`seriado.checar_coesao`: `abre_do_anterior` com tokens da
+cauda do anterior, `fio_que_avanca` e `gancho_proximo` com tokens da ultima
+fala). Cada portao tem ate 3 tentativas; roteiro aprovado no arquivo do episodio
+e `--dry-run` nao passam por eles.
 
-O `scripts/job_diario.sh` abastece sozinho quando a fila fica com menos de 2
-temas e grava o tema consumido em `temas_historico.txt` — a fonte do
-anti-repetição entre episódios.
+O `scripts/job_diario.sh` antigo nao roda mais: ele sai com `exit 1` e aponta
+para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `30 23 * * *`,
+20:30 BRT), que so gera e verifica.
 
 ## Testes
 

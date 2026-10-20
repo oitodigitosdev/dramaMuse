@@ -185,6 +185,9 @@ def _roteiro_llm(falas, titulo="LLM title", gancho_tela=None):
     dados = {"titulo": "Who Inherits the Whistle", "estrutura": "interview",
              "criatura": "matinta_perera", "local": "Soure", "gancho": "g",
              "tipo_twist": "t", "desfecho": "d", "continuidade": "c",
+             "abre_do_anterior": "The shadow at the corral gate moved.",
+             "fio_que_avanca": "The driver advances one thread.",
+             "gancho_proximo": "The paraphrased scene returns before dawn.",
              "cenas": cenas,
              "metadados": {"titulo_post": titulo, "descricao": "desc",
                            "hashtags": ["#horror"], "comentario_fixado": "?"}}
@@ -195,6 +198,20 @@ def _roteiro_llm(falas, titulo="LLM title", gancho_tela=None):
 
 def _fala_llm(i, n):
     abertura = ("I saw it again tonight.", "The radio played it again.")[i] if i < 2 else ""
+
+    def encher(inicio, recheio):
+        palavras = inicio.split()
+        corpo = recheio.split()
+        faltam = n - len(palavras)
+        return " ".join([*palavras, *((corpo * (faltam // len(corpo) + 1))[:faltam])])
+
+    if i == 0:
+        # a primeira fala retoma os tokens de abre_do_anterior
+        return encher(abertura, "the shadow by the corral gate")
+    if i == 6:
+        # a ultima frase fecha com gancho_proximo (sem pontuacao, e a fala toda)
+        return encher(f"Paraphrased scene {i}",
+                      "the paraphrased scene returns before dawn")
     if abertura:
         return abertura + " " + " ".join(["night"] * (n - len(abertura.split())))
     return f"Paraphrased scene {i} " + " ".join(["night"] * (n - 3))

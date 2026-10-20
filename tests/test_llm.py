@@ -510,9 +510,39 @@ def test_feedback_duracao_pt_continua_em_portugues():
 def test_system_en_e_da_temporada_night_road_tapes():
     assert "The Night Road Tapes" in llm.SYSTEM_EN
     assert "Brazilian Night" not in llm.SYSTEM_EN
+    assert "one complete account" not in llm.SYSTEM_EN
+    assert "next chapter" in llm.SYSTEM_EN.lower()
 
 
 def test_en_prompt_pede_o_titulo_com_a_temporada():
     from dramamuse.contrato import EN_FOLCLORE
     pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE)
     assert "<Title> | The Night Road Tapes S01ENN" in pedido
+
+
+def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():
+    from dramamuse.contrato import EN_FOLCLORE
+    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE)
+    assert "abre_do_anterior" in pedido
+    assert "fio_que_avanca" in pedido
+    assert "gancho_proximo" in pedido
+    assert "last sentence of the narration must be gancho_proximo" in pedido
+    assert "first fala continues abre_do_anterior" in pedido
+
+
+def test_en_campos_do_seriado_sao_preservados_e_precisam_ser_texto(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    r = _bom_roteiro_en()
+    r["abre_do_anterior"] = "The shadow by the corral gate returned."
+    r["fio_que_avanca"] = "The bus follows the river road."
+    r["gancho_proximo"] = "The recorder asks who is driving."
+    dados = llm._normalizar(r, "tema")
+    assert dados["abre_do_anterior"] == "The shadow by the corral gate returned."
+    assert dados["fio_que_avanca"] == "The bus follows the river road."
+    assert dados["gancho_proximo"] == "The recorder asks who is driving."
+
+    def nao_texto(ruim):
+        ruim["gancho_proximo"] = 3
+
+    with pytest.raises(ValueError, match="gancho_proximo exige texto"):
+        _en_em(nao_texto)

@@ -7,8 +7,11 @@ Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (proto
 
 ## O que é
 
-CLI em Python (`dramamuse`) que gera shorts de terror 9:16 (roteiro LLM → voz → imagens MiniMax →
-legenda karaokê → trilha → render ffmpeg → `--verificar` → Buffer). O cron EN das 20:30 BRT somente gera e verifica. Publicação exige autorização separada.
+App de serie em Python (`dramamuse`): gera **um capitulo por dia** de *The Night
+Road Tapes*, o proximo da temporada, com continuidade real do anterior (roteiro LLM →
+voz → imagens MiniMax → legenda karaokê → trilha → render ffmpeg → `--verificar`;
+Buffer só num passo separado). O cron EN das 20:30 BRT somente gera e verifica.
+Publicação exige autorização separada.
 O perfil `en_folclore` tem a spec em `docs/spec-ingles-folclore.md`. A implantação vigente
 não é inferida do estado deste checkout.
 
@@ -20,8 +23,8 @@ não é inferida do estado deste checkout.
 | `src/dramamuse/contrato.py` | `CONTRATO`: a tabela única de limites (duração, cenas, palavras, título). Roteiro e `--verificar` usam a mesma |
 | `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
-| `src/dramamuse/pipeline.py`, `llm.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline |
-| `scripts/job_diario.sh` | fila PT antiga (`temas.txt`); não é o cron vivo |
+| `src/dramamuse/pipeline.py`, `llm.py`, `temporada.py`, `seriado.py`, `abertura.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline, continuidade do seriado e portões de abertura/coesão |
+| `scripts/job_diario.sh` | forma legada: sai com `exit 1` e "forma legada removida"; o job vivo é `dramamuse-job-2030-en.sh` |
 | `scripts/deploy.sh` | prepara release e venv isoladas, recusa checkout sujo, mantém versão anterior em falhas |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
 | `docs/HANDOFF.md` | como retomar e o que é estável; o estado vigente mora no segundo-cérebro (não duplicar aqui) |
@@ -39,14 +42,22 @@ uv venv .venv && uv pip install --python .venv/bin/python -e ".[test]"
 .venv/bin/pytest -q
 
 # gerar sem gastar nada (placeholders; NUNCA publicável e sempre REPROVA no verificar, é esperado)
-.venv/bin/dramamuse --temas temas.txt --out out --dry-run --limite 1
+.venv/bin/dramamuse --out out --dry-run
+
+# gerar o proximo capitulo da serie (um por dia; sem DRAMAMUSE_PERFIL usa en_folclore)
+.venv/bin/dramamuse --out out
 
 # verificar um episódio pronto (código 1 = reprovado)
 .venv/bin/dramamuse --verificar out/<slug>
 
-# refazer voz/legenda/vídeo reaproveitando roteiro + imagens (sem LLM nem MiniMax; edge-tts é grátis)
-.venv/bin/dramamuse --temas temas.txt --out out --limite 1 --reaproveitar
+# publicar um episódio já verificado (comando separado; exige autorização)
+.venv/bin/dramamuse --publicar --episodio out/<slug>
 ```
+
+A fila avulsa (`temas.txt`, `--abastecer-temas`) foi removida da porta de entrada:
+o CLI sai com "forma legada removida". `DRAMAMUSE_PERFIL=pt_40s` explícito na
+geração também é forma legada; o contrato `pt_40s` e o pipeline interno seguem no
+código para os testes.
 
 `carregar_dotenv()` lê o `.env` do diretório atual ou da raiz do checkout. Numa pasta sem `.env`,
 só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de propósito).
@@ -80,6 +91,13 @@ só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de prop�
     (`exigir_gancho_tela=True`) antes do Jev, com até 2 reescritas (recusa loga
     `ABERTURA tentativa N recusada`; a 3a para sem TTS/imagem: `abertura reprovada 3x`);
     o `--verificar` reprova (`abertura`) fora disso, sem exigir o campo.
+14. **O capítulo novo continua o anterior (EN)**: o roteiro novo passa por
+    `seriado.checar_coesao` (tokens da cauda do anterior em `abre_do_anterior`,
+    que a primeira fala cobre; `fio_que_avanca` com ≥3 palavras; tokens da última
+    fala em `gancho_proximo`, que a última frase da última fala cobre; cada
+    cobertura com ≥ `max(2, ceil(0.6 × tokens distintivos do campo))`) antes do
+    Jev, com até 3 falhas (`coesao reprovada 3x`); roteiro aprovado literal e
+    `--dry-run` não passam por esse portão.
 
 ## Regras e o que as aplica
 
