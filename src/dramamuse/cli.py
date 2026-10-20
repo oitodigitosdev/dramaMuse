@@ -111,8 +111,8 @@ def main() -> None:
         _publicar_ja_verificado(args)
         print("Concluido.")
         return
-    # Geracao: so o proximo capitulo da serie. Sem perfil explicito, en_folclore;
-    # pt_40s explicito e a forma legada de geracao avulsa (fila temas.txt).
+    # Geracao: o app so gera o proximo capitulo da serie. Sem perfil explicito,
+    # en_folclore; pt_40s explicito e a forma legada de geracao avulsa (fila).
     perfil = os.environ.get("DRAMAMUSE_PERFIL")
     if perfil is None:
         os.environ["DRAMAMUSE_PERFIL"] = "en_folclore"
