@@ -383,6 +383,68 @@ def test_en_cena_sem_estilo_voz_reprova(monkeypatch):
         _en_em(sem_estilo)
 
 
+@pytest.mark.parametrize("valor, esperado", [
+    (["one 40-year-old bus driver", "one 30-year-old woman"],
+     "one 40-year-old bus driver, one 30-year-old woman"),
+    (None, ""),
+    (40, "40"),
+])
+def test_en_personagens_nao_texto_vira_texto(monkeypatch, valor, esperado):
+    """Job de 2026-10-19 (S01E16): o modelo devolveu `personagens` fora do texto e o
+    episodio inteiro caiu. O campo nao alimenta imagem nenhuma (a imagem nasce da
+    `descricao`), entao vira texto em vez de reprovar o roteiro."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def ruina(r):
+        for c in r["cenas"]:
+            c["imagens"][0]["personagens"] = valor
+
+    dados = _en_em(ruina)
+    assert dados["cenas"][0]["imagens"][0]["personagens"] == esperado
+    assert dados["cenas"][0]["imagens"][0]["descricao"] == "river road at night, frame 0-a"
+
+
+def test_en_enquadramento_lista_vira_texto(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def ruina(r):
+        r["cenas"][1]["imagens"][1]["enquadramento"] = ["close-up", "wide shot"]
+
+    dados = _en_em(ruina)
+    assert dados["cenas"][1]["imagens"][1]["enquadramento"] == "close-up, wide shot"
+
+
+@pytest.mark.parametrize("valor", [[], None, 1.5])
+def test_en_descricao_nao_texto_ainda_reprova(monkeypatch, valor):
+    """A `descricao` e o prompt da imagem: continua exigindo texto."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+
+    def ruina(r):
+        r["cenas"][0]["imagens"][0]["descricao"] = valor
+
+    with pytest.raises(ValueError, match="imagem descricao exige texto"):
+        _en_em(ruina)
+
+
+def test_en_personagens_lista_nao_gasta_tentativa(monkeypatch, temporada_en):
+    """O mesmo payload do job de 2026-10-19 volta na primeira tentativa, sem reescrita."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    roteiro = json.loads(json.dumps(_bom_roteiro_en()))
+    for c in roteiro["cenas"]:
+        c["imagens"][0]["personagens"] = ["one 40-year-old bus driver"]
+    chamadas = []
+
+    def falso(base, model, chave, mensagens, **k):
+        chamadas.append(mensagens)
+        return json.dumps(roteiro)
+
+    monkeypatch.setattr(llm, "_chamar_llm", falso)
+    dados = llm.gerar_roteiro("the night bus on the river road", dry_run=False)
+    assert len(chamadas) == 1
+    assert dados["cenas"][0]["imagens"][0]["personagens"] == "one 40-year-old bus driver"
+
+
 @pytest.mark.parametrize("injecao, regra", [
     ("This is a true story", "alegacao de fato real"),
     ("A little boy watched from the door", "menor de idade"),
