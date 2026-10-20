@@ -4,9 +4,10 @@ A pasta (padrao no clone da VPS) diz o que esta feito, em andamento ou proximo.
 Sem ela, ou sem um unico arquivo `proximo` cujo anterior nao seja lacuna, o app
 nao inventa episodio e nao gera. O `contexto` da geracao le a biblia da temporada
 (`README.md` da pasta), a ficha do episodio no plano (`docs/canal-en/S01.json`,
-`sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado e as
+`sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado, as
 regras de gancho (`abertura.REGRAS_GANCHO` + pedido do campo `gancho_tela`,
-bloco "HOOK RULES").
+bloco "HOOK RULES") e o canone da temporada (`canon.md`, personagens, arcos e
+gancho final). A fila `temas.txt` nao escolhe episodio.
 """
 from __future__ import annotations
 
@@ -350,6 +351,20 @@ def _biblia(episodio: Episodio) -> str:
     return f"SEASON BIBLE ({caminho}):\n{texto}\n"
 
 
+def _canon(episodio: Episodio) -> str:
+    """Canone da temporada (`canon.md`): personagens, arcos, estado e gancho final.
+
+    Le ao lado do arquivo do episodio, como a biblia. Sem o arquivo, o bloco diz
+    `unavailable` e o roteiro nao inventa continuidade.
+    """
+    caminho = os.path.join(os.path.dirname(episodio.caminho), "canon.md")
+    try:
+        texto = open(caminho, encoding="utf-8").read().strip()
+    except OSError:
+        return f"CHARACTERS AND ARCS (canon.md): unavailable ({caminho} not readable).\n"
+    return f"CHARACTERS AND ARCS (canon.md):\n{texto}\n"
+
+
 def _plano_do_episodio(episodio: Episodio) -> str:
     import json
 
@@ -407,7 +422,91 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         f"{anterior.texto.strip()}\n\n"
         "DRAFT OUTLINE (this episode file, not a finished script):\n"
         f"{episodio.texto.strip()}\n"
+        f"{_canon(episodio)}"
     )
+
+
+_GANCHO_FINAL = re.compile(
+    r"^\s*(?:[-*]\s*)?(?:>\s*)?Gancho final([^:\n]*):\s*(.*)$", re.IGNORECASE)
+_PALAVRA = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9']+")
+_EPISODIO_NO_ROTULO = re.compile(r"[eE]0*(\d+)\b")
+
+
+def _seis_palavras(texto: str) -> str | None:
+    palavras = _PALAVRA.findall(texto)[:6]
+    return " ".join(palavras).upper() or None
+
+
+def gancho_final(texto: str, anterior: int | None = None) -> str | None:
+    """Gancho final declarado no texto (`Gancho final...:` + valor ou citacao).
+
+    Usa ate 6 palavras em maiusculas. Com `anterior`, prefere a linha daquele
+    episodio (`Gancho final do E15 ...`). Sem linha, devolve None: nao inventa.
+    """
+    linhas = texto.splitlines()
+    achados: list[tuple[str, str]] = []
+    for i, linha in enumerate(linhas):
+        m = _GANCHO_FINAL.match(linha)
+        if not m:
+            continue
+        valor = m.group(2).strip()
+        if not valor:
+            for seguinte in linhas[i + 1:]:
+                seguinte = seguinte.strip()
+                if not seguinte:
+                    continue
+                if seguinte.startswith(">"):
+                    valor = seguinte.lstrip(">").strip()
+                break
+        if valor:
+            achados.append((m.group(1), valor))
+    if not achados:
+        return None
+    if anterior is not None:
+        for rotulo, valor in achados:
+            m = _EPISODIO_NO_ROTULO.search(rotulo)
+            if m and int(m.group(1)) == anterior:
+                return _seis_palavras(valor)
+    if len(achados) == 1:
+        return _seis_palavras(achados[0][1])
+    return None
+
+
+def gancho_do_anterior(prep) -> str | None:
+    """Gancho final do episodio anterior: canon.md primeiro, depois o arquivo dele."""
+    pasta = os.path.dirname(prep.episodio.caminho)
+    for nome in ("canon.md", os.path.basename(prep.anterior.caminho)):
+        caminho = os.path.join(pasta, nome)
+        try:
+            texto = open(caminho, encoding="utf-8").read()
+        except OSError:
+            continue
+        gancho = gancho_final(texto, prep.anterior.numero)
+        if gancho:
+            return gancho
+    return None
+
+
+def aplicar_continuidade(roteiro: dict, prep, *, gancho: bool = True) -> dict:
+    """Marca a fonte do roteiro e, se faltar, poe o gancho final do anterior.
+
+    Campos de topo, so quando ainda nao existem: nao sobrescreve o que o roteiro
+    aprovado ou o LLM ja definiu. Sem linha `Gancho final`, nada e inventado.
+    """
+    roteiro.setdefault("fonte_continuidade", "temporada")
+    if gancho and "gancho_tela" not in roteiro:
+        valor = gancho_do_anterior(prep)
+        if valor:
+            roteiro["gancho_tela"] = valor
+    return roteiro
+
+
+def gravar_continuidade(pasta: str, contexto: str) -> str:
+    """Grava `continuidade.txt` com o texto de contexto que foi para o pedido."""
+    destino = os.path.join(pasta, "continuidade.txt")
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(contexto)
+    return destino
 
 
 @dataclass(frozen=True)
