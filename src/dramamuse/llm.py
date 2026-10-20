@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import unicodedata
 from pathlib import Path
 from typing import Callable, NamedTuple
@@ -25,6 +26,74 @@ BASE_LLM_PADRAO = "https://api.commandcode.ai/provider/v1"
 MODELO_LLM_PADRAO = "deepseek/deepseek-v4.1-flash"
 MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
 TIMEOUT_LLM_S = 600
+# Retentativa HTTP so de falha transitoria; nao consome reescrita de qualidade.
+MAX_TENTATIVAS_HTTP = 3
+BACKOFF_HTTP_S = (1, 2, 4)
+_dormir = time.sleep
+
+
+class TransitorioEsgotado(RuntimeError):
+    """As tentativas HTTP transitorias acabaram: o roteiro nao foi escrito."""
+
+
+def _status_http(erro: BaseException) -> int | None:
+    resposta = getattr(erro, "response", None)
+    status = getattr(resposta, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _transitorio(erro: BaseException) -> bool:
+    """Timeout, erro sem status, 5xx e 429. O resto (4xx, ValueError, JSON) nao."""
+    if isinstance(erro, (requests.Timeout, TimeoutError)):
+        return True
+    if isinstance(erro, requests.HTTPError):
+        status = _status_http(erro)
+        return status is None or status == 429 or status >= 500
+    return False
+
+
+def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
+    """`_chamar_llm` ate 3 vezes, so em falha transitoria, com backoff 1s/2s."""
+    from .custo import OrcamentoEsgotado
+    from .utils import redigir
+
+    for tentativa in range(1, MAX_TENTATIVAS_HTTP + 1):
+        try:
+            return _chamar_llm(cfg.base, cfg.model, cfg.chave, mensagens,
+                               effort=cfg.effort, max_tokens=cfg.max_tokens)
+        except OrcamentoEsgotado:
+            raise
+        except Exception as erro:
+            transitorio = _transitorio(erro)
+            if not transitorio:
+                raise
+            if tentativa == MAX_TENTATIVAS_HTTP:
+                raise TransitorioEsgotado(redigir(
+                    f"LLM sem resposta apos {tentativa} tentativas "
+                    f"({type(erro).__name__}: {erro})")) from erro
+            espera = BACKOFF_HTTP_S[tentativa - 1]
+            print(redigir(f"LLM transitorio tentativa {tentativa} "
+                          f"({type(erro).__name__}), backoff {espera}s"), flush=True)
+            _dormir(espera)
+    raise TransitorioEsgotado("LLM sem resposta")  # inalcancavel
+
+
+def _id_episodio(tema: str) -> str:
+    m = re.match(r"\s*(s\d+e\d+)", tema, re.IGNORECASE)
+    return m.group(1).lower() if m else tema.strip()[:60]
+
+
+def _registrar_alerta(episodio_id: str, tipo: str, mensagem: str) -> None:
+    """Alerta local, so com DRAMAMUSE_ALERTA (o CLI de geracao aponta para --out)."""
+    pasta = os.environ.get("DRAMAMUSE_ALERTA")
+    if not pasta:
+        return
+    from . import alerta
+
+    try:
+        alerta.gravar(pasta, episodio_id, tipo, mensagem)
+    except OSError as exc:
+        print(f"Aviso: alerta local nao gravado ({type(exc).__name__})", flush=True)
 
 SYSTEM = (
     "Voce e o roteirista de um canal dark de terror brasileiro (publico 18-34, "
@@ -188,22 +257,6 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
         "who speaks next or which creature comes next, and do not restart an "
         "episode that is already em andamento.\n"
     )
-
-
-def _feedback(dados: dict, erro: ValueError, ct) -> str:
-    (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
-    cenas = [c for c in dados.get("cenas", []) if isinstance(c, dict)]
-    palavras = sum(len(str(c.get("fala", "")).split()) for c in cenas)
-    _, por_cena = _alvos(ct)
-    if ct.tomadas:  # perfil EN: o pedido de reescrita volta no idioma do roteiro
-        return (f"The script had {palavras} words and {len(cenas)} scenes ({erro}). "
-                f"Rewrite it with {lo}-{hi} words and {min_c}-{max_c} scenes "
-                f"(about {por_cena} words per scene), following all the rules, "
-                "and reply with the complete JSON only.")
-    return (f"Voce escreveu {palavras} palavras e {len(cenas)} cenas ({erro}). "
-            f"Reescreva mantendo a historia com {lo}-{hi} palavras e {min_c}-{max_c} cenas "
-            f"(cerca de {por_cena} palavras por cena), seguindo todas as regras, "
-            "e responda so o JSON completo.")
 
 
 def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
@@ -506,35 +559,50 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if revisao:  # reescrita pontual: retoma a conversa com o roteiro anterior e o pedido
         mensagens += [{"role": "assistant", "content": revisao[0]},
                       {"role": "user", "content": revisao[1]}]
-    from .custo import OrcamentoEsgotado
+    from . import recuperacao as rec
+    from .utils import redigir
+
+    def _pedir(mensagens: list[dict]) -> str:
+        """Chamada HTTP com retry transitorio; falha permanente vira alerta local."""
+        try:
+            return _chamar_com_retry(cfg, mensagens)
+        except TransitorioEsgotado as erro:
+            _registrar_alerta(_id_episodio(tema), "transiente_esgotado", str(erro))
+            raise
+        except json.JSONDecodeError as erro:
+            permanente = rec.Permanente(
+                redigir(f"LLM devolveu JSON invalido: {erro}"))
+            _registrar_alerta(_id_episodio(tema), "contrato", str(permanente))
+            raise permanente from erro
+
     ultimo_erro: Exception | None = None
+    texto = _pedir(mensagens)
     for tentativa in range(3):
         try:
-            texto = _chamar_llm(cfg.base, cfg.model, cfg.chave, mensagens,
-                                effort=cfg.effort, max_tokens=cfg.max_tokens)
             dados = _extrair_json(texto)
-        except OrcamentoEsgotado:
-            raise
-        except Exception as e:  # rede ou JSON truncado/invalido: transiente, tenta de novo
-            ultimo_erro = e
-            print(f"LLM tentativa {tentativa + 1} falhou "
-                  f"({type(e).__name__}), repetindo...", flush=True)
-            continue
+        except ValueError as e:  # JSON invalido nao melhora com reescrita: para agora
+            erro = rec.Permanente(redigir(f"LLM devolveu JSON invalido: {e}"))
+            _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
+            raise erro from e
         try:
             dados = _normalizar(dados, tema)
-        except ValueError as e:  # fora do contrato: devolve o erro medido na conversa
-            ultimo_erro, pedido = e, _feedback(dados, e, ct)
-        else:
-            pedido = antes_de_medir(dados) if antes_de_medir else None
+        except ValueError as e:  # fora do contrato: falha permanente, sem reescrita
+            erro = rec.Permanente(redigir(str(e)))
+            _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
+            raise erro from e
+        pedido = antes_de_medir(dados) if antes_de_medir else None
+        if pedido is None:
+            pedido = medir(dados) if medir else None
             if pedido is None:
-                pedido = medir(dados) if medir else None
-                if pedido is None:
-                    return dados
-            ultimo_erro = RuntimeError(pedido)
-        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), pedindo reescrita...",
-              flush=True)
+                return dados
+        ultimo_erro = RuntimeError(pedido)
+        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
+              "pedindo reescrita...", flush=True)
+        if tentativa == 2:  # a terceira ja foi julgada: nao pede uma quarta
+            break
         mensagens = mensagens + [{"role": "assistant", "content": texto},
                                  {"role": "user", "content": pedido}]
+        texto = _pedir(mensagens)
     raise RuntimeError(f"DeepSeek falhou 3x: {ultimo_erro}")
 
 
