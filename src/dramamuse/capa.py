@@ -25,6 +25,12 @@ virar a miniatura, `cartela_final` emenda a capa nos ultimos 0,4 s do short.mp4,
 sha256 do video; o `publicar` usa esse offset no Instagram e no TikTok. YouTube: o Buffer nao tem
 capa para Shorts; fica a escolha automatica do YouTube.
 
+Capa no frame 0 (opt-in, sem mudar o caminho padrao): `capa_do_gancho` desenha a capa so com
+Pillow (fundo sintetico + serie + selo + gancho), `queimar_no_frame0` troca SOMENTE o frame 0
+do video pelo still (duracao e audio preservados) e `extrair_frame0` tira o PNG da comparacao.
+Quem chama e o job das 18:00 e a prova, por funcao explicita, ate o Jarvis autorizar o wrapper
+vivo; `desenhar`/`gerar_capa`/`cartela` nao mudaram.
+
 Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
 
     python -m dramamuse.capa PASTA [--saida ARQ] [--imagem PNG] [--id s01e13] [--titulo T] [--recortes]
@@ -374,6 +380,129 @@ def offset_da_capa(pasta: str, sha_video: str) -> int | None:
     if info.get("short_sha256") == sha_video and isinstance(info.get("offset_ms"), int):
         return info["offset_ms"]
     return None
+
+
+# --- capa no frame 0 (opt-in) -------------------------------------------------
+#
+# O Buffer recusa `thumbnailUrl` em video e nao tem capa para YouTube Shorts
+# (`publicar._asset_video`; so `metadata.thumbnailOffset` no Instagram/TikTok).
+# Por isso a capa vai QUEIMADA no frame 0: `queimar_no_frame0` troca SO o frame 0
+# pelo still 1080x1920, mantendo a duracao e o audio. Nada muda no caminho padrao
+# de `montar`/`cartela`: quem chama e o job das 18:00 e a prova, com funcao
+# explicita, ate o Jarvis autorizar o wrapper vivo.
+
+def _fundo_sintetico(semente: int = 7) -> Image.Image:
+    """Fundo noturno 1080x1920 sem quadro do episodio: gradiente, grao e vinheta."""
+    base = Image.new("RGB", (LARGURA, ALTURA), (7, 8, 12))
+    d = ImageDraw.Draw(base)
+    for y in range(ALTURA):
+        t = y / (ALTURA - 1)
+        r = 6 + int(12 * max(0.0, 1 - abs(t - 0.45) * 2.2))
+        g = 8 + int(14 * max(0.0, 1 - abs(t - 0.50) * 2.2))
+        b = 14 + int(26 * max(0.0, 1 - abs(t - 0.55) * 2.2))
+        d.line((0, y, LARGURA, y), fill=(r, g, b))
+    random.seed(semente)
+    grao = Image.effect_noise((LARGURA // 2, ALTURA // 2), 24).resize((LARGURA, ALTURA))
+    base = Image.blend(base, Image.merge("RGB", (grao, grao, grao)), 0.05)
+    vinheta = Image.new("L", (LARGURA, ALTURA), 0)
+    ImageDraw.Draw(vinheta).ellipse((-300, -160, LARGURA + 300, ALTURA + 160), fill=255)
+    return Image.composite(base, Image.new("RGB", base.size, (0, 0, 0)),
+                           vinheta.filter(ImageFilter.GaussianBlur(170)))
+
+
+def desenhar_gancho(dados: dict) -> Image.Image:
+    """Layout fixo de `desenhar` sem quadro: serie, selo e o gancho como titulo.
+
+    `dados` = {serie, temporada: 'S01', episodio: 'E17', n_temporada,
+    n_episodio, gancho}. Texto dentro da zona segura de `desenhar`.
+    """
+    capa = _fundo_sintetico(sum(map(ord, dados["temporada"] + dados["episodio"]
+                                    + dados["gancho"])))
+    d = ImageDraw.Draw(capa, "RGBA")
+    centro = LARGURA / 2
+
+    serie = str(dados["serie"]).upper()
+    f_serie, _ = _caber(d, serie, "BebasNeue-Regular.ttf", 92, 60, TEXTO_X[1] - TEXTO_X[0], 8)
+    w = _espacado(d, centro, Y_SERIE, serie, f_serie, AMBAR, 8)
+    d.line((centro - w / 2, Y_SERIE + 102, centro + w / 2, Y_SERIE + 102),
+           fill=AMBAR + (220,), width=4)
+
+    selo_txt = f"{dados['temporada']} · {dados['episodio']}"
+    sx0, sx1 = centro - 330, centro + 330
+    d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26,
+                        fill=(0, 0, 0, 150))
+    d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
+    d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16),
+              fill=VERMELHO)
+    f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 120, sx1 - sx0 - 150)
+    x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
+    d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
+           selo_txt, font=f_selo, fill=PRETO)
+
+    extenso = f"SEASON {dados['n_temporada']} · EPISODE {dados['n_episodio']}"
+    _espacado(d, centro, Y_SELO_EXTENSO, extenso, _fonte("BebasNeue-Regular.ttf", 56),
+              CREME, 6)
+
+    tam, linhas = layout_titulo(str(dados["gancho"]))
+    fonte = _fonte("BebasNeue-Regular.ttf", tam)
+    passo = tam * 0.9
+    y = TITULO_BASE - passo * len(linhas)
+    for linha in linhas:
+        lw = d.textlength(linha, font=fonte)
+        x = centro - lw / 2
+        d.text((x + 6, y + 9), linha, font=fonte, fill=(0, 0, 0, 210))
+        d.text((x, y), linha, font=fonte, fill=CREME, stroke_width=5, stroke_fill=PRETO)
+        y += passo
+    return capa
+
+
+def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
+                   temporada: int = 1, episodio: int = 17) -> str:
+    """Grava uma capa 1080x1920 so com Pillow (sem imagem, sem rede) e devolve o caminho."""
+    dados = {"serie": serie, "temporada": f"S{temporada:02d}",
+             "episodio": f"E{episodio:02d}", "n_temporada": temporada,
+             "n_episodio": episodio, "gancho": gancho}
+    os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
+    img = desenhar_gancho(dados)
+    tmp = saida + ".tmp"
+    fmt = "PNG" if saida.lower().endswith(".png") else "JPEG"
+    img.save(tmp, fmt, **({"quality": 92, "optimize": True} if fmt == "JPEG" else {}))
+    os.replace(tmp, saida)
+    return saida
+
+
+def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
+    """Troca SO o frame 0 do video pelo still da capa; duracao e audio preservados.
+
+    O overlay so vale em `n=0` (`enable='eq(n,0)'`): nao insere frame, entao a
+    duracao continua a do video de entrada. O audio sai copiado (`-c:a copy`).
+    """
+    if not os.path.isfile(video_in):
+        raise ValueError(f"video inexistente: {video_in}")
+    if not os.path.isfile(capa_jpg):
+        raise ValueError(f"capa inexistente: {capa_jpg}")
+    filtro = (f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+              f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+              f"format=yuv420p[c];"
+              f"[0:v][c]overlay=enable='eq(n,0)':format=auto[v]")
+    # A capa entra como UM frame (sem `-loop 1`): o overlay repete o quadro e o
+    # grafo termina junto com o video de entrada, entao a duracao nao muda.
+    comando = ["ffmpeg", "-y", "-v", "error", "-i", video_in,
+               "-i", capa_jpg, "-filter_complex", filtro, "-map", "[v]",
+               "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
+               "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+               "-movflags", "+faststart", video_out]
+    subprocess.run(comando, check=True, timeout=600)
+    return video_out
+
+
+def extrair_frame0(video: str, png: str) -> str:
+    """Extrai o frame 0 do video como PNG (comparacao da capa queimada)."""
+    os.makedirs(os.path.dirname(os.path.abspath(png)) or ".", exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video,
+                    "-vf", r"select=eq(n\,0)", "-frames:v", "1", "-vsync", "0", png],
+                   check=True)
+    return png
 
 
 def main(argv: list[str] | None = None) -> None:

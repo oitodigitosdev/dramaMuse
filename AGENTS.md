@@ -123,6 +123,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Prod = commit da main (sem cópia de arquivos por cima de HEAD velho); llm.py só muda com ok | **sem automação ainda**: `aplicar-pr.sh` copia arquivos sobre o HEAD do prod e confere o hash do llm.py; ver pendência no cérebro |
 | Tarefa interrompida: antes de continuar, confira branch, PR, prod e saídas | revisão (sem automação); `recuperacao.json` por etapa no pipeline |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
+| Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E15 não se regera; capa no frame 0 é opt-in | `juizes`/`originalidade`/`fabrica._motivo_recusa` (E11–E15 e E16 congelados) + `capa.queimar_no_frame0` chamada explícita (job das 18:00 não instalado) + `tests/test_fabrica_temporada.py` na CI |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
 
 ## Proibido sem ok explícito do Jarvis
