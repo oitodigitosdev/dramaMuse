@@ -77,7 +77,8 @@ gates determinísticos **antes** de qualquer TTS, imagem ou render:
   ~1 s com a capa queimada no frame 0 e extrai `frame0.png`.
 
 Decisões travadas: E11–E15 são conjunto congelado (não se escreve, regera nem
-republica); E16 fica `congelado_decidir`; classe `no_ar`/`agendado` é recusada. O
+republica); o E16 é escrito quando o lote pede `--de 16` (o lote padrão e o job
+das 18:00 continuam a partir do E17); classe `no_ar`/`agendado` é recusada. O
 roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e é
 **ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
 aprovação do Jarvis, e publicar continua manual (`--publicar` +

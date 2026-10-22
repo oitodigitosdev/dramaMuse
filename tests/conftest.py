@@ -94,6 +94,26 @@ def tentativa(monkeypatch):
         assert depois == antes
 
 @pytest.fixture(autouse=True)
+def sem_juizes_llm_por_env(monkeypatch):
+    """A suite existente nao liga os juizes LLM por env acidental.
+
+    Quem precisa do flag chama `escrever_lote(com_juizes_llm=True)` ou seta a
+    env no proprio teste (o monkeypatch do teste roda depois deste autouse).
+    """
+    monkeypatch.delenv("DRAMAMUSE_JUIZES_LLM", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def sem_juiz_visual_por_env(monkeypatch):
+    """A suite nao chama o juiz visual (TypeSafe) por acidente.
+
+    Vale para os modulos que redefinem `configuracao_provedores_fake` (o nome
+    unico nao e sobrescrito). Os testes do proprio juiz apagam a env no teste,
+    e o monkeypatch do teste roda depois deste autouse.
+    """
+    monkeypatch.setenv("DRAMAMUSE_JUIZ_VISUAL", "0")
+
+@pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
     # o provider do roteiro e escolhido pela chave presente: sem ela, o OpenCode Go

@@ -12,7 +12,8 @@ import sys
 import pytest
 from PIL import Image, ImageDraw
 
-from dramamuse import alerta_slack, capa, fabrica, juizes, originalidade
+from dramamuse import (alerta_slack, capa, fabrica, fabrica_roteiros, juizes,
+                       originalidade)
 from dramamuse import temporada as temporada_mod
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +21,13 @@ FICHA_17 = {
     "n": 17, "id": "S01E17", "criatura": "iara", "estrutura": "found_diary",
     "local": "Rio Negro, near Novo Airão, Amazonas",
 }
+FICHA_16 = {
+    "n": 16, "id": "S01E16", "criatura": "curupira", "estrutura": "rule_list",
+    "local": "Serra do Mar, Paraná (Graciosa road)",
+}
+# Gancho real do E15 no ar (segundo cerebro, s01e15.md, cena 7 / narracao final).
+GANCHO_E15 = ("That was the first tape with no sender. "
+              "Under the gravedigger's voice, something was whistling.")
 CENAS_VALIDAS = [
     "The footprints still face the vine, diary in hand. The song came while I "
     "parked. I broke the song's rule with the diary in my hand.",
@@ -172,12 +180,19 @@ def test_motivo_recusa_congelados(episodio_id):
     assert "congelado" in fabrica._motivo_recusa(episodio_id)
 
 
-def test_e16_fica_congelado_decidir():
-    assert "congelado_decidir" in fabrica._motivo_recusa("s01e16")
+def test_e16_liga_e15_no_e17(tmp_path):
+    assert fabrica._motivo_recusa("s01e16") is None
     rel = fabrica.escrever_lote(de=16, ate=16, dry_run=True,
-                               semente_anterior=fabrica.SEMENTE_E16,
-                               diretorio_alertas="/tmp")
-    assert rel["episodios"][0]["pulado"]
+                                semente_anterior=GANCHO_E15,
+                                diretorio_alertas=str(tmp_path),
+                                com_juizes_llm=False)
+    assert rel["ok"], [e["problemas"] for e in rel["episodios"]]
+    episodio = rel["episodios"][0]
+    assert episodio["ok"] and episodio["roteiro"]["episodio"] == 16
+    assert juizes.julgar_episodio(
+        episodio["roteiro"], GANCHO_E15, FICHA_16)["ok"]
+    seguinte = fabrica_roteiros.roteiro(17, FICHA_17)
+    assert juizes.julgar_ligacao(episodio["roteiro"], seguinte)["ok"]
 
 
 def test_classe_no_ar_ou_agendado_nao_e_reescrita():

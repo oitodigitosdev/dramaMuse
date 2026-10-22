@@ -14,12 +14,17 @@ Sem LLM de rede nesse passo.
 
 Regras duras desta fabrica:
 - E11-E15 estao no ar: conjunto congelado. Nao escreve, nao regera, nao republica.
-- E16 esta `congelado_decidir`: o Jarvis marcou decidir; nao se inventa roteiro
-  por cima de uma decisao aberta.
+- E16 esta liberado: a fabrica escreve quando o lote pede `de=16`. O lote padrao
+  e `buscar_e_planejar` continuam a partir do E17 (`PRIMEIRO_N`), entao o E16 so
+  entra com o numero explicito.
 - Qualquer id com classe `no_ar` ou `agendado` tambem e recusado.
 - Reescrita limitada: 3 tentativas por episodio (2 reescritas locais, sem rede);
   na 3a falha o episodio NAO avanca, o alerta `alerta_slack` e gravado e o
   relatorio sai com `ok: false`. Falha nao e engolida.
+- Juizes LLM (`juizes_llm`) sao OPT-IN: so rodam com `com_juizes_llm=True` ou
+  `DRAMAMUSE_JUIZES_LLM=1/true/sim/yes`. Depois dos gates deterministicos, cada
+  episodio tem no maximo 2 reescritas guiadas e, no fim do lote, o arco e
+  julgado; falha vira alerta (dry-run), nunca publicacao.
 
 O roteiro e AUTORADO episodio por episodio (`fabrica_roteiros.py`), nao gerado
 por molde: prosa EN unica, 1a pessoa do caminhoneiro da serie, 6-7 cenas,
@@ -37,8 +42,15 @@ from . import alerta_slack, capa, juizes, originalidade, seriado, temporada
 
 PRIMEIRO_N = 17
 CONGELADOS = tuple(f"s01e{n:02d}" for n in range(11, 16))
-CONGELADO_DECIDIR = ("s01e16",)
+# Vazio de proposito: o E16 saiu do "decidir" e a fabrica o escreve com `de=16`.
+CONGELADO_DECIDIR = ()
 CLASSES_TERMINAIS = ("no_ar", "agendado")
+
+# Juizes LLM: no maximo 2 reescritas guiadas e 3 julgamentos por episodio.
+MAX_REESCRITAS_LLM = 2
+VARIAVEL_JUIZES_LLM = "DRAMAMUSE_JUIZES_LLM"
+VARIAVEL_MENCAO_SLACK = "DRAMAMUSE_SLACK_MENTION"
+VALORES_LIGADOS = ("1", "true", "sim", "yes")
 
 # Semente documentada do anterior de E17 (plano S01.json, E16: rule_list com
 # pegadas viradas / nó de cipó). Usada quando o cerebro nao rende um gancho com
@@ -234,6 +246,78 @@ def _colunas(episodio: dict, ligacao: dict, originalidade_lote: dict) -> dict:
     }
 
 
+def _juizes_llm_ligados(flag: bool | None) -> bool:
+    """Juizes LLM ligados? Argumento explicito manda; senao, so por env.
+
+    Default efetivo False quando a env nao existe: a suite e a fabrica offline
+    nunca chamam modelo por acidente.
+    """
+    if flag is not None:
+        return bool(flag)
+    return os.environ.get(VARIAVEL_JUIZES_LLM, "").strip().lower() in VALORES_LIGADOS
+
+
+def _mencao_slack() -> str:
+    """Mencao do alerta: env normalizada (`<@U999>`/`@U999` -> `U999`)."""
+    bruto = os.environ.get(VARIAVEL_MENCAO_SLACK, "").strip()
+    if not bruto:
+        return alerta_slack.MENCAO
+    limpo = bruto[2:] if bruto.startswith("<@") else bruto
+    limpo = limpo.rstrip(">").lstrip("@").strip()
+    return limpo or alerta_slack.MENCAO
+
+
+def _aplicar_juizes_llm(roteiro: dict, ficha: dict,
+                        anterior_roteiro: dict | None, anterior_texto: str,
+                        aceitos: list[dict], completar=None) -> dict:
+    """Julga o episodio ja aprovado nos gates e reescreve no maximo 2 vezes.
+
+    Separado do loop de `_escrever_episodio` de proposito: aquele sempre devolve
+    o texto autorado, entao a reescrita guiada so acontece aqui, depois que o
+    deterministico passou. Cada reescrita roda os gates de novo; se eles
+    reprovarem, o loop para (sem reescrita extra). Devolve o roteiro (com
+    `aprovado_pelos_gates` quando passa), ok, problemas e a contagem de chamadas.
+    """
+    from . import juizes_llm
+
+    anterior = anterior_roteiro if isinstance(anterior_roteiro, dict) else None
+    escolhas = juizes_llm.checar_escolhas_criativas(roteiro, anterior)
+    if not escolhas["ok"]:
+        return {"roteiro": roteiro, "ok": False,
+                "problemas": escolhas["problemas"], "reescritas": 0,
+                "julgamentos": 0, "chamou_llm": False}
+
+    atual = roteiro
+    reescritas = 0
+    julgamentos = 0
+    problemas = list(escolhas["problemas"])
+    while True:
+        julgamentos += 1
+        julgado = juizes_llm.julgar_episodio(
+            atual, anterior_texto, anteriores=aceitos[-5:] or None,
+            completar=completar)
+        problemas = list(julgado["problemas"])
+        if julgado["ok"]:
+            atual["aprovado_pelos_gates"] = True
+            return {"roteiro": atual, "ok": True, "problemas": [],
+                    "reescritas": reescritas, "julgamentos": julgamentos,
+                    "chamou_llm": True}
+        if reescritas >= MAX_REESCRITAS_LLM:
+            break
+        reescritas += 1
+        atual = juizes_llm.reescrever_guiado(atual, problemas,
+                                             completar=completar)
+        _, _, _, novos = _gates(atual, ficha, anterior_roteiro, anterior_texto,
+                                aceitos)
+        if novos:
+            problemas = [f"reescrita {reescritas} reprovada nos gates "
+                         f"deterministicos: " + "; ".join(novos)]
+            break
+    return {"roteiro": atual, "ok": False, "problemas": problemas,
+            "reescritas": reescritas, "julgamentos": julgamentos,
+            "chamou_llm": True}
+
+
 def _motivo_recusa(episodio_id: str, classes: dict[str, str] | None = None) -> str | None:
     """Motivo para a fabrica NAO tocar no episodio, ou None."""
     if episodio_id in CONGELADOS:
@@ -277,15 +361,23 @@ def _semente_do_anterior(pasta_temporada: str | None = None) -> tuple[str, str, 
 def escrever_lote(plano=None, de: int = PRIMEIRO_N, ate: int = 30,
                   dry_run: bool = True, semente_anterior: str | None = None,
                   diretorio_alertas: str | None = None,
-                  pasta_temporada: str | None = None) -> dict:
+                  pasta_temporada: str | None = None,
+                  com_juizes_llm: bool | None = None) -> dict:
     """Escreve e julga o lote `de`..`ate`; devolve relatorio com cada roteiro.
 
     Cada episodio tem ate 3 tentativas (2 reescritas locais). Na 3a falha o
     episodio nao entra no lote, um alerta Slack dry-run e gravado e o relatorio
     sai com `ok: false`: a falha nao e engolida.
+
+    Com juizes LLM ligados (`com_juizes_llm=True` ou env `DRAMAMUSE_JUIZES_LLM`),
+    o episodio que passou nos gates deterministicos ainda passa pelos juizes de
+    `juizes_llm` (2 reescritas guiadas no maximo) e o lote fecha com o juiz de
+    arco. Desligado, o comportamento e o antigo e nenhum modelo e chamado.
     """
     plano_dados = plano if isinstance(plano, dict) else juizes.carregar_plano(plano)
     indice = juizes._indice_plano(plano_dados)
+    ligado = _juizes_llm_ligados(com_juizes_llm)
+    chamou_llm = False
     if semente_anterior:
         texto_anterior, origem, detalhe = semente_anterior, "semente_do_plano", "semente explicita"
     else:
@@ -327,13 +419,36 @@ def escrever_lote(plano=None, de: int = PRIMEIRO_N, ate: int = 30,
             if not problemas:
                 break
         ok_episodio = not problemas
+        falha_llm = False
+        reescritas_llm = 0
+        julgamentos_llm = 0
+        if ok_episodio and ligado:
+            juizo = _aplicar_juizes_llm(roteiro, ficha, anterior_roteiro,
+                                        texto_anterior, aceitos)
+            chamou_llm = chamou_llm or juizo["chamou_llm"]
+            reescritas_llm = juizo["reescritas"]
+            julgamentos_llm = juizo["julgamentos"]
+            if juizo["ok"]:
+                roteiro = juizo["roteiro"]
+            else:
+                ok_episodio = False
+                falha_llm = True
+                problemas = juizo["problemas"]
         if not ok_episodio:
             alvo = diretorio_alertas if diretorio_alertas is not None else os.getcwd()
-            alertas.append(alerta_slack.registrar(
-                episodio_id,
-                f"{episodio_id} reprovou nos gates em 3 tentativas: "
-                + "; ".join(problemas)[:1500],
-                dry_run=dry_run, diretorio=alvo))
+            if falha_llm:
+                alertas.append(alerta_slack.registrar(
+                    episodio_id,
+                    f"{episodio_id} reprovou nos juizes LLM apos "
+                    f"{reescritas_llm} reescritas: "
+                    + "; ".join(problemas)[:1500],
+                    dry_run=dry_run, diretorio=alvo, mencao=_mencao_slack()))
+            else:
+                alertas.append(alerta_slack.registrar(
+                    episodio_id,
+                    f"{episodio_id} reprovou nos gates em 3 tentativas: "
+                    + "; ".join(problemas)[:1500],
+                    dry_run=dry_run, diretorio=alvo))
         else:
             aceitos.append(roteiro)
             anterior_roteiro = roteiro
@@ -341,6 +456,8 @@ def escrever_lote(plano=None, de: int = PRIMEIRO_N, ate: int = 30,
         resultados.append({
             "id": episodio_id, "n": numero, "ok": ok_episodio,
             "tentativas": tentativa,
+            "reescritas_llm": reescritas_llm,
+            "julgamentos_llm": julgamentos_llm,
             "problemas": list(problemas),
             "notas": episodio["notas"] if episodio else [],
             "colunas": _colunas(episodio, ligacao, originalidade_lote)
@@ -349,6 +466,23 @@ def escrever_lote(plano=None, de: int = PRIMEIRO_N, ate: int = 30,
             "roteiro": roteiro,
         })
 
+    arco_llm: dict | None = None
+    falha_arco_llm = False
+    if ligado and aceitos:
+        from . import juizes_llm
+
+        arco_llm = juizes_llm.julgar_arco(
+            aceitos, canon=str(plano_dados.get("arco") or ""))
+        chamou_llm = True
+        if not arco_llm["ok"]:
+            falha_arco_llm = True
+            alvo = diretorio_alertas if diretorio_alertas is not None else os.getcwd()
+            alertas.append(alerta_slack.registrar(
+                "s01-arco",
+                "s01-arco reprovou nos juizes LLM: "
+                + "; ".join(arco_llm["problemas"])[:1500],
+                dry_run=dry_run, diretorio=alvo, mencao=_mencao_slack()))
+
     arco = (juizes.RevisorLocal().revisar(aceitos, plano_dados) if aceitos else {
         "ok": False, "resumo": "nenhum episodio aprovado no lote",
         "revisor": "local", "notas": [], "problemas": ["lote vazio"]})
@@ -356,7 +490,8 @@ def escrever_lote(plano=None, de: int = PRIMEIRO_N, ate: int = 30,
     desfecho = juizes.desfecho_repetido(aceitos)
     esqueleto = juizes.esqueleto_repetido(aceitos)
     ok = (all(r["ok"] for r in resultados) and arco["ok"]
-          and originalidade_final["ok"] and desfecho["ok"] and esqueleto["ok"])
+          and originalidade_final["ok"] and desfecho["ok"] and esqueleto["ok"]
+          and not falha_arco_llm)
     return {
         "ok": bool(ok),
         "revisor": "local",
@@ -366,13 +501,14 @@ def escrever_lote(plano=None, de: int = PRIMEIRO_N, ate: int = 30,
         "continuidade_detalhe": detalhe,
         "episodios": resultados,
         "arco": arco,
+        "arco_llm": arco_llm,
         "originalidade": originalidade_final,
         "desfecho": desfecho,
         "esqueleto": esqueleto,
         "alertas": alertas,
         "publicou": False,
         "chamou_imagem": False,
-        "chamou_llm": False,
+        "chamou_llm": bool(chamou_llm),
     }
 
 
@@ -402,9 +538,9 @@ def buscar_e_planejar(pasta_temporada: str, destino: str,
     """Le o roteiro ja aprovado pelos gates e gera plano de imagens + capa local.
 
     Nao chama LLM, gerador de imagem, Cloudinary nem Buffer; nao cria
-    `publicacao.json`. Recusa E11-E15, E16 (decidir) e classe no_ar/agendado.
-    Sem `episodio_id`, escolhe o menor n>=17 cuja secao `## Roteiro dos gates`
-    esteja completa, pulando o E16.
+    `publicacao.json`. Recusa E11-E15 (no ar) e classe no_ar/agendado. Sem
+    `episodio_id`, escolhe o menor n>=17 (`PRIMEIRO_N`), entao o E16 so entra
+    quando pedido pelo id.
     """
     _checar_destino(destino)
     classes = _classes_da_temporada(pasta_temporada)

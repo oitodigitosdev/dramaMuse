@@ -180,7 +180,8 @@ def main() -> None:
                     help="passo 1 da fabrica: escreve o lote de roteiros e roda os gates "
                          "(exige --dry-run; sem LLM, sem imagem, sem publicar)")
     ap.add_argument("--de", type=int, default=17, metavar="N",
-                    help="com --escrever-temporada, primeiro episodio (padrao 17; E16 e decidir)")
+                    help="com --escrever-temporada, primeiro episodio (padrao 17; "
+                         "o E16 so entra com --de 16)")
     ap.add_argument("--ate", type=int, default=30, metavar="N",
                     help="com --escrever-temporada, ultimo episodio (padrao 30)")
     ap.add_argument("--saida", default=None, metavar="DIR",
