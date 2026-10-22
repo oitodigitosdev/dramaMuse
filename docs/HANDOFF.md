@@ -46,9 +46,13 @@ backoff 1s/2s. Contrato fora da faixa, `--verificar` reprovado e recusa da tempo
 retentam nem publicam: viram alerta JSON local em `alertas/` (`alerta.py`, sem rede).
 
 O portão de coesão falada do seriado (`seriado.checar_coesao`, campos
-`abre_do_anterior`/`fio_que_avanca`/`gancho_proximo`) **não está neste PR**: é o PR #92,
-que mede `prep.anterior.texto`. Aqui só se alimenta o texto do capítulo anterior
-(`canon.md` + arquivo) para aquele portão julgar.
+`abre_do_anterior`/`fio_que_avanca`/`gancho_proximo`) **já está na main** via #92
+(`f494f03`) e mede `prep.anterior.texto`. Este PR não o reimplementa nem o desliga: só
+acrescenta, no fim de `temporada.contexto()`, o bloco `CHARACTERS AND ARCS (canon.md)`.
+As linhas de HOOK RULES / `gancho_tela` / SERIAL RULES ficam antes, para o portão
+continuar lendo `prep.anterior.texto`. Contrato, `--verificar` reprovado e recusa não
+retentam e não publicam; a reescrita de qualidade (Jev, abertura, coesão, duração
+estimada) continua.
 
 ### Fábrica de roteiro (processo desde 2026-10-20)
 
