@@ -1,4 +1,10 @@
 #!/bin/sh
+# PROPOSTA (nao instalada nesta leva): o job ja usa temporada.preparar_geracao.
+# Se o arquivo do episodio nao tiver `## Roteiro EN` mas tiver
+# `## Roteiro dos gates`, a instalacao futura deve travar as falas de
+# fabrica.roteiro_dos_gates como narracao (aprovado_pelos_gates, NAO aprovado
+# pelo Jarvis) e so cair no LLM se essa secao nao existir. Nao implementado em
+# temporada.py aqui, para nao confundir aprovacao do Jarvis.
 # Job das 20:30 BRT (30 23 UTC).
 # Gera o unico episodio que o segundo cerebro marca como proximo, no perfil
 # en_folclore (voz Gemini quando GEMINI_API_KEY existe) e confere o video com

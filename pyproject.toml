@@ -25,3 +25,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 dramamuse = ["fontes/*.ttf", "fontes/*.txt"]
+
+[tool.pytest.ini_options]
+# o repo e src-layout: o teste importa o codigo DESTE checkout, mesmo quando o
+# venv tem outra instalacao editable (a CI usa o mesmo caminho via PYTHONPATH).
+pythonpath = ["src"]

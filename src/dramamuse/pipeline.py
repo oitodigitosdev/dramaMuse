@@ -756,6 +756,56 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         imagens = sorted(glob.glob(os.path.join(pasta, padrao)))
         origens = origens_antigas
 
+    resumo_visual: dict = {}
+
+    def _pares_visuais(lista: list[str]) -> list[tuple[str, str]]:
+        """(arquivo, prompt) na ordem de `lista`; o prompt so serve para regerar."""
+        prompts: dict[str, str] = {}
+        if ct.tomadas:
+            numero = 0
+            for cena in roteiro["cenas"]:
+                for img in cena["imagens"]:
+                    numero += 1
+                    prompts[f"imagem-{numero:02d}.png"] = str(img.get("descricao") or "")
+        else:
+            for numero, cena in enumerate(roteiro["cenas"], 1):
+                prompts[f"cena-{numero:02d}.png"] = str(cena.get("prompt_imagem") or "")
+        return [(caminho, prompts.get(os.path.basename(caminho), "")) for caminho in lista]
+
+    def _regenerar_imagem(prompt: str, caminho: str) -> str:
+        origem = minimax.gerar_imagem(prompt, caminho, dry_run=False)
+        print(f"juiz_visual: regerado {os.path.basename(caminho)} ({origem})",
+              flush=True)
+        return caminho
+
+    def _julgar_visual(pares, *, capa: bool = False, regenerar=None) -> dict:
+        """Resumo curto do juiz visual: sem notas, sem base64, so o veredito."""
+        from . import juiz_visual
+
+        saida = juiz_visual.revisar_lote(
+            pares, regenerar=regenerar, capa=capa,
+            episodio_id=str(roteiro.get("id") or slug), diretorio=pasta,
+            dry_run=dry_run)
+        return {"ok": bool(saida.get("ok")),
+                "pulado": bool(saida.get("pulado")),
+                "imagens": len(saida.get("imagens") or []),
+                "problemas": [str(p)[:300] for p in (saida.get("problemas") or [])][:5]}
+
+    def _capa_no_disco() -> str | None:
+        for nome in ("capa.jpg", "frame0.png"):
+            caminho = os.path.join(pasta, nome)
+            if os.path.isfile(caminho):
+                return caminho
+        return None
+
+    if imagens:
+        try:
+            resumo_visual["imagens"] = _julgar_visual(
+                _pares_visuais(imagens),
+                regenerar=None if dry_run else _regenerar_imagem)
+        except Exception as erro:  # juiz nunca derruba a geracao
+            print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
+
     audio, marcas, sentencas, durs = (narracao[k] for k in ("audio", "marcas", "sentencas", "durs"))
     dur = sum(durs)
     if duracao_max_teste:
@@ -774,6 +824,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     if not dry_run:
         musica.garantir("musica", humor)  # abastece a biblioteca para os proximos episodios
+
+    try:  # capa nao entra no MiniMax: e Pillow; falha so registra no resumo
+        capa_antes = _capa_no_disco()
+        if capa_antes:
+            resumo_visual["capa"] = _julgar_visual([(capa_antes, "capa")], capa=True)
+    except Exception as erro:
+        print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
 
     def _render():
         if ct.tomadas:
@@ -806,6 +863,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     if tomadas is not None:
         manifesto["tomadas"] = tomadas
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
+    if resumo_visual:
+        manifesto["juiz_visual"] = resumo_visual
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
         json.dump(manifesto, f, ensure_ascii=False, indent=2)
     if prep is not None:
@@ -814,6 +873,20 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     if os.environ.get("DRAMAMUSE_CAPA") == "1":   # desligado ate o Jarvis aprovar o modelo
         from .capa import cartela_final
         print(f"Capa: cartela final {cartela_final(pasta)}")
+    # Depois da cartela: o render ja aconteceu, entao falha aqui so alerta e
+    # entra no manifesto; nao apaga o mp4 nem levanta.
+    try:
+        capa_depois = _capa_no_disco()
+        if capa_depois:
+            resumo_visual["capa"] = _julgar_visual([(capa_depois, "capa")], capa=True)
+    except Exception as erro:
+        print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
+        resumo_visual["capa"] = {"ok": False, "pulado": False,
+                                 "problemas": [f"aviso {type(erro).__name__}"]}
+    if resumo_visual:
+        manifesto["juiz_visual"] = resumo_visual
+        with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
+            json.dump(manifesto, f, ensure_ascii=False, indent=2)
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 

@@ -44,11 +44,12 @@ Buffer.
 | Anti fábrica-robô | `originalidade.checar_lote` (8-gramas), `originalidade.qa_imagem` | `notas-gates.md` | 8-grama com conteúdo repetido reprova; mãos/rostos = `NOT_MEASURED` |
 | Anti molde (desfecho/esqueleto) | `juizes.desfecho_repetido`, `juizes.esqueleto_repetido` | colunas `desfecho`/`esqueleto` em `notas-gates.md` | ≤2 reviravoltas de identidade (voz do narrador só no E30); mesma frase normalizada em 3+ episódios reprova |
 | Reescrita limitada | `fabrica._corrigir` | `alertas/slack-s01eNN.json` na 3ª falha | 3 tentativas (2 reescritas locais); falha não avança e não é engolida |
+| Juízes LLM (opt-in) | `juizes_llm.py` (gancho/reviravolta/loop/autenticidade + arco; reescrita guiada) | `alertas/slack-*.json` na falha | só com `com_juizes_llm=True` ou `DRAMAMUSE_JUIZES_LLM=1`; desligado não chama modelo |
 
 Decisões travadas: **E11–E15** (no ar) são conjunto congelado — a fábrica recusa
-escrever, regerar e republicar; **E16** fica `congelado_decidir` (o Jarvis marcou
-decidir, não se inventa roteiro por cima); qualquer id com classe `no_ar` ou
-`agendado` também é recusado.
+escrever, regerar e republicar; o **E16** é escrito quando o lote pede `--de 16`
+(o lote padrão e o job das 18:00 continuam a partir do E17); qualquer id com
+classe `no_ar` ou `agendado` também é recusado.
 
 A seção `## Roteiro dos gates` é lida por `fabrica.roteiro_dos_gates` e **ignorada**
 por `temporada.roteiro_aprovado` (o título não começa com "roteiro en"): roteiro

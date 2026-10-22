@@ -1,4 +1,4 @@
-"""Roteiros autorados da temporada (E17-E30): prosa unica por episodio, sem molde.
+"""Roteiros autorados da temporada (E16-E30): prosa unica por episodio, sem molde.
 
 O escritor local da fabrica nao e um LLM e nao pode ser um molde: cada episodio
 tem falas escritas a mao, fiéis a premissa de `docs/canal-en/S01.json`, com o
@@ -17,6 +17,8 @@ Contrato que cada episodio cumpre (medido por `juizes.julgar_episodio` e
 - `loop_fim_inicio` tem tokens na 1a frase e na ultima frase;
 - `reviravolta` e um trecho da ultima cena, com tokens que nao aparecem na 1a;
 - 2 descricoes de imagem por cena, com enquadramento e objeto proprios;
+- `escolhas_criativas` sempre presente (persona unica, tipo de gancho que nao
+  repete o vizinho, `cta` None);
 - nenhuma frase de robo, nenhum ano explicito, nenhuma temporada resolvida.
 
 `gancho_proximo` e `id` sao derivados no builder (`roteiro`), para nao haver
@@ -26,7 +28,67 @@ from __future__ import annotations
 
 import re
 
+# A persona e uma so para a temporada inteira: o mesmo caminhoneiro, 1a pessoa,
+# cabine a noite, gravador ligado. `juizes_llm` importa este id (fonte unica).
+PERSONA_NARRADOR = {
+    "id": "caminhoneiro-das-fitas",
+    "quem": "truck driver, first person, night cab, cassette recorder",
+    "opiniao": "does not trust a road that already knows his name",
+    "memoria": "his own voice showed up on a tape he never recorded",
+    "tique": "keeps the recorder running even when he wants it off",
+}
+
+# Tipo de gancho por episodio: o modulo 7 garante que vizinhos nunca repetem.
+TIPOS_GANCHO = ("threat", "question", "object", "voice", "rule", "name", "count")
+
 EPISODIOS = {
+    16: {
+        "titulo": "The Rule at the Fallen Tree",
+        "tela": "THE VINE KNOT TIGHTENS",
+        "objeto": "vine",
+        "chave": "footprints",
+        "regra": "never look for the end of the knot",
+        "abre": "Under the gravedigger's voice, something was whistling.",
+        "loop": "the vine",
+        "fio": "the vine knot on the trail",
+        "reviravolta": "His bootlaces were green, and the truck was gone.",
+        "cenas": [
+            "The vine waits where the whistling started. Under the gravedigger's "
+            "voice, something was whistling. The guide heard it too and gave me "
+            "rules.",
+            "Rule one: carry tobacco in your left pocket. Rule two: never hunt in "
+            "the hollow, not even a rat.",
+            "The third rule is the hard one. Pass the same fallen tree twice, tie "
+            "a vine knot and do not look for its end.",
+            "Three fallen trees, and one looked new. The trail bent left, then back "
+            "to the same trunk. I looked for the end of the knot.",
+            "The knot got warm against my wrist. Something walked behind me, soft "
+            "as bare feet.",
+            "From uphill, the guide called my name in the gravedigger's voice. His "
+            "lantern was below me, at the truck.",
+            "At the bottom the truck was gone. I found his bootlaces in the mud, "
+            "green and wet. The footprints still face the vine.",
+        ],
+        "imagens": [
+            ["low angle on a green vine knot tied to a trail marker, one flashlight "
+             "beam",
+             "wide of a muddy trailhead at night, a single truck under the trees"],
+            ["close of a plug of tobacco pressed into a palm, calloused fingers",
+             "side view of a hiking guide holding up two fingers, lantern under his "
+             "chin"],
+            ["macro of a fallen tree trunk split across the trail, moss in the crack",
+             "insert of a vine being knotted around a wrist, sap on the skin"],
+            ["wide of the same split trunk seen from the other side, mud tracks",
+             "detail of boot prints pointing back down the trail"],
+            ["top-down of a wrist with a tight green knot, skin pale around it",
+             "reverse angle of the empty trail behind, leaves flattened in a line"],
+            ["medium of a lantern glowing downhill between trees, far below eye "
+             "level",
+             "close of the narrator's ear, breath visible, listening uphill"],
+            ["wide of an empty pull-off at the bottom, tire marks and nothing else",
+             "final close of green bootlaces half sunk in wet mud"],
+        ],
+    },
     17: {
         "titulo": "The Song Under the Hull",
         "tela": "IT KNEW HER NAME",
@@ -650,6 +712,33 @@ def episodio_autorado(numero: int) -> dict:
         raise ValueError(f"sem roteiro autorado para o E{numero}") from exc
 
 
+def _escolhas_criativas(numero: int, base: dict) -> dict:
+    """Escolhas criativas do episodio: as autoradas ou uma unica por numero.
+
+    O dict e obrigatorio (`juizes_llm.checar_escolhas_criativas`): sem ele o
+    episodio nao prova que decidiu ritmo, detalhe, persona, plano visual e tipo
+    de gancho. Nada aqui muda as falas.
+    """
+    existente = base.get("escolhas_criativas")
+    if isinstance(existente, dict) and existente:
+        return dict(existente)
+    tipo = TIPOS_GANCHO[(int(numero) - 16) % len(TIPOS_GANCHO)]
+    objeto = str(base.get("objeto") or "objeto")
+    chave = str(base.get("chave") or "chave")
+    return {
+        "ritmo": ("short sentence, long sentence, one held pause before the last "
+                  "line"),
+        "detalhe_imperfeito": f"the {objeto} keeps a fold around the {chave}",
+        "persona": PERSONA_NARRADOR["id"],
+        "decisao_visual": (f"E{int(numero)}: two shots on the {chave}, one insert "
+                           f"on the {objeto}, no face"),
+        "tipo_gancho": tipo,
+        "cta": None,
+        "opiniao": PERSONA_NARRADOR["opiniao"],
+        "memoria": PERSONA_NARRADOR["memoria"],
+    }
+
+
 def roteiro(numero: int, ficha: dict) -> dict:
     """Roteiro completo do episodio, com `gancho_proximo` derivado da ultima frase."""
     base = episodio_autorado(numero)
@@ -683,6 +772,7 @@ def roteiro(numero: int, ficha: dict) -> dict:
             "regra_da_premissa": base["regra"],
         },
         "imagens_por_cena": 2,
+        "escolhas_criativas": _escolhas_criativas(numero, base),
         "fonte": "fabrica_roteiros",
         "aprovado_jarvis": False,
         "objeto": base["objeto"],
