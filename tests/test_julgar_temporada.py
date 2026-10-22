@@ -46,7 +46,11 @@ def juiz_ok(roteiro, anterior="", seguinte=None, anteriores=None, **kwargs):
     return {"ok": True, "notas": notas_ok(), "problemas": []}
 
 
+ARCO_RECEBIDO: list[int] = []
+
+
 def arco_ok(lote, canon="", **kwargs):
+    ARCO_RECEBIDO.append(len(lote))
     return {"ok": True, "notas": [{"nome": "coerencia_arco", "ok": True,
                                    "nota": 8, "motivo": "um fio avanca",
                                    "evidencia": "the vine", "detalhe": "nota 8"}],
@@ -56,6 +60,7 @@ def arco_ok(lote, canon="", **kwargs):
 @pytest.fixture(autouse=True)
 def sem_rede(monkeypatch):
     """Nenhum teste desta CLI pode chegar no provider de verdade."""
+    ARCO_RECEBIDO.clear()
     monkeypatch.setattr(juizes_llm, "julgar_arco", arco_ok)
 
 
@@ -126,6 +131,8 @@ def test_quem_passa_nao_e_regerado_e_quem_falha_regera_no_maximo_2(
     assert codigo == 0
     assert julgamentos == {16: 3, 17: 1}
     assert regeracoes == {16: 2, 17: 0}
+    # o arco LLM julga o lote inteiro (2), nao so quem passou (1)
+    assert ARCO_RECEBIDO == [2]
     texto = saida.read_text(encoding="utf-8")
     assert "| E16 | fabrica | PASS | 8 | — | — | — | PASS | 2 | FAIL |" in texto
     assert "| E17 | fabrica | PASS | 8 | 8 | 8 | 8 | PASS | 0 | PASS |" in texto

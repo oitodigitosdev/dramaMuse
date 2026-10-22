@@ -24,8 +24,8 @@ O que faz, sem publicar e sem chamar MiniMax/Cloudinary/Buffer:
 - os que falham sao regerados so eles com `juizes_llm.reescrever_guiado`, no
   maximo `--max-regeracoes` vezes, e rejulgados (deterministico + LLM + ligacao);
   erro de chamada LLM registra so o tipo da excecao e segue para o proximo;
-- depois do lote, `juizes.julgar_arco` (todos os roteiros) e
-  `juizes_llm.julgar_arco` (os aceitos), com o canon/arco cortado em 4000 chars;
+- depois do lote, `juizes.julgar_arco` e `juizes_llm.julgar_arco` sobre o lote
+  inteiro (`arco_lote`, nao so os aceitos), com o canon/arco cortado em 4000 chars;
 - grava os roteiros regerados em `--roteiros-saida` (padrao
   `/root/work/fechamento/roteiros`), nunca dentro de uma `--pasta` nem da pasta
   da temporada; `aprovado_pelos_gates` so entra no que passou.
@@ -371,7 +371,7 @@ def _markdown(rel: dict) -> str:
         + " — " + "; ".join(_problemas_curtos(deterministico)
                             or [f"{len(rel['arco_lote'])} roteiros conferidos"]))
     if llm_arco is None:
-        linhas.append("- LLM: — (nao rodou: nenhum episodio aceito)")
+        linhas.append("- LLM: — (nao rodou: lote vazio)")
     else:
         nota = _nota(llm_arco, "coerencia_arco")
         motivo = ""
@@ -517,9 +517,9 @@ def julgar_temporada(de: int, ate: int, pastas: list[str], plano_caminho: str,
     except Exception as exc:
         arco_det = _erro(exc)
     arco_llm = None
-    if aceitos:
+    if arco_lote:
         try:
-            arco_llm = juizes_llm.julgar_arco(aceitos, canon=canon_texto)
+            arco_llm = juizes_llm.julgar_arco(arco_lote, canon=canon_texto)
         except Exception as exc:
             arco_llm = _erro(exc)
 
