@@ -802,7 +802,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         try:
             resumo_visual["imagens"] = _julgar_visual(
                 _pares_visuais(imagens),
-                regenerar=None if dry_run else _regenerar_imagem)
+                regenerar=None)  # OIT-39: shadow, so registra; nao regera imagem
         except Exception as erro:  # juiz nunca derruba a geracao
             print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
 

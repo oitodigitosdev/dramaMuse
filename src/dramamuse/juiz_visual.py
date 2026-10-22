@@ -28,6 +28,7 @@ import base64
 import io
 import os
 import re
+import uuid
 
 from PIL import Image
 
@@ -39,8 +40,11 @@ LADO_MAXIMO = 768
 QUALIDADE_JPEG = 85
 
 # Limiares nomeados: o teste aponta o numero medido, nao um literal solto.
-ANATOMY_MIN = 0.7
-GARBLED_MAX = 0.3
+# OIT-39: calibrado nas 14 imagens limpas do E16 (22/10, apos o fix da ref):
+# anatomy_ok 0.12-0.97 (cenas escuras puxam pra baixo), garbled_text 0.06-0.69.
+# Corte logo abaixo/acima da faixa limpa; juiz esta em shadow (so registra).
+ANATOMY_MIN = 0.1
+GARBLED_MAX = 0.8
 TEXT_LEGIBLE_MIN = 0.8
 BROKEN_MAX = 0.3
 GENERIC_MAX = 0.5
@@ -63,15 +67,15 @@ def _perguntas() -> dict:
         "anatomy_ok": {
             "type": "noul",
             "instructions": (
-                "The human anatomy in this image is correct: hands with five "
-                "fingers, one face per person, limbs attached and proportional"),
-            "criteria": {"true": "clean anatomy",
+                "The image in `frame` has no anatomy defects: any people or "
+                "animals shown have correct hands, faces and limbs"),
+            "criteria": {"true": "no people shown, or anatomy is clean",
                          "false": "extra or missing fingers, distorted face or limbs"},
         },
         "garbled_text": {
             "type": "noul",
             "instructions": (
-                "Any text visible in this image is garbled, misspelled or "
+                "Any text visible in `frame` is garbled, misspelled or "
                 "impossible to read as real words"),
             "criteria": {"true": "text is mangled",
                          "false": "no text or text is clean"},
@@ -79,13 +83,13 @@ def _perguntas() -> dict:
         "text_legible": {
             "type": "noul",
             "instructions": (
-                "The text drawn on this cover is legible at thumbnail size: "
+                "The text drawn on the cover in `frame` is legible at thumbnail size: "
                 "correct spelling, no letters cut off"),
             "criteria": {"true": "legible", "false": "illegible or missing"},
         },
         "ai_slop": {
             "type": "choice",
-            "instructions": "How does this frame read visually?",
+            "instructions": "How does the image in `frame` read visually?",
             "criteria": {
                 "crafted": "looks like a deliberate, crafted photograph or frame",
                 "generic": "generic AI image, stock look, no specific choice",
@@ -95,7 +99,7 @@ def _perguntas() -> dict:
         "title_box": {
             "type": "box",
             "instructions": (
-                "Bounding box of the title text block drawn on this cover, if any"),
+                "Bounding box of the title text block drawn on the cover in `frame`, if any"),
         },
     }
 
@@ -238,12 +242,17 @@ def julgar_arquivo(caminho, *, capa: bool = False, postar=None) -> dict:
         return {"ok": True, "pulado": True, "motivo": "sem TYPESAFE_API_KEY",
                 "notas": _notas_vazias(), "problemas": [], "arquivo": arquivo}
 
+    ref = f"img-{uuid.uuid4()}"
     try:
         corpo = {
-            "state": {REF_FRAME: arquivo},
+            # OIT-39: a ref do asset tem de aparecer como VALOR no state (chave
+            # de objeto nao e trocada pela imagem). Antes o state levava o nome
+            # do arquivo e so o ai_slop via a imagem (por "frame" no texto dele),
+            # entao anatomy/garbled saiam chapados em ~0.33/0.4.
+            "state": {REF_FRAME: ref, "arquivo": arquivo},
             "model": os.getenv("TYPESAFE_MODELO_VISUAL", MODELO_PADRAO),
-            "assets": {REF_FRAME: {"type": "image", "format": "jpg",
-                                   "data_base64": _jpeg_base64(caminho)}},
+            "assets": {ref: {"type": "image", "format": "jpg",
+                             "data_base64": _jpeg_base64(caminho)}},
             "questions": _perguntas(),
         }
         resposta = _pedir(corpo, postar=postar)
