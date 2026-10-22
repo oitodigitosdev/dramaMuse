@@ -516,7 +516,7 @@ def reescrever_guiado(roteiro: dict, problemas: list[str], *,
     if not _cenas_com_fala(resposta):
         return original
 
-    novo = dict(resposta)
+    novo = dict(resposta or {})
     for campo in ("id", "episodio", "escolhas_criativas"):
         if not novo.get(campo) and original.get(campo) is not None:
             novo[campo] = original[campo]
