@@ -1,9 +1,18 @@
-"""Roteiro + cenas via DeepSeek V4.1 no provider Command Code (OpenAI-compatible), por perfil.
+"""Roteiro + cenas via DeepSeek V4.1 (OpenAI-compatible), por perfil.
+
+Cadeia de providers do roteiro, nesta ordem: OpenCode Go (primario, quando
+OPENCODE_GO_API_KEY existe) e Command Code (fallback, COMMANDCODE_API_KEY,
+COMMAND_CODE_API_KEY ou ~/.commandcode/auth.json). `DRAMAMUSE_LLM_BASE` ou
+`DRAMAMUSE_LLM_MODEL` setado vira UM provider "override", sem fallback: o OpenCode Go e
+detectado pela base conter "opencode.ai". Troca de provider na hora em 401/402 e em 400
+de credito/billing; falha transitoria (timeout/429/5xx) gasta as 3 tentativas no provider
+atual e so entao cai no proximo.
 
 O perfil PT usa o SYSTEM/prompt de sempre; o en_folclore tem SYSTEM/prompt proprios em
 ingles (M3 da spec), com JSON de 2 imagens por cena e PROIBIDOS EN. Com dry_run=True usa
 um roteiro modelo deterministico, para o pipeline ser testavel offline; fora do dry-run
-a falta da credencial do provider (COMMANDCODE_API_KEY ou ~/.commandcode/auth.json) aborta.
+a falta das duas credenciais aborta. O job das 20:30 nao carrega /root/.hermes/.env
+sozinho: quem instala exporta OPENCODE_GO_API_KEY sem ecoar o valor.
 """
 from __future__ import annotations
 
@@ -12,6 +21,7 @@ import os
 import re
 import time
 import unicodedata
+import uuid
 from pathlib import Path
 from typing import Callable, NamedTuple
 
@@ -24,6 +34,19 @@ EFFORTS_LLM = ("off", "low", "high", "max")
 EFFORT_LLM_PADRAO = "max"
 BASE_LLM_PADRAO = "https://api.commandcode.ai/provider/v1"
 MODELO_LLM_PADRAO = "deepseek/deepseek-v4.1-flash"
+# OpenCode Go: primario. O gateway exige o header x-opencode-session (400 MissingSessionID).
+BASE_LLM_OC_GO = "https://opencode.ai/inference/go/openai/v1"
+MODELO_LLM_OC_GO = "deepseek-v4.1-flash"
+PROVEDOR_OC_GO = "opencode-go"
+PROVEDOR_COMMANDCODE = "commandcode"
+PROVEDOR_OVERRIDE = "override"
+USER_AGENT_LLM = "dramamuse/1.0"
+# Corpo de 400 que indica credito/billing: troca de provider sem gastar retentativa.
+MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
+                      "payment", "quota")
+SEM_CHAVE = ("OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
+             "exige a credencial de um provider (env OPENCODE_GO_API_KEY, "
+             "COMMANDCODE_API_KEY ou COMMAND_CODE_API_KEY, ou ~/.commandcode/auth.json)")
 MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
 TIMEOUT_LLM_S = 600
 # Retentativa HTTP so de falha transitoria; nao consome reescrita de qualidade.
@@ -52,7 +75,8 @@ def _transitorio(erro: BaseException) -> bool:
     return False
 
 
-def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
+def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict],
+                      sessao: str | None = None) -> str:
     """`_chamar_llm` ate 3 vezes, so em falha transitoria, com backoff 1s/2s."""
     from .custo import OrcamentoEsgotado
     from .utils import redigir
@@ -60,7 +84,8 @@ def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
     for tentativa in range(1, MAX_TENTATIVAS_HTTP + 1):
         try:
             return _chamar_llm(cfg.base, cfg.model, cfg.chave, mensagens,
-                               effort=cfg.effort, max_tokens=cfg.max_tokens)
+                               effort=cfg.effort, max_tokens=cfg.max_tokens,
+                               sessao=sessao)
         except OrcamentoEsgotado:
             raise
         except Exception as erro:
@@ -76,6 +101,60 @@ def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
                           f"({type(erro).__name__}), backoff {espera}s"), flush=True)
             _dormir(espera)
     raise TransitorioEsgotado("LLM sem resposta")  # inalcancavel
+
+
+def _corpo_do_erro(erro: BaseException) -> str:
+    """Corpo da resposta HTTP do erro, quando houver; vazio se nao der para ler."""
+    resposta = getattr(erro, "response", None)
+    try:
+        return str(getattr(resposta, "text", "") or "")
+    except Exception:  # corpo nao lido/resposta falsa de teste: sem corpo
+        return ""
+
+
+def _fallback_imediato(erro: BaseException) -> bool:
+    """401/402 e 400 de credito/billing trocam de provider na hora, sem retentar.
+
+    400 que nao e billing (ex.: MissingSessionID do OpenCode Go) e bug nosso: estoura.
+    """
+    status = _status_http(erro)
+    if status in (401, 402):
+        return True
+    if status != 400:
+        return False
+    corpo = _corpo_do_erro(erro).lower()
+    return any(marcador in corpo for marcador in MARCADORES_BILLING)
+
+
+def completar(mensagens: list[dict], *, sessao: str | None = None) -> str:
+    """Pede o roteiro na cadeia de providers e devolve o content do primeiro que responder.
+
+    `sessao` e o id estavel (uuid) da execucao: vai no header x-opencode-session do
+    OpenCode Go e se repete nas reescritas. Sem `sessao`, cada chamada tem o seu.
+    """
+    from .utils import redigir
+
+    cadeia = _cadeia_llm()
+    if not cadeia:
+        raise RuntimeError(SEM_CHAVE)
+    sessao = sessao or str(uuid.uuid4())
+    for indice, cfg in enumerate(cadeia):
+        proximo = cadeia[indice + 1] if indice + 1 < len(cadeia) else None
+        try:
+            texto = _chamar_com_retry(cfg, mensagens, sessao=sessao)
+        except TransitorioEsgotado:
+            if proximo is None:
+                raise
+            print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"), flush=True)
+            continue
+        except Exception as erro:
+            if proximo is None or not _fallback_imediato(erro):
+                raise
+            print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"), flush=True)
+            continue
+        print(f"LLM provider {cfg.nome}", flush=True)
+        return texto
+    raise RuntimeError("LLM sem provider")  # inalcancavel
 
 
 def _id_episodio(tema: str) -> str:
@@ -560,9 +639,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         return dados
     cfg = _config_llm()
     if not cfg.chave:
-        raise RuntimeError(
-            "COMMANDCODE_API_KEY ausente: sem --dry-run o roteiro exige a credencial do "
-            "Command Code (env COMMANDCODE_API_KEY ou ~/.commandcode/auth.json)")
+        raise RuntimeError(SEM_CHAVE)
+    sessao = str(uuid.uuid4())  # id estavel da execucao: vale nas reescritas
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
         sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct, continuidade)
     else:
@@ -576,9 +654,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     from .utils import redigir
 
     def _pedir(mensagens: list[dict]) -> str:
-        """Chamada HTTP com retry transitorio; falha permanente vira alerta local."""
+        """Chamada na cadeia de providers (retry transitorio); falha vira alerta local."""
         try:
-            return _chamar_com_retry(cfg, mensagens)
+            return completar(mensagens, sessao=sessao)
         except TransitorioEsgotado as erro:
             _registrar_alerta(_id_episodio(tema), "transiente_esgotado", str(erro))
             raise
@@ -625,6 +703,7 @@ class ConfigLLM(NamedTuple):
     chave: str
     effort: str
     max_tokens: int
+    nome: str  # nome do provider, so para log ("opencode-go"/"commandcode"/"override")
 
 
 def _chave_do_arquivo() -> str:
@@ -640,6 +719,7 @@ def _chave_do_arquivo() -> str:
 
 
 def _chave_llm() -> str:
+    """Chave do Command Code (env ou auth.json). Nao mistura a do OpenCode Go."""
     from .utils import sem_bearer
 
     return sem_bearer(os.getenv("COMMANDCODE_API_KEY", "")
@@ -647,8 +727,19 @@ def _chave_llm() -> str:
                       or _chave_do_arquivo())
 
 
-def _config_llm() -> ConfigLLM:
-    """Provider, modelo, credencial, effort e teto de tokens do ambiente."""
+def _chave_opencode_go() -> str:
+    """Chave do OpenCode Go (OPENCODE_GO_API_KEY), sem o prefixo Bearer."""
+    from .utils import sem_bearer
+
+    return sem_bearer(os.getenv("OPENCODE_GO_API_KEY", ""))
+
+
+def tem_chave_roteiro() -> bool:
+    """Existe credencial de algum provider do roteiro (OpenCode Go ou Command Code)?"""
+    return bool(_chave_opencode_go() or _chave_llm())
+
+
+def _effort_e_tokens() -> tuple[str, int]:
     effort = os.getenv("DRAMAMUSE_LLM_EFFORT", EFFORT_LLM_PADRAO)
     if effort not in EFFORTS_LLM:
         raise RuntimeError(f"DRAMAMUSE_LLM_EFFORT invalido: {effort!r} "
@@ -657,22 +748,65 @@ def _config_llm() -> ConfigLLM:
         max_tokens = int(os.getenv("DRAMAMUSE_LLM_MAX_TOKENS", str(MAX_TOKENS_LLM_PADRAO)))
     except ValueError:
         raise RuntimeError("DRAMAMUSE_LLM_MAX_TOKENS exige inteiro") from None
-    return ConfigLLM(
-        base=os.getenv("DRAMAMUSE_LLM_BASE", BASE_LLM_PADRAO).rstrip("/"),
-        model=os.getenv("DRAMAMUSE_LLM_MODEL", MODELO_LLM_PADRAO),
-        chave=_chave_llm(),
-        effort=effort,
-        max_tokens=max_tokens,
-    )
+    return effort, max_tokens
+
+
+def _cadeia_llm() -> list[ConfigLLM]:
+    """Providers na ordem de uso; override explicito e um so, sem fallback.
+
+    Sem override: OpenCode Go (se OPENCODE_GO_API_KEY existe) e depois Command Code
+    (se a chave dele existe). Com DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL setado:
+    um provider "override" com a base/modelo informados e a chave do provider que a
+    base aponta (opencode.ai -> OpenCode Go; o resto -> Command Code, com a outra
+    chave como reserva).
+    """
+    effort, max_tokens = _effort_e_tokens()
+    base_env = os.getenv("DRAMAMUSE_LLM_BASE")
+    model_env = os.getenv("DRAMAMUSE_LLM_MODEL")
+    oc, cc = _chave_opencode_go(), _chave_llm()
+    if base_env or model_env:
+        base = (base_env or BASE_LLM_PADRAO).rstrip("/")
+        chave = (oc or cc) if "opencode.ai" in base else (cc or oc)
+        return [ConfigLLM(base=base, model=model_env or MODELO_LLM_PADRAO, chave=chave,
+                          effort=effort, max_tokens=max_tokens, nome=PROVEDOR_OVERRIDE)]
+    cadeia = []
+    if oc:
+        cadeia.append(ConfigLLM(base=BASE_LLM_OC_GO, model=MODELO_LLM_OC_GO, chave=oc,
+                                effort=effort, max_tokens=max_tokens,
+                                nome=PROVEDOR_OC_GO))
+    if cc:
+        cadeia.append(ConfigLLM(base=BASE_LLM_PADRAO, model=MODELO_LLM_PADRAO, chave=cc,
+                                effort=effort, max_tokens=max_tokens,
+                                nome=PROVEDOR_COMMANDCODE))
+    return cadeia
+
+
+def _config_llm() -> ConfigLLM:
+    """Provider primario (o primeiro da cadeia), modelo, credencial, effort e tokens.
+
+    Sem nenhuma chave devolve o Command Code com chave vazia; `gerar_roteiro` recusa.
+    """
+    cadeia = _cadeia_llm()
+    if cadeia:
+        return cadeia[0]
+    effort, max_tokens = _effort_e_tokens()
+    return ConfigLLM(base=BASE_LLM_PADRAO, model=MODELO_LLM_PADRAO, chave="",
+                     effort=effort, max_tokens=max_tokens, nome=PROVEDOR_COMMANDCODE)
 
 
 def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
                 effort: str = EFFORT_LLM_PADRAO,
-                max_tokens: int = MAX_TOKENS_LLM_PADRAO) -> str:
+                max_tokens: int = MAX_TOKENS_LLM_PADRAO,
+                sessao: str | None = None) -> str:
     from .utils import executar_http, verificar_http
+    headers = {"Authorization": f"Bearer {chave}", "User-Agent": USER_AGENT_LLM}
+    if "opencode.ai" in base:
+        # O gateway do OpenCode Go recusa a chamada sem sessao (400 MissingSessionID);
+        # chamadas avulsas (sem `sessao`) ganham um uuid proprio.
+        headers["x-opencode-session"] = sessao or str(uuid.uuid4())
     r = executar_http(requests.post,
         f"{base}/chat/completions",
-        headers={"Authorization": f"Bearer {chave}"},
+        headers=headers,
         json={
             "model": model,
             "messages": mensagens,

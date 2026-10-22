@@ -125,6 +125,7 @@ def test_config_llm_usa_os_padroes_do_deepseek(monkeypatch):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
                  "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(nome, raising=False)
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     cfg = llm._config_llm()
     assert cfg.base == "https://api.commandcode.ai/provider/v1"
@@ -132,6 +133,7 @@ def test_config_llm_usa_os_padroes_do_deepseek(monkeypatch):
     assert cfg.effort == "max"
     assert cfg.max_tokens == 32000
     assert cfg.chave == "fake"
+    assert cfg.nome == "commandcode"
 
 
 def test_config_llm_le_o_ambiente(monkeypatch):
@@ -139,6 +141,7 @@ def test_config_llm_le_o_ambiente(monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_LLM_MODEL", "modelo-x")
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", "low")
     monkeypatch.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "999")
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
     monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
     monkeypatch.setenv("COMMAND_CODE_API_KEY", "Bearer fake-2")
     cfg = llm._config_llm()
@@ -147,6 +150,7 @@ def test_config_llm_le_o_ambiente(monkeypatch):
     assert cfg.effort == "low"
     assert cfg.max_tokens == 999
     assert cfg.chave == "fake-2"
+    assert cfg.nome == "override"
 
 
 @pytest.mark.parametrize("valor", ["off", "low", "high", "max"])

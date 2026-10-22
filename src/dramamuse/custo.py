@@ -34,7 +34,7 @@ def limite_requests() -> int:
 
 
 def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamento: bool = False) -> None:
-    from .llm import _chave_llm
+    from .llm import tem_chave_roteiro
     from .utils import sem_bearer
     limite_requests()
     timeout = float(os.getenv("DRAMAMUSE_RENDER_TIMEOUT_S", "1200"))
@@ -45,8 +45,9 @@ def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamen
     necessarios = ("MINIMAX_API_KEY",) if cache_julgamento else ("MINIMAX_API_KEY", "TYPESAFE_API_KEY")
     ausentes = [nome for nome in necessarios
                 if not sem_bearer(os.getenv(nome, ""))]
-    if not cache_roteiro and not _chave_llm():
-        ausentes.append("COMMANDCODE_API_KEY")
+    if not cache_roteiro and not tem_chave_roteiro():
+        # qualquer um dos dois providers do roteiro basta (OpenCode Go ou Command Code)
+        ausentes += ["COMMANDCODE_API_KEY", "OPENCODE_GO_API_KEY"]
     if ausentes:
         raise RuntimeError("Preflight: " + ", ".join(nome + " ausente" for nome in ausentes))
 

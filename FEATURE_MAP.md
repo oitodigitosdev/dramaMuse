@@ -23,7 +23,45 @@ avulsa nao existe mais) e roda em ordem:
 
 Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (só pipeline interno PT; o EN recusa), `--musica <mp3>`, `--voz`, `--limite N`
-(ignorado na geração EN, que sempre gera um capítulo).
+(ignorado na geração EN, que sempre gera um capítulo), `--escrever-temporada
+--dry-run --de N --ate N --saida DIR` (fábrica de roteiro, passo 1: escreve o
+lote e roda os gates, sem LLM, imagem ou publicação) e `--amostra-frame0 DIR`
+(clip de ~1 s com a capa queimada no frame 0).
+
+## Fábrica de roteiro (passo 1, antes do render)
+
+O roteiro é o **passo 1** da temporada: o lote inteiro (o tamanho vem da config; S01
+= 30) é escrito e aprovado por gates determinísticos **antes** de qualquer TTS,
+imagem ou render. Nada aqui chama LLM de rede, gerador de imagem, Cloudinary ou
+Buffer.
+
+| Etapa | Arquivos | Artefatos | Como conferir |
+|---|---|---|---|
+| Roteiros autorados (EN, 1ª pessoa, 7 cenas, 106–157 palavras, 2 imagens/cena, sem molde de frases) | `fabrica_roteiros.py`; `fabrica._escrever_episodio` só empacota | `roteiros/s01eNN.json` e `.md` (`## Roteiro dos gates`) | `--escrever-temporada --dry-run` |
+| Juiz por episódio (gancho 3 s, reviravolta, open loop, métricas, sensação humana, narrativa, PROIBIDOS EN) | `juizes.py` (`julgar_episodio`) | `notas-gates.md` | tabela com PASS/FALHA por coluna |
+| Ligação entre episódios | `juizes.julgar_ligacao` | idem (`ligacao`) | a 1ª fala de E(n+1) retoma `gancho_proximo` de E(n) |
+| Arco contra `docs/canal-en/S01.json` | `juizes.julgar_arco`, `RevisorLocal` | `arco.md` (`revisor: local`) | criatura/estrutura/local por `n`, janelas 2/3/5, fecho só no E30 |
+| Anti fábrica-robô | `originalidade.checar_lote` (8-gramas), `originalidade.qa_imagem` | `notas-gates.md` | 8-grama com conteúdo repetido reprova; mãos/rostos = `NOT_MEASURED` |
+| Anti molde (desfecho/esqueleto) | `juizes.desfecho_repetido`, `juizes.esqueleto_repetido` | colunas `desfecho`/`esqueleto` em `notas-gates.md` | ≤2 reviravoltas de identidade (voz do narrador só no E30); mesma frase normalizada em 3+ episódios reprova |
+| Reescrita limitada | `fabrica._corrigir` | `alertas/slack-s01eNN.json` na 3ª falha | 3 tentativas (2 reescritas locais); falha não avança e não é engolida |
+
+Decisões travadas: **E11–E15** (no ar) são conjunto congelado — a fábrica recusa
+escrever, regerar e republicar; **E16** fica `congelado_decidir` (o Jarvis marcou
+decidir, não se inventa roteiro por cima); qualquer id com classe `no_ar` ou
+`agendado` também é recusado.
+
+A seção `## Roteiro dos gates` é lida por `fabrica.roteiro_dos_gates` e **ignorada**
+por `temporada.roteiro_aprovado` (o título não começa com "roteiro en"): roteiro
+aprovado pelos gates não é aprovação do Jarvis. Publicação continua no caminho de
+sempre (`publicar.py`, `--publicar`, `verificacao.json`).
+
+Cada episódio tem falas autoradas em `fabrica_roteiros.py` (nada de molde com o nome
+trocado): a primeira tentativa já passa nos gates, `_corrigir` só encurta frase longa ou
+corta excesso de palavras e nunca recria template.
+
+Anexar a seção num arquivo de episódio (`fabrica.anexar_secao_gates`) só acrescenta
+no fim: a linha `Status:` fica byte-idêntica.
+
 
 ## Publicação
 
@@ -162,6 +200,20 @@ Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e co
 `/root/hermes-work/dramamuse-job-2030-en.sh`. Não lê `temas.txt`.
 
 Conferir: `tail out/job.log` e o `verificacao.json` do episódio do dia.
+
+## Job das 18:00 (proposta no repo, NÃO instalado)
+
+`scripts/dramamuse-job-1800-en.sh` não é cron e não deve ser instalado sem
+autorização separada: não mexe em agendador, não renderiza, não publica e não chama
+MiniMax/Cloudinary/Buffer. Ele só **busca** o roteiro já aprovado pelos gates na
+pasta da temporada (`## Roteiro dos gates`), copia com `aprovado_jarvis: false` e
+`aprovado_pelos_gates: true`, grava `plano-imagens.json` (2 prompts por cena, sem
+gerar imagem) e a capa local (`capa.jpg`, Pillow) via
+`fabrica.buscar_e_planejar`. Não cria `publicacao.json` e recusa destino em
+`/projetos` e `/root/dramaMuse`. O render continua sendo o job das 20:30.
+
+Conferir: rodar o script com `DRAMAMUSE_PLANO_DIR` num diretório de trabalho e ver
+`roteiro.json`, `plano-imagens.json` e `capa.jpg`.
 
 ## Preview na tailnet
 

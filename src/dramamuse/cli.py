@@ -22,6 +22,94 @@ FILA_REMOVIDA = (
     "forma legada removida: a fila temas.txt acabou e o app so gera o proximo "
     "capitulo (en_folclore, um video por dia)."
 )
+FABRICA_SEM_REDE = (
+    "a fabrica de roteiro em rede nao esta liberada: use --escrever-temporada "
+    "com --dry-run (escritor local + gates, sem LLM e sem imagem)."
+)
+
+
+def _escrever_temporada(args) -> None:
+    """Escreve o lote da temporada em dry-run e grava os artefatos do passo 1."""
+    import json
+
+    from . import fabrica
+
+    if not args.dry_run:
+        raise SystemExit(FABRICA_SEM_REDE)
+    destino = args.saida or os.path.join(args.out, "temporada")
+    rel = fabrica.escrever_lote(plano=None, de=args.de, ate=args.ate, dry_run=True,
+                                diretorio_alertas=destino)
+    pasta_roteiros = os.path.join(destino, "roteiros")
+    os.makedirs(pasta_roteiros, exist_ok=True)
+    linhas = ["| episodio | gancho | reviravolta | loop | ligacao | originalidade "
+              "| desfecho | esqueleto | ok |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for episodio in rel["episodios"]:
+        roteiro = episodio.get("roteiro")
+        if roteiro:
+            base = os.path.join(pasta_roteiros, episodio["id"])
+            with open(base + ".json", "w", encoding="utf-8") as f:
+                json.dump(roteiro, f, ensure_ascii=False, indent=2)
+            with open(base + ".md", "w", encoding="utf-8") as f:
+                f.write(f"# {roteiro['id'].upper()} — {roteiro.get('titulo', '')}\n\n")
+                f.write(fabrica.anexar_secao_gates("", roteiro))
+        colunas = episodio.get("colunas") or {}
+        marca = lambda ok: "PASS" if ok else "FALHA"
+        linhas.append(
+            f"| {episodio['id']} | {marca(colunas.get('gancho'))} | "
+            f"{marca(colunas.get('reviravolta'))} | {marca(colunas.get('loop'))} | "
+            f"{marca(colunas.get('ligacao'))} | {marca(colunas.get('originalidade'))} | "
+            f"{marca(colunas.get('desfecho'))} | {marca(colunas.get('esqueleto'))} | "
+            f"{marca(episodio.get('ok'))} |")
+    linhas += ["", f"Revisor: {rel['revisor']} (deterministico, sem LLM).",
+               f"Continuidade do E16: {rel['continuidade_e16']} "
+               f"({rel['continuidade_detalhe']}).",
+               "Publicacao: nao. Este passo so escreve roteiro.",
+               f"Alertas: {len(rel['alertas'])}."]
+    with open(os.path.join(destino, "notas-gates.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(linhas) + "\n")
+    arco = rel["arco"]
+    with open(os.path.join(destino, "arco.md"), "w", encoding="utf-8") as f:
+        f.write(f"# Arco S01 (revisor local)\n\n{arco['resumo']}\n\n")
+        for nota in arco.get("notas") or []:
+            f.write(f"- {nota['nome']}: {'ok' if nota['ok'] else 'FALHA'} — {nota['detalhe']}\n")
+        if arco.get("problemas"):
+            f.write("\n## Problemas\n\n" + "\n".join(f"- {p}" for p in arco["problemas"]) + "\n")
+    print(f"roteiros: {pasta_roteiros}")
+    print(f"notas: {os.path.join(destino, 'notas-gates.md')}")
+    print(f"arco: {os.path.join(destino, 'arco.md')} (revisor {rel['revisor']})")
+    print(f"episodios ok: {sum(1 for e in rel['episodios'] if e['ok'])}"
+          f"/{len(rel['episodios'])}")
+    if not rel["ok"]:
+        for episodio in rel["episodios"]:
+            for problema in episodio["problemas"]:
+                print(f"FALHA {episodio['id']}: {problema}")
+        raise SystemExit(1)
+
+
+def _amostra_frame0(destino: str) -> None:
+    """Amostra local (~1 s) com a capa queimada no frame 0; sem upload."""
+    import subprocess
+
+    from . import capa
+
+    os.makedirs(destino, exist_ok=True)
+    clip = os.path.join(destino, "amostra.mp4")
+    subprocess.run(["ffmpeg", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "color=c=0x101014:s=1080x1920:d=1:r=30",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-t", "1", "-shortest", "-c:v", "libx264", "-preset", "veryfast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", clip],
+                   check=True)
+    capa_jpg = capa.capa_do_gancho(os.path.join(destino, "capa.jpg"),
+                                   "NEVER LOOK AT ITS FACE", episodio=17)
+    queimado = clip + ".burn.mp4"
+    capa.queimar_no_frame0(clip, capa_jpg, queimado)
+    os.replace(queimado, clip)
+    frame = capa.extrair_frame0(clip, os.path.join(destino, "frame0.png"))
+    print(clip)
+    print(capa_jpg)
+    print(frame)
 
 
 def _publicar_ja_verificado(args) -> None:
@@ -88,7 +176,24 @@ def main() -> None:
     ap.add_argument("--verificar", default=None, metavar="PASTA",
                     help="so confere o episodio contra o contrato (verificacao.json + prova.jpg) e sai; "
                          "codigo 1 se reprovar")
+    ap.add_argument("--escrever-temporada", action="store_true",
+                    help="passo 1 da fabrica: escreve o lote de roteiros e roda os gates "
+                         "(exige --dry-run; sem LLM, sem imagem, sem publicar)")
+    ap.add_argument("--de", type=int, default=17, metavar="N",
+                    help="com --escrever-temporada, primeiro episodio (padrao 17; E16 e decidir)")
+    ap.add_argument("--ate", type=int, default=30, metavar="N",
+                    help="com --escrever-temporada, ultimo episodio (padrao 30)")
+    ap.add_argument("--saida", default=None, metavar="DIR",
+                    help="com --escrever-temporada, diretorio dos roteiros (padrao OUT/temporada)")
+    ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
+                    help="gera um clip de ~1 s com a capa queimada no frame 0 e extrai frame0.png")
     args = ap.parse_args()
+    if args.amostra_frame0:
+        _amostra_frame0(args.amostra_frame0)
+        return
+    if args.escrever_temporada:
+        _escrever_temporada(args)
+        return
     if args.abastecer_temas is not None:
         raise SystemExit(ABASTECER_REMOVIDO)
     if args.verificar:

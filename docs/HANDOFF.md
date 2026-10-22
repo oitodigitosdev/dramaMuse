@@ -54,6 +54,37 @@ continuar lendo `prep.anterior.texto`. Contrato, `--verificar` reprovado e recus
 retentam e não publicam; a reescrita de qualidade (Jev, abertura, coesão, duração
 estimada) continua.
 
+### Fábrica de roteiro (processo desde 2026-10-20)
+
+O roteiro passou a ser o **passo 1** da fábrica, com o render como passo 2. A
+temporada inteira (o tamanho vem da config; S01 = 30) é escrita e aprovada por
+gates determinísticos **antes** de qualquer TTS, imagem ou render:
+
+- `juizes.py`: juiz por episódio (gancho 3 s via `abertura.checar_abertura`,
+  reviravolta, open loop, 106–157 palavras, 6–8 cenas, loop fim→início,
+  frases-robô proibidas, desvio de tamanho de frase, PROIBIDOS EN), ligação entre
+  episódios (`julgar_ligacao`) e arco contra `docs/canal-en/S01.json`
+  (`julgar_arco`, com `RevisorLocal`; `RevisorLLM` só levanta `RecusaRede`).
+- `originalidade.py`: 8-gramas com conteúdo repetidos entre episódios e QA de
+  imagem mensurável (mãos/rostos ficam `NOT_MEASURED` sem modelo de visão).
+- `fabrica_roteiros.py`: falas autoradas episódio por episódio (E17–E30), sem molde;
+  `fabrica.py` empacota, roda os juízes de lote (`desfecho_repetido`/`esqueleto_repetido`),
+  faz a reescrita limitada (3 tentativas), grava o alerta Slack em dry-run
+  (`alerta_slack.py`, `enviar` só com `permitir_envio=True`) e tem `buscar_e_planejar`
+  (job das 18:00).
+- CLI: `--escrever-temporada --dry-run --de N --ate N --saida DIR` grava
+  `roteiros/`, `notas-gates.md` e `arco.md`; `--amostra-frame0 DIR` gera um clip de
+  ~1 s com a capa queimada no frame 0 e extrai `frame0.png`.
+
+Decisões travadas: E11–E15 são conjunto congelado (não se escreve, regera nem
+republica); E16 fica `congelado_decidir`; classe `no_ar`/`agendado` é recusada. O
+roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e é
+**ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
+aprovação do Jarvis, e publicar continua manual (`--publicar` +
+`verificacao.json`). A capa no frame 0 é opt-in por função explícita
+(`capa.queimar_no_frame0`) até o Jarvis autorizar o wrapper vivo; o job das 18:00
+está no repo e **não** está instalado.
+
 ## Histórico
 
 O histórico (migração de produção de setembro/2026, decisões do canal EN, incidentes e
