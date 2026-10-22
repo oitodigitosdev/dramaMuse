@@ -884,11 +884,24 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         resumo_visual["capa"] = {"ok": False, "pulado": False,
                                  "problemas": [f"aviso {type(erro).__name__}"]}
     if resumo_visual:
-        manifesto["juiz_visual"] = resumo_visual
-        with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
-            json.dump(manifesto, f, ensure_ascii=False, indent=2)
+        gravar_juiz_visual(pasta, resumo_visual)
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
+
+
+def gravar_juiz_visual(pasta: str, resumo_visual: dict) -> dict:
+    """Rele manifesto.json do disco antes de gravar juiz_visual (OIT-37).
+
+    A cartela_final grava cartela_final_s direto no arquivo; a copia em memoria
+    da pipeline fica velha, e regrava-la apagava esse campo.
+    """
+    caminho = os.path.join(pasta, "manifesto.json")
+    with open(caminho, encoding="utf-8") as f:
+        manifesto = json.load(f)
+    manifesto["juiz_visual"] = resumo_visual
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(manifesto, f, ensure_ascii=False, indent=2)
+    return manifesto
 
 
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
