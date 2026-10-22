@@ -146,6 +146,10 @@ esac
 
 if [ "${DRAMAMUSE_EN_DRY:-}" = "1" ]; then
     echo "$(date -Is) dry-run: sem geracao, sem imagem, sem TTS, sem Buffer"
+    # OIT-28: gate da capa em shadow sobre uma pasta ja gerada (prova; nunca reprova)
+    if [ -n "${DRAMAMUSE_GATE_CAPA_PASTA:-}" ]; then
+        timeout 300 "$PY" -m dramamuse.gate_capa "$DRAMAMUSE_GATE_CAPA_PASTA" || true
+    fi
     exit 0
 fi
 
@@ -199,4 +203,7 @@ if [ -e "$PASTA/publicacao.json" ]; then
     echo "$(date -Is) FALHA: $DADOS/$PASTA/publicacao.json existe; este job so gera"
     exit 1
 fi
+# OIT-28: gate da capa/frame0 em SHADOW: so registra em out/gate-capa.jsonl
+# e no job.log; nunca reprova nem muda o exit. Desligar: DRAMAMUSE_GATE_CAPA=0.
+timeout 300 "$PY" -m dramamuse.gate_capa "$PASTA" "$EP" || true
 echo "$(date -Is) episodio EN $EP gerado e verificado em $DADOS/$PASTA/short.mp4; publicacao aguarda pode ir do Jarvis (auditoria PT antes)"
