@@ -96,6 +96,9 @@ def tentativa(monkeypatch):
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
+    # o provider do roteiro e escolhido pela chave presente: sem ela, o OpenCode Go
+    # (primario) nao entra e o teste nao depende da maquina de quem roda.
+    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
     for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
