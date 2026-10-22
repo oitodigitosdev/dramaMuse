@@ -42,34 +42,31 @@ def _palavras(n):
     return " ".join(["noite"] * n)
 
 
-def test_roteiro_curto_volta_com_feedback_e_segunda_resposta_vale(monkeypatch):
+def test_roteiro_curto_falha_na_primeira_resposta_sem_reescrita(monkeypatch):
+    """Contrato fora da faixa nao vira pedido de reescrita: falha permanente, 1 chamada."""
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     curto = json.dumps(_roteiro([_palavras(24)] * 3 + [_palavras(25)]))
     pedidos = []
 
     def falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
-        return curto if len(pedidos) == 1 else json.dumps(_roteiro([_palavras(18)] * 6))
+        return curto
     monkeypatch.setattr(llm, "_chamar_llm", falso)
 
-    dados = llm.gerar_roteiro("tema", dry_run=False)
-
-    assert len(dados["narracao"].split()) == 108
-    assert len(pedidos) == 2
-    assert pedidos[1][:2] == pedidos[0]
-    assert pedidos[1][2] == {"role": "assistant", "content": curto}
-    assert pedidos[1][3] == {"role": "user", "content": (
-        "Voce escreveu 97 palavras e 4 cenas (LLM fora do contrato: cenas: 4 (esperado 5 a 7)). "
-        "Reescreva mantendo a historia com 90-140 palavras "
-        "e 5-7 cenas (cerca de 20 palavras por cena), seguindo todas as regras, "
-        "e responda so o JSON completo.")}
-
-
-def test_tres_roteiros_fora_do_contrato_falham_com_o_ultimo_erro(monkeypatch):
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
-    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: json.dumps(_roteiro([_palavras(10)] * 6)))
-    with pytest.raises(RuntimeError, match=r"falhou 3x: .*palavras: 60 \(esperado 90 a 140\)"):
+    with pytest.raises(RuntimeError, match=r"cenas: 4 \(esperado 5 a 7\)"):
         llm.gerar_roteiro("tema", dry_run=False)
+    assert len(pedidos) == 1
+
+
+def test_roteiro_fora_do_contrato_falha_com_o_erro_medido(monkeypatch):
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    pedidos = []
+    monkeypatch.setattr(
+        llm, "_chamar_llm",
+        lambda *a, **k: pedidos.append(a) or json.dumps(_roteiro([_palavras(10)] * 6)))
+    with pytest.raises(RuntimeError, match=r"palavras: 60 \(esperado 90 a 140\)"):
+        llm.gerar_roteiro("tema", dry_run=False)
+    assert len(pedidos) == 1
 
 
 @pytest.mark.parametrize("fala, prompt, violacao", [
@@ -472,26 +469,22 @@ def test_en_ano_no_folklore_note_reprova(monkeypatch):
         _en_em(nota)
 
 
-def test_en_feedback_de_reescrita_volta_em_ingles(monkeypatch, temporada_en):
+def test_en_contrato_invalido_falha_na_primeira_resposta(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     ruim = json.loads(json.dumps(_bom_roteiro_en()))
     ruim["cenas"] = ruim["cenas"][:4]
-    respostas = [json.dumps(ruim), json.dumps(_bom_roteiro_en())]
     pedidos = []
 
     def falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
-        return respostas[len(pedidos) - 1]
+        return json.dumps(ruim)
 
     monkeypatch.setattr(llm, "_chamar_llm", falso)
-    dados = llm.gerar_roteiro("tema", dry_run=False)
+    with pytest.raises(RuntimeError, match="cenas: 4"):
+        llm.gerar_roteiro("tema", dry_run=False)
 
-    assert len(pedidos) == 2
-    pedido = pedidos[1][3]["content"]
-    assert pedido.startswith("The script had 102 words and 4 scenes")
-    assert "Rewrite it with 106-230 words and 6-8 scenes (about 18 words per scene)" in pedido
-    assert len(dados["cenas"]) == 7
+    assert len(pedidos) == 1
 
 
 def test_en_feedback_duracao_em_ingles():

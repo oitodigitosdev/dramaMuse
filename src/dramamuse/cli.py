@@ -14,6 +14,15 @@ import os
 from .pipeline import rodar_lote
 from .utils import carregar_dotenv
 
+ABASTECER_REMOVIDO = (
+    "forma legada removida: --abastecer-temas nao existe mais; a fila temas.txt "
+    "acabou e o app so gera o proximo capitulo (en_folclore, um video por dia)."
+)
+FILA_REMOVIDA = (
+    "forma legada removida: a fila temas.txt acabou e o app so gera o proximo "
+    "capitulo (en_folclore, um video por dia)."
+)
+
 
 def _publicar_ja_verificado(args) -> None:
     """Publica um episodio pronto. Nao chama rodar_lote."""
@@ -75,23 +84,28 @@ def main() -> None:
     ap.add_argument("--video-url", default=None,
                     help="com --publicar, URL externa recusada; exige hospedagem vinculada aos bytes verificados")
     ap.add_argument("--abastecer-temas", type=int, default=None, metavar="N",
-                    help="forma legada removida: a fila avulsa nao existe mais")
+                    help="forma legada removida: a fila temas.txt nao escolhe episodio")
     ap.add_argument("--verificar", default=None, metavar="PASTA",
                     help="so confere o episodio contra o contrato (verificacao.json + prova.jpg) e sai; "
                          "codigo 1 se reprovar")
     args = ap.parse_args()
     if args.abastecer_temas is not None:
-        raise SystemExit(
-            "forma legada removida: --abastecer-temas nao existe mais; a fila "
-            "temas.txt acabou e o app so gera o proximo capitulo (en_folclore, "
-            "um video por dia)."
-        )
+        raise SystemExit(ABASTECER_REMOVIDO)
     if args.verificar:
         from .verificar import verificar
         rel = verificar(args.verificar)
         for c in rel["checagens"]:
             print(f"{'NOT_MEASURED' if c.get('estado') == 'NOT_MEASURED' else ('ok   ' if c['ok'] else 'FALHA')} {c['nome']}: {c['valor']} (esperado {c['esperado']})")
         print(f"{'APROVADO' if rel['ok'] else 'REPROVADO'}  {rel.get('prova', '')}")
+        if not rel["ok"]:
+            from . import alerta
+            falhas = "; ".join(c["nome"] for c in (rel.get("checagens") or []) if not c["ok"])
+            try:
+                alerta.gravar(args.verificar,
+                              os.path.basename(os.path.normpath(args.verificar)),
+                              "verificacao", falhas or "verificacao reprovada")
+            except OSError as e:
+                print(f"Aviso: alerta local nao gravado ({type(e).__name__})")
         raise SystemExit(0 if rel["ok"] else 1)
     if args.publicar:
         _publicar_ja_verificado(args)
@@ -103,19 +117,31 @@ def main() -> None:
     if perfil is None:
         os.environ["DRAMAMUSE_PERFIL"] = "en_folclore"
     elif perfil == "pt_40s":
-        raise SystemExit(
-            "forma legada removida: a fila temas.txt acabou e o app so gera o "
-            "proximo capitulo (en_folclore, um video por dia)."
-        )
+        raise SystemExit(FILA_REMOVIDA)
+    # Contrato/transitorio esgotado em gerar_roteiro gravam alerta neste diretorio.
+    alerta_anterior = os.environ.get("DRAMAMUSE_ALERTA")
+    os.environ["DRAMAMUSE_ALERTA"] = args.out
     from .temporada import Recusa
     try:
-        rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
-                   dry_run=args.dry_run, limite=args.limite,
-                   reaproveitar=args.reaproveitar)
-    except Recusa as e:
-        # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
-        # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.
-        raise SystemExit(f"FALHA recusa: {e}") from None
+        try:
+            rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
+                       dry_run=args.dry_run, limite=args.limite,
+                       reaproveitar=args.reaproveitar)
+        except Recusa as e:
+            # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
+            # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.
+            from . import alerta
+            try:
+                alerta.gravar(args.out, "temporada", "recusa", str(e))
+            except OSError as exc:
+                print(f"Aviso: alerta local nao gravado ({type(exc).__name__})")
+            raise SystemExit(f"FALHA recusa: {e}") from None
+    finally:
+        # o diretorio de alerta e por execucao: nao vaza para o processo (testes, job)
+        if alerta_anterior is None:
+            os.environ.pop("DRAMAMUSE_ALERTA", None)
+        else:
+            os.environ["DRAMAMUSE_ALERTA"] = alerta_anterior
     print("Concluido.")
 
 

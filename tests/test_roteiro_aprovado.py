@@ -386,7 +386,11 @@ def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, c
         cli.main()
     assert str(exc.value).startswith("FALHA recusa: s01e13: roteiro aprovado nao cabe")
     assert (g.llm, g.jev, g.tts, g.img) == ([], [], [], [])
-    assert not (tmp_path / "out").exists()
+    # a recusa vira alerta local (nada de episodio gerado nem publicacao)
+    alertas = list((tmp_path / "out" / "alertas").glob("*-recusa.json"))
+    assert len(alertas) == 1
+    assert not (tmp_path / "out" / "s01e13").exists()
+    assert not list((tmp_path / "out").rglob("publicacao*.json"))
 
 
 # --- gancho na tela e imagem do frame 0 (gancho A do E13, 2026-10-06) -------------

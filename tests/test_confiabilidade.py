@@ -49,28 +49,34 @@ def test_minimax_e_pixabay_falham_erro_claro(monkeypatch):
 
 
 def test_llm_tenta_de_novo_ate_dar(monkeypatch):
+    import requests
+
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setattr(llm, "_dormir", lambda s: None)
     n = {"i": 0}
 
     def instavel(base, model, chave, mensagens, **k):
         n["i"] += 1
         if n["i"] < 2:
-            raise ValueError("json truncado")
+            raise requests.Timeout("timeout transitorio")
         return _bom_roteiro()
     monkeypatch.setattr(llm, "_chamar_llm", instavel)
     assert llm.gerar_roteiro("tema", dry_run=False)["titulo"] == "t"
     assert n["i"] == 2
 
 
-def test_llm_falha_3x_erro_claro(monkeypatch):
+def test_llm_falha_transitoria_3x_erro_claro(monkeypatch):
+    import requests
+
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setattr(llm, "_dormir", lambda s: None)
     monkeypatch.setattr(llm, "_chamar_llm",
-                        lambda *a, **k: (_ for _ in ()).throw(ValueError("sempre")))
+                        lambda *a, **k: (_ for _ in ()).throw(requests.Timeout("sempre")))
     try:
         llm.gerar_roteiro("x", dry_run=False)
         raise AssertionError("devia levantar")
     except RuntimeError as e:
-        assert "3x" in str(e)
+        assert "3" in str(e)
 
 
 def test_sem_chaves_fora_do_dry_run_aborta(monkeypatch, tmp_path):

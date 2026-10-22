@@ -31,6 +31,29 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 - Spec do canal EN: `docs/spec-ingles-folclore.md` (cópia versionada; planejamento
   histórico, não autorização de execução).
 
+## Geração diária EN (processo desde 2026-10-20)
+
+O próximo capítulo sai da **pasta da temporada**
+(`segundo-cerebro/projetos/canais/arquivo-sombrio/s01`): `README.md` (bíblia),
+`canon.md` (personagens, arcos, estado, gancho final) e o `sNNeNN.md` do episódio
+(status + esboço/roteiro aprovado). `temas.txt` não escolhe episódio; `--abastecer-temas`
+e `DRAMAMUSE_PERFIL=pt_40s` na geração são forma legada e saem na hora com
+`forma legada removida`. Sem `DRAMAMUSE_PERFIL`, a geração usa `en_folclore`. O texto
+exato do contexto enviado ao LLM fica em `continuidade.txt` na pasta do episódio.
+
+Falha de rede do roteiro só retenta se for transitória (timeout, 5xx ou 429), com
+backoff 1s/2s. Contrato fora da faixa, `--verificar` reprovado e recusa da temporada não
+retentam nem publicam: viram alerta JSON local em `alertas/` (`alerta.py`, sem rede).
+
+O portão de coesão falada do seriado (`seriado.checar_coesao`, campos
+`abre_do_anterior`/`fio_que_avanca`/`gancho_proximo`) **já está na main** via #92
+(`f494f03`) e mede `prep.anterior.texto`. Este PR não o reimplementa nem o desliga: só
+acrescenta, no fim de `temporada.contexto()`, o bloco `CHARACTERS AND ARCS (canon.md)`.
+As linhas de HOOK RULES / `gancho_tela` / SERIAL RULES ficam antes, para o portão
+continuar lendo `prep.anterior.texto`. Contrato, `--verificar` reprovado e recusa não
+retentam e não publicam; a reescrita de qualidade (Jev, abertura, coesão, duração
+estimada) continua.
+
 ## Histórico
 
 O histórico (migração de produção de setembro/2026, decisões do canal EN, incidentes e

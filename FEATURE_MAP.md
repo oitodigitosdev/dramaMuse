@@ -99,17 +99,28 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
 `docs/canal-en/S01.json`; `DRAMAMUSE_PLANO_TEMPORADA` aponta outro arquivo), `AIRED SO FAR`
 (resumo compacto de tudo com status `no_ar`/`agendado`/`feito`; `em_andamento` só como
 "do not repeat"; até 1500 caracteres por episódio), `CONTINUITY FACTS` (arquivo do episódio
-anterior), `DRAFT OUTLINE` (arquivo do episódio) e `HOOK RULES (first 5 seconds)`
+anterior), `DRAFT OUTLINE` (arquivo do episódio), `HOOK RULES (first 5 seconds)`
 (`abertura.REGRAS_GANCHO` + o pedido do campo JSON de topo `gancho_tela`: 1a frase
 ≤10 palavras, conflito em 1a pessoa no momento mais intenso, 2a frase com prova estranha
 concreta, lugar/região só depois de ~8 s, frame 0 no objeto/ameaça e texto na tela
-≤6 palavras) e `SERIAL RULES (next chapter of the series)`
+≤6 palavras), `SERIAL RULES (next chapter of the series)`
 (`seriado.REGRAS_SERIADO`: mesmo caminhoneiro/cabine/gravador, primeira fala no
 último gancho falado, exatamente um fio aberto avançado, última fala é o gancho
 do próximo, sem resolver a temporada nem repetir episódio no ar) + o pedido dos
-campos JSON de topo `abre_do_anterior`, `fio_que_avanca` e `gancho_proximo`.
-Plano ou biblia ausentes viram aviso no próprio contexto, sem derrubar
-a geração.
+campos JSON de topo `abre_do_anterior`, `fio_que_avanca` e `gancho_proximo`, e,
+no fim, `CHARACTERS AND ARCS (canon.md)` (o canône da pasta: personagens, arcos,
+estado e gancho final). Plano, biblia ou canône ausentes viram aviso no próprio
+contexto, sem derrubar a geração. O texto exato do pedido fica em
+`continuidade.txt` na pasta do episódio; `roteiro.json` ganha
+`fonte_continuidade: "temporada"` e, se faltar, o `gancho_tela` de até 6 palavras
+do `Gancho final` do canône/anterior.
+
+O próximo episódio EN sai da pasta da temporada (`canon.md` + `sNNeNN.md`);
+`temas.txt` não escolhe episódio, e `--abastecer-temas`/`DRAMAMUSE_PERFIL=pt_40s`
+na geração saem com `forma legada removida`. A chamada HTTP do roteiro retenta só
+falha transitória (timeout, 5xx, 429) com backoff 1s/2s; contrato, `--verificar`
+reprovado e recusa da temporada não retentam e não publicam — viram alerta JSON
+local em `alertas/` (`alerta.py`, sem rede e sem Buffer/Cloudinary).
 
 ## Seriado e formas legadas
 

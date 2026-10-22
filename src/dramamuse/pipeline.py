@@ -522,6 +522,22 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     estado_coesao = {"n": 0}
     gate_abertura = ct.tomadas and do_cerebro is None and not dry_run
 
+    from . import temporada as temporada_mod
+
+    if ct.tomadas and continuidade:
+        # Prova de continuidade: exatamente o texto que foi para o pedido.
+        temporada_mod.gravar_continuidade(pasta, continuidade)
+
+    def _aplicar_continuidade(dados: dict) -> None:
+        """Fonte da continuidade e gancho do anterior nos campos de topo do roteiro.
+
+        Roda antes do Jev para o recibo valer para a forma gravada. No roteiro
+        aprovado o gancho de tela e o aprovado (ou nenhum): nao sobrescreve.
+        """
+        if ct.tomadas and prep is not None:
+            temporada_mod.aplicar_continuidade(
+                dados, prep, gancho=do_cerebro is None)
+
     def _portao_abertura(dados: dict) -> str | None:
         problemas = abertura.checar_abertura(dados, exigir_gancho_tela=True)
         if not problemas:
@@ -586,11 +602,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             pedido = _travar_aprovado(dados, do_cerebro, tema, ct)
             if pedido:
                 return pedido
+            _aplicar_continuidade(dados)
             # Aprovado: Jev julga uma vez; abaixo de 8 para sem reescrever as falas.
             try:
                 return _julgar_script(dados, False)
             except RuntimeError as e:
                 raise RuntimeError(f"{e}; roteiro aprovado nao e reescrito pelo job") from e
+        _aplicar_continuidade(dados)
         if not dry_run:
             pedido = _pedido_duracao_estimada(dados, ct)
             if pedido:  # longo/curto demais: reescreve antes de gastar Jev e TTS
@@ -598,6 +616,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         return _julgar_script(dados, True)
 
     def antes_da_reescrita(dados: dict) -> str | None:
+        _aplicar_continuidade(dados)
         pedido = _pedido_duracao_estimada(dados, ct)
         if pedido:  # ainda fora da estimativa: pede de novo, sem Jev e sem TTS
             return pedido
