@@ -769,12 +769,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 prompts[f"cena-{numero:02d}.png"] = str(cena.get("prompt_imagem") or "")
         return [(caminho, prompts.get(os.path.basename(caminho), "")) for caminho in lista]
 
-    def _regenerar_imagem(prompt: str, caminho: str) -> str:
-        origem = minimax.gerar_imagem(prompt, caminho, dry_run=False)
-        print(f"juiz_visual: regerado {os.path.basename(caminho)} ({origem})",
-              flush=True)
-        return caminho
-
     def _julgar_visual(pares, *, capa: bool = False, regenerar=None) -> dict:
         """Resumo curto do juiz visual: sem notas, sem base64, so o veredito."""
         from . import juiz_visual
