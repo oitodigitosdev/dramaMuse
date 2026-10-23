@@ -421,6 +421,19 @@ def _prompt_reescrita(roteiro: dict, problemas: list[str]) -> str:
         "with.",
         "- No CTA, no call to action, no meta talk, no claim that this is a true "
         "story, no year, no gore.",
+        "- When a problem mentions autenticidade/template/authenticity, rewrite "
+        "the spoken lines freely (same beats, same facts): give the narrator a "
+        "personal stake and one specific, unglamorous detail only a real person "
+        "would notice (a smell, a price, a habit, a slip of memory); vary sentence "
+        "length and rhythm; avoid the triad pattern, avoid \"X. Y. Z.\" staccato "
+        "lists, avoid stock phrases (\"the silence\", \"something was\", "
+        "\"I should have\"); do not reuse the opening or closing mold of other "
+        "episodes.",
+        "- When a problem mentions gancho_3s: the FIRST sentence itself must be "
+        "an impossible claim, a forbidden rule or a transgression (not a recap), "
+        "and the second sentence a concrete strange proof.",
+        "- When a problem lists a word missing from the first or last sentence "
+        "(loop_fim_inicio / abre_do_anterior), put exactly that word there.",
         "",
         "Answer with ONE strict JSON object: the complete episode, with `cenas` "
         "as a list of {\"fala\": \"...\", \"imagens\": [\"...\", \"...\"]}. "
