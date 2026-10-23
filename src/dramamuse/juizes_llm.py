@@ -453,8 +453,8 @@ def _mensagens(prompt: str) -> list[dict]:
 
 # --- API publica --------------------------------------------------------------
 
-def julgar_episodio(roteiro: dict, anterior="", seguinte=None, anteriores=None,
-                    *, completar=None) -> dict:
+def julgar_episodio(roteiro: dict, anterior: dict | str = "", seguinte=None,
+                    anteriores=None, *, completar=None) -> dict:
     """Julga um episodio com uma chamada de modelo (JSON estrito de 4 chaves).
 
     `anterior` e o gancho/texto do capitulo passado (ou o proprio roteiro, para

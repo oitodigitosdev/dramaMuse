@@ -202,6 +202,34 @@ Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e co
 
 Conferir: `tail out/job.log` e o `verificacao.json` do episódio do dia.
 
+### Auto proximo (a fila não para sem humano)
+
+Sem nenhum `Status: proximo` na pasta da temporada, o seletor do job chama
+`dramamuse.auto_proximo` antes de desistir (`dramamuse.auto_proximo.rodar`):
+
+- escolhe o **menor** episódio `nao-produzido` depois do último produzido/no ar
+  (status terminal em algum arquivo ou geração entregue em `out/`:
+  `temporada.json` + `short.mp4`) que tenha roteiro na seção
+  `## Roteiro dos gates` do próprio arquivo ou em `DRAMAMUSE_ROTEIROS`
+  (padrão `/root/work/prova-temporada/roteiros`);
+- E11–E16 (no ar) e qualquer id com `publicacao.json`/`publicacao-tentativa.json`
+  nunca são escolhidos;
+- julga com `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
+  `juizes_llm.julgar_episodio` e, se reprovar, reescreve com
+  `juizes_llm.reescrever_guiado` até `max_reescritas` (padrão 3);
+- passou: o roteiro aprovado entra na seção, a linha `Status:` vira `proximo` e o
+  arquivo (mais a entrada do `scripts/log.py` do cérebro, quando existir) vai num
+  commit só; a geração normal roda no mesmo run;
+- reprovou: nenhum arquivo muda e o job sai com
+  `FALHA_AUTO_PROXIMO <id> det=… ligacao=… llm=… <notas> regens=… · problemas: …`.
+
+`DRAMAMUSE_AUTO_PROXIMO=0` desliga (volta ao `PULADO … NADA_A_GERAR`). Com
+`DRAMAMUSE_EN_DRY=1` o seletor imprime `AUTO_PROXIMO_DRY <id> fonte=…` e sai: sem
+LLM, sem escrita, sem geração. Nada aqui publica: sem Buffer, sem Cloudinary,
+sem MiniMax e sem `publicacao.json`.
+
+Conferir: `PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_auto_proximo.py`.
+
 ## Job das 18:00 (proposta no repo, NÃO instalado)
 
 `scripts/dramamuse-job-1800-en.sh` não é cron e não deve ser instalado sem

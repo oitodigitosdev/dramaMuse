@@ -161,6 +161,56 @@ def anexar_secao_gates(texto: str, roteiro: dict) -> str:
     return base.rstrip("\n") + "\n\n" + secao + "\n"
 
 
+def _faixa_da_secao(texto: str, alvo: str) -> tuple[int, int] | None:
+    """(primeira linha do titulo, primeira linha fora da secao) do `## alvo`."""
+    quer = _normalizar(alvo)
+    linhas = str(texto or "").split("\n")
+    inicio: int | None = None
+    cerca = False
+    for i, linha in enumerate(linhas):
+        if linha.lstrip().startswith("```"):
+            cerca = not cerca
+        m = None if cerca else re.match(r"^(#{1,2})\s+(.*)$", linha)
+        if not m:
+            continue
+        if inicio is None:
+            if _normalizar(m.group(2)).strip() == quer:
+                inicio = i
+            continue
+        return inicio, i
+    return None if inicio is None else (inicio, len(linhas))
+
+
+def substituir_secao_gates(texto: str, roteiro: dict) -> str:
+    """Troca SO o corpo da secao `## Roteiro dos gates`; o resto fica identico.
+
+    Sem secao no arquivo, anexa (mesma forma de `anexar_secao_gates`). A linha
+    `Status:` e o texto do episodio nao sao tocados aqui: quem marca o status e
+    `temporada.marcar_proximo`.
+    """
+    base = str(texto or "")
+    faixa = _faixa_da_secao(base, TITULO_SECAO)
+    if faixa is None:
+        return anexar_secao_gates(base, roteiro)
+    inicio, fim = faixa
+    linhas = base.split("\n")
+    corpo = _secao_markdown(roteiro).split("\n")[1:]  # sem o proprio titulo
+    novo = linhas[: inicio + 1] + corpo
+    if fim < len(linhas):
+        if novo and novo[-1].strip():
+            novo.append("")
+        novo += linhas[fim:]
+    texto_novo = "\n".join(novo)
+    # `_faixa_da_secao` corta em "\n" (nao em splitlines): com a secao no fim do
+    # arquivo, reponho a cauda original para o resultado nao perder newline.
+    if fim >= len(linhas):
+        cauda = base[len(base.rstrip("\n")):]
+        texto_novo = texto_novo.rstrip("\n") + (cauda or "\n")
+    elif base.endswith("\n") and not texto_novo.endswith("\n"):
+        texto_novo += "\n"
+    return texto_novo
+
+
 # --- escritor autorado ------------------------------------------------------
 #
 # O roteiro e AUTORADO por episodio em `fabrica_roteiros.py`: prosa unica, fiel

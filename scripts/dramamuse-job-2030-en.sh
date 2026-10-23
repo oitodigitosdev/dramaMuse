@@ -13,11 +13,21 @@
 # ar" de cada episodio e do Jarvis, depois da auditoria em PT do video EN.
 # (Ate 2026-10-06 este job publicava com --publicar --agendar 21:00 BRT.)
 # Nao le temas.txt. Nao gera nao-produzido, avaliacao ou na fila (E10/E11).
+# Sem `Status: proximo`, o auto proximo (`dramamuse.auto_proximo`) escolhe o menor
+# nao-produzido depois do ultimo produzido/no ar que tenha roteiro, julga com os
+# tres juizes (deterministico + ligacao + LLM) e, so se passar, grava o roteiro
+# aprovado na secao `## Roteiro dos gates`, marca `Status: proximo` e commita o
+# arquivo no segundo cerebro. Depois a geracao normal roda neste mesmo run.
+# Reprovar sai `FALHA_AUTO_PROXIMO <id> ...` com os scores e nao altera arquivo
+# nenhum. E11-E16 (no ar) e id com historico de publicacao nunca sao escolhidos.
+# DRAMAMUSE_AUTO_PROXIMO=0 desliga: volta ao PULADO NADA_A_GERAR.
 # Nao regera um id com historico de publicacao (estado PUBLICACAO_*) nem um id ja gerado
 # e com recibo integral atual (JA_GERADO): nao gasta de
 # novo nem sobrescreve o short.mp4 em auditoria. Para regerar, mova a pasta.
 # Exit != 0 do dramamuse ou do --verificar sai com o mesmo codigo e linha FALHA.
-# DRAMAMUSE_EN_DRY=1 imprime o seletor e sai: sem LLM, imagem, TTS ou Buffer.
+# DRAMAMUSE_EN_DRY=1 imprime o seletor e sai: sem LLM, imagem, TTS ou Buffer
+# (com `AUTO_PROXIMO_DRY` quando o episodio viria do auto proximo).
+
 set -eu
 APP=/projetos/dramaMuse-prod
 DADOS="${DRAMAMUSE_DADOS:-/projetos/dramaMuse-dados}"
@@ -61,23 +71,57 @@ ct = perfil_ativo()
 if ct.nome != "en_folclore" or not ct.tomadas:
     sys.stderr.write(f"perfil ativo {ct.nome!r} nao e en_folclore\n")
     sys.exit(1)
+
+
+def nada_a_gerar():
+    """Sem proximo e sem candidato: nada a gerar, exit 0 (comportamento de antes)."""
+    from dramamuse.temporada import ler_temporada
+    no_ar = [e for e in ler_temporada() if e.classe in ("no_ar", "agendado")]
+    if no_ar:
+        partes = " ".join(f"{e.id}=no_ar" for e in no_ar)
+        sys.stdout.write(
+            f"PULADO {partes} NADA_A_GERAR no ar nao e escolhido, nao gera, nao publica\n"
+        )
+        sys.exit(0)
+    sys.stderr.write("recusa: nenhum episodio geravel e nenhum no ar\n")
+    sys.exit(1)
+
+
 try:
     prep = preparar_geracao()
 except Recusa as exc:
-    texto = str(exc)
-    # Nada proximo e episodio no ar: nao mexe. Ilegivel e pulo bloqueado
-    # continuam recusa (exit 1). Nao gera, nao publica.
-    if "nenhum arquivo com status proximo" in texto:
-        from dramamuse.temporada import ler_temporada
-        no_ar = [e for e in ler_temporada() if e.classe in ("no_ar", "agendado")]
-        if no_ar:
-            partes = " ".join(f"{e.id}=no_ar" for e in no_ar)
-            sys.stdout.write(
-                f"PULADO {partes} NADA_A_GERAR no ar nao e escolhido, nao gera, nao publica\n"
-            )
-            sys.exit(0)
-    sys.stderr.write(f"recusa: {exc}\n")
-    sys.exit(1)
+    # Nada proximo: o auto proximo tenta alimentar a fila (sem publicar). Sem
+    # candidato, ou com DRAMAMUSE_AUTO_PROXIMO=0, cai no comportamento de antes:
+    # episodio no ar nao e escolhido, nao gera e nao publica.
+    if "nenhum arquivo com status proximo" not in str(exc):
+        sys.stderr.write(f"recusa: {exc}\n")
+        sys.exit(1)
+    from dramamuse import auto_proximo
+    if not auto_proximo.ligado():
+        nada_a_gerar()
+    try:
+        auto = auto_proximo.rodar(
+            dry_run=os.environ.get("DRAMAMUSE_EN_DRY", "") == "1")
+    except auto_proximo.FalhaAuto as falha:
+        sys.stderr.write(f"{falha.linha()}\n")
+        sys.exit(1)
+    except auto_proximo.RecusaAuto as recusa_auto:
+        sys.stderr.write(f"FALHA_AUTO_PROXIMO recusa: {recusa_auto}\n")
+        sys.exit(1)
+    if auto.get("dry_run"):
+        sys.stdout.write(
+            f"AUTO_PROXIMO_DRY {auto['id']} fonte={auto['fonte']} "
+            "dry-run: sem LLM, sem escrita, sem geracao\n")
+        sys.exit(0)
+    if not auto.get("ok"):
+        nada_a_gerar()
+    try:
+        prep = preparar_geracao()
+    except Recusa as exc:
+        sys.stderr.write(
+            f"FALHA_AUTO_PROXIMO {auto['id']}: arquivo marcado proximo mas a "
+            f"temporada recusou: {exc}\n")
+        sys.exit(1)
 ep = prep.episodio
 if ep.id == "s01e11" or ep.classe != "proximo":
     sys.stderr.write(f"recuso {ep.id} classe {ep.classe}\n")
@@ -134,6 +178,10 @@ case "$SEL" in
         ;;
     PULADO\ *)
         echo "$(date -Is) nada a gerar: no ar foi pulado; sem geracao, sem imagem, sem TTS, sem Buffer"
+        exit 0
+        ;;
+    AUTO_PROXIMO_DRY\ *)
+        echo "$(date -Is) dry-run do auto proximo: sem LLM, sem escrita, sem geracao"
         exit 0
         ;;
     SELECIONADO\ *)
