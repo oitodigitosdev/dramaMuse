@@ -3,7 +3,6 @@ set -eu
 PROD=${DRAMAMUSE_PROD:-/projetos/dramaMuse-prod}
 REPO=${DRAMAMUSE_REPO:-https://github.com/marcoscoelhov/dramaMuse.git}
 LOCK=${DRAMAMUSE_DEPLOY_LOCK:-/tmp/dramamuse.lock}
-UV=${DRAMAMUSE_UV:-uv}
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 [ "$#" -eq 0 ] || fail 'usage: deploy.sh (configuration via DRAMAMUSE_* environment)'
@@ -57,6 +56,9 @@ if [ -n "${DRAMAMUSE_INSTALLER:-}" ]; then
 else
     command -v ffmpeg >/dev/null || fail 'ffmpeg system dependency missing'
     command -v ffprobe >/dev/null || fail 'ffprobe system dependency missing'
+    # O deploy roda sem o PATH interativo (uv mora em ~/.local/bin): ache o uv aqui.
+    UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
+    [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
     (cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
 fi
 if [ -n "${DRAMAMUSE_HEALTHCHECK:-}" ]; then
