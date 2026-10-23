@@ -134,3 +134,30 @@ def test_term_at_link_replacement_retains_usable_active_release(deployment, tmp_
     assert (prod / "chaves" / "fixture").read_text() == "configuration\n"
     if boundary == "after" or existing_release:
         assert subprocess.run([str(prod / ".venv/bin/dramamuse"), "--help"]).returncode == 0
+
+
+def test_sem_uv_no_path_usa_o_de_home_local_bin(deployment, tmp_path):
+    # 22/10: deploy do #98/#100 so passou com DRAMAMUSE_UV=/root/.local/bin/uv a mao.
+    prod, source, old, target, env = deployment
+    home = tmp_path / 'home'
+    (home / '.local' / 'bin').mkdir(parents=True)
+    fake = home / '.local' / 'bin' / 'uv'
+    fake.write_text('#!/bin/sh\nset -eu\n[ "$1" = sync ] || exit 0\nmkdir -p .venv/bin\n'
+                    'printf "#!/bin/sh\\nexit 0\\n" > .venv/bin/dramamuse\nchmod +x .venv/bin/dramamuse\n')
+    fake.chmod(0o755)
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    for tool in ('git', 'ffmpeg', 'ffprobe', 'flock', 'mktemp', 'readlink', 'mv', 'rm', 'ln',
+                 'mkdir', 'date', 'sh', 'printf', 'chmod', 'cat', 'env'):
+        real = subprocess.run(['sh', '-c', f'command -v {tool}'], text=True,
+                              capture_output=True).stdout.strip()
+        if real.startswith('/'):
+            (bindir / tool).symlink_to(real)
+        elif tool in ('ffmpeg', 'ffprobe'):
+            (bindir / tool).write_text('#!/bin/sh\nexit 0\n')
+            (bindir / tool).chmod(0o755)
+    run_env = {k: v for k, v in env.items() if k not in ('DRAMAMUSE_INSTALLER', 'DRAMAMUSE_UV')}
+    run_env.update(PATH=str(bindir), HOME=str(home))
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert git(prod, 'rev-parse', 'HEAD') == target

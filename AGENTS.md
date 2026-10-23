@@ -120,8 +120,11 @@ doc) e atualize esta tabela no mesmo PR.
 | OCR de legenda não reprova por fundo ruidoso; texto ausente continua reprovando | `audiovisual._mascara_legenda` + `tests/test_ocr_mascara.py` (#83) |
 | Checagem diária olha o cérebro/fixture, nunca a fila viva | `scripts/checar_s01.py --verificacao` + fixture `tests/fixtures/s01-teste` (#78) |
 | NOT_MEASURED é aviso registrado (`obrigatoria=false`), nunca PASS silencioso | `verificar.py` grava o estado por checagem em `verificacao.json` |
-| Prod = commit da main (sem cópia de arquivos por cima de HEAD velho); llm.py só muda com ok | **sem automação ainda**: `aplicar-pr.sh` copia arquivos sobre o HEAD do prod e confere o hash do llm.py; ver pendência no cérebro |
+| Prod = commit da main (release nova, sem cópia por cima de HEAD velho) | `scripts/deploy.sh` (clone limpo da main, symlink de release, recusa checkout sujo) + `tests/test_deploy.py` na CI |
 | Tarefa interrompida: antes de continuar, confira branch, PR, prod e saídas | revisão (sem automação); `recuperacao.json` por etapa no pipeline |
+| `manifesto.json` só muda por `dramamuse.manifesto` (`criar` no render, `atualizar` depois) | `tests/test_regras_repo.py::test_so_o_modulo_manifesto_grava_manifesto_json` na CI (OIT-37) |
+| Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
+| Juiz em shadow só registra; nunca regera imagem nem gasta o orçamento do gate | `pipeline` chama o juiz visual com `regenerar=None` + `tests/test_juiz_visual.py` (OIT-39) |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
 | Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E15 não se regera; capa no frame 0 é opt-in | `juizes`/`originalidade`/`fabrica._motivo_recusa` (E11–E15 congelados; E16 só com `de=16`) + `capa.queimar_no_frame0` chamada explícita (job das 18:00 não instalado) + `tests/test_fabrica_temporada.py` na CI |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |

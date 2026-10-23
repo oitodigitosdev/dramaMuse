@@ -353,9 +353,8 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     from .artifacts import record_render_rights
     if no_background:
         record_render_rights(pasta, None)
-    manifesto["cartela_final_s"] = segundos
-    with open(manifesto_p, "w", encoding="utf-8") as f:
-        json.dump(manifesto, f, ensure_ascii=False, indent=2)
+    from . import manifesto as manifesto_mod
+    manifesto = manifesto_mod.atualizar(pasta, cartela_final_s=segundos)
     info = {"arquivo": os.path.basename(capa), "segundos": segundos,
             "offset_ms": int(round((dur + segundos / 2) * 1000)), "short_sha256": _sha256(mp4)}
     with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
