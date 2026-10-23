@@ -4,9 +4,9 @@ Cadeia de providers do roteiro, nesta ordem: OpenCode Go (primario, quando
 OPENCODE_GO_API_KEY existe) e Command Code (fallback, COMMANDCODE_API_KEY,
 COMMAND_CODE_API_KEY ou ~/.commandcode/auth.json). `DRAMAMUSE_LLM_BASE` ou
 `DRAMAMUSE_LLM_MODEL` setado vira UM provider "override", sem fallback: o OpenCode Go e
-detectado pela base conter "opencode.ai". Troca de provider na hora em 401/402 e em 400
-de credito/billing; falha transitoria (timeout/429/5xx) gasta as 3 tentativas no provider
-atual e so entao cai no proximo.
+detectado pela base conter "opencode.ai". Troca de provider na hora em 401/402 e em
+400/403 de credito/billing (inclusive 403 MODEL_NOT_IN_PLAN); falha transitoria
+(timeout/429/5xx) gasta as 3 tentativas no provider atual e so entao cai no proximo.
 
 O perfil PT usa o SYSTEM/prompt de sempre; o en_folclore tem SYSTEM/prompt proprios em
 ingles (M3 da spec), com JSON de 2 imagens por cena e PROIBIDOS EN. Com dry_run=True usa
@@ -41,9 +41,9 @@ PROVEDOR_OC_GO = "opencode-go"
 PROVEDOR_COMMANDCODE = "commandcode"
 PROVEDOR_OVERRIDE = "override"
 USER_AGENT_LLM = "dramamuse/1.0"
-# Corpo de 400 que indica credito/billing: troca de provider sem gastar retentativa.
+# Corpo de 400/403 que indica credito/billing/plano: troca de provider sem retentar.
 MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
-                      "payment", "quota")
+                      "payment", "quota", "model_not_in_plan")
 SEM_CHAVE = ("OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
              "exige a credencial de um provider (env OPENCODE_GO_API_KEY, "
              "COMMANDCODE_API_KEY ou COMMAND_CODE_API_KEY, ou ~/.commandcode/auth.json)")
@@ -113,14 +113,15 @@ def _corpo_do_erro(erro: BaseException) -> str:
 
 
 def _fallback_imediato(erro: BaseException) -> bool:
-    """401/402 e 400 de credito/billing trocam de provider na hora, sem retentar.
+    """401/402 e 400/403 de credito/billing trocam de provider na hora, sem retentar.
 
     400 que nao e billing (ex.: MissingSessionID do OpenCode Go) e bug nosso: estoura.
+    403 sem marcador (ex.: modelo fora do plano sem detalhe no corpo) tambem estoura.
     """
     status = _status_http(erro)
     if status in (401, 402):
         return True
-    if status != 400:
+    if status not in (400, 403):
         return False
     corpo = _corpo_do_erro(erro).lower()
     return any(marcador in corpo for marcador in MARCADORES_BILLING)
