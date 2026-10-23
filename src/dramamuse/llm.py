@@ -380,6 +380,33 @@ def feedback_qualidade(nota: float, motivo: str, ct=None) -> str:
             "mantenha todas as regras, e responda so o JSON completo.")
 
 
+class CampoVazio(ValueError):
+    """Campo obrigatorio veio vazio: o JSON veio legivel, so o campo falta.
+
+    Distingue esse caso dos outros erros de contrato (JSON ilegivel, tipo ou limite
+    errado), que continuam permanentes sem reescrita: o campo vazio ganha UMA reescrita
+    nomeando o campo; se voltar vazio, e permanente."""
+
+    def __init__(self, campo: str, cena: int, imagem: int | None = None):
+        self.campo, self.cena, self.imagem = campo, cena, imagem
+        onde = f"imagem {imagem} da cena {cena}" if imagem else f"cena {cena}"
+        super().__init__(f"LLM fora do contrato: campo {campo!r} de {onde} veio vazio")
+
+
+def _pedido_campo_vazio(erro: CampoVazio, ct) -> str:
+    """Pedido da reescrita unica: nomeia o campo vazio no idioma do perfil."""
+    if ct.tomadas:
+        onde = (f"image {erro.imagem} of scene {erro.cena}" if erro.imagem
+                else f"scene {erro.cena}")
+        return (f"The field '{erro.campo}' of {onde} came back empty. Rewrite it and "
+                "reply with the complete JSON only, with that field filled and the "
+                "rest unchanged.")
+    onde = (f"da imagem {erro.imagem} da cena {erro.cena}" if erro.imagem
+            else f"da cena {erro.cena}")
+    return (f"O campo '{erro.campo}' {onde} veio vazio. Reescreva e responda so o JSON "
+            "completo, com esse campo preenchido e o resto igual.")
+
+
 def _normalizar(dados: dict, tema: str) -> dict:
     if not isinstance(dados, dict) or not isinstance(dados.get("cenas"), list):
         raise ValueError("LLM fora do contrato: cenas exige lista")
@@ -414,9 +441,10 @@ def _normalizar(dados: dict, tema: str) -> dict:
         prompt = baixo.get("prompt_imagem") or baixo.get("prompt") or baixo.get("imagem", "")
         cenas.append({"fala": str(fala).strip(), "prompt_imagem": str(prompt).strip()})
     dados["cenas"] = cenas
-    for c in cenas:
-        if not (c.get("fala") and c.get("prompt_imagem")):
-            raise ValueError("LLM fora do contrato: cena incompleta")
+    for numero, c in enumerate(cenas, 1):
+        for campo in ("fala", "prompt_imagem"):
+            if not c.get(campo):
+                raise CampoVazio(campo, numero)
     falas = " ".join(c["fala"] for c in cenas)
     textos = {"falas": _sem_acento(falas),
               "tudo": _sem_acento(falas + " " + " ".join(c["prompt_imagem"] for c in cenas))}
@@ -459,14 +487,14 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
         if campo in dados and not isinstance(dados[campo], str):
             raise ValueError(f"LLM fora do contrato: {campo} exige texto")
     cenas = []
-    for c in dados.get("cenas", []):
+    for numero, c in enumerate(dados.get("cenas", []), 1):
         baixo = {str(k).lower(): v for k, v in c.items()}
         fala = str(baixo.get("fala", "")).strip()
         imgs_raw = baixo.get("imagens") or []
         if not (isinstance(imgs_raw, list) and len(imgs_raw) == 2):
             raise ValueError("LLM fora do contrato: cena EN exige exatamente 2 imagens")
         imgs = []
-        for item in imgs_raw:
+        for indice, item in enumerate(imgs_raw, 1):
             if not (isinstance(item, dict)):
                 raise ValueError("LLM fora do contrato: imagem EN precisa ser objeto")
             d = {str(k).lower(): v for k, v in item.items()}
@@ -475,7 +503,7 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
                     raise ValueError(f"LLM fora do contrato: imagem {campo} exige texto")
             desc = str(d.get("descricao") or d.get("prompt_imagem") or d.get("prompt") or "").strip()
             if not (desc):
-                raise ValueError("LLM fora do contrato: imagem EN sem descricao")
+                raise CampoVazio("descricao", numero, indice)
             anc = d.get("ancora")
             if not (isinstance(anc, (int, float)) and not isinstance(anc, bool)
                     and 0.0 <= float(anc) <= 1.0):
@@ -484,10 +512,10 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
                          "personagens": _texto_descritivo(d.get("personagens")),
                          "enquadramento": _texto_descritivo(d.get("enquadramento"))})
         if not (fala):
-            raise ValueError("LLM fora do contrato: cena EN sem fala")
+            raise CampoVazio("fala", numero)
         estilo = str(baixo.get("estilo_voz") or "").strip()
         if not (estilo):
-            raise ValueError("LLM fora do contrato: cena EN sem estilo_voz")
+            raise CampoVazio("estilo_voz", numero)
         cenas.append({"fala": fala, "estilo_voz": estilo, "imagens": imgs})
     dados["cenas"] = cenas
     falas = " ".join(c["fala"] for c in cenas)
@@ -669,6 +697,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
 
     ultimo_erro: Exception | None = None
     texto = _pedir(mensagens)
+    campo_vazio_reescrito = False
     for tentativa in range(3):
         try:
             dados = _extrair_json(texto)
@@ -678,6 +707,19 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             raise erro from e
         try:
             dados = _normalizar(dados, tema)
+        except CampoVazio as e:  # campo vazio: UMA reescrita nomeando o campo
+            if campo_vazio_reescrito or tentativa == 2:
+                erro = rec.Permanente(redigir(str(e)))
+                _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
+                raise erro from e
+            campo_vazio_reescrito = True
+            print(f"LLM tentativa {tentativa + 1} recusada ({e}), pedindo reescrita...",
+                  flush=True)
+            mensagens = mensagens + [
+                {"role": "assistant", "content": texto},
+                {"role": "user", "content": _pedido_campo_vazio(e, ct)}]
+            texto = _pedir(mensagens)
+            continue
         except ValueError as e:  # fora do contrato: falha permanente, sem reescrita
             erro = rec.Permanente(redigir(str(e)))
             _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
