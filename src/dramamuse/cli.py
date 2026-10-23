@@ -144,6 +144,29 @@ def _publicar_ja_verificado(args) -> None:
         raise SystemExit(1)
 
 
+def _calibrar_juizes(args) -> None:
+    """Relatorio shadow juiz x metrica real. Nunca derruba o processo.
+
+    Analitico, sem publicar e sem pipeline: falta de token, de video_id ou de
+    nota vira aviso no proprio relatorio. Erro inesperado imprime o tipo e sai
+    com 0 (a flag e de diagnostico, nao um portao).
+    """
+    from .calibracao_juizes import gerar_relatorio
+
+    try:
+        saida = gerar_relatorio(args.out, notas=args.calibracao_notas,
+                                metricas=args.calibracao_metricas,
+                                saida=args.calibracao_saida)
+    except Exception as exc:  # noqa: BLE001 - shadow: nunca falha o job
+        print(f"calibracao indisponivel: {type(exc).__name__}: {exc}")
+        return
+    print(f"calibracao: {saida['markdown']}")
+    print(f"calibracao: {saida['json']}")
+    for aviso in saida["avisos"]:
+        print(f"aviso: {aviso}")
+    print(saida["resumo"])
+
+
 def main() -> None:
     carregar_dotenv()
     ap = argparse.ArgumentParser(
@@ -188,7 +211,22 @@ def main() -> None:
                     help="com --escrever-temporada, diretorio dos roteiros (padrao OUT/temporada)")
     ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
                     help="gera um clip de ~1 s com a capa queimada no frame 0 e extrai frame0.png")
+    ap.add_argument("--calibrar-juizes", action="store_true",
+                    help="relatorio shadow: notas dos juizes x views/retencao reais do "
+                         "YouTube (nao muda o pipeline; escreve em OUT/calibracao-juizes)")
+    ap.add_argument("--calibracao-notas", default=None, metavar="ARQ",
+                    help="com --calibrar-juizes, notas.md do julgar_temporada ou JSON "
+                         "com as notas por episodio (padrao: procura em OUT)")
+    ap.add_argument("--calibracao-metricas", default=None, metavar="ARQ",
+                    help="com --calibrar-juizes, JSON de metricas por episodio "
+                         "(sem ele, consulta o YouTube Analytics)")
+    ap.add_argument("--calibracao-saida", default=None, metavar="DIR",
+                    help="com --calibrar-juizes, diretorio do relatorio "
+                         "(padrao: OUT/calibracao-juizes)")
     args = ap.parse_args()
+    if args.calibrar_juizes:
+        _calibrar_juizes(args)
+        return
     if args.amostra_frame0:
         _amostra_frame0(args.amostra_frame0)
         return
