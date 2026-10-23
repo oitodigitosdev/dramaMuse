@@ -176,3 +176,42 @@ def configuracao_provedores_fake(monkeypatch, request):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
+
+
+def test_etapa_tts_reescrita_entrega_o_roteiro_novo_ao_chamador(monkeypatch, tmp_path):
+    """A reescrita de duracao troca roteiro/estilos: a etapa devolve esse estado e
+    `gravar`/trilha recebem o roteiro novo, nao o de antes da reescrita."""
+    from dramamuse import llm, pipeline, recuperacao
+    from dramamuse.contrato import CONTRATO
+
+    def roteiro_de(cenas: int, palavras: int) -> dict:
+        return {"titulo": "t", "narracao": " ".join(["noite"] * (cenas * palavras)),
+                "cenas": [{"fala": " ".join(["noite"] * palavras)} for _ in range(cenas)]}
+
+    novo = roteiro_de(7, 22)
+    duracoes = iter(([33.2], [40.0]))
+    eventos = []
+
+    def narrar_falso(falas, pasta, voz=None, dry_run=False, ct=None, estilos=None):
+        eventos.append("narrar")
+        return {"audio": os.path.join(pasta, "narracao.mp3"), "marcas": [],
+                "sentencas": [], "durs": next(duracoes), "ritmo": 10,
+                "duracao_base": 33.2}
+
+    monkeypatch.setattr(pipeline, "narrar", narrar_falso)
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: novo)
+
+    saida, roteiro, estilos = pipeline._etapa_tts(
+        str(tmp_path), "tema", roteiro_de(6, 18), None, ct=CONTRATO, voz=None,
+        dry_run=False, roteiro_novo=True, do_cerebro=None, continuidade=None,
+        gravar=lambda dados: eventos.append(("gravar", dados)),
+        antes_da_reescrita=lambda dados: None,
+        escolher_trilha=lambda dados: eventos.append(("trilha", dados)))
+
+    assert [e[0] if isinstance(e, tuple) else e for e in eventos] == \
+        ["narrar", "gravar", "trilha", "narrar"]
+    assert eventos[1][1] is novo and eventos[2][1] is novo
+    assert saida["audio"] == "narracao.mp3"  # no seam vai so o nome do arquivo
+    assert saida["durs"] == [40.0]
+    assert roteiro is novo and estilos is None
+    assert recuperacao.carregar(str(tmp_path))["reescrita_duracao"] is True
