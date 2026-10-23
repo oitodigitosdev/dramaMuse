@@ -129,9 +129,10 @@ hospedado.
 A geracao diaria le a pasta da temporada no segundo cerebro e escreve **so o
 proximo capitulo** (`Status: proximo`), com o anterior como fato de continuidade.
 Nao existe mais fila avulsa: `--abastecer-temas` e `temas.txt` foram removidos da
-porta de entrada e saem com "forma legada removida". O contrato `pt_40s` e a
-funcao interna `temas.abastecer` continuam no codigo para o pipeline e os testes,
-mas nao ha comando de CLI para gerar tema solto.
+porta de entrada e saem com "forma legada removida". A geracao de tema solto
+(`temas.abastecer`, candidatos do Muse Spark) tambem foi apagada; o contrato
+`pt_40s` continua no codigo para os testes, mas nao ha comando de CLI para gerar
+tema solto.
 
 O capitulo novo passa por dois portoes antes do Jev: abertura (primeiros 5s) e
 coesao do seriado (`seriado.checar_coesao`: `abre_do_anterior` com tokens da

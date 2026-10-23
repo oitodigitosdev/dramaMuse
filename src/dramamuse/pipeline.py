@@ -769,12 +769,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 prompts[f"cena-{numero:02d}.png"] = str(cena.get("prompt_imagem") or "")
         return [(caminho, prompts.get(os.path.basename(caminho), "")) for caminho in lista]
 
-    def _regenerar_imagem(prompt: str, caminho: str) -> str:
-        origem = minimax.gerar_imagem(prompt, caminho, dry_run=False)
-        print(f"juiz_visual: regerado {os.path.basename(caminho)} ({origem})",
-              flush=True)
-        return caminho
-
     def _julgar_visual(pares, *, capa: bool = False, regenerar=None) -> dict:
         """Resumo curto do juiz visual: sem notas, sem base64, so o veredito."""
         from . import juiz_visual
@@ -911,14 +905,24 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
     resultados = []
     erros: list[str] = []
     for tema in temas:
+        resultado = None
         try:
-            resultados.append(rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
-                                         dry_run=dry_run, reaproveitar=reaproveitar,
-                                         prep=prep))
+            resultado = rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
+                                   dry_run=dry_run, reaproveitar=reaproveitar,
+                                   prep=prep)
+            resultados.append(resultado)
             print(f"OK  {tema}")
         except Exception as e:  # continua o lote, mas registra
             erros.append(f"{tema}: {e}")
             print(f"FALHA  {tema}: {e}")
+        # OIT-63 (shadow): sugestao de titulo/tags por demanda real, registrada
+        # junto do aviso do job. So le e loga; nunca muda o episodio nem o lote.
+        if resultado:
+            try:
+                from . import busca_titulos
+                busca_titulos.registrar(resultado.get("pasta") or "", dry_run=dry_run)
+            except Exception as e:
+                print(f"titulos(shadow): aviso {type(e).__name__}", flush=True)
     if erros:
         raise SystemExit("Falhas:\n" + "\n".join(erros))
     return resultados
