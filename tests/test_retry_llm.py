@@ -73,9 +73,61 @@ def test_timeout_retenta(monkeypatch):
 
 
 def test_contrato_invalido_uma_chamada_sem_retry(monkeypatch):
+    """Fora do contrato com o campo preenchido (quantidade errada) segue sem reescrita."""
     chamadas, dormidas = _preparar(monkeypatch, [_roteiro(cenas=4)])
 
     with pytest.raises(RuntimeError, match=r"cenas: 4 \(esperado 5 a 7\)"):
+        llm.gerar_roteiro("tema", dry_run=False)
+
+    assert len(chamadas) == 1
+    assert dormidas == []
+
+
+def _roteiro_campo_vazio(cena=3, campo="fala"):
+    dados = json.loads(_roteiro())
+    dados["cenas"][cena - 1][campo] = "   "
+    return json.dumps(dados)
+
+
+def test_campo_vazio_uma_reescrita_e_sucesso(monkeypatch):
+    """Campo vazio e JSON legivel: uma re-ask nomeando o campo e o roteiro segue."""
+    chamadas, dormidas = _preparar(
+        monkeypatch, [_roteiro_campo_vazio(), _roteiro()])
+
+    dados = llm.gerar_roteiro("tema", dry_run=False)
+
+    assert len(chamadas) == 2
+    assert dormidas == []
+    assert len(dados["cenas"]) == 6
+
+
+def test_reescrita_do_campo_vazio_nomeia_o_campo_e_o_roteiro_anterior(monkeypatch):
+    vazio = _roteiro_campo_vazio(cena=4)
+    chamadas, _ = _preparar(monkeypatch, [vazio, _roteiro()])
+
+    llm.gerar_roteiro("tema", dry_run=False)
+
+    assert chamadas[1][-2] == {"role": "assistant", "content": vazio}
+    pedido = chamadas[1][-1]
+    assert pedido["role"] == "user"
+    assert "'fala'" in pedido["content"] and "cena 4" in pedido["content"]
+    assert "JSON completo" in pedido["content"]
+
+
+def test_campo_vazio_duas_vezes_permanente_com_duas_chamadas(monkeypatch):
+    vazio = _roteiro_campo_vazio()
+    chamadas, _ = _preparar(monkeypatch, [vazio, vazio])
+
+    with pytest.raises(RuntimeError, match=r"campo 'fala' de cena 3 veio vazio"):
+        llm.gerar_roteiro("tema", dry_run=False)
+
+    assert len(chamadas) == 2
+
+
+def test_json_ilegivel_uma_chamada_sem_retry(monkeypatch):
+    chamadas, dormidas = _preparar(monkeypatch, ["{nao e json"])
+
+    with pytest.raises(RuntimeError, match="JSON invalido"):
         llm.gerar_roteiro("tema", dry_run=False)
 
     assert len(chamadas) == 1
