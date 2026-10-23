@@ -211,15 +211,6 @@ def test_reprovado_deixa_o_tema_na_cabeca_da_fila(monkeypatch, tmp_path):
     assert fila.read_text(encoding="utf-8").splitlines()[0] == "tema da fila"
 
 
-def test_fila_de_temas_sem_chave_continua_heuristica(monkeypatch):
-    """O filtro da fila nao muda: sem chave ainda cai na heuristica local."""
-    from dramamuse.temas import avaliar
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    nota, motivos = avaliar("tema qualquer de teste", [])
-    assert nota == 0.75
-    assert motivos == []
-
-
 def _gravar_roteiro(tmp_path, jev="omitir"):
     pasta = tmp_path / "tema"
     pasta.mkdir()
@@ -596,15 +587,6 @@ def test_perguntas_qualidade_sao_batch_em_ingles():
     assert "without reservation" in joined
 
 
-def test_avaliar_dry_run_nao_chama_jev(monkeypatch):
-    from dramamuse import temas
-    chamadas = []
-    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
-    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
-    nota, motivos = temas.avaliar("tema qualquer", [], dry_run=True)
-    assert nota == 0.75 and motivos == [] and chamadas == []
-
-
 _FLAGS_TRUE = ['1', 'true', 'yes', 'on', ' TRUE ', ' Yes ', '\tON\n']
 _FLAGS_FALSE = [None, '', '0', 'false', 'no', 'off', ' FALSE ', '\tOff\n', '  ']
 _FLAGS_INVALID = ['treu', '2', 'arbitrario', ' TRUEE ']
@@ -634,7 +616,7 @@ def _flag_offline(monkeypatch, flag):
 
 
 @pytest.mark.parametrize('flag', _FLAGS_TRUE + _FLAGS_INVALID)
-@pytest.mark.parametrize('entrada', ['judge', 'avaliar', 'humor', 'tema_pt', 'tema_en',
+@pytest.mark.parametrize('entrada', ['judge', 'humor', 'tema_pt', 'tema_en',
                                     'cache_pt', 'cache_en', 'lote_pt', 'lote_en'])
 def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede,
                                         flag, entrada):
@@ -662,8 +644,6 @@ def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede
              for p in tmp_path.rglob('*') if p.is_file()}
     if entrada == 'judge':
         executar = lambda: temas.julgar_roteiro({'cenas': [{'fala': 'x'}]})
-    elif entrada == 'avaliar':
-        executar = lambda: temas.avaliar('x', [])
     elif entrada == 'humor':
         executar = lambda: musica.classificar_humor('x')
     elif entrada.startswith('lote'):
@@ -681,7 +661,7 @@ def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede
 
 
 @pytest.mark.parametrize('flag', _FLAGS_INVALID)
-@pytest.mark.parametrize('entrada', ['judge', 'avaliar', 'humor', 'tema', 'lote'])
+@pytest.mark.parametrize('entrada', ['judge', 'humor', 'tema', 'lote'])
 def test_offline_invalido_recusa_mesmo_dry_run(monkeypatch, tmp_path, offline_sem_rede,
                                              flag, entrada):
     from dramamuse import musica, temas
@@ -691,8 +671,6 @@ def test_offline_invalido_recusa_mesmo_dry_run(monkeypatch, tmp_path, offline_se
     with pytest.raises(RuntimeError) as exc:
         if entrada == 'judge':
             temas.julgar_roteiro('x', dry_run=True)
-        elif entrada == 'avaliar':
-            temas.avaliar('x', [], dry_run=True)
         elif entrada == 'humor':
             musica.classificar_humor('x', dry_run=True)
         elif entrada == 'tema':
@@ -736,7 +714,6 @@ def test_offline_simulacao_so_com_bool_explicito(monkeypatch, offline_sem_rede, 
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
     monkeypatch.setattr(temas, 'consultar_jev', lambda *a, **k: consultas.append(a))
     assert temas.julgar_roteiro('x', dry_run=True) == (9.0, 'dry-run: Jev skipped')
-    assert temas.avaliar('x', [], dry_run=True) == (0.75, [])
     assert musica.classificar_humor('x', dry_run=True) == 'noturno_neutro'
     assert temas.jev_offline(True) is True
     assert consultas == []
