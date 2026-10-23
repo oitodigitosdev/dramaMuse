@@ -115,14 +115,14 @@ def test_capa_com_notas_boas_passa(imagem):
 
 def test_anatomia_ruim_reprova(imagem):
     r = juiz_visual.julgar_arquivo(
-        imagem, postar=postar_com(respostas(anatomy_ok={"noul": 0.5})))
+        imagem, postar=postar_com(respostas(anatomy_ok={"noul": 0.05})))
     assert r["ok"] is False
     assert any("anatomy_ok" in p for p in r["problemas"])
 
 
 def test_texto_embaralhado_reprova(imagem):
     r = juiz_visual.julgar_arquivo(
-        imagem, postar=postar_com(respostas(garbled_text={"noul": 0.4})))
+        imagem, postar=postar_com(respostas(garbled_text={"noul": 0.9})))
     assert r["ok"] is False
     assert any("garbled_text" in p for p in r["problemas"])
 
@@ -177,9 +177,13 @@ def test_corpo_manda_header_modelo_e_jpeg_reduzido(imagem):
     assert chamada["headers"]["Content-Type"] == "application/json"
     corpo = chamada["corpo"]
     assert corpo["model"] == "jev-1.14.0"
-    assert corpo["state"]["frame"]
-    assert set(corpo["assets"]) == {"frame"}
-    asset = corpo["assets"]["frame"]
+    ref = corpo["state"]["frame"]
+    # OIT-39: a ref e o VALOR no state e a chave do asset (nao o nome do arquivo)
+    assert set(corpo["assets"]) == {ref}
+    assert ref.startswith("img-")
+    asset = corpo["assets"][ref]
+    for pergunta in corpo["questions"].values():
+        assert "`frame`" in pergunta["instructions"]
     assert asset["type"] == "image" and asset["format"] == "jpg"
     assert asset["data_base64"]
     bruto = base64.b64decode(asset["data_base64"])
@@ -211,7 +215,7 @@ def test_regeracao_para_em_duas_e_alerta(tmp_path, monkeypatch, imagem):
     lote = juiz_visual.revisar_lote(
         [(imagem, "um corredor vazio a noite")], regenerar=regenerar,
         episodio_id="s01e17", diretorio=str(tmp_path),
-        postar=postar_com(respostas(anatomy_ok={"noul": 0.5}), chamadas))
+        postar=postar_com(respostas(anatomy_ok={"noul": 0.05}), chamadas))
 
     assert lote["ok"] is False
     assert len(chamadas) == 3          # 1 julgamento + 2 regeracoes
@@ -231,7 +235,7 @@ def test_regeracao_que_passa_nao_alerta(tmp_path, imagem):
 
     def postar(url, headers=None, json=None, timeout=None):
         chamadas.append(url)
-        notch = 0.5 if len(chamadas) == 1 else 0.81
+        notch = 0.05 if len(chamadas) == 1 else 0.81
         return Resposta(respostas(anatomy_ok={"noul": notch}))
 
     def regenerar(prompt, caminho):
