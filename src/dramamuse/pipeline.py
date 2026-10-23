@@ -209,11 +209,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
 
 
 def ler_manifesto(pasta: str) -> dict:
-    caminho = os.path.join(pasta, "manifesto.json")
-    if not os.path.exists(caminho):
-        return {}
-    with open(caminho, encoding="utf-8") as f:
-        return json.load(f)
+    from . import manifesto as manifesto_mod
+    return manifesto_mod.ler(pasta)
 
 
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
@@ -865,8 +862,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
     if resumo_visual:
         manifesto["juiz_visual"] = resumo_visual
-    with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
-        json.dump(manifesto, f, ensure_ascii=False, indent=2)
+    from . import manifesto as manifesto_mod
+    manifesto_mod.criar(pasta, manifesto)
     if prep is not None:
         with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
             json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
@@ -890,18 +887,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
 
 def gravar_juiz_visual(pasta: str, resumo_visual: dict) -> dict:
-    """Rele manifesto.json do disco antes de gravar juiz_visual (OIT-37).
-
-    A cartela_final grava cartela_final_s direto no arquivo; a copia em memoria
-    da pipeline fica velha, e regrava-la apagava esse campo.
-    """
-    caminho = os.path.join(pasta, "manifesto.json")
-    with open(caminho, encoding="utf-8") as f:
-        manifesto = json.load(f)
-    manifesto["juiz_visual"] = resumo_visual
-    with open(caminho, "w", encoding="utf-8") as f:
-        json.dump(manifesto, f, ensure_ascii=False, indent=2)
-    return manifesto
+    """Grava juiz_visual sem apagar o que a cartela_final gravou (OIT-37)."""
+    from . import manifesto as manifesto_mod
+    return manifesto_mod.atualizar(pasta, juiz_visual=resumo_visual)
 
 
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,

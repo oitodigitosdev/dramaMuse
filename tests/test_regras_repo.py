@@ -37,3 +37,21 @@ def test_codigo_nao_usa_nome_antigo_do_canal():
                     achados.append(os.path.relpath(caminho, RAIZ))
     assert not achados, (f"nome antigo do canal em {achados}: use capa.SERIE_PADRAO "
                          "('The Night Road Tapes')")
+
+
+ESCRITA_MANIFESTO = re.compile(r"open\(.*manifest.*[\"']w[\"']")
+
+
+def test_so_o_modulo_manifesto_grava_manifesto_json():
+    # OIT-37 (S01E16, 22/10): pipeline regravou uma copia velha e apagou cartela_final_s
+    # que a capa tinha gravado; o --verificar reprovou tomadas_duracao_total.
+    achados = []
+    for caminho in glob.glob(os.path.join(RAIZ, "src", "**", "*.py"), recursive=True):
+        if os.path.basename(caminho) == "manifesto.py":
+            continue
+        with open(caminho, encoding="utf-8") as f:
+            for n, linha in enumerate(f, 1):
+                if ESCRITA_MANIFESTO.search(linha):
+                    achados.append(f"{os.path.relpath(caminho, RAIZ)}:{n}")
+    assert not achados, (f"manifesto.json gravado direto em {achados}: use "
+                         "dramamuse.manifesto.atualizar(pasta, campo=valor) (ou criar no render)")
