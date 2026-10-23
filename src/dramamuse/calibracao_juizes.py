@@ -138,7 +138,7 @@ def spearman(xs, ys) -> float | None:
     constante (correlacao indefinida). Aproximacao de Pearson sobre os postos.
     """
     pares = []
-    for x, y in zip(xs, ys):
+    for x, y in zip(xs, ys, strict=False):
         nx, ny = _numero(x), _numero(y)
         if nx is not None and ny is not None:
             pares.append((nx, ny))
@@ -149,7 +149,7 @@ def spearman(xs, ys) -> float | None:
     py = _postos([p[1] for p in pares])
     mx = sum(px) / n
     my = sum(py) / n
-    numerador = sum((a - mx) * (b - my) for a, b in zip(px, py))
+    numerador = sum((a - mx) * (b - my) for a, b in zip(px, py, strict=True))
     dx = math.sqrt(sum((a - mx) ** 2 for a in px))
     dy = math.sqrt(sum((b - my) ** 2 for b in py))
     if dx == 0 or dy == 0:
@@ -227,7 +227,7 @@ def _ler_tabela_markdown(texto: str) -> dict[str, dict]:
             continue
         if len(celulas) != len(cabecalho):
             continue
-        coluna = dict(zip(cabecalho, celulas))
+        coluna = dict(zip(cabecalho, celulas, strict=True))
         ep = normalizar_ep(coluna.get("ep"))
         if not ep:
             continue
@@ -317,7 +317,7 @@ def _episodios_das_metricas(dados) -> dict[str, dict]:
         return {}
     metricas: dict[str, dict] = {}
     for ep, linha in itens:
-        limpo = {}
+        limpo: dict[str, float | str] = {}
         for nome in ("retencao", "views", "duracao_media"):
             valor = _metrica(linha, nome)
             if valor is not None:
@@ -478,7 +478,7 @@ def metricas_youtube(video_ids, *, cliente=None, token=None,
     for linha in corpo.get("rows") or []:
         if not linha:
             continue
-        valores = dict(zip(cabecalhos[1:], linha[1:]))
+        valores = dict(zip(cabecalhos[1:], linha[1:], strict=False))
         metricas[str(linha[0])] = {
             "views": _numero(valores.get("views")),
             "retencao": _numero(valores.get("averageViewPercentage")),
@@ -539,9 +539,9 @@ def calibrar(notas: dict[str, dict], metricas: dict[str, dict]) -> dict:
         xs = [notas[ep].get(juiz) for ep in com_nota]
         retencao = [metricas[ep].get("retencao") for ep in com_nota]
         views = [metricas[ep].get("views") for ep in com_nota]
-        n_retencao = sum(1 for x, y in zip(xs, retencao)
+        n_retencao = sum(1 for x, y in zip(xs, retencao, strict=True)
                          if _numero(x) is not None and _numero(y) is not None)
-        n_views = sum(1 for x, y in zip(xs, views)
+        n_views = sum(1 for x, y in zip(xs, views, strict=True)
                       if _numero(x) is not None and _numero(y) is not None)
         rho_retencao = spearman(xs, retencao) if n_retencao >= 3 else None
         rho_views = spearman(xs, views) if n_views >= 3 else None
