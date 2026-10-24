@@ -101,7 +101,7 @@ def test_pula_dias_ocupados_e_nunca_dois_no_mesmo_dia(tmp_path):
     amanha = episodio(tmp_path, "s01e22-gerado")
     journal_legado(hoje, HOJE)
     Path(amanha, "publicacao.json").write_text(json.dumps({"schema_version": 2,
-        "posts": {}, "resum": "agendado", "operacoes": [{"intencao": {"schedule": AMANHA},
+        "posts": {}, "resumo": "agendado", "operacoes": [{"intencao": {"schedule": AMANHA},
         "destinos": {}}]}), encoding="utf-8")
     ocupados = auto_agendar.dias_ocupados(str(tmp_path))
     assert sorted(d.isoformat() for d in ocupados) == ["2026-10-24", "2026-10-25"]

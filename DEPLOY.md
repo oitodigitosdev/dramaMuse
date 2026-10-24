@@ -65,7 +65,7 @@ Os dois hooks substituem gates reais para injetar falhas em fixtures. Não os de
 
 ## Conferir a referência do wrapper
 
-O cron das 20:30 BRT usa `/root/hermes-work/dramamuse-job-2030-en.sh`. A referência executável versionada é `scripts/dramamuse-job-2030-en.sh`. Ela somente gera e verifica. Não publica e não instala por deploy. `scripts/job_diario.sh` é a fila PT antiga e não deve substituir esse slot.
+O cron das 20:30 BRT usa `/root/hermes-work/dramamuse-job-2030-en.sh`. A referência executável versionada é `scripts/dramamuse-job-2030-en.sh`. Ela gera, verifica e agenda o episódio aprovado no próximo dia livre (`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0` desliga). Não instala por deploy. `scripts/job_diario.sh` é a fila PT antiga e não deve substituir esse slot.
 
 `tests/test_wrapper_2030.py` e `tests/test_cron_2030.py` verificam o wrapper em fixtures. A comparação da referência com a cópia viva exige leitura autorizada. A instalação manual da referência exige autorização separada, backup e rollback para o mesmo caminho, com modo 755. Não altere o crontab nem execute o wrapper para testar em dados reais.
 
