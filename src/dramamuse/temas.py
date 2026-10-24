@@ -1,10 +1,9 @@
-"""Abastece a fila de temas.txt: candidatos do Muse Spark julgados pelo Jev (TypeSafe).
+"""Juiz do roteiro pelo Jev (TypeSafe): nota 0-10, corte e recibo vinculado.
 
-Fluxo: o LLM gera candidatos em lote (regras virais + historico no prompt) ->
-piso deterministico de similaridade (difflib) -> o Jev responde Choice/Score/Noul
-com probabilidades calibradas -> nota composta em codigo decide o que entra na
-fila. Sem META_API_KEY usa um conjunto modelo; sem TYPESAFE_API_KEY o juiz cai
-para a heuristica local (dedup apenas), para o job diario nunca travar.
+O Jev responde Score/Noul com probabilidades calibradas; o mapeamento para a
+nota 0-10, o corte e o vinculo (sha256 do roteiro + das regras) ficam em codigo,
+para que o cache aprovado so valha para o mesmo roteiro e contexto. A fila
+avulsa de temas foi removida: nao ha mais geracao de tema solto.
 """
 from __future__ import annotations
 
@@ -13,96 +12,14 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
-import unicodedata
-from difflib import SequenceMatcher
 
 import requests
 
-from .custo import OrcamentoEsgotado, limite_requests, operacao
-from .utils import executar_http, redigir, verificar_http
-from .contrato import CONTRATO, perfil_ativo
-from .llm import METALINGUAGEM_BANIDA, _extrair_json
+from .contrato import perfil_ativo
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
 MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
-LIMIAR_DUPLICIDADE = 0.5
-CORTE_NOTA = 0.6
-NICHOS_OK = ("relato_sobrenatural", "caso_estranho", "terror_psicologico")
-FORMATO = (f"{CONTRATO.duracao_s[0]:g}-{CONTRATO.duracao_s[1]:g}s, "
-           f"{CONTRATO.cenas[0]}-{CONTRATO.cenas[1]} cenas, "
-           f"~{CONTRATO.palavras_alvo} palavras de narracao")
-
-PROMPT_SISTEMA = (
-    "Voce e o editor de um canal dark de terror brasileiro (publico 18-34, "
-    "viciado em mistério e casos estranhos). Sua tarefa e sugerir TEMAS de shorts "
-    f"de {FORMATO}. Cada tema e UMA frase de "
-    "15-30 palavras no formato 'personagem cotidiano + acontecimento impossivel', "
-    "soando relato real, terminando num gancho que e pergunta proibida ou "
-    "afirmacao impossivel (hook de 0-3s) e sem entregar a resposta (open loop). "
-    "Regras de monetizacao: tema 100% original e inventado (nunca fato real), "
-    "SEM gore, tortura ou violencia grafica, sem desinformacao ou discurso de odio. "
-    "PROIBIDO metalinguagem ('historia inventada', 'para arrepiar', 'conto ficticio'). "
-    "Varie ambientes e estruturas a cada chamada (predio/elevador, trabalho, casa, "
-    "carro/aplicativo, hospital, escola, rua de noite, obra, hotel, praia) e misture "
-    "temas de serie (personagem recorrente, ex: Seu Naldo o porteiro) com temas avulsos. "
-    "Nao repita premissa, gancho, cenario ou personagem dos temas ja usados. "
-    'Responda SOMENTE JSON valido, sem markdown extra: {"temas": ["...", "..."]}'
-)
-
-
-def _sem_acentos(texto: str) -> str:
-    base = unicodedata.normalize("NFKD", texto.lower())
-    return re.sub(r"\s+", " ", "".join(c for c in base if not unicodedata.combining(c))).strip()
-
-
-def similaridade(a: str, b: str) -> float:
-    return SequenceMatcher(None, _sem_acentos(a), _sem_acentos(b)).ratio()
-
-
-def maior_similaridade(tema: str, historico: list[str]) -> tuple[float, str]:
-    melhor, alvo = 0.0, ""
-    for usado in historico:
-        ratio = similaridade(tema, usado)
-        if ratio > melhor:
-            melhor, alvo = ratio, usado
-    return melhor, alvo
-
-
-def ler_historico(caminhos: list[str]) -> list[str]:
-    linhas: list[str] = []
-    for caminho in caminhos:
-        if not os.path.exists(caminho):
-            continue
-        with open(caminho, encoding="utf-8") as f:
-            linhas += [l.strip() for l in f if l.strip() and not l.startswith("#")]
-    return linhas
-
-
-def _nota_score(resposta: dict | None, escala: int) -> float:
-    """Score do Jev: media ponderada dos niveis (0-based), 0..len(criteria)-1."""
-    nota = float((resposta or {}).get("score", 0) or 0)
-    return min(max(nota / max(escala - 1, 1), 0.0), 1.0)
-
-
-def combinar(respostas: dict) -> tuple[float, list[str]]:
-    """Nota composta 0-1 + motivos de rejeicao (porta liga/desliga)."""
-    motivos: list[str] = []
-    nicho = (respostas.get("nicho") or {}).get("choice")
-    if nicho not in NICHOS_OK:
-        motivos.append(f"nicho={nicho}")
-    for porta, minimo in (("monetizacao", 0.5), ("viabilidade", 0.5)):
-        valor = float((respostas.get(porta) or {}).get("noul", 0) or 0)
-        if valor < minimo:
-            motivos.append(f"{porta}={valor:.2f}")
-    repete = float((respostas.get("repete_historico") or {}).get("noul", 0) or 0)
-    if repete > 0.5:
-        motivos.append(f"repete={repete:.2f}")
-    gancho = _nota_score(respostas.get("gancho"), 3)
-    loops = _nota_score(respostas.get("open_loop"), 3)
-    nota = 0.4 * gancho + 0.3 * loops + 0.3 * (1 - repete)
-    return nota, motivos
 
 
 def jev_offline(dry_run: bool = False) -> bool:
@@ -113,57 +30,6 @@ def jev_offline(dry_run: bool = False) -> bool:
     if flag in {"1", "true", "yes", "on"} and not dry_run:
         raise RuntimeError("DRAMAMUSE_EN_DRY exige dry_run=True; execucao real recusada")
     return bool(dry_run)
-
-
-def _perguntas() -> dict:
-    """Theme-judge questions in English (Jev docs: concrete distinct criteria)."""
-    return {
-        "nicho": {
-            "type": "choice",
-            "instructions": "Which niche does this short theme fit best?",
-            "criteria": {
-                "relato_sobrenatural": "Everyday supernatural account (haunting, haunted house, the dead returning)",
-                "caso_estranho": "Strange case or unexplained mystery (vanishings, anomalies, impossible coincidences)",
-                "terror_psicologico": "Everyday psychological horror (obsession, being followed, home/work paranoia)",
-                "fora_do_nicho": "Comedy, drama, action, news, self-help, or anything that is not horror/mystery",
-                "outro": "Does not match the options above",
-            },
-        },
-        "gancho": {
-            "type": "score",
-            "instructions": ("How strong is the 0-3s hook of this theme "
-                             "(forbidden question or impossible claim that forces a watch)?"),
-            "criteria": ["generic or no tension",
-                         "interesting but predictable",
-                         "impossible hook that forces the viewer to continue"],
-        },
-        "open_loop": {
-            "type": "score",
-            "instructions": ("How many open loops and cliffhangers can this theme sustain "
-                             "in about 40s without delivering the answer?"),
-            "criteria": ["delivers everything immediately",
-                         "one mystery held to the end",
-                         "several micro-cliffhangers until the final payoff"],
-        },
-        "monetizacao": {
-            "type": "noul",
-            "instructions": ("The theme is safe to monetize: no gore, torture, or graphic violence; "
-                             "not presented as a real event; no disinformation or hate speech"),
-            "criteria": {"true": "within the rules", "false": "breaks a rule"},
-        },
-        "repete_historico": {
-            "type": "noul",
-            "instructions": ("This theme repeats premise, hook, setting, or character from one of "
-                             "the already-used themes listed in state"),
-            "criteria": {"true": "variation of an already-used theme", "false": "new premise"},
-        },
-        "viabilidade": {
-            "type": "noul",
-            "instructions": (f"The theme fits a short of {FORMATO} "
-                             "(duration, scene count, narration length)"),
-            "criteria": {"true": "fits", "false": "needs too much time or context"},
-        },
-    }
 
 
 def consultar_jev(estado, perguntas: dict) -> dict:
@@ -525,124 +391,3 @@ def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
         motivo = f"{motivo} ({', '.join(extras)})"
     return nota, motivo
 
-
-def _jev(tema: str, historico: list[str]) -> dict:
-    return consultar_jev(
-        {"theme": tema, "themes_already_used": historico},
-        _perguntas(),
-    )
-
-
-def avaliar(tema: str, historico: list[str], dry_run: bool = False) -> tuple[float, list[str]]:
-    if jev_offline(dry_run) or not os.getenv("TYPESAFE_API_KEY"):
-        return 0.75, []
-    return combinar(_jev(tema, historico))
-
-
-def _candidatos_modelo() -> list[str]:
-    return [
-        "O ascensorista do prédio antigo jura que o elevador desce sozinho à meia-noite e volta com um passageiro a mais que ninguém reconhece",
-        "A professora corrigia provas à noite e sempre aparecia uma questão escrita por uma letra que ela conhecia de um aluno que faleceu",
-        "O cachorro do casal latia para a janela fechada do quarto às 3h e hoje a janela abriu sozinha antes do latido",
-    ]
-
-
-def _preflight_candidatos(dry_run):
-    from .utils import sem_bearer
-    limite_requests()
-    if not dry_run and not sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", "")):
-        raise RuntimeError("META_API_KEY ausente: gerar candidatos exige o Muse Spark")
-
-
-def gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = False) -> list[str]:
-    _preflight_candidatos(dry_run)
-    registro = Path(os.getenv("DRAMAMUSE_OPERATION_STATE_DIR", ".operations")) / "temas-candidatos"
-    with operacao(registro, dry_run):
-        return _gerar_candidatos(quantidade, historico, dry_run)
-
-
-def _gerar_candidatos(quantidade: int, historico: list[str], dry_run: bool = False) -> list[str]:
-    from .utils import sem_bearer
-
-    chave = sem_bearer(os.getenv("META_API_KEY", "") or os.getenv("MUSE", ""))
-    if dry_run or not chave:
-        return _candidatos_modelo()[:quantidade]
-    base = os.getenv("META_API_BASE", "https://api.meta.ai/v1").rstrip("/")
-    model = os.getenv("MUSE_SPARK_MODEL", "muse-spark-1.3")
-    usuario = (
-        "Temas ja usados (PROIBIDO repetir premissa, gancho, cenario ou personagem):\n"
-        + ("\n".join(f"- {t}" for t in historico) if historico else "(nenhum)")
-        + f'\n\nGere {quantidade} temas novos em JSON {{"temas": [...]}}.'
-    )
-    ultimo_erro: Exception | None = None
-    for tentativa in range(3):
-        try:
-            r = executar_http(requests.post,
-                f"{base}/chat/completions",
-                headers={"Authorization": f"Bearer {chave}"},
-                json={"model": model,
-                      "messages": [{"role": "system", "content": PROMPT_SISTEMA},
-                                   {"role": "user", "content": usuario}],
-                      "temperature": 0.9, "max_tokens": 2000,
-                      "reasoning_effort": "minimal"},
-                timeout=180, _servico="llm_temas",
-            )
-            verificar_http(r)
-            texto = r.json()["choices"][0]["message"].get("content") or ""
-            dados = _extrair_json(texto)
-            temas = [re.sub(r"\s+", " ", str(t)).strip() for t in dados.get("temas", [])]
-            temas = [t for t in temas
-                     if len(t.split()) >= 8
-                     and not any(b in t.lower() for b in METALINGUAGEM_BANIDA)]
-            if temas:
-                return temas[:quantidade]
-            raise RuntimeError("LLM sem temas aproveitaveis")
-        except OrcamentoEsgotado:
-            raise
-        except Exception as e:
-            ultimo_erro = e
-            print(f"Temas: tentativa {tentativa + 1} falhou "
-                  f"({type(e).__name__}), repetindo...", flush=True)
-    raise RuntimeError(redigir(f"Muse Spark falhou 3x: {ultimo_erro}")) from None
-
-
-def abastecer(qtd: int, temas_txt: str = "temas.txt",
-              historico_txt: str = "temas_historico.txt",
-              dry_run: bool = False) -> list[str]:
-    jev_offline(dry_run)
-    _preflight_candidatos(dry_run)
-    with operacao(temas_txt, dry_run):
-        return _abastecer(qtd, temas_txt, historico_txt, dry_run)
-
-
-def _abastecer(qtd: int, temas_txt: str = "temas.txt",
-               historico_txt: str = "temas_historico.txt",
-               dry_run: bool = False) -> list[str]:
-    jev_offline(dry_run)
-    historico = ler_historico([historico_txt, temas_txt])
-    candidatos = gerar_candidatos(max(qtd * 3, 6), historico, dry_run=dry_run)
-    juiz = "Jev (TypeSafe)" if os.getenv("TYPESAFE_API_KEY") else "heuristica local"
-    elegiveis: list[tuple[float, str]] = []
-    for tema in candidatos:
-        ratio, proximo = maior_similaridade(tema, historico + [t for _, t in elegiveis])
-        baixo, motivos = _sem_acentos(tema).lower(), []
-        if any(b in baixo for b in METALINGUAGEM_BANIDA):
-            motivos.append("metalinguagem")
-        if ratio >= LIMIAR_DUPLICIDADE:
-            motivos.append(f"parecido {ratio:.2f} de: {proximo[:60]}")
-        if motivos:
-            print(f"  x {tema[:70]}  [{'; '.join(motivos)}]")
-            continue
-        nota, motivos = avaliar(tema, historico, dry_run=dry_run)
-        if motivos or nota < CORTE_NOTA:
-            print(f"  x {tema[:70]}  [nota {nota:.2f}; {'; '.join(motivos) or 'abaixo do corte'}]")
-            continue
-        elegiveis.append((nota, tema))
-    elegiveis.sort(reverse=True)
-    aceitos = elegiveis[:qtd]
-    with open(temas_txt, "a", encoding="utf-8") as f:
-        for nota, tema in aceitos:
-            f.write(tema + "\n")
-            print(f"  + [{nota:.2f}] {tema}")
-    print(f"Abastecido ({juiz}): {len(aceitos)} tema(s) na fila de {len(candidatos)} candidatos.")
-    return [t for _, t in aceitos]

@@ -174,9 +174,9 @@ literal não passam por eles.
 
 `--abastecer-temas` e a fila `temas.txt` foram removidos da porta de entrada
 (`cli.py` sai com "forma legada removida", sem chamar `temas.abastecer`; com
-`DRAMAMUSE_PERFIL=pt_40s` explícito na geração, idem). A função
-`temas.abastecer` continua no código para o pipeline interno e os testes, mas
-não há mais comando de CLI para tema avulso.
+`DRAMAMUSE_PERFIL=pt_40s` explícito na geração, idem). A geração de tema solto
+(`temas.abastecer`, `gerar_candidatos`, `avaliar`) foi apagada do módulo, junto
+com o teste que a cobria; não há mais comando de CLI para tema avulso.
 
 ## Variáveis de ambiente
 
