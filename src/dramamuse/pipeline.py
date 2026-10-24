@@ -46,6 +46,7 @@ import time
 
 from . import abertura
 from . import custo
+from . import imagens as imagens_mod
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from . import seriado
@@ -760,7 +761,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
-                    orig.append(minimax.gerar_imagem(img["descricao"], dest, dry_run=dry_run))
+                    prompt = imagens_mod.prompt_com_paleta(
+                        img["descricao"], ct.nome)
+                    orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
                     feitos.append(dest)
         else:
             for i, cena in enumerate(roteiro["cenas"], 1):
@@ -768,7 +771,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 if reaproveitar and os.path.exists(dest):
                     orig.append(origens_antigas[i - 1] if i <= len(origens_antigas) else None)
                 else:
-                    orig.append(minimax.gerar_imagem(cena["prompt_imagem"], dest, dry_run=dry_run))
+                    prompt = imagens_mod.prompt_com_paleta(
+                        cena["prompt_imagem"], ct.nome)
+                    orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
                 feitos.append(dest)
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
 
@@ -791,10 +796,12 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     numero += 1
-                    prompts[f"imagem-{numero:02d}.png"] = str(img.get("descricao") or "")
+                    prompts[f"imagem-{numero:02d}.png"] = imagens_mod.prompt_com_paleta(
+                        str(img.get("descricao") or ""), ct.nome)
         else:
             for numero, cena in enumerate(roteiro["cenas"], 1):
-                prompts[f"cena-{numero:02d}.png"] = str(cena.get("prompt_imagem") or "")
+                prompts[f"cena-{numero:02d}.png"] = imagens_mod.prompt_com_paleta(
+                    str(cena.get("prompt_imagem") or ""), ct.nome)
         return [(caminho, prompts.get(os.path.basename(caminho), "")) for caminho in lista]
 
     def _julgar_visual(pares, *, capa: bool = False, regenerar=None) -> dict:

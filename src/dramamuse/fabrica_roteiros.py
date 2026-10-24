@@ -17,6 +17,10 @@ Contrato que cada episodio cumpre (medido por `juizes.julgar_episodio` e
 - `loop_fim_inicio` tem tokens na 1a frase e na ultima frase;
 - `reviravolta` e um trecho da ultima cena, com tokens que nao aparecem na 1a;
 - 2 descricoes de imagem por cena, com enquadramento e objeto proprios;
+- `rehook` (OIT-75): a frase da cena 3 ou 4 que contradiz a primeira suspeita,
+  e `ponte` no arquivo autorado: como a ultima fala emenda na cena 1 (sai no
+  roteiro como `loop_bridge`, ao lado do `loop_fim_inicio` medido);
+- `paleta_temporada` (OIT-80): a paleta fixa da temporada em todo episodio;
 - `escolhas_criativas` sempre presente (persona unica, tipo de gancho que nao
   repete o vizinho, `cta` None);
 - nenhuma frase de robo, nenhum ano explicito, nenhuma temporada resolvida.
@@ -27,6 +31,8 @@ divergencia entre o campo e o texto.
 from __future__ import annotations
 
 import re
+
+from .temporada import PALETA_TEMPORADA_PADRAO
 
 # A persona e uma so para a temporada inteira: o mesmo caminhoneiro, 1a pessoa,
 # cabine a noite, gravador ligado. `juizes_llm` importa este id (fonte unica).
@@ -52,6 +58,8 @@ EPISODIOS = {
         "loop": "the vine",
         "fio": "the vine knot on the trail",
         "reviravolta": "His bootlaces were green, and the truck was gone.",
+        "rehook": "The third rule was not a warning: it was the instruction the trail had been waiting for me to follow.",
+        "ponte": "The bootlaces and the footprints at the end point back to the vine where the whistling starts, so the last line hands the replay to the first.",
         "cenas": [
             "The vine waits where the whistling started. Under the gravedigger's "
             "voice, something was whistling. The guide heard it too and gave me "
@@ -99,6 +107,8 @@ EPISODIOS = {
         "loop": "the vine",
         "fio": "the song under the hull",
         "reviravolta": "The song came back with a name I never gave it.",
+        "rehook": "The fifth voice was not under the hull; it was the one I had been whistling along with all night.",
+        "ponte": "The last line returns to the tied vine and the waiting song, the same vine the first line finds on deck, so a replay begins where the tape stops.",
         "cenas": [
             "The footprints still face the vine tonight. The biologist left her "
             "diary open on the chart table, and the pages are wet. I read the "
@@ -149,6 +159,8 @@ EPISODIOS = {
         "loop": "the light",
         "fio": "the old name on the radio",
         "reviravolta": "Arlindo used that name on the radio first.",
+        "rehook": "The light was not following the river; it was tracing the old name the fisherman refused to say.",
+        "ponte": "The light that ends the tape is already on the water in the opening shot, so the replay reads as one continuous night.",
         "cenas": [
             "Light on the water, and the vine is still tied. The old fisherman "
             "on the mangrove path pretends not to see it. He says the light came "
@@ -197,6 +209,8 @@ EPISODIOS = {
         "loop": "the radio",
         "fio": "Arlindo's open channel",
         "reviravolta": "His cab keeps transmitting with nobody in it.",
+        "rehook": "The static was not interference: his engine had been off since before he called me.",
+        "ponte": "The dead radio at the end is the same radio that opens the tape on the mirror, so the loop closes on the transmitter.",
         "cenas": [
             "Arlindo drives ahead, his radio still on my mirror. We are "
             "hauling logs north and the radio is the only company. He calls me "
@@ -242,6 +256,8 @@ EPISODIOS = {
         "loop": "the radio",
         "fio": "the rules of the farmhouse",
         "reviravolta": "The scissors are gone, and the laughter is inside the cab.",
+        "rehook": "The scissors were meant to stay open; I was the one who closed them.",
+        "ponte": "The laughter ends on the radio that opens the chapter, so the last line drops the viewer back into the first.",
         "cenas": [
             "The radio still carries his breathing, and nobody answers. I park at my "
             "grandmother's farm and the radio will not close. Her rules are taped "
@@ -285,6 +301,8 @@ EPISODIOS = {
         "loop": "the laughter",
         "fio": "the left hand of the neighbor",
         "reviravolta": "The chain is on the inside, and the gate opens inward.",
+        "rehook": "The neighbor was not keeping the gate shut; he was keeping it from opening inward.",
+        "ponte": "The laughter shut inside the gate at the end is the laughter that opens the tape, so the replay starts at the same sound.",
         "cenas": [
             "Laughter follows me, and the scissors are still gone. In the Seridó I "
             "read a vet's notebook by the dome light. Goats die on Friday "
@@ -328,6 +346,8 @@ EPISODIOS = {
         "loop": "the gate",
         "fio": "the dry oar",
         "reviravolta": "In the mirror the passenger is already on the bank we left.",
+        "rehook": "The passenger did not fall from the bow; he stepped off it, and the water held him.",
+        "ponte": "The passenger waiting at the gate in the last line is the gate the ferryman refuses to name in the first.",
         "cenas": [
             "The ferryman says the gate is still open inward. He will not take "
             "the boat out after dark, not for money. I ask what happened the last "
@@ -372,6 +392,8 @@ EPISODIOS = {
         "loop": "the passenger",
         "fio": "the third glass",
         "reviravolta": "Under the hat there is no head, only a wet ring.",
+        "rehook": "The river was not rising with the tide; it rose each time I poured him another glass.",
+        "ponte": "The full third glass at the end is the drink he orders in the first line, so the replay starts mid-pour.",
         "cenas": [
             "The passenger waits, and the oar is still dry. He sits at my bar in "
             "Santarém with a white hat and orders the same drink. I pour, and the "
@@ -413,6 +435,8 @@ EPISODIOS = {
         "loop": "the glass",
         "fio": "the bottle in the cab",
         "reviravolta": "She never told me the fourth rule.",
+        "rehook": "The fourth rule was not a warning she forgot; she handed it to me with the bottle.",
+        "ponte": "The breathing bottle in the cab at the end is the bottle under her floor, and the glass in the cab is the glass on her table in the first line.",
         "cenas": [
             "Her table still holds the third glass, full. Dona Benedita lives "
             "behind the church in Taubaté and keeps the shutters closed. She "
@@ -456,6 +480,8 @@ EPISODIOS = {
         "loop": "the bottle",
         "fio": "the parish book and the missing signature",
         "reviravolta": "The wedding was on a Thursday, not a Friday.",
+        "rehook": "The church was not locked to keep something out; it was locked to keep the wedding in.",
+        "ponte": "The bottle that never leaves at the end is the bottle breathing beside him in the opening line, so the replay never breaks the road.",
         "cenas": [
             "Beside me on the road, the bottle never stops breathing. The "
             "sacristan in Pirenópolis sells me the notebook for a favor. He "
@@ -497,6 +523,8 @@ EPISODIOS = {
         "loop": "the name",
         "fio": "the old file on the dispatcher",
         "reviravolta": "The file describes the dispatcher.",
+        "rehook": "The file was not about a missing driver; it was about the one reading it to me.",
+        "ponte": "The name nobody says on the open channel at the end is the name the first line says was never written.",
         "cenas": [
             "The name was never written, and it is still there. He wants the mile "
             "marker and the color of the man's coat. I give him both and the line "
@@ -538,6 +566,8 @@ EPISODIOS = {
         "loop": "the channel",
         "fio": "the counting inside the tent",
         "reviravolta": "It was someone counting my steps, slowly, from inside the tent.",
+        "rehook": "The thing I came to prove was not outside the tent; it was counting from inside it.",
+        "ponte": "The recording counting steps at the end is already running on the open channel of the first line, so the replay keeps counting.",
         "cenas": [
             "The channel is open, and nobody says the name. I came to "
             "the Madeira to prove a ground sloth still walks. The guide laughed "
@@ -579,6 +609,8 @@ EPISODIOS = {
         "loop": "the whistle",
         "fio": "the whistle in the cab",
         "reviravolta": "The recorder shows eleven minutes I did not record.",
+        "rehook": "The whistle did not come from outside the glass; it came from the empty seat beside me.",
+        "ponte": "The whistle that stays in the cab at the end is already beside the recording in the opening line.",
         "cenas": [
             "The recording still counts my steps beside the whistle. In Abaetetuba "
             "the sound starts coming from the machine itself. I write down four "
@@ -623,6 +655,8 @@ EPISODIOS = {
         "loop": "the radio",
         "fio": "the question about the broken rule",
         "reviravolta": "The rule I broke was looking for the end of the vine.",
+        "rehook": "The guardian was not following me; I was following the end it guards.",
+        "ponte": "The open radio at the end is the radio that answers in the first line, so the elder's question opens the replay.",
         "cenas": [
             "The whistle still stays, and the radio answers. The elder waits "
             "in the clearing with two stools and no fire. He asks me to name the "
@@ -664,6 +698,8 @@ EPISODIOS = {
         "loop": "the radio",
         "fio": "the light keeping pace",
         "reviravolta": "The last tape plays my own voice.",
+        "rehook": "The light in the grass was not following the car; it was reading the mile numbers with me.",
+        "ponte": "The radio stays open at the end exactly as it is open in the first line, and the light keeps pace, so the replay rolls without a cut.",
         "cenas": [
             "The vine is gone, and the radio is still open. On the Pampa highway "
             "the channel finds Zé Arlindo again. He reads the mile numbers like a "
@@ -760,7 +796,10 @@ def roteiro(numero: int, ficha: dict) -> dict:
         "estrutura": (ficha or {}).get("estrutura"),
         "local": (ficha or {}).get("local"),
         "reviravolta": base["reviravolta"],
+        "rehook": base["rehook"],
         "loop_fim_inicio": base["loop"],
+        "loop_bridge": base["ponte"],
+        "paleta_temporada": PALETA_TEMPORADA_PADRAO,
         "abre_do_anterior": base["abre"],
         "fio_que_avanca": base["fio"],
         "gancho_proximo": ultima[-1],
