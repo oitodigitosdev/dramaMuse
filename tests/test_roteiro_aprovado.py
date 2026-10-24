@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from dramamuse import llm, minimax, musica, pipeline, render, tts
+from dramamuse import imagens, llm, minimax, musica, pipeline, render, tts
 from dramamuse.contrato import EN_FOLCLORE, PT_40S
 from dramamuse.temporada import (
     Recusa,
@@ -402,6 +402,11 @@ FRAME0 = ("cinematic dark horror, photorealistic, night, 9:16 vertical. Inside a
           "holds out a black cassette tape with a handwritten label 'SOURE' toward the camera")
 
 
+def _com_paleta(prompt: str) -> str:
+    """Prompt de imagem como o pipeline envia: ficha do elenco + paleta (OIT-80)."""
+    return imagens.prompt_com_paleta(prompt, EN_FOLCLORE.nome)
+
+
 def _md_gancho(falas=E13_GANCHO_A, extra=""):
     md = _md(falas, extra=extra)
     cena1 = f"### Cena 1 — beat\n\n{_tabela(falas[0])}\n"
@@ -439,8 +444,8 @@ def test_gancho_vai_para_o_ass_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
     res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), prep=prep)
 
     assert g.tts == [E13_GANCHO_A]
-    assert g.img[0] == FRAME0  # imagem-01 = 1a imagem da cena 1 = frame 0
-    assert g.img[1] == "night ferry queue, shot b 0"  # a 2a imagem da cena 1 nao muda
+    assert g.img[0] == _com_paleta(FRAME0)  # imagem-01 = 1a imagem da cena 1 = frame 0
+    assert g.img[1] == _com_paleta("night ferry queue, shot b 0")  # a 2a imagem da cena 1 nao muda
     roteiro = json.load(open(f"{res['pasta']}/roteiro.json", encoding="utf-8"))
     assert roteiro["gancho_tela"] == {"texto": TEXTO_TELA, "imagem_frame0": FRAME0}
     assert roteiro["cenas"][0]["imagens"][0]["descricao"] == FRAME0
@@ -462,7 +467,7 @@ def test_sem_gancho_no_arquivo_o_ass_e_o_de_antes(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
     res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), prep=prep)
-    assert g.img[0] == "night ferry queue, shot a 0"
+    assert g.img[0] == _com_paleta("night ferry queue, shot a 0")
     roteiro = json.load(open(f"{res['pasta']}/roteiro.json", encoding="utf-8"))
     assert "gancho_tela" not in roteiro
     ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
@@ -475,7 +480,7 @@ def test_dry_run_com_gancho_poe_o_evento_e_o_prompt(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
     res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), dry_run=True, prep=prep)
-    assert g.img[0] == FRAME0
+    assert g.img[0] == _com_paleta(FRAME0)
     ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
     assert f",Gancho,{TEXTO_TELA}" in ass and "Dialogue: 1,0:00:00.00," in ass
 

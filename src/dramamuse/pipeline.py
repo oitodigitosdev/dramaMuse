@@ -47,6 +47,7 @@ import time
 from . import abertura
 from . import custo
 from . import elenco
+from . import imagens as imagens_mod
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from . import seriado
@@ -252,6 +253,18 @@ def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
     if not elenco.checar_ficha_elenco(prompt, personagens):
         raise RuntimeError("ficha visual canonica ausente no prompt de imagem")
     return prompt
+
+
+def _prompt_da_imagem(descricao: str, personagens: str = "",
+                      perfil: str | None = None) -> str:
+    """Prompt de imagem com as duas camadas: ficha canonica do elenco (OIT-69)
+    antes e paleta fixa da temporada (OIT-80) no fim.
+
+    A ficha entra primeiro porque valida os descritores do personagem; a paleta
+    e um sufixo de estilo da temporada e nao interfere nessa checagem.
+    """
+    return imagens_mod.prompt_com_paleta(
+        _prompt_com_ficha_elenco(descricao, personagens), perfil)
 
 
 def vozes_personagem(roteiro: dict, ct=None) -> list[str | None] | None:
@@ -793,8 +806,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
-                    prompt = _prompt_com_ficha_elenco(
-                        str(img["descricao"]), str(img.get("personagens") or ""))
+                    prompt = _prompt_da_imagem(
+                        str(img["descricao"]), str(img.get("personagens") or ""), ct.nome)
                     orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
                     feitos.append(dest)
         else:
@@ -803,8 +816,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 if reaproveitar and os.path.exists(dest):
                     orig.append(origens_antigas[i - 1] if i <= len(origens_antigas) else None)
                 else:
-                    prompt = _prompt_com_ficha_elenco(
-                        str(cena["prompt_imagem"]), str(cena.get("personagens") or ""))
+                    prompt = _prompt_da_imagem(
+                        str(cena["prompt_imagem"]), str(cena.get("personagens") or ""),
+                        ct.nome)
                     orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
                 feitos.append(dest)
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
@@ -828,10 +842,14 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     numero += 1
-                    prompts[f"imagem-{numero:02d}.png"] = str(img.get("descricao") or "")
+                    prompts[f"imagem-{numero:02d}.png"] = _prompt_da_imagem(
+                        str(img.get("descricao") or ""),
+                        str(img.get("personagens") or ""), ct.nome)
         else:
             for numero, cena in enumerate(roteiro["cenas"], 1):
-                prompts[f"cena-{numero:02d}.png"] = str(cena.get("prompt_imagem") or "")
+                prompts[f"cena-{numero:02d}.png"] = _prompt_da_imagem(
+                    str(cena.get("prompt_imagem") or ""),
+                    str(cena.get("personagens") or ""), ct.nome)
         return [(caminho, prompts.get(os.path.basename(caminho), "")) for caminho in lista]
 
     def _julgar_visual(pares, *, capa: bool = False, regenerar=None) -> dict:

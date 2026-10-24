@@ -14,6 +14,7 @@ BRANCO = (255, 255, 255)
 BRILHO_1 = (250, 205, 100)
 BRILHO_2 = (245, 225, 150)
 FUNDO = (30, 30, 30)
+CARMIM = (255, 51, 51)  # 3a cor de enfase, &H003333FF& no ASS
 
 
 def _faixas():
@@ -37,3 +38,17 @@ def test_mascara_mantem_legenda_e_descarta_brilho_quente():
     assert _saida(mascara, 2) == (255, 255, 255)  # brilho descartado (branco)
     assert _saida(mascara, 3) == (255, 255, 255)  # brilho descartado (branco)
     assert _saida(mascara, 4) == (255, 255, 255)  # fundo descartado (branco)
+
+
+def test_mascara_mantem_carmim_da_enfase_e_segue_descartando_fundo():
+    faixas = [CARMIM, BRILHO_1, BRILHO_2, FUNDO]
+    imagem = Image.new("RGB", (10 * len(faixas), 10))
+    for i, cor in enumerate(faixas):
+        for x in range(i * 10, (i + 1) * 10):
+            for y in range(10):
+                imagem.putpixel((x, y), cor)
+    mascara = av._mascara_legenda(imagem)
+    assert _saida(mascara, 0) == (0, 0, 0)  # enfase (255,51,51) mantida
+    assert _saida(mascara, 1) == (255, 255, 255)  # brilho quente descartado
+    assert _saida(mascara, 2) == (255, 255, 255)  # brilho quente descartado
+    assert _saida(mascara, 3) == (255, 255, 255)  # fundo escuro descartado

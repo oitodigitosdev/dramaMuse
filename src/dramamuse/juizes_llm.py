@@ -40,6 +40,7 @@ import statistics
 from . import juizes
 from .abertura import MAX_PALAVRAS_FRASE
 from .fabrica_roteiros import PERSONA_NARRADOR
+from .validacao import FRASES_PROIBIDAS_SLOP
 
 # Limiares de nota (0-10), nomeados para o teste apontar o numero medido.
 GANCHO_MIN = 7
@@ -221,8 +222,9 @@ def _avaliar(nome: str, bruto, minimo: float, problemas: list[str]) -> dict:
 # --- checagens deterministicas (nao confiar so no modelo) ---------------------
 
 def _clichas_literais(texto: str) -> list[str]:
+    """Clichês de IA no texto: a lista local + `validacao.FRASES_PROIBIDAS_SLOP`."""
     normal = str(texto or "").casefold()
-    return [c for c in CLICHES_IA if c in normal]
+    return [c for c in (*CLICHES_IA, *FRASES_PROIBIDAS_SLOP) if c in normal]
 
 
 def _desvio_das_frases(texto: str) -> float:
@@ -348,15 +350,24 @@ def _prompt_episodio(roteiro: dict, anterior, seguinte, anteriores) -> str:
         "an impossible claim, a forbidden rule or a transgression, and does the "
         "second sentence escalate with a concrete strange proof?",
         "- reviravolta: is the twist in the last scene, earned by what came "
-        "before, and not delivered early?",
+        "before, and not delivered early? Also grade the MID-VIDEO REHOOK: "
+        "around 15-20s (scene 3 or 4) one sentence must contradict the "
+        "viewer's first assumption and reopen the tension before the climax. "
+        "An episode that climbs in a straight line to the twist fails this.",
         "- loop_aberto: does the last line leave one concrete thread open for the "
-        "next chapter instead of resolving the season?",
+        "next chapter instead of resolving the season? Also grade the SEAMLESS "
+        "LOOP: the final sentence must hand the viewer back into the opening "
+        "sentence of scene 1, so a replay feels continuous (same object, image "
+        "or phrase). A dead sign-off (\"the end\", \"thanks for watching\", "
+        "\"subscribe\") fails this.",
         "- autenticidade_youtube: YouTube channel monetization policy on "
         "'inauthentic content' flags templated storylines, the same situation "
         "with the same outcome over and over, generic AI narration and slideshow "
         "with generic voiceover. Compare this episode's skeleton with the "
         "previous episodes below (up to 5). Put \"template\" in flags when the "
-        "skeleton repeats.",
+        "skeleton repeats. Flag \"slop\" when the text uses AI cliches such as "
+        + ", ".join('"' + frase + '"' for frase in FRASES_PROIBIDAS_SLOP[:8])
+        + " (or any other phrase from that banned list).",
         "- nota is a number from 0 to 10. No note outside 0-10 and no missing "
         "key: that judge fails.",
         "",
@@ -434,6 +445,15 @@ def _prompt_reescrita(roteiro: dict, problemas: list[str]) -> str:
         "and the second sentence a concrete strange proof.",
         "- When a problem lists a word missing from the first or last sentence "
         "(loop_fim_inicio / abre_do_anterior), put exactly that word there.",
+        "- When a problem mentions rehook/rehook_meio: put one sharp sentence in "
+        "scene 3 or 4, around 15-20s, that contradicts the viewer's first "
+        "assumption and reopens the tension before the climax.",
+        "- When a problem mentions loop_invisivel or loop: the last sentence must "
+        "hand the viewer back into the opening sentence of scene 1 (same object, "
+        "image or phrase). Never end on a dead sign-off (\"the end\", \"thanks for "
+        "watching\", \"subscribe\").",
+        "- Never use an AI cliche from this banned list: "
+        + ", ".join('"' + frase + '"' for frase in FRASES_PROIBIDAS_SLOP) + ".",
         "",
         "Answer with ONE strict JSON object: the complete episode, with `cenas` "
         "as a list of {\"fala\": \"...\", \"imagens\": [\"...\", \"...\"]}. "

@@ -785,3 +785,86 @@ def test_resumo_do_episodio_respeita_o_teto(tmp_path):
     assert resumo.startswith("- s01e13 (agendado): A Long One")
     assert len(resumo) <= temporada.TETO_RESUMO_EPISODIO == 1500
     assert " [...] " in resumo
+
+# --- paleta visual fixa da temporada (OIT-80) --------------------------------
+
+def test_extrair_paleta_le_a_biblia_depois_o_canon_e_cai_no_padrao():
+    from dramamuse import temporada
+
+    assert temporada.extrair_paleta("") == temporada.PALETA_TEMPORADA_PADRAO
+    assert temporada.extrair_paleta("# Biblia\n- Paleta fixa: amber (#D9822B), slate\n") == (
+        "amber (#D9822B), slate")
+    assert temporada.extrair_paleta(
+        "# Biblia sem paleta\n", "**Visual palette:** amber, slate, grain") == (
+            "amber, slate, grain")
+    assert temporada.extrair_paleta(
+        "Paleta fixa: `amber (#D9822B)`\n", "Visual palette: outra") == "amber (#D9822B)"
+
+
+def test_extrair_paleta_ignora_prosa_que_so_cita_paleta():
+    from dramamuse import temporada
+
+    texto = "A mesma paleta aparece em todas as cenas, sem virar linha."
+    assert temporada.extrair_paleta(texto) == temporada.PALETA_TEMPORADA_PADRAO
+
+
+def test_contexto_traz_a_paleta_da_pasta_antes_do_canon(tmp_path):
+    from dramamuse import temporada
+
+    pasta = tmp_path / "s01"
+    pasta.mkdir()
+    (pasta / "README.md").write_text(
+        "# Biblia\n- uma fita, uma lenda\n"
+        "- Paleta fixa: amber (#D9822B), slate (#1A2228), crimson (#B8292F)\n",
+        encoding="utf-8")
+    (pasta / "canon.md").write_text(
+        "# Canone\n\nGancho final do E11:\n\n> Something was whistling.\n",
+        encoding="utf-8")
+    (pasta / "s01e11.md").write_text("Status: feito\n\n# S01E11\n", encoding="utf-8")
+    (pasta / "s01e12.md").write_text("Status: proximo\n\n# S01E12\n", encoding="utf-8")
+
+    eps = temporada.ler_temporada(str(pasta))
+    texto = temporada.contexto(eps, temporada.escolher(eps))
+
+    assert "SEASON VISUAL PALETTE" in texto
+    assert "amber (#D9822B), slate (#1A2228), crimson (#B8292F)" in texto
+    assert texto.index("SEASON VISUAL PALETTE") < texto.index("CHARACTERS AND ARCS")
+    assert texto.rstrip().endswith("Something was whistling.")
+
+
+def test_contexto_sem_linha_de_paleta_usa_a_padrao(tmp_path):
+    from dramamuse import temporada
+
+    pasta = tmp_path / "s01"
+    pasta.mkdir()
+    (pasta / "README.md").write_text("# Biblia\n", encoding="utf-8")
+    (pasta / "s01e11.md").write_text("Status: feito\n\n# S01E11\n", encoding="utf-8")
+    (pasta / "s01e12.md").write_text("Status: proximo\n\n# S01E12\n", encoding="utf-8")
+
+    eps = temporada.ler_temporada(str(pasta))
+    texto = temporada.contexto(eps, temporada.escolher(eps))
+
+    assert temporada.PALETA_TEMPORADA_PADRAO in texto
+
+
+def test_aplicar_paleta_prompt_anexa_uma_vez_e_aceita_paleta_custom():
+    from dramamuse import imagens, temporada
+
+    prompt = "wide shot of a night cab"
+    com_paleta = imagens.aplicar_paleta_prompt(prompt)
+    assert com_paleta == f"{prompt}. {temporada.PALETA_TEMPORADA_PADRAO}"
+    assert imagens.aplicar_paleta_prompt(com_paleta) == com_paleta
+
+    assert imagens.aplicar_paleta_prompt(
+        "close of a cassette", "amber (#D9822B), grain") == (
+            "close of a cassette. amber (#D9822B), grain")
+    assert imagens.aplicar_paleta_prompt("") == ""
+    assert imagens.aplicar_paleta_prompt("ja tem #D9822B no texto") == "ja tem #D9822B no texto"
+
+
+def test_prompt_com_paleta_so_muda_o_en_folclore():
+    from dramamuse import imagens, temporada
+
+    assert imagens.prompt_com_paleta("wide shot", "pt_40s") == "wide shot"
+    assert imagens.prompt_com_paleta("wide shot", "en_folclore") == (
+        f"wide shot. {temporada.PALETA_TEMPORADA_PADRAO}")

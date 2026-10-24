@@ -2,8 +2,10 @@
 
 Aqui mora o que e dado para o modelo e nao transporte: o SYSTEM/SYSTEM_EN de cada
 perfil, os PROIBIDOS/PROIBIDOS_EN (regex medidos no roteiro pronto), o estilo fixo de
-imagem, os pedidos do usuario e das reescritas (duracao, qualidade, campo vazio) e os
-roteiros deterministicos do --dry-run.
+imagem, as regras de estrutura OIT-75 (rehook de meio, loop invisivel e o filtro
+anti-slop `validacao.FRASES_PROIBIDAS_SLOP`), a paleta visual fixa da temporada
+(OIT-80), os pedidos do usuario e das reescritas (duracao, qualidade, campo vazio) e
+os roteiros deterministicos do --dry-run.
 
 `llm.py` importa daqui e reexporta os nomes, entao `from .llm import SYSTEM_EN` e
 `monkeypatch.setattr(llm, "ESTILO_FIXO", ...)` continuam valendo. A cadeia de
@@ -16,6 +18,8 @@ import unicodedata
 from typing import TYPE_CHECKING
 
 from .contrato import perfil_ativo
+from .temporada import PALETA_TEMPORADA_PADRAO
+from .validacao import FRASES_PROIBIDAS_SLOP
 
 if TYPE_CHECKING:  # so para a anotacao de `_pedido_campo_vazio`; import tardio evita ciclo
     from .llm import CampoVazio
@@ -102,6 +106,28 @@ PERSONAGENS_FIXOS_EN = (
     "across scenes (same room, same palette, same look) so the shots feel continuous."
 )
 
+# Regras de estrutura medidas pelos juizes (OIT-75). Ficam num literal so para o
+# pedido PT e o EN dizerem exatamente a mesma coisa que `validacao` mede.
+_LISTA_SLOP = ", ".join(f'"{frase}"' for frase in FRASES_PROIBIDAS_SLOP)
+REGRAS_ESTRUTURA = (
+    "Regras de estrutura (medidas pelos juizes, nao sao opcionais): "
+    "REHOOK DE MEIO (cena 3 ou 4, por volta de 15-20 s): uma frase afiada que "
+    "contradiz a primeira suspeita do espectador e reabre a tensao antes do "
+    "climax; LOOP INVISIVEL (ultima cena -> cena 1): a ultima frase precisa "
+    "emendar, no sentido ou na gramatica, na primeira frase, para o replay "
+    "parecer continuo; SEM CLICHE DE IA: nunca use " + _LISTA_SLOP + "."
+)
+REGRAS_ESTRUTURA_EN = (
+    "Structure rules (measured by the judges, not optional): "
+    "MID-VIDEO REHOOK (scene 3 or 4, around 15-20s): one sharp sentence that "
+    "contradicts the viewer's first suspicion and reopens the tension before the "
+    "climax; SEAMLESS LOOP (last scene -> scene 1): the final sentence must "
+    "grammatically or semantically echo the opening sentence, so a replay feels "
+    "continuous; NO AI CLICHES: never use " + _LISTA_SLOP + "."
+)
+SYSTEM = f"{SYSTEM} {REGRAS_ESTRUTURA}"
+SYSTEM_EN = f"{SYSTEM_EN} {REGRAS_ESTRUTURA_EN}"
+
 
 def _alvos(ct) -> tuple[int, int]:
     """Cenas no meio do contrato e palavras por cena para o alvo."""
@@ -120,7 +146,11 @@ def _prompt_usuario(tema: str, ct) -> str:
         "narrados, PT-BR, sem emojis; "
         f"aceito {min_c}-{max_c} cenas se a historia pedir, mantendo o total; "
         "e prompt_imagem em ingles). "
+        "Inclua tambem rehook (a frase da cena 3 ou 4 que contradiz a primeira "
+        "suspeita) e loop_fim_inicio (o objeto ou frase concreta que a ultima fala "
+        "divide com a primeira, para o replay fechar). "
         "A historia se passa a noite ou de madrugada: deixe isso claro nas falas. "
+        f"{REGRAS_ESTRUTURA} "
         f"Prefixe todo prompt_imagem com: {ESTILO_FIXO}. {PERSONAGENS_FIXOS} "
         "Todo humano no prompt_imagem e adulto com idade explicita "
         "(ex: 'a 30-year-old woman', 'a 60-year-old doorman'); nunca child, kid, teen, "
@@ -151,7 +181,10 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "abre_do_anterior (the first spoken line, continuing the previous chapter's "
         "last spoken hook); fio_que_avanca (the one open thread this chapter "
         "advances); gancho_proximo (the last spoken line: the hook the next chapter "
-        "must open);\n"
+        "must open); rehook (one sharp sentence placed in scene 3 or 4 that "
+        "contradicts the first suspicion and reopens the tension); loop_fim_inicio "
+        "(the concrete object or phrase the last sentence shares with the first "
+        "sentence, so the replay loops);\n"
         f"cenas: array of {cenas} scenes (accept {min_c}-{max_c} if the story needs, keeping "
         f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total, about "
         f"{ct.duracao_alvo_s:g} seconds narrated, English, no emojis), "
@@ -173,7 +206,10 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "driver', 'a 60-year-old doorman'); never child, kid, teen, young girl or young boy. "
         "Each image must illustrate the beat of its fala. The story happens at night or "
         "before dawn. The first fala continues abre_do_anterior, and the last sentence "
-        "of the narration must be gancho_proximo."
+        "of the narration must be gancho_proximo. "
+        f"{REGRAS_ESTRUTURA_EN} "
+        "Every image descricao ends with the fixed season palette: "
+        f"{PALETA_TEMPORADA_PADRAO}."
     )
     if vozes_personagem:
         pedido += (

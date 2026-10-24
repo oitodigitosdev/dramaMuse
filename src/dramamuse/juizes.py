@@ -17,6 +17,11 @@ Checagens do episodio (`julgar_episodio`):
 - metricas virais: 6-8 cenas, 106-157 palavras faladas (faixa que o contrato
   `en_folclore` aceita em 61-95 s a 1,66-1,73 palavras/s), `loop_fim_inicio`
   presente na 1a e na ultima frase, frases-robô proibidas;
+- anti-slop (OIT-75): clichê de IA (`validacao.FRASES_PROIBIDAS_SLOP`) no
+  título, no gancho, no título do post ou em qualquer fala reprova o episódio;
+- rehook de meio e loop invisível (OIT-75): quando o roteiro declara `rehook`
+  (e sempre em `avaliar_estrutura`), a cena 3 ou 4 precisa derrubar a primeira
+  suposição, e a última fala não pode assinar embaixo nem soltar o replay;
 - sensacao humana: desvio padrao do tamanho das frases >= 1,5 palavra;
 - narrativa: >= 4 frases (slideshow sem narracao reprova).
 
@@ -42,6 +47,12 @@ from .seriado import (
     _ultima_fala,
     _ultima_frase,
     checar_coesao,
+)
+from .validacao import (
+    FRASES_PROIBIDAS_SLOP,
+    achar_frases_slop,
+    validar_loop_invisivel,
+    validar_rehook_meio,
 )
 
 MIN_CENAS, MAX_CENAS = 6, 8
@@ -419,6 +430,28 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
             "ok: sem metalinguagem, fato real, menor ou ano explicito"
             if not falhas else "; ".join(falhas), problemas, falhas)
 
+    # 6c) anti-slop (OIT-75): cliche de IA medido, nunca julgado por opiniao
+    slop = achar_frases_slop(dados)
+    falhas = [f"cliche de IA proibido: {frase!r}" for frase in slop]
+    _anotar(notas, "anti_slop", not falhas,
+            f"ok: nenhuma das {len(FRASES_PROIBIDAS_SLOP)} frases de "
+            "FRASES_PROIBIDAS_SLOP no titulo, no gancho ou nas falas"
+            if not falhas else "; ".join(falhas),
+            problemas, falhas)
+
+    # 6d) loop invisivel: a ultima fala fecha o replay e nao assina embaixo
+    ok_loop, detalhe_loop = validar_loop_invisivel(dados)
+    _anotar(notas, "loop_invisivel", ok_loop, detalhe_loop, problemas,
+            [] if ok_loop else [detalhe_loop])
+
+    # 6e) rehook de meio: exigido de quem declara o campo (a fabrica autorada
+    # sempre declara). Roteiro legado sem o campo nao e reprovado por ausencia;
+    # `avaliar_estrutura` e o portao que exige sempre.
+    if "rehook" in dados:
+        ok_rehook, detalhe_rehook = validar_rehook_meio(dados)
+        _anotar(notas, "rehook_meio", ok_rehook, detalhe_rehook, problemas,
+                [] if ok_rehook else [detalhe_rehook])
+
     # 7) ficha do plano (opcional, quando vem)
     if ficha:
         falhas = []
@@ -435,6 +468,34 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
                 "ok" if not falhas else "; ".join(falhas), problemas, falhas)
 
     return {"ok": not problemas, "notas": notas, "problemas": problemas}
+
+
+def avaliar_estrutura(roteiro: dict, perfil=None) -> dict:
+    """Portão de estrutura completo (OIT-75): juiz do episódio + os campos novos.
+
+    `julgar_episodio` já mede gancho, reviravolta, open loop, métricas, prosa e
+    anti-slop. Aqui o rehook de meio e o loop invisível são exigidos SEMPRE (não
+    só de quem declara o campo), inclusive de roteiro legado sem `rehook`:
+    nesse caso a cena 3 ou 4 precisa carregar um marcador de virada.
+
+    `perfil` é só rótulo (o nome do contrato ativo), para o relatório dizer sob
+    qual perfil o roteiro foi medido; nenhuma regra muda com ele.
+    """
+    rel = julgar_episodio(roteiro if isinstance(roteiro, dict) else {})
+    notas = rel["notas"]
+    problemas = rel["problemas"]
+    nomes = {n["nome"] for n in notas}
+    for nome, validar in (("rehook_meio", validar_rehook_meio),
+                          ("loop_invisivel", validar_loop_invisivel)):
+        if nome in nomes:
+            continue
+        ok, detalhe = validar(roteiro if isinstance(roteiro, dict) else {})
+        _anotar(notas, nome, ok, detalhe, problemas,
+                [] if ok else [detalhe])
+    rel["ok"] = not problemas
+    if perfil is not None:
+        rel["perfil"] = getattr(perfil, "nome", str(perfil))
+    return rel
 
 
 def julgar_ligacao(anterior: dict | None, seguinte: dict) -> dict:

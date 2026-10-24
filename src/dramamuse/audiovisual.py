@@ -20,6 +20,12 @@ if TYPE_CHECKING:
     from .verificar import EstadoChecagem
 
 
+# Faixa vertical onde a legenda queimada mora: MARGIN_V 420 (subs.py) deixa o
+# texto em ~0.68..0.78 e o legado 160 em ~0.81..0.92, entao a mesma faixa mede
+# episodio velho e novo. Fica em sincronia com verificar.FAIXA_LEGENDA.
+FAIXA_LEGENDA = (0.64, 0.97)
+
+
 @dataclass(frozen=True)
 class PoliticaAV:
     versao: str = "av-amostras-v1"
@@ -86,7 +92,7 @@ def _ocr(imagem: Image.Image) -> list[dict]:
 
 
 def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: int = 16) -> Image.Image:
-    """Keep only subtitle-coloured pixels (white and yellow both have high R and G).
+    """Keep only subtitle-coloured pixels (white, yellow and the crimson emphasis).
 
     Busy backgrounds make tesseract miss burned subtitles that are plainly visible
     (E14: 7/41 false negatives). The mask removes the background, so text that was
@@ -94,12 +100,19 @@ def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: i
     required to have |R-G| <= tolerancia_croma: real subtitles are yellow
     (R=G=255) or white, while warm glows (E15: lamp light behind the "al" of
     "already", ~R 240-255, G 190-230) pass R>190 and G>190 and would otherwise
-    glue a phantom glyph onto the word."""
-    vermelho, verde, _ = imagem.split()
-    croma = ImageChops.difference(vermelho, verde).point(lambda v: 255 if v <= tolerancia_croma else 0)
+    glue a phantom glyph onto the word. The third emphasis colour
+    (&H003333FF& = 255,51,51) is crimson: R high, G and B both low and close
+    to each other, so lamp glow (G > 85) and dark background still fail."""
+    vermelho, verde, azul = imagem.split()
     r = vermelho.point(lambda v: 255 if v > limiar else 0)
-    g = verde.point(lambda v: 255 if v > limiar else 0)
-    texto = ImageChops.multiply(ImageChops.multiply(r, g), croma)
+    verde_alto = verde.point(lambda v: 255 if v > limiar else 0)
+    croma_rg = ImageChops.difference(vermelho, verde).point(lambda v: 255 if v <= tolerancia_croma else 0)
+    legenda = ImageChops.multiply(ImageChops.multiply(r, verde_alto), croma_rg)
+    verde_baixo = verde.point(lambda v: 255 if v <= 85 else 0)
+    azul_baixo = azul.point(lambda v: 255 if v <= 85 else 0)
+    croma_gb = ImageChops.difference(verde, azul).point(lambda v: 255 if v <= tolerancia_croma else 0)
+    enfase = ImageChops.multiply(ImageChops.multiply(verde_baixo, azul_baixo), croma_gb)
+    texto = ImageChops.lighter(legenda, ImageChops.multiply(r, enfase))
     return ImageChops.invert(texto).convert("RGB")
 
 
@@ -107,8 +120,9 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
            politica: PoliticaAV) -> dict:
     quadro = _quadro(mp4, tempo)
     largura, altura = quadro.size
-    recorte = quadro.crop((0, 0 if gancho else int(altura * 0.60),
-                           largura, int(altura * 0.55) if gancho else altura))
+    topo = 0 if gancho else int(altura * FAIXA_LEGENDA[0])
+    base = int(altura * 0.55) if gancho else int(altura * FAIXA_LEGENDA[1])
+    recorte = quadro.crop((0, topo, largura, base))
     bruto = _medir_texto(_ocr(recorte), tempo, esperado, gancho, altura, politica)
     if bruto["texto_presente"] and bruto["legibilidade_geometrica"]:
         return {**bruto, "ocr": "bruto"}

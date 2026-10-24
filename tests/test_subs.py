@@ -64,7 +64,101 @@ def test_legenda_baixa_no_terco_inferior(tmp_path):
         [{"word": f"w{i}", "start_ms": i * 400, "end_ms": (i + 1) * 400}
          for i in range(4)])
     ass = subs.escrever_ass(frases, str(tmp_path / "baixo.ass"))
-    assert ",60,60,160" in open(ass, encoding="utf-8").read()
+    texto = open(ass, encoding="utf-8").read()
+    assert ",60,60,420" in texto
+    assert subs.MARGIN_V == 420
+
+
+def test_faixa_da_legenda_cobre_o_margin_v_novo_e_o_legado():
+    from dramamuse import audiovisual, verificar
+
+    assert verificar.FAIXA_LEGENDA == audiovisual.FAIXA_LEGENDA == (0.64, 0.97)
+    altura = 1920
+    # 2 linhas de fonte 84 acima da base: o texto tem de caber na faixa medida,
+    # tanto no MARGIN_V novo quanto no 160 dos episodios antigos.
+    for margin_v in (subs.MARGIN_V, 160):
+        topo = (altura - margin_v - 2 * 84) / altura
+        base = (altura - margin_v) / altura
+        assert verificar.FAIXA_LEGENDA[0] <= topo < base <= verificar.FAIXA_LEGENDA[1]
+
+
+def _marcas(texto):
+    return [{"word": palavra, "start_ms": 300 * i, "end_ms": 300 * (i + 1)}
+            for i, palavra in enumerate(texto.split())]
+
+
+def test_custo_do_bloco_cobra_pontuacao_forte_interna():
+    palavras = _marcas("Wait. Someone is there.")
+    assert subs._custo_bloco(palavras, 0, 4) == 50.0  # "Wait." fica no meio
+    assert subs._custo_bloco(palavras, 0, 1) == 0.0
+    assert subs._custo_bloco(palavras, 1, 4) == 0.0
+
+
+def test_quebra_na_pontuacao_forte():
+    eventos = subs.agrupar_frases(_marcas("Wait. Someone is there."))
+    assert [p["word"] for p in eventos[0]["palavras"]] == ["Wait."]
+    assert [p["word"] for e in eventos[1:] for p in e["palavras"]] == [
+        "Someone", "is", "there."]
+
+
+def test_quebra_na_pausa_longa_de_220ms():
+    palavras = [
+        {"word": "Wait", "start_ms": 0, "end_ms": 300},
+        {"word": "someone", "start_ms": 700, "end_ms": 1000},  # pausa de 400 ms
+        {"word": "is", "start_ms": 1000, "end_ms": 1300},
+        {"word": "there", "start_ms": 1300, "end_ms": 1600},
+    ]
+    assert subs._custo_bloco(palavras, 0, 4) == 50.0
+    eventos = subs.agrupar_frases(palavras)
+    assert [p["word"] for p in eventos[0]["palavras"]] == ["Wait"]
+
+
+def test_pausa_curta_nao_quebra():
+    palavras = [
+        {"word": "Wait", "start_ms": 0, "end_ms": 300},
+        {"word": "someone", "start_ms": 500, "end_ms": 800},  # pausa de 200 ms
+        {"word": "is", "start_ms": 800, "end_ms": 1100},
+        {"word": "there", "start_ms": 1100, "end_ms": 1400},
+    ]
+    assert subs._custo_bloco(palavras, 0, 4) == 0.0
+    assert len(subs.agrupar_frases(palavras)) == 1
+
+
+def test_palavra_de_enfase_e_numero_ou_tensao():
+    assert subs.eh_palavra_enfase("Never")
+    assert subs.eh_palavra_enfase("midnight,")
+    assert subs.eh_palavra_enfase("3")
+    assert subs.eh_palavra_enfase("0:47")
+    assert not subs.eh_palavra_enfase("cassette")
+
+
+def _dialogos(texto):
+    return [l for l in texto.splitlines() if l.startswith("Dialogue: 0,")]
+
+
+def test_ass_tem_pop_scale_na_primeira_palavra_e_uma_enfase(tmp_path):
+    frases = subs.agrupar_frases(_marcas("Never open that door"))
+    subs.escrever_ass(frases, str(tmp_path / "enfase.ass"))
+    texto = open(tmp_path / "enfase.ass", encoding="utf-8").read()
+    linha = _dialogos(texto)[0]
+    assert subs.TAG_POP_SCALE in linha
+    assert r"\fscx108\fscy108\t(0,80,\fscx100\fscy100)" in linha
+    assert linha.count("\\1c&H003333FF&") == 1  # so uma enfase por evento
+    assert "\\1c&H003333FF&}Never" in linha  # "door" tambem e impacto, mas nao ganha
+    assert "\\1c&H0000FFFF&}open" in linha  # volta ao amarelo do karaoke
+    from dramamuse.verificar import _checar_ass
+
+    (tmp_path / "legendas.ass").write_text(texto, encoding="utf-8")
+    assert _checar_ass(str(tmp_path)).ok
+
+
+def test_ass_marca_numero_com_a_terceira_cor(tmp_path):
+    frases = subs.agrupar_frases(_marcas("It was 3 a.m."))
+    subs.escrever_ass(frases, str(tmp_path / "hora.ass"))
+    linha = _dialogos(open(tmp_path / "hora.ass", encoding="utf-8").read())[0]
+    assert linha.count("\\1c&H003333FF&") == 1
+    assert "\\1c&H003333FF&}3" in linha
+    assert "\\1c&H0000FFFF&}a.m." in linha
 
 
 def test_ass_eventos_colados_nao_sobrepoem_no_centesimo(tmp_path):

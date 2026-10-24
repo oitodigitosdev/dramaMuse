@@ -7,9 +7,10 @@ nao inventa episodio e nao gera. O `contexto` da geracao le a biblia da temporad
 `sNNeNN.md`), o resumo compacto de tudo que ja saiu ou esta agendado, as
 regras de gancho (`abertura.REGRAS_GANCHO` + pedido do campo `gancho_tela`,
 bloco "HOOK RULES"), as regras do seriado (`seriado.REGRAS_SERIADO` + os tres
-campos de continuidade: `abre_do_anterior`, `fio_que_avanca`, `gancho_proximo`)
-e o canone da temporada (`canon.md`, personagens, arcos e gancho final). A fila
-`temas.txt` nao escolhe episodio.
+campos de continuidade: `abre_do_anterior`, `fio_que_avanca`, `gancho_proximo`),
+a paleta visual fixa da temporada (bloco "SEASON VISUAL PALETTE", antes do
+canon) e o canone da temporada (`canon.md`, personagens, arcos e gancho final). A
+fila `temas.txt` nao escolhe episodio.
 """
 from __future__ import annotations
 
@@ -32,6 +33,19 @@ PLANO_PADRAO = Path(__file__).resolve().parents[2] / "docs" / "canal-en" / "S01.
 # Teto do resumo de um episodio no bloco AIRED SO FAR e do trecho de roteiro nele.
 TETO_RESUMO_EPISODIO = 1500
 TETO_SCRIPT_RESUMO = 1100
+
+# Paleta visual fixa da temporada (OIT-80): a mesma nos 30 episodios. O
+# `README.md`/`canon.md` da pasta pode declarar outra na linha `Paleta fixa:` /
+# `Visual palette:`; sem a linha, esta e a verdade.
+PALETA_TEMPORADA_PADRAO = (
+    "sodium-vapor amber (#D9822B), damp asphalt slate (#1A2228), "
+    "cassette-LED crimson (#B8292F), 35mm grain, heavy chiaroscuro"
+)
+_PALETA_LINHA = re.compile(
+    r"^[ \t]*(?:[-*][ \t]+)?\*{0,2}(?:paleta[ \t]+fixa|visual[ \t]+palette)"
+    r"\*{0,2}[ \t]*:[ \t]*\*{0,2}[ \t]*(.+?)[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 FEITO = "feito"
 EM_ANDAMENTO = "em_andamento"
@@ -371,6 +385,23 @@ def _resumo_episodio(episodio: Episodio, teto: int = TETO_RESUMO_EPISODIO) -> st
     return linha
 
 
+def extrair_paleta(biblia: str, canon: str = "") -> str:
+    """Paleta declarada na biblia ou no canon; sem linha, a paleta padrao.
+
+    A linha e `Paleta fixa: ...` (PT) ou `Visual palette: ...` (EN), com ou sem
+    marcador de lista e negrito. A biblia manda (e o documento que o gerador le
+    primeiro); o canon e o fallback. Devolve sempre texto nao vazio.
+    """
+    for texto in (biblia, canon):
+        m = _PALETA_LINHA.search(str(texto or ""))
+        if not m:
+            continue
+        valor = m.group(1).strip().strip("`").strip().rstrip("*").strip()
+        if valor:
+            return valor
+    return PALETA_TEMPORADA_PADRAO
+
+
 def _biblia(episodio: Episodio) -> str:
     caminho = os.path.join(os.path.dirname(episodio.caminho), "README.md")
     try:
@@ -392,6 +423,21 @@ def _canon(episodio: Episodio) -> str:
     except OSError:
         return f"CHARACTERS AND ARCS (canon.md): unavailable ({caminho} not readable).\n"
     return f"CHARACTERS AND ARCS (canon.md):\n{texto}\n"
+
+
+def _paleta(episodio: Episodio) -> str:
+    """Bloco SEASON VISUAL PALETTE: linha declarada na pasta, ou a padrao."""
+    pasta = os.path.dirname(episodio.caminho)
+
+    def _ler(nome: str) -> str:
+        try:
+            return open(os.path.join(pasta, nome), encoding="utf-8").read()
+        except OSError:
+            return ""
+
+    paleta = extrair_paleta(_ler("README.md"), _ler("canon.md"))
+    return ("SEASON VISUAL PALETTE (fixed for the whole season; use these exact "
+            f"colours in every image prompt):\n{paleta}\n")
 
 
 def _plano_do_episodio(episodio: Episodio) -> str:
@@ -458,6 +504,7 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         f"{anterior.texto.strip()}\n\n"
         "DRAFT OUTLINE (this episode file, not a finished script):\n"
         f"{episodio.texto.strip()}\n"
+        f"{_paleta(episodio)}"
         f"{_canon(episodio)}"
     )
 
