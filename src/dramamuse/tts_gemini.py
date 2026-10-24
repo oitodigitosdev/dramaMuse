@@ -40,8 +40,13 @@ def disponivel() -> bool:
     return bool(chave())
 
 
-def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
-    """Gera o WAV da cena em `destino`. Uma tentativa; quem chama decide o retry."""
+def sintetizar(texto: str, destino: str, estilo: str | None = None,
+               voz: str | None = None) -> None:
+    """Gera o WAV da cena em `destino`. Uma tentativa; quem chama decide o retry.
+
+    `voz` sobrescreve a voz do `speech_config` (a padrao continua sendo `VOZ_PADRAO`
+    ou `GEMINI_TTS_VOZ`). Voz trocada nao muda o `texto` enviado: o custo do TTS e
+    por caractere total."""
     if not chave():
         raise RuntimeError("GEMINI_API_KEY ausente: sem ela o TTS do en_folclore "
                            "usa o fallback edge")
@@ -53,7 +58,7 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None) -> None:
         "input": [{"type": "user_input", "content": [conteudo]}],
         "response_format": {"type": "audio"},
         "generation_config": {"speech_config": [
-            {"voice": _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)}]},
+            {"voice": voz or _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)}]},
     }
     r = executar_http(requests.post,
         f"{_ambiente('GEMINI_TTS_BASE', BASE_PADRAO).rstrip('/')}/v1beta/interactions",

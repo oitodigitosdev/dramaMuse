@@ -215,25 +215,31 @@ def ler_manifesto(pasta: str) -> dict:
 
 
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
-           dry_run: bool = False, ct=None, estilos: list[str] | None = None) -> dict:
+           dry_run: bool = False, ct=None, estilos: list[str] | None = None,
+           vozes: list[str | None] | None = None) -> dict:
     """Narra no ritmo base e, fora da duracao do contrato (so quando o perfil permite
     ajuste de ritmo), de novo no rate calculado da medicao. Legendas e karaoke usam
-    as marcas da sintese final. `estilos` = `estilo_voz` por cena (Gemini, M5)."""
+    as marcas da sintese final. `estilos` = `estilo_voz` por cena (Gemini, M5);
+    `vozes` = `voz_personagem` por cena (OIT-67, fallback para a narracao)."""
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
     for padrao in ("fala-*.mp3", "fala-*.wav"):
         for velho in glob.glob(os.path.join(pasta, padrao)):
             os.remove(velho)
     ritmo = tts.RITMO_PCT
-    audio, marcas, sentencas, durs, *resto = tts.sintetizar_cenas(
-        falas, pasta, voz, dry_run, ritmo, estilos)
+
+    def _sintetizar(ritmo: int):
+        if vozes is not None:
+            return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes)
+        return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos)
+
+    audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
     info = resto[0] if resto else {}
     base = sum(durs)
     lo, hi = ct.duracao_s
     if not dry_run and ct.ajuste_ritmo_max_pct > 0 and not lo <= base <= hi:
         ritmo = tts.ritmo_para(base, ct)
-        audio, marcas, sentencas, durs, *resto = tts.sintetizar_cenas(
-            falas, pasta, voz, dry_run, ritmo, estilos)
+        audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
         info = resto[0] if resto else info
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
             "ritmo": ritmo, "duracao_base": base,
@@ -246,6 +252,19 @@ def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
     if not elenco.checar_ficha_elenco(prompt, personagens):
         raise RuntimeError("ficha visual canonica ausente no prompt de imagem")
     return prompt
+
+
+def vozes_personagem(roteiro: dict, ct=None) -> list[str | None] | None:
+    """`voz_personagem` por cena (OIT-67): None quando nenhuma cena define voz.
+
+    O campo e opcional; ausente em todas as cenas mantem o caminho de voz padrao
+    byte a byte (nenhum caractere novo vai para o TTS)."""
+    ct = ct or perfil_ativo()
+    if not ct.tomadas:
+        return None
+    valores = [c.get("voz_personagem") for c in roteiro.get("cenas") or []
+               if isinstance(c, dict)]
+    return valores if any(valores) else None
 
 
 def _palavras(roteiro: dict) -> int:
@@ -521,8 +540,14 @@ def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
     """
     from . import recuperacao as rec
 
-    n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
-               estilos=estilos)
+    def _narrar_etapa(falas: list[str], estilos: list | None,
+                      vozes: list[str | None] | None) -> dict:
+        if vozes is not None:
+            return narrar(falas, pasta, voz, dry_run, ct, estilos=estilos, vozes=vozes)
+        return narrar(falas, pasta, voz, dry_run, ct, estilos=estilos)
+
+    vozes = vozes_personagem(roteiro, ct)
+    n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
     if dry_run:
         return _saida_tts(n), roteiro, estilos
     lo, hi = ct.duracao_s
@@ -560,9 +585,9 @@ def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
     rec.salvar(pasta, estado)
     _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+    vozes = vozes_personagem(roteiro, ct)
     escolher_trilha(roteiro)  # roteiro reescrito: reescolhe e revalida antes de narrar
-    n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
-               estilos=estilos)
+    n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
     if not lo <= sum(n["durs"]) <= hi:
         raise rec.Permanente(
             f"episodio rejeitado: narracao de "
@@ -865,7 +890,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def _render():
         if ct.tomadas:
-            toms = render.planejar_tomadas(durs, imagens)
+            toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"])
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
                                       os.path.join(pasta, "short.mp4"), bgm=trilha)
