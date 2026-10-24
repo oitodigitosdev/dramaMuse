@@ -414,7 +414,7 @@ def distribuir_palavras_acustico(fala: str, inicio_ms: int, fim_ms: int,
         return distribuir_palavras(fala, inicio_ms, fim_ms)
     grupos = _repartir_palavras(palavras, validas)
     marcas: list[dict] = []
-    for grupo, (ini, fim) in zip(grupos, validas):
+    for grupo, (ini, fim) in zip(grupos, validas, strict=False):
         marcas.extend(distribuir_palavras(" ".join(grupo), ini, fim))
     if len(marcas) != len(palavras):  # seguranca: nunca perde palavra
         return distribuir_palavras(fala, inicio_ms, fim_ms)

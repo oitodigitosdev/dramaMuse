@@ -29,7 +29,7 @@ def test_distribuir_cobre_intervalo_inteiro():
     assert [m["word"] for m in marcas] == ["o", "quarto", "sete"]
     assert marcas[0]["start_ms"] == 1000
     assert marcas[-1]["end_ms"] == 4000
-    for a, b in zip(marcas, marcas[1:]):
+    for a, b in zip(marcas, marcas[1:], strict=False):
         assert a["end_ms"] == b["start_ms"]
 
 
@@ -86,7 +86,7 @@ def test_narrar_cena_corta_as_bordas_da_cena_3(tmp_path, monkeypatch):
     assert marcas[0]["start_ms"] <= 120  # recuou o silencio inicial da cena 3
     dur_ms = int(tts.duracao_audio(destino) * 1000)
     assert all(0 <= m["start_ms"] < m["end_ms"] <= dur_ms for m in marcas)
-    for a, b in zip(marcas, marcas[1:]):
+    for a, b in zip(marcas, marcas[1:], strict=False):
         assert a["end_ms"] <= b["start_ms"]
     inicio = verificar._inicio_da_fala(destino)
     assert inicio is not None and inicio <= 0.12
@@ -114,7 +114,7 @@ def test_distribuir_palavras_acustico_pula_o_silencio_entre_ilhas():
     assert [m["word"] for m in marcas] == fala.split()
     assert marcas[0]["start_ms"] == 0
     assert marcas[-1]["end_ms"] == 3000
-    assert any(b["start_ms"] - a["end_ms"] >= 900 for a, b in zip(marcas, marcas[1:]))
+    assert any(b["start_ms"] - a["end_ms"] >= 900 for a, b in zip(marcas, marcas[1:], strict=False))
     assert not any(m["start_ms"] < 1500 < m["end_ms"] for m in marcas)
     # o ponto final vira a fronteira do primeiro grupo
     assert "aqui." in [m["word"] for m in marcas if m["end_ms"] <= 1000]
@@ -138,4 +138,4 @@ def test_gemini_cena_alinhia_pelas_ilhas_medidas(tmp_path, monkeypatch):
         tts.Cena(id=4, fala="um dois tres quatro cinco seis"), destino)
 
     assert len(marcas) == 6
-    assert any(b["start_ms"] - a["end_ms"] >= 400 for a, b in zip(marcas, marcas[1:]))
+    assert any(b["start_ms"] - a["end_ms"] >= 400 for a, b in zip(marcas, marcas[1:], strict=False))
