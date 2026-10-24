@@ -46,6 +46,7 @@ import time
 
 from . import abertura
 from . import custo
+from . import elenco
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from . import seriado
@@ -238,6 +239,13 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
             "ritmo": ritmo, "duracao_base": base,
             "provedor_tts": info.get("provedor_tts"),
             "sinteses_tts": info.get("sinteses_tts", 0)}
+
+
+def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
+    prompt = elenco.aplicar_ficha_elenco(prompt, personagens)
+    if not elenco.checar_ficha_elenco(prompt, personagens):
+        raise RuntimeError("ficha visual canonica ausente no prompt de imagem")
+    return prompt
 
 
 def _palavras(roteiro: dict) -> int:
@@ -760,7 +768,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
-                    orig.append(minimax.gerar_imagem(img["descricao"], dest, dry_run=dry_run))
+                    prompt = _prompt_com_ficha_elenco(
+                        str(img["descricao"]), str(img.get("personagens") or ""))
+                    orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
                     feitos.append(dest)
         else:
             for i, cena in enumerate(roteiro["cenas"], 1):
@@ -768,7 +778,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 if reaproveitar and os.path.exists(dest):
                     orig.append(origens_antigas[i - 1] if i <= len(origens_antigas) else None)
                 else:
-                    orig.append(minimax.gerar_imagem(cena["prompt_imagem"], dest, dry_run=dry_run))
+                    prompt = _prompt_com_ficha_elenco(
+                        str(cena["prompt_imagem"]), str(cena.get("personagens") or ""))
+                    orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
                 feitos.append(dest)
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
 
