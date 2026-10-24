@@ -1,0 +1,450 @@
+"""Auto agendar: proximo dia livre, um episodio por dia, sem duplicar — offline.
+
+Nenhum teste abre socket: o Buffer e o Cloudinary sao os falsos de
+`test_publicar` (`_graphql` e `_host_verified` trocados), o LLM nunca e chamado e
+o `avisar.sh` e um script de fixture que so anota o que recebeu. A temporada, os
+dados e as pastas de saida sao sempre `tmp_path`.
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from dramamuse import auto_agendar, aviso, publicar
+from test_publicar import BufferFalso, _pasta_verificada
+
+ROOT = Path(__file__).resolve().parents[1]
+WRAPPER = ROOT / "scripts" / "dramamuse-job-2030-en.sh"
+FUSO = publicar.FUSO_PADRAO
+
+# 2026-10-24 10:00 BRT: o slot do dia (21:00) ainda nao passou.
+AGORA = datetime(2026, 10, 24, 10, 0, tzinfo=FUSO)
+HOJE = "2026-10-24T21:00:00-03:00"
+AMANHA = "2026-10-25T21:00:00-03:00"
+DEPOIS = "2026-10-26T21:00:00-03:00"
+
+
+def episodio(out: Path, nome: str, ok: bool = True) -> str:
+    """Pasta de saida verificada (recibo de verdade) dentro de `out/`."""
+    pasta = out / nome
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "temporada.json").write_text(json.dumps({"id": nome.split("-")[0]}),
+                                         encoding="utf-8")
+    return _pasta_verificada(pasta, ok=ok)
+
+
+def journal_legado(pasta: str, due_at: str | None) -> None:
+    """`publicacao.json` no formato antigo (posts), como o Buffer deixou."""
+    Path(pasta, "publicacao.json").write_text(json.dumps(
+        {"posts": {"youtube": {"id": "p1", "canal": "yt1", "dueAt": due_at}}}),
+        encoding="utf-8")
+
+
+class BufferAgenda(BufferFalso):
+    """O Buffer falso de `test_publicar` respondendo `scheduled` com o `dueAt`."""
+
+    def graphql(self, token, query, variaveis=None):
+        dado = super().graphql(token, query, variaveis)
+        criado = dado.get("createPost")
+        post = criado.get("post") if isinstance(criado, dict) else None
+        if isinstance(post, dict):
+            entrada = (variaveis or {}).get("input", {})
+            post.update(status="scheduled", dueAt=entrada.get("dueAt"))
+        return dado
+
+
+@pytest.fixture(autouse=True)
+def sem_avisar_de_verdade(monkeypatch):
+    monkeypatch.delenv(aviso.VARIAVEL_SCRIPT, raising=False)
+    monkeypatch.delenv(aviso.VARIAVEL_CANAL, raising=False)
+    monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
+    monkeypatch.delenv(auto_agendar.VARIAVEL_HORA, raising=False)
+
+
+@pytest.fixture
+def buffer(monkeypatch):
+    """Buffer e host falsos, com os IDs exatos do perfil en_folclore."""
+    falso = BufferAgenda()
+    monkeypatch.setattr(publicar, "_graphql", falso.graphql)
+    monkeypatch.setattr(publicar, "_host_verified",
+                        lambda path, sha: publicar.HostedMedia(
+                            sha, "version-1", falso.subir(path)))
+    for chave, valor in {"DRAMAMUSE_PERFIL": "en_folclore", "BUFFER_API_KEY": "fake",
+                         "BUFFER_CHANNEL_YOUTUBE": "yt1",
+                         "BUFFER_CHANNEL_INSTAGRAM": "ig1",
+                         "BUFFER_CHANNEL_TIKTOK": "tt1"}.items():
+        monkeypatch.setenv(chave, valor)
+    monkeypatch.delenv("BUFFER_ORG", raising=False)
+    return falso
+
+
+# --- o dia livre --------------------------------------------------------------
+
+def test_slot_do_dia_conta_quando_ainda_ha_margem(tmp_path):
+    quando = auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA)
+    assert quando.isoformat() == HOJE
+    assert quando.hour == 21
+
+
+def test_slot_passado_vai_para_amanha(tmp_path):
+    tarde = datetime(2026, 10, 24, 21, 10, tzinfo=FUSO)
+    assert auto_agendar.proximo_dia_livre(out=str(tmp_path),
+                                          agora=tarde).isoformat() == AMANHA
+
+
+def test_pula_dias_ocupados_e_nunca_dois_no_mesmo_dia(tmp_path):
+    hoje = episodio(tmp_path, "s01e21-gerado")
+    amanha = episodio(tmp_path, "s01e22-gerado")
+    journal_legado(hoje, HOJE)
+    Path(amanha, "publicacao.json").write_text(json.dumps({"schema_version": 2,
+        "posts": {}, "resumo": "agendado", "operacoes": [{"intencao": {"schedule": AMANHA},
+        "destinos": {}}]}), encoding="utf-8")
+    ocupados = auto_agendar.dias_ocupados(str(tmp_path))
+    assert sorted(d.isoformat() for d in ocupados) == ["2026-10-24", "2026-10-25"]
+    quando = auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA)
+    assert quando.isoformat() == DEPOIS
+
+
+def test_journal_ilegivel_bloqueia_a_agenda(tmp_path):
+    pasta = episodio(tmp_path, "s01e21-gerado")
+    Path(pasta, "publicacao.json").write_text("{nao e json", encoding="utf-8")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="ilegivel"):
+        auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA)
+
+
+def test_hora_do_slot_por_env_e_recusa_invalida(tmp_path, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_HORA, "9")
+    # as 10:00 o slot das 09:00 ja passou: o proximo livre e amanha
+    assert auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA).isoformat() == \
+        "2026-10-25T09:00:00-03:00"
+    monkeypatch.setenv(auto_agendar.VARIAVEL_HORA, "24")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="0 e 23"):
+        auto_agendar.hora_do_slot()
+    monkeypatch.setenv(auto_agendar.VARIAVEL_HORA, "nove")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="inteiro"):
+        auto_agendar.hora_do_slot()
+
+
+# --- agendamento de verdade (Buffer falso) -----------------------------------
+
+def test_agenda_no_dia_livre_e_o_seguinte_vai_para_o_outro_dia(tmp_path, buffer):
+    out = tmp_path / "out"
+    primeiro = episodio(out, "s01e21-gerado")
+    segundo = episodio(out, "s01e22-gerado")
+
+    rel = auto_agendar.agendar(primeiro, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+    assert json.loads(Path(primeiro, "publicacao.json").read_text())["resumo"] == "agendado"
+
+    rel2 = auto_agendar.agendar(segundo, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel2["agendar"] == AMANHA
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE, AMANHA]
+    # o journal do primeiro continua no dia dele: nada foi duplicado
+    assert auto_agendar.dias_ocupados(str(out))[
+        datetime.fromisoformat(HOJE).date()] == ["s01e21"]
+
+
+def test_journal_ja_agendado_nao_e_reagendado(tmp_path, buffer):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    antes = Path(pasta, "publicacao.json").read_text(encoding="utf-8")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="historico de publicacao"):
+        auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert Path(pasta, "publicacao.json").read_text(encoding="utf-8") == antes
+    assert len(buffer.posts) == 1
+
+
+@pytest.mark.parametrize("numero", [11, 12, 13, 14, 15, 16])
+def test_e11_a_e16_nunca_sao_agendados(tmp_path, numero):
+    out = tmp_path / "out"
+    pasta = episodio(out, f"s01e{numero:02d}-gerado")
+    chamou = []
+
+    def publicar_falso(*args, **kwargs):
+        chamou.append(args)
+        return []
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="congelados"):
+        auto_agendar.agendar(pasta, agora=AGORA, publicar_fn=publicar_falso,
+                             out=str(out))
+    assert chamou == []
+
+
+def test_sem_verificacao_aprovada_nao_agenda(tmp_path, buffer):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", ok=False)
+    with pytest.raises(RuntimeError, match="verification required"):
+        auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not Path(pasta, "publicacao.json").exists()
+
+
+def test_desligado_por_env_nao_toca_em_nada(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    monkeypatch.setenv(auto_agendar.VARIAVEL, "0")
+    assert auto_agendar.ligado() is False
+    chamou = []
+    rel = auto_agendar.agendar(pasta, agora=AGORA,
+                               publicar_fn=lambda *a, **k: chamou.append(a) or [],
+                               out=str(out))
+    assert rel["ok"] is False and rel["motivo"] == "desligado" and chamou == []
+    assert not Path(pasta, "publicacao.json").exists()
+    monkeypatch.delenv(auto_agendar.VARIAVEL)
+    assert auto_agendar.ligado() is True
+
+
+# --- CLI / dry-run ------------------------------------------------------------
+
+def test_cli_dry_run_nao_publica_nem_cria_journal(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+
+    def proibido(*args, **kwargs):
+        raise AssertionError("dry-run nao pode chamar o Buffer")
+
+    monkeypatch.setattr(publicar, "publicar_episodio", proibido)
+    assert auto_agendar.main(["--episodio", "s01e28", "--out", str(out),
+                              "--dry-run"]) == 0
+    saida = capsys.readouterr().out
+    esperado = auto_agendar.proximo_dia_livre(out=str(out)).isoformat()
+    assert f"AGENDARIA s01e28 {esperado}" in saida
+    assert not Path(pasta, "publicacao.json").exists()
+
+
+def test_cli_agenda_e_imprime_o_horario(tmp_path, buffer, capsys, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    monkeypatch.setattr(auto_agendar, "proximo_horario",
+                        lambda **kwargs: HOJE)
+    assert auto_agendar.main([pasta, "--out", str(out)]) == 0
+    saida = capsys.readouterr().out
+    assert f"AGENDADO s01e21 {HOJE}" in saida
+    assert "youtube" in saida and "agendado" in saida
+
+
+def test_cli_recusa_sem_pasta():
+    assert auto_agendar.main([]) == 1
+
+
+def test_cli_carrega_o_env_como_a_cli(tmp_path, buffer, monkeypatch):
+    """O job roda com cwd em DRAMAMUSE_DADOS: as chaves vem do .env do projeto."""
+    from dramamuse import utils
+
+    chamadas = []
+    monkeypatch.setattr(utils, "carregar_dotenv",
+                        lambda *args, **kwargs: chamadas.append(args))
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    monkeypatch.setattr(auto_agendar, "proximo_horario", lambda **kwargs: HOJE)
+    assert auto_agendar.main([pasta, "--out", str(out)]) == 0
+    assert len(chamadas) == 1
+
+
+def test_cli_falha_vira_codigo_1(tmp_path, capsys):
+    pasta = episodio(tmp_path, "s01e11-antigo")
+    assert auto_agendar.main([pasta, "--out", str(tmp_path)]) == 1
+    assert "FALHA auto agendar:" in capsys.readouterr().out
+
+
+# --- aviso externo ------------------------------------------------------------
+
+def test_aviso_fala_com_o_avisar_sh_e_nao_derruba_nada(tmp_path, monkeypatch):
+    log = tmp_path / "aviso.log"
+    script = tmp_path / "avisar.sh"
+    script.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log}"\n',
+                      encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(script))
+    assert aviso.enviar("FALHA no gate do s01e28") is True
+    assert log.read_text(encoding="utf-8") == \
+        "dramamuse-avisos\tFALHA no gate do s01e28\n"
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(tmp_path / "nao-existe.sh"))
+    assert aviso.enviar("qualquer") is False
+    monkeypatch.setenv(aviso.VARIAVEL, "0")
+    assert aviso.enviar("qualquer") is False
+
+
+# --- o job: verificar reprovado / gate reprovado bloqueiam o agendamento -----
+
+def _wrapper(tmp_path, temporada: Path):
+    """Wrapper real com python, dramamuse e avisar.sh falsos em tmp_path."""
+    dados = tmp_path / "dados"
+    dados.mkdir(parents=True, exist_ok=True)
+    binario = tmp_path / "app" / ".venv" / "bin"
+    binario.mkdir(parents=True, exist_ok=True)
+    marcador_cli = tmp_path / "cli.json"
+    marcador_agenda = tmp_path / "agenda.json"
+    marcador_dry = tmp_path / "agenda-dry.json"
+    log_aviso = tmp_path / "aviso.log"
+
+    avisar = tmp_path / "avisar.sh"
+    avisar.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log_aviso}"\n',
+                      encoding="utf-8")
+    avisar.chmod(0o755)
+
+    python = binario / "python"
+    python.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "from dramamuse import utils\n"
+        "def sem_rede(evento, args):\n"
+        "    if evento.startswith('socket.'):\n"
+        "        raise AssertionError('rede proibida no teste do job')\n"
+        "sys.addaudithook(sem_rede)\n"
+        "utils.carregar_dotenv = lambda: None\n"
+        "argv = sys.argv[1:]\n"
+        "if argv[:2] == ['-m', 'dramamuse.auto_agendar']:\n"
+        "    if '--dry-run' in argv:\n"
+        "        Path(os.environ['AGENDA_DRY']).write_text(json.dumps(argv))\n"
+        "        print(os.environ.get('AGENDA_DRY_SAIDA',\n"
+        "              'AGENDARIA s01e21 2026-10-25T21:00:00-03:00'))\n"
+        "        sys.exit(0)\n"
+        "    Path(os.environ['AGENDA_MARCA']).write_text(json.dumps(argv))\n"
+        "    print(os.environ.get('AGENDA_SAIDA', 'AGENDADO s01e21 2026-10-25T21:00:00-03:00'))\n"
+        "    sys.exit(int(os.environ.get('AGENDA_RC', '0')))\n"
+        "if argv[:1] == ['-']:\n"
+        "    sys.argv = ['-'] + argv[1:]\n"
+        "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
+        encoding="utf-8")
+    python.chmod(0o755)
+
+    cli = binario / "dramamuse"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "argv = sys.argv[1:]\n"
+        "Path(os.environ['CLI_MARCA']).write_text(json.dumps(argv))\n"
+        "if '--verificar' in argv:\n"
+        "    sys.exit(int(os.environ.get('VERIFICAR_RC', '0')))\n"
+        "pasta = Path('out') / 's01e21-gerado'\n"
+        "pasta.mkdir(parents=True, exist_ok=True)\n"
+        "(pasta / 'temporada.json').write_text(json.dumps({'id': 's01e21'}))\n"
+        "(pasta / 'short.mp4').write_bytes(b'video')\n"
+        "if os.environ.get('GERAR_PUBLICACAO') == '1':\n"
+        "    (pasta / 'publicacao.json').write_text(json.dumps({'posts': {}}))\n"
+        "sys.exit(int(os.environ.get('GERAR_RC', '0')))\n",
+        encoding="utf-8")
+    cli.chmod(0o755)
+
+    texto = WRAPPER.read_text(encoding="utf-8")
+    texto = texto.replace("APP=/projetos/dramaMuse-prod\n", f'APP="{tmp_path / "app"}"\n')
+    texto = texto.replace("exec 9>/tmp/dramamuse.lock\n", f'exec 9>"{tmp_path / "job.lock"}"\n')
+    ambiente = {
+        "PATH": os.defpath,
+        "PYTHONPATH": str(ROOT / "src"),
+        "DRAMAMUSE_DADOS": str(dados),
+        "DRAMAMUSE_TEMPORADA": str(temporada),
+        "DRAMAMUSE_PERFIL": "en_folclore",
+        "DRAMAMUSE_ROTEIROS": str(tmp_path / "roteiros-vazio"),
+        "DRAMAMUSE_AVISAR": str(avisar),
+        "CLI_MARCA": str(marcador_cli),
+        "AGENDA_MARCA": str(marcador_agenda),
+        "AGENDA_DRY": str(marcador_dry),
+    }
+
+    def rodar(**variaveis):
+        return subprocess.run(["sh", "-c", texto], cwd=tmp_path,
+                              env={**ambiente, **variaveis}, capture_output=True,
+                              text=True, timeout=120)
+
+    return rodar, dados, marcador_cli, marcador_agenda, marcador_dry, log_aviso
+
+
+@pytest.fixture
+def temporada_proxima(tmp_path):
+    pasta = tmp_path / "temporada"
+    pasta.mkdir()
+    (pasta / "s01e20.md").write_text("Status: feito\n", encoding="utf-8")
+    (pasta / "s01e21.md").write_text("Status: proximo\n", encoding="utf-8")
+    return pasta
+
+
+def test_verificar_reprovado_nao_agenda_e_avisa(tmp_path, temporada_proxima):
+    rodar, dados, cli, agenda, _, log = _wrapper(tmp_path, temporada_proxima)
+    resultado = rodar(VERIFICAR_RC="3")
+    assert resultado.returncode == 3, resultado.stderr
+    assert "FALHA: --verificar reprovou" in resultado.stdout
+    assert not agenda.exists(), "nada pode ser agendado com a verificacao reprovada"
+    assert not (dados / "out" / "s01e21-gerado" / "publicacao.json").exists()
+    avisos = log.read_text(encoding="utf-8")
+    assert "dramamuse-avisos" in avisos
+    assert "verificar reprovou s01e21" in avisos
+
+
+def test_verificar_aprovado_agenda_e_imprime_o_horario(tmp_path, temporada_proxima):
+    rodar, _dados, _, agenda, _, log = _wrapper(tmp_path, temporada_proxima)
+    resultado = rodar(AGENDA_SAIDA="AGENDADO s01e21 2026-10-25T21:00:00-03:00")
+    assert resultado.returncode == 0, resultado.stderr
+    assert agenda.exists()
+    # o seletor acha a pasta relativa ao DRAMAMUSE_DADOS: e essa que vai para o modulo
+    assert json.loads(agenda.read_text()) == ["-m", "dramamuse.auto_agendar",
+                                             "out/s01e21-gerado"]
+    assert "AGENDADO s01e21 2026-10-25T21:00:00-03:00" in resultado.stdout
+    assert "gerado, verificado e na agenda" in resultado.stdout
+    assert log.exists() is False, "sucesso nao gera aviso"
+
+
+def test_agendamento_falhando_avisa_e_sai_com_o_codigo(tmp_path, temporada_proxima):
+    rodar, dados, _, agenda, _, log = _wrapper(tmp_path, temporada_proxima)
+    resultado = rodar(AGENDA_RC="1",
+                      AGENDA_SAIDA="FALHA auto agendar: Buffer recusou")
+    assert resultado.returncode == 1
+    assert agenda.exists()
+    assert "FALHA: agendamento automatico de s01e21 reprovou" in resultado.stdout
+    avisos = log.read_text(encoding="utf-8")
+    assert "Buffer recusou" in avisos
+
+
+def test_historico_de_publicacao_no_episodio_novo_nao_reagenda(
+        tmp_path, temporada_proxima):
+    """A geracao deixou um publicacao.json: o job nao agenda por cima do historico."""
+    rodar, dados, _, agenda, _, log = _wrapper(tmp_path, temporada_proxima)
+    resultado = rodar(GERAR_PUBLICACAO="1")
+    assert resultado.returncode == 1
+    assert not agenda.exists()
+    assert "historico de publicacao, nao reagendo" in resultado.stdout
+    assert "publicacao.json" in log.read_text(encoding="utf-8")
+
+
+def test_gate_reprovado_no_auto_proximo_avisa_e_nao_agenda(
+        tmp_path, temporada_proxima):
+    """Sem chave de LLM o juiz estoura: FalhaAuto, aviso e nada gerado."""
+    from test_auto_proximo import arquivo_de_episodio, roteiro_autorado
+
+    pasta = temporada_proxima
+    (pasta / "s01e21.md").unlink()
+    (pasta / "s01e20.md").write_text("Status: no ar.\n", encoding="utf-8")
+    (pasta / "s01e21.md").write_text(
+        arquivo_de_episodio("nao-produzido. Sem roteiro.", roteiro_autorado(21),
+                            numero=21), encoding="utf-8")
+    rodar, dados, cli, agenda, _, log = _wrapper(tmp_path, pasta)
+    resultado = rodar()
+    assert resultado.returncode == 1
+    assert "FALHA_AUTO_PROXIMO s01e21" in resultado.stderr
+    assert not cli.exists(), "gate reprovado nao gera"
+    assert not agenda.exists(), "gate reprovado nao agenda"
+    avisos = log.read_text(encoding="utf-8")
+    assert "FALHA_AUTO_PROXIMO s01e21" in avisos
+    assert "nada gerado, nada agendado" in avisos
+
+
+def test_dry_run_imprime_episodio_e_data_sem_chamar_nada(tmp_path, temporada_proxima):
+    rodar, dados, cli, agenda, dry, _ = _wrapper(tmp_path, temporada_proxima)
+    resultado = rodar(DRAMAMUSE_EN_DRY="1")
+    assert resultado.returncode == 0, resultado.stderr
+    assert "SELECIONADO s01e21 proximo" in resultado.stdout
+    assert "AGENDARIA s01e21" in resultado.stdout
+    assert dry.exists(), "o dry-run calcula a data pelo proprio modulo"
+    argv = json.loads(dry.read_text())
+    assert "--dry-run" in argv and argv[-1] == "s01e21"
+    assert not agenda.exists() and not cli.exists()
+    assert "Status: proximo" in (temporada_proxima / "s01e21.md").read_text()

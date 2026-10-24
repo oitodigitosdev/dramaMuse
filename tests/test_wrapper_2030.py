@@ -18,7 +18,8 @@ def test_referencia_executavel_e_sintaxe_sh():
     assert resultado.returncode == 0, resultado.stderr
 
 
-def test_comandos_so_geram_e_verificam_sem_publicar():
+def test_comandos_geram_e_verificam_e_o_agendamento_nao_usa_a_cli():
+    """Gerar e verificar sao as unicas chamadas da CLI; a agenda vai pelo modulo."""
     comandos = [
         shlex.split(linha) for linha in WRAPPER.read_text(encoding="utf-8").splitlines()
         if linha.startswith('"$DRAMAMUSE" ')
@@ -28,6 +29,7 @@ def test_comandos_so_geram_e_verificam_sem_publicar():
         ["$DRAMAMUSE", "--verificar", "$PASTA"],
     ]
     assert all("--publicar" not in comando for comando in comandos)
+    assert '"$PY" -m dramamuse.auto_agendar "$PASTA"' in WRAPPER.read_text(encoding="utf-8")
 
 
 def test_lock_compartilhado_e_exportacao_capa():
@@ -82,6 +84,8 @@ def job_isolado(tmp_path):
         "DRAMAMUSE_DADOS": str(dados),
         "DRAMAMUSE_TEMPORADA": str(temporada),
         "DRAMAMUSE_PERFIL": "en_folclore",
+        # o aviso externo (avisar.sh real) tem teste proprio em test_auto_agendar
+        "DRAMAMUSE_AVISO": "0",
     }
 
     def rodar(**variaveis):

@@ -252,6 +252,32 @@ def _anterior(episodios: list[Episodio], episodio: Episodio) -> Episodio:
     raise Recusa(f"{episodio.id} sem episodio anterior")
 
 
+def marcar_status(texto: str, status: str, nome: str = "episodio") -> str:
+    """Troca a unica linha `Status:` do arquivo; todo o resto fica byte-identico.
+
+    O `status` e declaracao, nao prosa: precisa passar em `classificar_status` e
+    nao pode conter newline (senao o arquivo ganharia uma segunda declaracao).
+    """
+    if not status.strip() or "\n" in status or "\r" in status:
+        raise Recusa(f"{nome}: status invalido para gravar ({status!r})")
+    classificar_status(status)  # levanta se o texto nao declara estado
+    linhas = texto.splitlines()
+    indices = [i for i, linha in enumerate(linhas) if _STATUS.match(linha)]
+    if len(indices) != 1:
+        raise Recusa(
+            f"{nome}: precisa de uma unica linha Status: para marcar {status!r} "
+            "(o app nao escolhe qual vale)"
+        )
+    linhas[indices[0]] = f"Status: {status.strip()}"
+    novo = "\n".join(linhas)
+    return novo + "\n" if texto.endswith("\n") else novo
+
+
+def marcar_proximo(texto: str, nome: str = "episodio") -> str:
+    """Marca `Status: proximo` (o unico estado que o job gera sozinho)."""
+    return marcar_status(texto, PROXIMO, nome)
+
+
 def caminho_plano() -> Path:
     """Arquivo do plano da temporada; o env DRAMAMUSE_PLANO_TEMPORADA manda."""
     return Path(os.environ.get("DRAMAMUSE_PLANO_TEMPORADA") or PLANO_PADRAO)

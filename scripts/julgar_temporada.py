@@ -39,14 +39,14 @@ reprova (nada e inventado).
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import os
 import re
 import sys
 from datetime import datetime
 
-from dramamuse import fabrica, fabrica_roteiros, juizes, juizes_llm, temporada
+from dramamuse import (fabrica_roteiros, juizes, juizes_llm,
+                       juizo_roteiro as jr, temporada)
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLANO_PADRAO = os.path.join(RAIZ, "docs", "canal-en", "S01.json")
@@ -59,14 +59,18 @@ MSG_CONGELADOS = "E11-E15 congelados; nao julgo nem regenero"
 GANCHO_E15_FALLBACK = ("That was the first tape with no sender. "
                        "Under the gravedigger's voice, something was whistling.")
 MAX_CARACTERES_CANON = juizes_llm.MAX_CARACTERES_CANON
-MAX_PROBLEMAS_NO_PROMPT = 20
 MAX_PROBLEMAS_NA_TABELA = 3
 MAX_CHARS_PROBLEMA = 240
 CRITERIOS = ("gancho_3s", "reviravolta", "loop_aberto", "autenticidade_youtube")
 
-
-def id_de(numero: int) -> str:
-    return f"s01e{int(numero):02d}"
+# Juizes e reescrita moram em `dramamuse.juizo_roteiro` (o auto proximo do job
+# usa o mesmo codigo). Estes nomes ficam como apelidos para a leitura da CLI.
+id_de = jr.id_de
+_ler_texto = jr.ler_texto
+_arquivo_do_episodio = jr.arquivo_do_episodio
+_completar_escolhas = jr.completar_escolhas
+_ultimas_frases = jr.ultimas_frases
+_erro = jr.erro
 
 
 # --- leitura (nunca escreve nas pastas lidas) ---------------------------------
@@ -74,85 +78,6 @@ def id_de(numero: int) -> str:
 def _inclui_congelado(de: int, ate: int) -> bool:
     return any(int(de) <= n <= int(ate) for n in CONGELADOS)
 
-
-def _ler_texto(caminho: str) -> str | None:
-    try:
-        with open(caminho, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return None
-
-
-def _json_do_arquivo(caminho: str) -> dict | None:
-    texto = _ler_texto(caminho)
-    if texto is None:
-        return None
-    try:
-        dado = json.loads(texto)
-    except ValueError:
-        return None
-    if not isinstance(dado, dict):
-        return None
-    cenas = dado.get("cenas")
-    if not isinstance(cenas, list) or not cenas:
-        return None
-    if not all(isinstance(c, dict) and str(c.get("fala") or "").strip()
-               for c in cenas):
-        return None
-    return dado
-
-
-def _arquivo_do_episodio(n: int, pastas: list[str]) -> tuple[dict | None, str | None, str | None]:
-    """(roteiro, caminho, tipo) do primeiro arquivo que render; JSON antes de md."""
-    nome_json = f"{id_de(n)}.json"
-    for pasta in pastas:
-        for relativo in (nome_json, os.path.join("roteiros", nome_json)):
-            caminho = os.path.join(pasta, relativo)
-            if not os.path.isfile(caminho):
-                continue
-            dado = _json_do_arquivo(caminho)
-            if dado is not None:
-                return dado, caminho, "JSON"
-    nome_md = f"{id_de(n)}.md"
-    for pasta in pastas:
-        caminho = os.path.join(pasta, nome_md)
-        if not os.path.isfile(caminho):
-            continue
-        texto = _ler_texto(caminho)
-        if texto is None:
-            continue
-        dado = fabrica.roteiro_dos_gates(texto)
-        if dado is not None:
-            return dado, caminho, "secao Roteiro dos gates"
-    return None, None, None
-
-
-def _completar_escolhas(roteiro: dict, n: int, ficha: dict) -> bool:
-    """Completa `escolhas_criativas` da fabrica so se o texto for o mesmo.
-
-    Artefatos anteriores a esta leva nao declaram as escolhas; quando o roteiro
-    carregado e literalmente o autorado (falas e campos do episodio iguais), o
-    dict da fabrica descreve aquele texto e pode ser usado. Nenhuma fala muda.
-    """
-    atual = roteiro.get("escolhas_criativas")
-    if isinstance(atual, dict) and atual:
-        return False
-    try:
-        autorado = fabrica_roteiros.roteiro(n, ficha)
-    except (KeyError, TypeError, ValueError):
-        return False
-    campos = ("id", "episodio", "titulo", "criatura", "estrutura", "local",
-              "reviravolta", "loop_fim_inicio", "abre_do_anterior",
-              "fio_que_avanca", "gancho_proximo")
-    if juizes._narracao(autorado) != juizes._narracao(roteiro):
-        return False
-    if any(autorado.get(c) != roteiro.get(c) for c in campos):
-        return False
-    escolhas = autorado.get("escolhas_criativas")
-    if not isinstance(escolhas, dict) or not escolhas:
-        return False
-    roteiro["escolhas_criativas"] = copy.deepcopy(escolhas)
-    return True
 
 
 def _bloco_narracao(texto: str) -> str:
@@ -225,81 +150,7 @@ def _canon(pastas: list[str]) -> tuple[str, str | None]:
     return "", None
 
 
-# --- juizes -------------------------------------------------------------------
-
-def _erro(exc: BaseException) -> dict:
-    """Resultado de juiz que estourou: so o tipo, nunca o corpo (pode ter chave)."""
-    nome = type(exc).__name__
-    return {"ok": False, "notas": [], "problemas": [f"erro de chamada: {nome}"],
-            "erro": nome}
-
-
-def _combinar(*juizos: dict) -> dict:
-    notas: list[dict] = []
-    problemas: list[str] = []
-    for juizo in juizos:
-        notas.extend(juizo.get("notas") or [])
-        problemas.extend(juizo.get("problemas") or [])
-    return {"ok": all(bool(j.get("ok")) for j in juizos),
-            "notas": notas, "problemas": problemas}
-
-
-def _julgar(roteiro: dict, anterior_texto: str, anterior_roteiro: dict | None,
-            seguinte: dict | None, aceitos: list[dict], ficha: dict,
-            numero: int) -> tuple[dict, dict, dict]:
-    """Os tres juizes do episodio; excecao vira resultado com o tipo do erro."""
-    try:
-        det = juizes.julgar_episodio(roteiro, anterior_texto, ficha)
-    except Exception as exc:  # deterministico nao deve estourar; nao derruba o lote
-        det = _erro(exc)
-    try:
-        ligacao = juizes.julgar_ligacao(anterior_roteiro, roteiro)
-    except Exception as exc:
-        ligacao = _erro(exc)
-    if numero == 16 and isinstance(seguinte, dict):
-        # E15 -> E16 (backward) e E16 -> E17 (forward): o E16 fecha o elo dos dois.
-        try:
-            ligacao = _combinar(ligacao, juizes.julgar_ligacao(roteiro, seguinte))
-        except Exception as exc:
-            ligacao = _combinar(ligacao, _erro(exc))
-    anterior_llm = (anterior_roteiro if numero > 16
-                    and isinstance(anterior_roteiro, dict) else anterior_texto)
-    try:
-        llm = juizes_llm.julgar_episodio(
-            roteiro, anterior=anterior_llm, seguinte=seguinte,
-            anteriores=list(aceitos[-5:]) or None)
-    except Exception as exc:
-        llm = _erro(exc)
-    return det, ligacao, llm
-
-
-def _passa(det: dict, ligacao: dict, llm: dict) -> bool:
-    return bool(det.get("ok") and ligacao.get("ok") and llm.get("ok"))
-
-
-def _problemas_para_prompt(det: dict, ligacao: dict, llm: dict) -> list[str]:
-    vistos: list[str] = []
-    for juizo in (det, ligacao, llm):
-        for problema in juizo.get("problemas") or []:
-            texto = str(problema)
-            if texto not in vistos:
-                vistos.append(texto)
-    return vistos[:MAX_PROBLEMAS_NO_PROMPT]
-
-
-def _reescrever(roteiro: dict, problemas: list[str]) -> tuple[dict, str | None]:
-    """Reescrita guiada; devolve (roteiro, tipo do erro ou None)."""
-    try:
-        novo = juizes_llm.reescrever_guiado(roteiro, problemas)
-    except Exception as exc:
-        return roteiro, type(exc).__name__
-    if not isinstance(novo, dict) or not novo.get("cenas"):
-        return roteiro, "resposta vazia"
-    for campo in ("id", "episodio"):
-        if roteiro.get(campo) is not None and novo.get(campo) != roteiro.get(campo):
-            novo[campo] = roteiro[campo]  # metadado do episodio nao muda na reescrita
-    return novo, None
-
+# --- juizes (o codigo esta em `dramamuse.juizo_roteiro`) ----------------------
 
 # --- tabela -------------------------------------------------------------------
 
@@ -471,24 +322,16 @@ def julgar_temporada(de: int, ate: int, pastas: list[str], plano_caminho: str,
         roteiro = carregado["roteiro"]
         ficha = indice.get(n) or {}
         seguinte = (carregados.get(n + 1) or {}).get("roteiro")
-        det, ligacao, llm = _julgar(roteiro, anterior_texto, anterior_roteiro,
-                                    seguinte, aceitos, ficha, n)
-        regens = 0
-        erro = llm.get("erro")
-        while not _passa(det, ligacao, llm) and regens < max(0, int(max_regeracoes)):
-            if llm.get("erro"):
-                break  # erro de chamada: registra o tipo e segue para o proximo
-            problemas = _problemas_para_prompt(det, ligacao, llm)
-            regens += 1
-            print(f"E{n}: reescrevendo ({regens}/{max_regeracoes})", flush=True)
-            roteiro, falha = _reescrever(roteiro, problemas)
-            if falha:
-                erro = falha
-                break
-            det, ligacao, llm = _julgar(roteiro, anterior_texto, anterior_roteiro,
-                                        seguinte, aceitos, ficha, n)
-            erro = llm.get("erro")
-        passou = _passa(det, ligacao, llm)
+        juizo = jr.aprovar(
+            roteiro, anterior_texto=anterior_texto,
+            anterior_roteiro=anterior_roteiro, seguinte=seguinte,
+            aceitos=aceitos, ficha=ficha, numero=n,
+            max_reescritas=max_regeracoes,
+            aviso=lambda i, total, n=n: print(
+                f"E{n}: reescrevendo ({i}/{total})", flush=True))
+        roteiro = juizo["roteiro"]
+        det, ligacao, llm = juizo["det"], juizo["ligacao"], juizo["llm"]
+        regens, erro, passou = juizo["regens"], juizo["erro"], juizo["pass"]
         if passou:
             roteiro["aprovado_pelos_gates"] = True
             aceitos.append(roteiro)
