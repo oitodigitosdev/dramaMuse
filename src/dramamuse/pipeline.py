@@ -492,6 +492,77 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             "post": os.path.join(destino, os.path.basename(resultado["post"]))}
 
 
+def _saida_tts(n: dict) -> dict:
+    """Saida serializavel da etapa tts: o audio vai so com o nome do arquivo."""
+    audio = n.get("audio") or "narracao.mp3"
+    return {**n, "audio": os.path.basename(audio)}
+
+
+def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
+               ct, voz: str | None, dry_run: bool, roteiro_novo: bool,
+               do_cerebro, continuidade: str | None, gravar, antes_da_reescrita,
+               escolher_trilha) -> tuple[dict, dict, list | None]:
+    """Etapa tts: narra as falas e, se a duracao nao couber, reescreve uma vez.
+
+    E o que roda dentro do seam de `rec.executar`; nada aqui decide retomada. Se
+    a narracao cai fora do contrato e ha roteiro novo, o roteiro e reescrito so
+    por duracao e narrado de novo (falha de novo = `rec.Permanente`).
+
+    Devolve `(saida, roteiro, estilos)`: a saida serializada e o estado que a
+    reescrita mudou, que o chamador guarda para as etapas seguintes.
+    """
+    from . import recuperacao as rec
+
+    n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+               estilos=estilos)
+    if dry_run:
+        return _saida_tts(n), roteiro, estilos
+    lo, hi = ct.duracao_s
+    if lo <= sum(n["durs"]) <= hi:
+        return _saida_tts(n), roteiro, estilos
+    if do_cerebro is not None:
+        raise rec.Permanente(
+            f"roteiro aprovado narrado em {sum(n['durs']):.1f}s, "
+            f"fora de {lo:g}-{hi:g}s; nao reescrevo o aprovado")
+    estado = rec.carregar(pasta)
+    if estado.get("reescrita_duracao") or not roteiro_novo:
+        raise rec.Permanente(
+            f"episodio rejeitado: narracao de {sum(n['durs']):.1f}s fora de "
+            f"{lo:g}-{hi:g}s depois da reescrita")
+    rec.registrar_falha(
+        pasta, "tts",
+        RuntimeError(f"narracao de {sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s"))
+    pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
+                                  n["duracao_base"], ct)
+    aprovado_antes = roteiro
+    try:
+        roteiro = llm.gerar_roteiro(
+            tema, dry_run=False, medir=None,
+            revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
+            continuidade=continuidade,
+            antes_de_medir=antes_da_reescrita)
+    except RuntimeError as e:
+        if (aprovado_antes.get("jev") or {}).get("aprovado"):
+            roteiro = aprovado_antes
+            gravar(roteiro)
+        raise rec.Permanente(str(e)) from e
+    gravar(roteiro)
+    estado = rec.carregar(pasta)
+    estado["reescrita_duracao"] = True
+    rec.salvar(pasta, estado)
+    _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
+    estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+    escolher_trilha(roteiro)  # roteiro reescrito: reescolhe e revalida antes de narrar
+    n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+               estilos=estilos)
+    if not lo <= sum(n["durs"]) <= hi:
+        raise rec.Permanente(
+            f"episodio rejeitado: narracao de "
+            f"{sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s "
+            "depois da reescrita")
+    return _saida_tts(n), roteiro, estilos
+
+
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
@@ -507,9 +578,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     narracao: dict = {}
 
-    def gravar() -> None:
+    def gravar(dados: dict) -> None:
         with open(roteiro_path, "w", encoding="utf-8") as f:
-            json.dump(roteiro, f, ensure_ascii=False, indent=2)
+            json.dump(dados, f, ensure_ascii=False, indent=2)
 
     estado_jev = {"n": 0}
     # Abertura (first 5 seconds): so no roteiro novo do LLM do en_folclore; o
@@ -636,7 +707,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
                                     continuidade=continuidade,
                                     antes_de_medir=antes_de_medir)
-        gravar()
+        gravar(roteiro)
         roteiro_novo = True
     if do_cerebro is not None:
         _exigir_duracao_estimada(roteiro, ct, "roteiro aprovado")
@@ -647,13 +718,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     humor = ""
     trilha = bgm
 
-    def _escolher_trilha() -> None:
+    def _escolher_trilha(dados: dict) -> None:
         """Escolhe a trilha e valida o credito antes de TTS/imagem: evidencia
         incompleta recusa sem gastar (o escrever_post repete a checagem final).
         O provisionamento da biblioteca (`garantir`) nao entra aqui: ele abastece
         os proximos episodios e continua depois das legendas."""
         nonlocal humor, trilha
-        humor = musica.classificar_humor(roteiro.get("narracao") or tema, dry_run=dry_run)
+        humor = musica.classificar_humor(dados.get("narracao") or tema, dry_run=dry_run)
         trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
@@ -661,62 +732,19 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             musica.credito_para_uso(trilha)
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
-    _escolher_trilha()
+    _escolher_trilha(roteiro)
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
-        def _saida_tts(n: dict) -> dict:
-            audio = n.get("audio") or "narracao.mp3"
-            return {**n, "audio": os.path.basename(audio)}
-
         def _tts():
+            # `rec.executar` persiste a saida da etapa: so o dict volta ao seam.
+            # O roteiro/estilos que a reescrita mudou ficam com o chamador.
             nonlocal roteiro, estilos
-            n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
-                       estilos=estilos)
-            if dry_run:
-                return _saida_tts(n)
-            lo, hi = ct.duracao_s
-            if lo <= sum(n["durs"]) <= hi:
-                return _saida_tts(n)
-            if do_cerebro is not None:
-                raise rec.Permanente(
-                    f"roteiro aprovado narrado em {sum(n['durs']):.1f}s, "
-                    f"fora de {lo:g}-{hi:g}s; nao reescrevo o aprovado")
-            estado = rec.carregar(pasta)
-            if estado.get("reescrita_duracao") or not roteiro_novo:
-                raise rec.Permanente(
-                    f"episodio rejeitado: narracao de {sum(n['durs']):.1f}s fora de "
-                    f"{lo:g}-{hi:g}s depois da reescrita")
-            rec.registrar_falha(
-                pasta, "tts",
-                RuntimeError(f"narracao de {sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s"))
-            pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
-                                          n["duracao_base"], ct)
-            aprovado_antes = roteiro
-            try:
-                roteiro = llm.gerar_roteiro(
-                    tema, dry_run=False, medir=None,
-                    revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
-                    continuidade=continuidade,
-                    antes_de_medir=antes_da_reescrita)
-            except RuntimeError as e:
-                if (aprovado_antes.get("jev") or {}).get("aprovado"):
-                    roteiro = aprovado_antes
-                    gravar()
-                raise rec.Permanente(str(e)) from e
-            gravar()
-            estado = rec.carregar(pasta)
-            estado["reescrita_duracao"] = True
-            rec.salvar(pasta, estado)
-            _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
-            estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
-            _escolher_trilha()  # roteiro reescrito: reescolhe e revalida antes de narrar
-            n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
-                       estilos=estilos)
-            if not lo <= sum(n["durs"]) <= hi:
-                raise rec.Permanente(
-                    f"episodio rejeitado: narracao de "
-                    f"{sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s "
-                    "depois da reescrita")
-            return _saida_tts(n)
+            saida, roteiro, estilos = _etapa_tts(
+                pasta, tema, roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run,
+                roteiro_novo=roteiro_novo, do_cerebro=do_cerebro,
+                continuidade=continuidade, gravar=gravar,
+                antes_da_reescrita=antes_da_reescrita,
+                escolher_trilha=_escolher_trilha)
+            return saida
 
         bruto = rec.executar(pasta, "tts", _tts)
         if not isinstance(bruto, dict) or "durs" not in bruto:
