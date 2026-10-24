@@ -404,3 +404,38 @@ def test_job_sem_proximo_imprime_auto_proximo_dry(job_dry, tmp_path):
     assert not (tmp_path / "chamada-cli.json").exists()
     assert "Status: nao-produzido" in (Path(ambiente["DRAMAMUSE_TEMPORADA"])
                                        / "s01e17.md").read_text(encoding="utf-8")
+
+
+def test_commitar_resolve_symlink_fora_da_arvore_real(tmp_path, saida):
+    real_root = tmp_path / "projetos" / "hermes-work"
+    repo = real_root / "segundo-cerebro"
+    s01 = repo / "projetos" / "canais" / "arquivo-sombrio" / "s01"
+    s01.mkdir(parents=True)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "teste@local")
+    git(repo, "config", "user.name", "teste")
+    (s01 / "s01e16.md").write_text(
+        arquivo_de_episodio("no ar. YouTube 2026-10-22 19:06 BRT.", numero=16),
+        encoding="utf-8")
+    (s01 / "s01e17.md").write_text(
+        arquivo_de_episodio("nao-produzido. Sem roteiro. Sem artefato.",
+                            roteiro_autorado(17), numero=17),
+        encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "inicial")
+
+    atalho_pai = tmp_path / "root"
+    atalho_pai.mkdir()
+    atalho = atalho_pai / "hermes-work"
+    atalho.symlink_to(real_root)
+    s01_via_symlink = (atalho / "segundo-cerebro" / "projetos" / "canais"
+                       / "arquivo-sombrio" / "s01")
+
+    rel = auto_proximo.rodar(str(s01_via_symlink), out=str(saida),
+                             completar=Modelo())
+    assert rel["ok"] is True
+    assert rel["commit"]["commitado"] is True
+    assert rel["commit"]["arquivos"] == [
+        "projetos/canais/arquivo-sombrio/s01/s01e17.md"
+    ]
+    assert git(repo, "status", "--porcelain").stdout.strip() == ""
