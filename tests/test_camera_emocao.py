@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from PIL import Image, ImageDraw
 
-from dramamuse import render
+from dramamuse import render, subs
 from dramamuse.audiovisual import PoliticaAV, medir
 
 
@@ -46,6 +46,8 @@ def test_filtros_gancho_continua_movendo_depois_de_um_segundo_e_meio():
     assert 'sin(' in render._filtro_tomada('zoom_in', 180, camera='tensao')
     assert 'vignette=' in render._filtro_tomada('zoom_out', 180, camera='revelacao')
     assert render._filtro_tomada('zoom_in', 60) == render._filtro_tomada('zoom_in', 60, camera='neutra')
+    with pytest.raises(ValueError, match='camera desconhecida'):
+        render._filtro_tomada('zoom_in', 60, camera='inexistente')
 
 
 @pytest.mark.parametrize(('camera', 'movimento', 'duracao'), [
@@ -78,3 +80,33 @@ def test_ffmpeg_real_aprova_gate_movimento(tmp_path, monkeypatch, camera, movime
     ]}, [], PoliticaAV(movimento_obrigatorio=True))
     check = next(c for c in checks if c.nome == 'movimento_no_mp4')
     assert check.estado == 'PASS', detalhes['amostras_movimento']
+
+
+def test_montar_tomadas_aplica_camera_no_mp4(tmp_path, monkeypatch):
+    monkeypatch.setattr(render, 'W', 360)
+    monkeypatch.setattr(render, 'H', 640)
+    imagem = Image.new('RGB', (360, 640), '#202020')
+    draw = ImageDraw.Draw(imagem)
+    for i in range(0, 640, 20):
+        draw.line((0, i, 360, i - 180), fill='white', width=5)
+    imagem.save(tmp_path / 'imagem.png')
+    audio = str(tmp_path / 'voz.wav')
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i',
+                    'sine=frequency=440:duration=2', audio], check=True)
+    ass = subs.escrever_ass([], str(tmp_path / 'legendas.ass'))
+    tomadas = [{'imagem': 'imagem.png', 'duracao_s': 2, 'movimento': 'zoom_out',
+                'camera': 'revelacao'}]
+    filtros = []
+    original = render._filtro_tomada
+
+    def observar(movimento, frames, **kwargs):
+        filtro = original(movimento, frames, **kwargs)
+        filtros.append(filtro)
+        return filtro
+
+    monkeypatch.setattr(render, '_filtro_tomada', observar)
+    render.montar_tomadas(str(tmp_path), tomadas, audio, ass, str(tmp_path / 'short.mp4'))
+    assert len(filtros) == 1 and 'vignette=' in filtros[0]
+    checks, detalhes = medir(str(tmp_path), {}, {'tomadas': tomadas}, [],
+                            PoliticaAV(movimento_obrigatorio=True))
+    assert next(c for c in checks if c.nome == 'movimento_no_mp4').estado == 'PASS', detalhes

@@ -853,7 +853,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def _render():
         if ct.tomadas:
-            toms = render.planejar_tomadas(durs, imagens)
+            toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"])
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
                                       os.path.join(pasta, "short.mp4"), bgm=trilha)
