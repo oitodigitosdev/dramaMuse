@@ -332,11 +332,12 @@ def _git(raiz: str, *args: str, antes: tuple[str, ...] = ()) -> subprocess.Compl
 
 
 def raiz_git(caminho: str) -> str | None:
-    resultado = _git(os.path.dirname(os.path.abspath(caminho)) or ".", "rev-parse",
+    resultado = _git(os.path.dirname(os.path.realpath(caminho)) or ".", "rev-parse",
                      "--show-toplevel")
     if resultado.returncode != 0:
         return None
-    return resultado.stdout.strip() or None
+    topo = resultado.stdout.strip()
+    return os.path.realpath(topo) if topo else None
 
 
 def _identidade(raiz: str) -> tuple[str, ...]:
@@ -375,12 +376,13 @@ def commitar(caminho: str, mensagem: str, *, candidato_id: str = "",
     if raiz is None:
         return {"commitado": False, "sha": None,
                 "motivo": "sem repositorio git (arquivo gravado, sem commit)"}
-    alvos = [os.path.relpath(os.path.abspath(caminho), raiz)]
+    raiz = os.path.realpath(raiz)
+    alvos = [os.path.relpath(os.path.realpath(caminho), raiz)]
     log_limpo = _git(raiz, "diff", "--quiet", "--", "log.md").returncode == 0
     log = (_registrar_log(raiz, candidato_id or os.path.basename(alvos[0]), resumo_log)
            if resumo_log else None)
     if log is not None and log_limpo:
-        alvos.append(os.path.relpath(log, raiz))
+        alvos.append(os.path.relpath(os.path.realpath(log), raiz))
     add = _git(raiz, "add", "--", *alvos)
     if add.returncode != 0:
         raise RuntimeError(f"git add falhou: {add.stderr.strip()[:300]}")
