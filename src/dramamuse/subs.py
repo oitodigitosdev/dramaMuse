@@ -1,13 +1,36 @@
 """Legendas TikTok: SRT por frases + ASS karaoke palavra-por-palavra."""
 from __future__ import annotations
 
+import functools
+import re
+
 PALAVRAS_POR_LINHA = 4
 LINHAS_POR_EVENTO = 2
 PALAVRAS_POR_FRASE = PALAVRAS_POR_LINHA * LINHAS_POR_EVENTO  # 8 -> nunca 3 linhas
 FONTE_LEGENDA = ("DejaVu Sans Mono", "DejaVuSansMono-Bold.ttf", 84)
 LARGURA_TEXTO = 1080 - 2 * 60 - 8
-MARGIN_V = 160  # legenda baixa, no terco inferior, sem encostar na borda
+# 420 px acima da base de 1920 poe a legenda em ~0.68..0.78 da altura, dentro
+# da zona segura do celular e acima da barra do YouTube Shorts/TikTok, que com
+# MARGIN_V 160 cobria a linha de baixo.
+MARGIN_V = 420
 DURACAO_MINIMA = 0.2  # segundos; evita evento com fim <= inicio apos normalizar
+# Fronteira que o espectador le como fim de ideia. Deixar isso dentro de um
+# evento emenda duas ideias; o planejador prefere cortar.
+PONTUACAO_FORTE = tuple(".,!?:;—")
+PAUSA_FORTE_MS = 220
+_CUSTO_QUEBRA = 50.0
+# ASS usa BGR (AABBGGRR): &H003333FF& = R 255, G 51, B 51 (carmim) da 3a cor.
+COR_ENFASE_ASS = "&H003333FF&"
+COR_KARAOKE_ASS = "&H0000FFFF&"  # amarelo cantado (PrimaryColour) para voltar
+# Entrada elastica da 1a palavra: 108% que volta a 100% em 80 ms; o OCR mede o
+# meio do evento, quando a escala ja e 100%, e nao ve glifo deformado.
+TAG_POP_SCALE = r"\fscx108\fscy108\t(0,80,\fscx100\fscy100)"
+# Tokens de impacto que merecem a terceira cor (numeros entram por regexp).
+_PALAVRAS_ENFASE = frozenset({
+    "never", "dead", "blood", "grave", "whistle", "scream", "nobody",
+    "nothing", "empty", "wrong", "behind", "voice", "door", "midnight",
+    "three", "seven", "name", "promised", "stopped", "breathing",
+})
 # Texto do gancho (frame 0 ate o fim da cena 1): topo/centro, grande, fora da UI do
 # TikTok/Shorts. Alignment 8 = topo centro; MarginV 260 de 1920 = linha de cima a
 # ~13,5% da altura (abaixo da barra de busca/abas); margens laterais de 100 px.
@@ -46,43 +69,53 @@ def agrupar_frases(marcas: list[dict]) -> list[dict]:
     return normalizar_tempos(_planejar(frases))
 
 
-_TAMANHOS_BONS = (8, 7, 6, 4, 3, 2)  # blocos de 1 ou 5 quebram em linha orfa (4+1)
+def _custo_bloco(pals: list[dict], i: int, j: int) -> float:
+    """Custo de manter as palavras i..j-1 no mesmo evento.
+
+    Cada fronteira interna que o espectador leria como fim de ideia -- palavra
+    com pontuacao forte ou pausa maior que PAUSA_FORTE_MS -- custa caro, entao
+    o planejador prefere cortar ali em vez de emendar as duas ideias.
+    """
+    custo = 0.0
+    for k in range(i, j - 1):
+        palavra = str(pals[k]["word"]).rstrip("\"'’)")
+        pausa = pals[k + 1]["start_ms"] - pals[k]["end_ms"]
+        if palavra.endswith(PONTUACAO_FORTE) or pausa > PAUSA_FORTE_MS:
+            custo += _CUSTO_QUEBRA
+    return custo
+
+
+def _penalidade_tamanho(tamanho: int) -> float:
+    """Custo fixo de um bloco; 1 palavra isola a linha e 5 quebra em 4+1."""
+    return {1: 40.0, 5: 20.0}.get(tamanho, 1.0)
 
 
 def _fatiar(pals: list[dict]) -> list[list[dict]]:
     """Parte as palavras em blocos de ate 8 sem linha orfa de 1 palavra.
 
-    Programacao dinamica: cada bloco tem 2,3,4,6,7 ou 8 palavras
-    (linhas de 4+4, 4+3, 3+3 ou linha unica) e o corte prefere
-    terminar apos pontuacao.
+    Programacao dinamica sobre blocos de 1..8 palavras: cada bloco paga
+    _penalidade_tamanho e o corte que deixa pontuacao forte ou pausa longa
+    entre dois eventos saiu de _custo_bloco, entao emendar as ideias custa
+    mais que separa-las.
     """
-    import functools
-
     n = len(pals)
     if n <= 1:
         return [pals] if pals else []
 
-    def pont(i: int) -> bool:
-        return pals[i]["word"].endswith((",", ".", ":", ";", "?", "!", "...", "…"))
-
     @functools.lru_cache(maxsize=None)
-    def melhor(i: int) -> tuple:
-        top = None
-        for t in _TAMANHOS_BONS:
+    def melhor(i: int) -> tuple[float, tuple[int, ...]]:
+        if i == n:
+            return (0.0, ())
+        topo: tuple[float, tuple[int, ...]] | None = None
+        for t in range(min(PALAVRAS_POR_FRASE, n - i), 0, -1):
             j = i + t
-            if j > n:
-                continue
-            resto = n - j
-            if resto == 1 or resto == 5:
-                continue
-            bonus = 10 if (j < n and pont(j - 1)) else 0
-            s, cortes = melhor(j)
-            cand = (t + bonus + s, (j,) + cortes)
-            if top is None or cand[0] > top[0]:
-                top = cand
-        if top is None:
-            return (n - i, (n,))
-        return top
+            resto, cortes = melhor(j)
+            cand = (_penalidade_tamanho(t) + _custo_bloco(pals, i, j) + resto,
+                    (j,) + cortes)
+            if topo is None or cand[0] < topo[0]:
+                topo = cand
+        assert topo is not None
+        return topo
 
     _, cortes = melhor(0)
     blocos, ini = [], 0
@@ -205,6 +238,42 @@ def _texto_ass(texto: str) -> str:
     return " ".join(texto.replace("{", "(").replace("}", ")").replace("\\", "/").split())
 
 
+def eh_palavra_enfase(palavra: str) -> bool:
+    """Token de impacto que merece a 3a cor: numero, hora ou palavra de tensao."""
+    token = str(palavra).strip("\"'’“”").rstrip(".,!?:;—")
+    if re.search(r"\d", token):
+        return True
+    return token.casefold() in _PALAVRAS_ENFASE
+
+
+def _ass_evento(f: dict) -> str:
+    """Linha Dialogue de um evento: karaoke, pop-in e no maximo uma enfase.
+
+    A primeira palavra entra com TAG_POP_SCALE; a palavra de impacto troca o
+    amarelo do karaoke pelo carmim COR_ENFASE_ASS e a palavra seguinte devolve
+    o amarelo (inclusive quando a enfase fecha a primeira linha).
+    """
+    palavras = [p for linha in f["linhas"] for p in linha]
+    enfase = next((i for i, p in enumerate(palavras) if eh_palavra_enfase(p["word"])), None)
+    linhas, i = [], 0
+    for linha in f["linhas"]:
+        partes = []
+        for p in linha:
+            marcas = [r"\kf%d" % max(1, int((p["end_ms"] - p["start_ms"]) / 10))]
+            if i == 0:
+                marcas.append(TAG_POP_SCALE)
+            if i == enfase:
+                marcas.append("\\1c" + COR_ENFASE_ASS)
+            elif enfase is not None and i == enfase + 1:
+                marcas.append("\\1c" + COR_KARAOKE_ASS)
+            partes.append("{" + "".join(marcas) + "}" + p["word"])
+            i += 1
+        linhas.append(" ".join(partes))
+    ini = _ts_ass(f["inicio"], para_cima=True)
+    fim = _ts_ass(f["fim"], para_cima=False)
+    return f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}" + r"\N".join(linhas)
+
+
 def escrever_ass(frases: list[dict], destino: str,
                  gancho: tuple[str, float] | None = None) -> str:
     """Karaoke por frase. `gancho=(texto, fim_s)` acrescenta o estilo "Gancho" e um
@@ -226,10 +295,6 @@ def escrever_ass(frases: list[dict], destino: str,
                 "-1,0,1,6,2,8,%d,%d,%d\n" % (GANCHO_FONTE, GANCHO_MARGIN_LR,
                                               GANCHO_MARGIN_LR, GANCHO_MARGIN_V))
     cab += "[Events]\nFormat: Layer, Start, End, Style, Text\n"
-    def karaoke(lin: list[dict]) -> str:
-        return "".join(
-            r"{\kf%d}%s " % (max(1, int((p["end_ms"] - p["start_ms"]) / 10)), p["word"])
-            for p in lin).strip()
 
     with open(destino, "w", encoding="utf-8") as f:
         f.write(cab)
@@ -238,10 +303,7 @@ def escrever_ass(frases: list[dict], destino: str,
             fim_txt = _ts_ass(max(float(fim_g), DURACAO_MINIMA), para_cima=False)
             f.write(f"Dialogue: 1,0:00:00.00,{fim_txt},Gancho,{_texto_ass(texto_g)}\n")
         for fr in frases:
-            ini = _ts_ass(fr["inicio"], para_cima=True)
-            fim = _ts_ass(fr["fim"], para_cima=False)
-            texto = r"\N".join(karaoke(lin) for lin in fr["linhas"])
-            f.write(f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}{texto}\n")
+            f.write(_ass_evento(fr) + "\n")
     return destino
 
 

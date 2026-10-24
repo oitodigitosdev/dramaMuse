@@ -32,9 +32,11 @@ from .pipeline import ler_manifesto
 EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
 ORIGEM_PUBLICAVEL = "minimax"
-# faixa da legenda: MarginV 160 no terco inferior, 2 linhas de 56px
-FAIXA_LEGENDA = (0.72, 0.97)
-MIN_PIXELS_AMARELOS = 400
+# Faixa da legenda na zona segura: MARGIN_V 420 (subs.py) poe o texto em
+# ~0.68..0.78 da altura e o legado MARGIN_V 160 em ~0.81..0.92; a faixa cobre
+# os dois para episodio antigo e novo medirem igual.
+FAIXA_LEGENDA = (0.64, 0.97)
+MIN_PIXELS_LEGENDA = 400
 
 
 def sha256_arquivo(caminho: str) -> str:
@@ -109,13 +111,16 @@ def _quadro(mp4: str, t: float) -> Image.Image:
     return Image.open(io.BytesIO(r.stdout)).convert("RGB")
 
 
-def _tem_legenda(quadro: Image.Image) -> bool:
-    """Karaoke amarelo (&H0000FFFF) na faixa da legenda; as cenas sao escuras."""
+def _checar_legenda_visivel(quadro: Image.Image) -> bool:
+    """Karaoke visivel na faixa da legenda: amarelo (&H0000FFFF) ou carmim da
+    enfase (&H003333FF). Contar as duas cores evita reprovar justamente o
+    evento em que a palavra de impacto esta so com a terceira cor."""
     w, h = quadro.size
     px = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1]))).tobytes()
-    amarelos = sum(1 for i in range(0, len(px), 3)
-                   if px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
-    return amarelos >= MIN_PIXELS_AMARELOS
+    visiveis = sum(1 for i in range(0, len(px), 3)
+                   if (px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
+                   or (px[i] > 180 and px[i + 1] < 90 and px[i + 2] < 90))
+    return visiveis >= MIN_PIXELS_LEGENDA
 
 
 def _eventos_srt(srt: str) -> list[tuple[float, float, str]]:
@@ -168,7 +173,7 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checa
         return Checagem("legendas_queimadas", False, "evento com duracao zero ou negativa",
                         "eventos com duracao positiva")
     amostra = eventos[::max(1, len(eventos) // 8)][:8]
-    vistos = sum(1 for ini, fim, _ in amostra if _tem_legenda(_quadro(mp4, (ini + fim) / 2)))
+    vistos = sum(1 for ini, fim, _ in amostra if _checar_legenda_visivel(_quadro(mp4, (ini + fim) / 2)))
     return Checagem("legendas_queimadas", bool(amostra) and vistos * 2 >= len(amostra),
                     f"{vistos}/{len(amostra)} quadros com legenda", "maioria com legenda")
 
@@ -285,6 +290,20 @@ def _segundos_ass(ts: str) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
+# Overrides que o produtor emite dentro do karaoke: o karaoke em si, a entrada
+# elastica da 1a palavra e a 3a cor de enfase com o reset para o amarelo.
+_TAG_ASS_PRODUZIDA = re.compile(
+    r"\\(?:kf\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|t\(\d+,\d+,\\fscx\d+\\fscy\d+\))")
+
+
+def _sem_override_do_produtor(texto: str) -> str:
+    """Remove blocos {...} feitos so de tags do produtor; qualquer outro fica."""
+    def troca(m: re.Match) -> str:
+        corpo = m.group(0)[1:-1]
+        return "" if corpo and not _TAG_ASS_PRODUZIDA.sub("", corpo) else m.group(0)
+    return re.sub(r"\{([^}]*)\}", troca, texto)
+
+
 def _checar_ass(pasta: str) -> Checagem:
     esperado = "eventos ASS com duracao positiva e escapes validos"
     try:
@@ -307,10 +326,11 @@ def _checar_ass(pasta: str) -> Checagem:
                             esperado)
         texto = partes[4]
         # O produtor usa karaoke, quebras ASS e, na legenda medida, um unico
-        # {\q2} no inicio para o libass nao refluir a linha. Outro override recusa.
+        # {\q2} no inicio para o libass nao refluir a linha. Override de outra
+        # origem ({\an5}, {\kf} sem numero, chave sem fechar) recusa.
         if texto.startswith(r"{\q2}"):
             texto = texto[5:]
-        literal = re.sub(r"\{\\(?:kf|ko|k)\d+\}", "", texto)
+        literal = _sem_override_do_produtor(texto)
         literal = re.sub(r"\\[Nnh]", "", literal)
         if any(c in literal for c in "{}\\"):
             return Checagem("legendas_ass", False, "escape/override ASS invalido", esperado)
