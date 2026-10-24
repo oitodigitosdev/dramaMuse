@@ -20,6 +20,7 @@ avulsa nao existe mais) e roda em ordem:
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
 | Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado) |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
+| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo dia livre | nenhum: dia ocupado, E11–E16, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA) | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` |
 
 Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (só pipeline interno PT; o EN recusa), `--musica <mp3>`, `--voz`, `--limite N`
@@ -194,7 +195,12 @@ O cron `30 23 * * *` (20:30 BRT) roda `/root/hermes-work/dramamuse-job-2030-en.s
 Não lê `temas.txt`. Não altere o crontab. Deploy e migração em `DEPLOY.md`
 (`scripts/deploy.sh`: só troca de versão com pytest verde).
 
-Desde 2026-10-06 esse job **só gera**: roda o `dramamuse` sem `--publicar` e confere com `--verificar`; não toca Buffer nem cria `publicacao.json`. Publicar é passo separado, à mão, depois do "pode ir para o ar" do Jarvis (o vídeo EN passa por auditoria em PT antes). O PR #26 (separar publicar de gerar) segue aberto.
+Desde 2026-10-06 o job gera e verifica; desde a OIT-64 ele também **agenda** o
+episódio aprovado: depois do `--verificar` ok, `dramamuse.auto_agendar` chama
+`publicar_episodio(pasta, agendar=<ISO>)` para o próximo dia livre da agenda
+(slot padrão 21:00 BRT, um episódio por dia). Qualquer outra publicação (outro
+episódio, rascunho, `--publicar` à mão) continua sendo passo separado com o
+"pode ir para o ar" do Jarvis.
 
 `scripts/job_diario.sh` não é esse slot e não roda mais: ele sai no início com
 `exit 1` e "forma legada removida", apontando para
@@ -225,10 +231,32 @@ Sem nenhum `Status: proximo` na pasta da temporada, o seletor do job chama
 
 `DRAMAMUSE_AUTO_PROXIMO=0` desliga (volta ao `PULADO … NADA_A_GERAR`). Com
 `DRAMAMUSE_EN_DRY=1` o seletor imprime `AUTO_PROXIMO_DRY <id> fonte=…` e sai: sem
-LLM, sem escrita, sem geração. Nada aqui publica: sem Buffer, sem Cloudinary,
-sem MiniMax e sem `publicacao.json`.
+LLM, sem escrita, sem geração. O auto próximo em si não publica: sem Buffer, sem
+Cloudinary, sem MiniMax e sem `publicacao.json`.
 
 Conferir: `PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_auto_proximo.py`.
+
+### Auto agendar (o episódio aprovado entra na agenda)
+
+Depois do `--verificar` ok, o job chama `dramamuse.auto_agendar <pasta>`:
+
+- o horário é o **próximo dia livre**: os dias ocupados saem dos journals
+  `out/*/publicacao.json` (`intencao.schedule`, `dueAt` dos posts e `agendamento`),
+  então **nunca há dois episódios no mesmo dia**; o dia de hoje só conta se ainda
+  der a margem de 30 min do Buffer antes do slot (padrão 21:00 BRT,
+  `DRAMAMUSE_AUTO_AGENDAR_HORA` troca);
+- o agendamento é `publicar.publicar_episodio(pasta, agendar=<ISO>)`, o mesmo
+  caminho da CLI (journal + Cloudinary + Buffer; upload dentro de
+  `custo.execucao`, como na CLI);
+- não agenda sem `verificacao.json` aprovado, nem E11–E16, nem episódio com
+  `publicacao.json`/`publicacao-tentativa.json` (histórico); journal ilegível
+  bloqueia (sem saber os dias, não dá para prometer um por dia);
+- falhou (gate, verificação, journal, Buffer): nada é agendado, o job avisa em
+  `dramamuse-avisos` (`/root/hermes-work/rotinas-vps/avisar.sh`) e sai com FALHA;
+- `DRAMAMUSE_AUTO_AGENDAR=0` desliga (volta a só gerar e verificar);
+  `DRAMAMUSE_EN_DRY=1` imprime `AGENDARIA <id> <ISO>` sem LLM, upload ou Buffer.
+
+Conferir: `PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_auto_agendar.py`.
 
 ## Job das 18:00 (proposta no repo, NÃO instalado)
 

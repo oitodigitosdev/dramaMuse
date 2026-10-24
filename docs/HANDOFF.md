@@ -45,6 +45,13 @@ Falha de rede do roteiro só retenta se for transitória (timeout, 5xx ou 429), 
 backoff 1s/2s. Contrato fora da faixa, `--verificar` reprovado e recusa da temporada não
 retentam nem publicam: viram alerta JSON local em `alertas/` (`alerta.py`, sem rede).
 
+Depois do `--verificar` aprovado, o job agenda o episódio por
+`dramamuse.auto_agendar`: próximo dia livre da agenda (slot 21:00 BRT), via
+`publicar_episodio(agendar=<ISO>)`, um episódio por dia, nunca E11–E16 nem id com
+histórico de publicação. `DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e verificar;
+gate/verificação/journal/Buffer falhando não agenda, avisa em `dramamuse-avisos` e
+sai com FALHA.
+
 O portão de coesão falada do seriado (`seriado.checar_coesao`, campos
 `abre_do_anterior`/`fio_que_avanca`/`gancho_proximo`) **já está na main** via #92
 (`f494f03`) e mede `prep.anterior.texto`. Este PR não o reimplementa nem o desliga: só
@@ -82,7 +89,8 @@ das 18:00 continuam a partir do E17); classe `no_ar`/`agendado` é recusada. O
 roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e é
 **ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
 aprovação do Jarvis, e publicar continua manual (`--publicar` +
-`verificacao.json`). A capa no frame 0 é opt-in por função explícita
+`verificacao.json`), exceto o agendamento do episódio do dia que o próprio job
+gerou e verificou. A capa no frame 0 é opt-in por função explícita
 (`capa.queimar_no_frame0`) até o Jarvis autorizar o wrapper vivo; o job das 18:00
 está no repo e **não** está instalado.
 

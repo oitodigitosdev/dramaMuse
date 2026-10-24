@@ -1,0 +1,278 @@
+"""Auto agendar: o episodio gerado e verificado entra na agenda do proximo dia livre.
+
+O job das 20:30 so pede uma coisa a este modulo depois do `--verificar` aprovar:
+o proximo dia sem episodio agendado/publicado, no slot padrao (21:00 BRT), e o
+`publicar.publicar_episodio(pasta, agendar=<ISO>)` — o mesmo caminho da CLI, com
+o journal (`publicacao.json`), o Buffer e o Cloudinary de sempre.
+
+Regras que este modulo garante:
+
+- **um episodio por dia**: os dias ocupados saem dos journals em
+  `DRAMAMUSE_DADOS/out/*/publicacao.json` (`intencao.schedule`, `dueAt` dos posts e
+  `agendamento` de rascunho); o dia de hoje so vale se ainda der a margem do
+  Buffer (30 min) antes do slot, senao o proximo livre e amanha;
+- **nada de episodio congelado ou republicado**: E11-E16 (no ar) e pasta com
+  `publicacao.json`/`publicacao-tentativa.json` (historico) recusam, antes de
+  qualquer chamada;
+- **nada sem verificacao**: `artifacts.verified` roda antes de gastar Buffer;
+- **journal ilegivel bloqueia**: sem saber os dias ocupados, nao agendo (recusa);
+- **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
+  sem upload, sem Buffer;
+- `DRAMAMUSE_AUTO_AGENDAR=0` desliga (o job volta a so gerar e verificar) e
+  `DRAMAMUSE_AUTO_AGENDAR_HORA=<0-23>` troca o slot.
+
+O upload ao Cloudinary exige dono de orcamento ativo, como na CLI: a chamada ao
+Buffer roda dentro de `custo.execucao(pasta)`.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import Callable
+
+from . import auto_proximo, custo, publicar
+
+VARIAVEL = "DRAMAMUSE_AUTO_AGENDAR"
+VARIAVEL_HORA = "DRAMAMUSE_AUTO_AGENDAR_HORA"
+HORA_PADRAO = 21  # slot do canal EN (21:00 BRT), o mesmo horario do cron
+DESLIGADOS = ("0", "false", "nao", "no", "off")
+MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
+
+
+class RecusaAgenda(RuntimeError):
+    """Nao da para agendar: congelado, com historico, journal ilegivel, sem id."""
+
+
+# --- configuracao -------------------------------------------------------------
+
+def ligado() -> bool:
+    """`DRAMAMUSE_AUTO_AGENDAR=1` (padrao) liga; 0/false/nao/off desliga."""
+    return os.environ.get(VARIAVEL, "1").strip().lower() not in DESLIGADOS
+
+
+def hora_do_slot() -> int:
+    """Hora local do slot (`DRAMAMUSE_AUTO_AGENDAR_HORA`, padrao 21)."""
+    bruto = os.environ.get(VARIAVEL_HORA, "").strip()
+    if not bruto:
+        return HORA_PADRAO
+    try:
+        hora = int(bruto)
+    except ValueError:
+        raise RecusaAgenda(f"{VARIAVEL_HORA}={bruto!r} nao e inteiro de 0 a 23") from None
+    if not 0 <= hora <= 23:
+        raise RecusaAgenda(f"{VARIAVEL_HORA}={bruto!r} nao esta entre 0 e 23")
+    return hora
+
+
+# --- o que ja esta na agenda (so leitura) -------------------------------------
+
+def _id_da_pasta(pasta: str) -> str | None:
+    """Id do episodio pelo `temporada.json` da pasta de saida."""
+    try:
+        with open(os.path.join(pasta, "temporada.json"), encoding="utf-8") as f:
+            dado = json.load(f)
+    except (OSError, ValueError):
+        return None
+    ident = dado.get("id") if isinstance(dado, dict) else None
+    return str(ident) if ident else None
+
+
+def _agendas_do_journal(dado: dict) -> list[str]:
+    """Todos os horarios que o journal afirma (intencao, edicao e posts)."""
+    achados: list[object] = []
+    operacoes = dado.get("operacoes")
+    if isinstance(operacoes, list):
+        for op in operacoes:
+            if not isinstance(op, dict):
+                continue
+            intencao = op.get("intencao")
+            if isinstance(intencao, dict):
+                achados.append(intencao.get("schedule"))
+            destinos = op.get("destinos")
+            if not isinstance(destinos, dict):
+                continue
+            for destino in destinos.values():
+                if not isinstance(destino, dict):
+                    continue
+                agendamento = destino.get("agendamento")
+                if isinstance(agendamento, dict):
+                    achados.append(agendamento.get("dueAt"))
+                estado = destino.get("estado")
+                post = estado.get("post") if isinstance(estado, dict) else None
+                if isinstance(post, dict):
+                    achados.append(post.get("dueAt"))
+    posts = dado.get("posts")
+    if isinstance(posts, dict):
+        for post in posts.values():
+            if isinstance(post, dict):
+                achados.append(post.get("dueAt"))
+    return [valor for valor in achados if isinstance(valor, str) and valor.strip()]
+
+
+def _dia_de(valor: str) -> date | None:
+    """Dia local (Sao Paulo) de um horario ISO 8601 com fuso; None se nao der."""
+    try:
+        quando = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if quando.tzinfo is None:
+        return None
+    return quando.astimezone(publicar.FUSO_PADRAO).date()
+
+
+def dias_ocupados(out: str | None = None) -> dict[date, list[str]]:
+    """{dia: [ids]} dos episodios com journal de publicacao em `out/`.
+
+    Journal ilegivel e recusa: sem os dias ocupados o modulo nao consegue
+    prometer "um episodio por dia", e chutar dois no mesmo dia e pior.
+    """
+    out = out or auto_proximo.pasta_out()
+    ocupados: dict[date, list[str]] = {}
+    try:
+        nomes = sorted(os.listdir(out))
+    except OSError:
+        return ocupados
+    for nome in nomes:
+        pasta = os.path.join(out, nome)
+        caminho = os.path.join(pasta, "publicacao.json")
+        if not os.path.isfile(caminho):
+            continue
+        try:
+            with open(caminho, encoding="utf-8") as f:
+                dado = json.load(f)
+        except (OSError, ValueError) as exc:
+            raise RecusaAgenda(f"journal de publicacao ilegivel em {pasta}: "
+                               f"{type(exc).__name__}") from exc
+        if not isinstance(dado, dict):
+            raise RecusaAgenda(f"journal de publicacao invalido em {pasta}")
+        ident = _id_da_pasta(pasta) or nome
+        for valor in _agendas_do_journal(dado):
+            dia = _dia_de(valor)
+            if dia is None:
+                continue
+            marcados = ocupados.setdefault(dia, [])
+            if ident not in marcados:
+                marcados.append(ident)
+    return ocupados
+
+
+# --- escolha do dia -----------------------------------------------------------
+
+def proximo_dia_livre(*, out: str | None = None, agora: datetime | None = None,
+                      ocupados: dict[date, list[str]] | None = None) -> datetime:
+    """Proximo dia sem episodio na agenda, no slot do canal (padrao 21:00 BRT)."""
+    agora = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(publicar.FUSO_PADRAO)
+    hora = hora_do_slot()
+    ocupados = dias_ocupados(out) if ocupados is None else ocupados
+    dia = agora.date()
+    alvo = datetime.combine(dia, time(hora), tzinfo=publicar.FUSO_PADRAO)
+    if alvo - agora < publicar.MARGEM_PADRAO:
+        dia += timedelta(days=1)
+    while dia in ocupados:
+        dia += timedelta(days=1)
+    return datetime.combine(dia, time(hora), tzinfo=publicar.FUSO_PADRAO)
+
+
+def proximo_horario(*, out: str | None = None, agora: datetime | None = None) -> str:
+    """O `agendar=<ISO>` do proximo dia livre."""
+    return proximo_dia_livre(out=out, agora=agora).isoformat()
+
+
+# --- agendamento --------------------------------------------------------------
+
+def _conferir_congelado(ident: str) -> int:
+    numero = auto_proximo._numero_de(ident)
+    if numero is None:
+        raise RecusaAgenda(f"{ident}: id sem numero de episodio; nao agendo")
+    if numero in auto_proximo.CONGELADOS:
+        raise RecusaAgenda(f"{ident}: E11-E16 estao no ar (congelados); nao agendo de novo")
+    return numero
+
+
+def _conferir_sem_historico(pasta: str, ident: str) -> None:
+    marcas = [nome for nome in MARCA_HISTORICO if os.path.exists(os.path.join(pasta, nome))]
+    if marcas:
+        raise RecusaAgenda(f"{ident}: {pasta} ja tem historico de publicacao "
+                           f"({', '.join(marcas)}); nao reagendo")
+
+
+def agendar(pasta: str, *, agora: datetime | None = None,
+            canais: tuple[str, ...] | list[str] | None = None,
+            publicar_fn: Callable[..., list[dict]] | None = None,
+            out: str | None = None) -> dict:
+    """Agenda o episodio verificado no proximo dia livre.
+
+    Devolve `{"ok", "motivo", "id", "agendar", "resultados"}`. Desligado por env
+    devolve `ok=False`/`desligado` sem tocar em nada; congelado, com historico,
+    sem verificacao, journal ilegivel ou Buffer/Cloudinary recusando levantam
+    (`RecusaAgenda` ou o `RuntimeError` do `publicar`).
+    """
+    ident = _id_da_pasta(pasta)
+    if not ident:
+        raise RecusaAgenda(f"{pasta}: sem id de episodio em temporada.json")
+    if not ligado():
+        return {"ok": False, "motivo": "desligado", "id": ident, "agendar": None,
+                "resultados": []}
+    _conferir_congelado(ident)
+    _conferir_sem_historico(pasta, ident)
+    from . import artifacts
+    artifacts.verified(pasta)  # nada entra na agenda sem passar no --verificar
+    quando = proximo_horario(out=out, agora=agora)
+    with custo.execucao(Path(pasta)):
+        resultados = (publicar_fn or publicar.publicar_episodio)(
+            pasta, servicos=canais, agendar=quando)
+        custo.concluir()
+    return {"ok": True, "motivo": None, "id": ident, "agendar": quando,
+            "resultados": list(resultados or [])}
+
+
+# --- CLI do job ---------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    from .utils import carregar_dotenv
+
+    carregar_dotenv()  # mesma origem de chaves da CLI (job roda com cwd em DRAMAMUSE_DADOS)
+    ap = argparse.ArgumentParser(
+        description="agenda o episodio verificado no proximo dia livre (21:00 BRT "
+                    "por padrao); sem --dry-run, chama publicar_episodio(agendar=ISO)")
+    ap.add_argument("pasta", nargs="?", default=None,
+                    help="pasta do episodio gerado e verificado (out/<slug>)")
+    ap.add_argument("--episodio", default=None,
+                    help="id do episodio; com --dry-run, antes de a pasta existir")
+    ap.add_argument("--out", default=None,
+                    help="pasta de saida com os journals (padrao DRAMAMUSE_DADOS/out)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="so imprime id e data calculada; sem upload, sem Buffer")
+    args = ap.parse_args(argv)
+    try:
+        if args.dry_run:
+            ident = args.episodio or (_id_da_pasta(args.pasta) if args.pasta else None)
+            if not ident:
+                raise RecusaAgenda("--dry-run exige --episodio ou a pasta do episodio")
+            quando = proximo_horario(out=args.out)
+            nota = "" if ligado() else f" ({VARIAVEL}=0: nao agenda)"
+            print(f"AGENDARIA {ident} {quando}{nota}")
+            return 0
+        if not args.pasta:
+            raise RecusaAgenda("agendar exige a pasta do episodio verificado")
+        rel = agendar(args.pasta, out=args.out, canais=None)
+        if not rel["ok"]:
+            print(f"AGENDAR_DESLIGADO {rel['id']} {VARIAVEL}=0: nada agendado")
+            return 0
+        print(f"AGENDADO {rel['id']} {rel['agendar']}")
+        for resultado in rel["resultados"]:
+            estado = resultado.get("estado_editorial") or "aceito"
+            quando = resultado.get("dueAt") or ""
+            print(f"{resultado.get('servico')}: {estado} {quando}".strip())
+        return 0
+    except (RecusaAgenda, RuntimeError, OSError, ValueError) as exc:
+        print(f"FALHA auto agendar: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

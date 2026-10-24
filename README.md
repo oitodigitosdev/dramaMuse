@@ -103,6 +103,11 @@ Instagram Reels e TikTok, um `createPost` por canal com os metadados da rede.
 `--rascunho` salva sem agendar (validação); `--canais` restringe os alvos a um
 subconjunto dos serviços do perfil.
 
+O job diario do canal EN usa esse mesmo caminho sozinho, num passo a mais: depois
+do `--verificar` ok ele chama `dramamuse.auto_agendar`, que agenda o episodio no
+**proximo dia livre** (slot 21:00 BRT; nunca dois no mesmo dia, nunca E11–E16 nem
+id com historico de publicacao). Qualquer outra publicacao continua manual.
+
 Os canais são escolhidos só por ID: `DRAMAMUSE_PERFIL` explícito,
 `BUFFER_CHANNEL_YOUTUBE`/`_INSTAGRAM`/`_TIKTOK` e `BUFFER_ORG` quando a conta tem
 mais de uma org. Antes de subir o vídeo, cada ID é conferido na org (existe, é do
@@ -142,7 +147,9 @@ e `--dry-run` nao passam por eles.
 
 O `scripts/job_diario.sh` antigo nao roda mais: ele sai com `exit 1` e aponta
 para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `30 23 * * *`,
-20:30 BRT), que so gera e verifica.
+20:30 BRT), que gera, verifica e agenda o episodio no proximo dia livre
+(`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0`
+desliga).
 
 ## Testes
 

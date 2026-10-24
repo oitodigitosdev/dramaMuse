@@ -7,11 +7,16 @@
 # temporada.py aqui, para nao confundir aprovacao do Jarvis.
 # Job das 20:30 BRT (30 23 UTC).
 # Gera o unico episodio que o segundo cerebro marca como proximo, no perfil
-# en_folclore (voz Gemini quando GEMINI_API_KEY existe) e confere o video com
-# dramamuse --verificar. SO GERA: nao chama --publicar, nao toca Buffer, nao cria
-# publicacao.json. Publicar e passo separado e manual: o primeiro "pode ir para o
-# ar" de cada episodio e do Jarvis, depois da auditoria em PT do video EN.
-# (Ate 2026-10-06 este job publicava com --publicar --agendar 21:00 BRT.)
+# en_folclore (voz Gemini quando GEMINI_API_KEY existe), confere o video com
+# dramamuse --verificar e, SE PASSAR, agenda esse episodio no proximo dia livre
+# da agenda (slot padrao 21:00 BRT) por `dramamuse.auto_agendar`, que chama
+# `publicar.publicar_episodio(pasta, agendar=<ISO>)`: journal `publicacao.json`,
+# Cloudinary e Buffer de sempre. Um episodio por dia: os dias ocupados saem dos
+# journals em out/*/publicacao.json, nunca dois no mesmo dia.
+# Falha de gate depois das reescritas, --verificar reprovado, journal ilegivel ou
+# publicacao com historico NAO agenda: avisa no canal dramamuse-avisos
+# (/root/hermes-work/rotinas-vps/avisar.sh) e sai != 0 com linha FALHA.
+# DRAMAMUSE_AUTO_AGENDAR=0 desliga o agendamento (volta a so gerar e verificar).
 # Nao le temas.txt. Nao gera nao-produzido, avaliacao ou na fila (E10/E11).
 # Sem `Status: proximo`, o auto proximo (`dramamuse.auto_proximo`) escolhe o menor
 # nao-produzido depois do ultimo produzido/no ar que tenha roteiro, julga com os
@@ -26,7 +31,8 @@
 # novo nem sobrescreve o short.mp4 em auditoria. Para regerar, mova a pasta.
 # Exit != 0 do dramamuse ou do --verificar sai com o mesmo codigo e linha FALHA.
 # DRAMAMUSE_EN_DRY=1 imprime o seletor e sai: sem LLM, imagem, TTS ou Buffer
-# (com `AUTO_PROXIMO_DRY` quando o episodio viria do auto proximo).
+# (com `AUTO_PROXIMO_DRY` quando o episodio viria do auto proximo) e imprime a
+# data que o agendamento usaria (`AGENDARIA <id> <ISO>`).
 
 set -eu
 APP=/projetos/dramaMuse-prod
@@ -45,6 +51,21 @@ fi
 
 PY="$APP/.venv/bin/python"
 DRAMAMUSE="$APP/.venv/bin/dramamuse"
+# Aviso externo (avisa.sh do rotinas-vps): Slack #dramamuse-avisos com queda para
+# o Telegram. Best-effort de proposito: entrega falhando nao muda o resultado do
+# job. DRAMAMUSE_AVISO=0 cala e DRAMAMUSE_AVISAR aponta outro script (teste).
+# Fica aqui, e nao no venv do app, para o aviso sair mesmo com o app quebrado.
+AVISAR="${DRAMAMUSE_AVISAR:-/root/hermes-work/rotinas-vps/avisar.sh}"
+AVISO_CANAL="${DRAMAMUSE_AVISO_CANAL:-dramamuse-avisos}"
+aviso() {
+    if [ "${DRAMAMUSE_AVISO:-1}" = "0" ]; then return 0; fi
+    if [ ! -x "$AVISAR" ]; then return 0; fi
+    if printf '%s\n' "$*" | "$AVISAR" "$AVISO_CANAL" >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "$(date -Is) aviso nao entregue (o job segue)"
+    return 0
+}
 cd "$DADOS"
 
 exec 9>/tmp/dramamuse.lock
@@ -97,6 +118,7 @@ except Recusa as exc:
         sys.stderr.write(f"recusa: {exc}\n")
         sys.exit(1)
     from dramamuse import auto_proximo
+    from dramamuse import aviso as aviso_externo
     if not auto_proximo.ligado():
         nada_a_gerar()
     try:
@@ -104,9 +126,13 @@ except Recusa as exc:
             dry_run=os.environ.get("DRAMAMUSE_EN_DRY", "") == "1")
     except auto_proximo.FalhaAuto as falha:
         sys.stderr.write(f"{falha.linha()}\n")
+        aviso_externo.enviar(f"dramamuse 20:30: {falha.linha()}; "
+                             "nada gerado, nada agendado")
         sys.exit(1)
     except auto_proximo.RecusaAuto as recusa_auto:
         sys.stderr.write(f"FALHA_AUTO_PROXIMO recusa: {recusa_auto}\n")
+        aviso_externo.enviar(f"dramamuse 20:30: FALHA_AUTO_PROXIMO recusa: "
+                             f"{recusa_auto}; nada gerado, nada agendado")
         sys.exit(1)
     if auto.get("dry_run"):
         sys.stdout.write(
@@ -166,6 +192,7 @@ echo "$(date -Is) $SEL"
 case "$SEL" in
     PUBLICACAO_INCERTO\ *|PUBLICACAO_PARCIAL\ *|PUBLICACAO_PREPARADO\ *)
         echo "$(date -Is) FALHA: publicacao pendente exige reconciliacao; geracao bloqueada"
+        aviso "dramamuse 20:30: publicacao pendente exige reconciliacao ($SEL); nada gerado, nada agendado"
         exit 1
         ;;
     PUBLICACAO_*|JA_PUBLICADO\ *)
@@ -182,6 +209,8 @@ case "$SEL" in
         ;;
     AUTO_PROXIMO_DRY\ *)
         echo "$(date -Is) dry-run do auto proximo: sem LLM, sem escrita, sem geracao"
+        "$PY" -m dramamuse.auto_agendar --dry-run \
+            --episodio "$(printf '%s' "$SEL" | cut -d' ' -f2)" || exit 1
         exit 0
         ;;
     SELECIONADO\ *)
@@ -192,8 +221,11 @@ case "$SEL" in
         ;;
 esac
 
+EP=$(printf '%s' "$SEL" | cut -d' ' -f2)
+
 if [ "${DRAMAMUSE_EN_DRY:-}" = "1" ]; then
     echo "$(date -Is) dry-run: sem geracao, sem imagem, sem TTS, sem Buffer"
+    "$PY" -m dramamuse.auto_agendar --dry-run --episodio "$EP" || exit 1
     # OIT-28: gate da capa em shadow sobre uma pasta ja gerada (prova; nunca reprova)
     if [ -n "${DRAMAMUSE_GATE_CAPA_PASTA:-}" ]; then
         timeout 300 "$PY" -m dramamuse.gate_capa "$DRAMAMUSE_GATE_CAPA_PASTA" || true
@@ -201,8 +233,7 @@ if [ "${DRAMAMUSE_EN_DRY:-}" = "1" ]; then
     exit 0
 fi
 
-EP=$(echo "$SEL" | cut -d' ' -f2)
-echo "$(date -Is) gerando episodio EN $EP (so gera: sem --publicar, sem Buffer)"
+echo "$(date -Is) gerando episodio EN $EP (gera, verifica e agenda)"
 # Arquivo inexistente de proposito: o perfil EN nao le a fila. Se o perfil
 # cair para PT, o open falha em vez de consumir temas.txt.
 set +e
@@ -210,7 +241,8 @@ set +e
 rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then
-    echo "$(date -Is) FALHA: geracao EN $EP saiu com codigo $rc (motivo nas linhas acima); nada publicado"
+    echo "$(date -Is) FALHA: geracao EN $EP saiu com codigo $rc (motivo nas linhas acima); nada agendado"
+    aviso "dramamuse 20:30: FALHA na geracao de $EP (codigo $rc); nada agendado"
     exit "$rc"
 fi
 
@@ -236,6 +268,7 @@ PY
 )
 if [ -z "$PASTA" ]; then
     echo "$(date -Is) FALHA: geracao EN $EP terminou sem out/*/temporada.json + short.mp4"
+    aviso "dramamuse 20:30: $EP terminou sem out/*/temporada.json + short.mp4; nada agendado"
     exit 1
 fi
 
@@ -245,13 +278,31 @@ rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then
     echo "$(date -Is) FALHA: --verificar reprovou $DADOS/$PASTA (codigo $rc); nao vai ao ar"
+    aviso "dramamuse 20:30: --verificar reprovou $EP ($DADOS/$PASTA, codigo $rc); nada agendado"
     exit "$rc"
 fi
-if [ -e "$PASTA/publicacao.json" ]; then
-    echo "$(date -Is) FALHA: $DADOS/$PASTA/publicacao.json existe; este job so gera"
-    exit 1
-fi
+# Historico de publicacao nunca e reagendado nem republicado: para este job e
+# erro critico (alguem publicou a mao?), nao motivo para nova agenda.
+for marca in publicacao.json publicacao-tentativa.json; do
+    if [ -e "$PASTA/$marca" ]; then
+        echo "$(date -Is) FALHA: $DADOS/$PASTA/$marca existe; historico de publicacao, nao reagendo"
+        aviso "dramamuse 20:30: $EP ja tem $marca em $DADOS/$PASTA; nada agendado (revisar a mao)"
+        exit 1
+    fi
+done
 # OIT-28: gate da capa/frame0 em SHADOW: so registra em out/gate-capa.jsonl
 # e no job.log; nunca reprova nem muda o exit. Desligar: DRAMAMUSE_GATE_CAPA=0.
 timeout 300 "$PY" -m dramamuse.gate_capa "$PASTA" "$EP" || true
-echo "$(date -Is) episodio EN $EP gerado e verificado em $DADOS/$PASTA/short.mp4; publicacao aguarda pode ir do Jarvis (auditoria PT antes)"
+# Agendamento no proximo dia livre (21:00 BRT): `dramamuse.auto_agendar` chama
+# publicar_episodio(agendar=ISO). Falhou: nada vai ao ar sem agenda; avisa e sai.
+set +e
+AGENDA=$("$PY" -m dramamuse.auto_agendar "$PASTA" 2>&1)
+rc=$?
+set -e
+echo "$(date -Is) $AGENDA"
+if [ "$rc" -ne 0 ]; then
+    echo "$(date -Is) FALHA: agendamento automatico de $EP reprovou (codigo $rc); nada publicado"
+    aviso "dramamuse 20:30: FALHA ao agendar $EP (codigo $rc): $AGENDA"
+    exit "$rc"
+fi
+echo "$(date -Is) episodio EN $EP gerado, verificado e na agenda em $DADOS/$PASTA/short.mp4"
