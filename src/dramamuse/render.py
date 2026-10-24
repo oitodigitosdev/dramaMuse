@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import re
+import unicodedata
 import subprocess
 import contextvars
 import functools
@@ -183,7 +185,30 @@ def _n_tomadas(duracoes: list[float], total: float, teto: int = 22) -> list[int]
     return n
 
 
-def planejar_tomadas(duracoes: list[float], imagens: list[str]) -> list[dict]:
+def camera_da_cena(cena: dict, *, gancho: bool = False, final: bool = False) -> str:
+    """Direção de câmera por emoção explícita ou estilo de voz já presente no EN.
+
+    A primeira tomada abre com gancho; a última cena fecha em pull-back. Texto
+    desconhecido mantém o Ken Burns original, sem interpretar falas como ordens.
+    """
+    if gancho:
+        return "gancho"
+    if final:
+        return "revelacao"
+    texto = " ".join(str(cena.get(k) or "") for k in ("emocao", "estilo_voz"))
+    texto = unicodedata.normalize("NFKD", texto.casefold())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    palavras = set(re.findall(r"[a-z]+", texto))
+    if palavras & {"revelacao", "revelation", "reveal", "final", "ending"}:
+        return "revelacao"
+    if palavras & {"tensao", "choque", "medo", "tension", "tense", "shock",
+                   "shocked", "fear", "fearful", "panic", "panicked", "terrified"}:
+        return "tensao"
+    return "neutra"
+
+
+def planejar_tomadas(duracoes: list[float], imagens: list[str], *,
+                     cenas: list[dict] | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena,
     alternadas; a mesma imagem so volta com outro movimento e nenhum movimento se
     repete em seguida. Duracao em frames exatos de 30 fps, para a soma das tomadas
@@ -191,6 +216,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str]) -> list[dict]:
 
     `imagens` em pares por cena; devolve `[{imagem (nome do arquivo), duracao_s, movimento}]`."""
     assert len(imagens) == 2 * len(duracoes), "perfil com tomadas exige 2 imagens por cena"
+    if cenas is not None and len(cenas) != len(duracoes):
+        raise ValueError("cenas e duracoes devem ter o mesmo tamanho")
     total = sum(duracoes)
     frames_total = int(round(total * FPS))
     n = _n_tomadas(duracoes, total)
@@ -223,6 +250,9 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str]) -> list[dict]:
             ultimo = cand
             tomadas.append({"imagem": nome, "duracao_s": round(frames / FPS, 3),
                             "movimento": cand})
+            if cenas is not None:
+                tomadas[-1]["camera"] = camera_da_cena(
+                    cenas[i], gancho=i == 0 and j == 0, final=i == len(cenas) - 1)
     movs = [t["movimento"] for t in tomadas]
     assert 12 <= len(tomadas) <= 22, f"{len(tomadas)} tomadas fora de 12-22"
     assert len(set(movs)) >= 4, "menos de 4 movimentos distintos"
@@ -248,7 +278,8 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             seg = f"{saida}.seg{i}.mp4"
             segs.append(seg)
             _rodar(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
-                    "-vf", _filtro_tomada(str(t["movimento"]), frames),
+                    "-vf", _filtro_tomada(str(t["movimento"]), frames,
+                                          camera=str(t.get("camera", "neutra"))),
                     "-frames:v", str(frames), "-c:v", "libx264",
                     "-pix_fmt", "yuv420p", seg])
         lista = f"{saida}.lista.txt"
@@ -307,7 +338,7 @@ def _loudnorm_medido(caminho: str) -> str:
         return "loudnorm=I=-14:TP=-1.5:LRA=11"
 
 
-def _filtro_tomada(movimento: str, frames: int) -> str:
+def _filtro_tomada(movimento: str, frames: int, *, camera: str = "neutra") -> str:
     """Filtro de uma tomada: upscale 1,5x + recorte 9:16 + movimento (zoom/pan)."""
     f = max(1, frames)
     centro = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
@@ -327,5 +358,18 @@ def _filtro_tomada(movimento: str, frames: int) -> str:
         "pan_up": ("1.12", pan_y(f"1-on/{f}")),
         "pan_down": ("1.12", pan_y(f"on/{f}")),
     }[movimento]
+    efeito = ""
+    if camera == "gancho":
+        # Push-in em 45 frames (1,5 s); drift depois evita congelar o gancho.
+        z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
+    elif camera == "tensao":
+        z = f"1.06+0.20*on/{f}"
+        # ~1 px na saída: mão discreta, determinística, sem bordas pretas.
+        xy = xy.replace("x='", "x='2*sin(on*1.7)+").replace("y='", "y='2*sin(on*1.3)+")
+    elif camera == "revelacao":
+        z = f"1.20-0.16*on/{f}"
+        efeito = ",vignette=angle=PI/8"
+    elif camera != "neutra":
+        raise ValueError(f"camera desconhecida: {camera}")
     return ("scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,"
-            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}")
+            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}{efeito}")
