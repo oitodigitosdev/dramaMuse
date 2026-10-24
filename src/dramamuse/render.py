@@ -7,10 +7,12 @@ import functools
 import json
 import math
 import os
+import re
 import signal
 import subprocess
 import time
 import types
+import unicodedata
 
 from .contrato import CONTRATO
 
@@ -421,8 +423,8 @@ def _n_tomadas(duracoes: list[float], total: float, teto: int = 22) -> list[int]
 def _ancoras_do_roteiro(imagens: list[str], n_cenas: int) -> list[list[float]] | None:
     """Ancoras do `roteiro.json` que mora na mesma pasta das imagens.
 
-    O pipeline chama `planejar_tomadas(durs, imagens)` e nao repassa o roteiro; o
-    arquivo do episodio e a fonte das ancoras que o LLM ja escreveu. Qualquer
+    O pipeline passa as cenas em memoria (`cenas=`) mas nao as ancoras; o arquivo
+    do episodio e a fonte das ancoras que o LLM ja escreveu. Qualquer
     divergencia (nome, ordem, contagem, ancora invalida) desliga o recurso e o
     plano sai como antes: ler o roteiro nunca e motivo para falhar o render.
     """
@@ -472,10 +474,33 @@ def _partes_da_cena(frames: int, quantas: int, ancoras: list[float] | None,
     return plano
 
 
+def camera_da_cena(cena: dict, *, gancho: bool = False, final: bool = False) -> str:
+    """Direção de câmera por emoção explícita ou estilo de voz já presente no EN.
+
+    A primeira tomada abre com gancho; a última cena fecha em pull-back. Texto
+    desconhecido mantém o Ken Burns original, sem interpretar falas como ordens.
+    """
+    if gancho:
+        return "gancho"
+    if final:
+        return "revelacao"
+    texto = " ".join(str(cena.get(k) or "") for k in ("emocao", "estilo_voz"))
+    texto = unicodedata.normalize("NFKD", texto.casefold())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    palavras = set(re.findall(r"[a-z]+", texto))
+    if palavras & {"revelacao", "revelation", "reveal", "final", "ending"}:
+        return "revelacao"
+    if palavras & {"tensao", "choque", "medo", "tension", "tense", "shock",
+                   "shocked", "fear", "fearful", "panic", "panicked", "terrified"}:
+        return "tensao"
+    return "neutra"
+
+
 def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      ancoras: list[list[float]] | None = None,
                      legenda_cenas: list[list[dict]] | None = None,
-                     semente: int = 0) -> list[dict]:
+                     semente: int = 0, *,
+                     cenas: list[dict] | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena,
     alternadas; a mesma imagem so volta com outro movimento e nenhum movimento se
     repete em seguida. Duracao em frames exatos de 30 fps, para a soma das tomadas
@@ -485,10 +510,14 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     cada imagem — o corte cai onde o roteiro pos o plano (OIT-74). Sem `ancoras`,
     elas vem do `roteiro.json` da pasta do episodio; sem uma coisa nem outra vale
     a divisao equilibrada de sempre. `legenda_cenas` (marcas de palavra por cena)
-    permite encaixar o corte numa fronteira de palavra. Devolve
-    `[{imagem, duracao_s, movimento, cena}]`.
+    permite encaixar o corte numa fronteira de palavra. `cenas` (opcional) traz o
+    roteiro ja em memoria para a camera por emocao (OIT-68); sem ele, a direcao
+    de camera nao entra no plano. Devolve
+    `[{imagem, duracao_s, movimento, cena, camera?}]`.
     """
     assert len(imagens) == 2 * len(duracoes), "perfil com tomadas exige 2 imagens por cena"
+    if cenas is not None and len(cenas) != len(duracoes):
+        raise ValueError("cenas e duracoes devem ter o mesmo tamanho")
     total = sum(duracoes)
     frames_total = int(round(total * FPS))
     n = _n_tomadas(duracoes, total)
@@ -525,6 +554,9 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
             ultimo = cand
             tomadas.append({"imagem": nome, "duracao_s": round(frames / FPS, 3),
                             "movimento": cand, "cena": i + 1})
+            if cenas is not None:
+                tomadas[-1]["camera"] = camera_da_cena(
+                    cenas[i], gancho=i == 0 and j == 0, final=i == len(cenas) - 1)
     movs = [t["movimento"] for t in tomadas]
     assert 12 <= len(tomadas) <= 22, f"{len(tomadas)} tomadas fora de 12-22"
     assert len(set(movs)) >= 4, "menos de 4 movimentos distintos"
@@ -569,7 +601,8 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             segs.append(seg)
             comandos.append(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
                              "-vf", _filtro_tomada(str(t["movimento"]), frames,
-                                                   com_fade=com_fade),
+                                                   com_fade=com_fade,
+                                                   camera=str(t.get("camera", "neutra"))),
                              "-frames:v", str(frames), "-c:v", "libx264",
                              "-pix_fmt", "yuv420p", seg])
         _rodar_segmentos(comandos)
@@ -637,11 +670,14 @@ def _loudnorm_medido(caminho: str) -> str:
         return "loudnorm=I=-14:TP=-1.5:LRA=11"
 
 
-def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False) -> str:
+def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
+                   camera: str = "neutra") -> str:
     """Filtro de uma tomada: upscale 1,5x + recorte 9:16 + movimento (zoom/pan).
 
-    `com_fade` liga a transicao curta da reviravolta (OIT-78) sem mexer no numero
-    de frames: `fade` nao descarta quadro, so muda o brilho dos primeiros.
+    `camera` (OIT-68) troca o movimento por uma direcao por emocao; `neutra`
+    mantem o Ken Burns de sempre. `com_fade` liga a transicao curta da reviravolta
+    (OIT-78) sem mexer no numero de frames: `fade` nao descarta quadro, so muda o
+    brilho dos primeiros.
     """
     f = max(1, frames)
     centro = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
@@ -661,6 +697,19 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False) -> str:
         "pan_up": ("1.12", pan_y(f"1-on/{f}")),
         "pan_down": ("1.12", pan_y(f"on/{f}")),
     }[movimento]
+    efeito = ""
+    if camera == "gancho":
+        # Push-in em 45 frames (1,5 s); drift depois evita congelar o gancho.
+        z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
+    elif camera == "tensao":
+        z = f"1.06+0.20*on/{f}"
+        # ~1 px na saída: mão discreta, determinística, sem bordas pretas.
+        xy = xy.replace("x='", "x='2*sin(on*1.7)+").replace("y='", "y='2*sin(on*1.3)+")
+    elif camera == "revelacao":
+        z = f"1.20-0.16*on/{f}"
+        efeito = ",vignette=angle=PI/8"
+    elif camera != "neutra":
+        raise ValueError(f"camera desconhecida: {camera}")
     return ("scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,"
-            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}"
+            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}{efeito}"
             + (f",fade=t=in:st=0:d={FADEOUT_REVIRAVOLTA_S:g}" if com_fade else ""))

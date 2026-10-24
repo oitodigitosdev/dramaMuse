@@ -23,7 +23,9 @@ def _placeholder(texto: str, destino: str) -> str:
     return destino
 
 
-def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
+def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
+                 seed: int | None = None,
+                 subject_reference: str | list[dict] | None = None) -> str:
     """Grava a imagem em `destino` e devolve a origem: minimax, pixabay ou placeholder."""
     from .utils import sem_bearer
 
@@ -36,7 +38,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
     if not key:
         raise RuntimeError("MINIMAX_API_KEY ausente: sem --dry-run as imagens exigem o MiniMax")
     try:
-        _gerar_minimax(prompt, destino, base, model, key)
+        _gerar_minimax(prompt, destino, base, model, key,
+                       seed=seed, subject_reference=subject_reference)
         return "minimax"
     except OrcamentoEsgotado:
         raise
@@ -54,13 +57,24 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False) -> str:
                 redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
 
 
-def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str) -> str:
+def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
+                   seed: int | None = None,
+                   subject_reference: str | list[dict] | None = None) -> str:
     # Endpoint e formato conforme API MiniMax image-01.
+    payload: dict[str, object] = {
+        "model": model, "prompt": prompt, "aspect_ratio": "9:16",
+        "response_format": "url", "n": 1, "prompt_optimizer": True,
+    }
+    if seed is not None:
+        payload["seed"] = seed
+    if subject_reference is not None:
+        payload["subject_reference"] = (
+            [{"type": "character", "image_file": subject_reference}]
+            if isinstance(subject_reference, str) else subject_reference)
     r = executar_http(requests.post,
         f"{base}/image_generation",
         headers={"Authorization": f"Bearer {key}"},
-        json={"model": model, "prompt": prompt, "aspect_ratio": "9:16",
-              "response_format": "url", "n": 1, "prompt_optimizer": True},
+        json=payload,
         timeout=180,
      _servico="minimax")
     verificar_http(r)

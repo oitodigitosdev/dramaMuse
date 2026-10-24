@@ -27,6 +27,15 @@ from .utils import redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
+# Vozes Gemini por personagem da temporada (OIT-67). Opcional: um `voz_personagem`
+# por cena escolhe a voz; ausente/desconhecida cai na voz padrao (narracao). Trocar
+# a voz nao muda o texto enviado ao TTS — o custo e por caractere total, entao o
+# mapeamento nunca pode acrescentar caractere as falas.
+VOZES_PERSONAGEM = {
+    "narrador": "Kore",
+    "protagonista": "Puck",
+    "antagonista": "Charon",
+}
 RITMO_PCT = 10  # ritmo agil de short; voz grave preservada
 SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
 RETRIES_CENA_MAX = 2  # retries de cena do Gemini por episodio (teto P16)
@@ -46,6 +55,17 @@ def voz_padrao(ct=None) -> str:
     """Voz TTS padrao do perfil ativo (no EN, a voz do fallback edge)."""
     ct = ct or perfil_ativo()
     return VOZ_PADRAO_EN if ct.tomadas else VOZ_PADRAO
+
+
+def voz_de_personagem(nome: str | None) -> str | None:
+    """Voz Gemini do personagem, ou None (fallback para a narracao).
+
+    A chave e o `voz_personagem` da cena (papel, nao o nome de uma voz): `narrador`,
+    `protagonista` ou `antagonista`. Desconhecida ou vazia devolve None."""
+    if not nome:
+        return None
+    chave = str(nome).strip().lower()
+    return VOZES_PERSONAGEM.get(chave)
 
 
 def ritmo_para(duracao: float, ct=None) -> int:
@@ -217,10 +237,14 @@ def _formato_audio(caminho: str) -> str:
 
 def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
                            fim_max_s: float = 1.5,
-                           margem_s: float = 0.06) -> tuple[float, float]:
+                           margem_s: float = 0.06, *,
+                           inicio: bool = True) -> tuple[float, float]:
     """Tira o silencio das duas bordas, mantendo `margem_s` para nao cortar
     consoante. Devolve `(corte_ini_s, corte_fim_s)`; `(0, 0)` quando nao ha o
     que cortar, o arquivo nao tem audio valido ou sobraria menos de 0,25 s.
+
+    `inicio=False` corta so a borda final: a pausa antes da cena continua no
+    audio (OIT-69), enquanto o silencio morto do fim sai do mesmo jeito.
 
     O corte e refeito no proprio arquivo (mp3 com libmp3lame; wav com pcm).
     """
@@ -233,9 +257,10 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
         return (0.0, 0.0)
     corte_ini = corte_fim = 0.0
     if silencios:
-        ini, fim = silencios[0]
-        if ini <= 0.05:
-            corte_ini = min(max(0.0, fim - margem_s), max(0.0, inicio_max_s))
+        if inicio:
+            ini, fim = silencios[0]
+            if ini <= 0.05:
+                corte_ini = min(max(0.0, fim - margem_s), max(0.0, inicio_max_s))
         ini, fim = silencios[-1]
         if dur - fim <= 0.08:
             corte_fim = min(max(0.0, dur - ini - margem_s), max(0.0, fim_max_s))
@@ -566,31 +591,41 @@ def narrar_cena(c: Cena, destino_mp3: str, max_tentativas: int = 3) -> list[dict
     return [p for s in sentencas for p in s["palavras"]]
 
 
-def _gemini_cena(c: Cena, destino_mp3: str) -> list[dict]:
+def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
+                 primeira: bool = True) -> list[dict]:
     """Sintetiza uma cena no Gemini, corta as bordas e alinha as palavras pelas
-    ilhas de fala medidas no audio final."""
+    ilhas de fala medidas no audio final. `voz` (OIT-67) e a voz Gemini do
+    personagem; sem ela a chamada continua identica a de antes. `primeira`
+    liga o corte da borda inicial: so a fala que abre o episodio perde o
+    silencio da frente, as outras mantem a pausa entre cenas (OIT-69)."""
     fala = str(_campo(c, "fala", "") or "")
     estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
-    tts_gemini.sintetizar(fala, destino_mp3, estilo)
-    cortar_silencio_bordas(destino_mp3)
+    if voz:
+        tts_gemini.sintetizar(fala, destino_mp3, estilo, voz=voz)
+    else:
+        tts_gemini.sintetizar(fala, destino_mp3, estilo)
+    cortar_silencio_bordas(destino_mp3, inicio=primeira)
     dur = duracao_s(destino_mp3)
     return distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
                                         caminho_audio=destino_mp3)
 
 
-def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
+def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
+                       vozes: list[str | None] | None = None
                        ) -> tuple[str, list[dict], list[dict], list[float]]:
     """Uma chamada por cena; erros de rede ganham no maximo RETRIES_CENA_MAX
     novas tentativas no episodio (teto P16). Erro persistente propaga e o
-    episodio inteiro cai no fallback edge."""
+    episodio inteiro cai no fallback edge. `vozes` = `voz_personagem` por cena:
+    resolve para a voz Gemini do personagem (ou a padrao, quando ausente)."""
     retries = 0
 
     def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
         nonlocal retries
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
+        voz_cena = voz_de_personagem(vozes[i - 1]) if vozes and i - 1 < len(vozes) else None
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
         try:
-            marcas = _gemini_cena(cena, dest)
+            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
         except OrcamentoEsgotado:
             raise
         except Exception as e:
@@ -600,7 +635,9 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
             print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
-            marcas = _gemini_cena(cena, dest)
+            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
+        if i == 1:
+            cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
         dur = duracao_audio(dest)
         return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
                  "origem_tempos": "estimated_acoustic_distribution"}], dur
@@ -612,13 +649,14 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None
 
 
 def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
-                   estilos: list[str] | None = None
+                   estilos: list[str] | None = None,
+                   vozes: list[str | None] | None = None
                    ) -> tuple[str, list[dict], list[dict], list[float], dict]:
     """Gemini com fallback de episodio inteiro para o edge en-US (WordBoundary):
     o provedor escolhido narra todas as cenas, nunca mistura vozes."""
     if tts_gemini.disponivel():
         try:
-            audio, marcas, sentencas, durs = _sintetizar_gemini(falas, pasta, estilos)
+            audio, marcas, sentencas, durs = _sintetizar_gemini(falas, pasta, estilos, vozes)
             return audio, marcas, sentencas, durs, {"provedor_tts": "gemini",
                                                     "sinteses_tts": 1}
         except OrcamentoEsgotado:
@@ -641,18 +679,21 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
 
 def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
                      dry_run: bool = False, ritmo: int = RITMO_PCT,
-                     estilos: list[str] | None = None) -> tuple[
+                     estilos: list[str] | None = None,
+                     vozes: list[str | None] | None = None) -> tuple[
                          str, list[dict], list[dict], list[float], dict]:
     """Sintetiza cada fala separada e concatena na fachada do perfil ativo.
-    Devolve tambem `info`: `provedor_tts` (gemini/edge/dry) e `sinteses_tts`
-    (sinteses completas do Gemini tentadas neste chamado, para o teto P16)."""
+    `vozes` = `voz_personagem` por cena (OIT-67): resolve para a voz Gemini do
+    personagem com fallback para a narracao. Devolve tambem `info`: `provedor_tts`
+    (gemini/edge/dry) e `sinteses_tts` (sinteses completas do Gemini tentadas
+    neste chamado, para o teto P16)."""
     ct = perfil_ativo()
     voz = voz or voz_padrao(ct)
     if dry_run:
         audio, marcas, sentencas, durs = _sintetizar_edge(falas, pasta, voz, True, ritmo)
         return audio, marcas, sentencas, durs, {"provedor_tts": "dry", "sinteses_tts": 0}
     if ct.tomadas:
-        return _sintetizar_en(falas, pasta, voz, estilos)
+        return _sintetizar_en(falas, pasta, voz, estilos, vozes)
     audio, marcas, sentencas, durs = _sintetizar_edge(falas, pasta, voz, False, ritmo)
     return audio, marcas, sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
 

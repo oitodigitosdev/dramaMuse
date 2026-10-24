@@ -162,11 +162,12 @@ def _prompt_usuario(tema: str, ct) -> str:
     )
 
 
-def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
+def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
+                       vozes_personagem: bool = False) -> str:
     """Pedido do roteiro EN: JSON v2 da spec (M3), com 2 imagens por cena e ancora.
 
     `continuidade` traz os fatos do episodio anterior e o esboco do proximo.
-    """
+    `vozes_personagem` (opt-in, OIT-67) pede o campo opcional `voz_personagem`."""
     (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
     cenas, por_cena = _alvos(ct)
     pedido = (
@@ -210,6 +211,13 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None) -> str:
         "Every image descricao ends with the fixed season palette: "
         f"{PALETA_TEMPORADA_PADRAO}."
     )
+    if vozes_personagem:
+        pedido += (
+            "\nOptionally set a per-scene `voz_personagem` (one of: narrador, "
+            "protagonista, antagonista) to give that scene's spoken line a distinct "
+            "voice; leave it out for the default narrator voice. Never change the fala "
+            "text to signal a character."
+        )
     if not continuidade:
         return pedido
     return (
