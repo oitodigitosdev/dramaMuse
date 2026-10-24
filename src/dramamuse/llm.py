@@ -331,7 +331,13 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
         estilo = str(baixo.get("estilo_voz") or "").strip()
         if not (estilo):
             raise CampoVazio("estilo_voz", numero)
-        cenas.append({"fala": fala, "estilo_voz": estilo, "imagens": imgs})
+        cena = {"fala": fala, "estilo_voz": estilo, "imagens": imgs}
+        # OIT-67: voz por personagem e opcional. Ausente = comportamento antigo;
+        # presente, vira a chave do papel (fallback para a narracao no TTS).
+        voz_personagem = str(baixo.get("voz_personagem") or "").strip()
+        if voz_personagem:
+            cena["voz_personagem"] = voz_personagem
+        cenas.append(cena)
     dados["cenas"] = cenas
     falas = " ".join(c["fala"] for c in cenas)
     meta = dados.get("metadados") or {}
@@ -388,7 +394,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         raise RuntimeError(SEM_CHAVE)
     sessao = str(uuid.uuid4())  # id estavel da execucao: vale nas reescritas
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct, continuidade)
+        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(
+            tema, ct, continuidade,
+            vozes_personagem=bool(os.getenv("DRAMAMUSE_VOZES_PERSONAGEM")))
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
