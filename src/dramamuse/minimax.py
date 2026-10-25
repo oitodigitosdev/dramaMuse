@@ -1,9 +1,9 @@
-"""Imagens via MiniMax (fallback Pixabay). Em dry-run gera placeholder escuro via PIL;
-fora dele a falta de MINIMAX_API_KEY aborta."""
+"""Imagens via Runware → MiniMax → Pixabay; dry-run usa placeholder local."""
 from __future__ import annotations
 
 import os
 import tempfile
+import uuid
 
 import requests
 from PIL import Image, ImageDraw
@@ -26,7 +26,7 @@ def _placeholder(texto: str, destino: str) -> str:
 def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                  seed: int | None = None,
                  subject_reference: str | list[dict] | None = None) -> str:
-    """Grava a imagem em `destino` e devolve a origem: minimax, pixabay ou placeholder."""
+    """Grava a imagem em `destino` e devolve a origem: runware, minimax, pixabay ou placeholder."""
     from .utils import sem_bearer
 
     key = sem_bearer(os.getenv("MINIMAX_API_KEY", ""))
@@ -35,8 +35,26 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
     if dry_run:
         _placeholder(prompt, destino)
         return "placeholder"
+    runware_key = sem_bearer(os.getenv("RUNWARE_API_KEY", ""))
+    if runware_key:
+        modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
+                   os.getenv("RUNWARE_FALLBACK_MODEL", "runware:400@4"))
+        falha_runware = ""
+        for modelo in modelos:
+            try:
+                _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed)
+                return "runware"
+            except OrcamentoEsgotado:
+                raise
+            except Exception as erro:
+                falha_runware = redigir(str(erro))
+                print(f"Runware falhou ({type(erro).__name__}: {falha_runware[:120]}), "
+                      "tentando o proximo provedor...", flush=True)
+        if not key:
+            raise RuntimeError(f"Runware falhou nos dois modelos; MINIMAX_API_KEY ausente: "
+                               f"{falha_runware}") from None
     if not key:
-        raise RuntimeError("MINIMAX_API_KEY ausente: sem --dry-run as imagens exigem o MiniMax")
+        raise RuntimeError("MINIMAX_API_KEY ausente: sem --dry-run as imagens exigem RUNWARE_API_KEY ou MiniMax")
     try:
         _gerar_minimax(prompt, destino, base, model, key,
                        seed=seed, subject_reference=subject_reference)
@@ -55,6 +73,33 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         except Exception as e2:
             raise RuntimeError(
                 redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
+
+
+def _gerar_runware(prompt: str, destino: str, key: str, model: str,
+                   seed: int | None = None) -> str:
+    payload = {
+        "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
+        "positivePrompt": prompt[:2000], "model": model,
+        "width": 768, "height": 1344, "numberResults": 1,
+        "outputFormat": "JPG", "outputType": "URL",
+    }
+    if seed is not None and int(seed) > 0:
+        payload["seed"] = int(seed)
+    resposta = executar_http(
+        requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+        headers={"Authorization": f"Bearer {key}"}, json=[payload],
+        timeout=180, _servico="runware")
+    verificar_http(resposta)
+    corpo = resposta.json()
+    try:
+        url = corpo["data"][0]["imageURL"]
+    except (KeyError, IndexError, TypeError):
+        url = None
+    if not isinstance(url, str) or not url:
+        raise RuntimeError(f"Resposta Runware sem URL de imagem: {redigir(str(corpo))[:300]}")
+    img = executar_http(requests.get, url, timeout=180, _servico="runware")
+    verificar_http(img)
+    return _gravar_imagem(img.content, destino)
 
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
@@ -94,12 +139,17 @@ def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
         raise RuntimeError(f"Resposta MiniMax sem URL de imagem: {redigir(str(corpo))[:300]}")
     img = executar_http(requests.get, url, timeout=180, _servico="minimax")
     verificar_http(img)
+    return _gravar_imagem(img.content, destino)
+
+
+def _gravar_imagem(conteudo: bytes, destino: str) -> str:
+    """Valida o download antes de substituir uma imagem existente."""
     temporario = None
     try:
         with tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(destino)),
                                          suffix=".part", delete=False) as f:
             temporario = f.name
-            f.write(img.content)
+            f.write(conteudo)
             f.flush()
             os.fsync(f.fileno())
         with Image.open(temporario) as imagem:

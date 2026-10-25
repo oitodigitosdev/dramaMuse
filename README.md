@@ -18,7 +18,7 @@ a serie EN.
 python3 -m venv .venv  # ou: uv venv && uv pip install -e ".[test]"
 source .venv/bin/activate
 pip install -e ".[test]"
-cp .env.example .env   # preencha MINIMAX_API_KEY e a credencial do roteiro (Command Code)
+cp .env.example .env   # preencha RUNWARE_API_KEY (ou MINIMAX_API_KEY) e a credencial do roteiro (Command Code)
 ```
 
 ## Uso
@@ -27,19 +27,27 @@ cp .env.example .env   # preencha MINIMAX_API_KEY e a credencial do roteiro (Com
 source .venv/bin/activate
 # sem gastar nada (placeholders offline): o proximo capitulo da serie
 dramamuse --out out --dry-run
-# valendo (MiniMax + edge-tts/Gemini + DeepSeek V4.1 no provider Command Code):
+# valendo (Runware/MiniMax + edge-tts/Gemini + DeepSeek V4.1 no provider Command Code):
 dramamuse --out out
 # publicar um episodio ja gerado e verificado (comando separado):
 dramamuse --publicar --episodio out/<slug>
 ```
 
-Variáveis: `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
+Variáveis: `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
+`RUNWARE_BASE`, `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou o `apiKey` de
 `~/.commandcode/auth.json`) e `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`
 (padrão `deepseek/deepseek-v4.1-flash`), `DRAMAMUSE_LLM_EFFORT` (off/low/high/max,
 padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS` (padrão 32000) para o roteiro.
 Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
+
+Com `RUNWARE_API_KEY`, imagens usam a API oficial Runware: FLUX.2 [klein] 9B
+(`runware:400@2`), depois 4B (`runware:400@4`) em caso de falha, em 768×1344.
+`RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL` e `RUNWARE_BASE` permitem ajustes.
+Se ambos falharem, usa MiniMax `image-01` quando `MINIMAX_API_KEY` estiver presente.
+Sem chave Runware, mantém o fluxo MiniMax → Pixabay; Pixabay continua não publicável.
+O manifesto registra `runware` ou `minimax` conforme o provedor que gerou cada imagem.
 
 A narração sai logo depois do roteiro, antes de qualquer imagem. No perfil EN a
 duração estimada é conferida antes do Jev/TTS e, se a primeira síntese ficar
@@ -57,7 +65,7 @@ Mede o episódio pronto contra o contrato do perfil (`src/dramamuse/contrato.py`
 a mesma tabela que valida o roteiro): `short.mp4` 1080x1920, 30fps, h264+aac LC
 48 kHz com moov antes do mdat, duração e loudness da tabela; roteiro com as
 cenas, palavras e `titulo_post` do perfil; uma imagem e um `fala-*.mp3` por cena
-(EN: duas imagens por cena, `imagem-*.png`); imagens só do MiniMax (nada de
+(EN: duas imagens por cena, `imagem-*.png`); imagens da Runware ou do MiniMax (nada de
 placeholder ou Pixabay); legenda de fato queimada; trilha audível nas pausas e
 crédito CC-BY no `post.md` quando a faixa exige; fim do `.srt` a até 0,5s do fim
 do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena com a fala).
