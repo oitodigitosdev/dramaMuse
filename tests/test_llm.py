@@ -121,7 +121,7 @@ def test_chamar_llm_envia_parametros_do_deepseek(monkeypatch):
     assert enviados["timeout"] == 600
 
 
-def test_config_llm_usa_os_padroes_do_deepseek(monkeypatch):
+def test_config_llm_usa_os_padroes_do_grok(monkeypatch):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
                  "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(nome, raising=False)
@@ -129,11 +129,66 @@ def test_config_llm_usa_os_padroes_do_deepseek(monkeypatch):
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     cfg = llm._config_llm()
     assert cfg.base == "https://api.commandcode.ai/provider/v1"
-    assert cfg.model == "deepseek/deepseek-v4.1-flash"
-    assert cfg.effort == "max"
+    assert cfg.model == "xai/grok-4.7"
+    assert cfg.effort == "high"
     assert cfg.max_tokens == 32000
     assert cfg.chave == "fake"
     assert cfg.nome == "commandcode"
+
+
+@pytest.fixture
+def ambiente_cadeia(monkeypatch):
+    for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
+                 "DRAMAMUSE_LLM_MAX_TOKENS", "COMMANDCODE_API_KEY", "COMMAND_CODE_API_KEY",
+                 "OPENCODE_GO_API_KEY"):
+        monkeypatch.delenv(nome, raising=False)
+    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
+    return monkeypatch
+
+
+@pytest.mark.parametrize("com_cc, com_oc", [(True, True), (True, False), (False, True),
+                                          (False, False)])
+@pytest.mark.parametrize("effort", [None, "off", "low", "high", "max"])
+def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_cc, com_oc,
+                                                       effort):
+    if com_cc:
+        ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
+    if com_oc:
+        ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
+    if effort is not None:
+        ambiente_cadeia.setenv("DRAMAMUSE_LLM_EFFORT", effort)
+    ambiente_cadeia.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "1234")
+    cc = "https://api.commandcode.ai/provider/v1"
+    oc = "https://opencode.ai/inference/go/openai/v1"
+    modelos = [
+        ("commandcode", cc, "xai/grok-4.7", "high", "cc-fake"),
+        ("opencode-go", oc, "kimi-k3.1-pro", "high", "oc-fake"),
+        ("commandcode", cc, "moonshotai/Kimi-K3.1-Pro", "high", "cc-fake"),
+        ("opencode-go", oc, "glm-5.3", "high", "oc-fake"),
+        ("commandcode", cc, "zai-org/GLM-5.3", "high", "cc-fake"),
+        ("opencode-go", oc, "deepseek-v4.1-flash", "max", "oc-fake"),
+        ("commandcode", cc, "deepseek/deepseek-v4.1-flash", "max", "cc-fake"),
+    ]
+    esperado = [llm.ConfigLLM(base, model, chave, effort or padrao, 1234, nome)
+                for nome, base, model, padrao, chave in modelos
+                if (nome == "commandcode" and com_cc) or (nome == "opencode-go" and com_oc)]
+    assert llm._cadeia_llm() == esperado
+
+
+@pytest.mark.parametrize("variavel, valor, base, model", [
+    ("DRAMAMUSE_LLM_BASE", "https://opencode.ai/custom/v1/",
+     "https://opencode.ai/custom/v1", "xai/grok-4.7"),
+    ("DRAMAMUSE_LLM_MODEL", "modelo-x", "https://api.commandcode.ai/provider/v1", "modelo-x"),
+])
+@pytest.mark.parametrize("com_cc", [True, False])
+def test_cadeia_llm_override_unico(ambiente_cadeia, variavel, valor, base, model, com_cc):
+    ambiente_cadeia.setenv(variavel, valor)
+    ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
+    if com_cc:
+        ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
+    assert llm._cadeia_llm() == [
+        llm.ConfigLLM(base, model, "cc-fake" if com_cc else "oc-fake", "high", 32000,
+                      "override")]
 
 
 def test_config_llm_le_o_ambiente(monkeypatch):

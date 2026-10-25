@@ -111,13 +111,10 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
 
 def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
-    # M5: o guard "geracao real ainda nao existe" saiu; sem chaves o
-    # proximo portao e o preflight de geracao (MiniMax), nao mais o perfil.
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("META_API_KEY", "MUSE", "COMMANDCODE_API_KEY",
-                        "COMMAND_CODE_API_KEY", "GEMINI_API_KEY", "MINIMAX_API_KEY",
-                        "DRAMAMUSE_PERFIL")}
-    env["DRAMAMUSE_PERFIL"] = "en_folclore"
+    env = dict(os.environ, DRAMAMUSE_PERFIL='en_folclore', HOME=str(tmp_path))
+    for k in ('META_API_KEY', 'MUSE', 'COMMANDCODE_API_KEY', 'COMMAND_CODE_API_KEY',
+              'OPENCODE_GO_API_KEY', 'GEMINI_API_KEY', 'MINIMAX_API_KEY', 'RUNWARE_API_KEY'):
+        env[k] = ''
     temas = tmp_path / "temas.txt"
     temas.write_text("the night bus on the river road\n", encoding="utf-8")
     r = subprocess.run([sys.executable, "-m", "dramamuse.cli",

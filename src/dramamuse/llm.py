@@ -1,20 +1,16 @@
-"""Roteiro + cenas via DeepSeek V4.1 (OpenAI-compatible), por perfil.
+"""Roteiro e cenas via modelos de assinatura Command Code e OpenCode Go.
 
-Cadeia de providers do roteiro, nesta ordem: OpenCode Go (primario, quando
-OPENCODE_GO_API_KEY existe) e Command Code (fallback, COMMANDCODE_API_KEY,
-COMMAND_CODE_API_KEY ou ~/.commandcode/auth.json). `DRAMAMUSE_LLM_BASE` ou
-`DRAMAMUSE_LLM_MODEL` setado vira UM provider "override", sem fallback: o OpenCode Go e
-detectado pela base conter "opencode.ai". Troca de provider na hora em 401/402 e em
-400/403 de credito/billing (inclusive 403 MODEL_NOT_IN_PLAN); falha transitoria
-(timeout/429/5xx) gasta as 3 tentativas no provider atual e so entao cai no proximo.
+A cadeia intercala Grok, Kimi, GLM e DeepSeek, incluindo apenas os provedores com
+credencial. Cada modelo tem seu effort padrao; DRAMAMUSE_LLM_EFFORT sobrescreve
+esse valor em toda a cadeia. DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona
+uma configuracao unica, com prioridade para a chave do Command Code.
 
-O perfil PT usa o SYSTEM/prompt de sempre; o en_folclore tem SYSTEM/prompt proprios em
-ingles (M3 da spec), com JSON de 2 imagens por cena e PROIBIDOS EN. Com dry_run=True usa
-um roteiro modelo deterministico, para o pipeline ser testavel offline; fora do dry-run
-a falta das duas credenciais aborta. O job das 20:30 nao carrega /root/.hermes/.env
-sozinho: quem instala exporta OPENCODE_GO_API_KEY sem ecoar o valor. Os prompts em si
-(SYSTEM/SYSTEM_EN, PROIBIDOS e os pedidos de reescrita) e os roteiros do dry-run moram
-em `llm_prompt.py`, reexportados aqui para os imports existentes seguirem valendo.
+Erros 401/402 e 400/403 de credito ou plano passam ao proximo modelo. Timeout,
+429 e 5xx esgotam tres tentativas antes do fallback. O OpenCode Go recebe o header
+x-opencode-session com a mesma sessao durante as reescritas.
+
+Prompts e roteiros deterministas de dry-run ficam em llm_prompt.py. A validacao
+do contrato usa o perfil ativo; sem dry-run, a falta de credenciais aborta.
 """
 from __future__ import annotations
 
@@ -56,17 +52,24 @@ from .llm_prompt import (
     _modelo_local_en as _modelo_local_en,
 )
 
-# Roteiro no provider Command Code (OpenAI-compatible): DeepSeek V4.1.
-EFFORTS_LLM = ("off", "low", "high", "max")
-EFFORT_LLM_PADRAO = "max"
-BASE_LLM_PADRAO = "https://api.commandcode.ai/provider/v1"
-MODELO_LLM_PADRAO = "deepseek/deepseek-v4.1-flash"
-# OpenCode Go: primario. O gateway exige o header x-opencode-session (400 MissingSessionID).
-BASE_LLM_OC_GO = "https://opencode.ai/inference/go/openai/v1"
-MODELO_LLM_OC_GO = "deepseek-v4.1-flash"
+EFFORTS_VALIDOS = ("off", "low", "high", "max")
+PADRAO_EFFORT = "high"
+PADRAO_BASE = "https://api.commandcode.ai/provider/v1"
+PADRAO_MODEL = "xai/grok-4.7"
+OC_GO_BASE = "https://opencode.ai/inference/go/openai/v1"
+OC_GO_MODEL = "kimi-k3.1-pro"
 PROVEDOR_OC_GO = "opencode-go"
 PROVEDOR_COMMANDCODE = "commandcode"
 PROVEDOR_OVERRIDE = "override"
+CADEIA_ASSINATURAS = (
+    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "xai/grok-4.7", "high"),
+    (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_MODEL, "high"),
+    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "moonshotai/Kimi-K3.1-Pro", "high"),
+    (PROVEDOR_OC_GO, OC_GO_BASE, "glm-5.3", "high"),
+    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "zai-org/GLM-5.3", "high"),
+    (PROVEDOR_OC_GO, OC_GO_BASE, "deepseek-v4.1-flash", "max"),
+    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "deepseek/deepseek-v4.1-flash", "max"),
+)
 USER_AGENT_LLM = "dramamuse/1.0"
 # Corpo de 400/403 que indica credito/billing/plano: troca de provider sem retentar.
 MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
@@ -508,10 +511,10 @@ def tem_chave_roteiro() -> bool:
 
 
 def _effort_e_tokens() -> tuple[str, int]:
-    effort = os.getenv("DRAMAMUSE_LLM_EFFORT", EFFORT_LLM_PADRAO)
-    if effort not in EFFORTS_LLM:
+    effort = os.getenv("DRAMAMUSE_LLM_EFFORT", PADRAO_EFFORT)
+    if effort not in EFFORTS_VALIDOS:
         raise RuntimeError(f"DRAMAMUSE_LLM_EFFORT invalido: {effort!r} "
-                           f"(aceita {'/'.join(EFFORTS_LLM)})")
+                           f"(aceita {'/'.join(EFFORTS_VALIDOS)})")
     try:
         max_tokens = int(os.getenv("DRAMAMUSE_LLM_MAX_TOKENS", str(MAX_TOKENS_LLM_PADRAO)))
     except ValueError:
@@ -520,33 +523,20 @@ def _effort_e_tokens() -> tuple[str, int]:
 
 
 def _cadeia_llm() -> list[ConfigLLM]:
-    """Providers na ordem de uso; override explicito e um so, sem fallback.
-
-    Sem override: OpenCode Go (se OPENCODE_GO_API_KEY existe) e depois Command Code
-    (se a chave dele existe). Com DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL setado:
-    um provider "override" com a base/modelo informados e a chave do provider que a
-    base aponta (opencode.ai -> OpenCode Go; o resto -> Command Code, com a outra
-    chave como reserva).
-    """
+    """Cadeia de assinaturas filtrada por credencial, ou um override explicito."""
     effort, max_tokens = _effort_e_tokens()
+    effort_env = os.getenv("DRAMAMUSE_LLM_EFFORT")
     base_env = os.getenv("DRAMAMUSE_LLM_BASE")
     model_env = os.getenv("DRAMAMUSE_LLM_MODEL")
-    oc, cc = _chave_opencode_go(), _chave_llm()
-    if base_env or model_env:
-        base = (base_env or BASE_LLM_PADRAO).rstrip("/")
-        chave = (oc or cc) if "opencode.ai" in base else (cc or oc)
-        return [ConfigLLM(base=base, model=model_env or MODELO_LLM_PADRAO, chave=chave,
+    chave_oc, chave_cc = _chave_opencode_go(), _chave_llm()
+    if base_env is not None or model_env is not None:
+        return [ConfigLLM(base=(base_env or PADRAO_BASE).rstrip("/"),
+                          model=model_env or PADRAO_MODEL, chave=chave_cc or chave_oc,
                           effort=effort, max_tokens=max_tokens, nome=PROVEDOR_OVERRIDE)]
-    cadeia = []
-    if oc:
-        cadeia.append(ConfigLLM(base=BASE_LLM_OC_GO, model=MODELO_LLM_OC_GO, chave=oc,
-                                effort=effort, max_tokens=max_tokens,
-                                nome=PROVEDOR_OC_GO))
-    if cc:
-        cadeia.append(ConfigLLM(base=BASE_LLM_PADRAO, model=MODELO_LLM_PADRAO, chave=cc,
-                                effort=effort, max_tokens=max_tokens,
-                                nome=PROVEDOR_COMMANDCODE))
-    return cadeia
+    chaves = {PROVEDOR_COMMANDCODE: chave_cc, PROVEDOR_OC_GO: chave_oc}
+    return [ConfigLLM(base=base, model=model, chave=chaves[nome],
+                      effort=effort_env or padrao, max_tokens=max_tokens, nome=nome)
+            for nome, base, model, padrao in CADEIA_ASSINATURAS if chaves[nome]]
 
 
 def _config_llm() -> ConfigLLM:
@@ -558,12 +548,12 @@ def _config_llm() -> ConfigLLM:
     if cadeia:
         return cadeia[0]
     effort, max_tokens = _effort_e_tokens()
-    return ConfigLLM(base=BASE_LLM_PADRAO, model=MODELO_LLM_PADRAO, chave="",
+    return ConfigLLM(base=PADRAO_BASE, model=PADRAO_MODEL, chave="",
                      effort=effort, max_tokens=max_tokens, nome=PROVEDOR_COMMANDCODE)
 
 
 def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
-                effort: str = EFFORT_LLM_PADRAO,
+                effort: str = PADRAO_EFFORT,
                 max_tokens: int = MAX_TOKENS_LLM_PADRAO,
                 sessao: str | None = None) -> str:
     from .utils import executar_http, verificar_http
