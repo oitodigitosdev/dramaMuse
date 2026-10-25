@@ -124,7 +124,12 @@ def test_falhas_runware_redigem_segredo(monkeypatch, tmp_path, capsys, tipo):
                         {"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
 
     monkeypatch.setattr(requests, "post", post)
-    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta({"error": segredo}, status=403))
+    def get(*a, **k):
+        falha = resposta(status=403)
+        falha.url = f"https://fixture.invalid/{segredo}"
+        return falha
+
+    monkeypatch.setattr(requests, "get", get)
     with pytest.raises(RuntimeError) as erro:
         minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
     assert segredo not in "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
@@ -162,3 +167,20 @@ def test_download_invalido_preserva_destino(monkeypatch, tmp_path):
         minimax.gerar_imagem("prompt", str(destino))
     assert destino.read_bytes() == antes
     assert list(tmp_path.iterdir()) == [destino]
+
+
+@pytest.mark.parametrize("chave", [None, "", "   "])
+def test_sem_runware_preserva_minimax(monkeypatch, tmp_path, chave):
+    if chave is not None:
+        monkeypatch.setenv("RUNWARE_API_KEY", chave)
+    chamadas = []
+    monkeypatch.setattr(minimax, "_gerar_minimax", lambda *a, **k: chamadas.append((a, k)))
+    referencia = [{"type": "character", "image_file": "https://fixture.invalid/ref.jpg"}]
+    assert minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"), seed=23,
+                                subject_reference=referencia) == "minimax"
+    assert chamadas[0][1] == {"seed": 23, "subject_reference": referencia}
+
+
+def test_dry_run_nao_chama_runware(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    assert minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"), dry_run=True) == "placeholder"

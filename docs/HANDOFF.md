@@ -100,3 +100,11 @@ O histórico (migração de produção de setembro/2026, decisões do canal EN, 
 números) fica no segundo-cérebro, no diário e nas páginas do projeto. Este arquivo
 descreveu estado volátil até 2026-10-10; parou porque duas fontes do mesmo estado
 acabam divergindo e a versão errada vira instrução.
+
+## Provedores de imagem
+
+Com `RUNWARE_API_KEY`, `minimax.gerar_imagem` tenta Runware FLUX.2 [klein] 9B
+(`runware:400@2`) e 4B (`runware:400@4`), depois MiniMax se configurado.
+Sem Runware, mantém MiniMax → Pixabay. `--verificar` aceita `runware` e `minimax`
+no manifesto; Pixabay/placeholder continuam reprovados. As requisições Runware
+usam o mesmo orçamento e a mesma redação de segredos dos demais provedores.

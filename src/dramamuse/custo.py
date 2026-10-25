@@ -42,7 +42,9 @@ def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamen
         raise ValueError("DRAMAMUSE_RENDER_TIMEOUT_S exige numero positivo finito")
     if dry_run:
         return
-    necessarios = ("MINIMAX_API_KEY",) if cache_julgamento else ("MINIMAX_API_KEY", "TYPESAFE_API_KEY")
+    necessarios: tuple[str, ...] = ("MINIMAX_API_KEY",) if cache_julgamento else ("MINIMAX_API_KEY", "TYPESAFE_API_KEY")
+    if sem_bearer(os.getenv("RUNWARE_API_KEY", "")):
+        necessarios = tuple(nome for nome in necessarios if nome != "MINIMAX_API_KEY")
     ausentes = [nome for nome in necessarios
                 if not sem_bearer(os.getenv(nome, ""))]
     if not cache_roteiro and not tem_chave_roteiro():

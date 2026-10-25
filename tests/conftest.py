@@ -123,3 +123,9 @@ def configuracao_provedores_fake(monkeypatch, request):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
+
+
+@pytest.fixture(autouse=True)
+def sem_runware_por_env(monkeypatch):
+    """Os testes optam pela Runware explicitamente, sem herdar chave da máquina."""
+    monkeypatch.delenv("RUNWARE_API_KEY", raising=False)
