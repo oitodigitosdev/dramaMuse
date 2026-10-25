@@ -1,27 +1,32 @@
-"""Roteiro e cenas via modelos de assinatura Command Code e OpenCode Go.
+"""Roteiro e cenas via assinaturas xAI, Command Code e OpenCode Go.
 
 A cadeia intercala Grok, Kimi, GLM e DeepSeek, incluindo apenas os provedores com
 credencial. Cada modelo tem seu effort padrao; DRAMAMUSE_LLM_EFFORT sobrescreve
 esse valor em toda a cadeia. DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona
-uma configuracao unica, com prioridade para a chave do Command Code.
+uma configuracao unica, com credencial escolhida pela URL do provider.
 
 Erros 401/402 e 400/403 de credito ou plano passam ao proximo modelo. Timeout,
 429 e 5xx esgotam tres tentativas antes do fallback. O OpenCode Go recebe o header
-x-opencode-session com a mesma sessao durante as reescritas.
+x-opencode-session; a xAI recebe x-grok-conv-id na mesma sessao das reescritas.
 
 Prompts e roteiros deterministas de dry-run ficam em llm_prompt.py. A validacao
 do contrato usa o perfil ativo; sem dry-run, a falta de credenciais aborta.
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import fcntl
 import json
 import os
 import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
 from typing import Callable, NamedTuple
 
+import httpx
 import requests
 
 from .contrato import perfil_ativo
@@ -54,29 +59,41 @@ from .llm_prompt import (
 
 EFFORTS_VALIDOS = ("off", "low", "high", "max")
 PADRAO_EFFORT = "high"
-PADRAO_BASE = "https://api.commandcode.ai/provider/v1"
-PADRAO_MODEL = "xai/grok-4.7"
+PROVEDOR_XAI = "xai"
+XAI_BASE = "https://api.x.ai/v1"
+XAI_MODEL = "grok-4.7"
+XAI_FALLBACK_MODEL = "grok-4.6"
+XAI_OAUTH_TOKEN_URL = "https://auth.x.ai/oauth2/token"
+XAI_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
+HERMES_AUTH_PATH = Path.home() / ".hermes" / "auth.json"
+PADRAO_BASE = XAI_BASE
+PADRAO_MODEL = XAI_MODEL
+COMMANDCODE_BASE = "https://api.commandcode.ai/provider/v1"
+COMMANDCODE_FAST_MODEL = "deepseek/deepseek-v4.1-flash"
 OC_GO_BASE = "https://opencode.ai/inference/go/openai/v1"
 OC_GO_MODEL = "kimi-k3.1-pro"
+OC_GO_FALLBACK_MODEL = "glm-5.3"
+OC_GO_FAST_MODEL = "deepseek-v4.1-flash"
 PROVEDOR_OC_GO = "opencode-go"
 PROVEDOR_COMMANDCODE = "commandcode"
 PROVEDOR_OVERRIDE = "override"
 CADEIA_ASSINATURAS = (
-    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "xai/grok-4.7", "high"),
+    (PROVEDOR_XAI, XAI_BASE, XAI_MODEL, "high"),
+    (PROVEDOR_XAI, XAI_BASE, XAI_FALLBACK_MODEL, "high"),
     (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_MODEL, "high"),
-    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "moonshotai/Kimi-K3.1-Pro", "high"),
-    (PROVEDOR_OC_GO, OC_GO_BASE, "glm-5.3", "high"),
-    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "zai-org/GLM-5.3", "high"),
-    (PROVEDOR_OC_GO, OC_GO_BASE, "deepseek-v4.1-flash", "max"),
-    (PROVEDOR_COMMANDCODE, PADRAO_BASE, "deepseek/deepseek-v4.1-flash", "max"),
+    (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, "moonshotai/Kimi-K3.1-Pro", "high"),
+    (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_FALLBACK_MODEL, "high"),
+    (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, "zai-org/GLM-5.3", "high"),
+    (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_FAST_MODEL, "max"),
+    (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, COMMANDCODE_FAST_MODEL, "max"),
 )
 USER_AGENT_LLM = "dramamuse/1.0"
 # Corpo de 400/403 que indica credito/billing/plano: troca de provider sem retentar.
 MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
                       "payment", "quota", "model_not_in_plan")
-SEM_CHAVE = ("OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
-             "exige a credencial de um provider (env OPENCODE_GO_API_KEY, "
-             "COMMANDCODE_API_KEY ou COMMAND_CODE_API_KEY, ou ~/.commandcode/auth.json)")
+SEM_CHAVE = ("XAI_API_KEY, OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
+             "exige a credencial de um provider (env XAI_API_KEY, OPENCODE_GO_API_KEY, "
+             "COMMANDCODE_API_KEY ou COMMAND_CODE_API_KEY, ou ~/.hermes/auth.json ou ~/.commandcode/auth.json)")
 MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
 TIMEOUT_LLM_S = 600
 # Retentativa HTTP so de falha transitoria; nao consome reescrita de qualidade.
@@ -474,7 +491,91 @@ class ConfigLLM(NamedTuple):
     chave: str
     effort: str
     max_tokens: int
-    nome: str  # nome do provider, so para log ("opencode-go"/"commandcode"/"override")
+    nome: str  # nome do provider, so para log ("xai"/"opencode-go"/"commandcode"/"override")
+
+
+def _jwt_expira_em_breve(token: str, margem_s: int = 120) -> bool:
+    """Inspeciona somente exp; nao autentica nem valida a assinatura do JWT."""
+    partes = token.split(".")
+    if len(partes) != 3:
+        return False
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(
+            partes[1] + "=" * (-len(partes[1]) % 4)))
+        exp = payload.get("exp") if isinstance(payload, dict) else None
+        return isinstance(exp, (int, float)) and exp <= time.time() + margem_s
+    except (ValueError, binascii.Error, UnicodeError):
+        return False
+
+
+def _chave_xai_do_arquivo(caminho: Path = HERMES_AUTH_PATH) -> str:
+    """Le o OAuth do Hermes e renova sob lock, sem registrar credenciais."""
+    access_token = ""
+
+    def ler() -> tuple[dict, dict, dict]:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        state = dados["providers"]["xai-oauth"]
+        tokens = state["tokens"]
+        if not isinstance(state, dict) or not isinstance(tokens, dict):
+            raise ValueError("OAuth sem tokens")
+        return dados, state, tokens
+
+    try:
+        dados, state, tokens = ler()
+        access_token = tokens.get("access_token") or ""
+        if not isinstance(access_token, str):
+            return ""
+        if not _jwt_expira_em_breve(access_token) or not tokens.get("refresh_token"):
+            return access_token
+        with caminho.with_suffix(".lock").open("a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            dados, state, tokens = ler()
+            access_token = tokens.get("access_token") or ""
+            if not isinstance(access_token, str):
+                return ""
+            refresh_token = tokens.get("refresh_token")
+            if not _jwt_expira_em_breve(access_token) or not refresh_token:
+                return access_token
+            resposta = httpx.post(XAI_OAUTH_TOKEN_URL, data={
+                "grant_type": "refresh_token", "client_id": XAI_OAUTH_CLIENT_ID,
+                "refresh_token": refresh_token}, timeout=15)
+            if resposta.status_code != 200:
+                return access_token
+            renovado = resposta.json()
+            novo_access = renovado.get("access_token")
+            if not isinstance(novo_access, str) or not novo_access:
+                return access_token
+            tokens["access_token"] = novo_access
+            if renovado.get("refresh_token"):
+                tokens["refresh_token"] = renovado["refresh_token"]
+            state["last_refresh"] = time.time()
+            pool = dados.get("credential_pool") or {}
+            pool = pool.get("xai-oauth", []) if isinstance(pool, dict) else []
+            entradas = pool.values() if isinstance(pool, dict) else pool or []
+            for entrada in entradas:
+                if isinstance(entrada, dict) and entrada.get("refresh_token") == refresh_token:
+                    entrada["access_token"] = novo_access
+                    entrada["refresh_token"] = tokens["refresh_token"]
+            # mkstemp cria com 0600; replace publica o JSON completo no mesmo filesystem.
+            fd, temporario = tempfile.mkstemp(dir=caminho.parent, prefix=".xai-auth-")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
+                    os.fchmod(arquivo.fileno(), 0o600)
+                    json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+                    arquivo.write("\n")
+                    arquivo.flush()
+                    os.fsync(arquivo.fileno())
+                os.replace(temporario, caminho)
+            finally:
+                Path(temporario).unlink(missing_ok=True)
+            return novo_access
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, httpx.HTTPError):
+        return access_token
+
+
+def _chave_xai() -> str:
+    """Env tem prioridade sobre o OAuth da assinatura conectada ao Hermes."""
+    return os.environ.get("XAI_API_KEY", "").strip() or _chave_xai_do_arquivo()
 
 
 def _chave_do_arquivo() -> str:
@@ -506,8 +607,8 @@ def _chave_opencode_go() -> str:
 
 
 def tem_chave_roteiro() -> bool:
-    """Existe credencial de algum provider do roteiro (OpenCode Go ou Command Code)?"""
-    return bool(_chave_opencode_go() or _chave_llm())
+    """Existe credencial de algum provider do roteiro?"""
+    return bool(_chave_xai() or _chave_opencode_go() or _chave_llm())
 
 
 def _effort_e_tokens() -> tuple[str, int]:
@@ -528,12 +629,21 @@ def _cadeia_llm() -> list[ConfigLLM]:
     effort_env = os.getenv("DRAMAMUSE_LLM_EFFORT")
     base_env = os.getenv("DRAMAMUSE_LLM_BASE")
     model_env = os.getenv("DRAMAMUSE_LLM_MODEL")
+    chave_xai = _chave_xai()
     chave_oc, chave_cc = _chave_opencode_go(), _chave_llm()
     if base_env is not None or model_env is not None:
-        return [ConfigLLM(base=(base_env or PADRAO_BASE).rstrip("/"),
-                          model=model_env or PADRAO_MODEL, chave=chave_cc or chave_oc,
+        base = (base_env or PADRAO_BASE).rstrip("/")
+        if "api.x.ai" in base:
+            chave = chave_xai
+        elif "opencode.ai" in base:
+            chave = chave_oc
+        else:
+            chave = chave_cc or chave_xai or chave_oc
+        return [ConfigLLM(base=base,
+                          model=model_env or PADRAO_MODEL, chave=chave,
                           effort=effort, max_tokens=max_tokens, nome=PROVEDOR_OVERRIDE)]
-    chaves = {PROVEDOR_COMMANDCODE: chave_cc, PROVEDOR_OC_GO: chave_oc}
+    chaves = {PROVEDOR_XAI: chave_xai, PROVEDOR_COMMANDCODE: chave_cc,
+              PROVEDOR_OC_GO: chave_oc}
     return [ConfigLLM(base=base, model=model, chave=chaves[nome],
                       effort=effort_env or padrao, max_tokens=max_tokens, nome=nome)
             for nome, base, model, padrao in CADEIA_ASSINATURAS if chaves[nome]]
@@ -542,14 +652,14 @@ def _cadeia_llm() -> list[ConfigLLM]:
 def _config_llm() -> ConfigLLM:
     """Provider primario (o primeiro da cadeia), modelo, credencial, effort e tokens.
 
-    Sem nenhuma chave devolve o Command Code com chave vazia; `gerar_roteiro` recusa.
+    Sem nenhuma chave devolve a xAI com chave vazia; `gerar_roteiro` recusa.
     """
     cadeia = _cadeia_llm()
     if cadeia:
         return cadeia[0]
     effort, max_tokens = _effort_e_tokens()
     return ConfigLLM(base=PADRAO_BASE, model=PADRAO_MODEL, chave="",
-                     effort=effort, max_tokens=max_tokens, nome=PROVEDOR_COMMANDCODE)
+                     effort=effort, max_tokens=max_tokens, nome=PROVEDOR_XAI)
 
 
 def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
@@ -558,6 +668,8 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
                 sessao: str | None = None) -> str:
     from .utils import executar_http, verificar_http
     headers = {"Authorization": f"Bearer {chave}", "User-Agent": USER_AGENT_LLM}
+    if "api.x.ai" in base and sessao:
+        headers["x-grok-conv-id"] = sessao
     if "opencode.ai" in base:
         # O gateway do OpenCode Go recusa a chamada sem sessao (400 MissingSessionID);
         # chamadas avulsas (sem `sessao`) ganham um uuid proprio.
