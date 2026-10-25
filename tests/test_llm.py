@@ -1,8 +1,20 @@
+import base64
 import json
+
+import httpx
 
 import pytest
 
 from dramamuse import llm
+
+
+@pytest.fixture(autouse=True)
+def _sem_chaves_reais(monkeypatch):
+    """Bloqueia acesso ao OAuth real; devolve o leitor para fixtures temporarias."""
+    leitor = llm._chave_xai_do_arquivo
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.setattr(llm, "_chave_xai_do_arquivo", lambda: "")
+    return leitor
 
 
 def test_extrair_json_com_cerca():
@@ -126,31 +138,34 @@ def test_config_llm_usa_os_padroes_do_grok(monkeypatch):
                  "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("XAI_API_KEY", "fake")
     cfg = llm._config_llm()
-    assert cfg.base == "https://api.commandcode.ai/provider/v1"
-    assert cfg.model == "xai/grok-4.7"
+    assert cfg.base == "https://api.x.ai/v1"
+    assert cfg.model == "grok-4.7"
     assert cfg.effort == "high"
     assert cfg.max_tokens == 32000
     assert cfg.chave == "fake"
-    assert cfg.nome == "commandcode"
+    assert cfg.nome == "xai"
 
 
 @pytest.fixture
 def ambiente_cadeia(monkeypatch):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
                  "DRAMAMUSE_LLM_MAX_TOKENS", "COMMANDCODE_API_KEY", "COMMAND_CODE_API_KEY",
-                 "OPENCODE_GO_API_KEY"):
+                 "OPENCODE_GO_API_KEY", "XAI_API_KEY"):
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
     return monkeypatch
 
 
+@pytest.mark.parametrize("com_xai", [True, False])
 @pytest.mark.parametrize("com_cc, com_oc", [(True, True), (True, False), (False, True),
                                           (False, False)])
 @pytest.mark.parametrize("effort", [None, "off", "low", "high", "max"])
-def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_cc, com_oc,
+def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_cc, com_oc, com_xai,
                                                        effort):
+    if com_xai:
+        ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
     if com_cc:
         ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
     if com_oc:
@@ -161,7 +176,8 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_
     cc = "https://api.commandcode.ai/provider/v1"
     oc = "https://opencode.ai/inference/go/openai/v1"
     modelos = [
-        ("commandcode", cc, "xai/grok-4.7", "high", "cc-fake"),
+        ("xai", "https://api.x.ai/v1", "grok-4.7", "high", "xai-fake"),
+        ("xai", "https://api.x.ai/v1", "grok-4.6", "high", "xai-fake"),
         ("opencode-go", oc, "kimi-k3.1-pro", "high", "oc-fake"),
         ("commandcode", cc, "moonshotai/Kimi-K3.1-Pro", "high", "cc-fake"),
         ("opencode-go", oc, "glm-5.3", "high", "oc-fake"),
@@ -171,23 +187,25 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_
     ]
     esperado = [llm.ConfigLLM(base, model, chave, effort or padrao, 1234, nome)
                 for nome, base, model, padrao, chave in modelos
-                if (nome == "commandcode" and com_cc) or (nome == "opencode-go" and com_oc)]
+                if (nome == "commandcode" and com_cc) or (nome == "opencode-go" and com_oc)
+                or (nome == "xai" and com_xai)]
     assert llm._cadeia_llm() == esperado
 
 
 @pytest.mark.parametrize("variavel, valor, base, model", [
     ("DRAMAMUSE_LLM_BASE", "https://opencode.ai/custom/v1/",
-     "https://opencode.ai/custom/v1", "xai/grok-4.7"),
-    ("DRAMAMUSE_LLM_MODEL", "modelo-x", "https://api.commandcode.ai/provider/v1", "modelo-x"),
+     "https://opencode.ai/custom/v1", "grok-4.7"),
+    ("DRAMAMUSE_LLM_MODEL", "modelo-x", "https://api.x.ai/v1", "modelo-x"),
 ])
 @pytest.mark.parametrize("com_cc", [True, False])
 def test_cadeia_llm_override_unico(ambiente_cadeia, variavel, valor, base, model, com_cc):
     ambiente_cadeia.setenv(variavel, valor)
+    ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
     ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
     if com_cc:
         ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
     assert llm._cadeia_llm() == [
-        llm.ConfigLLM(base, model, "cc-fake" if com_cc else "oc-fake", "high", 32000,
+        llm.ConfigLLM(base, model, "oc-fake" if "opencode.ai" in base else "xai-fake", "high", 32000,
                       "override")]
 
 
@@ -598,3 +616,202 @@ def test_en_campos_do_seriado_sao_preservados_e_precisam_ser_texto(monkeypatch):
 
     with pytest.raises(ValueError, match="gancho_proximo exige texto"):
         _en_em(nao_texto)
+
+
+def _jwt(payload):
+    corpo = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    return f"header.{corpo}.signature"
+
+
+@pytest.mark.parametrize("payload, esperado", [
+    ({"exp": 2000}, False), ({"exp": 1120}, True), ({"exp": 999}, True),
+    ({}, False), ({"exp": "invalido"}, False), ([], False),
+])
+def test_jwt_expiracao(monkeypatch, payload, esperado):
+    monkeypatch.setattr(llm.time, "time", lambda: 1000)
+    assert llm._jwt_expira_em_breve(_jwt(payload)) is esperado
+
+
+@pytest.mark.parametrize("token", ["opaco", "a.b", "a.!.c", "a.b.c.d"])
+def test_jwt_invalido_nao_exige_refresh(token):
+    assert llm._jwt_expira_em_breve(token) is False
+
+
+def _auth_xai(tmp_path, token, refresh="refresh-antigo"):
+    caminho = tmp_path / "auth.json"
+    dados = {
+        "providers": {"xai-oauth": {"tokens": {
+            "access_token": token, "refresh_token": refresh}, "outro": "preservado"}},
+        "credential_pool": {"xai-oauth": [
+            {"access_token": token, "refresh_token": refresh, "id": "vinculado"},
+            {"access_token": "outra-conta", "refresh_token": "outro-refresh"}]},
+        "outro_provider": {"estado": "preservado"},
+    }
+    caminho.write_text(json.dumps(dados))
+    return caminho, dados
+
+
+def test_chave_xai_valida_sem_rede(tmp_path, monkeypatch, _sem_chaves_reais):
+    token = _jwt({"exp": 9999999999})
+    caminho, _ = _auth_xai(tmp_path, token)
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("nao deve renovar"))
+    antes = caminho.read_bytes()
+    assert _sem_chaves_reais(caminho) == token
+    assert caminho.read_bytes() == antes
+    assert not caminho.with_suffix(".lock").exists()
+
+
+@pytest.mark.parametrize("novo_refresh", [None, "refresh-novo"])
+def test_chave_xai_renova_e_sincroniza_pool(tmp_path, monkeypatch, _sem_chaves_reais,
+                                           novo_refresh):
+    caminho, antes = _auth_xai(tmp_path, _jwt({"exp": 1}))
+    novo = _jwt({"exp": 9999999999})
+    monkeypatch.setattr(llm.time, "time", lambda: 1000)
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append((url, kwargs))
+        dados = {"access_token": novo}
+        if novo_refresh:
+            dados["refresh_token"] = novo_refresh
+        return httpx.Response(200, json=dados)
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert _sem_chaves_reais(caminho) == novo
+    assert chamadas == [("https://auth.x.ai/oauth2/token", {
+        "data": {"grant_type": "refresh_token",
+                 "client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+                 "refresh_token": "refresh-antigo"}, "timeout": 15})]
+    depois = json.loads(caminho.read_text())
+    estado = depois["providers"]["xai-oauth"]
+    assert estado["tokens"] == {
+        "access_token": novo, "refresh_token": novo_refresh or "refresh-antigo"}
+    assert estado["last_refresh"] == 1000
+    assert estado["outro"] == "preservado"
+    assert depois["credential_pool"]["xai-oauth"][0] == {
+        **estado["tokens"], "id": "vinculado"}
+    assert depois["credential_pool"]["xai-oauth"][1] == antes["credential_pool"]["xai-oauth"][1]
+    assert depois["outro_provider"] == antes["outro_provider"]
+    assert caminho.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("falha", ["http", "timeout", "json", "sem_token"])
+def test_chave_xai_refresh_falha_preserva_arquivo(tmp_path, monkeypatch, _sem_chaves_reais, falha):
+    token = _jwt({"exp": 1})
+    caminho, _ = _auth_xai(tmp_path, token)
+    antes = caminho.read_bytes()
+
+    def post(*a, **k):
+        if falha == "timeout":
+            raise httpx.ReadTimeout("fixture")
+        if falha == "json":
+            return httpx.Response(200, text="invalido")
+        return httpx.Response(401 if falha == "http" else 200, json={})
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert _sem_chaves_reais(caminho) == token
+    assert caminho.read_bytes() == antes
+
+
+def test_chave_xai_rele_apos_lock(tmp_path, monkeypatch, _sem_chaves_reais):
+    import fcntl
+
+    caminho, dados = _auth_xai(tmp_path, _jwt({"exp": 1}))
+    novo = _jwt({"exp": 9999999999})
+    flock = fcntl.flock
+
+    def lock(arquivo, operacao):
+        flock(arquivo, operacao)
+        if operacao == fcntl.LOCK_EX:
+            dados["providers"]["xai-oauth"]["tokens"]["access_token"] = novo
+            caminho.write_text(json.dumps(dados))
+
+    monkeypatch.setattr(fcntl, "flock", lock)
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("refresh duplicado"))
+    assert _sem_chaves_reais(caminho) == novo
+
+
+@pytest.mark.parametrize("conteudo", [None, "{invalido", "null", "{}", '{"providers": []}'])
+def test_chave_xai_arquivo_ausente_ou_invalido(tmp_path, _sem_chaves_reais, conteudo):
+    caminho = tmp_path / "auth.json"
+    if conteudo is not None:
+        caminho.write_text(conteudo)
+    assert _sem_chaves_reais(caminho) == ""
+
+
+def test_chave_xai_sem_refresh_devolve_access(tmp_path, _sem_chaves_reais):
+    token = _jwt({"exp": 1})
+    caminho, _ = _auth_xai(tmp_path, token, refresh="")
+    assert _sem_chaves_reais(caminho) == token
+
+
+def test_chave_xai_prefere_env_e_reconhece_credencial(monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "  xai-env  ")
+    monkeypatch.setattr(llm, "_chave_xai_do_arquivo",
+                        lambda: pytest.fail("env deve ter prioridade"))
+    assert llm._chave_xai() == "xai-env"
+    assert llm.tem_chave_roteiro()
+    monkeypatch.setenv("XAI_API_KEY", "  ")
+    monkeypatch.setattr(llm, "_chave_xai_do_arquivo", lambda: "xai-arquivo")
+    assert llm._chave_xai() == "xai-arquivo"
+
+
+@pytest.mark.parametrize("com_cc, com_xai, esperado", [
+    (True, True, "cc-fake"), (False, True, "xai-fake"), (False, False, "oc-fake"),
+])
+def test_override_base_desconhecida_prioriza_chave(ambiente_cadeia, com_cc, com_xai, esperado):
+    ambiente_cadeia.setenv("DRAMAMUSE_LLM_BASE", "https://fixture.invalid/v1")
+    ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
+    if com_cc:
+        ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
+    if com_xai:
+        ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
+    assert llm._config_llm().chave == esperado
+
+
+@pytest.mark.parametrize("base, sessao, esperado", [
+    ("https://api.x.ai/v1", "conversa-fixa", "conversa-fixa"),
+    ("https://api.x.ai/v1", None, None),
+    ("https://fixture.invalid/v1", "conversa-fixa", None),
+])
+def test_chamar_llm_header_conversa_xai(monkeypatch, base, sessao, esperado):
+    import requests
+
+    def post(url, **kwargs):
+        assert kwargs["headers"].get("x-grok-conv-id") == esperado
+        resposta = requests.Response()
+        resposta.status_code = 200
+        resposta._content = b'{"choices": [{"message": {"content": "ok"}}]}'
+        return resposta
+
+    monkeypatch.setattr(requests, "post", post)
+    assert llm._chamar_llm(base, "grok-4.7", "fake", [], sessao=sessao) == "ok"
+
+
+def test_chave_xai_falha_na_gravacao_preserva_original(tmp_path, monkeypatch, _sem_chaves_reais):
+    token = _jwt({"exp": 1})
+    caminho, _ = _auth_xai(tmp_path, token)
+    antes = caminho.read_bytes()
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(
+        200, json={"access_token": "novo-access", "refresh_token": "novo-refresh"}))
+
+    def falhar(*a):
+        raise OSError("fixture de falha atomica")
+
+    monkeypatch.setattr(llm.os, "replace", falhar)
+    assert _sem_chaves_reais(caminho) == token
+    assert caminho.read_bytes() == antes
+    assert not list(tmp_path.glob(".xai-auth-*"))
+
+
+def test_chave_xai_pool_por_id(tmp_path, monkeypatch, _sem_chaves_reais):
+    caminho, dados = _auth_xai(tmp_path, _jwt({"exp": 1}))
+    dados["credential_pool"]["xai-oauth"] = {
+        "conta": dados["credential_pool"]["xai-oauth"][0]}
+    caminho.write_text(json.dumps(dados))
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(
+        200, json={"access_token": "novo-access", "refresh_token": "novo-refresh"}))
+    assert _sem_chaves_reais(caminho) == "novo-access"
+    entrada = json.loads(caminho.read_text())["credential_pool"]["xai-oauth"]["conta"]
+    assert entrada["access_token"] == "novo-access"
+    assert entrada["refresh_token"] == "novo-refresh"
