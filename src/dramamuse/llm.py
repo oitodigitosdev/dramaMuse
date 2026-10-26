@@ -20,6 +20,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import uuid
@@ -153,7 +154,8 @@ def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict],
                     f"({type(erro).__name__}: {erro})")) from erro
             espera = BACKOFF_HTTP_S[tentativa - 1]
             print(redigir(f"LLM transitorio tentativa {tentativa} "
-                          f"({type(erro).__name__}), backoff {espera}s"), flush=True)
+                          f"({type(erro).__name__}), backoff {espera}s"),
+                  file=sys.stderr, flush=True)
             _dormir(espera)
     raise TransitorioEsgotado("LLM sem resposta")  # inalcancavel
 
@@ -217,16 +219,19 @@ def completar(mensagens: list[dict], *, sessao: str | None = None) -> str:
         except TransitorioEsgotado:
             if proximo is None:
                 raise
-            print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"), flush=True)
+            print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"),
+                  file=sys.stderr, flush=True)
             continue
         except Exception as erro:
             if _eh_erro_billing(erro):
                 _PROVEDORES_FRIOS[f"{cfg.nome}:{cfg.model}"] = _relogio() + TTL_PROVEDOR_FRIO_S
             if proximo is None or not _fallback_imediato(erro):
                 raise
-            print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"), flush=True)
+            print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"),
+                  file=sys.stderr, flush=True)
             continue
-        print(f"LLM provider {cfg.nome}", flush=True)
+        # stdout do seletor e o protocolo do job; diagnostico fica no stderr
+        print(f"LLM provider {cfg.nome}", file=sys.stderr, flush=True)
         return texto
     raise RuntimeError("LLM sem provider")  # inalcancavel
 

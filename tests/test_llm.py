@@ -858,3 +858,13 @@ def test_provedores_todos_frios_continuam_disponiveis(monkeypatch):
     assert llm.completar([]) == "ok"
     llm.limpar_provedores_frios()
     assert llm._PROVEDORES_FRIOS == {}
+
+
+def test_completar_deixa_stdout_limpo_para_o_seletor(monkeypatch, capsys):
+    cfg = llm.ConfigLLM("https://fixture.invalid", "a", "fake", "high", 100, "xai")
+    monkeypatch.setattr(llm, "_cadeia_llm", lambda: [cfg])
+    monkeypatch.setattr(llm, "_chamar_com_retry", lambda *a, **k: "roteiro")
+    assert llm.completar([]) == "roteiro"
+    capturado = capsys.readouterr()
+    assert capturado.out == ""
+    assert "LLM provider xai" in capturado.err
