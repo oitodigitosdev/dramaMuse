@@ -45,3 +45,20 @@ def test_legenda_sobre_fundo_ruidoso_e_encontrada(monkeypatch):
 def test_mascara_nao_inventa_legenda_ausente(monkeypatch):
     r = _rodar(monkeypatch, _ruido(), "cheese farm.")
     assert not r["texto_presente"] and not r["legibilidade_geometrica"]
+
+
+def test_luz_carmim_nao_apaga_legenda_amarela(monkeypatch):
+    """LED na cor da enfase cola um glifo em 'The'; a mascara amarela ainda le."""
+    rnd = random.Random(3)
+    im = Image.new("RGB", (1080, 768), (12, 20, 18))
+    d = ImageDraw.Draw(im)
+    for _ in range(2500):
+        x, y = rnd.randrange(1080), rnd.randrange(768)
+        c = tuple(rnd.randrange(20, 90) for _ in range(3))
+        d.ellipse((x, y, x + rnd.randrange(8, 40), y + rnd.randrange(8, 40)), fill=c)
+    fonte = ImageFont.truetype(FONTE, 84)
+    d.text((200, 430), "The wet page", font=fonte, fill=(255, 255, 0),
+           stroke_width=2, stroke_fill=(0, 0, 0))
+    d.ellipse((170, 455, 205, 492), fill=(250, 62, 58))
+    r = _rodar(monkeypatch, im, "The wet page")
+    assert r["texto_presente"] and r["legibilidade_geometrica"], r

@@ -91,7 +91,8 @@ def _ocr(imagem: Image.Image) -> list[dict]:
             for l in linhas if l.get("level") == "5" and _tokens(l.get("text", ""))]
 
 
-def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: int = 16) -> Image.Image:
+def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: int = 16,
+                     com_enfase: bool = True) -> Image.Image:
     """Keep only subtitle-coloured pixels (white, yellow and the crimson emphasis).
 
     Busy backgrounds make tesseract miss burned subtitles that are plainly visible
@@ -108,6 +109,8 @@ def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: i
     verde_alto = verde.point(lambda v: 255 if v > limiar else 0)
     croma_rg = ImageChops.difference(vermelho, verde).point(lambda v: 255 if v <= tolerancia_croma else 0)
     legenda = ImageChops.multiply(ImageChops.multiply(r, verde_alto), croma_rg)
+    if not com_enfase:
+        return ImageChops.invert(legenda).convert("RGB")
     verde_baixo = verde.point(lambda v: 255 if v <= 85 else 0)
     azul_baixo = azul.point(lambda v: 255 if v <= 85 else 0)
     croma_gb = ImageChops.difference(verde, azul).point(lambda v: 255 if v <= tolerancia_croma else 0)
@@ -126,6 +129,12 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
     bruto = _medir_texto(_ocr(recorte), tempo, esperado, gancho, altura, politica)
     if bruto["texto_presente"] and bruto["legibilidade_geometrica"]:
         return {**bruto, "ocr": "bruto"}
+    # Luz de cena na cor da enfase (LED carmim) cola um glifo na palavra.
+    # A mascara amarela/branca ja tem a legenda; a enfase so entra se ela falhar.
+    sem_enfase = _medir_texto(_ocr(_mascara_legenda(recorte, com_enfase=False)),
+                              tempo, esperado, gancho, altura, politica)
+    if sem_enfase["texto_presente"] and sem_enfase["legibilidade_geometrica"]:
+        return {**sem_enfase, "ocr": "mascara_sem_enfase", "texto_ocr_bruto": bruto["texto_ocr"]}
     mascarado = _medir_texto(_ocr(_mascara_legenda(recorte)), tempo, esperado, gancho, altura, politica)
     if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
         return {**mascarado, "ocr": "mascara_legenda", "texto_ocr_bruto": bruto["texto_ocr"]}
