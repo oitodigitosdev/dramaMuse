@@ -526,11 +526,11 @@ def julgar_ligacao(anterior: dict | None, seguinte: dict) -> dict:
     if len(no_abre) < exigidos:
         falhas.append(
             f"abre_do_anterior ignora o gancho anterior ({len(no_abre)} de "
-            f"{len(tokens)} tokens, minimo {exigidos})")
+            f'{len(tokens)} tokens, minimo {exigidos}); gancho="{gancho}"')
     if len(na_fala) < exigidos:
         falhas.append(
             f"primeira fala nao retoma o gancho anterior ({len(na_fala)} de "
-            f"{len(tokens)} tokens, minimo {exigidos})")
+            f'{len(tokens)} tokens, minimo {exigidos}); gancho="{gancho}"')
     _anotar(notas, "ligacao", not falhas,
             "ok: retoma o gancho do anterior" if not falhas else "; ".join(falhas),
             problemas, falhas)

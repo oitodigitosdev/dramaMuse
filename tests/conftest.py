@@ -129,3 +129,12 @@ def configuracao_provedores_fake(monkeypatch, request):
 def sem_runware_por_env(monkeypatch):
     """Os testes optam pela Runware explicitamente, sem herdar chave da máquina."""
     monkeypatch.delenv("RUNWARE_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def sem_provedores_frios_entre_testes():
+    from dramamuse import llm
+
+    llm.limpar_provedores_frios()
+    yield
+    llm.limpar_provedores_frios()

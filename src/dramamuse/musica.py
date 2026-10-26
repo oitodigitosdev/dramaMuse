@@ -6,7 +6,7 @@ Notas honestas:
   sidecar `<faixa>.credito.txt` alimenta o credito do post.md.
 - Cada faixa pode ter sidecar `<faixa>.humor.txt` com um dos HUMORES; sem
   sidecar ela e neutra e serve para qualquer episodio. O humor do roteiro e
-  classificado pelo Jev (1 chamada de centavos) e a faixa vem da rotacao
+  aproveitado do JSON quando reconhecido, com fallback Jev; a faixa vem da rotacao
   deterministica por slug dentro do pool do humor.
 """
 from __future__ import annotations
@@ -62,8 +62,16 @@ def _rotulo_jev(texto: str, instrucao: str, dry_run: bool = False) -> str:
     return rotulo if rotulo in HUMORES else "noturno_neutro"
 
 
-def classificar_humor(texto: str, dry_run: bool = False) -> str:
-    """Musical mood of the script via Jev; noturno_neutro offline or unknown."""
+def classificar_humor(texto: str, *, dry_run: bool = False,
+                      humor_roteiro: str | None = None) -> str:
+    """Reusa o humor do roteiro; consulta Jev quando o rotulo nao e reconhecido."""
+    if humor_roteiro and humor_roteiro.strip():
+        rotulo = humor_roteiro.strip().lower()
+        if rotulo in HUMORES:
+            return rotulo
+        mapeado = _mapear_palavras(rotulo)
+        if mapeado != "noturno_neutro" or any(c in rotulo for c in CHAVES_HUMOR["noturno_neutro"]):
+            return mapeado
     return _rotulo_jev(
         texto,
         ("Which musical mood fits this horror script as a discreet "

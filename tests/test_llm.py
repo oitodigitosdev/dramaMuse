@@ -815,3 +815,46 @@ def test_chave_xai_pool_por_id(tmp_path, monkeypatch, _sem_chaves_reais):
     entrada = json.loads(caminho.read_text())["credential_pool"]["xai-oauth"]["conta"]
     assert entrada["access_token"] == "novo-access"
     assert entrada["refresh_token"] == "novo-refresh"
+
+
+@pytest.mark.parametrize("status,corpo", [(402, ""), (403, "insufficient credits")])
+def test_provedor_sem_credito_vai_para_o_fim_ate_expirar(monkeypatch, status, corpo):
+    import requests
+
+    cadeia = [llm.ConfigLLM("https://fixture.invalid", modelo, "fake", "high", 100, nome)
+              for nome, modelo in [("sem-saldo", "a"), ("saudavel", "b")]]
+    monkeypatch.setattr(llm, "_cadeia_llm", lambda: cadeia)
+    agora = [100.0]
+    monkeypatch.setattr(llm, "_relogio", lambda: agora[0])
+    chamadas = []
+    resposta = requests.Response()
+    resposta.status_code = status
+    resposta._content = corpo.encode()
+
+    def chamar(cfg, mensagens, **kwargs):
+        chamadas.append(cfg.nome)
+        if cfg.nome == "sem-saldo":
+            raise requests.HTTPError("credito", response=resposta)
+        return "ok"
+
+    monkeypatch.setattr(llm, "_chamar_com_retry", chamar)
+    assert llm.completar([]) == "ok"
+    assert chamadas == ["sem-saldo", "saudavel"]
+    chamadas.clear()
+    assert llm.completar([]) == "ok"
+    assert chamadas == ["saudavel"]
+    agora[0] += llm.TTL_PROVEDOR_FRIO_S
+    chamadas.clear()
+    assert llm.completar([]) == "ok"
+    assert chamadas == ["sem-saldo", "saudavel"]
+
+
+def test_provedores_todos_frios_continuam_disponiveis(monkeypatch):
+    cfg = llm.ConfigLLM("https://fixture.invalid", "a", "fake", "high", 100, "unico")
+    monkeypatch.setattr(llm, "_cadeia_llm", lambda: [cfg])
+    monkeypatch.setattr(llm, "_relogio", lambda: 100.0)
+    llm._PROVEDORES_FRIOS["unico:a"] = 200.0
+    monkeypatch.setattr(llm, "_chamar_com_retry", lambda *a, **k: "ok")
+    assert llm.completar([]) == "ok"
+    llm.limpar_provedores_frios()
+    assert llm._PROVEDORES_FRIOS == {}

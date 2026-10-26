@@ -1,6 +1,8 @@
 """Pipeline ponta a ponta em dry-run, com video curto para o teste ser rapido."""
 import os
 
+from pytest import mark
+
 from dramamuse import pipeline
 
 
@@ -215,3 +217,60 @@ def test_etapa_tts_reescrita_entrega_o_roteiro_novo_ao_chamador(monkeypatch, tmp
     assert saida["durs"] == [40.0]
     assert roteiro is novo and estilos is None
     assert recuperacao.carregar(str(tmp_path))["reescrita_duracao"] is True
+
+
+@mark.parametrize("perfil, campo, valor", [
+    ("pt_40s", "humor_bgm", " suspense "),
+    ("en_folclore", "humor", " suspense "),
+    ("pt_40s", "humor", ""),
+])
+def test_imagens_paralelas_preservam_ordem_e_humor(monkeypatch, tmp_path, perfil, campo, valor):
+    import threading
+    from pathlib import Path
+    import pytest
+    from dramamuse import custo, llm, minimax, musica, recuperacao
+    from dramamuse.contrato import PERFIS
+
+    ct = PERFIS[perfil]
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", perfil)
+    roteiro = llm._modelo_local_en("tema") if ct.tomadas else llm._modelo_local("tema")
+    roteiro[campo] = valor
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: roteiro)
+    humores = []
+    monkeypatch.setattr(musica, "classificar_humor",
+                        lambda *a, **k: humores.append(k) or "terror_psicologico")
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    if not valor:
+        def classificar_antigo(texto, dry_run=False):
+            humores.append({"dry_run": dry_run})
+            return "noturno_neutro"
+        monkeypatch.setattr(musica, "classificar_humor", classificar_antigo)
+    barreira = threading.Barrier(4, timeout=2)
+    saidas = []
+
+    def gerar(prompt, destino, dry_run=False):
+        assert custo.ativo()
+        if int(Path(destino).stem.split("-")[-1]) <= 4:
+            barreira.wait()
+        return Path(destino).name
+
+    class FimDasImagens(Exception):
+        pass
+
+    def executar(pasta, etapa, funcao):
+        if etapa == "tts":
+            return {"audio": "narracao.mp3", "durs": [7.0] * 6}
+        resultado = funcao()
+        saidas.append(resultado)
+        raise FimDasImagens
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar)
+    monkeypatch.setattr(recuperacao, "executar", executar)
+    with custo.execucao(tmp_path / "orcamento"), pytest.raises(FimDasImagens):
+        pipeline._gerar_episodio(str(tmp_path), "tema", dry_run=True, ct=ct)
+    prefixo = "imagem" if ct.tomadas else "cena"
+    quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"]) if ct.tomadas else len(roteiro["cenas"])
+    nomes = [f"{prefixo}-{i:02d}.png" for i in range(1, quantidade + 1)]
+    assert saidas == [{"imagens": nomes, "origens": nomes}]
+    esperado = {"dry_run": True, "humor_roteiro": "suspense"} if valor else {"dry_run": True}
+    assert humores == [esperado]

@@ -37,6 +37,8 @@ pasta so e trocada no fim, com rename atomico, preservando a versao anterior em
 from __future__ import annotations
 
 import glob
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import json
 import math
 import os
@@ -770,7 +772,12 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         O provisionamento da biblioteca (`garantir`) nao entra aqui: ele abastece
         os proximos episodios e continua depois das legendas."""
         nonlocal humor, trilha
-        humor = musica.classificar_humor(dados.get("narracao") or tema, dry_run=dry_run)
+        humor_roteiro = str(dados.get("humor_bgm") or dados.get("humor") or "").strip()
+        if humor_roteiro:
+            humor = musica.classificar_humor(
+                dados.get("narracao") or tema, dry_run=dry_run, humor_roteiro=humor_roteiro)
+        else:
+            humor = musica.classificar_humor(dados.get("narracao") or tema, dry_run=dry_run)
         trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
@@ -802,13 +809,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def _imagens():
         feitos, orig = [], []
+        pedidos = []
         if ct.tomadas:
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
                     prompt = _prompt_da_imagem(
                         str(img["descricao"]), str(img.get("personagens") or ""), ct.nome)
-                    orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
+                    pedidos.append((len(feitos), prompt, dest))
+                    orig.append(None)
                     feitos.append(dest)
         else:
             for i, cena in enumerate(roteiro["cenas"], 1):
@@ -819,8 +828,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     prompt = _prompt_da_imagem(
                         str(cena["prompt_imagem"]), str(cena.get("personagens") or ""),
                         ct.nome)
-                    orig.append(minimax.gerar_imagem(prompt, dest, dry_run=dry_run))
+                    pedidos.append((len(feitos), prompt, dest))
+                    orig.append(None)
                 feitos.append(dest)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futuros = [(i, executor.submit(copy_context().run, minimax.gerar_imagem,
+                                          prompt, dest, dry_run=dry_run))
+                       for i, prompt, dest in pedidos]
+            for i, futuro in futuros:
+                orig[i] = futuro.result()
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
 
     img_saida = rec.executar(pasta, "imagens", _imagens)

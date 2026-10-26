@@ -167,3 +167,20 @@ def test_classificar_humor_dry_run_nao_chama_jev(monkeypatch):
     assert chamadas == []
     assert "haunting" in musica.CRITERIOS_HUMOR["relato_sobrenatural"]
     assert "assombracao" not in musica.CRITERIOS_HUMOR["relato_sobrenatural"]
+
+
+def test_offline_humor_do_roteiro_dispensa_jev(monkeypatch):
+    def recusar(*args, **kwargs):
+        raise AssertionError("nao deve consultar Jev")
+
+    monkeypatch.setattr(musica, "_rotulo_jev", recusar)
+    for rotulo in musica.HUMORES:
+        assert musica.classificar_humor("texto", humor_roteiro=f" {rotulo.upper()} ") == rotulo
+    assert musica.classificar_humor("texto", humor_roteiro="ominous suspense") == "terror_psicologico"
+
+
+def test_offline_humor_desconhecido_usa_jev(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(musica, "_rotulo_jev", lambda *a, **k: chamadas.append(a) or "caso_estranho")
+    assert musica.classificar_humor("texto", humor_roteiro="indefinido") == "caso_estranho"
+    assert len(chamadas) == 1

@@ -59,11 +59,12 @@ def test_pipeline_aplica_ficha_nas_imagens_do_roteiro(monkeypatch, tmp_path):
     })
     monkeypatch.setattr(pipeline.musica, "classificar_humor", lambda *a, **k: "noturno")
     monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: None)
-    prompts = []
+    prompts = {}
 
     def imagem(prompt, destino, dry_run=False):
-        prompts.append(prompt)
-        if len(prompts) == 2:
+        nome = destino.rsplit("/", 1)[-1]
+        prompts[nome] = prompt
+        if nome == "imagem-02.png":
             raise RuntimeError("parou depois das tomadas com elenco")
         return "minimax"
 
@@ -73,9 +74,8 @@ def test_pipeline_aplica_ficha_nas_imagens_do_roteiro(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="parou depois das tomadas com elenco"):
         pipeline._gerar_episodio(str(pasta), "The Night Road", dry_run=True, ct=EN_FOLCLORE)
 
-    assert len(prompts) == 2
-    assert elenco.checar_ficha_elenco(prompts[0], "ze_arlindo")
-    assert elenco.checar_ficha_elenco(prompts[1], "dona_benedita")
+    assert elenco.checar_ficha_elenco(prompts["imagem-01.png"], "ze_arlindo")
+    assert elenco.checar_ficha_elenco(prompts["imagem-02.png"], "dona_benedita")
 
 
 def test_gerar_imagem_encaminha_seed_e_subject_reference(monkeypatch, tmp_path):

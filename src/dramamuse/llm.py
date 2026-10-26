@@ -100,6 +100,14 @@ TIMEOUT_LLM_S = 600
 MAX_TENTATIVAS_HTTP = 3
 BACKOFF_HTTP_S = (1, 2, 4)
 _dormir = time.sleep
+_relogio = time.monotonic
+_PROVEDORES_FRIOS: dict[str, float] = {}
+TTL_PROVEDOR_FRIO_S = 900.0
+
+
+def limpar_provedores_frios() -> None:
+    """Limpa a memoria de provedores sem credito desta execucao."""
+    _PROVEDORES_FRIOS.clear()
 
 
 class TransitorioEsgotado(RuntimeError):
@@ -159,6 +167,13 @@ def _corpo_do_erro(erro: BaseException) -> str:
         return ""
 
 
+def _eh_erro_billing(erro: BaseException) -> bool:
+    if _status_http(erro) == 402:
+        return True
+    corpo = (_corpo_do_erro(erro) + " " + str(erro)).lower()
+    return any(marcador in corpo for marcador in MARCADORES_BILLING)
+
+
 def _fallback_imediato(erro: BaseException) -> bool:
     """401/402 e 400/403 de credito/billing trocam de provider na hora, sem retentar.
 
@@ -185,6 +200,15 @@ def completar(mensagens: list[dict], *, sessao: str | None = None) -> str:
     cadeia = _cadeia_llm()
     if not cadeia:
         raise RuntimeError(SEM_CHAVE)
+    agora = _relogio()
+    quentes, frios = [], []
+    for cfg in cadeia:
+        chave = f"{cfg.nome}:{cfg.model}"
+        if _PROVEDORES_FRIOS.get(chave, 0.0) > agora:
+            frios.append(cfg)
+        else:
+            quentes.append(cfg)
+    cadeia = quentes + frios
     sessao = sessao or str(uuid.uuid4())
     for indice, cfg in enumerate(cadeia):
         proximo = cadeia[indice + 1] if indice + 1 < len(cadeia) else None
@@ -196,6 +220,8 @@ def completar(mensagens: list[dict], *, sessao: str | None = None) -> str:
             print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"), flush=True)
             continue
         except Exception as erro:
+            if _eh_erro_billing(erro):
+                _PROVEDORES_FRIOS[f"{cfg.nome}:{cfg.model}"] = _relogio() + TTL_PROVEDOR_FRIO_S
             if proximo is None or not _fallback_imediato(erro):
                 raise
             print(redigir(f"LLM fallback {cfg.nome} -> {proximo.nome}"), flush=True)
