@@ -294,7 +294,8 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
 
     def llm_falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
-        return _roteiro_en_json(titulo="The Night Bus" if len(pedidos) == 1 else "The Night Bus II")
+        return (_roteiro_en_json(titulo="The Night Bus") if len(pedidos) == 1
+                else _roteiro_en_json(palavras_por_cena=25, titulo="The Night Bus II"))
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
     monkeypatch.setattr(minimax, "gerar_imagem",
                         lambda prompt, destino, dry_run=False:

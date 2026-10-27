@@ -598,7 +598,6 @@ def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
     estado = rec.carregar(pasta)
     estado["reescrita_duracao"] = True
     rec.salvar(pasta, estado)
-    _exigir_duracao_estimada(roteiro, ct, "roteiro reescrito")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
     vozes = vozes_personagem(roteiro, ct)
     escolher_trilha(roteiro)  # roteiro reescrito: reescolhe e revalida antes de narrar
@@ -733,9 +732,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def antes_da_reescrita(dados: dict) -> str | None:
         _aplicar_continuidade(dados)
-        pedido = _pedido_duracao_estimada(dados, ct)
-        if pedido:  # ainda fora da estimativa: pede de novo, sem Jev e sem TTS
-            return pedido
         return _julgar_script(dados, False)
 
     # Qualidade fecha (ate 3 roteiros julgados) antes de qualquer TTS. Duracao,
