@@ -172,6 +172,26 @@ def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool
             "altura_quadro_px": altura, "linhas": linhas, "legibilidade_geometrica": legivel}
 
 
+def _instantes(ini: float, fim: float, gancho: bool) -> list[float]:
+    """Primary instant, then others still inside the same cue.
+
+    The cue midpoint is often a karaoke boundary: the fill splits a glyph and
+    tesseract glues a phantom character. Frame 0 of the hook can hide a
+    one-letter word in glare. A later instant still has to match the exact
+    tokens, and a short cue is not retried so a keyframe seek cannot land on
+    the next line.
+    """
+    if gancho:
+        return [0.0, 0.2]
+    meio = (ini + fim) / 2
+    duracao = fim - ini
+    instantes = [meio]
+    if duracao >= 0.35:
+        instantes.append(ini + duracao * 0.25)
+        instantes.append(ini + duracao * 0.75)
+    return instantes
+
+
 def medir(pasta: str, roteiro: dict, manifesto: dict,
           eventos: list[tuple[float, float, str]],
           politica: PoliticaAV = PoliticaAV()) -> tuple[list[Checagem], dict]:
@@ -183,21 +203,33 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                              "altura de glifo nao mede compreensao nem contraste integral",
                              "mudanca de pixels nao comprova movimento estetico ou semantica",
                              "nao mede palavras faladas nem alinhamento audio-legenda"]}
-    pedidos = [(float(ini + fim) / 2, texto, False)
+    pedidos = [(_instantes(ini, fim, False), texto, False)
                for ini, fim, texto in eventos if math.isfinite(ini) and math.isfinite(fim) and fim > ini >= 0]
     gancho = (roteiro.get("gancho_tela") or {}).get("texto", "")
     if gancho:
-        # The first decoded frame is the only point whose start is guaranteed.
-        pedidos.append((0.0, gancho, True))
+        # Frame 0 is the start we can guarantee. The 0.2s fallback is still the
+        # opening, and it still has to match the hook exactly.
+        pedidos.append((_instantes(0.0, 0.0, True), gancho, True))
     amostras = detalhes["amostras_texto"]
     erros = []
-    for tempo, texto, eh_gancho in pedidos:
-        try:
-            amostra = _texto(mp4, tempo, texto, eh_gancho, politica)
-            amostra["tipo"] = "gancho" if eh_gancho else "legenda"
-            amostras.append(amostra)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as erro:
-            erros.append(type(erro).__name__)
+    for instantes, texto, eh_gancho in pedidos:
+        escolhida = None
+        erro_total = None
+        for tempo in instantes:
+            try:
+                amostra = _texto(mp4, tempo, texto, eh_gancho, politica)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as erro:
+                erro_total = type(erro).__name__
+                continue
+            if escolhida is None or (amostra["texto_presente"] and amostra["legibilidade_geometrica"]):
+                escolhida = amostra
+            if amostra["texto_presente"] and amostra["legibilidade_geometrica"]:
+                break
+        if escolhida is None:
+            erros.append(erro_total or "OSError")
+            continue
+        escolhida["tipo"] = "gancho" if eh_gancho else "legenda"
+        amostras.append(escolhida)
     if erros or not pedidos:
         estado: EstadoChecagem = "NOT_MEASURED"
         valor = f"{len(amostras)}/{len(pedidos)} amostras; erros=" + (",".join(erros) or "sem eventos")
