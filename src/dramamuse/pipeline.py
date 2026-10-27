@@ -143,7 +143,8 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
         if not cena.get("prompt_imagem"):
             prompt = (baixo.get("prompt_imagem") or baixo.get("prompt")
                       or baixo.get("imagem") or "")
-            cena["prompt_imagem"] = str(prompt).strip()
+            if prompt or ("prompt_imagem" not in cena and not cena.get("imagens")):
+                cena["prompt_imagem"] = str(prompt).strip()
         cenas.append(cena)
     roteiro["cenas"] = cenas
     if not cenas:
