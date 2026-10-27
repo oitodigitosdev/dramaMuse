@@ -131,13 +131,17 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
         return {**bruto, "ocr": "bruto"}
     # Luz de cena na cor da enfase (LED carmim) cola um glifo na palavra.
     # A mascara amarela/branca ja tem a legenda; a enfase so entra se ela falhar.
-    sem_enfase = _medir_texto(_ocr(_mascara_legenda(recorte, com_enfase=False)),
-                              tempo, esperado, gancho, altura, politica)
-    if sem_enfase["texto_presente"] and sem_enfase["legibilidade_geometrica"]:
-        return {**sem_enfase, "ocr": "mascara_sem_enfase", "texto_ocr_bruto": bruto["texto_ocr"]}
-    mascarado = _medir_texto(_ocr(_mascara_legenda(recorte)), tempo, esperado, gancho, altura, politica)
-    if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
-        return {**mascarado, "ocr": "mascara_legenda", "texto_ocr_bruto": bruto["texto_ocr"]}
+    # Em BT.709 (ARGS_COR_BT709), o amarelo do karaoke decodifica como ~(255,237,0)
+    # (|R-G| ~18-20); o segundo passe (210, 24) cobre esses quadros sem mexer nos demais.
+    mascarado = bruto
+    for limiar, tol in ((190, 16), (210, 24)):
+        for com_enfase, rotulo in ((False, "mascara_sem_enfase"), (True, "mascara_legenda")):
+            mascarado = _medir_texto(
+                _ocr(_mascara_legenda(recorte, limiar=limiar, tolerancia_croma=tol,
+                                      com_enfase=com_enfase)),
+                tempo, esperado, gancho, altura, politica)
+            if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
+                return {**mascarado, "ocr": rotulo, "texto_ocr_bruto": bruto["texto_ocr"]}
     return {**bruto, "ocr": "bruto", "texto_ocr_mascara": mascarado["texto_ocr"]}
 
 

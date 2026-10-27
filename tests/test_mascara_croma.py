@@ -52,3 +52,16 @@ def test_mascara_mantem_carmim_da_enfase_e_segue_descartando_fundo():
     assert _saida(mascara, 1) == (255, 255, 255)  # brilho quente descartado
     assert _saida(mascara, 2) == (255, 255, 255)  # brilho quente descartado
     assert _saida(mascara, 3) == (255, 255, 255)  # fundo escuro descartado
+
+
+def test_mascara_bt709_amarelo_karaoke():
+    """Amarelo do karaoke decodificado em BT.709 (~255,237,0) passa no fallback (210, 24)."""
+    amarelo_bt709 = (255, 237, 0)
+    imagem = Image.new("RGB", (20, 10), FUNDO)
+    for x in range(10):
+        for y in range(10):
+            imagem.putpixel((x, y), amarelo_bt709)
+    assert av._mascara_legenda(imagem, limiar=190, tolerancia_croma=16).getpixel((5, 5)) == (255, 255, 255)
+    mascara_bt709 = av._mascara_legenda(imagem, limiar=210, tolerancia_croma=24, com_enfase=False)
+    assert mascara_bt709.getpixel((5, 5)) == (0, 0, 0)
+    assert mascara_bt709.getpixel((15, 5)) == (255, 255, 255)

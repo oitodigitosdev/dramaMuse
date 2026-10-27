@@ -116,8 +116,8 @@ def filtro_audio(total: float) -> str:
     """
     fim = max(total - 1.5, 0)
     return (
-        "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-45dB:"
-        "stop_periods=-1:stop_duration=0.25:stop_threshold=-45dB,"
+        "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
+        "stop_periods=-1:stop_duration=0.25:stop_threshold=-35dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
         f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5[trilha];"
         "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
