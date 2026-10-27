@@ -35,6 +35,7 @@ _STOPWORDS = frozenset({
 })
 
 _TOKEN = re.compile(r"[a-z]{4,}")
+_BLOCO_JSON = re.compile(r"```json\s*\{.*?\}\s*```", re.DOTALL | re.IGNORECASE)
 
 MIN_PALAVRAS_ABRE = 4
 MIN_TOKENS_ABRE = 2
@@ -135,7 +136,9 @@ def checar_coesao(roteiro: dict, texto_anterior: str) -> list[str]:
 
     tokens_abre = _tokens_distintivos(abre)
     tokens_gancho = _tokens_distintivos(gancho)
-    cauda = " ".join(_palavras(str(texto_anterior or ""))[-ULTIMAS_PALAVRAS_ANTERIOR:])
+    bruto_anterior = str(texto_anterior or "")
+    sem_json = _BLOCO_JSON.sub("", bruto_anterior).strip()
+    cauda = " ".join(_palavras(sem_json or bruto_anterior)[-ULTIMAS_PALAVRAS_ANTERIOR:])
     comuns_abre = tokens_abre & _tokens_distintivos(cauda)
     comuns_gancho = tokens_gancho & _tokens_distintivos(ultima_fala)
 

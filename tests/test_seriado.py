@@ -175,3 +175,18 @@ def test_contexto_contem_as_regras_do_seriado(tmp_path, monkeypatch):
     assert '"abre_do_anterior"' in ctx
     assert '"fio_que_avanca"' in ctx
     assert '"gancho_proximo"' in ctx
+
+
+def test_coesao_ignora_bloco_json_dos_gates_no_fim_do_anterior():
+    cauda_json = " ".join(["metadados", "escolhas", "criativas", "ritmo", "persona"] * 25)
+    anterior_com_gates = (
+        f"{ANTERIOR}\n\n## Roteiro dos gates\n\n### Cena 7\n"
+        "```en\nBefore dawn he whispered about the corral gate and the shadow.\n```\n\n"
+        f"```json\n{{\"escolhas_criativas\": \"{cauda_json}\"}}\n```\n"
+    )
+    roteiro = _roteiro(
+        "The shadow at the corral gate answered.",
+        "The driver follows the river road.",
+        "The recorder asks who is driving.",
+    )
+    assert seriado.checar_coesao(roteiro, anterior_com_gates) == []
