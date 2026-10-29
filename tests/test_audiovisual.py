@@ -145,3 +145,41 @@ def test_literal_ocr_quote_does_not_hide_following_caption(monkeypatch, tmp_path
     assert by_name["legibilidade_amostrada"].estado == "PASS"
     assert details["amostras_texto"][0]["texto_ocr"] == "whoever hears it promises tobacco for tomorrow;"
     assert details["amostras_texto"][0]["linhas"] == 2
+
+
+def _leitura(tempo, esperado, presente):
+    return {"tempo_s": tempo, "esperado": esperado,
+            "texto_ocr": esperado if presente else "ruido",
+            "texto_presente": presente, "altura_glifo_min_px": 80,
+            "altura_quadro_px": 1920, "linhas": 1,
+            "legibilidade_geometrica": presente}
+
+
+def test_one_miss_in_a_cue_does_not_reject_a_later_read(monkeypatch, tmp_path):
+    vistos = {"gancho": 0, "legenda": 0}
+
+    def falso(mp4, tempo, esperado, gancho, politica):
+        chave = "gancho" if gancho else "legenda"
+        vistos[chave] += 1
+        return _leitura(tempo, esperado, vistos[chave] > 1)
+
+    monkeypatch.setattr("dramamuse.audiovisual._texto", falso)
+    checks, detalhes = medir(str(tmp_path),
+                             {"gancho_tela": {"texto": "I ANSWERED ARLINDO'S LIGHT"}}, {},
+                             [(0.0, 1.0, "northbound BR-364,")])
+    por_nome = {c.nome: c for c in checks}
+    assert por_nome["texto_no_mp4"].estado == "PASS"
+    assert por_nome["legibilidade_amostrada"].estado == "PASS"
+    assert len(detalhes["amostras_texto"]) == 2
+    assert all(a["texto_presente"] for a in detalhes["amostras_texto"])
+
+
+def test_text_missing_for_the_whole_cue_still_fails(monkeypatch, tmp_path):
+    monkeypatch.setattr("dramamuse.audiovisual._texto",
+                        lambda *args, **kwargs: _leitura(args[1], args[2], False))
+    checks, _ = medir(str(tmp_path),
+                      {"gancho_tela": {"texto": "I ANSWERED ARLINDO'S LIGHT"}}, {},
+                      [(0.0, 1.0, "northbound BR-364,")])
+    por_nome = {c.nome: c for c in checks}
+    assert por_nome["texto_no_mp4"].estado == "FAIL"
+    assert por_nome["legibilidade_amostrada"].estado == "FAIL"
