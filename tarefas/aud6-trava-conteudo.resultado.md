@@ -185,3 +185,44 @@ A primeira rodada desta retomada, com avisos desligados por ambiente e a fixture
 antiga, apresentou duas falhas nos testes que esperam o envio ao script falso;
 foi interrompida e substituída pela execução completa verde acima depois da
 correção da fixture. O dry-run já concluído foi preservado, sem gerar novamente.
+
+## Retomada final — amostra do último frame
+
+Checkout recebido limpo em `776f4c3`; auditoria e resultados anteriores foram
+consultados nas cópias locais de `out/aud6-prova/`, sem acessar outros checkouts.
+A comparação da base com o atual foi repetida com `--usar-existente`: código 0,
+base aprova e atual reprova o mesmo MP4 por título após frame 0 e falta dos juízes.
+O dry-run anterior foi preservado; sua `prova.jpg` foi inspecionada e mostra
+placeholders, legendas e as reprovações esperadas da mídia sintética.
+
+A suíte padrão passou inicialmente com **1600 passed, 11 skipped, 38 deselected
+in 160.20s**. A execução adicional dos testes lentos encontrou uma falha real em
+`test_episodio_bom_aprovado_com_prova`: o seek para `duracao - 1/fps`, arredondado
+a quatro casas pelo extrator, podia ultrapassar o PTS do último frame. O ffmpeg
+não retornava imagem e a checagem de título reprovava o vídeo válido. Essa rodada
+foi interrompida após a primeira falha para corrigir a causa.
+
+O novo teste `test_ocr_consegue_extrair_o_ultimo_frame_real` reproduziu a mesma
+falha com MP4 real de um segundo (**1 failed in 0.90s**, antes da correção).
+A amostra final agora busca entre os dois últimos frames, permitindo ao ffmpeg
+retornar o último frame sem ultrapassá-lo por arredondamento. O OCR continua
+obrigatório e erros de extração continuam reprovando.
+
+Validação após a correção:
+
+- `OMP_THREAD_LIMIT=1 DRAMAMUSE_AVISO=0 .venv/bin/pytest -q`:
+  **1600 passed, 11 skipped, 39 deselected in 108.24s**.
+- `OMP_THREAD_LIMIT=1 DRAMAMUSE_AVISO=0 .venv/bin/pytest -m slow -q
+  tests/test_verificar.py -k 'ocr_consegue or ass_com_gancho or ocr_acha_o_titulo
+  or titulo_da_capa or ocr_cobre or estilo_generico'`:
+  **9 passed, 26 deselected in 0.47s**.
+- `OMP_THREAD_LIMIT=1 DRAMAMUSE_AVISO=0 .venv/bin/pytest -m slow -q
+  tests/test_verificar.py -k 'episodio_bom_aprovado_com_prova or
+  ocr_do_titulo_visivel_em_1_5s_reprova'`:
+  **2 passed, 33 deselected in 109.77s**. Verificador completo com MP4/OCR reais:
+  vídeo válido aprovado; título queimado em 1,5 s reprovado.
+- `uv lock --check` e `git diff --check`: código 0.
+
+Não foi concluída uma nova rodada de toda a seleção `slow`; os testes afetados
+acima foram executados após o conserto. Nenhuma mudança de CI, dependência,
+produção ou credencial. Push e PR continuam a cargo do script do worker.
