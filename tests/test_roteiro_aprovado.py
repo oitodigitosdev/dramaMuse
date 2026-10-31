@@ -3,6 +3,7 @@ para antes de LLM/Jev/TTS/imagem quando o aprovado nao cabe na duracao estimada.
 
 Retrato fixo do S01E13 aprovado em 2026-10-05 (180 palavras), sem ler o clone vivo."""
 import json
+import os
 
 import pytest
 
@@ -218,8 +219,15 @@ def _fala_llm(i, n):
 
 
 class _Gastos:
+    @property
+    def img(self):
+        return [self._img[k] for k in sorted(self._img)]
+
     def __init__(self, monkeypatch, duracao=85.0, respostas=None, notas=None):
-        self.llm, self.tts, self.img, self.jev = [], [], [], []
+        self.llm, self.tts, self.jev = [], [], []
+        # as imagens saem em paralelo (ThreadPoolExecutor no pipeline): guarda por destino
+        # e expoe na ordem dos arquivos, nao na ordem em que as threads terminam
+        self._img = {}
         self.respostas = list(respostas or [])
         self.notas = list(notas or [])
         monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
@@ -249,7 +257,7 @@ class _Gastos:
                     {"provedor_tts": "gemini", "sinteses_tts": 1})
 
         def imagem(prompt, destino, dry_run=False):
-            self.img.append(prompt)
+            self._img[os.path.basename(destino)] = prompt
             from PIL import Image
             Image.new("RGB", (32, 32), (10, 10, 20)).save(destino)
             return "minimax"
