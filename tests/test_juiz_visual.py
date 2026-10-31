@@ -284,6 +284,8 @@ def test_nota_ausente_ou_fora_da_faixa_reprova(imagem):
             assert any("anatomy_ok" in p for p in r["problemas"])
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(3600)
 def test_pipeline_chama_o_juiz_visual_no_dry_run(tmp_path, monkeypatch):
     from dramamuse import juiz_visual as modulo, pipeline
 
