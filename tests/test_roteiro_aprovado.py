@@ -3,7 +3,6 @@ para antes de LLM/Jev/TTS/imagem quando o aprovado nao cabe na duracao estimada.
 
 Retrato fixo do S01E13 aprovado em 2026-10-05 (180 palavras), sem ler o clone vivo."""
 import json
-import os
 
 import pytest
 
@@ -257,7 +256,7 @@ class _Gastos:
                     {"provedor_tts": "gemini", "sinteses_tts": 1})
 
         def imagem(prompt, destino, dry_run=False):
-            self._img[os.path.basename(destino)] = prompt
+            self._img[str(destino).rsplit("/", 1)[-1]] = prompt
             from PIL import Image
             Image.new("RGB", (32, 32), (10, 10, 20)).save(destino)
             return "minimax"
