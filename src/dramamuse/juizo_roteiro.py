@@ -62,7 +62,7 @@ NOTA_MINIMA, NOTA_MAXIMA = 0.0, 10.0
 EPISODIO = re.compile(r"s\d{2}e\d{2}")
 
 
-def id_de(numero: int) -> str:
+def id_de(numero: int | str) -> str:
     return f"s01e{int(numero):02d}"
 
 
@@ -128,9 +128,10 @@ def _media(notas: list[float], informada) -> tuple[float | None, str | None]:
     if informada is None or not str(informada).strip():
         media = calculada
     else:
-        media = _nota(informada)
-        if media is None:
+        informada_nota = _nota(informada)
+        if informada_nota is None:
             return None, f"media invalida: {informada!r}"
+        media = informada_nota
         # A tabela arredonda a media em duas casas; o resto e erro de registro.
         if abs(media - calculada) > 0.06:
             return None, f"media {media:.2f} nao confere com as notas ({calculada:.2f})"
@@ -163,9 +164,12 @@ def _aprovacao_do_json(ep: str) -> tuple[bool, str] | None:
     if not isinstance(notas, (list, tuple)) or len(notas) != 3:
         quantidade = len(notas) if isinstance(notas, (list, tuple)) else 0
         return False, f"{rotulo}: {quantidade} notas (esperado 3, uma por modelo)"
-    valores = [_nota(nota) for nota in notas]
-    if any(valor is None for valor in valores):
-        return False, f"{rotulo}: nota invalida (esperado 3 notas de 0 a 10)"
+    valores: list[float] = []
+    for nota in notas:
+        valor = _nota(nota)
+        if valor is None:
+            return False, f"{rotulo}: nota invalida (esperado 3 notas de 0 a 10)"
+        valores.append(valor)
     media, erro = _media(valores, dado.get("media"))
     if erro:
         return False, f"{rotulo}: {erro}"
@@ -233,9 +237,9 @@ def _aprovacao_da_tabela(ep: str) -> tuple[bool, str] | None:
     if not modelos:
         return False, f"{rotulo}: modelos ausentes (esperado 3 distintos)"
     if modelos:
-        nomes_modelos = [modelos.get(chave) for chave in "abc"]
-        if any(not nome for nome in nomes_modelos):
-            return False, (f"{rotulo}: {sum(bool(nome) for nome in nomes_modelos)} "
+        nomes_modelos = [str(modelos.get(chave) or "") for chave in "abc"]
+        if not all(nomes_modelos):
+            return False, (f"{rotulo}: {sum(1 for nome in nomes_modelos if nome)} "
                            "modelos (esperado 3 distintos)")
         if len({nome.casefold() for nome in nomes_modelos}) != 3:
             return False, f"{rotulo}: modelos repetidos (esperado 3 distintos)"

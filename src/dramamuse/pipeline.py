@@ -428,7 +428,9 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
                 numeros[chave] = int(roteiro[chave])
             except (KeyError, TypeError, ValueError):
                 pass
-    return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto, **numeros)
+    return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
+                               temporada=int(numeros.get("temporada", 1)),
+                               episodio=int(numeros.get("episodio", 17)))
 
 
 def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> str:
