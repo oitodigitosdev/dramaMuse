@@ -459,7 +459,9 @@ def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
     """Reprova episodio identificavel sem aprovacao dos 3 juizes cegos.
 
     Sem id na pasta/roteiro a checagem nao se aplica (fixtures antigas e
-    auditorias sem `temporada.json`); com id, registro ausente reprova.
+    auditorias sem `temporada.json`); com id, registro ausente reprova. No
+    episodio EN (`obrigatoria=True`, pelo contrato de tomadas) a ausencia de id
+    tambem reprova: capitulo da serie sempre tem `s01eNN`.
     A aprovacao dos juizes e obrigatoria, sem override de ambiente.
     """
     ep = _id_episodio(pasta, roteiro)

@@ -15,10 +15,33 @@ from dramamuse.verificar import _checar_titulo_fora_do_frame0, verificar
 pytestmark = [pytest.mark.slow, pytest.mark.timeout(900)]  # render real + OCR
 
 CENAS = 6
+# Id do episodio EN de fixture: com id, o `--verificar` exige o registro dos juizes.
+ID_EN = "s01e02"
 CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttps://incompetech.com/\nhttps://creativecommons.org/licenses/by/4.0/"
 
 
 MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def cerebro_dos_juizes(tmp_path_factory):
+    """Cerebro minimo com o registro aprovado do episodio EN desta fixture.
+
+    O `--verificar` recusa episodio EN identificavel sem o registro dos tres
+    juizes cegos, que mora no segundo cerebro (`RV_CEREBRO`). Apontar para um
+    cerebro montado aqui mantem o teste offline e longe do clone da maquina.
+    """
+    s01 = (tmp_path_factory.mktemp("cerebro") / "projetos" / "canais"
+           / "arquivo-sombrio" / "s01")
+    (s01 / "juizes").mkdir(parents=True)
+    (s01 / "juizes" / f"{ID_EN}.json").write_text(json.dumps({
+        "modelos": ["fixture-a", "fixture-b", "fixture-c"],
+        "notas": [9, 9, 9], "contradicoes_canone": 0, "veredito": "aprovado",
+    }), encoding="utf-8")
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("RV_CEREBRO", str(s01))
+    yield s01
+    monkeypatch.undo()
 
 
 def _tomadas(n, imagens, dur):
@@ -43,6 +66,8 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
                                + " ".join(["palavra"] * (palavras - 3)) + ".")
     roteiro = {"titulo": "t", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas],
                "metadados": {"titulo_post": "O porteiro abriu a caixa (voce abriria?)"}}
+    if tomadas:  # episodio EN identificavel: a trava dos juizes consulta o id
+        roteiro["id"] = ID_EN
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
         json.dump(roteiro, f)
     frases = []
