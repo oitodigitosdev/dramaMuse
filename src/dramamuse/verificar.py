@@ -354,7 +354,7 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
     A checagem olha o artefato, nao como o gancho foi desenhado: qualquer evento
     ASS de estilo "Gancho"/"Capa" precisa comecar em 0 e terminar dentro do
     frame 0 (1/fps). O frame seguinte, 0,5 s, 1,5 s, 3 s, amostras a cada
-    2 s ate o fim e o ultimo frame usam o mesmo OCR do
+    2 s ate o fim e uma amostra que extrai o ultimo frame usam o mesmo OCR do
     `--verificar` (`audiovisual._texto`) para procurar o texto da capa: o
     `gancho_tela.texto` e, sem ele, o `titulo` (o mesmo fallback de
     `pipeline._capa_do_frame0`).
