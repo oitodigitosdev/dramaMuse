@@ -406,7 +406,9 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
         # Inclui o primeiro frame apos a capa e amostras ate o fim do video.
         tempos = sorted({frame0, *AMOSTRAS_TITULO_S,
                          *map(float, range(4, math.ceil(dur), 2)),
-                         max(frame0, dur - frame0)})
+                         # Seek entre os dois ultimos frames: arredondar o PTS
+                         # exato para 4 casas pode passar do ultimo frame.
+                         max(frame0, dur - 1.5 * frame0)})
         for tempo in tempos:
             if tempo >= dur:
                 continue
