@@ -156,3 +156,32 @@ adicional confirma a recusa EN sem ID no caminho completo do verificador.
 Push e abertura do PR pelo script do worker, conforme o limite explícito da
 execução. Os 53 alertas de dependências do lock existente ficam registrados
 para uma tarefa separada. Não houve push, PR, merge, deploy ou publicação aqui.
+
+## Retomada do worker
+
+O checkout foi retomado limpo no commit `e73de85`, com a implementação e a
+prova acima já registradas. Não foi necessário refazer as travas.
+
+A revisão encontrou que a fixture `sem_avisar_de_verdade` apagava o caminho do
+script de aviso e permitia o fallback para o script externo padrão. Agora a
+fixture aponta para um caminho inexistente em `tmp_path`; somente os testes de
+envio substituem esse caminho por seus scripts falsos locais. Também elimina a
+dependência do flag de aviso herdado do ambiente. Nenhum script externo de aviso
+foi chamado nesta retomada.
+
+Validação repetida nesta retomada:
+
+- `OMP_THREAD_LIMIT=1 .venv/bin/pytest -q tests/test_auto_agendar.py`:
+  **33 passed in 11.89s**.
+- `OMP_THREAD_LIMIT=1 DRAMAMUSE_AVISO=0 .venv/bin/pytest -q`:
+  **1600 passed, 11 skipped, 38 deselected in 136.49s**.
+- `OMP_THREAD_LIMIT=1 DRAMAMUSE_AVISO=0 .venv/bin/python
+  tarefas/aud6-trava-conteudo.prova.py --usar-existente`: código 0;
+  base aprova o MP4 sintético, atual reprova por título depois do frame 0 e
+  falta dos juízes, reproduzindo o JSON anexado.
+- `git diff --check`: código 0.
+
+A primeira rodada desta retomada, com avisos desligados por ambiente e a fixture
+antiga, apresentou duas falhas nos testes que esperam o envio ao script falso;
+foi interrompida e substituída pela execução completa verde acima depois da
+correção da fixture. O dry-run já concluído foi preservado, sem gerar novamente.

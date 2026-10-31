@@ -58,8 +58,10 @@ class BufferAgenda(BufferFalso):
 
 
 @pytest.fixture(autouse=True)
-def sem_avisar_de_verdade(monkeypatch):
-    monkeypatch.delenv(aviso.VARIAVEL_SCRIPT, raising=False)
+def sem_avisar_de_verdade(monkeypatch, tmp_path):
+    # Nunca cair no script externo padrao; testes de envio optam pelo fake.
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(tmp_path / "aviso-desativado.sh"))
+    monkeypatch.delenv(aviso.VARIAVEL, raising=False)
     monkeypatch.delenv(aviso.VARIAVEL_CANAL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL_HORA, raising=False)
