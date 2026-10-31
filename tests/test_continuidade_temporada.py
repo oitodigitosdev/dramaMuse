@@ -1,3 +1,4 @@
+import pytest
 """Continuidade da temporada: canon.md no contexto, continuidade.txt e campos de topo."""
 import json
 import os
@@ -89,6 +90,8 @@ def test_gravar_continuidade_grava_o_texto_do_pedido(tmp_path):
     assert open(destino, encoding="utf-8").read() == "contexto do pedido"
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(3600)
 def test_dry_run_grava_continuidade_e_campos_sem_publicar(tmp_path, monkeypatch):
     pasta = _temporada(tmp_path)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")

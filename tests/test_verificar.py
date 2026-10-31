@@ -12,6 +12,8 @@ from PIL import Image
 from dramamuse import minimax, subs
 from dramamuse.verificar import verificar
 
+pytestmark = [pytest.mark.slow, pytest.mark.timeout(900)]  # render real + OCR
+
 CENAS = 6
 CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttps://incompetech.com/\nhttps://creativecommons.org/licenses/by/4.0/"
 

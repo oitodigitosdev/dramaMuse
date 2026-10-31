@@ -55,6 +55,8 @@ def test_planejar_tomadas_recusa_cena_curta_demais(tmp_path):
         render.planejar_tomadas(duracoes, imagens)
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(3600)
 def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))

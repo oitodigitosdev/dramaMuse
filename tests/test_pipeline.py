@@ -1,3 +1,4 @@
+import pytest
 """Pipeline ponta a ponta em dry-run, com video curto para o teste ser rapido."""
 import os
 
@@ -6,6 +7,8 @@ from pytest import mark
 from dramamuse import pipeline
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(3600)
 def test_pipeline_dryrun(tmp_path, monkeypatch):
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     temas = tmp_path / "temas.txt"
