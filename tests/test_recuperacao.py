@@ -4,7 +4,14 @@ import os
 
 import pytest
 
-from dramamuse import llm, minimax, pipeline, recuperacao, render, tts
+from dramamuse import capa, llm, minimax, pipeline, recuperacao, render, tts
+
+
+def _queimar_falso(video_in, capa_jpg, video_out):
+    """Sem ffmpeg nos testes: copia o video e devolve o caminho."""
+    with open(video_out, "wb") as f:
+        f.write(open(video_in, "rb").read())
+    return video_out
 
 
 def _roteiro():
@@ -50,6 +57,7 @@ def geracao(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_ok())
     monkeypatch.setattr(minimax, "gerar_imagem", _png)
     monkeypatch.setattr(render, "montar", _mp4)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: None)
     monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
@@ -298,6 +306,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
         return saida
 
     monkeypatch.setattr("dramamuse.render.montar_tomadas", montar_tomadas)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
     res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
     assert os.path.isfile(res["mp4"])

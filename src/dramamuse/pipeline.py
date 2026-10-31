@@ -405,12 +405,45 @@ def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
     return None
 
 
-def _gancho_ass(roteiro: dict, durs: list[float]) -> tuple[str, float] | None:
-    """(texto, fim da cena 1) do gancho na tela, ou None (episodio sem o campo)."""
-    texto = ((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
-    if not texto or not durs:
-        return None
-    return texto, float(durs[0])
+def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
+    """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o frame 0.
+
+    O texto grande nao vai para o ASS: ele existe so na capa que
+    `queimar_no_frame0` troca no primeiro frame do short.mp4.
+    """
+    from . import capa
+
+    gancho = roteiro.get("gancho_tela")
+    texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
+             else str(gancho or "")).strip()
+    texto = texto or str(roteiro.get("titulo") or "THE NIGHT ROAD TAPES")
+    numeros = {}
+    episodio = getattr(prep, "episodio", None)
+    if episodio is not None:
+        numeros = {"temporada": int(episodio.temporada),
+                   "episodio": int(episodio.numero)}
+    else:
+        for chave in ("temporada", "episodio"):
+            try:
+                numeros[chave] = int(roteiro[chave])
+            except (KeyError, TypeError, ValueError):
+                pass
+    return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto, **numeros)
+
+
+def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> str:
+    """Troca SO o frame 0 do video pela capa; do frame 1 em diante fica a cena limpa."""
+    from . import capa
+
+    capa_jpg = _capa_do_frame0(pasta, roteiro, prep)
+    tmp = mp4 + ".capa.mp4"
+    try:
+        capa.queimar_no_frame0(mp4, capa_jpg, tmp)
+        os.replace(tmp, mp4)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return capa_jpg
 
 
 def _episodio_pronto(pasta: str) -> str | None:
@@ -901,8 +934,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     def _legendas():
         frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
         srt_p = subs.escrever_srt(frases, os.path.join(pasta, "legendas.srt"))
-        ass_p = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"),
-                                  gancho=_gancho_ass(roteiro, durs))
+        # O titulo do gancho vive so na capa/frame 0; nenhuma cena recebe "Gancho" no ASS.
+        ass_p = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
         return {"srt": os.path.basename(srt_p), "ass": os.path.basename(ass_p)}
 
     rec.executar(pasta, "legendas", _legendas)
@@ -929,6 +962,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             toms = None
             mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
                                durs=durs, bgm=trilha)
+        # O Buffer nao aceita capa separada: a capa com titulo vai no frame 0 do
+        # proprio video. Do frame 1 em diante a cena 1 fica sem texto queimado.
+        _queimar_capa_no_frame0(pasta, roteiro, mp, prep=prep)
         return {"mp4": os.path.basename(mp), "tomadas": toms}
 
     rend = rec.executar(pasta, "render", _render) or {}
@@ -957,11 +993,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     if prep is not None:
         with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
             json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
-    if os.environ.get("DRAMAMUSE_CAPA") == "1":   # desligado ate o Jarvis aprovar o modelo
-        from .capa import cartela_final
-        print(f"Capa: cartela final {cartela_final(pasta)}")
-    # Depois da cartela: o render ja aconteceu, entao falha aqui so alerta e
-    # entra no manifesto; nao apaga o mp4 nem levanta.
+    # O render ja aconteceu; falha no juiz visual aqui so alerta e entra no
+    # manifesto; nao apaga o mp4 nem levanta.
     try:
         capa_depois = _capa_no_disco()
         if capa_depois:

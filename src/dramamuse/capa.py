@@ -18,18 +18,15 @@ Layout fixo (o publico reconhece a sequencia pela posicao, nao so pelo texto):
 Todo texto fica no quadrado central y 420-1500 (recorte 1:1 do grid do Instagram e 3:4 do
 perfil) e em x 130-950 (longe da coluna de botoes do TikTok/Reels).
 
-Cartela final (opcional, desligada por padrao): o Buffer nao aceita imagem de capa para video
-(`thumbnailUrl` e recusado; so `metadata.thumbnailOffset`, e so Instagram/TikTok). Para a capa
-virar a miniatura, `cartela_final` emenda a capa nos ultimos 0,4 s do short.mp4, registra
-`cartela_final_s` no manifesto (o `--verificar` desconta) e grava `capa.json` com o offset e o
-sha256 do video; o `publicar` usa esse offset no Instagram e no TikTok. YouTube: o Buffer nao tem
-capa para Shorts; fica a escolha automatica do YouTube.
+Cartela final (manual/legado): `cartela_final` emenda a capa nos ultimos 0,4 s do short.mp4,
+registra `cartela_final_s` no manifesto (o `--verificar` desconta) e grava `capa.json` com o
+offset e o sha256 do video. O pipeline nao chama mais a cartela: o Buffer nao aceita imagem de
+capa separada para video, entao a capa vai no frame 0.
 
-Capa no frame 0 (opt-in, sem mudar o caminho padrao): `capa_do_gancho` desenha a capa so com
-Pillow (fundo sintetico + serie + selo + gancho), `queimar_no_frame0` troca SOMENTE o frame 0
-do video pelo still (duracao e audio preservados) e `extrair_frame0` tira o PNG da comparacao.
-Quem chama e o job das 18:00 e a prova, por funcao explicita, ate o Jarvis autorizar o wrapper
-vivo; `desenhar`/`gerar_capa`/`cartela` nao mudaram.
+Capa no frame 0 (fluxo do pipeline): `capa_do_gancho` desenha a capa so com Pillow (fundo
+sintetico + serie + selo + texto do gancho) e `queimar_no_frame0` troca SOMENTE o frame 0 do
+video pelo still (duracao e audio preservados). Do frame 1 em diante a cena 1 fica limpa.
+`extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` nao mudaram.
 
 Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
 

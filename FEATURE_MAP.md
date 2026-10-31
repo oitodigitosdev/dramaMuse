@@ -16,18 +16,20 @@ avulsa nao existe mais) e roda em ordem:
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
 | Trilha (humor via Jev + incompetech) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
-| Render (Ken Burns, ducking, legenda queimada, loudnorm -14) | `render.py` | `short.mp4` 1080x1920 30fps | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
+| Render (Ken Burns, ducking, legenda queimada, loudnorm -14, capa no frame 0) | `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps; `capa.jpg` 1080x1920 | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
-| Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado) |
+| Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); com id `s01eNN`, exige o registro dos 3 juízes cegos (3 modelos distintos, média ≥ 8,5, 0 contradição) e o título/capa só no frame 0 (`aprovacao_juizes`, `titulo_fora_do_frame0`, `gancho_tela`) |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
-| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo dia livre | nenhum: dia ocupado, E11–E16, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA) | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` |
+| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo dia livre | nenhum: dia ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
 
 Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (só pipeline interno PT; o EN recusa), `--musica <mp3>`, `--voz`, `--limite N`
 (ignorado na geração EN, que sempre gera um capítulo), `--escrever-temporada
 --dry-run --de N --ate N --saida DIR` (fábrica de roteiro, passo 1: escreve o
 lote e roda os gates, sem LLM, imagem ou publicação) e `--amostra-frame0 DIR`
-(clip de ~1 s com a capa queimada no frame 0).
+(clip de ~1 s com a capa queimada no frame 0). `--conferir-molde ARQ
+[--raiz-transcricoes DIR]` recusa molde dos concorrentes sem a transcrição de
+cada vídeo baixado (`molde.py`; não escreve no segundo-cérebro).
 
 ## Fábrica de roteiro (passo 1, antes do render)
 
@@ -47,10 +49,9 @@ Buffer.
 | Reescrita limitada | `fabrica._corrigir` | `alertas/slack-s01eNN.json` na 3ª falha | 3 tentativas (2 reescritas locais); falha não avança e não é engolida |
 | Juízes LLM (opt-in) | `juizes_llm.py` (gancho/reviravolta/loop/autenticidade + arco; reescrita guiada) | `alertas/slack-*.json` na falha | só com `com_juizes_llm=True` ou `DRAMAMUSE_JUIZES_LLM=1`; desligado não chama modelo |
 
-Decisões travadas: **E11–E15** (no ar) são conjunto congelado — a fábrica recusa
-escrever, regerar e republicar; o **E16** é escrito quando o lote pede `--de 16`
-(o lote padrão e o job das 18:00 continuam a partir do E17); qualquer id com
-classe `no_ar` ou `agendado` também é recusado.
+Decisões travadas: **E11–E16** (no ar) são conjunto congelado — a fábrica recusa
+escrever, regerar e republicar; o lote padrão e o job das 18:00 continuam a
+partir do E17; qualquer id com classe `no_ar` ou `agendado` também é recusado.
 
 A seção `## Roteiro dos gates` é lida por `fabrica.roteiro_dos_gates` e **ignorada**
 por `temporada.roteiro_aprovado` (o título não começa com "roteiro en"): roteiro
@@ -112,11 +113,13 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
 
 - `Imagem do frame 0`: `pipeline._travar_aprovado` põe o prompt como `cenas[0].imagens[0]`
   (vira `imagem-01.png`, a 1ª tomada de `render.planejar_tomadas` = frame 0).
-- `Texto na tela`: `subs.escrever_ass(..., gancho=(texto, fim_cena_1))` grava o estilo
-  `Gancho` (Arial 84 bold, topo/centro, MarginV 260 ≈ 13,5% da altura, margens 100 px)
-  e um evento de 0 s até o fim da cena 1. `roteiro.json` guarda `gancho_tela`.
+- `Texto na tela`: vira `capa.jpg` (`capa.capa_do_gancho`) e o pipeline queima essa capa
+  **só no frame 0** do `short.mp4` (`capa.queimar_no_frame0`). Nenhuma cena recebe o
+  Dialogue `Gancho`: do frame 1 em diante a cena 1 fica limpa. `roteiro.json` guarda
+  `gancho_tela` (o texto serve à capa). A cartela final (`capa.cartela_final`) não entra
+  mais no fluxo do short.
 - Sem as linhas: o aprovado manda na tela — um `gancho_tela` que o LLM mandou é
-  descartado e o ASS fica como antes (episódios antigos iguais).
+  descartado; a capa cai para o título do episódio.
 - Roteiro NOVO do LLM (sem aprovado): o contexto pede o campo JSON de topo `gancho_tela`
   (`"<on-screen hook text, max 6 words, uppercase>"`); `pipeline._normalizar_gancho_tela`
   converte string em `{"texto", "imagem_frame0"}` (frame 0 = descrição da 1ª imagem da cena 1)
@@ -126,7 +129,9 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
 - Sempre no EN: a 1ª fala do Gemini (`fala-01.wav`) perde o silêncio inicial
   (`tts.cortar_silencio_inicial`, fica 50 ms); a trilha entra com fade de 0,15 s.
 - `--verificar` (EN): `primeira_fala` ≤ 0,35 s (mede `fala-01`; dry-run não mede);
-  `gancho_tela` (só com o campo) exige o evento Gancho em 0 s com o texto;
+  `gancho_tela` (só com o campo) **reprova** evento `Gancho` no ASS ou o texto do gancho
+  estático depois do frame 0 (o texto grande existe só na capa; a fala em karaokê
+  pode coincidir com o título);
   `abertura` exige a 1a frase das duas primeiras cenas ≤10 palavras, sem cenário/moldura
   e sem repetir o título, com `gancho_tela` ≤6 palavras (`abertura.checar_abertura`,
   sem exigir o campo: episódios antigos não quebram); `brilho_frame0` > 20 é só aviso,
@@ -249,9 +254,12 @@ Depois do `--verificar` ok, o job chama `dramamuse.auto_agendar <pasta>`:
 - o agendamento é `publicar.publicar_episodio(pasta, agendar=<ISO>)`, o mesmo
   caminho da CLI (journal + Cloudinary + Buffer; upload dentro de
   `custo.execucao`, como na CLI);
-- não agenda sem `verificacao.json` aprovado, nem E11–E16, nem episódio com
-  `publicacao.json`/`publicacao-tentativa.json` (histórico); journal ilegível
-  bloqueia (sem saber os dias, não dá para prometer um por dia);
+- o `--verificar` roda **de novo dentro do `agendar`** (mesmo código da CLI):
+  reprovou, avisa e não publica; a trava dos juízes é obrigatória e não pode
+  ser desligada por variável de ambiente;
+- não agenda sem `verificacao.json` aprovado, nem E11–E16 nem E20 (todos no ar),
+  nem episódio com `publicacao.json`/`publicacao-tentativa.json` (histórico);
+  journal ilegível bloqueia (sem saber os dias, não dá para prometer um por dia);
 - falhou (gate, verificação, journal, Buffer): nada é agendado, o job avisa em
   `dramamuse-avisos` (`/root/hermes-work/rotinas-vps/avisar.sh`) e sai com FALHA;
 - `DRAMAMUSE_AUTO_AGENDAR=0` desliga (volta a só gerar e verificar);

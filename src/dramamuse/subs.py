@@ -31,12 +31,6 @@ _PALAVRAS_ENFASE = frozenset({
     "nothing", "empty", "wrong", "behind", "voice", "door", "midnight",
     "three", "seven", "name", "promised", "stopped", "breathing",
 })
-# Texto do gancho (frame 0 ate o fim da cena 1): topo/centro, grande, fora da UI do
-# TikTok/Shorts. Alignment 8 = topo centro; MarginV 260 de 1920 = linha de cima a
-# ~13,5% da altura (abaixo da barra de busca/abas); margens laterais de 100 px.
-GANCHO_FONTE = 84
-GANCHO_MARGIN_V = 260
-GANCHO_MARGIN_LR = 100
 
 
 def normalizar_tempos(frases: list[dict]) -> list[dict]:
@@ -233,11 +227,6 @@ def escrever_srt(frases: list[dict], destino: str) -> str:
     return destino
 
 
-def _texto_ass(texto: str) -> str:
-    """Texto literal no ASS: sem chaves (override) nem barra invertida."""
-    return " ".join(texto.replace("{", "(").replace("}", ")").replace("\\", "/").split())
-
-
 def eh_palavra_enfase(palavra: str) -> bool:
     """Token de impacto que merece a 3a cor: numero, hora ou palavra de tensao."""
     token = str(palavra).strip("\"'’“”").rstrip(".,!?:;—")
@@ -274,10 +263,8 @@ def _ass_evento(f: dict) -> str:
     return f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}" + r"\N".join(linhas)
 
 
-def escrever_ass(frases: list[dict], destino: str,
-                 gancho: tuple[str, float] | None = None) -> str:
-    """Karaoke por frase. `gancho=(texto, fim_s)` acrescenta o estilo "Gancho" e um
-    evento de 0 s ate `fim_s` (fim da cena 1) no topo; sem ele, o ASS de antes."""
+def escrever_ass(frases: list[dict], destino: str) -> str:
+    """Karaoke por frase, so com a legenda falada (nenhum titulo/gancho no ASS)."""
     # NOTA libass: timestamps ASS tem precisao de centesimos (10ms);
     # 3 decimais (ex. ...4.515) sao TRUNCADOS p/ ...4.51, e eventos
     # colados (fim==inicio) viram sobreposicao de 1 frame com 2
@@ -289,19 +276,11 @@ def escrever_ass(frases: list[dict], destino: str,
            "PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
            f"Style: TikTok,{FONTE_LEGENDA[0]},{FONTE_LEGENDA[2]},&H0000FFFF,&H00FFFFFF,&H80000000,&H80000000,"
-           f"-1,0,1,2,1,2,60,60,{MARGIN_V}\n")
-    if gancho:
-        cab += ("Style: Gancho,Arial,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,"
-                "-1,0,1,6,2,8,%d,%d,%d\n" % (GANCHO_FONTE, GANCHO_MARGIN_LR,
-                                              GANCHO_MARGIN_LR, GANCHO_MARGIN_V))
-    cab += "[Events]\nFormat: Layer, Start, End, Style, Text\n"
+           f"-1,0,1,2,1,2,60,60,{MARGIN_V}\n"
+           "[Events]\nFormat: Layer, Start, End, Style, Text\n")
 
     with open(destino, "w", encoding="utf-8") as f:
         f.write(cab)
-        if gancho:
-            texto_g, fim_g = gancho
-            fim_txt = _ts_ass(max(float(fim_g), DURACAO_MINIMA), para_cima=False)
-            f.write(f"Dialogue: 1,0:00:00.00,{fim_txt},Gancho,{_texto_ass(texto_g)}\n")
         for fr in frases:
             f.write(_ass_evento(fr) + "\n")
     return destino

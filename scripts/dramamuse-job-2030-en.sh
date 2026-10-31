@@ -86,7 +86,7 @@ from dramamuse.utils import carregar_dotenv
 carregar_dotenv()
 from dramamuse.contrato import perfil_ativo
 from dramamuse.temporada import Recusa, preparar_geracao, avaliar_saida
-from dramamuse import tts_gemini
+from dramamuse import congelados, tts_gemini
 
 ct = perfil_ativo()
 if ct.nome != "en_folclore" or not ct.tomadas:
@@ -149,7 +149,7 @@ except Recusa as exc:
             f"temporada recusou: {exc}\n")
         sys.exit(1)
 ep = prep.episodio
-if ep.id == "s01e11" or ep.classe != "proximo":
+if congelados.eh_congelado(ep) or ep.classe != "proximo":
     sys.stderr.write(f"recuso {ep.id} classe {ep.classe}\n")
     sys.exit(1)
 if prep.anterior.classe == "nao_produzido":

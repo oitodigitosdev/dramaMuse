@@ -15,6 +15,7 @@ import glob
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -38,6 +39,12 @@ ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware"}
 # os dois para episodio antigo e novo medirem igual.
 FAIXA_LEGENDA = (0.64, 0.97)
 MIN_PIXELS_LEGENDA = 400
+# Nome legado: a variavel nao permite mais ignorar a aprovacao dos juizes.
+VARIAVEL_SEM_TRAVA_JUIZES = "DRAMAMUSE_SEM_TRAVA_JUIZES"
+EPISODIO = re.compile(r"s\d{2}e\d{2}")
+# Amostras onde titulo/capa nao pode mais aparecer (frame 0 e permitido).
+AMOSTRAS_TITULO_S = (0.5, 1.5, 3.0)
+ESTILOS_TITULO = ("gancho", "capa", "titulo", "title")
 
 
 def sha256_arquivo(caminho: str) -> str:
@@ -340,9 +347,141 @@ def _checar_ass(pasta: str) -> Checagem:
     return Checagem("legendas_ass", True, f"{len(eventos)} eventos ASS validos", esperado)
 
 
+def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
+                                  roteiro: dict) -> Checagem:
+    """Titulo/capa so no frame 0; depois dele, nem ASS nem OCR podem achar o texto.
+
+    A checagem olha o artefato, nao como o gancho foi desenhado: qualquer evento
+    ASS de estilo "Gancho"/"Capa" precisa comecar em 0 e terminar dentro do
+    frame 0 (1/fps). O frame seguinte, 0,5 s, 1,5 s, 3 s, amostras a cada
+    2 s ate o fim e o ultimo frame usam o mesmo OCR do
+    `--verificar` (`audiovisual._texto`) para procurar o texto da capa: o
+    `gancho_tela.texto` e, sem ele, o `titulo` (o mesmo fallback de
+    `pipeline._capa_do_frame0`).
+    """
+    esperado = ("evento Gancho/Capa so no frame 0; OCR sem o texto da capa "
+                "do frame seguinte ate o fim (amostrado a cada 2s)")
+    try:
+        with open(os.path.join(pasta, "legendas.ass"), encoding="utf-8") as f:
+            linhas = f.read().splitlines()
+    except OSError:
+        return Checagem("titulo_fora_do_frame0", False, "sem legendas.ass", esperado,
+                        estado="NOT_MEASURED")
+
+    frame0 = 1.0 / fps if fps and fps > 0 else 1.0 / 30.0
+    gancho = (roteiro or {}).get("gancho_tela")
+    texto = str((gancho.get("texto") if isinstance(gancho, dict) else gancho) or "").strip()
+    if not texto:
+        texto = str((roteiro or {}).get("titulo") or "").strip()
+    norma = " ".join(texto.split()).casefold()
+    problemas: list[str] = []
+    for linha in linhas:
+        partes = linha.split(",", 4)
+        if len(partes) != 5 or not partes[0].startswith("Dialogue:"):
+            continue
+        estilo = partes[3].strip()
+        campos = linha.split(",", 9)
+        conteudo = campos[9] if len(campos) == 10 else partes[4]
+        literal = re.sub(r"\{[^}]*\}", "", conteudo)
+        literal = re.sub(r"\\[Nnh]", " ", literal)
+        karaoke = estilo == "TikTok" and re.search(r"\\[kK](?:[fo])?\d+", conteudo)
+        e_texto_capa = bool(norma) and " ".join(literal.split()).casefold() == norma
+        if not (any(chave in estilo.casefold() for chave in ESTILOS_TITULO)
+                or (e_texto_capa and not karaoke)):
+            continue
+        try:
+            inicio, fim = _segundos_ass(partes[1]), _segundos_ass(partes[2])
+        except ValueError:
+            problemas.append(f"{estilo} com timestamp invalido")
+            continue
+        if inicio > 0:
+            problemas.append(f"{estilo} comeca em {inicio:.2f}s")
+        if fim > frame0 + 1e-6:
+            problemas.append(f"{estilo} dura ate {fim:.2f}s "
+                             f"(frame 0 termina em {frame0:.3f}s)")
+
+    if texto and not problemas:
+        from . import audiovisual
+        politica = audiovisual.PoliticaAV()
+        # Inclui o primeiro frame apos a capa e amostras ate o fim do video.
+        tempos = sorted({frame0, *AMOSTRAS_TITULO_S,
+                         *map(float, range(4, math.ceil(dur), 2)),
+                         max(frame0, dur - frame0)})
+        for tempo in tempos:
+            if tempo >= dur:
+                continue
+            try:
+                amostra = audiovisual._texto(mp4, tempo, texto, True, politica)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+                problemas.append(f"OCR nao medido em {tempo:g}s ({type(exc).__name__})")
+                break
+            if amostra.get("texto_presente"):
+                problemas.append(f"OCR achou {texto!r} em {tempo:g}s")
+                break
+    if problemas:
+        return Checagem("titulo_fora_do_frame0", False, "; ".join(problemas), esperado)
+    valor = "nenhum titulo/capa fora do frame 0"
+    if texto:
+        valor += f"; OCR sem {texto!r}"
+    return Checagem("titulo_fora_do_frame0", True, valor, esperado)
+
+
+def _id_episodio(pasta: str, roteiro: dict) -> str | None:
+    """Id `s01eNN` da pasta: temporada.json, roteiro ou nome da pasta."""
+    candidatos: list[object] = []
+    try:
+        with open(os.path.join(pasta, "temporada.json"), encoding="utf-8") as f:
+            temporada = json.load(f)
+    except (OSError, ValueError):
+        temporada = None
+    if isinstance(temporada, dict):
+        candidatos.append(temporada.get("id"))
+    if isinstance(roteiro, dict):
+        candidatos += [roteiro.get("id"), roteiro.get("episodio")]
+    candidatos.append(os.path.basename(os.path.normpath(pasta)))
+    for valor in candidatos:
+        achado = EPISODIO.search(str(valor or "").casefold())
+        if achado:
+            return achado.group(0)
+    return None
+
+
+def aprovacao_juizes(ep: str) -> tuple[bool, str]:
+    """(ok, motivo) do registro dos 3 juizes cegos; ver `juizo_roteiro`."""
+    from .juizo_roteiro import aprovacao_juizes as consultar
+    return consultar(ep)
+
+
+def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
+                            obrigatoria: bool = False) -> Checagem | None:
+    """Reprova episodio identificavel sem aprovacao dos 3 juizes cegos.
+
+    Sem id na pasta/roteiro a checagem nao se aplica (fixtures antigas e
+    auditorias sem `temporada.json`); com id, registro ausente reprova.
+    A aprovacao dos juizes e obrigatoria, sem override de ambiente.
+    """
+    ep = _id_episodio(pasta, roteiro)
+    esperado = "3 modelos distintos, media >= 8.5 e 0 contradicoes"
+    if not ep:
+        if obrigatoria:
+            return Checagem("aprovacao_juizes", False, "episodio EN sem id", esperado)
+        return None
+    try:
+        ok, motivo = aprovacao_juizes(ep)
+    except Exception as exc:  # registro ilegivel nunca derruba o verificar
+        return Checagem("aprovacao_juizes", False,
+                        f"registro ilegivel ({type(exc).__name__})", esperado)
+    return Checagem("aprovacao_juizes", ok, motivo, esperado)
+
+
 def _checar_gancho(pasta: str, texto: str) -> Checagem:
-    """Com `gancho_tela` no roteiro: evento Gancho no ASS comecando em 0 s."""
-    esperado = f"evento Gancho de 0s com {texto!r}"
+    """Sem titulo/gancho no ASS: o texto grande existe so na capa/frame 0.
+
+    O produtor antigo escrevia um Dialogue estilo "Gancho" de 0 s ate o fim da
+    cena 1. Qualquer evento com esse estilo, ou com o texto do gancho estatico
+    depois do frame 0, reprova. A legenda falada em karaoke continua permitida.
+    """
+    esperado = f"sem evento Gancho com {texto!r} no legendas.ass"
     ass = os.path.join(pasta, "legendas.ass")
     try:
         with open(ass, encoding="utf-8") as f:
@@ -352,19 +491,27 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
     norma = " ".join(texto.split()).lower()
     for linha in linhas:
         partes = linha.split(",", 4)
-        if (len(partes) == 5 and partes[0].startswith("Dialogue:")
-                and partes[3].strip() == "Gancho"):
-            try:
-                inicio, fim = _segundos_ass(partes[1]), _segundos_ass(partes[2])
-                ok = inicio == 0 and fim > inicio and \
-                    " ".join(partes[4].split()).lower() == norma and \
-                    not any(c in partes[4] for c in "{}\\")
-            except ValueError:
-                ok = False
-            return Checagem("gancho_tela", ok,
-                            f"Gancho {partes[1].strip()}-{partes[2].strip()}: {partes[4].strip()}",
+        if len(partes) != 5 or not partes[0].startswith("Dialogue:"):
+            continue
+        estilo = partes[3].strip()
+        if estilo == "Gancho":
+            return Checagem("gancho_tela", False,
+                            f"Gancho {partes[1].strip()}-{partes[2].strip()}: "
+                            f"{partes[4].strip()}", esperado)
+        # A fala pode coincidir com o titulo da capa: karaoke continua permitido.
+        if estilo == "TikTok" and re.search(r"\\[kK](?:[fo])?\d+", partes[4]):
+            continue
+        try:
+            fim = _segundos_ass(partes[2])
+        except ValueError:
+            continue
+        literal = re.sub(r"\{[^}]*\}", "", partes[4])
+        literal = re.sub(r"\\[Nnh]", " ", literal)
+        if fim > 0 and " ".join(literal.split()).lower() == norma:
+            return Checagem("gancho_tela", False,
+                            f"texto do gancho fora do frame 0: {partes[4].strip()}",
                             esperado)
-    return Checagem("gancho_tela", False, "sem evento Gancho no legendas.ass", esperado)
+    return Checagem("gancho_tela", True, "sem evento Gancho no legendas.ass", esperado)
 
 
 def _checar_legenda_sem_prompt(pasta: str, roteiro: dict) -> Checagem:
@@ -501,6 +648,7 @@ def _medir(pasta: str) -> dict:
             faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
             _checar_legendas(mp4, eventos),
             _checar_ass(pasta),
+            _checar_titulo_fora_do_frame0(pasta, mp4, fps, dur, roteiro),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
             faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2)
@@ -512,6 +660,10 @@ def _medir(pasta: str) -> dict:
     texto_gancho = str((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
     if texto_gancho:
         checagens.append(_checar_gancho(pasta, texto_gancho))
+    aprovacao = _checar_aprovacao_juizes(pasta, roteiro,
+                                        obrigatoria=bool(contrato.tomadas))
+    if aprovacao is not None:
+        checagens.append(aprovacao)
     from . import audiovisual
     politica_av = audiovisual.politica(manifesto, bool(contrato.tomadas))
     checks_av, detalhes_av = audiovisual.medir(pasta, roteiro, manifesto, eventos, politica_av)

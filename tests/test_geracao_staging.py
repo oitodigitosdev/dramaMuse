@@ -6,7 +6,14 @@ import json
 
 import pytest
 
-from dramamuse import minimax, musica, pipeline, render, tts
+from dramamuse import capa, minimax, musica, pipeline, render, tts
+
+
+def _queimar_falso(video_in, capa_jpg, video_out):
+    """Sem ffmpeg nos testes: copia o video e devolve o caminho."""
+    with open(video_out, "wb") as f:
+        f.write(open(video_in, "rb").read())
+    return video_out
 
 
 def _pasta_pronta(tmp_path, nome="tema"):
@@ -86,6 +93,7 @@ def _sem_dependencia_do_ambiente(monkeypatch):
     monkeypatch.setattr(minimax, "gerar_imagem", _imagem_falsa)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
     monkeypatch.setattr(render, "montar", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
 
 def test_episodio_pronto_e_o_verificado_ou_publicado(tmp_path):

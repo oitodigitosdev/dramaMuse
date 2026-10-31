@@ -7,8 +7,15 @@ import sys
 
 import pytest
 
-from dramamuse import pipeline, render, tts, tts_gemini
+from dramamuse import capa, pipeline, render, tts, tts_gemini
 from dramamuse.verificar import verificar
+
+
+def _queimar_falso(video_in, capa_jpg, video_out):
+    """Render falso dos testes: copia o mp4 sem chamar ffmpeg."""
+    with open(video_out, "wb") as f:
+        f.write(open(video_in, "rb").read())
+    return video_out
 
 
 def _checar_tomadas(tomadas):
@@ -97,6 +104,9 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
         # O roteiro modelo do dry-run (llm.py) nao segue as regras de abertura:
         # o --verificar mede e reprova, e isso e esperado fora de producao.
         "abertura",
+        # Dry-run nao tem registro dos juizes cegos nem o gancho no frame 0:
+        # as duas travas novas medem e reprovam, como esperado fora de producao.
+        "aprovacao_juizes", "titulo_fora_do_frame0",
     }
     assert set(falhas) <= permitidas, falhas
     assert manifesto["provedor_tts"] == "dry"
@@ -307,6 +317,7 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None:
                         (open(saida, "wb").close(), saida)[1])
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
     res = pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
@@ -439,6 +450,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=70.0):
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None:
                         (open(saida, "wb").close(), saida)[1])
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
     return eventos
 
 
@@ -500,8 +512,9 @@ def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(monkeypatch, tmp_path, t
         "texto": "NEVER TAKE A TAPE",
         "imagem_frame0": "fog over the river road, take one, scene 0"}
     ass = open(os.path.join(res["pasta"], "legendas.ass"), encoding="utf-8").read()
-    assert ",Gancho,NEVER TAKE A TAPE" in ass
-    assert "Dialogue: 1,0:00:00.00," in ass
+    assert "Gancho" not in ass
+    assert "Dialogue: 1,0:00:00.00," not in ass
+    assert os.path.isfile(os.path.join(res["pasta"], "capa.jpg"))
 
 
 def test_normalizar_gancho_tela_string_usa_a_1a_imagem_da_cena_1():

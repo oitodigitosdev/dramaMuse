@@ -99,6 +99,17 @@ def test_titulo_impossivel_recusa():
         capa.layout_titulo("Supercalifragilisticexpialidociousssssssssss")
 
 
+def test_capa_do_gancho_mantem_o_titulo(tmp_path):
+    caminho = capa.capa_do_gancho(str(tmp_path / "capa.jpg"), "IT SPELLED THE NAME")
+    with Image.open(caminho) as im:
+        assert im.format == "JPEG" and im.size == (1080, 1920)
+        rgb = im.convert("RGB")
+        # texto creme grande na faixa do titulo (a capa continua com o gancho)
+        claros = sum(1 for y in range(1050, 1480, 4) for x in range(130, 950, 4)
+                     if min(rgb.getpixel((x, y))) > 200)
+    assert claros > 50
+
+
 def test_offset_da_capa_so_vale_para_o_mesmo_video(tmp_path):
     (tmp_path / "capa.json").write_text(json.dumps({"offset_ms": 77250, "short_sha256": "abc"}))
     assert capa.offset_da_capa(str(tmp_path), "abc") == 77250

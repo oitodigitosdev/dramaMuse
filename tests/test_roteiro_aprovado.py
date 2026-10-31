@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from dramamuse import imagens, llm, minimax, musica, pipeline, render, tts
+from dramamuse import capa, imagens, llm, minimax, musica, pipeline, render, tts
 from dramamuse.contrato import EN_FOLCLORE, PT_40S
 from dramamuse.temporada import (
     Recusa,
@@ -270,6 +270,10 @@ class _Gastos:
         monkeypatch.setattr(render, "montar_tomadas",
                             lambda pasta, tomadas, audio, ass, saida, bgm=None:
                             (open(saida, "wb").close(), saida)[1])
+        monkeypatch.setattr(capa, "queimar_no_frame0",
+                            lambda video_in, capa_jpg, video_out:
+                            (open(video_out, "wb").write(open(video_in, "rb").read()),
+                             video_out)[1])
 
 
 def test_aprovado_que_nao_cabe_para_antes_de_llm_jev_tts_e_imagem(tmp_path, monkeypatch):
@@ -442,9 +446,22 @@ def test_texto_na_tela_de_secao_de_registro_nao_conta():
     assert a.texto_tela is None and a.imagem_frame0 is None
 
 
-def test_gancho_vai_para_o_ass_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
+def test_gancho_vai_para_a_capa_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
     g = _Gastos(monkeypatch, duracao=85.0,
                 respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    queimas = []
+    queimar = capa.queimar_no_frame0
+
+    def registrar_queima(video_in, capa_jpg, video_out):
+        queimas.append((video_in, capa_jpg, video_out))
+        return queimar(video_in, capa_jpg, video_out)
+
+    def cartela_proibida(*args, **kwargs):
+        pytest.fail("o pipeline nao deve acrescentar cartela final")
+
+    monkeypatch.setattr(capa, "queimar_no_frame0", registrar_queima)
+    monkeypatch.setattr(capa, "cartela_final", cartela_proibida)
+    monkeypatch.setenv("DRAMAMUSE_CAPA", "1")
     pasta = _temporada(tmp_path, _md_gancho())
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
@@ -452,17 +469,20 @@ def test_gancho_vai_para_o_ass_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
 
     assert g.tts == [E13_GANCHO_A]
     assert g.img[0] == _com_paleta(FRAME0)  # imagem-01 = 1a imagem da cena 1 = frame 0
-    assert g.img[1] == _com_paleta("night ferry queue, shot b 0")  # a 2a imagem da cena 1 nao muda
+    # a 2a imagem da cena 1 nao muda; a ordem das imagens em paralelo pode variar
+    assert _com_paleta("night ferry queue, shot b 0") in g.img[1:]
     roteiro = json.load(open(f"{res['pasta']}/roteiro.json", encoding="utf-8"))
     assert roteiro["gancho_tela"] == {"texto": TEXTO_TELA, "imagem_frame0": FRAME0}
     assert roteiro["cenas"][0]["imagens"][0]["descricao"] == FRAME0
     manifesto = json.load(open(f"{res['pasta']}/manifesto.json", encoding="utf-8"))
     assert manifesto["tomadas"][0]["imagem"] == "imagem-01.png"
+    assert len(queimas) == 1  # render final de producao, sem depender do CLI
+    assert queimas[0][0].endswith("/short.mp4")
+    assert queimas[0][1].endswith("/capa.jpg")
+    assert "cartela_final_s" not in manifesto
     ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
-    fim1 = 85.0 / 7
-    linha = [l for l in ass.splitlines() if ",Gancho," in l and l.startswith("Dialogue")]
-    assert linha == [f"Dialogue: 1,0:00:00.00,0:00:{int(fim1 * 100) / 100:05.2f},Gancho,{TEXTO_TELA}"]
-    assert "Style: Gancho," in ass
+    assert "Gancho" not in ass  # o titulo nao entra na cena 1
+    assert open(f"{res['pasta']}/capa.jpg", "rb").read(2) == b"\xff\xd8"  # capa JPEG com titulo
 
 
 def test_sem_gancho_no_arquivo_o_ass_e_o_de_antes(tmp_path, monkeypatch):
@@ -481,7 +501,7 @@ def test_sem_gancho_no_arquivo_o_ass_e_o_de_antes(tmp_path, monkeypatch):
     assert "Gancho" not in ass
 
 
-def test_dry_run_com_gancho_poe_o_evento_e_o_prompt(tmp_path, monkeypatch):
+def test_dry_run_com_gancho_poe_o_texto_so_na_capa(tmp_path, monkeypatch):
     g = _Gastos(monkeypatch)
     pasta = _temporada(tmp_path, _md_gancho())
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
@@ -489,7 +509,8 @@ def test_dry_run_com_gancho_poe_o_evento_e_o_prompt(tmp_path, monkeypatch):
     res = pipeline.rodar_tema(prep.tema, str(tmp_path / "out"), dry_run=True, prep=prep)
     assert g.img[0] == _com_paleta(FRAME0)
     ass = open(f"{res['pasta']}/legendas.ass", encoding="utf-8").read()
-    assert f",Gancho,{TEXTO_TELA}" in ass and "Dialogue: 1,0:00:00.00," in ass
+    assert "Gancho" not in ass
+    assert open(f"{res['pasta']}/capa.jpg", "rb").read(2) == b"\xff\xd8"
 
 
 import pytest

@@ -13,10 +13,9 @@ roteiro ja aprovado e gera plano de imagens + capa local: `buscar_e_planejar`.
 Sem LLM de rede nesse passo.
 
 Regras duras desta fabrica:
-- E11-E15 estao no ar: conjunto congelado. Nao escreve, nao regera, nao republica.
-- E16 esta liberado: a fabrica escreve quando o lote pede `de=16`. O lote padrao
-  e `buscar_e_planejar` continuam a partir do E17 (`PRIMEIRO_N`), entao o E16 so
-  entra com o numero explicito.
+- E11-E16 estao no ar: conjunto congelado (`congelados.CONGELADOS`). Nao
+  escreve, nao regera, nao republica. O lote padrao e `buscar_e_planejar`
+  continuam a partir do E17 (`PRIMEIRO_N`).
 - Qualquer id com classe `no_ar` ou `agendado` tambem e recusado.
 - Reescrita limitada: 3 tentativas por episodio (2 reescritas locais, sem rede);
   na 3a falha o episodio NAO avanca, o alerta `alerta_slack` e gravado e o
@@ -38,11 +37,11 @@ import json
 import os
 import re
 
-from . import alerta_slack, capa, juizes, originalidade, seriado, temporada
+from . import (alerta_slack, capa, congelados, juizes, originalidade, seriado,
+               temporada)
 
 PRIMEIRO_N = 17
-CONGELADOS = tuple(f"s01e{n:02d}" for n in range(11, 16))
-# Vazio de proposito: o E16 saiu do "decidir" e a fabrica o escreve com `de=16`.
+# Vazio de proposito: nenhum episodio em "decidir" nesta leva.
 CONGELADO_DECIDIR = ()
 CLASSES_TERMINAIS = ("no_ar", "agendado")
 
@@ -370,8 +369,8 @@ def _aplicar_juizes_llm(roteiro: dict, ficha: dict,
 
 def _motivo_recusa(episodio_id: str, classes: dict[str, str] | None = None) -> str | None:
     """Motivo para a fabrica NAO tocar no episodio, ou None."""
-    if episodio_id in CONGELADOS:
-        return (f"{episodio_id} esta congelado (E11-E15 no ar): a fabrica nao "
+    if congelados.eh_congelado(episodio_id):
+        return (f"{episodio_id} esta congelado (E11-E16 no ar): a fabrica nao "
                 "escreve, nao regera e nao republica")
     if episodio_id in CONGELADO_DECIDIR:
         return (f"{episodio_id} esta congelado_decidir: o Jarvis marcou decidir; "
@@ -588,9 +587,8 @@ def buscar_e_planejar(pasta_temporada: str, destino: str,
     """Le o roteiro ja aprovado pelos gates e gera plano de imagens + capa local.
 
     Nao chama LLM, gerador de imagem, Cloudinary nem Buffer; nao cria
-    `publicacao.json`. Recusa E11-E15 (no ar) e classe no_ar/agendado. Sem
-    `episodio_id`, escolhe o menor n>=17 (`PRIMEIRO_N`), entao o E16 so entra
-    quando pedido pelo id.
+    `publicacao.json`. Recusa E11-E16 (no ar) e classe no_ar/agendado. Sem
+    `episodio_id`, escolhe o menor n>=17 (`PRIMEIRO_N`).
     """
     _checar_destino(destino)
     classes = _classes_da_temporada(pasta_temporada)
