@@ -393,6 +393,25 @@ def test_ass_com_gancho_depois_do_frame0_reprova(tmp_path):
     assert "comeca em 1.00s" in check.valor
 
 
+def test_ocr_consegue_extrair_o_ultimo_frame_real(tmp_path, monkeypatch):
+    mp4 = str(tmp_path / "curto.mp4")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=black:s=108x192:r=30:d=1", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", mp4], check=True)
+    (tmp_path / "legendas.ass").write_text("", encoding="utf-8")
+    quadros = []
+
+    def medir(_mp4, tempo, *_):
+        quadros.append(audiovisual._quadro(_mp4, tempo))
+        return {"texto_presente": False}
+
+    monkeypatch.setattr(audiovisual, "_texto", medir)
+    check = _checar_titulo_fora_do_frame0(
+        str(tmp_path), mp4, 30, 1, {"titulo": "TITULO AUSENTE"})
+    assert check.ok, check.valor
+    assert len(quadros) == 3  # frame seguinte, 0,5 s e ultimo frame
+
+
 def test_ass_com_gancho_que_dura_alem_do_frame0_reprova(tmp_path):
     (tmp_path / "legendas.ass").write_text(
         "Dialogue: 1,0:00:00.00,0:00:02.00,Gancho,HOOK\n", encoding="utf-8")
