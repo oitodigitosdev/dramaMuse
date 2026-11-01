@@ -26,7 +26,7 @@ This directory is the maintained source for verifying the operator-facing behavi
 - Season proof includes `selector` (the app's JSON) and `fixture_unchanged`.
 - mp4 proof includes the ffprobe block and, when the episode folder is complete, the `dramamuse --verificar` stdout plus the focused checks `audio_hz`, `faststart`, `codecs`, and `trilha`.
 - Publish proof includes `files_changed: false`, the `would_skip` list, and `schedule.all_1800_brt`/`schedule.same_instant` true. A dry-run that writes `publicacao.json` is a failure.
-- Record the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`) on the artifact.
+- Report the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`, `fabrica-temporada`, `amostra-frame0`, `calibrar-juizes`) on the artifact.
 - Report an unreachable path with the command you ran and the unmet precondition. Do not mark a skipped entry point verified via a different path.
 
 ## Feature entry contract
@@ -45,4 +45,7 @@ Keep implementation essays out of the map. Name only operator paths, flags, requ
 - [Selecionar episódio da temporada](./selecionar-episodio.md) covers the read-only season selector, the minimal fixture, and the refusal to generate or publish.
 - [Verificar o mp4](./verificar-mp4.md) covers 48 kHz AAC, faststart, and the silence gate on an existing episode.
 - [Publicar (dry-run)](./publicar-dry-run.md) covers the publish path as a dry-run that must skip Buffer, Cloudinary, and `publicacao.json`.
-- [Gerar lote em dry-run](./lote-dry-run.md) covers the offline placeholder batch and why it is not a publishable episode.
+- [Gerar capítulo em dry-run](./lote-dry-run.md) covers the offline placeholder chapter and why it is not a publishable episode.
+- [Escrever a temporada (dry-run)](./fabrica-temporada.md) covers the local script batch, its gate table and the chain that starts at E17.
+- [Amostrar a capa no frame 0](./amostra-frame0.md) covers the one-second title-card clip and the burnt frame 0.
+- [Calibrar juízes contra métricas reais](./calibrar-juizes.md) covers the shadow report that compares judge scores with retention and views.

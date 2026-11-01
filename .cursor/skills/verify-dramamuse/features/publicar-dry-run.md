@@ -12,10 +12,10 @@ Publicar posts one verified `short.mp4` per profile channel on Buffer after a Cl
 
 ## How to get to it (user POV)
 
-- Run `.venv/bin/dramamuse --temas temas.txt --out out --limite 1 --publicar` to verify then post. This spends Cloudinary and Buffer. Do not run it for verification.
+- Run `.venv/bin/dramamuse --publicar --episodio <pasta>` to post an already generated and verified folder. This spends Cloudinary and Buffer. Do not run it for verification.
 - Add `--agendar <ISO-8601>` to schedule, or `--rascunho` to save a Buffer draft. A draft is still a post. Do not run it.
 - Add `--canais youtube,instagram,tiktok` only as a subset of the active profile. The real command still posts.
-- Add `--video-url <url>` only when the mp4 is already public. The real command still calls Buffer and skips only the Cloudinary upload.
+- Add `--video-url <url>` and the app refuses with `external video URL cannot prove approved immutable media identity`: an external URL cannot carry the verified bytes.
 - Run `.cursor/skills/verify-dramamuse/control-dramamuse publish-plan --dry-run --pasta <episodio>` to see the skip list. This is the only entry point the harness may drive.
 
 ## Driving it with control-dramamuse
@@ -35,8 +35,8 @@ Preconditions:
 
 ## Gotchas
 
-- `dramamuse --dry-run --publicar` still calls `publicar_episodio` after the placeholder render. The pipeline dry-run does not cover publish. The harness never adds `--publicar`.
-- `--rascunho` and `--video-url` are real Buffer traffic on the app CLI. They are not safe aliases for this feature.
+- `--publicar` never generates: it publishes only the folder named by `--episodio` and refuses without it (`recuso publicar sem --episodio. Gerar (--temas) e publicar sao comandos separados.`). `--dry-run` on the CLI does not cover publish. The harness never adds `--publicar`.
+- `--rascunho` is real Buffer traffic on the app CLI; `--video-url` is refused outright. Neither is a safe alias for this feature.
 - The app refuses to post without `verificacao.json` whose `ok` is true and whose `short_sha256` matches the current `short.mp4`, and without `DRAMAMUSE_PERFIL` matching that profile. Seeing those gates in `would_require_before_any_post` is not the same as having posted.
 - A second post of the same sha is deduped from `publicacao.json` by the real publisher. The dry-run must not create that file, or the next real run would trust a harness artifact.
 - Do not point `--pasta` at a production `out/<slug>`. The hash walk reads every file in the folder.

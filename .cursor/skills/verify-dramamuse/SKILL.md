@@ -38,9 +38,12 @@ Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"net
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
 - Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. It uses `temporada.relatorio`: exactly one `proximo`, predecessor `feito`, `em_andamento`, or `no_ar`, and `pode_gerar` (never `s01e11`). Exit 1 on refusal, including ambiguity, negation, gap or two next episodes. JSON on stdout. This path does not call `preparar_geracao` or `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it. `--verificacao` (refused together with `--gerar`) is the maintenance check: a season with no file saying `proximo` is legitimate, returning `ok` true, `pode_gerar` false, `estado` `sem_proximo`, `erro` null, the full `mapa`, `fonte` `cerebro`, and the selector's report on the committed synthetic fixture `tests/fixtures/s01-teste` under `fixture` (path overridable with `DRAMAMUSE_S01_FIXTURE`); a missing season or one with no `sNNeNN.md` falls back to that fixture with `fonte` `fixture`; every real refusal still exits 1. Without the flag the output is unchanged.
-- Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode. Do not use it to prove the selector.
+- Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode of the next season chapter, from the repo root (an empty cwd breaks the soundtrack path). Do not use it to prove the selector.
 - Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It rewrites `<pasta>/verificacao.json` and `<pasta>/prova.jpg`.
-- Publish (do not run): `.venv/bin/dramamuse --publicar` calls Buffer after `--verificar`. `--dry-run --publicar` still publishes. `--rascunho` is still a Buffer write. The harness never passes those flags.
+- Write the script batch before any render: `.venv/bin/dramamuse --escrever-temporada --dry-run --de 17 --ate N --saida <dir>`. Deterministic local writer plus gates; no LLM, image or publication, and it refuses without `--dry-run`.
+- Preview the title card: `.venv/bin/dramamuse --amostra-frame0 <dir>` writes a one-second clip with the card burnt into frame 0, plus `capa.jpg` and `frame0.png`.
+- Read the judge/audience calibration offline: `.venv/bin/dramamuse --calibrar-juizes --calibracao-notas <arq> --calibracao-metricas <arq> --calibracao-saida <dir>`. Without a metrics file it calls YouTube Analytics; always pass one in a verification run.
+- Publish (do not run): `.venv/bin/dramamuse --publicar --episodio <pasta>` calls Buffer after the folder's own verification. It never generates, and it refuses without `--episodio`. `--rascunho` is still a Buffer write and `--video-url` is refused. The harness never passes those flags.
 
 Harness commands (repo root, JSON on stdout):
 
@@ -65,7 +68,7 @@ Harness commands (repo root, JSON on stdout):
 
 `publish-plan` imports `dramamuse.publicar` to read `API_BUFFER` and the createPost mutation text and to build the `schedule` block offline: `proximo_horario_padrao()` plus `montar_input()` for youtube, tiktok, and instagram (placeholder metadata), so every service shows `mode` `customScheduled` at the same 18:00 BRT `dueAt`. `--agora <ISO 8601 with offset>` freezes the clock for a deterministic run. It does not call `publicar_episodio`, `subir_video`, `criar_post`, `organizacao`, or `listar_canais`.
 
-Stable handles are CLI flags and JSON keys, not screen coordinates: `--verificar`, `--pasta`, `pode_gerar`, `id`, `publicou`, `audio_hz`, `faststart`, `trilha`.
+Stable handles are CLI flags and JSON keys, not screen coordinates: `--verificar`, `--pasta`, `--episodio`, `--escrever-temporada`, `pode_gerar`, `id`, `publicou`, `audio_hz`, `faststart`, `trilha`.
 
 ## Evidence
 
