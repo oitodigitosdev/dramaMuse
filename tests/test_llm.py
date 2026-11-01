@@ -175,9 +175,12 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "1234")
     cc = "https://api.commandcode.ai/provider/v1"
     oc = "https://opencode.ai/inference/go/openai/v1"
+    zen = "https://opencode.ai/zen/v1"
     modelos = [
         ("xai", "https://api.x.ai/v1", "grok-4.7", "high", "xai-fake"),
         ("xai", "https://api.x.ai/v1", "grok-4.6", "high", "xai-fake"),
+        ("opencode-free", zen, "deepseek-v4.1-flash-free", "high", "oc-fake"),
+        ("opencode-free", zen, "glm-5.3-flash-free", "high", "oc-fake"),
         ("opencode-go", oc, "kimi-k3.1-pro", "high", "oc-fake"),
         ("commandcode", cc, "moonshotai/Kimi-K3.1-Pro", "high", "cc-fake"),
         ("opencode-go", oc, "glm-5.3", "high", "oc-fake"),
@@ -187,7 +190,8 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_
     ]
     esperado = [llm.ConfigLLM(base, model, chave, effort or padrao, 1234, nome)
                 for nome, base, model, padrao, chave in modelos
-                if (nome == "commandcode" and com_cc) or (nome == "opencode-go" and com_oc)
+                if (nome == "commandcode" and com_cc)
+                or (nome in ("opencode-go", "opencode-free") and com_oc)
                 or (nome == "xai" and com_xai)]
     assert llm._cadeia_llm() == esperado
 

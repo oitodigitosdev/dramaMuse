@@ -1,7 +1,8 @@
-"""Roteiro e cenas via assinaturas xAI, Command Code e OpenCode Go.
+"""Roteiro e cenas via assinaturas xAI, models gratuitos e Go do OpenCode, e Command Code.
 
-A cadeia intercala Grok, Kimi, GLM e DeepSeek, incluindo apenas os provedores com
-credencial. Cada modelo tem seu effort padrao; DRAMAMUSE_LLM_EFFORT sobrescreve
+A cadeia intercala Grok, os models gratuitos do OpenCode Zen (usados enquanto a
+assinatura Go nao esta ativa), Kimi, GLM e DeepSeek, incluindo apenas os provedores
+com credencial. Cada modelo tem seu effort padrao; DRAMAMUSE_LLM_EFFORT sobrescreve
 esse valor em toda a cadeia. DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona
 uma configuracao unica, com credencial escolhida pela URL do provider.
 
@@ -76,11 +77,19 @@ OC_GO_MODEL = "kimi-k3.1-pro"
 OC_GO_FALLBACK_MODEL = "glm-5.3"
 OC_GO_FAST_MODEL = "deepseek-v4.1-flash"
 PROVEDOR_OC_GO = "opencode-go"
+# Models gratuitos do OpenCode Zen: mesma chave do Go, sem exigir a assinatura.
+# Entram logo depois da xAI para o roteiro continuar saindo quando o Go nao esta ativo.
+OC_ZEN_BASE = "https://opencode.ai/zen/v1"
+OC_ZEN_MODEL = "deepseek-v4.1-flash-free"
+OC_ZEN_FALLBACK_MODEL = "glm-5.3-flash-free"
+PROVEDOR_OC_ZEN = "opencode-free"
 PROVEDOR_COMMANDCODE = "commandcode"
 PROVEDOR_OVERRIDE = "override"
 CADEIA_ASSINATURAS = (
     (PROVEDOR_XAI, XAI_BASE, XAI_MODEL, "high"),
     (PROVEDOR_XAI, XAI_BASE, XAI_FALLBACK_MODEL, "high"),
+    (PROVEDOR_OC_ZEN, OC_ZEN_BASE, OC_ZEN_MODEL, "high"),
+    (PROVEDOR_OC_ZEN, OC_ZEN_BASE, OC_ZEN_FALLBACK_MODEL, "high"),
     (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_MODEL, "high"),
     (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, "moonshotai/Kimi-K3.1-Pro", "high"),
     (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_FALLBACK_MODEL, "high"),
@@ -674,7 +683,7 @@ def _cadeia_llm() -> list[ConfigLLM]:
                           model=model_env or PADRAO_MODEL, chave=chave,
                           effort=effort, max_tokens=max_tokens, nome=PROVEDOR_OVERRIDE)]
     chaves = {PROVEDOR_XAI: chave_xai, PROVEDOR_COMMANDCODE: chave_cc,
-              PROVEDOR_OC_GO: chave_oc}
+              PROVEDOR_OC_GO: chave_oc, PROVEDOR_OC_ZEN: chave_oc}
     return [ConfigLLM(base=base, model=model, chave=chaves[nome],
                       effort=effort_env or padrao, max_tokens=max_tokens, nome=nome)
             for nome, base, model, padrao in CADEIA_ASSINATURAS if chaves[nome]]
