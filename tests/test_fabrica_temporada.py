@@ -115,6 +115,20 @@ def test_loop_com_substantivo_ausente_numa_das_pontas_reprova():
     assert any("nao fecha o replay" in p for p in rel["problemas"])
 
 
+def test_loop_com_barra_aceita_cada_lado_na_sua_ponta():
+    rel = juizes.julgar_episodio(roteiro_valido(
+        loop_fim_inicio="the vine / the song waits"))
+    assert not any("loop_fim_inicio" in p for p in rel["problemas"]), rel["problemas"]
+
+
+def test_loop_com_barra_reprova_abertura_que_nao_esta_na_primeira_frase():
+    rel = juizes.julgar_episodio(roteiro_valido(
+        loop_fim_inicio="the lantern / the song waits"))
+    problema = next(p for p in rel["problemas"] if "nao fecha o replay" in p)
+    assert "lantern" in problema
+    assert "falta na ultima frase: nada" in problema
+
+
 def test_juiz_reprova_palavras_fora_da_faixa_do_contrato():
     curto = roteiro_valido()
     curto["cenas"] = curto["cenas"][:2]
