@@ -1,6 +1,6 @@
 ---
 name: verify-dramamuse
-description: "Drive dramaMuse, the local Python CLI that renders a 9:16 short and can verify or publish it. Use to install the checkout, select the next season episode in dry-run, ffprobe/verificar an existing mp4, or show what publish would skip without calling Buffer."
+description: "Drive dramaMuse, the local Python CLI that renders a 9:16 short and can verify or publish it. Use to install the checkout, select the next season episode in dry-run, write the season's script batch offline, sample the frame-0 cover, ffprobe/verificar an existing mp4, or show what publish would skip without calling Buffer."
 ---
 
 # Verify dramaMuse
@@ -9,7 +9,7 @@ dramaMuse is a short-lived Python CLI (`dramamuse`, package `src/dramamuse`). Th
 
 The harness is `control-dramamuse` in this directory. It strips paid-API environment variables in-process, blocks TCP `connect` on doctor/season/publish-plan/verificar's in-process work, and has no `--publicar` path that reaches Buffer.
 
-Two runs can proceed side by side only when each uses its own `--run-id` (scratch `/tmp/dramamuse-verify-<run-id>`) and its own episode folder. `dramamuse --verificar` writes `verificacao.json` and `prova.jpg` into the episode folder, so two verifies of the same folder race. The season selector only reads markdown; still run it on a scratch copy, not on the real segundo-cerebro season (`DRAMAMUSE_TEMPORADA`, default `/root/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/s01`).
+Two runs can proceed side by side only when each uses its own `--run-id` (scratch `/tmp/dramamuse-verify-<run-id>`) and its own episode folder. `dramamuse --verificar` snapshots the episode into a bundle and writes `verificacao.json`, `.verificacao-attempt.json`, and `prova.jpg` into the episode folder (plus `alertas/<UTC>-verificacao.json` when it rejects), so two verifies of the same folder race. The season selector only reads markdown; still run it on a scratch copy, not on the real segundo-cerebro season (`DRAMAMUSE_TEMPORADA`, default `/root/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/s01`).
 
 ## Launch
 
@@ -31,16 +31,17 @@ Run this first whenever a drive looks wrong. It is read-only: it does not write 
 .cursor/skills/verify-dramamuse/control-dramamuse doctor
 ```
 
-Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"network": false`, and absolute paths for `ffprobe` and `ffmpeg`. `modules` must include `dramamuse`, `dramamuse.cli`, `dramamuse.temporada`, `dramamuse.verificar`, and `dramamuse.publicar`. `sha` is `git rev-parse HEAD` of this checkout. A missing import or a missing `ffprobe`/`ffmpeg` exits 1 with `"error"` set; a failed import also sets `"importable": false`. Do not drive a checkout whose doctor failed.
+Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"network": false`, and absolute paths for `ffprobe` and `ffmpeg`. `modules` must include `dramamuse`, `dramamuse.cli`, `dramamuse.temporada`, `dramamuse.verificar`, `dramamuse.publicar`, and `dramamuse.contrato`. `sha` is `git rev-parse HEAD` of this checkout. A missing import or a missing `ffprobe`/`ffmpeg` exits 1 with `"error"` set; a failed import also sets `"importable": false`. Do not drive a checkout whose doctor failed.
 
 ## Drive
 
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
 - Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. It uses `temporada.relatorio`: exactly one `proximo`, predecessor `feito`, `em_andamento`, or `no_ar`, and `pode_gerar` (never `s01e11`). Exit 1 on refusal, including ambiguity, negation, gap or two next episodes. JSON on stdout. This path does not call `preparar_geracao` or `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it. `--verificacao` (refused together with `--gerar`) is the maintenance check: a season with no file saying `proximo` is legitimate, returning `ok` true, `pode_gerar` false, `estado` `sem_proximo`, `erro` null, the full `mapa`, `fonte` `cerebro`, and the selector's report on the committed synthetic fixture `tests/fixtures/s01-teste` under `fixture` (path overridable with `DRAMAMUSE_S01_FIXTURE`); a missing season or one with no `sNNeNN.md` falls back to that fixture with `fonte` `fixture`; every real refusal still exits 1. Without the flag the output is unchanged.
-- Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode. Do not use it to prove the selector.
-- Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It rewrites `<pasta>/verificacao.json` and `<pasta>/prova.jpg`.
-- Publish (do not run): `.venv/bin/dramamuse --publicar` calls Buffer after `--verificar`. `--dry-run --publicar` still publishes. `--rascunho` is still a Buffer write. The harness never passes those flags.
+- Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode. Do not use it to prove the selector. Generation reads the season (`DRAMAMUSE_TEMPORADA`) and never the theme queue: the CLI answers `forma legada removida: a fila temas.txt acabou` for `--abastecer-temas` and for `DRAMAMUSE_PERFIL=pt_40s`, so `--temas` and `--limite` are inert.
+- Season script batch, offline: `.venv/bin/dramamuse --escrever-temporada --dry-run --de <n> --ate <n> --saida <dir>` writes `roteiros/s01eNN.{json,md}`, `notas-gates.md`, and `arco.md`, and prints `episodios ok: N/M`; without `--dry-run` it exits with `FABRICA_SEM_REDE`. `--amostra-frame0 <dir>` renders a 1 s cover sample into `amostra.mp4`, `capa.jpg`, and `frame0.png`.
+- Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It measures the folder through an artifact bundle and writes `.verificacao-attempt.json` and `verificacao.json` (schema 2, `policy`, `state`, `attempt`, `inventory`, `motivos`), plus `prova.jpg`; on rejection it also writes `alertas/<UTC>-verificacao.json`. A complete episode runs ~24 checks, not only codec/faststart/silence.
+- Publish (do not run): `.venv/bin/dramamuse --publicar --episodio <pasta>` publishes an already verified folder and never generates — without `--episodio` it exits 1 with `recuso publicar sem --episodio`. `--dry-run --publicar` still publishes (measured 2026-11-01: it stopped only at the Buffer token gate). `--video-url` is refused (`external video URL cannot prove approved immutable media identity`). `--rascunho` is still a Buffer write. The harness never passes those flags.
 
 Harness commands (repo root, JSON on stdout):
 
@@ -61,7 +62,7 @@ Harness commands (repo root, JSON on stdout):
 
 `--scaffold minimal` creates explicitly synthetic verification inputs: `s01e11.md` status `em andamento. Na fila. Nao gerar de novo.` and `s01e12.md` status `proximo. Rascunho.`. These are not current states of real E11/E12. Pass `--pasta` only for an existing safe fixture with no secrets. The harness copies it under `/tmp/dramamuse-verify-<run-id>/`; it does not modify the source.
 
-`verificar` always runs `ffprobe`, the faststart atom check (`moov` before `mdat`), and `ffmpeg silencedetect=n=-45dB:d=0.25`. It runs `python -m dramamuse.cli --verificar <pasta>` only when that folder already contains `roteiro.json` and the same `short.mp4`. It does not render a new episode. `dramamuse_verificar.motivos` is rebuilt from the failed `checagens` in `verificacao.json` (the app does not write `motivos` to that file), one `nome: valor (esperado ...)` string each.
+`verificar` always runs `ffprobe`, the faststart atom check (`moov` before `mdat`), and `ffmpeg silencedetect=n=-45dB:d=0.25`. It runs `python -m dramamuse.cli --verificar <pasta>` only when that folder already contains `roteiro.json` and the same `short.mp4`. It does not render a new episode. `dramamuse_verificar.motivos` is `motivos` from `verificacao.json` when the app wrote that key, else rebuilt from the failed `checagens` as `nome: valor (esperado ...)`; the rebuilt form drops the `nao medido; ` prefix the app adds to undriven checks. `dramamuse_verificar.files_added` names the files the app created or replaced in the folder.
 
 `publish-plan` imports `dramamuse.publicar` to read `API_BUFFER` and the createPost mutation text and to build the `schedule` block offline: `proximo_horario_padrao()` plus `montar_input()` for youtube, tiktok, and instagram (placeholder metadata), so every service shows `mode` `customScheduled` at the same 18:00 BRT `dueAt`. `--agora <ISO 8601 with offset>` freezes the clock for a deterministic run. It does not call `publicar_episodio`, `subir_video`, `criar_post`, `organizacao`, or `listar_canais`.
 

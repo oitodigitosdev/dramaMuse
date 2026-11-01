@@ -26,7 +26,7 @@ This directory is the maintained source for verifying the operator-facing behavi
 - Season proof includes `selector` (the app's JSON) and `fixture_unchanged`.
 - mp4 proof includes the ffprobe block and, when the episode folder is complete, the `dramamuse --verificar` stdout plus the focused checks `audio_hz`, `faststart`, `codecs`, and `trilha`.
 - Publish proof includes `files_changed: false`, the `would_skip` list, and `schedule.all_1800_brt`/`schedule.same_instant` true. A dry-run that writes `publicacao.json` is a failure.
-- Record the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`) on the artifact.
+- Record the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`, `gerar-roteiros-dry-run`, `amostra-frame0`) on the artifact.
 - Report an unreachable path with the command you ran and the unmet precondition. Do not mark a skipped entry point verified via a different path.
 
 ## Feature entry contract
@@ -43,6 +43,8 @@ Keep implementation essays out of the map. Name only operator paths, flags, requ
 ## Features
 
 - [Selecionar episódio da temporada](./selecionar-episodio.md) covers the read-only season selector, the minimal fixture, and the refusal to generate or publish.
-- [Verificar o mp4](./verificar-mp4.md) covers 48 kHz AAC, faststart, and the silence gate on an existing episode.
+- [Verificar o mp4](./verificar-mp4.md) covers 48 kHz AAC, faststart, the silence gate, and the rest of the complete-episode checks on an existing episode.
 - [Publicar (dry-run)](./publicar-dry-run.md) covers the publish path as a dry-run that must skip Buffer, Cloudinary, and `publicacao.json`.
-- [Gerar lote em dry-run](./lote-dry-run.md) covers the offline placeholder batch and why it is not a publishable episode.
+- [Gerar episódio em dry-run](./lote-dry-run.md) covers the offline placeholder episode of the season and why it is not a publishable episode.
+- [Gerar o lote de roteiros da temporada](./gerar-roteiros-dry-run.md) covers `--escrever-temporada --dry-run`: scripts, gate columns, and the arc report, with no model call.
+- [Amostrar o frame 0 com a capa](./amostra-frame0.md) covers `--amostra-frame0`: the one-second clip, the cover, and the extracted frame.
