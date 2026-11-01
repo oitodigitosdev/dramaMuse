@@ -72,6 +72,18 @@ do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena com a fala)
 `--publicar` roda a verificação antes e o Buffer só recebe o `short.mp4` exato
 que passou (sha256 no `verificacao.json`).
 
+Quando a pasta tem id `s01eNN`, o `--verificar` também reprova sem o registro
+dos 3 juízes cegos de modelos distintos (`juizes-s01.md` ou
+`juizes/<ep>.json`, média ≥ 8,5 e 0 contradição de cânone) e sem o título/capa
+só no frame 0 (eventos do ASS e OCR do texto depois do frame 0). O OCR é
+amostral: frame seguinte, 0,5 s, 1,5 s, 3 s, a cada 2 s e último frame; não
+prova ausência em todos os quadros. O
+molde dos concorrentes usado para escrever a temporada é conferido por
+`dramamuse --conferir-molde <arquivo>`: sem a transcrição de cada vídeo baixado,
+recusa. Para gerar o arquivo validado, acrescente `--saida <destino.md>`;
+a recusa preserva qualquer molde anterior. Os links precisam resolver no destino
+(use `--raiz-transcricoes` quando a pasta mudar).
+
 ## Trilha de fundo
 
 O Pixabay não tem API pública de música (só imagens/vídeo), então nenhuma

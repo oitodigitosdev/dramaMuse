@@ -1,5 +1,8 @@
-"""Gancho dos 3 s: texto no topo desde o frame 0, 1a fala sem silencio na frente,
-trilha com fade curto e o --verificar conferindo isso (2026-10-06)."""
+"""Hook sem titulo queimado: o ASS nao tem "Gancho"; o texto grande fica na capa.
+
+O verificador foi invertido: em vez de exigir o evento Gancho de 0 s, ele reprova
+qualquer evento desse estilo (ou com o texto do gancho fora do frame 0).
+"""
 import os
 import subprocess
 
@@ -12,30 +15,11 @@ def _frases():
     return subs.agrupar_frases(pals)
 
 
-def test_ass_com_gancho_tem_estilo_no_topo_e_evento_de_0s(tmp_path):
-    ass = subs.escrever_ass(_frases(), str(tmp_path / "g.ass"),
-                            gancho=("NEVER TAKE A DYING WOMAN'S TAPE", 2.876))
-    txt = open(ass, encoding="utf-8").read()
-    estilo = next(l for l in txt.splitlines() if l.startswith("Style: Gancho,"))
-    campos = estilo.split(",")
-    assert campos[2] == str(subs.GANCHO_FONTE) and int(campos[2]) >= 72  # grande
-    assert campos[-4] == "8"  # topo centro
-    assert 0.12 <= int(campos[-1]) / 1920 <= 0.18  # fora da UI do TikTok/Shorts
-    assert int(campos[-3]) >= 90 and int(campos[-2]) >= 90  # margens laterais seguras
-    assert "Dialogue: 1,0:00:00.00,0:00:02.87,Gancho,NEVER TAKE A DYING WOMAN'S TAPE\n" in txt
-    assert txt.index("Style: Gancho") < txt.index("[Events]")
-    assert txt.count(",TikTok,") == 2
-
-
-def test_ass_sem_gancho_igual_ao_de_antes(tmp_path):
+def test_ass_nao_tem_estilo_nem_dialogue_gancho(tmp_path):
     txt = open(subs.escrever_ass(_frases(), str(tmp_path / "s.ass")), encoding="utf-8").read()
     assert "Gancho" not in txt
-
-
-def test_texto_do_gancho_sem_override_ass(tmp_path):
-    txt = open(subs.escrever_ass(_frases(), str(tmp_path / "o.ass"),
-                                 gancho=("A {\\b1} B", 1.0)), encoding="utf-8").read()
-    assert ",Gancho,A (/b1) B\n" in txt
+    assert txt.count(",TikTok,") == 2  # so o Style e os Dialogue de legenda
+    assert "Style: Gancho" not in txt
 
 
 def test_filtro_audio_fade_in_curto():
@@ -94,14 +78,20 @@ def test_verificar_primeira_fala(tmp_path):
     assert not c.ok and c.estado == "NOT_MEASURED"
 
 
-def test_verificar_gancho(tmp_path):
-    subs.escrever_ass(_frases(), str(tmp_path / "legendas.ass"),
-                      gancho=("NEVER TAKE A DYING WOMAN'S TAPE", 2.9))
-    assert verificar._checar_gancho(str(tmp_path), "NEVER TAKE A DYING WOMAN'S TAPE").ok
-    assert not verificar._checar_gancho(str(tmp_path), "OUTRO TEXTO").ok
+def test_verificar_reprova_gancho_no_ass(tmp_path):
     subs.escrever_ass(_frases(), str(tmp_path / "legendas.ass"))
+    assert verificar._checar_gancho(str(tmp_path), "NEVER TAKE A DYING WOMAN'S TAPE").ok
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 1,0:00:00.00,0:00:02.90,Gancho,NEVER TAKE A DYING WOMAN'S TAPE\n",
+        encoding="utf-8")
     c = verificar._checar_gancho(str(tmp_path), "NEVER TAKE A DYING WOMAN'S TAPE")
-    assert not c.ok and "sem evento Gancho" in c.valor
+    assert not c.ok and "Gancho" in c.valor
+    # texto do gancho como legenda comum depois do frame 0 tambem reprova
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 0,0:00:01.00,0:00:03.00,TikTok,{\\q2}NEVER TAKE A DYING WOMAN'S TAPE\n",
+        encoding="utf-8")
+    c = verificar._checar_gancho(str(tmp_path), "NEVER TAKE A DYING WOMAN'S TAPE")
+    assert not c.ok and "fora do frame 0" in c.valor
 
 
 def test_brilho_do_frame0_so_avisa(tmp_path):
@@ -110,3 +100,8 @@ def test_brilho_do_frame0_so_avisa(tmp_path):
                     "color=c=black:s=108x192:d=1", "-pix_fmt", "yuv420p", mp4], check=True)
     c = verificar._checar_brilho_frame0(mp4)
     assert c.ok and c.valor.startswith("aviso")
+
+
+def test_verificar_preserva_karaoke_que_coincide_com_titulo(tmp_path):
+    subs.escrever_ass(_frases(), str(tmp_path / "legendas.ass"))
+    assert verificar._checar_gancho(str(tmp_path), "Never take a tape from a").ok

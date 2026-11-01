@@ -10,8 +10,15 @@ from dramamuse.contrato import Checagem, EN_FOLCLORE
 
 @pytest.fixture
 def episodio(tmp_path, monkeypatch):
+    s01 = tmp_path / "cerebro" / "s01"
+    (s01 / "juizes").mkdir(parents=True)
+    monkeypatch.setenv("RV_CEREBRO", str(s01))
+    (s01 / "juizes" / "s01e02.json").write_text(json.dumps({
+        "modelos": ["fixture-a", "fixture-b", "fixture-c"],
+        "notas": [9, 9, 9], "contradicoes_canone": 0,
+    }), encoding="utf-8")
     abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 15)
-    roteiro = {"cenas": [{"fala": abertura}, {"fala": abertura}] +
+    roteiro = {"id": "s01e02", "cenas": [{"fala": abertura}, {"fala": abertura}] +
                [{"fala": " ".join(["word"] * 18)} for _ in range(4)],
                "metadados": {"titulo_post": "Fixture offline"}}
     manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
@@ -206,3 +213,14 @@ def test_arquivos_e_imagens_vazios_nao_aprovam(tmp_path):
 def test_json_antigo_reconstroi_checagem_sem_campos_novos():
     c = Checagem(**{"nome": "fixture", "ok": True, "valor": "1", "esperado": "1"})
     assert c.ok is True and c.estado == "PASS" and c.obrigatoria is True
+
+
+def test_en_sem_id_recusa_em_vez_de_pular_juizes(episodio):
+    arquivo = episodio / "roteiro.json"
+    roteiro = json.loads(arquivo.read_text())
+    roteiro.pop("id")
+    arquivo.write_text(json.dumps(roteiro))
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "aprovacao_juizes")
+    assert check["ok"] is False and "sem id" in check["valor"]
+    assert rel["ok"] is False

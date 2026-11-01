@@ -11,13 +11,16 @@ Regras que este modulo garante:
   `DRAMAMUSE_DADOS/out/*/publicacao.json` (`intencao.schedule`, `dueAt` dos posts e
   `agendamento` de rascunho); o dia de hoje so vale se ainda der a margem do
   Buffer (30 min) antes do slot, senao o proximo livre e amanha;
-- **nada de episodio congelado ou republicado**: E11-E16 (no ar) e pasta com
-  `publicacao.json`/`publicacao-tentativa.json` (historico) recusam, antes de
-  qualquer chamada;
-- **nada sem verificacao**: `artifacts.verified` roda antes de gastar Buffer;
+- **nada de episodio congelado ou republicado**: E11-E16 e o E20 (todos no ar) e
+  pasta com `publicacao.json`/`publicacao-tentativa.json` (historico) recusam,
+  antes de qualquer chamada;
+- **nada sem verificacao**: o `--verificar` roda antes de gastar Buffer; reprovou,
+  avisa e nao publica (o recibo atual ainda e conferido por `artifacts.verified`);
+- **trava dos juizes cegos**: o verificar reprova sem aprovacao de 3 modelos
+  distintos, media >= 8,5 e 0 contradicao; sem override de ambiente;
 - **journal ilegivel bloqueia**: sem saber os dias ocupados, nao agendo (recusa);
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
-  sem upload, sem Buffer;
+  sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
 - `DRAMAMUSE_AUTO_AGENDAR=0` desliga (o job volta a so gerar e verificar) e
   `DRAMAMUSE_AUTO_AGENDAR_HORA=<0-23>` troca o slot.
 
@@ -34,10 +37,11 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import auto_proximo, custo, publicar
+from . import auto_proximo, aviso, congelados, custo, publicar
 
 VARIAVEL = "DRAMAMUSE_AUTO_AGENDAR"
 VARIAVEL_HORA = "DRAMAMUSE_AUTO_AGENDAR_HORA"
+VARIAVEL_SEM_TRAVA_JUIZES = "DRAMAMUSE_SEM_TRAVA_JUIZES"
 HORA_PADRAO = 21  # slot do canal EN (21:00 BRT), o mesmo horario do cron
 DESLIGADOS = ("0", "false", "nao", "no", "off")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
@@ -52,6 +56,20 @@ class RecusaAgenda(RuntimeError):
 def ligado() -> bool:
     """`DRAMAMUSE_AUTO_AGENDAR=1` (padrao) liga; 0/false/nao/off desliga."""
     return os.environ.get(VARIAVEL, "1").strip().lower() not in DESLIGADOS
+
+
+def _verificar_episodio(pasta: str) -> dict:
+    """Roda o mesmo `--verificar` da CLI, no processo, antes de agendar."""
+    from . import verificar
+    return verificar.verificar(pasta)
+
+
+def _recusar_por_verificacao(ident: str, motivo: str) -> None:
+    """Loga, avisa no canal externo e recusa; nunca deixa o Buffer ser tocado."""
+    print(f"VERIFICAR_REPROVOU {ident}: {motivo}", file=sys.stderr, flush=True)
+    aviso.enviar(f"dramamuse auto agendar: {ident} reprovado no --verificar: "
+                 f"{motivo}; nada agendado")
+    raise RecusaAgenda(f"{ident}: --verificar reprovou ({motivo}); nada agendado")
 
 
 def hora_do_slot() -> int:
@@ -188,8 +206,10 @@ def _conferir_congelado(ident: str) -> int:
     numero = auto_proximo._numero_de(ident)
     if numero is None:
         raise RecusaAgenda(f"{ident}: id sem numero de episodio; nao agendo")
-    if numero in auto_proximo.CONGELADOS:
-        raise RecusaAgenda(f"{ident}: E11-E16 estao no ar (congelados); nao agendo de novo")
+    # E20 ja esta no ar desde 30/10; o resto da faixa E11-E16 vem de `congelados`.
+    if congelados.eh_congelado(numero) or numero == 20:
+        raise RecusaAgenda(f"{ident}: E11-E16 e E20 estao no ar (congelados); "
+                           "nao agendo de novo")
     return numero
 
 
@@ -207,9 +227,13 @@ def agendar(pasta: str, *, agora: datetime | None = None,
     """Agenda o episodio verificado no proximo dia livre.
 
     Devolve `{"ok", "motivo", "id", "agendar", "resultados"}`. Desligado por env
-    devolve `ok=False`/`desligado` sem tocar em nada; congelado, com historico,
-    sem verificacao, journal ilegivel ou Buffer/Cloudinary recusando levantam
-    (`RecusaAgenda` ou o `RuntimeError` do `publicar`).
+    devolve `ok=False`/`desligado` sem tocar em nada; congelado (E11-E16, E20),
+    com historico, sem verificacao, journal ilegivel ou Buffer/Cloudinary
+    recusando levantam (`RecusaAgenda` ou o `RuntimeError` do `publicar`).
+
+    O `--verificar` roda AQUI, no processo, antes de gastar Buffer: reprovou,
+    loga o motivo, avisa no canal de avisos e nao publica. Todas as checagens
+    obrigatorias precisam passar, incluindo a aprovacao dos juizes.
     """
     ident = _id_da_pasta(pasta)
     if not ident:
@@ -219,8 +243,16 @@ def agendar(pasta: str, *, agora: datetime | None = None,
                 "resultados": []}
     _conferir_congelado(ident)
     _conferir_sem_historico(pasta, ident)
+    try:
+        verificacao = _verificar_episodio(pasta)
+    except Exception as exc:  # verificacao quebrada nunca agenda
+        _recusar_por_verificacao(ident, f"{type(exc).__name__}: {exc}")
+    if not verificacao.get("ok"):
+        motivos = [str(m) for m in verificacao.get("motivos") or [] if str(m).strip()]
+        _recusar_por_verificacao(ident, "; ".join(motivos[:4]) or
+                                 "verificacao reprovada")
     from . import artifacts
-    artifacts.verified(pasta)  # nada entra na agenda sem passar no --verificar
+    artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
     quando = proximo_horario(out=out, agora=agora)
     with custo.execucao(Path(pasta)):
         resultados = (publicar_fn or publicar.publicar_episodio)(
@@ -253,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             ident = args.episodio or (_id_da_pasta(args.pasta) if args.pasta else None)
             if not ident:
                 raise RecusaAgenda("--dry-run exige --episodio ou a pasta do episodio")
+            _conferir_congelado(ident)
             quando = proximo_horario(out=args.out)
             nota = "" if ligado() else f" ({VARIAVEL}=0: nao agenda)"
             print(f"AGENDARIA {ident} {quando}{nota}")

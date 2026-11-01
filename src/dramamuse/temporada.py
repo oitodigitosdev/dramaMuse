@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .abertura import REGRAS_GANCHO
+from .congelados import ULTIMO, eh_congelado
 from .seriado import REGRAS_SERIADO
 
 CAMINHO_PADRAO = (
@@ -252,6 +253,13 @@ def pode_gerar(episodio: Episodio) -> None:
     if episodio.id == "s01e11" or episodio.classe == EM_ANDAMENTO:
         raise Recusa(
             f"{episodio.id} esta em andamento; nao gero de novo e nao publico outra copia"
+        )
+    # E12-E15 ja caem nos portoes de classe na temporada real; E16 pode aparecer
+    # como `proximo` e precisa do conjunto congelado explicito.
+    if episodio.numero == ULTIMO and eh_congelado(episodio):
+        raise Recusa(
+            f"{episodio.id} esta congelado (E11-E16 no ar); nao gero de novo e "
+            "nao publico outra copia"
         )
     if episodio.classe == NAO_PRODUZIDO:
         raise Recusa(f"{episodio.id} e nao-produzido; nao gero lacuna")

@@ -40,13 +40,11 @@ import sys
 from dataclasses import dataclass
 from typing import Callable
 
-from . import fabrica, juizes, juizo_roteiro as jr, temporada
+from . import congelados, fabrica, juizes, juizo_roteiro as jr, temporada
 
 VARIAVEL = "DRAMAMUSE_AUTO_PROXIMO"
 VARIAVEL_ROTEIROS = "DRAMAMUSE_ROTEIROS"
 MAX_REESCRITAS_PADRAO = 3
-# E11-E16 estao no ar: o auto proximo nao escolhe, nao reescreve, nao marca.
-CONGELADOS = tuple(range(11, 17))
 PASTAS_ROTEIROS_PADRAO = ("/root/work/prova-temporada/roteiros",)
 DESLIGADOS = ("0", "false", "nao", "no", "off")
 MARCA_PUBLICACAO = ("publicacao.json", "publicacao-tentativa.json")
@@ -225,8 +223,7 @@ def _roteiro_do_candidato(episodio: temporada.Episodio,
 
 
 def escolher(pasta: str | None = None, *, pastas: list[str] | None = None,
-             out: str | None = None,
-             congelados: tuple[int, ...] = CONGELADOS) -> Candidato | None:
+             out: str | None = None) -> Candidato | None:
     """O menor nao-produzido depois do ultimo produzido, com roteiro; ou None."""
     pasta = pasta or temporada.pasta_temporada()
     out = pasta_out(out)
@@ -241,7 +238,7 @@ def escolher(pasta: str | None = None, *, pastas: list[str] | None = None,
     pastas_json = list(pastas if pastas is not None else pastas_roteiros())
     pastas_out = {recibo["id"]: recibo["pasta"] for recibo in _recibos(out)}
     for episodio in sorted(episodios, key=lambda e: e.numero):
-        if episodio.numero <= piso or episodio.numero in congelados:
+        if episodio.numero <= piso or congelados.eh_congelado(episodio):
             continue
         if episodio.classe != temporada.NAO_PRODUZIDO:
             continue

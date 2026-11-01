@@ -58,11 +58,25 @@ class BufferAgenda(BufferFalso):
 
 
 @pytest.fixture(autouse=True)
-def sem_avisar_de_verdade(monkeypatch):
-    monkeypatch.delenv(aviso.VARIAVEL_SCRIPT, raising=False)
+def sem_avisar_de_verdade(monkeypatch, tmp_path):
+    # Nunca cair no script externo padrao; testes de envio optam pelo fake.
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(tmp_path / "aviso-desativado.sh"))
+    monkeypatch.delenv(aviso.VARIAVEL, raising=False)
     monkeypatch.delenv(aviso.VARIAVEL_CANAL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL_HORA, raising=False)
+    monkeypatch.delenv(auto_agendar.VARIAVEL_SEM_TRAVA_JUIZES, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def verificacao_aprovada(monkeypatch):
+    """As pastas falsas nao tem midia real: o portao do --verificar e stubado.
+
+    O verificar de verdade (midia + juizes cegos) e coberto em
+    `test_verificar.py`; aqui o que se mede e o caminho do agendamento.
+    """
+    monkeypatch.setattr(auto_agendar, "_verificar_episodio",
+                        lambda pasta: {"ok": True, "motivos": []})
 
 
 @pytest.fixture
@@ -160,8 +174,8 @@ def test_journal_ja_agendado_nao_e_reagendado(tmp_path, buffer):
     assert len(buffer.posts) == 1
 
 
-@pytest.mark.parametrize("numero", [11, 12, 13, 14, 15, 16])
-def test_e11_a_e16_nunca_sao_agendados(tmp_path, numero):
+@pytest.mark.parametrize("numero", [11, 12, 13, 14, 15, 16, 20])
+def test_e11_a_e16_e_e20_nunca_sao_agendados(tmp_path, numero):
     out = tmp_path / "out"
     pasta = episodio(out, f"s01e{numero:02d}-gerado")
     chamou = []
@@ -176,6 +190,16 @@ def test_e11_a_e16_nunca_sao_agendados(tmp_path, numero):
     assert chamou == []
 
 
+@pytest.mark.parametrize("episodio_id", ["s01e11", "s01e16", "s01e20"])
+def test_cli_dry_run_tambem_recusa_congelado(tmp_path, capsys, episodio_id):
+    out = tmp_path / "out"
+    assert auto_agendar.main(["--episodio", episodio_id, "--out", str(out),
+                              "--dry-run"]) == 1
+    saida = capsys.readouterr().out
+    assert "FALHA auto agendar:" in saida and "congelados" in saida
+    assert "AGENDARIA" not in saida
+
+
 def test_sem_verificacao_aprovada_nao_agenda(tmp_path, buffer):
     out = tmp_path / "out"
     pasta = episodio(out, "s01e21-gerado", ok=False)
@@ -183,6 +207,41 @@ def test_sem_verificacao_aprovada_nao_agenda(tmp_path, buffer):
         auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
     assert buffer.posts == [] and buffer.uploads == 0
     assert not Path(pasta, "publicacao.json").exists()
+
+
+def test_verificacao_reprovada_nao_agenda_e_avisa(tmp_path, buffer, monkeypatch):
+    log = tmp_path / "aviso.log"
+    script = tmp_path / "avisar.sh"
+    script.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log}"\n',
+                      encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(script))
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    motivo = "aprovacao_juizes: sem registro de aprovacao de s01e21"
+    monkeypatch.setattr(auto_agendar, "_verificar_episodio",
+                        lambda _pasta: {"ok": False, "motivos": [motivo]})
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="--verificar reprovou"):
+        auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not Path(pasta, "publicacao.json").exists()
+    avisos = log.read_text(encoding="utf-8")
+    assert "dramamuse-avisos" in avisos
+    assert "sem registro de aprovacao" in avisos
+    assert "nada agendado" in avisos
+
+
+def test_env_antiga_nao_permite_agendar_reprovado(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    monkeypatch.setenv(auto_agendar.VARIAVEL_SEM_TRAVA_JUIZES, "1")
+    monkeypatch.setattr(auto_agendar, "_verificar_episodio",
+                        lambda _: {"ok": False, "motivos": ["sem juizes"]})
+    with pytest.raises(auto_agendar.RecusaAgenda, match="sem juizes"):
+        auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert not buffer.posts and not buffer.uploads
 
 
 def test_desligado_por_env_nao_toca_em_nada(tmp_path, monkeypatch):

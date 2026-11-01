@@ -126,7 +126,8 @@ doc) e atualize esta tabela no mesmo PR.
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
 | Juiz em shadow só registra; nunca regera imagem nem gasta o orçamento do gate | `pipeline` chama o juiz visual com `regenerar=None` + `tests/test_juiz_visual.py` (OIT-39) |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
-| Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E15 não se regera; capa no frame 0 é opt-in | `juizes`/`originalidade`/`fabrica._motivo_recusa` (E11–E15 congelados; E16 só com `de=16`) + `capa.queimar_no_frame0` chamada explícita (job das 18:00 não instalado) + `tests/test_fabrica_temporada.py` na CI |
+| Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
+| Piso 8,5 com 3 juízes de modelos distintos, 0 contradição de cânone, título só no frame 0 e molde com transcrição | `verificar.py` (`aprovacao_juizes`, `titulo_fora_do_frame0`) + `juizo_roteiro.aprovacao_juizes` (lê `juizes-s01.md`/`juizes/<ep>.json`) + `molde.conferir`/`--conferir-molde` + `tests/test_juizes.py`/`tests/test_verificar.py`/`tests/test_molde.py` na CI |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
 
 ## Proibido sem ok explícito do Jarvis

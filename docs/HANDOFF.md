@@ -83,16 +83,17 @@ gates determinísticos **antes** de qualquer TTS, imagem ou render:
   `roteiros/`, `notas-gates.md` e `arco.md`; `--amostra-frame0 DIR` gera um clip de
   ~1 s com a capa queimada no frame 0 e extrai `frame0.png`.
 
-Decisões travadas: E11–E15 são conjunto congelado (não se escreve, regera nem
-republica); o E16 é escrito quando o lote pede `--de 16` (o lote padrão e o job
-das 18:00 continuam a partir do E17); classe `no_ar`/`agendado` é recusada. O
+Decisões travadas: E11–E16 são conjunto congelado (não se escreve, regera nem
+republica); o lote padrão e o job das 18:00 continuam a partir do E17; classe
+`no_ar`/`agendado` é recusada. O
 roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e é
 **ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
 aprovação do Jarvis, e publicar continua manual (`--publicar` +
 `verificacao.json`), exceto o agendamento do episódio do dia que o próprio job
-gerou e verificou. A capa no frame 0 é opt-in por função explícita
-(`capa.queimar_no_frame0`) até o Jarvis autorizar o wrapper vivo; o job das 18:00
-está no repo e **não** está instalado.
+gerou e verificou. A capa com o texto do gancho é queimada **só no frame 0** do
+`short.mp4` (`pipeline._queimar_capa_no_frame0` → `capa.queimar_no_frame0`); nenhuma
+cena recebe o Dialogue `Gancho` e a cartela final saiu do fluxo do pipeline. O job
+das 18:00 está no repo e **não** está instalado.
 
 ## Histórico
 

@@ -303,7 +303,7 @@ def test_pipeline_chama_o_juiz_visual_no_dry_run(tmp_path, monkeypatch):
     temas.write_text("o quarto 7 estava ocupado\n", encoding="utf-8")
     pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)
 
-    assert len(chamadas) == 1
+    assert [kwargs["capa"] for _, kwargs in chamadas] == [False, True]
     pares, kwargs = chamadas[0]
     assert kwargs["dry_run"] is True
     assert kwargs["regenerar"] is None
@@ -313,3 +313,9 @@ def test_pipeline_chama_o_juiz_visual_no_dry_run(tmp_path, monkeypatch):
     assert len(pares) == 6
     assert all(prompt for _, prompt in pares)
     assert kwargs["episodio_id"]
+    # Depois do render, o frame 0 recebe a capa com o titulo: o mesmo juiz em
+    # modo capa mede o texto que fica queimado antes da cena 1 (sem regerar).
+    pares_capa, kwargs_capa = chamadas[1]
+    assert kwargs_capa["capa"] is True
+    assert kwargs_capa["regenerar"] is None
+    assert [os.path.basename(c) for c, _ in pares_capa] == ["capa.jpg"]

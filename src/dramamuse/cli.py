@@ -199,16 +199,23 @@ def main() -> None:
     ap.add_argument("--verificar", default=None, metavar="PASTA",
                     help="so confere o episodio contra o contrato (verificacao.json + prova.jpg) e sai; "
                          "codigo 1 se reprovar")
+    ap.add_argument("--conferir-molde", default=None, metavar="ARQ",
+                    help="confere se o molde dos concorrentes tem a transcricao de "
+                         "cada video baixado; codigo 1 se faltar")
+    ap.add_argument("--raiz-transcricoes", default=None, metavar="DIR",
+                    help="com --conferir-molde, pasta das transcricoes quando os "
+                         "links do molde apontam para outro lugar")
     ap.add_argument("--escrever-temporada", action="store_true",
                     help="passo 1 da fabrica: escreve o lote de roteiros e roda os gates "
                          "(exige --dry-run; sem LLM, sem imagem, sem publicar)")
     ap.add_argument("--de", type=int, default=17, metavar="N",
                     help="com --escrever-temporada, primeiro episodio (padrao 17; "
-                         "o E16 so entra com --de 16)")
+                         "E11-E16 sao congelados)")
     ap.add_argument("--ate", type=int, default=30, metavar="N",
                     help="com --escrever-temporada, ultimo episodio (padrao 30)")
     ap.add_argument("--saida", default=None, metavar="DIR",
-                    help="com --escrever-temporada, diretorio dos roteiros (padrao OUT/temporada)")
+                    help="com --escrever-temporada, diretorio dos roteiros; "
+                         "com --conferir-molde, arquivo de saida validado")
     ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
                     help="gera um clip de ~1 s com a capa queimada no frame 0 e extrai frame0.png")
     ap.add_argument("--calibrar-juizes", action="store_true",
@@ -235,6 +242,22 @@ def main() -> None:
         return
     if args.abastecer_temas is not None:
         raise SystemExit(ABASTECER_REMOVIDO)
+    if args.conferir_molde:
+        from .molde import conferir
+        problemas = conferir(args.conferir_molde, raiz=args.raiz_transcricoes)
+        if problemas:
+            print(f"REPROVADO molde: {len(problemas)} problema(s) "
+                  "(sem transcricao de video baixado)")
+            for problema in problemas:
+                print(f"  - {problema}")
+            raise SystemExit(1)
+        if args.saida:
+            from .molde import gerar
+            with open(args.conferir_molde, encoding="utf-8") as arquivo:
+                conteudo = arquivo.read()
+            gerar(conteudo, args.saida, raiz=args.raiz_transcricoes)
+        print("APROVADO molde: transcricoes dos videos baixados conferidas")
+        return
     if args.verificar:
         from .verificar import verificar
         rel = verificar(args.verificar)

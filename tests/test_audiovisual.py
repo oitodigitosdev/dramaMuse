@@ -33,15 +33,19 @@ def test_exact_words_and_motion_are_observed(video):
     assert checks["texto_no_mp4"].estado == "PASS"
     assert checks["legibilidade_amostrada"].estado == "PASS"
     assert checks["movimento_no_mp4"].estado == "PASS"
-    assert len(detalhes["amostras_texto"]) == 2
+    assert len(detalhes["amostras_texto"]) == 1
+    assert detalhes["amostras_texto"][0]["tipo"] == "legenda"
     assert detalhes["amostras_movimento"][0]["tempos_s"] == [.4, 1., 1.6]
     assert checks["relacao_imagem_fala"].estado == "NOT_MEASURED"
 
 
-def test_hook_metadata_cannot_replace_mp4_words(video):
+def test_hook_text_is_not_required_in_the_mp4(video):
+    """O gancho serve so para a capa/frame 0; a OCR nao o exige no video."""
     checks, detalhes = executar(video(gancho=False))
-    assert checks["texto_no_mp4"].estado == "FAIL"
-    assert detalhes["amostras_texto"][1]["texto_presente"] is False
+    assert checks["texto_no_mp4"].estado == "PASS"
+    assert len(detalhes["amostras_texto"]) == 1
+    assert detalhes["amostras_texto"][0]["texto_presente"] is True
+    assert all(a["tipo"] == "legenda" for a in detalhes["amostras_texto"])
 
 
 def test_tiny_caption_cannot_pass_legibility(video):
@@ -170,8 +174,9 @@ def test_one_miss_in_a_cue_does_not_reject_a_later_read(monkeypatch, tmp_path):
     por_nome = {c.nome: c for c in checks}
     assert por_nome["texto_no_mp4"].estado == "PASS"
     assert por_nome["legibilidade_amostrada"].estado == "PASS"
-    assert len(detalhes["amostras_texto"]) == 2
+    assert len(detalhes["amostras_texto"]) == 1
     assert all(a["texto_presente"] for a in detalhes["amostras_texto"])
+    assert vistos == {"gancho": 0, "legenda": 2}
 
 
 def test_text_missing_for_the_whole_cue_still_fails(monkeypatch, tmp_path):

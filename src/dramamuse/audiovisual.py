@@ -195,9 +195,7 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                              "nao mede palavras faladas nem alinhamento audio-legenda"]}
     pedidos = [(_instantes(ini, fim, False), texto, False)
                for ini, fim, texto in eventos if math.isfinite(ini) and math.isfinite(fim) and fim > ini >= 0]
-    gancho = (roteiro.get("gancho_tela") or {}).get("texto", "")
-    if gancho:
-        pedidos.append((_instantes(0.0, 0.0, True), gancho, True))
+    # O texto do gancho fica so na capa/frame 0; a OCR mede as legendas faladas.
     amostras = detalhes["amostras_texto"]
     erros = []
     for instantes, texto, eh_gancho in pedidos:

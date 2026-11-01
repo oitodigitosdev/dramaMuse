@@ -1,0 +1,15 @@
+{
+  "base": "5bbce2a7637b7a463dc06b80cbd4c44e66fc46ae",
+  "antes": {
+    "ok": true,
+    "falhas": []
+  },
+  "depois": {
+    "ok": false,
+    "falhas": [
+      "titulo_fora_do_frame0: Gancho dura ate 6.66s (frame 0 termina em 0.033s)",
+      "gancho_tela: Gancho 0:00:00.00-0:00:06.66: NEVER TAKE THE TAPE",
+      "aprovacao_juizes: sem registro de aprovacao de s01e02 em /projetos/hermes-work/worker/runs/aud6-trava-conteudo/out/aud6-prova/cerebro/projetos/canais/arquivo-sombrio/s01 (nem juizes/s01e02.json nem juizes-s01.md)"
+    ]
+  }
+}

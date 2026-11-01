@@ -15,13 +15,20 @@ Um PASS exige os tres juizes: determinista (`juizes.julgar_episodio`), ligacao
 com o capitulo anterior (`juizes.julgar_ligacao`) e o juiz LLM
 (`juizes_llm.julgar_episodio`). Falha de chamada do LLM nao derruba o processo:
 vira `erro` com o tipo da excecao (nunca o corpo, que pode carregar chave).
+
+Esse PASS e PRE-FILTRO de roteiro, nao autorizacao de publicacao. A trava final
+continua no `--verificar`, que consulta o registro dos tres juizes cegos do
+segundo cerebro (`aprovacao_juizes`): 3 modelos distintos, media >= 8,5 e zero
+contradicao de canone.
 """
 from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
+import unicodedata
 from typing import Callable
 
 from . import fabrica, fabrica_roteiros, juizes, juizes_llm
@@ -31,9 +38,280 @@ MAX_PROBLEMAS_NO_PROMPT = 20
 # Assinatura de `completar` (o `llm.completar` real ou o falso dos testes).
 Completar = Callable[[list[dict]], str]
 
+# --- registro da aprovacao dos juizes cegos ----------------------------------
+# A regra do fluxo pede tres juizes cegos, de modelos distintos, media >= 8,5 e
+# zero contradicao de canone. O registro mora no segundo cerebro, em duas formas
+# aceitas (a primeira que existir decide):
+#
+#   <cerebro>/projetos/canais/arquivo-sombrio/s01/juizes-s01.md
+#       tabela `episodio | juiz_a | juiz_b | juiz_c | media | contradicoes | veredito`
+#       (o preambulo deve nomear os modelos: `a=..., b=..., c=...`)
+#   <cerebro>/projetos/canais/arquivo-sombrio/s01/juizes/<ep>.json
+#       {"modelos": [3 distintos], "notas": [3], "media": 8.5,
+#        "contradicoes_canone": 0, "veredito": "aprovado"}
+#
+# O caminho do cerebro e `RV_CEREBRO`; sem a env, o clone padrao do segundo
+# cerebro. Ausencia de registro REPROVA: nao existe aprovacao implicita.
+VARIAVEL_CEREBRO = "RV_CEREBRO"
+CEREBRO_PADRAO = "/projetos/hermes-work/segundo-cerebro"
+RELATIVO_S01 = ("projetos", "canais", "arquivo-sombrio", "s01")
+ARQUIVO_JUIZES = "juizes-s01.md"
+PASTA_JUIZES = "juizes"
+MEDIA_MINIMA = 8.5
+NOTA_MINIMA, NOTA_MAXIMA = 0.0, 10.0
+EPISODIO = re.compile(r"s\d{2}e\d{2}")
 
-def id_de(numero: int) -> str:
+
+def id_de(numero: int | str) -> str:
     return f"s01e{int(numero):02d}"
+
+
+def pasta_s01() -> str:
+    """Pasta `s01` do segundo cerebro, configuravel por `RV_CEREBRO`."""
+    raiz = (os.environ.get(VARIAVEL_CEREBRO) or "").strip() or CEREBRO_PADRAO
+    if os.path.basename(os.path.normpath(raiz)).casefold() == "s01":
+        return raiz
+    return os.path.join(raiz, *RELATIVO_S01)
+
+
+def _normalizar_ep(ep) -> str:
+    texto = str(ep or "").strip().casefold()
+    achado = EPISODIO.search(texto)
+    if achado:
+        return achado.group(0)
+    if texto.isdigit():
+        return id_de(texto)
+    return ""
+
+
+def _chave(texto) -> str:
+    normal = unicodedata.normalize("NFKD", str(texto or "").casefold())
+    return "".join(c for c in normal if not unicodedata.combining(c)).strip()
+
+
+def _nota(valor) -> float | None:
+    if isinstance(valor, bool) or valor is None:
+        return None
+    try:
+        numero = float(str(valor).replace("*", "").replace("`", "").replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(numero) or not NOTA_MINIMA <= numero <= NOTA_MAXIMA:
+        return None
+    return numero
+
+
+def _inteiro(valor) -> int | None:
+    if isinstance(valor, bool) or valor is None:
+        return None
+    texto = str(valor).replace("*", "").replace("`", "").strip()
+    try:
+        return int(texto)
+    except ValueError:
+        return None
+
+
+def _modelos_distintos(modelos) -> tuple[list[str] | None, str | None]:
+    if not isinstance(modelos, (list, tuple)):
+        return None, "modelos ausentes (esperado 3 distintos)"
+    nomes = [str(nome).strip() for nome in modelos if str(nome or "").strip()]
+    if len(nomes) != 3:
+        return None, f"{len(nomes)} modelos (esperado 3 distintos)"
+    distintos = {nome.casefold() for nome in nomes}
+    if len(distintos) != 3:
+        return None, f"{len(distintos)} modelos distintos (esperado 3)"
+    return nomes, None
+
+
+def _media(notas: list[float], informada) -> tuple[float | None, str | None]:
+    calculada = sum(notas) / len(notas)
+    if informada is None or not str(informada).strip():
+        media = calculada
+    else:
+        informada_nota = _nota(informada)
+        if informada_nota is None:
+            return None, f"media invalida: {informada!r}"
+        media = informada_nota
+        # A tabela arredonda a media em duas casas; o resto e erro de registro.
+        if abs(media - calculada) > 0.06:
+            return None, f"media {media:.2f} nao confere com as notas ({calculada:.2f})"
+    if min(media, calculada) < MEDIA_MINIMA:
+        return None, f"media {calculada:.2f} < {MEDIA_MINIMA:.1f}"
+    return media, None
+
+
+def _veredito_reprova(dado: dict) -> bool:
+    veredito = _chave(dado.get("veredito"))
+    return bool(veredito) and "reprov" in veredito
+
+
+def _aprovacao_do_json(ep: str) -> tuple[bool, str] | None:
+    caminho = os.path.join(pasta_s01(), PASTA_JUIZES, f"{ep}.json")
+    if not os.path.isfile(caminho):
+        return None
+    rotulo = f"{PASTA_JUIZES}/{ep}.json"
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            dado = json.load(f)
+    except (OSError, ValueError) as exc:
+        return False, f"{rotulo}: registro ilegivel ({type(exc).__name__})"
+    if not isinstance(dado, dict):
+        return False, f"{rotulo}: registro invalido (esperado objeto JSON)"
+    nomes, erro = _modelos_distintos(dado.get("modelos"))
+    if erro:
+        return False, f"{rotulo}: {erro}"
+    notas = dado.get("notas")
+    if not isinstance(notas, (list, tuple)) or len(notas) != 3:
+        quantidade = len(notas) if isinstance(notas, (list, tuple)) else 0
+        return False, f"{rotulo}: {quantidade} notas (esperado 3, uma por modelo)"
+    valores: list[float] = []
+    for nota in notas:
+        valor = _nota(nota)
+        if valor is None:
+            return False, f"{rotulo}: nota invalida (esperado 3 notas de 0 a 10)"
+        valores.append(valor)
+    media, erro = _media(valores, dado.get("media"))
+    if erro:
+        return False, f"{rotulo}: {erro}"
+    contradicoes = _inteiro(dado.get("contradicoes_canone"))
+    if contradicoes is None:
+        return False, f"{rotulo}: contradicoes_canone invalido"
+    if contradicoes != 0:
+        return False, f"{rotulo}: {contradicoes} contradicao(oes) de canone (esperado 0)"
+    if _veredito_reprova(dado):
+        return False, f"{rotulo}: veredito {dado.get('veredito')!r}"
+    return True, (f"{rotulo}: 3 modelos distintos; media {media:.2f}; "
+                  "0 contradicoes")
+
+
+def _celulas_tabela(linha: str) -> list[str]:
+    return [celula.strip() for celula in linha.strip().strip("|").split("|")]
+
+
+def _separador_tabela(celulas: list[str]) -> bool:
+    return bool(celulas) and all(celula and set(celula) <= set("-: ")
+                                 for celula in celulas)
+
+
+def _modelos_do_preambulo(linhas: list[str]) -> dict[str, str]:
+    """`a=modelo, b=modelo, c=modelo` declarados antes da tabela."""
+    modelos: dict[str, str] = {}
+    for linha in linhas:
+        if "juiz" not in _chave(linha):
+            continue
+        for chave, nome in re.findall(r"(?<![\w-])([abc])\s*=\s*([^,;)]+)", linha,
+                                      re.IGNORECASE):
+            nome = " ".join(nome.split())
+            if nome:
+                modelos.setdefault(chave.casefold(), nome)
+    return modelos
+
+
+def _aprovacao_da_tabela(ep: str) -> tuple[bool, str] | None:
+    caminho = os.path.join(pasta_s01(), ARQUIVO_JUIZES)
+    if not os.path.isfile(caminho):
+        return None
+    rotulo = ARQUIVO_JUIZES
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            linhas = f.read().splitlines()
+    except OSError as exc:
+        return False, f"{rotulo}: registro ilegivel ({type(exc).__name__})"
+
+    cabecalho: list[str] | None = None
+    inicio = 0
+    for indice, linha in enumerate(linhas):
+        if not linha.strip().startswith("|"):
+            continue
+        nomes = [_chave(celula) for celula in _celulas_tabela(linha)]
+        if "episodio" in nomes and "juiz_a" in nomes:
+            cabecalho, inicio = nomes, indice
+            break
+    if cabecalho is None:
+        return False, f"{rotulo}: tabela sem cabecalho episodio/juiz_a"
+    for coluna in ("juiz_b", "juiz_c", "contradicoes"):
+        if coluna not in cabecalho:
+            return False, f"{rotulo}: tabela sem coluna {coluna}"
+
+    modelos = _modelos_do_preambulo(linhas[:inicio])
+    if not modelos:
+        return False, f"{rotulo}: modelos ausentes (esperado 3 distintos)"
+    if modelos:
+        nomes_modelos = [str(modelos.get(chave) or "") for chave in "abc"]
+        if not all(nomes_modelos):
+            return False, (f"{rotulo}: {sum(1 for nome in nomes_modelos if nome)} "
+                           "modelos (esperado 3 distintos)")
+        if len({nome.casefold() for nome in nomes_modelos}) != 3:
+            return False, f"{rotulo}: modelos repetidos (esperado 3 distintos)"
+
+    idx_ep = cabecalho.index("episodio")
+    registros = [_celulas_tabela(linha) for linha in linhas[inicio + 1:]
+                 if linha.strip().startswith("|")]
+    if sum(idx_ep < len(celulas) and _normalizar_ep(celulas[idx_ep]) == ep
+           for celulas in registros) > 1:
+        return False, f"{rotulo}: episodio repetido na tabela: {ep}"
+
+    for linha in linhas[inicio + 1:]:
+        if not linha.strip().startswith("|"):
+            continue
+        celulas = _celulas_tabela(linha)
+        if _separador_tabela(celulas):
+            continue
+        idx_ep = cabecalho.index("episodio")
+        if idx_ep >= len(celulas) or _normalizar_ep(celulas[idx_ep]) != ep:
+            continue
+        notas: list[float] = []
+        for coluna in ("juiz_a", "juiz_b", "juiz_c"):
+            indice = cabecalho.index(coluna)
+            valor = celulas[indice] if indice < len(celulas) else ""
+            nota = _nota(valor)
+            if nota is None:
+                return False, (f"{rotulo}: {coluna} sem nota valida ({valor!r}); "
+                               "esperado 3 modelos distintos")
+            notas.append(nota)
+        idx_media = cabecalho.index("media") if "media" in cabecalho else None
+        informada = (celulas[idx_media]
+                     if idx_media is not None and idx_media < len(celulas) else None)
+        media, erro = _media(notas, informada)
+        if erro:
+            return False, f"{rotulo}: {erro}"
+        idx_contra = cabecalho.index("contradicoes")
+        bruto = celulas[idx_contra] if idx_contra < len(celulas) else ""
+        contradicoes = _inteiro(bruto)
+        if contradicoes is None:
+            return False, f"{rotulo}: contradicoes invalidas ({bruto!r})"
+        if contradicoes != 0:
+            return False, (f"{rotulo}: {contradicoes} contradicao(oes) de canone "
+                           "(esperado 0)")
+        if "veredito" in cabecalho:
+            idx_veredito = cabecalho.index("veredito")
+            veredito = (celulas[idx_veredito]
+                        if idx_veredito < len(celulas) else "")
+            if "reprov" in _chave(veredito):
+                return False, f"{rotulo}: veredito {veredito!r}"
+        return True, (f"{rotulo}: 3 juizes"
+                      + (" (modelos nomeados)" if modelos else "")
+                      + f"; media {media:.2f}; 0 contradicoes")
+    return False, f"{rotulo}: sem registro de aprovacao para {ep}"
+
+
+def aprovacao_juizes(ep: str) -> tuple[bool, str]:
+    """(ok, motivo) do registro de aprovacao dos 3 juizes cegos de `ep`.
+
+    Aprova so com 3 modelos distintos, as 3 notas de 0 a 10, media >= 8,5 e
+    zero contradicao de canone. JSON por episodio vence a tabela da temporada;
+    registro ausente ou ilegivel reprova (nunca ha aprovacao implicita).
+    """
+    normalizado = _normalizar_ep(ep)
+    if not normalizado:
+        return False, f"episodio invalido para consultar a aprovacao: {ep!r}"
+    for fonte in (_aprovacao_do_json, _aprovacao_da_tabela):
+        resultado = fonte(normalizado)
+        if resultado is not None:
+            return resultado
+    return False, (f"sem registro de aprovacao de {normalizado} em "
+                   f"{pasta_s01()} (nem {PASTA_JUIZES}/{normalizado}.json nem "
+                   f"{ARQUIVO_JUIZES})")
 
 
 # --- leitura (nunca escreve nas pastas lidas) ---------------------------------
@@ -209,11 +487,15 @@ def aprovar(roteiro: dict, *, anterior_texto: str,
             aceitos: list[dict], ficha: dict, numero: int,
             max_reescritas: int = 0, completar: Completar | None = None,
             aviso: Callable[[int, int], None] | None = None) -> dict:
-    """Julga e, se reprovar, reescreve ate `max_reescritas` vezes.
+    """Pre-filtro do roteiro: julga e, se reprovar, reescreve ate `max_reescritas`.
 
     Devolve o roteiro final (o original quando nada passou), os tres juizos, a
     contagem de reescritas e o tipo do erro de chamada, se houve. Erro de LLM
     para o loop na hora: repetir a chamada que estourou nao melhora o texto.
+
+    PASS aqui NAO autoriza publicacao: e o pre-filtro de roteiro (1 LLM, pisos
+    7/6/7). A trava final continua sendo o `--verificar`, com a aprovacao dos 3
+    juizes cegos registrada no segundo cerebro (`aprovacao_juizes`).
     """
     det, ligacao, llm = julgar(roteiro, anterior_texto, anterior_roteiro,
                                seguinte, aceitos, ficha, numero,
@@ -236,4 +518,6 @@ def aprovar(roteiro: dict, *, anterior_texto: str,
                                    completar=completar)
         falha = llm.get("erro")
     return {"roteiro": roteiro, "det": det, "ligacao": ligacao, "llm": llm,
-            "regens": regens, "pass": passa(det, ligacao, llm), "erro": falha}
+            "regens": regens, "pass": passa(det, ligacao, llm), "erro": falha,
+            # explicito para nenhum chamador confundir pre-filtro com publicacao
+            "pre_filtro": True}
