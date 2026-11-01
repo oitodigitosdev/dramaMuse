@@ -5,34 +5,34 @@
   "ok": true,
   "published": false,
   "network": false,
-  "paid_env_stripped_count": 0,
-  "pasta": "/tmp/pp-e13",
+  "paid_env_stripped_count": 1,
+  "pasta": "/tmp/mvship-good",
   "files_changed": false,
   "observed": {
     "verificacao_json": true,
     "publicacao_json": false,
     "short_mp4": true,
     "verificacao_ok": true,
-    "short_sha256": "bb073cd2566661a1aa95c8f0b1a444db7820e28b880c4112a17e3917a7f6af88",
-    "perfil": "en_folclore"
+    "short_sha256": "8da8b49dbaad31dadff2aa811af57eef31e206433bdfa01dc41c1f7fa0879a86",
+    "perfil": "pt_40s"
   },
   "schedule": {
     "agora": null,
-    "proximo": "2026-10-13T18:00:00-03:00",
+    "proximo": "2026-11-01T18:00:00-03:00",
     "servicos": {
       "youtube": {
         "mode": "customScheduled",
-        "dueAt": "2026-10-13T18:00:00-03:00",
+        "dueAt": "2026-11-01T18:00:00-03:00",
         "dueAt_brt": "18:00"
       },
       "tiktok": {
         "mode": "customScheduled",
-        "dueAt": "2026-10-13T18:00:00-03:00",
+        "dueAt": "2026-11-01T18:00:00-03:00",
         "dueAt_brt": "18:00"
       },
       "instagram": {
         "mode": "customScheduled",
-        "dueAt": "2026-10-13T18:00:00-03:00",
+        "dueAt": "2026-11-01T18:00:00-03:00",
         "dueAt_brt": "18:00"
       }
     },
@@ -91,7 +91,7 @@
     "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
     "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
     "BUFFER_ORG quando a conta do Buffer tem mais de uma org",
-    "upload Cloudinary, a menos que o operador passe --video-url"
+    "upload Cloudinary e binding da midia hospedada (--video-url externo e recusado)"
   ],
   "not_called": [
     "publicar_episodio",
@@ -104,6 +104,6 @@
     "buffer": "https://api.buffer.com",
     "create_post_defined": true
   },
-  "cli_gotcha": "dramamuse --dry-run --publicar ainda publica depois do render offline. Este harness nunca passa --publicar.",
-  "evidence": "/projetos/hermes-work/cc-dm1/.cursor/skills/verify-dramamuse/evidence/publicar-dry-run.json"
+  "cli_gotcha": "dramamuse --publicar nao gera: publica a pasta de --episodio e --dry-run nao suprime a publicacao. Este harness nunca passa --publicar.",
+  "evidence": "/projetos/hermes-work/verify-maint-mv/.cursor/skills/verify-dramamuse/evidence/publicar-dry-run.json"
 }

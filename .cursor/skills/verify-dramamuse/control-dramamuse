@@ -585,12 +585,14 @@ def cmd_verificar(args: argparse.Namespace) -> int:
                 "Passe o short.mp4 do episodio ou omita --pasta."
             )
         before = tree_digest(pasta)
+        antes = {str(p.relative_to(pasta)) for p in pasta.rglob("*") if p.is_file()}
         proc = subprocess.run(
             [sys.executable, "-m", "dramamuse.cli", "--verificar", str(pasta)],
             cwd=ROOT, capture_output=True, text=True, check=False,
             env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
         )
         after = tree_digest(pasta)
+        depois = {str(p.relative_to(pasta)) for p in pasta.rglob("*") if p.is_file()}
         ver_path = pasta / "verificacao.json"
         rel = None
         if ver_path.is_file():
@@ -598,11 +600,14 @@ def cmd_verificar(args: argparse.Namespace) -> int:
         interessam = []
         motivos = None
         if rel:
-            # verificacao.json nao grava motivos; refaz como Checagem.motivo
-            motivos = [
-                f"{c.get('nome')}: {c.get('valor')} (esperado {c.get('esperado')})"
-                for c in rel.get("checagens", []) if not c.get("ok")
-            ]
+            # schema 2 grava motivos (inclusive o prefixo "nao medido;");
+            # exemplares antigos nao tinham a chave e precisam do rebuild.
+            motivos = rel.get("motivos")
+            if not isinstance(motivos, list):
+                motivos = [
+                    f"{c.get('nome')}: {c.get('valor')} (esperado {c.get('esperado')})"
+                    for c in rel.get("checagens", []) if not c.get("ok")
+                ]
             interessam = [
                 c for c in rel.get("checagens", [])
                 if c.get("nome") in ("audio_hz", "faststart", "codecs", "trilha")
@@ -614,6 +619,7 @@ def cmd_verificar(args: argparse.Namespace) -> int:
             "ok": bool(rel and rel.get("ok")),
             "checagens_foco": interessam,
             "motivos": motivos,
+            "files_added": sorted(depois - antes),
             "verificacao_json": str(ver_path) if ver_path.is_file() else None,
             "prova_jpg": str(pasta / "prova.jpg") if (pasta / "prova.jpg").is_file() else None,
             "episode_tree_changed": before != after,
@@ -742,7 +748,7 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
             "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
             "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
             "BUFFER_ORG quando a conta do Buffer tem mais de uma org",
-            "upload Cloudinary, a menos que o operador passe --video-url",
+            "upload Cloudinary e binding da midia hospedada (--video-url externo e recusado)",
         ],
         "not_called": [
             "publicar_episodio",
@@ -753,8 +759,8 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
         ],
         "endpoints_seen_in_source": endpoints,
         "cli_gotcha": (
-            "dramamuse --dry-run --publicar ainda publica depois do render "
-            "offline. Este harness nunca passa --publicar."
+            "dramamuse --publicar nao gera: publica a pasta de --episodio e "
+            "--dry-run nao suprime a publicacao. Este harness nunca passa --publicar."
         ),
     }
     if changed:
