@@ -14,7 +14,8 @@ Contrato que cada episodio cumpre (medido por `juizes.julgar_episodio` e
 - `gancho_proximo` e literalmente a ultima frase falada (o proximo episodio
   abre nela);
 - `abre_do_anterior` repete os tokens do gancho anterior e a 1a fala o cobre;
-- `loop_fim_inicio` tem tokens na 1a frase e na ultima frase;
+- `loop_fim_inicio` tem tokens na 1a frase e na ultima frase (com ` / `, cada
+  lado numa ponta, em qualquer ordem);
 - `reviravolta` e um trecho da ultima cena, com tokens que nao aparecem na 1a;
 - 2 descricoes de imagem por cena, com enquadramento e objeto proprios;
 - `rehook` (OIT-75): a frase da cena 3 ou 4 que contradiz a primeira suspeita,

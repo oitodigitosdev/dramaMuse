@@ -16,7 +16,8 @@ Checagens do episodio (`julgar_episodio`):
   fala; com anterior (e os campos do seriado) roda `seriado.checar_coesao`;
 - metricas virais: 6-8 cenas, 106-157 palavras faladas (faixa que o contrato
   `en_folclore` aceita em 61-95 s a 1,66-1,73 palavras/s), `loop_fim_inicio`
-  presente na 1a e na ultima frase, frases-robô proibidas;
+  na 1a e na ultima frase (com ` / `, cada lado na sua ponta, em qualquer
+  ordem), frases-robô proibidas;
 - anti-slop (OIT-75): clichê de IA (`validacao.FRASES_PROIBIDAS_SLOP`) no
   título, no gancho, no título do post ou em qualquer fala reprova o episódio;
 - rehook de meio e loop invisível (OIT-75): quando o roteiro declara `rehook`
@@ -281,6 +282,40 @@ def _tokens_do_loop(loop: str) -> set[str]:
             if t not in PALAVRAS_DE_FUNCAO_LOOP}
 
 
+def _lados_do_loop(loop: str) -> tuple[set[str], set[str]]:
+    """Os dois lados de `a / b`; sem separador, o mesmo conjunto duas vezes.
+
+    Um lado sem token de conteudo (so palavra de funcao) nao separa nada:
+    volta a exigir o conjunto inteiro nas duas pontas.
+    """
+    texto = str(loop or "")
+    if " / " in texto:
+        esquerda, direita = texto.split(" / ", 1)
+        ini, fim = _tokens_do_loop(esquerda), _tokens_do_loop(direita)
+        if ini and fim:
+            return ini, fim
+    tokens = _tokens_do_loop(texto)
+    return tokens, tokens
+
+
+def _encaixe_do_loop(loop: str, no_inicio: set[str],
+                     no_fim: set[str]) -> tuple[set[str], set[str]]:
+    """Lados que cada ponta tem de cobrir, na ordem que fecha melhor.
+
+    `a / b` nao diz qual lado abre a historia: o escritor tanto escreve
+    `abertura / fechamento` quanto `fechamento / abertura`. A uniao nao
+    cabe na 1a frase de 10 palavras, e a reescrita empurra a abertura
+    para o fim. Entao tenta as duas ordens e fica com a que deixa menos
+    tokens faltando; empate mantem a ordem escrita. Sem ` / `, o mesmo
+    conjunto vale nas duas pontas.
+    """
+    a, b = _lados_do_loop(loop)
+    if a is b or a == b:
+        return a, b
+    return min(((a, b), (b, a)),
+               key=lambda par: len(par[0] - no_inicio) + len(par[1] - no_fim))
+
+
 def julgar_episodio(roteiro: dict, anterior: str = "",
                     ficha: dict | None = None) -> dict:
     """Mede um episodio contra as checagens obrigatorias da fabrica.
@@ -370,11 +405,15 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
 
     # 4) metricas virais mensuraveis (nada de % de retencao inventada)
     palavras = len(narracao.split())
-    tokens_loop = _tokens_do_loop(str(dados.get("loop_fim_inicio") or ""))
     primeira_frase = _sentencas(falas[0])[0] if falas and _sentencas(falas[0]) else ""
     ultima_frase = _sentencas(falas[-1])[-1] if falas and _sentencas(falas[-1]) else ""
-    no_inicio = tokens_loop & _tokens_distintivos(primeira_frase)
-    no_fim = tokens_loop & _tokens_distintivos(ultima_frase)
+    tokens_inicio = _tokens_distintivos(primeira_frase)
+    tokens_fim = _tokens_distintivos(ultima_frase)
+    exigidos_inicio, exigidos_fim = _encaixe_do_loop(
+        str(dados.get("loop_fim_inicio") or ""), tokens_inicio, tokens_fim)
+    tokens_loop = exigidos_inicio | exigidos_fim
+    no_inicio = exigidos_inicio & tokens_inicio
+    no_fim = exigidos_fim & tokens_fim
     robo = [f for f in FRASES_ROBO if f in _normalizar(narracao)]
     falhas = []
     if not MIN_CENAS <= len(cenas) <= MAX_CENAS:
@@ -386,9 +425,9 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
         falhas.append(
             "loop_fim_inicio só com palavra de função: precisa de um substantivo "
             "concreto (objeto/ameaca) na 1a e na ultima frase")
-    elif no_inicio != tokens_loop or no_fim != tokens_loop:
-        faltando_inicio = sorted(tokens_loop - no_inicio)
-        faltando_fim = sorted(tokens_loop - no_fim)
+    elif no_inicio != exigidos_inicio or no_fim != exigidos_fim:
+        faltando_inicio = sorted(exigidos_inicio - no_inicio)
+        faltando_fim = sorted(exigidos_fim - no_fim)
         falhas.append(
             "loop_fim_inicio nao fecha o replay "
             f"(falta na 1a frase: {faltando_inicio or 'nada'}; "
@@ -396,7 +435,7 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     if robo:
         falhas.append(f"frase de robo proibida: {', '.join(robo)}")
     detalhe = (f"{len(cenas)} cenas, {palavras} palavras, loop "
-               f"{'ok' if tokens_loop and no_inicio == tokens_loop == no_fim else 'falhou'}")
+               f"{'ok' if tokens_loop and no_inicio == exigidos_inicio and no_fim == exigidos_fim else 'falhou'}")
     _anotar(notas, "metricas_virais", not falhas,
             detalhe if not falhas else f"{detalhe}; {'; '.join(falhas)}",
             problemas, falhas)
