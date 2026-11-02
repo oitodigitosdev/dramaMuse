@@ -121,6 +121,17 @@ def test_loop_com_barra_aceita_cada_lado_na_sua_ponta():
     assert not any("loop_fim_inicio" in p for p in rel["problemas"]), rel["problemas"]
 
 
+def test_loop_com_barra_aceita_os_lados_na_ordem_inversa():
+    """`fechamento / abertura` tambem fecha: o campo nao fixa a ordem.
+
+    O job 18:00 de 2026-11-01 reprovou tres reescritas do s01e21 porque a
+    abertura declarada caia na ultima frase e o fechamento na primeira.
+    """
+    rel = juizes.julgar_episodio(roteiro_valido(
+        loop_fim_inicio="the song waits / the vine"))
+    assert not any("loop_fim_inicio" in p for p in rel["problemas"]), rel["problemas"]
+
+
 def test_loop_com_barra_reprova_abertura_que_nao_esta_na_primeira_frase():
     rel = juizes.julgar_episodio(roteiro_valido(
         loop_fim_inicio="the lantern / the song waits"))
