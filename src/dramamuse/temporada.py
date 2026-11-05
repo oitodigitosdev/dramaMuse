@@ -643,7 +643,15 @@ def _primeira_cerca(corpo: str, lingua: str = "") -> str | None:
 
 
 def _linhas_en(corpo: str) -> str:
-    """Primeira coluna (EN) das linhas de dados da tabela | EN | PT |."""
+    """Texto EN da cena: a cerca `en` do formato dos gates ou a coluna da tabela.
+
+    O arquivo do segundo cerebro grava o roteiro aprovado como cerca
+    ```` ```en ```` dentro de `## Roteiro dos gates`; o molde antigo usava a
+    primeira coluna (EN) da tabela | EN | PT |. As duas formas contam.
+    """
+    cerca = _primeira_cerca(corpo, "en")
+    if cerca:
+        return _junta(cerca)
     falas = []
     for linha in corpo.splitlines():
         linha = linha.strip()
@@ -671,8 +679,10 @@ def _campo_crase(corpo: str, rotulo: str) -> str | None:
 def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | None:
     """Le o roteiro EN aprovado do arquivo do episodio, se houver.
 
-    Fontes: `### Cena N` (coluna EN) dentro de `## Roteiro EN ...`, o bloco de
-    `Narracao EN continua` e o `narration` do JSON em `## Estado estruturado EN`.
+    Fontes: `### Cena N` dentro de `## Roteiro EN ...` (tabela `| EN | PT |` ou cerca
+    ```` ```en ````), o mesmo dentro de `## Roteiro dos gates` (a forma que a fabrica
+    e os juizes cegos gravam no segundo cerebro), o bloco de `Narracao EN continua`
+    e o `narration` do JSON em `## Estado estruturado EN`.
     Secao com enxuta/proposta/aguardando/rascunho no titulo nao conta: proposta nao
     e roteiro aprovado. Sem nenhuma fonte devolve None (o LLM escreve, como antes).
     Fontes que nao batem, ou narracao sem cenas, e Recusa: o app nao escolhe.
@@ -695,7 +705,10 @@ def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | No
         if proposta:
             continue
         m = re.match(r"cena\s+(\d+)\b", titulo)
-        if nivel > 2 and m and pai.startswith("roteiro en"):
+        # `## Roteiro dos gates` e a forma que o segundo cerebro grava depois dos
+        # juizes cegos (media >= 8,5) e da fabrica; ela tambem e roteiro aprovado.
+        aprovado_por_titulo = pai.startswith("roteiro en") or "roteiro dos gates" in pai
+        if nivel > 2 and m and aprovado_por_titulo:
             fala = _junta(_linhas_en(corpo))
             if fala:
                 cenas.append((int(m.group(1)), fala))

@@ -786,7 +786,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         # a sintese so roda depois do corte >= 8.
         roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
                                     continuidade=continuidade,
-                                    antes_de_medir=antes_de_medir)
+                                    antes_de_medir=antes_de_medir,
+                                    aprovado=do_cerebro)
         gravar(roteiro)
         roteiro_novo = True
     if do_cerebro is not None:
@@ -956,7 +957,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def _render():
         if ct.tomadas:
-            toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"])
+            assert ct.tomadas is not None
+            toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
+                                           tomadas_teto=ct.tomadas[1])
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
                                       os.path.join(pasta, "short.mp4"), bgm=trilha)

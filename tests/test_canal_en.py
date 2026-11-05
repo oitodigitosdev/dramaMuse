@@ -230,11 +230,12 @@ def _fala_curta(abertura, palavras, recheio="river"):
     return " ".join([*inicio, *corpo])
 
 
-def _roteiro_en_json(palavras_por_cena=20, titulo="The Night Bus",
+def _roteiro_en_json(palavras_por_cena=35, titulo="The Night Bus",
                      aberturas=("I saw it again tonight.", "The radio played it again."),
                      gancho_tela="IT CAME BACK TONIGHT"):
-    # 7 x 20 = 140 palavras: cabe na duracao estimada (106-157) e no portao de
-    # abertura (1a frase curta das cenas 1-2 + gancho_tela), entao chega ao TTS.
+    # 7 x 35 = 245 palavras: cabe no contrato v2.4 (230-260 palavras, ~145s) e no
+    # portao de abertura (1a frase curta das cenas 1-2 + gancho_tela), entao chega
+    # ao TTS. O contrato v2.3 (106-157) ficou para tras em 04/11/2026.
     # A 1a fala retoma `abre_do_anterior` e a ultima frase fecha com
     # `gancho_proximo`, como o portao de coesao exige.
     cenas = []
@@ -301,13 +302,13 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
-    monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [85.0, 105.0]))
     pedidos = []
 
     def llm_falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
         return (_roteiro_en_json(titulo="The Night Bus") if len(pedidos) == 1
-                else _roteiro_en_json(palavras_por_cena=25, titulo="The Night Bus II"))
+                else _roteiro_en_json(palavras_por_cena=35, titulo="The Night Bus II"))
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
     monkeypatch.setattr(minimax, "gerar_imagem",
                         lambda prompt, destino, dry_run=False:
@@ -321,13 +322,13 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
 
     res = pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
-    # 1a narracao 55s (fora de 61-95) -> reescrita com feedback_duracao -> 2a narracao 70s
+    # 1a narracao 85s (fora de 90-120) -> feedback_duracao -> 2a narracao 105s
     assert len(narrativas) == 2
     assert narrativas[0] == ["hushed and close"] * 7
     assert len(pedidos) == 2
     reescrita = pedidos[1][-1]["content"]
-    assert reescrita.startswith("The narration of 140 words lasted 55.0s")
-    assert "61-95s" in reescrita and "complete JSON only" in reescrita
+    assert reescrita.startswith("The narration of 245 words lasted 85.0s")
+    assert "90-120s" in reescrita and "complete JSON only" in reescrita
     manifesto = pipeline.ler_manifesto(res["pasta"])
     assert manifesto["perfil"] == "en_folclore"
     assert manifesto["provedor_tts"] == "gemini"
@@ -403,7 +404,7 @@ ABERTURA_RUIM = "I dig graves on the old cemetery road outside Ouro Preto."
 ABERTURA_BOA = "The shovel was already waiting at the graves."
 
 
-def _gastos_abertura(monkeypatch, respostas, duracao=70.0):
+def _gastos_abertura(monkeypatch, respostas, duracao=105.0):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")

@@ -304,24 +304,31 @@ def test_chamar_llm_sem_content_aborta_com_finish_e_usage(monkeypatch):
 
 _FALAS_EN = [
     "I took the night shift on the river road because the day bus had stopped running "
-    "it, and the dispatcher pays double after dark.",
+    "it, and the dispatcher pays double after dark. The route sheet kept the same old "
+    "double pay note.",
     "The first hours are only fog and frogs, until a woman in a white dress waved for "
-    "me to stop near the old wooden bridge tonight.",
+    "me to stop near the old wooden bridge tonight. Fog closed behind the old bridge "
+    "like a door.",
     "She was not standing there anymore when I checked the mirror, but her wet "
-    "handprints stayed on the glass all the way to the fork.",
+    "handprints stayed on the glass all the way to the fork. I kept the wipers off so "
+    "the prints would stay.",
     "Every night after that she waited a little closer to the road, and the radio "
-    "played one song I had never heard, always at the same bend.",
+    "played one song I had never heard, always at the same bend. The song always started "
+    "where the old asphalt cracked.",
     "The older drivers only said the river takes one passenger every year, and that is "
-    "exactly why the dispatcher pays double for that route.",
+    "exactly why the dispatcher pays double for that route. Nobody in the depot would say "
+    "her name out loud.",
     "Last Friday she climbed aboard while I was parked, dripping river water down the "
-    "aisle, and told me to drive in my own mother's voice.",
+    "aisle, and told me to drive in my own mother's voice. The aisle light flickered twice "
+    "and then held still.",
     "I drove. At the terminal she was gone, the seats were dry, and the radio asked me "
-    "in a whisper if I would take the same shift tomorrow.",
+    "in a whisper if I would take the same shift tomorrow. I still park under the same old "
+    "terminal lamp.",
 ]
 
 
 def _bom_roteiro_en() -> dict:
-    """Roteiro EN v2 valido no contrato en_folclore (7 cenas, ~179 palavras, 2 imagens/cena)."""
+    """Roteiro EN v2 valido no contrato v2.4 (7 cenas, 245 palavras, 2 imagens/cena)."""
     cenas = []
     for i, fala in enumerate(_FALAS_EN):
         cenas.append({
@@ -372,8 +379,8 @@ def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en)
     assert pedidos[0][0]["content"] == llm.SYSTEM_EN
     prompt = pedidos[0][1]["content"]
     assert "first_person_confession" in prompt
-    assert "106-230 words" in prompt
-    assert "~18 words" in prompt  # alvo 127 palavras ~ 75s na voz Gemini medida
+    assert "230-260 words" in prompt
+    assert "~35 words" in prompt  # alvo 245 palavras ~ 145s (contrato v2.4)
     assert 6 <= len(dados["cenas"]) <= 8
     assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
     assert all(c["estilo_voz"] for c in dados["cenas"])
@@ -567,8 +574,8 @@ def test_en_contrato_invalido_falha_na_primeira_resposta(monkeypatch, temporada_
 def test_en_feedback_duracao_em_ingles():
     from dramamuse.contrato import EN_FOLCLORE
     pedido = llm.feedback_duracao(160, 50.0, ct=EN_FOLCLORE)
-    assert pedido.startswith("The narration of 160 words lasted 50.0s; it must be 61-95s")
-    assert "~230 words (about 33 per scene)" in pedido
+    assert pedido.startswith("The narration of 160 words lasted 50.0s; it must be 90-120s")
+    assert "~260 words (about 37 per scene)" in pedido  # alvo preso no teto de 260
 
 
 def test_feedback_duracao_pt_continua_em_portugues():

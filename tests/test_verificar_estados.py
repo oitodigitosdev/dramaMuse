@@ -17,17 +17,20 @@ def episodio(tmp_path, monkeypatch):
         "modelos": ["fixture-a", "fixture-b", "fixture-c"],
         "notas": [9, 9, 9], "contradicoes_canone": 0,
     }), encoding="utf-8")
-    abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 15)
-    roteiro = {"id": "s01e02", "cenas": [{"fala": abertura}, {"fala": abertura}] +
-               [{"fala": " ".join(["word"] * 18)} for _ in range(4)],
+    # Contrato v2.4: ~1:45 (105 s), 7 cenas de ~35 palavras e 24 tomadas de 4,4 s.
+    abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 32)
+    roteiro = {"id": "s01e02",
+               "cenas": [{"fala": abertura} for _ in range(7)],
                "metadados": {"titulo_post": "Fixture offline"}}
+    DURACAO, TOMADAS = 105.0, 24
     manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
                  "trilha": "fixture.mp3", "credito": "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/",
-                 "duracoes_cenas": [12.5] * 6,
-                 "tomadas": [{"imagem": f"imagem-{i % 12 + 1:02d}.png", "duracao_s": 75 / 18,
+                 "duracoes_cenas": [DURACAO / 7] * 7,
+                 "tomadas": [{"imagem": f"imagem-{i % 12 + 1:02d}.png",
+                              "duracao_s": DURACAO / TOMADAS,
                               "movimento": ["zoom_in", "pan_left", "zoom_out", "pan_up",
                                             "hold_drift"][i % 5]}
-                             for i in range(18)]}
+                             for i in range(TOMADAS)]}
     for nome, dados in (("roteiro.json", roteiro), ("manifesto.json", manifesto)):
         (tmp_path / nome).write_text(json.dumps(dados), encoding="utf-8")
     for i in range(12):
@@ -37,15 +40,16 @@ def episodio(tmp_path, monkeypatch):
     (tmp_path / "post.md").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "credito.txt").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "legendas.srt").write_text(
-        "1\n00:00:00,000 --> 00:01:15,000\nword\n", encoding="utf-8")
-    subs.escrever_ass([{"inicio": 0.0, "fim": 75.0,
-                        "palavras": [{"word": "word", "start_ms": 0, "end_ms": 75000}]}],
+        "1\n00:00:00,000 --> 00:01:45,000\nword\n", encoding="utf-8")
+    subs.escrever_ass([{"inicio": 0.0, "fim": DURACAO,
+                        "palavras": [{"word": "word", "start_ms": 0,
+                                      "end_ms": int(DURACAO * 1000)}]}],
                       str(tmp_path / "legendas.ass"))
     monkeypatch.setattr(verificar, "_ffprobe", lambda _: {
         "streams": [{"codec_type": "video", "codec_name": "h264", "width": 1080,
                      "height": 1920, "r_frame_rate": "30/1"},
                     {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000"}],
-        "format": {"duration": "75"}})
+        "format": {"duration": str(DURACAO)}})
     monkeypatch.setattr(verificar, "_moov_antes_de_mdat", lambda _: True)
     monkeypatch.setattr(verificar, "_lufs", lambda _: -14.0)
     monkeypatch.setattr(verificar, "_pausas_mudas", lambda *_: 0)

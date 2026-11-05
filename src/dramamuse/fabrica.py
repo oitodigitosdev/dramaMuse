@@ -269,7 +269,10 @@ def _corrigir(roteiro: dict, problemas: list[str]) -> dict:
 
 def _gates(roteiro: dict, ficha: dict, anterior_roteiro: dict | None,
            anterior_texto: str, aceitos: list[dict]) -> tuple[dict, dict, dict, list[str]]:
-    episodio = juizes.julgar_episodio(roteiro, anterior_texto, ficha)
+    from .fabrica_roteiros import CONTRATO_DO_CORPUS
+
+    episodio = juizes.julgar_episodio(roteiro, anterior_texto, ficha,
+                                      ct=CONTRATO_DO_CORPUS)
     ligacao = juizes.julgar_ligacao(anterior_roteiro, roteiro)
     originalidade_lote = originalidade.checar_lote(aceitos + [roteiro])
     desfecho = juizes.desfecho_repetido(aceitos + [roteiro])

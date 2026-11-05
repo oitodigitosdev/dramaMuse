@@ -124,15 +124,25 @@ class Contrato:
 PT_40S = Contrato()
 # TikTok Creator Rewards exige "over 1 minute": piso de 61s. Gemini nao tem rate.
 # Voz Gemini medida (ffprobe da narracao.mp3): S01E12 163 palavras em 94,4s = 1,73/s;
-# S01E13 (2026-10-05) 169 palavras em 101,5s = 1,665/s. Com 1,66-1,73/s, 61-95s sao
-# 106-157 palavras; alvo 75s = ~127. O contrato antigo (150-230) dava 87-139s.
-# O teto de `palavras` ficou 230 so porque o roteiro modelo do --dry-run (llm.py,
-# 181 palavras) passa por este contrato e o llm.py nao entra neste PR; quem barra
-# acima de 157 palavras e `checar_duracao_estimada`, antes do TTS.
-EN_FOLCLORE = replace(PT_40S, nome="en_folclore", cenas=(6, 8), palavras=(106, 230),
-                      palavras_alvo=127, duracao_s=(61.0, 95.0), duracao_alvo_s=75.0,
-                      ajuste_ritmo_max_pct=0, tomadas=(12, 22), imagens=(12, 16),
-                      palavras_por_s=(1.66, 1.73))
+# S01E13 (2026-10-05) 169 palavras em 101,5s = 1,665/s.
+#
+# v2.4 (05/11/2026, decisao do Jarvis): os roteiros aprovados E21-E30 (237-259
+# palavras, media 8,5+ dos juizes cegos) e que mandam no formato; o episodio sai com
+# ~1:45-1:50. A faixa antiga de 61-95s / 106-157 palavras barrava todo roteiro
+# aprovado antes do TTS (`checar_aprovado_cabe`).
+#
+# A taxa da voz foi MEDIDA de novo em 05/11/2026, com o E21 aprovado (251 palavras):
+# sintese Gemini direta = 93,2 s (2,69 palavras/s) e pipeline completo = 106,0 s
+# (2,37 palavras/s, com as pausas entre cenas). Os 1,66-1,73 palavras/s de E12/E13
+# (set/2026) nao valem mais para a voz de hoje: com eles o E21 "duraria" 145 s.
+# Por isso a faixa e (90, 120) s, alvo 105 s, com 2,30-2,42 palavras/s.
+#
+# Tomadas: a media de 4,5 s continua; em ~106 s isso da ~24 tomadas, entao a faixa
+# vira (20, 44) — o teto de 22 tinha sido escrito para 75 s.
+EN_FOLCLORE = replace(PT_40S, nome="en_folclore", cenas=(6, 8), palavras=(230, 260),
+                      palavras_alvo=245, duracao_s=(90.0, 120.0), duracao_alvo_s=105.0,
+                      ajuste_ritmo_max_pct=0, tomadas=(20, 44), imagens=(12, 16),
+                      palavras_por_s=(2.30, 2.42))
 PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE)}
 CONTRATO = PT_40S
 
