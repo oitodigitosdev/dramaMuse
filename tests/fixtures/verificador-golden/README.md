@@ -19,3 +19,8 @@ Compression and scaling can change OCR behavior. The supplied E14 43.0315s JPEG 
 it is white, achromatic and sits on the same rows as the first line, so the mask keeps
 it and Tesseract glues it to the caption. The episode was still unpublished, so the
 frame is regression evidence, not a published-episode sample.
+
+The E21 frame failed on `f59cb2b` (raw OCR and all four masks returned
+`wolf wears 4 his skin.`) and passes with the central-block pass from #129
+(`93925fd`). The cue fix that same PR brings is separate: this frame is inside a
+0,9 s cue, so it does not exercise the 0,045 s one.

@@ -99,6 +99,8 @@
     "time_s": 26.0655,
     "provenance": "verificacao real do E21 (114,801 s, 8 cenas) em /tmp em 2026-11-05: OCR bruto e as quatro mascaras leram o brilho da lanterna como '4'/'7' antes de 'wolf wears'",
     "transform": "1080x1920 to 540x960 with Pillow LANCZOS; retain bottom 40% pixels losslessly in PNG; black-pad top 60% to preserve frame geometry",
-    "publication": "not published"
+    "publication": "not published",
+    "fix_commit": "93925fd",
+    "fix_pr": 129
   }
 ]
