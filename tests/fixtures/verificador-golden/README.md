@@ -11,3 +11,11 @@ The E14 inputs already have 540x960 geometry. E15's full 1080x1920 `e15f23.png` 
 Compression and scaling can change OCR behavior. The supplied E14 43.0315s JPEG passes raw OCR even before #83; provenance alone is not a regression catch. Count a bug as caught only when the committed golden test fails behaviorally on its parent and passes on current code.
 
 `no-subtitle.png` is a synthetic black negative control, not a published frame. No positive subtitle pixels or expected captions were fabricated.
+
+`e21_26.0655.png` comes from the real E21 verification run on 2026-11-05 (114.801 s,
+8 scenes, `short.mp4` sha256 `e0ff75db...`). At 26.0655 s the burned caption reads
+`wolf wears his skin.`, but raw OCR and the four mask passes returned
+`wolf wears 4 his skin.`. The `4` is the lantern glow at the right edge of the frame:
+it is white, achromatic and sits on the same rows as the first line, so the mask keeps
+it and Tesseract glues it to the caption. The episode was still unpublished, so the
+frame is regression evidence, not a published-episode sample.

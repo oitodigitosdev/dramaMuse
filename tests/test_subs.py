@@ -172,3 +172,23 @@ def test_ass_eventos_colados_nao_sobrepoem_no_centesimo(tmp_path):
     assert ",0:00:02.90,0:00:04.51," in dl[0]
     assert ",0:00:04.52,0:00:05.00," in dl[1]
 
+
+
+def test_cue_de_45ms_ganha_duracao_legivel_no_grid_do_ass(tmp_path):
+    """E21: "Dalva" falado em 0,045 s virou 0,03 s no ASS e nenhum frame mostrou o texto."""
+    frases = [
+        {"inicio": 102.752, "fim": 102.797, "palavras": [
+            {"word": "Dalva", "start_ms": 102752, "end_ms": 102797}]},
+        {"inicio": 103.164, "fim": 104.651, "palavras": [
+            {"word": "was", "start_ms": 103164, "end_ms": 103500},
+            {"word": "the", "start_ms": 103500, "end_ms": 103800},
+            {"word": "hand", "start_ms": 103800, "end_ms": 104200},
+            {"word": "on", "start_ms": 104200, "end_ms": 104400},
+            {"word": "the", "start_ms": 104400, "end_ms": 104651}]},
+    ]
+    ass = subs.escrever_ass(frases, str(tmp_path / "curto.ass"))
+    srt = subs.escrever_srt(frases, str(tmp_path / "curto.srt"))
+    dl = [linha for linha in open(ass, encoding="utf-8") if linha.startswith("Dialogue")]
+    assert ",0:01:42.76,0:01:42.96," in dl[0]  # 0,20 s, dentro do vao ate 1:43,17
+    assert ",0:01:43.17,0:01:44.65," in dl[1]
+    assert "00:01:42,760 --> 00:01:42,960" in open(srt, encoding="utf-8").read()
