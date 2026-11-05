@@ -107,6 +107,9 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
         # Dry-run nao tem registro dos juizes cegos nem o gancho no frame 0:
         # as duas travas novas medem e reprovam, como esperado fora de producao.
         "aprovacao_juizes", "titulo_fora_do_frame0",
+        # A narracao de placeholder do dry-run nao alcanca o piso de 90s do v2.4;
+        # reprovar duracao aqui e o esperado, nao evidencia de episodio publicavel.
+        "duracao",
     }
     assert set(falhas) <= permitidas, falhas
     assert manifesto["provedor_tts"] == "dry"
