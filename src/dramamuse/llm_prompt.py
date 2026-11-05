@@ -371,7 +371,7 @@ def _modelo_local_en(tema: str, aprovado=None) -> dict:
           ("A bus steering wheel and empty seats at night, first light far away",
            "medium shot", "none", 0.6)]),
     ]
-    estilos = ("low and measured", "hushed and urgent", "close and uneasy",
+    estilos: tuple[str, ...] = ("low and measured", "hushed and urgent", "close and uneasy",
                "calm, dread building", "quiet, matter-of-fact", "close and tense",
                "slow and unsettling")
     if aprovado is not None:
