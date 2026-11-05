@@ -226,7 +226,11 @@ Sem nenhum `Status: proximo` na pasta da temporada, o seletor do job chama
   (padrão `/root/work/prova-temporada/roteiros`);
 - E11–E16 (no ar) e qualquer id com `publicacao.json`/`publicacao-tentativa.json`
   nunca são escolhidos;
-- julga com `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
+- roteiro com status `roteiro ... **aprovado**`, média ≥ 8,5 e seção
+  `## Roteiro dos gates` legível segue literal, sem reescrita nem gates de texto
+  no auto próximo; `--verificar` e os gates de
+  vídeo continuam valendo;
+- sem essa aprovação, julga com `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
   `juizes_llm.julgar_episodio` e, se reprovar, reescreve com
   `juizes_llm.reescrever_guiado` até `max_reescritas` (padrão 3);
 - passou: o roteiro aprovado entra na seção, a linha `Status:` vira `proximo` e o
@@ -240,7 +244,7 @@ Sem nenhum `Status: proximo` na pasta da temporada, o seletor do job chama
 LLM, sem escrita, sem geração. O auto próximo em si não publica: sem Buffer, sem
 Cloudinary, sem MiniMax e sem `publicacao.json`.
 
-Conferir: `PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_auto_proximo.py`.
+Conferir: `PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_auto_proximo.py tests/test_sem_retrabalho.py`.
 
 ### Auto agendar (o episódio aprovado entra na agenda)
 

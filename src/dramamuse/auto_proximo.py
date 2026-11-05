@@ -25,6 +25,11 @@ Julgamento: `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
 entrada do `scripts/log.py` do cerebro, quando existir) vao num commit so.
 Falhou: nada e escrito e `FalhaAuto.linha()` sai com os scores.
 
+Roteiro ja aprovado no segundo cerebro (linha `Status:` com `roteiro ...
+**aprovado**`, media dos juizes cegos >= 8,5 e secao `## Roteiro dos gates`
+completa) nao e rejulgado nem reescrito: as falas do arquivo vao como estao para
+as cenas, sem gate de texto, e so a linha `Status:` vira `proximo`.
+
 Nunca publica: sem Buffer, sem Cloudinary, sem MiniMax, sem `publicacao.json`.
 O modelo e sempre a cadeia do `llm.py` (`juizes_llm` chama `llm.completar`);
 `completar=` existe para teste offline. Em `dry_run` nenhuma chamada de modelo
@@ -48,7 +53,27 @@ MAX_REESCRITAS_PADRAO = 3
 PASTAS_ROTEIROS_PADRAO = ("/root/work/prova-temporada/roteiros",)
 DESLIGADOS = ("0", "false", "nao", "no", "off")
 MARCA_PUBLICACAO = ("publicacao.json", "publicacao-tentativa.json")
+FONTE_APROVADO = "aprovado no segundo-cerebro"
 _NUMERO = re.compile(r"e(\d+)\s*$", re.IGNORECASE)
+_STATUS = re.compile(r"^Status:[ \t]*(.*)$", re.MULTILINE)
+_MEDIA_JUIZES = re.compile(r"\bm[eé]dia\s+([0-9]+(?:[.,][0-9]+)?)", re.IGNORECASE)
+# Marcas de proposta no status: so `roteiro ... **aprovado**` sem elas conta.
+_NAO_APROVADO = ("proposta", "rascunho", "aguardando")
+
+
+def aprovado_no_segundo_cerebro(texto: str) -> bool:
+    """Reconhece o status aprovado com nota suficiente e roteiro dos gates legivel."""
+    status = _STATUS.findall(texto)
+    if len(status) != 1:
+        return False
+    linha = status[0].lower()
+    if (any(marca in linha for marca in _NAO_APROVADO)
+            or not re.search(r"\broteiro\b.*?\*\*aprovado\*\*", linha)):
+        return False
+    media = _MEDIA_JUIZES.search(texto)
+    return (media is not None
+            and float(media.group(1).replace(",", ".")) >= 8.5
+            and fabrica.roteiro_dos_gates(texto) is not None)
 
 
 class RecusaAuto(RuntimeError):
@@ -445,27 +470,36 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
                 "ligacao": None, "llm": None, "anterior": None,
                 "caminho": candidato.episodio.caminho}
 
-    ficha = _ficha(candidato.numero)
     anterior_info = anterior(temporada.ler_temporada(pasta), candidato.numero, out)
-    if jr.completar_escolhas(candidato.roteiro, candidato.numero, ficha):
-        dizer("auto proximo: escolhas_criativas completadas da fabrica "
-              "(texto identico, nenhuma fala mudou)")
-    dizer(f"auto proximo: {candidato.id} ({candidato.fonte}); anterior: "
-          f"{anterior_info.get('fonte') or 'sem arquivo'}")
-    juizo = jr.aprovar(
-        candidato.roteiro, anterior_texto=str(anterior_info.get("texto") or ""),
-        anterior_roteiro=anterior_info.get("roteiro"),
-        seguinte=None, aceitos=[], ficha=ficha, numero=candidato.numero,
-        max_reescritas=max_reescritas, completar=completar,
-        aviso=lambda i, total: dizer(
-            f"auto proximo: reescrevendo {candidato.id} ({i}/{total})"))
+    aprovado = aprovado_no_segundo_cerebro(candidato.episodio.texto)
+    if aprovado:
+        dizer(f"auto proximo: {candidato.id} aprovado no segundo-cerebro: "
+              "pulando reescrita e gates de texto")
+        juizo = {"pass": True, "roteiro": candidato.roteiro, "regens": 0,
+                 "fonte": FONTE_APROVADO}
+    else:
+        ficha = _ficha(candidato.numero)
+        if jr.completar_escolhas(candidato.roteiro, candidato.numero, ficha):
+            dizer("auto proximo: escolhas_criativas completadas da fabrica "
+                  "(texto identico, nenhuma fala mudou)")
+        dizer(f"auto proximo: {candidato.id} ({candidato.fonte}); anterior: "
+              f"{anterior_info.get('fonte') or 'sem arquivo'}")
+        juizo = jr.aprovar(
+            candidato.roteiro, anterior_texto=str(anterior_info.get("texto") or ""),
+            anterior_roteiro=anterior_info.get("roteiro"),
+            seguinte=None, aceitos=[], ficha=ficha, numero=candidato.numero,
+            max_reescritas=max_reescritas, completar=completar,
+            aviso=lambda i, total: dizer(
+                f"auto proximo: reescrevendo {candidato.id} ({i}/{total})"))
     if not juizo["pass"]:
         raise FalhaAuto(candidato.id, juizo, max_reescritas)
 
     roteiro = juizo["roteiro"]
-    roteiro["aprovado_pelos_gates"] = True
     try:
-        novo_texto = fabrica.substituir_secao_gates(candidato.episodio.texto, roteiro)
+        novo_texto = candidato.episodio.texto
+        if not aprovado:
+            roteiro["aprovado_pelos_gates"] = True
+            novo_texto = fabrica.substituir_secao_gates(novo_texto, roteiro)
         novo_texto = temporada.marcar_proximo(novo_texto, candidato.id)
     except (temporada.Recusa, fabrica.RecusaFabrica) as exc:
         raise RecusaAuto(f"{candidato.id}: nao consegui escrever o arquivo: {exc}") from exc
@@ -487,6 +521,6 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
     return {"ok": True, "motivo": None, "id": candidato.id,
             "numero": candidato.numero, "fonte": candidato.fonte,
             "dry_run": False, "regens": juizo["regens"], "commit": info_commit,
-            "det": juizo["det"], "ligacao": juizo["ligacao"], "llm": juizo["llm"],
+            "det": juizo.get("det"), "ligacao": juizo.get("ligacao"), "llm": juizo.get("llm"),
             "anterior": anterior_info.get("fonte"),
             "caminho": candidato.episodio.caminho}
