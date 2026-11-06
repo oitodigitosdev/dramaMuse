@@ -8,6 +8,7 @@ vai para argv, recibo ou stdout.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -26,6 +27,13 @@ from pathlib import Path
 SCHEMA = 1
 PIN_SHA = "e31a4d8000c968082259e91361fe122909b1805c"
 WRAPPER_SHA256 = "89f10e74ff9dc41a02d30731bb836c3a7dc3edc0d6d7a4881b04a42f399e5ac7"
+FIXTURE_WRAPPER = (
+    Path(__file__).resolve().parents[1]
+    / "tests" / "fixtures" / "lane-local" / f"{WRAPPER_SHA256}.sh"
+)
+LOCK_NOME = "lane.lock"
+_NOME_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PIN_PACOTE = "dramamuse_lane_pin"
 PYTHON_EXATO = "3.13.13"
 FFMPEG_PREFIXO = "6.1.1"
 UV_ESPERADO = "0.13.7"
@@ -131,11 +139,15 @@ COMANDO_VENV = [
     "uv sync --frozen --no-install-project",
 ]
 DOCTOR_PY = """\
+import os
 import shutil
 import subprocess
 import sys
 
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 sys.path.insert(0, "/projetos/dramaMuse-prod/src")
+from dramamuse.utils import carregar_dotenv
+carregar_dotenv("/projetos/dramaMuse-dados/.env")
 from dramamuse.llm import tem_chave_roteiro
 from dramamuse.render import PASTA_SFX
 
@@ -195,6 +207,7 @@ class Config:
     rootfs_fonte: Path
     temporada_fonte: Path
     auth: Path
+    pin_sha: str
 
     @property
     def rootfs(self) -> Path:
@@ -278,6 +291,7 @@ class LeituraEnv:
     vazios: tuple[str, ...]
     proibidos: tuple[str, ...]
     desconhecidos: tuple[str, ...]
+    invalidos: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -307,6 +321,8 @@ class Recibo:
     linhas: tuple[str, ...]
     nomes_ausentes: tuple[str, ...]
     nomes_proibidos: tuple[str, ...]
+    real: bool
+    estado: str
 
 
 def sha256_arquivo(path: Path) -> str:
@@ -349,23 +365,30 @@ def classificar_nome(nome: str) -> str:
 
 
 def ler_env(path: Path) -> LeituraEnv:
+    """Mesma linha que utils.carregar_dotenv aceita. O resto recusa.
+
+    carregar_dotenv faz setdefault na primeira atribuicao e nao tira `export`.
+    Nome duplicado, `export` e nome fora do identificador divergem do runtime.
+    """
     presentes: list[str] = []
     vazios: list[str] = []
     proibidos: list[str] = []
     desconhecidos: list[str] = []
+    invalidos: list[str] = []
     if not path.is_file():
-        return LeituraEnv((), (), (), ())
+        return LeituraEnv((), (), (), (), ())
     texto = path.read_text(encoding="utf-8", errors="replace")
+    vistos: set[str] = set()
     for bruta in texto.splitlines():
         linha = bruta.strip()
         if not linha or linha.startswith("#") or "=" not in linha:
             continue
         nome, valor = linha.split("=", 1)
         nome = nome.strip()
-        if nome.startswith("export "):
-            nome = nome[len("export "):].strip()
-        if not nome:
+        if not _NOME_ENV.fullmatch(nome) or nome in vistos:
+            invalidos.append(nome or linha.split("=", 1)[0].strip() or "=")
             continue
+        vistos.add(nome)
         classe = classificar_nome(nome)
         if classe == "proibido":
             proibidos.append(nome)
@@ -378,7 +401,8 @@ def ler_env(path: Path) -> LeituraEnv:
         else:
             presentes.append(nome)
     return LeituraEnv(
-        tuple(presentes), tuple(vazios), tuple(proibidos), tuple(desconhecidos)
+        tuple(presentes), tuple(vazios), tuple(proibidos),
+        tuple(desconhecidos), tuple(invalidos),
     )
 
 
@@ -406,6 +430,18 @@ def episodio_proximo(pasta: Path) -> str | None:
     return achados[0]
 
 
+def _sem_bytecode(funcao):
+    anterior = os.environ.get("PYTHONDONTWRITEBYTECODE")
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        return funcao()
+    finally:
+        if anterior is None:
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+        else:
+            os.environ["PYTHONDONTWRITEBYTECODE"] = anterior
+
+
 def carregar_congelados(pin: Path):
     caminho = pin / "src" / "dramamuse" / "congelados.py"
     if not caminho.is_file():
@@ -415,9 +451,176 @@ def carregar_congelados(pin: Path):
     )
     if spec is None or spec.loader is None:
         raise ErroLane("PIN_SEM_CONGELADOS", 1)
-    modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
-    return modulo
+
+    def carregar():
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        return modulo
+
+    return _sem_bytecode(carregar)
+
+
+def carregar_pin_modulo(pin: Path, nome: str):
+    base = pin / "src" / "dramamuse"
+    pacote = _PIN_PACOTE + "_" + hashlib.sha256(str(pin.resolve()).encode()).hexdigest()[:12]
+    init = base / "__init__.py"
+    if not init.is_file() or not (base / f"{nome}.py").is_file():
+        raise ErroLane("PIN_SEM_MODULO", 1)
+
+    def carregar():
+        if pacote not in sys.modules:
+            spec_pacote = importlib.util.spec_from_file_location(
+                pacote, init, submodule_search_locations=[str(base)],
+            )
+            if spec_pacote is None or spec_pacote.loader is None:
+                raise ErroLane("PIN_SEM_MODULO", 1)
+            modulo_pacote = importlib.util.module_from_spec(spec_pacote)
+            modulo_pacote.__path__ = [str(base)]
+            sys.modules[pacote] = modulo_pacote
+            spec_pacote.loader.exec_module(modulo_pacote)
+        qualificado = f"{pacote}.{nome}"
+        if qualificado in sys.modules:
+            return sys.modules[qualificado]
+        spec = importlib.util.spec_from_file_location(
+            qualificado, base / f"{nome}.py",
+        )
+        if spec is None or spec.loader is None:
+            raise ErroLane("PIN_SEM_MODULO", 1)
+        modulo = importlib.util.module_from_spec(spec)
+        modulo.__package__ = pacote
+        sys.modules[qualificado] = modulo
+        spec.loader.exec_module(modulo)
+        return modulo
+
+    return _sem_bytecode(carregar)
+
+
+def _blob_git(dados: bytes) -> str:
+    prefixo = f"blob {len(dados)}\0".encode()
+    return hashlib.sha1(prefixo + dados).hexdigest()
+
+
+def _arvore_git(repo: Path, sha: str) -> dict[str, tuple[str, str]] | None:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "-r", "-z", sha],
+        capture_output=True, check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    arvore: dict[str, tuple[str, str]] = {}
+    for item in proc.stdout.split(b"\0"):
+        if not item:
+            continue
+        meta, caminho = item.split(b"\t", 1)
+        partes = meta.decode().split()
+        if len(partes) != 3 or partes[1] != "blob":
+            return None
+        arvore[caminho.decode()] = (partes[0], partes[2])
+    return arvore or None
+
+
+def _carimbo_pin(pin: Path) -> tuple:
+    if not pin.is_dir():
+        return (0,)
+    quantidade = 0
+    marca = 0
+    for caminho in pin.rglob("*"):
+        if not caminho.is_symlink() and not caminho.is_file():
+            continue
+        quantidade += 1
+        estado = caminho.lstat()
+        marca = max(marca, estado.st_mtime_ns, estado.st_size)
+    return (quantidade, marca)
+
+
+_CACHE_PIN: dict[tuple, bool] = {}
+
+
+def pin_integro(cfg: Config) -> bool:
+    chave = (str(cfg.pin), cfg.pin_sha, str(cfg.repo), _carimbo_pin(cfg.pin))
+    if chave in _CACHE_PIN:
+        return _CACHE_PIN[chave]
+    resultado = _pin_integro(cfg)
+    _CACHE_PIN[chave] = resultado
+    return resultado
+
+
+def _extra_conhecido(relativo: str, arvore: dict[str, tuple[str, str]]) -> bool:
+    if relativo == ".pin-sha":
+        return True
+    if relativo == ".env" and relativo not in arvore:
+        return True
+    return relativo == ".venv" or relativo.startswith(".venv/")
+
+
+def _pin_integro(cfg: Config) -> bool:
+    arvore = _arvore_git(cfg.repo, cfg.pin_sha)
+    if arvore is None or not cfg.pin.is_dir():
+        return False
+    vistos: set[str] = set()
+    for caminho in cfg.pin.rglob("*"):
+        partes = caminho.relative_to(cfg.pin).parts
+        if "__pycache__" in partes:
+            continue
+        if caminho.is_dir() and not caminho.is_symlink():
+            continue
+        relativo = caminho.relative_to(cfg.pin).as_posix()
+        if _extra_conhecido(relativo, arvore):
+            if caminho.is_symlink():
+                return False
+            if relativo == ".venv" or relativo.startswith(".venv/"):
+                if not caminho.is_dir() and not (cfg.pin / ".venv").is_dir():
+                    return False
+            elif not caminho.is_file():
+                return False
+            continue
+        esperado = arvore.get(relativo)
+        if esperado is None:
+            return False
+        modo, blob = esperado
+        if caminho.is_symlink():
+            if modo != "120000":
+                return False
+            if _blob_git(os.readlink(caminho).encode()) != blob:
+                return False
+        elif not caminho.is_file():
+            return False
+        else:
+            executavel = bool(caminho.stat().st_mode & stat.S_IXUSR)
+            if modo == "100755" and not executavel:
+                return False
+            if modo == "100644" and executavel:
+                return False
+            if modo not in ("100644", "100755"):
+                return False
+            if _blob_git(caminho.read_bytes()) != blob:
+                return False
+        vistos.add(relativo)
+    return vistos == set(arvore)
+
+
+def wrapper_padrao() -> Path:
+    vivo = Path("/tmp/dramamuse-local-lane-design/wrapper-vivo.sh")
+    if vivo.is_file():
+        return vivo
+    return FIXTURE_WRAPPER
+
+
+def _sob_lock(cfg: Config, corpo: Callable[[], int]) -> int:
+    # O flock do wrapper vive em /tmp do tmpfs do bwrap. Dois runs no mesmo
+    # host nao se veem. O lock da raiz fica no host e nao e o da VPS.
+    cfg.raiz.mkdir(parents=True, exist_ok=True)
+    fd = os.open(cfg.raiz / LOCK_NOME, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise ErroLane("LOCK_OCUPADO", 1) from None
+    try:
+        return corpo()
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def congelado_no_pin(pin: Path, episodio: str) -> bool:
@@ -623,7 +826,7 @@ def fechar_doctor(
     pubs_depois: tuple[str, ...],
     episodio: str,
 ) -> Recibo:
-    linhas = ["AGENDAR_DESLIGADO DRAMAMUSE_AUTO_AGENDAR=0 DRAMAMUSE_AVISO=0 DRAMAMUSE_AUTO_PROXIMO=0"]
+    linhas = []
     if campo(saida_estrutura, "PASTA_SFX") != PASTA_SFX_CANON:
         linhas.append("ESTRUTURA_FALHOU PASTA_SFX")
         return _recibo(1, "estrutura", linhas, leitura, ())
@@ -677,28 +880,27 @@ def _recibo(
     linhas: list[str],
     leitura: LeituraEnv,
     ausentes: tuple[str, ...],
+    *,
+    video: str | None = None,
+    short_sha256: str | None = None,
+    verificacao: str | None = None,
+    agendar_desligado: bool = False,
+    real: bool = False,
+    estado: str = "",
 ) -> Recibo:
     return Recibo(
         rc=rc,
         modo=modo,
-        video=None,
-        short_sha256=None,
-        verificacao=None,
-        agendar_desligado=True,
+        video=video,
+        short_sha256=short_sha256,
+        verificacao=verificacao,
+        agendar_desligado=agendar_desligado,
         linhas=tuple(linhas),
         nomes_ausentes=ausentes,
-        nomes_proibidos=leitura.proibidos + leitura.desconhecidos,
+        nomes_proibidos=leitura.proibidos + leitura.desconhecidos + leitura.invalidos,
+        real=real,
+        estado=estado or modo,
     )
-
-
-def classificar_saida_job(texto: str) -> str:
-    if "JA_GERADO " in (texto or ""):
-        return "ja_gerado"
-    if "SELECIONADO " in (texto or ""):
-        return "selecionado"
-    if "PUBLICACAO_" in (texto or ""):
-        return "publicacao"
-    return "outro"
 
 
 def executar(argv: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
@@ -756,11 +958,7 @@ def ler_disco(cfg: Config) -> Disco:
         and stamp_py.read_text(encoding="utf-8").strip() == PYTHON_EXATO
         and _python_bin(cfg.rootfs) is not None
     )
-    pin_ok = (
-        (cfg.pin / ".pin-sha").is_file()
-        and (cfg.pin / ".pin-sha").read_text(encoding="utf-8").strip() == PIN_SHA
-        and (cfg.pin / "src" / "dramamuse" / "congelados.py").is_file()
-    )
+    pin_ok = pin_integro(cfg)
     uv_lock = ""
     lock = cfg.pin / "uv.lock"
     if lock.is_file():
@@ -877,18 +1075,15 @@ def copiar_temporada(cfg: Config) -> None:
 
 
 def exportar_pin(cfg: Config) -> None:
-    if (
-        (cfg.pin / ".pin-sha").is_file()
-        and (cfg.pin / ".pin-sha").read_text(encoding="utf-8").strip() == PIN_SHA
-        and (cfg.pin / "src" / "dramamuse" / "cli.py").is_file()
-    ):
+    if pin_integro(cfg):
         print("PIN_REUSADO")
         return
     if cfg.pin.exists():
+        print("PIN_REEXPORTA")
         shutil.rmtree(cfg.pin)
     cfg.pin.mkdir(parents=True)
     arquivo = subprocess.run(
-        ["git", "-C", str(cfg.repo), "archive", PIN_SHA],
+        ["git", "-C", str(cfg.repo), "archive", cfg.pin_sha],
         capture_output=True, check=False,
     )
     if arquivo.returncode != 0:
@@ -899,7 +1094,9 @@ def exportar_pin(cfg: Config) -> None:
     )
     if extraido.returncode != 0:
         raise ErroLane("PIN_TAR_FALHOU", 1)
-    (cfg.pin / ".pin-sha").write_text(PIN_SHA + "\n", encoding="utf-8")
+    (cfg.pin / ".pin-sha").write_text(cfg.pin_sha + "\n", encoding="utf-8")
+    if not pin_integro(cfg):
+        raise ErroLane("PIN_REEXPORTA_FALHOU", 1)
     print("PIN_EXPORTADO")
 
 
@@ -1122,7 +1319,7 @@ def instalar_launcher(cfg: Config, script: Path | None = None) -> None:
 def _manifesto_de(cfg: Config, disco: Disco, leitura: LeituraEnv) -> Manifesto:
     return Manifesto(
         fase=fase_de(disco),
-        code_sha=PIN_SHA,
+        code_sha=cfg.pin_sha,
         wrapper_sha256=WRAPPER_SHA256,
         uv_lock_sha256=disco.uv_lock_sha256,
         python_version=PYTHON_EXATO if disco.python_ok else "",
@@ -1190,12 +1387,15 @@ def gravar_recibo(cfg: Config, recibo: Recibo) -> None:
         "linhas": list(recibo.linhas),
         "nomes_ausentes": list(recibo.nomes_ausentes),
         "nomes_proibidos": list(recibo.nomes_proibidos),
+        "real": recibo.real,
+        "estado": recibo.estado,
     }
     cfg.provas.mkdir(parents=True, exist_ok=True)
-    cfg.recibo_path.write_text(json.dumps(corpo, indent=2) + "\n", encoding="utf-8")
-    (cfg.provas / "ultimo-recibo.json").write_text(
-        json.dumps(corpo, indent=2) + "\n", encoding="utf-8"
-    )
+    texto = json.dumps(corpo, indent=2) + "\n"
+    cfg.recibo_path.write_text(texto, encoding="utf-8")
+    (cfg.provas / "ultimo-recibo.json").write_text(texto, encoding="utf-8")
+    if recibo.real:
+        (cfg.raiz / "recibo-real.json").write_text(texto, encoding="utf-8")
 
 
 def _imprimir_recibo(recibo: Recibo) -> None:
@@ -1219,6 +1419,10 @@ def _acoes() -> dict[Acao, Callable[[Config], None]]:
 
 
 def preparar(cfg: Config) -> int:
+    return _sob_lock(cfg, lambda: _preparar(cfg))
+
+
+def _preparar(cfg: Config) -> int:
     cfg.raiz.mkdir(parents=True, exist_ok=True)
     cfg.nao_exec.write_text("", encoding="utf-8")
     cfg.nao_exec.chmod(0o644)
@@ -1232,9 +1436,9 @@ def preparar(cfg: Config) -> int:
         raise ErroLane("OUT_ALTERADO", 1)
     garantir_montagens(cfg)
     print("OUT_PRESERVADO")
-    leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), ())
-    if leitura.proibidos or leitura.desconhecidos:
-        for nome in leitura.proibidos + leitura.desconhecidos:
+    leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), (), ())
+    if leitura.proibidos or leitura.desconhecidos or leitura.invalidos:
+        for nome in leitura.proibidos + leitura.desconhecidos + leitura.invalidos:
             print(f"RECUSO_ENV {nome}")
         raise ErroLane("ENV_RECUSADO", 2)
     gravar_manifesto(cfg, _manifesto_de(cfg, disco, leitura))
@@ -1251,13 +1455,19 @@ def _recusar_env(cfg: Config, leitura: LeituraEnv) -> int:
         print(f"RECUSO_ENV {nome} proibido")
     for nome in leitura.desconhecidos:
         print(f"RECUSO_ENV {nome} desconhecido")
+    for nome in leitura.invalidos:
+        print(f"RECUSO_ENV {nome} invalido")
     recibo = Recibo(
         rc=2, modo="recusado", video=None, short_sha256=None, verificacao=None,
-        agendar_desligado=True, linhas=tuple(
-            f"RECUSO_ENV {nome}" for nome in leitura.proibidos + leitura.desconhecidos
+        agendar_desligado=False, linhas=tuple(
+            f"RECUSO_ENV {nome}" for nome in (
+                leitura.proibidos + leitura.desconhecidos + leitura.invalidos
+            )
         ),
         nomes_ausentes=(),
-        nomes_proibidos=leitura.proibidos + leitura.desconhecidos,
+        nomes_proibidos=leitura.proibidos + leitura.desconhecidos + leitura.invalidos,
+        real=False,
+        estado="recusado",
     )
     if cfg.raiz.is_dir():
         gravar_recibo(cfg, recibo)
@@ -1267,9 +1477,17 @@ def _recusar_env(cfg: Config, leitura: LeituraEnv) -> int:
 
 
 def doctor(cfg: Config, *, executar_cmd=executar) -> int:
-    leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), ())
-    if leitura.proibidos or leitura.desconhecidos:
+    return _sob_lock(cfg, lambda: _doctor(cfg, executar_cmd=executar_cmd))
+
+
+def _doctor(cfg: Config, *, executar_cmd=executar) -> int:
+    leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), (), ())
+    if leitura.proibidos or leitura.desconhecidos or leitura.invalidos:
         return _recusar_env(cfg, leitura)
+    if not pin_integro(cfg):
+        print("PIN_DIVERGENTE")
+        print("JOB_REAL nao")
+        return 1
     disco = ler_disco(cfg)
     if fase_de(disco) is not Fase.PRONTO:
         print(f"ESTRUTURA_INCOMPLETA {fase_de(disco).value}")
@@ -1322,46 +1540,163 @@ def doctor(cfg: Config, *, executar_cmd=executar) -> int:
     return recibo.rc
 
 
+def _extrair_linha(texto: str, trecho: str) -> str | None:
+    for linha in (texto or "").splitlines():
+        if trecho in linha:
+            return linha
+    return None
+
+
+def pastas_do_id(dados: Path, episodio: str) -> list[Path]:
+    raiz = dados / "out"
+    if not raiz.is_dir():
+        return []
+    achados = []
+    for recibo in sorted(raiz.glob("*/temporada.json")):
+        if recibo.is_symlink() or not recibo.is_file():
+            continue
+        try:
+            data = json.loads(recibo.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("id") == episodio:
+            achados.append(recibo.parent)
+    return achados
+
+
+def _journals(pasta: Path) -> tuple[str, ...]:
+    return tuple(
+        nome for nome in ("publicacao.json", "publicacao-tentativa.json")
+        if (pasta / nome).exists()
+    )
+
+
+def _avaliar_pasta(cfg: Config, pasta: Path, episodio: str) -> dict:
+    if not pin_integro(cfg):
+        raise ErroLane("PIN_DIVERGENTE", 1)
+    modulo = carregar_pin_modulo(cfg.pin, "temporada")
+    return modulo.avaliar_saida(str(pasta), episodio)
+
+
+def fechar_run(
+    cfg: Config,
+    episodio: str,
+    rc_job: int,
+    saida: str,
+    pubs_antes: tuple[str, ...],
+    leitura: LeituraEnv,
+) -> Recibo:
+    novos = [item for item in publicacoes(cfg.dados) if item not in pubs_antes]
+    base = list(linhas_relevantes(saida))
+    if rc_job != 0:
+        base.append(f"JOB_RC {rc_job}")
+        base.append("JOB_REAL nao")
+        return _recibo(rc_job, "falhou", base, leitura, (), real=True, estado="falhou")
+    if novos:
+        base.append("PUBLICACAO_PRESENTE " + novos[0])
+        base.append("JOB_REAL nao")
+        return _recibo(1, "recusado", base, leitura, (), real=True, estado="recusado")
+    linha_ja = _extrair_linha(saida, f"JA_GERADO {episodio} ")
+    linha_agenda = _extrair_linha(
+        saida, f"AGENDAR_DESLIGADO {episodio} DRAMAMUSE_AUTO_AGENDAR=0"
+    )
+    if linha_ja and linha_agenda:
+        base.append("RECIBO_INVALIDO ja_gerado_com_agenda")
+        base.append("JOB_REAL nao")
+        return _recibo(1, "recusado", base, leitura, (), real=True, estado="recusado")
+    if linha_ja:
+        return _fechar_saida(
+            cfg, episodio, leitura, base, linha_ja, agenda=None, modo="ja_gerado",
+        )
+    if linha_agenda is None:
+        base.append("SEM_LINHA_AGENDA")
+        base.append("JOB_REAL nao")
+        return _recibo(1, "recusado", base, leitura, (), real=True, estado="recusado")
+    return _fechar_saida(
+        cfg, episodio, leitura, base, linha_agenda, agenda=linha_agenda,
+        modo="concluido",
+    )
+
+
+def _fechar_saida(
+    cfg: Config,
+    episodio: str,
+    leitura: LeituraEnv,
+    base: list[str],
+    linha_real: str,
+    *,
+    agenda: str | None,
+    modo: str,
+) -> Recibo:
+    pastas = pastas_do_id(cfg.dados, episodio)
+    if len(pastas) != 1:
+        base.append("SEM_EPISODIO" if not pastas else "EPISODIO_AMBIGUO")
+        base.append("JOB_REAL nao")
+        return _recibo(1, "recusado", base, leitura, (), real=True, estado="recusado")
+    pasta = pastas[0]
+    video = pasta / "short.mp4"
+    journals = _journals(pasta)
+    if journals or not video.is_file() or video.is_symlink():
+        base.append(
+            "PUBLICACAO_PRESENTE " + journals[0] if journals else "SEM_VIDEO"
+        )
+        base.append("JOB_REAL nao")
+        return _recibo(1, "recusado", base, leitura, (), real=True, estado="recusado")
+    try:
+        rel = _avaliar_pasta(cfg, pasta, episodio)
+    except ErroLane:
+        raise
+    if not rel.get("terminou") or rel.get("id") != episodio or rel.get("publicou"):
+        base.append("AVALIACAO_FALHOU " + str(rel.get("erro") or rel.get("id")))
+        base.append("JOB_REAL nao")
+        return _recibo(1, "recusado", base, leitura, (), real=True, estado="recusado")
+    sha = sha256_arquivo(video)
+    if modo == "concluido":
+        base.append(agenda or linha_real)
+        base.append("JOB_REAL sim")
+        return _recibo(
+            0, "concluido", base, leitura, (),
+            video=str(video), short_sha256=sha, verificacao="aprovado",
+            agendar_desligado=True, real=True, estado="concluido",
+        )
+    base.append(linha_real)
+    base.append("GASTO nao")
+    base.append("JOB_REAL nao")
+    return _recibo(
+        0, "ja_gerado", base, leitura, (),
+        video=str(video), short_sha256=sha, verificacao="aprovado",
+        agendar_desligado=False, real=True, estado="ja_gerado",
+    )
+
+
 def run(cfg: Config, *, executar_cmd=executar) -> int:
-    rc = doctor(cfg, executar_cmd=executar_cmd)
+    return _sob_lock(cfg, lambda: _run(cfg, executar_cmd=executar_cmd))
+
+
+def _run(cfg: Config, *, executar_cmd=executar) -> int:
+    rc = _doctor(cfg, executar_cmd=executar_cmd)
     if rc != 0:
         print("RUN_NAO_COMECOU")
         return rc
+    disco = ler_disco(cfg)
+    episodio = disco.initial_episode
+    pubs_antes = publicacoes(cfg.dados)
     garantir_montagens(cfg)
     argv_job = argv_sandbox(cfg, ["/bin/sh", WRAPPER_CANON], dry=False)
     cfg.provas.mkdir(parents=True, exist_ok=True)
     (cfg.provas / "argv-run.txt").write_text("\n".join(argv_job) + "\n", encoding="utf-8")
     job = executar_cmd(argv_job, timeout=7200)
     (cfg.provas / "run.stdout").write_text(filtrar_texto(job.stdout), encoding="utf-8")
-    modo = classificar_saida_job(job.stdout or "")
-    video = _curto(cfg.dados)
-    verificacao = None
-    video_txt = None
-    short_sha = None
-    if video is not None:
-        video_txt = str(video)
-        short_sha = sha256_arquivo(video)
-        recibo_ver = video.parent / "verificacao.json"
-        if recibo_ver.is_file():
-            verificacao = sha256_arquivo(recibo_ver)
-    if modo == "ja_gerado":
-        print("JA_GERADO")
-        print("GASTO nao")
-    leitura = ler_env(cfg.env_file)
-    recibo = Recibo(
-        rc=job.returncode,
-        modo=modo,
-        video=video_txt,
-        short_sha256=short_sha,
-        verificacao=verificacao,
-        agendar_desligado=True,
-        linhas=("AGENDAR_DESLIGADO",) + linhas_relevantes(job.stdout or ""),
-        nomes_ausentes=(),
-        nomes_proibidos=leitura.proibidos,
+    (cfg.provas / "run.stderr").write_text(filtrar_texto(job.stderr), encoding="utf-8")
+    leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), (), ())
+    recibo = fechar_run(
+        cfg, episodio, job.returncode, job.stdout or "", pubs_antes, leitura,
     )
     gravar_recibo(cfg, recibo)
-    print(f"JOB_RC {job.returncode}")
-    return job.returncode
+    _imprimir_recibo(recibo)
+    if job.returncode != 0:
+        print(filtrar_texto(job.stderr or ""))
+    return recibo.rc
 
 
 def status(cfg: Config) -> int:
@@ -1378,7 +1713,21 @@ def status(cfg: Config) -> int:
     if disco.uv_version:
         print(f"UV {disco.uv_version}")
     print(f"AUTH_ARQUIVO {'sim' if cfg.auth.is_file() else 'nao'}")
-    print("JOB_REAL nao")
+    real = None
+    caminho_real = cfg.raiz / "recibo-real.json"
+    if caminho_real.is_file():
+        real = json.loads(caminho_real.read_text(encoding="utf-8"))
+    concluido = (
+        isinstance(real, dict)
+        and real.get("real") is True
+        and real.get("estado") == "concluido"
+        and real.get("rc") == 0
+        and real.get("agendar_desligado") is True
+        and real.get("verificacao") == "aprovado"
+    )
+    print("JOB_REAL sim" if concluido else "JOB_REAL nao")
+    if isinstance(real, dict):
+        print(f"ESTADO_REAL {real.get('estado')} rc={real.get('rc')}")
     recibo = None
     if cfg.recibo_path.is_file():
         recibo = json.loads(cfg.recibo_path.read_text(encoding="utf-8"))
@@ -1460,7 +1809,7 @@ def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
         )),
         wrapper_fonte=Path(os.environ.get(
             "DRAMAMUSE_LANE_WRAPPER",
-            "/tmp/dramamuse-local-lane-design/wrapper-vivo.sh",
+            str(wrapper_padrao()),
         )),
         rootfs_fonte=rootfs,
         temporada_fonte=Path(os.environ.get(
@@ -1471,6 +1820,7 @@ def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
             "DRAMAMUSE_LANE_AUTH",
             str(Path.home() / ".commandcode" / "auth.json"),
         )),
+        pin_sha=PIN_SHA,
     )
     return cfg, [args.cmd]
 

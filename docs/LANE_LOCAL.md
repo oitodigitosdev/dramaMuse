@@ -10,13 +10,17 @@ O estado fica em `~/.local/share/dramamuse-lane`. O comando fica em `~/.local/bi
 
 O mesmo comando instala o CPython 3.13.13 em `/opt/python` do rootfs com o `uv` 0.13.7, exporta o pin, cria o venv com `uv sync --frozen --no-install-project` e grava um `.pth` que aponta para `/projetos/dramaMuse-prod/src`. Repetir `preparar` não refaz rootfs nem venv e não apaga `dados/out`.
 
+`preparar`, `doctor` e `run` pegam o lock `lane.lock` na raiz da lane, no host, antes de mudar disco ou abrir o sandbox. O lock `/tmp/dramamuse.lock` do wrapper continua só dentro do tmpfs e não vale entre dois processos do host. O segundo comando sai na hora com `LOCK_OCUPADO` e não chama o wrapper. `run` chama o doctor por dentro do mesmo lock.
+
+O pin tem de bater com a árvore git do commit `e31a4d8000c968082259e91361fe122909b1805c` antes de qualquer import. Entram modo, blob e symlink. O marcador `.pin-sha`, o ponto `.venv`, o `.env` vazio e `__pycache__` são extras conhecidos. Arquivo a mais, a menos ou com outro conteúdo é `PIN_DIVERGENTE`. `doctor` e `run` não reparam. `preparar` reexporta o archive e preserva `dados/out`.
+
 Dentro do sandbox os caminhos são os da VPS. `/projetos/dramaMuse-prod` e o rootfs entram só leitura no run. `/projetos/dramaMuse-dados` entra leitura e escrita. A temporada é uma cópia privada, sem `.git`, montada só leitura. `/tmp` é tmpfs. `HOME` é um diretório privado.
 
 Não há `--episodio` nesta versão. O episódio inicial é o `Status: proximo` da cópia. Nesta temporada isso é `s01e21`. Outra lane usa outro `--raiz` e não mexe na cópia já feita.
 
 ## Env e auth
 
-O arquivo `~/.local/share/dramamuse-lane/env` nasce vazio de valores, modo `0600`. Preencha só nomes da allowlist. A ferramenta monta esse arquivo em `/projetos/dramaMuse-dados/.env` e mascara o `.env` do pin com um arquivo vazio. Ela não coloca valor em `--setenv`.
+O arquivo `~/.local/share/dramamuse-lane/env` nasce vazio de valores, modo `0600`. Preencha só nomes da allowlist, um `NOME=valor` por linha, sem `export` e sem nome repetido. Esse é o formato que `carregar_dotenv` aplica. A ferramenta monta esse arquivo em `/projetos/dramaMuse-dados/.env` e mascara o `.env` do pin com um arquivo vazio. Ela não coloca valor em `--setenv`. O doctor interno chama `carregar_dotenv` antes de `tem_chave_roteiro` e só imprime `0` ou `1`.
 
 Nomes de Buffer, Cloudinary, S3, Slack, Telegram, META e qualquer nome desconhecido recusam o comando antes do sandbox. As flags `DRAMAMUSE_AUTO_AGENDAR`, `DRAMAMUSE_AVISO` e `DRAMAMUSE_AUTO_PROXIMO` ficam em `0`. O perfil é `en_folclore`. O teto é `DRAMAMUSE_MAX_REQUESTS=100`.
 
@@ -30,9 +34,11 @@ Exit `0` do doctor significa portão estrutural e nomes presentes. O job real s�
 
 E11 a E16 são recusados pela ferramenta, com o `congelados` do pin, antes do wrapper. Os bytes do wrapper não mudam.
 
-`status` lê o manifesto e o último recibo. `abrir` entrega o `short.mp4` local ao `xdg-open`. Os dois não chamam API e não sobem servidor. Sem vídeo, `abrir` sai `2` com `SEM_VIDEO`.
+`status` lê o manifesto, o último recibo e `recibo-real.json`. `JOB_REAL sim` só sai quando esse arquivo guarda `estado=concluido`, `rc=0`, `agendar_desligado` verdadeiro e `verificacao=aprovado`. Um doctor posterior não apaga o recibo real. `abrir` entrega um `short.mp4` local ao `xdg-open`. Sem vídeo, `abrir` sai `2` com `SEM_VIDEO`. Os dois não chamam API e não sobem servidor.
 
-O segundo `run`, com `out/` já íntegro, segue o wrapper. A saída `JA_GERADO` não chama provedor.
+O `run` com `rc` do wrapper diferente de zero nunca fica concluído. Com `rc` zero, a ferramenta procura `out/*/temporada.json` cujo `id` é o episódio da lane. Não escolhe o `short.mp4` mais novo. Chama `temporada.avaliar_saida` do pin, que confere o recibo, o hash e o roteiro. Journal `publicacao.json` ou `publicacao-tentativa.json` nessa pasta, outro id, vídeo ausente ou avaliação reprovada devolvem erro. `agendar_desligado` só fica verdadeiro se a stdout tiver a linha real `AGENDAR_DESLIGADO <id> DRAMAMUSE_AUTO_AGENDAR=0` e a avaliação passar. `JA_GERADO <id>` é outro caminho. Ele não agenda e não marca job concluído. A pasta existente ainda precisa passar na avaliação.
+
+Se `/tmp/dramamuse-local-lane-design/wrapper-vivo.sh` não estiver no host, o bootstrap usa a cópia em `tests/fixtures/lane-local/` com o mesmo sha256. Os bytes não mudam.
 
 ## O que esta lane não faz
 

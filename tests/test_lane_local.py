@@ -1,10 +1,13 @@
 """Comportamento offline da lane local. Nao chama provedor nem le segredo real."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +16,10 @@ import pytest
 SEGREDO = "supersegredo-lane-nao-usar"
 RAIZ_REPO = Path(__file__).resolve().parents[1]
 VIVO = Path("/tmp/dramamuse-local-lane-design/wrapper-vivo.sh")
+ENV_GATE = (
+    f"RUNWARE_API_KEY={SEGREDO}\nGEMINI_API_KEY={SEGREDO}\n"
+    f"TYPESAFE_API_KEY={SEGREDO}\nCOMMANDCODE_API_KEY={SEGREDO}\n"
+)
 
 
 def carregar():
@@ -39,6 +46,7 @@ def _cfg(tmp_path: Path, **troca) -> object:
         rootfs_fonte=tmp_path / "rootfs-fonte-ausente",
         temporada_fonte=tmp_path / "temporada-fonte",
         auth=tmp_path / "auth-ausente.json",
+        pin_sha=lane.PIN_SHA,
     )
     base.update(troca)
     return lane.Config(**base)
@@ -50,10 +58,46 @@ def _escrever(path: Path, texto: str = "", modo: int = 0o644) -> None:
     os.chmod(path, modo)
 
 
+def _repo_pin(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "repo-pin"
+    shutil.copytree(
+        RAIZ_REPO / "src" / "dramamuse",
+        repo / "src" / "dramamuse",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    subprocess.run(["git", "init", "-q", "--object-format=sha1"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "lane@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "lane"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "pin de teste"],
+        cwd=repo, check=True,
+    )
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    return repo, sha
+
+
+def _extrair_pin(repo: Path, sha: str, pin: Path) -> None:
+    arquivo = subprocess.run(
+        ["git", "-C", str(repo), "archive", sha],
+        capture_output=True, check=True,
+    )
+    pin.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-x", "-C", str(pin)], input=arquivo.stdout, check=True)
+    _escrever(pin / ".pin-sha", sha + "\n")
+    (pin / ".venv").mkdir(exist_ok=True)
+    _escrever(pin / ".env", "")
+
+
 def _pronto(tmp_path: Path, *, episodio: str = "s01e21", env: str = "", auth: Path | None = None):
-    if not VIVO.is_file():
-        pytest.skip("wrapper vivo ausente neste ambiente")
-    cfg = _cfg(tmp_path, auth=auth or (tmp_path / "auth-ausente.json"))
+    repo, sha = _repo_pin(tmp_path)
+    cfg = _cfg(
+        tmp_path,
+        auth=auth or (tmp_path / "auth-ausente.json"),
+        repo=repo,
+        pin_sha=sha,
+        wrapper_fonte=lane.FIXTURE_WRAPPER,
+    )
     _escrever(cfg.rootfs / ".dramamuse-lane-rootfs", "6.1.1-3ubuntu5\n")
     _escrever(cfg.rootfs / "usr" / "bin" / "ffmpeg", "")
     _escrever(cfg.rootfs / "opt" / "python" / ".dramamuse-lane-python", "3.13.13\n")
@@ -61,12 +105,7 @@ def _pronto(tmp_path: Path, *, episodio: str = "s01e21", env: str = "", auth: Pa
         cfg.rootfs / "opt" / "python" / "cpython-3.13.13-linux-x86_64-gnu" / "bin" / "python3.13",
         "",
     )
-    origem = RAIZ_REPO / "src" / "dramamuse" / "congelados.py"
-    destino = cfg.pin / "src" / "dramamuse" / "congelados.py"
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    destino.write_bytes(origem.read_bytes())
-    _escrever(cfg.pin / "src" / "dramamuse" / "cli.py", "")
-    _escrever(cfg.pin / ".pin-sha", lane.PIN_SHA + "\n")
+    _extrair_pin(repo, sha, cfg.pin)
     _escrever(cfg.venv / ".dramamuse-lane-uv", lane.UV_ESPERADO + "\n")
     _escrever(cfg.venv / "lib" / "python3.13" / "site-packages" / "dramamuse-pin.pth", lane.PTH_CONTEUDO)
     _escrever(
@@ -79,7 +118,7 @@ def _pronto(tmp_path: Path, *, episodio: str = "s01e21", env: str = "", auth: Pa
     _escrever(episodio_md, "Status: proximo\n")
     digest = lane.hash_arvore(cfg.temporada)
     _escrever(cfg.temporada / ".season-sha", digest + "\n")
-    cfg.wrapper.write_bytes(VIVO.read_bytes())
+    cfg.wrapper.write_bytes(lane.FIXTURE_WRAPPER.read_bytes())
     cfg.wrapper.chmod(0o755)
     _escrever(cfg.env_file, env, 0o600)
     _escrever(cfg.mascara, "")
@@ -275,12 +314,7 @@ def test_congelado_recusado_antes_do_wrapper(tmp_path, capsys):
     assert "RECUSO_CONGELADO s01e14" in capsys.readouterr().out
 
 
-def test_ja_gerado_sem_gasto_quando_gate_passa(tmp_path, capsys):
-    env = (
-        f"RUNWARE_API_KEY={SEGREDO}\nGEMINI_API_KEY={SEGREDO}\n"
-        f"TYPESAFE_API_KEY={SEGREDO}\nCOMMANDCODE_API_KEY={SEGREDO}\n"
-    )
-    cfg = _pronto(tmp_path, env=env)
+def _executar_gate(saida_run: str, rc_run: int = 0):
     chamadas = []
 
     def executar(argv, timeout):
@@ -291,8 +325,46 @@ def test_ja_gerado_sem_gasto_quando_gate_passa(tmp_path, capsys):
             return _proc(0, _estrutura("0"))
         if "DRAMAMUSE_EN_DRY" in argv:
             return _proc(0, "SELECIONADO s01e21 proximo x\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
-        return _proc(0, "JA_GERADO s01e21 out/s01e21\n")
+        return _proc(rc_run, saida_run)
 
+    return executar, chamadas
+
+
+def _aprovar(cfg, nome: str, episodio: str, video: bytes) -> Path:
+    pasta = cfg.dados / "out" / nome
+    pasta.mkdir(parents=True)
+    (pasta / "short.mp4").write_bytes(video)
+    (pasta / "roteiro.json").write_text("{}", encoding="utf-8")
+    (pasta / "manifesto.json").write_text(
+        json.dumps({"perfil": "en_folclore", "trilha": None}),
+        encoding="utf-8",
+    )
+    (pasta / "temporada.json").write_text(
+        json.dumps({"id": episodio, "publicado": False}),
+        encoding="utf-8",
+    )
+    art = lane.carregar_pin_modulo(cfg.pin, "artifacts")
+    art.record_render_rights(pasta, None)
+    attempt = art.invalidate(pasta, "in_progress")
+    _bundle, identity = art.snapshot(pasta)
+    art.atomic_json(pasta / "verificacao.json", {
+        **identity,
+        "schema": 2,
+        "attempt": attempt,
+        "policy": art.POLICY,
+        "state": "approved",
+        "ok": True,
+        "perfil": "en_folclore",
+        "short_sha256": hashlib.sha256(video).hexdigest(),
+        "checagens": [],
+    })
+    return pasta
+
+
+def test_ja_gerado_sem_gasto_quando_gate_passa(tmp_path, capsys):
+    cfg = _pronto(tmp_path, env=ENV_GATE)
+    pasta = _aprovar(cfg, "s01e21", "s01e21", b"video-certo")
+    executar, chamadas = _executar_gate("JA_GERADO s01e21 out/s01e21\n")
     rc = lane.run(cfg, executar_cmd=executar)
     saida = capsys.readouterr().out
     assert rc == 0
@@ -305,41 +377,47 @@ def test_ja_gerado_sem_gasto_quando_gate_passa(tmp_path, capsys):
     assert len(reais) == 1
     recibo = json.loads(cfg.recibo_path.read_text(encoding="utf-8"))
     assert recibo["modo"] == "ja_gerado"
-    assert recibo["agendar_desligado"] is True
+    assert recibo["estado"] == "ja_gerado"
+    assert recibo["agendar_desligado"] is False
+    assert recibo["real"] is True
+    assert recibo["verificacao"] == "aprovado"
+    assert recibo["short_sha256"] == hashlib.sha256(b"video-certo").hexdigest()
+    assert recibo["video"] == str(pasta / "short.mp4")
     assert SEGREDO not in json.dumps(recibo)
 
 
 def test_mp4_novo_no_dry_nao_passa(tmp_path):
-    leitura = lane.LeituraEnv((), (), (), ())
+    leitura = lane.LeituraEnv((), (), (), (), ())
     antes = {}
     depois = {"out/ep/short.mp4": "abc"}
-    recibo = lane.fechar_doctor(_estrutura(), "SELECIONADO s01e21 proximo\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n", 0, leitura, antes, depois, (), "s01e21")
+    recibo = lane.fechar_doctor(
+        _estrutura(),
+        "SELECIONADO s01e21 proximo\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n",
+        0, leitura, antes, depois, (), "s01e21",
+    )
     assert recibo.rc == 1
     assert recibo.modo == "gasto"
 
 
-def test_preparar_repetido_nao_apaga_out_nem_copia_rootfs(tmp_path, capsys, monkeypatch):
+def test_preparar_repetido_nao_apaga_out_nem_copia_rootfs(tmp_path, capsys):
     cfg = _pronto(tmp_path)
     video = cfg.dados / "out" / "ep" / "short.mp4"
     video.parent.mkdir(parents=True)
     video.write_bytes(b"intacto")
-    monkeypatch.setenv("DRAMAMUSE_LANE_RAIZ", str(cfg.raiz))
-    monkeypatch.setenv("DRAMAMUSE_LANE_BIN", str(cfg.bin_destino))
-    monkeypatch.setenv("DRAMAMUSE_LANE_ROOTFS", str(tmp_path / "fonte-ausente"))
-    monkeypatch.setenv("DRAMAMUSE_LANE_REPO", str(RAIZ_REPO))
-    monkeypatch.setenv("DRAMAMUSE_LANE_WRAPPER", str(VIVO))
-    monkeypatch.setenv("DRAMAMUSE_LANE_TEMPORADA", str(tmp_path / "fonte-temporada-ausente"))
-    monkeypatch.setenv("DRAMAMUSE_LANE_AUTH", str(tmp_path / "auth-ausente.json"))
-    rc = lane.main(["preparar", "--raiz", str(cfg.raiz)])
+    rc = lane.preparar(cfg)
     saida = capsys.readouterr().out
     assert rc == 0
     assert video.read_bytes() == b"intacto"
     assert "OUT_PRESERVADO" in saida
     assert "PREPARAR_OK" in saida
     assert "EPISODIO_INICIAL s01e21" in saida
-    assert (tmp_path / "fonte-ausente").exists() is False
+    assert "PIN_REEXPORTA" not in saida
+    assert lane.pin_integro(cfg) is True
+    assert cfg.rootfs_fonte.exists() is False
     manifesto = json.loads(cfg.manifesto_path.read_text(encoding="utf-8"))
-    assert manifesto["code_sha"] == lane.PIN_SHA
+    assert manifesto["code_sha"] == cfg.pin_sha
+    assert manifesto["code_sha"] != lane.PIN_SHA
+    assert lane.PIN_SHA == "e31a4d8000c968082259e91361fe122909b1805c"
     assert manifesto["fase"] == "pronto"
     assert manifesto["initial_episode"] == "s01e21"
     assert SEGREDO not in json.dumps(manifesto)
@@ -371,10 +449,228 @@ def test_status_e_abrir_sem_api(tmp_path, capsys, monkeypatch):
     assert marcador.read_text(encoding="utf-8") == str(video)
 
 
+def test_fixture_wrapper_sha_sempre():
+    assert lane.FIXTURE_WRAPPER.is_file()
+    assert lane.sha256_arquivo(lane.FIXTURE_WRAPPER) == lane.WRAPPER_SHA256
+
+
 def test_wrapper_vivo_confere_quando_presente():
     if not VIVO.is_file():
         pytest.skip("wrapper vivo ausente neste ambiente")
     assert lane.sha256_arquivo(VIVO) == lane.WRAPPER_SHA256
+
+
+def test_env_recusa_export_duplicata_e_casa_com_dotenv(tmp_path):
+    invalido = tmp_path / "invalido"
+    invalido.write_text(
+        "export GEMINI_API_KEY=abc\nGEMINI_API_KEY=\nGEMINI_API_KEY=abc\n",
+        encoding="utf-8",
+    )
+    leitura = lane.ler_env(invalido)
+    assert "GEMINI_API_KEY" not in leitura.presentes
+    assert leitura.invalidos
+    cfg = _cfg(tmp_path)
+    cfg.env_file.write_text(invalido.read_text(encoding="utf-8"), encoding="utf-8")
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("sandbox")
+
+    assert lane.doctor(cfg, executar_cmd=boom) == 2
+    valido = tmp_path / "valido"
+    valido.write_text('GEMINI_API_KEY="abc"\nRUNWARE_API_KEY=\n# nota\n', encoding="utf-8")
+    leitura = lane.ler_env(valido)
+    ambiente = {}
+    for bruta in valido.read_text(encoding="utf-8").splitlines():
+        linha = bruta.strip()
+        if not linha or linha.startswith("#") or "=" not in linha:
+            continue
+        chave, valor = linha.split("=", 1)
+        ambiente.setdefault(chave.strip(), valor.strip().strip("'\""))
+    assert leitura.presentes == ("GEMINI_API_KEY",)
+    assert ambiente["GEMINI_API_KEY"] == "abc"
+    assert "RUNWARE_API_KEY" in leitura.vazios
+    assert ambiente["RUNWARE_API_KEY"] == ""
+
+
+def test_doctor_carrega_dotenv_antes_da_chave():
+    corpo = lane.DOCTOR_PY
+    assert corpo.index("carregar_dotenv") < corpo.index("tem_chave_roteiro")
+
+
+def test_lock_segundo_processo_falha_sem_sandbox(tmp_path):
+    cfg = _cfg(tmp_path)
+    lock = cfg.raiz / lane.LOCK_NOME
+    segurador = subprocess.Popen(
+        [
+            sys.executable, "-c",
+            "import fcntl, os, time, sys\n"
+            f"fd = os.open({str(lock)!r}, os.O_CREAT | os.O_RDWR, 0o600)\n"
+            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            "print('HELD', flush=True)\n"
+            "time.sleep(30)\n",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert segurador.stdout.readline().strip() == "HELD"
+        proc = subprocess.run(
+            [
+                sys.executable, str(RAIZ_REPO / "scripts" / "dramamuse_lane.py"),
+                "doctor", "--raiz", str(cfg.raiz), "--repo", str(RAIZ_REPO),
+            ],
+            capture_output=True, text=True,
+        )
+    finally:
+        segurador.terminate()
+        segurador.wait(timeout=5)
+    assert proc.returncode == 1
+    assert "LOCK_OCUPADO" in proc.stderr
+    assert "bwrap" not in proc.stdout
+    assert not cfg.provas.exists()
+
+
+def test_pin_alterado_falha_antes_do_import(tmp_path, capsys, monkeypatch):
+    cfg = _pronto(tmp_path, env="# vazio\n")
+    alvo = cfg.pin / "src" / "dramamuse" / "cli.py"
+    alvo.write_text(alvo.read_text(encoding="utf-8") + "\n# adulterado\n", encoding="utf-8")
+    chamadas = []
+    monkeypatch.setattr(
+        lane, "carregar_congelados",
+        lambda *_args, **_kwargs: chamadas.append("import") or None,
+    )
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("sandbox")
+
+    assert lane.doctor(cfg, executar_cmd=boom) == 1
+    assert "PIN_DIVERGENTE" in capsys.readouterr().out
+    assert chamadas == []
+    (cfg.pin / "extra.py").write_text("x", encoding="utf-8")
+    assert lane.pin_integro(cfg) is False
+    alvo.write_text("restaurado depois\n", encoding="utf-8")
+    cache = cfg.pin / "src" / "dramamuse" / "__pycache__"
+    cache.mkdir()
+    (cache / "congelados.cpython-313.pyc").write_bytes(b"pyc")
+    # o arquivo adulterado continua divergente; pycache nao e o motivo
+    assert lane.pin_integro(cfg) is False
+
+
+def test_pycache_nao_quebra_pin_integro(tmp_path, capsys):
+    cfg = _pronto(tmp_path, env="# vazio\n")
+    cache = cfg.pin / "src" / "dramamuse" / "__pycache__"
+    cache.mkdir()
+    (cache / "congelados.cpython-313.pyc").write_bytes(b"pyc")
+    assert lane.pin_integro(cfg) is True
+
+    def executar(argv, timeout):
+        if "dramamuse-lane-doctor.py" in " ".join(argv):
+            return _proc(0, _estrutura("0"))
+        return _proc(0, "SELECIONADO s01e21 proximo\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
+
+    assert lane.doctor(cfg, executar_cmd=executar) == 2
+    assert "PIN_DIVERGENTE" not in capsys.readouterr().out
+
+
+def test_preparar_reexporta_pin_adulterado_e_preserva_out(tmp_path, capsys):
+    cfg = _pronto(tmp_path)
+    video = cfg.dados / "out" / "ep" / "short.mp4"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"intacto")
+    (cfg.pin / "src" / "dramamuse" / "cli.py").write_text("adulterado\n", encoding="utf-8")
+    assert lane.preparar(cfg) == 0
+    saida = capsys.readouterr().out
+    assert "PIN_REEXPORTA" in saida
+    assert video.read_bytes() == b"intacto"
+    assert lane.pin_integro(cfg) is True
+    assert "adulterado" not in (cfg.pin / "src" / "dramamuse" / "cli.py").read_text(encoding="utf-8")
+
+
+def test_run_nao_repara_pin(tmp_path, capsys):
+    cfg = _pronto(tmp_path, env=ENV_GATE)
+    (cfg.pin / "src" / "dramamuse" / "cli.py").write_text("adulterado\n", encoding="utf-8")
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("sandbox")
+
+    assert lane.run(cfg, executar_cmd=boom) == 1
+    saida = capsys.readouterr().out
+    assert "PIN_DIVERGENTE" in saida
+    assert "PIN_REEXPORTA" not in saida
+    assert "RUN_NAO_COMECOU" in saida
+    assert (cfg.pin / "src" / "dramamuse" / "cli.py").read_text(encoding="utf-8") == "adulterado\n"
+
+
+def _linha_agenda() -> str:
+    return "2026-11-06T21:00:00-03:00 AGENDAR_DESLIGADO s01e21 DRAMAMUSE_AUTO_AGENDAR=0: nada agendado\n"
+
+
+def test_run_concluido_usa_id_e_linha_real(tmp_path, capsys):
+    cfg = _pronto(tmp_path, env=ENV_GATE)
+    pasta = _aprovar(cfg, "s01e21", "s01e21", b"video-certo")
+    decoy = cfg.dados / "out" / "outro" / "short.mp4"
+    decoy.parent.mkdir(parents=True)
+    decoy.write_bytes(b"mais-novo")
+    os.utime(decoy, (2_000_000_000, 2_000_000_000))
+    executar, _chamadas = _executar_gate(_linha_agenda())
+    assert lane.run(cfg, executar_cmd=executar) == 0
+    recibo = json.loads((cfg.raiz / "recibo-real.json").read_text(encoding="utf-8"))
+    assert recibo["estado"] == "concluido"
+    assert recibo["agendar_desligado"] is True
+    assert recibo["verificacao"] == "aprovado"
+    assert recibo["short_sha256"] == hashlib.sha256(b"video-certo").hexdigest()
+    assert recibo["video"] == str(pasta / "short.mp4")
+    assert any("AGENDAR_DESLIGADO s01e21 DRAMAMUSE_AUTO_AGENDAR=0" in linha for linha in recibo["linhas"])
+    assert "JOB_REAL sim" in capsys.readouterr().out
+    assert lane.status(cfg) == 0
+    assert "JOB_REAL sim" in capsys.readouterr().out
+    executar_dry, _ = _executar_gate("")
+    assert lane.doctor(cfg, executar_cmd=executar_dry) == 0
+    assert json.loads((cfg.raiz / "recibo-real.json").read_text(encoding="utf-8"))["estado"] == "concluido"
+    assert lane.status(cfg) == 0
+    assert "JOB_REAL sim" in capsys.readouterr().out
+
+
+def test_run_recusa_journal_sha_rc_e_linha_ausente(tmp_path, capsys):
+    cfg = _pronto(tmp_path, env=ENV_GATE)
+    pasta = _aprovar(cfg, "s01e21", "s01e21", b"video-certo")
+
+    def com_journal(argv, timeout):
+        texto = "\n".join(argv)
+        assert SEGREDO not in texto
+        if "dramamuse-lane-doctor.py" in texto:
+            return _proc(0, _estrutura("0"))
+        if "DRAMAMUSE_EN_DRY" in argv:
+            return _proc(0, "SELECIONADO s01e21 proximo x\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
+        (pasta / "publicacao.json").write_text("{}", encoding="utf-8")
+        return _proc(0, _linha_agenda())
+
+    assert lane.run(cfg, executar_cmd=com_journal) == 1
+    recibo = json.loads(cfg.recibo_path.read_text(encoding="utf-8"))
+    assert recibo["agendar_desligado"] is False
+    assert recibo["estado"] == "recusado"
+    assert recibo["verificacao"] is None
+    (pasta / "publicacao.json").unlink()
+    (pasta / "short.mp4").write_bytes(b"bytes-trocados")
+    executar, _ = _executar_gate(_linha_agenda())
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert json.loads(cfg.recibo_path.read_text(encoding="utf-8"))["agendar_desligado"] is False
+    (pasta / "short.mp4").write_bytes(b"video-certo")
+    executar, _ = _executar_gate(_linha_agenda(), rc_run=1)
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    falha = json.loads(cfg.recibo_path.read_text(encoding="utf-8"))
+    assert falha["estado"] == "falhou"
+    assert falha["agendar_desligado"] is False
+    executar, _ = _executar_gate("SELECIONADO s01e21\n")
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert "SEM_LINHA_AGENDA" in capsys.readouterr().out
+    (pasta / "temporada.json").write_text(
+        json.dumps({"id": "s01e20", "publicado": False}), encoding="utf-8",
+    )
+    executar, _ = _executar_gate(_linha_agenda())
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert lane.status(cfg) == 0
+    assert "JOB_REAL nao" in capsys.readouterr().out
 
 
 def test_launcher_aponta_para_copia_com_recibo(tmp_path):
