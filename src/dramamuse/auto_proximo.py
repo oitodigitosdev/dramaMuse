@@ -543,7 +543,7 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
     if not juizo["pass"]:
         raise FalhaAuto(candidato.id, juizo, max_reescritas)
 
-    roteiro = juizo["roteiro"]
+    roteiro: dict = juizo["roteiro"]
     try:
         novo_texto = candidato.episodio.texto
         if not aprovado:
