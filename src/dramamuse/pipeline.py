@@ -588,7 +588,7 @@ def _saida_tts(n: dict) -> dict:
 def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
                ct, voz: str | None, dry_run: bool, roteiro_novo: bool,
                do_cerebro, continuidade: str | None, gravar, antes_da_reescrita,
-               escolher_trilha) -> tuple[dict, dict, list | None]:
+               escolher_trilha, atualizar_insumos) -> tuple[dict, dict, list | None]:
     """Etapa tts: narra as falas e, se a duracao nao couber, reescreve uma vez.
 
     E o que roda dentro do seam de `rec.executar`; nada aqui decide retomada. Se
@@ -646,6 +646,7 @@ def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
     vozes = vozes_personagem(roteiro, ct)
     escolher_trilha(roteiro)  # roteiro reescrito: reescolhe e revalida antes de narrar
+    atualizar_insumos(roteiro, estilos)
     n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
     if not lo <= sum(n["durs"]) <= hi:
         raise rec.Permanente(
@@ -832,6 +833,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
     _escolher_trilha(roteiro)
+
+    def _insumos_roteiro(roteiro, estilos):
+        falas = [c["fala"] for c in roteiro["cenas"]]
+        imagens = [c.get("imagens") if ct.tomadas else
+                   (c.get("prompt_imagem"), c.get("personagens"))
+                   for c in roteiro["cenas"]]
+        return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz, ct.nome, dry_run],
+                       "imagens": [imagens, ct.nome, dry_run]}
+
+    falas, insumos = _insumos_roteiro(roteiro, estilos)
+    rec.atualizar_insumos(pasta, falas, insumos)
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
         def _tts():
             # `rec.executar` persiste a saida da etapa: so o dict volta ao seam.
@@ -842,7 +854,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 roteiro_novo=roteiro_novo, do_cerebro=do_cerebro,
                 continuidade=continuidade, gravar=gravar,
                 antes_da_reescrita=antes_da_reescrita,
-                escolher_trilha=_escolher_trilha)
+                escolher_trilha=_escolher_trilha,
+                atualizar_insumos=lambda r, e: rec.atualizar_insumos(
+                    pasta, *_insumos_roteiro(r, e)))
             return saida
 
         bruto = rec.executar(pasta, "tts", _tts)
@@ -954,6 +968,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         ass_p = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
         return {"srt": os.path.basename(srt_p), "ass": os.path.basename(ass_p)}
 
+    rec.atualizar_insumos(pasta, [c["fala"] for c in roteiro["cenas"]],
+                          {"legendas": [marcas, sentencas]})
     rec.executar(pasta, "legendas", _legendas)
     srt = os.path.join(pasta, "legendas.srt")
     ass = os.path.join(pasta, "legendas.ass")

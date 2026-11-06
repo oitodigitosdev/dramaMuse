@@ -211,7 +211,8 @@ def test_etapa_tts_reescrita_entrega_o_roteiro_novo_ao_chamador(monkeypatch, tmp
         dry_run=False, roteiro_novo=True, do_cerebro=None, continuidade=None,
         gravar=lambda dados: eventos.append(("gravar", dados)),
         antes_da_reescrita=lambda dados: None,
-        escolher_trilha=lambda dados: eventos.append(("trilha", dados)))
+        escolher_trilha=lambda dados: eventos.append(("trilha", dados)),
+        atualizar_insumos=lambda roteiro, estilos: None)
 
     assert [e[0] if isinstance(e, tuple) else e for e in eventos] == \
         ["narrar", "gravar", "trilha", "narrar"]

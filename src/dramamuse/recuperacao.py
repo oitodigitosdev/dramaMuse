@@ -8,6 +8,7 @@ publica. Este módulo não fala com Buffer, S3 ou APIs pagas.
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -102,6 +103,32 @@ def invalidar_dependentes(pasta: str, etapa: str, estado: dict) -> None:
         if dep in estado["concluidas"]:
             estado["concluidas"] = [c for c in estado["concluidas"] if c != dep]
         estado.get("saidas", {}).pop(dep, None)
+
+
+def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
+    """Só invalida com checkpoint anterior; sem hash, semeia e preserva."""
+    def fingerprint(valor):
+        dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(dados.encode("utf-8")).hexdigest()
+
+    estado = carregar(pasta)
+    hash_roteiro = fingerprint(roteiro)
+    hashes = {etapa: fingerprint(valor) for etapa, valor in insumos.items()}
+    antigos = estado.get("hash_insumos", {})
+    anterior = estado.get("hash_roteiro")
+    alteradas: set[str] = set()
+    if anterior is not None and anterior != hash_roteiro:
+        alteradas.update(("tts", "imagens"))
+    alteradas.update(etapa for etapa, valor in hashes.items()
+                     if antigos.get(etapa) is not None and antigos.get(etapa) != valor)
+    for etapa in alteradas:
+        _apagar_padroes(pasta, ARTEFATOS[etapa])
+        estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]
+        estado.get("saidas", {}).pop(etapa, None)
+        invalidar_dependentes(pasta, etapa, estado)
+    estado["hash_roteiro"] = hash_roteiro
+    estado.setdefault("hash_insumos", {}).update(hashes)
+    salvar(pasta, estado)
 
 
 def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:

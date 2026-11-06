@@ -267,6 +267,14 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     (pasta / "roteiro.json").write_text(json.dumps(roteiro, ensure_ascii=False),
                                         encoding="utf-8")
     recuperacao.salvar(str(pasta), recuperacao.novo())
+    ct = pipeline.perfil_ativo()
+    falas = [c["fala"] for c in cenas]
+    recuperacao.atualizar_insumos(str(pasta), falas, {
+        "tts": [falas, [c["estilo_voz"] for c in cenas],
+                pipeline.vozes_personagem(roteiro, ct), None, ct.nome, False],
+        "imagens": [[c["imagens"] for c in cenas], ct.nome, False],
+        "legendas": [[], []],
+    })
     recuperacao.marcar_ok(str(pasta), "tts", {"audio": "narracao.mp3",
                                               "durs": [13.0] * 6, "ritmo": 10,
                                               "provedor_tts": "gemini",
