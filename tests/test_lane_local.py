@@ -76,7 +76,7 @@ def _pronto(tmp_path: Path, *, episodio: str = "s01e21", env: str = "", auth: Pa
     )
     _escrever(cfg.venv / "bin" / "python", "", 0o755)
     episodio_md = cfg.temporada / f"{episodio}.md"
-    _escrever(episodio_md, f"Status: proximo\n")
+    _escrever(episodio_md, "Status: proximo\n")
     digest = lane.hash_arvore(cfg.temporada)
     _escrever(cfg.temporada / ".season-sha", digest + "\n")
     cfg.wrapper.write_bytes(VIVO.read_bytes())
