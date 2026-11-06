@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import marshal
 import os
 import shutil
 import stat
@@ -343,21 +344,23 @@ def _aprovar(cfg, nome: str, episodio: str, video: bytes) -> Path:
         json.dumps({"id": episodio, "publicado": False}),
         encoding="utf-8",
     )
-    art = lane.carregar_pin_modulo(cfg.pin, "artifacts")
-    art.record_render_rights(pasta, None)
-    attempt = art.invalidate(pasta, "in_progress")
-    _bundle, identity = art.snapshot(pasta)
-    art.atomic_json(pasta / "verificacao.json", {
-        **identity,
-        "schema": 2,
-        "attempt": attempt,
-        "policy": art.POLICY,
-        "state": "approved",
-        "ok": True,
-        "perfil": "en_folclore",
-        "short_sha256": hashlib.sha256(video).hexdigest(),
-        "checagens": [],
-    })
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "dont_write_bytecode", True)
+        art = lane.carregar_pin_modulo(cfg.pin, "artifacts")
+        art.record_render_rights(pasta, None)
+        attempt = art.invalidate(pasta, "in_progress")
+        _bundle, identity = art.snapshot(pasta)
+        art.atomic_json(pasta / "verificacao.json", {
+            **identity,
+            "schema": 2,
+            "attempt": attempt,
+            "policy": art.POLICY,
+            "state": "approved",
+            "ok": True,
+            "perfil": "en_folclore",
+            "short_sha256": hashlib.sha256(video).hexdigest(),
+            "checagens": [],
+        })
     return pasta
 
 
@@ -556,20 +559,41 @@ def test_pin_alterado_falha_antes_do_import(tmp_path, capsys, monkeypatch):
     assert lane.pin_integro(cfg) is False
 
 
-def test_pycache_nao_quebra_pin_integro(tmp_path, capsys):
-    cfg = _pronto(tmp_path, env="# vazio\n")
-    cache = cfg.pin / "src" / "dramamuse" / "__pycache__"
-    cache.mkdir()
-    (cache / "congelados.cpython-313.pyc").write_bytes(b"pyc")
+@pytest.mark.parametrize("alteracao", ["modo", "conteudo"])
+def test_pin_revalida_apos_mudanca_mesmo_com_mtime_futuro(tmp_path, alteracao):
+    cfg = _pronto(tmp_path)
+    marcador = cfg.pin / ".pin-sha"
+    estado = marcador.stat()
+    os.utime(marcador, ns=(estado.st_atime_ns, estado.st_mtime_ns + 10**12))
     assert lane.pin_integro(cfg) is True
+    alvo = cfg.pin / "src" / "dramamuse" / "congelados.py"
+    if alteracao == "modo":
+        alvo.chmod(alvo.stat().st_mode | stat.S_IXUSR)
+    else:
+        alvo.write_text("raise RuntimeError('fonte adulterada')\n", encoding="utf-8")
+    assert lane.pin_integro(cfg) is False
+
+
+def test_bytecode_alheio_recusa_antes_de_importar(tmp_path, capsys):
+    cfg = _pronto(tmp_path, env="# vazio\n")
+    assert lane.pin_integro(cfg) is True
+    alvo = cfg.pin / "src" / "dramamuse" / "congelados.py"
+    cache = Path(importlib.util.cache_from_source(str(alvo)))
+    cache.parent.mkdir(exist_ok=True)
+    estado = alvo.stat()
+    cabecalho = (
+        importlib.util.MAGIC_NUMBER + bytes(4)
+        + int(estado.st_mtime).to_bytes(4, "little")
+        + estado.st_size.to_bytes(4, "little")
+    )
+    codigo = compile("raise RuntimeError('bytecode alheio executado')", str(alvo), "exec")
+    cache.write_bytes(cabecalho + marshal.dumps(codigo))
 
     def executar(argv, timeout):
-        if "dramamuse-lane-doctor.py" in " ".join(argv):
-            return _proc(0, _estrutura("0"))
-        return _proc(0, "SELECIONADO s01e21 proximo\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
+        raise AssertionError("sandbox nao deveria comecar")
 
-    assert lane.doctor(cfg, executar_cmd=executar) == 2
-    assert "PIN_DIVERGENTE" not in capsys.readouterr().out
+    assert lane.doctor(cfg, executar_cmd=executar) == 1
+    assert "PIN_DIVERGENTE" in capsys.readouterr().out
 
 
 def test_preparar_reexporta_pin_adulterado_e_preserva_out(tmp_path, capsys):

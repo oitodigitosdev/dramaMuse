@@ -43,3 +43,5 @@ Se `/tmp/dramamuse-local-lane-design/wrapper-vivo.sh` não estiver no host, o bo
 ## O que esta lane não faz
 
 Não instala pacote em `/usr` do host, não usa sudo, Docker, cron nem serviço. Não lê `.env` da VPS. Não copia credencial de publicação. `curl` e `git` do rootfs ficam fora do `PATH` do run. Não há proxy, firewall nem `sitecustomize`.
+
+O pin é conferido contra a árvore Git em cada portão, sem cache de integridade. Arquivos de bytecode fora do commit também recusam o run antes do import. `preparar` reexporta um pin divergente e preserva `dados/out`.

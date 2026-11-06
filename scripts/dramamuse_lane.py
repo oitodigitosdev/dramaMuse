@@ -432,10 +432,13 @@ def episodio_proximo(pasta: Path) -> str | None:
 
 def _sem_bytecode(funcao):
     anterior = os.environ.get("PYTHONDONTWRITEBYTECODE")
+    anterior_bytecode = sys.dont_write_bytecode
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    sys.dont_write_bytecode = True
     try:
         return funcao()
     finally:
+        sys.dont_write_bytecode = anterior_bytecode
         if anterior is None:
             os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
         else:
@@ -519,30 +522,8 @@ def _arvore_git(repo: Path, sha: str) -> dict[str, tuple[str, str]] | None:
     return arvore or None
 
 
-def _carimbo_pin(pin: Path) -> tuple:
-    if not pin.is_dir():
-        return (0,)
-    quantidade = 0
-    marca = 0
-    for caminho in pin.rglob("*"):
-        if not caminho.is_symlink() and not caminho.is_file():
-            continue
-        quantidade += 1
-        estado = caminho.lstat()
-        marca = max(marca, estado.st_mtime_ns, estado.st_size)
-    return (quantidade, marca)
-
-
-_CACHE_PIN: dict[tuple, bool] = {}
-
-
 def pin_integro(cfg: Config) -> bool:
-    chave = (str(cfg.pin), cfg.pin_sha, str(cfg.repo), _carimbo_pin(cfg.pin))
-    if chave in _CACHE_PIN:
-        return _CACHE_PIN[chave]
-    resultado = _pin_integro(cfg)
-    _CACHE_PIN[chave] = resultado
-    return resultado
+    return _pin_integro(cfg)
 
 
 def _extra_conhecido(relativo: str, arvore: dict[str, tuple[str, str]]) -> bool:
@@ -559,9 +540,6 @@ def _pin_integro(cfg: Config) -> bool:
         return False
     vistos: set[str] = set()
     for caminho in cfg.pin.rglob("*"):
-        partes = caminho.relative_to(cfg.pin).parts
-        if "__pycache__" in partes:
-            continue
         if caminho.is_dir() and not caminho.is_symlink():
             continue
         relativo = caminho.relative_to(cfg.pin).as_posix()
@@ -1574,8 +1552,9 @@ def _journals(pasta: Path) -> tuple[str, ...]:
 def _avaliar_pasta(cfg: Config, pasta: Path, episodio: str) -> dict:
     if not pin_integro(cfg):
         raise ErroLane("PIN_DIVERGENTE", 1)
-    modulo = carregar_pin_modulo(cfg.pin, "temporada")
-    return modulo.avaliar_saida(str(pasta), episodio)
+    return _sem_bytecode(
+        lambda: carregar_pin_modulo(cfg.pin, "temporada").avaliar_saida(str(pasta), episodio)
+    )
 
 
 def fechar_run(
