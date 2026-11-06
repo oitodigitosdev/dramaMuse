@@ -106,7 +106,7 @@ def invalidar_dependentes(pasta: str, etapa: str, estado: dict) -> None:
 
 
 def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
-    """Invalida etapas cujos insumos não correspondem ao checkpoint."""
+    """Só invalida com checkpoint anterior; sem hash, semeia e preserva."""
     def fingerprint(valor):
         dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(dados.encode("utf-8")).hexdigest()
@@ -115,10 +115,12 @@ def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     hash_roteiro = fingerprint(roteiro)
     hashes = {etapa: fingerprint(valor) for etapa, valor in insumos.items()}
     antigos = estado.get("hash_insumos", {})
+    anterior = estado.get("hash_roteiro")
     alteradas: set[str] = set()
-    if estado.get("hash_roteiro") != hash_roteiro:
+    if anterior is not None and anterior != hash_roteiro:
         alteradas.update(("tts", "imagens"))
-    alteradas.update(etapa for etapa, valor in hashes.items() if antigos.get(etapa) != valor)
+    alteradas.update(etapa for etapa, valor in hashes.items()
+                     if antigos.get(etapa) is not None and antigos.get(etapa) != valor)
     for etapa in alteradas:
         _apagar_padroes(pasta, ARTEFATOS[etapa])
         estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]

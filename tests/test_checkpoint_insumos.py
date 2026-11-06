@@ -43,3 +43,12 @@ def test_falha_imagens_invalida_render(tmp_path):
     pasta = preparar(tmp_path)
     rec.registrar_falha(pasta, 'imagens', RuntimeError('falha'))
     assert not rec.pode_pular(pasta, 'render')
+
+
+def test_sem_checkpoint_anterior_preserva_artefatos(tmp_path):
+    (tmp_path / "cena-01.png").write_text("img")
+    rec.atualizar_insumos(str(tmp_path), ["fala"], {"imagens": "prompt"})
+    assert (tmp_path / "cena-01.png").exists()
+    estado = rec.carregar(str(tmp_path))
+    assert estado["hash_roteiro"] and estado["hash_insumos"]["imagens"]
+    assert rec.pode_pular(str(tmp_path), "imagens") is False
