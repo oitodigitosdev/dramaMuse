@@ -115,7 +115,7 @@ def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     hash_roteiro = fingerprint(roteiro)
     hashes = {etapa: fingerprint(valor) for etapa, valor in insumos.items()}
     antigos = estado.get("hash_insumos", {})
-    alteradas = set()
+    alteradas: set[str] = set()
     if estado.get("hash_roteiro") != hash_roteiro:
         alteradas.update(("tts", "imagens"))
     alteradas.update(etapa for etapa, valor in hashes.items() if antigos.get(etapa) != valor)
