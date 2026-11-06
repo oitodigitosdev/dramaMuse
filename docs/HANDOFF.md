@@ -21,6 +21,8 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 
 ## O que é estável
 
+- CI: GitHub Actions no Instabox (`instabox-medium`), fora da VPS de produção.
+  Procedimento e diagnóstico em [CI no Instabox](../DEPLOY.md#ci-no-instabox).
 - Pipeline, etapas e artefatos: `FEATURE_MAP.md`; visão geral: `README.md`; limites de
   contrato: `src/dramamuse/contrato.py` (tabela única).
 - Operação: `DEPLOY.md` (release isolada, rollback, configuração preservada). O wrapper

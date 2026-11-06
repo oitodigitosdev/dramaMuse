@@ -15,6 +15,22 @@ uv sync --frozen --extra test
 
 `uv lock --check` recusa um manifesto incompatível com o lockfile. `uv sync --frozen` instala as versões e hashes registrados sem regenerar o lockfile. A primeira instalação baixa os pacotes. Depois, `uv sync --offline --frozen --extra test` usa o cache. A suíte não depende de serviços externos. A CI desliga a rede com `unshare --net` durante os testes, inclusive regressões negativas de deploy e publicação.
 
+## CI no Instabox
+
+O workflow [Offline regressions](.github/workflows/offline.yml) do GitHub Actions
+usa `runs-on: instabox-medium`. Cada job executa em uma máquina temporária do
+Instabox com 4 vCPU e 8 GiB. A CI não usa o runner self-hosted da VPS de produção.
+Os steps preservam o ambiente congelado, a análise estática, as regressões offline
+e os renders lentos. Os testes continuam sem rede, com `unshare --net`.
+
+Confira o resultado do commit com `gh pr checks <PR>` ou `gh run view <RUN>`.
+Use `instabox ci` para confirmar o repo, o commit, o tamanho do runner e o estado
+do job. Um check pendente ainda não comprova validação. O GitHub App do Instabox
+precisa ter acesso ao repositório. Os secrets continuam no GitHub Actions.
+
+O deploy continua na VPS, com autorização, lock e testes locais de instalação.
+Trocar o executor da CI não instala releases, wrapper ou cron.
+
 ## Preparar uma atualização
 
 Execute `scripts/deploy.sh` somente com autorização operacional e fora da janela 17h50–18h40 BRT. Merge não autoriza deploy, instalação de wrapper, cron, publicação, APIs pagas, ou alterações de serviço.
