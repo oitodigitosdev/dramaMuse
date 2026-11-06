@@ -14,7 +14,7 @@ metadata:
 Antes de dizer que uma mudança funciona "de verdade" (além do pytest), ou para reproduzir um problema de produção sem arriscar a fila, o cron nem as contas.
 
 ## Procedure
-1. Fora da janela 20h20–21h10 BRT. Confira que o job não está rodando: `pgrep -f job_diario.sh || echo parado`.
+1. Fora da janela 17h50–18h40 BRT. Confira que o job não está rodando: `pgrep -f job_diario.sh || echo parado`.
 2. Snapshot temporário do código (branch da mudança), **sem** `.env`:
    ```sh
    SNAP=/tmp/dm-snap-$(date +%Y%m%d-%H%M)

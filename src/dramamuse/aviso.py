@@ -1,6 +1,6 @@
 """Aviso externo do job: o `avisar.sh` do rotinas-vps, sem derrubar o job.
 
-Falha de gate, `--verificar` reprovado e erro critico do job das 20:30 precisam
+Falha de gate, `--verificar` reprovado e erro critico do job das 18:00 precisam
 chegar no canal `dramamuse-avisos` mesmo quando o proprio episodio falhou. O
 transporte ja existe (`/root/hermes-work/rotinas-vps/avisar.sh`: Slack com queda
 para o Telegram); aqui so montamos o texto, chamamos o script e nunca deixamos a

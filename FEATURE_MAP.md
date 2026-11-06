@@ -195,9 +195,9 @@ para o roteiro; `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
 `TYPESAFE_BASE`, `TYPESAFE_MODELO`, mais as da publicação acima. Sem a credencial
 do roteiro ou uma chave de imagens (`RUNWARE_API_KEY` ou `MINIMAX_API_KEY`) fora do `--dry-run`, o episódio aborta.
 
-## Job das 20:30 (VPS)
+## Job das 18:00 (VPS)
 
-O cron `30 23 * * *` (20:30 BRT) roda `/root/hermes-work/dramamuse-job-2030-en.sh`.
+O cron `0 21 * * *` (18:00 BRT) roda `/root/hermes-work/dramamuse-job-2030-en.sh`.
 Não lê `temas.txt`. Não altere o crontab. Deploy e migração em `DEPLOY.md`
 (`scripts/deploy.sh`: só troca de versão com pytest verde).
 
@@ -284,7 +284,7 @@ pasta da temporada (`## Roteiro dos gates`), copia com `aprovado_jarvis: false` 
 `aprovado_pelos_gates: true`, grava `plano-imagens.json` (2 prompts por cena, sem
 gerar imagem) e a capa local (`capa.jpg`, Pillow) via
 `fabrica.buscar_e_planejar`. Não cria `publicacao.json` e recusa destino em
-`/projetos` e `/root/dramaMuse`. O render continua sendo o job das 20:30.
+`/projetos` e `/root/dramaMuse`. O render continua sendo o job das 18:00.
 
 Conferir: rodar o script com `DRAMAMUSE_PLANO_DIR` num diretório de trabalho e ver
 `roteiro.json`, `plano-imagens.json` e `capa.jpg`.

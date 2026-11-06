@@ -1,6 +1,6 @@
 """Auto proximo: a fila do canal EN nunca fica vazia esperando um humano.
 
-Hoje, quando nenhum arquivo da temporada diz `Status: proximo`, o job das 20:30
+Hoje, quando nenhum arquivo da temporada diz `Status: proximo`, o job das 18:00
 sai `PULADO NADA_A_GERAR` e o dia passa sem episodio. Este modulo escolhe o
 proximo episodio, julga o roteiro que ja existe e — so se ele passar — marca o
 arquivo como `proximo`; a partir dai o caminho normal de geracao roda.

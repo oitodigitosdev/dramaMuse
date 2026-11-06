@@ -24,7 +24,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 - Pipeline, etapas e artefatos: `FEATURE_MAP.md`; visão geral: `README.md`; limites de
   contrato: `src/dramamuse/contrato.py` (tabela única).
 - Operação: `DEPLOY.md` (release isolada, rollback, configuração preservada). O wrapper
-  do cron das 20:30 BRT é `scripts/dramamuse-job-2030-en.sh`; a cópia viva e a
+  do cron das 18:00 BRT é `scripts/dramamuse-job-2030-en.sh`; a cópia viva e a
   instalação exigem autorização separada e não acompanham merge.
 - Qualidade: `dramamuse --verificar` (skill `verificar-episodio`); validação sem gasto:
   skill `validar-sem-gastar`; mudança com PR: skill `fazer-pr-dramamuse`.
