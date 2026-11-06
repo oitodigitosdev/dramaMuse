@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import math
 import re
 
 PALAVRAS_POR_LINHA = 4
@@ -14,6 +15,10 @@ LARGURA_TEXTO = 1080 - 2 * 60 - 8
 # MARGIN_V 160 cobria a linha de baixo.
 MARGIN_V = 420
 DURACAO_MINIMA = 0.2  # segundos; evita evento com fim <= inicio apos normalizar
+# O ASS grava centesimos: o cue de 45 ms da "Dalva" (E21) virava 30 ms e
+# nenhum frame amostrado o mostrava. Todo cue sai do mesmo plano, no grid de
+# centesimos e com duracao legivel, e o SRT escreve esse plano tambem.
+MINIMO_CUE_CS = 20
 # Fronteira que o espectador le como fim de ideia. Deixar isso dentro de um
 # evento emenda duas ideias; o planejador prefere cortar.
 PONTUACAO_FORTE = tuple(".,!?:;—")
@@ -218,8 +223,25 @@ def _ts(seg: float) -> str:
     return f"{int(h):02d}:{int(m):02d}:{s:06.3f}".replace(".", ",")
 
 
+def _cues(frases: list[dict]) -> list[dict]:
+    """Plano unico das legendas: centesimos, duracao minima e sem sobreposicao.
+
+    O inicio sobe e o fim desce para o centesimo, como o ASS grava. Um cue
+    menor que MINIMO_CUE_CS estica o fim para dentro do vao seguinte; quando
+    o proximo evento encosta, ele comeca depois do fim deste. Adiar o proximo
+    em ate 0,2 s e melhor que duas legendas na tela ao mesmo tempo.
+    """
+    eventos, saida, anterior = _planejar(frases), [], 0
+    for evento in eventos:
+        inicio = max(anterior, math.ceil(evento["inicio"] * 100))
+        fim = max(math.floor(evento["fim"] * 100), inicio + MINIMO_CUE_CS)
+        saida.append({**evento, "inicio": inicio / 100, "fim": fim / 100})
+        anterior = fim
+    return saida
+
+
 def escrever_srt(frases: list[dict], destino: str) -> str:
-    frases = _planejar(frases)
+    frases = _cues(frases)
     with open(destino, "w", encoding="utf-8") as f:
         for i, fr in enumerate(frases, 1):
             texto = "\n".join(" ".join(p["word"] for p in lin) for lin in fr["linhas"])
@@ -258,8 +280,8 @@ def _ass_evento(f: dict) -> str:
             partes.append("{" + "".join(marcas) + "}" + p["word"])
             i += 1
         linhas.append(" ".join(partes))
-    ini = _ts_ass(f["inicio"], para_cima=True)
-    fim = _ts_ass(f["fim"], para_cima=False)
+    ini = _ts_ass(f["inicio"])
+    fim = _ts_ass(f["fim"])
     return f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}" + r"\N".join(linhas)
 
 
@@ -268,9 +290,9 @@ def escrever_ass(frases: list[dict], destino: str) -> str:
     # NOTA libass: timestamps ASS tem precisao de centesimos (10ms);
     # 3 decimais (ex. ...4.515) sao TRUNCADOS p/ ...4.51, e eventos
     # colados (fim==inicio) viram sobreposicao de 1 frame com 2
-    # legendas na tela. Por isso: fim arredondado p/ BAIXO e inicio
-    # p/ CIMA no centesimo — cada evento ocupa sua faixa exclusiva.
-    frases = _planejar(frases)
+    # legendas na tela. _cues ja entrega cada evento no grid, com
+    # duracao minima e sem sobreposicao; aqui so formata.
+    frases = _cues(frases)
     cab = ("[Script Info]\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, "
            "PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
@@ -286,9 +308,8 @@ def escrever_ass(frases: list[dict], destino: str) -> str:
     return destino
 
 
-def _ts_ass(seg: float, para_cima: bool) -> str:
-    from math import ceil, floor
-    cs = (ceil(seg * 100) if para_cima else floor(seg * 100)) / 100.0
-    h, r = divmod(cs, 3600)
-    m, s = divmod(r, 60)
-    return f"{int(h):01d}:{int(m):02d}:{s:05.2f}"
+def _ts_ass(seg: float) -> str:
+    cs = round(seg * 100)  # _cues ja deixou o tempo no grid de centesimos
+    h, r = divmod(cs, 360000)
+    m, s = divmod(r, 6000)
+    return f"{int(h):01d}:{int(m):02d}:{s // 100:02d}.{s % 100:02d}"

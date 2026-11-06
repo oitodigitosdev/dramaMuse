@@ -119,6 +119,33 @@ def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: i
     return ImageChops.invert(texto).convert("RGB")
 
 
+def _mascara_bloco_central(mascara: Image.Image, vao: int = 40) -> Image.Image:
+    """Zera a tinta fora do bloco de legenda que contem o centro do quadro.
+
+    A legenda e centrada (Alignment=2), mas um objeto claro e acromatico na
+    mesma faixa entra na mascara: no E21 a lanterna a direita de "wears" era
+    lida como "4" e colava na legenda. O bloco central preserva o texto e
+    descarta o objeto; sem bloco cobrindo o centro, a mascara volta intacta.
+    """
+    largura, altura = mascara.size
+    tinta = mascara.convert("L").point(lambda v: 255 if v < 128 else 0)
+    colunas = tinta.resize((largura, 1), Image.BOX).point(lambda v: 255 if v > 0 else 0)
+    faixas: list[tuple[int, int]] = []
+    for x in range(largura):
+        tem_tinta = colunas.getpixel((x, 0)) > 0
+        if tem_tinta and faixas and x - faixas[-1][1] <= vao:
+            faixas[-1] = (faixas[-1][0], x)
+        elif tem_tinta:
+            faixas.append((x, x))
+    centro = largura // 2
+    bloco = next((f for f in faixas if f[0] <= centro <= f[1]), None)
+    if bloco is None:
+        return mascara
+    dentro = Image.new("L", (largura, altura), 0)
+    dentro.paste(255, (bloco[0], 0, bloco[1] + 1, altura))
+    return Image.composite(mascara, Image.new("RGB", mascara.size, "white"), dentro)
+
+
 def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
            politica: PoliticaAV) -> dict:
     quadro = _quadro(mp4, tempo)
@@ -142,6 +169,15 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
                 tempo, esperado, gancho, altura, politica)
             if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
                 return {**mascarado, "ocr": rotulo, "texto_ocr_bruto": bruto["texto_ocr"]}
+    # Ultimo passe: o objeto claro e acromatico pode ficar na mesma faixa do
+    # texto (E21), entao a mascara boa ainda falha. O bloco central descarta o
+    # que esta fora da legenda antes do OCR.
+    mascarado = _medir_texto(
+        _ocr(_mascara_bloco_central(
+            _mascara_legenda(recorte, limiar=210, tolerancia_croma=24))),
+        tempo, esperado, gancho, altura, politica)
+    if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
+        return {**mascarado, "ocr": "mascara_bloco_central", "texto_ocr_bruto": bruto["texto_ocr"]}
     return {**bruto, "ocr": "bruto", "texto_ocr_mascara": mascarado["texto_ocr"]}
 
 
