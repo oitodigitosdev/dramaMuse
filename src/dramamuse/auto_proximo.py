@@ -543,7 +543,9 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
     if not juizo["pass"]:
         raise FalhaAuto(candidato.id, juizo, max_reescritas)
 
-    roteiro: dict = juizo["roteiro"]
+    roteiro = juizo["roteiro"]
+    if not isinstance(roteiro, dict):
+        raise RecusaAuto(f"{candidato.id}: juizo sem roteiro")
     try:
         novo_texto = candidato.episodio.texto
         if not aprovado:
