@@ -31,6 +31,10 @@ lote e roda os gates, sem LLM, imagem ou publicação) e `--amostra-frame0 DIR`
 [--raiz-transcricoes DIR]` recusa molde dos concorrentes sem a transcrição de
 cada vídeo baixado (`molde.py`; não escreve no segundo-cérebro).
 
+A CI executa as regressões e os renders lentos no Instabox (`instabox-medium`).
+Workflow em `.github/workflows/offline.yml`; conferência em
+[CI no Instabox](DEPLOY.md#ci-no-instabox).
+
 ## Fábrica de roteiro (passo 1, antes do render)
 
 O roteiro é o **passo 1** da temporada: o lote inteiro (o tamanho vem da config; S01

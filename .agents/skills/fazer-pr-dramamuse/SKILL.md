@@ -50,5 +50,6 @@ Qualquer mudança no repo `marcoscoelhov/dramaMuse`: feature, correção, docs. 
 - Pytest leva ~70s (os testes do verificar geram vídeo com ffmpeg). Não corte a saída; reporte o resumo final.
 
 ## Verification
+- A CI do GitHub Actions roda no Instabox (`instabox-medium`), fora da VPS de produção. Confira `gh pr checks <PR>` e `instabox ci` para o mesmo commit; procedimento em `DEPLOY.md#ci-no-instabox`.
 - `gh pr view --json url,headRefName,baseRefName` mostra o PR com base `main`.
 - Última linha do pytest com `N passed` e 0 failed, citada no relatório.

@@ -107,7 +107,7 @@ doc) e atualize esta tabela no mesmo PR.
 
 | Regra | O que aplica |
 |---|---|
-| pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` roda a suíte inteira (ffmpeg + tesseract, `unshare --net`) em todo PR; relate o `N passed` medido |
+| pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg + tesseract, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
@@ -163,4 +163,4 @@ numa branch `docs/handoff` e abra/atualize o PR (sem merge).
 
 ## Instalação e regressões offline
 
-Use `uv lock --check` e `uv sync --frozen --extra test` em venv própria. FFmpeg e ffprobe são dependências de sistema. A CI desliga a rede durante toda a suíte. Os testes de deploy usam remoto Git e lock próprios, nunca o lock operacional. Consulte `DEPLOY.md` para transação, configuração preservada e rollback. Merge não instala código, wrapper ou cron.
+Use `uv lock --check` e `uv sync --frozen --extra test` em venv própria. FFmpeg e ffprobe são dependências de sistema. A CI roda no Instabox (`instabox-medium`), fora da VPS de produção, e desliga a rede durante toda a suíte. Confira os checks no GitHub e o executor com `instabox ci`; procedimento em `DEPLOY.md#ci-no-instabox`. Os testes de deploy usam remoto Git e lock próprios, nunca o lock operacional. Consulte `DEPLOY.md` para transação, configuração preservada e rollback. Merge não instala código, wrapper ou cron.

@@ -21,6 +21,9 @@ pip install -e ".[test]"
 cp .env.example .env   # preencha RUNWARE_API_KEY (ou MINIMAX_API_KEY) e a credencial do roteiro (Command Code)
 ```
 
+A CI do GitHub Actions roda no Instabox com `instabox-medium`.
+Consulte [CI no Instabox](DEPLOY.md#ci-no-instabox) para conferir os checks e o runner.
+
 ## Uso
 
 ```
