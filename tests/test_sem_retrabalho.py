@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import auto_proximo, fabrica, juizes, juizes_llm
+from dramamuse import auto_proximo, fabrica, juizes, juizes_llm, pipeline, temporada
 
 FIXTURE = Path(__file__).parent / "fixtures" / "s01e21_aprovado.md"
 
@@ -91,3 +91,79 @@ def test_protegidos_nao_sao_candidatos(episodio, numero):
         (gerado / "publicacao-tentativa.json").write_text("{}")
     assert auto_proximo.escolher(str(episodio.parent), pastas=[],
                                  out=str(episodio.parent / "out")) is None
+
+
+def _com_hash(texto: str, digest: str | None = None) -> str:
+    atual = digest or auto_proximo.hash_secao_gates(texto)
+    linha = f"Hash do roteiro dos gates: {atual}\n"
+    marcador = "\n## Roteiro dos gates"
+    if marcador in texto:
+        return texto.replace(marcador, "\n" + linha + "## Roteiro dos gates", 1)
+    return linha + texto
+
+
+def test_hash_conferindo_qualifica_e_hash_antigo_com_frase_alterada_nao(episodio, monkeypatch):
+    original = episodio.read_text(encoding="utf-8")
+    digest = auto_proximo.hash_secao_gates(original)
+    assert digest and len(digest) == 64
+    conferindo = _com_hash(original, digest)
+    assert auto_proximo.aprovado_no_segundo_cerebro(conferindo) is True
+    mutado = conferindo.replace("the seventh son turns wolf on Friday",
+                                "the seventh child turns wolf on Friday", 1)
+    assert "the seventh child turns wolf on Friday" in mutado
+    assert auto_proximo.hash_secao_gates(mutado) != digest
+    assert auto_proximo.aprovado_no_segundo_cerebro(mutado) is False
+
+    episodio.write_text(mutado, encoding="utf-8")
+    chamadas = []
+
+    def aprovar(roteiro, **kwargs):
+        chamadas.append(roteiro)
+        return {"pass": True, "roteiro": roteiro, "regens": 0,
+                "det": {"ok": True}, "ligacao": {"ok": True}, "llm": {"ok": True}}
+
+    monkeypatch.setattr(auto_proximo.jr, "aprovar", aprovar)
+    rel = auto_proximo.rodar(str(episodio.parent), commit=False,
+                             out=str(episodio.parent / "out"), completar=proibido)
+    assert rel["ok"] and len(chamadas) == 1
+
+
+def test_status_proximo_preserva_qualificacao_e_pula_jev():
+    texto = FIXTURE.read_text(encoding="utf-8")
+    assert auto_proximo.aprovado_no_segundo_cerebro(texto) is True
+    marcado = temporada.marcar_proximo(texto, "s01e21")
+    assert marcado.split("## Roteiro dos gates", 1)[1] == texto.split(
+        "## Roteiro dos gates", 1)[1]
+    assert auto_proximo.aprovado_no_segundo_cerebro(marcado) is True
+
+    class _Prep:
+        def __init__(self, md):
+            self.episodio = type("E", (), {"texto": md})()
+
+    assert pipeline.pular_jev_do_aprovado_literal(_Prep(marcado)) is True
+    assert pipeline.pular_jev_do_aprovado_literal(_Prep(texto)) is True
+    mutado = _com_hash(texto, "0" * 64)
+    assert pipeline.pular_jev_do_aprovado_literal(_Prep(mutado)) is False
+
+
+def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
+    original = episodio.read_text(encoding="utf-8")
+    episodio.write_text(_com_hash(original), encoding="utf-8")
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", proibido)
+    for modulo, nome in [(auto_proximo.jr, "aprovar"),
+                         (juizes_llm, "reescrever_guiado"),
+                         (juizes, "julgar_episodio"),
+                         (juizes, "julgar_ligacao")]:
+        monkeypatch.setattr(modulo, nome, proibido)
+    avisos = []
+    rel = auto_proximo.rodar(str(episodio.parent), commit=False,
+                             out=str(episodio.parent / "out"),
+                             completar=proibido, aviso=avisos.append)
+    assert rel["ok"] and rel["regens"] == 0
+    marcado = episodio.read_text(encoding="utf-8")
+    assert "## Roteiro dos gates" in marcado
+    assert marcado.split("## Roteiro dos gates", 1)[1] == original.split(
+        "## Roteiro dos gates", 1)[1]
+    class _Prep:
+        episodio = type("E", (), {"texto": marcado})()
+    assert pipeline.pular_jev_do_aprovado_literal(_Prep) is True

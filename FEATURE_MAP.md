@@ -226,9 +226,13 @@ Sem nenhum `Status: proximo` na pasta da temporada, o seletor do job chama
   (padrão `/root/work/prova-temporada/roteiros`);
 - E11–E16 (no ar) e qualquer id com `publicacao.json`/`publicacao-tentativa.json`
   nunca são escolhidos;
-- roteiro com status `roteiro ... **aprovado**`, média ≥ 8,5 e seção
-  `## Roteiro dos gates` legível segue literal, sem reescrita nem gates de texto
-  no auto próximo; `--verificar` e os gates de
+- roteiro com status `roteiro ... **aprovado**` (ou já `proximo`), média ≥ 8,5,
+  0 contradição de cânone quando o registro trouxer, seção
+  `## Roteiro dos gates` legível e hash da seção conferindo (se gravado)
+  segue literal, sem reescrita, sem gates de texto no auto próximo e sem Jev
+  como trava de texto; sem hash gravado, o texto atual da seção é a versão
+  julgada (E21–E30). Hash antigo com o texto alterado não qualifica e cai no
+  julgamento atual. `--verificar` e os gates de
   vídeo continuam valendo;
 - sem essa aprovação, julga com `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
   `juizes_llm.julgar_episodio` e, se reprovar, reescreve com

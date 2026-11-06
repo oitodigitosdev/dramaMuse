@@ -26,9 +26,13 @@ entrada do `scripts/log.py` do cerebro, quando existir) vao num commit so.
 Falhou: nada e escrito e `FalhaAuto.linha()` sai com os scores.
 
 Roteiro ja aprovado no segundo cerebro (linha `Status:` com `roteiro ...
-**aprovado**`, media dos juizes cegos >= 8,5 e secao `## Roteiro dos gates`
-completa) nao e rejulgado nem reescrito: as falas do arquivo vao como estao para
-as cenas, sem gate de texto, e so a linha `Status:` vira `proximo`.
+**aprovado**` ou ja `proximo`, media dos juizes cegos >= 8,5, 0 contradicao de
+canone quando o registro trouxer, secao `## Roteiro dos gates` completa e hash
+da secao conferindo, se gravado) nao e rejulgado nem reescrito: as falas do
+arquivo vao como estao para as cenas, sem gate de texto e sem Jev como trava,
+e so a linha `Status:` vira `proximo`. Sem hash gravado, o texto atual da secao
+e a versao julgada (avo: E21-E30). Hash antigo com texto diferente nao
+qualifica: segue o julgamento atual.
 
 Nunca publica: sem Buffer, sem Cloudinary, sem MiniMax, sem `publicacao.json`.
 O modelo e sempre a cadeia do `llm.py` (`juizes_llm` chama `llm.completar`);
@@ -37,6 +41,7 @@ acontece: so diz qual episodio seria escolhido.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -61,19 +66,63 @@ _MEDIA_JUIZES = re.compile(r"\bm[eé]dia\s+([0-9]+(?:[.,][0-9]+)?)", re.IGNORECA
 _NAO_APROVADO = ("proposta", "rascunho", "aguardando")
 
 
+_HASH_GATES = re.compile(
+    r"(?im)^Hash do roteiro dos gates:\s*([0-9a-f]{64})\s*$")
+_CONTRADICOES = re.compile(r"([0-9]+)\s+contradi[cç][aã]o", re.IGNORECASE)
+
+
+def hash_secao_gates(texto: str) -> str | None:
+    """SHA-256 do corpo da secao `## Roteiro dos gates` (versao exata do texto)."""
+    corpo = fabrica._secao(texto, fabrica.TITULO_SECAO)
+    if corpo is None:
+        return None
+    return hashlib.sha256(corpo.encode("utf-8")).hexdigest()
+
+
+def hash_gravado(texto: str) -> str | None:
+    """Hash registrado no arquivo, ou None (avo: E21-E30 nao tem hash antigo)."""
+    achado = _HASH_GATES.search(texto)
+    return achado.group(1).lower() if achado else None
+
+
+def _status_qualifica(linha: str) -> bool:
+    linha = linha.lower()
+    if any(marca in linha for marca in _NAO_APROVADO):
+        return False
+    if re.search(r"\broteiro\b.*?\*\*aprovado\*\*", linha):
+        return True
+    # Depois do auto_proximo a linha vira so `proximo`; media, secao e hash
+    # (quando houver) continuam no arquivo e sustentam a qualificacao.
+    return bool(re.match(r"proximo\b", linha.strip()))
+
+
+def _contradicoes_ok(texto: str) -> bool:
+    achado = _CONTRADICOES.search(texto)
+    return achado is None or int(achado.group(1)) == 0
+
+
+def _hash_confere(texto: str) -> bool:
+    gravado = hash_gravado(texto)
+    if gravado is None:
+        return True
+    atual = hash_secao_gates(texto)
+    return atual is not None and gravado == atual
+
+
 def aprovado_no_segundo_cerebro(texto: str) -> bool:
-    """Reconhece o status aprovado com nota suficiente e roteiro dos gates legivel."""
+    """Qualificado: status aprovado (ou ja `proximo`), media >= 8,5,
+    0 contradicao se o registro trouxer, secao dos gates, hash conferindo."""
     status = _STATUS.findall(texto)
     if len(status) != 1:
         return False
-    linha = status[0].lower()
-    if (any(marca in linha for marca in _NAO_APROVADO)
-            or not re.search(r"\broteiro\b.*?\*\*aprovado\*\*", linha)):
+    if not _status_qualifica(status[0]):
         return False
     media = _MEDIA_JUIZES.search(texto)
     return (media is not None
             and float(media.group(1).replace(",", ".")) >= 8.5
-            and fabrica.roteiro_dos_gates(texto) is not None)
+            and _contradicoes_ok(texto)
+            and fabrica.roteiro_dos_gates(texto) is not None
+            and _hash_confere(texto))
 
 
 class RecusaAuto(RuntimeError):
