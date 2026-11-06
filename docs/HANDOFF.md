@@ -30,6 +30,8 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   instalação exigem autorização separada e não acompanham merge.
 - Qualidade: `dramamuse --verificar` (skill `verificar-episodio`); validação sem gasto:
   skill `validar-sem-gastar`; mudança com PR: skill `fazer-pr-dramamuse`.
+- Lane local no desktop: `docs/LANE_LOCAL.md` e `dramamuse-lane`. É outro estado, no PC.
+  Não substitui o cron nem o checkout de produção.
 - Spec do canal EN: `docs/spec-ingles-folclore.md` (cópia versionada; planejamento
   histórico, não autorização de execução).
 

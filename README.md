@@ -174,6 +174,10 @@ para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `0 21 * * *`,
 (`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0`
 desliga).
 
+## Lane local no desktop
+
+`dramamuse-lane` prepara um sandbox Ubuntu no PC e roda o job EN do pin da VPS, com dados e temporada privados. Não publica e não mexe na VPS. O uso, os exits e as credenciais que ainda faltam estão em `docs/LANE_LOCAL.md`.
+
 ## Testes
 
 ```
