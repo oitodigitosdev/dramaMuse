@@ -214,13 +214,13 @@ def test_episodio_antigo_sem_perfil_usa_o_perfil_ativo(copia_boa, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     rel = verificar(copia_boa)
     assert rel["perfil"] == "en_folclore"
-    assert "duracao: 40.0s (esperado 61 a 95s)" in rel["motivos"]
+    assert "duracao: 40.0s (esperado 90 a 120s)" in rel["motivos"]
 
 
 @pytest.fixture(scope="module")
 def episodio_en(tmp_path_factory):
-    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=75.0, cenas=7, palavras=27,
-                     tomadas=17, imagens=14)
+    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=92.0, cenas=8, palavras=29,
+                     tomadas=21, imagens=14)
 
 
 @pytest.fixture
@@ -228,13 +228,13 @@ def copia_en(episodio_en, tmp_path):
     return shutil.copytree(episodio_en, tmp_path / "ep")
 
 
-def test_episodio_en_de_75s_com_17_tomadas_e_14_imagens_aprovado(copia_en, monkeypatch):
+def test_episodio_en_de_92s_com_21_tomadas_e_14_imagens_aprovado(copia_en, monkeypatch):
     monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
     rel = verificar(copia_en)
     assert rel["motivos"] == []
     assert rel["perfil"] == "en_folclore"
     valores = {c["nome"]: c["valor"] for c in rel["checagens"]}
-    assert (valores["tomadas"], valores["imagens_distintas"]) == ("17", "14")
+    assert (valores["tomadas"], valores["imagens_distintas"]) == ("21", "14")
 
 
 def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
@@ -244,14 +244,14 @@ def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
         "primeira_fala: nao medido; sem fala-01 nem narracao.mp3 (esperado ate 0.35s)"]
     _manifesto(copia_en, duracoes_cenas=[])
     assert verificar(copia_en)["motivos"] == [
-        "arquivos: nao medido; 0 duracoes de cena, 7 cenas (esperado uma duracao de fala por cena)",
+        "arquivos: nao medido; 0 duracoes de cena, 8 cenas (esperado uma duracao de fala por cena)",
         "primeira_fala: nao medido; sem fala-01 nem narracao.mp3 (esperado ate 0.35s)"]
 
 
 def test_episodio_en_de_58s_reprova(tmp_path):
-    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=7, palavras=27,
-                              tomadas=17, imagens=14))
-    assert rel["motivos"] == ["duracao: 58.0s (esperado 61 a 95s)"]
+    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=8, palavras=29,
+                              tomadas=21, imagens=14))
+    assert rel["motivos"] == ["duracao: 58.0s (esperado 90 a 120s)"]
 
 
 def test_11_imagens_distintas_reprova_mesmo_com_14_arquivos(copia_en):
@@ -263,31 +263,31 @@ def test_11_imagens_distintas_reprova_mesmo_com_14_arquivos(copia_en):
 
 def test_mesma_imagem_com_mesmo_movimento_reprova(copia_en):
     tomadas = _manifesto(copia_en)["tomadas"]
-    tomadas[16]["movimento"] = tomadas[2]["movimento"]  # imagem-03 de novo em zoom_out
+    tomadas[20]["movimento"] = tomadas[6]["movimento"]  # imagem-07 de novo, e ultima tomada
     _manifesto(copia_en, tomadas=tomadas)
     assert verificar(copia_en)["motivos"] == [
         "imagem_movimento: 1 tomadas repetem imagem e movimento "
         "(esperado mesma imagem so com outro movimento)"]
 
 
-def test_23_tomadas_reprova(copia_en):
-    _manifesto(copia_en, tomadas=_tomadas(23, 14, 75.0))
-    assert verificar(copia_en)["motivos"] == ["tomadas: 23 (esperado 12 a 22)"]
+def test_46_tomadas_reprova(copia_en):
+    _manifesto(copia_en, tomadas=_tomadas(46, 14, 92.0))
+    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 20 a 44)"]
 
 
 def test_tomada_de_7s_reprova(copia_en):
     tomadas = _manifesto(copia_en)["tomadas"]
-    tomadas[3]["duracao_s"], tomadas[4]["duracao_s"] = 7.0, 1.9  # media continua 4,4s
+    tomadas[3]["duracao_s"], tomadas[4]["duracao_s"] = 7.0, 1.8  # media continua 4,4s
     _manifesto(copia_en, tomadas=tomadas)
-    assert verificar(copia_en)["motivos"] == ["tomada_duracao: 1.9-7.0s (esperado 1.8 a 6s)"]
+    assert verificar(copia_en)["motivos"] == ["tomada_duracao: 1.8-7.0s (esperado 1.8 a 6s)"]
 
 
 def test_media_alta_e_movimento_seguido_reprovam(copia_en):
-    tomadas = _tomadas(15, 14, 75.0)
-    tomadas[1]["movimento"] = tomadas[0]["movimento"]
+    tomadas = _tomadas(20, 14, 92.0)
+    tomadas[7]["movimento"] = tomadas[6]["movimento"]  # 2x seguidas, imagens distintas
     _manifesto(copia_en, tomadas=tomadas)
     assert verificar(copia_en)["motivos"] == [
-        "tomada_media: 5.0s (esperado 0 a 4.5s)",
+        "tomada_media: 4.6s (esperado 0 a 4.5s)",
         "movimentos: 5 distintos, 1 repetidos em seguida (esperado >= 4 distintos, nunca 2x seguidas)"]
 
 

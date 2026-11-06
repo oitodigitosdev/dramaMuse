@@ -420,7 +420,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
                   continuidade: str | None = None,
-                  antes_de_medir: Callable[[dict], str | None] | None = None) -> dict:
+                  antes_de_medir: Callable[[dict], str | None] | None = None,
+                  aprovado=None) -> dict:
     """Roteiro no contrato do perfil ativo. `medir` recebe cada roteiro valido e devolve
     None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
     tentativas). `revisao` = (json do roteiro anterior, pedido) continua a conversa numa
@@ -432,7 +433,10 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         prep = preparar_geracao()
         tema, continuidade = prep.tema, prep.contexto
     if dry_run:
-        dados = _modelo_local_en(tema) if ct.tomadas else _modelo_local(tema)
+        # Com roteiro aprovado, o modelo do --dry-run usa as falas aprovadas: a
+        # previa sem gasto tem a mesma narracao e o mesmo numero de cenas.
+        dados = (_modelo_local_en(tema, aprovado=aprovado) if ct.tomadas
+                 else _modelo_local(tema))
         if antes_de_medir is not None:
             for _ in range(3):
                 pedido = antes_de_medir(dados)

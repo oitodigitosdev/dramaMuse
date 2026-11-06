@@ -9,12 +9,14 @@ def test_perfil_pt_continua_o_contrato_de_40s():
         (5, 7), (90, 140), (38.0, 42.0), None)
 
 
-def test_perfil_en_folclore_61_a_95s_com_tomadas_e_sem_rate():
-    assert EN_FOLCLORE.duracao_s == (61.0, 95.0)
-    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (106, 230))
-    assert EN_FOLCLORE.palavras_alvo == 127
-    assert EN_FOLCLORE.palavras_que_cabem() == (106, 157)
-    assert (EN_FOLCLORE.tomadas, EN_FOLCLORE.imagens) == ((12, 22), (12, 16))
+def test_perfil_en_folclore_longo_com_tomadas_e_sem_rate():
+    # v2.4 (05/11/2026): os roteiros aprovados (237-259 palavras) mandam no formato;
+    # a voz medida em 05/11 da 2,30-2,42 palavras/s, entao o episodio sai ~1:45-1:50.
+    assert EN_FOLCLORE.duracao_s == (90.0, 120.0)
+    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (230, 260))
+    assert EN_FOLCLORE.palavras_alvo == 245
+    assert EN_FOLCLORE.palavras_que_cabem() == (218, 276)
+    assert (EN_FOLCLORE.tomadas, EN_FOLCLORE.imagens) == ((20, 44), (12, 16))
     assert (EN_FOLCLORE.tomada_s, EN_FOLCLORE.tomada_media_max_s) == ((1.8, 6.0), 4.5)
     assert EN_FOLCLORE.ajuste_ritmo_max_pct == 0
     assert EN_FOLCLORE.servicos == ("youtube", "instagram", "tiktok")

@@ -6,6 +6,7 @@ import pytest
 
 from dramamuse import fabrica_roteiros, juizes, juizes_llm, llm_prompt, validacao
 from dramamuse.contrato import EN_FOLCLORE, PT_40S
+from dramamuse.fabrica_roteiros import CONTRATO_DO_CORPUS
 from dramamuse.temporada import PALETA_TEMPORADA_PADRAO
 
 PLANO = Path(__file__).resolve().parents[1] / "docs" / "canal-en" / "S01.json"
@@ -188,7 +189,7 @@ def test_juiz_reprova_slop_no_titulo_nomeando_a_frase():
 
 
 def test_juiz_aprova_o_roteiro_autorado_com_as_notas_novas():
-    rel = juizes.julgar_episodio(_roteiro_17())
+    rel = juizes.julgar_episodio(_roteiro_17(), ct=CONTRATO_DO_CORPUS)
 
     assert rel["ok"], rel["problemas"]
     nomes = {n["nome"] for n in rel["notas"]}
@@ -208,7 +209,7 @@ def test_avaliar_estrutura_exige_rehook_fora_da_fabrica():
 
 
 def test_avaliar_estrutura_aceita_o_roteiro_autorado():
-    rel = juizes.avaliar_estrutura(_roteiro_17(), EN_FOLCLORE)
+    rel = juizes.avaliar_estrutura(_roteiro_17(), CONTRATO_DO_CORPUS)
 
     assert rel["ok"], rel["problemas"]
 
@@ -266,4 +267,5 @@ def test_todo_episodio_autorado_cumpre_o_padrao_oit_75():
         assert roteiro["loop_fim_inicio"].strip(), numero
         assert roteiro["loop_bridge"].strip(), numero
         assert roteiro["paleta_temporada"] == PALETA_TEMPORADA_PADRAO, numero
-        assert juizes.julgar_episodio(roteiro, "", fichas[numero])["ok"], numero
+        assert juizes.julgar_episodio(roteiro, "", fichas[numero],
+                                      ct=CONTRATO_DO_CORPUS)["ok"], numero

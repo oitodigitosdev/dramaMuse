@@ -426,10 +426,15 @@ def combinar(*juizos: dict) -> dict:
 def julgar(roteiro: dict, anterior_texto: str, anterior_roteiro: dict | None,
            seguinte: dict | None, aceitos: list[dict], ficha: dict,
            numero: int, *, completar: Completar | None = None,
-           ) -> tuple[dict, dict, dict]:
-    """Os tres juizes do episodio; excecao vira resultado com o tipo do erro."""
+           ct=None) -> tuple[dict, dict, dict]:
+    """Os tres juizes do episodio; excecao vira resultado com o tipo do erro.
+
+    `ct` acompanha o juiz deterministico: o corpus autorado congelado
+    (`fabrica_roteiros.CONTRATO_DO_CORPUS`) passa o contrato dele; roteiro novo
+    ou aprovado usa o vigente (`contrato.EN_FOLCLORE`).
+    """
     try:
-        det = juizes.julgar_episodio(roteiro, anterior_texto, ficha)
+        det = juizes.julgar_episodio(roteiro, anterior_texto, ficha, ct=ct)
     except Exception as exc:  # deterministico nao deve estourar; nao derruba o lote
         det = erro(exc)
     try:
@@ -486,7 +491,8 @@ def aprovar(roteiro: dict, *, anterior_texto: str,
             anterior_roteiro: dict | None, seguinte: dict | None,
             aceitos: list[dict], ficha: dict, numero: int,
             max_reescritas: int = 0, completar: Completar | None = None,
-            aviso: Callable[[int, int], None] | None = None) -> dict:
+            aviso: Callable[[int, int], None] | None = None,
+            ct=None) -> dict:
     """Pre-filtro do roteiro: julga e, se reprovar, reescreve ate `max_reescritas`.
 
     Devolve o roteiro final (o original quando nada passou), os tres juizos, a
@@ -499,7 +505,7 @@ def aprovar(roteiro: dict, *, anterior_texto: str,
     """
     det, ligacao, llm = julgar(roteiro, anterior_texto, anterior_roteiro,
                                seguinte, aceitos, ficha, numero,
-                               completar=completar)
+                               completar=completar, ct=ct)
     regens = 0
     falha = llm.get("erro")
     limite = max(0, int(max_reescritas))
@@ -515,7 +521,7 @@ def aprovar(roteiro: dict, *, anterior_texto: str,
             break
         det, ligacao, llm = julgar(roteiro, anterior_texto, anterior_roteiro,
                                    seguinte, aceitos, ficha, numero,
-                                   completar=completar)
+                                   completar=completar, ct=ct)
         falha = llm.get("erro")
     return {"roteiro": roteiro, "det": det, "ligacao": ligacao, "llm": llm,
             "regens": regens, "pass": passa(det, ligacao, llm), "erro": falha,

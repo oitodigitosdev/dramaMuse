@@ -31,7 +31,7 @@ def _en_com_voz_personagem(vozes):
     cenas = []
     for i in range(7):
         cena = {
-            "fala": f"Scene {i} " + " ".join(["river"] * 19),
+            "fala": f"Scene {i} " + " ".join(["river"] * 33),  # 7 x 35 = 245 palavras
             "estilo_voz": "hushed and close",
             "imagens": [
                 {"ancora": 0.3, "descricao": f"river road at night, frame {i}-a",

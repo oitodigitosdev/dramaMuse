@@ -270,6 +270,30 @@ def test_planejar_tomadas_nao_usa_ancora_que_estoura_os_6s(tmp_path):
                for shots in por_cena.values() for s in shots)
 
 
+def test_planejar_tomadas_do_episodio_longo_respeita_o_contrato_v24(tmp_path):
+    """Episodio de ~1:45: 24 tomadas de ~4,4 s, dentro da faixa do contrato (20-44).
+
+    A faixa de 22 era o teto escrito para 75 s; com a media de 4,5 s do contrato,
+    105 s pedem ~24 tomadas. Aqui o plano e medido: conta, media, faixa por tomada
+    e a mesma imagem nunca repete o mesmo movimento.
+    """
+    from dramamuse.contrato import EN_FOLCLORE
+
+    imagens = _imagens(tmp_path, 8)
+    duracoes = [13.125] * 8  # 8 cenas, 105 s no total
+    tomadas = render.planejar_tomadas(duracoes, imagens, tomadas_teto=EN_FOLCLORE.tomadas[1])
+    total = sum(t["duracao_s"] for t in tomadas)
+
+    assert EN_FOLCLORE.tomadas[0] <= len(tomadas) <= EN_FOLCLORE.tomadas[1], len(tomadas)
+    assert abs(total - 105.0) <= 0.05, total
+    assert abs(total / len(tomadas) - 4.45) <= 0.3, total / len(tomadas)
+    assert all(render.TOMADA_MIN_FRAMES / render.FPS <= t["duracao_s"] <= 6.0
+               for t in tomadas)
+    assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas)
+    movs = [t["movimento"] for t in tomadas]
+    assert len(set(movs)) >= 4 and all(a != b for a, b in zip(movs, movs[1:], strict=False))
+
+
 def test_planejar_tomadas_aceita_ancoras_explicitas(tmp_path):
     imagens = _imagens(tmp_path, 7)
     tomadas = render.planejar_tomadas([8.0] * 7, imagens,

@@ -31,8 +31,38 @@ def ficha(numero: int) -> dict:
     return juizes._indice_plano(plano)[numero]
 
 
+# Recheio neutro para a fixture longa: o corpus autorado de `fabrica_roteiros` e
+# congelado no contrato v2.3 (106-157 palavras) e o auto proximo julga o roteiro
+# aprovado com o contrato vigente (v2.4: 230-260 palavras, ~2:20). O recheio entra
+# no meio da cena, sem tocar nos campos de gancho, coesao e loop.
+_RECHEIO = (
+    "the rain kept falling on the empty old road while the engine idled quiet",
+    "nobody walked out of the dark and the cab light stayed low and warm",
+    "the radio hissed between stations and the wipers left long grey arcs",
+    "the river moved behind the trees and the tape counter turned slowly",
+)
+
+
+def _alongar(roteiro: dict, alvo: int = 245) -> dict:
+    """Mesmo roteiro com recheio neutro ate a faixa de palavras do contrato v2.4."""
+    total = sum(len(c["fala"].split()) for c in roteiro["cenas"])
+    cena = 0
+    while total < alvo:
+        falas = roteiro["cenas"][cena % len(roteiro["cenas"])]
+        frases = falas["fala"].split(". ")
+        recheio = _RECHEIO[cena % len(_RECHEIO)]
+        if cena % len(roteiro["cenas"]) == len(roteiro["cenas"]) - 1:
+            # a ultima frase da ultima cena e o `gancho_proximo`: entra antes dela
+            falas["fala"] = ". ".join(frases[:-1] + [recheio, frases[-1]])
+        else:
+            falas["fala"] = falas["fala"].rstrip() + " " + recheio + "."
+        total = sum(len(c["fala"].split()) for c in roteiro["cenas"])
+        cena += 1
+    return roteiro
+
+
 def roteiro_autorado(numero: int) -> dict:
-    return fabrica_roteiros.roteiro(numero, ficha(numero))
+    return _alongar(fabrica_roteiros.roteiro(numero, ficha(numero)))
 
 
 def arquivo_de_episodio(status: str, roteiro: dict | None = None,

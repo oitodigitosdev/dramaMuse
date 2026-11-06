@@ -399,9 +399,10 @@ def _distribuir_ancoras(total_frames: int, tomadas_cena: list,
     return quadros
 
 
-def _n_tomadas(duracoes: list[float], total: float, teto: int = 22) -> list[int]:
+def _n_tomadas(duracoes: list[float], total: float, teto: int = 44) -> list[int]:
     """Tomadas por cena: ~1 a cada 4,45 s (margem sob a media de 4,5 s do contrato),
-    no minimo para nenhuma passar de 6 s e no maximo para nenhuma ficar abaixo de 1,8 s."""
+    no minimo para nenhuma passar de 6 s e no maximo para nenhuma ficar abaixo de 1,8 s.
+    `teto` padrao = teto do contrato v2.4 (44); perfis curtos podem passar menos."""
     import math
 
     piso = [max(1, math.ceil(d / 6.0)) for d in duracoes]
@@ -500,7 +501,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      ancoras: list[list[float]] | None = None,
                      legenda_cenas: list[list[dict]] | None = None,
                      semente: int = 0, *,
-                     cenas: list[dict] | None = None) -> list[dict]:
+                     cenas: list[dict] | None = None,
+                     tomadas_teto: int = 22) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena,
     alternadas; a mesma imagem so volta com outro movimento e nenhum movimento se
     repete em seguida. Duracao em frames exatos de 30 fps, para a soma das tomadas
@@ -514,13 +516,17 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     roteiro ja em memoria para a camera por emocao (OIT-68); sem ele, a direcao
     de camera nao entra no plano. Devolve
     `[{imagem, duracao_s, movimento, cena, camera?}]`.
+
+    `tomadas_teto` e o teto de tomadas do contrato (`contrato.EN_FOLCLORE.tomadas`):
+    a media de 4,5 s num episodio de ~145 s pede ~33 tomadas, entao quem chama passa
+    o teto do perfil em vez do 22 fixo que valia para 75 s.
     """
     assert len(imagens) == 2 * len(duracoes), "perfil com tomadas exige 2 imagens por cena"
     if cenas is not None and len(cenas) != len(duracoes):
         raise ValueError("cenas e duracoes devem ter o mesmo tamanho")
     total = sum(duracoes)
     frames_total = int(round(total * FPS))
-    n = _n_tomadas(duracoes, total)
+    n = _n_tomadas(duracoes, total, teto=tomadas_teto)
     if ancoras is None:
         ancoras = _ancoras_do_roteiro(imagens, len(duracoes))
     partes: list[list[int]] = []
@@ -558,7 +564,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 tomadas[-1]["camera"] = camera_da_cena(
                     cenas[i], gancho=i == 0 and j == 0, final=i == len(cenas) - 1)
     movs = [t["movimento"] for t in tomadas]
-    assert 12 <= len(tomadas) <= 22, f"{len(tomadas)} tomadas fora de 12-22"
+    assert 12 <= len(tomadas) <= tomadas_teto, \
+        f"{len(tomadas)} tomadas fora de 12-{tomadas_teto}"
     assert len(set(movs)) >= 4, "menos de 4 movimentos distintos"
     assert all(a != b for a, b in zip(movs, movs[1:])), "movimento repetido em seguida"
     assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas), \

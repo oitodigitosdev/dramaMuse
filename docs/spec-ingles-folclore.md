@@ -1,4 +1,5 @@
-> Cópia versionada da spec do Jarvis. Versão **v2.3.1**, copiada de `/workspace/dramamuse-spec-ingles-folclore-v2.md` (box do Grok Bot) em 25/09/2026 17:02 BRT (mtime do arquivo; sha256 72b1a920741c…). A original continua evoluindo fora do repo: se houver versão mais nova, ela vale; atualize esta cópia num PR `docs/...`. Caminhos `/workspace/dramamuse-en/*` citados abaixo são rascunhos fora do repo.
+> Cópia versionada da spec do Jarvis. **No repo: v2.4** (episódio longo de ~1:45, ver §0.00000);
+> a cópia original era **v2.3.1**, copiada de `/workspace/dramamuse-spec-ingles-folclore-v2.md` (box do Grok Bot) em 25/09/2026 17:02 BRT (mtime do arquivo; sha256 72b1a920741c…). A original continua evoluindo fora do repo: se houver versão mais nova, ela vale; atualize esta cópia num PR `docs/...`. Caminhos `/workspace/dramamuse-en/*` citados abaixo são rascunhos fora do repo.
 
 # dramaMuse → canal em inglês de terror do folclore brasileiro — especificação v2.3.1
 
@@ -8,6 +9,36 @@ Revisão: 25/09/2026 (~16h30 BRT). Base: v1 (`dramamuse-spec-ingles-folclore.md`
 **v2.2 (25/09/2026 ~17h00 BRT)**: PRs em merge, decisão dos vídeos PT, música via Pixabay, padrões adotados (ver §0.00).
 **v2.3.1 (25/09/2026 ~17h05 BRT)**: alinhada ao PR 3 (commit `25fc4a7`); decisão do backup/`backup-weekly` (ver §0.0000).
 **v2.3 (25/09/2026 ~17h30 BRT)**: Telegram, runbook de desligamento do shortsflow, contrato de imagens/tomadas, rascunhos em `/workspace/dramamuse-en/` (ver §0.000).
+
+---
+
+## 0.00000 Changelog v2.3.1 → v2.4 (05/11/2026) — episódio longo de ~1:45
+
+1. **Decisão do Jarvis**: o roteiro aprovado manda no formato. Os roteiros aprovados da
+   temporada (E21–E30) têm 237–259 palavras e os juízes cegos deram 8,5+ nesse tamanho; a
+   faixa antiga (61–95 s, 106–157 palavras) reprovava todo roteiro aprovado **antes** do TTS
+   (`temporada.checar_aprovado_cabe`), e era por isso que o app não saía do lugar.
+2. **Contrato `en_folclore` v2.4** (`contrato.py`, fonte única): palavras **(230, 260)**, alvo
+   245; duração **(90, 120) s**, alvo 105 s; `palavras_que_cabem()` = **218–276**.
+   `juizes.PALAVRAS_MIN/MAX` e `MIN_CENAS/MAX_CENAS` agora **leem o contrato** em vez de
+   repetir 106/157.
+3. **Taxa da voz medida de novo (05/11/2026)**, com o E21 aprovado (251 palavras): síntese
+   Gemini direta **93,2 s** (2,69 palavras/s) e pipeline completo **106,0 s** (2,37
+   palavras/s, com as pausas entre cenas). Os **1,66–1,73 palavras/s** de E12/E13 (set/2026)
+   não valem mais: com eles o E21 "duraria" 145 s. Por isso a faixa é 90–120 s a
+   **2,30–2,42 palavras/s** — o episódio sai com **~1:45–1:50** (acima do piso de 61 s do
+   TikTok Creator Rewards).
+4. **Tomadas**: a média de 4,5 s continua; em ~106 s isso pede **~24 tomadas**, então a faixa
+   vira **(20, 44)** — o teto de 22 tinha sido escrito para 75 s — e `render.planejar_tomadas`
+   recebe `tomadas_teto` do contrato. Imagens distintas seguem **12–16** (2 por cena, 6–8
+   cenas): o episódio longo reaproveita imagem com outro movimento, não gasta mais MiniMax.
+5. **Limites de plataforma conferidos hoje** (dentro da faixa): Instagram Reels até 3 min
+   (<https://about.instagram.com/blog/tips-and-tricks/how-to-make-instagram-reels>), YouTube
+   Shorts até 3 min (<https://support.google.com/youtube/answer/15424877>) e TikTok via API
+   até 10 min. **~1:45 cabe nas três.**
+6. **E11–E20 não regeram**: foram produzidos no contrato v2.3 (61–95 s). O `--verificar` de um
+   episódio novo usa o contrato vigente; re-verificar um episódio v2.3 reprova em `palavras` e
+   isso é esperado (o histórico não é reescrito).
 
 ---
 
@@ -77,7 +108,7 @@ Revisão: 25/09/2026 (~16h30 BRT). Base: v1 (`dramamuse-spec-ingles-folclore.md`
 ## 0. Changelog v1 → v2 (curto)
 
 1. **Base de código = `main` + PR 1 + PR 2 mergeados** (v1 foi escrita só sobre o `main`). Tudo que a v1 dizia de `llm.py`, `tts.py`, `pipeline.py`, caminhos e cron foi reescrito em cima do `CONTRATO`, `verificar`, `manifesto.json`, `deploy.sh`, `/projetos/dramaMuse-prod` e `/projetos/dramaMuse-dados`.
-2. **`CONTRATO` por perfil**: novo perfil `en_folclore` (**61–95 s**, 150–230 palavras, 6–8 cenas; v2.3: 12–16 imagens distintas, até 22 tomadas). O perfil PT atual (38–42 s) continua intacto. O piso sobe de 58 para 61 s por causa da regra "over 1 minute" do TikTok Creator Rewards (§3.3).
+2. **`CONTRATO` por perfil**: novo perfil `en_folclore` (v2.4: **132,5–165 s** = ~2:20, **230–260 palavras**, 6–8 cenas, 12–16 imagens distintas, até 44 tomadas; v2.3 era 61–95 s, 150–230 palavras, até 22 tomadas). O perfil PT atual (38–42 s) continua intacto. O piso sobe de 58 para 61 s por causa da regra "over 1 minute" do TikTok Creator Rewards (§3.3).
 3. **`verificar` aceita imagens + tomadas** (v2.3.1/PR 3: `imagem-NN.png` + `manifesto.tomadas` `[{imagem, duracao_s, movimento}]`) e passa a checar os requisitos de política (§4).
 4. **Gemini sem loop de ritmo** (o ajuste de rate do PR 1 é só do edge-tts), no máximo 1 reescrita por duração e um **teto de chamadas pagas por episódio**.
 5. **`PROIBIDOS` ajustados ao folclore**: regiões reais permitidas, criaturas liberadas, só menor *humano* barrado, "cena de dia" removida, alegação de "true story" barrada em inglês.

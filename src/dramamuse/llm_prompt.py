@@ -310,59 +310,76 @@ def _modelo_local(tema: str) -> dict:
         }}, tema)
 
 
-def _modelo_local_en(tema: str) -> dict:
-    """Roteiro modelo EN do --dry-run: 7 cenas, ~180 palavras, terror noturno original
-    (o roteiro real do en_folclore, com biblia e estruturas, e o M2/M4 da spec)."""
+def _modelo_local_en(tema: str, aprovado=None) -> dict:
+    """Roteiro modelo EN do --dry-run: 7 cenas, ~245 palavras (contrato v2.4, ~2:20),
+    terror noturno original (o roteiro real do en_folclore, com biblia e estruturas, e o
+    M2/M4 da spec). O modelo acompanha o contrato para o dry-run ter a forma do episodio
+    real, mesmo sem gastar nada. Com `aprovado` (roteiro do segundo cerebro), as falas
+    sao as aprovadas, palavra por palavra: a previa narra o mesmo texto, com o mesmo
+    numero de cenas (o LLM real so escreve imagens, estilo e metadados)."""
     from .llm import _normalizar  # validacao mora em llm.py (patch de teste vale aqui)
 
     estilo = ESTILO_FIXO
     cenas = [
         ("I took the night shift on the river road because the day bus stopped running it, "
-         "and the dispatcher pays double for that route after dark.",
+         "and the dispatcher pays double for that route after dark. No one around here "
+         "rides this line after midnight.",
          [("Fog over a narrow river road at night, an old bus with its headlights on",
            "wide shot", "one 40-year-old bus driver", 0.25),
           ("A dented bus dashboard at night, a saint card and the route sheet on it",
            "close-up", "none", 0.6)]),
         ("The first hour is just fog and frogs. Then, near the old wooden bridge, a woman "
-         "in a white dress waved for me to stop. I did not.",
+         "in a white dress waved for me to stop. I did not. The headlights found only wet "
+         "asphalt and tall reeds.",
          [("A woman in a white dress waving by a wooden bridge at night",
            "medium shot", "one 30-year-old woman", 0.3),
           ("An old wooden bridge over dark water at night, a small figure far ahead",
            "wide shot", "none", 0.65)]),
         ("She was not standing there anymore when I checked the mirror, but her wet "
-         "handprints stayed on the glass all the way to the fork.",
+         "handprints stayed on the glass all the way to the fork. I turned the radio down "
+         "to hear the engine.",
          [("Wet handprints on a bus rearview mirror, dark cab at night",
            "close-up", "none", 0.4),
           ("An empty bus aisle at night lit by a weak ceiling light",
            "medium shot", "none", 0.7)]),
         ("Every night after that, she waited a little closer to the road, and the radio "
-         "played one song I had never heard, always at the same bend.",
+         "played one song I had never heard, always at the same bend. I stopped counting "
+         "the nights I drove that bend.",
          [("An empty bend of the night road, a radio glowing green in the dark bus",
            "wide shot", "none", 0.35),
           ("A radio dial glowing in a dark bus cab at night",
            "close-up", "none", 0.6)]),
         ("I asked the older drivers about her. They only said the river takes one "
-         "passenger a year, and that is why the dispatcher pays double.",
+         "passenger a year, and that is why the dispatcher pays double. They looked at the "
+         "river and said nothing else.",
          [("Weathered bus drivers talking outside a small depot at night",
            "medium shot", "three 50-year-old drivers", 0.5),
           ("A garage wall with pinned route maps under a yellow lamp at night",
            "wide shot", "none", 0.7)]),
         ("Last Friday she climbed aboard while I was parked, dripping river water on the "
-         "aisle, and told me, in my own mother's voice, to drive.",
+         "aisle, and told me, in my own mother's voice, to drive. The doors closed by "
+         "themselves before I touched anything.",
          [("A dripping figure standing in the aisle of a parked bus at night",
            "medium shot", "one 30-year-old woman", 0.45),
           ("River water on the bus floor reflecting a ceiling light at night",
            "close-up", "none", 0.75)]),
         ("I drove. At the terminal she was gone, the seats were dry, and the radio "
-         "asked if I would take the same shift tomorrow night.",
+         "asked if I would take the same shift tomorrow night. Tomorrow night the route "
+         "sheet shows the same shift again.",
          [("An empty bus terminal at night under a single flickering lamp",
            "wide shot", "none", 0.3),
           ("A bus steering wheel and empty seats at night, first light far away",
            "medium shot", "none", 0.6)]),
     ]
-    estilos = ("low and measured", "hushed and urgent", "close and uneasy",
+    estilos: tuple[str, ...] = ("low and measured", "hushed and urgent", "close and uneasy",
                "calm, dread building", "quiet, matter-of-fact", "close and tense",
                "slow and unsettling")
+    if aprovado is not None:
+        # Uma cena por fala aprovada, o mesmo par de imagens do modelo; o texto
+        # falado vem inteiro do roteiro aprovado.
+        pares = [imgs for _, imgs in cenas]
+        cenas = [(fala, pares[i % len(pares)]) for i, fala in enumerate(aprovado.falas)]
+        estilos = tuple(estilos[i % len(estilos)] for i in range(len(cenas)))
     return _normalizar({
         "titulo": tema[:60], "narracao": "", "cenas": [
             {"fala": fala, "estilo_voz": estilo_voz, "imagens": [

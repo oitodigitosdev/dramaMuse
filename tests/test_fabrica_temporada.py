@@ -23,16 +23,23 @@ FICHA_17 = {
 }
 CENAS_VALIDAS = [
     "The footprints still face the vine, diary in hand. The song came while I "
-    "parked. I broke the song's rule with the diary in my hand.",
+    "parked. I broke the song's rule with the diary in my hand. The vine moved in the "
+    "windless dark, and the radio stayed quiet all night.",
     "The song has another name here. I asked the boatman about the song and got "
-    "nothing. Nobody would say the song's name twice in Rio Negro.",
+    "nothing. Nobody would say the song's name twice in Rio Negro. The boatman wiped "
+    "his hands and pointed at the water, then at my recorder.",
     "By the third night, a page that was dry when I found it was on the seat next "
-    "to the diary. I wrote the song down, then crossed it out.",
+    "to the diary. I wrote the song down, then crossed it out. The ink never touched "
+    "the dry page, but the diary smelled of river mud.",
     "I counted the exits and forgot the song. There is a reason people leave Rio "
-    "Negro alone.",
-    "Whatever the song was, it learned my name. I could smell the song on the diary.",
-    "The song waited. I walked to the song and left the keys.",
-    "The wet page was written in my handwriting. The song waits in the diary in my hand.",
+    "Negro alone. The road out was lit by one lamp, and it leaned toward the river.",
+    "Whatever the song was, it learned my name. I could smell the song on the diary. "
+    "It was not singing. It was practicing the way I said my own name.",
+    "The song waited. I walked to the song and left the keys. The keys were cold. "
+    "The cab light went out before I closed the door.",
+    "I read it twice in the cab. Outside, the black river was flat and the recorder "
+    "was already running. The wet page was written in my handwriting. The song waits "
+    "in the diary in my hand.",
 ]
 
 
@@ -214,8 +221,11 @@ def test_anexar_secao_nao_altera_a_linha_status():
     assert novo.count("Status:") == base.count("Status:")
     lido = fabrica.roteiro_dos_gates(novo)
     assert lido is not None and len(lido["cenas"]) == 7
-    # o roteiro dos gates NAO vira "aprovado pelo Jarvis"
-    assert temporada_mod.roteiro_aprovado(novo) is None
+    # Decisao do Jarvis (04/11/2026): o roteiro aprovado pelos gates E o que o app
+    # narra, entao `## Roteiro dos gates` tambem e fonte do `roteiro_aprovado`; a
+    # linha de Status continua sendo a unica que muda a classe do episodio.
+    aprovado = temporada_mod.roteiro_aprovado(novo)
+    assert aprovado is not None and len(aprovado.falas) == 7
 
 
 def test_secao_dos_gates_ausente_devolve_none():

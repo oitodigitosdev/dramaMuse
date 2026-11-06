@@ -6,7 +6,11 @@ mesmo narrador (o caminhoneiro, 1a pessoa, cabine e gravador) e o fio do arco
 (fitas sem remetente, o assobio chegando nele, a voz dele na ultima fita).
 
 Contrato que cada episodio cumpre (medido por `juizes.julgar_episodio` e
-`juizes.julgar_ligacao`, nao por confianca):
+`juizes.julgar_ligacao`, nao por confianca) — e ele e o **contrato v2.3
+congelado** (`CONTRATO_DO_CORPUS`), nao o vigente: E16-E20 foi ao ar nesse
+formato e as falas publicadas nao se reescrevem. O formato longo do contrato
+v2.4 (230-260 palavras, ~2:20) vale para o roteiro novo e para o roteiro
+aprovado no segundo cerebro (E21-E30, 237-259 palavras):
 
 - 7 cenas, soma das falas entre 106 e 157 palavras;
 - 1a frase das duas primeiras cenas com <=10 palavras, sem cenario/moldura
@@ -32,7 +36,9 @@ divergencia entre o campo e o texto.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
+from .contrato import EN_FOLCLORE
 from .temporada import PALETA_TEMPORADA_PADRAO
 
 # A persona e uma so para a temporada inteira: o mesmo caminhoneiro, 1a pessoa,
@@ -739,6 +745,15 @@ EPISODIOS = {
 
 def _frases(texto: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", str(texto or "")) if s.strip()]
+
+
+# Contrato do corpus autorado: v2.3 congelado (61-95 s, 106-157 palavras).
+# Derivado do perfil EN vigente para nao repetir o resto da tabela; os numeros que
+# mudaram no v2.4 ficam declarados AQUI, uma vez, porque o texto publicado de
+# E16-E20 nao muda. Quem le roteiro novo usa `contrato.EN_FOLCLORE`.
+CONTRATO_DO_CORPUS = replace(EN_FOLCLORE, palavras=(106, 157), palavras_alvo=127,
+                             duracao_s=(61.0, 95.0), duracao_alvo_s=75.0,
+                             tomadas=(12, 22))
 
 
 def episodio_autorado(numero: int) -> dict:

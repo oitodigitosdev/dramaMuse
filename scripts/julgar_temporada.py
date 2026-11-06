@@ -327,6 +327,8 @@ def julgar_temporada(de: int, ate: int, pastas: list[str], plano_caminho: str,
             anterior_roteiro=anterior_roteiro, seguinte=seguinte,
             aceitos=aceitos, ficha=ficha, numero=n,
             max_reescritas=max_regeracoes,
+            ct=(fabrica_roteiros.CONTRATO_DO_CORPUS
+                if carregado["fonte"] == "fabrica" else None),
             aviso=lambda i, total, n=n: print(
                 f"E{n}: reescrevendo ({i}/{total})", flush=True))
         roteiro = juizo["roteiro"]

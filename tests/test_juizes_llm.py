@@ -367,6 +367,7 @@ def test_e16_liga_no_gancho_do_e15_e_no_e17():
     ficha16 = _ficha_do_plano(16)
     r16 = fabrica_roteiros.roteiro(16, ficha16)
     r17 = fabrica_roteiros.roteiro(17, FICHA_17)
-    rel16 = juizes.julgar_episodio(r16, GANCHO_E15, ficha16)
+    rel16 = juizes.julgar_episodio(r16, GANCHO_E15, ficha16,
+                                     ct=fabrica_roteiros.CONTRATO_DO_CORPUS)
     assert rel16["ok"], rel16["problemas"]
     assert juizes.julgar_ligacao(r16, r17)["ok"]

@@ -35,19 +35,26 @@ E13_APROVADO = [
 ]
 # so cortes do aprovado; mesmas 7 cenas
 E13_ENXUTA = [
-    "Never take anything from a dying woman. Not even a tape.",
+    "Never take anything from a dying woman. Not even a tape. The tape stayed in the glove "
+    "box while the ferry engine cooled in the dark.",
     "Ferry queue. Last night an unfamiliar cassette started itself: Before you reach "
-    "the— Silence. I pressed play.",
+    "the— Silence. I pressed play. The rewind clicked twice before the hiss started and "
+    "the dashboard light died slowly again.",
     "An old fisherwoman from Soure, Marajó. Matinta Perera: a thin whistle at night; "
-    "whoever hears it promises tobacco for tomorrow; someone comes to collect.",
+    "whoever hears it promises tobacco for tomorrow; someone comes to collect. She kept "
+    "her voice low so the line behind her would not hear the name.",
     "Outside my cab, a whistle slid over the roof. When the old one dies, someone "
-    "inherits the whistle. She never takes from a dying hand.",
+    "inherits the whistle. She never takes from a dying hand. The queue moved one truck "
+    "forward and stopped again under the old yellow dock lamps.",
     "If nobody took from her hand? Inheritance passes by voice. Whoever keeps the "
-    "recording keeps her promise. I collect strangers' tapes. This one came unasked.",
+    "recording keeps her promise. I collect strangers' tapes. This one came unasked. I "
+    "counted the tapes in the box and one more appeared at the dark bottom.",
     "She finishes: Before you reach the crossing, don't promise her anything. I promise "
-    "nothing. The ferry crosses.",
+    "nothing. The ferry crosses. She hung up before I could ask what the crossing takes "
+    "from the listeners there.",
     "Before dawn, something knocks on the glass. I never said a word. The recorder "
-    "plays my voice, one breath early: Come back tomorrow.",
+    "plays my voice, one breath early: Come back tomorrow. The knock came three times "
+    "and the glass stayed cold under my hand.",
 ]
 
 
@@ -132,30 +139,83 @@ def test_narracao_sem_cenas_recusa_sem_dividir_sozinho():
 # --- contrato: palavras x duracao pela taxa real da voz ---------------------
 
 def test_taxa_real_da_voz_gemini_alinha_palavras_e_duracao():
-    # medido: E12 163 palavras/94,4s = 1,727; E13 169/101,5s = 1,665
-    assert EN_FOLCLORE.palavras_por_s == (1.66, 1.73)
-    assert EN_FOLCLORE.palavras_que_cabem() == (106, 157)
+    # medido em 05/11/2026 com o E21 aprovado (251 palavras): sintese Gemini direta
+    # 93,2 s (2,69 palavras/s) e pipeline completo 106,0 s (2,37 palavras/s, com as
+    # pausas entre cenas). Os 1,66-1,73 de E12/E13 (set/2026) sao historia.
+    assert EN_FOLCLORE.palavras_por_s == (2.30, 2.42)
+    assert EN_FOLCLORE.palavras_que_cabem() == (218, 276)
     lo, hi = EN_FOLCLORE.duracao_s
     p_lo, p_hi = EN_FOLCLORE.palavras_que_cabem()
-    assert p_hi / 1.66 <= hi and p_lo / 1.73 >= lo
+    assert p_hi / 2.30 <= hi + 1e-9 and p_lo / 2.42 >= lo - 1e-9
     assert p_lo <= EN_FOLCLORE.palavras_alvo <= p_hi
-    assert EN_FOLCLORE.palavras[0] == p_lo  # piso do contrato = piso da duracao
-    # o roteiro gerado ontem (169 palavras) teria parado antes do TTS
+    # a faixa de palavras do contrato cabe inteira na faixa de duracao
+    assert p_lo <= EN_FOLCLORE.palavras[0] and EN_FOLCLORE.palavras[1] <= p_hi
+    # roteiro do contrato antigo (169 palavras, 61-95s) para antes do TTS; o
+    # roteiro aprovado (E21: 251 palavras ~ 104-109s) passa
     assert not EN_FOLCLORE.checar_duracao_estimada(169).ok
-    assert EN_FOLCLORE.checar_duracao_estimada(144).ok
+    assert EN_FOLCLORE.checar_duracao_estimada(251).ok
+    assert not EN_FOLCLORE.checar_duracao_estimada(300).ok  # acima do teto de 260
     assert PT_40S.checar_duracao_estimada(120) is None  # PT segue medindo e ajustando ritmo
 
 
 def test_aprovado_de_180_palavras_nao_cabe():
     a = roteiro_aprovado(_md(E13_APROVADO), "s01e13")
-    with pytest.raises(Recusa, match=r"nao cabe.*180 palavras ~ 104-108s.*Nao reescrevo"):
+    with pytest.raises(Recusa, match=r"nao cabe.*180 palavras ~ 74-78s.*Nao reescrevo"):
         checar_aprovado_cabe(a, EN_FOLCLORE, "s01e13")
 
 
 def test_enxuta_cabe():
     a = roteiro_aprovado(_md(E13_ENXUTA), "s01e13")
-    assert a.palavras == 142
+    assert a.palavras == 245
     checar_aprovado_cabe(a, EN_FOLCLORE, "s01e13")
+
+
+def _md_gates(falas):
+    """Arquivo como o segundo cerebro grava: `## Roteiro dos gates` + cercas en/pt."""
+    cenas = "".join(
+        f"### Cena {i}\n\n```en\n{fala}\n```\n\n```pt\n(espelho PT)\n```\n\n"
+        for i, fala in enumerate(falas, 1))
+    return ("# S01E21\n\nStatus: nao-produzido. roteiro en+espelho pt **aprovado**. "
+            "sem artefato.\n\n## Roteiro dos gates\n\n" + cenas)
+
+
+def test_roteiro_dos_gates_e_lido_como_aprovado():
+    """O formato do segundo cerebro (E21-E30) chega ao render sem reescrita do LLM.
+
+    Antes, `## Roteiro dos gates` era ignorado pelo `roteiro_aprovado` e o app
+    chamava o LLM para escrever outro roteiro: o roteiro aprovado nunca era o
+    narrado. A cerca `en` de cada cena agora e a fonte.
+    """
+    falas = [f"Cena {i} do roteiro aprovado com a mesma prosa de sempre." for i in range(1, 9)]
+    a = roteiro_aprovado(_md_gates(falas), "s01e21")
+    assert a is not None and len(a.falas) == 8
+    assert a.falas[0] == falas[0]
+    assert a.fontes == ("cenas",)
+
+
+def test_proposta_em_roteiro_en_continua_fora():
+    """Proposta nao vira roteiro aprovado, e a secao dos gates nao muda isso."""
+    md = _md_gates(["A cena aprovada."]) + (
+        "## Roteiro EN (proposta do LLM)\n\n### Cena 1\n\n"
+        "| EN | PT |\n|---|---|\n| Outra fala. | (espelho) |\n")
+    a = roteiro_aprovado(md, "s01e21")
+    assert a is not None and a.falas == ("A cena aprovada.",)
+
+
+def test_aprovado_longo_de_251_palavras_com_8_cenas_cabe(tmp_path, monkeypatch):
+    """Caso real do E21 (segundo cerebro): 8 cenas, 251 palavras, ~145-151 s.
+
+    Era exatamente esse roteiro que o contrato v2.3 barrava antes do TTS
+    (106-157 palavras); com o v2.4 ele passa a caber e vai literal para o TTS.
+    """
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    falas = [" ".join(["river"] * n) for n in (31, 31, 31, 31, 31, 31, 32, 33)]
+    a = roteiro_aprovado(_md(falas), "s01e21")
+    assert a.palavras == 251 and len(a.falas) == 8
+    checar_aprovado_cabe(a, EN_FOLCLORE, "s01e21")  # nao levanta
+    assert EN_FOLCLORE.checar_duracao_estimada(a.palavras).ok
+    prep = preparar_geracao(str(_temporada(tmp_path, _md(falas))))
+    assert prep.recibo()["roteiro_aprovado"]["palavras"] == 251
 
 
 def test_preparar_geracao_recusa_cedo_o_aprovado_que_nao_cabe(tmp_path, monkeypatch):
@@ -170,7 +230,7 @@ def test_preparar_geracao_leva_o_aprovado_que_cabe(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     prep = preparar_geracao(str(_temporada(tmp_path, _md(E13_ENXUTA))))
     assert prep.aprovado.falas == tuple(E13_ENXUTA)
-    assert prep.recibo()["roteiro_aprovado"]["palavras"] == 142
+    assert prep.recibo()["roteiro_aprovado"]["palavras"] == 245
 
 
 # --- pipeline ---------------------------------------------------------------
@@ -222,7 +282,7 @@ class _Gastos:
     def img(self):
         return [self._img[k] for k in sorted(self._img)]
 
-    def __init__(self, monkeypatch, duracao=85.0, respostas=None, notas=None):
+    def __init__(self, monkeypatch, duracao=105.0, respostas=None, notas=None):
         self.llm, self.tts, self.jev = [], [], []
         # as imagens saem em paralelo (ThreadPoolExecutor no pipeline): guarda por destino
         # e expoe na ordem dos arquivos, nao na ordem em que as threads terminam
@@ -278,7 +338,7 @@ class _Gastos:
 
 def test_aprovado_que_nao_cabe_para_antes_de_llm_jev_tts_e_imagem(tmp_path, monkeypatch):
     """Caso de 2026-10-05: o aprovado de 180 palavras nao gasta nada e nao e reescrito."""
-    g = _Gastos(monkeypatch, respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    g = _Gastos(monkeypatch, respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)])])
     pasta = _temporada(tmp_path, _md(E13_APROVADO))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     temas = tmp_path / "temas.txt"
@@ -301,8 +361,8 @@ def test_aprovado_que_nao_cabe_tambem_para_no_dry_run(tmp_path, monkeypatch):
 
 def test_aprovado_que_cabe_vai_literal_para_o_tts(tmp_path, monkeypatch):
     # o LLM parafraseia as falas; o job ignora e narra o aprovado palavra por palavra
-    g = _Gastos(monkeypatch, duracao=85.0,
-                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    g = _Gastos(monkeypatch, duracao=105.0,
+                respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)])])
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
@@ -321,13 +381,13 @@ def test_aprovado_que_cabe_vai_literal_para_o_tts(tmp_path, monkeypatch):
     assert roteiro["metadados"]["titulo_post"] == (
         "Who Inherits the Whistle | The Night Road Tapes S01E13")
     recibo = json.load(open(f"{res['pasta']}/temporada.json", encoding="utf-8"))
-    assert recibo["roteiro_aprovado"]["palavras"] == 142
+    assert recibo["roteiro_aprovado"]["palavras"] == 245
 
 
 def test_aprovado_com_cenas_erradas_do_llm_pede_de_novo_sem_tocar_nas_falas(tmp_path, monkeypatch):
     g = _Gastos(monkeypatch, respostas=[
-        _roteiro_llm([_fala_llm(i, 22) for i in range(6)]),
-        _roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+        _roteiro_llm([_fala_llm(i, 41) for i in range(6)]),   # 246 palavras, 6 cenas
+        _roteiro_llm([_fala_llm(i, 35) for i in range(7)])])  # 245 palavras, 7 cenas
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
@@ -339,7 +399,7 @@ def test_aprovado_com_cenas_erradas_do_llm_pede_de_novo_sem_tocar_nas_falas(tmp_
 
 def test_aprovado_abaixo_de_8_para_sem_reescrever(tmp_path, monkeypatch):
     g = _Gastos(monkeypatch, notas=[(7.2, "fraco")],
-                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+                respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)])])
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
@@ -349,8 +409,8 @@ def test_aprovado_abaixo_de_8_para_sem_reescrever(tmp_path, monkeypatch):
 
 
 def test_aprovado_narrado_fora_da_faixa_nao_e_reescrito(tmp_path, monkeypatch):
-    g = _Gastos(monkeypatch, duracao=99.0,
-                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    g = _Gastos(monkeypatch, duracao=130.0,
+                respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)])])
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))
@@ -370,20 +430,20 @@ def test_dry_run_com_aprovado_narra_o_aprovado(tmp_path, monkeypatch):
     assert g.llm == []
 
 
-def test_sem_aprovado_roteiro_longo_reescreve_antes_do_jev_e_do_tts(tmp_path, monkeypatch, temporada_en):
-    """Comportamento do LLM mantido, mas 169+ palavras nao chegam ao TTS para falhar depois."""
-    g = _Gastos(monkeypatch, duracao=80.0, respostas=[
-        _roteiro_llm([_fala_llm(i, 26) for i in range(7)],       # 182 palavras ~105-110s
-                     gancho_tela="COUNT THE GRAVES"),
-        _roteiro_llm([_fala_llm(i, 19) for i in range(7)],       # 133 palavras ~77-80s
+def test_sem_aprovado_roteiro_fora_do_contrato_para_antes_do_jev_e_do_tts(
+        tmp_path, monkeypatch, temporada_en):
+    """Contrato v2.4: 315 palavras nao chegam ao Jev, ao TTS nem a imagem.
+
+    A faixa de palavras (230-260) agora cabe inteira na duracao (230-273 palavras),
+    entao nao existe mais "passou nas palavras e falhou na estimativa": quem sai da
+    faixa para na validacao do contrato, sem reescrita e sem gastar nada.
+    """
+    g = _Gastos(monkeypatch, duracao=105.0, respostas=[
+        _roteiro_llm([_fala_llm(i, 45) for i in range(7)],       # 315 palavras
                      gancho_tela="COUNT THE GRAVES")])
-    res = pipeline.rodar_tema("x", str(tmp_path / "out"))
-    assert len(g.llm) == 2
-    pedido = g.llm[1][-1]["content"]
-    assert "182 palavras ~ 105-110s" in pedido and "106-157 words" in pedido
-    assert len(g.jev) == 1  # o longo nem foi ao Jev
-    assert len(g.tts) == 1  # uma sintese so
-    assert res["dur"] == pytest.approx(80.0)
+    with pytest.raises(RuntimeError, match="fora do contrato: palavras: 315"):
+        pipeline.rodar_tema("x", str(tmp_path / "out"))
+    assert (g.jev, g.tts, g.img) == ([], [], [])
 
 
 def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, capsys):
@@ -406,7 +466,10 @@ def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, c
 
 # --- gancho na tela e imagem do frame 0 (gancho A do E13, 2026-10-06) -------------
 
-E13_GANCHO_A = ["Never take a tape from a dying woman."] + E13_ENXUTA[1:]
+E13_GANCHO_A = [
+    "Never take a tape from a dying woman. Not even one handed out through the old "
+    "open cab window at night on the old ferry ramp.",
+] + E13_ENXUTA[1:]
 TEXTO_TELA = "NEVER TAKE A DYING WOMAN'S TAPE"
 FRAME0 = ("cinematic dark horror, photorealistic, night, 9:16 vertical. Inside a truck cab "
           "lit by warm amber dashboard light, an elderly weathered hand (face out of frame) "
@@ -428,8 +491,8 @@ def _md_gancho(falas=E13_GANCHO_A, extra=""):
 
 def test_gancho_a_le_texto_na_tela_e_imagem_do_frame0_da_cena_1():
     a = roteiro_aprovado(_md_gancho(), "s01e13")
-    assert a.palavras == 139 and len(a.falas) == 7
-    assert a.falas[0] == "Never take a tape from a dying woman."  # linhas fora da tabela
+    assert a.palavras == 245 and len(a.falas) == 7
+    assert a.falas[0] == E13_GANCHO_A[0]  # linhas fora da tabela
     assert a.texto_tela == TEXTO_TELA
     assert a.imagem_frame0 == FRAME0
 
@@ -447,8 +510,8 @@ def test_texto_na_tela_de_secao_de_registro_nao_conta():
 
 
 def test_gancho_vai_para_a_capa_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
-    g = _Gastos(monkeypatch, duracao=85.0,
-                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)])])
+    g = _Gastos(monkeypatch, duracao=105.0,
+                respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)])])
     queimas = []
     queimar = capa.queimar_no_frame0
 
@@ -487,8 +550,8 @@ def test_gancho_vai_para_a_capa_e_o_prompt_para_o_frame0(tmp_path, monkeypatch):
 
 def test_sem_gancho_no_arquivo_o_ass_e_o_de_antes(tmp_path, monkeypatch):
     """O aprovado manda na tela: sem `Texto na tela`, nem um gancho do LLM entra."""
-    g = _Gastos(monkeypatch, duracao=85.0,
-                respostas=[_roteiro_llm([_fala_llm(i, 22) for i in range(7)],
+    g = _Gastos(monkeypatch, duracao=105.0,
+                respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)],
                                         gancho_tela="LLM INVENTED HOOK")])
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
@@ -528,11 +591,11 @@ def test_legenda_com_prefixo_de_estilo_sai_limpa_e_o_recibo_jev_vale(tmp_path, m
     """Caso S01E15 (17/10/2026): o LLM poe o prefixo de estilo da imagem na legenda do post."""
     from dramamuse import temas as temas_mod
     from dramamuse.legenda import termos_de_prompt
-    resposta = json.loads(_roteiro_llm([_fala_llm(i, 22) for i in range(7)]))
+    resposta = json.loads(_roteiro_llm([_fala_llm(i, 35) for i in range(7)]))
     resposta["metadados"]["descricao"] = (
         "cinematic dark horror, photorealistic, night, fog, 9:16 vertical — a trucker's "
         "confession, recorded at the ferry queue in Soure.\nWould you wait for the whistle?")
-    _Gastos(monkeypatch, duracao=85.0, respostas=[json.dumps(resposta)])
+    _Gastos(monkeypatch, duracao=105.0, respostas=[json.dumps(resposta)])
     pasta = _temporada(tmp_path, _md(E13_ENXUTA))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     prep = preparar_geracao(str(pasta))

@@ -42,6 +42,7 @@ import statistics
 import unicodedata
 
 from .abertura import checar_abertura
+from .contrato import EN_FOLCLORE
 from .seriado import (
     _primeira_fala,
     _tokens_distintivos,
@@ -56,8 +57,11 @@ from .validacao import (
     validar_rehook_meio,
 )
 
-MIN_CENAS, MAX_CENAS = 6, 8
-PALAVRAS_MIN, PALAVRAS_MAX = 106, 157
+# Uma fonte so: cenas e tamanho do episodio vem do contrato do perfil EN.
+# O limite local de 106-157 (contrato v2.3, 75 s) reprovava todo roteiro
+# aprovado de 237-259 palavras antes de qualquer TTS.
+MIN_CENAS, MAX_CENAS = EN_FOLCLORE.cenas
+PALAVRAS_MIN, PALAVRAS_MAX = EN_FOLCLORE.palavras
 MIN_FRASES = 4
 DESVIO_MINIMO = 1.5
 MIN_PALAVRAS_REVIRAOLTA = 3
@@ -317,7 +321,7 @@ def _encaixe_do_loop(loop: str, no_inicio: set[str],
 
 
 def julgar_episodio(roteiro: dict, anterior: str = "",
-                    ficha: dict | None = None) -> dict:
+                    ficha: dict | None = None, ct=None) -> dict:
     """Mede um episodio contra as checagens obrigatorias da fabrica.
 
     `anterior` e o texto falado do episodio passado (a cauda manda): com ele e
@@ -325,7 +329,11 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     `seriado.checar_coesao`. Sem anterior, exige so o gancho proprio.
     `ficha` (entrada do plano) e opcional: quando vem, confere criatura,
     estrutura e local declarados.
+    `ct` e o contrato do perfil (padrao: `contrato.EN_FOLCLORE`, o vigente); o
+    corpus autorado congelado passa o dele, para o tamanho do episodio ter um
+    numero so por rodada em vez de outro copiado aqui.
     """
+    ct = ct or EN_FOLCLORE
     dados = roteiro if isinstance(roteiro, dict) else {}
     cenas = [c for c in (dados.get("cenas") or []) if isinstance(c, dict)]
     falas = _falas(dados)
@@ -416,11 +424,13 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     no_fim = exigidos_fim & tokens_fim
     robo = [f for f in FRASES_ROBO if f in _normalizar(narracao)]
     falhas = []
-    if not MIN_CENAS <= len(cenas) <= MAX_CENAS:
-        falhas.append(f"cenas: {len(cenas)} (esperado {MIN_CENAS} a {MAX_CENAS})")
-    if not PALAVRAS_MIN <= palavras <= PALAVRAS_MAX:
+    cenas_lo, cenas_hi = ct.cenas
+    palavras_lo, palavras_hi = ct.palavras
+    if not cenas_lo <= len(cenas) <= cenas_hi:
+        falhas.append(f"cenas: {len(cenas)} (esperado {cenas_lo} a {cenas_hi})")
+    if not palavras_lo <= palavras <= palavras_hi:
         falhas.append(
-            f"palavras faladas: {palavras} (esperado {PALAVRAS_MIN} a {PALAVRAS_MAX})")
+            f"palavras faladas: {palavras} (esperado {palavras_lo} a {palavras_hi})")
     if not tokens_loop:
         falhas.append(
             "loop_fim_inicio só com palavra de função: precisa de um substantivo "
@@ -520,7 +530,8 @@ def avaliar_estrutura(roteiro: dict, perfil=None) -> dict:
     `perfil` é só rótulo (o nome do contrato ativo), para o relatório dizer sob
     qual perfil o roteiro foi medido; nenhuma regra muda com ele.
     """
-    rel = julgar_episodio(roteiro if isinstance(roteiro, dict) else {})
+    rel = julgar_episodio(roteiro if isinstance(roteiro, dict) else {},
+                          ct=perfil if perfil is not None else None)
     notas = rel["notas"]
     problemas = rel["problemas"]
     nomes = {n["nome"] for n in notas}
