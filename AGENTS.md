@@ -10,8 +10,9 @@ Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (proto
 App de serie em Python (`dramamuse`): gera **um capitulo por dia** de *The Night
 Road Tapes*, o proximo da temporada, com continuidade real do anterior (roteiro LLM →
 voz → imagens MiniMax → legenda karaokê → trilha → render ffmpeg → `--verificar`;
-Buffer só num passo separado). O cron EN das 20:30 BRT somente gera e verifica.
-Publicação exige autorização separada.
+Buffer só num passo separado). O cron EN das 18:00 BRT gera e verifica o episódio.
+O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; sem o flag, o `auto_agendar` agenda
+no próximo dia livre. O primeiro "pode ir" de episódio novo continua com o Jarvis.
 O perfil `en_folclore` tem a spec em `docs/spec-ingles-folclore.md`. A implantação vigente
 não é inferida do estado deste checkout.
 
@@ -140,15 +141,15 @@ doc) e atualize esta tabela no mesmo PR.
 - mensagem externa (e-mail, Telegram para terceiros, post, comentário em rede social);
 - mexer no Hermes do PC do Jarvis.
 
-Janela proibida para qualquer coisa na VPS de produção: **20h20–21h10 BRT** (job das 20h30; ele só gera, a publicação é passo separado com o sim do Jarvis).
+Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** (job das 18h00; ele gera, verifica e agenda, e publicar um episódio novo exige o sim do Jarvis).
 
 ## VPS (só leitura sem ok)
 
 - Host `69.62.93.146` (root). Produção **hoje** (migração feita em 25/09/2026 ~21h30 BRT):
   código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
-  `/projetos/dramaMuse-dados`, cron `30 23 * * *` UTC = 20:30 BRT:
+  `/projetos/dramaMuse-dados`, cron `0 21 * * *` UTC = 18:00 BRT:
   `/root/hermes-work/dramamuse-job-2030-en.sh`. Não é `scripts/job_diario.sh`.
-  Só gera + `--verificar` (sem `--publicar`, sem Buffer); publicar exige um sim novo do Jarvis.
+  Gera e verifica. O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; sem o flag, agenda via `auto_agendar` (Cloudinary e Buffer). Publicar um episódio novo exige um sim novo do Jarvis.
 - Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
   `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
 - Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.

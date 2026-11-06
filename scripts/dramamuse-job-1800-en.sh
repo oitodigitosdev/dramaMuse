@@ -11,7 +11,7 @@
 # `aprovado_jarvis: false` e `aprovado_pelos_gates: true`, grava
 # `plano-imagens.json` (2 prompts por cena, sem gerar imagem) e a capa local
 # (`capa.jpg`, Pillow). Nenhum render, nenhuma publicacao: o video continua
-# sendo trabalho do job das 20:30, e publicar e passo manual.
+# sendo trabalho do job das 18:00, e publicar e passo manual.
 #
 # Destino padrao: DRAMAMUSE_PLANO_DIR, senao $APP/out/plano-18h.
 set -eu

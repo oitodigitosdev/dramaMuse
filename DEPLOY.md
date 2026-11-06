@@ -17,7 +17,7 @@ uv sync --frozen --extra test
 
 ## Preparar uma atualização
 
-Execute `scripts/deploy.sh` somente com autorização operacional e fora da janela 20h20–21h10 BRT. Merge não autoriza deploy, instalação de wrapper, cron, publicação, APIs pagas, ou alterações de serviço.
+Execute `scripts/deploy.sh` somente com autorização operacional e fora da janela 17h50–18h40 BRT. Merge não autoriza deploy, instalação de wrapper, cron, publicação, APIs pagas, ou alterações de serviço.
 
 O padrão continua `/projetos/dramaMuse-prod`, com dados fora do checkout em `/projetos/dramaMuse-dados`. O script mantém o lock `/tmp/dramamuse.lock` compartilhado com os jobs. Se o lock estiver ocupado, sai com código 1 antes de clonar. Checkout ativo sujo também é recusado antes da instalação. Isso inclui alterações locais em `src/dramamuse/llm.py`. Preserve essas alterações e reconcilie a configuração com autorização antes de tentar novamente. O script nunca executa reset ou sobrescreve o arquivo operacional.
 
@@ -65,7 +65,7 @@ Os dois hooks substituem gates reais para injetar falhas em fixtures. Não os de
 
 ## Conferir a referência do wrapper
 
-O cron das 20:30 BRT usa `/root/hermes-work/dramamuse-job-2030-en.sh`. A referência executável versionada é `scripts/dramamuse-job-2030-en.sh`. Ela gera, verifica e agenda o episódio aprovado no próximo dia livre (`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0` desliga). Não instala por deploy. `scripts/job_diario.sh` é a fila PT antiga e não deve substituir esse slot.
+O cron das 18:00 BRT usa `/root/hermes-work/dramamuse-job-2030-en.sh`. A referência executável versionada é `scripts/dramamuse-job-2030-en.sh`. Ela gera, verifica e agenda o episódio aprovado no próximo dia livre (`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0` desliga). Não instala por deploy. `scripts/job_diario.sh` é a fila PT antiga e não deve substituir esse slot.
 
 `tests/test_wrapper_2030.py` e `tests/test_cron_2030.py` verificam o wrapper em fixtures. A comparação da referência com a cópia viva exige leitura autorizada. A instalação manual da referência exige autorização separada, backup e rollback para o mesmo caminho, com modo 755. Não altere o crontab nem execute o wrapper para testar em dados reais.
 

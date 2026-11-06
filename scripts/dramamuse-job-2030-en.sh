@@ -5,7 +5,7 @@
 # fabrica.roteiro_dos_gates como narracao (aprovado_pelos_gates, NAO aprovado
 # pelo Jarvis) e so cair no LLM se essa secao nao existir. Nao implementado em
 # temporada.py aqui, para nao confundir aprovacao do Jarvis.
-# Job das 20:30 BRT (30 23 UTC).
+# Job das 18:00 BRT (0 21 UTC). O nome do arquivo e o horario antigo ficam por historico; o cron vivo e 0 21 UTC.
 # Gera o unico episodio que o segundo cerebro marca como proximo, no perfil
 # en_folclore (voz Gemini quando GEMINI_API_KEY existe), confere o video com
 # dramamuse --verificar e, SE PASSAR, agenda esse episodio no proximo dia livre
@@ -126,12 +126,12 @@ except Recusa as exc:
             dry_run=os.environ.get("DRAMAMUSE_EN_DRY", "") == "1")
     except auto_proximo.FalhaAuto as falha:
         sys.stderr.write(f"{falha.linha()}\n")
-        aviso_externo.enviar(f"dramamuse 20:30: {falha.linha()}; "
+        aviso_externo.enviar(f"dramamuse 18:00: {falha.linha()}; "
                              "nada gerado, nada agendado")
         sys.exit(1)
     except auto_proximo.RecusaAuto as recusa_auto:
         sys.stderr.write(f"FALHA_AUTO_PROXIMO recusa: {recusa_auto}\n")
-        aviso_externo.enviar(f"dramamuse 20:30: FALHA_AUTO_PROXIMO recusa: "
+        aviso_externo.enviar(f"dramamuse 18:00: FALHA_AUTO_PROXIMO recusa: "
                              f"{recusa_auto}; nada gerado, nada agendado")
         sys.exit(1)
     if auto.get("dry_run"):
@@ -192,7 +192,7 @@ echo "$(date -Is) $SEL"
 case "$SEL" in
     PUBLICACAO_INCERTO\ *|PUBLICACAO_PARCIAL\ *|PUBLICACAO_PREPARADO\ *)
         echo "$(date -Is) FALHA: publicacao pendente exige reconciliacao; geracao bloqueada"
-        aviso "dramamuse 20:30: publicacao pendente exige reconciliacao ($SEL); nada gerado, nada agendado"
+        aviso "dramamuse 18:00: publicacao pendente exige reconciliacao ($SEL); nada gerado, nada agendado"
         exit 1
         ;;
     PUBLICACAO_*|JA_PUBLICADO\ *)
@@ -242,7 +242,7 @@ rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then
     echo "$(date -Is) FALHA: geracao EN $EP saiu com codigo $rc (motivo nas linhas acima); nada agendado"
-    aviso "dramamuse 20:30: FALHA na geracao de $EP (codigo $rc); nada agendado"
+    aviso "dramamuse 18:00: FALHA na geracao de $EP (codigo $rc); nada agendado"
     exit "$rc"
 fi
 
@@ -268,7 +268,7 @@ PY
 )
 if [ -z "$PASTA" ]; then
     echo "$(date -Is) FALHA: geracao EN $EP terminou sem out/*/temporada.json + short.mp4"
-    aviso "dramamuse 20:30: $EP terminou sem out/*/temporada.json + short.mp4; nada agendado"
+    aviso "dramamuse 18:00: $EP terminou sem out/*/temporada.json + short.mp4; nada agendado"
     exit 1
 fi
 
@@ -278,7 +278,7 @@ rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then
     echo "$(date -Is) FALHA: --verificar reprovou $DADOS/$PASTA (codigo $rc); nao vai ao ar"
-    aviso "dramamuse 20:30: --verificar reprovou $EP ($DADOS/$PASTA, codigo $rc); nada agendado"
+    aviso "dramamuse 18:00: --verificar reprovou $EP ($DADOS/$PASTA, codigo $rc); nada agendado"
     exit "$rc"
 fi
 # Historico de publicacao nunca e reagendado nem republicado: para este job e
@@ -286,7 +286,7 @@ fi
 for marca in publicacao.json publicacao-tentativa.json; do
     if [ -e "$PASTA/$marca" ]; then
         echo "$(date -Is) FALHA: $DADOS/$PASTA/$marca existe; historico de publicacao, nao reagendo"
-        aviso "dramamuse 20:30: $EP ja tem $marca em $DADOS/$PASTA; nada agendado (revisar a mao)"
+        aviso "dramamuse 18:00: $EP ja tem $marca em $DADOS/$PASTA; nada agendado (revisar a mao)"
         exit 1
     fi
 done
@@ -302,7 +302,7 @@ set -e
 echo "$(date -Is) $AGENDA"
 if [ "$rc" -ne 0 ]; then
     echo "$(date -Is) FALHA: agendamento automatico de $EP reprovou (codigo $rc); nada publicado"
-    aviso "dramamuse 20:30: FALHA ao agendar $EP (codigo $rc): $AGENDA"
+    aviso "dramamuse 18:00: FALHA ao agendar $EP (codigo $rc): $AGENDA"
     exit "$rc"
 fi
 echo "$(date -Is) episodio EN $EP gerado, verificado e na agenda em $DADOS/$PASTA/short.mp4"

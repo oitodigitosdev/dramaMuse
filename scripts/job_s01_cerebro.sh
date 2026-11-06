@@ -1,12 +1,12 @@
 #!/bin/sh
 # Job de check da S01 a partir do segundo cerebro.
 # Nao publica. Nao gera S01E11 de novo. Nao gera arquivo nao-produzido.
-# Nao substitui o cron das 20:30 (/root/hermes-work/dramamuse-job-2030-en.sh).
+# Nao substitui o cron das 18:00 (/root/hermes-work/dramamuse-job-2030-en.sh).
 #
 # Cron pretendido, SO depois deste branch estar no main e o check ser o codigo
 # que a VPS realmente roda. Nao instalar antes disso:
 #   15 2 * * * DRAMAMUSE_DIARIO=/root/hermes-work/segundo-cerebro/diario/$(date +\%F).md /root/hermes-work/dramaMuse-pstack/scripts/job_s01_cerebro.sh >> /root/hermes-work/dramamuse-s01-check.log 2>&1
-# Horario 15 2 UTC = 23:15 BRT, depois do job das 20:30, sem substituir a linha dele.
+# Horario 15 2 UTC = 23:15 BRT, depois do job das 18:00, sem substituir a linha dele.
 set -eu
 APP=$(cd "$(dirname "$0")/.." && pwd)
 PY="$APP/.venv/bin/python"

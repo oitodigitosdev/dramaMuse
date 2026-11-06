@@ -166,8 +166,8 @@ fala). Cada portao tem ate 3 tentativas; roteiro aprovado no arquivo do episodio
 e `--dry-run` nao passam por eles.
 
 O `scripts/job_diario.sh` antigo nao roda mais: ele sai com `exit 1` e aponta
-para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `30 23 * * *`,
-20:30 BRT), que gera, verifica e agenda o episodio no proximo dia livre
+para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `0 21 * * *`,
+18:00 BRT), que gera, verifica e agenda o episodio no proximo dia livre
 (`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0`
 desliga).
 

@@ -1,6 +1,6 @@
 """Auto agendar: o episodio gerado e verificado entra na agenda do proximo dia livre.
 
-O job das 20:30 so pede uma coisa a este modulo depois do `--verificar` aprovar:
+O job das 18:00 so pede uma coisa a este modulo depois do `--verificar` aprovar:
 o proximo dia sem episodio agendado/publicado, no slot padrao (21:00 BRT), e o
 `publicar.publicar_episodio(pasta, agendar=<ISO>)` — o mesmo caminho da CLI, com
 o journal (`publicacao.json`), o Buffer e o Cloudinary de sempre.
