@@ -405,6 +405,15 @@ def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
     return None
 
 
+def pular_jev_do_aprovado_literal(prep) -> bool:
+    """Pula o Jev de texto quando o arquivo e o aprovado literal qualificado."""
+    texto = getattr(getattr(prep, "episodio", None), "texto", "") or ""
+    if not texto:
+        return False
+    from . import auto_proximo
+    return auto_proximo.aprovado_no_segundo_cerebro(texto)
+
+
 def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o frame 0.
 
@@ -754,7 +763,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             if pedido:
                 return pedido
             _aplicar_continuidade(dados)
-            # Aprovado: Jev julga uma vez; abaixo de 8 para sem reescrever as falas.
+            # Qualificado (hash da versao exata, ou avo sem hash): sem Jev de texto.
+            if pular_jev_do_aprovado_literal(prep):
+                return None
+            # Aprovado nao qualificado: Jev julga uma vez; abaixo de 8 para
+            # sem reescrever as falas.
             try:
                 return _julgar_script(dados, False)
             except RuntimeError as e:

@@ -25,6 +25,15 @@ Julgamento: `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
 entrada do `scripts/log.py` do cerebro, quando existir) vao num commit so.
 Falhou: nada e escrito e `FalhaAuto.linha()` sai com os scores.
 
+Roteiro ja aprovado no segundo cerebro (linha `Status:` com `roteiro ...
+**aprovado**` ou ja `proximo`, media dos juizes cegos >= 8,5, 0 contradicao de
+canone quando o registro trouxer, secao `## Roteiro dos gates` completa e hash
+da secao conferindo, se gravado) nao e rejulgado nem reescrito: as falas do
+arquivo vao como estao para as cenas, sem gate de texto e sem Jev como trava,
+e so a linha `Status:` vira `proximo`. Sem hash gravado, o texto atual da secao
+e a versao julgada (avo: E21-E30). Hash antigo com texto diferente nao
+qualifica: segue o julgamento atual.
+
 Nunca publica: sem Buffer, sem Cloudinary, sem MiniMax, sem `publicacao.json`.
 O modelo e sempre a cadeia do `llm.py` (`juizes_llm` chama `llm.completar`);
 `completar=` existe para teste offline. Em `dry_run` nenhuma chamada de modelo
@@ -32,6 +41,7 @@ acontece: so diz qual episodio seria escolhido.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -48,7 +58,71 @@ MAX_REESCRITAS_PADRAO = 3
 PASTAS_ROTEIROS_PADRAO = ("/root/work/prova-temporada/roteiros",)
 DESLIGADOS = ("0", "false", "nao", "no", "off")
 MARCA_PUBLICACAO = ("publicacao.json", "publicacao-tentativa.json")
+FONTE_APROVADO = "aprovado no segundo-cerebro"
 _NUMERO = re.compile(r"e(\d+)\s*$", re.IGNORECASE)
+_STATUS = re.compile(r"^Status:[ \t]*(.*)$", re.MULTILINE)
+_MEDIA_JUIZES = re.compile(r"\bm[eé]dia\s+([0-9]+(?:[.,][0-9]+)?)", re.IGNORECASE)
+# Marcas de proposta no status: so `roteiro ... **aprovado**` sem elas conta.
+_NAO_APROVADO = ("proposta", "rascunho", "aguardando")
+
+
+_HASH_GATES = re.compile(
+    r"(?im)^Hash do roteiro dos gates:\s*([0-9a-f]{64})\s*$")
+_CONTRADICOES = re.compile(r"([0-9]+)\s+contradi[cç][aã]o", re.IGNORECASE)
+
+
+def hash_secao_gates(texto: str) -> str | None:
+    """SHA-256 do corpo da secao `## Roteiro dos gates` (versao exata do texto)."""
+    corpo = fabrica._secao(texto, fabrica.TITULO_SECAO)
+    if corpo is None:
+        return None
+    return hashlib.sha256(corpo.encode("utf-8")).hexdigest()
+
+
+def hash_gravado(texto: str) -> str | None:
+    """Hash registrado no arquivo, ou None (avo: E21-E30 nao tem hash antigo)."""
+    achado = _HASH_GATES.search(texto)
+    return achado.group(1).lower() if achado else None
+
+
+def _status_qualifica(linha: str) -> bool:
+    linha = linha.lower()
+    if any(marca in linha for marca in _NAO_APROVADO):
+        return False
+    if re.search(r"\broteiro\b.*?\*\*aprovado\*\*", linha):
+        return True
+    # Depois do auto_proximo a linha vira so `proximo`; media, secao e hash
+    # (quando houver) continuam no arquivo e sustentam a qualificacao.
+    return bool(re.match(r"proximo\b", linha.strip()))
+
+
+def _contradicoes_ok(texto: str) -> bool:
+    achado = _CONTRADICOES.search(texto)
+    return achado is None or int(achado.group(1)) == 0
+
+
+def _hash_confere(texto: str) -> bool:
+    gravado = hash_gravado(texto)
+    if gravado is None:
+        return True
+    atual = hash_secao_gates(texto)
+    return atual is not None and gravado == atual
+
+
+def aprovado_no_segundo_cerebro(texto: str) -> bool:
+    """Qualificado: status aprovado (ou ja `proximo`), media >= 8,5,
+    0 contradicao se o registro trouxer, secao dos gates, hash conferindo."""
+    status = _STATUS.findall(texto)
+    if len(status) != 1:
+        return False
+    if not _status_qualifica(status[0]):
+        return False
+    media = _MEDIA_JUIZES.search(texto)
+    return (media is not None
+            and float(media.group(1).replace(",", ".")) >= 8.5
+            and _contradicoes_ok(texto)
+            and fabrica.roteiro_dos_gates(texto) is not None
+            and _hash_confere(texto))
 
 
 class RecusaAuto(RuntimeError):
@@ -445,27 +519,38 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
                 "ligacao": None, "llm": None, "anterior": None,
                 "caminho": candidato.episodio.caminho}
 
-    ficha = _ficha(candidato.numero)
     anterior_info = anterior(temporada.ler_temporada(pasta), candidato.numero, out)
-    if jr.completar_escolhas(candidato.roteiro, candidato.numero, ficha):
-        dizer("auto proximo: escolhas_criativas completadas da fabrica "
-              "(texto identico, nenhuma fala mudou)")
-    dizer(f"auto proximo: {candidato.id} ({candidato.fonte}); anterior: "
-          f"{anterior_info.get('fonte') or 'sem arquivo'}")
-    juizo = jr.aprovar(
-        candidato.roteiro, anterior_texto=str(anterior_info.get("texto") or ""),
-        anterior_roteiro=anterior_info.get("roteiro"),
-        seguinte=None, aceitos=[], ficha=ficha, numero=candidato.numero,
-        max_reescritas=max_reescritas, completar=completar,
-        aviso=lambda i, total: dizer(
-            f"auto proximo: reescrevendo {candidato.id} ({i}/{total})"))
+    aprovado = aprovado_no_segundo_cerebro(candidato.episodio.texto)
+    if aprovado:
+        dizer(f"auto proximo: {candidato.id} aprovado no segundo-cerebro: "
+              "pulando reescrita e gates de texto")
+        juizo = {"pass": True, "roteiro": candidato.roteiro, "regens": 0,
+                 "fonte": FONTE_APROVADO}
+    else:
+        ficha = _ficha(candidato.numero)
+        if jr.completar_escolhas(candidato.roteiro, candidato.numero, ficha):
+            dizer("auto proximo: escolhas_criativas completadas da fabrica "
+                  "(texto identico, nenhuma fala mudou)")
+        dizer(f"auto proximo: {candidato.id} ({candidato.fonte}); anterior: "
+              f"{anterior_info.get('fonte') or 'sem arquivo'}")
+        juizo = jr.aprovar(
+            candidato.roteiro, anterior_texto=str(anterior_info.get("texto") or ""),
+            anterior_roteiro=anterior_info.get("roteiro"),
+            seguinte=None, aceitos=[], ficha=ficha, numero=candidato.numero,
+            max_reescritas=max_reescritas, completar=completar,
+            aviso=lambda i, total: dizer(
+                f"auto proximo: reescrevendo {candidato.id} ({i}/{total})"))
     if not juizo["pass"]:
         raise FalhaAuto(candidato.id, juizo, max_reescritas)
 
     roteiro = juizo["roteiro"]
-    roteiro["aprovado_pelos_gates"] = True
+    if not isinstance(roteiro, dict):
+        raise RecusaAuto(f"{candidato.id}: juizo sem roteiro")
     try:
-        novo_texto = fabrica.substituir_secao_gates(candidato.episodio.texto, roteiro)
+        novo_texto = candidato.episodio.texto
+        if not aprovado:
+            roteiro["aprovado_pelos_gates"] = True
+            novo_texto = fabrica.substituir_secao_gates(novo_texto, roteiro)
         novo_texto = temporada.marcar_proximo(novo_texto, candidato.id)
     except (temporada.Recusa, fabrica.RecusaFabrica) as exc:
         raise RecusaAuto(f"{candidato.id}: nao consegui escrever o arquivo: {exc}") from exc
@@ -487,6 +572,6 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
     return {"ok": True, "motivo": None, "id": candidato.id,
             "numero": candidato.numero, "fonte": candidato.fonte,
             "dry_run": False, "regens": juizo["regens"], "commit": info_commit,
-            "det": juizo["det"], "ligacao": juizo["ligacao"], "llm": juizo["llm"],
+            "det": juizo.get("det"), "ligacao": juizo.get("ligacao"), "llm": juizo.get("llm"),
             "anterior": anterior_info.get("fonte"),
             "caminho": candidato.episodio.caminho}
