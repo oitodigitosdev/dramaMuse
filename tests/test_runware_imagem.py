@@ -239,3 +239,16 @@ def test_http_400_sem_diagnostico_nao_despeja_corpo(monkeypatch, tmp_path, conte
     assert marca in texto
     assert b"corpo-cru-nao-json".decode() not in texto
     assert "NAO_INCLUIR_CORPO" not in texto
+
+
+def test_http_400_preserva_uuid_com_mensagem_longa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    uuid = "11111111-1111-4111-8111-111111111111"
+    corpo = {"errors": [{"code": "c" * 160, "message": "m" * 1000,
+                         "taskUUID": uuid, "parameter": "positivePrompt"}]}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta_bytes(json.dumps(corpo).encode(), 400))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
+    assert uuid in str(erro.value)
+    assert "runware:400@4" in str(erro.value)
