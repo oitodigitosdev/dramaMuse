@@ -500,12 +500,12 @@ def _partes_da_cena(frames: int, quantas: int, ancoras: list[float] | None,
     intervalos = [corte, frames - corte]
     faixas: list[list[int]] = []
     for quadros in intervalos:
-        faixa = _faixa_de_tomadas(quadros)
-        if faixa is None:
+        limites = _faixa_de_tomadas(quadros)
+        if limites is None:
             raise ValueError(
                 f"ancora {valores[1]:.2f} deixa {quadros / FPS:.2f}s, "
                 f"abaixo de {TOMADA_MIN_FRAMES / FPS:g}s")
-        kmin, kmax = faixa
+        kmin, kmax = limites
         faixas.append([quadros, kmin, kmax, kmin])
     cabe_numa_tomada = all(
         TOMADA_MIN_FRAMES <= quadros <= TOMADA_MAX_FRAMES for quadros in intervalos)
