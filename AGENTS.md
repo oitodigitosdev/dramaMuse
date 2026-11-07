@@ -63,9 +63,19 @@ código para os testes.
 `carregar_dotenv()` lê o `.env` do diretório atual ou da raiz do checkout. Numa pasta sem `.env`,
 só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de propósito).
 
+## Branches permanentes
+
+Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`main`** (produção).
+Desenvolvimento e PRs entram em `staging`. Promoção `staging` → `main` + deploy exige ok
+explícito do Jarvis. Cloud Agents do Cursor fazem o trabalho; não criar worktrees locais
+nem branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
+E21 fica na tag `lane-e21-candidate`, não em branch.
+
 ## Regras de trabalho (o nível de qualidade)
 
-1. **Uma coisa por PR.** Branch nova a partir de `main`, nome `feat/...`, `fix/...` ou `docs/...`.
+1. **Uma coisa por PR, base `staging`.** Trabalho novo parte de `origin/staging` (ou commit
+   direto nela com ok). Nome curto `feat/...` / `fix/...` / `docs/...` só como branch
+   temporária de Cloud Agent; depois do merge em `staging`, apague a branch remota.
 2. **Commits em português**, no imperativo curto (`feat(verificar): ...`, `docs: ...`).
 3. **Antes de dizer "pronto"**: `pytest -q` verde **e** `dramamuse --verificar` no que a mudança afeta.
    Diga quantos testes passaram (número medido, não "deve passar").
@@ -130,6 +140,9 @@ doc) e atualize esta tabela no mesmo PR.
 | Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
 | Piso 8,5 com 3 juízes de modelos distintos, 0 contradição de cânone, título só no frame 0 e molde com transcrição | `verificar.py` (`aprovacao_juizes`, `titulo_fora_do_frame0`) + `juizo_roteiro.aprovacao_juizes` (lê `juizes-s01.md`/`juizes/<ep>.json`) + `molde.conferir`/`--conferir-molde` + `tests/test_juizes.py`/`tests/test_verificar.py`/`tests/test_molde.py` na CI |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
+| Remotes permanentes só `main` e `staging`; pin da lane em tag | `tests/test_regras_repo.py::test_agentes_documentam_staging_e_main` na CI |
+| Karaokê inclui pausa entre palavras (destaque não adianta no silêncio) | `subs._duracao_kf_cs` + `tests/test_subs.py::test_karaoke_nao_adia_proxima_palavra_durante_pausa` |
+| Âncora longa vira tomadas da mesma imagem (1,8–6 s), sem trocar no meio da fala | `render` (faixa de âncora) + `tests/test_render.py` (E21) |
 
 ## Proibido sem ok explícito do Jarvis
 
@@ -159,8 +172,8 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
 Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projetos/dramamuse.md`
 (se existir); depois `git fetch` aqui e leia `docs/HANDOFF.md`.
 Fim: registre em `segundo-cerebro/diario/AAAA-MM-DD.md` e atualize o projeto/decisões lá (commit
-`[hermes] ...`, nunca segredo, nunca force-push). Se o estado técnico mudou, atualize `docs/HANDOFF.md`
-numa branch `docs/handoff` e abra/atualize o PR (sem merge).
+`[hermes] ...`, nunca segredo, nunca force-push). Se o processo do repo mudou, atualize
+`docs/HANDOFF.md` e `AGENTS.md` em `staging` (PR para `staging`, sem promover a `main` sem ok).
 
 ## Instalação e regressões offline
 

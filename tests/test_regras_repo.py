@@ -55,3 +55,13 @@ def test_so_o_modulo_manifesto_grava_manifesto_json():
                     achados.append(f"{os.path.relpath(caminho, RAIZ)}:{n}")
     assert not achados, (f"manifesto.json gravado direto em {achados}: use "
                          "dramamuse.manifesto.atualizar(pasta, campo=valor) (ou criar no render)")
+
+
+def test_agentes_documentam_staging_e_main():
+    # 07/11: varias branches feat/fix/arquivo-vps e worktrees; Jarvis pediu so staging+main.
+    agents = open(os.path.join(RAIZ, "AGENTS.md"), encoding="utf-8").read()
+    handoff = open(os.path.join(RAIZ, "docs", "HANDOFF.md"), encoding="utf-8").read()
+    assert "Branches permanentes" in agents
+    assert "`staging`" in agents and "`main`" in agents
+    assert "origin/staging" in handoff
+    assert "lane-e21-candidate" in agents

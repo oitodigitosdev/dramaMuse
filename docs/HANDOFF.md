@@ -12,12 +12,14 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 1. `git fetch origin`; leia `AGENTS.md` (regras e tabela regra→aplicação) e este arquivo.
 2. Leia o segundo-cérebro: `projetos/dramamuse.md`, `projetos/dramamuse-pendencias.md`
    e, para o canal EN, `projetos/canais/arquivo-sombrio/s01` e `projetos/dramamuse-s01.md`.
-3. Trabalhe em clone próprio (`/root/hermes-work/...`), **nunca** em `/projetos/*` de
-   produção. Uma coisa por PR, com teste; sem merge, deploy, cron, publicação, serviço
-   ou chamada paga sem ok explícito do Jarvis (lista completa em `AGENTS.md`).
+3. Trabalhe a partir de `origin/staging` (pré-produção). `main` é produção. Remotes
+   permanentes: só essas duas. Use Cloud Agent do Cursor; não abra worktree local nem
+   deixe branch `feat/`/`fix/` remota depois do merge em `staging`. Nunca em `/projetos/*`.
+   Uma coisa por PR, com teste; sem promover `staging`→`main`, deploy, cron, publicação,
+   serviço ou chamada paga sem ok explícito do Jarvis (lista completa em `AGENTS.md`).
 4. Ao terminar: registre o dia em `diario/AAAA-MM-DD.md` do segundo-cérebro e atualize
    a página do projeto. Se o processo do repo mudou, atualize este arquivo e
-   `AGENTS.md` no mesmo PR.
+   `AGENTS.md` no mesmo PR para `staging`.
 
 ## O que é estável
 
