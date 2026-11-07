@@ -497,8 +497,6 @@ def _partes_da_cena(frames: int, quantas: int, ancoras: list[float] | None,
     if valores is None or frames <= 0:
         return padrao
     corte = int(round(valores[1] * frames))
-    if not 0 < corte < frames:
-        return padrao
     intervalos = [corte, frames - corte]
     faixas: list[list[int]] = []
     for quadros in intervalos:
@@ -518,7 +516,7 @@ def _partes_da_cena(frames: int, quantas: int, ancoras: list[float] | None,
         if (len(plano) == quantas and min(plano) >= MIN_TOMADA_FRAMES
                 and max(plano) <= TOMADA_MAX_FRAMES
                 and all(abs(fatia - bruto) <= ANCORA_RAIO_FRAMES
-                        for fatia, bruto in zip(plano, intervalos))):
+                        for fatia, bruto in zip(plano, intervalos, strict=True))):
             return [(indice, fatia) for indice, fatia in enumerate(plano)]
     alvo = max(quantas, sum(faixa[3] for faixa in faixas))
     alvo = min(alvo, sum(faixa[2] for faixa in faixas))
