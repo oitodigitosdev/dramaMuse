@@ -53,7 +53,7 @@ from . import imagens as imagens_mod
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from . import seriado
-from .contrato import CONTRATO, perfil_ativo
+from .contrato import perfil_ativo
 from .utils import slugify
 
 
@@ -131,7 +131,7 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     `legenda`/`texto` ganha `fala`; `prompt_imagem` cai de `prompt`/`imagem` quando
     falta; `imagens`, `estilo_voz` e o resto da cena ficam como estao (reconstruir
     a cena invalidava, so por normalizar, um recibo valido da forma EN).
-    O resultado precisa caber no CONTRATO, como o roteiro recem-gerado."""
+    O resultado precisa caber no perfil ativo, como o roteiro recem-gerado."""
     cenas = []
     for c in roteiro.get("cenas", []):
         baixo = {str(k).lower(): v for k, v in c.items()}
@@ -159,7 +159,7 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce teria coragem?")
     roteiro["metadados"] = meta
-    erros = CONTRATO.erros_roteiro(roteiro)
+    erros = perfil_ativo().erros_roteiro(roteiro)
     if erros:
         raise ValueError(f"roteiro fora do contrato: {'; '.join(erros)}")
     return roteiro
