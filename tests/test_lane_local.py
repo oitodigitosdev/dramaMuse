@@ -1498,5 +1498,20 @@ def test_bin_padrao_segue_o_nome_da_raiz(tmp_path, monkeypatch):
     assert cfg.bin_destino.name != "dramamuse-lane"
 
 
+def test_raiz_explicito_vence_bin_do_launcher(tmp_path, monkeypatch):
+    """Bugbot #143: wrapper exporta BIN; --raiz ainda deve apontar o bin novo."""
+    monkeypatch.setenv(
+        "DRAMAMUSE_LANE_BIN", str(Path.home() / ".local/bin" / "dramamuse-lane"))
+    monkeypatch.setenv(
+        "DRAMAMUSE_LANE_RAIZ", str(Path.home() / ".local/share" / "dramamuse-lane"))
+    raiz = tmp_path / "dramamuse-lane-validacao-2"
+    raiz.mkdir()
+    cfg, _ = lane.config_de([
+        "preparar", "--raiz", str(raiz), "--repo", str(RAIZ_REPO),
+    ])
+    assert cfg.raiz == raiz
+    assert cfg.bin_destino == Path.home() / ".local/bin" / "dramamuse-lane-validacao-2"
+
+
 def sh_quote(path: Path) -> str:
     return "'" + str(path).replace("'", "'\"'\"'") + "'"

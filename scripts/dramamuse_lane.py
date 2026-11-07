@@ -2960,11 +2960,20 @@ def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
     rootfs = getattr(args, "rootfs_existente", None) or Path(os.environ.get(
         "DRAMAMUSE_LANE_ROOTFS", "/tmp/dramamuse-local-lane-prototype/rootfs"
     ))
+    # --raiz explicito vence DRAMAMUSE_LANE_BIN do launcher (Bugbot #143):
+    # senao `dramamuse-lane preparar --raiz …/validacao-2` reescrevia o
+    # proprio bin da lane que chamou e exportava a RAIZ errada.
     bin_env = (os.environ.get("DRAMAMUSE_LANE_BIN") or "").strip()
+    if args.raiz is not None:
+        bin_destino = bin_padrao(raiz)
+    elif bin_env:
+        bin_destino = Path(bin_env)
+    else:
+        bin_destino = bin_padrao(raiz)
     cfg = Config(
         raiz=raiz,
         repo=repo,
-        bin_destino=Path(bin_env) if bin_env else bin_padrao(raiz),
+        bin_destino=bin_destino,
         uv=Path(os.environ.get(
             "DRAMAMUSE_LANE_UV",
             "/home/marcos/.local/share/mise/installs/uv/0.13.7/"
