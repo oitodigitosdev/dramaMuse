@@ -25,7 +25,7 @@ from enum import Enum
 from pathlib import Path
 
 SCHEMA = 1
-PIN_SHA = "b3a1aeaf810edac1790985707bdb33f0c7a3a7fa"
+PIN_SHA = "7d40a51e11f5a2f1536b3bd13467fa2cddb1e3f9"
 WRAPPER_SHA256 = "89f10e74ff9dc41a02d30731bb836c3a7dc3edc0d6d7a4881b04a42f399e5ac7"
 FIXTURE_WRAPPER = (
     Path(__file__).resolve().parents[1]
@@ -695,6 +695,7 @@ def argv_sandbox(
         "--ro-bind", str(cfg.pin), APP_CANON,
         "--ro-bind", str(cfg.venv), APP_CANON + "/.venv",
         "--bind", str(cfg.dados), DADOS_CANON,
+        "--ro-bind", str(cfg.pin / "musica"), DADOS_CANON + "/musica",
         "--ro-bind", str(cfg.env_file), DADOS_CANON + "/.env",
         "--ro-bind", str(cfg.mascara), APP_CANON + "/.env",
         "--bind", str(cfg.home), HOME_CANON,
@@ -1176,6 +1177,7 @@ def ponto_venv(cfg: Config) -> None:
 
 def garantir_montagens(cfg: Config) -> None:
     ponto_venv(cfg)
+    (cfg.dados / "musica").mkdir(parents=True, exist_ok=True)
     for relativo in (
         "projetos/dramaMuse-prod",
         "projetos/dramaMuse-dados",
