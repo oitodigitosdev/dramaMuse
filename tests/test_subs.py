@@ -1,3 +1,5 @@
+import re
+
 from dramamuse import subs
 
 
@@ -174,6 +176,113 @@ def test_ass_eventos_colados_nao_sobrepoem_no_centesimo(tmp_path):
 
 
 
+def _silabas_karaoke(linha: str) -> list[tuple[str, int, int, str]]:
+    """Palavras com o instante em que o preenchimento começa, em ms no grid do ASS.
+
+    Uma sílaba sem letra (a pausa) avança o relógio e não entra na lista.
+    """
+    campos = linha.split(",", 4)
+    h, m, s = campos[1].split(":")
+    relogio = round((int(h) * 3600 + int(m) * 60 + float(s)) * 1000)
+    corpo = campos[4][5:] if campos[4].startswith(r"{\q2}") else campos[4]
+    saida = []
+    for tags, texto in re.findall(r"\{([^{}]*)\}([^{}]*)", corpo):
+        marca = re.search(r"\\kf(\d+)", tags)
+        if not marca:
+            continue
+        duracao = int(marca.group(1))
+        palavra = texto.replace(r"\N", " ").strip()
+        if palavra:
+            saida.append((palavra, relogio, duracao, tags))
+        relogio += duracao * 10
+    return saida
+
+
+def _centesimo_ms(ms: int) -> int:
+    return (ms + 5) // 10 * 10
+
+
+def test_karaoke_comeca_no_centesimo_da_palavra_e_nao_na_soma_da_fala(tmp_path):
+    """E21: 'blood.' comeca 836 ms antes porque o \\kf soma so a fala e come a pausa.
+
+    O inicio de cada palavra fica no centesimo mais proximo. A duracao do \\kf
+    da palavra continua sendo a fala, para o preenchimento nao atravessar a pausa.
+    """
+    frases = [{"inicio": 57.716, "fim": 59.345, "palavras": [
+        {"word": "the", "start_ms": 57716, "end_ms": 58153},
+        {"word": "blood.", "start_ms": 58986, "end_ms": 59345}]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "pausa.ass"))
+    linha = _dialogos(open(ass, encoding="utf-8").read())[0]
+    the, blood = _silabas_karaoke(linha)
+    assert the[0] == "the"
+    assert the[1] == 57720  # 57716 ja e o centesimo 57.72, igual ao cue arredondado
+    assert the[2] == (58153 - 57716) // 10
+    assert blood[0] == "blood."
+    assert blood[1] == _centesimo_ms(58986)
+    assert blood[2] == (59345 - 58986) // 10
+    assert subs.TAG_POP_SCALE in the[3]
+    assert r"\1c&H003333FF&" in blood[3]
+    assert linha.count(r"\1c&H003333FF&") == 1
+
+
+def test_karaoke_espera_palavra_que_comeca_depois_do_cue(tmp_path):
+    """O cue pode abrir antes da primeira palavra. O preenchimento nao."""
+    frases = [{"inicio": 1.0, "fim": 2.2, "palavras": [
+        {"word": "Wait", "start_ms": 1250, "end_ms": 1550},
+        {"word": "there", "start_ms": 1800, "end_ms": 2100}]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "depois.ass"))
+    linha = _dialogos(open(ass, encoding="utf-8").read())[0]
+    wait, there = _silabas_karaoke(linha)
+    assert ",0:00:01.00," in linha
+    assert wait[1] == _centesimo_ms(1250)
+    assert wait[2] == (1550 - 1250) // 10
+    assert there[1] == _centesimo_ms(1800)
+    assert there[2] == (2100 - 1800) // 10
+    assert subs.TAG_POP_SCALE in wait[3]
+
+
+def test_karaoke_encurta_a_fala_que_invadiria_a_palavra_seguinte(tmp_path):
+    frases = [{"inicio": 0.0, "fim": 1.0, "palavras": [
+        {"word": "over", "start_ms": 0, "end_ms": 500},
+        {"word": "lap", "start_ms": 200, "end_ms": 400}]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "invadiu.ass"))
+    linha = _dialogos(open(ass, encoding="utf-8").read())[0]
+    over, lap = _silabas_karaoke(linha)
+    assert over[1] == 0
+    assert over[2] == 20
+    assert lap[1] == 200
+    assert lap[2] == (400 - 200) // 10
+
+
+def test_karaoke_pausa_antes_da_segunda_linha():
+    evento = {
+        "inicio": 0.0,
+        "fim": 2.0,
+        "linhas": [
+            [{"word": "sat", "start_ms": 0, "end_ms": 300}],
+            [{"word": "still", "start_ms": 900, "end_ms": 1200}],
+        ],
+    }
+    linha = subs._ass_evento(evento)
+    assert r"\N" in linha
+    sat, still = _silabas_karaoke(linha)
+    assert sat[1] == 0 and sat[2] == 30
+    assert still[1] == 900 and still[2] == 30
+    assert subs.TAG_POP_SCALE in sat[3]
+
+
+def test_karaoke_sem_pausa_mantem_uma_silaba_por_palavra(tmp_path):
+    frases = [{"inicio": 0.0, "fim": 0.6, "palavras": [
+        {"word": "open", "start_ms": 0, "end_ms": 300},
+        {"word": "that", "start_ms": 300, "end_ms": 600}]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "junto.ass"))
+    linha = _dialogos(open(ass, encoding="utf-8").read())[0]
+    aberto, fechado = _silabas_karaoke(linha)
+    assert aberto[1] == 0 and aberto[2] == 30
+    assert fechado[1] == 300 and fechado[2] == 30
+    assert linha.count(r"\kf") == 2
+
+
 def test_cue_de_45ms_ganha_duracao_legivel_no_grid_do_ass(tmp_path):
     """E21: "Dalva" falado em 0,045 s virou 0,03 s no ASS e nenhum frame mostrou o texto."""
     frases = [
@@ -192,23 +301,3 @@ def test_cue_de_45ms_ganha_duracao_legivel_no_grid_do_ass(tmp_path):
     assert ",0:01:42.76,0:01:42.96," in dl[0]  # 0,20 s, dentro do vao ate 1:43,17
     assert ",0:01:43.17,0:01:44.65," in dl[1]
     assert "00:01:42,760 --> 00:01:42,960" in open(srt, encoding="utf-8").read()
-
-
-def test_karaoke_nao_adia_proxima_palavra_durante_pausa(tmp_path):
-    """E21 local: 22 destaques adiantados >150 ms (max 836). \\kf so com end-start
-    descarta a pausa; o amarelo pula no fim da fala anterior."""
-    import re
-
-    palavras = [
-        {"word": "Wait", "start_ms": 0, "end_ms": 300},
-        {"word": "here", "start_ms": 800, "end_ms": 1100},
-    ]
-    frases = [{"inicio": 0.0, "fim": 1.1, "palavras": palavras, "linhas": [palavras]}]
-    ass = subs.escrever_ass(frases, str(tmp_path / "pausa.ass"))
-    linha = [l for l in open(ass, encoding="utf-8") if l.startswith("Dialogue:")][0]
-    kfs = [int(x) for x in re.findall(r"\\kf(\d+)", linha)]
-    assert len(kfs) == 2
-    inicio_segunda_ms = kfs[0] * 10
-    assert abs(inicio_segunda_ms - 800) <= 10, (
-        f"destaque de 'here' comeca em {inicio_segunda_ms} ms; audio em 800 ms"
-    )

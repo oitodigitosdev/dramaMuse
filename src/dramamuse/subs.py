@@ -257,18 +257,31 @@ def eh_palavra_enfase(palavra: str) -> bool:
     return token.casefold() in _PALAVRAS_ENFASE
 
 
-def _duracao_kf_cs(atual: dict, seguinte: dict | None, fim_evento_ms: float) -> int:
-    """Centesimos do \\kf ate a proxima marca ou o fim do evento.
+def _cs_palavra(ms: int) -> int:
+    return (ms + 5) // 10
 
-    Inclui a pausa entre palavras. Sem a pausa o amarelo pula no fim da fala
-    anterior e o destaque fica adiantado no silencio (E21: ate 836 ms).
+
+def _grade_karaoke(palavras: list[dict], cue_cs: int) -> tuple[list[int], list[int]]:
+    """Pausa antes de cada palavra e duracao da fala, em centesimos.
+
+    A pausa vira uma silaba sem letra. Estender o \\kf da palavra ate o
+    proximo inicio faria o preenchimento seguir durante o silencio.
     """
-    inicio = float(atual["start_ms"])
-    if seguinte is not None:
-        fim = float(seguinte["start_ms"])
-    else:
-        fim = max(float(atual["end_ms"]), fim_evento_ms)
-    return max(1, int((fim - inicio) / 10))
+    offsets = [max(0, _cs_palavra(p["start_ms"]) - cue_cs) for p in palavras]
+    durs: list[int] = []
+    for i, p in enumerate(palavras):
+        dur = max(1, int((p["end_ms"] - p["start_ms"]) / 10))
+        if i + 1 < len(palavras):
+            room = offsets[i + 1] - offsets[i]
+            if 0 < room < dur:
+                dur = room
+        durs.append(dur)
+    pausas: list[int] = []
+    clock = 0
+    for off, dur in zip(offsets, durs):
+        pausas.append(max(0, off - clock))
+        clock = max(clock, off) + dur
+    return pausas, durs
 
 
 def _ass_evento(f: dict) -> str:
@@ -276,26 +289,34 @@ def _ass_evento(f: dict) -> str:
 
     A primeira palavra entra com TAG_POP_SCALE; a palavra de impacto troca o
     amarelo do karaoke pelo carmim COR_ENFASE_ASS e a palavra seguinte devolve
-    o amarelo (inclusive quando a enfase fecha a primeira linha).
+    o amarelo (inclusive quando a enfase fecha a primeira linha). A pausa entre
+    o fim da fala e o centesimo da palavra seguinte nao entra no \\kf da fala.
     """
     palavras = [p for linha in f["linhas"] for p in linha]
+    pausas, durs = _grade_karaoke(palavras, round(f["inicio"] * 100))
     enfase = next((i for i, p in enumerate(palavras) if eh_palavra_enfase(p["word"])), None)
-    fim_evento_ms = float(f["fim"]) * 1000.0
     linhas, i = [], 0
     for linha in f["linhas"]:
-        partes = []
-        for p in linha:
-            seguinte = palavras[i + 1] if i + 1 < len(palavras) else None
-            marcas = [r"\kf%d" % _duracao_kf_cs(p, seguinte, fim_evento_ms)]
+        texto = ""
+        for j, p in enumerate(linha):
+            marcas = [r"\kf%d" % durs[i]]
             if i == 0:
                 marcas.append(TAG_POP_SCALE)
             if i == enfase:
                 marcas.append("\\1c" + COR_ENFASE_ASS)
             elif enfase is not None and i == enfase + 1:
                 marcas.append("\\1c" + COR_KARAOKE_ASS)
-            partes.append("{" + "".join(marcas) + "}" + p["word"])
+            pedaco = "{" + "".join(marcas) + "}" + p["word"]
+            if pausas[i] and j == 0:
+                texto = "{\\kf%d}" % pausas[i] + pedaco
+            elif pausas[i]:
+                texto += "{\\kf%d} " % pausas[i] + pedaco
+            else:
+                if texto:
+                    texto += " "
+                texto += pedaco
             i += 1
-        linhas.append(" ".join(partes))
+        linhas.append(texto)
     ini = _ts_ass(f["inicio"])
     fim = _ts_ass(f["fim"])
     return f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}" + r"\N".join(linhas)
