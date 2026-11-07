@@ -66,12 +66,47 @@ def id_de(numero: int | str) -> str:
     return f"s01e{int(numero):02d}"
 
 
-def pasta_s01() -> str:
-    """Pasta `s01` do segundo cerebro, configuravel por `RV_CEREBRO`."""
-    raiz = (os.environ.get(VARIAVEL_CEREBRO) or "").strip() or CEREBRO_PADRAO
-    if os.path.basename(os.path.normpath(raiz)).casefold() == "s01":
+def _parece_pasta_s01(pasta: str) -> bool:
+    """Temporada ja resolvida: nome `s01` ou artefatos tipicos da pasta."""
+    if os.path.basename(os.path.normpath(pasta)).casefold() == "s01":
+        return True
+    if not os.path.isdir(pasta):
+        return False
+    return (
+        os.path.isfile(os.path.join(pasta, ARQUIVO_JUIZES))
+        or os.path.isdir(os.path.join(pasta, PASTA_JUIZES))
+        or os.path.isfile(os.path.join(pasta, "canon.md"))
+    )
+
+
+def _resolver_s01(raiz: str) -> str:
+    # A lane no PC monta em `.../dramamuse-lane-*/temporada` (basename != s01)
+    # com juizes-s01.md la dentro; nao concatenar RELATIVO_S01 nesse caso.
+    if _parece_pasta_s01(raiz):
         return raiz
     return os.path.join(raiz, *RELATIVO_S01)
+
+
+def pasta_s01() -> str:
+    """Pasta `s01` do segundo cerebro.
+
+    Ordem: `RV_CEREBRO`, `DRAMAMUSE_TEMPORADA`, padrao da VPS. Se o path
+    apontado nao existir no disco, tenta o proximo: a lane local monta a
+    temporada em outro lugar e o padrao `/projetos/...` nao existe no PC;
+    sem isso o `--verificar` fora da sandbox dizia "sem registro" com o
+    `juizes-s01.md` presente na temporada montada.
+    """
+    candidatos: list[str] = []
+    for var in (VARIAVEL_CEREBRO, "DRAMAMUSE_TEMPORADA"):
+        valor = (os.environ.get(var) or "").strip()
+        if valor:
+            candidatos.append(valor)
+    candidatos.append(CEREBRO_PADRAO)
+    resolvidos = [_resolver_s01(c) for c in candidatos]
+    for pasta in resolvidos:
+        if os.path.isdir(pasta):
+            return pasta
+    return resolvidos[0]
 
 
 def _normalizar_ep(ep) -> str:

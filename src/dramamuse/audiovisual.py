@@ -67,6 +67,56 @@ def _tokens(texto: str) -> list[str]:
     return re.findall(r"[^\W_]+", normal)
 
 
+# Digitos que o tesseract troca por letras (ficam dentro do token).
+# Nao mapear `!`/`$` aqui nem antes do tokenize: pontuacao real de
+# "Wait!" viraria "Waiti" e o match falhava (veredito FAIL do shipping).
+_OCR_CONFUSAVEIS = str.maketrans({"0": "o", "1": "i", "5": "s"})
+# So `|` precisa de fold *antes* do tokenize: senao `_tokens` parte a
+# palavra (Bugbot #142, `lob|somem`).
+_OCR_BARRA = str.maketrans({"|": "l"})
+
+
+def _fold_ocr(token: str) -> str:
+    return token.translate(_OCR_CONFUSAVEIS)
+
+
+def _fold_ocr_pre_token(texto: str) -> str:
+    return texto.translate(_OCR_BARRA)
+
+
+def _levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    anterior = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        atual = [i]
+        for j, cb in enumerate(b, 1):
+            custo = 0 if ca == cb else 1
+            atual.append(min(atual[j - 1] + 1, anterior[j] + 1, anterior[j - 1] + custo))
+        anterior = atual
+    return anterior[-1]
+
+
+def _token_compativel(visto: str, alvo: str) -> bool:
+    """True se o token OCR e o esperado sao o mesmo apos confusoes tipicas."""
+    if visto == alvo:
+        return True
+    fv, fa = _fold_ocr(visto), _fold_ocr(alvo)
+    if fv == fa:
+        return True
+    dist = min(_levenshtein(visto, alvo), _levenshtein(fv, fa))
+    if len(alvo) >= 6 and dist <= 1:
+        return True
+    # Palavras longas (criatura EN/PT no karaoke amarelo) admitem 2 edits.
+    if len(alvo) >= 8 and dist <= 2:
+        return True
+    return False
+
+
 def _quadro(mp4: str, tempo: float) -> Image.Image:
     resultado = subprocess.run(
         ["ffmpeg", "-v", "error", "-threads", "1", "-ss", f"{tempo:.4f}",
@@ -183,16 +233,23 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
 
 def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool,
                  altura: int, politica: PoliticaAV) -> dict:
-    visto = [t for palavra in palavras for t in _tokens(palavra["texto"])]
+    # Fold so de `|` antes do tokenize (Bugbot #142). Digitos 0/1/5 ficam
+    # no token e passam por `_fold_ocr` em `_token_compativel`.
+    visto = [t for palavra in palavras
+             for t in _tokens(_fold_ocr_pre_token(palavra["texto"]))]
     alvo = _tokens(esperado)
-    inicio = next((i for i in range(len(visto) - len(alvo) + 1)
-                   if visto[i:i + len(alvo)] == alvo), None) if alvo else None
+    inicio = None
+    if alvo:
+        for i in range(len(visto) - len(alvo) + 1):
+            if all(_token_compativel(visto[i + j], alvo[j]) for j in range(len(alvo))):
+                inicio = i
+                break
     presente = inicio is not None
     # OCR words can contain punctuation, so match glyphs through their token spans.
     indices = []
     pos = 0
     for i, palavra in enumerate(palavras):
-        fim = pos + len(_tokens(palavra["texto"]))
+        fim = pos + len(_tokens(_fold_ocr_pre_token(palavra["texto"])))
         if presente and pos < inicio + len(alvo) and fim > inicio:
             indices.append(i)
         pos = fim

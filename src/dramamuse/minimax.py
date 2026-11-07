@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import uuid
 
 import requests
@@ -12,6 +13,7 @@ from .custo import OrcamentoEsgotado
 from .utils import executar_http, redigir, verificar_http
 
 W, H = 1080, 1920
+_SLOT_INFERENCIA_RUNWARE = threading.Lock()
 
 
 def _placeholder(texto: str, destino: str) -> str:
@@ -75,31 +77,62 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
 
 
+def _diagnostico_runware(resposta: requests.Response) -> str:
+    """Le so code, message, taskUUID e parameter. Nunca o corpo bruto."""
+    try:
+        corpo = resposta.json()
+    except (ValueError, UnicodeError):
+        return "diagnostico Runware indisponivel: JSON invalido"
+    erros = corpo.get("errors") if isinstance(corpo, dict) else None
+    if not isinstance(erros, list) or not erros:
+        return "diagnostico Runware indisponivel: sem errors"
+    partes = []
+    for item in erros:
+        if not isinstance(item, dict):
+            continue
+        campos = []
+        for nome in ("taskUUID", "code", "parameter", "message"):
+            valor = item.get(nome)
+            if isinstance(valor, str) and valor.strip():
+                campos.append(f"{nome}={' '.join(redigir(valor).split())[:160]}")
+        if campos:
+            partes.append(" ".join(campos))
+    if not partes:
+        return "diagnostico Runware indisponivel: sem errors"
+    return " | ".join(partes)[:300]
+
+
 def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                    seed: int | None = None) -> str:
-    payload = {
-        "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
-        "positivePrompt": prompt[:2000], "model": model,
-        "width": 768, "height": 1344, "numberResults": 1,
-        "outputFormat": "JPG", "outputType": "URL",
-    }
-    if seed is not None and int(seed) > 0:
-        payload["seed"] = int(seed)
-    resposta = executar_http(
-        requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
-        headers={"Authorization": f"Bearer {key}"}, json=[payload],
-        timeout=180, _servico="runware")
-    verificar_http(resposta)
-    corpo = resposta.json()
-    try:
-        url = corpo["data"][0]["imageURL"]
-    except (KeyError, IndexError, TypeError):
-        url = None
-    if not isinstance(url, str) or not url:
-        raise RuntimeError(f"Resposta Runware sem URL de imagem: {redigir(str(corpo))[:300]}")
-    img = executar_http(requests.get, url, timeout=180, _servico="runware")
-    verificar_http(img)
-    return _gravar_imagem(img.content, destino)
+    with _SLOT_INFERENCIA_RUNWARE:
+        payload = {
+            "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
+            "positivePrompt": prompt[:2000], "model": model,
+            "width": 768, "height": 1344, "numberResults": 1,
+            "outputFormat": "JPG", "outputType": "URL",
+        }
+        if seed is not None and int(seed) > 0:
+            payload["seed"] = int(seed)
+        resposta = executar_http(
+            requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+            headers={"Authorization": f"Bearer {key}"}, json=[payload],
+            timeout=180, _servico="runware")
+        try:
+            verificar_http(resposta)
+        except requests.HTTPError as erro:
+            raise requests.HTTPError(
+                f"{erro} | modelo={redigir(model)} | {_diagnostico_runware(resposta)}",
+                response=resposta) from None
+        corpo = resposta.json()
+        try:
+            url = corpo["data"][0]["imageURL"]
+        except (KeyError, IndexError, TypeError):
+            url = None
+        if not isinstance(url, str) or not url:
+            raise RuntimeError(f"Resposta Runware sem URL de imagem: {redigir(str(corpo))[:300]}")
+        img = executar_http(requests.get, url, timeout=180, _servico="runware")
+        verificar_http(img)
+        return _gravar_imagem(img.content, destino)
 
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,

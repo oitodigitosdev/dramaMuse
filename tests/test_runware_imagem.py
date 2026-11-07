@@ -1,5 +1,8 @@
 """Contrato Runware e fallbacks: somente respostas HTTP locais."""
 import io
+import json
+import threading
+import time
 import traceback
 from uuid import UUID
 
@@ -184,3 +187,241 @@ def test_sem_runware_preserva_minimax(monkeypatch, tmp_path, chave):
 def test_dry_run_nao_chama_runware(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     assert minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"), dry_run=True) == "placeholder"
+
+
+def resposta_bytes(conteudo: bytes, status: int):
+    """Response real: json() le o corpo, sem override do metodo."""
+    http = requests.Response()
+    http.status_code = status
+    http.reason = "Bad Request"
+    http.url = "https://fixture.invalid/v1"
+    http.encoding = "utf-8"
+    http._content = conteudo
+    return http
+
+
+def test_http_400_json_preserva_diagnostico_e_redige_mensagem(monkeypatch, tmp_path):
+    segredo = "runware-credencial-ficticia"
+    monkeypatch.setenv("RUNWARE_API_KEY", segredo)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    corpo = {"errors": [{
+        "code": "invalidProviderContent",
+        "message": f"prompt recusado {segredo}",
+        "taskUUID": "11111111-1111-4111-8111-111111111111",
+        "parameter": "positivePrompt",
+        "documentation": "NAO_INCLUIR_CAMPO_EXTRA",
+        "taskType": "imageInference",
+    }]}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta_bytes(json.dumps(corpo).encode(), 400))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
+    texto = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert "400" in texto
+    assert "invalidProviderContent" in texto
+    assert "11111111-1111-4111-8111-111111111111" in texto
+    assert "positivePrompt" in texto
+    assert segredo not in texto
+    assert "***" in texto
+    assert "NAO_INCLUIR_CAMPO_EXTRA" not in texto
+    assert "imageInference" not in texto
+
+
+@pytest.mark.parametrize("conteudo,marca", [
+    (b"corpo-cru-nao-json", "JSON invalido"),
+    (json.dumps({"error": "NAO_INCLUIR_CORPO"}).encode(), "sem errors"),
+])
+def test_http_400_sem_diagnostico_nao_despeja_corpo(monkeypatch, tmp_path, conteudo, marca):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta_bytes(conteudo, 400))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
+    texto = str(erro.value)
+    assert "400" in texto
+    assert marca in texto
+    assert b"corpo-cru-nao-json".decode() not in texto
+    assert "NAO_INCLUIR_CORPO" not in texto
+
+
+def _limite_concorrencia(task_uuid: str) -> requests.Response:
+    corpo = {"errors": [{
+        "code": "concurrentRequestLimitExceeded",
+        "message": (
+            "Insufficient available balance. 1.8 credits are currently "
+            "reserved for requests in progress, and this request needs "
+            "0.1587 credits. Please wait"
+        ),
+        "taskUUID": task_uuid,
+    }]}
+    return resposta_bytes(json.dumps(corpo).encode(), 400)
+
+
+def test_quatro_inferencias_completam_sem_sobrepor(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    estado = {"ativos": 0, "pico": 0, "recusas": 0, "modelos": []}
+    mu = threading.Lock()
+    primeiro_dentro = threading.Event()
+    liberar = threading.Event()
+    segurou = {"feito": False}
+    partida = threading.Barrier(4)
+
+    def post(url, **kwargs):
+        item = kwargs["json"][0]
+        with mu:
+            estado["ativos"] += 1
+            estado["pico"] = max(estado["pico"], estado["ativos"])
+            sobrepoe = estado["ativos"] > 1
+            if sobrepoe:
+                estado["ativos"] -= 1
+                estado["recusas"] += 1
+            else:
+                estado["modelos"].append(item["model"])
+        if sobrepoe:
+            return _limite_concorrencia(item["taskUUID"])
+        with mu:
+            segurar = not segurou["feito"]
+            segurou["feito"] = True
+        if segurar:
+            primeiro_dentro.set()
+            if not liberar.wait(timeout=2):
+                raise AssertionError("agendamento da primeira inferencia expirou")
+        with mu:
+            estado["ativos"] -= 1
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    origens = [None] * 4
+    erros = []
+
+    def trabalhar(indice):
+        try:
+            partida.wait(timeout=2)
+            destino = tmp_path / f"imagem-{indice}.png"
+            origens[indice] = minimax.gerar_imagem(f"cena {indice}", str(destino))
+        except Exception as erro:
+            erros.append(f"{type(erro).__name__}: {erro}")
+
+    fios = [threading.Thread(target=trabalhar, args=(indice,)) for indice in range(4)]
+    try:
+        for fio in fios:
+            fio.start()
+        assert primeiro_dentro.wait(timeout=2)
+        prazo = time.monotonic() + 1
+        while time.monotonic() < prazo:
+            with mu:
+                if estado["recusas"] >= 3:
+                    break
+            liberar.wait(timeout=0.01)
+        liberar.set()
+        for fio in fios:
+            fio.join(timeout=2)
+            assert not fio.is_alive()
+    finally:
+        liberar.set()
+        for fio in fios:
+            fio.join(timeout=2)
+    assert erros == []
+    assert origens == ["runware"] * 4
+    assert estado["pico"] == 1
+    assert estado["recusas"] == 0
+    assert estado["modelos"] == ["runware:400@2"] * 4
+    for indice in range(4):
+        with Image.open(tmp_path / f"imagem-{indice}.png") as im:
+            im.verify()
+
+
+def test_falha_http_libera_a_inferencia_seguinte(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    chamadas = {"n": 0}
+
+    def post(url, **kwargs):
+        chamadas["n"] += 1
+        if chamadas["n"] <= 2:
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "ruim.png"))
+    assert "concurrentRequestLimitExceeded" in str(erro.value)
+    caixa = {}
+
+    def seguinte():
+        caixa["origem"] = minimax.gerar_imagem("prompt", str(tmp_path / "boa.png"))
+
+    fio = threading.Thread(target=seguinte)
+    fio.start()
+    fio.join(timeout=2)
+    assert not fio.is_alive()
+    assert caixa["origem"] == "runware"
+    with Image.open(tmp_path / "boa.png") as im:
+        im.verify()
+
+
+def test_orcamento_esgotado_nao_prende_a_inferencia_seguinte(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(status=503))
+    with custo.execucao(tmp_path / "ep", limite=1):
+        with pytest.raises(custo.OrcamentoEsgotado):
+            minimax.gerar_imagem("prompt", str(tmp_path / "a.png"))
+        assert custo.contagens() == {"runware": 1}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    caixa = {}
+
+    def seguinte():
+        with custo.execucao(tmp_path / "ep2", limite=4):
+            caixa["origem"] = minimax.gerar_imagem("prompt", str(tmp_path / "b.png"))
+
+    fio = threading.Thread(target=seguinte)
+    fio.start()
+    fio.join(timeout=2)
+    assert not fio.is_alive()
+    assert caixa["origem"] == "runware"
+
+
+def test_minimax_permanece_paralelo(monkeypatch, tmp_path):
+    barreira = threading.Barrier(4)
+
+    def post(url, **kwargs):
+        assert isinstance(kwargs["json"], dict)
+        barreira.wait(timeout=2)
+        return resposta({"images": ["https://fixture.invalid/image.jpg"]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    origens = [None] * 4
+    erros = []
+
+    def trabalhar(indice):
+        try:
+            origens[indice] = minimax.gerar_imagem("prompt", str(tmp_path / f"m-{indice}.png"))
+        except Exception as erro:
+            erros.append(f"{type(erro).__name__}: {erro}")
+
+    fios = [threading.Thread(target=trabalhar, args=(indice,)) for indice in range(4)]
+    for fio in fios:
+        fio.start()
+    for fio in fios:
+        fio.join(timeout=2)
+        assert not fio.is_alive()
+    assert erros == []
+    assert origens == ["minimax"] * 4
+
+
+def test_http_400_preserva_uuid_com_mensagem_longa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    uuid = "11111111-1111-4111-8111-111111111111"
+    corpo = {"errors": [{"code": "c" * 160, "message": "m" * 1000,
+                         "taskUUID": uuid, "parameter": "positivePrompt"}]}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta_bytes(json.dumps(corpo).encode(), 400))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
+    assert uuid in str(erro.value)
+    assert "runware:400@4" in str(erro.value)

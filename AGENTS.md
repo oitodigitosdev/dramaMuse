@@ -63,9 +63,19 @@ código para os testes.
 `carregar_dotenv()` lê o `.env` do diretório atual ou da raiz do checkout. Numa pasta sem `.env`,
 só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de propósito).
 
+## Branches permanentes
+
+Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`main`** (produção).
+Desenvolvimento e PRs entram em `staging`. Promoção `staging` → `main` + deploy exige ok
+explícito do Jarvis. Cloud Agents do Cursor fazem o trabalho; não criar worktrees locais
+nem branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
+E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
+
 ## Regras de trabalho (o nível de qualidade)
 
-1. **Uma coisa por PR.** Branch nova a partir de `main`, nome `feat/...`, `fix/...` ou `docs/...`.
+1. **Uma coisa por PR, base `staging`.** Trabalho novo parte de `origin/staging` (ou commit
+   direto nela com ok). Nome curto `feat/...` / `fix/...` / `docs/...` só como branch
+   temporária de Cloud Agent; depois do merge em `staging`, apague a branch remota.
 2. **Commits em português**, no imperativo curto (`feat(verificar): ...`, `docs: ...`).
 3. **Antes de dizer "pronto"**: `pytest -q` verde **e** `dramamuse --verificar` no que a mudança afeta.
    Diga quantos testes passaram (número medido, não "deve passar").
@@ -119,6 +129,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Nome do canal só via `capa.SERIE_PADRAO` ("The Night Road Tapes") | `tests/test_regras_repo.py::test_codigo_nao_usa_nome_antigo_do_canal` na CI |
 | Post nunca sem horário explícito (nada cai na fila do Buffer) | `publicar.montar_input` levanta em `addToQueue` fora de rascunho + `tests/test_publicar.py` (c8b9f1f, #81) |
 | OCR de legenda não reprova por fundo ruidoso; texto ausente continua reprovando | `audiovisual._mascara_legenda` + `tests/test_ocr_mascara.py` (#83) |
+| OCR de legenda tolera confusões típicas do tesseract (`1`↔`i`, edit ≤2 em palavra ≥8); texto ausente continua reprovando | `audiovisual._token_compativel` + `tests/test_ocr_mascara.py::test_ocr_confusable_*` |
 | Checagem diária olha o cérebro/fixture, nunca a fila viva | `scripts/checar_s01.py --verificacao` + fixture `tests/fixtures/s01-teste` (#78) |
 | NOT_MEASURED é aviso registrado (`obrigatoria=false`), nunca PASS silencioso | `verificar.py` grava o estado por checagem em `verificacao.json` |
 | Prod = commit da main (release nova, sem cópia por cima de HEAD velho) | `scripts/deploy.sh` (clone limpo da main, symlink de release, recusa checkout sujo) + `tests/test_deploy.py` na CI |
@@ -129,7 +140,12 @@ doc) e atualize esta tabela no mesmo PR.
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
 | Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
 | Piso 8,5 com 3 juízes de modelos distintos, 0 contradição de cânone, título só no frame 0 e molde com transcrição | `verificar.py` (`aprovacao_juizes`, `titulo_fora_do_frame0`) + `juizo_roteiro.aprovacao_juizes` (lê `juizes-s01.md`/`juizes/<ep>.json`) + `molde.conferir`/`--conferir-molde` + `tests/test_juizes.py`/`tests/test_verificar.py`/`tests/test_molde.py` na CI |
+| Juízes: `pasta_s01` usa path que existe (`RV_CEREBRO` → `DRAMAMUSE_TEMPORADA` → padrao); path fantasma da VPS não mascara a temporada da lane | `juizo_roteiro.pasta_s01` + `tests/test_juizes.py::test_rv_cerebro_inexistente_cai_na_temporada_montada` |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
+| Remotes permanentes só `main` e `staging`; pin da lane em tag | `tests/test_regras_repo.py::test_agentes_documentam_staging_e_main` na CI |
+| Lane: `preparar --raiz X` grava launcher em `~/.local/bin/<nome-de-X>` com `DRAMAMUSE_LANE_RAIZ/BIN`; não sobrescreve a lane principal | `dramamuse_lane.bin_padrao`/`instalar_launcher` + `tests/test_lane_local.py::test_bin_padrao_segue_o_nome_da_raiz` |
+| Karaokê: pausa vira sílaba `\\kf` sem letra; fala não alonga no silêncio | `subs._grade_karaoke` + `tests/test_subs.py::test_karaoke_comeca_no_centesimo_da_palavra_e_nao_na_soma_da_fala` |
+| Âncora longa vira tomadas da mesma imagem (1,8–6 s), sem trocar no meio da fala | `render` (faixa de âncora) + `tests/test_render.py` (E21) |
 
 ## Proibido sem ok explícito do Jarvis
 
@@ -159,8 +175,8 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
 Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projetos/dramamuse.md`
 (se existir); depois `git fetch` aqui e leia `docs/HANDOFF.md`.
 Fim: registre em `segundo-cerebro/diario/AAAA-MM-DD.md` e atualize o projeto/decisões lá (commit
-`[hermes] ...`, nunca segredo, nunca force-push). Se o estado técnico mudou, atualize `docs/HANDOFF.md`
-numa branch `docs/handoff` e abra/atualize o PR (sem merge).
+`[hermes] ...`, nunca segredo, nunca force-push). Se o processo do repo mudou, atualize
+`docs/HANDOFF.md` e `AGENTS.md` em `staging` (PR para `staging`, sem promover a `main` sem ok).
 
 ## Instalação e regressões offline
 
