@@ -1396,6 +1396,28 @@ def test_episodio_canonico_preserva_backup_do_pipeline(tmp_path):
         lane._episodio_unico(dados, slug)
 
 
+@pytest.mark.parametrize("saida,rc,aceito", [('{"terminou":true,"id":"s01e21","publicou":false}', 0, True), ('[]', 0, False), ('', 1, False)])
+def test_avaliacao_final_usa_runtime_quando_host_nao_tem_dependencia(tmp_path, monkeypatch, saida, rc, aceito):
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(lane, "pin_integro", lambda _cfg: True)
+    def ausente(*args):
+        raise ModuleNotFoundError("PIL")
+    monkeypatch.setattr(lane, "carregar_pin_modulo", ausente)
+    chamadas = []
+    def executar(argv, timeout):
+        chamadas.append(argv)
+        return _proc(rc, saida)
+    monkeypatch.setattr(lane, "executar", executar)
+    pasta = cfg.dados / "out" / "s01e21-season-outline"
+    if aceito:
+        assert lane._avaliar_pasta(cfg, pasta, "s01e21")["terminou"] is True
+    else:
+        with pytest.raises(lane.ErroLane):
+            lane._avaliar_pasta(cfg, pasta, "s01e21")
+    assert "--unshare-net" in chamadas[0]
+    assert lane.DADOS_CANON + "/out/s01e21-season-outline" in chamadas[0]
+
+
 def test_sentenca_recusa_palavra_fora_do_audio():
     sentenca = {"inicio": 0.0, "fim": 10.0, "palavras": [
         {"word": "night", "start_ms": 0, "end_ms": 9999999},
