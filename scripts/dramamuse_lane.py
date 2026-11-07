@@ -1787,6 +1787,17 @@ def status(cfg: Config) -> int:
         and real.get("verificacao") == "aprovado"
     )
     print("JOB_REAL sim" if concluido else "JOB_REAL nao")
+    aprovado = False
+    if isinstance(real, dict) and real.get("verificacao") == "aprovado" and real.get("video"):
+        pasta = Path(str(real["video"])).parent
+        if pasta.resolve().is_relative_to((cfg.dados / "out").resolve()):
+            try:
+                rel = _avaliar_pasta(cfg, pasta, disco.initial_episode)
+                aprovado = bool(rel.get("terminou") and not rel.get("publicou")
+                                and rel.get("id") == disco.initial_episode)
+            except (ErroLane, OSError):
+                pass
+    print("EPISODIO_APROVADO sim" if aprovado else "EPISODIO_APROVADO nao")
     if isinstance(real, dict):
         print(f"ESTADO_REAL {real.get('estado')} rc={real.get('rc')}")
     recibo = None
@@ -1796,6 +1807,9 @@ def status(cfg: Config) -> int:
         str(linha).startswith("TEM_CHAVE_ROTEIRO=1")
         for linha in (recibo or {}).get("linhas") or []
     )
+    estrutura = cfg.provas / "estrutura.stdout"
+    if not tem_chave and estrutura.is_file():
+        tem_chave = campo(estrutura.read_text(encoding="utf-8"), "TEM_CHAVE_ROTEIRO") == "1"
     if cfg.env_file.is_file():
         leitura = ler_env(cfg.env_file)
         for nome in leitura.proibidos + leitura.desconhecidos:
