@@ -571,3 +571,11 @@ def test_montar_com_sfx_e_bt709_gera_mp4_valido(tmp_path):
     assert (video.get("color_space"), video.get("color_primaries"),
             video.get("color_transfer")) == ("bt709", "bt709", "bt709")
     assert som["sample_rate"] == "48000"
+
+
+@pytest.mark.parametrize("ancora", [0.001, 0.9999])
+def test_planejar_tomadas_recusa_corte_arredondado_no_extremo(tmp_path, ancora):
+    imagens = _imagens(tmp_path, 6)
+    with pytest.raises(ValueError, match="abaixo de 1.8"):
+        render.planejar_tomadas([10.0] * 6, imagens,
+                               ancoras=[[0.0, ancora]] * 6)
