@@ -698,6 +698,628 @@ def test_run_recusa_journal_sha_rc_e_linha_ausente(tmp_path, capsys):
     assert "JOB_REAL nao" in capsys.readouterr().out
 
 
+def _fp(valor):
+    dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(dados.encode()).hexdigest()
+
+
+@pytest.fixture(scope="session")
+def pin_real(tmp_path_factory):
+    raiz = tmp_path_factory.mktemp("pin-real")
+    pin = raiz / "pin"
+    arquivo = subprocess.run(
+        ["git", "-C", str(RAIZ_REPO), "archive", lane.PIN_SHA],
+        capture_output=True, check=True,
+    )
+    pin.mkdir()
+    subprocess.run(["tar", "-x", "-C", str(pin)], input=arquivo.stdout, check=True)
+    _escrever(pin / ".pin-sha", lane.PIN_SHA + "\n")
+    (pin / ".venv").mkdir()
+    _escrever(pin / ".env", "")
+    return pin
+
+
+def _lane_pin(tmp_path: Path, pin_real: Path):
+    cfg = _pronto(tmp_path)
+    if cfg.pin.exists():
+        shutil.rmtree(cfg.pin)
+    shutil.copytree(pin_real, cfg.pin, copy_function=os.link)
+    return replace_cfg(cfg)
+
+
+def replace_cfg(cfg):
+    return lane.Config(
+        raiz=cfg.raiz,
+        repo=RAIZ_REPO,
+        bin_destino=cfg.bin_destino,
+        uv=cfg.uv,
+        wrapper_fonte=cfg.wrapper_fonte,
+        rootfs_fonte=cfg.rootfs_fonte,
+        temporada_fonte=cfg.temporada_fonte,
+        auth=cfg.auth,
+        pin_sha=lane.PIN_SHA,
+    )
+
+
+def _manifesto_lane(cfg, episodio="s01e21", code="observado-hoje"):
+    cfg.manifesto_path.write_text(json.dumps({
+        "schema": lane.SCHEMA,
+        "fase": "pronto",
+        "initial_episode": episodio,
+        "code_sha": code,
+    }), encoding="utf-8")
+
+
+def _falas():
+    return [" ".join(f"c{cena}w{n}" for n in range(30)) for cena in range(8)]
+
+
+def _roteiro(falas, estilos):
+    return {
+        "titulo": "s01e21 season outline",
+        "narracao": " ".join(falas),
+        "metadados": {"titulo_post": "E21 outline"},
+        "cenas": [
+            {
+                "fala": fala,
+                "estilo_voz": estilos[i],
+                "imagens": [
+                    {"descricao": "room", "personagens": ""},
+                    {"descricao": "door", "personagens": ""},
+                ],
+            }
+            for i, fala in enumerate(falas)
+        ],
+    }
+
+
+def _ffmpeg6() -> list[str]:
+    proc = subprocess.run(["/usr/bin/ffmpeg", "-version"], capture_output=True, text=True, check=False)
+    linha = (proc.stdout or "").splitlines()
+    if not linha or "6.1.1" not in linha[0] or "n9." in linha[0]:
+        pytest.skip("ffmpeg 6.1.1 do rootfs ausente neste processo")
+    return ["/usr/bin/ffmpeg", "/usr/bin/ffprobe"]
+
+
+def _audio(pasta: Path, durs: list[float]) -> None:
+    ffmpeg, ffprobe = _ffmpeg6()
+    pasta.mkdir(parents=True, exist_ok=True)
+    wavs = []
+    for indice, dur in enumerate(durs, 1):
+        wav = pasta / f"fala-{indice:02d}.wav"
+        subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i",
+             f"sine=frequency=440:sample_rate=24000:duration={dur}",
+             "-ac", "1", "-c:a", "pcm_s16le", str(wav)],
+            check=True,
+        )
+        wavs.append(wav)
+    lista = pasta / "concat.txt"
+    lista.write_text("".join(f"file '{wav}'\n" for wav in wavs), encoding="utf-8")
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lista),
+         "-c:a", "libmp3lame", "-ar", "24000", "-ac", "1", str(pasta / "narracao.mp3")],
+        check=True,
+    )
+    lista.unlink()
+
+
+def _durs_medidos(pasta: Path) -> list[float]:
+    _, ffprobe = _ffmpeg6()
+    durs = []
+    for indice in range(1, 9):
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json",
+             str(pasta / f"fala-{indice:02d}.wav")],
+            capture_output=True, text=True, check=True,
+        )
+        durs.append(float(json.loads(proc.stdout)["format"]["duration"]))
+    return durs
+
+
+def _saida_tts(falas, durs):
+    marcas = []
+    sentencas = []
+    cursor = 0.0
+    for fala, dur in zip(falas, durs):
+        palavras = fala.split()
+        passo = dur / len(palavras)
+        bloco = []
+        for indice, palavra in enumerate(palavras):
+            inicio = cursor + indice * passo
+            fim = cursor + (indice + 1) * passo
+            item = {
+                "word": palavra,
+                "start_ms": int(inicio * 1000),
+                "end_ms": max(int(fim * 1000), int(inicio * 1000) + 1),
+            }
+            marcas.append(item)
+            bloco.append(dict(item))
+        sentencas.append({
+            "inicio": cursor,
+            "fim": cursor + dur,
+            "origem_tempos": "teste",
+            "palavras": bloco,
+        })
+        cursor += dur
+    return {
+        "audio": "narracao.mp3",
+        "marcas": marcas,
+        "sentencas": sentencas,
+        "durs": durs,
+        "ritmo": 0,
+        "duracao_base": sum(durs),
+        "provedor_tts": "gemini",
+        "sinteses_tts": 1,
+    }
+
+
+def _recovery(pasta, *, concluidas, esgotada, hash_roteiro, hash_tts, saida=None, tentativas=None):
+    corpo = {
+        "schema": 1,
+        "policy": "recuperacao-por-etapa-v1",
+        "tentativas": tentativas or {"tts": 0, "imagens": 0, "legendas": 0, "render": 0},
+        "teto": {"tts": 2, "imagens": 2, "legendas": 2, "render": 2},
+        "concluidas": concluidas,
+        "esgotada": esgotada,
+        "ultimo_erro": None,
+        "saidas": {},
+        "hash_roteiro": hash_roteiro,
+        "hash_insumos": {"tts": hash_tts, "imagens": "0" * 64},
+    }
+    if saida is not None:
+        corpo["saidas"]["tts"] = saida
+    (pasta / "recuperacao.json").write_text(json.dumps(corpo), encoding="utf-8")
+
+
+def _budget(dados: Path, slug: str, reservas: dict, run_id: str) -> Path:
+    path = lane._budget_path(dados, slug)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "concluido": False,
+        "limite": 100,
+        "reservas": reservas,
+        "run_id": run_id,
+        "schema": 1,
+    }, sort_keys=True), encoding="utf-8")
+    return path
+
+
+def _par_voz(tmp_path, pin_real, *, falas=None, hash_vozes=None, durs=None):
+    dest = _lane_pin(tmp_path / "dest", pin_real)
+    orig = _lane_pin(tmp_path / "orig", pin_real)
+    falas = falas or _falas()
+    estilos_d = [f"dest-{i}" for i in range(8)]
+    estilos_o = [f"orig-{i}" for i in range(8)]
+    slug = "s01e21-season-outline"
+    for cfg, estilos in ((dest, estilos_d), (orig, estilos_o)):
+        _manifesto_lane(cfg, code="7d40a51e11f5" if cfg is dest else "b3a1aeaf810e")
+        pasta = cfg.dados / "out" / slug
+        pasta.mkdir(parents=True)
+        (pasta / "roteiro.json").write_text(
+            json.dumps(_roteiro(falas, estilos)), encoding="utf-8",
+        )
+    pasta_o = orig.dados / "out" / slug
+    _audio(pasta_o, durs or [12.0] * 8)
+    medidos = _durs_medidos(pasta_o)
+    saida = _saida_tts(falas, medidos)
+    hash_falas = _fp(falas)
+    estilos = [f"dest-{i}" for i in range(8)]
+    vozes = hash_vozes if hash_vozes is not None else None
+    hash_tts = _fp([falas, estilos, vozes, None, "en_folclore", False])
+    _recovery(
+        dest.dados / "out" / slug, concluidas=[], esgotada=None,
+        hash_roteiro=hash_falas, hash_tts=hash_tts,
+    )
+    _recovery(
+        pasta_o, concluidas=["tts"], esgotada="imagens",
+        hash_roteiro=hash_falas, hash_tts=_fp([falas, [f"orig-{i}" for i in range(8)], None, None, "en_folclore", False]),
+        saida=saida, tentativas={"tts": 0, "imagens": 2, "legendas": 0, "render": 0},
+    )
+    _budget(dest.dados, slug, {"jev": 3, "llm": 1, "tts_gemini": 16}, "run-destino")
+    _budget(orig.dados, slug, {"tts_gemini": 8, "runware": 78}, "run-origem")
+    return dest, orig, slug
+
+
+def _bytes_arvore(pasta: Path) -> dict[str, bytes]:
+    return {
+        caminho.relative_to(pasta).as_posix(): caminho.read_bytes()
+        for caminho in sorted(pasta.rglob("*"))
+        if caminho.is_file() and not caminho.is_symlink()
+    }
+
+
+def test_adocao_valida_preserva_origem_e_orcamento(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    antes_o = _bytes_arvore(orig.dados / "out" / slug)
+    antes_b = (lane._budget_path(dest.dados, slug)).read_bytes()
+    antes_bo = (lane._budget_path(orig.dados, slug)).read_bytes()
+    cfg = replace_cfg(dest)
+    cfg = lane.Config(**{**cfg.__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    saida = capsys.readouterr().out
+    assert "ADOCAO_VOZ_OK" in saida
+    assert "VOZ_REAPROVEITADA sim" in saida
+    prova = json.loads(next((dest.raiz / "state" / "provas").glob("*.json")).read_text())
+    assert prova["novas_sinteses_gemini"] == 0
+    assert prova["resumo"]["estilos_iguais"] is False
+    assert prova["origem"]["commit_geracao_comprovado"] is None
+    assert prova["sinteses_tts_historico_origem"] == 1
+    rec = json.loads((dest.dados / "out" / slug / "recuperacao.json").read_text())
+    assert rec["esgotada"] is None
+    assert rec["tentativas"]["imagens"] == 0
+    assert rec["tentativas"]["tts"] == 0
+    assert rec["saidas"]["tts"]["sinteses_tts"] == 1
+    assert rec["saidas"]["tts"]["adocao_voz"]["vozes_reaproveitadas"] is True
+    assert rec["hash_insumos"]["tts"] == prova["hash_insumos_tts_destino"]
+    assert _bytes_arvore(orig.dados / "out" / slug) == antes_o
+    assert lane._budget_path(dest.dados, slug).read_bytes() == antes_b
+    assert lane._budget_path(orig.dados, slug).read_bytes() == antes_bo
+    budget = json.loads(antes_b)
+    assert budget["reservas"]["tts_gemini"] == 16
+    assert sum(budget["reservas"].values()) == 20
+    assert budget["limite"] == 100
+    ponteiro = json.loads((dest.raiz / "state" / "adocao.json").read_text())
+    assert ponteiro["estado"] == "aplicada"
+    backups = list((dest.raiz / "state" / "adocoes").glob("*/anterior"))
+    assert len(backups) == 1
+    de_novo = _bytes_arvore(dest.dados / "out" / slug)
+    assert lane.adotar_voz(cfg) == 0
+    assert _bytes_arvore(dest.dados / "out" / slug) == de_novo
+    assert list((dest.raiz / "state" / "adocoes").glob("*/anterior")) == backups
+    journal = lane._budget_path(dest.dados, slug)
+    gasto = json.loads(journal.read_text())
+    gasto["reservas"]["runware"] = 4
+    journal.write_text(json.dumps(gasto, sort_keys=True), encoding="utf-8")
+    assert lane.adotar_voz(cfg) == 0
+    assert json.loads(journal.read_text())["reservas"]["runware"] == 4
+
+
+@pytest.mark.parametrize("ponto", ["antes_backup", "depois_backup", "antes_promover", "depois_promover"])
+def test_crash_de_rename_nao_fica_aplicada(tmp_path, pin_real, ponto):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+
+    def injecao(nome):
+        if nome == ponto:
+            raise RuntimeError(ponto)
+
+    with pytest.raises(RuntimeError):
+        lane.adotar_voz(cfg, injecao=injecao)
+    ponteiro = json.loads((dest.raiz / "state" / "adocao.json").read_text())
+    assert ponteiro["estado"] == "preparada"
+    executar, chamadas = _executar_gate("SELECIONADO s01e21 proximo\nAGENDARIA s01e21 x\n")
+    assert lane.doctor(cfg, executar_cmd=executar) == 1
+    assert chamadas == []
+    assert lane.adotar_voz(cfg) == 0
+    assert json.loads((dest.raiz / "state" / "adocao.json").read_text())["estado"] == "aplicada"
+    assert len(list((dest.raiz / "state" / "adocoes").glob("*/anterior"))) == 1
+    rec = json.loads((dest.dados / "out" / slug / "recuperacao.json").read_text())
+    assert "tts" in rec["concluidas"]
+
+
+def test_outra_origem_depois_da_adocao_recusa(tmp_path, pin_real):
+    dest, orig, _slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    outra = _lane_pin(tmp_path / "outra", pin_real)
+    _manifesto_lane(outra)
+    with pytest.raises(lane.ErroLane) as exc:
+        lane.adotar_voz(lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": outra.raiz}))
+    assert exc.value.linha == "ADOCAO_OUTRA_FONTE"
+
+
+@pytest.mark.parametrize("ajuste,codigo", [
+    ("tts_aberta", "ORIGEM_TTS_INCOMPLETA"),
+    ("esgotada_tts", "ORIGEM_ESGOTADA_TTS"),
+    ("duracao", "DURACAO_FORA"),
+    ("mp3", "AUDIO_INVALIDO"),
+    ("cena", "AUDIO_INVALIDO"),
+    ("basename", "BASENAME"),
+    ("symlink", "SYMLINK"),
+    ("nan", "DURACAO_FORA"),
+    ("timestamp", "MARCA_INVALIDA"),
+    ("falas", "FALAS_DIFERENTES"),
+    ("ordem", "FALAS_DIFERENTES"),
+    ("episodio", "EPISODIO_DIFERENTE"),
+    ("esgotado", "DESTINO_ESGOTADO"),
+    ("publicado", "PUBLICADO"),
+    ("render", "DESTINO_RENDERIZADO"),
+    ("vozes_lista", "HASH_INSUMOS"),
+])
+def test_recusas_nao_alteram_destino(tmp_path, pin_real, ajuste, codigo):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    pasta_d = dest.dados / "out" / slug
+    pasta_o = orig.dados / "out" / slug
+    antes = _bytes_arvore(pasta_d)
+    if ajuste == "tts_aberta":
+        rec = json.loads((pasta_o / "recuperacao.json").read_text())
+        rec["concluidas"] = []
+        (pasta_o / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+    elif ajuste == "esgotada_tts":
+        rec = json.loads((pasta_o / "recuperacao.json").read_text())
+        rec["esgotada"] = "tts"
+        (pasta_o / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+    elif ajuste == "duracao":
+        rec = json.loads((pasta_o / "recuperacao.json").read_text())
+        rec["saidas"]["tts"]["durs"] = [1.0] * 8
+        rec["saidas"]["tts"]["duracao_base"] = 8.0
+        (pasta_o / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+    elif ajuste == "mp3":
+        (pasta_o / "narracao.mp3").write_bytes(b"nao-audio")
+    elif ajuste == "cena":
+        (pasta_o / "fala-08.wav").unlink()
+    elif ajuste == "basename":
+        rec = json.loads((pasta_o / "recuperacao.json").read_text())
+        rec["saidas"]["tts"]["audio"] = "../narracao.mp3"
+        (pasta_o / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+    elif ajuste == "symlink":
+        alvo = pasta_o / "fala-01.wav"
+        dados = alvo.read_bytes()
+        alvo.unlink()
+        real = pasta_o / "fala-real.wav"
+        real.write_bytes(dados)
+        alvo.symlink_to(real.name)
+    elif ajuste == "nan":
+        rec = json.loads((pasta_o / "recuperacao.json").read_text())
+        rec["saidas"]["tts"]["durs"][0] = float("nan")
+        (pasta_o / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+    elif ajuste == "timestamp":
+        rec = json.loads((pasta_o / "recuperacao.json").read_text())
+        rec["saidas"]["tts"]["marcas"][-1]["end_ms"] = 999999999
+        (pasta_o / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+    elif ajuste == "falas":
+        roteiro = json.loads((pasta_o / "roteiro.json").read_text())
+        roteiro["cenas"][0]["fala"] = "outra fala " + roteiro["cenas"][0]["fala"]
+        (pasta_o / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    elif ajuste == "ordem":
+        roteiro = json.loads((pasta_o / "roteiro.json").read_text())
+        roteiro["cenas"][0], roteiro["cenas"][1] = roteiro["cenas"][1], roteiro["cenas"][0]
+        (pasta_o / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    elif ajuste == "episodio":
+        _manifesto_lane(orig, episodio="s01e20")
+    elif ajuste == "esgotado":
+        rec = json.loads((pasta_d / "recuperacao.json").read_text())
+        rec["esgotada"] = "imagens"
+        (pasta_d / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+        antes = _bytes_arvore(pasta_d)
+    elif ajuste == "publicado":
+        (pasta_d / "publicacao.json").write_text("{}", encoding="utf-8")
+        antes = _bytes_arvore(pasta_d)
+    elif ajuste == "render":
+        (pasta_d / "short.mp4").write_bytes(b"video")
+        antes = _bytes_arvore(pasta_d)
+    elif ajuste == "vozes_lista":
+        falas = _falas()
+        estilos = [f"dest-{i}" for i in range(8)]
+        rec = json.loads((pasta_d / "recuperacao.json").read_text())
+        rec["hash_insumos"]["tts"] = _fp([falas, estilos, [None] * 8, None, "en_folclore", False])
+        (pasta_d / "recuperacao.json").write_text(json.dumps(rec), encoding="utf-8")
+        antes = _bytes_arvore(pasta_d)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    with pytest.raises(lane.ErroLane) as exc:
+        lane.adotar_voz(cfg)
+    assert codigo in exc.value.linha
+    assert _bytes_arvore(pasta_d) == antes
+
+
+def test_origem_igual_recusa(tmp_path, pin_real):
+    dest, _orig, _slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": dest.raiz})
+    with pytest.raises(lane.ErroLane) as exc:
+        lane.adotar_voz(cfg)
+    assert exc.value.linha == "ORIGEM_IGUAL_DESTINO"
+
+
+def test_lock_da_origem_recusa_sem_mutar(tmp_path, pin_real):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    antes = _bytes_arvore(dest.dados / "out" / slug)
+    lock = orig.raiz / lane.LOCK_NOME
+    segurador = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl, os, time, sys\n"
+         f"fd = os.open({str(lock)!r}, os.O_CREAT | os.O_RDWR, 0o600)\n"
+         "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+         "print('HELD', flush=True)\n"
+         "time.sleep(30)\n"],
+        stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert segurador.stdout.readline().strip() == "HELD"
+        cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+        with pytest.raises(lane.ErroLane) as exc:
+            lane.adotar_voz(cfg)
+    finally:
+        segurador.terminate()
+        segurador.wait(timeout=5)
+    assert exc.value.linha == "LOCK_OCUPADO"
+    assert _bytes_arvore(dest.dados / "out" / slug) == antes
+
+
+def test_metadata_nao_invalida_e_fala_recusa_antes_do_wrapper(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    capsys.readouterr()
+    roteiro = json.loads((dest.dados / "out" / slug / "roteiro.json").read_text())
+    roteiro["titulo"] = "titulo novo que nao e fala"
+    (dest.dados / "out" / slug / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    executar, chamadas = _executar_gate("SELECIONADO s01e21 proximo\nAGENDARIA s01e21 x\n")
+    rc_meta = lane.doctor(cfg, executar_cmd=executar)
+    assert rc_meta in (0, 2)
+    assert chamadas
+    assert "ADOCAO_INVALIDA" not in capsys.readouterr().out
+    roteiro["cenas"][0]["estilo_voz"] = "estilo-trocado"
+    (dest.dados / "out" / slug / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    executar, chamadas = _executar_gate("SELECIONADO s01e21 proximo\nAGENDARIA s01e21 x\n")
+    assert lane.doctor(cfg, executar_cmd=executar) == 1
+    assert chamadas == []
+    assert "ADOCAO_INVALIDA" in capsys.readouterr().out
+    roteiro["cenas"][0]["estilo_voz"] = "dest-0"
+    roteiro["cenas"][0]["voz_personagem"] = "Kore"
+    (dest.dados / "out" / slug / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    executar, chamadas = _executar_gate("SELECIONADO s01e21 proximo\nAGENDARIA s01e21 x\n")
+    assert lane.doctor(cfg, executar_cmd=executar) == 1
+    assert chamadas == []
+    assert "ADOCAO_INVALIDA" in capsys.readouterr().out
+    roteiro["cenas"][0].pop("voz_personagem")
+    roteiro["cenas"][0]["fala"] = "fala trocada " + roteiro["cenas"][0]["fala"]
+    (dest.dados / "out" / slug / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    executar, chamadas = _executar_gate("SELECIONADO s01e21 proximo\nAGENDARIA s01e21 x\n")
+    assert lane.doctor(cfg, executar_cmd=executar) == 1
+    assert chamadas == []
+    assert "ADOCAO_INVALIDA" in capsys.readouterr().out
+
+
+def test_audio_alterado_bloqueia_antes_do_provider(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    (dest.dados / "out" / slug / "narracao.mp3").write_bytes(b"trocado")
+    executar, chamadas = _executar_gate("x")
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert chamadas == []
+    saida = capsys.readouterr().out
+    assert "ADOCAO_CORROMPIDA" in saida
+    assert "RUN_NAO_COMECOU" in saida
+
+
+def _carimbar_verificacao(cfg, pasta: Path, video: bytes) -> None:
+    art = lane.carregar_pin_modulo(cfg.pin, "artifacts")
+    art.record_render_rights(pasta, None)
+    attempt = art.invalidate(pasta, "in_progress")
+    _bundle, identity = art.snapshot(pasta)
+    art.atomic_json(pasta / "verificacao.json", {
+        **identity,
+        "schema": 2,
+        "attempt": attempt,
+        "policy": art.POLICY,
+        "state": "approved",
+        "ok": True,
+        "perfil": "en_folclore",
+        "short_sha256": hashlib.sha256(video).hexdigest(),
+        "checagens": [],
+    })
+
+
+def test_run_com_voz_exige_verificar_novo(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    _escrever(dest.env_file, ENV_GATE, 0o600)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    pasta = dest.dados / "out" / slug
+    (pasta / "verificacao.json").write_text(json.dumps({"ok": True, "state": "approved"}), encoding="utf-8")
+    chamadas = []
+
+    def executar(argv, timeout):
+        chamadas.append(list(argv))
+        if "dramamuse-lane-doctor.py" in " ".join(argv):
+            return _proc(0, _estrutura("1"))
+        if "DRAMAMUSE_EN_DRY" in argv:
+            return _proc(0, "SELECIONADO s01e21 proximo x\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
+        if "--verificar" in argv:
+            return _proc(1, "REPROVADO\n")
+        (pasta / "short.mp4").write_bytes(b"video-certo")
+        (pasta / "manifesto.json").write_text(json.dumps({"perfil": "en_folclore"}), encoding="utf-8")
+        (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21", "publicado": False}), encoding="utf-8")
+        return _proc(0, _linha_agenda())
+
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert any("--verificar" in argv and "--unshare-net" in argv for argv in chamadas)
+    assert "VERIFICACAO_APOS_ADOCAO" in capsys.readouterr().out
+    real = dest.raiz / "recibo-real.json"
+    assert not real.exists() or json.loads(real.read_text()).get("estado") != "concluido"
+    assert (dest.raiz / "state" / "provas" / "verificar-pos-adocao.rc").read_text().strip() == "1"
+
+
+def test_run_com_voz_conclui_so_depois_do_verificar(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    _escrever(dest.env_file, ENV_GATE, 0o600)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    pasta = dest.dados / "out" / slug
+    video = b"video-certo"
+
+    def executar(argv, timeout):
+        if "dramamuse-lane-doctor.py" in " ".join(argv):
+            return _proc(0, _estrutura("1"))
+        if "DRAMAMUSE_EN_DRY" in argv:
+            return _proc(0, "SELECIONADO s01e21 proximo x\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
+        if "--verificar" in argv:
+            assert "--unshare-net" in argv
+            _carimbar_verificacao(cfg, pasta, video)
+            return _proc(0, "OK\n")
+        (pasta / "short.mp4").write_bytes(video)
+        (pasta / "manifesto.json").write_text(json.dumps({"perfil": "en_folclore"}), encoding="utf-8")
+        (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21", "publicado": False}), encoding="utf-8")
+        return _proc(0, _linha_agenda())
+
+    assert lane.run(cfg, executar_cmd=executar) == 0
+    recibo = json.loads((dest.raiz / "recibo-real.json").read_text())
+    assert recibo["estado"] == "concluido"
+    assert recibo["voz_reaproveitada"] is True
+    assert recibo["geracao_integral_nova"] is False
+    saida = capsys.readouterr().out
+    assert "VOZ_REAPROVEITADA sim" in saida
+    assert "GERACAO_INTEGRAL_NOVA nao" in saida
+    manifesto = json.loads((pasta / "manifesto.json").read_text())
+    assert manifesto["adocao_voz"]["novas_sinteses_gemini"] == 0
+    assert (dest.raiz / "state" / "provas" / "verificar-pos-adocao.rc").read_text().strip() == "0"
+
+
+def test_gasto_gemini_recusa_conclusao(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    _escrever(dest.env_file, ENV_GATE, 0o600)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    pasta = dest.dados / "out" / slug
+    journal = lane._budget_path(dest.dados, slug)
+
+    def executar(argv, timeout):
+        if "dramamuse-lane-doctor.py" in " ".join(argv):
+            return _proc(0, _estrutura("1"))
+        if "DRAMAMUSE_EN_DRY" in argv:
+            return _proc(0, "SELECIONADO s01e21 proximo x\nAGENDARIA s01e21 2026-11-07T21:00:00-03:00\n")
+        if "--verificar" in argv:
+            return _proc(0, "OK\n")
+        corpo = json.loads(journal.read_text())
+        corpo["reservas"]["tts_gemini"] = 17
+        journal.write_text(json.dumps(corpo), encoding="utf-8")
+        (pasta / "short.mp4").write_bytes(b"video-certo")
+        (pasta / "manifesto.json").write_text(json.dumps({"perfil": "en_folclore", "adocao_voz": {"ja": True}}), encoding="utf-8")
+        (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21", "publicado": False}), encoding="utf-8")
+        return _proc(0, _linha_agenda())
+
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert "VOZ_ADOTADA_GASTO_GEMINI" in capsys.readouterr().out
+    real = dest.raiz / "recibo-real.json"
+    assert not real.exists() or json.loads(real.read_text()).get("estado") != "concluido"
+
+
+def test_retomada_do_pin_pula_tts(tmp_path, pin_real, monkeypatch):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    pasta = dest.dados / "out" / slug
+    rec = lane.carregar_pin_modulo(cfg.pin, "recuperacao")
+    def boom():
+        raise AssertionError("tts chamado")
+    saida = rec.executar(str(pasta), "tts", boom)
+    assert "durs" in saida
+    assert saida["adocao_voz"]["novas_sinteses_gemini"] == 0
+    jev_antes = json.loads((pasta / "roteiro.json").read_text()).get("jev")
+    chamadas = []
+
+    def imagens():
+        chamadas.append("imagens")
+        return {"imagens": 16}
+
+    assert rec.executar(str(pasta), "imagens", imagens)["imagens"] == 16
+    assert chamadas == ["imagens"]
+    assert json.loads((pasta / "roteiro.json").read_text()).get("jev") == jev_antes
+    assert rec.pode_pular(str(pasta), "render") is False
+
+
 def test_launcher_aponta_para_copia_com_recibo(tmp_path):
     cfg = _cfg(tmp_path)
     cfg.raiz.mkdir(exist_ok=True)
