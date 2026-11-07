@@ -56,7 +56,7 @@ def test_mascara_nao_inventa_legenda_ausente(monkeypatch):
 def test_ocr_confusable_aceita_leituras_do_e21(visto, alvo):
     """Regressao E21: tesseract lia 'is'/'lobisomem' com glifos vizinhos."""
     assert len(visto) == len(alvo)
-    assert all(av._token_compativel(v, a) for v, a in zip(visto, alvo))
+    assert all(av._token_compativel(v, a) for v, a in zip(visto, alvo, strict=True))
     palavras = [{"texto": t, "altura": 56, "linha": (1, 1, 1)} for t in visto]
     medido = av._medir_texto(
         palavras, 19.675, " ".join(alvo), False, 1920, av.PoliticaAV())
