@@ -129,6 +129,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Nome do canal só via `capa.SERIE_PADRAO` ("The Night Road Tapes") | `tests/test_regras_repo.py::test_codigo_nao_usa_nome_antigo_do_canal` na CI |
 | Post nunca sem horário explícito (nada cai na fila do Buffer) | `publicar.montar_input` levanta em `addToQueue` fora de rascunho + `tests/test_publicar.py` (c8b9f1f, #81) |
 | OCR de legenda não reprova por fundo ruidoso; texto ausente continua reprovando | `audiovisual._mascara_legenda` + `tests/test_ocr_mascara.py` (#83) |
+| OCR de legenda tolera confusões típicas do tesseract (`1`↔`i`, edit ≤2 em palavra ≥8); texto ausente continua reprovando | `audiovisual._token_compativel` + `tests/test_ocr_mascara.py::test_ocr_confusable_*` |
 | Checagem diária olha o cérebro/fixture, nunca a fila viva | `scripts/checar_s01.py --verificacao` + fixture `tests/fixtures/s01-teste` (#78) |
 | NOT_MEASURED é aviso registrado (`obrigatoria=false`), nunca PASS silencioso | `verificar.py` grava o estado por checagem em `verificacao.json` |
 | Prod = commit da main (release nova, sem cópia por cima de HEAD velho) | `scripts/deploy.sh` (clone limpo da main, symlink de release, recusa checkout sujo) + `tests/test_deploy.py` na CI |
