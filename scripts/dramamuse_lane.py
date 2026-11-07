@@ -25,7 +25,7 @@ from enum import Enum
 from pathlib import Path
 
 SCHEMA = 1
-PIN_SHA = "e31a4d8000c968082259e91361fe122909b1805c"
+PIN_SHA = "b3a1aeaf810edac1790985707bdb33f0c7a3a7fa"
 WRAPPER_SHA256 = "89f10e74ff9dc41a02d30731bb836c3a7dc3edc0d6d7a4881b04a42f399e5ac7"
 FIXTURE_WRAPPER = (
     Path(__file__).resolve().parents[1]

@@ -1,6 +1,6 @@
 # Lane local no desktop
 
-A lane roda o mesmo job EN da VPS no PC. O código executado é o pin `e31a4d8000c968082259e91361fe122909b1805c`. O wrapper é a cópia viva conferida pelo sha256 `89f10e74ff9dc41a02d30731bb836c3a7dc3edc0d6d7a4881b04a42f399e5ac7`. Esta ferramenta não publica, não altera a VPS e não grava a fila oficial.
+A lane roda o wrapper vivo do job EN da VPS no PC. O código local inclui a correção de retomada EN do PR #136. A produção permanece no commit `e31a4d8000c968082259e91361fe122909b1805c`; preparar ou executar esta lane não faz deploy. O código executado na lane é o pin `b3a1aeaf810edac1790985707bdb33f0c7a3a7fa`. O wrapper é a cópia viva conferida pelo sha256 `89f10e74ff9dc41a02d30731bb836c3a7dc3edc0d6d7a4881b04a42f399e5ac7`. Esta ferramenta não publica, não altera a VPS e não grava a fila oficial.
 
 O estado fica em `~/.local/share/dramamuse-lane`. O comando fica em `~/.local/bin/dramamuse-lane`.
 
@@ -12,7 +12,7 @@ O mesmo comando instala o CPython 3.13.13 em `/opt/python` do rootfs com o `uv` 
 
 `preparar`, `doctor` e `run` pegam o lock `lane.lock` na raiz da lane, no host, antes de mudar disco ou abrir o sandbox. O lock `/tmp/dramamuse.lock` do wrapper continua só dentro do tmpfs e não vale entre dois processos do host. O segundo comando sai na hora com `LOCK_OCUPADO` e não chama o wrapper. `run` chama o doctor por dentro do mesmo lock.
 
-O pin tem de bater com a árvore git do commit `e31a4d8000c968082259e91361fe122909b1805c` antes de qualquer import. Entram modo, blob e symlink. O marcador `.pin-sha`, o ponto `.venv`, o `.env` vazio e `__pycache__` são extras conhecidos. Arquivo a mais, a menos ou com outro conteúdo é `PIN_DIVERGENTE`. `doctor` e `run` não reparam. `preparar` reexporta o archive e preserva `dados/out`.
+O pin tem de bater com a árvore git do commit `b3a1aeaf810edac1790985707bdb33f0c7a3a7fa` antes de qualquer import. Entram modo, blob e symlink. O marcador `.pin-sha`, o ponto `.venv`, e o `.env` vazio são extras conhecidos. Bytecode fora do commit é recusado. Arquivo a mais, a menos ou com outro conteúdo é `PIN_DIVERGENTE`. `doctor` e `run` não reparam. `preparar` reexporta o archive e preserva `dados/out`.
 
 Dentro do sandbox os caminhos são os da VPS. `/projetos/dramaMuse-prod` e o rootfs entram só leitura no run. `/projetos/dramaMuse-dados` entra leitura e escrita. A temporada é uma cópia privada, sem `.git`, montada só leitura. `/tmp` é tmpfs. `HOME` é um diretório privado.
 

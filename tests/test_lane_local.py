@@ -225,7 +225,7 @@ def test_bootstrap_monta_pin_somente_leitura_sem_editable(tmp_path):
 
 
 def test_pin_e_congelados_e11_a_e16(tmp_path):
-    assert lane.PIN_SHA == "e31a4d8000c968082259e91361fe122909b1805c"
+    assert lane.PIN_SHA == "b3a1aeaf810edac1790985707bdb33f0c7a3a7fa"
     for numero in range(11, 17):
         assert lane.congelado_no_pin(RAIZ_REPO, f"s01e{numero:02d}")
     assert not lane.congelado_no_pin(RAIZ_REPO, "s01e21")
@@ -420,7 +420,7 @@ def test_preparar_repetido_nao_apaga_out_nem_copia_rootfs(tmp_path, capsys):
     manifesto = json.loads(cfg.manifesto_path.read_text(encoding="utf-8"))
     assert manifesto["code_sha"] == cfg.pin_sha
     assert manifesto["code_sha"] != lane.PIN_SHA
-    assert lane.PIN_SHA == "e31a4d8000c968082259e91361fe122909b1805c"
+    assert lane.PIN_SHA == "b3a1aeaf810edac1790985707bdb33f0c7a3a7fa"
     assert manifesto["fase"] == "pronto"
     assert manifesto["initial_episode"] == "s01e21"
     assert SEGREDO not in json.dumps(manifesto)
