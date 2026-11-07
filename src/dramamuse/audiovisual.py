@@ -228,7 +228,10 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
 
 def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool,
                  altura: int, politica: PoliticaAV) -> dict:
-    visto = [t for palavra in palavras for t in _tokens(palavra["texto"])]
+    # Fold antes do tokenize: senao `|`/`!`/`$` caem no split e o mapa
+    # de confusiveis nunca dispara (Bugbot #142).
+    visto = [t for palavra in palavras
+             for t in _tokens(_fold_ocr(palavra["texto"]))]
     alvo = _tokens(esperado)
     inicio = None
     if alvo:
@@ -241,7 +244,7 @@ def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool
     indices = []
     pos = 0
     for i, palavra in enumerate(palavras):
-        fim = pos + len(_tokens(palavra["texto"]))
+        fim = pos + len(_tokens(_fold_ocr(palavra["texto"])))
         if presente and pos < inicio + len(alvo) and fim > inicio:
             indices.append(i)
         pos = fim

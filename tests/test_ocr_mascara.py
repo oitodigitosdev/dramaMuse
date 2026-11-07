@@ -71,6 +71,15 @@ def test_ocr_confusable_nao_aprova_texto_ausente():
     assert not medido["texto_presente"]
 
 
+def test_ocr_fold_antes_do_tokenize_nao_parte_barra():
+    """Bugbot #142: `|` virava split; fold antes junta `lob|somem` → lobisomem."""
+    palavras = [{"texto": t, "altura": 56, "linha": (1, 1, 1)}
+                for t in ("A", "lob|somem", "is")]
+    medido = av._medir_texto(
+        palavras, 19.675, "A lobisomem is", False, 1920, av.PoliticaAV())
+    assert medido["texto_presente"] and medido["legibilidade_geometrica"], medido
+
+
 def test_luz_carmim_nao_apaga_legenda_amarela(monkeypatch):
     """LED na cor da enfase cola um glifo em 'The'; a mascara amarela ainda le."""
     rnd = random.Random(3)
