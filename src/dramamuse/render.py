@@ -460,19 +460,77 @@ def _ancoras_do_roteiro(imagens: list[str], n_cenas: int) -> list[list[float]] |
     return ancoras
 
 
+def _ancoras_de_corte(ancoras: list[float] | None) -> list[float] | None:
+    """Duas ancoras crescentes em [0, 1). Qualquer outra forma desliga o corte."""
+    if not ancoras or len(ancoras) != 2:
+        return None
+    if any(isinstance(a, bool) or not isinstance(a, (int, float)) for a in ancoras):
+        return None
+    inicio, troca = float(ancoras[0]), float(ancoras[1])
+    if not (0.0 <= inicio < 1.0 and 0.0 < troca < 1.0 and troca > inicio):
+        return None
+    return [inicio, troca]
+
+
+def _faixa_de_tomadas(quadros: int) -> tuple[int, int] | None:
+    """Minimo e maximo de tomadas de 1,8-6 s que somam `quadros`, ou None."""
+    if quadros <= 0:
+        return None
+    kmin = math.ceil(quadros / TOMADA_MAX_FRAMES)
+    kmax = math.floor(quadros / TOMADA_MIN_FRAMES)
+    if kmin > kmax:
+        return None
+    return kmin, kmax
+
+
 def _partes_da_cena(frames: int, quantas: int, ancoras: list[float] | None,
-                    marcas_cena: list[dict] | None, dur_cena_s: float) -> list[int]:
-    """Frames das tomadas da cena: pelas ancoras quando elas fazem sentido."""
-    padrao = _distribuir(frames, quantas)
-    if not ancoras or len(ancoras) != quantas or quantas < 2:
+                    marcas_cena: list[dict] | None, dur_cena_s: float) -> list[tuple[int, int]]:
+    """(indice da imagem, frames) de cada tomada.
+
+    A segunda ancora e o corte. A primeira imagem vai do inicio da cena ate
+    esse corte, mesmo quando a ancora dela nao e zero. Cada lado vira tomadas
+    iguais da mesma imagem. Um lado abaixo de 1,8 s recusa, sem pedir frames
+    ao outro lado. Sem ancora valida, a cena alterna as duas imagens.
+    """
+    padrao = [(j % 2, fatia) for j, fatia in enumerate(_distribuir(frames, quantas))]
+    valores = _ancoras_de_corte(ancoras)
+    if valores is None or frames <= 0:
         return padrao
-    tomadas = [types.SimpleNamespace(ancora=a) for a in ancoras]
-    plano = _distribuir_ancoras(frames, tomadas, MIN_TOMADA_FRAMES,
-                                marcas_cena=marcas_cena, dur_cena_s=dur_cena_s)
-    if (len(plano) != quantas or min(plano) < MIN_TOMADA_FRAMES
-            or max(plano) > TOMADA_MAX_FRAMES):
-        return padrao  # ancora fora da faixa de 1,8-6 s: fica a divisao de sempre
-    return plano
+    corte = int(round(valores[1] * frames))
+    if not 0 < corte < frames:
+        return padrao
+    intervalos = [corte, frames - corte]
+    faixas: list[list[int]] = []
+    for quadros in intervalos:
+        faixa = _faixa_de_tomadas(quadros)
+        if faixa is None:
+            raise ValueError(
+                f"ancora {valores[1]:.2f} deixa {quadros / FPS:.2f}s, "
+                f"abaixo de {TOMADA_MIN_FRAMES / FPS:g}s")
+        kmin, kmax = faixa
+        faixas.append([quadros, kmin, kmax, kmin])
+    cabe_numa_tomada = all(
+        TOMADA_MIN_FRAMES <= quadros <= TOMADA_MAX_FRAMES for quadros in intervalos)
+    if cabe_numa_tomada and quantas == len(valores):
+        tomadas = [types.SimpleNamespace(ancora=a) for a in valores]
+        plano = _distribuir_ancoras(frames, tomadas, MIN_TOMADA_FRAMES,
+                                    marcas_cena=marcas_cena, dur_cena_s=dur_cena_s)
+        if (len(plano) == quantas and min(plano) >= MIN_TOMADA_FRAMES
+                and max(plano) <= TOMADA_MAX_FRAMES
+                and all(abs(fatia - bruto) <= ANCORA_RAIO_FRAMES
+                        for fatia, bruto in zip(plano, intervalos))):
+            return [(indice, fatia) for indice, fatia in enumerate(plano)]
+    alvo = max(quantas, sum(faixa[3] for faixa in faixas))
+    alvo = min(alvo, sum(faixa[2] for faixa in faixas))
+    while sum(faixa[3] for faixa in faixas) < alvo:
+        indice = max((i for i, faixa in enumerate(faixas) if faixa[3] < faixa[2]),
+                     key=lambda i: faixas[i][0] / (faixas[i][3] + 0.5))
+        faixas[indice][3] += 1
+    partes: list[tuple[int, int]] = []
+    for imagem, faixa in enumerate(faixas):
+        for fatia in _distribuir(faixa[0], faixa[3]):
+            partes.append((imagem, fatia))
+    return partes
 
 
 def camera_da_cena(cena: dict, *, gancho: bool = False, final: bool = False) -> str:
@@ -503,10 +561,12 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      semente: int = 0, *,
                      cenas: list[dict] | None = None,
                      tomadas_teto: int = 22) -> list[dict]:
-    """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena,
-    alternadas; a mesma imagem so volta com outro movimento e nenhum movimento se
-    repete em seguida. Duracao em frames exatos de 30 fps, para a soma das tomadas
-    bater com a duracao do video (checagem do `--verificar`).
+    """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
+    Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
+    roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com outro
+    movimento e nenhum movimento se repete em seguida. Duracao em frames exatos
+    de 30 fps, para a soma das tomadas bater com a duracao do video (checagem
+    do `--verificar`).
 
     `imagens` em pares por cena; `ancoras` (opcional) traz, por cena, a ancora de
     cada imagem — o corte cai onde o roteiro pos o plano (OIT-74). Sem `ancoras`,
@@ -529,13 +589,17 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     n = _n_tomadas(duracoes, total, teto=tomadas_teto)
     if ancoras is None:
         ancoras = _ancoras_do_roteiro(imagens, len(duracoes))
-    partes: list[list[int]] = []
+    partes: list[list[tuple[int, int]]] = []
     for i, fi in enumerate(_distribuir(frames_total, len(duracoes),
                                        pesos=[float(d) for d in duracoes])):
         marcas = legenda_cenas[i] if legenda_cenas and i < len(legenda_cenas) else None
         da_cena = ancoras[i] if ancoras is not None and i < len(ancoras) else None
-        p = _partes_da_cena(fi, n[i], da_cena, marcas, float(duracoes[i]))
-        if p and (min(p) < TOMADA_MIN_FRAMES or max(p) > TOMADA_MAX_FRAMES):
+        try:
+            p = _partes_da_cena(fi, n[i], da_cena, marcas, float(duracoes[i]))
+        except ValueError as erro:
+            raise ValueError(f"cena {i + 1}: {erro}") from erro
+        quadros = [fatia for _imagem, fatia in p]
+        if quadros and (min(quadros) < TOMADA_MIN_FRAMES or max(quadros) > TOMADA_MAX_FRAMES):
             raise ValueError(
                 f"cena {i + 1}: {duracoes[i]:.2f}s nao divide em {n[i]} tomada(s) de "
                 f"{TOMADA_MIN_FRAMES / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
@@ -547,8 +611,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     rot = int(semente) % len(MOVIMENTOS)
     for i, partes_cena in enumerate(partes):
         nomes = [os.path.basename(imagens[2 * i]), os.path.basename(imagens[2 * i + 1])]
-        for j, frames in enumerate(partes_cena):
-            nome = nomes[j % 2]
+        for j, (imagem_i, frames) in enumerate(partes_cena):
+            nome = nomes[imagem_i]
             for k in range(len(MOVIMENTOS)):
                 cand = MOVIMENTOS[(rot + k) % len(MOVIMENTOS)]
                 if cand != ultimo and (nome, cand) not in usados:

@@ -245,8 +245,10 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     cenas = [
         {"fala": " ".join(["night"] * 20),
          "prompt_imagem": f"scene {i}",
-         "imagens": [{"descricao": f"scene {i} a", "ancora": 0.1},
-                     {"descricao": f"scene {i} b", "ancora": 0.9}],
+         # 0,5 cabe em tomadas de 1,8-6 s. 0,9 numa cena de 13 s deixa 1,3 s
+         # e o planejador recusa, em vez de ignorar o corte.
+         "imagens": [{"descricao": f"scene {i} a", "ancora": 0.0},
+                     {"descricao": f"scene {i} b", "ancora": 0.5}],
          "estilo_voz": "nervous"}
         for i in range(6)
     ]
