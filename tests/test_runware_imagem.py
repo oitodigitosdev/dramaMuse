@@ -1,5 +1,6 @@
 """Contrato Runware e fallbacks: somente respostas HTTP locais."""
 import io
+import json
 import traceback
 from uuid import UUID
 
@@ -184,3 +185,57 @@ def test_sem_runware_preserva_minimax(monkeypatch, tmp_path, chave):
 def test_dry_run_nao_chama_runware(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     assert minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"), dry_run=True) == "placeholder"
+
+
+def resposta_bytes(conteudo: bytes, status: int):
+    """Response real: json() le o corpo, sem override do metodo."""
+    http = requests.Response()
+    http.status_code = status
+    http.reason = "Bad Request"
+    http.url = "https://fixture.invalid/v1"
+    http.encoding = "utf-8"
+    http._content = conteudo
+    return http
+
+
+def test_http_400_json_preserva_diagnostico_e_redige_mensagem(monkeypatch, tmp_path):
+    segredo = "runware-credencial-ficticia"
+    monkeypatch.setenv("RUNWARE_API_KEY", segredo)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    corpo = {"errors": [{
+        "code": "invalidProviderContent",
+        "message": f"prompt recusado {segredo}",
+        "taskUUID": "11111111-1111-4111-8111-111111111111",
+        "parameter": "positivePrompt",
+        "documentation": "NAO_INCLUIR_CAMPO_EXTRA",
+        "taskType": "imageInference",
+    }]}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta_bytes(json.dumps(corpo).encode(), 400))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
+    texto = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    assert "400" in texto
+    assert "invalidProviderContent" in texto
+    assert "11111111-1111-4111-8111-111111111111" in texto
+    assert "positivePrompt" in texto
+    assert segredo not in texto
+    assert "***" in texto
+    assert "NAO_INCLUIR_CAMPO_EXTRA" not in texto
+    assert "imageInference" not in texto
+
+
+@pytest.mark.parametrize("conteudo,marca", [
+    (b"corpo-cru-nao-json", "JSON invalido"),
+    (json.dumps({"error": "NAO_INCLUIR_CORPO"}).encode(), "sem errors"),
+])
+def test_http_400_sem_diagnostico_nao_despeja_corpo(monkeypatch, tmp_path, conteudo, marca):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta_bytes(conteudo, 400))
+    with pytest.raises(RuntimeError) as erro:
+        minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
+    texto = str(erro.value)
+    assert "400" in texto
+    assert marca in texto
+    assert b"corpo-cru-nao-json".decode() not in texto
+    assert "NAO_INCLUIR_CORPO" not in texto
