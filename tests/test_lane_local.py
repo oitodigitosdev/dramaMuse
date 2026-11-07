@@ -821,7 +821,7 @@ def _saida_tts(falas, durs):
     marcas = []
     sentencas = []
     cursor = 0.0
-    for fala, dur in zip(falas, durs):
+    for fala, dur in zip(falas, durs, strict=True):
         palavras = fala.split()
         passo = dur / len(palavras)
         bloco = []
@@ -1364,6 +1364,15 @@ def test_insumos_python_do_rootfs_com_link_absoluto(tmp_path, monkeypatch):
     esperado = {"falas": ["a"], "estilos": None, "vozes": None, "perfil": "en_folclore"}
     monkeypatch.setattr(lane.subprocess, "run", lambda *a, **k: _proc(0, json.dumps(esperado)))
     assert lane._insumos_sandbox(cfg, {"cenas": []}, "tema") == esperado
+
+
+def test_import_falho_do_pin_nao_deixa_modulo_parcial(tmp_path):
+    pin = tmp_path / "pin"
+    _escrever(pin / "src/dramamuse/__init__.py", "")
+    _escrever(pin / "src/dramamuse/pipeline.py", "raise ModuleNotFoundError('dependencia de teste ausente')\n")
+    for _ in range(2):
+        with pytest.raises(ModuleNotFoundError, match="dependencia de teste ausente"):
+            lane.carregar_pin_modulo(pin, "pipeline")
 
 
 def test_sentenca_recusa_palavra_fora_do_audio():
