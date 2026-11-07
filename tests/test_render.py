@@ -255,19 +255,147 @@ def test_planejar_tomadas_sem_ancoras_mantem_o_plano_de_sempre(tmp_path):
     assert render.planejar_tomadas([8.0] * 7, imagens) == tomadas  # determinista
 
 
-def test_planejar_tomadas_nao_usa_ancora_que_estoura_os_6s(tmp_path):
-    # cena de 8 s com ancora em 0,95: o 2o plano teria 0,4 s; a divisao equilibrada
-    # (4/4) volta a valer e o contrato de 1,8-6 s continua respeitado.
+def test_planejar_tomadas_recusa_ancora_que_nao_cabe_em_1_8s(tmp_path):
+    # 8 s com a 2a imagem em 0,95 deixa 0,4 s. Mover o corte para 1,8 s trocaria
+    # a fala pedida. O plano recusa, em vez de cair na alternancia.
     imagens = _imagens(tmp_path, 7)
-    _roteiro(tmp_path, [[0.0, 0.95]] * 7)
-    tomadas = render.planejar_tomadas([8.0] * 7, imagens)
+    ancoras = [[0.0, 0.95]] * 7
+    with pytest.raises(ValueError, match="abaixo de 1.8"):
+        render.planejar_tomadas([8.0] * 7, imagens, ancoras=ancoras)
+
+
+# Duracoes de manifesto.json e ancoras de roteiro.json do S01E21 gravado.
+# Copiadas aqui: o teste nao le o episodio e nao chama geracao.
+DURACOES_E21 = [18.82, 15.89, 12.571, 12.064, 11.645, 12.717, 22.238, 11.633]
+ANCORAS_E21 = [
+    [0.0, 0.58],
+    [0.04, 0.56],
+    [0.03, 0.52],
+    [0.0, 0.53],
+    [0.03, 0.57],
+    [0.02, 0.56],
+    [0.01, 0.56],
+    [0.02, 0.55],
+]
+
+
+def _troca_de_imagem(shots):
+    """Instante, na cena, em que a imagem deixa de ser a primeira."""
+    t = 0.0
+    primeira = shots[0]["imagem"]
+    for shot in shots:
+        if shot["imagem"] != primeira:
+            return t, primeira
+        t += shot["duracao_s"]
+    return None, primeira
+
+
+def test_planejar_tomadas_do_e21_segura_cada_imagem_ate_a_ancora(tmp_path):
+    from dramamuse.contrato import EN_FOLCLORE
+
+    imagens = _imagens(tmp_path, 8)
+    tomadas = render.planejar_tomadas(
+        DURACOES_E21, imagens, ancoras=ANCORAS_E21,
+        tomadas_teto=EN_FOLCLORE.tomadas[1])
     por_cena = {}
-    for t in tomadas:
-        por_cena.setdefault(t["cena"], []).append(t)
-    assert all(abs(sum(s["duracao_s"] for s in shots) - 8.0) <= 0.02
-               for shots in por_cena.values())
-    assert all(render.TOMADA_MIN_FRAMES / render.FPS <= s["duracao_s"] <= 6.0
-               for shots in por_cena.values() for s in shots)
+    for tomada in tomadas:
+        por_cena.setdefault(tomada["cena"], []).append(tomada)
+    assert set(por_cena) == set(range(1, 9))
+    for indice, duracao in enumerate(DURACOES_E21):
+        shots = por_cena[indice + 1]
+        corte = ANCORAS_E21[indice][1] * duracao
+        troca, primeira = _troca_de_imagem(shots)
+        assert troca is not None, shots
+        assert abs(troca - corte) <= 1 / render.FPS, (indice + 1, troca, corte, shots)
+        t = 0.0
+        for shot in shots:
+            if t + shot["duracao_s"] <= troca + 1e-6:
+                assert shot["imagem"] == primeira
+            else:
+                assert shot["imagem"] != primeira
+            t += shot["duracao_s"]
+        assert abs(sum(s["duracao_s"] for s in shots) - duracao) <= 1 / render.FPS
+    durs = [t["duracao_s"] for t in tomadas]
+    assert all(1.8 <= d <= 6.0 for d in durs), (min(durs), max(durs))
+    total_frames = round(sum(DURACOES_E21) * render.FPS)
+    assert abs(sum(durs) - total_frames / render.FPS) < 0.02
+    assert sum(durs) / len(durs) <= 4.5
+    movs = [t["movimento"] for t in tomadas]
+    assert len(set(movs)) >= 4
+    assert all(a != b for a, b in zip(movs, movs[1:], strict=False))
+    assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas)
+    assert EN_FOLCLORE.tomadas[0] <= len(tomadas) <= EN_FOLCLORE.tomadas[1]
+
+
+def test_planejar_tomadas_parte_o_intervalo_logo_acima_de_6s(tmp_path):
+    # 6 cenas de 10 s = 300 frames. A 2a imagem em 181/300 pede 181 frames
+    # (6,033 s): um frame alem do teto. As duas tomadas da 1a imagem somam
+    # esse corte; a 2a imagem so comeca ali.
+    imagens = _imagens(tmp_path, 6)
+    ancora = 181 / 300
+    tomadas = render.planejar_tomadas([10.0] * 6, imagens,
+                                      ancoras=[[0.0, ancora]] * 6)
+    por_cena = {}
+    for tomada in tomadas:
+        por_cena.setdefault(tomada["cena"], []).append(tomada)
+    for shots in por_cena.values():
+        troca, primeira = _troca_de_imagem(shots)
+        assert troca is not None
+        assert abs(troca - 181 / render.FPS) <= 1 / render.FPS
+        da_primeira = [s for s in shots if s["imagem"] == primeira]
+        assert len(da_primeira) >= 2
+        assert all(1.8 <= s["duracao_s"] <= 6.0 for s in shots)
+        assert abs(sum(s["duracao_s"] for s in da_primeira) - troca) <= 1e-6
+
+
+def test_planejar_tomadas_intervalo_de_6s_exatos_troca_no_corte(tmp_path):
+    # 180 frames = 6,0 s. A 1a imagem pode virar duas tomadas mais curtas por
+    # causa do ritmo, mas a troca de imagem continua no corte.
+    imagens = _imagens(tmp_path, 6)
+    tomadas = render.planejar_tomadas([10.0] * 6, imagens,
+                                      ancoras=[[0.0, 0.6]] * 6)
+    por_cena = {}
+    for tomada in tomadas:
+        por_cena.setdefault(tomada["cena"], []).append(tomada)
+    for shots in por_cena.values():
+        troca, primeira = _troca_de_imagem(shots)
+        assert troca is not None
+        assert abs(troca - 6.0) <= 1 / render.FPS
+        t = 0.0
+        for shot in shots:
+            if t + 1e-6 < troca:
+                assert shot["imagem"] == primeira
+            if t >= troca - 1e-6:
+                assert shot["imagem"] != primeira
+            t += shot["duracao_s"]
+        assert all(1.8 <= s["duracao_s"] <= 6.0 for s in shots)
+
+
+def test_planejar_tomadas_aceita_intervalo_de_1_8s_exatos(tmp_path):
+    # 54 frames = 1,8 s na 2a imagem. O corte fica, e a tomada existe.
+    imagens = _imagens(tmp_path, 6)
+    ancora = (300 - 54) / 300
+    tomadas = render.planejar_tomadas([10.0] * 6, imagens,
+                                      ancoras=[[0.0, ancora]] * 6)
+    por_cena = {}
+    for tomada in tomadas:
+        por_cena.setdefault(tomada["cena"], []).append(tomada)
+    for shots in por_cena.values():
+        troca, primeira = _troca_de_imagem(shots)
+        assert abs(troca - (10.0 - 1.8)) <= 1 / render.FPS
+        ultima = shots[-1]
+        assert ultima["imagem"] != primeira
+        assert abs(ultima["duracao_s"] - 1.8) <= 1 / render.FPS
+        assert all(1.8 <= s["duracao_s"] <= 6.0 for s in shots)
+
+
+def test_planejar_tomadas_recusa_intervalo_um_frame_abaixo_de_1_8s(tmp_path):
+    # 53 frames na 2a imagem. Completar 1,8 s roubaria um frame da 1a imagem.
+    imagens = _imagens(tmp_path, 6)
+    ancora = (300 - 53) / 300
+    with pytest.raises(ValueError, match="abaixo de 1.8"):
+        render.planejar_tomadas([10.0] * 6, imagens,
+                                ancoras=[[0.0, ancora]] * 6)
 
 
 def test_planejar_tomadas_do_episodio_longo_respeita_o_contrato_v24(tmp_path):
