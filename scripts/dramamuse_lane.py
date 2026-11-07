@@ -1589,9 +1589,27 @@ def _journals(pasta: Path) -> tuple[str, ...]:
 def _avaliar_pasta(cfg: Config, pasta: Path, episodio: str) -> dict:
     if not pin_integro(cfg):
         raise ErroLane("PIN_DIVERGENTE", 1)
-    return _sem_bytecode(
-        lambda: carregar_pin_modulo(cfg.pin, "temporada").avaliar_saida(str(pasta), episodio)
-    )
+    try:
+        return _sem_bytecode(
+            lambda: carregar_pin_modulo(cfg.pin, "temporada").avaliar_saida(str(pasta), episodio)
+        )
+    except (ModuleNotFoundError, ImportError):
+        relativo = pasta.resolve().relative_to(cfg.dados.resolve())
+        script = (
+            "import json,sys; from dramamuse.temporada import avaliar_saida; "
+            "json.dump(avaliar_saida(sys.argv[1],sys.argv[2]),sys.stdout)"
+        )
+        argv = argv_sandbox(cfg, [APP_CANON + "/.venv/bin/python", "-c", script,
+                                  str(Path(DADOS_CANON) / relativo), episodio])
+        argv.insert(argv.index("bwrap") + 1, "--unshare-net")
+        proc = executar(argv, timeout=180)
+        try:
+            rel = json.loads(proc.stdout) if proc.returncode == 0 else None
+        except json.JSONDecodeError:
+            rel = None
+        if not isinstance(rel, dict):
+            raise ErroLane("AVALIACAO_PIN_FALHOU", 1) from None
+        return rel
 
 
 def fechar_run(
