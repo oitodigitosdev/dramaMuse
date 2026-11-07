@@ -192,3 +192,23 @@ def test_cue_de_45ms_ganha_duracao_legivel_no_grid_do_ass(tmp_path):
     assert ",0:01:42.76,0:01:42.96," in dl[0]  # 0,20 s, dentro do vao ate 1:43,17
     assert ",0:01:43.17,0:01:44.65," in dl[1]
     assert "00:01:42,760 --> 00:01:42,960" in open(srt, encoding="utf-8").read()
+
+
+def test_karaoke_nao_adia_proxima_palavra_durante_pausa(tmp_path):
+    """E21 local: 22 destaques adiantados >150 ms (max 836). \\kf so com end-start
+    descarta a pausa; o amarelo pula no fim da fala anterior."""
+    import re
+
+    palavras = [
+        {"word": "Wait", "start_ms": 0, "end_ms": 300},
+        {"word": "here", "start_ms": 800, "end_ms": 1100},
+    ]
+    frases = [{"inicio": 0.0, "fim": 1.1, "palavras": palavras, "linhas": [palavras]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "pausa.ass"))
+    linha = [l for l in open(ass, encoding="utf-8") if l.startswith("Dialogue:")][0]
+    kfs = [int(x) for x in re.findall(r"\\kf(\d+)", linha)]
+    assert len(kfs) == 2
+    inicio_segunda_ms = kfs[0] * 10
+    assert abs(inicio_segunda_ms - 800) <= 10, (
+        f"destaque de 'here' comeca em {inicio_segunda_ms} ms; audio em 800 ms"
+    )

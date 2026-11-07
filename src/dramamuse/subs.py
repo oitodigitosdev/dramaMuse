@@ -257,6 +257,20 @@ def eh_palavra_enfase(palavra: str) -> bool:
     return token.casefold() in _PALAVRAS_ENFASE
 
 
+def _duracao_kf_cs(atual: dict, seguinte: dict | None, fim_evento_ms: float) -> int:
+    """Centesimos do \\kf ate a proxima marca ou o fim do evento.
+
+    Inclui a pausa entre palavras. Sem a pausa o amarelo pula no fim da fala
+    anterior e o destaque fica adiantado no silencio (E21: ate 836 ms).
+    """
+    inicio = float(atual["start_ms"])
+    if seguinte is not None:
+        fim = float(seguinte["start_ms"])
+    else:
+        fim = max(float(atual["end_ms"]), fim_evento_ms)
+    return max(1, int((fim - inicio) / 10))
+
+
 def _ass_evento(f: dict) -> str:
     """Linha Dialogue de um evento: karaoke, pop-in e no maximo uma enfase.
 
@@ -266,11 +280,13 @@ def _ass_evento(f: dict) -> str:
     """
     palavras = [p for linha in f["linhas"] for p in linha]
     enfase = next((i for i, p in enumerate(palavras) if eh_palavra_enfase(p["word"])), None)
+    fim_evento_ms = float(f["fim"]) * 1000.0
     linhas, i = [], 0
     for linha in f["linhas"]:
         partes = []
         for p in linha:
-            marcas = [r"\kf%d" % max(1, int((p["end_ms"] - p["start_ms"]) / 10))]
+            seguinte = palavras[i + 1] if i + 1 < len(palavras) else None
+            marcas = [r"\kf%d" % _duracao_kf_cs(p, seguinte, fim_evento_ms)]
             if i == 0:
                 marcas.append(TAG_POP_SCALE)
             if i == enfase:
