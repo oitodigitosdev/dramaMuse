@@ -498,7 +498,11 @@ def carregar_pin_modulo(pin: Path, nome: str):
             modulo_pacote = importlib.util.module_from_spec(spec_pacote)
             modulo_pacote.__path__ = [str(base)]
             sys.modules[pacote] = modulo_pacote
-            spec_pacote.loader.exec_module(modulo_pacote)
+            try:
+                spec_pacote.loader.exec_module(modulo_pacote)
+            except BaseException:
+                sys.modules.pop(pacote, None)
+                raise
         qualificado = f"{pacote}.{nome}"
         if qualificado in sys.modules:
             return sys.modules[qualificado]
@@ -510,7 +514,11 @@ def carregar_pin_modulo(pin: Path, nome: str):
         modulo = importlib.util.module_from_spec(spec)
         modulo.__package__ = pacote
         sys.modules[qualificado] = modulo
-        spec.loader.exec_module(modulo)
+        try:
+            spec.loader.exec_module(modulo)
+        except BaseException:
+            sys.modules.pop(qualificado, None)
+            raise
         return modulo
 
     return _sem_bytecode(carregar)
@@ -1701,6 +1709,8 @@ def _run(cfg: Config, *, executar_cmd=executar) -> int:
     (cfg.provas / "run.stdout").write_text(filtrar_texto(job.stdout), encoding="utf-8")
     (cfg.provas / "run.stderr").write_text(filtrar_texto(job.stderr), encoding="utf-8")
     leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), (), ())
+    rc_final = job.returncode
+    saida_final = job.stdout or ""
     if prova is not None and job.returncode == 0:
         slug = _slug_episodio(cfg, episodio)
         pasta = _episodio_unico(cfg.dados, slug)
@@ -1710,25 +1720,20 @@ def _run(cfg: Config, *, executar_cmd=executar) -> int:
         if _anotar_manifesto_episodio(cfg, pasta, resumo):
             ver = _reverificar_offline(cfg, slug, executar_cmd)
             if ver.returncode != 0:
-                print("VERIFICACAO_APOS_ADOCAO")
-                print("JOB_REAL nao")
-                return 1
-        budget_depois = _ler_budget(_budget_path(cfg.dados, slug))
-        _gravar_json_atomico(_provas_adocao(cfg) / "gemini-depois.json", budget_depois)
-        if budget_antes is None or _budget_mudou_gemini(budget_antes, budget_depois):
-            print("VOZ_ADOTADA_GASTO_GEMINI")
-            print("JOB_REAL nao")
-            return 1
-    recibo = fechar_run(
-        cfg, episodio, job.returncode, job.stdout or "", pubs_antes, leitura,
-    )
+                rc_final = 1
+                saida_final += "\nVERIFICACAO_APOS_ADOCAO\n"
+    gasto_gemini = False
     if prova is not None:
-        recibo = _fechar_com_voz(
-            recibo, prova, gasto=_budget_mudou_gemini(
-                budget_antes or {},
-                _ler_budget(_budget_path(cfg.dados, _slug_episodio(cfg, episodio))),
-            ) if job.returncode == 0 else False,
-        )
+        budget_depois = _ler_budget(_budget_path(cfg.dados, _slug_episodio(cfg, episodio)))
+        _gravar_json_atomico(_provas_adocao(cfg) / "gemini-depois.json", budget_depois)
+        gasto_gemini = budget_antes is None or _budget_mudou_gemini(budget_antes, budget_depois)
+    recibo = fechar_run(
+        cfg, episodio, rc_final, saida_final, pubs_antes, leitura,
+    )
+    if rc_final != job.returncode:
+        recibo = replace(recibo, linhas=recibo.linhas + ("VERIFICACAO_APOS_ADOCAO",))
+    if prova is not None:
+        recibo = _fechar_com_voz(recibo, prova, gasto=gasto_gemini)
     gravar_recibo(cfg, recibo)
     _imprimir_recibo(recibo)
     if job.returncode != 0:
@@ -1949,6 +1954,7 @@ def _ler_budget(path: Path) -> dict:
     reservas = bruto.get("reservas")
     if (bruto.get("schema") != 1 or not isinstance(bruto.get("run_id"), str)
             or type(bruto.get("limite")) is not int or bruto.get("limite") <= 0
+            or type(bruto.get("concluido")) is not bool
             or not isinstance(reservas, dict)
             or any(type(n) is not int or n < 0 for n in reservas.values())):
         raise ErroLane("ORCAMENTO", 1)
@@ -2104,7 +2110,7 @@ def _validar_sentencas(sentencas, falas: list[str], duracao_s: float) -> None:
     if not isinstance(sentencas, list) or len(sentencas) != len(falas):
         raise ErroLane("MARCA_INVALIDA", 1)
     anterior = -1.0
-    for sentenca, fala in zip(sentencas, falas):
+    for sentenca, fala in zip(sentencas, falas, strict=True):
         if not isinstance(sentenca, dict):
             raise ErroLane("MARCA_INVALIDA", 1)
         if not _finito(sentenca.get("inicio")) or not _finito(sentenca.get("fim")):
@@ -2117,11 +2123,15 @@ def _validar_sentencas(sentencas, falas: list[str], duracao_s: float) -> None:
         palavras = sentenca.get("palavras")
         if not isinstance(palavras, list):
             raise ErroLane("MARCA_INVALIDA", 1)
+        _validar_marcas(palavras, [fala], duracao_s)
         textos = []
         for palavra in palavras:
             if not isinstance(palavra, dict):
                 raise ErroLane("MARCA_INVALIDA", 1)
             textos.append(_palavras_marca(palavra))
+            if (palavra["start_ms"] / 1000 < sentenca["inicio"] - TOLERANCIA_MP3_S
+                    or palavra["end_ms"] / 1000 > sentenca["fim"] + TOLERANCIA_MP3_S):
+                raise ErroLane("MARCA_INVALIDA", 1)
         if textos != fala.split():
             raise ErroLane("MARCA_INVALIDA", 1)
 
@@ -2190,7 +2200,16 @@ def _insumos_efetivos(cfg: Config, roteiro: dict, tema: str) -> dict:
 
 
 def _insumos_sandbox(cfg: Config, roteiro: dict, tema: str) -> dict:
-    if not (cfg.venv / "bin" / "python").is_file():
+    python = cfg.venv / "bin" / "python"
+    disponivel = python.is_file()
+    if python.is_symlink():
+        alvo = Path(os.readlink(python))
+        disponivel = (
+            alvo.is_absolute() and ".." not in alvo.parts
+            and alvo.is_relative_to("/opt/python")
+            and (cfg.rootfs / str(alvo).lstrip("/")).is_file()
+        )
+    if not disponivel:
         raise ErroLane("PIN_SEM_MODULO", 1)
     script = (
         "import json, os, sys\n"
@@ -2248,6 +2267,8 @@ def _validar_saida_tts(cfg: Config, pasta: Path, saida: dict, falas: list[str]) 
             raise ErroLane("DURACAO_FORA", 1)
     _validar_marcas(saida.get("marcas"), falas, medidos["narracao.mp3"]["duracao_s"])
     _validar_sentencas(saida.get("sentencas"), falas, medidos["narracao.mp3"]["duracao_s"])
+    if [p for s in saida["sentencas"] for p in s["palavras"]] != saida["marcas"]:
+        raise ErroLane("MARCA_INVALIDA", 1)
     return medidos
 
 
@@ -2724,13 +2745,32 @@ def _locks_raizes(raizes: list[Path]):
 def _recusa_adocao(cfg: Config, episodio: str) -> str | None:
     ponteiro = _ler_json(_caminho_intencao(cfg))
     if ponteiro is None:
+        caminho = _caminho_intencao(cfg)
+        pasta = cfg.dados / "out" / _slug_episodio(cfg, episodio)
+        rec = _ler_json(pasta / "recuperacao.json") or {}
+        saida = (rec.get("saidas") or {}).get("tts") or {}
+        if (caminho.exists() or caminho.is_symlink()
+                or any(_provas_adocao(cfg).glob("*.json"))
+                or (isinstance(saida, dict) and "adocao_voz" in saida)):
+            return "ADOCAO_CORROMPIDA"
         return None
     if ponteiro.get("estado") == "preparada":
         return "ADOCAO_INCOMPLETA"
     if ponteiro.get("estado") != "aplicada" or ponteiro.get("episodio") != episodio:
         return "ADOCAO_CORROMPIDA"
-    prova = _ler_json(Path(str(ponteiro.get("prova") or "")))
-    if prova is None or prova.get("operation_id") != ponteiro.get("operation_id"):
+    operation_id = ponteiro.get("operation_id")
+    if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{64}", operation_id):
+        return "ADOCAO_CORROMPIDA"
+    caminho_prova = _provas_adocao(cfg) / f"{operation_id}.json"
+    if (ponteiro.get("schema") != ADOCAO_SCHEMA or ponteiro.get("policy") != ADOCAO_POLICY
+            or ponteiro.get("prova") != str(caminho_prova)
+            or _diretorio_estado(cfg).is_symlink() or _provas_adocao(cfg).is_symlink()):
+        return "ADOCAO_CORROMPIDA"
+    prova = _ler_json(caminho_prova)
+    if (prova is None or prova.get("operation_id") != operation_id
+            or prova.get("schema") != ADOCAO_SCHEMA or prova.get("policy") != ADOCAO_POLICY
+            or prova.get("estado") != "aplicada"
+            or (prova.get("resumo") or {}).get("operation_id") != operation_id):
         return "ADOCAO_CORROMPIDA"
     try:
         slug = _slug_episodio(cfg, episodio)
@@ -2739,6 +2779,22 @@ def _recusa_adocao(cfg: Config, episodio: str) -> str | None:
         roteiro = _ler_json(pasta / "roteiro.json")
         if rec is None or roteiro is None or rec.get("esgotada") is not None:
             return "ADOCAO_CORROMPIDA"
+        if "tts" not in (rec.get("concluidas") or []):
+            return "ADOCAO_CORROMPIDA"
+        budget = _ler_budget(_budget_path(cfg.dados, slug))
+        anterior = (prova.get("journals_antes") or {}).get("budget") or {}
+        reservas = budget["reservas"]
+        anteriores = anterior.get("reservas") or {}
+        if (budget["run_id"] != anterior.get("run_id")
+                or budget["limite"] != anterior.get("limite")
+                or any(reservas.get(k, 0) < n for k, n in anteriores.items())
+                or reservas.get("tts_gemini", 0) != anteriores.get("tts_gemini", 0)
+                or sum(reservas.values()) > budget["limite"]):
+            return "ADOCAO_ORCAMENTO"
+        if budget["concluido"]:
+            rel = _avaliar_pasta(cfg, pasta, episodio)
+            if not rel.get("terminou") or rel.get("id") != episodio or rel.get("publicou"):
+                return "ADOCAO_ORCAMENTO"
         efetivo = _insumos_efetivos(cfg, roteiro, f"{episodio} season outline")
         hash_tts = _fingerprint([
             efetivo["falas"], efetivo["estilos"], efetivo["vozes"], None, PERFIL_LANE, False,
@@ -2772,7 +2828,7 @@ def _adocao_aplicada(cfg: Config) -> dict | None:
     ponteiro = _ler_json(_caminho_intencao(cfg))
     if not ponteiro or ponteiro.get("estado") != "aplicada":
         return None
-    prova = _ler_json(Path(str(ponteiro.get("prova") or "")))
+    prova = _ler_json(_provas_adocao(cfg) / f"{ponteiro['operation_id']}.json")
     return prova
 
 
@@ -2809,7 +2865,7 @@ def _budget_mudou_gemini(antes: dict, depois: dict) -> bool:
     gemini_antes = int((antes.get("reservas") or {}).get("tts_gemini") or 0)
     gemini_depois = int((depois.get("reservas") or {}).get("tts_gemini") or 0)
     return (
-        gemini_depois > gemini_antes
+        gemini_depois != gemini_antes
         or depois.get("run_id") != antes.get("run_id")
         or depois.get("limite") != antes.get("limite")
     )
