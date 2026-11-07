@@ -89,7 +89,7 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
         if not isinstance(item, dict):
             continue
         campos = []
-        for nome in ("code", "message", "taskUUID", "parameter"):
+        for nome in ("taskUUID", "code", "parameter", "message"):
             valor = item.get(nome)
             if isinstance(valor, str) and valor.strip():
                 campos.append(f"{nome}={' '.join(redigir(valor).split())[:160]}")
@@ -118,7 +118,8 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         verificar_http(resposta)
     except requests.HTTPError as erro:
         raise requests.HTTPError(
-            f"{erro} | {_diagnostico_runware(resposta)}", response=resposta) from None
+            f"{erro} | modelo={redigir(model)} | {_diagnostico_runware(resposta)}",
+            response=resposta) from None
     corpo = resposta.json()
     try:
         url = corpo["data"][0]["imageURL"]
