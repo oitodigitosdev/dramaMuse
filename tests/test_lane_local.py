@@ -1383,6 +1383,27 @@ def test_snapshot_dos_juizes_usa_a_temporada_montada(tmp_path):
     assert argv[indice + 1] == lane.TEMPORADA_CANON
 
 
+@pytest.mark.parametrize("aprovado", [True, False])
+def test_status_distingue_episodio_aprovado_de_nova_geracao(tmp_path, monkeypatch, capsys, aprovado):
+    cfg = _cfg(tmp_path)
+    _escrever(cfg.provas / "estrutura.stdout", "TEM_CHAVE_ROTEIRO=1\n")
+    _escrever(cfg.env_file, "\n".join(l for l in ENV_GATE.splitlines() if not l.startswith("COMMANDCODE_API_KEY=")), 0o600)
+    pasta = cfg.dados / "out" / "s01e21-season-outline"
+    pasta.mkdir(parents=True)
+    _escrever(cfg.recibo_path, json.dumps({"modo": "ja_gerado", "rc": 0, "linhas": []}))
+    _escrever(cfg.raiz / "recibo-real.json", json.dumps({
+        "estado": "ja_gerado", "rc": 0, "real": True, "video": str(pasta / "short.mp4"),
+        "verificacao": "aprovado", "voz_reaproveitada": True,
+    }))
+    monkeypatch.setattr(lane, "ler_disco", lambda *a: lane.Disco(initial_episode="s01e21"))
+    monkeypatch.setattr(lane, "_avaliar_pasta", lambda *a: {"terminou": aprovado, "publicou": False, "id": "s01e21"})
+    assert lane.status(cfg) == 0
+    saida = capsys.readouterr().out
+    assert "PENDENTE ROTEIRO" not in saida
+    assert "JOB_REAL nao" in saida
+    assert ("EPISODIO_APROVADO sim" if aprovado else "EPISODIO_APROVADO nao") in saida
+
+
 def test_episodio_canonico_preserva_backup_do_pipeline(tmp_path):
     dados = tmp_path / "dados"
     slug = "s01e21-season-outline"
