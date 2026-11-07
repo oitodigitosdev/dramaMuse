@@ -47,6 +47,48 @@ def test_mascara_nao_inventa_legenda_ausente(monkeypatch):
     assert not r["texto_presente"] and not r["legibilidade_geometrica"]
 
 
+@pytest.mark.parametrize("visto,alvo", [
+    (["a", "lobisomem", "1s"], ["a", "lobisomem", "is"]),
+    (["a", "loloisomem", "is"], ["a", "lobisomem", "is"]),
+    (["a", "lebisomem", "is"], ["a", "lobisomem", "is"]),
+    (["a", "tobisomem", "is"], ["a", "lobisomem", "is"]),
+])
+def test_ocr_confusable_aceita_leituras_do_e21(visto, alvo):
+    """Regressao E21: tesseract lia 'is'/'lobisomem' com glifos vizinhos."""
+    assert len(visto) == len(alvo)
+    assert all(av._token_compativel(v, a) for v, a in zip(visto, alvo, strict=True))
+    palavras = [{"texto": t, "altura": 56, "linha": (1, 1, 1)} for t in visto]
+    medido = av._medir_texto(
+        palavras, 19.675, " ".join(alvo), False, 1920, av.PoliticaAV())
+    assert medido["texto_presente"] and medido["legibilidade_geometrica"]
+
+
+def test_ocr_confusable_nao_aprova_texto_ausente():
+    palavras = [{"texto": t, "altura": 56, "linha": (1, 1, 1)}
+                for t in ("noise", "blob", "xyz")]
+    medido = av._medir_texto(
+        palavras, 1.0, "a lobisomem is", False, 1920, av.PoliticaAV())
+    assert not medido["texto_presente"]
+
+
+def test_ocr_fold_antes_do_tokenize_nao_parte_barra():
+    """Bugbot #142: `|` virava split; fold antes junta `lob|somem` → lobisomem."""
+    palavras = [{"texto": t, "altura": 56, "linha": (1, 1, 1)}
+                for t in ("A", "lob|somem", "is")]
+    medido = av._medir_texto(
+        palavras, 19.675, "A lobisomem is", False, 1920, av.PoliticaAV())
+    assert medido["texto_presente"] and medido["legibilidade_geometrica"], medido
+
+
+def test_ocr_nao_engole_exclamacao_real():
+    """Shipping FAIL: fold de `!`→`i` fazia Wait! virar waiti e reprovar."""
+    palavras = [{"texto": "Wait!", "altura": 56, "linha": (1, 1, 1)}]
+    medido = av._medir_texto(
+        palavras, 1.0, "Wait!", False, 1920, av.PoliticaAV())
+    assert medido["texto_presente"] and medido["legibilidade_geometrica"], medido
+    assert av._tokens(av._fold_ocr_pre_token("Wait!")) == av._tokens("Wait!")
+
+
 def test_luz_carmim_nao_apaga_legenda_amarela(monkeypatch):
     """LED na cor da enfase cola um glifo em 'The'; a mascara amarela ainda le."""
     rnd = random.Random(3)
