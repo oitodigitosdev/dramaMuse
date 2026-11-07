@@ -6,6 +6,7 @@ import importlib.util
 import json
 import marshal
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -1475,11 +1476,26 @@ def test_launcher_aponta_para_copia_com_recibo(tmp_path):
     lane.instalar_launcher(cfg, RAIZ_REPO / "scripts" / "dramamuse_lane.py")
     texto = cfg.bin_destino.read_text(encoding="utf-8")
     assert "dramamuse_lane.py" in texto
+    assert f"export DRAMAMUSE_LANE_RAIZ={shlex.quote(str(cfg.raiz.resolve()))}" in texto
+    assert f"export DRAMAMUSE_LANE_BIN={shlex.quote(str(cfg.bin_destino.resolve()))}" in texto
     assert stat.S_IMODE(cfg.bin_destino.stat().st_mode) & 0o111
     recibo = json.loads((cfg.raiz / "recibo-versao.json").read_text(encoding="utf-8"))
     assert recibo["pin"] == lane.PIN_SHA
     assert recibo["wrapper_sha256"] == lane.WRAPPER_SHA256
     assert SEGREDO not in json.dumps(recibo)
+
+
+def test_bin_padrao_segue_o_nome_da_raiz(tmp_path, monkeypatch):
+    """Erro real: preparar --raiz validacao-2 sobrescrevia dramamuse-lane."""
+    monkeypatch.delenv("DRAMAMUSE_LANE_BIN", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_LANE_RAIZ", raising=False)
+    raiz = tmp_path / "dramamuse-lane-validacao-2"
+    raiz.mkdir()
+    cfg, _ = lane.config_de([
+        "preparar", "--raiz", str(raiz), "--repo", str(RAIZ_REPO),
+    ])
+    assert cfg.bin_destino == Path.home() / ".local/bin" / "dramamuse-lane-validacao-2"
+    assert cfg.bin_destino.name != "dramamuse-lane"
 
 
 def sh_quote(path: Path) -> str:

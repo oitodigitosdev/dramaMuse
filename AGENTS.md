@@ -141,6 +141,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Piso 8,5 com 3 juízes de modelos distintos, 0 contradição de cânone, título só no frame 0 e molde com transcrição | `verificar.py` (`aprovacao_juizes`, `titulo_fora_do_frame0`) + `juizo_roteiro.aprovacao_juizes` (lê `juizes-s01.md`/`juizes/<ep>.json`) + `molde.conferir`/`--conferir-molde` + `tests/test_juizes.py`/`tests/test_verificar.py`/`tests/test_molde.py` na CI |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
 | Remotes permanentes só `main` e `staging`; pin da lane em tag | `tests/test_regras_repo.py::test_agentes_documentam_staging_e_main` na CI |
+| Lane: `preparar --raiz X` grava launcher em `~/.local/bin/<nome-de-X>` com `DRAMAMUSE_LANE_RAIZ/BIN`; não sobrescreve a lane principal | `dramamuse_lane.bin_padrao`/`instalar_launcher` + `tests/test_lane_local.py::test_bin_padrao_segue_o_nome_da_raiz` |
 | Karaokê: pausa vira sílaba `\\kf` sem letra; fala não alonga no silêncio | `subs._grade_karaoke` + `tests/test_subs.py::test_karaoke_comeca_no_centesimo_da_palavra_e_nao_na_soma_da_fala` |
 | Âncora longa vira tomadas da mesma imagem (1,8–6 s), sem trocar no meio da fala | `render` (faixa de âncora) + `tests/test_render.py` (E21) |
 

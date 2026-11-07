@@ -1291,6 +1291,15 @@ def repo_padrao(script: Path | None = None) -> Path:
     return candidato
 
 
+def bin_padrao(raiz: Path) -> Path:
+    """Launcher em `~/.local/bin/<nome-da-raiz>`; cada lane tem o seu.
+
+    Sem isso, `preparar --raiz …/dramamuse-lane-validacao-2` sobrescrevia
+    `~/.local/bin/dramamuse-lane` (a lane principal) porque o default era fixo.
+    """
+    return Path.home() / ".local/bin" / raiz.name
+
+
 def instalar_launcher(cfg: Config, script: Path | None = None) -> None:
     origem = (script or Path(__file__)).resolve()
     copia = cfg.raiz / "bin" / "dramamuse_lane.py"
@@ -1313,9 +1322,14 @@ def instalar_launcher(cfg: Config, script: Path | None = None) -> None:
         json.dumps(recibo, indent=2) + "\n", encoding="utf-8"
     )
     cfg.bin_destino.parent.mkdir(parents=True, exist_ok=True)
+    # Exporta RAIZ/BIN no launcher: senao o binario aponta para a copia certa
+    # mas o script ainda le a raiz padrao (~/.local/share/dramamuse-lane).
     cfg.bin_destino.write_text(
-        "#!/bin/sh\nexec python3 "
-        + shlex.quote(str(copia))
+        "#!/bin/sh\n"
+        f"export DRAMAMUSE_LANE_RAIZ={shlex.quote(str(cfg.raiz.resolve()))}\n"
+        f"export DRAMAMUSE_LANE_BIN={shlex.quote(str(cfg.bin_destino.resolve()))}\n"
+        "exec python3 "
+        + shlex.quote(str(copia.resolve()))
         + ' "$@"\n',
         encoding="utf-8",
     )
@@ -2946,12 +2960,11 @@ def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
     rootfs = getattr(args, "rootfs_existente", None) or Path(os.environ.get(
         "DRAMAMUSE_LANE_ROOTFS", "/tmp/dramamuse-local-lane-prototype/rootfs"
     ))
+    bin_env = (os.environ.get("DRAMAMUSE_LANE_BIN") or "").strip()
     cfg = Config(
         raiz=raiz,
         repo=repo,
-        bin_destino=Path(os.environ.get(
-            "DRAMAMUSE_LANE_BIN", str(Path.home() / ".local/bin/dramamuse-lane")
-        )),
+        bin_destino=Path(bin_env) if bin_env else bin_padrao(raiz),
         uv=Path(os.environ.get(
             "DRAMAMUSE_LANE_UV",
             "/home/marcos/.local/share/mise/installs/uv/0.13.7/"
