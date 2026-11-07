@@ -1,7 +1,6 @@
 """Imagens via Runware → MiniMax → Pixabay; dry-run usa placeholder local."""
 from __future__ import annotations
 
-import contextlib
 import os
 import tempfile
 import threading
@@ -15,15 +14,6 @@ from .utils import executar_http, redigir, verificar_http
 
 W, H = 1080, 1920
 _SLOT_INFERENCIA_RUNWARE = threading.Lock()
-
-
-@contextlib.contextmanager
-def _uma_inferencia_runware_por_vez():
-    _SLOT_INFERENCIA_RUNWARE.acquire()
-    try:
-        yield
-    finally:
-        _SLOT_INFERENCIA_RUNWARE.release()
 
 
 def _placeholder(texto: str, destino: str) -> str:
@@ -114,7 +104,7 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
 
 def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                    seed: int | None = None) -> str:
-    with _uma_inferencia_runware_por_vez():
+    with _SLOT_INFERENCIA_RUNWARE:
         payload = {
             "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
             "positivePrompt": prompt[:2000], "model": model,
