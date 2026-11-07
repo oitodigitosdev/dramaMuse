@@ -1185,21 +1185,24 @@ def test_audio_alterado_bloqueia_antes_do_provider(tmp_path, pin_real, capsys):
 
 
 def _carimbar_verificacao(cfg, pasta: Path, video: bytes) -> None:
-    art = lane.carregar_pin_modulo(cfg.pin, "artifacts")
-    art.record_render_rights(pasta, None)
-    attempt = art.invalidate(pasta, "in_progress")
-    _bundle, identity = art.snapshot(pasta)
-    art.atomic_json(pasta / "verificacao.json", {
-        **identity,
-        "schema": 2,
-        "attempt": attempt,
-        "policy": art.POLICY,
-        "state": "approved",
-        "ok": True,
-        "perfil": "en_folclore",
-        "short_sha256": hashlib.sha256(video).hexdigest(),
-        "checagens": [],
-    })
+    # O verificador real roda com o pin somente leitura e sem bytecode.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "dont_write_bytecode", True)
+        art = lane.carregar_pin_modulo(cfg.pin, "artifacts")
+        art.record_render_rights(pasta, None)
+        attempt = art.invalidate(pasta, "in_progress")
+        _bundle, identity = art.snapshot(pasta)
+        art.atomic_json(pasta / "verificacao.json", {
+            **identity,
+            "schema": 2,
+            "attempt": attempt,
+            "policy": art.POLICY,
+            "state": "approved",
+            "ok": True,
+            "perfil": "en_folclore",
+            "short_sha256": hashlib.sha256(video).hexdigest(),
+            "checagens": [],
+        })
 
 
 def test_run_com_voz_exige_verificar_novo(tmp_path, pin_real, capsys):
