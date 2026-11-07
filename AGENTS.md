@@ -69,7 +69,7 @@ Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`m
 Desenvolvimento e PRs entram em `staging`. Promoção `staging` → `main` + deploy exige ok
 explícito do Jarvis. Cloud Agents do Cursor fazem o trabalho; não criar worktrees locais
 nem branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
-E21 fica na tag `lane-e21-candidate`, não em branch.
+E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 
 ## Regras de trabalho (o nível de qualidade)
 
