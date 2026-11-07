@@ -1320,6 +1320,79 @@ def test_retomada_do_pin_pula_tts(tmp_path, pin_real, monkeypatch):
     assert rec.pode_pular(str(pasta), "render") is False
 
 
+@pytest.mark.parametrize("corrupcao", ["json", "symlink", "ausente", "tts_aberta", "prova_fora", "run_id", "limite", "fechado"])
+def test_adocao_recusa_estado_corrompido_antes_do_wrapper(tmp_path, pin_real, corrupcao):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    ponteiro = dest.raiz / "state" / "adocao.json"
+    if corrupcao == "json":
+        ponteiro.write_text("{")
+    elif corrupcao == "symlink":
+        ponteiro.unlink()
+        ponteiro.symlink_to(tmp_path / "ausente.json")
+    elif corrupcao == "ausente":
+        ponteiro.unlink()
+    elif corrupcao == "tts_aberta":
+        arquivo = dest.dados / "out" / slug / "recuperacao.json"
+        dados = json.loads(arquivo.read_text())
+        dados["concluidas"] = []
+        arquivo.write_text(json.dumps(dados))
+    elif corrupcao == "prova_fora":
+        dados = json.loads(ponteiro.read_text())
+        copia = tmp_path / "prova-fora.json"
+        copia.write_bytes(Path(dados["prova"]).read_bytes())
+        dados["prova"] = str(copia)
+        ponteiro.write_text(json.dumps(dados))
+    else:
+        arquivo = lane._budget_path(dest.dados, slug)
+        dados = json.loads(arquivo.read_text())
+        dados[{"run_id": "run_id", "limite": "limite", "fechado": "concluido"}[corrupcao]] = {
+            "run_id": "outro-run", "limite": 200, "fechado": True,
+        }[corrupcao]
+        arquivo.write_text(json.dumps(dados))
+    assert lane._recusa_adocao(cfg, "s01e21") is not None
+
+
+def test_insumos_python_do_rootfs_com_link_absoluto(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    python = cfg.venv / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    alvo = "/opt/python/teste/bin/python3.13"
+    python.symlink_to(alvo)
+    _escrever(cfg.rootfs / alvo.lstrip("/"), "python de teste", 0o755)
+    esperado = {"falas": ["a"], "estilos": None, "vozes": None, "perfil": "en_folclore"}
+    monkeypatch.setattr(lane.subprocess, "run", lambda *a, **k: _proc(0, json.dumps(esperado)))
+    assert lane._insumos_sandbox(cfg, {"cenas": []}, "tema") == esperado
+
+
+def test_sentenca_recusa_palavra_fora_do_audio():
+    sentenca = {"inicio": 0.0, "fim": 10.0, "palavras": [
+        {"word": "night", "start_ms": 0, "end_ms": 9999999},
+    ]}
+    with pytest.raises(lane.ErroLane, match="MARCA_INVALIDA"):
+        lane._validar_sentencas([sentenca], ["night"], 10.0)
+
+
+def test_gasto_gemini_mesmo_com_wrapper_falho(tmp_path, pin_real, capsys):
+    dest, orig, slug = _par_voz(tmp_path, pin_real)
+    _escrever(dest.env_file, ENV_GATE, 0o600)
+    cfg = lane.Config(**{**replace_cfg(dest).__dict__, "origem_voz": orig.raiz})
+    assert lane.adotar_voz(cfg) == 0
+    def executar(argv, timeout):
+        if "dramamuse-lane-doctor.py" in " ".join(argv):
+            return _proc(0, _estrutura("1"))
+        if "DRAMAMUSE_EN_DRY" in argv:
+            return _proc(0, "SELECIONADO s01e21 proximo x\nAGENDARIA s01e21 data\n")
+        arquivo = lane._budget_path(dest.dados, slug)
+        dados = json.loads(arquivo.read_text())
+        dados["reservas"]["tts_gemini"] += 1
+        arquivo.write_text(json.dumps(dados))
+        return _proc(1, "FALHA\n")
+    assert lane.run(cfg, executar_cmd=executar) == 1
+    assert "VOZ_ADOTADA_GASTO_GEMINI" in capsys.readouterr().out
+
+
 def test_launcher_aponta_para_copia_com_recibo(tmp_path):
     cfg = _cfg(tmp_path)
     cfg.raiz.mkdir(exist_ok=True)
