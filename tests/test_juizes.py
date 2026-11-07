@@ -55,6 +55,21 @@ def test_sem_registro_de_aprovacao_reprova(cerebro):
     assert "sem registro de aprovacao" in motivo
 
 
+def test_rv_cerebro_inexistente_cai_na_temporada_montada(tmp_path, monkeypatch):
+    """Erro real do remux E21 na lane: RV_CEREBRO=path da VPS ausente no PC."""
+    fantasma = tmp_path / "projetos" / "hermes-work" / "segundo-cerebro"
+    assert not fantasma.exists()
+    # Basename `temporada`, como em ~/.local/share/dramamuse-lane-*/temporada.
+    s01 = tmp_path / "dramamuse-lane-validacao-2" / "temporada"
+    s01.mkdir(parents=True)
+    monkeypatch.setenv(juizo_roteiro.VARIAVEL_CEREBRO, str(fantasma))
+    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(s01))
+    _registro(s01)
+    assert juizo_roteiro.pasta_s01() == str(s01)
+    ok, motivo = juizo_roteiro.aprovacao_juizes("s01e21")
+    assert ok is True, motivo
+
+
 def test_dois_modelos_reprovam(cerebro):
     _registro(cerebro, modelos=["grok-4.7", "gpt-6.1-sol"])
     ok, motivo = juizo_roteiro.aprovacao_juizes("s01e21")

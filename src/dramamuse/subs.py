@@ -278,7 +278,7 @@ def _grade_karaoke(palavras: list[dict], cue_cs: int) -> tuple[list[int], list[i
         durs.append(dur)
     pausas: list[int] = []
     clock = 0
-    for off, dur in zip(offsets, durs):
+    for off, dur in zip(offsets, durs, strict=True):
         pausas.append(max(0, off - clock))
         clock = max(clock, off) + dur
     return pausas, durs
