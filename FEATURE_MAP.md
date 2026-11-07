@@ -299,6 +299,10 @@ Conferir: rodar o script com `DRAMAMUSE_PLANO_DIR` num diretório de trabalho e 
 nas portas 8899 e 8900, só no IP da tailnet (nada público). Conferir: abrir
 `http://<ip-tailnet>:8900/short.mp4` e `prova.jpg` do notebook.
 
+## Lane local no desktop
+
+`scripts/dramamuse_lane.py` instala `dramamuse-lane` (`preparar`, `doctor`, `run`, `status`, `abrir`). O processo do job continua sendo o pin da VPS e o wrapper vivo. Estado e mídia ficam fora do repo. Detalhe em `docs/LANE_LOCAL.md`.
+
 ## Testes
 
 `pytest -q`: tudo offline. Os testes do `--verificar` geram mídia real com
