@@ -122,6 +122,7 @@ SETENV_FIXO = (
     ("DRAMAMUSE_MAX_REQUESTS", "100"),
     ("DRAMAMUSE_DADOS", DADOS_CANON),
     ("DRAMAMUSE_TEMPORADA", TEMPORADA_CANON),
+    ("RV_CEREBRO", TEMPORADA_CANON),
     ("LANG", "C.UTF-8"),
     ("LC_ALL", "C.UTF-8"),
 )
@@ -1878,6 +1879,8 @@ def _episodio_unico(dados: Path, slug: str) -> Path:
     achados = []
     for entrada in raiz.iterdir():
         if entrada.name.startswith("."):
+            continue
+        if re.fullmatch(re.escape(slug) + r"\.anterior-\d{8}-\d{6}(?:-\d+)?", entrada.name):
             continue
         if entrada.is_symlink() or not entrada.is_dir():
             continue
