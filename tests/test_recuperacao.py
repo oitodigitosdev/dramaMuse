@@ -1,4 +1,5 @@
 """Recuperação por etapa pelo pipeline público, sem rede."""
+import copy
 import json
 import os
 
@@ -243,7 +244,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     cenas = [
-        {"fala": " ".join(["night"] * 20),
+        {"fala": " ".join(["night"] * 40),
          "prompt_imagem": f"scene {i}",
          "imagens": [{"descricao": f"scene {i} a", "ancora": 0.1},
                      {"descricao": f"scene {i} b", "ancora": 0.9}],
@@ -319,3 +320,78 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
     assert os.path.isfile(res["mp4"])
     assert upstream == {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}, upstream
+
+
+def _roteiro_retomada(n_cenas: int, palavras: int) -> dict:
+    """Cenas na forma que o app grava no EN: fala, imagens e estilo_voz."""
+    base, resto = divmod(palavras, n_cenas)
+    cenas = []
+    for i in range(n_cenas):
+        n = base + (1 if i < resto else 0)
+        cenas.append({
+            "fala": " ".join(["night"] * n),
+            "prompt_imagem": f"scene {i}",
+            "imagens": [{"descricao": f"scene {i} a", "ancora": 0.1},
+                        {"descricao": f"scene {i} b", "ancora": 0.9}],
+            "estilo_voz": "nervous",
+        })
+    return {
+        "titulo": "The night bus",
+        "narracao": " ".join(c["fala"] for c in cenas),
+        "metadados": {"titulo_post": "The night bus", "descricao": "t",
+                      "hashtags": ["#terror"], "comentario_fixado": "?"},
+        "cenas": cenas,
+    }
+
+
+def _recibo(roteiro: dict) -> dict:
+    from dramamuse import temas
+
+    return {"nota": 9.0, "motivo": "ok", "tentativa": 1,
+            "corte": temas.CORTE_QUALIDADE_ROTEIRO, "aprovado": True,
+            "vinculo": temas.vinculo_jev(roteiro, False)}
+
+
+def test_retomada_en_aceita_oito_cenas_e_250_palavras(monkeypatch):
+    """Regressao real: roteiro EN de 8 cenas e 250 palavras cabe no perfil
+    en_folclore e a normalizacao da retomada tem de preservar imagens,
+    estilo_voz e o recibo Jev."""
+    from dramamuse import temas
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    roteiro = _roteiro_retomada(8, 250)
+    roteiro["jev"] = _recibo(roteiro)
+    assert temas.recibo_jev_valido(roteiro["jev"], roteiro)
+    imagens = copy.deepcopy([c["imagens"] for c in roteiro["cenas"]])
+    estilos = [c["estilo_voz"] for c in roteiro["cenas"]]
+
+    normalizado = pipeline._normalizar_roteiro(roteiro, "s01e21")
+
+    assert len(normalizado["cenas"]) == 8
+    assert sum(len(c["fala"].split()) for c in normalizado["cenas"]) == 250
+    assert [c["imagens"] for c in normalizado["cenas"]] == imagens
+    assert [c["estilo_voz"] for c in normalizado["cenas"]] == estilos
+    assert temas.recibo_jev_valido(normalizado["jev"], normalizado)
+
+
+def test_retomada_en_recusa_roteiro_fora_do_contrato(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    fora = _roteiro_retomada(5, 100)
+    with pytest.raises(ValueError) as exc:
+        pipeline._normalizar_roteiro(fora, "s01e21")
+    assert str(exc.value) == (
+        "roteiro fora do contrato: cenas: 5 (esperado 6 a 8); "
+        "palavras: 100 (esperado 230 a 260)")
+
+
+def test_retomada_pt_continua_no_contrato_de_40s(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    aceito = pipeline._normalizar_roteiro(_roteiro_retomada(6, 120), "tema")
+    assert len(aceito["cenas"]) == 6
+    assert aceito["cenas"][0]["estilo_voz"] == "nervous"
+    assert aceito["cenas"][0]["imagens"][0]["descricao"] == "scene 0 a"
+    with pytest.raises(ValueError) as exc:
+        pipeline._normalizar_roteiro(_roteiro_retomada(8, 250), "tema")
+    assert str(exc.value) == (
+        "roteiro fora do contrato: cenas: 8 (esperado 5 a 7); "
+        "palavras: 250 (esperado 90 a 140)")
