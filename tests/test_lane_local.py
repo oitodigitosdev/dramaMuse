@@ -1375,6 +1375,27 @@ def test_import_falho_do_pin_nao_deixa_modulo_parcial(tmp_path):
             lane.carregar_pin_modulo(pin, "pipeline")
 
 
+def test_snapshot_dos_juizes_usa_a_temporada_montada(tmp_path):
+    cfg = _cfg(tmp_path)
+    argv = lane.argv_sandbox(cfg, ["/bin/true"])
+    indice = argv.index("RV_CEREBRO")
+    assert argv[indice - 1] == "--setenv"
+    assert argv[indice + 1] == lane.TEMPORADA_CANON
+
+
+def test_episodio_canonico_preserva_backup_do_pipeline(tmp_path):
+    dados = tmp_path / "dados"
+    slug = "s01e21-season-outline"
+    for nome in (slug, slug + ".anterior-20261107-155220", slug + ".anterior-20261107-155220-2"):
+        for arquivo in ("roteiro.json", "recuperacao.json"):
+            _escrever(dados / "out" / nome / arquivo, "{}")
+    assert lane._episodio_unico(dados, slug) == dados / "out" / slug
+    for arquivo in ("roteiro.json", "recuperacao.json"):
+        _escrever(dados / "out" / (slug + "-copia") / arquivo, "{}")
+    with pytest.raises(lane.ErroLane, match="EPISODIO_AMBIGUO"):
+        lane._episodio_unico(dados, slug)
+
+
 def test_sentenca_recusa_palavra_fora_do_audio():
     sentenca = {"inicio": 0.0, "fim": 10.0, "palavras": [
         {"word": "night", "start_ms": 0, "end_ms": 9999999},
