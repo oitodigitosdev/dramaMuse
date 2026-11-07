@@ -80,6 +80,15 @@ def test_ocr_fold_antes_do_tokenize_nao_parte_barra():
     assert medido["texto_presente"] and medido["legibilidade_geometrica"], medido
 
 
+def test_ocr_nao_engole_exclamacao_real():
+    """Shipping FAIL: fold de `!`→`i` fazia Wait! virar waiti e reprovar."""
+    palavras = [{"texto": "Wait!", "altura": 56, "linha": (1, 1, 1)}]
+    medido = av._medir_texto(
+        palavras, 1.0, "Wait!", False, 1920, av.PoliticaAV())
+    assert medido["texto_presente"] and medido["legibilidade_geometrica"], medido
+    assert av._tokens(av._fold_ocr_pre_token("Wait!")) == av._tokens("Wait!")
+
+
 def test_luz_carmim_nao_apaga_legenda_amarela(monkeypatch):
     """LED na cor da enfase cola um glifo em 'The'; a mascara amarela ainda le."""
     rnd = random.Random(3)

@@ -67,16 +67,21 @@ def _tokens(texto: str) -> list[str]:
     return re.findall(r"[^\W_]+", normal)
 
 
-# Trocas tipicas do tesseract em legenda queimada (E21: "is"→"1s",
-# "lobisomem"→"loloisomem"/"lebisomem"). So no match; o texto esperado
-# continua literal no recibo.
-_OCR_CONFUSAVEIS = str.maketrans({
-    "0": "o", "1": "i", "5": "s", "|": "l", "!": "i", "$": "s",
-})
+# Digitos que o tesseract troca por letras (ficam dentro do token).
+# Nao mapear `!`/`$` aqui nem antes do tokenize: pontuacao real de
+# "Wait!" viraria "Waiti" e o match falhava (veredito FAIL do shipping).
+_OCR_CONFUSAVEIS = str.maketrans({"0": "o", "1": "i", "5": "s"})
+# So `|` precisa de fold *antes* do tokenize: senao `_tokens` parte a
+# palavra (Bugbot #142, `lob|somem`).
+_OCR_BARRA = str.maketrans({"|": "l"})
 
 
 def _fold_ocr(token: str) -> str:
     return token.translate(_OCR_CONFUSAVEIS)
+
+
+def _fold_ocr_pre_token(texto: str) -> str:
+    return texto.translate(_OCR_BARRA)
 
 
 def _levenshtein(a: str, b: str) -> int:
@@ -228,10 +233,10 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
 
 def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool,
                  altura: int, politica: PoliticaAV) -> dict:
-    # Fold antes do tokenize: senao `|`/`!`/`$` caem no split e o mapa
-    # de confusiveis nunca dispara (Bugbot #142).
+    # Fold so de `|` antes do tokenize (Bugbot #142). Digitos 0/1/5 ficam
+    # no token e passam por `_fold_ocr` em `_token_compativel`.
     visto = [t for palavra in palavras
-             for t in _tokens(_fold_ocr(palavra["texto"]))]
+             for t in _tokens(_fold_ocr_pre_token(palavra["texto"]))]
     alvo = _tokens(esperado)
     inicio = None
     if alvo:
@@ -244,7 +249,7 @@ def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool
     indices = []
     pos = 0
     for i, palavra in enumerate(palavras):
-        fim = pos + len(_tokens(_fold_ocr(palavra["texto"])))
+        fim = pos + len(_tokens(_fold_ocr_pre_token(palavra["texto"])))
         if presente and pos < inicio + len(alvo) and fim > inicio:
             indices.append(i)
         pos = fim
