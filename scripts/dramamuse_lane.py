@@ -8,10 +8,12 @@ vai para argv, recibo ou stdout.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -20,7 +22,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
@@ -32,6 +34,18 @@ FIXTURE_WRAPPER = (
     / "tests" / "fixtures" / "lane-local" / f"{WRAPPER_SHA256}.sh"
 )
 LOCK_NOME = "lane.lock"
+ADOCACAO_POLICY = "adocao-voz-v1"
+ADOCACAO_SCHEMA = 1
+ADOCAO_SCHEMA = 1
+ADOCAO_POLICY = "adocao-voz-v1"
+PERFIL_LANE = "en_folclore"
+TOLERANCIA_MP3_S = 0.08
+TOLERANCIA_WAV_S = 0.02
+CHAVES_TTS = frozenset({
+    "audio", "marcas", "sentencas", "durs", "ritmo", "duracao_base",
+    "provedor_tts", "sinteses_tts",
+})
+NOMES_AUDIO = ("narracao.mp3",) + tuple(f"fala-{i:02d}.wav" for i in range(1, 9))
 _NOME_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PIN_PACOTE = "dramamuse_lane_pin"
 PYTHON_EXATO = "3.13.13"
@@ -208,6 +222,7 @@ class Config:
     temporada_fonte: Path
     auth: Path
     pin_sha: str
+    origem_voz: Path | None = None
 
     @property
     def rootfs(self) -> Path:
@@ -323,6 +338,9 @@ class Recibo:
     nomes_proibidos: tuple[str, ...]
     real: bool
     estado: str
+    voz_reaproveitada: bool = False
+    geracao_integral_nova: bool | None = None
+    adocao_id: str | None = None
 
 
 def sha256_arquivo(path: Path) -> str:
@@ -1369,6 +1387,9 @@ def gravar_recibo(cfg: Config, recibo: Recibo) -> None:
         "nomes_proibidos": list(recibo.nomes_proibidos),
         "real": recibo.real,
         "estado": recibo.estado,
+        "voz_reaproveitada": recibo.voz_reaproveitada,
+        "geracao_integral_nova": recibo.geracao_integral_nova,
+        "adocao_id": recibo.adocao_id,
     }
     cfg.provas.mkdir(parents=True, exist_ok=True)
     texto = json.dumps(corpo, indent=2) + "\n"
@@ -1476,6 +1497,11 @@ def _doctor(cfg: Config, *, executar_cmd=executar) -> int:
     episodio = disco.initial_episode
     if congelado_no_pin(cfg.pin, episodio):
         print(f"RECUSO_CONGELADO {episodio}")
+        print("JOB_REAL nao")
+        return 1
+    recusa = _recusa_adocao(cfg, episodio)
+    if recusa:
+        print(recusa)
         print("JOB_REAL nao")
         return 1
     garantir_montagens(cfg)
@@ -1663,6 +1689,11 @@ def _run(cfg: Config, *, executar_cmd=executar) -> int:
     episodio = disco.initial_episode
     pubs_antes = publicacoes(cfg.dados)
     garantir_montagens(cfg)
+    prova = _adocao_aplicada(cfg)
+    budget_antes = None
+    if prova is not None:
+        budget_antes = _ler_budget(_budget_path(cfg.dados, _slug_episodio(cfg, episodio)))
+        _gravar_json_atomico(_provas_adocao(cfg) / "gemini-antes.json", budget_antes)
     argv_job = argv_sandbox(cfg, ["/bin/sh", WRAPPER_CANON], dry=False)
     cfg.provas.mkdir(parents=True, exist_ok=True)
     (cfg.provas / "argv-run.txt").write_text("\n".join(argv_job) + "\n", encoding="utf-8")
@@ -1670,9 +1701,34 @@ def _run(cfg: Config, *, executar_cmd=executar) -> int:
     (cfg.provas / "run.stdout").write_text(filtrar_texto(job.stdout), encoding="utf-8")
     (cfg.provas / "run.stderr").write_text(filtrar_texto(job.stderr), encoding="utf-8")
     leitura = ler_env(cfg.env_file) if cfg.env_file.is_file() else LeituraEnv((), (), (), (), ())
+    if prova is not None and job.returncode == 0:
+        slug = _slug_episodio(cfg, episodio)
+        pasta = _episodio_unico(cfg.dados, slug)
+        resumo = prova.get("resumo")
+        if not isinstance(resumo, dict):
+            raise ErroLane("ADOCAO_CORROMPIDA", 1)
+        if _anotar_manifesto_episodio(cfg, pasta, resumo):
+            ver = _reverificar_offline(cfg, slug, executar_cmd)
+            if ver.returncode != 0:
+                print("VERIFICACAO_APOS_ADOCAO")
+                print("JOB_REAL nao")
+                return 1
+        budget_depois = _ler_budget(_budget_path(cfg.dados, slug))
+        _gravar_json_atomico(_provas_adocao(cfg) / "gemini-depois.json", budget_depois)
+        if budget_antes is None or _budget_mudou_gemini(budget_antes, budget_depois):
+            print("VOZ_ADOTADA_GASTO_GEMINI")
+            print("JOB_REAL nao")
+            return 1
     recibo = fechar_run(
         cfg, episodio, job.returncode, job.stdout or "", pubs_antes, leitura,
     )
+    if prova is not None:
+        recibo = _fechar_com_voz(
+            recibo, prova, gasto=_budget_mudou_gemini(
+                budget_antes or {},
+                _ler_budget(_budget_path(cfg.dados, _slug_episodio(cfg, episodio))),
+            ) if job.returncode == 0 else False,
+        )
     gravar_recibo(cfg, recibo)
     _imprimir_recibo(recibo)
     if job.returncode != 0:
@@ -1734,6 +1790,11 @@ def status(cfg: Config) -> int:
         print("TEM_CHAVE_ROTEIRO 1")
     if recibo is not None:
         print(f"ULTIMO_RECIBO {recibo.get('modo')} rc={recibo.get('rc')}")
+        if recibo.get("voz_reaproveitada") is True:
+            print("VOZ_REAPROVEITADA sim")
+            print("GERACAO_INTEGRAL_NOVA nao")
+            if recibo.get("adocao_id"):
+                print(f"ADOCAO {recibo.get('adocao_id')}")
     return 0
 
 
@@ -1757,6 +1818,1021 @@ def abrir(cfg: Config) -> int:
     return proc.returncode
 
 
+def _fingerprint(valor) -> str:
+    dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(dados.encode("utf-8")).hexdigest()
+
+
+def _diretorio_estado(cfg: Config) -> Path:
+    return cfg.raiz / "state"
+
+
+def _caminho_intencao(cfg: Config) -> Path:
+    return _diretorio_estado(cfg) / "adocao.json"
+
+
+def _provas_adocao(cfg: Config) -> Path:
+    return _diretorio_estado(cfg) / "provas"
+
+
+def _ler_json(path: Path) -> dict | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        bruto = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    return bruto if isinstance(bruto, dict) else None
+
+
+def _gravar_json_atomico(path: Path, corpo: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    texto = json.dumps(corpo, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    with tmp.open("w", encoding="utf-8") as arquivo:
+        arquivo.write(texto)
+        arquivo.flush()
+        os.fsync(arquivo.fileno())
+    os.replace(tmp, path)
+
+
+def _finito(valor) -> bool:
+    return type(valor) in (int, float) and not isinstance(valor, bool) and math.isfinite(valor)
+
+
+def _slug_episodio(cfg: Config, episodio: str) -> str:
+    utils = carregar_pin_modulo(cfg.pin, "utils")
+    return utils.slugify(f"{episodio} season outline")
+
+
+def _episodio_unico(dados: Path, slug: str) -> Path:
+    raiz = dados / "out"
+    if not raiz.is_dir() or raiz.is_symlink():
+        raise ErroLane("EPISODIO_AUSENTE", 1)
+    canonico = raiz / slug
+    achados = []
+    for entrada in raiz.iterdir():
+        if entrada.name.startswith("."):
+            continue
+        if entrada.is_symlink() or not entrada.is_dir():
+            continue
+        if (entrada / "roteiro.json").is_file() and (entrada / "recuperacao.json").is_file():
+            achados.append(entrada)
+    if achados != [canonico]:
+        raise ErroLane("EPISODIO_AMBIGUO" if len(achados) != 1 else "EPISODIO_AUSENTE", 1)
+    return canonico
+
+
+def _sob_out(dados: Path, alvo: Path) -> None:
+    base = (dados / "out").resolve()
+    atual = alvo
+    if atual.is_symlink():
+        raise ErroLane(f"SYMLINK {atual.name}", 1)
+    try:
+        atual.resolve().relative_to(base)
+    except ValueError as exc:
+        raise ErroLane("CAMINHO_FORA", 1) from exc
+    cursor = atual
+    while cursor != base:
+        if cursor.is_symlink():
+            raise ErroLane(f"SYMLINK {cursor.name}", 1)
+        cursor = cursor.parent
+
+
+def _hash_pasta(pasta: Path) -> dict[str, str]:
+    indice = {}
+    for caminho in sorted(pasta.rglob("*")):
+        if caminho.is_symlink():
+            raise ErroLane(f"SYMLINK {caminho.name}", 1)
+        if caminho.is_dir():
+            continue
+        if not caminho.is_file():
+            raise ErroLane(f"TIPO {caminho.name}", 1)
+        relativo = caminho.relative_to(pasta).as_posix()
+        if ".." in relativo.split("/"):
+            raise ErroLane("CAMINHO_FORA", 1)
+        indice[relativo] = sha256_arquivo(caminho)
+    return indice
+
+
+def _copiar_pasta(origem: Path, destino: Path) -> None:
+    if destino.exists():
+        raise ErroLane("CANDIDATA_EXISTE", 1)
+    destino.mkdir(parents=True)
+    for caminho in sorted(origem.rglob("*")):
+        relativo = caminho.relative_to(origem)
+        alvo = destino / relativo
+        if caminho.is_symlink():
+            raise ErroLane(f"SYMLINK {relativo.as_posix()}", 1)
+        if caminho.is_dir():
+            alvo.mkdir(parents=True, exist_ok=True)
+            continue
+        if not caminho.is_file():
+            raise ErroLane(f"TIPO {relativo.as_posix()}", 1)
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(caminho, alvo, follow_symlinks=False)
+
+
+def _chave_budget(slug: str) -> str:
+    destino = f"{DADOS_CANON}/out/{slug}"
+    return hashlib.sha256(destino.encode()).hexdigest()
+
+
+def _budget_path(dados: Path, slug: str) -> Path:
+    return dados / "out" / ".budgets" / _chave_budget(slug) / "run.json"
+
+
+def _ler_budget(path: Path) -> dict:
+    bruto = _ler_json(path)
+    if bruto is None or path.is_symlink():
+        raise ErroLane("ORCAMENTO", 1)
+    reservas = bruto.get("reservas")
+    if (bruto.get("schema") != 1 or not isinstance(bruto.get("run_id"), str)
+            or type(bruto.get("limite")) is not int or bruto.get("limite") <= 0
+            or not isinstance(reservas, dict)
+            or any(type(n) is not int or n < 0 for n in reservas.values())):
+        raise ErroLane("ORCAMENTO", 1)
+    return bruto
+
+
+def _hashes_budgets(dados: Path) -> dict[str, str]:
+    raiz = dados / "out" / ".budgets"
+    if not raiz.exists():
+        return {}
+    if raiz.is_symlink():
+        raise ErroLane("SYMLINK .budgets", 1)
+    indice = {}
+    for caminho in sorted(raiz.rglob("*")):
+        if caminho.is_symlink():
+            raise ErroLane(f"SYMLINK {caminho.name}", 1)
+        if caminho.is_file():
+            indice[caminho.relative_to(raiz).as_posix()] = sha256_arquivo(caminho)
+    return indice
+
+
+def _ffmpeg_local_ok() -> bool:
+    binario = Path("/usr/bin/ffmpeg")
+    sonda = Path("/usr/bin/ffprobe")
+    if not binario.is_file() or binario.is_symlink() or not sonda.is_file() or sonda.is_symlink():
+        return False
+    proc = subprocess.run(
+        [str(binario), "-version"], capture_output=True, text=True, check=False,
+    )
+    linha = (proc.stdout or "").splitlines()
+    if not linha:
+        return False
+    texto = linha[0]
+    return texto.split()[2:3] == [FFMPEG_PREFIXO] or (
+        FFMPEG_PREFIXO in texto and "n9." not in texto
+    )
+
+
+def _exec_ffmpeg(cfg: Config, argv: list[str], montagem: Path) -> subprocess.CompletedProcess[str]:
+    if _ffmpeg_local_ok():
+        return subprocess.run(argv, capture_output=True, text=True, check=False)
+    binario = cfg.rootfs / "usr" / "bin" / "ffmpeg"
+    if not binario.is_file() or binario.is_symlink() or binario.stat().st_size < 1000:
+        raise ErroLane("FFMPEG_ROOTFS", 1)
+    if not montagem.is_dir() or montagem.is_symlink():
+        raise ErroLane("CAMINHO_FORA", 1)
+    comando = prefixo_ns() + [
+        "bwrap", "--die-with-parent", "--unshare-net",
+        "--ro-bind", str(cfg.rootfs), "/",
+        "--dev", "/dev", "--proc", "/proc",
+        "--ro-bind", str(montagem), "/mnt",
+        "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+        "--", *argv,
+    ]
+    return executar(comando, timeout=120)
+
+
+def _medir_arquivo(cfg: Config, pasta: Path, nome: str) -> dict:
+    if nome != Path(nome).name or nome not in NOMES_AUDIO:
+        raise ErroLane(f"BASENAME {nome}", 1)
+    alvo = pasta / nome
+    if alvo.is_symlink():
+        raise ErroLane(f"SYMLINK {nome}", 1)
+    if not alvo.is_file():
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    _sob_out(pasta.parent.parent, alvo)
+    if _ffmpeg_local_ok():
+        argv_probe = [
+            "/usr/bin/ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json",
+            str(alvo),
+        ]
+        argv_decode = ["/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", str(alvo), "-f", "null", "-"]
+        montagem = pasta
+    else:
+        argv_probe = [
+            "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json",
+            f"/mnt/{nome}",
+        ]
+        argv_decode = ["ffmpeg", "-nostdin", "-v", "error", "-i", f"/mnt/{nome}", "-f", "null", "-"]
+        montagem = pasta
+    sonda = _exec_ffmpeg(cfg, argv_probe, montagem)
+    if sonda.returncode != 0:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    try:
+        bruto = json.loads(sonda.stdout or "")
+    except json.JSONDecodeError as exc:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1) from exc
+    streams = [item for item in bruto.get("streams") or [] if item.get("codec_type", "audio") == "audio"]
+    if len(streams) != 1:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    stream = streams[0]
+    try:
+        duracao = float((bruto.get("format") or {}).get("duration"))
+    except (TypeError, ValueError) as exc:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1) from exc
+    if not math.isfinite(duracao) or duracao <= 0:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    decode = _exec_ffmpeg(cfg, argv_decode, montagem)
+    if decode.returncode != 0:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    return {
+        "basename": nome,
+        "sha256": sha256_arquivo(alvo),
+        "tamanho": alvo.stat().st_size,
+        "duracao_s": duracao,
+        "codec": stream.get("codec_name"),
+        "sample_rate": int(stream.get("sample_rate") or 0),
+        "canais": int(stream.get("channels") or 0),
+    }
+
+
+def _midia_aceitavel(medido: dict, nome: str) -> None:
+    if medido["sample_rate"] != 24000 or medido["canais"] != 1:
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    if nome.endswith(".wav") and medido["codec"] != "pcm_s16le":
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+    if nome.endswith(".mp3") and medido["codec"] != "mp3":
+        raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+
+
+def _palavras_marca(marca: dict) -> str:
+    if set(marca) != {"word", "start_ms", "end_ms"}:
+        raise ErroLane("MARCA_INVALIDA", 1)
+    if not isinstance(marca.get("word"), str) or marca["word"] == "":
+        raise ErroLane("MARCA_INVALIDA", 1)
+    if not _finito(marca["start_ms"]) or not _finito(marca["end_ms"]):
+        raise ErroLane("MARCA_INVALIDA", 1)
+    if marca["start_ms"] < 0 or marca["end_ms"] < marca["start_ms"]:
+        raise ErroLane("MARCA_INVALIDA", 1)
+    return marca["word"]
+
+
+def _validar_marcas(marcas, falas: list[str], duracao_s: float) -> None:
+    if not isinstance(marcas, list) or not marcas:
+        raise ErroLane("MARCA_INVALIDA", 1)
+    palavras = []
+    anterior = -1.0
+    for marca in marcas:
+        if not isinstance(marca, dict):
+            raise ErroLane("MARCA_INVALIDA", 1)
+        palavras.append(_palavras_marca(marca))
+        if marca["start_ms"] < anterior:
+            raise ErroLane("MARCA_INVALIDA", 1)
+        anterior = marca["start_ms"]
+        if marca["end_ms"] / 1000 > duracao_s + TOLERANCIA_MP3_S:
+            raise ErroLane("MARCA_INVALIDA", 1)
+    esperadas = [parte for fala in falas for parte in fala.split()]
+    if palavras != esperadas:
+        raise ErroLane("MARCA_INVALIDA", 1)
+
+
+def _validar_sentencas(sentencas, falas: list[str], duracao_s: float) -> None:
+    if not isinstance(sentencas, list) or len(sentencas) != len(falas):
+        raise ErroLane("MARCA_INVALIDA", 1)
+    anterior = -1.0
+    for sentenca, fala in zip(sentencas, falas):
+        if not isinstance(sentenca, dict):
+            raise ErroLane("MARCA_INVALIDA", 1)
+        if not _finito(sentenca.get("inicio")) or not _finito(sentenca.get("fim")):
+            raise ErroLane("MARCA_INVALIDA", 1)
+        if sentenca["inicio"] < anterior or sentenca["fim"] < sentenca["inicio"]:
+            raise ErroLane("MARCA_INVALIDA", 1)
+        if sentenca["fim"] > duracao_s + TOLERANCIA_MP3_S:
+            raise ErroLane("MARCA_INVALIDA", 1)
+        anterior = sentenca["inicio"]
+        palavras = sentenca.get("palavras")
+        if not isinstance(palavras, list):
+            raise ErroLane("MARCA_INVALIDA", 1)
+        textos = []
+        for palavra in palavras:
+            if not isinstance(palavra, dict):
+                raise ErroLane("MARCA_INVALIDA", 1)
+            textos.append(_palavras_marca(palavra))
+        if textos != fala.split():
+            raise ErroLane("MARCA_INVALIDA", 1)
+
+
+def _manifesto_lane(path: Path) -> dict:
+    bruto = _ler_json(path)
+    if bruto is None or bruto.get("schema") != SCHEMA:
+        raise ErroLane("MANIFESTO_ORIGEM", 1)
+    if bruto.get("fase") not in {item.value for item in Fase}:
+        raise ErroLane("MANIFESTO_ORIGEM", 1)
+    episodio = bruto.get("initial_episode")
+    if not isinstance(episodio, str) or not episodio:
+        raise ErroLane("MANIFESTO_ORIGEM", 1)
+    return bruto
+
+
+def _falas_cruas(roteiro: dict) -> list[str]:
+    cenas = roteiro.get("cenas")
+    if not isinstance(cenas, list) or not cenas:
+        raise ErroLane("CENA_AUSENTE", 1)
+    falas = []
+    for cena in cenas:
+        if not isinstance(cena, dict) or not isinstance(cena.get("fala"), str) or cena["fala"] == "":
+            raise ErroLane("CENA_AUSENTE", 1)
+        falas.append(cena["fala"])
+    return falas
+
+
+def _estilos_crus(roteiro: dict) -> list:
+    return [cena.get("estilo_voz") if isinstance(cena, dict) else None for cena in roteiro.get("cenas") or []]
+
+
+def _com_perfil(funcao):
+    anterior = os.environ.get("DRAMAMUSE_PERFIL")
+    os.environ["DRAMAMUSE_PERFIL"] = PERFIL_LANE
+    try:
+        return _sem_bytecode(funcao)
+    finally:
+        if anterior is None:
+            os.environ.pop("DRAMAMUSE_PERFIL", None)
+        else:
+            os.environ["DRAMAMUSE_PERFIL"] = anterior
+
+
+def _insumos_efetivos(cfg: Config, roteiro: dict, tema: str) -> dict:
+    def calcular():
+        pipeline = carregar_pin_modulo(cfg.pin, "pipeline")
+        normalizado = pipeline._normalizar_roteiro(json.loads(json.dumps(roteiro)), tema)
+        contrato = pipeline.perfil_ativo()
+        if contrato.nome != PERFIL_LANE:
+            raise ErroLane("PERFIL_DIFERENTE", 1)
+        vozes = pipeline.vozes_personagem(normalizado, contrato)
+        falas = [cena["fala"] for cena in normalizado["cenas"]]
+        estilos = [cena.get("estilo_voz") for cena in normalizado["cenas"]] if contrato.tomadas else None
+        return {
+            "falas": falas,
+            "estilos": estilos,
+            "vozes": vozes,
+            "perfil": contrato.nome,
+        }
+
+    try:
+        return _com_perfil(calcular)
+    except (ModuleNotFoundError, ImportError):
+        return _insumos_sandbox(cfg, roteiro, tema)
+
+
+def _insumos_sandbox(cfg: Config, roteiro: dict, tema: str) -> dict:
+    if not (cfg.venv / "bin" / "python").is_file():
+        raise ErroLane("PIN_SEM_MODULO", 1)
+    script = (
+        "import json, os, sys\n"
+        "os.environ['DRAMAMUSE_PERFIL'] = 'en_folclore'\n"
+        "os.environ['PYTHONDONTWRITEBYTECODE'] = '1'\n"
+        "sys.path.insert(0, '/projetos/dramaMuse-prod/src')\n"
+        "from dramamuse.pipeline import _normalizar_roteiro, vozes_personagem, perfil_ativo\n"
+        "roteiro = json.load(sys.stdin)\n"
+        "normalizado = _normalizar_roteiro(roteiro, sys.argv[1])\n"
+        "contrato = perfil_ativo()\n"
+        "vozes = vozes_personagem(normalizado, contrato)\n"
+        "falas = [cena['fala'] for cena in normalizado['cenas']]\n"
+        "estilos = [cena.get('estilo_voz') for cena in normalizado['cenas']] if contrato.tomadas else None\n"
+        "json.dump({'falas': falas, 'estilos': estilos, 'vozes': vozes, 'perfil': contrato.nome}, sys.stdout)\n"
+    )
+    comando = argv_sandbox(cfg, ["/projetos/dramaMuse-prod/.venv/bin/python", "-c", script, tema])
+    indice = comando.index("bwrap")
+    comando.insert(indice + 1, "--unshare-net")
+    proc = subprocess.run(
+        comando, input=json.dumps(roteiro), text=True, capture_output=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise ErroLane("HASH_INSUMOS", 1)
+    try:
+        saida = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise ErroLane("HASH_INSUMOS", 1) from exc
+    if saida.get("perfil") != PERFIL_LANE:
+        raise ErroLane("PERFIL_DIFERENTE", 1)
+    return saida
+
+
+def _validar_saida_tts(cfg: Config, pasta: Path, saida: dict, falas: list[str]) -> dict:
+    if not isinstance(saida, dict) or set(saida) != CHAVES_TTS:
+        raise ErroLane("ORIGEM_TTS_INCOMPLETA", 1)
+    if saida.get("audio") != "narracao.mp3":
+        raise ErroLane("BASENAME", 1)
+    if saida.get("provedor_tts") != "gemini" or saida.get("sinteses_tts") != 1:
+        raise ErroLane("ORIGEM_TTS_INCOMPLETA", 1)
+    durs = saida.get("durs")
+    if not isinstance(durs, list) or len(durs) != 8 or any(not _finito(item) or item <= 0 for item in durs):
+        raise ErroLane("DURACAO_FORA", 1)
+    total = sum(durs)
+    if not 90 <= total <= 120:
+        raise ErroLane("DURACAO_FORA", 1)
+    if not _finito(saida.get("duracao_base")) or abs(saida["duracao_base"] - total) > TOLERANCIA_WAV_S:
+        raise ErroLane("DURACAO_FORA", 1)
+    medidos = {nome: _medir_arquivo(cfg, pasta, nome) for nome in NOMES_AUDIO}
+    for medido in medidos.values():
+        _midia_aceitavel(medido, medido["basename"])
+    if abs(medidos["narracao.mp3"]["duracao_s"] - total) > TOLERANCIA_MP3_S:
+        raise ErroLane("DURACAO_FORA", 1)
+    for indice, nome in enumerate(NOMES_AUDIO[1:]):
+        if abs(medidos[nome]["duracao_s"] - durs[indice]) > TOLERANCIA_WAV_S:
+            raise ErroLane("DURACAO_FORA", 1)
+    _validar_marcas(saida.get("marcas"), falas, medidos["narracao.mp3"]["duracao_s"])
+    _validar_sentencas(saida.get("sentencas"), falas, medidos["narracao.mp3"]["duracao_s"])
+    return medidos
+
+
+def _plano_voz(destino: Config, origem: Config) -> dict:
+    if destino.raiz.is_symlink() or origem.raiz.is_symlink():
+        raise ErroLane("RAIZ_SYMLINK", 1)
+    if destino.raiz.resolve() == origem.raiz.resolve():
+        raise ErroLane("ORIGEM_IGUAL_DESTINO", 1)
+    if not pin_integro(destino):
+        raise ErroLane("PIN_DIVERGENTE", 1)
+    disco = ler_disco(destino)
+    if not disco.initial_episode:
+        raise ErroLane("EPISODIO_AUSENTE", 1)
+    episodio = disco.initial_episode
+    if congelado_no_pin(destino.pin, episodio):
+        raise ErroLane(f"RECUSO_CONGELADO {episodio}", 1)
+    manifesto_destino = _manifesto_lane(destino.manifesto_path)
+    manifesto_origem = _manifesto_lane(origem.manifesto_path)
+    if manifesto_destino.get("initial_episode") != episodio or manifesto_origem.get("initial_episode") != episodio:
+        raise ErroLane("EPISODIO_DIFERENTE", 1)
+    if disco.initial_episode != episodio_proximo(origem.temporada):
+        raise ErroLane("EPISODIO_DIFERENTE", 1)
+    slug = _slug_episodio(destino, episodio)
+    pasta_destino = _episodio_unico(destino.dados, slug)
+    pasta_origem = _episodio_unico(origem.dados, slug)
+    _sob_out(destino.dados, pasta_destino)
+    _sob_out(origem.dados, pasta_origem)
+    if publicacoes(destino.dados) or _journals(pasta_destino):
+        raise ErroLane("PUBLICADO", 1)
+    if (pasta_destino / "short.mp4").exists():
+        raise ErroLane("DESTINO_RENDERIZADO", 1)
+    rec_destino = _ler_json(pasta_destino / "recuperacao.json")
+    rec_origem = _ler_json(pasta_origem / "recuperacao.json")
+    if rec_destino is None or rec_origem is None:
+        raise ErroLane("ORIGEM_TTS_INCOMPLETA", 1)
+    if rec_destino.get("esgotada") is not None:
+        raise ErroLane("DESTINO_ESGOTADO", 1)
+    if "render" in (rec_destino.get("concluidas") or []):
+        raise ErroLane("DESTINO_RENDERIZADO", 1)
+    if rec_origem.get("esgotada") not in (None, "imagens"):
+        raise ErroLane("ORIGEM_ESGOTADA_TTS", 1)
+    if rec_origem.get("esgotada") == "imagens" and "tts" not in (rec_origem.get("concluidas") or []):
+        raise ErroLane("ORIGEM_TTS_INCOMPLETA", 1)
+    if "tts" not in (rec_origem.get("concluidas") or []):
+        raise ErroLane("ORIGEM_TTS_INCOMPLETA", 1)
+    roteiro_destino = _ler_json(pasta_destino / "roteiro.json")
+    roteiro_origem = _ler_json(pasta_origem / "roteiro.json")
+    if roteiro_destino is None or roteiro_origem is None:
+        raise ErroLane("CENA_AUSENTE", 1)
+    tema = f"{episodio} season outline"
+    falas_destino = _falas_cruas(roteiro_destino)
+    falas_origem = _falas_cruas(roteiro_origem)
+    if falas_destino != falas_origem:
+        raise ErroLane("FALAS_DIFERENTES", 1)
+    efetivo_destino = _insumos_efetivos(destino, roteiro_destino, tema)
+    if efetivo_destino["falas"] != falas_destino:
+        raise ErroLane("FALAS_DIFERENTES", 1)
+    if len(efetivo_destino["falas"]) != 8:
+        raise ErroLane("CENA_AUSENTE", 1)
+    if efetivo_destino["vozes"] is not None:
+        raise ErroLane("VOZES_NONE", 1)
+    hash_falas = _fingerprint(efetivo_destino["falas"])
+    hash_tts = _fingerprint([
+        efetivo_destino["falas"], efetivo_destino["estilos"], None, None, PERFIL_LANE, False,
+    ])
+    if rec_destino.get("hash_roteiro") != hash_falas:
+        raise ErroLane("HASH_ROTEIRO", 1)
+    if (rec_destino.get("hash_insumos") or {}).get("tts") != hash_tts:
+        raise ErroLane("HASH_INSUMOS", 1)
+    saida = (rec_origem.get("saidas") or {}).get("tts")
+    medidos = _validar_saida_tts(destino, pasta_origem, saida, efetivo_destino["falas"])
+    budget = _ler_budget(_budget_path(destino.dados, slug))
+    operation_id = _fingerprint({
+        "origem": str(origem.raiz.resolve()),
+        "episodio": episodio,
+        "arquivos": {nome: medidos[nome]["sha256"] for nome in NOMES_AUDIO},
+        "falas_hash": hash_falas,
+        "hash_insumos_tts": hash_tts,
+        "run_id": budget["run_id"],
+    })
+    return {
+        "episodio": episodio,
+        "slug": slug,
+        "tema": tema,
+        "pasta_destino": pasta_destino,
+        "pasta_origem": pasta_origem,
+        "falas": efetivo_destino["falas"],
+        "estilos_destino": efetivo_destino["estilos"],
+        "estilos_origem": _estilos_crus(roteiro_origem),
+        "hash_falas": hash_falas,
+        "hash_tts": hash_tts,
+        "saida": saida,
+        "medidos": medidos,
+        "budget": budget,
+        "operation_id": operation_id,
+        "commit_observado": manifesto_origem.get("code_sha"),
+        "hashes_destino": _hash_pasta(pasta_destino),
+        "hashes_origem": _hash_pasta(pasta_origem),
+        "budgets_destino": _hashes_budgets(destino.dados),
+        "budgets_origem": _hashes_budgets(origem.dados),
+        "manifesto_origem": sha256_arquivo(origem.manifesto_path),
+        "rec_destino": rec_destino,
+        "rec_origem": rec_origem,
+    }
+
+
+def _resumo_minimo(plano: dict, prova: str) -> dict:
+    estilos_iguais = plano["estilos_destino"] == plano["estilos_origem"]
+    corpo = {
+        "schema": ADOCAO_SCHEMA,
+        "policy": ADOCAO_POLICY,
+        "operation_id": plano["operation_id"],
+        "origem_episodio": plano["episodio"],
+        "falas_hash": plano["hash_falas"],
+        "audio_sha256": plano["medidos"]["narracao.mp3"]["sha256"],
+        "duracao_s": plano["saida"]["duracao_base"],
+        "novas_sinteses_gemini": 0,
+        "vozes_reaproveitadas": True,
+        "sinteses_tts_historico_origem": 1,
+        "interpretacao_sinteses_tts": (
+            "sinteses_tts da saida e metadado historico da fonte; "
+            "o consumo do destino continua no journal"
+        ),
+        "prova": prova,
+        "digest_estilos_origem": _fingerprint(plano["estilos_origem"]),
+        "digest_estilos_destino": _fingerprint(plano["estilos_destino"]),
+    }
+    if not estilos_iguais:
+        corpo["estilos_iguais"] = False
+    return corpo
+
+
+def _prova_completa(destino: Config, origem: Config, plano: dict, backup: str) -> dict:
+    prova = _provas_adocao(destino) / f"{plano['operation_id']}.json"
+    resumo = _resumo_minimo(plano, str(prova))
+    return {
+        "schema": ADOCAO_SCHEMA,
+        "policy": ADOCAO_POLICY,
+        "estado": "aplicada",
+        "operation_id": plano["operation_id"],
+        "episodio": plano["episodio"],
+        "perfil": PERFIL_LANE,
+        "falas_hash": plano["hash_falas"],
+        "hash_insumos_tts_destino": plano["hash_tts"],
+        "novas_sinteses_gemini": 0,
+        "vozes_reaproveitadas": True,
+        "geracao_integral_nova": False,
+        "origem": {
+            "raiz": str(origem.raiz),
+            "episodio": plano["episodio"],
+            "commit_observado": plano["commit_observado"],
+            "commit_geracao_comprovado": None,
+            "manifesto_sha256": plano["manifesto_origem"],
+            "hashes": plano["hashes_origem"],
+        },
+        "arquivos": plano["medidos"],
+        "journals_antes": {
+            "budget": plano["budget"],
+            "budgets_destino": plano["budgets_destino"],
+            "budgets_origem": plano["budgets_origem"],
+            "tentativas": plano["rec_destino"].get("tentativas"),
+            "teto": plano["rec_destino"].get("teto"),
+            "esgotada": plano["rec_destino"].get("esgotada"),
+        },
+        "resumo": resumo,
+        "backup": backup,
+        "sinteses_tts_historico_origem": 1,
+    }
+
+
+def _intencao_de(plano: dict, candidata: Path, backup: Path, hashes_candidata: dict) -> dict:
+    return {
+        "schema": ADOCAO_SCHEMA,
+        "policy": ADOCAO_POLICY,
+        "estado": "preparada",
+        "operation_id": plano["operation_id"],
+        "episodio": plano["episodio"],
+        "perfil": PERFIL_LANE,
+        "candidata": str(candidata),
+        "backup": str(backup),
+        "canonical": str(plano["pasta_destino"]),
+        "hashes_candidata": hashes_candidata,
+        "hashes_antes": plano["hashes_destino"],
+        "hashes_origem": plano["hashes_origem"],
+        "budgets_destino": plano["budgets_destino"],
+        "budgets_origem": plano["budgets_origem"],
+        "falas_hash": plano["hash_falas"],
+        "hash_insumos_tts_destino": plano["hash_tts"],
+        "run_id": plano["budget"]["run_id"],
+        "plano": _plano_json(plano),
+    }
+
+
+def _plano_json(plano: dict) -> dict:
+    corpo = {}
+    for chave, valor in plano.items():
+        if isinstance(valor, Path):
+            corpo[chave] = str(valor)
+        else:
+            corpo[chave] = valor
+    return json.loads(json.dumps(corpo))
+
+
+def _plano_vivo(bruto: dict) -> dict:
+    plano = json.loads(json.dumps(bruto))
+    plano["pasta_destino"] = Path(plano["pasta_destino"])
+    plano["pasta_origem"] = Path(plano["pasta_origem"])
+    return plano
+
+
+def _candidata_de(pasta: Path) -> Path:
+    return pasta.parent / f".{pasta.name}.adocao-candidata"
+
+
+def _backup_de(cfg: Config, operation_id: str) -> Path:
+    return _diretorio_estado(cfg) / "adocoes" / operation_id / "anterior"
+
+
+def _marcar_candidata(cfg: Config, candidata: Path, saida: dict) -> None:
+    rec = carregar_pin_modulo(cfg.pin, "recuperacao")
+    estado = rec.carregar(str(candidata))
+    if estado.get("esgotada") is not None:
+        raise ErroLane("DESTINO_ESGOTADO", 1)
+    rec.marcar_ok(str(candidata), "tts", saida)
+    gravado = rec.carregar(str(candidata))
+    if "tts" not in gravado.get("concluidas", []):
+        raise ErroLane("ADOCAO_CORROMPIDA", 1)
+    if gravado.get("saidas", {}).get("tts", {}).get("adocao_voz", {}).get("novas_sinteses_gemini") != 0:
+        raise ErroLane("ADOCAO_CORROMPIDA", 1)
+
+
+def _preparar_candidata(destino: Config, origem: Config, plano: dict, candidata: Path) -> dict:
+    _copiar_pasta(plano["pasta_destino"], candidata)
+    for nome in NOMES_AUDIO:
+        fonte = plano["pasta_origem"] / nome
+        if fonte.is_symlink() or not fonte.is_file():
+            raise ErroLane(f"AUDIO_INVALIDO {nome}", 1)
+        shutil.copy2(fonte, candidata / nome, follow_symlinks=False)
+    prova = str(_provas_adocao(destino) / f"{plano['operation_id']}.json")
+    saida = json.loads(json.dumps(plano["saida"]))
+    saida["adocao_voz"] = _resumo_minimo(plano, prova)
+    _marcar_candidata(destino, candidata, saida)
+    hashes = _hash_pasta(candidata)
+    rec = _ler_json(candidata / "recuperacao.json") or {}
+    if rec.get("hash_roteiro") != plano["hash_falas"]:
+        raise ErroLane("HASH_ROTEIRO", 1)
+    if (rec.get("hash_insumos") or {}).get("tts") != plano["hash_tts"]:
+        raise ErroLane("HASH_INSUMOS", 1)
+    if rec.get("tentativas") != plano["rec_destino"].get("tentativas"):
+        raise ErroLane("ORCAMENTO", 1)
+    if rec.get("teto") != plano["rec_destino"].get("teto"):
+        raise ErroLane("ORCAMENTO", 1)
+    if rec.get("esgotada") is not None:
+        raise ErroLane("DESTINO_ESGOTADO", 1)
+    if _hashes_budgets(destino.dados) != plano["budgets_destino"]:
+        raise ErroLane("ORCAMENTO", 1)
+    if _hashes_budgets(origem.dados) != plano["budgets_origem"]:
+        raise ErroLane("ORCAMENTO", 1)
+    if _hash_pasta(plano["pasta_origem"]) != plano["hashes_origem"]:
+        raise ErroLane("ORIGEM_ALTERADA", 1)
+    return hashes
+
+
+def _ponto(injecao: Callable[[str], None] | None, nome: str) -> None:
+    if injecao is not None:
+        injecao(nome)
+
+
+def _promover(intencao: dict, injecao: Callable[[str], None] | None) -> None:
+    canonical = Path(intencao["canonical"])
+    candidata = Path(intencao["candidata"])
+    backup = Path(intencao["backup"])
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    if canonical.exists() and not backup.exists() and candidata.exists():
+        _ponto(injecao, "antes_backup")
+        os.rename(canonical, backup)
+        _ponto(injecao, "depois_backup")
+    if not canonical.exists() and backup.exists() and candidata.exists():
+        _ponto(injecao, "antes_promover")
+        try:
+            os.rename(candidata, canonical)
+        except OSError:
+            if not canonical.exists() and backup.exists():
+                os.rename(backup, canonical)
+            raise
+        _ponto(injecao, "depois_promover")
+    if not canonical.exists():
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+
+
+def _finalizar(destino: Config, origem: Config, plano: dict, backup: Path) -> None:
+    corpo = _prova_completa(destino, origem, plano, str(backup))
+    _gravar_json_atomico(_provas_adocao(destino) / f"{plano['operation_id']}.json", corpo)
+    ponteiro = _ler_json(_caminho_intencao(destino)) or {}
+    ponteiro["estado"] = "aplicada"
+    ponteiro["prova"] = str(_provas_adocao(destino) / f"{plano['operation_id']}.json")
+    _gravar_json_atomico(_caminho_intencao(destino), ponteiro)
+
+
+def _origem_intacta(origem: Config, plano: dict) -> None:
+    if _hash_pasta(plano["pasta_origem"]) != plano["hashes_origem"]:
+        raise ErroLane("ORIGEM_ALTERADA", 1)
+    if _hashes_budgets(origem.dados) != plano["budgets_origem"]:
+        raise ErroLane("ORCAMENTO", 1)
+    if _hashes_budgets(Path(plano["pasta_destino"]).parent.parent) != plano["budgets_destino"]:
+        raise ErroLane("ORCAMENTO", 1)
+
+
+def _conferir_aplicada(destino: Config, origem: Config, plano: dict) -> bool:
+    ponteiro = _ler_json(_caminho_intencao(destino))
+    if not ponteiro or ponteiro.get("estado") != "aplicada":
+        return False
+    if ponteiro.get("operation_id") != plano["operation_id"]:
+        raise ErroLane("ADOCAO_OUTRA_FONTE", 1)
+    prova = _ler_json(_provas_adocao(destino) / f"{plano['operation_id']}.json")
+    if prova is None:
+        raise ErroLane("ADOCAO_CORROMPIDA", 1)
+    pasta = plano["pasta_destino"]
+    if _hash_pasta(pasta).get("narracao.mp3") != plano["medidos"]["narracao.mp3"]["sha256"]:
+        raise ErroLane("ADOCAO_CORROMPIDA", 1)
+    for nome in NOMES_AUDIO:
+        if _hash_pasta(pasta).get(nome) != plano["medidos"][nome]["sha256"]:
+            raise ErroLane("ADOCAO_CORROMPIDA", 1)
+    _origem_intacta(origem, plano)
+    if _hashes_budgets(destino.dados) != plano["budgets_destino"]:
+        raise ErroLane("ORCAMENTO", 1)
+    return True
+
+
+def _imprimir_ok(plano: dict) -> None:
+    print("ADOCAO_VOZ_OK")
+    print(f"ADOCAO {plano['operation_id']}")
+    print(f"DURACAO {plano['saida']['duracao_base']:.6f}")
+    print("VOZ_REAPROVEITADA sim")
+
+
+def _reconciliar(destino: Config, origem: Config, plano: dict, injecao) -> bool:
+    ponteiro = _ler_json(_caminho_intencao(destino))
+    if ponteiro is None:
+        return False
+    if ponteiro.get("estado") == "aplicada":
+        if ponteiro.get("operation_id") != plano["operation_id"]:
+            raise ErroLane("ADOCAO_OUTRA_FONTE", 1)
+        if not _conferir_aplicada(destino, origem, plano):
+            raise ErroLane("ADOCAO_CORROMPIDA", 1)
+        _imprimir_ok(plano)
+        return True
+    if ponteiro.get("estado") != "preparada" or ponteiro.get("operation_id") != plano["operation_id"]:
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    _origem_intacta(origem, plano)
+    candidata = Path(ponteiro["candidata"])
+    canonical = Path(ponteiro["canonical"])
+    backup = Path(ponteiro["backup"])
+    if candidata.exists() and _hash_pasta(candidata) != ponteiro.get("hashes_candidata"):
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    if canonical.exists() and not backup.exists():
+        if _hash_pasta(canonical) not in (ponteiro.get("hashes_antes"), ponteiro.get("hashes_candidata")):
+            raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    if backup.exists() and _hash_pasta(backup) != ponteiro.get("hashes_antes"):
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    _promover(ponteiro, injecao)
+    if _hash_pasta(canonical) != ponteiro.get("hashes_candidata"):
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    _finalizar(destino, origem, plano, backup)
+    _origem_intacta(origem, plano)
+    _imprimir_ok(plano)
+    return True
+
+
+def _ja_aplicada(destino: Config, origem: Config) -> bool:
+    ponteiro = _ler_json(_caminho_intencao(destino))
+    if not ponteiro or ponteiro.get("estado") != "aplicada":
+        return False
+    prova = _ler_json(Path(str(ponteiro.get("prova") or "")))
+    if prova is None:
+        raise ErroLane("ADOCAO_CORROMPIDA", 1)
+    if str((prova.get("origem") or {}).get("raiz")) != str(origem.raiz):
+        raise ErroLane("ADOCAO_OUTRA_FONTE", 1)
+    episodio = prova.get("episodio")
+    recusa = _recusa_adocao(destino, str(episodio or ""))
+    if recusa:
+        raise ErroLane(recusa, 1)
+    origem_hashes = (prova.get("origem") or {}).get("hashes")
+    pasta = _episodio_unico(origem.dados, _slug_episodio(destino, str(episodio)))
+    if _hash_pasta(pasta) != origem_hashes:
+        raise ErroLane("ORIGEM_ALTERADA", 1)
+    journals = prova.get("journals_antes") or {}
+    if _hashes_budgets(origem.dados) != journals.get("budgets_origem"):
+        raise ErroLane("ORCAMENTO", 1)
+    print("ADOCAO_VOZ_OK")
+    print(f"ADOCAO {prova.get('operation_id')}")
+    print(f"DURACAO {prova.get('resumo', {}).get('duracao_s'):.6f}")
+    print("VOZ_REAPROVEITADA sim")
+    return True
+
+
+def _adotar_sob_lock(destino: Config, origem: Config, injecao) -> int:
+    if _ja_aplicada(destino, origem):
+        return 0
+    ponteiro = _ler_json(_caminho_intencao(destino))
+    if ponteiro and ponteiro.get("estado") == "preparada":
+        bruto = ponteiro.get("plano")
+        if not isinstance(bruto, dict):
+            raise ErroLane("ADOCAO_INCOMPLETA", 1)
+        if _reconciliar(destino, origem, _plano_vivo(bruto), injecao):
+            return 0
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    candidata_solta = None
+    disco = ler_disco(destino)
+    if disco.initial_episode:
+        try:
+            slug = _slug_episodio(destino, disco.initial_episode)
+            candidata_solta = _candidata_de(destino.dados / "out" / slug)
+        except ErroLane:
+            candidata_solta = None
+    if candidata_solta is not None and candidata_solta.exists():
+        shutil.rmtree(candidata_solta)
+    plano = _plano_voz(destino, origem)
+    if _ler_json(_caminho_intencao(destino)) is not None:
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    candidata = _candidata_de(plano["pasta_destino"])
+    if candidata.exists():
+        shutil.rmtree(candidata)
+    backup = _backup_de(destino, plano["operation_id"])
+    if backup.exists():
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    hashes = _preparar_candidata(destino, origem, plano, candidata)
+    intencao = _intencao_de(plano, candidata, backup, hashes)
+    _gravar_json_atomico(_caminho_intencao(destino), intencao)
+    _promover(intencao, injecao)
+    if _hash_pasta(plano["pasta_destino"]) != hashes:
+        raise ErroLane("ADOCAO_INCOMPLETA", 1)
+    _finalizar(destino, origem, plano, backup)
+    _origem_intacta(origem, plano)
+    if _ler_budget(_budget_path(destino.dados, plano["slug"])) != plano["budget"]:
+        raise ErroLane("ORCAMENTO", 1)
+    _imprimir_ok(plano)
+    return 0
+
+
+def adotar_voz(cfg: Config, *, injecao: Callable[[str], None] | None = None) -> int:
+    origem_raiz = cfg.origem_voz
+    if origem_raiz is None:
+        raise ErroLane("ORIGEM_AUSENTE", 1)
+    origem = replace(cfg, raiz=origem_raiz, origem_voz=None)
+    with _locks_raizes([cfg.raiz, origem.raiz]):
+        return _adotar_sob_lock(cfg, origem, injecao)
+
+
+@contextlib.contextmanager
+def _locks_raizes(raizes: list[Path]):
+    ordenadas = sorted({str(raiz): raiz for raiz in raizes}.values(), key=lambda item: str(item))
+    fds = []
+    try:
+        for raiz in ordenadas:
+            if raiz.is_symlink():
+                raise ErroLane("RAIZ_SYMLINK", 1)
+            if not raiz.is_dir():
+                raise ErroLane(f"RAIZ_AUSENTE {raiz}", 1)
+            fd = os.open(raiz / LOCK_NOME, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(fd)
+                raise ErroLane("LOCK_OCUPADO", 1) from None
+            fds.append(fd)
+        yield
+    finally:
+        for fd in reversed(fds):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
+def _recusa_adocao(cfg: Config, episodio: str) -> str | None:
+    ponteiro = _ler_json(_caminho_intencao(cfg))
+    if ponteiro is None:
+        return None
+    if ponteiro.get("estado") == "preparada":
+        return "ADOCAO_INCOMPLETA"
+    if ponteiro.get("estado") != "aplicada" or ponteiro.get("episodio") != episodio:
+        return "ADOCAO_CORROMPIDA"
+    prova = _ler_json(Path(str(ponteiro.get("prova") or "")))
+    if prova is None or prova.get("operation_id") != ponteiro.get("operation_id"):
+        return "ADOCAO_CORROMPIDA"
+    try:
+        slug = _slug_episodio(cfg, episodio)
+        pasta = _episodio_unico(cfg.dados, slug)
+        rec = _ler_json(pasta / "recuperacao.json")
+        roteiro = _ler_json(pasta / "roteiro.json")
+        if rec is None or roteiro is None or rec.get("esgotada") is not None:
+            return "ADOCAO_CORROMPIDA"
+        efetivo = _insumos_efetivos(cfg, roteiro, f"{episodio} season outline")
+        hash_tts = _fingerprint([
+            efetivo["falas"], efetivo["estilos"], efetivo["vozes"], None, PERFIL_LANE, False,
+        ])
+        if efetivo["vozes"] is not None or hash_tts != prova.get("hash_insumos_tts_destino"):
+            return "ADOCAO_INVALIDA"
+        if _fingerprint(efetivo["falas"]) != prova.get("falas_hash"):
+            return "ADOCAO_INVALIDA"
+        if rec.get("hash_roteiro") != prova.get("falas_hash"):
+            return "ADOCAO_INVALIDA"
+        if (rec.get("hash_insumos") or {}).get("tts") != prova.get("hash_insumos_tts_destino"):
+            return "ADOCAO_INVALIDA"
+        saida = (rec.get("saidas") or {}).get("tts")
+        if not isinstance(saida, dict) or (saida.get("adocao_voz") or {}).get("operation_id") != prova.get("operation_id"):
+            return "ADOCAO_CORROMPIDA"
+        if any(chave not in saida for chave in CHAVES_TTS):
+            return "ADOCAO_CORROMPIDA"
+        medidos = _validar_saida_tts(cfg, pasta, {chave: saida[chave] for chave in CHAVES_TTS}, efetivo["falas"])
+        arquivos = prova.get("arquivos") or {}
+        for nome in NOMES_AUDIO:
+            if medidos[nome]["sha256"] != (arquivos.get(nome) or {}).get("sha256"):
+                return "ADOCAO_CORROMPIDA"
+    except ErroLane as exc:
+        if exc.linha.startswith("HASH") or exc.linha.startswith("FALAS") or exc.linha.startswith("VOZES"):
+            return "ADOCAO_INVALIDA"
+        return "ADOCAO_CORROMPIDA"
+    return None
+
+
+def _adocao_aplicada(cfg: Config) -> dict | None:
+    ponteiro = _ler_json(_caminho_intencao(cfg))
+    if not ponteiro or ponteiro.get("estado") != "aplicada":
+        return None
+    prova = _ler_json(Path(str(ponteiro.get("prova") or "")))
+    return prova
+
+
+def _anotar_manifesto_episodio(cfg: Config, pasta: Path, resumo: dict) -> bool:
+    manifesto = carregar_pin_modulo(cfg.pin, "manifesto")
+    atual = manifesto.ler(str(pasta))
+    if not atual:
+        raise ErroLane("MANIFESTO_EPISODIO_AUSENTE", 1)
+    if atual.get("adocao_voz") == resumo:
+        return False
+    manifesto.atualizar(str(pasta), adocao_voz=resumo)
+    return True
+
+
+def _reverificar_offline(cfg: Config, slug: str, executar_cmd) -> subprocess.CompletedProcess[str]:
+    argv = argv_sandbox(
+        cfg,
+        ["/projetos/dramaMuse-prod/.venv/bin/dramamuse", "--verificar", f"out/{slug}"],
+    )
+    indice = argv.index("bwrap")
+    argv.insert(indice + 1, "--unshare-net")
+    cfg.provas.mkdir(parents=True, exist_ok=True)
+    (cfg.provas / "argv-verificar-pos-adocao.txt").write_text("\n".join(argv) + "\n", encoding="utf-8")
+    proc = executar_cmd(argv, timeout=1800)
+    provas = _provas_adocao(cfg)
+    provas.mkdir(parents=True, exist_ok=True)
+    (provas / "verificar-pos-adocao.stdout").write_text(filtrar_texto(proc.stdout or ""), encoding="utf-8")
+    (provas / "verificar-pos-adocao.stderr").write_text(filtrar_texto(proc.stderr or ""), encoding="utf-8")
+    (provas / "verificar-pos-adocao.rc").write_text(str(proc.returncode) + "\n", encoding="utf-8")
+    return proc
+
+
+def _budget_mudou_gemini(antes: dict, depois: dict) -> bool:
+    gemini_antes = int((antes.get("reservas") or {}).get("tts_gemini") or 0)
+    gemini_depois = int((depois.get("reservas") or {}).get("tts_gemini") or 0)
+    return (
+        gemini_depois > gemini_antes
+        or depois.get("run_id") != antes.get("run_id")
+        or depois.get("limite") != antes.get("limite")
+    )
+
+
+def _fechar_com_voz(recibo: Recibo, prova: dict, *, gasto: bool) -> Recibo:
+    linhas = list(recibo.linhas)
+    linhas.append("VOZ_REAPROVEITADA sim")
+    linhas.append(f"ADOCAO {prova.get('operation_id')}")
+    linhas.append("GERACAO_INTEGRAL_NOVA nao")
+    if gasto:
+        linhas.append("VOZ_ADOTADA_GASTO_GEMINI")
+        linhas.append("JOB_REAL nao")
+        return replace(
+            recibo, rc=1, modo="recusado", estado="recusado", linhas=tuple(linhas),
+            agendar_desligado=False, verificacao=None, voz_reaproveitada=True,
+            geracao_integral_nova=False, adocao_id=str(prova.get("operation_id")),
+        )
+    return replace(
+        recibo, linhas=tuple(linhas), voz_reaproveitada=True,
+        geracao_integral_nova=False, adocao_id=str(prova.get("operation_id")),
+    )
+
 def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
     parser = argparse.ArgumentParser(prog="dramamuse-lane")
     comum = argparse.ArgumentParser(add_help=False)
@@ -1769,6 +2845,8 @@ def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
     sub.add_parser("run", parents=[comum])
     sub.add_parser("status", parents=[comum])
     sub.add_parser("abrir", parents=[comum])
+    adotar_cmd = sub.add_parser("adotar-voz", parents=[comum])
+    adotar_cmd.add_argument("--origem", type=Path, required=True)
     args = parser.parse_args(argv)
     raiz = args.raiz or Path(
         os.environ.get("DRAMAMUSE_LANE_RAIZ", str(Path.home() / ".local/share/dramamuse-lane"))
@@ -1802,6 +2880,7 @@ def config_de(argv: list[str] | None = None) -> tuple[Config, list[str]]:
             str(Path.home() / ".commandcode" / "auth.json"),
         )),
         pin_sha=PIN_SHA,
+        origem_voz=getattr(args, "origem", None),
     )
     return cfg, [args.cmd]
 
@@ -1820,6 +2899,8 @@ def main(argv: list[str] | None = None) -> int:
             return status(cfg)
         if comando == "abrir":
             return abrir(cfg)
+        if comando == "adotar-voz":
+            return adotar_voz(cfg)
         raise ErroLane("COMANDO", 1)
     except ErroLane as exc:
         print(exc.linha, file=sys.stderr)

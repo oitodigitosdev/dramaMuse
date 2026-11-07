@@ -42,6 +42,24 @@ O `run` com `rc` do wrapper diferente de zero nunca fica concluído. Com `rc` ze
 
 Se `/tmp/dramamuse-local-lane-design/wrapper-vivo.sh` não estiver no host, o bootstrap usa a cópia em `tests/fixtures/lane-local/` com o mesmo sha256. Os bytes não mudam.
 
+## Adotar uma voz já sintetizada
+
+`dramamuse-lane-validacao-2 adotar-voz --origem ~/.local/share/dramamuse-lane` copia a narração concluída de outra lane instalada para o episódio inicial desta lane. O comando não chama provedor, não roda o wrapper e não publica. A origem permanece no lugar, inclusive o esgotamento de imagens e o journal de orçamento.
+
+O destino precisa ser o mesmo episódio e o perfil `en_folclore`, com o checkpoint de TTS já semeado e sem render nem publicação. A ferramenta confere as falas, o áudio com o FFmpeg do rootfs e o hash real dos insumos (`vozes_personagem` do pin e `voz` nula). Só então chama `recuperacao.marcar_ok` numa cópia e promove essa cópia com rename. O recibo completo fica em `state/provas`. Uma repetição da mesma adoção não muda bytes nem cria outro backup.
+
+`doctor` e `run` recusam `ADOCAO_INCOMPLETA` ou áudio adulterado antes do wrapper. Eles não caem para uma síntese Gemini. Depois do wrapper com código 0, a lane anota o resumo com `manifesto.atualizar` e, se o manifesto mudou, roda `--verificar` de novo sem rede. O recibo final diz `VOZ_REAPROVEITADA sim` e `GERACAO_INTEGRAL_NOVA nao`.
+
+Para instalar esta versão na lane de validação, a partir deste checkout e sem adotar ainda:
+
+```
+DRAMAMUSE_LANE_RAIZ=$HOME/.local/share/dramamuse-lane-validacao-2 \
+DRAMAMUSE_LANE_BIN=$HOME/.local/bin/dramamuse-lane-validacao-2 \
+python3 scripts/dramamuse_lane.py preparar
+```
+
+`preparar` numa lane já pronta reaproveita rootfs, pin e venv e substitui a cópia em `bin/dramamuse_lane.py`. Não use esse comando na lane de produção.
+
 ## O que esta lane não faz
 
 Não instala pacote em `/usr` do host, não usa sudo, Docker, cron nem serviço. Não lê `.env` da VPS. Não copia credencial de publicação. `curl` e `git` do rootfs ficam fora do `PATH` do run. Não há proxy, firewall nem `sitecustomize`.
