@@ -36,6 +36,6 @@ Preconditions:
 
 - The command writes only under `--saida`. It does not edit the season markdown. Explicit `--de 16` still refuses E16; E11–E16 are frozen.
 - A failing episode after 3 attempts makes the whole command exit 1 and prints `FALHA <id>: ...`; the accepted episodes are still on disk. Do not delete them to "fix" the exit code.
-- `arco.md` is the local reviewer's opinion (`revisor local`). The arc reviewer remains local even when episode LLM judges are enabled, and the run then spends model calls.
+- `arco.md` always carries the local reviewer's report (`revisor local`). With `DRAMAMUSE_JUIZES_LLM=1` the batch also runs a separate LLM arc judgment (`juizes_llm.julgar_arco`); a failure there makes the batch exit 1 and write an alert even though `arco.md` still shows the local text. Enabling the judges spends model calls.
 - The seed hook comes from `DRAMAMUSE_TEMPORADA`; pointing it at the production season is a read of production data. Use the fixture or a copy.
 - `--escrever-temporada` does not run the render, the Jev receipt, or `--verificar`. An `episodios ok` count is not an approved episode.
