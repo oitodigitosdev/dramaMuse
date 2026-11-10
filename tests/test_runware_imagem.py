@@ -65,11 +65,32 @@ def test_runware_primario_payload_e_download(monkeypatch, tmp_path, seed):
     assert payload == {"taskType": "imageInference", "positivePrompt": "x" * 2000,
                        "model": "runware:400@2", "width": 768, "height": 1344,
                        "numberResults": 1, "outputFormat": "JPG", "outputType": "URL",
+                       "includeCost": True,
                        **({"seed": seed} if seed and seed > 0 else {})}
     assert downloads[0][0] == "https://fixture.invalid/image.jpg"
     assert downloads[0][1]["timeout"] == 180
     with Image.open(destino) as im:
         im.verify()
+
+
+def test_runware_devolve_custo_e_respeita_dimensoes(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg",
+                                   "cost": 0.031}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    custo_runware = {}
+    minimax._gerar_runware("prompt", str(tmp_path / "arte.jpg"), key="runware-fixture",
+                           model="runware:400@2", seed=4242, custo=custo_runware,
+                           width=512, height=896)
+    assert custo_runware == {"usd": 0.031}
+    assert (pedidos[0]["width"], pedidos[0]["height"]) == (512, 896)
+    assert pedidos[0]["includeCost"] is True
 
 
 @pytest.mark.parametrize("falhas,esperada", [(1, "runware"), (2, "minimax")])

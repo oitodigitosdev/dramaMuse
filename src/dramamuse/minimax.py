@@ -103,13 +103,15 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
 
 
 def _gerar_runware(prompt: str, destino: str, key: str, model: str,
-                   seed: int | None = None) -> str:
+                   seed: int | None = None, custo: dict | None = None,
+                   width: int = 768, height: int = 1344) -> str:
+    """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`."""
     with _SLOT_INFERENCIA_RUNWARE:
         payload = {
             "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
             "positivePrompt": prompt[:2000], "model": model,
-            "width": 768, "height": 1344, "numberResults": 1,
-            "outputFormat": "JPG", "outputType": "URL",
+            "width": width, "height": height, "numberResults": 1,
+            "outputFormat": "JPG", "outputType": "URL", "includeCost": True,
         }
         if seed is not None and int(seed) > 0:
             payload["seed"] = int(seed)
@@ -125,11 +127,16 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                 response=resposta) from None
         corpo = resposta.json()
         try:
-            url = corpo["data"][0]["imageURL"]
+            item = corpo["data"][0]
+            url = item["imageURL"]
         except (KeyError, IndexError, TypeError):
-            url = None
+            item, url = None, None
         if not isinstance(url, str) or not url:
             raise RuntimeError(f"Resposta Runware sem URL de imagem: {redigir(str(corpo))[:300]}")
+        if custo is not None and isinstance(item, dict):
+            valor = item.get("cost")
+            if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+                custo["usd"] = float(valor)
         img = executar_http(requests.get, url, timeout=180, _servico="runware")
         verificar_http(img)
         return _gravar_imagem(img.content, destino)
