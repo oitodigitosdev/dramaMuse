@@ -24,7 +24,7 @@ ESTILO_NOME = "xilogravura-sombria"
 STATUS = ("proposta", "aprovada", "rejeitada")
 INDICE = "indice.json"
 TRAVA = ".trava"
-# Personagem sem referencia aprovada nao e gerado (nada de rosto inventado).
+# So o slot sem referencia aprovada (`dalva`) fica de fora (nada de rosto inventado).
 REFERENCIAS: dict[str, str | None] = {"dalva": None}
 CAMPOS_IDENTIDADE = ("personagem", "emocao", "pose", "cenario")
 
@@ -70,8 +70,8 @@ class Necessidade:
     @property
     def chave(self) -> str:
         """personagem/emocao/pose/cenario quando presentes; senao slug + hash."""
-        partes = [slugify(v, 20) for v in
-                  (self.personagem, self.emocao, self.pose, self.cenario) if v]
+        partes = [slugify(v, 20) for v in (self.personagem, self.emocao, self.pose,
+                                           self.cenario) if isinstance(v, str) and v]
         if partes:
             return "-".join(partes)[:80]
         resumo = hashlib.sha256(_normalizar(self.descricao).encode("utf-8")).hexdigest()[:8]
@@ -79,8 +79,10 @@ class Necessidade:
 
 
 def aguarda_referencia(necessidade: Necessidade) -> bool:
-    return bool(necessidade.personagem) and REFERENCIAS.get(
-        slugify(necessidade.personagem)) is None
+    if not necessidade.personagem:
+        return False
+    slug = slugify(necessidade.personagem)
+    return slug in REFERENCIAS and REFERENCIAS[slug] is None
 
 
 def _sha256(arquivo: Path) -> str:
@@ -306,7 +308,7 @@ def pedidos_do_roteiro(roteiro: dict, cena: int | None = None) -> list[Necessida
         if not isinstance(cena, int) or isinstance(cena, bool) or not 1 <= cena <= len(cenas):
             raise ValueError(f"--cena fora do roteiro: {cena} (1..{len(cenas)})")
         indices = [cena - 1]
-    pedidos = []
+    pedidos: list[Necessidade] = []
     for i in indices:
         atual = cenas[i] if isinstance(cenas[i], dict) else {}
         tomadas = atual.get("imagens") or []
@@ -367,8 +369,8 @@ def planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool =
         faltando.append({"chave": chave, "descricao": necessidade.descricao})
         if not gerar:
             continue
-        if gerador == "runware" and custo_total >= teto_usd:
-            # nao da para prever o custo antes da resposta: para no acumulado.
+        if gerador == "runware" and custo_total + estilo.CUSTO_ESTIMADO_USD > teto_usd:
+            # teto vale para a proxima chamada: sem saldo para ela, nao chama.
             teto_atingido.append(chave)
             continue
         versao = proxima_versao(necessidade, base)

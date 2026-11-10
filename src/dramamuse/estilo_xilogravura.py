@@ -8,6 +8,8 @@ MODELO = "runware:400@2"
 SEED_BASE = 4242
 LARGURA = 768
 ALTURA = 1344
+# Klein 9B em 768x1344 custa US$ 0,00078 por imagem: teto checado antes da chamada.
+CUSTO_ESTIMADO_USD = 0.0008
 
 
 def prompt_final(descricao: str) -> str:

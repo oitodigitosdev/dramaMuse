@@ -40,13 +40,10 @@ def arte(tmp_path, nome="arte.jpg", cor=(10, 10, 10)):
 
 # --- estilo travado -------------------------------------------------------
 
-def test_prompt_final_literal():
+def test_prompt_final_literal_idempotente_e_sem_ponto_duplicado():
     assert estilo.prompt_final("Seu Naldo no corredor") == (
         "Seu Naldo no corredor. Style: dark woodcut print, linocut engraving, "
         "high contrast black and off-white with deep red accent, carved line texture")
-
-
-def test_prompt_final_sem_ponto_duplicado_e_idempotente():
     primeira = estilo.prompt_final("a caixa empoeirada.")
     assert ". ." not in primeira and ".." not in primeira
     assert estilo.prompt_final(primeira) == primeira
@@ -56,8 +53,7 @@ def test_prompt_final_sem_ponto_duplicado_e_idempotente():
 def test_seed_por_versao_e_constantes():
     assert (estilo.MODELO, estilo.SEED_BASE, estilo.LARGURA, estilo.ALTURA) == (
         "runware:400@2", 4242, 768, 1344)
-    assert estilo.seed_para(1) == 4242
-    assert estilo.seed_para(2) == 4243
+    assert (estilo.seed_para(1), estilo.seed_para(2)) == (4242, 4243)
     assert len({estilo.seed_para(v) for v in range(1, 6)}) == 5
 
 
@@ -73,9 +69,8 @@ def test_proposta_nunca_sobrescreve(tmp_path):
                                    prompt="p1", seed=4242, modelo="mock")
     v2 = acervo.registrar_proposta(pedido, arte(tmp_path, "b.jpg", (200, 0, 0)),
                                    raiz=tmp_path, prompt="p2", seed=4243, modelo="mock")
-    assert (v1["versao"], v2["versao"]) == (1, 2)
-    assert v1["arquivo"] == f"imagens/{pedido.chave}/v001.jpg"
-    assert v2["arquivo"] == f"imagens/{pedido.chave}/v002.jpg"
+    assert (v1["versao"], v2["versao"], v1["arquivo"], v2["arquivo"]) == (
+        1, 2, f"imagens/{pedido.chave}/v001.jpg", f"imagens/{pedido.chave}/v002.jpg")
     assert (tmp_path / v1["arquivo"]).read_bytes() != (tmp_path / v2["arquivo"]).read_bytes()
     with pytest.raises(RuntimeError, match="proxima"):
         acervo.registrar_proposta(pedido, arte(tmp_path, "c.jpg"), raiz=tmp_path,
@@ -101,12 +96,14 @@ def test_arquivo_fora_da_raiz_recusado(tmp_path):
         acervo.carregar(raiz)
 
 
-def test_buscar_so_devolve_aprovada_maior_versao(tmp_path):
+def test_buscar_so_aprovada_maior_versao_e_campos_batem(tmp_path):
     pedido = necessidade("Dalva no corredor", personagem="dalva", emocao="medo")
     acervo.registrar_proposta(pedido, arte(tmp_path, "a.jpg"), raiz=tmp_path)
     assert acervo.buscar(pedido, tmp_path) is None
     acervo.aprovar(pedido.chave, 1, raiz=tmp_path)
     assert acervo.buscar(pedido, tmp_path)["versao"] == 1
+    assert acervo.buscar(necessidade("Dalva no corredor", personagem="dalva",
+                                     emocao="raiva"), tmp_path) is None
     acervo.registrar_proposta(pedido, arte(tmp_path, "b.jpg", (1, 2, 3)), raiz=tmp_path)
     assert acervo.buscar(pedido, tmp_path)["versao"] == 1  # v2 ainda e proposta
     acervo.aprovar(pedido.chave, 2, raiz=tmp_path)
@@ -121,24 +118,15 @@ def test_rejeitada_nunca_e_devolvida(tmp_path):
     assert acervo.carregar(tmp_path)[0]["status"] == "rejeitada"
 
 
-def test_campos_informados_precisam_bater(tmp_path):
-    pedido = necessidade("Dalva no corredor", personagem="dalva", emocao="medo")
-    acervo.registrar_proposta(pedido, arte(tmp_path), raiz=tmp_path)
-    acervo.aprovar(pedido.chave, 1, raiz=tmp_path)
-    outro = necessidade("Dalva no corredor", personagem="dalva", emocao="raiva")
-    assert acervo.buscar(outro, tmp_path) is None
-
-
 # --- roteiro -> pedidos ---------------------------------------------------
 
 def test_pedidos_le_prompt_imagem_e_tomadas():
     pedidos = acervo.pedidos_do_roteiro(roteiro())
-    assert len(pedidos) == 4
+    assert len(pedidos) == 3
     assert pedidos[0].descricao.startswith("cinematic dark horror")
-    assert pedidos[2].props == ["caixa de papelao", "fita adesiva"]
-    assert pedidos[2].emocao == "tensao"
-    assert pedidos[3].personagem == "dalva"
-    assert pedidos[3].pose == "de frente para a porta"
+    assert pedidos[1].props == ["caixa de papelao", "fita adesiva"]
+    assert pedidos[1].emocao == "tensao"
+    assert (pedidos[2].personagem, pedidos[2].pose) == ("dalva", "de frente para a porta")
 
 
 def test_pedidos_filtram_por_cena():
@@ -148,11 +136,19 @@ def test_pedidos_filtram_por_cena():
         acervo.pedidos_do_roteiro(roteiro(), cena=9)
 
 
-def test_dalva_aguarda_referencia():
-    pedidos = acervo.pedidos_do_roteiro(roteiro(), cena=3)
-    assert acervo.aguarda_referencia(pedidos[1]) is True
-    assert acervo.aguarda_referencia(pedidos[0]) is False
+def test_so_slot_sem_referencia_aguarda(tmp_path):
+    pedidos = acervo.pedidos_do_roteiro(roteiro(), cena=2)
+    assert [acervo.aguarda_referencia(p) for p in pedidos] == [False, True]
+    plano = acervo.planejar(roteiro(), cena=2, raiz=tmp_path, gerar=True)
+    assert [p["personagem"] for p in plano["aguarda_referencia"]] == ["dalva"]
+    assert not (tmp_path / "imagens" / pedidos[1].chave).exists()
     assert acervo.REFERENCIAS["dalva"] is None
+
+
+def test_personagem_fora_das_referencias_e_gerado(tmp_path):
+    plano = acervo.planejar(roteiro(), cena=1, raiz=tmp_path, gerar=True)
+    assert plano["gerado"][0]["chave"] == "seu-naldo"
+    assert not plano["aguarda_referencia"]
 
 
 # --- CLI ponta a ponta ----------------------------------------------------
@@ -179,13 +175,6 @@ def test_cli_mock_nao_paga_duas_vezes(tmp_path, capsys, monkeypatch):
     assert not terceira["gerado"]
 
 
-def test_cli_mock_nao_gera_dalva(tmp_path):
-    pedidos = acervo.pedidos_do_roteiro(roteiro(), cena=3)
-    plano = acervo.planejar(roteiro(), cena=3, raiz=tmp_path, gerar=True, gerador="mock")
-    assert [p["personagem"] for p in plano["aguarda_referencia"]] == ["dalva"]
-    assert not (tmp_path / "imagens" / pedidos[1].chave).exists()
-
-
 def test_cli_runware_payload_e_custo(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     monkeypatch.delenv("RUNWARE_MODEL", raising=False)
@@ -203,6 +192,7 @@ def test_cli_runware_payload_e_custo(tmp_path, capsys, monkeypatch):
     plano = planejar(tmp_path, capsys, "--gerar", "--gerador", "runware",
                      "--confirmo-custo")
     assert plano["gerado"] and plano["custo_usd"] == 0.03
+    assert len(pedidos) == 1 and not plano["teto_atingido"]
     payload = pedidos[0][1]["json"][0]
     assert payload["model"] == "runware:400@2"
     assert payload["seed"] == 4242
@@ -212,9 +202,26 @@ def test_cli_runware_payload_e_custo(tmp_path, capsys, monkeypatch):
     assert pedidos[0][1]["headers"]["Authorization"].startswith("Bearer ")
     entrada = acervo.carregar(tmp_path)[0]
     assert entrada["custo_usd"] == 0.03
-    assert entrada["estilo"] == "xilogravura-sombria"
-    assert entrada["modelo"] == "runware:400@2"
+    assert (entrada["estilo"], entrada["modelo"]) == ("xilogravura-sombria", "runware:400@2")
     assert entrada["seed"] == 4242
+
+
+@pytest.mark.parametrize("teto,custo,chamadas", [
+    ("0.0005", 0.03, 0),    # a estimativa da 1a imagem ja passa do teto: nao chama
+    ("0.001", 0.0004, 1),   # a proxima chamada passaria do teto: para no acumulado
+])
+def test_runware_respeita_teto_antes_da_chamada_paga(tmp_path, capsys, monkeypatch,
+                                                     teto, custo, chamadas):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta({
+        "data": [{"imageURL": "https://fixture.invalid/arte.jpg", "cost": custo}]}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=jpeg()))
+    assert acervo.main(["planejar", str(FIXTURE), "--acervo", str(tmp_path), "--gerar",
+                        "--gerador", "runware", "--confirmo-custo",
+                        "--teto-usd", teto]) == 0
+    plano = json.loads(capsys.readouterr().out)
+    assert len(acervo.carregar(tmp_path)) == chamadas == len(plano["gerado"])
+    assert len(plano["teto_atingido"]) == 2 - chamadas
 
 
 def test_cli_runware_exige_confirmo_custo(tmp_path, capsys):
