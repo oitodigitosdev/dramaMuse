@@ -1,0 +1,34 @@
+{
+ "assets": [
+  {
+   "altura": 1344,
+   "aprovado_em": "2026-11-10T23:46:00-03:00",
+   "aprovado_por": "Marcos",
+   "arquivo": "imagens/dalva/v001.jpg",
+   "card": "OIT-141",
+   "cenario": null,
+   "criado_em": "2026-11-11T02:48:56+00:00",
+   "custo_usd": 0.00078,
+   "emocao": null,
+   "estilo": "xilogravura-sombria",
+   "estilo_descricao": "5 xilogravura sombria",
+   "id": "dalva",
+   "largura": 768,
+   "modelo": "runware:400@2",
+   "personagem": "dalva",
+   "pose": null,
+   "prompt": "Hand-carved linocut relief print, dark woodcut horror illustration. Bold gouge marks and carved parallel hatching define every form; large flat areas of solid black ink; bare off-white paper; one deep red ink used sparingly as the only color. Only 3 flat inks: black, off-white paper, deep red. Lights, headlights and fog drawn as carved radiating lines and white paper, never as soft glow. Visible paper grain and uneven ink texture, printmaking look. Scene: A close portrait of Dalva, a pontianak woman, head and shoulders filling the entire frame with no paper margin, facing forward or in three-quarter view. Pale face, very long straight black hair, dark eyes staring directly at the camera, wearing a white dress. Simple kampong village background at night. A single small deep red detail.",
+   "props": [],
+   "rodada": 1,
+   "seed": 3333,
+   "sha256": "d7858b00f6e90595b066bd3992bbb098ccf86262dcc1b05ec1114334f2c32f6d",
+   "status": "aprovada",
+   "tags": [
+    "dalva"
+   ],
+   "tipo": "referencia_canonica_rosto",
+   "versao": 1
+  }
+ ],
+ "schema": 1
+}
