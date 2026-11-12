@@ -1,0 +1,31 @@
+{
+  "titulo": "Seu Naldo e a encomenda do 402",
+  "cenas": [
+    {
+      "fala": "Seu Naldo jura que nunca subiu ao 402 depois que lacraram a porta.",
+      "personagens": "Seu Naldo",
+      "prompt_imagem": "cinematic dark horror, photorealistic, night, fog, 9:16 vertical, old Brazilian doorman Seu Naldo with gray mustache blue uniform in dim apartment building lobby, staring at sealed apartment door 402 with yellow caution tape, cold green light"
+    },
+    {
+      "fala": "Quando ele abriu a caixa, o interfone tocou do outro lado do corredor.",
+      "imagens": [
+        {
+          "descricao": "close da caixa de papelao empoeirada aberta no balcao da portaria, com o numero 402 escrito a mao",
+          "emocao": "tensao",
+          "cenario": "portaria do predio a noite",
+          "props": [
+            "caixa de papelao",
+            "fita adesiva"
+          ]
+        },
+        {
+          "descricao": "Dalva, a zeladora, parada no fim do corredor escuro do quarto andar, olhando para a porta lacrada",
+          "personagens": "Dalva",
+          "emocao": "medo",
+          "pose": "de frente para a porta",
+          "cenario": "corredor do quarto andar"
+        }
+      ]
+    }
+  ]
+}
