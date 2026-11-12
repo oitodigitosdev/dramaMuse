@@ -291,3 +291,44 @@ def test_planejamentos_concorrentes_geram_uma_unica_proposta(tmp_path, monkeypat
     assert chamadas == [1]
     assert sum(len(p["gerado"]) for p in planos) == 1
     assert sum(len(p["proposta_pendente"]) for p in planos) == 1
+
+
+def test_roteiro_aceita_strings_e_objetos():
+    pedidos = acervo.pedidos_do_roteiro({"cenas": [{"imagens": [
+        "uma estrada", {"descricao": "uma porta"}]}]})
+    assert [p.descricao for p in pedidos] == ["uma estrada", "uma porta"]
+
+
+def test_referencia_canonica_aprovada_e_enviada_ao_runware(tmp_path, monkeypatch):
+    import base64
+    pedido = necessidade("retrato de Dalva", personagem="dalva")
+    ref = acervo.registrar_proposta(pedido, arte(tmp_path), raiz=tmp_path)
+    indice = json.loads((tmp_path / "indice.json").read_text())
+    indice["assets"][0]["tipo"] = "referencia_canonica_rosto"
+    (tmp_path / "indice.json").write_text(json.dumps(indice))
+    acervo.aprovar(ref["id"], ref["versao"], raiz=tmp_path)
+    imagem = (tmp_path / ref["arquivo"]).read_bytes()
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
+    payloads = []
+    def post(url, **kwargs):
+        payloads.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/a", "cost": 0.00078}]})
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=jpeg()))
+    roteiro_dalva = {"cenas": [{"imagens": [{"descricao": "Dalva na porta", "personagens": ["dalva"], "pose": "porta"}]}]}
+    plano = acervo.planejar(roteiro_dalva, raiz=tmp_path, gerar=True, gerador="runware")
+    assert not plano["aguarda_referencia"]
+    assert payloads[0]["inputs"]["referenceImages"] == ["data:image/jpeg;base64," + base64.b64encode(imagem).decode()]
+
+
+def test_runware_sem_custo_falha_antes_de_nova_chamada(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
+    chamadas = []
+    def post(url, **kwargs):
+        chamadas.append(kwargs)
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/a"}]})
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=jpeg()))
+    with pytest.raises(RuntimeError, match="custo"):
+        acervo.planejar({"cenas": [{"imagens": ["um", "dois"]}]}, raiz=tmp_path, gerar=True, gerador="runware")
+    assert len(chamadas) == 1
