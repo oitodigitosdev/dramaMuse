@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tempfile
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -160,10 +161,15 @@ def carregar(raiz=None) -> list[dict]:
     return assets
 
 
+def _normalizar_campo(texto: object) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", _normalizar(texto))
+                   if not unicodedata.combining(c))
+
+
 def _campos_batem(asset: dict, necessidade: Necessidade) -> bool:
     for campo in CAMPOS_IDENTIDADE:
         valor = getattr(necessidade, campo)
-        if valor and asset.get(campo) != valor:
+        if valor and _normalizar_campo(asset.get(campo)) != _normalizar_campo(valor):
             return False
     props = _lista(asset.get("props"))
     return all(prop in props for prop in necessidade.props)
@@ -191,13 +197,13 @@ def proxima_versao(necessidade: Necessidade, raiz=None) -> int:
 def registrar_proposta(necessidade: Necessidade, origem: str | Path, *,
                        raiz=None, versao: int | None = None,
                        prompt: str = "", seed: int = 0, modelo: str = "",
-                       custo_usd: float = 0.0) -> dict:
+                       custo_usd: float = 0.0, _ja_travado: bool = False) -> dict:
     """Grava a proxima versao como `proposta`; nunca sobrescreve (O_EXCL)."""
     dados = Path(origem).read_bytes()
     if not dados:
         raise ValueError("imagem vazia: proposta recusada")
     base = _raiz(raiz)
-    with _trava(base):
+    with contextlib.nullcontext() if _ja_travado else _trava(base):
         assets = carregar(base)
         esperada = max([a["versao"] for a in assets
                         if a.get("id") == necessidade.chave], default=0) + 1
@@ -239,7 +245,11 @@ def registrar_proposta(necessidade: Necessidade, origem: str | Path, *,
             "criado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         assets.append(entrada)
-        _gravar_indice(base, assets)
+        try:
+            _gravar_indice(base, assets)
+        except BaseException:
+            destino.unlink(missing_ok=True)
+            raise
     return entrada
 
 
@@ -340,7 +350,7 @@ def _gerar_arte(necessidade: Necessidade, versao: int, gerador: str,
     return estilo.MODELO, float(custo.get("usd") or 0.0)
 
 
-def planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool = False,
+def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool = False,
              gerador: str = "mock", teto_usd: float = 0.01) -> dict:
     base = _raiz(raiz)
     reaproveitado: list[dict] = []
@@ -380,7 +390,8 @@ def planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool =
             entrada = registrar_proposta(
                 necessidade, temporario, raiz=base, versao=versao,
                 prompt=estilo.prompt_final(necessidade.descricao),
-                seed=estilo.seed_para(versao), modelo=modelo, custo_usd=custo_usd)
+                seed=estilo.seed_para(versao), modelo=modelo, custo_usd=custo_usd,
+                _ja_travado=True)
         gerado.append({"chave": chave, "versao": entrada["versao"],
                        "arquivo": entrada["arquivo"],
                        "custo_usd": entrada["custo_usd"]})
@@ -389,6 +400,16 @@ def planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool =
             "faltando": faltando, "aguarda_referencia": aguarda,
             "proposta_pendente": pendentes_plano, "gerado": gerado,
             "teto_atingido": teto_atingido, "custo_usd": custo_total}
+
+
+def planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool = False,
+             gerador: str = "mock", teto_usd: float = 0.01) -> dict:
+    if gerar:
+        with _trava(_raiz(raiz)):
+            return _planejar(roteiro, cena=cena, raiz=raiz, gerar=True,
+                             gerador=gerador, teto_usd=teto_usd)
+    return _planejar(roteiro, cena=cena, raiz=raiz, gerar=False,
+                     gerador=gerador, teto_usd=teto_usd)
 
 
 def _parser() -> argparse.ArgumentParser:

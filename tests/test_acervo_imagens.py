@@ -248,7 +248,6 @@ def test_cli_runware_nao_cai_para_minimax(tmp_path, capsys, monkeypatch):
 def test_falha_no_indice_permite_nova_tentativa(tmp_path, monkeypatch):
     pedido = necessidade()
     origem = arte(tmp_path)
-    gravar = acervo._gravar_indice
     with monkeypatch.context() as m:
         m.setattr(acervo, "_gravar_indice", lambda *args: (_ for _ in ()).throw(OSError("disco")))
         with pytest.raises(OSError, match="disco"):
