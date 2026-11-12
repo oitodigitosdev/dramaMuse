@@ -243,3 +243,51 @@ def test_cli_runware_nao_cai_para_minimax(tmp_path, capsys, monkeypatch):
                           "--confirmo-custo"])
     assert codigo == 1
     assert acervo.carregar(tmp_path) == []
+
+
+def test_falha_no_indice_permite_nova_tentativa(tmp_path, monkeypatch):
+    pedido = necessidade()
+    origem = arte(tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(acervo, "_gravar_indice", lambda *args: (_ for _ in ()).throw(OSError("disco")))
+        with pytest.raises(OSError, match="disco"):
+            acervo.registrar_proposta(pedido, origem, raiz=tmp_path)
+    assert acervo.carregar(tmp_path) == []
+    assert acervo.registrar_proposta(pedido, origem, raiz=tmp_path)["versao"] == 1
+
+
+def test_reaproveita_variantes_de_acentos_e_maiusculas(tmp_path):
+    pedido = necessidade(personagem="João", emocao="Tensão", pose="Em pé", cenario="Porão")
+    acervo.registrar_proposta(pedido, arte(tmp_path), raiz=tmp_path)
+    acervo.aprovar(pedido.chave, 1, raiz=tmp_path)
+    variante = necessidade(personagem="joao", emocao="tensao", pose="em pe", cenario="porao")
+    assert acervo.buscar(variante, tmp_path)["versao"] == 1
+
+
+def test_planejamentos_concorrentes_geram_uma_unica_proposta(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    iniciou, liberar = Event(), Event()
+    chamadas = []
+
+    def gerar(pedido, versao, gerador, destino):
+        chamadas.append(versao)
+        iniciou.set()
+        assert liberar.wait(5)
+        Path(destino).write_bytes(b"arte simulada")
+        return "simulado", 0.0
+
+    monkeypatch.setattr(acervo, "_gerar_arte", gerar)
+    roteiro_simples = {"cenas": [{"prompt_imagem": "corredor vazio"}]}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        primeiro = executor.submit(acervo.planejar, roteiro_simples, raiz=tmp_path, gerar=True)
+        assert iniciou.wait(5)
+        segundo = executor.submit(acervo.planejar, roteiro_simples, raiz=tmp_path, gerar=True)
+        import time
+        time.sleep(0.2)
+        liberar.set()
+        planos = [primeiro.result(), segundo.result()]
+    assert chamadas == [1]
+    assert sum(len(p["gerado"]) for p in planos) == 1
+    assert sum(len(p["proposta_pendente"]) for p in planos) == 1
