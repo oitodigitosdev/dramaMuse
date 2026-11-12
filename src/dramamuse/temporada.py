@@ -88,6 +88,7 @@ _ANOTACOES = {
     "rascunho", "sem roteiro", "sem artefato", "nao publicado",
     "nao esta no ar", "nao gerar de novo",
     "roteiro en+espelho pt **aprovado**",
+    "aguardando julgamento e aprovacao de marcos",
 }
 _NO_AR_AFIRMATIVO = re.compile(
     r"^(?:no ar|(?:ja )?esta no ar|ja no ar|continua no ar|segue no ar)"
