@@ -138,7 +138,7 @@ def test_pedidos_filtram_por_cena():
 
 def test_so_slot_sem_referencia_aguarda(tmp_path):
     pedidos = acervo.pedidos_do_roteiro(roteiro(), cena=2)
-    assert [acervo.aguarda_referencia(p) for p in pedidos] == [False, True]
+    assert [acervo.aguarda_referencia(p, tmp_path) for p in pedidos] == [False, True]
     plano = acervo.planejar(roteiro(), cena=2, raiz=tmp_path, gerar=True)
     assert [p["personagem"] for p in plano["aguarda_referencia"]] == ["dalva"]
     assert not (tmp_path / "imagens" / pedidos[1].chave).exists()
