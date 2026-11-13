@@ -79,11 +79,21 @@ class Necessidade:
         return f"{slugify(self.descricao, 60)}-{resumo}"
 
 
-def aguarda_referencia(necessidade: Necessidade) -> bool:
+def referencia(necessidade: Necessidade, raiz=None) -> dict | None:
+    if not necessidade.personagem:
+        return None
+    slug = slugify(necessidade.personagem)
+    candidatas = [a for a in carregar(raiz) if a.get("status") == "aprovada"
+                  and a.get("tipo") == "referencia_canonica_rosto"
+                  and slugify(str(a.get("personagem") or "")) == slug]
+    return max(candidatas, key=lambda a: a["versao"], default=None)
+
+
+def aguarda_referencia(necessidade: Necessidade, raiz=None) -> bool:
     if not necessidade.personagem:
         return False
     slug = slugify(necessidade.personagem)
-    return slug in REFERENCIAS and REFERENCIAS[slug] is None
+    return slug in REFERENCIAS and REFERENCIAS[slug] is None and referencia(necessidade, raiz) is None
 
 
 def _sha256(arquivo: Path) -> str:
@@ -172,21 +182,32 @@ def _campos_batem(asset: dict, necessidade: Necessidade) -> bool:
         if valor and _normalizar_campo(asset.get(campo)) != _normalizar_campo(valor):
             return False
     props = _lista(asset.get("props"))
-    return all(prop in props for prop in necessidade.props)
+    if not all(prop in props for prop in necessidade.props):
+        return False
+    if necessidade.personagem and not any((necessidade.emocao, necessidade.pose, necessidade.cenario)):
+        descricao = asset.get("descricao")
+        if descricao is not None:
+            return _normalizar(descricao) == _normalizar(necessidade.descricao)
+        return asset.get("prompt") == estilo.prompt_final(necessidade.descricao)
+    return True
+
+
+def _cena_compativel(asset: dict, necessidade: Necessidade) -> bool:
+    return (not str(asset.get("tipo") or "").startswith("referencia_canonica_")
+            and asset.get("id") == necessidade.chave and _campos_batem(asset, necessidade))
 
 
 def buscar(necessidade: Necessidade, raiz=None) -> dict | None:
     """So assets `aprovada` da mesma chave, com os campos informados batendo."""
     candidatos = [a for a in carregar(raiz)
                   if a.get("status") == "aprovada"
-                  and a.get("id") == necessidade.chave
-                  and _campos_batem(a, necessidade)]
+                  and _cena_compativel(a, necessidade)]
     return max(candidatos, key=lambda a: a["versao"]) if candidatos else None
 
 
 def propostas_pendentes(necessidade: Necessidade, raiz=None) -> list[dict]:
     return [a for a in carregar(raiz)
-            if a.get("status") == "proposta" and a.get("id") == necessidade.chave]
+            if a.get("status") == "proposta" and _cena_compativel(a, necessidade)]
 
 
 def proxima_versao(necessidade: Necessidade, raiz=None) -> int:
@@ -197,7 +218,7 @@ def proxima_versao(necessidade: Necessidade, raiz=None) -> int:
 def registrar_proposta(necessidade: Necessidade, origem: str | Path, *,
                        raiz=None, versao: int | None = None,
                        prompt: str = "", seed: int = 0, modelo: str = "",
-                       custo_usd: float = 0.0, _ja_travado: bool = False) -> dict:
+                       custo_usd: float | None = 0.0, _ja_travado: bool = False) -> dict:
     """Grava a proxima versao como `proposta`; nunca sobrescreve (O_EXCL)."""
     dados = Path(origem).read_bytes()
     if not dados:
@@ -227,6 +248,7 @@ def registrar_proposta(necessidade: Necessidade, origem: str | Path, *,
             "id": necessidade.chave,
             "versao": versao,
             "status": "proposta",
+            "descricao": necessidade.descricao,
             "personagem": necessidade.personagem,
             "emocao": necessidade.emocao,
             "pose": necessidade.pose,
@@ -239,7 +261,7 @@ def registrar_proposta(necessidade: Necessidade, origem: str | Path, *,
             "seed": seed,
             "modelo": modelo,
             "estilo": ESTILO_NOME,
-            "custo_usd": float(custo_usd),
+            "custo_usd": float(custo_usd) if custo_usd is not None else None,
             "sha256": hashlib.sha256(dados).hexdigest(),
             "arquivo": relativo.as_posix(),
             "criado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -323,7 +345,8 @@ def pedidos_do_roteiro(roteiro: dict, cena: int | None = None) -> list[Necessida
         atual = cenas[i] if isinstance(cenas[i], dict) else {}
         tomadas = atual.get("imagens") or []
         if tomadas:
-            pedidos.extend(_necessidade(atual, img if isinstance(img, dict) else {})
+            pedidos.extend(_necessidade(atual, img if isinstance(img, dict) else
+                                        {"descricao": img} if isinstance(img, str) else {})
                            for img in tomadas)
         else:
             pedidos.append(_necessidade(atual, {}))
@@ -331,7 +354,7 @@ def pedidos_do_roteiro(roteiro: dict, cena: int | None = None) -> list[Necessida
 
 
 def _gerar_arte(necessidade: Necessidade, versao: int, gerador: str,
-                destino: str) -> tuple[str, float]:
+                destino: str, referencia_arquivo: Path | None = None) -> tuple[str, float | None]:
     prompt = estilo.prompt_final(necessidade.descricao)
     if gerador == "mock":
         from .minimax import _placeholder
@@ -344,10 +367,15 @@ def _gerar_arte(necessidade: Necessidade, versao: int, gerador: str,
         raise RuntimeError("RUNWARE_API_KEY ausente: --gerador runware exige a chave no ambiente")
     from .minimax import _gerar_runware
     custo: dict = {}
+    argumentos = {}
+    if referencia_arquivo is not None:
+        import base64
+        argumentos["referencia"] = "data:image/jpeg;base64," + base64.b64encode(
+            referencia_arquivo.read_bytes()).decode("ascii")
     _gerar_runware(prompt, destino, key=chave, model=estilo.MODELO,
                    seed=estilo.seed_para(versao), custo=custo,
-                   width=estilo.LARGURA, height=estilo.ALTURA)
-    return estilo.MODELO, float(custo.get("usd") or 0.0)
+                   width=estilo.LARGURA, height=estilo.ALTURA, **argumentos)
+    return estilo.MODELO, float(custo["usd"]) if "usd" in custo else None
 
 
 def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool = False,
@@ -360,9 +388,10 @@ def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool 
     gerado: list[dict] = []
     teto_atingido: list[str] = []
     custo_total = 0.0
+    custo_teto = 0.0
     for necessidade in pedidos_do_roteiro(roteiro, cena):
         chave = necessidade.chave
-        if aguarda_referencia(necessidade):
+        if aguarda_referencia(necessidade, base):
             aguarda.append({"chave": chave, "personagem": necessidade.personagem})
             continue
         aprovada = buscar(necessidade, base)
@@ -376,26 +405,39 @@ def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool 
             pendentes_plano.append({"chave": chave, "versao": pendente["versao"],
                                     "arquivo": pendente["arquivo"]})
             continue
-        faltando.append({"chave": chave, "descricao": necessidade.descricao})
+        ref = referencia(necessidade, base)
+        item = {"chave": chave, "descricao": necessidade.descricao}
+        if ref:
+            item["referencia"] = ref["arquivo"]
+        faltando.append(item)
         if not gerar:
             continue
-        if gerador == "runware" and custo_total + estilo.CUSTO_ESTIMADO_USD > teto_usd:
+        if gerador == "runware" and custo_teto + estilo.CUSTO_ESTIMADO_USD > teto_usd:
             # teto vale para a proxima chamada: sem saldo para ela, nao chama.
             teto_atingido.append(chave)
             continue
         versao = proxima_versao(necessidade, base)
         with tempfile.TemporaryDirectory() as tmp:
             temporario = os.path.join(tmp, "arte.jpg")
-            modelo, custo_usd = _gerar_arte(necessidade, versao, gerador, temporario)
+            if ref:
+                modelo, custo_usd = _gerar_arte(necessidade, versao, gerador, temporario,
+                                                referencia_arquivo=base / ref["arquivo"])
+            else:
+                modelo, custo_usd = _gerar_arte(necessidade, versao, gerador, temporario)
             entrada = registrar_proposta(
                 necessidade, temporario, raiz=base, versao=versao,
                 prompt=estilo.prompt_final(necessidade.descricao),
                 seed=estilo.seed_para(versao), modelo=modelo, custo_usd=custo_usd,
                 _ja_travado=True)
+            if custo_usd is None:
+                raise RuntimeError("Runware nao informou custo; imagem preservada como proposta; "
+                                   "interrompido para proteger o teto")
         gerado.append({"chave": chave, "versao": entrada["versao"],
                        "arquivo": entrada["arquivo"],
                        "custo_usd": entrada["custo_usd"]})
         custo_total = round(custo_total + entrada["custo_usd"], 6)
+        custo_teto = round(custo_teto + max(entrada["custo_usd"], estilo.CUSTO_ESTIMADO_USD)
+                           if gerador == "runware" else custo_teto, 6)
     return {"acervo": str(base), "cena": cena, "reaproveitado": reaproveitado,
             "faltando": faltando, "aguarda_referencia": aguarda,
             "proposta_pendente": pendentes_plano, "gerado": gerado,

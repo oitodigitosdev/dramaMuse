@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import math
 import tempfile
 import threading
 import uuid
@@ -104,7 +105,8 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
 
 def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                    seed: int | None = None, custo: dict | None = None,
-                   width: int = 768, height: int = 1344) -> str:
+                   width: int = 768, height: int = 1344,
+                   referencia: str | None = None) -> str:
     """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`."""
     with _SLOT_INFERENCIA_RUNWARE:
         payload = {
@@ -115,6 +117,8 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         }
         if seed is not None and int(seed) > 0:
             payload["seed"] = int(seed)
+        if referencia:
+            payload["inputs"] = {"referenceImages": [referencia]}
         resposta = executar_http(
             requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
             headers={"Authorization": f"Bearer {key}"}, json=[payload],
@@ -135,7 +139,8 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
             raise RuntimeError(f"Resposta Runware sem URL de imagem: {redigir(str(corpo))[:300]}")
         if custo is not None and isinstance(item, dict):
             valor = item.get("cost")
-            if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+            if (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+                    and math.isfinite(valor) and valor >= 0):
                 custo["usd"] = float(valor)
         img = executar_http(requests.get, url, timeout=180, _servico="runware")
         verificar_http(img)
