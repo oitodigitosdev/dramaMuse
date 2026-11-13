@@ -598,6 +598,8 @@ def _medir(pasta: str) -> dict:
         roteiro = json.load(f)
     manifesto = ler_manifesto(pasta)
     contrato = perfil(manifesto["perfil"]) if manifesto.get("perfil") else perfil_ativo()
+    from .contrato import contrato_do_roteiro
+    contrato = contrato_do_roteiro(contrato, roteiro)
     cenas = roteiro.get("cenas", [])
     srt = os.path.join(pasta, "legendas.srt")
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []

@@ -160,7 +160,8 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce teria coragem?")
     roteiro["metadados"] = meta
-    erros = perfil_ativo().erros_roteiro(roteiro)
+    from .contrato import contrato_do_roteiro
+    erros = contrato_do_roteiro(perfil_ativo(), roteiro).erros_roteiro(roteiro)
     if erros:
         raise ValueError(f"roteiro fora do contrato: {'; '.join(erros)}")
     return roteiro
