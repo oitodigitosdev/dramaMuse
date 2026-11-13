@@ -42,3 +42,10 @@ def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['dramamuse', '--avulso', str(caminho), '--dry-run'])
     cli.main()
     assert chamadas[0][1]['roteiro_avulso']['id'] == 'ep01'
+
+
+def test_imagens_no_formato_real_aceitam_prompt(tmp_path):
+    caminho = tmp_path / 'ep01.md'
+    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'prompt': 'a door'}]}]}) + '\n```', encoding='utf-8')
+    roteiro = pipeline.ler_avulso(str(caminho))
+    assert roteiro['cenas'][0]['imagens'][0]['descricao'] == 'a door'
