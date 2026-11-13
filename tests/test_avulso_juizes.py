@@ -46,3 +46,18 @@ def test_nomes_alternativos_da_mesma_familia_reprovam(tmp_path):
         'modelos': ['openai/gpt-6', 'gpt-5', 'grok-4'],
         'notas': [9, 9, 9], 'contradicoes_internas': 0}), encoding='utf-8')
     assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
+
+
+def test_pareceres_individuais_markdown_usam_ultima_rodada(tmp_path):
+    pasta = tmp_path / 'juizes'
+    pasta.mkdir()
+    for familia in ('glm', 'minimax', 'deepseek'):
+        for rodada in (1, 2):
+            dado = {'episodio': 'ep01', 'notas': {'gancho': 9, 'coerencia': 8.5},
+                    'contradicoes': ['erro'] if rodada == 1 else []}
+            (pasta / f'ep01-{familia}-r{rodada}.md').write_text(
+                f'# ep01 — {familia}-model — rodada {rodada}\n```json\n{json.dumps(dado)}\n```', encoding='utf-8')
+    assert juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
+    arquivo = pasta / 'ep01-glm-r2.md'
+    arquivo.write_text(arquivo.read_text().replace('"contradicoes": []', '"contradicoes": ["erro"]'), encoding='utf-8')
+    assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
