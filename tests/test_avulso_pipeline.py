@@ -138,6 +138,12 @@ def test_avulso_recusa_quantidade_de_imagens_antes_de_gerar(tmp_path):
 def test_capa_avulsa_identifica_avulso_sem_numero_de_serie(tmp_path, monkeypatch):
     from dramamuse import capa
     dados = []
+    textos = []
+    caber = capa._caber
+    def registrar_texto(d, texto, *args, **kwargs):
+        textos.append(texto)
+        return caber(d, texto, *args, **kwargs)
+    monkeypatch.setattr(capa, '_caber', registrar_texto)
     original = capa.desenhar_gancho
     def registrar(info):
         dados.append(info.copy())
@@ -145,3 +151,4 @@ def test_capa_avulsa_identifica_avulso_sem_numero_de_serie(tmp_path, monkeypatch
     monkeypatch.setattr(capa, 'desenhar_gancho', registrar)
     pipeline._capa_do_frame0(str(tmp_path), {'avulso': True, 'id': 'ep01', 'titulo': 'The Knocks'})
     assert dados[0]['identificacao_avulso'] == 'EP01'
+    assert 'EP01' in textos and 'S01 · E17' not in textos

@@ -273,6 +273,8 @@ def ler_avulso(caminho: str) -> dict:
     for cena in roteiro["cenas"]:
         if not isinstance(cena, dict) or not isinstance(cena.get("imagens"), list):
             raise ValueError("cena avulsa sem imagens")
+        if len(cena["imagens"]) != 2:
+            raise ValueError("cada cena avulsa exige exatamente 2 imagens")
         for imagem in cena["imagens"]:
             if not isinstance(imagem, dict):
                 raise ValueError("imagem avulsa invalida")
@@ -476,6 +478,9 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
              else str(gancho or "")).strip()
     texto = texto or str(roteiro.get("titulo") or "THE NIGHT ROAD TAPES")
+    if roteiro.get("avulso"):
+        return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
+                                   identificacao_avulso=str(roteiro.get("id") or "AVULSO").upper())
     numeros = {}
     episodio = getattr(prep, "episodio", None)
     if episodio is not None:

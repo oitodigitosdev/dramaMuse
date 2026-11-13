@@ -33,7 +33,7 @@ def limite_requests() -> int:
     return numero
 
 
-def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamento: bool = False) -> None:
+def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamento: bool = False, avulso: bool = False) -> None:
     from .llm import tem_chave_roteiro
     from .utils import sem_bearer
     limite_requests()
@@ -45,6 +45,8 @@ def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamen
     necessarios: tuple[str, ...] = ("MINIMAX_API_KEY",) if cache_julgamento else ("MINIMAX_API_KEY", "TYPESAFE_API_KEY")
     if sem_bearer(os.getenv("RUNWARE_API_KEY", "")):
         necessarios = tuple(nome for nome in necessarios if nome != "MINIMAX_API_KEY")
+    if avulso:
+        necessarios = tuple(nome for nome in necessarios if nome != "MINIMAX_API_KEY") + ("RUNWARE_API_KEY",)
     ausentes = [nome for nome in necessarios
                 if not sem_bearer(os.getenv(nome, ""))]
     if not cache_roteiro and not tem_chave_roteiro():
@@ -197,7 +199,7 @@ def geracao(funcao):
         from .contrato import perfil_ativo
         ct = perfil_ativo()
         tema = valores.arguments["tema"]
-        preflight(dry_run, cache_roteiro=True, cache_julgamento=True)
+        preflight(dry_run, cache_roteiro=True, cache_julgamento=True, avulso=roteiro_avulso is not None)
         if not dry_run and ct.tomadas and roteiro_avulso is None:
             prep = valores.arguments["prep"]
             if prep is None:
@@ -217,7 +219,7 @@ def geracao(funcao):
             _exigir_jev_para_reaproveitar(str(inicial), efetivo, dry_run=False, somente_cache=True)
             _exigir_duracao_estimada(efetivo, ct, "roteiro reaproveitado")
             julgamento_cache = temas.recibo_jev_valido(efetivo.get("jev"), efetivo, False)
-        preflight(dry_run, cache_roteiro=cache or roteiro_avulso is not None, cache_julgamento=julgamento_cache)
+        preflight(dry_run, cache_roteiro=cache or roteiro_avulso is not None, cache_julgamento=julgamento_cache, avulso=roteiro_avulso is not None)
         if dry_run:
             return funcao(*args, **kwargs)
         destino = Path(valores.arguments["out_dir"]) / slugify(tema)
