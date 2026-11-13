@@ -464,6 +464,16 @@ def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
     tambem reprova: capitulo da serie sempre tem `s01eNN`.
     A aprovacao dos juizes e obrigatoria, sem override de ambiente.
     """
+    if roteiro.get("avulso") is True:
+        if _id_episodio(pasta, roteiro):
+            return Checagem("aprovacao_juizes", False, "episodio de temporada marcado como avulso",
+                            "episodio avulso independente")
+        from .juizo_roteiro import aprovacao_avulso
+        ep_avulso = str(roteiro.get("id") or "")
+        raiz = str(roteiro.get("pasta_avulsos") or "")
+        ok, motivo = aprovacao_avulso(ep_avulso, raiz)
+        return Checagem("aprovacao_juizes", ok, motivo,
+                        "3 familias, media >= 8.5, notas >= 8 e 0 contradicoes internas")
     ep = _id_episodio(pasta, roteiro)
     esperado = "3 modelos distintos, media >= 8.5 e 0 contradicoes"
     if not ep:
@@ -588,6 +598,8 @@ def _medir(pasta: str) -> dict:
         roteiro = json.load(f)
     manifesto = ler_manifesto(pasta)
     contrato = perfil(manifesto["perfil"]) if manifesto.get("perfil") else perfil_ativo()
+    from .contrato import contrato_do_roteiro
+    contrato = contrato_do_roteiro(contrato, roteiro)
     cenas = roteiro.get("cenas", [])
     srt = os.path.join(pasta, "legendas.srt")
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []

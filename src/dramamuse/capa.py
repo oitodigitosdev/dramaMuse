@@ -423,7 +423,7 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     d.line((centro - w / 2, Y_SERIE + 102, centro + w / 2, Y_SERIE + 102),
            fill=AMBAR + (220,), width=4)
 
-    selo_txt = f"{dados['temporada']} · {dados['episodio']}"
+    selo_txt = dados.get("identificacao_avulso") or f"{dados['temporada']} · {dados['episodio']}"
     sx0, sx1 = centro - 330, centro + 330
     d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26,
                         fill=(0, 0, 0, 150))
@@ -435,9 +435,10 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
            selo_txt, font=f_selo, fill=PRETO)
 
-    extenso = f"SEASON {dados['n_temporada']} · EPISODE {dados['n_episodio']}"
-    _espacado(d, centro, Y_SELO_EXTENSO, extenso, _fonte("BebasNeue-Regular.ttf", 56),
-              CREME, 6)
+    if not dados.get("identificacao_avulso"):
+        extenso = f"SEASON {dados['n_temporada']} · EPISODE {dados['n_episodio']}"
+        _espacado(d, centro, Y_SELO_EXTENSO, extenso, _fonte("BebasNeue-Regular.ttf", 56),
+                  CREME, 6)
 
     tam, linhas = layout_titulo(str(dados["gancho"]))
     fonte = _fonte("BebasNeue-Regular.ttf", tam)
@@ -453,11 +454,13 @@ def desenhar_gancho(dados: dict) -> Image.Image:
 
 
 def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
-                   temporada: int = 1, episodio: int = 17) -> str:
+                   temporada: int = 1, episodio: int = 17,
+                   identificacao_avulso: str = "") -> str:
     """Grava uma capa 1080x1920 so com Pillow (sem imagem, sem rede) e devolve o caminho."""
     dados = {"serie": serie, "temporada": f"S{temporada:02d}",
              "episodio": f"E{episodio:02d}", "n_temporada": temporada,
-             "n_episodio": episodio, "gancho": gancho}
+             "n_episodio": episodio, "gancho": gancho,
+             "identificacao_avulso": identificacao_avulso}
     os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
     img = desenhar_gancho(dados)
     tmp = saida + ".tmp"

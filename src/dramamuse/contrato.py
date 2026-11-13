@@ -144,6 +144,13 @@ EN_FOLCLORE = replace(PT_40S, nome="en_folclore", cenas=(6, 8), palavras=(230, 2
                       ajuste_ritmo_max_pct=0, tomadas=(20, 44), imagens=(12, 16),
                       palavras_por_s=(2.30, 2.42))
 PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE)}
+
+
+def contrato_do_roteiro(contrato: Contrato, roteiro: dict) -> Contrato:
+    """A rubrica dos avulsos admite 220 a 270 palavras."""
+    if contrato.nome == "en_folclore" and roteiro.get("avulso") is True:
+        return replace(contrato, palavras=(220, 270))
+    return contrato
 CONTRATO = PT_40S
 
 

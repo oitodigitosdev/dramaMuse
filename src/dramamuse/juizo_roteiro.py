@@ -24,6 +24,7 @@ contradicao de canone.
 from __future__ import annotations
 
 import copy
+import glob
 import json
 import math
 import os
@@ -347,6 +348,129 @@ def aprovacao_juizes(ep: str) -> tuple[bool, str]:
     return False, (f"sem registro de aprovacao de {normalizado} em "
                    f"{pasta_s01()} (nem {PASTA_JUIZES}/{normalizado}.json nem "
                    f"{ARQUIVO_JUIZES})")
+
+
+def _familia_avulso(nome: str) -> str:
+    aliases = {"openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai",
+               "grok": "xai", "xai": "xai", "claude": "anthropic", "anthropic": "anthropic",
+               "gemini": "google", "google": "google", "deepseek": "deepseek",
+               "glm": "glm", "minimax": "minimax"}
+    partes = re.split(r"[-_./ :]+", nome.casefold())
+    encontradas = {aliases[p] for p in partes if p in aliases}
+    return next(iter(encontradas)) if len(encontradas) == 1 else ""
+
+
+def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
+    """Consulta o registro JSON de um episodio independente, falhando fechado."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", ep):
+        return False, "id de episodio avulso invalido"
+    caminho = os.path.join(pasta, PASTA_JUIZES, f"{ep}.json")
+    if not os.path.isfile(caminho):
+        consolidado = os.path.join(pasta, PASTA_JUIZES, f"{ep}.md")
+        if os.path.isfile(consolidado):
+            return _aprovacao_avulso_consolidado(consolidado)
+        return _aprovacao_avulso_markdown(ep, pasta)
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            dado = json.load(arquivo)
+    except (OSError, ValueError):
+        return False, "registro de juizes avulsos ausente ou ilegivel"
+    return _validar_avulso(dado)
+
+
+def _validar_avulso(dado) -> tuple[bool, str]:
+    if not isinstance(dado, dict):
+        return False, "registro de juizes avulsos invalido"
+    nomes, erro_modelos = _modelos_distintos(dado.get("modelos"))
+    if erro_modelos or nomes is None:
+        return False, erro_modelos or "modelos invalidos"
+    familias = [_familia_avulso(nome) for nome in nomes]
+    if not all(familias) or len(set(familias)) != 3:
+        return False, "esperadas 3 familias diferentes"
+    notas = dado.get("notas")
+    if not isinstance(notas, list) or len(notas) != 3:
+        return False, "esperadas 3 notas"
+    valores = [_nota(nota) for nota in notas]
+    if any(valor is None or valor < 8 for valor in valores):
+        return False, "nota invalida ou abaixo de 8"
+    validas = [valor for valor in valores if valor is not None]
+    media, erro_media = _media(validas, dado.get("media"))
+    if erro_media:
+        return False, erro_media
+    if _inteiro(dado.get("contradicoes_internas")) != 0:
+        return False, "contradicoes internas ausentes ou diferentes de zero"
+    if _veredito_reprova(dado):
+        return False, "veredito reprovado"
+    return True, f"3 familias; media {media:.2f}; 0 contradicoes internas"
+
+
+
+def _aprovacao_avulso_consolidado(caminho: str) -> tuple[bool, str]:
+    """Aceita bloco JSON consolidado ou tabela modelo/nota e contradicoes explicitas."""
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            texto = arquivo.read()
+        bloco = re.search(r"```json\s*\n(.*?)\n```", texto, re.DOTALL | re.IGNORECASE)
+        if bloco:
+            return _validar_avulso(json.loads(bloco.group(1)))
+        linhas = [linha.strip().strip("|").split("|") for linha in texto.splitlines()
+                  if linha.strip().startswith("|")]
+        cabecalho = next((i for i, linha in enumerate(linhas)
+                          if len(linha) == 2 and linha[0].strip().casefold() in ("modelo", "juiz")
+                          and linha[1].strip().casefold() == "nota"), None)
+        contradicoes = re.search(r"(?im)^\s*(?:[-*]\s*)?contradi(?:coes|ções)(?:\s+internas)?\s*:\s*(\d+)\s*$", texto)
+        if cabecalho is None or contradicoes is None:
+            return False, "tabela ou contradicoes ausentes"
+        dados = [linha for linha in linhas[cabecalho + 1:]
+                 if len(linha) == 2 and not re.fullmatch(r"[-: ]+", linha[0])]
+        return _validar_avulso({"modelos": [linha[0].strip() for linha in dados],
+                                "notas": [linha[1].strip() for linha in dados],
+                                "contradicoes_internas": int(contradicoes.group(1))})
+    except (OSError, ValueError, TypeError):
+        return False, "registro consolidado ilegivel"
+
+def _aprovacao_avulso_markdown(ep: str, pasta: str) -> tuple[bool, str]:
+    arquivos: dict[int, list[str]] = {}
+    for caminho in glob.glob(os.path.join(pasta, PASTA_JUIZES, f"{ep}-*-r*.md")):
+        match = re.fullmatch(re.escape(ep) + r"-([a-zA-Z0-9_-]+)-r(\d+)\.md", os.path.basename(caminho))
+        if match:
+            arquivos.setdefault(int(match.group(2)), []).append(caminho)
+    if not arquivos:
+        return False, "registro de juizes avulsos ausente"
+    caminhos = arquivos[max(arquivos)]
+    if len(caminhos) != 3:
+        return False, "ultima rodada precisa de 3 juizes"
+    familias = set()
+    medias = []
+    for caminho in caminhos:
+        try:
+            with open(caminho, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+            bloco = re.search(r"```json\s*\n(.*?)\n```", texto, re.DOTALL | re.IGNORECASE)
+            dado = json.loads(bloco.group(1)) if bloco else None
+        except (OSError, ValueError):
+            return False, "parecer ilegivel"
+        if not isinstance(dado, dict) or dado.get("episodio") != ep:
+            return False, "parecer de episodio invalido"
+        familia = os.path.basename(caminho)[len(ep) + 1:].rsplit("-r", 1)[0].casefold()
+        familia = _familia_avulso(familia)
+        if not familia:
+            return False, "familia de juiz desconhecida"
+        familias.add(familia)
+        notas = dado.get("notas")
+        if not isinstance(notas, dict) or not notas:
+            return False, "notas ausentes"
+        valores = [_nota(nota) for nota in notas.values()]
+        if any(n is None or n < 8 for n in valores):
+            return False, "nota invalida ou abaixo de 8"
+        if dado.get("contradicoes") != []:
+            return False, "contradicoes internas ausentes ou diferentes de zero"
+        validas = [n for n in valores if n is not None]
+        medias.append(sum(validas) / len(validas))
+    if len(familias) != 3:
+        return False, "esperadas 3 familias diferentes"
+    media, erro = _media(medias, None)
+    return (False, erro) if erro else (True, f"3 familias; media {media:.2f}; 0 contradicoes internas")
 
 
 # --- leitura (nunca escreve nas pastas lidas) ---------------------------------

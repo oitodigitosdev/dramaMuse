@@ -42,6 +42,7 @@ from contextvars import copy_context
 import json
 import math
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -159,7 +160,8 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce teria coragem?")
     roteiro["metadados"] = meta
-    erros = perfil_ativo().erros_roteiro(roteiro)
+    from .contrato import contrato_do_roteiro
+    erros = contrato_do_roteiro(perfil_ativo(), roteiro).erros_roteiro(roteiro)
     if erros:
         raise ValueError(f"roteiro fora do contrato: {'; '.join(erros)}")
     return roteiro
@@ -258,14 +260,64 @@ def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
     return prompt
 
 
+def ler_avulso(caminho: str) -> dict:
+    """Le o JSON de cenas de um Markdown independente."""
+    with open(caminho, encoding="utf-8") as arquivo:
+        texto = arquivo.read()
+    blocos = re.findall(r"^```json\s*\n(.*?)^```\s*$", texto, re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    if len(blocos) != 1:
+        raise ValueError("esperado um bloco JSON de roteiro")
+    roteiro = json.loads(blocos[0])
+    if not isinstance(roteiro, dict) or not isinstance(roteiro.get("cenas"), list) or not roteiro["cenas"]:
+        raise ValueError("roteiro avulso sem cenas")
+    for cena in roteiro["cenas"]:
+        if not isinstance(cena, dict) or not isinstance(cena.get("imagens"), list):
+            raise ValueError("cena avulsa sem imagens")
+        if len(cena["imagens"]) != 2:
+            raise ValueError("cada cena avulsa exige exatamente 2 imagens")
+        for imagem in cena["imagens"]:
+            if not isinstance(imagem, dict):
+                raise ValueError("imagem avulsa invalida")
+            imagem["descricao"] = imagem.get("descricao") or imagem.get("prompt") or ""
+            if not str(imagem["descricao"]).strip():
+                raise ValueError("imagem avulsa sem descricao")
+    roteiro["id"] = os.path.splitext(os.path.basename(caminho))[0]
+    roteiro["avulso"] = True
+    roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
+    return roteiro
+
+
+def _opcoes_imagem_avulsa(img: dict, indice: int) -> dict:
+    import base64
+    from . import acervo_imagens, estilo_xilogravura as estilo
+
+    personagens = img.get("personagens") or []
+    if isinstance(personagens, str):
+        personagens = [p.strip() for p in personagens.split(",") if p.strip()]
+    opcoes = {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
+              "seed": estilo.seed_para(indice)}
+    for personagem in personagens:
+        ref = acervo_imagens.referencia(acervo_imagens.Necessidade(
+            descricao=str(img["descricao"]), personagem=personagem))
+        if ref:
+            caminho = acervo_imagens._raiz() / ref["arquivo"]
+            opcoes["referencia"] = "data:image/jpeg;base64," + base64.b64encode(
+                caminho.read_bytes()).decode("ascii")
+            break
+    return opcoes
+
+
 def _prompt_da_imagem(descricao: str, personagens: str = "",
-                      perfil: str | None = None) -> str:
+                      perfil: str | None = None, *, avulso: bool = False) -> str:
     """Prompt de imagem com as duas camadas: ficha canonica do elenco (OIT-69)
     antes e paleta fixa da temporada (OIT-80) no fim.
 
     A ficha entra primeiro porque valida os descritores do personagem; a paleta
     e um sufixo de estilo da temporada e nao interfere nessa checagem.
     """
+    if avulso:
+        from .estilo_xilogravura import prompt_final
+        return prompt_final(_prompt_com_ficha_elenco(descricao, personagens))
     return imagens_mod.prompt_com_paleta(
         _prompt_com_ficha_elenco(descricao, personagens), perfil)
 
@@ -426,6 +478,9 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
              else str(gancho or "")).strip()
     texto = texto or str(roteiro.get("titulo") or "THE NIGHT ROAD TAPES")
+    if roteiro.get("avulso"):
+        return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
+                                   identificacao_avulso=str(roteiro.get("id") or "AVULSO").upper())
     numeros = {}
     episodio = getattr(prep, "episodio", None)
     if episodio is not None:
@@ -512,7 +567,8 @@ def _trazer_do_pronto(destino: str, staging: str) -> None:
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
-               reaproveitar: bool = False, prep=None) -> dict:
+               reaproveitar: bool = False, prep=None, roteiro_avulso: dict | None = None,
+               teto_usd: float | None = None) -> dict:
     """Um episodio. Com `out/<slug>` ja pronto, gera em staging e so troca a
     pasta no fim (rename atomico), preservando a versao anterior."""
     from . import temas
@@ -522,7 +578,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     if reaproveitar and ct.tomadas:
         raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
     continuidade = None
-    if ct.tomadas:
+    if ct.tomadas and roteiro_avulso is None:
         if prep is None:
             from .temporada import preparar_geracao
             prep = preparar_geracao()
@@ -551,10 +607,11 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if not pronto:
             rec.retomar(destino, staging)
     try:
+        extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
-                                    do_cerebro=do_cerebro, continuidade=continuidade)
+                                    do_cerebro=do_cerebro, continuidade=continuidade, **extras)
     except BaseException:
         from . import recuperacao as rec
         rec.preservar(staging, destino, pronto)
@@ -660,7 +717,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
                     reaproveitar: bool = False, prep=None, ct=None,
-                    do_cerebro=None, continuidade: str | None = None) -> dict:
+                    do_cerebro=None, continuidade: str | None = None,
+                    roteiro_avulso: dict | None = None) -> dict:
     """O pipeline de um episodio em `pasta`: o destino, ou o staging do destino."""
     from . import temas
 
@@ -681,7 +739,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     estado_abertura = {"n": 0}
     # Coesao do seriado: portao proprio, depois da abertura e antes do Jev.
     estado_coesao = {"n": 0}
-    gate_abertura = ct.tomadas and do_cerebro is None and not dry_run
+    gate_abertura = ct.tomadas and do_cerebro is None and not dry_run and roteiro_avulso is None
 
     from . import temporada as temporada_mod
 
@@ -786,7 +844,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     # Qualidade fecha (ate 3 roteiros julgados) antes de qualquer TTS. Duracao,
     # se precisar de roteiro novo, e 1 reescrita extra, julgada, fora dessas 3.
-    if (reaproveitar or retomando) and os.path.exists(roteiro_path):
+    if roteiro_avulso is not None:
+        from .juizo_roteiro import aprovacao_avulso
+        ok, motivo = aprovacao_avulso(str(roteiro_avulso.get("id") or ""),
+                                     str(roteiro_avulso.get("pasta_avulsos") or ""))
+        if not ok:
+            raise RuntimeError(f"juizes avulsos: {motivo}")
+        roteiro = _normalizar_roteiro(dict(roteiro_avulso), tema)
+        _julgar_script(roteiro, False)
+        gravar(roteiro)
+        roteiro_novo = False
+    elif (reaproveitar or retomando) and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = json.load(f)
         # O normalizador preserva os campos da cena: RAW e efetivo ficam
@@ -874,9 +942,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
+                    personagens = img.get("personagens") or ""
+                    if roteiro_avulso is not None and isinstance(personagens, list):
+                        personagens = ", ".join(personagens)
                     prompt = _prompt_da_imagem(
-                        str(img["descricao"]), str(img.get("personagens") or ""), ct.nome)
-                    pedidos.append((len(feitos), prompt, dest))
+                        str(img["descricao"]), str(personagens), ct.nome,
+                        avulso=roteiro_avulso is not None)
+                    kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
+                              if roteiro_avulso is not None else {})
+                    pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)
         else:
@@ -888,13 +962,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     prompt = _prompt_da_imagem(
                         str(cena["prompt_imagem"]), str(cena.get("personagens") or ""),
                         ct.nome)
-                    pedidos.append((len(feitos), prompt, dest))
+                    pedidos.append((len(feitos), prompt, dest, {}))
                     orig.append(None)
                 feitos.append(dest)
         with ThreadPoolExecutor(max_workers=4) as executor:
             futuros = [(i, executor.submit(copy_context().run, minimax.gerar_imagem,
-                                          prompt, dest, dry_run=dry_run))
-                       for i, prompt, dest in pedidos]
+                                          prompt, dest, dry_run=dry_run, **kwargs))
+                       for i, prompt, dest, kwargs in pedidos]
             for i, futuro in futuros:
                 orig[i] = futuro.result()
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}

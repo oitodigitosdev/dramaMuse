@@ -28,17 +28,25 @@ def _placeholder(texto: str, destino: str) -> str:
 
 def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                  seed: int | None = None,
-                 subject_reference: str | list[dict] | None = None) -> str:
+                 subject_reference: str | list[dict] | None = None, *,
+                 referencia: str | None = None, width: int = 768, height: int = 1344,
+                 model: str | None = None) -> str:
     """Grava a imagem em `destino` e devolve a origem: runware, minimax, pixabay ou placeholder."""
     from .utils import sem_bearer
 
     key = sem_bearer(os.getenv("MINIMAX_API_KEY", ""))
     base = os.getenv("MINIMAX_BASE", os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")).rstrip("/")
-    model = os.getenv("MINIMAX_MODEL", os.getenv("MINIMAX_IMAGE_MODEL", "image-01"))
+    minimax_model = os.getenv("MINIMAX_MODEL", os.getenv("MINIMAX_IMAGE_MODEL", "image-01"))
     if dry_run:
         _placeholder(prompt, destino)
         return "placeholder"
     runware_key = sem_bearer(os.getenv("RUNWARE_API_KEY", ""))
+    if model is not None:
+        if not runware_key:
+            raise RuntimeError("RUNWARE_API_KEY ausente para modelo travado")
+        _gerar_runware(prompt, destino, key=runware_key, model=model, seed=seed,
+                       width=width, height=height, referencia=referencia)
+        return "runware"
     if runware_key:
         modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
                    os.getenv("RUNWARE_FALLBACK_MODEL", "runware:400@4"))
@@ -59,7 +67,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
     if not key:
         raise RuntimeError("MINIMAX_API_KEY ausente: sem --dry-run as imagens exigem RUNWARE_API_KEY ou MiniMax")
     try:
-        _gerar_minimax(prompt, destino, base, model, key,
+        _gerar_minimax(prompt, destino, base, minimax_model, key,
                        seed=seed, subject_reference=subject_reference)
         return "minimax"
     except OrcamentoEsgotado:

@@ -579,3 +579,17 @@ def test_planejar_tomadas_recusa_corte_arredondado_no_extremo(tmp_path, ancora):
     with pytest.raises(ValueError, match="abaixo de 1.8"):
         render.planejar_tomadas([10.0] * 6, imagens,
                                ancoras=[[0.0, ancora]] * 6)
+
+
+def test_loudnorm_invalido_usa_passada_unica(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from dramamuse import render
+    base = {'input_i': '-14', 'input_tp': '-1', 'input_lra': '5',
+            'input_thresh': '-24', 'target_offset': '0'}
+    for campo, valor in [('input_i', '-inf'), ('input_tp', 'nan'),
+                         ('input_lra', '-1'), ('input_thresh', '-100'),
+                         ('target_offset', 'inf')]:
+        dados = {**base, campo: valor}
+        monkeypatch.setattr(render, '_executar', lambda *a, dados=dados, **k: SimpleNamespace(stderr=json.dumps(dados)))
+        assert render._loudnorm_medido('mudo.mp4') == 'loudnorm=I=-14:TP=-1.5:LRA=11'
