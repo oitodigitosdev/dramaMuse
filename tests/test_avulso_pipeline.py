@@ -49,3 +49,12 @@ def test_imagens_no_formato_real_aceitam_prompt(tmp_path):
     caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'prompt': 'a door'}]}]}) + '\n```', encoding='utf-8')
     roteiro = pipeline.ler_avulso(str(caminho))
     assert roteiro['cenas'][0]['imagens'][0]['descricao'] == 'a door'
+
+
+def test_contrato_avulso_aceita_265_palavras(monkeypatch):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    cenas = [{'fala': ' '.join(['word'] * (34 if i == 0 else 33)),
+              'imagens': [{'descricao': 'a door'}, {'descricao': 'a room'}]}
+             for i in range(8)]
+    roteiro = {'titulo': 'A casa', 'avulso': True, 'cenas': cenas}
+    assert pipeline._normalizar_roteiro(roteiro, 'ep01')['avulso'] is True
