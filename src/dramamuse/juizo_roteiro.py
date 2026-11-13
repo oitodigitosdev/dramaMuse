@@ -350,6 +350,16 @@ def aprovacao_juizes(ep: str) -> tuple[bool, str]:
                    f"{ARQUIVO_JUIZES})")
 
 
+def _familia_avulso(nome: str) -> str:
+    aliases = {"openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai",
+               "grok": "xai", "xai": "xai", "claude": "anthropic", "anthropic": "anthropic",
+               "gemini": "google", "google": "google", "deepseek": "deepseek",
+               "glm": "glm", "minimax": "minimax"}
+    partes = re.split(r"[-_./ :]+", nome.casefold())
+    encontradas = {aliases[p] for p in partes if p in aliases}
+    return next(iter(encontradas)) if len(encontradas) == 1 else ""
+
+
 def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
     """Consulta o registro JSON de um episodio independente, falhando fechado."""
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", ep):
@@ -367,16 +377,7 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
     nomes, erro_modelos = _modelos_distintos(dado.get("modelos"))
     if erro_modelos or nomes is None:
         return False, erro_modelos or "modelos invalidos"
-    familias = []
-    aliases = {"openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai",
-               "grok": "xai", "xai": "xai", "x-ai": "xai",
-               "claude": "anthropic", "anthropic": "anthropic",
-               "gemini": "google", "google": "google", "deepseek": "deepseek",
-               "glm": "glm", "minimax": "minimax"}
-    for nome in nomes:
-        partes = re.split(r"[-_./ :]+", nome.casefold())
-        encontradas = {aliases[p] for p in partes if p in aliases}
-        familias.append(next(iter(encontradas)) if len(encontradas) == 1 else "")
+    familias = [_familia_avulso(nome) for nome in nomes]
     if not all(familias) or len(set(familias)) != 3:
         return False, "esperadas 3 familias diferentes"
     notas = dado.get("notas")
@@ -420,6 +421,9 @@ def _aprovacao_avulso_markdown(ep: str, pasta: str) -> tuple[bool, str]:
         if not isinstance(dado, dict) or dado.get("episodio") != ep:
             return False, "parecer de episodio invalido"
         familia = os.path.basename(caminho)[len(ep) + 1:].rsplit("-r", 1)[0].casefold()
+        familia = _familia_avulso(familia)
+        if not familia:
+            return False, "familia de juiz desconhecida"
         familias.add(familia)
         notas = dado.get("notas")
         if not isinstance(notas, dict) or not notas:
