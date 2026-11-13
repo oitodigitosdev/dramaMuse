@@ -349,6 +349,41 @@ def aprovacao_juizes(ep: str) -> tuple[bool, str]:
                    f"{ARQUIVO_JUIZES})")
 
 
+def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
+    """Consulta o registro JSON de um episodio independente, falhando fechado."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", ep):
+        return False, "id de episodio avulso invalido"
+    caminho = os.path.join(pasta, PASTA_JUIZES, f"{ep}.json")
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            dado = json.load(arquivo)
+    except (OSError, ValueError):
+        return False, "registro de juizes avulsos ausente ou ilegivel"
+    if not isinstance(dado, dict):
+        return False, "registro de juizes avulsos invalido"
+    nomes, erro_modelos = _modelos_distintos(dado.get("modelos"))
+    if erro_modelos or nomes is None:
+        return False, erro_modelos or "modelos invalidos"
+    familias = [re.split(r"[-_./ ]", nome.casefold(), maxsplit=1)[0] for nome in nomes]
+    if len(set(familias)) != 3:
+        return False, "esperadas 3 familias diferentes"
+    notas = dado.get("notas")
+    if not isinstance(notas, list) or len(notas) != 3:
+        return False, "esperadas 3 notas"
+    valores = [_nota(nota) for nota in notas]
+    if any(valor is None or valor < 8 for valor in valores):
+        return False, "nota invalida ou abaixo de 8"
+    validas = [valor for valor in valores if valor is not None]
+    media, erro_media = _media(validas, dado.get("media"))
+    if erro_media:
+        return False, erro_media
+    if _inteiro(dado.get("contradicoes_internas")) != 0:
+        return False, "contradicoes internas ausentes ou diferentes de zero"
+    if _veredito_reprova(dado):
+        return False, "veredito reprovado"
+    return True, f"3 familias; media {media:.2f}; 0 contradicoes internas"
+
+
 # --- leitura (nunca escreve nas pastas lidas) ---------------------------------
 
 def ler_texto(caminho: str) -> str | None:
