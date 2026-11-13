@@ -5,7 +5,7 @@ from dramamuse import pipeline, estilo_xilogravura
 
 def test_le_roteiro_avulso_e_usa_estilo_atual(tmp_path):
     caminho = tmp_path / 'ep01.md'
-    roteiro = {'titulo': 'A casa', 'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}]}]}
+    roteiro = {'titulo': 'A casa', 'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}, {'descricao': 'A room'}]}]}
     caminho.write_text('```en\nA door opened.\n```\n```pt\nUma porta abriu.\n```\n```json\n' + json.dumps(roteiro) + '\n```', encoding='utf-8')
     lido = pipeline.ler_avulso(str(caminho))
     assert lido['cenas'] == roteiro['cenas']
@@ -18,7 +18,7 @@ def test_le_roteiro_avulso_e_usa_estilo_atual(tmp_path):
 def test_fluxo_avulso_nao_carrega_temporada(tmp_path, monkeypatch):
     from dramamuse import temporada
     caminho = tmp_path / 'ep01.md'
-    roteiro = {'titulo': 'A casa', 'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}]}]}
+    roteiro = {'titulo': 'A casa', 'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}, {'descricao': 'A room'}]}]}
     caminho.write_text('```json\n' + json.dumps(roteiro) + '\n```', encoding='utf-8')
     monkeypatch.setattr(temporada, 'preparar_geracao', lambda: (_ for _ in ()).throw(AssertionError('temporada consultada')))
     capturados = []
@@ -37,7 +37,7 @@ def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
     from dramamuse import cli
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
     caminho = tmp_path / 'ep01.md'
-    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}]}]}) + '\n```', encoding='utf-8')
+    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}, {'descricao': 'A room'}]}]}) + '\n```', encoding='utf-8')
     chamadas = []
     monkeypatch.setattr(pipeline, 'rodar_tema', lambda *a, **k: chamadas.append((a, k)))
     monkeypatch.setattr(sys, 'argv', ['dramamuse', '--avulso', str(caminho), '--dry-run'])
@@ -47,7 +47,7 @@ def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
 
 def test_imagens_no_formato_real_aceitam_prompt(tmp_path):
     caminho = tmp_path / 'ep01.md'
-    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'prompt': 'a door'}]}]}) + '\n```', encoding='utf-8')
+    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'prompt': 'a door'}, {'prompt': 'a room'}]}]}) + '\n```', encoding='utf-8')
     roteiro = pipeline.ler_avulso(str(caminho))
     assert roteiro['cenas'][0]['imagens'][0]['descricao'] == 'a door'
 
@@ -114,3 +114,34 @@ def test_gerar_imagem_sem_parametros_novos_mantem_fallback(tmp_path, monkeypatch
     monkeypatch.setattr(minimax, '_gerar_runware', lambda prompt, destino, **kw: chamadas.append(kw))
     assert minimax.gerar_imagem('prompt', str(tmp_path / 'img.jpg')) == 'runware'
     assert chamadas == [{'key': 'teste', 'model': 'runware:400@2', 'seed': None}]
+
+
+def test_avulso_exige_runware_antes_de_gerar(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setenv('MINIMAX_API_KEY', 'teste')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'teste')
+    monkeypatch.delenv('RUNWARE_API_KEY', raising=False)
+    monkeypatch.setattr(pipeline, '_gerar_episodio', lambda *a, **k: pytest.fail('geracao iniciada'))
+    with pytest.raises(RuntimeError, match='RUNWARE_API_KEY ausente'):
+        pipeline.rodar_tema('ep01', str(tmp_path), roteiro_avulso={'cenas': []})
+
+
+def test_avulso_recusa_quantidade_de_imagens_antes_de_gerar(tmp_path):
+    import pytest
+    for quantidade in (0, 1, 3):
+        caminho = tmp_path / 'ep01.md'
+        caminho.write_text('```json\n' + json.dumps({'cenas': [{'imagens': [{'descricao': 'porta'}] * quantidade}]}) + '\n```')
+        with pytest.raises(ValueError, match='exatamente 2 imagens'):
+            pipeline.ler_avulso(str(caminho))
+
+
+def test_capa_avulsa_identifica_avulso_sem_numero_de_serie(tmp_path, monkeypatch):
+    from dramamuse import capa
+    dados = []
+    original = capa.desenhar_gancho
+    def registrar(info):
+        dados.append(info.copy())
+        return original(info)
+    monkeypatch.setattr(capa, 'desenhar_gancho', registrar)
+    pipeline._capa_do_frame0(str(tmp_path), {'avulso': True, 'id': 'ep01', 'titulo': 'The Knocks'})
+    assert dados[0]['identificacao_avulso'] == 'EP01'
