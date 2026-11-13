@@ -42,6 +42,7 @@ from contextvars import copy_context
 import json
 import math
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -258,14 +259,33 @@ def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
     return prompt
 
 
+def ler_avulso(caminho: str) -> dict:
+    """Le o JSON de cenas de um Markdown independente."""
+    with open(caminho, encoding="utf-8") as arquivo:
+        texto = arquivo.read()
+    blocos = re.findall(r"^```json\s*\n(.*?)^```\s*$", texto, re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    if len(blocos) != 1:
+        raise ValueError("esperado um bloco JSON de roteiro")
+    roteiro = json.loads(blocos[0])
+    if not isinstance(roteiro, dict) or not isinstance(roteiro.get("cenas"), list) or not roteiro["cenas"]:
+        raise ValueError("roteiro avulso sem cenas")
+    roteiro["id"] = os.path.splitext(os.path.basename(caminho))[0]
+    roteiro["avulso"] = True
+    roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
+    return roteiro
+
+
 def _prompt_da_imagem(descricao: str, personagens: str = "",
-                      perfil: str | None = None) -> str:
+                      perfil: str | None = None, *, avulso: bool = False) -> str:
     """Prompt de imagem com as duas camadas: ficha canonica do elenco (OIT-69)
     antes e paleta fixa da temporada (OIT-80) no fim.
 
     A ficha entra primeiro porque valida os descritores do personagem; a paleta
     e um sufixo de estilo da temporada e nao interfere nessa checagem.
     """
+    if avulso:
+        from .estilo_xilogravura import prompt_final
+        return prompt_final(_prompt_com_ficha_elenco(descricao, personagens))
     return imagens_mod.prompt_com_paleta(
         _prompt_com_ficha_elenco(descricao, personagens), perfil)
 
