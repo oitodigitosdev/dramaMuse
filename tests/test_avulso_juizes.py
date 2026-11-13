@@ -71,3 +71,14 @@ def test_pareceres_markdown_recusam_dois_modelos_da_mesma_familia(tmp_path):
         (pasta / f'ep01-{modelo}-r1.md').write_text(
             f'# ep01 — {modelo}-model — rodada 1\n```json\n{json.dumps(dado)}\n```', encoding='utf-8')
     assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
+
+
+def test_consolidado_markdown_tabela_falha_fechada(tmp_path):
+    pasta = tmp_path / 'juizes'
+    pasta.mkdir()
+    arquivo = pasta / 'ep01.md'
+    texto = '| Modelo | Nota |\n|---|---|\n| glm-5 | 9 |\n| minimax | 9.5 |\n| deepseek | 8.8 |\n\nContradições internas: 0\n'
+    arquivo.write_text(texto, encoding='utf-8')
+    assert juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
+    arquivo.write_text(texto.replace('Contradições internas: 0', ''), encoding='utf-8')
+    assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]

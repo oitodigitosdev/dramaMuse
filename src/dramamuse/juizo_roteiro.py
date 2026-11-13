@@ -366,12 +366,19 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
         return False, "id de episodio avulso invalido"
     caminho = os.path.join(pasta, PASTA_JUIZES, f"{ep}.json")
     if not os.path.isfile(caminho):
+        consolidado = os.path.join(pasta, PASTA_JUIZES, f"{ep}.md")
+        if os.path.isfile(consolidado):
+            return _aprovacao_avulso_consolidado(consolidado)
         return _aprovacao_avulso_markdown(ep, pasta)
     try:
         with open(caminho, encoding="utf-8") as arquivo:
             dado = json.load(arquivo)
     except (OSError, ValueError):
         return False, "registro de juizes avulsos ausente ou ilegivel"
+    return _validar_avulso(dado)
+
+
+def _validar_avulso(dado) -> tuple[bool, str]:
     if not isinstance(dado, dict):
         return False, "registro de juizes avulsos invalido"
     nomes, erro_modelos = _modelos_distintos(dado.get("modelos"))
@@ -396,6 +403,31 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
         return False, "veredito reprovado"
     return True, f"3 familias; media {media:.2f}; 0 contradicoes internas"
 
+
+
+def _aprovacao_avulso_consolidado(caminho: str) -> tuple[bool, str]:
+    """Aceita bloco JSON consolidado ou tabela modelo/nota e contradicoes explicitas."""
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            texto = arquivo.read()
+        bloco = re.search(r"```json\s*\n(.*?)\n```", texto, re.DOTALL | re.IGNORECASE)
+        if bloco:
+            return _validar_avulso(json.loads(bloco.group(1)))
+        linhas = [linha.strip().strip("|").split("|") for linha in texto.splitlines()
+                  if linha.strip().startswith("|")]
+        cabecalho = next((i for i, linha in enumerate(linhas)
+                          if len(linha) == 2 and linha[0].strip().casefold() in ("modelo", "juiz")
+                          and linha[1].strip().casefold() == "nota"), None)
+        contradicoes = re.search(r"(?im)^\s*(?:[-*]\s*)?contradi(?:coes|ções)(?:\s+internas)?\s*:\s*(\d+)\s*$", texto)
+        if cabecalho is None or contradicoes is None:
+            return False, "tabela ou contradicoes ausentes"
+        dados = [linha for linha in linhas[cabecalho + 1:]
+                 if len(linha) == 2 and not re.fullmatch(r"[-: ]+", linha[0])]
+        return _validar_avulso({"modelos": [linha[0].strip() for linha in dados],
+                                "notas": [linha[1].strip() for linha in dados],
+                                "contradicoes_internas": int(contradicoes.group(1))})
+    except (OSError, ValueError, TypeError):
+        return False, "registro consolidado ilegivel"
 
 def _aprovacao_avulso_markdown(ep: str, pasta: str) -> tuple[bool, str]:
     arquivos: dict[int, list[str]] = {}

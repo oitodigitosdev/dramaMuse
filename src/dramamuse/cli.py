@@ -175,6 +175,7 @@ def main() -> None:
     ap.add_argument("--temas", default="temas.txt",
                     help="legado: a geracao diaria ignora a fila e usa a temporada")
     ap.add_argument("--out", default="out")
+    ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
     ap.add_argument("--voz", default=None, help="voz TTS (padrao: a do perfil ativo)")
     ap.add_argument("--musica", default=None, help="mp3 de trilha (opcional)")
@@ -296,7 +297,7 @@ def main() -> None:
                 from .pipeline import ler_avulso, rodar_tema
                 roteiro = ler_avulso(args.avulso)
                 rodar_tema(roteiro["id"], args.out, voz=args.voz, bgm=args.musica,
-                           dry_run=args.dry_run, roteiro_avulso=roteiro)
+                           dry_run=args.dry_run, roteiro_avulso=roteiro, teto_usd=args.teto_usd)
             else:
                 rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
                            dry_run=args.dry_run, limite=args.limite,

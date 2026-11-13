@@ -285,6 +285,26 @@ def ler_avulso(caminho: str) -> dict:
     return roteiro
 
 
+def _opcoes_imagem_avulsa(img: dict, indice: int) -> dict:
+    import base64
+    from . import acervo_imagens, estilo_xilogravura as estilo
+
+    personagens = img.get("personagens") or []
+    if isinstance(personagens, str):
+        personagens = [p.strip() for p in personagens.split(",") if p.strip()]
+    opcoes = {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
+              "seed": estilo.seed_para(indice)}
+    for personagem in personagens:
+        ref = acervo_imagens.referencia(acervo_imagens.Necessidade(
+            descricao=str(img["descricao"]), personagem=personagem))
+        if ref:
+            caminho = acervo_imagens._raiz() / ref["arquivo"]
+            opcoes["referencia"] = "data:image/jpeg;base64," + base64.b64encode(
+                caminho.read_bytes()).decode("ascii")
+            break
+    return opcoes
+
+
 def _prompt_da_imagem(descricao: str, personagens: str = "",
                       perfil: str | None = None, *, avulso: bool = False) -> str:
     """Prompt de imagem com as duas camadas: ficha canonica do elenco (OIT-69)
@@ -542,7 +562,8 @@ def _trazer_do_pronto(destino: str, staging: str) -> None:
 def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
                duracao_max_teste: float | None = None,
-               reaproveitar: bool = False, prep=None, roteiro_avulso: dict | None = None) -> dict:
+               reaproveitar: bool = False, prep=None, roteiro_avulso: dict | None = None,
+               teto_usd: float | None = None) -> dict:
     """Um episodio. Com `out/<slug>` ja pronto, gera em staging e so troca a
     pasta no fim (rename atomico), preservando a versao anterior."""
     from . import temas
@@ -916,10 +937,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
+                    personagens = img.get("personagens") or ""
+                    if roteiro_avulso is not None and isinstance(personagens, list):
+                        personagens = ", ".join(personagens)
                     prompt = _prompt_da_imagem(
-                        str(img["descricao"]), str(img.get("personagens") or ""), ct.nome,
+                        str(img["descricao"]), str(personagens), ct.nome,
                         avulso=roteiro_avulso is not None)
-                    pedidos.append((len(feitos), prompt, dest))
+                    kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
+                              if roteiro_avulso is not None else {})
+                    pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)
         else:
@@ -931,13 +957,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     prompt = _prompt_da_imagem(
                         str(cena["prompt_imagem"]), str(cena.get("personagens") or ""),
                         ct.nome)
-                    pedidos.append((len(feitos), prompt, dest))
+                    pedidos.append((len(feitos), prompt, dest, {}))
                     orig.append(None)
                 feitos.append(dest)
         with ThreadPoolExecutor(max_workers=4) as executor:
             futuros = [(i, executor.submit(copy_context().run, minimax.gerar_imagem,
-                                          prompt, dest, dry_run=dry_run))
-                       for i, prompt, dest in pedidos]
+                                          prompt, dest, dry_run=dry_run, **kwargs))
+                       for i, prompt, dest, kwargs in pedidos]
             for i, futuro in futuros:
                 orig[i] = futuro.result()
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}

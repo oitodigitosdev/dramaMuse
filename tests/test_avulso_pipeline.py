@@ -59,3 +59,58 @@ def test_contrato_avulso_aceita_265_palavras(monkeypatch):
              for i in range(8)]
     roteiro = {'titulo': 'A casa', 'avulso': True, 'cenas': cenas}
     assert pipeline._normalizar_roteiro(roteiro, 'ep01')['avulso'] is True
+
+
+def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
+    import base64
+    from pathlib import Path
+    from dramamuse import minimax
+
+    monkeypatch.setenv('RUNWARE_API_KEY', 'teste')
+    chamadas = []
+    imagem = Path('assets/acervo/imagens/dalva/v002.jpg').read_bytes()
+
+    class Resposta:
+        status_code = 200
+        content = imagem
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {'data': [{'imageURL': 'https://example.invalid/image.jpg'}]}
+
+    def post(url, **kwargs):
+        chamadas.append(kwargs['json'][0])
+        return Resposta()
+
+    monkeypatch.setattr(minimax.requests, 'post', post)
+    monkeypatch.setattr(minimax.requests, 'get', lambda *a, **k: Resposta())
+    monkeypatch.setattr(minimax, 'executar_http', lambda func, *a, _servico=None, **k: func(*a, **k))
+    for indice, personagens in enumerate((['dalva'], [], 'dalva'), 1):
+        img = {'descricao': 'A figure', 'personagens': personagens}
+        minimax.gerar_imagem('prompt', str(tmp_path / f'{indice}.jpg'),
+                             **pipeline._opcoes_imagem_avulsa(img, indice))
+    for item in chamadas:
+        assert (item['model'], item['width'], item['height']) == ('runware:400@2', 768, 1344)
+    assert [p['seed'] for p in chamadas] == [4242, 4243, 4244]
+    esperado = 'data:image/jpeg;base64,' + base64.b64encode(imagem).decode('ascii')
+    assert chamadas[0]['inputs']['referenceImages'] == [esperado]
+    assert 'inputs' not in chamadas[1]
+    assert chamadas[2]['inputs']['referenceImages'] == [esperado]
+
+
+def test_teto_barra_antes_de_gerar(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    roteiro = {'cenas': [{'imagens': [{}, {}]}]}
+    with pytest.raises(ValueError, match='excede --teto-usd'):
+        pipeline.rodar_tema('ep01', str(tmp_path), roteiro_avulso=roteiro, teto_usd=0.001)
+    assert not list(tmp_path.iterdir())
+
+
+def test_gerar_imagem_sem_parametros_novos_mantem_fallback(tmp_path, monkeypatch):
+    from dramamuse import minimax
+    monkeypatch.setenv('RUNWARE_API_KEY', 'teste')
+    chamadas = []
+    monkeypatch.setattr(minimax, '_gerar_runware', lambda prompt, destino, **kw: chamadas.append(kw))
+    assert minimax.gerar_imagem('prompt', str(tmp_path / 'img.jpg')) == 'runware'
+    assert chamadas == [{'key': 'teste', 'model': 'runware:400@2', 'seed': None}]

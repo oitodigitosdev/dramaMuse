@@ -52,6 +52,13 @@ Se ambos falharem, usa MiniMax `image-01` quando `MINIMAX_API_KEY` estiver prese
 Sem chave Runware, mantém o fluxo MiniMax → Pixabay; Pixabay continua não publicável.
 O manifesto registra `runware` ou `minimax` conforme o provedor que gerou cada imagem.
 
+Para um episódio independente com roteiro e julgamentos já registrados, use
+`dramamuse --avulso caminho/ep01.md --out out --dry-run`. O modo real usa
+xilogravura com Runware `runware:400@2`, incluindo referências aprovadas do
+acervo quando houver. `--teto-usd 0.02` limita o custo **estimado** das imagens
+(US$ 0,0008 por tomada), conferido antes de gerar; não limita TTS ou outros custos.
+O dry-run usa placeholders locais e não gera mídia publicável.
+
 A narração sai logo depois do roteiro, antes de qualquer imagem. No perfil EN a
 duração estimada é conferida antes do Jev/TTS e, se a primeira síntese ficar
 fora de 61-95s, há no máximo uma reescrita de duração; se ainda não couber, o
