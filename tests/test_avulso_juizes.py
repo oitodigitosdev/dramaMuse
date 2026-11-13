@@ -37,3 +37,12 @@ def test_episodio_de_temporada_nao_pode_se_declarar_avulso(tmp_path):
     check = verificar._checar_aprovacao_juizes(str(tmp_path), {
         'id': 's01e11', 'avulso': True, 'pasta_avulsos': str(tmp_path)}, obrigatoria=True)
     assert check is not None and not check.ok
+
+
+def test_nomes_alternativos_da_mesma_familia_reprovam(tmp_path):
+    pasta = tmp_path / 'juizes'
+    pasta.mkdir()
+    (pasta / 'ep01.json').write_text(json.dumps({
+        'modelos': ['openai/gpt-6', 'gpt-5', 'grok-4'],
+        'notas': [9, 9, 9], 'contradicoes_internas': 0}), encoding='utf-8')
+    assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
