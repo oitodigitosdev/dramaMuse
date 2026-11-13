@@ -35,6 +35,7 @@ def test_fluxo_avulso_nao_carrega_temporada(tmp_path, monkeypatch):
 def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
     import sys
     from dramamuse import cli
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
     caminho = tmp_path / 'ep01.md'
     caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}]}]}) + '\n```', encoding='utf-8')
     chamadas = []
