@@ -332,3 +332,50 @@ def test_runware_sem_custo_falha_antes_de_nova_chamada(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="custo"):
         acervo.planejar({"cenas": [{"imagens": ["um", "dois"]}]}, raiz=tmp_path, gerar=True, gerador="runware")
     assert len(chamadas) == 1
+    entradas = acervo.carregar(tmp_path)
+    assert len(entradas) == 1 and entradas[0]["custo_usd"] is None
+    assert (tmp_path / entradas[0]["arquivo"]).read_bytes() == jpeg()
+    plano = acervo.planejar({"cenas": [{"imagens": ["um"]}]}, raiz=tmp_path,
+                            gerar=True, gerador="runware")
+    assert len(plano["proposta_pendente"]) == 1
+    assert len(chamadas) == 1
+
+
+def test_retrato_nao_e_cena_e_cenas_sem_pose_nao_colidem(tmp_path, monkeypatch):
+    import base64
+    pedido = necessidade("retrato", personagem="dalva")
+    acervo.registrar_proposta(pedido, arte(tmp_path, "v1.jpg"), raiz=tmp_path)
+    acervo.rejeitar("dalva", 1, raiz=tmp_path)
+    ref = acervo.registrar_proposta(pedido, arte(tmp_path, "v2.jpg"), raiz=tmp_path)
+    indice = json.loads((tmp_path / "indice.json").read_text())
+    indice["assets"][1]["tipo"] = "referencia_canonica_rosto"
+    (tmp_path / "indice.json").write_text(json.dumps(indice))
+    acervo.aprovar("dalva", 2, raiz=tmp_path)
+    cena = {"descricao": "Dalva abre a porta", "personagens": ["dalva"]}
+    outra = {"descricao": "Dalva fecha a janela", "personagens": ["dalva"]}
+    roteiro_dalva = {"cenas": [{"imagens": [cena, outra]}]}
+    pedido_cena = acervo.pedidos_do_roteiro(roteiro_dalva)[0]
+    assert acervo.buscar(pedido_cena, tmp_path) is None
+    plano = acervo.planejar(roteiro_dalva, raiz=tmp_path)
+    assert len(plano["faltando"]) == 2
+    assert all(item["referencia"] == "imagens/dalva/v002.jpg" for item in plano["faltando"])
+    payloads = []
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
+    def post(url, **kwargs):
+        payloads.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/a", "cost": 0.00078}]})
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=jpeg()))
+    plano = acervo.planejar(roteiro_dalva, raiz=tmp_path, gerar=True, gerador="runware")
+    assert len(plano["gerado"]) == 2
+    imagem = (tmp_path / ref["arquivo"]).read_bytes()
+    assert all(p["inputs"]["referenceImages"] == ["data:image/jpeg;base64," + base64.b64encode(imagem).decode()] for p in payloads)
+
+
+def test_referencia_canonica_pendente_nao_bloqueia_cena(tmp_path):
+    pedido = necessidade("cena", personagem="dalva")
+    acervo.registrar_proposta(pedido, arte(tmp_path), raiz=tmp_path)
+    indice = json.loads((tmp_path / "indice.json").read_text())
+    indice["assets"][0]["tipo"] = "referencia_canonica_corpo"
+    (tmp_path / "indice.json").write_text(json.dumps(indice))
+    assert acervo.propostas_pendentes(pedido, tmp_path) == []
