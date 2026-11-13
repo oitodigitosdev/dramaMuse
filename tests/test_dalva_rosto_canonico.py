@@ -5,10 +5,11 @@ from PIL import Image
 from dramamuse import acervo_imagens as acervo
 
 
-def test_busca_retorna_rosto_canonico_aprovado_da_dalva():
+def test_referencia_retorna_rosto_canonico_aprovado_da_dalva():
     raiz = Path(__file__).resolve().parents[1] / 'assets' / 'acervo'
     pedido = acervo.Necessidade(descricao='referência canônica de rosto', personagem='dalva')
-    asset = acervo.buscar(pedido, raiz)
+    asset = acervo.referencia(pedido, raiz)
+    assert acervo.buscar(pedido, raiz) is None
     assert asset is not None
     assert (asset['status'], asset['seed'], asset['modelo']) == ('aprovada', 2222, 'runware:400@2')
     assert asset['aprovado_por'] == 'Marcos'
