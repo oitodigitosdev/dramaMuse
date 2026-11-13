@@ -364,8 +364,16 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
     nomes, erro_modelos = _modelos_distintos(dado.get("modelos"))
     if erro_modelos or nomes is None:
         return False, erro_modelos or "modelos invalidos"
-    familias = [re.split(r"[-_./ ]", nome.casefold(), maxsplit=1)[0] for nome in nomes]
-    if len(set(familias)) != 3:
+    familias = []
+    aliases = {"openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai",
+               "grok": "xai", "xai": "xai", "x-ai": "xai",
+               "claude": "anthropic", "anthropic": "anthropic",
+               "gemini": "google", "google": "google", "deepseek": "deepseek"}
+    for nome in nomes:
+        partes = re.split(r"[-_./ :]+", nome.casefold())
+        encontradas = {aliases[p] for p in partes if p in aliases}
+        familias.append(next(iter(encontradas)) if len(encontradas) == 1 else "")
+    if not all(familias) or len(set(familias)) != 3:
         return False, "esperadas 3 familias diferentes"
     notas = dado.get("notas")
     if not isinstance(notas, list) or len(notas) != 3:
