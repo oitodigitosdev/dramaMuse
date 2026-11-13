@@ -36,7 +36,7 @@ def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
     import sys
     from dramamuse import cli
     caminho = tmp_path / 'ep01.md'
-    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.'}]}) + '\n```', encoding='utf-8')
+    caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}]}]}) + '\n```', encoding='utf-8')
     chamadas = []
     monkeypatch.setattr(pipeline, 'rodar_tema', lambda *a, **k: chamadas.append((a, k)))
     monkeypatch.setattr(sys, 'argv', ['dramamuse', '--avulso', str(caminho), '--dry-run'])

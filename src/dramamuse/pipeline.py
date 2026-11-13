@@ -269,6 +269,15 @@ def ler_avulso(caminho: str) -> dict:
     roteiro = json.loads(blocos[0])
     if not isinstance(roteiro, dict) or not isinstance(roteiro.get("cenas"), list) or not roteiro["cenas"]:
         raise ValueError("roteiro avulso sem cenas")
+    for cena in roteiro["cenas"]:
+        if not isinstance(cena, dict) or not isinstance(cena.get("imagens"), list):
+            raise ValueError("cena avulsa sem imagens")
+        for imagem in cena["imagens"]:
+            if not isinstance(imagem, dict):
+                raise ValueError("imagem avulsa invalida")
+            imagem["descricao"] = imagem.get("descricao") or imagem.get("prompt") or ""
+            if not str(imagem["descricao"]).strip():
+                raise ValueError("imagem avulsa sem descricao")
     roteiro["id"] = os.path.splitext(os.path.basename(caminho))[0]
     roteiro["avulso"] = True
     roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
