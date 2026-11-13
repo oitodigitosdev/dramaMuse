@@ -465,6 +465,9 @@ def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
     A aprovacao dos juizes e obrigatoria, sem override de ambiente.
     """
     if roteiro.get("avulso") is True:
+        if _id_episodio(pasta, roteiro):
+            return Checagem("aprovacao_juizes", False, "episodio de temporada marcado como avulso",
+                            "episodio avulso independente")
         from .juizo_roteiro import aprovacao_avulso
         ep_avulso = str(roteiro.get("id") or "")
         raiz = str(roteiro.get("pasta_avulsos") or "")
