@@ -591,5 +591,5 @@ def test_loudnorm_invalido_usa_passada_unica(monkeypatch):
                          ('input_lra', '-1'), ('input_thresh', '-100'),
                          ('target_offset', 'inf')]:
         dados = {**base, campo: valor}
-        monkeypatch.setattr(render, '_executar', lambda *a, **k: SimpleNamespace(stderr=json.dumps(dados)))
+        monkeypatch.setattr(render, '_executar', lambda *a, dados=dados, **k: SimpleNamespace(stderr=json.dumps(dados)))
         assert render._loudnorm_medido('mudo.mp4') == 'loudnorm=I=-14:TP=-1.5:LRA=11'
