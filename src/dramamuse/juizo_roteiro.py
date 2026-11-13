@@ -24,6 +24,7 @@ contradicao de canone.
 from __future__ import annotations
 
 import copy
+import glob
 import json
 import math
 import os
@@ -354,6 +355,8 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", ep):
         return False, "id de episodio avulso invalido"
     caminho = os.path.join(pasta, PASTA_JUIZES, f"{ep}.json")
+    if not os.path.isfile(caminho):
+        return _aprovacao_avulso_markdown(ep, pasta)
     try:
         with open(caminho, encoding="utf-8") as arquivo:
             dado = json.load(arquivo)
@@ -368,7 +371,8 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
     aliases = {"openai": "openai", "gpt": "openai", "o1": "openai", "o3": "openai",
                "grok": "xai", "xai": "xai", "x-ai": "xai",
                "claude": "anthropic", "anthropic": "anthropic",
-               "gemini": "google", "google": "google", "deepseek": "deepseek"}
+               "gemini": "google", "google": "google", "deepseek": "deepseek",
+               "glm": "glm", "minimax": "minimax"}
     for nome in nomes:
         partes = re.split(r"[-_./ :]+", nome.casefold())
         encontradas = {aliases[p] for p in partes if p in aliases}
@@ -390,6 +394,47 @@ def aprovacao_avulso(ep: str, pasta: str) -> tuple[bool, str]:
     if _veredito_reprova(dado):
         return False, "veredito reprovado"
     return True, f"3 familias; media {media:.2f}; 0 contradicoes internas"
+
+
+def _aprovacao_avulso_markdown(ep: str, pasta: str) -> tuple[bool, str]:
+    arquivos: dict[int, list[str]] = {}
+    for caminho in glob.glob(os.path.join(pasta, PASTA_JUIZES, f"{ep}-*-r*.md")):
+        match = re.fullmatch(re.escape(ep) + r"-([a-zA-Z0-9_-]+)-r(\d+)\.md", os.path.basename(caminho))
+        if match:
+            arquivos.setdefault(int(match.group(2)), []).append(caminho)
+    if not arquivos:
+        return False, "registro de juizes avulsos ausente"
+    caminhos = arquivos[max(arquivos)]
+    if len(caminhos) != 3:
+        return False, "ultima rodada precisa de 3 juizes"
+    familias = set()
+    medias = []
+    for caminho in caminhos:
+        try:
+            with open(caminho, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+            bloco = re.search(r"```json\s*\n(.*?)\n```", texto, re.DOTALL | re.IGNORECASE)
+            dado = json.loads(bloco.group(1)) if bloco else None
+        except (OSError, ValueError):
+            return False, "parecer ilegivel"
+        if not isinstance(dado, dict) or dado.get("episodio") != ep:
+            return False, "parecer de episodio invalido"
+        familia = os.path.basename(caminho)[len(ep) + 1:].rsplit("-r", 1)[0].casefold()
+        familias.add(familia)
+        notas = dado.get("notas")
+        if not isinstance(notas, dict) or not notas:
+            return False, "notas ausentes"
+        valores = [_nota(nota) for nota in notas.values()]
+        if any(n is None or n < 8 for n in valores):
+            return False, "nota invalida ou abaixo de 8"
+        if dado.get("contradicoes") != []:
+            return False, "contradicoes internas ausentes ou diferentes de zero"
+        validas = [n for n in valores if n is not None]
+        medias.append(sum(validas) / len(validas))
+    if len(familias) != 3:
+        return False, "esperadas 3 familias diferentes"
+    media, erro = _media(medias, None)
+    return (False, erro) if erro else (True, f"3 familias; media {media:.2f}; 0 contradicoes internas")
 
 
 # --- leitura (nunca escreve nas pastas lidas) ---------------------------------
