@@ -61,3 +61,13 @@ def test_pareceres_individuais_markdown_usam_ultima_rodada(tmp_path):
     arquivo = pasta / 'ep01-glm-r2.md'
     arquivo.write_text(arquivo.read_text().replace('"contradicoes": []', '"contradicoes": ["erro"]'), encoding='utf-8')
     assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
+
+
+def test_pareceres_markdown_recusam_dois_modelos_da_mesma_familia(tmp_path):
+    pasta = tmp_path / 'juizes'
+    pasta.mkdir()
+    for modelo in ('gpt', 'openai', 'grok'):
+        dado = {'episodio': 'ep01', 'notas': {'gancho': 9}, 'contradicoes': []}
+        (pasta / f'ep01-{modelo}-r1.md').write_text(
+            f'# ep01 — {modelo}-model — rodada 1\n```json\n{json.dumps(dado)}\n```', encoding='utf-8')
+    assert not juizo_roteiro.aprovacao_avulso('ep01', str(tmp_path))[0]
