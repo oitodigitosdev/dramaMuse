@@ -446,3 +446,14 @@ def test_http_400_preserva_uuid_com_mensagem_longa(monkeypatch, tmp_path):
         minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"))
     assert uuid in str(erro.value)
     assert "runware:400@4" in str(erro.value)
+
+
+def test_gerar_imagem_encaminha_custo_real_runware(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta({
+        "data": [{"imageURL": "https://fixture.invalid/image.jpg", "cost": 0.0012}]}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    custo_real = {}
+    minimax.gerar_imagem("prompt", str(tmp_path / "imagem.jpg"),
+                         model="runware:400@2", custo=custo_real)
+    assert custo_real == {"usd": 0.0012}
