@@ -6,6 +6,7 @@ import math
 import tempfile
 import threading
 import uuid
+from typing import Any
 
 import requests
 from PIL import Image, ImageDraw
@@ -53,7 +54,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         falha_runware = ""
         for modelo in modelos:
             try:
-                kwargs = {"custo": custo} if custo is not None else {}
+                kwargs: dict[str, Any] = {"custo": custo} if custo is not None else {}
                 _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed, **kwargs)
                 return "runware"
             except OrcamentoEsgotado:
