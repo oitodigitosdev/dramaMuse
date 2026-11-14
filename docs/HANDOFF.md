@@ -7,6 +7,13 @@ EN fica em `projetos/canais/arquivo-sombrio/s01` (qual episódio é `proximo`) e
 `projetos/dramamuse-s01.md`. Este arquivo não duplica esse estado: quando o estado
 muda, atualize a página canônica. Ele só muda quando o *processo* do repo muda.
 
+## Formato editorial
+
+Leia [Formato do roteiro](formato-roteiro.md) antes de alterar template, rubrica,
+prompt, Jev, voz ou contrato. A meta aprovada vem da pesquisa mais recente; o código
+ainda usa o contrato anterior. Não confundir atualização documental com implantação.
+A spec anterior está identificada como histórico.
+
 ## Como retomar
 
 1. `git fetch origin`; leia `AGENTS.md` (regras e tabela regra→aplicação) e este arquivo.
@@ -17,7 +24,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
    deixe branch `feat/`/`fix/` remota depois do merge em `staging`. Nunca em `/projetos/*`.
    Uma coisa por PR, com teste; sem promover `staging`→`main`, deploy, cron, publicação,
    serviço ou chamada paga sem ok explícito do Jarvis (lista completa em `AGENTS.md`).
-4. Ao terminar: registre o dia em `diario/AAAA-MM-DD.md` do segundo-cérebro e atualize
+4. Ao terminar: registre em `log.md` com `scripts/log.py` do segundo-cérebro e atualize
    a página do projeto. Se o processo do repo mudou, atualize este arquivo e
    `AGENTS.md` no mesmo PR para `staging`.
 
@@ -74,7 +81,7 @@ temporada inteira (o tamanho vem da config; S01 = 30) é escrita e aprovada por
 gates determinísticos **antes** de qualquer TTS, imagem ou render:
 
 - `juizes.py`: juiz por episódio (gancho 3 s via `abertura.checar_abertura`,
-  reviravolta, open loop, 106–157 palavras, 6–8 cenas, loop fim→início,
+  reviravolta, open loop, palavras e cenas do contrato vigente, loop fim→início,
   frases-robô proibidas, desvio de tamanho de frase, PROIBIDOS EN), ligação entre
   episódios (`julgar_ligacao`) e arco contra `docs/canal-en/S01.json`
   (`julgar_arco`, com `RevisorLocal`; `RevisorLLM` só levanta `RecusaRede`).

@@ -7,8 +7,11 @@ capitulo anterior e a ultima fala e o gancho que o proximo abre). Saida: pasta
 por episodio com `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` +
 `post.md` + imagens + narracao.
 
-Contrato da serie (`en_folclore`): 61-95s, 6-8 cenas, 106-230 palavras, 12-16
-imagens e 12-22 tomadas. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
+Formato editorial aprovado: **cerca de 60 segundos e 270–290 palavras**, conforme
+a pesquisa de 10/11. [Formato do roteiro](docs/formato-roteiro.md) reúne as regras
+e a diferença para o código vigente. Os limites executados vêm de
+`src/dramamuse/contrato.py`; a migração para o formato aprovado está pendente.
+O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
 continua no codigo para o pipeline interno e os testes, mas a geracao diaria e
 a serie EN.
 
@@ -61,7 +64,8 @@ O dry-run usa placeholders locais e não gera mídia publicável.
 
 A narração sai logo depois do roteiro, antes de qualquer imagem. No perfil EN a
 duração estimada é conferida antes do Jev/TTS e, se a primeira síntese ficar
-fora de 61-95s, há no máximo uma reescrita de duração; se ainda não couber, o
+fora da faixa executada de `contrato.py`, há no máximo uma reescrita de duração.
+Se ainda não couber, o
 episódio falha antes do MiniMax. `manifesto.json` guarda a duração e o provedor
 de voz finais.
 

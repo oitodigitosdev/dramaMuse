@@ -5,6 +5,14 @@ Estado, decisões e próximos passos: **fonte única no segundo-cérebro** (`pro
 e `projetos/dramamuse-pendencias.md`); como retomar: **`docs/HANDOFF.md`**.
 Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (protocolo no fim deste arquivo).
 
+## Formato editorial
+
+A referência aprovada está em `docs/formato-roteiro.md`: tamanho da pesquisa de
+10/11, confirmado pelo Jarvis em 14/11/2026. Template, rubrica, prompt e Jev devem
+seguir a mesma versão. Os limites executados continuam em `contrato.py` até a
+migração ser implementada e validada; atualizar docs não altera o pipeline.
+A spec antiga em `docs/historico/` é só histórico.
+
 ## O que é
 
 App de serie em Python (`dramamuse`): gera **um capitulo por dia** de *The Night
@@ -174,7 +182,7 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
 
 Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projetos/dramamuse.md`
 (se existir); depois `git fetch` aqui e leia `docs/HANDOFF.md`.
-Fim: registre em `segundo-cerebro/diario/AAAA-MM-DD.md` e atualize o projeto/decisões lá (commit
+Fim: registre em `segundo-cerebro/log.md` com `scripts/log.py` e atualize o projeto/decisões lá (commit
 `[hermes] ...`, nunca segredo, nunca force-push). Se o processo do repo mudou, atualize
 `docs/HANDOFF.md` e `AGENTS.md` em `staging` (PR para `staging`, sem promover a `main` sem ok).
 
