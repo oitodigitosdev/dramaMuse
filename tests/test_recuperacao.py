@@ -84,7 +84,7 @@ def test_imagem_falha_uma_vez_e_so_repete_a_etapa(geracao, monkeypatch):
         chamadas["tts"] += 1
         return _tts_ok()(*a, **k)
 
-    def img(prompt, destino, dry_run=False):
+    def img(prompt, destino, dry_run=False, **kwargs):
         chamadas["img"] += 1
         if chamadas["img"] == 1:
             raise RuntimeError("minimax 502")
