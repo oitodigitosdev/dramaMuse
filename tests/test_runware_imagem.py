@@ -457,3 +457,63 @@ def test_gerar_imagem_encaminha_custo_real_runware(monkeypatch, tmp_path):
     minimax.gerar_imagem("prompt", str(tmp_path / "imagem.jpg"),
                          model="runware:400@2", custo=custo_real)
     assert custo_real == {"usd": 0.0012}
+
+
+def test_teto_runware_soma_reais_e_bloqueia_antes_da_proxima(monkeypatch, tmp_path):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'fixture')
+    pedidos = []
+    def post(*args, **kwargs):
+        pedidos.append(kwargs['json'][0])
+        return resposta({'data': [{'imageURL': 'https://fixture.invalid/img', 'cost': 0.001}]})
+    monkeypatch.setattr(requests, 'post', post)
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: resposta(content=imagem()))
+    conta = {'teto_usd': 0.002, 'real_usd': 0.0, 'estimado_usd': 0.0, 'imagens': {}}
+    for nome in ('a', 'b'):
+        minimax.gerar_imagem('p', str(tmp_path / nome), model='runware:400@2', custo=conta)
+    with pytest.raises(custo.OrcamentoEsgotado, match='teto'):
+        minimax.gerar_imagem('p', str(tmp_path / 'c'), model='runware:400@2', custo=conta)
+    assert len(pedidos) == 2 and all(p['includeCost'] for p in pedidos)
+    assert conta['real_usd'] == pytest.approx(0.002)
+    assert conta['estimado_usd'] == 0
+    assert conta['imagens']['a']['real_usd'] == pytest.approx(0.001)
+
+
+@pytest.mark.parametrize('falha', ['sem_custo', 'timeout'])
+def test_teto_runware_conta_estimativa_apos_envio(monkeypatch, tmp_path, falha):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'fixture')
+    pedidos = []
+    def post(*args, **kwargs):
+        pedidos.append(1)
+        if falha == 'timeout':
+            raise requests.Timeout('timeout')
+        return resposta({'data': [{'imageURL': 'https://fixture.invalid/img'}]})
+    monkeypatch.setattr(requests, 'post', post)
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: resposta(content=imagem()))
+    conta = {'teto_usd': 0.0008, 'real_usd': 0.0, 'estimado_usd': 0.0, 'imagens': {}}
+    if falha == 'timeout':
+        with pytest.raises(custo.OrcamentoEsgotado, match='teto'):
+            minimax.gerar_imagem('p', str(tmp_path / 'a'), custo=conta)
+    else:
+        minimax.gerar_imagem('p', str(tmp_path / 'a'), custo=conta)
+        with pytest.raises(custo.OrcamentoEsgotado, match='teto'):
+            minimax.gerar_imagem('p', str(tmp_path / 'b'), custo=conta)
+    assert len(pedidos) == 1
+    assert conta['estimado_usd'] == pytest.approx(0.0008)
+    assert conta['imagens']['a']['estimado_usd'] == pytest.approx(0.0008)
+
+
+def test_sem_teto_permite_retry_e_contabiliza(monkeypatch, tmp_path):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'fixture')
+    pedidos = []
+    def post(*args, **kwargs):
+        pedidos.append(1)
+        if len(pedidos) == 1:
+            raise requests.Timeout('timeout')
+        return resposta({'data': [{'imageURL': 'https://fixture.invalid/img', 'cost': 0.001}]})
+    monkeypatch.setattr(requests, 'post', post)
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: resposta(content=imagem()))
+    conta = {'teto_usd': None, 'real_usd': 0.0, 'estimado_usd': 0.0, 'imagens': {}}
+    assert minimax.gerar_imagem('p', str(tmp_path / 'a'), custo=conta) == 'runware'
+    assert len(pedidos) == 2
+    assert conta['real_usd'] == pytest.approx(0.001)
+    assert conta['estimado_usd'] == pytest.approx(0.0008)
