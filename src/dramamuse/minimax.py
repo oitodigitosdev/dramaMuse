@@ -119,6 +119,13 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                    referencia: str | None = None) -> str:
     """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`."""
     with _SLOT_INFERENCIA_RUNWARE:
+        acumulador = custo is not None and "imagens" in custo
+        if acumulador and custo is not None:
+            from .estilo_xilogravura import CUSTO_ESTIMADO_USD
+            teto = custo["teto_usd"]
+            if (teto is not None and custo["real_usd"] + custo["estimado_usd"]
+                    + CUSTO_ESTIMADO_USD > teto + 1e-12):
+                raise OrcamentoEsgotado("teto --teto-usd atingido antes da requisicao Runware")
         payload = {
             "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
             "positivePrompt": prompt[:2000], "model": model,
@@ -129,10 +136,31 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
             payload["seed"] = int(seed)
         if referencia:
             payload["inputs"] = {"referenceImages": [referencia]}
-        resposta = executar_http(
-            requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
-            headers={"Authorization": f"Bearer {key}"}, json=[payload],
-            timeout=180, _servico="runware")
+        valor = None
+        try:
+            resposta = executar_http(
+                requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+                headers={"Authorization": f"Bearer {key}"}, json=[payload],
+                timeout=180, _servico="runware")
+            try:
+                item_custo = resposta.json()["data"][0]
+                candidato = item_custo.get("cost")
+                if (isinstance(candidato, (int, float)) and not isinstance(candidato, bool)
+                        and math.isfinite(candidato) and candidato >= 0):
+                    valor = float(candidato)
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                pass
+        except OrcamentoEsgotado:
+            acumulador = False
+            raise
+        finally:
+            if acumulador and custo is not None:
+                categoria = "real_usd" if valor is not None else "estimado_usd"
+                quantia = valor if valor is not None else CUSTO_ESTIMADO_USD
+                custo[categoria] += quantia
+                por_imagem = custo["imagens"].setdefault(
+                    os.path.basename(destino), {"real_usd": 0.0, "estimado_usd": 0.0})
+                por_imagem[categoria] += quantia
         try:
             verificar_http(resposta)
         except requests.HTTPError as erro:
@@ -147,7 +175,7 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
             item, url = None, None
         if not isinstance(url, str) or not url:
             raise RuntimeError(f"Resposta Runware sem URL de imagem: {redigir(str(corpo))[:300]}")
-        if custo is not None and isinstance(item, dict):
+        if custo is not None and not acumulador and isinstance(item, dict):
             valor = item.get("cost")
             if (isinstance(valor, (int, float)) and not isinstance(valor, bool)
                     and math.isfinite(valor) and valor >= 0):

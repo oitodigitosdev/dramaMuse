@@ -608,6 +608,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.retomar(destino, staging)
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
+        extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
+                                   "estimado_usd": 0.0, "imagens": {}}
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
@@ -718,7 +720,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     duracao_max_teste: float | None = None,
                     reaproveitar: bool = False, prep=None, ct=None,
                     do_cerebro=None, continuidade: str | None = None,
-                    roteiro_avulso: dict | None = None) -> dict:
+                    roteiro_avulso: dict | None = None, custo_runware: dict | None = None) -> dict:
     """O pipeline de um episodio em `pasta`: o destino, ou o staging do destino."""
     from . import temas
 
@@ -967,7 +969,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 feitos.append(dest)
         with ThreadPoolExecutor(max_workers=4) as executor:
             futuros = [(i, executor.submit(copy_context().run, minimax.gerar_imagem,
-                                          prompt, dest, dry_run=dry_run, **kwargs))
+                                          prompt, dest, dry_run=dry_run,
+                                          **({"custo": custo_runware} if custo_runware is not None else {}),
+                                          **kwargs))
                        for i, prompt, dest, kwargs in pedidos]
             for i, futuro in futuros:
                 orig[i] = futuro.result()
@@ -1091,6 +1095,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                  "provedor_tts": narracao.get("provedor_tts"),
                  "requests_provedores": custo.contagens(),
                  "chamadas_pagas": {"tts_gemini": custo.contagens().get("tts_gemini", 0)}}
+    if custo_runware is not None:
+        manifesto["custo_runware"] = custo_runware
     if tomadas is not None:
         manifesto["tomadas"] = tomadas
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
