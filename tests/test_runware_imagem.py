@@ -517,3 +517,18 @@ def test_sem_teto_permite_retry_e_contabiliza(monkeypatch, tmp_path):
     assert len(pedidos) == 2
     assert conta['real_usd'] == pytest.approx(0.001)
     assert conta['estimado_usd'] == pytest.approx(0.0008)
+
+
+def test_teto_usa_maior_custo_observado_para_proxima_tentativa(monkeypatch, tmp_path):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'fixture')
+    pedidos = []
+    def post(*args, **kwargs):
+        pedidos.append(1)
+        return resposta({'data': [{'imageURL': 'https://fixture.invalid/img', 'cost': 0.001}]})
+    monkeypatch.setattr(requests, 'post', post)
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: resposta(content=imagem()))
+    conta = {'teto_usd': 0.00185, 'real_usd': 0.0, 'estimado_usd': 0.0, 'imagens': {}}
+    minimax.gerar_imagem('p', str(tmp_path / 'a'), model='runware:400@2', custo=conta)
+    with pytest.raises(custo.OrcamentoEsgotado, match='teto'):
+        minimax.gerar_imagem('p', str(tmp_path / 'b'), model='runware:400@2', custo=conta)
+    assert len(pedidos) == 1

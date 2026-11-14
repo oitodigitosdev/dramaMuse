@@ -123,8 +123,9 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         if acumulador and custo is not None:
             from .estilo_xilogravura import CUSTO_ESTIMADO_USD
             teto = custo["teto_usd"]
+            previsao = max(CUSTO_ESTIMADO_USD, custo.get("maior_custo_usd", 0.0))
             if (teto is not None and custo["real_usd"] + custo["estimado_usd"]
-                    + CUSTO_ESTIMADO_USD > teto + 1e-12):
+                    + previsao > teto + 1e-12):
                 raise OrcamentoEsgotado("teto --teto-usd atingido antes da requisicao Runware")
         payload = {
             "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
@@ -156,8 +157,10 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         finally:
             if acumulador and custo is not None:
                 categoria = "real_usd" if valor is not None else "estimado_usd"
-                quantia = valor if valor is not None else CUSTO_ESTIMADO_USD
+                quantia = valor if valor is not None else previsao
                 custo[categoria] += quantia
+                if valor is not None:
+                    custo["maior_custo_usd"] = max(custo.get("maior_custo_usd", 0.0), valor)
                 por_imagem = custo["imagens"].setdefault(
                     os.path.basename(destino), {"real_usd": 0.0, "estimado_usd": 0.0})
                 por_imagem[categoria] += quantia
