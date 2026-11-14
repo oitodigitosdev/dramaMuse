@@ -30,7 +30,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                  seed: int | None = None,
                  subject_reference: str | list[dict] | None = None, *,
                  referencia: str | None = None, width: int = 768, height: int = 1344,
-                 model: str | None = None) -> str:
+                 model: str | None = None, custo: dict | None = None) -> str:
     """Grava a imagem em `destino` e devolve a origem: runware, minimax, pixabay ou placeholder."""
     from .utils import sem_bearer
 
@@ -45,7 +45,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         if not runware_key:
             raise RuntimeError("RUNWARE_API_KEY ausente para modelo travado")
         _gerar_runware(prompt, destino, key=runware_key, model=model, seed=seed,
-                       width=width, height=height, referencia=referencia)
+                       width=width, height=height, referencia=referencia, custo=custo)
         return "runware"
     if runware_key:
         modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
@@ -53,7 +53,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         falha_runware = ""
         for modelo in modelos:
             try:
-                _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed)
+                kwargs = {"custo": custo} if custo is not None else {}
+                _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed, **kwargs)
                 return "runware"
             except OrcamentoEsgotado:
                 raise
