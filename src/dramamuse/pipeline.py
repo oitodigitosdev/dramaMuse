@@ -616,6 +616,11 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                     do_cerebro=do_cerebro, continuidade=continuidade, **extras)
     except BaseException:
         from . import recuperacao as rec
+        custos = extras["custo_runware"]
+        if custos["real_usd"] or custos["estimado_usd"]:
+            relatorio = os.path.join(out_dir, os.path.basename(staging) + ".custo-runware.json")
+            with open(relatorio, "w", encoding="utf-8") as f:
+                json.dump(custos, f, ensure_ascii=False, indent=2)
         rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
         raise

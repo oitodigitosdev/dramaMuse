@@ -298,10 +298,13 @@ def _narracao_falsa(narrativas, duracoes):
 
 
 def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tmp_path, temporada_en):
+    import io
+    import requests
     from PIL import Image
-    from dramamuse import llm, minimax, musica
+    from dramamuse import llm, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
@@ -313,9 +316,17 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
         return (_roteiro_en_json(titulo="The Night Bus") if len(pedidos) == 1
                 else _roteiro_en_json(palavras_por_cena=35, titulo="The Night Bus II"))
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
-    monkeypatch.setattr(minimax, "gerar_imagem",
-                        lambda prompt, destino, dry_run=False:
-                        (Image.new("RGB", (32, 32), (10, 10, 20)).save(destino), "minimax")[1])
+    imagem = io.BytesIO()
+    Image.new("RGB", (32, 32), (10, 10, 20)).save(imagem, format="JPEG")
+    def resposta(corpo=None, conteudo=b""):
+        r = requests.Response()
+        r.status_code = 200
+        r._content = conteudo
+        r.json = lambda: corpo
+        return r
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.0007}]}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(conteudo=imagem.getvalue()))
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
     monkeypatch.setattr(render, "montar_tomadas",
@@ -336,6 +347,11 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
     assert manifesto["perfil"] == "en_folclore"
     assert manifesto["provedor_tts"] == "gemini"
     assert manifesto["chamadas_pagas"] == {"tts_gemini": 14}  # sete requests por sintese
+    custos = manifesto["custo_runware"]
+    assert custos["real_usd"] == pytest.approx(14 * 0.0007)
+    assert custos["estimado_usd"] == 0
+    assert len(custos["imagens"]) == 14
+    assert all(v["real_usd"] == pytest.approx(0.0007) for v in custos["imagens"].values())
     with open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8") as f:
         assert json.load(f)["titulo"] == "The Night Bus II"  # a reescrita foi persistida
 
@@ -439,7 +455,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=105.0):
         return ("narracao.mp3", marcas, sentencas, durs,
                 {"provedor_tts": "gemini", "sinteses_tts": 1})
 
-    def imagem(prompt, destino, dry_run=False):
+    def imagem(prompt, destino, dry_run=False, **kwargs):
         eventos["ordem"].append("img")
         eventos["img"].append(prompt)
         Image.new("RGB", (32, 32), (10, 10, 20)).save(destino)

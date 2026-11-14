@@ -315,7 +315,7 @@ class _Gastos:
             return ("narracao.mp3", marcas, sentencas, durs,
                     {"provedor_tts": "gemini", "sinteses_tts": 1})
 
-        def imagem(prompt, destino, dry_run=False):
+        def imagem(prompt, destino, dry_run=False, **kwargs):
             self._img[str(destino).rsplit("/", 1)[-1]] = prompt
             from PIL import Image
             Image.new("RGB", (32, 32), (10, 10, 20)).save(destino)

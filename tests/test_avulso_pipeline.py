@@ -152,3 +152,20 @@ def test_capa_avulsa_identifica_avulso_sem_numero_de_serie(tmp_path, monkeypatch
     pipeline._capa_do_frame0(str(tmp_path), {'avulso': True, 'id': 'ep01', 'titulo': 'The Knocks'})
     assert dados[0]['identificacao_avulso'] == 'EP01'
     assert 'EP01' in textos and 'S01 · E17' not in textos
+
+
+def test_falha_preserva_relatorio_de_custos(tmp_path, monkeypatch):
+    import pytest
+    def falhar(pasta, tema, **kwargs):
+        conta = kwargs['custo_runware']
+        conta['estimado_usd'] = 0.0008
+        conta['imagens']['imagem-01.png'] = {'real_usd': 0.0, 'estimado_usd': 0.0008}
+        raise RuntimeError('timeout')
+    monkeypatch.setattr(pipeline, '_gerar_episodio', falhar)
+    with pytest.raises(RuntimeError, match='timeout'):
+        pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True)
+    relatorios = list(tmp_path.glob('.*.custo-runware.json'))
+    assert len(relatorios) == 1
+    dados = json.loads(relatorios[0].read_text())
+    assert dados['estimado_usd'] == 0.0008
+    assert dados['imagens']['imagem-01.png']['estimado_usd'] == 0.0008
