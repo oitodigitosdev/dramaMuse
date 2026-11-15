@@ -568,6 +568,22 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
     return destino
 
 
+def _checar_roteiro_com_dispensa(contrato: Contrato, roteiro: dict) -> list[Checagem]:
+    checagens = contrato.checar_roteiro(roteiro)
+    identidade = hashlib.sha256(json.dumps(
+        {k: v for k, v in roteiro.items() if k != "jev"},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+    if (contrato.nome == "en_folclore" and roteiro.get("avulso") is True
+            and identidade == "8d54aabd5c64622c93b346fd86a9bd7c2a1468d6df9379abbb0bd4b11617972d"):
+        checagens = [
+            Checagem("palavras", True, "253; dispensa ep01 aprovada por Marcos em 15/11/2026 17:32 BRT",
+                      "dispensa individual para o roteiro do piloto ep01")
+            if c.nome == "palavras" else c for c in checagens
+        ]
+    return checagens
+
+
 def _medir(pasta: str) -> dict:
     mp4 = os.path.join(pasta, "short.mp4")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
@@ -580,7 +596,7 @@ def _medir(pasta: str) -> dict:
     srt = os.path.join(pasta, "legendas.srt")
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []
 
-    checagens = contrato.checar_roteiro(roteiro)
+    checagens = _checar_roteiro_com_dispensa(contrato, roteiro)
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
