@@ -88,7 +88,6 @@ _ANOTACOES = {
     "rascunho", "sem roteiro", "sem artefato", "nao publicado",
     "nao esta no ar", "nao gerar de novo",
     "roteiro en+espelho pt **aprovado**",
-    "aguardando julgamento e aprovacao de marcos",
 }
 _NO_AR_AFIRMATIVO = re.compile(
     r"^(?:no ar|(?:ja )?esta no ar|ja no ar|continua no ar|segue no ar)"
@@ -139,6 +138,9 @@ def classificar_status(status: str) -> str:
                 classes.add(NO_AR)
             elif token in _DECLARACOES:
                 classes.add(_DECLARACOES[token])
+            elif (classes == {NAO_PRODUZIDO}
+                  and token == "aguardando julgamento e aprovacao de marcos"):
+                continue
             elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
                 break
         else:

@@ -339,6 +339,7 @@ def test_classificar_status_declaracoes_restritas(status, esperado):
     "Não é próximo.",
     "Não será o próximo.",
     "próximo não autorizado",
+    "próximo; aguardando julgamento e aprovação de Marcos.",
     "aguardando aprovação para o próximo",
     "o próximo episódio precisa de aprovação",
     "rascunho. proximo.",
