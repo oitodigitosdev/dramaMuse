@@ -95,7 +95,7 @@ só cria o que faltou. Outras variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
 
 `contrato.py` tem `pt_40s` (38-42s, 5-7 cenas, `cena-NN.png`) e `en_folclore`
 (duração orientativa próxima de 60s, 6-8 cenas, 270-290 palavras, 12-16 imagens `imagem-NN.png` distintas
-por sha256 e 12-30 tomadas de 1,8-6s com média ≤4,5s e ≥4 movimentos sem repetir
+por sha256 e 12 tomadas no mínimo, com teto ajustado à voz medida de 1,8-6s com média ≤4,5s e ≥4 movimentos sem repetir
 em seguida; uma imagem pode voltar em outra tomada só com outro movimento. As
 tomadas `[{imagem, duracao_s, movimento}]` vêm do `manifesto.json`). O
 `--verificar` usa o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`).

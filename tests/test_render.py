@@ -593,3 +593,22 @@ def test_loudnorm_invalido_usa_passada_unica(monkeypatch):
         dados = {**base, campo: valor}
         monkeypatch.setattr(render, '_executar', lambda *a, dados=dados, **k: SimpleNamespace(stderr=json.dumps(dados)))
         assert render._loudnorm_medido('mudo.mp4') == 'loudnorm=I=-14:TP=-1.5:LRA=11'
+
+
+@pytest.mark.parametrize("segundos", [63.0, 104.467, 140.0, 175.0])
+def test_tomadas_acompanham_voz_flexivel(tmp_path, segundos):
+    from dramamuse.contrato import EN_FOLCLORE
+    from dramamuse.verificar import _checar_tomadas
+
+    imagens = _imagens(tmp_path, 7)
+    from PIL import Image
+    for i, imagem in enumerate(imagens):
+        Image.new("RGB", (8, 8), (i * 17, i, 0)).save(imagem)
+    limites = EN_FOLCLORE.limites_tomadas(segundos)
+    tomadas = render.planejar_tomadas(
+        [segundos / 7] * 7, imagens, tomadas_teto=limites[1])
+    medidas = _checar_tomadas(EN_FOLCLORE, str(tmp_path), {"tomadas": tomadas})
+    relevantes = {c.nome: c for c in medidas if c.nome in
+                  {"tomadas", "tomada_media", "tomada_duracao", "imagem_movimento"}}
+    assert all(c.ok for c in relevantes.values()), relevantes
+    assert abs(sum(t["duracao_s"] for t in tomadas) - segundos) < 0.05

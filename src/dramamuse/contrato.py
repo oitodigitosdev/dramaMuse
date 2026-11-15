@@ -181,6 +181,19 @@ class Contrato:
     def erros_roteiro(self, roteiro: dict) -> list[str]:
         return [c.motivo for c in self.checar_roteiro(roteiro) if not c.ok]
 
+    def limites_tomadas(self, segundos: float) -> tuple[int, int]:
+        """A voz flexivel amplia o plano, com folga para cortes por cena."""
+        import math
+        if self.tomadas is None:
+            raise ValueError("perfil sem tomadas")
+        if not math.isfinite(segundos) or segundos <= 0:
+            raise ValueError("duracao das tomadas deve ser finita e positiva")
+        if not self.regras.duracao_flexivel:
+            return self.tomadas
+        minimo, teto = self.tomadas
+        necessario = math.ceil(segundos / self.tomada_media_max_s) + 2 * self.cenas[1]
+        return minimo, max(teto, necessario)
+
     def checar_duracao(self, segundos: float) -> Checagem:
         """Mede sempre; a meta flexivel nao reprova uma historia aprovada."""
         import math
@@ -230,7 +243,7 @@ PT_40S = Contrato()
 # TikTok Creator Rewards: video original de alta qualidade com mais de um minuto.
 # Meta orientativa 61-65 s, alvo pratico 63 s, sem bloqueio por tempo. Cerca de 60 s e 4,5-4,8 palavras/s
 # ficam na rubrica como referencia de pesquisa, nao como taxa da voz.
-# 12-30 tomadas de 1,8-6 s cabem nessa duracao; imagens seguem 12-16.
+# O teto de tomadas acompanha a voz medida; imagens seguem 12-16.
 # Sem palavras_por_s: nao ha estimador ate medir a voz pedida.
 EN_FOLCLORE = replace(PT_40S, nome="en_folclore", regras=REGRAS_EN, cenas=(6, 8),
                       ajuste_ritmo_max_pct=0, tomadas=(12, 30), imagens=(12, 16))

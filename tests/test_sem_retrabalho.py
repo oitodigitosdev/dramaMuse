@@ -149,3 +149,80 @@ def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
                              completar=proibido, aviso=avisos.append)
     assert rel["ok"] is True and rel["motivo"] is None
     assert episodio.read_text(encoding="utf-8") == temporada.marcar_proximo(_com_hash(original), "s01e21")
+
+
+@pytest.mark.parametrize("falha_na", [1, 4, None])
+def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
+        monkeypatch, tmp_path, falha_na):
+    from dramamuse import minimax, recuperacao, temas
+    from dramamuse.contrato import EN_FOLCLORE
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    dados = {
+        "titulo": "The road", "humor_bgm": "noturno_neutro",
+        "metadados": {"titulo_post": "The road"},
+        "cenas": [{"fala": " ".join(["night"] * 40), "estilo_voz": "hushed",
+                   "imagens": [{"descricao": f"scene {i} wide", "ancora": 0.0},
+                               {"descricao": f"scene {i} close", "ancora": 0.5}]}
+                  for i in range(7)],
+    }
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: None)
+    tts_chamadas = []
+
+    def narrar(*a, **k):
+        tts_chamadas.append(1)
+        (tmp_path / "narracao.mp3").write_bytes(b"audio offline")
+        return {"audio": "narracao.mp3", "durs": [9.0] * 7,
+                "marcas": [], "sentencas": [], "ritmo": 0}, dados, ["hushed"] * 7
+
+    monkeypatch.setattr(pipeline, "_etapa_tts", narrar)
+    conta = {"real_usd": 0.0, "teto_usd": 0.05, "imagens": {}}
+    chamadas = []
+    erro = minimax.RunwareOcupada("concurrentRequestLimitExceeded")
+    falhar = falha_na is not None
+
+    def gerar(prompt, destino, **kwargs):
+        nome = Path(destino).name
+        chamadas.append(nome)
+        if falhar and len(chamadas) == falha_na:
+            raise erro
+        Path(destino).write_bytes(b"imagem offline")
+        kwargs["custo"]["real_usd"] += 0.001
+        kwargs["custo"]["imagens"][nome] = {"real_usd": 0.001}
+        return "runware"
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar)
+
+    class ImagensConcluidas(Exception):
+        pass
+
+    def renderizar(*a, **k):
+        raise ImagensConcluidas
+
+    monkeypatch.setattr(pipeline.render, "montar_tomadas", renderizar)
+
+    def executar():
+        pipeline._gerar_episodio(str(tmp_path), "ep01", ct=EN_FOLCLORE,
+                                roteiro_avulso=dados, custo_runware=conta)
+
+    if falha_na is not None:
+        with pytest.raises(minimax.RunwareOcupada) as recebido:
+            executar()
+        assert recebido.value is erro
+        assert len(chamadas) == falha_na
+        assert recuperacao.carregar(str(tmp_path))["custo_runware"] == conta
+        for i in range(1, falha_na):
+            assert recuperacao.origem_imagem(str(tmp_path), f"imagem-{i:02d}.png") == "runware"
+        falhar = False
+    with pytest.raises(ImagensConcluidas):
+        executar()
+    assert tts_chamadas == [1]
+    for i in range(1, 15):
+        esperado = 2 if i == falha_na else 1
+        assert chamadas.count(f"imagem-{i:02d}.png") == esperado
+        assert recuperacao.origem_imagem(str(tmp_path), f"imagem-{i:02d}.png") == "runware"
+    assert conta["real_usd"] == pytest.approx(0.014)
+    assert conta["teto_usd"] == 0.05
+    assert recuperacao.carregar(str(tmp_path))["custo_runware"] == conta

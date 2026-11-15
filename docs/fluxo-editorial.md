@@ -69,7 +69,7 @@ mas sair da meta não reprova uma história coerente e aprovada.
 Roteiro aprovado no cérebro com menos de 270 palavras é recusado. Ninguém
 reescreve essas falas para caber.
 
-Tomadas do perfil diário: 12–30, cada uma entre 1,8 s e 6 s. Imagens: 12–16.
+Tomadas do perfil diário: mínimo de 12 e teto ajustado à voz medida, cada uma entre 1,8 s e 6 s. Imagens: 12–16.
 
 ## Caminho completo
 

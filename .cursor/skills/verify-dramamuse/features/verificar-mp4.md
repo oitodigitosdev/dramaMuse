@@ -1,6 +1,6 @@
 # Verificar o mp4
 
-Verificar o mp4 tells the operator whether an existing episode is publishable. On a complete episode folder it runs about two dozen checks — scene/word counts, title, image provenance, resolution, fps, codecs, 48 kHz, faststart, duration, loudness, burned subtitles, ASS syntax, the `trilha` silence gate, credit, the last-subtitle gap, on-screen text and motion samples — and writes the measured report. With only the file it measures AAC, sample rate, faststart, and silence. It does not render a new file and it does not publish.
+Verificar o mp4 tells the operator whether an existing episode is publishable. On a complete episode folder it runs about two dozen checks — scene/word counts, title, image provenance, resolution, fps, codecs, 48 kHz, faststart, duration validity, loudness, subtitle source files, ASS syntax, the `trilha` silence gate, credit, the last-subtitle gap and motion samples — and writes the measured report. With only the file it measures AAC, sample rate, faststart, and silence. It does not render a new file and it does not publish.
 
 ## Sub-features
 
@@ -35,7 +35,7 @@ Preconditions:
 
 ## Gotchas
 
-- `--verificar` on a `--dry-run` placeholder episode is expected to fail (`imagens` are placeholders, loudness and duration often miss). That failure is not a harness bug. Use a fixture that already satisfies the contract, or report the motivos as the result.
+- `--verificar` on a `--dry-run` placeholder episode is expected to fail (`imagens` are placeholders and loudness often misses; EN duration is advisory). That failure is not a harness bug. Use a fixture that already satisfies the contract, or report the motivos as the result.
 - The silence gate is the check named `trilha`, not a separate CLI flag. No bed audio means `pausas mudas` and a failed verify. A `manifesto.json` whose `trilha` is null also fails `trilha` even with no silence.
 - `probe.silence_starts` is every `silence_start`, including the first 0.5 s and the last 2 s. The app ignores those edges, so a non-empty list with `trilha` ok is not a contradiction.
 - Sample rate 44100 or 96000 fails `audio_hz` even when the codec name is `aac`. Faststart is independent: AAC at 48 kHz with `moov` after `mdat` still fails.

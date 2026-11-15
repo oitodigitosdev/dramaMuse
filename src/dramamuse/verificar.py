@@ -15,6 +15,7 @@ import glob
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -231,7 +232,9 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     lo, hi = contrato.tomada_s
     seguidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
     checagens = [
-        faixa("tomadas", len(tomadas), contrato.tomadas, casas=0),
+        faixa("tomadas", len(tomadas),
+              contrato.limites_tomadas(sum(durs)) if durs and math.isfinite(sum(durs)) and sum(durs) > 0
+              else contrato.tomadas, casas=0),
         Checagem("tomadas_imagens", not faltando, ", ".join(faltando) or "todas presentes",
                  "imagem de cada tomada presente"),
         faixa("imagens_distintas", len(set(hashes.values())), contrato.imagens, casas=0),

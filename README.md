@@ -8,7 +8,7 @@ por episodio com `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` +
 `post.md` + imagens + narracao.
 
 Contrato da serie (`en_folclore`): meta flexível de cerca de 60s, 6-8 cenas, 270-290 palavras, 12-16
-imagens e 12-30 tomadas. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
+imagens e 12 tomadas no mínimo, com teto ajustado à voz medida. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
 continua no codigo para o pipeline interno e os testes, mas a geracao diaria e
 a serie EN.
 

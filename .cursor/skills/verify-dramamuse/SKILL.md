@@ -39,6 +39,8 @@ Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"net
 
 ## Drive
 
+Run doctor before every fresh drive and again after failure. Direct CLI recipes require a clean snapshot and cwd without `.env`, an empty environment, `unshare -n`, and explicit scratch `DRAMAMUSE_TEMPORADA`/`RV_CEREBRO`; `env -i` alone does not prevent dotenv or default real-season lookup. Preserve reports and command/stdout/stderr/exit outside disposable media before cleanup.
+
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
 - Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. It uses `temporada.relatorio`: exactly one `proximo`, predecessor `feito`, `em_andamento`, `no_ar`, or `agendado`, and `pode_gerar` (explicit vetoes for `s01e11` and `s01e16`). Exit 1 on refusal, including ambiguity, negation, gap or two next episodes. JSON on stdout. This path does not call `preparar_geracao` or `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it. `--verificacao` (refused together with `--gerar`) is the maintenance check: a season with no file saying `proximo` is legitimate, returning `ok` true, `pode_gerar` false, `estado` `sem_proximo`, `erro` null, the full `mapa`, `fonte` `cerebro`, and the selector's report on the committed synthetic fixture `tests/fixtures/s01-teste` under `fixture` (path overridable with `DRAMAMUSE_S01_FIXTURE`); a missing season or one with no `sNNeNN.md` falls back to that fixture with `fonte` `fixture`; every real refusal still exits 1. Without the flag the output is unchanged.
@@ -123,6 +125,8 @@ Confirm the evidence file is still on disk after cleanup (`test -f` on the path 
 
 ## Helpers
 
+Run the boundary regression offline: `python3 .cursor/skills/verify-dramamuse/test_control.py`. It proves production-linked venvs are refused before install or interpreter execution.
+
 The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-dramamuse`. Invoke it from the repo root with no extra wrapper. `--help` and `<subcommand> --help` document every flag. Every subcommand prints one JSON object on stdout. Failures also print a one-line reason on stderr and set `"ok": false` and `"error"`.
 
 | Subcommand | What it does | Network / spend |
@@ -135,6 +139,10 @@ The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-d
 | `cleanup --run-id` | `rm` the matching `/tmp/dramamuse-verify-*` directory | none |
 
 Exit 2 is a harness misuse (missing `--dry-run`, prod path, bad run id, evidence path outside the evidence directory), inconsistent selector evidence, or a failed preparation gate. Exit 1 is a real selector refusal or a failed mp4 contract. The harness returns exit 2 instead of running if a path resolves under `/projetos/dramaMuse-prod`, `/projetos/dramaMuse-dados`, or `/projetos/dramaMuse`.
+
+## Additional offline surfaces
+
+[Avulso](features/avulso.md) covers independent Markdown and local refusal gates under the current Jev flow. [Local diagnostics](features/diagnosticos-offline.md) covers calibration with supplied metrics and a molde with synthetic local transcripts. Keep scratch season paths explicit; never download media or invoke paid providers in these recipes.
 
 ## Maintenance
 

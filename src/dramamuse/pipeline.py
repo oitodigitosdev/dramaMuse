@@ -792,7 +792,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if not retentar or do_cerebro is not None or correcoes["n"] >= MAX_CORRECOES:
             raise RuntimeError(
                 f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 "
-                f"apos {MAX_CORRECOES} correcoes — {motivo}")
+                f"apos {correcoes['n']} correcoes — {motivo}")
         return _pedir_correcao(
             "JEV", [motivo], llm.feedback_qualidade(nota, motivo, ct))
 
@@ -952,23 +952,33 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 orig[i] = origem
             else:
                 pendentes.append((i, prompt, dest, kwargs))
-        erro = None
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            futuros = {executor.submit(copy_context().run, minimax.gerar_imagem,
-                                          prompt, dest, dry_run=dry_run,
-                                          **({"custo": custo_runware} if custo_runware is not None else {}),
-                                          **kwargs): (i, dest)
-                       for i, prompt, dest, kwargs in pendentes}
-            for futuro in as_completed(futuros):
-                i, dest = futuros[futuro]
-                try:
-                    orig[i] = futuro.result()
-                    rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
-                except Exception as falha:
-                    if erro is None:
-                        erro = falha
-        if erro is not None:
-            raise erro
+        if not dry_run and os.getenv("RUNWARE_API_KEY"):
+            # A inferencia Runware ja usa um slot; nao enfileire outras imagens
+            # depois de esgotar a espera ou o orcamento da primeira falha.
+            for i, prompt, dest, kwargs in pendentes:
+                orig[i] = minimax.gerar_imagem(
+                    prompt, dest, dry_run=dry_run,
+                    **({"custo": custo_runware} if custo_runware is not None else {}),
+                    **kwargs)
+                rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+        else:
+            erro = None
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                futuros = {executor.submit(copy_context().run, minimax.gerar_imagem,
+                                              prompt, dest, dry_run=dry_run,
+                                              **({"custo": custo_runware} if custo_runware is not None else {}),
+                                              **kwargs): (i, dest)
+                           for i, prompt, dest, kwargs in pendentes}
+                for futuro in as_completed(futuros):
+                    i, dest = futuros[futuro]
+                    try:
+                        orig[i] = futuro.result()
+                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                    except Exception as falha:
+                        if erro is None:
+                            erro = falha
+            if erro is not None:
+                raise erro
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
 
     try:
@@ -1008,7 +1018,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if ct.tomadas:
             assert ct.tomadas is not None
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
-                                           tomadas_teto=ct.tomadas[1])
+                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1])
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
                                       os.path.join(pasta, "short.mp4"), bgm=trilha)

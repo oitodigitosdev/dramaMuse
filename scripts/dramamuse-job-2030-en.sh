@@ -18,13 +18,9 @@
 # (/root/hermes-work/rotinas-vps/avisar.sh) e sai != 0 com linha FALHA.
 # DRAMAMUSE_AUTO_AGENDAR=0 desliga o agendamento (volta a so gerar e verificar).
 # Nao le temas.txt. Nao gera nao-produzido, avaliacao ou na fila (E10/E11).
-# Sem `Status: proximo`, o auto proximo (`dramamuse.auto_proximo`) escolhe o menor
-# nao-produzido depois do ultimo produzido/no ar que tenha roteiro, julga com os
-# tres juizes (deterministico + ligacao + LLM) e, so se passar, grava o roteiro
-# aprovado na secao `## Roteiro dos gates`, marca `Status: proximo` e commita o
-# arquivo no segundo cerebro. Depois a geracao normal roda neste mesmo run.
-# Reprovar sai `FALHA_AUTO_PROXIMO <id> ...` com os scores e nao altera arquivo
-# nenhum. E11-E16 (no ar) e id com historico de publicacao nunca sao escolhidos.
+# Sem `Status: proximo`, o auto proximo seleciona o menor nao-produzido elegivel
+# e marca esse capitulo. A geracao aplica as regras locais e o Jev, sem painel
+# de tres juizes nem reescrita das falas aprovadas do cerebro.
 # DRAMAMUSE_AUTO_PROXIMO=0 desliga: volta ao PULADO NADA_A_GERAR.
 # Nao regera um id com historico de publicacao (estado PUBLICACAO_*) nem um id ja gerado
 # e com recibo integral atual (JA_GERADO): nao gasta de
