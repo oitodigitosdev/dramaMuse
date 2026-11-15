@@ -138,6 +138,9 @@ def classificar_status(status: str) -> str:
                 classes.add(NO_AR)
             elif token in _DECLARACOES:
                 classes.add(_DECLARACOES[token])
+            elif (classes == {NAO_PRODUZIDO}
+                  and token == "aguardando julgamento e aprovacao de marcos"):
+                continue
             elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
                 break
         else:
