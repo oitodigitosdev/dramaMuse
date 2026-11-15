@@ -174,7 +174,7 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
 
 Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projetos/dramamuse.md`
 (se existir); depois `git fetch` aqui e leia `docs/HANDOFF.md`.
-Fim: registre em `segundo-cerebro/diario/AAAA-MM-DD.md` e atualize o projeto/decisões lá (commit
+Fim: registre em `segundo-cerebro/log.md` com `scripts/log.py` e atualize o projeto/decisões lá (commit
 `[hermes] ...`, nunca segredo, nunca force-push). Se o processo do repo mudou, atualize
 `docs/HANDOFF.md` e `AGENTS.md` em `staging` (PR para `staging`, sem promover a `main` sem ok).
 

@@ -12,10 +12,10 @@ avulsa nao existe mais) e roda em ordem:
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
 | Roteiro (DeepSeek V4.1 no provider Command Code) | `llm.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
-| Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN fora de 61-95s: 1 reescrita de duração, depois falha antes da imagem; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
+| Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
-| Trilha (humor via Jev + incompetech) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
+| Trilha (humor do roteiro e biblioteca preparada separadamente) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14, capa no frame 0) | `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps; `capa.jpg` 1080x1920 | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
 | Verificação | `verificar.py`, `contrato.py`, `temas.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); episódio EN exige recibo Jev vigente e id `s01eNN` (`recibo_jev`, `modo_episodio`). O painel de 3 juízes não substitui o recibo. Título/capa só no frame 0 (`titulo_fora_do_frame0`, `gancho_tela`). Sem OCR; texto nos pixels não é medido. Recibo igual reutiliza a verificação |
@@ -44,7 +44,7 @@ Buffer.
 
 | Etapa | Arquivos | Artefatos | Como conferir |
 |---|---|---|---|
-| Roteiros autorados (EN, 1ª pessoa, 7 cenas, 106–157 palavras, 2 imagens/cena, sem molde de frases) | `fabrica_roteiros.py`; `fabrica._escrever_episodio` só empacota | `roteiros/s01eNN.json` e `.md` (`## Roteiro dos gates`) | `--escrever-temporada --dry-run` |
+| Corpus histórico autorado (EN, 1ª pessoa, 7 cenas, 106–157 palavras, 2 imagens/cena, sem molde de frases) | `fabrica_roteiros.py`; `fabrica._escrever_episodio` só empacota | `roteiros/s01eNN.json` e `.md` (`## Roteiro dos gates`) | `--escrever-temporada --dry-run` |
 | Juiz por episódio (gancho 3 s, reviravolta, open loop, métricas, sensação humana, narrativa, PROIBIDOS EN) | `juizes.py` (`julgar_episodio`) | `notas-gates.md` | tabela com PASS/FALHA por coluna |
 | Ligação entre episódios | `juizes.julgar_ligacao` | idem (`ligacao`) | a 1ª fala de E(n+1) retoma `gancho_proximo` de E(n) |
 | Arco contra `docs/canal-en/S01.json` | `juizes.julgar_arco`, `RevisorLocal` | `arco.md` (`revisor: local`) | criatura/estrutura/local por `n`, janelas 2/3/5, fecho só no E30 |
@@ -94,8 +94,8 @@ só cria o que faltou. Outras variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
 ## Perfis
 
 `contrato.py` tem `pt_40s` (38-42s, 5-7 cenas, `cena-NN.png`) e `en_folclore`
-(61-95s, 6-8 cenas, 106-230 palavras, 12-16 imagens `imagem-NN.png` distintas
-por sha256 e 12-22 tomadas de 1,8-6s com média ≤4,5s e ≥4 movimentos sem repetir
+(duração orientativa próxima de 60s, 6-8 cenas, 270-290 palavras, 12-16 imagens `imagem-NN.png` distintas
+por sha256 e 12-30 tomadas de 1,8-6s com média ≤4,5s e ≥4 movimentos sem repetir
 em seguida; uma imagem pode voltar em outra tomada só com outro movimento. As
 tomadas `[{imagem, duracao_s, movimento}]` vêm do `manifesto.json`). O
 `--verificar` usa o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`).
