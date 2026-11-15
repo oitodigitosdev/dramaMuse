@@ -19,7 +19,7 @@ Amostrar o frame 0 renders a one-second clip with the episode's cover burned int
 Preconditions:
 
 - `control-dramamuse doctor` is `ok` (it guarantees `ffmpeg`).
-- `<dir>` is an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
+- `<dir>` is an absolute path to an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
 - No season, no profile, and no credential is needed; run it isolated anyway: `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse --amostra-frame0 <dir>`.
 
 - **Render the sample.** Exit code `0`; stdout is exactly three absolute paths ending in `amostra.mp4`, `capa.jpg`, and `frame0.png`. All three files exist and are non-empty.
@@ -29,7 +29,7 @@ Preconditions:
 
 ## Gotchas
 
-- The cover is Pillow, so a missing font falls back to the default PIL font and the cover still renders; a broken font is not a failure signal.
+- The cover uses Pillow TrueType fonts from `capa.FONTES`. A missing or unreadable font raises `OSError`; there is no default-font fallback. Install the required fonts before retrying.
 - The clip carries silence, so it fails `--verificar` by design. Do not run the mp4 contract on it and do not read that rejection as a cover bug.
 - `--amostra-frame0` exits before touching the pipeline: it does not read `DRAMAMUSE_TEMPORADA`, does not select a season episode, and does not write anything outside `<dir>`.
 - The fixed hook text and episode number mean two different episodes produce the same cover here. Use the real render for editorial approval.
