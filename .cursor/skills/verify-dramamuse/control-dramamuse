@@ -30,6 +30,7 @@ CHECHAR = ROOT / "scripts" / "checar_s01.py"
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 FORBIDDEN_PREFIXES = (
     "/projetos/dramaMuse-prod",
+    "/projetos/dramaMuse-prod.releases",
     "/projetos/dramaMuse-dados",
     "/projetos/dramaMuse",
 )
@@ -107,8 +108,9 @@ def scratch_dir(run_id: str) -> Path:
 def refuse_prod(path: Path) -> Path:
     resolved = path.resolve()
     text = str(resolved)
+    candidates = (str(path.absolute()), text)
     for prefix in FORBIDDEN_PREFIXES:
-        if text == prefix or text.startswith(prefix + "/"):
+        if any(value == prefix or value.startswith(prefix + "/") for value in candidates):
             raise HarnessError(
                 f"recuso {text}: o harness nao le nem escreve em {prefix}. "
                 "Use uma copia ou um fixture em /tmp."
@@ -930,6 +932,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Containment before following interpreter links or installing.
         refuse_venv_outside_checkout()
+        refuse_prod(ROOT / ".venv" / "bin" / "python")
         reexec_venv_if_present()
         args = parser.parse_args(argv)
         return args.func(args)

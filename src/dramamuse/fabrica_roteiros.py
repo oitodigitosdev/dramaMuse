@@ -38,7 +38,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
-from .contrato import EN_FOLCLORE
+from .contrato import EN_FOLCLORE, REGRAS_CORPUS_HISTORICO
 from .temporada import PALETA_TEMPORADA_PADRAO
 
 # A persona e uma so para a temporada inteira: o mesmo caminhoneiro, 1a pessoa,
@@ -748,11 +748,10 @@ def _frases(texto: str) -> list[str]:
 
 
 # Contrato do corpus autorado: v2.3 congelado (61-95 s, 106-157 palavras).
-# Derivado do perfil EN vigente para nao repetir o resto da tabela; os numeros que
-# mudaram no v2.4 ficam declarados AQUI, uma vez, porque o texto publicado de
-# E16-E20 nao muda. Quem le roteiro novo usa `contrato.EN_FOLCLORE`.
-CONTRATO_DO_CORPUS = replace(EN_FOLCLORE, palavras=(106, 157), palavras_alvo=127,
-                             duracao_s=(61.0, 95.0), duracao_alvo_s=75.0,
+# Nao e escolha diaria. A medicao antiga 2,30-2,42 fica em
+# `evidencia_palavras_por_s` e nao estima duracao. Quem gera capitulo novo
+# usa `contrato.EN_FOLCLORE`.
+CONTRATO_DO_CORPUS = replace(EN_FOLCLORE, regras=REGRAS_CORPUS_HISTORICO,
                              tomadas=(12, 22))
 
 

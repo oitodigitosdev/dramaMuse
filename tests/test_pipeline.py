@@ -86,7 +86,7 @@ def _roteiro_json(palavras_por_cena):
                                   "prompt_imagem": "a 40-year-old man"}] * 6})
 
 
-def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
+def test_narracao_fora_da_faixa_para_sem_imagem_e_sem_reescrever(monkeypatch, tmp_path):
     from dramamuse import llm, minimax, pipeline, tts
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
@@ -95,35 +95,17 @@ def test_narracao_de_33s_volta_ao_llm_e_a_reescrita_cabe(monkeypatch, tmp_path):
 
     def llm_falso(base, model, chave, mensagens, **k):
         pedidos.append(mensagens)
-        return _roteiro_json(18 if len(pedidos) == 1 else 22)  # 108 palavras = 33,2s
+        return _roteiro_json(18)  # 108 palavras; o ajuste de ritmo do PT nao chega em 38s
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
-    rendered_scripts = []
-    def refuse_image(prompt, destino, **kwargs):
-        from pathlib import Path
-        import json
-        rendered_scripts.append(json.loads((Path(destino).parent / "roteiro.json").read_text()))
-        raise RuntimeError("parou nas imagens")
-    monkeypatch.setattr(minimax, "gerar_imagem", refuse_image)
+    imagens = []
+    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
 
     import pytest
-    with pytest.raises(RuntimeError, match="parou nas imagens"):
+    with pytest.raises(RuntimeError, match=r"voz medida .* fora de 38-42s"):
         pipeline.rodar_tema("tema", str(tmp_path))
 
-    assert len(pedidos) == 2
-    assert pedidos[1][-1] == {"role": "user", "content": (
-        "A narracao de 108 palavras durou 33,2s; precisa de 38-42s. Reescreva mantendo a "
-        "historia com ~130 palavras (cerca de 22 por cena), seguindo todas as regras, "
-        "e responda so o JSON completo.")}
-    assert len(rendered_scripts[0]["narracao"].split()) == 132
-    pasta = tmp_path / "tema"
-    if pasta.exists():
-        import json as _json
-        assert not (pasta / "publicacao.json").exists()
-        rec = _json.loads((pasta / "recuperacao.json").read_text(encoding="utf-8"))
-        assert rec["esgotada"] is None
-        assert rec["tentativas"]["imagens"] == 1
-        assert "tts" in rec["concluidas"]
-        assert 38 <= sum(rec["saidas"]["tts"]["durs"]) <= 42
+    assert len(pedidos) == 1
+    assert imagens == []
 
 
 def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path):
@@ -142,11 +124,11 @@ def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path)
     monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
 
     import pytest
-    with pytest.raises(RuntimeError, match=r"episodio rejeitado: narracao de 34\.5s fora de 38-42s"):
+    with pytest.raises(RuntimeError, match=r"voz medida 34\.5s fora de 38-42s"):
         pipeline.rodar_tema("tema", str(tmp_path))
     assert imagens == []
-    assert len(pedidos) == 2  # qualidade + 1 reescrita de duracao, nao 3
-    assert len(julgamentos) == 2  # a reescrita tambem passou pelo corte
+    assert len(pedidos) == 1
+    assert len(julgamentos) == 1
 
 
 def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatch, tmp_path):
@@ -183,7 +165,7 @@ def configuracao_provedores_fake(monkeypatch, request):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
 
-def test_etapa_tts_reescrita_entrega_o_roteiro_novo_ao_chamador(monkeypatch, tmp_path):
+def test_etapa_tts_narra_uma_vez_sem_reescrever(monkeypatch, tmp_path):
     """A reescrita de duracao troca roteiro/estilos: a etapa devolve esse estado e
     `gravar`/trilha recebem o roteiro novo, nao o de antes da reescrita."""
     from dramamuse import llm, pipeline, recuperacao
@@ -207,28 +189,24 @@ def test_etapa_tts_reescrita_entrega_o_roteiro_novo_ao_chamador(monkeypatch, tmp
     monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: novo)
 
     saida, roteiro, estilos = pipeline._etapa_tts(
-        str(tmp_path), "tema", roteiro_de(6, 18), None, ct=CONTRATO, voz=None,
-        dry_run=False, roteiro_novo=True, do_cerebro=None, continuidade=None,
-        gravar=lambda dados: eventos.append(("gravar", dados)),
-        antes_da_reescrita=lambda dados: None,
-        escolher_trilha=lambda dados: eventos.append(("trilha", dados)),
-        atualizar_insumos=lambda roteiro, estilos: None)
+        str(tmp_path), roteiro_de(6, 18), None, ct=CONTRATO, voz=None,
+        dry_run=False)
 
-    assert [e[0] if isinstance(e, tuple) else e for e in eventos] == \
-        ["narrar", "gravar", "trilha", "narrar"]
-    assert eventos[1][1] is novo and eventos[2][1] is novo
-    assert saida["audio"] == "narracao.mp3"  # no seam vai so o nome do arquivo
-    assert saida["durs"] == [40.0]
-    assert roteiro is novo and estilos is None
-    assert recuperacao.carregar(str(tmp_path))["reescrita_duracao"] is True
+    assert eventos == ["narrar"]
+    assert saida["audio"] == "narracao.mp3"
+    assert saida["durs"] == [33.2]
+    assert roteiro is not novo
+    assert estilos is None
+    assert "reescrita_duracao" not in recuperacao.carregar(str(tmp_path))
 
 
-@mark.parametrize("perfil, campo, valor", [
-    ("pt_40s", "humor_bgm", " suspense "),
-    ("en_folclore", "humor", " suspense "),
-    ("pt_40s", "humor", ""),
+@mark.parametrize("perfil, campo, valor, esperado", [
+    ("pt_40s", "humor_bgm", "terror_psicologico", "terror_psicologico"),
+    ("en_folclore", "humor", "relato_sobrenatural", "relato_sobrenatural"),
+    ("pt_40s", "humor", "", "noturno_neutro"),
 ])
-def test_imagens_paralelas_preservam_ordem_e_humor(monkeypatch, tmp_path, perfil, campo, valor):
+def test_imagens_paralelas_preservam_ordem_e_humor(
+        monkeypatch, tmp_path, perfil, campo, valor, esperado):
     import threading
     from pathlib import Path
     import pytest
@@ -238,17 +216,16 @@ def test_imagens_paralelas_preservam_ordem_e_humor(monkeypatch, tmp_path, perfil
     ct = PERFIS[perfil]
     monkeypatch.setenv("DRAMAMUSE_PERFIL", perfil)
     roteiro = llm._modelo_local_en("tema") if ct.tomadas else llm._modelo_local("tema")
+    if campo != "humor_bgm":
+        roteiro.pop("humor_bgm", None)
     roteiro[campo] = valor
     monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: roteiro)
-    humores = []
+    chamadas_humor = []
     monkeypatch.setattr(musica, "classificar_humor",
-                        lambda *a, **k: humores.append(k) or "terror_psicologico")
-    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
-    if not valor:
-        def classificar_antigo(texto, dry_run=False):
-            humores.append({"dry_run": dry_run})
-            return "noturno_neutro"
-        monkeypatch.setattr(musica, "classificar_humor", classificar_antigo)
+                        lambda *a, **k: chamadas_humor.append(1) or "terror_psicologico")
+    escolhido = []
+    monkeypatch.setattr(musica, "escolher",
+                        lambda *a, **k: escolhido.append(k.get("humor")) or None)
     barreira = threading.Barrier(4, timeout=2)
     saidas = []
 
@@ -256,6 +233,7 @@ def test_imagens_paralelas_preservam_ordem_e_humor(monkeypatch, tmp_path, perfil
         assert custo.ativo()
         if int(Path(destino).stem.split("-")[-1]) <= 4:
             barreira.wait()
+        Path(destino).write_bytes(b"imagem de teste")
         return Path(destino).name
 
     class FimDasImagens(Exception):
@@ -276,5 +254,5 @@ def test_imagens_paralelas_preservam_ordem_e_humor(monkeypatch, tmp_path, perfil
     quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"]) if ct.tomadas else len(roteiro["cenas"])
     nomes = [f"{prefixo}-{i:02d}.png" for i in range(1, quantidade + 1)]
     assert saidas == [{"imagens": nomes, "origens": nomes}]
-    esperado = {"dry_run": True, "humor_roteiro": "suspense"} if valor else {"dry_run": True}
-    assert humores == [esperado]
+    assert chamadas_humor == []
+    assert escolhido == [esperado]

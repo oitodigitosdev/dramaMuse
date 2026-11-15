@@ -50,9 +50,10 @@ SYSTEM_EN = (
     "channel told as one continuous series. The narrator is the same truck driver in the "
     "same night cab, with the same recorder, collecting testimonies (tapes, radio logs, "
     "diaries) from people across Brazil. Every episode is the next chapter of that one "
-    "series: the state of the previous chapter carries over, the first spoken line "
-    "continues the last spoken hook, exactly one open thread advances, and the last "
-    "spoken line is the hook the next chapter must open. Never resolve the season. "
+    "series: the state of the previous chapter carries over, the first spoken sentence "
+    "is a standalone hook, the previous hook is spoken after that sentence, exactly "
+    "one open thread advances, and the last spoken line is the hook the next chapter "
+    "must open. Never resolve the season. "
     "Write for retention in short-form video: "
     "open with a hook in the first sentence, hold one open loop at a time, land an "
     "unsettling payoff and close with a question that splits opinions. "
@@ -178,16 +179,19 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "criatura (the Brazilian folklore creature, short id); "
         "local (Brazilian region/place + scene, ex: 'Belem, Para (Ver-o-Peso market at closing time)'); "
         "gancho (one-line hook); tipo_twist; desfecho (one-line ending); "
-        "abre_do_anterior (the first spoken line, continuing the previous chapter's "
-        "last spoken hook); fio_que_avanca (the one open thread this chapter "
-        "advances); gancho_proximo (the last spoken line: the hook the next chapter "
-        "must open); rehook (one sharp sentence placed in scene 3 or 4 that "
+        "abre_do_anterior (the previous chapter's last hook, spoken AFTER the first "
+        "sentence, never as that first sentence); fio_que_avanca (the one open thread "
+        "this chapter advances); gancho_proximo (the last spoken line: the hook the "
+        "next chapter must open); humor_bgm (exactly one of: relato_sobrenatural, "
+        "caso_estranho, terror_psicologico, noturno_neutro); rehook (one sharp "
+        "sentence placed in scene 3 or 4 that "
         "contradicts the first suspicion and reopens the tension); loop_fim_inicio "
         "(the concrete object or phrase the last sentence shares with the first "
         "sentence, so the replay loops);\n"
         f"cenas: array of {cenas} scenes (accept {min_c}-{max_c} if the story needs, keeping "
-        f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total, about "
-        f"{ct.duracao_alvo_s:g} seconds narrated, English, no emojis), "
+        f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total, "
+        f"approximate editorial target {ct.duracao_alvo_s:g}s; duration is flexible, "
+        "prioritize a coherent story and natural narration, English, no emojis), "
         "estilo_voz (short delivery note for the narrator's voice, ex: 'hushed and close'), "
         "and imagens: EXACTLY 2 items, each with ancora (number from 0 to 1: where in the "
         "scene this image first shows up), descricao (image prompt), personagens and "
@@ -205,8 +209,9 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "Every human in an image descricao is an adult with an explicit age (ex: 'a 40-year-old bus "
         "driver', 'a 60-year-old doorman'); never child, kid, teen, young girl or young boy. "
         "Each image must illustrate the beat of its fala. The story happens at night or "
-        "before dawn. The first fala continues abre_do_anterior, and the last sentence "
-        "of the narration must be gancho_proximo. "
+        "before dawn. The first sentence is a standalone hook. A later sentence speaks "
+        "abre_do_anterior. The last sentence of the narration must be gancho_proximo. "
+        f"{ct.regras.rubrica} "
         f"{REGRAS_ESTRUTURA_EN} "
         "Every image descricao ends with the fixed season palette: "
         f"{PALETA_TEMPORADA_PADRAO}."
@@ -235,6 +240,10 @@ def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
     contrato do perfil; `duracao` e a medida no ritmo base, que da as palavras/s
     deste roteiro."""
     ct = ct or perfil_ativo()
+    if ct.regras.duracao_flexivel:
+        return (f"The narration lasted {duracao:.1f}s. Duration is an editorial target, "
+                "not a rejection criterion. Preserve the coherent story and natural "
+                "narration; do not rewrite solely to fit a time window.")
     lo, hi = ct.palavras
     alvo = max(lo, min(hi, round(palavras / duracao * ct.duracao_alvo_s)))
     cenas, _ = _alvos(ct)
@@ -311,7 +320,7 @@ def _modelo_local(tema: str) -> dict:
 
 
 def _modelo_local_en(tema: str, aprovado=None) -> dict:
-    """Roteiro modelo EN do --dry-run: 7 cenas, ~245 palavras (contrato v2.4, ~2:20),
+    """Roteiro modelo EN do --dry-run: 7 cenas dentro de 270-290 palavras.
     terror noturno original (o roteiro real do en_folclore, com biblia e estruturas, e o
     M2/M4 da spec). O modelo acompanha o contrato para o dry-run ter a forma do episodio
     real, mesmo sem gastar nada. Com `aprovado` (roteiro do segundo cerebro), as falas
@@ -323,49 +332,49 @@ def _modelo_local_en(tema: str, aprovado=None) -> dict:
     cenas = [
         ("I took the night shift on the river road because the day bus stopped running it, "
          "and the dispatcher pays double for that route after dark. No one around here "
-         "rides this line after midnight.",
+         "rides this line after midnight. I mark the mile.",
          [("Fog over a narrow river road at night, an old bus with its headlights on",
            "wide shot", "one 40-year-old bus driver", 0.25),
           ("A dented bus dashboard at night, a saint card and the route sheet on it",
            "close-up", "none", 0.6)]),
         ("The first hour is just fog and frogs. Then, near the old wooden bridge, a woman "
          "in a white dress waved for me to stop. I did not. The headlights found only wet "
-         "asphalt and tall reeds.",
+         "asphalt and tall reeds. I mark the mile.",
          [("A woman in a white dress waving by a wooden bridge at night",
            "medium shot", "one 30-year-old woman", 0.3),
           ("An old wooden bridge over dark water at night, a small figure far ahead",
            "wide shot", "none", 0.65)]),
         ("She was not standing there anymore when I checked the mirror, but her wet "
          "handprints stayed on the glass all the way to the fork. I turned the radio down "
-         "to hear the engine.",
+         "to hear the engine. I mark the mile.",
          [("Wet handprints on a bus rearview mirror, dark cab at night",
            "close-up", "none", 0.4),
           ("An empty bus aisle at night lit by a weak ceiling light",
            "medium shot", "none", 0.7)]),
         ("Every night after that, she waited a little closer to the road, and the radio "
          "played one song I had never heard, always at the same bend. I stopped counting "
-         "the nights I drove that bend.",
+         "the nights I drove that bend. I mark the mile.",
          [("An empty bend of the night road, a radio glowing green in the dark bus",
            "wide shot", "none", 0.35),
           ("A radio dial glowing in a dark bus cab at night",
            "close-up", "none", 0.6)]),
         ("I asked the older drivers about her. They only said the river takes one "
          "passenger a year, and that is why the dispatcher pays double. They looked at the "
-         "river and said nothing else.",
+         "river and said nothing else. I mark the mile.",
          [("Weathered bus drivers talking outside a small depot at night",
            "medium shot", "three 50-year-old drivers", 0.5),
           ("A garage wall with pinned route maps under a yellow lamp at night",
            "wide shot", "none", 0.7)]),
         ("Last Friday she climbed aboard while I was parked, dripping river water on the "
          "aisle, and told me, in my own mother's voice, to drive. The doors closed by "
-         "themselves before I touched anything.",
+         "themselves before I touched anything. I mark the mile.",
          [("A dripping figure standing in the aisle of a parked bus at night",
            "medium shot", "one 30-year-old woman", 0.45),
           ("River water on the bus floor reflecting a ceiling light at night",
            "close-up", "none", 0.75)]),
         ("I drove. At the terminal she was gone, the seats were dry, and the radio "
          "asked if I would take the same shift tomorrow night. Tomorrow night the route "
-         "sheet shows the same shift again.",
+         "sheet shows the same shift again. I mark the mile.",
          [("An empty bus terminal at night under a single flickering lamp",
            "wide shot", "none", 0.3),
           ("A bus steering wheel and empty seats at night, first light far away",
@@ -393,4 +402,6 @@ def _modelo_local_en(tema: str, aprovado=None) -> dict:
                           "AI-assisted visuals and voice."),
             "hashtags": ["#horror", "#folklore", "#brazilianfolklore", "#shorts", "#ghoststories"],
             "comentario_fixado": "Would you take the same shift tomorrow night?",
-        }}, tema)
+        },
+        "humor_bgm": "noturno_neutro",
+    }, tema)

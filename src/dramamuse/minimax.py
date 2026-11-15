@@ -5,6 +5,7 @@ import os
 import math
 import tempfile
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -16,6 +17,10 @@ from .utils import executar_http, redigir, verificar_http
 
 W, H = 1080, 1920
 _SLOT_INFERENCIA_RUNWARE = threading.Lock()
+
+
+class RunwareOcupada(requests.HTTPError):
+    """Reservas do provedor não liberaram após a espera limitada."""
 
 
 def _placeholder(texto: str, destino: str) -> str:
@@ -57,7 +62,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 kwargs: dict[str, Any] = {"custo": custo} if custo is not None else {}
                 _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed, **kwargs)
                 return "runware"
-            except OrcamentoEsgotado:
+            except (OrcamentoEsgotado, RunwareOcupada):
                 raise
             except Exception as erro:
                 falha_runware = redigir(str(erro))
@@ -139,10 +144,27 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
         try:
-            resposta = executar_http(
-                requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
-                headers={"Authorization": f"Bearer {key}"}, json=[payload],
-                timeout=180, _servico="runware")
+            for tentativa, espera in enumerate((5, 15, None), 1):
+                resposta = executar_http(
+                    requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+                    headers={"Authorization": f"Bearer {key}"}, json=[payload],
+                    timeout=180, _servico="runware")
+                try:
+                    corpo = resposta.json()
+                    erros = corpo.get("errors", []) if isinstance(corpo, dict) else []
+                    ocupada = (resposta.status_code == 400 and len(erros) == 1
+                               and erros[0].get("code") == "concurrentRequestLimitExceeded")
+                except (ValueError, TypeError, AttributeError):
+                    ocupada = False
+                if not ocupada:
+                    break
+                if espera is None:
+                    raise RunwareOcupada(
+                        f"Runware ocupada apos {tentativa} tentativas; "
+                        f"{_diagnostico_runware(resposta)}", response=resposta)
+                print(f"Runware: creditos reservados; aguardando {espera}s "
+                      f"antes da tentativa {tentativa + 1}/3", flush=True)
+                time.sleep(espera)
             try:
                 item_custo = resposta.json()["data"][0]
                 candidato = item_custo.get("cost")

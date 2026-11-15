@@ -286,9 +286,10 @@ def test_nota_ausente_ou_fora_da_faixa_reprova(imagem):
 
 @pytest.mark.slow
 @pytest.mark.timeout(3600)
-def test_pipeline_chama_o_juiz_visual_no_dry_run(tmp_path, monkeypatch):
+def test_pipeline_nao_chama_o_juiz_visual_mesmo_com_flag(tmp_path, monkeypatch):
     from dramamuse import juiz_visual as modulo, pipeline
 
+    monkeypatch.setenv(modulo.VARIAVEL_LIGA, "1")
     chamadas = []
 
     def revisar(pares, **kwargs):
@@ -301,21 +302,11 @@ def test_pipeline_chama_o_juiz_visual_no_dry_run(tmp_path, monkeypatch):
                         lambda *a, **k: (9.0, "ok"))
     temas = tmp_path / "temas.txt"
     temas.write_text("o quarto 7 estava ocupado\n", encoding="utf-8")
-    pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)
+    res = pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)
 
-    assert [kwargs["capa"] for _, kwargs in chamadas] == [False, True]
-    pares, kwargs = chamadas[0]
-    assert kwargs["dry_run"] is True
-    assert kwargs["regenerar"] is None
-    assert kwargs["capa"] is False
-    assert [os.path.basename(c) for c, _ in pares] == [
-        f"cena-{i:02d}.png" for i in range(1, len(pares) + 1)]
-    assert len(pares) == 6
-    assert all(prompt for _, prompt in pares)
-    assert kwargs["episodio_id"]
-    # Depois do render, o frame 0 recebe a capa com o titulo: o mesmo juiz em
-    # modo capa mede o texto que fica queimado antes da cena 1 (sem regerar).
-    pares_capa, kwargs_capa = chamadas[1]
-    assert kwargs_capa["capa"] is True
-    assert kwargs_capa["regenerar"] is None
-    assert [os.path.basename(c) for c, _ in pares_capa] == ["capa.jpg"]
+    assert chamadas == []
+    pasta = res[0]["pasta"]
+    assert os.path.exists(res[0]["mp4"]) and os.path.getsize(res[0]["mp4"]) > 10_000
+    assert os.path.exists(os.path.join(pasta, "legendas.srt"))
+    assert os.path.exists(os.path.join(pasta, "roteiro.json"))
+    assert "juiz_visual" not in pipeline.ler_manifesto(pasta)

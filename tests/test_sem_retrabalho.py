@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import auto_proximo, fabrica, juizes, juizes_llm, pipeline, temporada
+from dramamuse import auto_proximo, juizes, juizes_llm, pipeline, temporada
 
 FIXTURE = Path(__file__).parent / "fixtures" / "s01e21_aprovado.md"
 
@@ -52,18 +52,11 @@ def test_aprovado_pula_texto_e_preserva_secao_byte_a_byte(episodio, monkeypatch)
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"),
                              completar=proibido, aviso=avisos.append)
-    assert rel["ok"] and rel["regens"] == 0
-    assert rel["det"] is rel["ligacao"] is rel["llm"] is None
-    novo = episodio.read_bytes()
-    assert novo.split(b"## Roteiro dos gates", 1)[1] == original.split(
-        b"## Roteiro dos gates", 1)[1]
-    assert fabrica.roteiro_dos_gates(novo.decode())["cenas"] == fabrica.roteiro_dos_gates(
-        original.decode())["cenas"]
-    assert b"Status: proximo" in novo
-    assert "auto proximo: s01e21 aprovado no segundo-cerebro: pulando reescrita e gates de texto" in avisos
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert episodio.read_text() == temporada.marcar_proximo(original.decode(), "s01e21")
 
 
-def test_nao_aprovado_continua_julgando(episodio, monkeypatch):
+def test_nao_aprovado_tambem_seleciona_sem_julgar(episodio, monkeypatch):
     episodio.write_text(episodio.read_text().replace("roteiro en+espelho pt **aprovado**. ", ""))
     chamadas = []
 
@@ -75,7 +68,8 @@ def test_nao_aprovado_continua_julgando(episodio, monkeypatch):
     monkeypatch.setattr(auto_proximo.jr, "aprovar", aprovar)
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"), completar=proibido)
-    assert rel["ok"] and len(chamadas) == 1
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert chamadas == []
 
 
 @pytest.mark.parametrize("numero", [11, 12, 13, 14, 15, 16, 20])
@@ -125,7 +119,8 @@ def test_hash_conferindo_qualifica_e_hash_antigo_com_frase_alterada_nao(episodio
     monkeypatch.setattr(auto_proximo.jr, "aprovar", aprovar)
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"), completar=proibido)
-    assert rel["ok"] and len(chamadas) == 1
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert chamadas == []
 
 
 def test_status_proximo_preserva_qualificacao_e_pula_jev():
@@ -136,14 +131,7 @@ def test_status_proximo_preserva_qualificacao_e_pula_jev():
         "## Roteiro dos gates", 1)[1]
     assert auto_proximo.aprovado_no_segundo_cerebro(marcado) is True
 
-    class _Prep:
-        def __init__(self, md):
-            self.episodio = type("E", (), {"texto": md})()
-
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep(marcado)) is True
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep(texto)) is True
-    mutado = _com_hash(texto, "0" * 64)
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep(mutado)) is False
+    assert not hasattr(pipeline, "pular_jev_do_aprovado_literal")
 
 
 def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
@@ -159,11 +147,83 @@ def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"),
                              completar=proibido, aviso=avisos.append)
-    assert rel["ok"] and rel["regens"] == 0
-    marcado = episodio.read_text(encoding="utf-8")
-    assert "## Roteiro dos gates" in marcado
-    assert marcado.split("## Roteiro dos gates", 1)[1] == original.split(
-        "## Roteiro dos gates", 1)[1]
-    class _Prep:
-        episodio = type("E", (), {"texto": marcado})()
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep) is True
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert episodio.read_text(encoding="utf-8") == temporada.marcar_proximo(_com_hash(original), "s01e21")
+
+
+@pytest.mark.parametrize("falha_na", [1, 4, None])
+def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
+        monkeypatch, tmp_path, falha_na):
+    from PIL import Image
+    from dramamuse import minimax, recuperacao, temas
+    from dramamuse.contrato import EN_FOLCLORE
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    dados = {
+        "titulo": "The road", "humor_bgm": "noturno_neutro",
+        "metadados": {"titulo_post": "The road"},
+        "cenas": [{"fala": " ".join(["night"] * 40), "estilo_voz": "hushed",
+                   "imagens": [{"descricao": f"scene {i} wide", "ancora": 0.0},
+                               {"descricao": f"scene {i} close", "ancora": 0.5}]}
+                  for i in range(7)],
+    }
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: None)
+    tts_chamadas = []
+
+    def narrar(*a, **k):
+        tts_chamadas.append(1)
+        (tmp_path / "narracao.mp3").write_bytes(b"audio offline")
+        return {"audio": "narracao.mp3", "durs": [9.0] * 7,
+                "marcas": [], "sentencas": [], "ritmo": 0}, dados, ["hushed"] * 7
+
+    monkeypatch.setattr(pipeline, "_etapa_tts", narrar)
+    conta = {"real_usd": 0.0, "teto_usd": 0.05, "imagens": {}}
+    chamadas = []
+    erro = minimax.RunwareOcupada("concurrentRequestLimitExceeded")
+    falhar = falha_na is not None
+
+    def gerar(prompt, destino, **kwargs):
+        nome = Path(destino).name
+        chamadas.append(nome)
+        if falhar and len(chamadas) == falha_na:
+            raise erro
+        Image.new("RGB", (2, 2)).save(destino)
+        kwargs["custo"]["real_usd"] += 0.001
+        kwargs["custo"]["imagens"][nome] = {"real_usd": 0.001}
+        return "runware"
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar)
+
+    class ImagensConcluidas(Exception):
+        pass
+
+    def renderizar(*a, **k):
+        raise ImagensConcluidas
+
+    monkeypatch.setattr(pipeline.render, "montar_tomadas", renderizar)
+
+    def executar():
+        pipeline._gerar_episodio(str(tmp_path), "ep01", ct=EN_FOLCLORE,
+                                roteiro_avulso=dados, custo_runware=conta)
+
+    if falha_na is not None:
+        with pytest.raises(minimax.RunwareOcupada) as recebido:
+            executar()
+        assert recebido.value is erro
+        assert len(chamadas) == falha_na
+        assert recuperacao.carregar(str(tmp_path))["custo_runware"] == conta
+        for i in range(1, falha_na):
+            assert recuperacao.origem_imagem(str(tmp_path), f"imagem-{i:02d}.png") == "runware"
+        falhar = False
+    with pytest.raises(ImagensConcluidas):
+        executar()
+    assert tts_chamadas == [1]
+    for i in range(1, 15):
+        esperado = 2 if i == falha_na else 1
+        assert chamadas.count(f"imagem-{i:02d}.png") == esperado
+        assert recuperacao.origem_imagem(str(tmp_path), f"imagem-{i:02d}.png") == "runware"
+    assert conta["real_usd"] == pytest.approx(0.014)
+    assert conta["teto_usd"] == 0.05
+    assert recuperacao.carregar(str(tmp_path))["custo_runware"] == conta

@@ -476,7 +476,7 @@ def test_historico_de_publicacao_no_episodio_novo_nao_reagenda(
 
 def test_gate_reprovado_no_auto_proximo_avisa_e_nao_agenda(
         tmp_path, temporada_proxima):
-    """Sem chave de LLM o juiz estoura: FalhaAuto, aviso e nada gerado."""
+    """Roteiro literal curto é recusado no contrato, com aviso e sem mídia."""
     from test_auto_proximo import arquivo_de_episodio, roteiro_autorado
 
     pasta = temporada_proxima
@@ -487,13 +487,11 @@ def test_gate_reprovado_no_auto_proximo_avisa_e_nao_agenda(
                             numero=21), encoding="utf-8")
     rodar, dados, cli, agenda, _, log = _wrapper(tmp_path, pasta)
     resultado = rodar()
-    assert resultado.returncode == 1
-    assert "FALHA_AUTO_PROXIMO s01e21" in resultado.stderr
-    assert not cli.exists(), "gate reprovado nao gera"
-    assert not agenda.exists(), "gate reprovado nao agenda"
-    avisos = log.read_text(encoding="utf-8")
-    assert "FALHA_AUTO_PROXIMO s01e21" in avisos
-    assert "nada gerado, nada agendado" in avisos
+    assert resultado.returncode == 1, resultado.stderr
+    assert "245 (esperado 270 a 290)" in resultado.stderr
+    assert "recusado antes da geracao" in log.read_text()
+    assert not cli.exists(), "sem proximo nao gera"
+    assert not agenda.exists(), "sem proximo nao agenda"
 
 
 def test_dry_run_imprime_episodio_e_data_sem_chamar_nada(tmp_path, temporada_proxima):

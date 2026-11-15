@@ -1,43 +1,13 @@
-"""Orquestra um tema: roteiro julgado pelo Jev (so segue com nota >= 8, no maximo
-3 tentativas de qualidade) + voz por cena (ate caber no contrato do perfil) ->
-imagens -> legendas -> mp4 + post.md.
+"""Gera um episódio com autora, regras locais e Jev antes da mídia.
 
-O gate de qualidade termina antes de qualquer TTS. A duracao nao consome essas
-3 tentativas: se o ritmo (PT) ou a primeira sintese (EN) nao cabe, ha no maximo
-1 reescrita so de duracao, julgada de novo (>= 8, na mesma casa do log) antes de
-narrar. Nota abaixo de 8 nessa reescrita para sem nova sintese e sem publicar,
-e o roteiro que ja tinha passado nao e apagado. `--reaproveitar`
-tambem passa pelo gate: nota gravada < 8 nao segue; sem nota, o Jev julga antes
-de TTS, imagem ou publish.
-
-Perfil PT: uma imagem por cena (`cena-NN.png`) e voz edge com ajuste de ritmo.
-Perfil en_folclore: duas imagens por cena (`imagem-NN.png`), tomadas planejadas no
-render, voz Gemini com fallback edge (M5, no maximo 1 reescrita por duracao) e
-`tomadas`/`duracoes_cenas` no manifesto (o que o `--verificar` confere). O EN so
-gera o proximo episodio da temporada (continuidade do segundo cerebro).
-
-Abertura (EN): o roteiro novo do LLM passa por `abertura.checar_abertura`
-(exigindo `gancho_tela`, normalizado do formato do LLM) antes do Jev; ate 2
-reescritas e a 3a falha para o episodio sem TTS nem imagem; o aprovado literal e
-o modelo placeholder do dry-run nao passam por esse portao.
-
-Roteiro aprovado (EN): se o arquivo do episodio no segundo cerebro traz a narracao
-EN aprovada (cenas + narracao continua/JSON), as falas vao literais para o TTS. O
-LLM so escreve imagens, estilo de voz e metadados; nenhuma reescrita de qualidade
-ou de duracao toca nas falas. Se o aprovado nao cabe na duracao estimada pela taxa
-real da voz, falha antes de LLM, Jev, TTS e imagem.
-
-Duracao estimada (EN): `ct.checar_duracao_estimada` roda antes do Jev e antes do
-TTS. Roteiro do LLM longo demais volta para reescrita sem gastar TTS.
-
-Episodio pronto (verificacao.json ok com o sha do short.mp4 atual, ou
-publicacao.json) nao e sobrescrito: a geracao vai para um staging ao lado e a
-pasta so e trocada no fim, com rename atomico, preservando a versao anterior em
-`<slug>.anterior-<timestamp>`."""
+O EN usa o contrato editorial corrente, no máximo duas correções de roteiro e
+voz medida antes de imagens. Roteiro aprovado literal não é reescrito. A retomada
+preserva artefatos válidos e contabiliza o custo acumulado. Publicação é separada.
+"""
 from __future__ import annotations
 
 import glob
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 import json
 import math
@@ -186,21 +156,25 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
             "--reaproveitar nao narra nem publica um roteiro reprovado")
     sem_julgamento = (jev is None or isinstance(jev, dict)
                       and nota is None and "vinculo" not in jev)
+    continuidade = _continuidade_da_pasta(pasta)
     if not sem_julgamento:
-        if not temas.recibo_jev_valido(jev, roteiro, dry_run):
+        if not temas.recibo_jev_valido(jev, roteiro, dry_run, continuidade=continuidade):
             raise RuntimeError(
                 "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
         return
     if somente_cache:
+        # Pre-checagem: recibo ruim ja levantou. Sem recibo, o chamador que
+        # ainda vai julgar segue. Quem nao julga depois tem de recusar.
         return
     jev = jev or {}
     try:
         tentativa = int(jev.get("tentativa") or 1)
     except (TypeError, ValueError):
         tentativa = 1
-    vinculo = temas.vinculo_jev(roteiro, dry_run)
+    vinculo = temas.vinculo_jev(roteiro, dry_run, continuidade=continuidade)
     try:
-        nota_j, motivo = temas.julgar_roteiro(roteiro, dry_run=dry_run)
+        nota_j, motivo = temas.julgar_roteiro(
+            roteiro, dry_run=dry_run, continuidade=continuidade)
     except RuntimeError as e:
         _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
@@ -229,6 +203,14 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     `vozes` = `voz_personagem` por cena (OIT-67, fallback para a narracao)."""
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
+    if ct.regras.entrega_voz:
+        estilos = estilos or [""] * len(falas)
+        total = sum(len(fala.split()) for fala in falas)
+        estilos = [
+            f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz} "
+            f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
+            for fala, item in zip(falas, estilos, strict=True)
+        ]
     for padrao in ("fala-*.mp3", "fala-*.wav"):
         for velho in glob.glob(os.path.join(pasta, padrao)):
             os.remove(velho)
@@ -243,7 +225,8 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     info = resto[0] if resto else {}
     base = sum(durs)
     lo, hi = ct.duracao_s
-    if not dry_run and ct.ajuste_ritmo_max_pct > 0 and not lo <= base <= hi:
+    if (not dry_run and not ct.regras.duracao_flexivel
+            and ct.ajuste_ritmo_max_pct > 0 and not lo <= base <= hi):
         ritmo = tts.ritmo_para(base, ct)
         audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
         info = resto[0] if resto else info
@@ -379,7 +362,8 @@ def _pedido_coesao(problemas: list[str]) -> str:
         + "\n".join(f"- {p}" for p in problemas)
         + "\nRewrite it as the next chapter of the same series, keeping the same "
         "narrator, the same night cab and the same recorder. The first spoken line "
-        "must continue the previous chapter's last spoken hook, advance exactly one "
+        "must keep the standalone opening sentence, speak the previous chapter's last "
+        "hook after that sentence, advance exactly one "
         "open thread, and the last spoken line must be the hook the next chapter is "
         "required to open. Do not resolve the season and do not repeat an aired "
         "episode.\n"
@@ -457,13 +441,29 @@ def _travar_aprovado(dados: dict, aprovado, tema: str, ct) -> str | None:
     return None
 
 
-def pular_jev_do_aprovado_literal(prep) -> bool:
-    """Pula o Jev de texto quando o arquivo e o aprovado literal qualificado."""
-    texto = getattr(getattr(prep, "episodio", None), "texto", "") or ""
-    if not texto:
-        return False
-    from . import auto_proximo
-    return auto_proximo.aprovado_no_segundo_cerebro(texto)
+HUMOR_PADRAO_LITERAL = "noturno_neutro"
+MAX_CORRECOES = 2
+
+
+def humor_explicito(dados: dict, *, literal: bool = False, exigir: bool = False) -> str:
+    """Humor do autor, sem modelo. Literal antigo sem o campo usa o padrao fixo."""
+    bruto = str(dados.get("humor_bgm") or dados.get("humor") or "").strip().lower()
+    if bruto in musica.HUMORES:
+        return bruto
+    if bruto:
+        raise RuntimeError(f"humor_bgm {bruto!r} fora de {', '.join(musica.HUMORES)}")
+    if literal or not exigir:
+        return HUMOR_PADRAO_LITERAL
+    raise RuntimeError(
+        "humor_bgm ausente: use um de " + ", ".join(musica.HUMORES))
+
+
+def _continuidade_da_pasta(pasta: str, fallback: str | None = None) -> str:
+    caminho = os.path.join(pasta, "continuidade.txt")
+    if os.path.isfile(caminho):
+        with open(caminho, encoding="utf-8") as f:
+            return f.read()
+    return fallback or ""
 
 
 def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
@@ -610,9 +610,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
                                    "estimado_usd": 0.0, "imagens": {}}
-        if roteiro_avulso is not None and estado_anterior:
+        if estado_anterior:
             anterior = estado_anterior.get("custo_runware")
-            if anterior is None:
+            if anterior is None and roteiro_avulso is not None:
                 relatorios = glob.glob(os.path.join(out_dir, f".{slug}.staging-*.custo-runware.json"))
                 if len(relatorios) > 1:
                     raise RuntimeError("multiplos relatorios de custo; recusando retomada ambigua")
@@ -623,6 +623,10 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                                 or estado_anterior["tentativas"].get("imagens", 0)):
                     raise RuntimeError("custo anterior ausente; recusando retomada")
             if anterior is not None:
+                anterior_teto = anterior.get("teto_usd")
+                extras["custo_runware"]["teto_usd"] = (
+                    min(anterior_teto, teto_usd) if anterior_teto is not None and teto_usd is not None
+                    else anterior_teto if anterior_teto is not None else teto_usd)
                 for campo in ("real_usd", "estimado_usd", "maior_custo_usd"):
                     valor = anterior.get(campo, 0.0)
                     if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0:
@@ -641,7 +645,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             relatorio = os.path.join(out_dir, os.path.basename(staging) + ".custo-runware.json")
             with open(relatorio, "w", encoding="utf-8") as f:
                 json.dump(custos, f, ensure_ascii=False, indent=2)
-        if custo_restaurado and roteiro_avulso is not None and os.path.isfile(rec.caminho(staging)):
+        if custo_restaurado:
             estado = rec.carregar(staging)
             estado["custo_runware"] = custos
             rec.salvar(staging, estado)
@@ -673,21 +677,9 @@ def _saida_tts(n: dict) -> dict:
     return {**n, "audio": os.path.basename(audio)}
 
 
-def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
-               ct, voz: str | None, dry_run: bool, roteiro_novo: bool,
-               do_cerebro, continuidade: str | None, gravar, antes_da_reescrita,
-               escolher_trilha, atualizar_insumos) -> tuple[dict, dict, list | None]:
-    """Etapa tts: narra as falas e, se a duracao nao couber, reescreve uma vez.
-
-    E o que roda dentro do seam de `rec.executar`; nada aqui decide retomada. Se
-    a narracao cai fora do contrato e ha roteiro novo, o roteiro e reescrito so
-    por duracao e narrado de novo (falha de novo = `rec.Permanente`).
-
-    Devolve `(saida, roteiro, estilos)`: a saida serializada e o estado que a
-    reescrita mudou, que o chamador guarda para as etapas seguintes.
-    """
-    from . import recuperacao as rec
-
+def _etapa_tts(pasta: str, roteiro: dict, estilos: list | None, *,
+               ct, voz: str | None, dry_run: bool) -> tuple[dict, dict, list | None]:
+    """Narra uma vez, sem reescrever o roteiro nem acelerar o áudio."""
     def _narrar_etapa(falas: list[str], estilos: list | None,
                       vozes: list[str | None] | None) -> dict:
         if vozes is not None:
@@ -696,51 +688,6 @@ def _etapa_tts(pasta: str, tema: str, roteiro: dict, estilos: list | None, *,
 
     vozes = vozes_personagem(roteiro, ct)
     n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
-    if dry_run:
-        return _saida_tts(n), roteiro, estilos
-    lo, hi = ct.duracao_s
-    if lo <= sum(n["durs"]) <= hi:
-        return _saida_tts(n), roteiro, estilos
-    if do_cerebro is not None:
-        raise rec.Permanente(
-            f"roteiro aprovado narrado em {sum(n['durs']):.1f}s, "
-            f"fora de {lo:g}-{hi:g}s; nao reescrevo o aprovado")
-    estado = rec.carregar(pasta)
-    if estado.get("reescrita_duracao") or not roteiro_novo:
-        raise rec.Permanente(
-            f"episodio rejeitado: narracao de {sum(n['durs']):.1f}s fora de "
-            f"{lo:g}-{hi:g}s depois da reescrita")
-    rec.registrar_falha(
-        pasta, "tts",
-        RuntimeError(f"narracao de {sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s"))
-    pedido = llm.feedback_duracao(len(roteiro["narracao"].split()),
-                                  n["duracao_base"], ct)
-    aprovado_antes = roteiro
-    try:
-        roteiro = llm.gerar_roteiro(
-            tema, dry_run=False, medir=None,
-            revisao=(json.dumps(roteiro, ensure_ascii=False), pedido),
-            continuidade=continuidade,
-            antes_de_medir=antes_da_reescrita)
-    except RuntimeError as e:
-        if (aprovado_antes.get("jev") or {}).get("aprovado"):
-            roteiro = aprovado_antes
-            gravar(roteiro)
-        raise rec.Permanente(str(e)) from e
-    gravar(roteiro)
-    estado = rec.carregar(pasta)
-    estado["reescrita_duracao"] = True
-    rec.salvar(pasta, estado)
-    estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
-    vozes = vozes_personagem(roteiro, ct)
-    escolher_trilha(roteiro)  # roteiro reescrito: reescolhe e revalida antes de narrar
-    atualizar_insumos(roteiro, estilos)
-    n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
-    if not lo <= sum(n["durs"]) <= hi:
-        raise rec.Permanente(
-            f"episodio rejeitado: narracao de "
-            f"{sum(n['durs']):.1f}s fora de {lo:g}-{hi:g}s "
-            "depois da reescrita")
     return _saida_tts(n), roteiro, estilos
 
 
@@ -764,13 +711,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         with open(roteiro_path, "w", encoding="utf-8") as f:
             json.dump(dados, f, ensure_ascii=False, indent=2)
 
-    estado_jev = {"n": 0}
-    # Abertura (first 5 seconds): so no roteiro novo do LLM do en_folclore; o
-    # aprovado literal e o modelo placeholder do dry-run nao passam pelo portao.
-    estado_abertura = {"n": 0}
-    # Coesao do seriado: portao proprio, depois da abertura e antes do Jev.
-    estado_coesao = {"n": 0}
-    gate_abertura = ct.tomadas and do_cerebro is None and not dry_run and roteiro_avulso is None
+    correcoes = {"n": 0}
+    # Abertura e coesao: roteiro novo do en_folclore. O aprovado literal e
+    # recusado sem reescrita. O dry-run nao passa por esses portoes.
+    gate_local = ct.tomadas and do_cerebro is None and not dry_run and roteiro_avulso is None
 
     from . import temporada as temporada_mod
 
@@ -788,48 +732,75 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             temporada_mod.aplicar_continuidade(
                 dados, prep, gancho=do_cerebro is None)
 
-    def _portao_abertura(dados: dict) -> str | None:
-        problemas = abertura.checar_abertura(dados, exigir_gancho_tela=True)
-        if not problemas:
-            return None
-        estado_abertura["n"] += 1
-        print(f"ABERTURA tentativa {estado_abertura['n']} recusada: "
-              f"{'; '.join(problemas)}", flush=True)
-        if estado_abertura["n"] >= 3:
-            raise rec.Permanente(f"abertura reprovada 3x: {'; '.join(problemas)}")
-        return _pedido_abertura(problemas)
+    def _contexto_jev() -> str:
+        return _continuidade_da_pasta(pasta, continuidade)
 
-    def _portao_coesao(dados: dict) -> str | None:
-        anterior = getattr(getattr(prep, "anterior", None), "texto", "")
-        problemas = seriado.checar_coesao(dados, anterior)
-        if not problemas:
-            return None
-        estado_coesao["n"] += 1
-        print(f"COESAO tentativa {estado_coesao['n']} recusada: "
+    def _pedir_correcao(rotulo: str, problemas: list[str], pedido: str) -> str:
+        if correcoes["n"] >= MAX_CORRECOES:
+            raise rec.Permanente(
+                f"{rotulo} reprovado apos {MAX_CORRECOES} correcoes: "
+                f"{'; '.join(problemas)}")
+        correcoes["n"] += 1
+        print(f"{rotulo} correcao {correcoes['n']}/{MAX_CORRECOES}: "
               f"{'; '.join(problemas)}", flush=True)
-        if estado_coesao["n"] >= 3:
-            raise rec.Permanente(f"coesao reprovada 3x: {'; '.join(problemas)}")
-        return _pedido_coesao(problemas)
+        return pedido
+
+    def _recusar_literal(rotulo: str, problemas: list[str]) -> None:
+        if problemas:
+            raise rec.Permanente(
+                f"roteiro aprovado fora de {rotulo}: {'; '.join(problemas)}; "
+                "nao reescrevo")
+
+    def _problemas_palavras(dados: dict) -> list[str]:
+        return [c.motivo for c in ct.checar_roteiro(dados)
+                if not c.ok and c.nome == "palavras"]
+
+    def _problemas_humor(dados: dict) -> list[str]:
+        try:
+            humor_explicito(dados, literal=do_cerebro is not None,
+                            exigir=bool(ct.tomadas) and do_cerebro is None)
+        except RuntimeError as exc:
+            return [str(exc)]
+        return []
+
+    def _problemas_locais(dados: dict) -> list[str]:
+        problemas = _problemas_palavras(dados)
+        if do_cerebro is not None:
+            return problemas
+        if ct.tomadas:
+            problemas += _problemas_humor(dados)
+        if gate_local:
+            problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
+            anterior = getattr(getattr(prep, "anterior", None), "texto", "")
+            problemas += seriado.checar_coesao(dados, anterior)
+        return problemas
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
-        """Gate do roteiro pronto. Retentar no maximo 3; reescrita de duracao julga 1 vez."""
-        # legenda do post sem o prefixo de estilo do prompt de imagem (S01E15),
-        # antes do vinculo Jev: o recibo vale para a legenda que vai ao ar
+        """Autora ja rodou. No maximo duas correcoes no total, depois o Jev."""
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
-        if gate_abertura:
-            pedido = _portao_abertura(dados)
-            if pedido:
-                return pedido
-            pedido = _portao_coesao(dados)
-            if pedido:
-                return pedido
-        tentativa = estado_jev["n"] + 1
-        if retentar:
-            estado_jev["n"] = tentativa
-        vinculo = temas.vinculo_jev(dados, dry_run)
+        if not dry_run:
+            locais = _problemas_locais(dados)
+            if locais:
+                if do_cerebro is not None:
+                    _recusar_literal("regras", locais)
+                if not retentar:
+                    raise rec.Permanente(
+                        f"roteiro fora das regras: {'; '.join(locais)}")
+                pedido = ("Fix these checks and reply with the complete JSON only:\n"
+                          + "\n".join(f"- {p}" for p in locais))
+                if any(p.startswith("cena ") or "gancho_tela" in p for p in locais):
+                    pedido += "\nHOOK RULES (first 5 seconds):\n" + abertura.REGRAS_GANCHO
+                if any("abre_do_anterior" in p or "fio_que_avanca" in p
+                       or "gancho_proximo" in p for p in locais):
+                    pedido += "\n" + seriado.REGRAS_SERIADO
+                return _pedir_correcao("ROTEIRO", locais, pedido)
+        tentativa = correcoes["n"] + 1
+        ctx = _contexto_jev()
+        vinculo = temas.vinculo_jev(dados, dry_run, continuidade=ctx)
         try:
-            nota, motivo = temas.julgar_roteiro(dados, dry_run=dry_run)
+            nota, motivo = temas.julgar_roteiro(
+                dados, dry_run=dry_run, continuidade=ctx)
         except RuntimeError as e:
             _registrar_jev(pasta, dados, None, str(e), tentativa, False)
             raise
@@ -839,13 +810,12 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado, vinculo=vinculo)
         if aprovado:
             return None
-        # Qualidade retenta ate 3. A reescrita de duracao (retentar=False) julga
-        # uma vez: so para se a nota exibida ficou abaixo de 8. 8.0 segue.
-        if not retentar or tentativa >= 3:
+        if not retentar or do_cerebro is not None or correcoes["n"] >= MAX_CORRECOES:
             raise RuntimeError(
                 f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 "
-                f"apos {tentativa} tentativas — {motivo}")
-        return llm.feedback_qualidade(nota, motivo, ct)
+                f"apos {correcoes['n']} correcoes — {motivo}")
+        return _pedir_correcao(
+            "JEV", [motivo], llm.feedback_qualidade(nota, motivo, ct))
 
     def antes_de_medir(dados: dict) -> str | None:
         if do_cerebro is not None:
@@ -853,36 +823,30 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             if pedido:
                 return pedido
             _aplicar_continuidade(dados)
-            # Qualificado (hash da versao exata, ou avo sem hash): sem Jev de texto.
-            if pular_jev_do_aprovado_literal(prep):
-                return None
-            # Aprovado nao qualificado: Jev julga uma vez; abaixo de 8 para
-            # sem reescrever as falas.
             try:
                 return _julgar_script(dados, False)
             except RuntimeError as e:
-                raise RuntimeError(f"{e}; roteiro aprovado nao e reescrito pelo job") from e
+                raise RuntimeError(
+                    f"{e}; roteiro aprovado nao e reescrito pelo job") from e
         _aplicar_continuidade(dados)
-        if not dry_run:
-            pedido = _pedido_duracao_estimada(dados, ct)
-            if pedido:  # longo/curto demais: reescreve antes de gastar Jev e TTS
-                return pedido
         return _julgar_script(dados, True)
 
-    def antes_da_reescrita(dados: dict) -> str | None:
-        _aplicar_continuidade(dados)
-        return _julgar_script(dados, False)
-
-    # Qualidade fecha (ate 3 roteiros julgados) antes de qualquer TTS. Duracao,
-    # se precisar de roteiro novo, e 1 reescrita extra, julgada, fora dessas 3.
     if roteiro_avulso is not None:
-        from .juizo_roteiro import aprovacao_avulso
-        ok, motivo = aprovacao_avulso(str(roteiro_avulso.get("id") or ""),
-                                     str(roteiro_avulso.get("pasta_avulsos") or ""))
-        if not ok:
-            raise RuntimeError(f"juizes avulsos: {motivo}")
         roteiro = _normalizar_roteiro(dict(roteiro_avulso), tema)
-        _julgar_script(roteiro, False)
+        if retomando and os.path.exists(roteiro_path):
+            legenda.limpar_metadados(roteiro.get("metadados") or {})
+            _normalizar_gancho_tela(roteiro)
+            with open(roteiro_path, encoding="utf-8") as f:
+                roteiro["jev"] = json.load(f).get("jev")
+            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+            if not temas.recibo_jev_valido(
+                    roteiro.get("jev"), roteiro, dry_run,
+                    continuidade=_continuidade_da_pasta(pasta)):
+                raise RuntimeError(
+                    "recibo Jev ausente, invalido ou obsoleto: "
+                    "--reaproveitar nao narra nem publica")
+        else:
+            _julgar_script(roteiro, False)
         gravar(roteiro)
         roteiro_novo = False
     elif (reaproveitar or retomando) and os.path.exists(roteiro_path):
@@ -915,15 +879,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     def _escolher_trilha(dados: dict) -> None:
         """Escolhe a trilha e valida o credito antes de TTS/imagem: evidencia
         incompleta recusa sem gastar (o escrever_post repete a checagem final).
-        O provisionamento da biblioteca (`garantir`) nao entra aqui: ele abastece
-        os proximos episodios e continua depois das legendas."""
+        A manutenção da biblioteca acontece fora da geração."""
         nonlocal humor, trilha
-        humor_roteiro = str(dados.get("humor_bgm") or dados.get("humor") or "").strip()
-        if humor_roteiro:
-            humor = musica.classificar_humor(
-                dados.get("narracao") or tema, dry_run=dry_run, humor_roteiro=humor_roteiro)
-        else:
-            humor = musica.classificar_humor(dados.get("narracao") or tema, dry_run=dry_run)
+        humor = humor_explicito(
+            dados, literal=do_cerebro is not None,
+            exigir=bool(ct.tomadas) and do_cerebro is None and not dry_run)
         trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
@@ -938,8 +898,14 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         imagens = [c.get("imagens") if ct.tomadas else
                    (c.get("prompt_imagem"), c.get("personagens"))
                    for c in roteiro["cenas"]]
-        return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz, ct.nome, dry_run],
-                       "imagens": [imagens, ct.nome, dry_run]}
+        from dataclasses import asdict
+        from . import tts_gemini
+        config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
+                      "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+                      "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
+        return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
+                               ct.nome, dry_run, asdict(ct.regras), config_voz],
+                       "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
 
     falas, insumos = _insumos_roteiro(roteiro, estilos)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
@@ -952,13 +918,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             # O roteiro/estilos que a reescrita mudou ficam com o chamador.
             nonlocal roteiro, estilos
             saida, roteiro, estilos = _etapa_tts(
-                pasta, tema, roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run,
-                roteiro_novo=roteiro_novo, do_cerebro=do_cerebro,
-                continuidade=continuidade, gravar=gravar,
-                antes_da_reescrita=antes_da_reescrita,
-                escolher_trilha=_escolher_trilha,
-                atualizar_insumos=lambda r, e: rec.atualizar_insumos(
-                    pasta, *_insumos_roteiro(r, e)))
+                pasta, roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
             return saida
 
         bruto = rec.executar(pasta, "tts", _tts)
@@ -966,6 +926,16 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             raise RuntimeError("tts sem saida serializada; recusando retomar")
         audio_nome = os.path.basename(bruto.get("audio") or "narracao.mp3")
         narracao = {**bruto, "audio": os.path.join(pasta, audio_nome)}
+    if not dry_run:
+        duracao = ct.checar_duracao(sum(narracao["durs"]))
+        if not duracao.ok:
+            if not ct.regras.duracao_flexivel:
+                lo, hi = ct.duracao_s
+                raise rec.Permanente(
+                    f"episodio rejeitado: voz medida {sum(narracao['durs']):.1f}s fora de "
+                    f"{lo:g}-{hi:g}s; paro sem imagens e sem reescrever o roteiro")
+            raise rec.Permanente(f"voz medida invalida: {duracao.motivo}")
+        print(f"Voz medida: {duracao.valor} ({duracao.esperado})", flush=True)
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
 
@@ -983,7 +953,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if "imagens" in estado["concluidas"]:
             quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"])
             if not imagens_compativeis or any(
-                    not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
+                    (not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
+                     or rec.origem_imagem(pasta, f"imagem-{i:02d}.png") is None)
                     for i in range(1, quantidade + 1)):
                 estado["concluidas"].remove("imagens")
                 estado["saidas"].pop("imagens", None)
@@ -1005,11 +976,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                         avulso=roteiro_avulso is not None)
                     kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
                               if roteiro_avulso is not None else {})
-                    valida = (roteiro_avulso is not None and imagens_compativeis
-                              and imagem_valida(dest))
-                    if not valida:
-                        pedidos.append((len(feitos), prompt, dest, kwargs))
-                    orig.append("runware" if valida else None)
+                    pedidos.append((len(feitos), prompt, dest, kwargs))
+                    orig.append(None)
                     feitos.append(dest)
         else:
             for i, cena in enumerate(roteiro["cenas"], 1):
@@ -1023,17 +991,50 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     pedidos.append((len(feitos), prompt, dest, {}))
                     orig.append(None)
                 feitos.append(dest)
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            futuros = [(i, executor.submit(copy_context().run, minimax.gerar_imagem,
-                                          prompt, dest, dry_run=dry_run,
-                                          **({"custo": custo_runware} if custo_runware is not None else {}),
-                                          **kwargs))
-                       for i, prompt, dest, kwargs in pedidos]
-            for i, futuro in futuros:
-                orig[i] = futuro.result()
+        pendentes = []
+        for i, prompt, dest, kwargs in pedidos:
+            origem = rec.origem_imagem(pasta, os.path.basename(dest))
+            if origem is not None and (roteiro_avulso is None or
+                                       (imagens_compativeis and imagem_valida(dest))):
+                orig[i] = origem
+            else:
+                pendentes.append((i, prompt, dest, kwargs))
+        if not dry_run and os.getenv("RUNWARE_API_KEY"):
+            # A inferencia Runware ja usa um slot; nao enfileire outras imagens
+            # depois de esgotar a espera ou o orcamento da primeira falha.
+            for i, prompt, dest, kwargs in pendentes:
+                orig[i] = minimax.gerar_imagem(
+                    prompt, dest, dry_run=dry_run,
+                    **({"custo": custo_runware} if custo_runware is not None else {}),
+                    **kwargs)
+                rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+        else:
+            erro = None
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                futuros = {executor.submit(copy_context().run, minimax.gerar_imagem,
+                                              prompt, dest, dry_run=dry_run,
+                                              **({"custo": custo_runware} if custo_runware is not None else {}),
+                                              **kwargs): (i, dest)
+                           for i, prompt, dest, kwargs in pendentes}
+                for futuro in as_completed(futuros):
+                    i, dest = futuros[futuro]
+                    try:
+                        orig[i] = futuro.result()
+                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                    except Exception as falha:
+                        if erro is None:
+                            erro = falha
+            if erro is not None:
+                raise erro
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
 
-    img_saida = rec.executar(pasta, "imagens", _imagens)
+    try:
+        img_saida = rec.executar(pasta, "imagens", _imagens)
+    finally:
+        if custo_runware is not None:
+            estado = rec.carregar(pasta)
+            estado["custo_runware"] = custo_runware
+            rec.salvar(pasta, estado)
     if img_saida and img_saida.get("imagens"):
         imagens = [os.path.join(pasta, n) for n in img_saida["imagens"]]
         origens = img_saida.get("origens") or []
@@ -1041,54 +1042,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         padrao = "imagem-*.png" if ct.tomadas else "cena-*.png"
         imagens = sorted(glob.glob(os.path.join(pasta, padrao)))
         origens = origens_antigas
-
-    resumo_visual: dict = {}
-
-    def _pares_visuais(lista: list[str]) -> list[tuple[str, str]]:
-        """(arquivo, prompt) na ordem de `lista`; o prompt so serve para regerar."""
-        prompts: dict[str, str] = {}
-        if ct.tomadas:
-            numero = 0
-            for cena in roteiro["cenas"]:
-                for img in cena["imagens"]:
-                    numero += 1
-                    prompts[f"imagem-{numero:02d}.png"] = _prompt_da_imagem(
-                        str(img.get("descricao") or ""),
-                        str(img.get("personagens") or ""), ct.nome)
-        else:
-            for numero, cena in enumerate(roteiro["cenas"], 1):
-                prompts[f"cena-{numero:02d}.png"] = _prompt_da_imagem(
-                    str(cena.get("prompt_imagem") or ""),
-                    str(cena.get("personagens") or ""), ct.nome)
-        return [(caminho, prompts.get(os.path.basename(caminho), "")) for caminho in lista]
-
-    def _julgar_visual(pares, *, capa: bool = False, regenerar=None) -> dict:
-        """Resumo curto do juiz visual: sem notas, sem base64, so o veredito."""
-        from . import juiz_visual
-
-        saida = juiz_visual.revisar_lote(
-            pares, regenerar=regenerar, capa=capa,
-            episodio_id=str(roteiro.get("id") or slug), diretorio=pasta,
-            dry_run=dry_run)
-        return {"ok": bool(saida.get("ok")),
-                "pulado": bool(saida.get("pulado")),
-                "imagens": len(saida.get("imagens") or []),
-                "problemas": [str(p)[:300] for p in (saida.get("problemas") or [])][:5]}
-
-    def _capa_no_disco() -> str | None:
-        for nome in ("capa.jpg", "frame0.png"):
-            caminho = os.path.join(pasta, nome)
-            if os.path.isfile(caminho):
-                return caminho
-        return None
-
-    if imagens:
-        try:
-            resumo_visual["imagens"] = _julgar_visual(
-                _pares_visuais(imagens),
-                regenerar=None)  # OIT-39: shadow, so registra; nao regera imagem
-        except Exception as erro:  # juiz nunca derruba a geracao
-            print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
 
     audio, marcas, sentencas, durs = (narracao[k] for k in ("audio", "marcas", "sentencas", "durs"))
     dur = sum(durs)
@@ -1108,21 +1061,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     srt = os.path.join(pasta, "legendas.srt")
     ass = os.path.join(pasta, "legendas.ass")
 
-    if not dry_run:
-        musica.garantir("musica", humor)  # abastece a biblioteca para os proximos episodios
-
-    try:  # capa nao entra no MiniMax: e Pillow; falha so registra no resumo
-        capa_antes = _capa_no_disco()
-        if capa_antes:
-            resumo_visual["capa"] = _julgar_visual([(capa_antes, "capa")], capa=True)
-    except Exception as erro:
-        print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
-
     def _render():
         if ct.tomadas:
             assert ct.tomadas is not None
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
-                                           tomadas_teto=ct.tomadas[1])
+                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1])
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
                                       os.path.join(pasta, "short.mp4"), bgm=trilha)
@@ -1156,33 +1099,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     if tomadas is not None:
         manifesto["tomadas"] = tomadas
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
-    if resumo_visual:
-        manifesto["juiz_visual"] = resumo_visual
     from . import manifesto as manifesto_mod
     manifesto_mod.criar(pasta, manifesto)
     if prep is not None:
         with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
             json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
-    # O render ja aconteceu; falha no juiz visual aqui so alerta e entra no
-    # manifesto; nao apaga o mp4 nem levanta.
-    try:
-        capa_depois = _capa_no_disco()
-        if capa_depois:
-            resumo_visual["capa"] = _julgar_visual([(capa_depois, "capa")], capa=True)
-    except Exception as erro:
-        print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
-        resumo_visual["capa"] = {"ok": False, "pulado": False,
-                                 "problemas": [f"aviso {type(erro).__name__}"]}
-    if resumo_visual:
-        gravar_juiz_visual(pasta, resumo_visual)
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
-
-
-def gravar_juiz_visual(pasta: str, resumo_visual: dict) -> dict:
-    """Grava juiz_visual sem apagar o que a cartela_final gravou (OIT-37)."""
-    from . import manifesto as manifesto_mod
-    return manifesto_mod.atualizar(pasta, juiz_visual=resumo_visual)
 
 
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
@@ -1204,7 +1127,6 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
     resultados = []
     erros: list[str] = []
     for tema in temas:
-        resultado = None
         try:
             resultado = rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
                                    dry_run=dry_run, reaproveitar=reaproveitar,
@@ -1214,14 +1136,6 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
         except Exception as e:  # continua o lote, mas registra
             erros.append(f"{tema}: {e}")
             print(f"FALHA  {tema}: {e}")
-        # OIT-63 (shadow): sugestao de titulo/tags por demanda real, registrada
-        # junto do aviso do job. So le e loga; nunca muda o episodio nem o lote.
-        if resultado:
-            try:
-                from . import busca_titulos
-                busca_titulos.registrar(resultado.get("pasta") or "", dry_run=dry_run)
-            except Exception as e:
-                print(f"titulos(shadow): aviso {type(e).__name__}", flush=True)
     if erros:
         raise SystemExit("Falhas:\n" + "\n".join(erros))
     return resultados

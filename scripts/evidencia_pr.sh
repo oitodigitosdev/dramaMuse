@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Evidencia pos-merge de um PR do dramaMuse: extrai um frame do short.mp4, roda
-# OCR (tesseract eng) nele e roda os controles do harness (doctor, season em
-# dry-run e verificar), guardando tudo em <saida_dir>/pr-<PR>/. Nunca publica e
+# Evidencia pos-merge de um PR do dramaMuse: extrai um frame do short.mp4
+# (sem OCR) e roda os controles do harness (doctor, season em dry-run e
+# verificar), guardando tudo em <saida_dir>/pr-<PR>/. Nunca publica e
 # nunca chama Buffer, Cloudinary, OpenAI, Gemini ou TypeSafe; o mp4 padrao sai
 # de /projetos/dramaMuse-dados (somente leitura). Idempotente: reexecutar
 # sobrescreve as pecas e substitui a linha do mesmo PR em <saida_dir>/index.md.
@@ -9,9 +9,9 @@
 # Uso: scripts/evidencia_pr.sh <PR> <saida_dir> [mp4]
 #   [mp4] opcional; padrao: short.mp4 mais novo em $DRAMAMUSE_DADOS/out
 #
-# Saida em <saida_dir>/pr-<PR>/: frame.png, frame-ocr.txt, control-doctor.json,
+# Saida em <saida_dir>/pr-<PR>/: frame.png, control-doctor.json,
 # control-season.json, control-verificar.json e resumo.txt; mais uma linha em
-# <saida_dir>/index.md. Exit != 0 se qualquer peca faltar.
+# <saida_dir>/index.md. Exit != 0 se qualquer peca faltar. OCR nao entra.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -99,14 +99,8 @@ if [ "$EC_FF" -ne 0 ] || [ ! -s "$TMP/frame.png" ]; then
         -frames:v 1 -an "$TMP/frame.png" 2>> "$TMP/ffmpeg.err"
     EC_FF=$?
 fi
-EC_OCR=NA
-if [ "$EC_FF" -eq 0 ] && [ -s "$TMP/frame.png" ] \
-    && cp -- "$TMP/frame.png" "$OUT/frame.png"; then
-    tesseract "$TMP/frame.png" stdout -l eng > "$TMP/frame-ocr.txt" 2> "$TMP/tesseract.err"
-    EC_OCR=$?
-    if [ "$EC_OCR" -eq 0 ]; then
-        cp -- "$TMP/frame-ocr.txt" "$OUT/frame-ocr.txt"
-    fi
+if [ "$EC_FF" -eq 0 ] && [ -s "$TMP/frame.png" ]; then
+    cp -- "$TMP/frame.png" "$OUT/frame.png"
 fi
 
 "$HARNESS" doctor > "$TMP/control-doctor.json" 2> "$TMP/control-doctor.err"
@@ -139,9 +133,6 @@ copia_control control-doctor.json
 copia_control control-season.json
 copia_control control-verificar.json
 [ -s "$OUT/frame.png" ] || anota_falta frame.png
-if [ "$EC_OCR" != 0 ] || [ ! -f "$OUT/frame-ocr.txt" ]; then
-    anota_falta frame-ocr.txt
-fi
 
 ok_de() {
     if [ -s "$TMP/$1" ]; then
@@ -170,27 +161,17 @@ ok_de() {
         "$(ok_de control-verificar.json)"
     printf 'exit codes:\n'
     printf '  ffmpeg frame (t=%ss): %s\n' "$FF_T" "$EC_FF"
-    printf '  tesseract eng: %s\n' "$EC_OCR"
+    printf '  OCR removido por decisão do usuário\n'
     printf '  control-dramamuse doctor: %s\n' "$EC_DOCTOR"
     printf '  control-dramamuse season (run-id %s): %s\n' "$RUN_ID" "$EC_SEASON"
     printf '  control-dramamuse cleanup: %s\n' "$EC_CLEANUP"
     printf '  control-dramamuse verificar: %s\n' "$EC_VERIFICAR"
-    printf 'primeiras linhas do OCR:\n'
-    linhas=$({ grep -v '^[[:space:]]*$' "$TMP/frame-ocr.txt" 2>/dev/null || true; } \
-             | head -n 5)
-    if [ -n "$linhas" ]; then
-        printf '%s\n' "$linhas" | sed 's/^/  /'
-    else
-        printf '  (sem texto)\n'
-    fi
 } > "$TMP/resumo.txt"
 cp -- "$TMP/resumo.txt" "$OUT/resumo.txt"
 
 STAMP=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-OCR_LINHA=$({ grep -v '^[[:space:]]*$' "$TMP/frame-ocr.txt" 2>/dev/null || true; } | head -n 1)
-OCR_LINHA=$(printf '%s' "${OCR_LINHA:-}" | sed 's/^[[:space:]]*//')
 LINHA="- pr-$PR/ · $STAMP · mp4 $(basename -- "$MP4") · sha256 ${SHA:0:12}"
-LINHA="$LINHA · verificar exit $EC_VERIFICAR · OCR: ${OCR_LINHA:-vazio}"
+LINHA="$LINHA · verificar exit $EC_VERIFICAR · OCR removido por decisão do usuário"
 if [ -n "$FALTANDO" ]; then
     LINHA="$LINHA · INCOMPLETO ($FALTANDO)"
 fi

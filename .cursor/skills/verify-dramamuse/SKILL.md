@@ -39,13 +39,15 @@ Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"net
 
 ## Drive
 
+Run doctor before every fresh drive and again after failure. Direct CLI recipes require a clean snapshot and cwd without `.env`, an empty environment, `unshare -n`, and explicit scratch `DRAMAMUSE_TEMPORADA`/`RV_CEREBRO`; `env -i` alone does not prevent dotenv or default real-season lookup. Preserve reports and command/stdout/stderr/exit outside disposable media before cleanup.
+
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
 - Season selector, read-only: `python scripts/checar_s01.py --pasta <temporada>`. It uses `temporada.relatorio`: exactly one `proximo`, predecessor `feito`, `em_andamento`, `no_ar`, or `agendado`, and `pode_gerar` (explicit vetoes for `s01e11` and `s01e16`). Exit 1 on refusal, including ambiguity, negation, gap or two next episodes. JSON on stdout. This path does not call `preparar_geracao` or `rodar_lote`. `--diario <arquivo>` appends one line to that diary file; the 23:15 cron points it at the real segundo-cerebro diary, so the harness never passes it. `--verificacao` (refused together with `--gerar`) is the maintenance check: a season with no file saying `proximo` is legitimate, returning `ok` true, `pode_gerar` false, `estado` `sem_proximo`, `erro` null, the full `mapa`, `fonte` `cerebro`, and the selector's report on the committed synthetic fixture `tests/fixtures/s01-teste` under `fixture` (path overridable with `DRAMAMUSE_S01_FIXTURE`); a missing season or one with no `sNNeNN.md` falls back to that fixture with `fonte` `fixture`; every real refusal still exits 1. Without the flag the output is unchanged.
 - Full offline generation, not the default proof: `DRAMAMUSE_S01_GERAR=dry-run` makes `scripts/job_s01_cerebro.sh` add `--gerar --out <dir>`, which runs `rodar_lote(..., dry_run=True)`. That still renders a placeholder episode. Do not use it to prove the selector. Generation reads the season (`DRAMAMUSE_TEMPORADA`) and never the theme queue: the CLI answers `forma legada removida: a fila temas.txt acabou` for `--abastecer-temas` and for `DRAMAMUSE_PERFIL=pt_40s`, so `--temas` and `--limite` are inert.
 - Season script batch, offline: `.venv/bin/dramamuse --escrever-temporada --dry-run --de <n> --ate <n> --saida <dir>` writes `roteiros/s01eNN.{json,md}`, `notas-gates.md`, and `arco.md`, and prints `episodios ok: N/M`; without `--dry-run` it exits with `FABRICA_SEM_REDE`. `--amostra-frame0 <dir>` renders a 1 s cover sample into `amostra.mp4`, `capa.jpg`, and `frame0.png`.
 - Competitor mold, offline: `.venv/bin/dramamuse --conferir-molde <arquivo>` reads a markdown table and exits 1 with `REPROVADO molde` when a video row has no valid downloaded-video transcription. A pass prints `APROVADO molde: transcricoes dos videos baixados conferidas`. It does not download video and does not write the brain. `--raiz-transcricoes` redirects relative `.md` links. `--saida` writes a copy only after the check passes.
-- Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It measures the folder through an artifact bundle and writes `.verificacao-attempt.json` and `verificacao.json` (schema 2, `policy`, `state`, `attempt`, `inventory`, `motivos`), plus `prova.jpg`; on rejection it also writes `alertas/<UTC>-verificacao.json`. A complete episode also checks title confinement to frame 0 and, for EN or identifiable PT season episodes, the three-model judges approval. Verification creates a sibling `.bundles/` snapshot as well: place copied episodes and bundles under a disposable root, preserve evidence externally, and remove that root after the final drive.
+- Verify an episode folder: `.venv/bin/dramamuse --verificar <pasta>`. Exit 0 prints `APROVADO`; exit 1 prints `REPROVADO` and `FALHA` lines. It measures the folder through an artifact bundle and writes `.verificacao-attempt.json` and `verificacao.json` (schema 2, `policy`, `state`, `attempt`, `inventory`, `motivos`), plus `prova.jpg`; on rejection it also writes `alertas/<UTC>-verificacao.json`. A complete EN episode requires the current offline-bound Jev receipt, not the three-model panel. Title confinement is checked in the ASS source; text and legibility in MP4 pixels are NOT_MEASURED because OCR was removed. Duration is an editorial target, not a rejection window. Verification creates a sibling `.bundles/` snapshot as well: place copied episodes and bundles under a disposable root, preserve evidence externally, and remove that root after the final drive.
 - Publish (do not run): `.venv/bin/dramamuse --publicar --episodio <pasta>` publishes an already verified folder and never generates — without `--episodio` it exits 1 with `recuso publicar sem --episodio`. `--dry-run --publicar` still publishes (measured 2026-11-01: it stopped only at the Buffer token gate). `--video-url` is refused (`external video URL cannot prove approved immutable media identity`). `--rascunho` is still a Buffer write. The harness never passes those flags.
 
 Harness commands (repo root, JSON on stdout):
@@ -103,9 +105,9 @@ Do not treat pytest as a substitute for these artifacts. `.venv/bin/pytest -q` i
 
 ## PR evidence packet (`scripts/evidencia_pr.sh`)
 
-`scripts/evidencia_pr.sh <PR> <saida_dir> [mp4]` (bash, idempotent) runs the doctor, season, and verificar recipes above and writes one packet per PR into `<saida_dir>/pr-<PR>/`: `frame.png` (ffmpeg frame ~1 s in), `frame-ocr.txt` (`tesseract -l eng`), `control-doctor.json`, `control-season.json` (`season --dry-run --scaffold minimal --run-id pr<PR>`, then `cleanup --run-id`), `control-verificar.json` (the `verificar --mp4` stdout), and `resumo.txt` (mp4 sha256, paths, per-step exit codes, first OCR lines). It appends one line to `<saida_dir>/index.md`, replacing this PR's previous line on a re-run, and exits non-zero when any piece is missing.
+`scripts/evidencia_pr.sh <PR> <saida_dir> [mp4]` (bash, idempotent) runs the doctor, season, and verificar recipes above and writes one packet per PR into `<saida_dir>/pr-<PR>/`: `frame.png` (ffmpeg frame ~1 s in), `control-doctor.json`, `control-season.json` (`season --dry-run --scaffold minimal --run-id pr<PR>`, then `cleanup --run-id`), `control-verificar.json` (the `verificar --mp4` stdout), and `resumo.txt` (mp4 sha256, paths, per-step exit codes, an explicit note that OCR was removed). It appends one line to `<saida_dir>/index.md`, replacing this PR's previous line on a re-run, and exits non-zero when any piece is missing.
 
-With no `[mp4]` it picks the newest `short.mp4` under `$DRAMAMUSE_DADOS/out` (default `/projetos/dramaMuse-dados`, read-only) and copies it to a scratch dir before driving the harness: `verificar` refuses mp4 paths under `/projetos/*`, and `--evidence` only accepts the repo `evidence/` directory, so the captured stdout is the proof. It runs `launch` first when `.venv/bin/dramamuse` is missing and never publishes. Needs `ffmpeg`, `ffprobe`, and `tesseract` with `eng`.
+With no `[mp4]` it picks the newest `short.mp4` under `$DRAMAMUSE_DADOS/out` (default `/projetos/dramaMuse-dados`, read-only) and copies it to a scratch dir before driving the harness: `verificar` refuses mp4 paths under `/projetos/*`, and `--evidence` only accepts the repo `evidence/` directory, so the captured stdout is the proof. It runs `launch` first when `.venv/bin/dramamuse` is missing and never publishes. Needs `ffmpeg` and `ffprobe`; no OCR engine is used.
 
 ## Cleanup
 
@@ -123,6 +125,8 @@ Confirm the evidence file is still on disk after cleanup (`test -f` on the path 
 
 ## Helpers
 
+Run the boundary regression offline: `python3 .cursor/skills/verify-dramamuse/test_control.py`. It proves production-linked venvs are refused before install or interpreter execution.
+
 The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-dramamuse`. Invoke it from the repo root with no extra wrapper. `--help` and `<subcommand> --help` document every flag. Every subcommand prints one JSON object on stdout. Failures also print a one-line reason on stderr and set `"ok": false` and `"error"`.
 
 | Subcommand | What it does | Network / spend |
@@ -135,6 +139,10 @@ The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-d
 | `cleanup --run-id` | `rm` the matching `/tmp/dramamuse-verify-*` directory | none |
 
 Exit 2 is a harness misuse (missing `--dry-run`, prod path, bad run id, evidence path outside the evidence directory), inconsistent selector evidence, or a failed preparation gate. Exit 1 is a real selector refusal or a failed mp4 contract. The harness returns exit 2 instead of running if a path resolves under `/projetos/dramaMuse-prod`, `/projetos/dramaMuse-dados`, or `/projetos/dramaMuse`.
+
+## Additional offline surfaces
+
+[Avulso](features/avulso.md) covers independent Markdown and local refusal gates under the current Jev flow. [Local diagnostics](features/diagnosticos-offline.md) covers calibration with supplied metrics and a molde with synthetic local transcripts. Keep scratch season paths explicit; never download media or invoke paid providers in these recipes.
 
 ## Maintenance
 

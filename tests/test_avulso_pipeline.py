@@ -54,13 +54,19 @@ def test_imagens_no_formato_real_aceitam_prompt(tmp_path):
     assert roteiro['cenas'][0]['imagens'][0]['descricao'] == 'a door'
 
 
-def test_contrato_avulso_aceita_265_palavras(monkeypatch):
+def test_contrato_avulso_usa_a_faixa_do_perfil(monkeypatch):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
-    cenas = [{'fala': ' '.join(['word'] * (34 if i == 0 else 33)),
+    cenas = [{'fala': ' '.join(['word'] * 35),
               'imagens': [{'descricao': 'a door'}, {'descricao': 'a room'}]}
-             for i in range(8)]
+             for _ in range(8)]
     roteiro = {'titulo': 'A casa', 'avulso': True, 'cenas': cenas}
     assert pipeline._normalizar_roteiro(roteiro, 'ep01')['avulso'] is True
+    curto = {'titulo': 'A casa', 'avulso': True,
+             'cenas': [{'fala': ' '.join(['word'] * 33),
+                        'imagens': [{'descricao': 'a door'}, {'descricao': 'a room'}]}
+                       for _ in range(8)]}
+    with pytest.raises(ValueError, match="palavras: 264"):
+        pipeline._normalizar_roteiro(curto, 'ep01')
 
 
 def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
@@ -173,7 +179,34 @@ def test_falha_preserva_relatorio_de_custos(tmp_path, monkeypatch):
     assert dados['imagens']['imagem-01.png']['estimado_usd'] == 0.0008
 
 
+def test_retomada_preserva_custo_e_nao_amplia_teto(tmp_path, monkeypatch):
+    import pytest
+    contas = []
+    def gerar(pasta, tema, **kwargs):
+        conta = kwargs['custo_runware']
+        contas.append(conta.copy())
+        if len(contas) == 1:
+            conta['real_usd'] = 0.01716
+            conta['estimado_usd'] = 0.00169
+            conta['maior_custo_usd'] = 0.00169
+            raise RuntimeError('concurrentRequestLimitExceeded')
+        return {'mp4': pasta + '/short.mp4', 'srt': pasta + '/legendas.srt',
+                'post': pasta + '/post.md'}
+    monkeypatch.setattr(pipeline, '_gerar_episodio', gerar)
+    avulso = {'id': 'ep01', 'cenas': []}
+    with pytest.raises(RuntimeError, match='concurrentRequestLimitExceeded'):
+        pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True,
+                            roteiro_avulso=avulso, teto_usd=0.025)
+    pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True,
+                        roteiro_avulso=avulso, teto_usd=0.1)
+    assert contas[1]['real_usd'] == pytest.approx(0.01716)
+    assert contas[1]['estimado_usd'] == pytest.approx(0.00169)
+    assert contas[1]['maior_custo_usd'] == pytest.approx(0.00169)
+    assert contas[1]['teto_usd'] == 0.025
+
+
 @pytest.mark.parametrize("alteracao, esperadas", [("nenhuma", {16}), ("corrompida", {1, 16}),
+                                              ("alterada", {1, 16}),
                                               ("prompt", set(range(1, 17)))])
 def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alteracao, esperadas):
     import os
@@ -204,7 +237,7 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
         return 'runware'
     monkeypatch.setattr(minimax, 'gerar_imagem', gerar)
     roteiro = {'id': 'ep01', 'avulso': True, 'titulo': 'Teste',
-               'cenas': [{'fala': ' '.join(['word'] * 33),
+               'cenas': [{'fala': ' '.join(['word'] * 35),
                           'imagens': [{'descricao': f'cena {i} imagem {j}'} for j in range(2)]}
                          for i in range(8)]}
     with pytest.raises(RuntimeError, match='falha simulada'):
@@ -212,9 +245,16 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
     chamadas.clear()
     if alteracao == 'corrompida':
         (tmp_path / 'ep01' / 'imagem-01.png').write_bytes(b'invalida')
+    elif alteracao == 'alterada':
+        Image.new('RGB', (2, 2), 'red').save(tmp_path / 'ep01' / 'imagem-01.png')
     elif alteracao == 'prompt':
         roteiro['cenas'][0]['imagens'][0]['descricao'] = 'outra cena'
     primeira[0] = False
+    if alteracao == 'prompt':
+        with pytest.raises(RuntimeError, match='recibo Jev ausente, invalido ou obsoleto'):
+            pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
+        assert not chamadas
+        return
     with pytest.raises(RuntimeError, match='fim do teste'):
         pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
     assert {int(nome[7:9]) for nome, _ in chamadas} == esperadas

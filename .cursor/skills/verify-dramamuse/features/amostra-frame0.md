@@ -20,7 +20,7 @@ Preconditions:
 
 - `control-dramamuse doctor` is `ok` (it guarantees `ffmpeg`).
 - `<dir>` is an absolute path to an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
-- No season, no profile, and no credential is needed; run it isolated anyway: `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse --amostra-frame0 <dir>`.
+- The checkout and working directory must have no `.env` (the CLI loads dotenv before dispatch). No season, no profile, and no credential is needed; run it isolated anyway: `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse --amostra-frame0 <dir>`.
 
 - **Render the sample.** Exit code `0`; stdout is exactly three absolute paths ending in `amostra.mp4`, `capa.jpg`, and `frame0.png`. All three files exist and are non-empty.
 - **Check the clip.** `ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,sample_rate -show_entries format=duration -of json <dir>/amostra.mp4` shows h264 1080x1920 at 30 fps, an AAC track at 48000 Hz, and a duration of about 1 s.
@@ -29,7 +29,7 @@ Preconditions:
 
 ## Gotchas
 
-- The cover uses Pillow TrueType fonts from `capa.FONTES`. A missing or unreadable font raises `OSError`; there is no default-font fallback. Install the required fonts before retrying.
+- The cover is Pillow with bundled TrueType fonts. A missing or invalid font raises `OSError`; there is no default-font fallback. Diagnose it with `capa._fonte("missing-verification-font.ttf", 20)` and expect `OSError`.
 - The clip carries silence, so it fails `--verificar` by design. Do not run the mp4 contract on it and do not read that rejection as a cover bug.
 - `--amostra-frame0` exits before touching the pipeline: it does not read `DRAMAMUSE_TEMPORADA`, does not select a season episode, and does not write anything outside `<dir>`.
 - The fixed hook text and episode number mean two different episodes produce the same cover here. Use the real render for editorial approval.

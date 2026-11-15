@@ -50,6 +50,7 @@ def test_every_changed_input_revokes_publication_before_network(tmp_path, monkey
 
 def test_failed_proof_revokes_old_approval(tmp_path, monkeypatch):
     pasta = approve(tmp_path, monkeypatch)
+    (pasta / "short.mp4").write_bytes(b"changed-video")
     def fail(path):
         raise OSError("proof failed")
     monkeypatch.setattr(verificar, "_medir", fail)

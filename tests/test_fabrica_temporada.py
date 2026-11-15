@@ -441,6 +441,10 @@ def test_qa_imagem_reprova_png_chapado_e_registra_maos_nao_medidas(tmp_path):
     assert por["maos_rostos"]["obrigatoria"] is False
     assert por["maos_rostos"]["ok"] is True  # nao medido nao e PASS silencioso
     assert "sem modelo de visao" in por["maos_rostos"]["valor"]
+    assert por["ocr"]["estado"] == "NOT_MEASURED"
+    assert por["ocr"]["obrigatoria"] is False
+    assert por["ocr"]["valor"] == "OCR removido por decisão do usuário"
+    assert por["ocr"]["estado"] != "PASS"
 
 
 def test_qa_imagem_aceita_imagem_com_textura(tmp_path):
@@ -451,6 +455,10 @@ def test_qa_imagem_aceita_imagem_com_textura(tmp_path):
     por = {c["nome"]: c for c in rel["checagens"]}
     assert por["luminancia"]["ok"] is True
     assert por["modo"]["ok"] is True
+    assert por["ocr"]["estado"] == "NOT_MEASURED"
+    assert por["ocr"]["obrigatoria"] is False
+    assert "gancho_tela informado" in por["ocr"]["esperado"]
+    assert "tesseract" not in por["ocr"]["valor"].casefold()
 
 
 # --- capa no frame 0 ----------------------------------------------------------

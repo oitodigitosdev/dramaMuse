@@ -76,8 +76,9 @@ def test_roteiro_fora_do_contrato_falha_com_o_erro_medido(monkeypatch):
     monkeypatch.setattr(
         llm, "_chamar_llm",
         lambda *a, **k: pedidos.append(a) or json.dumps(_roteiro([_palavras(10)] * 6)))
-    with pytest.raises(RuntimeError, match=r"palavras: 60 \(esperado 90 a 140\)"):
-        llm.gerar_roteiro("tema", dry_run=False)
+    dados = llm.gerar_roteiro("tema", dry_run=False)
+    from dramamuse.contrato import perfil_ativo
+    assert any("palavras: 60" in erro for erro in perfil_ativo().erros_roteiro(dados))
     assert len(pedidos) == 1
 
 
@@ -379,8 +380,8 @@ def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en)
     assert pedidos[0][0]["content"] == llm.SYSTEM_EN
     prompt = pedidos[0][1]["content"]
     assert "first_person_confession" in prompt
-    assert "230-260 words" in prompt
-    assert "~35 words" in prompt  # alvo 245 palavras ~ 145s (contrato v2.4)
+    assert "270-290 words" in prompt
+    assert "~40 words" in prompt
     assert 6 <= len(dados["cenas"]) <= 8
     assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
     assert all(c["estilo_voz"] for c in dados["cenas"])
@@ -416,8 +417,9 @@ def test_en_poucas_palavras_reprova(monkeypatch):
         for c in r["cenas"]:
             c["fala"] = "too short"
 
-    with pytest.raises(ValueError, match="palavras: 14"):
-        _en_em(curtas)
+    dados = _en_em(curtas)
+    from dramamuse.contrato import perfil_ativo
+    assert any("palavras: 14" in erro for erro in perfil_ativo().erros_roteiro(dados))
 
 
 def test_en_cenas_de_menos_reprova(monkeypatch):
@@ -574,8 +576,9 @@ def test_en_contrato_invalido_falha_na_primeira_resposta(monkeypatch, temporada_
 def test_en_feedback_duracao_em_ingles():
     from dramamuse.contrato import EN_FOLCLORE
     pedido = llm.feedback_duracao(160, 50.0, ct=EN_FOLCLORE)
-    assert pedido.startswith("The narration of 160 words lasted 50.0s; it must be 90-120s")
-    assert "~260 words (about 37 per scene)" in pedido  # alvo preso no teto de 260
+    assert "The narration lasted 50.0s" in pedido
+    assert "do not rewrite solely to fit a time window" in pedido
+    assert "must be 61-65s" not in pedido
 
 
 def test_feedback_duracao_pt_continua_em_portugues():
@@ -604,7 +607,7 @@ def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():
     assert "fio_que_avanca" in pedido
     assert "gancho_proximo" in pedido
     assert "last sentence of the narration must be gancho_proximo" in pedido
-    assert "first fala continues abre_do_anterior" in pedido
+    assert "first sentence is a standalone hook" in pedido
 
 
 def test_en_campos_do_seriado_sao_preservados_e_precisam_ser_texto(monkeypatch):

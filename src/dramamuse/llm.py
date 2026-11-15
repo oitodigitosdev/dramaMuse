@@ -325,8 +325,8 @@ def _normalizar(dados: dict, tema: str) -> dict:
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce apagaria a luz?")
     dados["metadados"] = meta
-    erros = ct.erros_roteiro(dados)
-    if not (not erros):
+    erros = [e for e in ct.erros_roteiro(dados) if not e.startswith("palavras:")]
+    if erros:
         raise ValueError(f"LLM fora do contrato: {'; '.join(erros)}")
     return dados
 
@@ -410,8 +410,8 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
         if not (not achado):
             raise ValueError(f"LLM quebrou regra EN ({regra}): {achado.group(0)!r}")
     dados["narracao"] = re.sub(r"\s+", " ", falas).strip()  # fonte unica da verdade
-    erros = ct.erros_roteiro(dados)
-    if not (not erros):
+    erros = [e for e in ct.erros_roteiro(dados) if not e.startswith("palavras:")]
+    if erros:
         raise ValueError(f"LLM fora do contrato: {'; '.join(erros)}")
     return dados
 
@@ -422,11 +422,11 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
                   continuidade: str | None = None,
                   antes_de_medir: Callable[[dict], str | None] | None = None,
                   aprovado=None) -> dict:
-    """Roteiro no contrato do perfil ativo. `medir` recebe cada roteiro valido e devolve
-    None se ele serve ou o pedido de reescrita, que volta na mesma conversa (mesmas 3
-    tentativas). `revisao` = (json do roteiro anterior, pedido) continua a conversa numa
-    reescrita pontual (M5: duracao fora do contrato do EN). No en_folclore, sem
-    `continuidade`, le a temporada e recusa inventar. `antes_de_medir`, se vier, julga o roteiro valido e devolve o pedido de reescrita ou None; so entao o `medir` (TTS) roda. O pipeline nao usa `medir` nas 3 tentativas de qualidade: a duracao e uma reescrita extra, julgada antes da narracao."""
+    """Gera uma versão inicial e no máximo duas correções na mesma conversa.
+
+    O callback valida cada roteiro antes do TTS. EN sem contexto lê a temporada.
+    Roteiro literal aprovado preserva suas falas; dry-run não chama modelos.
+    """
     ct = perfil_ativo()
     if ct.tomadas and continuidade is None and not dry_run:
         from .temporada import preparar_geracao

@@ -23,7 +23,7 @@
     {"id": "resposta-lista", "modo": "geracao", "respostas": [[9]], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
     {"id": "json-invalido", "modo": "geracao", "resposta_arquivo": "resposta-invalida.txt", "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
     {"id": "probabilidade-invalida", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 9}, "publish_ready": {"noul": "talvez"}}], "atinge_tts": false, "julgamentos": 1, "erro": "resposta Jev invalida"},
-    {"id": "limite-tentativas", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 6}}, {"qualidade": {"type": "score", "score": 6}}, {"qualidade": {"type": "score", "score": 6}}], "atinge_tts": false, "julgamentos": 3, "nota": 6.7, "erro": "apos 3 tentativas"},
+    {"id": "limite-tentativas", "modo": "geracao", "respostas": [{"qualidade": {"type": "score", "score": 6}}, {"qualidade": {"type": "score", "score": 6}}, {"qualidade": {"type": "score", "score": 6}}], "atinge_tts": false, "julgamentos": 3, "nota": 6.7, "erro": "apos 2 correcoes"},
     {"id": "recibo-ausente", "modo": "recibo", "recibo": null, "atinge_tts": false, "julgamentos": 0, "erro": "TYPESAFE_API_KEY ausente"},
     {"id": "veto-apesar-nota-alta", "modo": "recibo", "recibo": {"nota": 9.0, "corte": 8, "aprovado": false, "tentativa": 1}, "vincular": "jev", "atinge_tts": false, "julgamentos": 0, "erro": "roteiro reprovado pelo Jev"},
     {"id": "resultado-simulado", "modo": "recibo", "recibo": {"nota": 9.0, "corte": 8, "aprovado": true, "tentativa": 1}, "vincular": "dry-run", "atinge_tts": false, "julgamentos": 0, "erro": "recibo Jev ausente, invalido ou obsoleto"},
