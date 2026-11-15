@@ -323,6 +323,9 @@ def test_script_de_check_nao_publica():
     ("não produzido.", "nao_produzido"),
     ("proximo. Rascunho, não produzido.", "nao_produzido"),
     ("nao-produzido. Aguardando aprovação.", "em_andamento"),
+    ("não produzido; aguardando julgamento e aprovação de Marcos.", "nao_produzido"),
+    ("não produzido; aguardando julgamento e aprovação.", "nao_produzido"),
+    ("Não produzido; aguardando julgamento e aprovação de Jarvis.", "nao_produzido"),
     ("feito.", "feito"),
     ("concluído.", "feito"),
     ("publicado.", "em_andamento"),
@@ -338,6 +341,10 @@ def test_classificar_status_declaracoes_restritas(status, esperado):
     "Não é próximo.",
     "Não será o próximo.",
     "próximo não autorizado",
+    "próximo; aguardando julgamento e aprovação de Marcos.",
+    "feito. aguardando julgamento e aprovação.",
+    "aguardando julgamento e aprovação de Marcos.",
+    "não produzido; aguardando julgamento e aprovação para gerar.",
     "aguardando aprovação para o próximo",
     "o próximo episódio precisa de aprovação",
     "rascunho. proximo.",
@@ -363,6 +370,20 @@ def test_classificar_status_declaracoes_restritas(status, esperado):
 def test_classificar_status_recusa_negacao_mencao_e_conflito(status):
     with pytest.raises(Recusa, match="ilegivel"):
         classificar_status(status)
+
+
+def test_nota_de_julgamento_no_futuro_nao_trava_o_proximo(tmp_path):
+    (tmp_path / "s01e20.md").write_text(_arquivo(20, "no ar."), encoding="utf-8")
+    (tmp_path / "s01e21.md").write_text(_arquivo(21, "proximo"), encoding="utf-8")
+    (tmp_path / "s01e31.md").write_text(
+        _arquivo(31, "não produzido; aguardando julgamento e aprovação de Marcos."),
+        encoding="utf-8",
+    )
+    rel = relatorio(str(tmp_path))
+    assert rel["ok"] is True
+    assert rel["id"] == "s01e21"
+    assert rel["pode_gerar"] is True
+    assert rel["erro"] is None
 
 
 @pytest.mark.parametrize("status,esperado", [

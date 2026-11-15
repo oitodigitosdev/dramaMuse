@@ -101,6 +101,11 @@ _AGENDADO_AFIRMATIVO = re.compile(
     r"^(?:agendado|ja agendado|esta agendado|ja esta agendado)"
     r"(?:\s*(?:[.,;]|$)| (?:para|no|na|em|desde)\b)"
 )
+# Nota editorial, nao declaracao. O nome depois de `de` varia; o resto da
+# frase nao. Nao entra em _ANOTACOES: la ela tambem valeria em `proximo`.
+_NOTA_JULGAMENTO = re.compile(
+    r"aguardando julgamento e aprovacao(?: de [a-z]+(?: [a-z]+){0,2})?"
+)
 
 
 def _episodio_agendado(s: str) -> bool:
@@ -121,6 +126,8 @@ def classificar_status(status: str) -> str:
     detalhes livres de publicacao depois do delimitador (ou de `desde`).
     Agendado afirmativo no inicio tambem e terminal (ja tem post no Buffer):
     nao gera, nao publica de novo e conta como anterior feito.
+    `aguardando julgamento e aprovacao` (com `de <nome>` opcional) e nota,
+    nao declaracao: so passa se a classe ja for exclusivamente nao-produzido.
     """
     s = "".join(
         c for c in unicodedata.normalize("NFD", status)
@@ -138,6 +145,8 @@ def classificar_status(status: str) -> str:
                 classes.add(NO_AR)
             elif token in _DECLARACOES:
                 classes.add(_DECLARACOES[token])
+            elif classes == {NAO_PRODUZIDO} and _NOTA_JULGAMENTO.fullmatch(token):
+                continue
             elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
                 break
         else:
