@@ -1,0 +1,45 @@
+from dramamuse.contrato import EN_FOLCLORE
+from dramamuse import temas
+
+
+def test_roteiro_fora_da_faixa_nao_reprova_por_palavras():
+    roteiro = {"cenas": [{"fala": "A dead woman knocks beneath the floor."} for _ in range(8)],
+               "metadados": {"titulo_post": "A dead woman knocks"}}
+    assert not [c for c in EN_FOLCLORE.checar_roteiro(roteiro) if c.nome == "palavras" and not c.ok]
+
+
+def test_rubrica_de_qualidade_exige_gancho_e_nao_tamanho():
+    pergunta = temas._perguntas_qualidade_roteiro()["qualidade"]["instructions"].lower()
+    assert "weak hook" in pergunta
+    assert "word count" in pergunta
+    assert "do not reject" in pergunta
+
+
+def test_jev_reprova_gancho_fraco_mesmo_com_nota_geral_alta(monkeypatch):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'teste')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *args: {
+        'qualidade': {'type': 'score', 'score': 9},
+        'gancho': {'type': 'score', 'score': 2},
+    })
+    nota, motivo = temas.julgar_roteiro({'cenas': [{'fala': 'It was an ordinary day.'}]})
+    assert nota < 8
+    assert 'gancho' in motivo.lower()
+
+
+def test_ep01_fora_da_faixa_segue_ao_jev(monkeypatch):
+    import json
+    from pathlib import Path
+    from dramamuse import pipeline
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'teste')
+    roteiro = json.loads((Path(__file__).parent / 'fixtures/oit142/roteiro.json').read_text())
+    assert sum(len(c['fala'].split()) for c in roteiro['cenas']) == 253
+    pipeline._normalizar_roteiro(roteiro, 'ep01')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *args: {
+        'qualidade': {'type': 'score', 'score': 9},
+        'gancho': {'type': 'score', 'score': 9},
+    })
+    nota, _ = temas.julgar_roteiro(roteiro)
+    assert temas.passa_corte(nota)

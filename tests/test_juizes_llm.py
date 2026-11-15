@@ -371,3 +371,10 @@ def test_e16_liga_no_gancho_do_e15_e_no_e17():
                                      ct=fabrica_roteiros.CONTRATO_DO_CORPUS)
     assert rel16["ok"], rel16["problemas"]
     assert juizes.julgar_ligacao(r16, r17)["ok"]
+
+
+def test_gancho_fraco_reprova_no_criterio_gancho():
+    fake = Fake(json.dumps(resposta(gancho=3)))
+    resultado = juizes_llm.julgar_episodio(roteiro_minimo(), completar=fake)
+    assert not resultado['ok']
+    assert any('gancho_3s' in problema for problema in resultado['problemas'])

@@ -410,7 +410,7 @@ def test_en_sem_chave_aborta(monkeypatch, temporada_en):
         llm.gerar_roteiro("tema", dry_run=False)
 
 
-def test_en_poucas_palavras_reprova(monkeypatch):
+def test_en_poucas_palavras_nao_reprova_por_tamanho(monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
 
     def curtas(r):
@@ -419,7 +419,7 @@ def test_en_poucas_palavras_reprova(monkeypatch):
 
     dados = _en_em(curtas)
     from dramamuse.contrato import perfil_ativo
-    assert any("palavras: 14" in erro for erro in perfil_ativo().erros_roteiro(dados))
+    assert not any("palavras:" in erro for erro in perfil_ativo().erros_roteiro(dados))
 
 
 def test_en_cenas_de_menos_reprova(monkeypatch):

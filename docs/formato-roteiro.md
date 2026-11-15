@@ -1,3 +1,7 @@
+> Em 15/11/2026, a decisão editorial substituiu os limites de palavras e tempo
+> como critérios de aprovação. O Jev avalia a qualidade dos beats de história;
+> os números abaixo são referências históricas e não gates de aprovação.
+
 # Formato editorial do roteiro
 
 Referência aprovada pelo Jarvis em 14/11/2026: usar o tamanho da pesquisa mais

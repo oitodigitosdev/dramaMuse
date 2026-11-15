@@ -65,8 +65,7 @@ def test_contrato_avulso_usa_a_faixa_do_perfil(monkeypatch):
              'cenas': [{'fala': ' '.join(['word'] * 33),
                         'imagens': [{'descricao': 'a door'}, {'descricao': 'a room'}]}
                        for _ in range(8)]}
-    with pytest.raises(ValueError, match="palavras: 264"):
-        pipeline._normalizar_roteiro(curto, 'ep01')
+    assert pipeline._normalizar_roteiro(curto, 'ep01')['avulso'] is True
 
 
 def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):

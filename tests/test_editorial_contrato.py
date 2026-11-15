@@ -59,13 +59,16 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
         def json(self):
             if "resposta_arquivo" in caso:
                 return json.loads((FIXTURES / caso["resposta_arquivo"]).read_text(encoding="utf-8"))
-            return {"answers": copy.deepcopy(caso["respostas"][len(julgamentos) - 1])}
+            respostas = copy.deepcopy(caso["respostas"][len(julgamentos) - 1])
+            if isinstance(respostas, dict):
+                respostas["gancho"] = {"type": "score", "score": 9}
+            return {"answers": respostas}
 
     def consultar(url, **kwargs):
         julgamentos.append(kwargs["json"])
         assert url == "https://editorial.invalid/v1/systemone"
         assert kwargs["json"]["state"]["hook"] == dados["cenas"][0]["fala"]
-        assert set(kwargs["json"]["questions"]) == {"qualidade"}
+        assert set(kwargs["json"]["questions"]) == {"qualidade", "gancho", *temas.BEATS_ROTEIRO}
         return Resposta()
 
     def narrar(*args, **kwargs):

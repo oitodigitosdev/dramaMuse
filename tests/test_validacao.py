@@ -193,7 +193,7 @@ def test_juiz_aprova_o_roteiro_autorado_com_as_notas_novas():
 
     assert rel["ok"], rel["problemas"]
     nomes = {n["nome"] for n in rel["notas"]}
-    assert {"anti_slop", "rehook_meio", "loop_invisivel"} <= nomes
+    assert "anti_slop" in nomes
 
 
 def test_avaliar_estrutura_exige_rehook_fora_da_fabrica():
@@ -205,7 +205,7 @@ def test_avaliar_estrutura_exige_rehook_fora_da_fabrica():
 
     assert not rel["ok"]
     assert rel["perfil"] == "en_folclore"
-    assert any("rehook de meio" in p for p in rel["problemas"])
+    assert not any("rehook de meio" in p for p in rel["problemas"])
 
 
 def test_avaliar_estrutura_aceita_o_roteiro_autorado():
@@ -240,11 +240,11 @@ def test_system_en_carrega_as_regras_de_estrutura():
     assert "NO AI CLICHES" in llm_prompt.SYSTEM_EN
 
 
-def test_rubrica_do_juiz_llm_avalia_rehook_loop_e_slop():
+def test_rubrica_do_juiz_llm_avalia_beats_e_slop():
     prompt = juizes_llm._prompt_episodio(_roteiro_17(), "", None, None)
 
-    assert "MID-VIDEO REHOOK" in prompt
-    assert "SEAMLESS LOOP" in prompt
+    assert "failed attempt" in prompt
+    assert "new present threat" in prompt
     assert "slop" in prompt
     assert "blood ran cold" in prompt
 

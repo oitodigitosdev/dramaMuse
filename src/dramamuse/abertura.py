@@ -4,18 +4,10 @@ from __future__ import annotations
 import re
 
 REGRAS_GANCHO = (
-    "- First sentence (up to the first . ? ! or em dash): at most 10 words, "
-    "about 2 seconds of speech.\n"
-    "- Cold open at the most intense moment: an impossible claim, a forbidden "
-    "rule or a transgression in the first person; never scenery, weather, time, "
-    "place or a frame.\n"
-    "- No title, intro or frame (\"diary entry\", \"tape\", \"recording\", "
-    "\"this is\") in the first two sentences.\n"
-    "- The second sentence escalates with a concrete strange proof happening "
-    "now: what the narrator sees, hears or feels in the moment, not backstory "
-    "and not geography; name the place or region only after ~8 seconds.\n"
-    "- Frame 0: close-up of the most intense object or threat.\n"
-    "- On-screen text at frame 0: at most 6 words."
+    "- Open with a self-contained compelling rule or uncanny event.\n"
+    "- Establish a named protagonist and what is at stake.\n"
+    "- Show the threat through sensory action and escalate the danger.\n"
+    "- The frame 0 text supports the hook without revealing the twist."
 )
 
 MAX_PALAVRAS_FRASE = 10  # ~2 s de fala
@@ -52,9 +44,6 @@ def _problemas_da_cena(numero: int, fala: str, titulo: list[str]) -> list[str]:
     palavras = frase.split()
     onde = f"cena {numero}: 1a frase"
     problemas: list[str] = []
-    if len(palavras) > MAX_PALAVRAS_FRASE:
-        problemas.append(
-            f"{onde} com {len(palavras)} palavras (max {MAX_PALAVRAS_FRASE}): {frase!r}")
     prefixo = _PREFIXOS_CENARIO.match(frase)
     if prefixo:
         problemas.append(
@@ -87,8 +76,4 @@ def checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> list[str
             problemas.append(
                 "gancho_tela ausente: falta o texto na tela "
                 f"(max {MAX_PALAVRAS_GANCHO_TELA} palavras)")
-    elif len(texto.split()) > MAX_PALAVRAS_GANCHO_TELA:
-        problemas.append(
-            f"gancho_tela com {len(texto.split())} palavras "
-            f"(max {MAX_PALAVRAS_GANCHO_TELA}): {texto!r}")
     return problemas

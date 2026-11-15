@@ -482,11 +482,10 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, tempora
 
     assert len(eventos["llm"]) == 2
     pedido = eventos["llm"][1][-1]["content"]
-    assert "cena 2: 1a frase com 11 palavras (max 10)" in pedido
-    assert "outside Ouro Preto" in pedido
+    assert "gancho_tela ausente" in pedido
     assert "gancho_tela ausente" in pedido
     assert "HOOK RULES (first 5 seconds):" in pedido
-    assert "On-screen text at frame 0: at most 6 words." in pedido
+    assert "self-contained compelling rule" in pedido
     assert "complete JSON only" in pedido
     assert eventos["ordem"][:4] == ["llm", "llm", "jev", "tts"]
     assert len(eventos["jev"]) == 1
@@ -508,12 +507,12 @@ def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
         pipeline.rodar_tema("the graves", str(tmp_path / "out"))
 
     assert isinstance(exc.value, rec.Permanente)
-    assert "cena 2: 1a frase com 11 palavras" in str(exc.value)
+    assert "gancho_tela ausente" in str(exc.value)
     assert len(eventos["llm"]) == 3
     assert (eventos["jev"], eventos["tts"], eventos["img"]) == ([], [], [])
     saida = capsys.readouterr().out
     assert "ROTEIRO correcao 1/2" in saida
-    assert "cena 2: 1a frase com 11 palavras" in saida
+    assert "gancho_tela ausente" in saida
 
 
 def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(monkeypatch, tmp_path, temporada_en):

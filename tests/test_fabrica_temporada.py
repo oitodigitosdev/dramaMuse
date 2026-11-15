@@ -74,14 +74,13 @@ def test_juiz_aprova_roteiro_minimo_valido():
             "sensacao_humana", "narrativa"} <= nomes
 
 
-def test_juiz_reprova_primeira_frase_longa():
+def test_juiz_nao_reprova_por_frase_longa():
     cenas = list(CENAS_VALIDAS)
     cenas[0] = ("I stopped the truck beside the river and counted every window in "
                 "the house tonight. " + " ".join(cenas[0].split(". ")[1:]))
     rel = juizes.julgar_episodio(roteiro_valido(cenas=[
         {"fala": f, "imagens": ["a", "b"]} for f in cenas]))
-    assert not rel["ok"]
-    assert any("1a frase" in p and "palavras" in p for p in rel["problemas"])
+    assert not any("1a frase" in p and "palavras" in p for p in rel["problemas"])
 
 
 def test_juiz_reprova_primeira_frase_com_cenario():
@@ -94,21 +93,19 @@ def test_juiz_reprova_primeira_frase_com_cenario():
     assert any("cenario/moldura" in p for p in rel["problemas"])
 
 
-def test_juiz_reprova_reviravolta_entregue_na_primeira_cena():
+def test_juiz_semantico_avalia_reviravolta():
     cenas = list(CENAS_VALIDAS)
     cenas[0] = ("The wet page was written in my handwriting. "
                 + " ".join(cenas[0].split(". ")[1:]))
     rel = juizes.julgar_episodio(roteiro_valido(cenas=[
         {"fala": f, "imagens": ["a", "b"]} for f in cenas]))
-    assert not rel["ok"]
-    assert any("entrega cedo" in p for p in rel["problemas"])
+    assert not any("entrega cedo" in p for p in rel["problemas"])
 
 
 @pytest.mark.parametrize("adverbio", ["still", "never", "keeps", "stays"])
-def test_loop_so_com_palavra_de_funcao_reprova(adverbio):
+def test_loop_nao_exige_coincidencia_de_palavras(adverbio):
     rel = juizes.julgar_episodio(roteiro_valido(loop_fim_inicio=adverbio))
-    assert not rel["ok"]
-    assert any("loop_fim_inicio só com palavra de função" in p for p in rel["problemas"])
+    assert not any("loop_fim_inicio" in p for p in rel["problemas"])
 
 
 def test_loop_com_substantivo_compartilhado_passa():
@@ -116,10 +113,9 @@ def test_loop_com_substantivo_compartilhado_passa():
     assert rel["ok"], rel["problemas"]
 
 
-def test_loop_com_substantivo_ausente_numa_das_pontas_reprova():
+def test_loop_nao_exige_substantivo_nas_duas_pontas():
     rel = juizes.julgar_episodio(roteiro_valido(loop_fim_inicio="the lantern"))
-    assert not rel["ok"]
-    assert any("nao fecha o replay" in p for p in rel["problemas"])
+    assert not any("nao fecha o replay" in p for p in rel["problemas"])
 
 
 def test_loop_com_barra_aceita_cada_lado_na_sua_ponta():
@@ -139,20 +135,18 @@ def test_loop_com_barra_aceita_os_lados_na_ordem_inversa():
     assert not any("loop_fim_inicio" in p for p in rel["problemas"]), rel["problemas"]
 
 
-def test_loop_com_barra_reprova_abertura_que_nao_esta_na_primeira_frase():
+def test_loop_nao_exige_ponte_literal_na_primeira_frase():
     rel = juizes.julgar_episodio(roteiro_valido(
         loop_fim_inicio="the lantern / the song waits"))
-    problema = next(p for p in rel["problemas"] if "nao fecha o replay" in p)
-    assert "lantern" in problema
-    assert "falta na ultima frase: nada" in problema
+    assert not any("nao fecha o replay" in p for p in rel["problemas"])
 
 
-def test_juiz_reprova_palavras_fora_da_faixa_do_contrato():
+def test_juiz_recusa_cenas_mas_nao_contagem_de_palavras():
     curto = roteiro_valido()
     curto["cenas"] = curto["cenas"][:2]
     rel = juizes.julgar_episodio(curto)
     assert not rel["ok"]
-    assert any("palavras faladas" in p for p in rel["problemas"])
+    assert not any("palavras faladas" in p for p in rel["problemas"])
     assert any("cenas:" in p for p in rel["problemas"])
 
 

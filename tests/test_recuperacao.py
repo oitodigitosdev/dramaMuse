@@ -384,8 +384,7 @@ def test_retomada_en_recusa_roteiro_fora_do_contrato(monkeypatch):
     with pytest.raises(ValueError) as exc:
         pipeline._normalizar_roteiro(fora, "s01e21")
     assert str(exc.value) == (
-        "roteiro fora do contrato: cenas: 5 (esperado 6 a 8); "
-        "palavras: 100 (esperado 270 a 290)")
+        "roteiro fora do contrato: cenas: 5 (esperado 6 a 8)")
 
 
 def test_retomada_pt_continua_no_contrato_de_40s(monkeypatch):

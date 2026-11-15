@@ -160,17 +160,15 @@ def test_en_nao_estima_duracao_ate_medir_a_voz_nova():
     assert PT_40S.checar_duracao_estimada(120) is None
 
 
-def test_aprovado_de_180_palavras_nao_cabe():
+def test_aprovado_de_180_palavras_nao_falha_por_tamanho():
     a = roteiro_aprovado(_md(E13_APROVADO), "s01e13")
-    with pytest.raises(Recusa, match=r"nao cabe.*palavras: 180.*Nao reescrevo"):
-        checar_aprovado_cabe(a, EN_FOLCLORE, "s01e13")
+    checar_aprovado_cabe(a, EN_FOLCLORE, "s01e13")
 
 
-def test_enxuta_de_245_palavras_nao_cabe_na_regra_vigente():
+def test_aprovado_de_245_palavras_nao_falha_por_tamanho():
     a = roteiro_aprovado(_md(E13_ENXUTA), "s01e13")
     assert a.palavras == 245
-    with pytest.raises(Recusa, match=r"palavras: 245"):
-        checar_aprovado_cabe(a, EN_FOLCLORE, "s01e13")
+    checar_aprovado_cabe(a, EN_FOLCLORE, "s01e13")
 
 
 def _md_gates(falas):
@@ -215,25 +213,21 @@ def test_aprovado_longo_de_251_palavras_com_8_cenas_cabe(tmp_path, monkeypatch):
     falas = [" ".join(["river"] * n) for n in (31, 31, 31, 31, 31, 31, 32, 33)]
     a = roteiro_aprovado(_md(falas), "s01e21")
     assert a.palavras == 251 and len(a.falas) == 8
-    with pytest.raises(Recusa, match=r"palavras: 251"):
-        checar_aprovado_cabe(a, EN_FOLCLORE, "s01e21")
+    checar_aprovado_cabe(a, EN_FOLCLORE, "s01e21")
     assert EN_FOLCLORE.checar_duracao_estimada(a.palavras) is None
-    with pytest.raises(Recusa, match="nao cabe"):
-        preparar_geracao(str(_temporada(tmp_path, _md(falas))))
+    preparar_geracao(str(_temporada(tmp_path, _md(falas))))
 
 
-def test_preparar_geracao_recusa_cedo_o_aprovado_que_nao_cabe(tmp_path, monkeypatch):
+def test_preparar_geracao_aceita_aprovado_fora_da_faixa(tmp_path, monkeypatch):
     """O seletor do job (DRAMAMUSE_EN_DRY=1 inclusive) ja para aqui: sem LLM nem TTS."""
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     pasta = _temporada(tmp_path, _md(E13_APROVADO))
-    with pytest.raises(Recusa, match="s01e13: roteiro aprovado nao cabe"):
-        preparar_geracao(str(pasta))
+    preparar_geracao(str(pasta))
 
 
-def test_preparar_geracao_recusa_245_palavras_sem_reescrever(tmp_path, monkeypatch):
+def test_preparar_geracao_aceita_245_palavras_sem_reescrever(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    with pytest.raises(Recusa, match=r"palavras: 245"):
-        preparar_geracao(str(_temporada(tmp_path, _md(E13_ENXUTA))))
+    preparar_geracao(str(_temporada(tmp_path, _md(E13_ENXUTA))))
 
 
 # --- pipeline ---------------------------------------------------------------
@@ -342,7 +336,7 @@ class _Gastos:
 def test_aprovado_que_nao_cabe_para_antes_de_llm_jev_tts_e_imagem(tmp_path, monkeypatch):
     """Caso de 2026-10-05: o aprovado de 180 palavras nao gasta nada e nao e reescrito."""
     g = _Gastos(monkeypatch, respostas=[_roteiro_llm([_fala_llm(i, 35) for i in range(7)])])
-    pasta = _temporada(tmp_path, _md(E13_APROVADO))
+    pasta = _temporada(tmp_path, _md(E13_APROVADO[:5]))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     temas = tmp_path / "temas.txt"
     temas.write_text("nao usar\n", encoding="utf-8")
@@ -354,7 +348,7 @@ def test_aprovado_que_nao_cabe_para_antes_de_llm_jev_tts_e_imagem(tmp_path, monk
 
 def test_aprovado_que_nao_cabe_tambem_para_no_dry_run(tmp_path, monkeypatch):
     g = _Gastos(monkeypatch)
-    pasta = _temporada(tmp_path, _md(E13_APROVADO))
+    pasta = _temporada(tmp_path, _md(E13_APROVADO[:5]))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "1")
     with pytest.raises(Recusa, match="roteiro aprovado nao cabe"):
@@ -449,7 +443,7 @@ def test_sem_aprovado_roteiro_fora_do_contrato_para_antes_do_jev_e_do_tts(
 def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, capsys):
     from dramamuse import cli
     g = _Gastos(monkeypatch)
-    pasta = _temporada(tmp_path, _md(E13_APROVADO))
+    pasta = _temporada(tmp_path, _md(E13_APROVADO[:5]))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     monkeypatch.setattr("sys.argv", ["dramamuse", "--temas", "nao-usar.txt",
                                      "--out", str(tmp_path / "out"), "--limite", "1"])

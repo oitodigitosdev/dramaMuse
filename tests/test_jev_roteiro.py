@@ -140,7 +140,7 @@ def test_passa_na_terceira_tentativa(monkeypatch, tmp_path, tentativa):
     assert len(pedidos) == 3
     assert [round(mapear_nota_0_a_10(_resposta(s))[0], 2) for s in (0, 4, 9)][2] == 10.0
     assert tts_calls and imagens
-    assert "unpublishable" in pedidos[1][-1]["content"]
+    assert "incoherent story" in pedidos[1][-1]["content"]
     assert "average" in pedidos[2][-1]["content"]
     assert "minimo 8" in pedidos[1][-1]["content"]
     pasta = tmp_path / "tema"
@@ -566,9 +566,10 @@ def test_julgar_roteiro_dry_run_nao_chama_rede(monkeypatch):
 
 
 def test_perguntas_qualidade_sao_batch_em_ingles():
+    from dramamuse import temas
     from dramamuse.temas import _perguntas_qualidade_roteiro, CRITERIOS_QUALIDADE_ROTEIRO
     qs = _perguntas_qualidade_roteiro()
-    assert set(qs) == {"qualidade"}
+    assert set(qs) == {"qualidade", "gancho", *temas.BEATS_ROTEIRO}
     assert qs["qualidade"]["criteria"] == CRITERIOS_QUALIDADE_ROTEIRO
     assert "Rate this ready horror" in qs["qualidade"]["instructions"]
     # criteria stay concrete English (no Portuguese markers from the old list)
