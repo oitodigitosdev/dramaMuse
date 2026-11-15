@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from dramamuse import capa, pipeline, render, tts, tts_gemini
+from dramamuse.contrato import EN_FOLCLORE
 from dramamuse.verificar import verificar
 
 
@@ -20,8 +21,9 @@ def _queimar_falso(video_in, capa_jpg, video_out):
 
 def _checar_tomadas(tomadas):
     """Invariantes do contrato en_folclore (as mesmas checagens do --verificar)."""
-    assert 12 <= len(tomadas) <= 22, len(tomadas)
     durs = [t["duracao_s"] for t in tomadas]
+    minimo, maximo = EN_FOLCLORE.limites_tomadas(sum(durs))
+    assert minimo <= len(tomadas) <= maximo, len(tomadas)
     assert min(durs) >= 1.8 and max(durs) <= 6.0, (min(durs), max(durs))
     assert sum(durs) / len(durs) <= 4.5
     movs = [t["movimento"] for t in tomadas]
@@ -112,9 +114,6 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
         # Dry-run nao tem registro dos juizes cegos nem o gancho no frame 0:
         # as duas travas novas medem e reprovam, como esperado fora de producao.
         "recibo_jev", "modo_episodio", "titulo_fora_do_frame0",
-        # A narracao de placeholder do dry-run nao alcanca o piso de 90s do v2.4;
-        # reprovar duracao aqui e o esperado, nao evidencia de episodio publicavel.
-        "duracao",
     }
     assert set(falhas) <= permitidas, falhas
     assert manifesto["provedor_tts"] == "dry"

@@ -9,13 +9,14 @@ import sys
 import pytest
 from PIL import Image
 
-from dramamuse import minimax, subs
+from dramamuse import minimax, subs, temas
+from dramamuse.contrato import EN_FOLCLORE
 from dramamuse.verificar import _checar_titulo_fora_do_frame0, verificar
 
 pytestmark = [pytest.mark.slow, pytest.mark.timeout(900)]  # render real
 
 CENAS = 6
-# Id do episodio EN de fixture: com id, o `--verificar` exige o registro dos juizes.
+# Id do episodio EN sintetico.
 ID_EN = "s01e02"
 CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttps://incompetech.com/\nhttps://creativecommons.org/licenses/by/4.0/"
 
@@ -25,12 +26,7 @@ MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
 
 @pytest.fixture(scope="module", autouse=True)
 def cerebro_dos_juizes(tmp_path_factory):
-    """Cerebro minimo com o registro aprovado do episodio EN desta fixture.
-
-    O `--verificar` recusa episodio EN identificavel sem o registro dos tres
-    juizes cegos, que mora no segundo cerebro (`RV_CEREBRO`). Apontar para um
-    cerebro montado aqui mantem o teste offline e longe do clone da maquina.
-    """
+    """Isola o cerebro da maquina durante a verificacao offline."""
     s01 = (tmp_path_factory.mktemp("cerebro") / "projetos" / "canais"
            / "arquivo-sombrio" / "s01")
     (s01 / "juizes").mkdir(parents=True)
@@ -66,8 +62,10 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
                                + " ".join(["palavra"] * (palavras - 3)) + ".")
     roteiro = {"titulo": "t", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas],
                "metadados": {"titulo_post": "O porteiro abriu a caixa (voce abriria?)"}}
-    if tomadas:  # episodio EN identificavel: a trava dos juizes consulta o id
+    if tomadas:
         roteiro["id"] = ID_EN
+        roteiro["jev"] = {"nota": 9.0, "corte": 8.0, "aprovado": True,
+                          "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
         json.dump(roteiro, f)
     frases = []
@@ -231,12 +229,12 @@ def test_episodio_antigo_sem_perfil_usa_o_perfil_ativo(copia_boa, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     rel = verificar(copia_boa)
     assert rel["perfil"] == "en_folclore"
-    assert "duracao: 40.0s (esperado 90 a 120s)" in rel["motivos"]
+    assert not any(c["nome"] == "duracao" and not c["ok"] for c in rel["checagens"])
 
 
 @pytest.fixture(scope="module")
 def episodio_en(tmp_path_factory):
-    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=92.0, cenas=8, palavras=29,
+    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=92.0, cenas=8, palavras=35,
                      tomadas=21, imagens=14)
 
 
@@ -265,10 +263,10 @@ def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
         "primeira_fala: nao medido; sem fala-01 nem narracao.mp3 (esperado ate 0.35s)"]
 
 
-def test_episodio_en_de_58s_reprova(tmp_path):
-    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=8, palavras=29,
+def test_episodio_en_de_58s_aprovado(tmp_path):
+    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=8, palavras=35,
                               tomadas=21, imagens=14))
-    assert rel["motivos"] == ["duracao: 58.0s (esperado 90 a 120s)"]
+    assert rel["motivos"] == []
 
 
 def test_11_imagens_distintas_reprova_mesmo_com_14_arquivos(copia_en):
@@ -289,7 +287,7 @@ def test_mesma_imagem_com_mesmo_movimento_reprova(copia_en):
 
 def test_46_tomadas_reprova(copia_en):
     _manifesto(copia_en, tomadas=_tomadas(46, 14, 92.0))
-    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 20 a 44)"]
+    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 12 a 37)"]
 
 
 def test_tomada_de_7s_reprova(copia_en):
