@@ -203,3 +203,59 @@ def test_retomada_preserva_custo_e_nao_amplia_teto(tmp_path, monkeypatch):
     assert contas[1]['estimado_usd'] == pytest.approx(0.00169)
     assert contas[1]['maior_custo_usd'] == pytest.approx(0.00169)
     assert contas[1]['teto_usd'] == 0.025
+
+
+@pytest.mark.parametrize("alteracao, esperadas", [("nenhuma", {16}), ("corrompida", {1, 16}),
+                                              ("alterada", {1, 16}),
+                                              ("prompt", set(range(1, 17)))])
+def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alteracao, esperadas):
+    import os
+    import pytest
+    from PIL import Image
+    from dramamuse import minimax, recuperacao
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setattr('dramamuse.juizo_roteiro.aprovacao_avulso', lambda *a: (True, 'ok'))
+    monkeypatch.setattr('dramamuse.temas.julgar_roteiro', lambda *a, **k: (9, 'ok'))
+    monkeypatch.setattr('dramamuse.musica.escolher', lambda *a, **k: None)
+    monkeypatch.setattr('dramamuse.musica.classificar_humor', lambda *a, **k: '')
+    original = recuperacao.executar
+    def executar(pasta, etapa, produzir):
+        if etapa == 'tts':
+            return {'audio': 'narracao.mp3', 'durs': [10] * 8, 'marcas': [], 'sentencas': []}
+        if etapa == 'legendas':
+            raise RuntimeError('fim do teste')
+        return original(pasta, etapa, produzir)
+    monkeypatch.setattr(recuperacao, 'executar', executar)
+    chamadas = []
+    primeira = [True]
+    def gerar(prompt, destino, **kw):
+        chamadas.append((os.path.basename(destino), kw['custo']['real_usd']))
+        if os.path.basename(destino) == 'imagem-16.png' and primeira[0]:
+            raise RuntimeError('falha simulada')
+        Image.new('RGB', (2, 2)).save(destino)
+        kw['custo']['real_usd'] += 0.001
+        return 'runware'
+    monkeypatch.setattr(minimax, 'gerar_imagem', gerar)
+    roteiro = {'id': 'ep01', 'avulso': True, 'titulo': 'Teste',
+               'cenas': [{'fala': ' '.join(['word'] * 35),
+                          'imagens': [{'descricao': f'cena {i} imagem {j}'} for j in range(2)]}
+                         for i in range(8)]}
+    with pytest.raises(RuntimeError, match='falha simulada'):
+        pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
+    chamadas.clear()
+    if alteracao == 'corrompida':
+        (tmp_path / 'ep01' / 'imagem-01.png').write_bytes(b'invalida')
+    elif alteracao == 'alterada':
+        Image.new('RGB', (2, 2), 'red').save(tmp_path / 'ep01' / 'imagem-01.png')
+    elif alteracao == 'prompt':
+        roteiro['cenas'][0]['imagens'][0]['descricao'] = 'outra cena'
+    primeira[0] = False
+    if alteracao == 'prompt':
+        with pytest.raises(RuntimeError, match='recibo Jev ausente, invalido ou obsoleto'):
+            pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
+        assert not chamadas
+        return
+    with pytest.raises(RuntimeError, match='fim do teste'):
+        pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
+    assert {int(nome[7:9]) for nome, _ in chamadas} == esperadas
+    assert min(custo for _, custo in chamadas) == pytest.approx(.015)
