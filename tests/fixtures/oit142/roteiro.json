@@ -1,0 +1,156 @@
+{
+  "id": "ep01",
+  "titulo": "The Knocks Beneath",
+  "criatura": "pontianak and shapeshifter",
+  "local": "Malaysian kampong",
+  "reviravolta": "Dalva warns Amin to stay silent; a shapeshifter has taken his daughter’s place, while she is hidden under the cradle blanket.",
+  "rehook": "A tiny hand under the cradle blanket knocks back.",
+  "loop_fim_inicio": "a dead woman knocking beneath floorboards",
+  "loop_bridge": "The dead woman’s hand at the new floorboards carries the threat and warning back to the opening knock.",
+  "paleta": "dark woodcut, black and off-white with a red accent",
+  "gancho_tela": {
+    "texto": "A dead woman knocks beneath floorboards"
+  },
+  "cenas": [
+    {
+      "fala": "A dead woman knocks beneath floorboards to save a child. Stay silent. Amin must not answer her, or something will take his baby.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, her pale hand knocking beneath a stilt-house floor",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, her pale hand knocking beneath a stilt-house floor"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin holding a baby beside a wooden cradle",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin holding a baby beside a wooden cradle"
+        }
+      ]
+    },
+    {
+      "fala": "His mother warned him: three knocks before dawn. Stay silent until sunrise. The first knock rattles his daughter's cradle; a pale finger presses through the floorboards.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; a pale finger through floorboards beside a cradle",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; a pale finger through floorboards beside a cradle"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin listening with his hand over his mouth beside the cradle",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin listening with his hand over his mouth beside the cradle"
+        }
+      ]
+    },
+    {
+      "fala": "Amin lifts his daughter and peers outside. Dalva stands among banana trees in her white burial dress. His mother called her a pontianak, a woman returned from the grave.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, standing among banana trees",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, standing among banana trees"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin holding his daughter at the open window",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin holding his daughter at the open window"
+        }
+      ]
+    },
+    {
+      "fala": "Dalva slips beneath the house. The second knock sounds beneath the cradle. The child in Amin's arms freezes. A tiny hand under the cradle blanket knocks back. Amin clamps his hand over his mouth.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, slipping beneath the stilt house",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, slipping beneath the stilt house"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; wooden cradle rocking as Amin holds an unnaturally still child",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; wooden cradle rocking as Amin holds an unnaturally still child"
+        }
+      ]
+    },
+    {
+      "fala": "He wedges a knife between the floorboards. Dalva pulls it through. Amin backs toward the ladder as the cradle rocks.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin wedges a knife between floorboards",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin wedges a knife between floorboards"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, pulling a knife down through the floorboards",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, pulling a knife down through the floorboards"
+        }
+      ]
+    },
+    {
+      "fala": "At the ladder, Dalva rises from the mist and presses a finger to her lips. The child in Amin's arms whispers in his own voice, begging him to answer. From the cradle comes a thin, muffled cry.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, finger to lips at the foot of a ladder",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, finger to lips at the foot of a ladder"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin holding a whispering child by the ladder, cradle behind",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin holding a whispering child by the ladder, cradle behind"
+        }
+      ]
+    },
+    {
+      "fala": "The third knock sounds. The child in his arms twists, its feet pointing upward, and squeezes his throat. Dalva tears the creature away; his real daughter cries under the cradle blanket. A shapeshifter had hidden her there and taken her place; Dalva warned him not to answer it.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, pulling a twisted creature from Amin",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, pulling a twisted creature from Amin"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; real baby crying beneath a blanket in the wooden cradle",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; real baby crying beneath a blanket in the wooden cradle"
+        }
+      ]
+    },
+    {
+      "fala": "Amin snatches his daughter and runs as dawn breaks. Behind him, Dalva keeps the creature beneath the house. That night, in their new room, the floorboards tremble again. A dead woman's hand rises through the crack.",
+      "imagens": [
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin carries his daughter away through dawn mist",
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Amin carries his daughter away through dawn mist"
+        },
+        {
+          "prompt": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, pale hand rising through a floorboard crack in a new room",
+          "personagens": [
+            "dalva"
+          ],
+          "descricao": "Dark woodcut engraving, black and off-white with red accent; Malaysian kampong at night, stilt houses, banana trees, mist and moonlight; Dalva the pontianak, pale hollow face, vacant stare with one red eye, long black hair covering half her face, white burial dress, faint wrong smile, pale hand rising through a floorboard crack in a new room"
+        }
+      ]
+    }
+  ],
+  "imagens_por_cena": 2,
+  "aprovado_jarvis": false,
+  "avulso": true,
+  "pasta_avulsos": "/projetos/hermes-work/segundo-cerebro/projetos/canais/arquivo-sombrio/avulsos",
+  "narracao": "A dead woman knocks beneath floorboards to save a child. Stay silent. Amin must not answer her, or something will take his baby. His mother warned him: three knocks before dawn. Stay silent until sunrise. The first knock rattles his daughter's cradle; a pale finger presses through the floorboards. Amin lifts his daughter and peers outside. Dalva stands among banana trees in her white burial dress. His mother called her a pontianak, a woman returned from the grave. Dalva slips beneath the house. The second knock sounds beneath the cradle. The child in Amin's arms freezes. A tiny hand under the cradle blanket knocks back. Amin clamps his hand over his mouth. He wedges a knife between the floorboards. Dalva pulls it through. Amin backs toward the ladder as the cradle rocks. At the ladder, Dalva rises from the mist and presses a finger to her lips. The child in Amin's arms whispers in his own voice, begging him to answer. From the cradle comes a thin, muffled cry. The third knock sounds. The child in his arms twists, its feet pointing upward, and squeezes his throat. Dalva tears the creature away; his real daughter cries under the cradle blanket. A shapeshifter had hidden her there and taken her place; Dalva warned him not to answer it. Amin snatches his daughter and runs as dawn breaks. Behind him, Dalva keeps the creature beneath the house. That night, in their new room, the floorboards tremble again. A dead woman's hand rises through the crack.",
+  "metadados": {
+    "titulo_post": "The Knocks Beneath",
+    "descricao": "The Knocks Beneath",
+    "hashtags": [
+      "#terror",
+      "#misterio",
+      "#shorts"
+    ],
+    "comentario_fixado": "Voce teria coragem?"
+  }
+}
