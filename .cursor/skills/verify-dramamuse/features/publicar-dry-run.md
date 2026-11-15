@@ -37,6 +37,6 @@ Preconditions:
 
 - `dramamuse --dry-run --publicar --episodio <pasta>` still publishes: dry-run does not suppress the publish branch, and the only thing that stops it is a missing Buffer token (measured 2026-11-01). Publish is a separate command from generation. The harness never adds `--publicar`.
 - `--rascunho` is a real Buffer write; converting it later needs an explicit `--agendar` and only edits the existing post IDs. `--video-url` is not a safe alias: it is refused.
-- The app refuses to post without `verificacao.json` whose `ok` is true and whose `short_sha256` matches the current `short.mp4`, and without `DRAMAMUSE_PERFIL` matching that profile. Seeing those gates in `would_require_before_any_post` is not the same as having posted.
+- The app requires a schema-2 `verificacao.json` with `ok: true`, `state: approved`, matching active attempt, inventory, effective contract and verifier policy, and an intact sibling `.bundles` snapshot. The `short_sha256` must match the current `short.mp4`, and `DRAMAMUSE_PERFIL` must match that profile. Seeing those gates in `would_require_before_any_post` is not the same as having posted.
 - A second post of the same sha is deduped from the `publicacao.json` journal by the real publisher; an uncertain or pending journal blocks the next attempt until reconciliation. The dry-run must not create that file, or the next real run would trust a harness artifact.
 - Do not point `--pasta` at a production `out/<slug>`. The hash walk reads every file in the folder.

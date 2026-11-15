@@ -5,7 +5,8 @@ This directory is the maintained source for verifying the operator-facing behavi
 ## Baseline preconditions
 
 - Work in a git checkout of `marcoscoelhov/dramaMuse` that is not `/projetos/dramaMuse-prod`, `/projetos/dramaMuse-dados`, or `/projetos/dramaMuse`.
-- Run `control-dramamuse launch` once so `.venv/bin/dramamuse` exists.
+- Use an isolated checkout and its own venv. The harness exits 2 when `.venv` resolves outside that checkout, including a symlink into `/projetos/dramaMuse-prod.releases`. Leave that link untouched. Run `control-dramamuse launch` once when the environment is missing.
+- For direct CLI recipes, use an empty scratch cwd, a checkout without `.env`, a clean environment and `unshare -n`. Explicitly set `DRAMAMUSE_TEMPORADA=<synthetic-season>` inside `env -i` for every season-aware command; do not inherit or fall back to a real brain path.
 - Run `control-dramamuse doctor` and require `ok`, `importable`, `ffprobe`, `ffmpeg`, and `network: false`.
 - Put `control-dramamuse` on the command line as `.cursor/skills/verify-dramamuse/control-dramamuse` from the repo root.
 - Give every season drive its own `--run-id`. Scratch lives only at `/tmp/dramamuse-verify-<run-id>`.
@@ -26,7 +27,7 @@ This directory is the maintained source for verifying the operator-facing behavi
 - Season proof includes `selector` (the app's JSON) and `fixture_unchanged`.
 - mp4 proof includes the ffprobe block and, when the episode folder is complete, the `dramamuse --verificar` stdout plus the focused checks `audio_hz`, `faststart`, `codecs`, and `trilha`.
 - Publish proof includes `files_changed: false`, the `would_skip` list, and `schedule.all_1800_brt`/`schedule.same_instant` true. A dry-run that writes `publicacao.json` is a failure.
-- Record the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`, `gerar-roteiros-dry-run`, `amostra-frame0`) on the artifact.
+- Record the feature id (`selecionar-episodio`, `verificar-mp4`, `publicar-dry-run`, `lote-dry-run`, `gerar-roteiros-dry-run`, `amostra-frame0`, `conferir-molde`) on the artifact.
 - Report an unreachable path with the command you ran and the unmet precondition. Do not mark a skipped entry point verified via a different path.
 
 ## Feature entry contract
@@ -48,3 +49,4 @@ Keep implementation essays out of the map. Name only operator paths, flags, requ
 - [Gerar episódio em dry-run](./lote-dry-run.md) covers the offline placeholder episode of the season and why it is not a publishable episode.
 - [Gerar o lote de roteiros da temporada](./gerar-roteiros-dry-run.md) covers `--escrever-temporada --dry-run`: scripts, gate columns, and the arc report, with no model call.
 - [Amostrar o frame 0 com a capa](./amostra-frame0.md) covers `--amostra-frame0`: the one-second clip, the cover, and the extracted frame.
+- [Conferir o molde](./conferir-molde.md) covers `--conferir-molde`: a competitor table is accepted only when each video row links a downloaded-video transcription.
