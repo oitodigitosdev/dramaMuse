@@ -357,17 +357,19 @@ def test_falha_http_libera_a_inferencia_seguinte(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     monkeypatch.delenv("MINIMAX_API_KEY")
     chamadas = {"n": 0}
+    monkeypatch.setattr(time, "sleep", lambda _: None)
 
     def post(url, **kwargs):
         chamadas["n"] += 1
-        if chamadas["n"] <= 2:
+        if chamadas["n"] <= 3:
             return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
         return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
 
     monkeypatch.setattr(requests, "post", post)
     monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
-    with pytest.raises(RuntimeError) as erro:
+    with pytest.raises(minimax.RunwareOcupada) as erro:
         minimax.gerar_imagem("prompt", str(tmp_path / "ruim.png"))
+    assert chamadas["n"] == 3
     assert "concurrentRequestLimitExceeded" in str(erro.value)
     caixa = {}
 
@@ -532,3 +534,26 @@ def test_teto_usa_maior_custo_observado_para_proxima_tentativa(monkeypatch, tmp_
     with pytest.raises(custo.OrcamentoEsgotado, match='teto'):
         minimax.gerar_imagem('p', str(tmp_path / 'b'), model='runware:400@2', custo=conta)
     assert len(pedidos) == 1
+
+
+def test_reserva_do_piloto_espera_e_tenta_mesmo_modelo(monkeypatch, tmp_path):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'fixture')
+    pedidos, esperas = [], []
+    monkeypatch.setattr(time, 'sleep', esperas.append)
+    def post(*args, **kwargs):
+        pedido = kwargs['json'][0]
+        pedidos.append(pedido.copy())
+        if len(pedidos) == 1:
+            return _limite_concorrencia(pedido['taskUUID'])
+        return resposta({'data': [{'imageURL': 'https://fixture.invalid/img', 'cost': 0.00078}]})
+    monkeypatch.setattr(requests, 'post', post)
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: resposta(content=imagem()))
+    conta = {'teto_usd': 0.025, 'real_usd': 0.01716, 'estimado_usd': 0.00169,
+             'imagens': {}, 'maior_custo_usd': 0.00169}
+    assert minimax.gerar_imagem('p', str(tmp_path / 'imagem-16.png'),
+                                model='runware:400@2', custo=conta) == 'runware'
+    assert len(pedidos) == 2
+    assert pedidos[0] == pedidos[1]
+    assert esperas == [5]
+    assert conta['real_usd'] == pytest.approx(0.01794)
+    assert conta['estimado_usd'] == pytest.approx(0.00169)

@@ -98,17 +98,16 @@ E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 13. **A abertura (EN) vale desde o primeiro frame**: 1a frase das duas primeiras cenas com
     até 10 palavras, sem cenário/moldura ("On a", "In the", "I live in", "tape", "recording");
     `gancho_tela` com até 6 palavras; o contexto do roteiro leva as `REGRAS_GANCHO` + o campo
-    `gancho_tela`; o roteiro NOVO do LLM passa por `abertura.checar_abertura`
-    (`exigir_gancho_tela=True`) antes do Jev, com até 2 reescritas (recusa loga
-    `ABERTURA tentativa N recusada`; a 3a para sem TTS/imagem: `abertura reprovada 3x`);
-    o `--verificar` reprova (`abertura`) fora disso, sem exigir o campo.
-14. **O capítulo novo continua o anterior (EN)**: o roteiro novo passa por
-    `seriado.checar_coesao` (tokens da cauda do anterior em `abre_do_anterior`,
-    que a primeira fala cobre; `fio_que_avanca` com ≥3 palavras; tokens da última
-    fala em `gancho_proximo`, que a última frase da última fala cobre; cada
-    cobertura com ≥ `max(2, ceil(0.6 × tokens distintivos do campo))`) antes do
-    Jev, com até 3 falhas (`coesao reprovada 3x`); roteiro aprovado literal e
-    `--dry-run` não passam por esse portão.
+    `gancho_tela`; abertura, coesão, contagem de palavras e Jev compartilham no máximo
+    2 correções da autora. A 3a falha para sem TTS nem imagem. O `--verificar` reprova
+    (`abertura`) fora disso, sem exigir o campo.
+14. **O capítulo novo continua o anterior (EN)**: o pedido pede gancho na primeira frase
+    e o callback de `abre_do_anterior` depois dela. `seriado.checar_coesao` mede os tokens
+    na primeira cena inteira (o corpus já escrito continua válido), `fio_que_avanca` com
+    ≥3 palavras e `gancho_proximo` na última frase. Cada cobertura pede
+    ≥ `max(2, ceil(0.6 × tokens distintivos do campo))`. Roteiro aprovado literal fora
+    da faixa de palavras vigente é recusado, sem reescrita. `--dry-run` não passa por
+    esse portão.
 
 ## Regras e o que as aplica
 
@@ -118,28 +117,29 @@ doc) e atualize esta tabela no mesmo PR.
 
 | Regra | O que aplica |
 |---|---|
-| pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg + tesseract, `unshare --net`) em todo PR; relate o `N passed` medido |
+| pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
+| Reserva Runware não dispara fallback; retomada preserva imagens pagas e custo/teto | `minimax.RunwareOcupada` (3 tentativas, 5s/15s) + recibos SHA-256 e custo em `recuperacao.json`; `tests/test_runware_imagem.py`, `tests/test_recuperacao.py`, `tests/test_avulso_pipeline.py` |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
-| Abertura (EN) de até 10 palavras, sem cenário, `gancho_tela` ≤ 6 (13) | `abertura.checar_abertura` com `exigir_gancho_tela` no pipeline (antes do Jev/TTS, máx. 2 reescritas) e sem exigir no `--verificar` + `tests/test_abertura.py`/`tests/test_canal_en.py` na CI |
+| Abertura (EN) de até 10 palavras, sem cenário, `gancho_tela` ≤ 6, no máximo 2 correções no total com coesão, palavras e Jev (13) | `pipeline._julgar_script` + `abertura.checar_abertura` e sem exigir o campo no `--verificar` + `tests/test_abertura.py`/`tests/test_fluxo_editorial.py` na CI |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |
 | Nome do canal só via `capa.SERIE_PADRAO` ("The Night Road Tapes") | `tests/test_regras_repo.py::test_codigo_nao_usa_nome_antigo_do_canal` na CI |
 | Post nunca sem horário explícito (nada cai na fila do Buffer) | `publicar.montar_input` levanta em `addToQueue` fora de rascunho + `tests/test_publicar.py` (c8b9f1f, #81) |
-| OCR de legenda não reprova por fundo ruidoso; texto ausente continua reprovando | `audiovisual._mascara_legenda` + `tests/test_ocr_mascara.py` (#83) |
-| OCR de legenda tolera confusões típicas do tesseract (`1`↔`i`, edit ≤2 em palavra ≥8); texto ausente continua reprovando | `audiovisual._token_compativel` + `tests/test_ocr_mascara.py::test_ocr_confusable_*` |
+| Duração diária é meta orientativa; história coerente e aprovada não reprova só por tempo | `Contrato.checar_duracao` usado no pipeline e no verificador; `tests/test_contrato.py` e `tests/test_fluxo_editorial.py` cobrem 55–130 s sem bloqueio temporal |
+| OCR removido por decisão explícita do Jarvis; texto e legibilidade nos pixels não são medidos | `audiovisual` registra `NOT_MEASURED`, sem exigir OCR; `verificar` confere arquivos de legenda e agenda do título no ASS; regressões de execução sem Tesseract na CI |
 | Checagem diária olha o cérebro/fixture, nunca a fila viva | `scripts/checar_s01.py --verificacao` + fixture `tests/fixtures/s01-teste` (#78) |
 | NOT_MEASURED é aviso registrado (`obrigatoria=false`), nunca PASS silencioso | `verificar.py` grava o estado por checagem em `verificacao.json` |
 | Prod = commit da main (release nova, sem cópia por cima de HEAD velho) | `scripts/deploy.sh` (clone limpo da main, symlink de release, recusa checkout sujo) + `tests/test_deploy.py` na CI |
 | Tarefa interrompida: antes de continuar, confira branch, PR, prod e saídas | revisão (sem automação); `recuperacao.json` por etapa no pipeline |
 | `manifesto.json` só muda por `dramamuse.manifesto` (`criar` no render, `atualizar` depois) | `tests/test_regras_repo.py::test_so_o_modulo_manifesto_grava_manifesto_json` na CI (OIT-37) |
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
-| Juiz em shadow só registra; nunca regera imagem nem gasta o orçamento do gate | `pipeline` chama o juiz visual com `regenerar=None` + `tests/test_juiz_visual.py` (OIT-39) |
+| Juízes visuais e pesquisa de títulos ficam fora do caminho diário; análise separada não altera o episódio | Pipeline e wrapper versionado não chamam `juiz_visual`, `gate_capa` ou `busca_titulos`; testes dessas ferramentas preservam seu uso separado |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
 | Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
-| Piso 8,5 com 3 juízes de modelos distintos, 0 contradição de cânone, título só no frame 0 e molde com transcrição | `verificar.py` (`aprovacao_juizes`, `titulo_fora_do_frame0`) + `juizo_roteiro.aprovacao_juizes` (lê `juizes-s01.md`/`juizes/<ep>.json`) + `molde.conferir`/`--conferir-molde` + `tests/test_juizes.py`/`tests/test_verificar.py`/`tests/test_molde.py` na CI |
+| Recibo Jev vigente no episódio EN, título só no frame 0 e molde com transcrição. O painel de 3 juízes fica para calibração e não substitui o recibo | `verificar.py` (`recibo_jev`, `modo_episodio`, `titulo_fora_do_frame0`) + `temas.recibo_jev_valido` + `juizo_roteiro.aprovacao_juizes` (calibração) + `molde.conferir` + `tests/test_fluxo_editorial.py`/`tests/test_jev_roteiro.py`/`tests/test_molde.py` na CI |
 | Juízes: `pasta_s01` usa path que existe (`RV_CEREBRO` → `DRAMAMUSE_TEMPORADA` → padrao); path fantasma da VPS não mascara a temporada da lane | `juizo_roteiro.pasta_s01` + `tests/test_juizes.py::test_rv_cerebro_inexistente_cai_na_temporada_montada` |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
 | Remotes permanentes só `main` e `staging`; pin da lane em tag | `tests/test_regras_repo.py::test_agentes_documentam_staging_e_main` na CI |

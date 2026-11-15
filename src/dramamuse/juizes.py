@@ -42,7 +42,7 @@ import statistics
 import unicodedata
 
 from .abertura import checar_abertura
-from .contrato import EN_FOLCLORE
+from .contrato import CONTRATO_V24, EN_FOLCLORE
 from .seriado import (
     _primeira_fala,
     _tokens_distintivos,
@@ -329,11 +329,11 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     `seriado.checar_coesao`. Sem anterior, exige so o gancho proprio.
     `ficha` (entrada do plano) e opcional: quando vem, confere criatura,
     estrutura e local declarados.
-    `ct` e o contrato do perfil (padrao: `contrato.EN_FOLCLORE`, o vigente); o
-    corpus autorado congelado passa o dele, para o tamanho do episodio ter um
-    numero so por rodada em vez de outro copiado aqui.
+    `ct` e o contrato do juiz. O padrao e o historico v2.4, o tamanho da
+    temporada ja escrita. O capitulo diario nao passa por este juiz; ele usa
+    `contrato.EN_FOLCLORE`. O corpus v2.3 passa `CONTRATO_DO_CORPUS`.
     """
-    ct = ct or EN_FOLCLORE
+    ct = ct or CONTRATO_V24
     dados = roteiro if isinstance(roteiro, dict) else {}
     cenas = [c for c in (dados.get("cenas") or []) if isinstance(c, dict)]
     falas = _falas(dados)

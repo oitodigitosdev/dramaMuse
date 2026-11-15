@@ -9,16 +9,21 @@ def test_perfil_pt_continua_o_contrato_de_40s():
         (5, 7), (90, 140), (38.0, 42.0), None)
 
 
-def test_perfil_en_folclore_longo_com_tomadas_e_sem_rate():
-    # v2.4 (05/11/2026): os roteiros aprovados (237-259 palavras) mandam no formato;
-    # a voz medida em 05/11 da 2,30-2,42 palavras/s, entao o episodio sai ~1:45-1:50.
-    assert EN_FOLCLORE.duracao_s == (90.0, 120.0)
-    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (230, 260))
-    assert EN_FOLCLORE.palavras_alvo == 245
-    assert EN_FOLCLORE.palavras_que_cabem() == (218, 276)
-    assert (EN_FOLCLORE.tomadas, EN_FOLCLORE.imagens) == ((20, 44), (12, 16))
+def test_perfil_en_folclore_tem_meta_flexivel_de_duracao():
+    assert EN_FOLCLORE.duracao_s == (61.0, 65.0)
+    assert EN_FOLCLORE.duracao_alvo_s == 63.0
+    assert EN_FOLCLORE.regras.referencia_duracao_s == 60.0
+    assert EN_FOLCLORE.regras.referencia_palavras_por_s == (4.5, 4.8)
+    assert EN_FOLCLORE.palavras_por_s is None
+    assert EN_FOLCLORE.palavras_que_cabem() is None
+    assert EN_FOLCLORE.checar_duracao_estimada(280) is None
+    assert (EN_FOLCLORE.cenas, EN_FOLCLORE.palavras) == ((6, 8), (270, 290))
+    assert EN_FOLCLORE.palavras_alvo == 280
+    assert EN_FOLCLORE.palavras is EN_FOLCLORE.regras.palavras
+    assert (EN_FOLCLORE.tomadas, EN_FOLCLORE.imagens) == ((12, 30), (12, 16))
     assert (EN_FOLCLORE.tomada_s, EN_FOLCLORE.tomada_media_max_s) == ((1.8, 6.0), 4.5)
     assert EN_FOLCLORE.ajuste_ritmo_max_pct == 0
+    assert EN_FOLCLORE.regras.duracao_flexivel is True
     assert EN_FOLCLORE.servicos == ("youtube", "instagram", "tiktok")
 
 
@@ -31,3 +36,20 @@ def test_perfil_ativo_vem_do_ambiente(monkeypatch):
     with pytest.raises(ValueError, match="perfil desconhecido: 'en'"):
         perfil_ativo()
     assert perfil("pt_40s") is PT_40S
+
+
+@pytest.mark.parametrize("duracao", [55.0, 70.0, 104.467, 130.0])
+def test_duracao_en_medida_fora_da_meta_nao_reprova_historia(duracao):
+    c = EN_FOLCLORE.checar_duracao(duracao)
+    assert c.ok
+    assert "orientativa" in c.esperado
+    assert "sem bloqueio" in c.valor
+
+
+@pytest.mark.parametrize("duracao", [0.0, -1.0, float("nan"), float("inf")])
+def test_audio_sem_duracao_valida_continua_reprovado(duracao):
+    assert not EN_FOLCLORE.checar_duracao(duracao).ok
+
+
+def test_meta_flexivel_nao_altera_perfil_pt():
+    assert not PT_40S.checar_duracao(70).ok

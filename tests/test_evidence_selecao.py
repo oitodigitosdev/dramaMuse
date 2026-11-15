@@ -204,7 +204,7 @@ def test_selecao_pass_preparo_recusa_preserva_candidato(harness, monkeypatch, tm
 
 def test_preparo_aprovado_valido(harness, monkeypatch, tmp_path, capsys):
     body = "## Roteiro EN aprovado\n\n" + "".join(
-        f"### Cena {n}\n\n| EN | PT |\n| --- | --- |\n| {'synthetic ' * 29}scene {n}. | Sintético. |\n\n"
+        f"### Cena {n}\n\n| EN | PT |\n| --- | --- |\n| {'synthetic ' * 33}scene {n}. | Sintético. |\n\n"
         for n in range(1, 9)
     )
     code, ev = drive(harness, monkeypatch, tmp_path, capsys,

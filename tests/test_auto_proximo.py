@@ -292,7 +292,7 @@ def test_roteiro_de_outro_episodio_e_recusado(tmp_path, saida):
 
 # --- julgamento, reescrita e escrita ------------------------------------------
 
-def test_falha_e_depois_passa_marca_proximo_e_commita(
+def test_selecao_marca_proximo_e_commita_sem_julgar(
         temporada_vazia, saida, repo_cerebro):
     pasta = temporada_vazia
     chamadas = {"juiz": 0}
@@ -302,29 +302,16 @@ def test_falha_e_depois_passa_marca_proximo_e_commita(
         return resposta_juiz(3 if chamadas["juiz"] == 1 else 8)
 
     modelo = Modelo(juiz=juiz)
+    antes = (temporada_vazia / "s01e17.md").read_bytes()
     rel = auto_proximo.rodar(str(pasta), out=str(saida), completar=modelo)
 
-    assert rel["ok"] is True
+    assert rel["ok"] is True and rel["motivo"] is None
     assert rel["id"] == "s01e17"
-    assert rel["regens"] == 1
-    assert rel["commit"]["commitado"] is True
-    assert any("REESCRITA_GUIADA" in p for p in modelo.prompts)
-
-    texto = (temporada_vazia / "s01e17.md").read_text(encoding="utf-8")
-    assert texto.count("Status:") == 1
-    assert "Status: proximo" in texto
-    roteiro = fabrica.roteiro_dos_gates(texto)
-    assert roteiro is not None, "a secao dos gates precisa continuar legivel"
-    assert roteiro["aprovado_pelos_gates"] is True
-    assert temporada.ler_temporada(str(temporada_vazia))[1].classe == temporada.PROXIMO
-
-    log = git(repo_cerebro, "log", "--oneline").stdout
-    assert "status proximo: S01E17" in log
-    pendente = git(repo_cerebro, "status", "--porcelain", "--", "s01/s01e17.md").stdout
-    assert pendente.strip() == "", "o arquivo do episodio precisa estar commitado"
+    assert modelo.prompts == []
+    assert (temporada_vazia / "s01e17.md").read_text() == temporada.marcar_proximo(antes.decode(), "s01e17")
 
 
-def test_reprovado_sempre_nao_altera_nada(temporada_vazia, saida, repo_cerebro):
+def test_selecao_nao_reescreve_nem_consulta_modelo(temporada_vazia, saida, repo_cerebro):
     pasta = temporada_vazia
     git(repo_cerebro, "add", "-A")
     git(repo_cerebro, "commit", "-q", "-m", "estado inicial")
@@ -332,15 +319,13 @@ def test_reprovado_sempre_nao_altera_nada(temporada_vazia, saida, repo_cerebro):
     head = git(repo_cerebro, "rev-parse", "HEAD").stdout
 
     modelo = Modelo(juiz=lambda prompt: resposta_juiz(2))
-    with pytest.raises(auto_proximo.FalhaAuto) as erro:
-        auto_proximo.rodar(str(pasta), out=str(saida), completar=modelo)
-
-    linha = erro.value.linha()
-    assert linha.startswith("FALHA_AUTO_PROXIMO s01e17 ")
-    assert "det=" in linha and "llm=FAIL" in linha and "regens=3/3" in linha
-    assert "nada foi alterado" in linha
-    assert {p.name: p.read_bytes() for p in temporada_vazia.iterdir()} == antes
-    assert git(repo_cerebro, "rev-parse", "HEAD").stdout == head
+    rel = auto_proximo.rodar(str(pasta), out=str(saida), completar=modelo)
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert modelo.prompts == []
+    depois = {p.name: p.read_bytes() for p in temporada_vazia.iterdir()}
+    assert depois.pop("s01e17.md").decode() == temporada.marcar_proximo(antes.pop("s01e17.md").decode(), "s01e17")
+    assert depois == antes
+    assert git(repo_cerebro, "rev-parse", "HEAD").stdout != head
     assert git(repo_cerebro, "status", "--porcelain").stdout.strip() == ""
 
 
@@ -348,9 +333,8 @@ def test_roteiro_que_ja_passa_nao_reescreve(temporada_vazia, saida):
     modelo = Modelo()
     rel = auto_proximo.rodar(str(temporada_vazia), out=str(saida), completar=modelo,
                              commit=False)
-    assert rel["ok"] is True and rel["regens"] == 0
-    assert not any("REESCRITA_GUIADA" in p for p in modelo.prompts)
-    assert rel["commit"] == {"commitado": False, "sha": None, "motivo": "commit desligado"}
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert modelo.prompts == []
     assert "Status: proximo" in (temporada_vazia / "s01e17.md").read_text(encoding="utf-8")
 
 
@@ -461,11 +445,13 @@ def test_commitar_resolve_symlink_fora_da_arvore_real(tmp_path, saida):
     s01_via_symlink = (atalho / "segundo-cerebro" / "projetos" / "canais"
                        / "arquivo-sombrio" / "s01")
 
-    rel = auto_proximo.rodar(str(s01_via_symlink), out=str(saida),
-                             completar=Modelo())
-    assert rel["ok"] is True
-    assert rel["commit"]["commitado"] is True
-    assert rel["commit"]["arquivos"] == [
+    alvo = s01_via_symlink / "s01e17.md"
+    alvo.write_text(alvo.read_text(encoding="utf-8").replace(
+        "nao-produzido", "proximo", 1), encoding="utf-8")
+    rel = auto_proximo.commitar(
+        str(alvo), "[hermes] status proximo: S01E17", candidato_id="s01e17")
+    assert rel["commitado"] is True
+    assert rel["arquivos"] == [
         "projetos/canais/arquivo-sombrio/s01/s01e17.md"
     ]
     assert git(repo, "status", "--porcelain").stdout.strip() == ""

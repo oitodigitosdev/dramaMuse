@@ -99,6 +99,7 @@ def test_source_url_cannot_replace_named_author(tmp_path, attribution):
 
 def test_failed_receipt_write_still_revokes_old_attempt(tmp_path, monkeypatch):
     approve(tmp_path, monkeypatch)
+    (tmp_path / "short.mp4").write_bytes(b"changed-video")
     original = artifacts.atomic_json
     def fail_receipt(path, value):
         if str(path).endswith('/verificacao.json'):

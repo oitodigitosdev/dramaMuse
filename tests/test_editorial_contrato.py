@@ -65,7 +65,7 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
         julgamentos.append(kwargs["json"])
         assert url == "https://editorial.invalid/v1/systemone"
         assert kwargs["json"]["state"]["hook"] == dados["cenas"][0]["fala"]
-        assert set(kwargs["json"]["questions"]) == {"qualidade", "publish_ready", "needs_rewrite"}
+        assert set(kwargs["json"]["questions"]) == {"qualidade"}
         return Resposta()
 
     def narrar(*args, **kwargs):

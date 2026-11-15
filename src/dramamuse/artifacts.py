@@ -17,7 +17,7 @@ from pathlib import Path
 from .contrato import perfil
 
 POLICY = "artifact-binding-v2"
-FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "legendas.srt",
+FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade.txt", "legendas.srt",
          "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
 
@@ -117,9 +117,15 @@ def invalidate(pasta, state="rejected"):
 
 def verifier_policy():
     root = Path(__file__).parent
-    names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py", "audiovisual.py")
+    names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py",
+             "audiovisual.py", "temas.py", "estilo_xilogravura.py",
+             "imagens.py", "elenco.py", "temporada.py", "abertura.py", "seriado.py")
     from .audiovisual import PoliticaAV
+    from . import temas
+    base_jev = os.getenv("TYPESAFE_BASE", temas.BASE_JEV_PADRAO).rstrip("/")
     return {"source": {name: sha(root / name) if (root / name).is_file() else None for name in names},
+            "jev_modelo": os.getenv("TYPESAFE_MODELO", temas.MODELO_JEV_PADRAO),
+            "jev_provedor_sha256": hashlib.sha256(base_jev.encode("utf-8")).hexdigest(),
             "audiovisual_defaults": asdict(PoliticaAV()),
             "profile_motion": "required-when-contract-declares-shots"}
 
@@ -144,37 +150,58 @@ def snapshot(pasta):
     return bundle, {**identity, "bundle_id": bundle_id, "bundle": bundle.name}
 
 
-def verified(pasta):
+def matching_report(pasta):
+    """Recibo cujo vinculo bate com o disco. Aprovado ou reprovado, sem remedir.
+
+    Nao publica. `verified` continua exigindo state approved e ok verdadeiro.
+    """
     pasta = Path(pasta)
     try:
         receipt = json.loads((pasta / "verificacao.json").read_text())
-        if (receipt.get("schema") != 2 or not receipt.get("ok") or
-                receipt.get("state") != "approved" or receipt.get("policy") != POLICY or
+        if (receipt.get("schema") != 2 or receipt.get("policy") != POLICY or
+                receipt.get("state") not in ("approved", "rejected") or
+                receipt.get("ok") is not (receipt.get("state") == "approved") or
                 not isinstance(receipt.get("attempt"), str) or not receipt["attempt"]):
+            raise ValueError("missing bound report")
+        _conferir_vinculo(pasta, receipt)
+        return receipt
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"{pasta}: explicit verification required ({exc})") from None
+
+
+def _conferir_vinculo(pasta, receipt):
+    active = json.loads((pasta / ".verificacao-attempt.json").read_text())
+    if active.get("attempt") != receipt["attempt"]:
+        raise ValueError("active verification attempt changed")
+    identity = {k: receipt[k] for k in ("inventory", "contract", "policy", "verifier_policy")}
+    if receipt["verifier_policy"] != verifier_policy():
+        raise ValueError("effective verifier policy changed")
+    if digest(identity) != receipt["bundle_id"]:
+        raise ValueError("receipt identity corrupted")
+    if (receipt.get("short_sha256") != receipt["inventory"].get("short.mp4") or
+            receipt.get("perfil") != receipt["contract"].get("nome")):
+        raise ValueError("receipt media/profile binding corrupted")
+    name = receipt["bundle"]
+    if Path(name).name != name:
+        raise ValueError("invalid bundle path")
+    bundle = pasta.parent / ".bundles" / name
+    if bundle.is_symlink():
+        raise ValueError("bundle symlink refused")
+    if (inventory(pasta) != receipt["inventory"] or inventory(bundle) != receipt["inventory"]
+            or contract(pasta) != receipt["contract"]):
+        raise ValueError("artifact or effective contract changed")
+    validate_dependencies(pasta)
+    validate_dependencies(bundle)
+
+
+def verified(pasta):
+    pasta = Path(pasta)
+    try:
+        receipt = matching_report(pasta)
+        if receipt.get("state") != "approved" or receipt.get("ok") is not True:
             raise ValueError("missing current approval")
-        active = json.loads((pasta / ".verificacao-attempt.json").read_text())
-        if active.get("attempt") != receipt["attempt"]:
-            raise ValueError("active verification attempt changed")
-        identity = {k: receipt[k] for k in ("inventory", "contract", "policy", "verifier_policy")}
-        if receipt["verifier_policy"] != verifier_policy():
-            raise ValueError("effective verifier policy changed")
-        if digest(identity) != receipt["bundle_id"]:
-            raise ValueError("receipt identity corrupted")
-        if (receipt.get("short_sha256") != receipt["inventory"].get("short.mp4") or
-                receipt.get("perfil") != receipt["contract"].get("nome")):
-            raise ValueError("receipt media/profile binding corrupted")
         name = receipt["bundle"]
-        if Path(name).name != name:
-            raise ValueError("invalid bundle path")
-        bundle = pasta.parent / ".bundles" / name
-        if bundle.is_symlink():
-            raise ValueError("bundle symlink refused")
-        if (inventory(pasta) != receipt["inventory"] or inventory(bundle) != receipt["inventory"]
-                or contract(pasta) != receipt["contract"]):
-            raise ValueError("artifact or effective contract changed")
-        validate_dependencies(pasta)
-        validate_dependencies(bundle)
-        return bundle, receipt
+        return pasta.parent / ".bundles" / name, receipt
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError(f"{pasta}: explicit verification required ({exc})") from None
 

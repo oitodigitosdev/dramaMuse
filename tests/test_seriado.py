@@ -3,7 +3,7 @@ from dramamuse import seriado, temporada
 
 
 def _roteiro(abre, fio, gancho,
-             primeira="The shadow at the corral gate answered. I reached for the recorder.",
+             primeira="I stopped the truck. The shadow at the corral gate answered.",
              ultima="At the next bend, the recorder asks who is driving."):
     return {
         "abre_do_anterior": abre,
@@ -67,7 +67,7 @@ def test_coesao_ok_com_primeira_fala_parafraseada_e_gancho_na_ultima_frase():
         "The driver follows the river road.",
         "The recorder asks who is driving.",
         # 3 dos 4 tokens de abre_do_anterior: exatamente o piso de 60%.
-        primeira="THE CORRAL GATE held me. I answered the recorder.",
+        primeira="I stopped the truck. The corral gate answered me.",
         ultima="At the next bend he slows down. THE RECORDER ASKS WHO IS DRIVING?",
     )
     assert seriado.checar_coesao(roteiro, ANTERIOR) == []

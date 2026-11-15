@@ -15,7 +15,6 @@ import glob
 import hashlib
 import io
 import json
-import math
 import os
 import re
 import subprocess
@@ -42,8 +41,6 @@ MIN_PIXELS_LEGENDA = 400
 # Nome legado: a variavel nao permite mais ignorar a aprovacao dos juizes.
 VARIAVEL_SEM_TRAVA_JUIZES = "DRAMAMUSE_SEM_TRAVA_JUIZES"
 EPISODIO = re.compile(r"s\d{2}e\d{2}")
-# Amostras onde titulo/capa nao pode mais aparecer (frame 0 e permitido).
-AMOSTRAS_TITULO_S = (0.5, 1.5, 3.0)
 ESTILOS_TITULO = ("gancho", "capa", "titulo", "title")
 
 
@@ -95,7 +92,7 @@ def _moov_antes_de_mdat(caminho: str) -> bool:
 
 
 def _ffmpeg_stderr(mp4: str, filtro: str) -> str:
-    r = subprocess.run(["ffmpeg", "-nostats", "-i", mp4, "-af", filtro, "-f", "null", "-"],
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", mp4, "-vn", "-af", filtro, "-f", "null", "-"],
                        capture_output=True, text=True, check=True)
     return r.stderr
 
@@ -349,18 +346,14 @@ def _checar_ass(pasta: str) -> Checagem:
 
 def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
                                   roteiro: dict) -> Checagem:
-    """Titulo/capa so no frame 0; depois dele, nem ASS nem OCR podem achar o texto.
+    """Titulo/capa so no frame 0, pela agenda do ASS.
 
-    A checagem olha o artefato, nao como o gancho foi desenhado: qualquer evento
-    ASS de estilo "Gancho"/"Capa" precisa comecar em 0 e terminar dentro do
-    frame 0 (1/fps). O frame seguinte, 0,5 s, 1,5 s, 3 s, amostras a cada
-    2 s ate o fim e uma amostra que extrai o ultimo frame usam o mesmo OCR do
-    `--verificar` (`audiovisual._texto`) para procurar o texto da capa: o
-    `gancho_tela.texto` e, sem ele, o `titulo` (o mesmo fallback de
-    `pipeline._capa_do_frame0`).
+    Le `legendas.ass`. Nao abre o MP4 e nao afirma que o texto sumiu dos pixels.
+    `mp4` e `dur` ficam na assinatura porque o medir entrega o artefato.
     """
-    esperado = ("evento Gancho/Capa so no frame 0; OCR sem o texto da capa "
-                "do frame seguinte ate o fim (amostrado a cada 2s)")
+    del mp4, dur
+    esperado = ("inspecao da fonte ASS: evento de titulo/capa comeca em 0 "
+                "e termina dentro do frame 0; o MP4 nao e lido")
     try:
         with open(os.path.join(pasta, "legendas.ass"), encoding="utf-8") as f:
             linhas = f.read().splitlines()
@@ -400,31 +393,11 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
             problemas.append(f"{estilo} dura ate {fim:.2f}s "
                              f"(frame 0 termina em {frame0:.3f}s)")
 
-    if texto and not problemas:
-        from . import audiovisual
-        politica = audiovisual.PoliticaAV()
-        # Inclui o primeiro frame apos a capa e amostras ate o fim do video.
-        tempos = sorted({frame0, *AMOSTRAS_TITULO_S,
-                         *map(float, range(4, math.ceil(dur), 2)),
-                         # Seek entre os dois ultimos frames: arredondar o PTS
-                         # exato para 4 casas pode passar do ultimo frame.
-                         max(frame0, dur - 1.5 * frame0)})
-        for tempo in tempos:
-            if tempo >= dur:
-                continue
-            try:
-                amostra = audiovisual._texto(mp4, tempo, texto, True, politica)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-                problemas.append(f"OCR nao medido em {tempo:g}s ({type(exc).__name__})")
-                break
-            if amostra.get("texto_presente"):
-                problemas.append(f"OCR achou {texto!r} em {tempo:g}s")
-                break
     if problemas:
         return Checagem("titulo_fora_do_frame0", False, "; ".join(problemas), esperado)
-    valor = "nenhum titulo/capa fora do frame 0"
+    valor = "ASS sem titulo/capa fora do frame 0"
     if texto:
-        valor += f"; OCR sem {texto!r}"
+        valor += f"; texto esperado na fonte (roteiro), nao lido no MP4: {texto!r}"
     return Checagem("titulo_fora_do_frame0", True, valor, esperado)
 
 
@@ -656,7 +629,7 @@ def _medir(pasta: str) -> dict:
             Checagem("faststart", rapido,
                      "moov antes de mdat" if rapido else "moov depois de mdat",
                      "moov antes de mdat"),
-            faixa("duracao", dur, contrato.duracao_s, "s"),
+            contrato.checar_duracao(dur),
             *([Checagem("tomadas_duracao_total", abs(total_tomadas - dur) <= 0.15,
                         f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",
                         "diferenca ate 0.15s")]
@@ -676,10 +649,12 @@ def _medir(pasta: str) -> dict:
     texto_gancho = str((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
     if texto_gancho:
         checagens.append(_checar_gancho(pasta, texto_gancho))
-    aprovacao = _checar_aprovacao_juizes(pasta, roteiro,
-                                        obrigatoria=bool(contrato.tomadas))
-    if aprovacao is not None:
-        checagens.append(aprovacao)
+    modo = _checar_modo(pasta, roteiro, contrato)
+    if modo is not None:
+        checagens.append(modo)
+    recibo = _checar_recibo_jev(pasta, roteiro, contrato)
+    if recibo is not None:
+        checagens.append(recibo)
     from . import audiovisual
     politica_av = audiovisual.politica(manifesto, bool(contrato.tomadas))
     checks_av, detalhes_av = audiovisual.medir(pasta, roteiro, manifesto, eventos, politica_av)
@@ -695,9 +670,57 @@ def _medir(pasta: str) -> dict:
     return relatorio
 
 
+def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:
+    """Id e modo. Nao consulta o painel de tres juizes."""
+    if not contrato.tomadas:
+        return None
+    if roteiro.get("avulso") is True:
+        if _id_episodio(pasta, roteiro):
+            return Checagem("modo_episodio", False,
+                            "episodio de temporada marcado como avulso",
+                            "avulso sem id de temporada")
+        return Checagem("modo_episodio", True, "avulso", "avulso sem id de temporada")
+    ep = _id_episodio(pasta, roteiro)
+    if not ep:
+        return Checagem("modo_episodio", False, "episodio EN sem id", "id s01eNN")
+    return Checagem("modo_episodio", True, ep, "id s01eNN")
+
+
+def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
+    """Recibo Jev vigente, offline. Dry-run nao publica. Painel antigo nao substitui."""
+    if not contrato.tomadas:
+        return None
+    from . import temas
+    esperado = "recibo Jev vigente para este roteiro, estas regras e esta origem"
+    jev = roteiro.get("jev") if isinstance(roteiro, dict) else None
+    vinculo = jev.get("vinculo") if isinstance(jev, dict) else None
+    if isinstance(vinculo, dict) and vinculo.get("origem") == "dry-run":
+        return Checagem("recibo_jev", False, "origem dry-run", esperado)
+    continuidade = ""
+    caminho = os.path.join(pasta, "continuidade.txt")
+    if os.path.isfile(caminho):
+        with open(caminho, encoding="utf-8") as f:
+            continuidade = f.read()
+    try:
+        ok = temas.recibo_jev_valido(jev, roteiro, False, continuidade=continuidade,
+                                    contrato=contrato)
+    except (TypeError, ValueError, RuntimeError, OverflowError):
+        ok = False
+    return Checagem(
+        "recibo_jev", bool(ok),
+        "recibo vigente" if ok else "recibo ausente, invalido ou obsoleto",
+        esperado)
+
+
 def verificar(pasta: str) -> dict:
     from . import artifacts
     with artifacts.slot(pasta):
+        try:
+            reusado = artifacts.matching_report(pasta)
+        except RuntimeError:
+            reusado = None
+        if isinstance(reusado, dict) and reusado.get("state") in ("approved", "rejected"):
+            return reusado
         attempt = artifacts.invalidate(pasta, "in_progress")
         artifacts.materialize_rights(pasta)
         bundle, identity = artifacts.snapshot(pasta)

@@ -66,6 +66,8 @@ def test_pipeline_aplica_ficha_nas_imagens_do_roteiro(monkeypatch, tmp_path):
         prompts[nome] = prompt
         if nome == "imagem-02.png":
             raise RuntimeError("parou depois das tomadas com elenco")
+        with open(destino, "wb") as arquivo:
+            arquivo.write(b"imagem de teste")
         return "minimax"
 
     monkeypatch.setattr(pipeline.minimax, "gerar_imagem", imagem)

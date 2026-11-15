@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from dramamuse import pipeline, estilo_xilogravura
 
 
@@ -52,13 +54,19 @@ def test_imagens_no_formato_real_aceitam_prompt(tmp_path):
     assert roteiro['cenas'][0]['imagens'][0]['descricao'] == 'a door'
 
 
-def test_contrato_avulso_aceita_265_palavras(monkeypatch):
+def test_contrato_avulso_usa_a_faixa_do_perfil(monkeypatch):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
-    cenas = [{'fala': ' '.join(['word'] * (34 if i == 0 else 33)),
+    cenas = [{'fala': ' '.join(['word'] * 35),
               'imagens': [{'descricao': 'a door'}, {'descricao': 'a room'}]}
-             for i in range(8)]
+             for _ in range(8)]
     roteiro = {'titulo': 'A casa', 'avulso': True, 'cenas': cenas}
     assert pipeline._normalizar_roteiro(roteiro, 'ep01')['avulso'] is True
+    curto = {'titulo': 'A casa', 'avulso': True,
+             'cenas': [{'fala': ' '.join(['word'] * 33),
+                        'imagens': [{'descricao': 'a door'}, {'descricao': 'a room'}]}
+                       for _ in range(8)]}
+    with pytest.raises(ValueError, match="palavras: 264"):
+        pipeline._normalizar_roteiro(curto, 'ep01')
 
 
 def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
@@ -169,3 +177,29 @@ def test_falha_preserva_relatorio_de_custos(tmp_path, monkeypatch):
     dados = json.loads(relatorios[0].read_text())
     assert dados['estimado_usd'] == 0.0008
     assert dados['imagens']['imagem-01.png']['estimado_usd'] == 0.0008
+
+
+def test_retomada_preserva_custo_e_nao_amplia_teto(tmp_path, monkeypatch):
+    import pytest
+    contas = []
+    def gerar(pasta, tema, **kwargs):
+        conta = kwargs['custo_runware']
+        contas.append(conta.copy())
+        if len(contas) == 1:
+            conta['real_usd'] = 0.01716
+            conta['estimado_usd'] = 0.00169
+            conta['maior_custo_usd'] = 0.00169
+            raise RuntimeError('concurrentRequestLimitExceeded')
+        return {'mp4': pasta + '/short.mp4', 'srt': pasta + '/legendas.srt',
+                'post': pasta + '/post.md'}
+    monkeypatch.setattr(pipeline, '_gerar_episodio', gerar)
+    avulso = {'id': 'ep01', 'cenas': []}
+    with pytest.raises(RuntimeError, match='concurrentRequestLimitExceeded'):
+        pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True,
+                            roteiro_avulso=avulso, teto_usd=0.025)
+    pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True,
+                        roteiro_avulso=avulso, teto_usd=0.1)
+    assert contas[1]['real_usd'] == pytest.approx(0.01716)
+    assert contas[1]['estimado_usd'] == pytest.approx(0.00169)
+    assert contas[1]['maior_custo_usd'] == pytest.approx(0.00169)
+    assert contas[1]['teto_usd'] == 0.025

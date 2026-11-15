@@ -1,4 +1,8 @@
-> Cópia versionada da spec do Jarvis. **No repo: v2.4** (episódio longo de ~1:45, ver §0.00000);
+> Cópia versionada da spec do Jarvis. **No repo, o contrato ativo do código é o de 15/11/2026**
+> (270–290 palavras, duração orientativa próxima de 60 s, alvo prático 63 s). A v2.4 abaixo é histórico
+> de ~1:45. Detalhe e limitações: `docs/fluxo-editorial.md`.
+
+> **No repo: v2.4** (episódio longo de ~1:45, ver §0.00000);
 > a cópia original era **v2.3.1**, copiada de `/workspace/dramamuse-spec-ingles-folclore-v2.md` (box do Grok Bot) em 25/09/2026 17:02 BRT (mtime do arquivo; sha256 72b1a920741c…). A original continua evoluindo fora do repo: se houver versão mais nova, ela vale; atualize esta cópia num PR `docs/...`. Caminhos `/workspace/dramamuse-en/*` citados abaixo são rascunhos fora do repo.
 
 # dramaMuse → canal em inglês de terror do folclore brasileiro — especificação v2.3.1

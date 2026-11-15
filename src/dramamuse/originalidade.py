@@ -7,10 +7,10 @@ Duas coisas diferentes:
   episodios do lote; o 8-grama precisa ter >=3 tokens nao-stopword para contar
   (stopword sozinha nao e assinatura). Qualquer 8-grama identico reprova.
 - `qa_imagem`: mensuravel e honesto. Arquivo existe, modo RGB/RGBA, desvio
-  padrao da luminancia >= 8 (chapa/placeholder reprova) e, se o tesseract
-  existir, OCR reprova texto queimado fora do `gancho_tela` (>= 8 palavras).
-  Maos e rostos deformados NAO tem modelo de visao: fica `NOT_MEASURED`,
-  `obrigatoria=False`, com o detalhe honesto. Nunca PASS silencioso.
+  padrao da luminancia >= 8 (chapa/placeholder reprova). Texto queimado nao e
+  lido: a checagem `ocr` fica `NOT_MEASURED`, `obrigatoria=False`, com o motivo
+  de remocao. Maos e rostos deformados NAO tem modelo de visao e seguem o
+  mesmo registro. Nunca PASS silencioso de pixels de texto.
 
 Sem rede em nenhum caminho.
 """
@@ -18,16 +18,14 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
-import subprocess
 import unicodedata
 
+from .audiovisual import MOTIVO_OCR_REMOVIDO
 from .contrato import Checagem
 
 JANELA_NGRAMA = 8
 MIN_TOKENS_UTEIS = 3
 MIN_DESVIO_LUMINANCIA = 8.0
-MAX_PALAVRAS_OCR_FORA = 8
 MODOS_VALIDOS = ("RGB", "RGBA")
 
 # Stopwords para decidir se um 8-grama tem conteudo. Mesma ideia de
@@ -107,23 +105,11 @@ def _checagem_dict(c: Checagem) -> dict:
             "esperado": c.esperado, "motivo": c.motivo}
 
 
-def _ocr(caminho: str) -> str | None:
-    if not shutil.which("tesseract"):
-        return None
-    try:
-        saida = subprocess.run(["tesseract", caminho, "stdout"],
-                               capture_output=True, text=True, timeout=60, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return saida.stdout or ""
-
-
 def qa_imagem(caminho: str, gancho_tela: str | None = None) -> dict:
-    """QA mensuravel de uma imagem (capa/frame): luminancia, modo e OCR honesto."""
+    """QA mensuravel de uma imagem: arquivo, modo e luminancia. Nao le texto."""
     from PIL import Image, ImageStat
 
-    texto_gancho = _sem_acento(str(gancho_tela or "")).casefold()
-    permitidas = set(_palavras(texto_gancho))
+    fonte = "gancho_tela informado" if str(gancho_tela or "").strip() else "gancho_tela ausente"
     checagens: list[Checagem] = []
     existe = os.path.isfile(caminho)
     checagens.append(Checagem("arquivo", existe, "existe" if existe else "ausente",
@@ -143,20 +129,10 @@ def qa_imagem(caminho: str, gancho_tela: str | None = None) -> dict:
     checagens.append(Checagem(
         "luminancia", desvio >= MIN_DESVIO_LUMINANCIA, f"desvio {desvio:.1f}",
         f">= {MIN_DESVIO_LUMINANCIA:g} (chapa/placeholder reprova)"))
-
-    texto = _ocr(caminho)
-    if texto is None:
-        checagens.append(Checagem(
-            "ocr", False, "tesseract ausente; nao medido",
-            "texto queimado so dentro do gancho_tela", estado="NOT_MEASURED",
-            obrigatoria=False))
-    else:
-        vistas = _palavras(texto)
-        fora = [p for p in vistas if p not in permitidas]
-        checagens.append(Checagem(
-            "ocr", len(fora) < MAX_PALAVRAS_OCR_FORA,
-            f"{len(fora)} palavras fora do gancho_tela",
-            f"< {MAX_PALAVRAS_OCR_FORA} palavras queimadas fora do gancho"))
+    checagens.append(Checagem(
+        "ocr", False, MOTIVO_OCR_REMOVIDO,
+        f"texto queimado nao e lido; {fonte} nao e comparado a pixels",
+        estado="NOT_MEASURED", obrigatoria=False))
 
     # Sem modelo de visao nao existe PASS de maos/rostos: fica registrado como
     # nao medido, nunca como aprovado.

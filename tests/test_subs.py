@@ -72,9 +72,9 @@ def test_legenda_baixa_no_terco_inferior(tmp_path):
 
 
 def test_faixa_da_legenda_cobre_o_margin_v_novo_e_o_legado():
-    from dramamuse import audiovisual, verificar
+    from dramamuse import verificar
 
-    assert verificar.FAIXA_LEGENDA == audiovisual.FAIXA_LEGENDA == (0.64, 0.97)
+    assert verificar.FAIXA_LEGENDA == (0.64, 0.97)
     altura = 1920
     # 2 linhas de fonte 84 acima da base: o texto tem de caber na faixa medida,
     # tanto no MARGIN_V novo quanto no 160 dos episodios antigos.

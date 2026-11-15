@@ -52,18 +52,11 @@ def test_aprovado_pula_texto_e_preserva_secao_byte_a_byte(episodio, monkeypatch)
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"),
                              completar=proibido, aviso=avisos.append)
-    assert rel["ok"] and rel["regens"] == 0
-    assert rel["det"] is rel["ligacao"] is rel["llm"] is None
-    novo = episodio.read_bytes()
-    assert novo.split(b"## Roteiro dos gates", 1)[1] == original.split(
-        b"## Roteiro dos gates", 1)[1]
-    assert fabrica.roteiro_dos_gates(novo.decode())["cenas"] == fabrica.roteiro_dos_gates(
-        original.decode())["cenas"]
-    assert b"Status: proximo" in novo
-    assert "auto proximo: s01e21 aprovado no segundo-cerebro: pulando reescrita e gates de texto" in avisos
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert episodio.read_text() == temporada.marcar_proximo(original.decode(), "s01e21")
 
 
-def test_nao_aprovado_continua_julgando(episodio, monkeypatch):
+def test_nao_aprovado_tambem_seleciona_sem_julgar(episodio, monkeypatch):
     episodio.write_text(episodio.read_text().replace("roteiro en+espelho pt **aprovado**. ", ""))
     chamadas = []
 
@@ -75,7 +68,8 @@ def test_nao_aprovado_continua_julgando(episodio, monkeypatch):
     monkeypatch.setattr(auto_proximo.jr, "aprovar", aprovar)
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"), completar=proibido)
-    assert rel["ok"] and len(chamadas) == 1
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert chamadas == []
 
 
 @pytest.mark.parametrize("numero", [11, 12, 13, 14, 15, 16, 20])
@@ -125,7 +119,8 @@ def test_hash_conferindo_qualifica_e_hash_antigo_com_frase_alterada_nao(episodio
     monkeypatch.setattr(auto_proximo.jr, "aprovar", aprovar)
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"), completar=proibido)
-    assert rel["ok"] and len(chamadas) == 1
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert chamadas == []
 
 
 def test_status_proximo_preserva_qualificacao_e_pula_jev():
@@ -136,14 +131,7 @@ def test_status_proximo_preserva_qualificacao_e_pula_jev():
         "## Roteiro dos gates", 1)[1]
     assert auto_proximo.aprovado_no_segundo_cerebro(marcado) is True
 
-    class _Prep:
-        def __init__(self, md):
-            self.episodio = type("E", (), {"texto": md})()
-
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep(marcado)) is True
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep(texto)) is True
-    mutado = _com_hash(texto, "0" * 64)
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep(mutado)) is False
+    assert not hasattr(pipeline, "pular_jev_do_aprovado_literal")
 
 
 def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
@@ -159,11 +147,5 @@ def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
     rel = auto_proximo.rodar(str(episodio.parent), commit=False,
                              out=str(episodio.parent / "out"),
                              completar=proibido, aviso=avisos.append)
-    assert rel["ok"] and rel["regens"] == 0
-    marcado = episodio.read_text(encoding="utf-8")
-    assert "## Roteiro dos gates" in marcado
-    assert marcado.split("## Roteiro dos gates", 1)[1] == original.split(
-        "## Roteiro dos gates", 1)[1]
-    class _Prep:
-        episodio = type("E", (), {"texto": marcado})()
-    assert pipeline.pular_jev_do_aprovado_literal(_Prep) is True
+    assert rel["ok"] is True and rel["motivo"] is None
+    assert episodio.read_text(encoding="utf-8") == temporada.marcar_proximo(_com_hash(original), "s01e21")

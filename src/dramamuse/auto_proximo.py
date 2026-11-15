@@ -1,43 +1,8 @@
-"""Auto proximo: a fila do canal EN nunca fica vazia esperando um humano.
+"""Escolhe o próximo capítulo ainda não produzido, sem julgamento de modelos.
 
-Hoje, quando nenhum arquivo da temporada diz `Status: proximo`, o job das 18:00
-sai `PULADO NADA_A_GERAR` e o dia passa sem episodio. Este modulo escolhe o
-proximo episodio, julga o roteiro que ja existe e — so se ele passar — marca o
-arquivo como `proximo`; a partir dai o caminho normal de geracao roda.
-
-Escolha (nenhuma etapa inventa roteiro):
-
-1. candidatos: arquivos `Status: nao-produzido` com numero MAIOR que o ultimo
-   episodio ja produzido/no ar (`Status` terminal em algum arquivo ou geracao
-   entregue em `out/`: recibo + `short.mp4`), e com roteiro na secao `## Roteiro dos gates` do
-   proprio arquivo ou em `DRAMAMUSE_ROTEIROS` (`s01eNN.json` /
-   `roteiros/s01eNN.json`);
-2. o menor numero vence: nunca pula um buraco, nunca volta para tras;
-3. E11-E16 ficam congelados: estao no ar, nao sao escolhidos nem reescritos;
-4. id com historico de publicacao (`publicacao.json` / `publicacao-tentativa.json`
-   na pasta de saida) nunca e escolhido.
-
-Julgamento: `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
-`juizes_llm.julgar_episodio` (o mesmo trio, e o mesmo codigo, de
-`dramamuse.juizo_roteiro`). Reprovou, `juizes_llm.reescrever_guiado` ate
-`max_reescritas` (padrao 3) e rejulga. Passou: o roteiro aprovado entra na secao
-`## Roteiro dos gates`, a linha `Status:` vira `proximo` e o arquivo (mais a
-entrada do `scripts/log.py` do cerebro, quando existir) vao num commit so.
-Falhou: nada e escrito e `FalhaAuto.linha()` sai com os scores.
-
-Roteiro ja aprovado no segundo cerebro (linha `Status:` com `roteiro ...
-**aprovado**` ou ja `proximo`, media dos juizes cegos >= 8,5, 0 contradicao de
-canone quando o registro trouxer, secao `## Roteiro dos gates` completa e hash
-da secao conferindo, se gravado) nao e rejulgado nem reescrito: as falas do
-arquivo vao como estao para as cenas, sem gate de texto e sem Jev como trava,
-e so a linha `Status:` vira `proximo`. Sem hash gravado, o texto atual da secao
-e a versao julgada (avo: E21-E30). Hash antigo com texto diferente nao
-qualifica: segue o julgamento atual.
-
-Nunca publica: sem Buffer, sem Cloudinary, sem MiniMax, sem `publicacao.json`.
-O modelo e sempre a cadeia do `llm.py` (`juizes_llm` chama `llm.completar`);
-`completar=` existe para teste offline. Em `dry_run` nenhuma chamada de modelo
-acontece: so diz qual episodio seria escolhido.
+Preserva a ordem, os episódios congelados e as proteções contra duplicação.
+Marca somente o status como proximo. A autora e o Jev do pipeline validam o
+roteiro antes de qualquer mídia; a seleção não é aprovação editorial.
 """
 from __future__ import annotations
 
@@ -486,13 +451,7 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
           pastas: list[str] | None = None, out: str | None = None,
           commit: bool = True,
           aviso: Callable[[str], None] | None = None) -> dict:
-    """Escolhe, julga, aprova e marca `proximo` — sem publicar nada.
-
-    Devolve o relatorio. Sem candidato (ou com `DRAMAMUSE_AUTO_PROXIMO=0`)
-    devolve `ok=False` e o motivo (`sem candidato` / `desligado`): o job segue o
-    caminho de hoje (PULADO). Em `dry_run` devolve `dry_run=True` e nao chama
-    modelo nenhum. Candidato reprovado levanta `FalhaAuto` sem ter escrito nada.
-    """
+    """Seleciona e marca o próximo capítulo sem juízes, reescrita ou publicação."""
     dizer = aviso or (lambda msg: print(msg, file=sys.stderr, flush=True))
     if not ligado():
         return {"ok": False, "motivo": "desligado", "id": None, "numero": None,
@@ -519,59 +478,18 @@ def rodar(pasta: str | None = None, *, dry_run: bool = False,
                 "ligacao": None, "llm": None, "anterior": None,
                 "caminho": candidato.episodio.caminho}
 
-    anterior_info = anterior(temporada.ler_temporada(pasta), candidato.numero, out)
-    aprovado = aprovado_no_segundo_cerebro(candidato.episodio.texto)
-    if aprovado:
-        dizer(f"auto proximo: {candidato.id} aprovado no segundo-cerebro: "
-              "pulando reescrita e gates de texto")
-        juizo = {"pass": True, "roteiro": candidato.roteiro, "regens": 0,
-                 "fonte": FONTE_APROVADO}
-    else:
-        ficha = _ficha(candidato.numero)
-        if jr.completar_escolhas(candidato.roteiro, candidato.numero, ficha):
-            dizer("auto proximo: escolhas_criativas completadas da fabrica "
-                  "(texto identico, nenhuma fala mudou)")
-        dizer(f"auto proximo: {candidato.id} ({candidato.fonte}); anterior: "
-              f"{anterior_info.get('fonte') or 'sem arquivo'}")
-        juizo = jr.aprovar(
-            candidato.roteiro, anterior_texto=str(anterior_info.get("texto") or ""),
-            anterior_roteiro=anterior_info.get("roteiro"),
-            seguinte=None, aceitos=[], ficha=ficha, numero=candidato.numero,
-            max_reescritas=max_reescritas, completar=completar,
-            aviso=lambda i, total: dizer(
-                f"auto proximo: reescrevendo {candidato.id} ({i}/{total})"))
-    if not juizo["pass"]:
-        raise FalhaAuto(candidato.id, juizo, max_reescritas)
-
-    roteiro = juizo["roteiro"]
-    if not isinstance(roteiro, dict):
-        raise RecusaAuto(f"{candidato.id}: juizo sem roteiro")
-    try:
-        novo_texto = candidato.episodio.texto
-        if not aprovado:
-            roteiro["aprovado_pelos_gates"] = True
-            novo_texto = fabrica.substituir_secao_gates(novo_texto, roteiro)
-        novo_texto = temporada.marcar_proximo(novo_texto, candidato.id)
-    except (temporada.Recusa, fabrica.RecusaFabrica) as exc:
-        raise RecusaAuto(f"{candidato.id}: nao consegui escrever o arquivo: {exc}") from exc
+    novo_texto = temporada.marcar_proximo(candidato.episodio.texto, candidato.id)
     _gravar(candidato.episodio.caminho, novo_texto)
-    info_commit: dict = {"commitado": False, "sha": None, "motivo": "commit desligado"}
+    info_commit = {"commitado": False, "sha": None, "motivo": "commit desligado"}
     if commit:
-        try:
-            info_commit = commitar(
-                candidato.episodio.caminho, _mensagem(candidato, juizo),
-                candidato_id=candidato.id,
-                resumo_log=_resumo_log(candidato, juizo, anterior_info))
-        except RuntimeError as exc:
-            raise RecusaAuto(
-                f"{candidato.id}: arquivo ja marcado proximo, mas o commit no "
-                f"cerebro falhou ({exc}); confira o repo antes de gerar") from exc
-    dizer(f"auto proximo: {candidato.id} aprovado e marcado proximo"
-          + (f" (commit {info_commit['sha'][:8]})" if info_commit.get("sha") else
-             f" ({info_commit.get('motivo')})"))
+        info_commit = commitar(
+            candidato.episodio.caminho,
+            f"[hermes] marque {candidato.id.upper()} como proximo sem pre-avaliacao",
+            candidato_id=candidato.id,
+            resumo_log=f"{candidato.id} selecionado em ordem; autora e Jev ainda validarao; nada publicado")
+    dizer(f"auto proximo: {candidato.id} selecionado; validacao editorial no pipeline")
     return {"ok": True, "motivo": None, "id": candidato.id,
             "numero": candidato.numero, "fonte": candidato.fonte,
-            "dry_run": False, "regens": juizo["regens"], "commit": info_commit,
-            "det": juizo.get("det"), "ligacao": juizo.get("ligacao"), "llm": juizo.get("llm"),
-            "anterior": anterior_info.get("fonte"),
+            "dry_run": False, "regens": 0, "commit": info_commit, "det": None,
+            "ligacao": None, "llm": None, "anterior": None,
             "caminho": candidato.episodio.caminho}

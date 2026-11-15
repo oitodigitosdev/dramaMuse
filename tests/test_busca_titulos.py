@@ -175,11 +175,13 @@ def test_suite_nao_abre_socket(tmp_path, monkeypatch):
     assert not (tmp_path / "out" / b.LOG_PADRAO).exists()
 
 
-def test_hook_do_lote_registra_e_nao_derruba_o_lote(tmp_path, monkeypatch):
-    """O gancho em rodar_lote e shadow: chama o registro com a pasta do episodio
-    e uma falha do registro nunca vira erro do lote."""
+def test_lote_nao_registra_titulo_mesmo_com_flag(tmp_path, monkeypatch):
+    """rodar_lote devolve o episodio e nao chama a busca, com a flag ligada."""
     from dramamuse import pipeline
 
+    monkeypatch.setenv(b.VARIAVEL_LIGA, "1")
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_EN_DRY", raising=False)
     temas = tmp_path / "temas.txt"
     temas.write_text("o quarto 7 estava ocupado\n", encoding="utf-8")
     pasta = tmp_path / "out" / "ep"
@@ -187,14 +189,16 @@ def test_hook_do_lote_registra_e_nao_derruba_o_lote(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "rodar_tema", lambda *a, **k: {"pasta": str(pasta)})
 
     chamadas = []
-    monkeypatch.setattr(b, "registrar", lambda p, **k: chamadas.append((p, k)))
-    res = pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)
-    assert len(res) == 1 and chamadas == [(str(pasta), {"dry_run": True})]
 
-    def explode(*a, **k):
+    def registrar(p, **k):
+        chamadas.append((p, k))
         raise RuntimeError("boom")
-    monkeypatch.setattr(b, "registrar", explode)
-    assert len(pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)) == 1
+
+    monkeypatch.setattr(b, "registrar", registrar)
+    res = pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)
+    assert len(res) == 1 and chamadas == []
+    assert len(pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=False)) == 1
+    assert chamadas == []
 
 
 def test_termos_do_canal_entram_como_semente(tmp_path):

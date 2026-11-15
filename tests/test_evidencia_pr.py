@@ -22,8 +22,8 @@ FONTES = (
 TEXTO = "DRAMAMUSE 4417"
 
 pytestmark = pytest.mark.skipif(
-    not all(shutil.which(t) for t in ("ffmpeg", "ffprobe", "tesseract")),
-    reason="ffmpeg/ffprobe/tesseract ausentes",
+    not all(shutil.which(t) for t in ("ffmpeg", "ffprobe")),
+    reason="ffmpeg/ffprobe ausentes",
 )
 
 
@@ -48,10 +48,10 @@ def _mp4_com_texto(destino: Path) -> None:
     )
 
 
-def _rodar(saida: Path, video: Path) -> subprocess.CompletedProcess:
+def _rodar(saida: Path, video: Path, env: dict) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(SCRIPT), "0", str(saida), str(video)],
-        cwd=ROOT, capture_output=True, text=True, timeout=180,
+        cwd=ROOT, capture_output=True, text=True, timeout=180, env=env,
     )
 
 
@@ -61,24 +61,32 @@ def test_evidencia_pr_empacota_pecas_e_index_sem_duplicar(tmp_path):
     _mp4_com_texto(video)
     sha = hashlib.sha256(video.read_bytes()).hexdigest()
     saida = tmp_path / "evid"
+    binario = tmp_path / "bin"
+    binario.mkdir()
+    marcador = tmp_path / "tesseract-chamado"
+    falso = binario / "tesseract"
+    falso.write_text(f"#!/bin/sh\ntouch {marcador}\nexit 99\n", encoding="utf-8")
+    falso.chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = f"{binario}{os.pathsep}{env['PATH']}"
 
-    primeira = _rodar(saida, video)
+    primeira = _rodar(saida, video, env)
     assert primeira.returncode == 0, primeira.stderr
+    assert not marcador.exists()
 
     out = saida / "pr-0"
-    for nome in ("frame.png", "frame-ocr.txt", "control-doctor.json",
+    for nome in ("frame.png", "control-doctor.json",
                  "control-season.json", "control-verificar.json", "resumo.txt"):
         assert (out / nome).is_file(), nome
+    assert not (out / "frame-ocr.txt").exists()
     assert (out / "frame.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-
-    ocr = (out / "frame-ocr.txt").read_text(encoding="utf-8")
-    assert "4417" in ocr
 
     resumo = (out / "resumo.txt").read_text(encoding="utf-8")
     assert f"mp4 sha256: {sha}" in resumo
     assert str(video) in resumo
     assert "exit codes:" in resumo
-    assert "4417" in resumo
+    assert "OCR removido por decisão do usuário" in resumo
+    assert "tesseract" not in resumo.casefold()
 
     doctor = json.loads((out / "control-doctor.json").read_text(encoding="utf-8"))
     assert doctor["command"] == "doctor" and doctor["ok"] is True
@@ -96,7 +104,7 @@ def test_evidencia_pr_empacota_pecas_e_index_sem_duplicar(tmp_path):
     assert sha[:12] in indice
     linhas = len(indice.splitlines())
 
-    segunda = _rodar(saida, video)
+    segunda = _rodar(saida, video, env)
     assert segunda.returncode == 0, segunda.stderr
     indice2 = (saida / "index.md").read_text(encoding="utf-8")
     assert indice2.count("pr-0/") == 1
