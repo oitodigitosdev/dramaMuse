@@ -16,7 +16,7 @@ import re
 
 import requests
 
-from .contrato import perfil_ativo
+from .contrato import Contrato, perfil_ativo
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
 MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
@@ -205,7 +205,7 @@ def _sha256_json(objeto) -> str:
         allow_nan=False).encode("utf-8")).hexdigest()
 
 
-def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[dict, dict, dict]:
+def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[Contrato, dict, dict]:
     """(contrato, design, estado) usados juntos pelo julgamento e pelo recibo."""
     from .contrato import contrato_do_roteiro
     ct = contrato_do_roteiro(contrato or perfil_ativo(), roteiro if isinstance(roteiro, dict) else {})

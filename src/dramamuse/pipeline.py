@@ -204,12 +204,12 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
     if ct.regras.entrega_voz:
-        estilos = estilos or [None] * len(falas)
+        estilos = estilos or [""] * len(falas)
         total = sum(len(fala.split()) for fala in falas)
         estilos = [
             f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz} "
             f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
-            for fala, item in zip(falas, estilos)
+            for fala, item in zip(falas, estilos, strict=True)
         ]
     for padrao in ("fala-*.mp3", "fala-*.wav"):
         for velho in glob.glob(os.path.join(pasta, padrao)):

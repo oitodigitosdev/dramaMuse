@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import auto_proximo, fabrica, juizes, juizes_llm, pipeline, temporada
+from dramamuse import auto_proximo, juizes, juizes_llm, pipeline, temporada
 
 FIXTURE = Path(__file__).parent / "fixtures" / "s01e21_aprovado.md"
 
