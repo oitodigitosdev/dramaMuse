@@ -154,6 +154,7 @@ def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
 @pytest.mark.parametrize("falha_na", [1, 4, None])
 def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
         monkeypatch, tmp_path, falha_na):
+    from PIL import Image
     from dramamuse import minimax, recuperacao, temas
     from dramamuse.contrato import EN_FOLCLORE
 
@@ -188,7 +189,7 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
         chamadas.append(nome)
         if falhar and len(chamadas) == falha_na:
             raise erro
-        Path(destino).write_bytes(b"imagem offline")
+        Image.new("RGB", (2, 2)).save(destino)
         kwargs["custo"]["real_usd"] += 0.001
         kwargs["custo"]["imagens"][nome] = {"real_usd": 0.001}
         return "runware"
