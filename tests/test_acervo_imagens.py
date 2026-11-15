@@ -209,19 +209,49 @@ def test_cli_runware_payload_e_custo(tmp_path, capsys, monkeypatch):
 @pytest.mark.parametrize("teto,custo,chamadas", [
     ("0.0005", 0.03, 0),    # a estimativa da 1a imagem ja passa do teto: nao chama
     ("0.001", 0.0004, 1),   # a proxima chamada passaria do teto: para no acumulado
+    ("0.00185", 0.001, 1),  # a proxima reserva acompanha o maior custo observado
 ])
 def test_runware_respeita_teto_antes_da_chamada_paga(tmp_path, capsys, monkeypatch,
                                                      teto, custo, chamadas):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
-    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta({
-        "data": [{"imageURL": "https://fixture.invalid/arte.jpg", "cost": custo}]}))
+    pedidos = []
+
+    def post(*args, **kwargs):
+        pedidos.append(kwargs)
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/arte.jpg",
+                                    "cost": custo}]})
+
+    monkeypatch.setattr(requests, "post", post)
     monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=jpeg()))
     assert acervo.main(["planejar", str(FIXTURE), "--acervo", str(tmp_path), "--gerar",
                         "--gerador", "runware", "--confirmo-custo",
                         "--teto-usd", teto]) == 0
     plano = json.loads(capsys.readouterr().out)
     assert len(acervo.carregar(tmp_path)) == chamadas == len(plano["gerado"])
+    assert len(pedidos) == chamadas
     assert len(plano["teto_atingido"]) == 2 - chamadas
+
+
+@pytest.mark.parametrize("teto", [float("nan"), float("inf"), -float("inf"), 0.0, -1.0])
+def test_planejar_recusa_teto_invalido_antes_de_efeitos(tmp_path, monkeypatch, teto):
+    raiz = tmp_path / "acervo"
+    monkeypatch.setattr(acervo, "_trava", lambda *a: pytest.fail("abriu trava"))
+    monkeypatch.setattr(acervo, "_gerar_arte", lambda *a, **k: pytest.fail("chamou gerador"))
+    with pytest.raises(ValueError, match="finito e positivo"):
+        acervo.planejar(roteiro(), raiz=raiz, gerar=True, gerador="runware", teto_usd=teto)
+    assert not raiz.exists()
+
+
+@pytest.mark.parametrize("teto", ["nan", "inf", "-inf", "0", "-1"])
+def test_cli_recusa_teto_invalido_antes_de_ler_roteiro(tmp_path, capsys, monkeypatch, teto):
+    raiz = tmp_path / "acervo"
+    monkeypatch.setattr(acervo, "_gerar_arte", lambda *a, **k: pytest.fail("chamou gerador"))
+    codigo = acervo.main(["planejar", str(tmp_path / "inexistente.json"),
+                          "--acervo", str(raiz), "--gerar", "--gerador", "runware",
+                          "--confirmo-custo", f"--teto-usd={teto}"])
+    assert codigo == 1
+    assert "finito e positivo" in capsys.readouterr().err
+    assert not raiz.exists()
 
 
 def test_cli_runware_exige_confirmo_custo(tmp_path, capsys):
