@@ -233,4 +233,8 @@ def preservar(staging: str, destino: str, pronto: str | None) -> None:
         else:
             return
     os.makedirs(destino, exist_ok=True)
+    anterior = carregar(destino).get("hash_insumos", {}).get("imagens")
+    atual = carregar(staging).get("hash_insumos", {}).get("imagens")
+    if anterior and anterior != atual:
+        _apagar_padroes(destino, ARTEFATOS["imagens"])
     retomar(staging, destino)

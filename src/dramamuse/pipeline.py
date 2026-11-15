@@ -604,12 +604,32 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
         from . import recuperacao as rec
-        if not pronto:
-            rec.retomar(destino, staging)
+        estado_anterior = rec.retomar(destino, staging) if not pronto else None
+    custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
                                    "estimado_usd": 0.0, "imagens": {}}
+        if roteiro_avulso is not None and estado_anterior:
+            anterior = estado_anterior.get("custo_runware")
+            if anterior is None:
+                relatorios = glob.glob(os.path.join(out_dir, f".{slug}.staging-*.custo-runware.json"))
+                if len(relatorios) > 1:
+                    raise RuntimeError("multiplos relatorios de custo; recusando retomada ambigua")
+                if relatorios:
+                    with open(relatorios[0], encoding="utf-8") as f:
+                        anterior = json.load(f)
+                elif teto_usd is not None and (glob.glob(os.path.join(staging, "imagem-*.png"))
+                                                or estado_anterior["tentativas"].get("imagens", 0)):
+                    raise RuntimeError("custo anterior ausente; recusando retomada")
+            if anterior is not None:
+                for campo in ("real_usd", "estimado_usd", "maior_custo_usd"):
+                    valor = anterior.get(campo, 0.0)
+                    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0:
+                        raise RuntimeError("relatorio de custo invalido")
+                    extras["custo_runware"][campo] = valor
+                extras["custo_runware"]["imagens"] = anterior["imagens"]
+        custo_restaurado = True
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
@@ -617,10 +637,14 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     except BaseException:
         from . import recuperacao as rec
         custos = extras["custo_runware"]
-        if custos["real_usd"] or custos["estimado_usd"]:
+        if custo_restaurado and (custos["real_usd"] or custos["estimado_usd"]):
             relatorio = os.path.join(out_dir, os.path.basename(staging) + ".custo-runware.json")
             with open(relatorio, "w", encoding="utf-8") as f:
                 json.dump(custos, f, ensure_ascii=False, indent=2)
+        if custo_restaurado and roteiro_avulso is not None and os.path.isfile(rec.caminho(staging)):
+            estado = rec.carregar(staging)
+            estado["custo_runware"] = custos
+            rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -918,7 +942,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                        "imagens": [imagens, ct.nome, dry_run]}
 
     falas, insumos = _insumos_roteiro(roteiro, estilos)
+    hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
     rec.atualizar_insumos(pasta, falas, insumos)
+    imagens_compativeis = bool(hash_imagens_anterior and hash_imagens_anterior ==
+                               rec.carregar(pasta).get("hash_insumos", {}).get("imagens"))
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
         def _tts():
             # `rec.executar` persiste a saida da etapa: so o dict volta ao seam.
@@ -942,6 +969,27 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
 
+    def imagem_valida(dest):
+        try:
+            from PIL import Image
+            with Image.open(dest) as imagem:
+                imagem.load()
+            return True
+        except (OSError, ValueError):
+            return False
+
+    if roteiro_avulso is not None:
+        estado = rec.carregar(pasta)
+        if "imagens" in estado["concluidas"]:
+            quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"])
+            if not imagens_compativeis or any(
+                    not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
+                    for i in range(1, quantidade + 1)):
+                estado["concluidas"].remove("imagens")
+                estado["saidas"].pop("imagens", None)
+                rec.invalidar_dependentes(pasta, "imagens", estado)
+                rec.salvar(pasta, estado)
+
     def _imagens():
         feitos, orig = [], []
         pedidos = []
@@ -957,8 +1005,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                         avulso=roteiro_avulso is not None)
                     kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
                               if roteiro_avulso is not None else {})
-                    pedidos.append((len(feitos), prompt, dest, kwargs))
-                    orig.append(None)
+                    valida = (roteiro_avulso is not None and imagens_compativeis
+                              and imagem_valida(dest))
+                    if not valida:
+                        pedidos.append((len(feitos), prompt, dest, kwargs))
+                    orig.append("runware" if valida else None)
                     feitos.append(dest)
         else:
             for i, cena in enumerate(roteiro["cenas"], 1):

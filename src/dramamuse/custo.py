@@ -192,7 +192,9 @@ def geracao(funcao):
             if roteiro_avulso is None or not math.isfinite(teto_usd) or teto_usd < 0:
                 raise ValueError("--teto-usd exige avulso e valor finito nao negativo")
             quantidade = sum(len(c.get("imagens") or []) for c in roteiro_avulso.get("cenas", []))
-            if not dry_run and quantidade * CUSTO_ESTIMADO_USD > teto_usd + 1e-12:
+            destino = Path(valores.arguments["out_dir"]) / slugify(valores.arguments["tema"])
+            retomada = (destino / "recuperacao.json").is_file()
+            if not dry_run and not retomada and quantidade * CUSTO_ESTIMADO_USD > teto_usd + 1e-12:
                 raise ValueError("lote de imagens excede --teto-usd estimado")
         from . import temas
         temas.jev_offline(dry_run)
