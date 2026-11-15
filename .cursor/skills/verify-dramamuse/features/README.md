@@ -48,5 +48,5 @@ Keep implementation essays out of the map. Name only operator paths, flags, requ
 - [Gerar episódio em dry-run](./lote-dry-run.md) covers the offline placeholder episode of the season and why it is not a publishable episode.
 - [Gerar o lote de roteiros da temporada](./gerar-roteiros-dry-run.md) covers `--escrever-temporada --dry-run`: scripts, gate columns, and the arc report, with no model call.
 - [Amostrar o frame 0 com a capa](./amostra-frame0.md) covers `--amostra-frame0`: the one-second clip, the cover, and the extracted frame.
-- [Gerar episódio avulso](./avulso.md) covers `--avulso` from an independent Markdown script: the JSON shape, the `--teto-usd` budget, and the judges record that blocks even a dry-run.
-- [Diagnósticos locais](./diagnosticos-offline.md) covers `--calibrar-juizes` with supplied metrics and `--conferir-molde` with synthetic transcripts, both without YouTube or models.
+- [Gerar episódio avulso](./avulso.md) covers the offline refusal gates of `--avulso`: a negative image budget and missing local judges. It does not render media.
+- [Diagnósticos locais](./diagnosticos-offline.md) covers `--calibrar-juizes` with supplied metrics and `--conferir-molde` against a local transcript. Neither route calls YouTube or publishes.
