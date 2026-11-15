@@ -9,7 +9,8 @@ Verificar o mp4 tells the operator whether an existing episode is publishable. O
 - `probe-silence` lists `silence_start` events at -45 dB for longer than 0.25 s.
 - `verify-contract` runs `dramamuse --verificar` when the episode folder is complete, including the `trilha` check that fails on a silence that starts after 0.5 s and before the last 2 s of the file.
 - `verify-side-files` on rejection writes `alertas/<UTC>-verificacao.json` into the episode folder and leaves `.verificacao-attempt.json` from either outcome; a pass writes `credito.txt` when the manifest names a track. Copy a fixture before verifying when the original bytes must survive.
-- `verify-episode-checks` measures the rest of a complete episode: `cenas`, `palavras`, `titulo_post`, `legenda_sem_prompt`, `arquivos`, `imagens`, `resolucao`, `fps`, `duracao`, `loudness`, `legendas_queimadas`, `legendas_ass`, `credito`, `fim_legenda`, plus the audiovisual sample checks (`texto_no_mp4`, `legibilidade_amostrada`, `movimento_no_mp4`, `alinhamento_audio_legenda`). `gancho_tela` appears whenever the script has `gancho_tela.texto`; `abertura`, `primeira_fala`, and `brilho_frame0` only for `en_folclore` (tomadas) episodes.
+- `verify-episode-checks` measures the rest of a complete episode: `cenas`, `palavras`, `titulo_post`, `legenda_sem_prompt`, `arquivos`, `imagens`, `resolucao`, `fps`, `duracao`, `loudness`, `legendas_queimadas`, `legendas_ass`, `credito`, `fim_legenda`, plus the audiovisual sample checks (`texto_no_mp4`, `legibilidade_amostrada`, `movimento_no_mp4`, `alinhamento_audio_legenda`, `relacao_imagem_fala`, `revisao_audiovisual_integral`). `gancho_tela` appears whenever the script has `gancho_tela.texto`; `abertura`, `primeira_fala`, and `brilho_frame0` only for `en_folclore` (tomadas) episodes.
+- `verify-judges` requires `aprovacao_juizes` for EN and identifiable PT episodes; use local synthetic records under `RV_CEREBRO`, never the real brain. `titulo_fora_do_frame0` also checks that titles occur only on frame zero.
 - `verify-provenance` snapshots the folder into a bundle, refuses to finish if the tree changes mid-run, and records `short_sha256`, `inventory`, `policy` `artifact-binding-v2`, and `state` `approved`/`rejected` in `verificacao.json`.
 
 ## How to get to it (user POV)
@@ -23,6 +24,8 @@ Verificar o mp4 tells the operator whether an existing episode is publishable. O
 Preconditions:
 
 - `control-dramamuse doctor` reports `ffprobe` and `ffmpeg`.
+- Set `RV_CEREBRO` and `DRAMAMUSE_TEMPORADA` to an isolated fixture; identifiable EN needs three distinct judge models, scores at least 8.5 and zero canon contradictions (see `tests/test_verificar.py::cerebro_dos_juizes`).
+- Put the episode under a disposable parent: verification creates persistent sibling `.bundles/` as well as episode files. Preserve reports and proof images externally before removing that parent; harness `files_added` covers only the episode subtree.
 - The mp4 already exists. This recipe does not generate one. A synthetic episode from `tests/test_verificar.py` (`_episodio`, 40 s, AAC 48 kHz, `+faststart`, with bed audio) is a valid fixture if you copy it out of pytest's tmp path first.
 - The path is not under `/projetos/dramaMuse-prod` or `/projetos/dramaMuse-dados`. Copy the file out before probing.
 

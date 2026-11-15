@@ -1,0 +1,76 @@
+{
+  "command": "verificar",
+  "feature": "verificar-mp4",
+  "ok": true,
+  "mp4": "/tmp/dramamuse-live/ep-proof/short.mp4",
+  "pasta": "/tmp/dramamuse-live/ep-proof",
+  "published": false,
+  "network": false,
+  "paid_env_stripped_count": 1,
+  "probe": {
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "audio_hz": 48000,
+    "width": 1080,
+    "height": 1920,
+    "faststart": true,
+    "faststart_valor": "moov antes de mdat",
+    "silence_starts": [],
+    "duration": "40.000000"
+  },
+  "audio_aac_48k_faststart": true,
+  "dramamuse_verificar": {
+    "exit_code": 0,
+    "stdout": "ok    cenas: 6 (esperado 5 a 7)\nok    palavras: 108 (esperado 90 a 140)\nok    titulo_post: 40 caracteres (esperado 1 a 100 caracteres)\nok    legenda_sem_prompt: sem termos de prompt (esperado titulo/legenda/comentario sem texto de prompt de imagem)\nok    arquivos: 6 png, 6 mp3, 6 cenas (esperado um png e um mp3 por cena)\nok    imagens: 6 minimax (esperado todas minimax)\nok    resolucao: 1080x1920 (esperado 1080x1920)\nok    fps: 30 (esperado 30)\nok    codecs: h264+aac (esperado h264+aac)\nok    audio_hz: 48000 (esperado 48000)\nok    faststart: moov antes de mdat (esperado moov antes de mdat)\nok    duracao: 40.0s (esperado 38 a 42s)\nok    loudness: -14.1 LUFS (esperado -16 a -13 LUFS)\nok    legendas_queimadas: 8/8 quadros com legenda (esperado maioria com legenda)\nok    legendas_ass: 30 eventos ASS validos (esperado eventos ASS com duracao positiva e escapes validos)\nok    titulo_fora_do_frame0: nenhum titulo/capa fora do frame 0; OCR sem 't' (esperado evento Gancho/Capa so no frame 0; OCR sem o texto da capa do frame seguinte ate o fim (amostrado a cada 2s))\nok    trilha: inner-sanctum.mp3; 0 pausas mudas (esperado trilha audivel nas pausas)\nok    credito: complete (esperado complete episode-owned rights evidence)\nok    fim_legenda: 0.05s (esperado 0 a 0.5s)\nok    texto_no_mp4: 30/30 textos exatos em amostras (esperado texto esperado presente em cada amostra)\nok    legibilidade_amostrada: 30/30 amostras com glifos e linhas conformes (esperado glifos >= 0.02 da altura; legenda <=2 linhas)\nNOT_MEASURED movimento_no_mp4: 0/0 tomadas; erros=sem tomadas (esperado mudanca de pixels no interior de cada tomada)\nNOT_MEASURED alinhamento_audio_legenda: nenhum avaliador medido e calibrado disponivel (esperado evidencia automatica vinculada ao MP4 e politica)\nNOT_MEASURED relacao_imagem_fala: nenhum avaliador medido e calibrado disponivel (esperado evidencia automatica vinculada ao MP4 e politica)\nNOT_MEASURED revisao_audiovisual_integral: nenhum avaliador medido e calibrado disponivel (esperado evidencia automatica vinculada ao MP4 e politica)\nAPROVADO  /tmp/dramamuse-live/.bundles/afada1ba5c4453114cb28200b075076cae62630f0e6a74b51868d982e0b6a244-mslkluas/prova.jpg\n",
+    "stderr": "",
+    "ok": true,
+    "checagens_foco": [
+      {
+        "esperado": "h264+aac",
+        "estado": "PASS",
+        "nome": "codecs",
+        "obrigatoria": true,
+        "ok": true,
+        "valor": "h264+aac"
+      },
+      {
+        "esperado": "48000",
+        "estado": "PASS",
+        "nome": "audio_hz",
+        "obrigatoria": true,
+        "ok": true,
+        "valor": "48000"
+      },
+      {
+        "esperado": "moov antes de mdat",
+        "estado": "PASS",
+        "nome": "faststart",
+        "obrigatoria": true,
+        "ok": true,
+        "valor": "moov antes de mdat"
+      },
+      {
+        "esperado": "trilha audivel nas pausas",
+        "estado": "PASS",
+        "nome": "trilha",
+        "obrigatoria": true,
+        "ok": true,
+        "valor": "inner-sanctum.mp3; 0 pausas mudas"
+      }
+    ],
+    "motivos": [],
+    "files_added": [
+      ".verificacao-attempt.json",
+      "prova.jpg",
+      "verificacao.json"
+    ],
+    "verificacao_json": "/tmp/dramamuse-live/ep-proof/verificacao.json",
+    "prova_jpg": "/tmp/dramamuse-live/ep-proof/prova.jpg",
+    "episode_tree_changed": true
+  },
+  "files_written_by_app": [
+    "/tmp/dramamuse-live/ep-proof/verificacao.json",
+    "/tmp/dramamuse-live/ep-proof/prova.jpg"
+  ],
+  "evidence": "/projetos/hermes-work/manter-verificacao/dramaMuse/.cursor/skills/verify-dramamuse/evidence/verificar-mp4.json"
+}

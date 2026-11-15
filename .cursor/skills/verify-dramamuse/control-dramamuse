@@ -107,8 +107,9 @@ def scratch_dir(run_id: str) -> Path:
 def refuse_prod(path: Path) -> Path:
     resolved = path.resolve()
     text = str(resolved)
+    candidates = (str(path.absolute()), text)
     for prefix in FORBIDDEN_PREFIXES:
-        if text == prefix or text.startswith(prefix + "/"):
+        if any(value == prefix or value.startswith(prefix + "/") for value in candidates):
             raise HarnessError(
                 f"recuso {text}: o harness nao le nem escreve em {prefix}. "
                 "Use uma copia ou um fixture em /tmp."
@@ -179,10 +180,22 @@ def ensure_src_path() -> None:
         sys.path.insert(0, src)
 
 
+def checked_venv() -> Path:
+    venv = ROOT / ".venv"
+    if venv.is_symlink():
+        refuse_prod(venv.parent / os.readlink(venv))
+    refuse_prod(venv)
+    python = venv / "bin" / "python"
+    if python.is_symlink():
+        refuse_prod(python.parent / os.readlink(python))
+    refuse_prod(python)
+    return venv
+
+
 def reexec_venv_if_present() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "launch":
         return
-    venv_py = ROOT / ".venv" / "bin" / "python"
+    venv_py = checked_venv() / "bin" / "python"
     if not venv_py.is_file():
         return
     # Compare the path we were invoked with. uv's .venv/bin/python is often a
@@ -253,7 +266,8 @@ def cmd_launch(_args: argparse.Namespace) -> int:
     uv = find_uv()
     if not uv:
         raise HarnessError("uv nao esta no PATH nem em ~/.local/bin; o repo documenta `uv venv`")
-    venv = ROOT / ".venv"
+    refuse_prod(ROOT)
+    venv = checked_venv()
     if not venv.exists():
         r = subprocess.run([uv, "venv", str(venv)], cwd=ROOT, capture_output=True, text=True)
         if r.returncode != 0:
@@ -745,6 +759,8 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
         "would_require_before_any_post": [
             "dramamuse --verificar grava verificacao.json com ok=true",
             "short_sha256 igual ao sha256 do short.mp4 atual",
+            "schema 2, state approved, tentativa ativa e politica vigente",
+            "bundle imutavel com inventario e dependencias validos",
             "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
             "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
             "BUFFER_ORG quando a conta do Buffer tem mais de uma org",
@@ -904,9 +920,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    reexec_venv_if_present()
     parser = build_parser()
     try:
+        reexec_venv_if_present()
         args = parser.parse_args(argv)
         return args.func(args)
     except HarnessError as exc:

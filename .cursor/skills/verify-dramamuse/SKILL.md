@@ -19,7 +19,7 @@ From the repo root (the directory that contains `pyproject.toml`):
 .cursor/skills/verify-dramamuse/control-dramamuse launch
 ```
 
-That runs `uv venv .venv` when `.venv` is missing, then `uv pip install --python .venv/bin/python -e ".[test]"`. It finds `uv` on `PATH` or, failing that, at `~/.local/bin/uv` (a non-interactive `ssh root@<vps> '<cmd>'` does not read `.profile`, so `uv` is not on `PATH` there). With neither, launch exits 2 with `"error"`. Ready means `.venv/bin/dramamuse --help` exits 0 and the help text contains `--verificar`. The command prints JSON with `"ready": true` and `"server": null`. No process is left behind. Later commands re-exec `.venv/bin/python` when that interpreter exists.
+That runs `uv venv .venv` when `.venv` is missing, then `uv pip install --python .venv/bin/python -e ".[test]"`. It finds `uv` on `PATH` or, failing that, at `~/.local/bin/uv` (a non-interactive `ssh root@<vps> '<cmd>'` does not read `.profile`, so `uv` is not on `PATH` there). With neither, launch exits 2 with `"error"`. Ready means `.venv/bin/dramamuse --help` exits 0 and the help text contains `--verificar`. The command prints JSON with `"ready": true` and `"server": null`. No process is left behind. Launch and later commands refuse a `.venv` directory or interpreter resolving into a forbidden production path, before install or re-exec. Later commands re-exec `.venv/bin/python` when that interpreter exists. A checkout with such a link needs a clean snapshot and its own venv; never repoint or install into the linked production environment.
 
 Teardown of a launch is not a process kill. Leave `.venv` in place across drives. `cleanup` does not remove `.venv`.
 
@@ -34,6 +34,8 @@ Run this first whenever a drive looks wrong. It is read-only: it does not write 
 Require `"ok": true`, `"importable": true`, `"prod_checkout_used": false`, `"network": false`, and absolute paths for `ffprobe` and `ffmpeg`. `modules` must include `dramamuse`, `dramamuse.cli`, `dramamuse.temporada`, `dramamuse.verificar`, `dramamuse.publicar`, and `dramamuse.contrato`. `sha` is `git rev-parse HEAD` of this checkout. A missing import or a missing `ffprobe`/`ffmpeg` exits 1 with `"error"` set; a failed import also sets `"importable": false`. Do not drive a checkout whose doctor failed.
 
 ## Drive
+
+For every fresh short-lived drive, run doctor first, and again after a failed drive before continuing. Direct CLI recipes require a clean snapshot with no checkout/cwd `.env`, an empty environment, `unshare -n`, and explicit scratch `DRAMAMUSE_TEMPORADA`/`RV_CEREBRO` values. `env -i` alone does not prevent dotenv or the default real-season path. Preserve stdout/stderr/exit and generated reports outside disposable media directories before cleanup.
 
 Prefer the app's own commands, wrapped by the harness so the run stays offline. The real entry points are:
 
@@ -118,6 +120,8 @@ Confirm the evidence file is still on disk after cleanup (`test -f` on the path 
 
 ## Helpers
 
+Run the harness boundary regression offline from the repo root: `python3 .cursor/skills/verify-dramamuse/test_control.py`. It verifies production-linked venvs are refused before install or interpreter execution.
+
 The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-dramamuse`. Invoke it from the repo root with no extra wrapper. `--help` and `<subcommand> --help` document every flag. Every subcommand prints one JSON object on stdout. Failures also print a one-line reason on stderr and set `"ok": false` and `"error"`.
 
 | Subcommand | What it does | Network / spend |
@@ -130,6 +134,10 @@ The helper is executable and lives at `.cursor/skills/verify-dramamuse/control-d
 | `cleanup --run-id` | `rm` the matching `/tmp/dramamuse-verify-*` directory | none |
 
 Exit 2 is a harness misuse (missing `--dry-run`, prod path, bad run id, evidence path outside the evidence directory), inconsistent selector evidence, or a failed preparation gate. Exit 1 is a real selector refusal or a failed mp4 contract. The harness returns exit 2 instead of running if a path resolves under `/projetos/dramaMuse-prod`, `/projetos/dramaMuse-dados`, or `/projetos/dramaMuse`.
+
+## Additional offline surfaces
+
+The feature map also covers independent Markdown episodes (`features/avulso.md`) and local diagnostics (`features/diagnosticos-offline.md`). Avulso generation requires local approved judges even with `--dry-run`; missing judges are an explicit unreachable prerequisite. Calibration must receive complete local metrics and scratch season paths to avoid YouTube or real-brain lookup. Molde checking uses synthetic local transcripts; it never downloads media. Follow the same isolated direct-CLI launch rules above.
 
 ## Maintenance
 
