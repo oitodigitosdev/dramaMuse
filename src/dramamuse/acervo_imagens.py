@@ -10,6 +10,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import sys
 import tempfile
@@ -389,6 +390,7 @@ def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool 
     teto_atingido: list[str] = []
     custo_total = 0.0
     custo_teto = 0.0
+    custo_reserva = estilo.CUSTO_ESTIMADO_USD
     for necessidade in pedidos_do_roteiro(roteiro, cena):
         chave = necessidade.chave
         if aguarda_referencia(necessidade, base):
@@ -412,7 +414,7 @@ def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool 
         faltando.append(item)
         if not gerar:
             continue
-        if gerador == "runware" and custo_teto + estilo.CUSTO_ESTIMADO_USD > teto_usd:
+        if gerador == "runware" and custo_teto + custo_reserva > teto_usd:
             # teto vale para a proxima chamada: sem saldo para ela, nao chama.
             teto_atingido.append(chave)
             continue
@@ -438,14 +440,21 @@ def _planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool 
         custo_total = round(custo_total + entrada["custo_usd"], 6)
         custo_teto = round(custo_teto + max(entrada["custo_usd"], estilo.CUSTO_ESTIMADO_USD)
                            if gerador == "runware" else custo_teto, 6)
+        custo_reserva = max(custo_reserva, entrada["custo_usd"])
     return {"acervo": str(base), "cena": cena, "reaproveitado": reaproveitado,
             "faltando": faltando, "aguarda_referencia": aguarda,
             "proposta_pendente": pendentes_plano, "gerado": gerado,
             "teto_atingido": teto_atingido, "custo_usd": custo_total}
 
 
+def _validar_teto(teto_usd: float) -> None:
+    if not math.isfinite(teto_usd) or teto_usd <= 0:
+        raise ValueError("--teto-usd exige numero finito e positivo")
+
+
 def planejar(roteiro: dict, *, cena: int | None = None, raiz=None, gerar: bool = False,
              gerador: str = "mock", teto_usd: float = 0.01) -> dict:
+    _validar_teto(teto_usd)
     if gerar:
         with _trava(_raiz(raiz)):
             return _planejar(roteiro, cena=cena, raiz=raiz, gerar=True,
@@ -481,8 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.comando == "planejar":
-            if args.teto_usd <= 0:
-                raise ValueError("--teto-usd exige numero positivo")
+            _validar_teto(args.teto_usd)
             if args.gerar and args.gerador == "runware" and not args.confirmo_custo:
                 raise ValueError("--gerador runware exige --confirmo-custo (chamada paga)")
             roteiro = json.loads(Path(args.roteiro).read_text(encoding="utf-8"))
