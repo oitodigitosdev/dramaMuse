@@ -119,6 +119,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
 | Reserva Runware não dispara fallback; retomada preserva imagens pagas e custo/teto | `minimax.RunwareOcupada` (3 tentativas, 5s/15s) + recibos SHA-256 e custo em `recuperacao.json`; `tests/test_runware_imagem.py`, `tests/test_recuperacao.py`, `tests/test_avulso_pipeline.py` |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
+| Roteirista padrão Hydrogen high com GEMINI_API_KEY; preservar contexto de correção e fallback autenticado | `llm.CADEIA_ASSINATURAS` + transporte nativo; `tests/test_hydrogen_primary.py` testa prioridade, preflight, JSON, contexto, quota e chave inválida sem rede |
 | História EN é avaliada por qualidade; palavras e duração são informativas (13) | `contrato`, `temas.julgar_roteiro` e `tests/test_qualidade_brief9.py` |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |

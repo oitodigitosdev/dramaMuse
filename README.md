@@ -18,7 +18,7 @@ a serie EN.
 python3 -m venv .venv  # ou: uv venv && uv pip install -e ".[test]"
 source .venv/bin/activate
 pip install -e ".[test]"
-cp .env.example .env   # preencha RUNWARE_API_KEY (ou MINIMAX_API_KEY) e a credencial do roteiro (Command Code)
+cp .env.example .env   # preencha RUNWARE_API_KEY (ou MINIMAX_API_KEY) e GEMINI_API_KEY
 ```
 
 A CI do GitHub Actions roda no Instabox com `instabox-medium`.
@@ -30,7 +30,7 @@ Consulte [CI no Instabox](DEPLOY.md#ci-no-instabox) para conferir os checks e o 
 source .venv/bin/activate
 # sem gastar nada (placeholders offline): o proximo capitulo da serie
 dramamuse --out out --dry-run
-# valendo (Runware/MiniMax + edge-tts/Gemini + DeepSeek V4.1 no provider Command Code):
+# valendo (Runware/MiniMax + edge-tts/Gemini + Gemini 4 Hydrogen no roteiro):
 dramamuse --out out
 # publicar um episodio ja gerado e verificado (comando separado):
 dramamuse --publicar --episodio out/<slug>
@@ -38,10 +38,17 @@ dramamuse --publicar --episodio out/<slug>
 
 Variáveis: `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
 `RUNWARE_BASE`, `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
-`COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou o `apiKey` de
-`~/.commandcode/auth.json`) e `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`
-(padrão `deepseek/deepseek-v4.1-flash`), `DRAMAMUSE_LLM_EFFORT` (off/low/high/max,
-padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS` (padrão 32000) para o roteiro.
+`GEMINI_API_KEY` para o roteirista principal **Gemini 4 Hydrogen**, com raciocínio
+**high** e saída JSON pela API nativa Google. A chave é a mesma variável já usada
+pelo TTS Gemini. Sem ela, ou se as tentativas do provedor esgotarem, a cadeia usa
+os fallbacks com credenciais disponíveis: Grok, Kimi, GLM e DeepSeek. As credenciais
+alternativas são `XAI_API_KEY` (ou OAuth do Hermes), `OPENCODE_GO_API_KEY` e
+`COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou login do Command Code).
+`DRAMAMUSE_LLM_BASE` e `DRAMAMUSE_LLM_MODEL` selecionam um único provedor/modelo,
+sem a cadeia automática. Os padrões são a base nativa Google e `gemini-4-hydrogen`.
+`DRAMAMUSE_LLM_EFFORT` aceita off/low/high/max (padrão high); no Gemini esses
+valores correspondem a LOW/LOW/HIGH/XHIGH, pois o modelo não desliga o raciocínio.
+`DRAMAMUSE_LLM_MAX_TOKENS` mantém o padrão 32000, incluindo raciocínio e resposta.
 Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
