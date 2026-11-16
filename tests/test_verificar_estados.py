@@ -17,12 +17,17 @@ def episodio(tmp_path, monkeypatch):
         "modelos": ["fixture-a", "fixture-b", "fixture-c"],
         "notas": [9, 9, 9], "contradicoes_canone": 0,
     }), encoding="utf-8")
-    # Contrato v2.4: ~1:45 (105 s), 7 cenas de ~35 palavras e 24 tomadas de 4,4 s.
-    abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 32)
+    # Contrato vigente: 63 s, 280 palavras, 15 tomadas.
+    abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 37)
     roteiro = {"id": "s01e02",
                "cenas": [{"fala": abertura} for _ in range(7)],
-               "metadados": {"titulo_post": "Fixture offline"}}
-    DURACAO, TOMADAS = 105.0, 24
+               "metadados": {"titulo_post": "Fixture offline"},
+               "humor_bgm": "noturno_neutro"}
+    roteiro["narracao"] = " ".join(c["fala"] for c in roteiro["cenas"])
+    from dramamuse import temas
+    roteiro["jev"] = {"nota": 9.0, "motivo": "fixture", "tentativa": 1, "corte": 8.0,
+                      "aprovado": True, "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
+    DURACAO, TOMADAS = 63.0, 15
     manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
                  "trilha": "fixture.mp3", "credito": "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/",
                  "duracoes_cenas": [DURACAO / 7] * 7,
@@ -40,7 +45,7 @@ def episodio(tmp_path, monkeypatch):
     (tmp_path / "post.md").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "credito.txt").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "legendas.srt").write_text(
-        "1\n00:00:00,000 --> 00:01:45,000\nword\n", encoding="utf-8")
+        "1\n00:00:00,000 --> 00:01:03,000\nword\n", encoding="utf-8")
     subs.escrever_ass([{"inicio": 0.0, "fim": DURACAO,
                         "palavras": [{"word": "word", "start_ms": 0,
                                       "end_ms": int(DURACAO * 1000)}]}],
@@ -55,7 +60,7 @@ def episodio(tmp_path, monkeypatch):
     monkeypatch.setattr(verificar, "_pausas_mudas", lambda *_: 0)
     monkeypatch.setattr(verificar, "_inicio_da_fala", lambda _: 0.0)
     monkeypatch.setattr(verificar, "_quadro", lambda *_: Image.new("RGB", (100, 100), "yellow"))
-    # This fixture isolates legacy verifier states with mocked media; real OCR is covered separately.
+    # This fixture isolates legacy verifier states with mocked media.
     monkeypatch.setattr(audiovisual, "medir", lambda *_: ([], {"fixture": "legacy-state-unit"}))
     return tmp_path
 
@@ -219,12 +224,80 @@ def test_json_antigo_reconstroi_checagem_sem_campos_novos():
     assert c.ok is True and c.estado == "PASS" and c.obrigatoria is True
 
 
+def test_titulo_ass_ruim_reprova_sem_abrir_mp4(tmp_path):
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 1,0:00:01.00,0:00:02.00,Gancho,HOOK\n", encoding="utf-8")
+    check = verificar._checar_titulo_fora_do_frame0(
+        str(tmp_path), str(tmp_path / "nao-existe.mp4"), 30.0, 40.0,
+        {"gancho_tela": {"texto": "HOOK"}})
+    assert check.estado == "FAIL"
+    assert check.ok is False
+    assert "1.00s" in check.valor
+    assert "OCR" not in check.valor
+    assert "inspecao da fonte ASS" in check.esperado
+
+
+def test_titulo_da_fonte_nao_afirma_ausencia_no_mp4(tmp_path):
+    (tmp_path / "legendas.ass").write_text("", encoding="utf-8")
+    check = verificar._checar_titulo_fora_do_frame0(
+        str(tmp_path), str(tmp_path / "nao-existe.mp4"), 30.0, 40.0,
+        {"titulo": "THE LAUGH IS INSIDE", "gancho_tela": None})
+    assert check.estado == "PASS"
+    assert "THE LAUGH IS INSIDE" in check.valor
+    assert "nao lido no MP4" in check.valor
+    assert "texto esperado na fonte (roteiro)" in check.valor
+    assert "ausente" not in check.valor.casefold()
+    assert "OCR" not in check.valor
+
+
+def test_ass_malformado_reprova(tmp_path):
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 0,0:00:00.00,0:00:00.00,TikTok,word\n", encoding="utf-8")
+    check = verificar._checar_ass(str(tmp_path))
+    assert check.ok is False
+    assert check.estado == "FAIL"
+    assert "duracao" in check.valor
+
+
+def test_srt_sem_eventos_reprova_legenda(tmp_path):
+    check = verificar._checar_legendas(str(tmp_path / "ausente.mp4"), [])
+    assert check.ok is False
+    assert check.estado == "NOT_MEASURED"
+    assert check.obrigatoria is True
+
+
 def test_en_sem_id_recusa_em_vez_de_pular_juizes(episodio):
     arquivo = episodio / "roteiro.json"
     roteiro = json.loads(arquivo.read_text())
     roteiro.pop("id")
     arquivo.write_text(json.dumps(roteiro))
     rel = verificar.verificar(str(episodio))
-    check = next(c for c in rel["checagens"] if c["nome"] == "aprovacao_juizes")
+    check = next(c for c in rel["checagens"] if c["nome"] == "modo_episodio")
     assert check["ok"] is False and "sem id" in check["valor"]
     assert rel["ok"] is False
+
+
+def test_verificador_nao_reprova_duracao_fora_da_meta(episodio, monkeypatch):
+    original = verificar._ffprobe
+    def probe(pasta):
+        info = original(pasta)
+        info["format"]["duration"] = "104.467"
+        return info
+    monkeypatch.setattr(verificar, "_ffprobe", probe)
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "duracao")
+    assert check["ok"] is True
+    assert "104.5s" in check["valor"]
+    assert "orientativa" in check["esperado"]
+    assert not any(m.startswith("duracao:") for m in rel["motivos"])
+
+
+def test_analise_de_audio_nao_processa_video(monkeypatch):
+    chamadas = []
+    def rodar(argv, **kwargs):
+        chamadas.append(argv)
+        return type("Saida", (), {"stderr": "I: -14.1 LUFS"})()
+    monkeypatch.setattr(verificar.subprocess, "run", rodar)
+    assert verificar._lufs("short.mp4") == -14.1
+    assert verificar._pausas_mudas("short.mp4", 104.467) == 0
+    assert all("-vn" in argv for argv in chamadas)

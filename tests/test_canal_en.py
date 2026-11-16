@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from dramamuse import capa, pipeline, render, tts, tts_gemini
+from dramamuse.contrato import EN_FOLCLORE
 from dramamuse.verificar import verificar
 
 
@@ -20,8 +21,9 @@ def _queimar_falso(video_in, capa_jpg, video_out):
 
 def _checar_tomadas(tomadas):
     """Invariantes do contrato en_folclore (as mesmas checagens do --verificar)."""
-    assert 12 <= len(tomadas) <= 22, len(tomadas)
     durs = [t["duracao_s"] for t in tomadas]
+    minimo, maximo = EN_FOLCLORE.limites_tomadas(sum(durs))
+    assert minimo <= len(tomadas) <= maximo, len(tomadas)
     assert min(durs) >= 1.8 and max(durs) <= 6.0, (min(durs), max(durs))
     assert sum(durs) / len(durs) <= 4.5
     movs = [t["movimento"] for t in tomadas]
@@ -94,11 +96,16 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     # A trilha tambem pode reprovar se a faixa legada sorteada tiver trecho mudo.
     falhas = [c["nome"] for c in rel["checagens"] if not c["ok"]]
     assert {"imagens", "primeira_fala"} <= set(falhas), falhas
-    # Dry-run placeholders also fail the R6 audiovisual measurements (OCR/motion).
-    # Those failures must not be treated as evidence of a publishable episode.
+    # Texto e legibilidade ficam NOT_MEASURED e nao reprovam. Movimento pode falhar.
+    # Essas falhas nao sao evidencia de episodio publicavel.
+    texto = {c["nome"]: c for c in rel["checagens"]}
+    for nome in ("texto_no_mp4", "legibilidade_amostrada"):
+        assert texto[nome]["estado"] == "NOT_MEASURED"
+        assert texto[nome]["obrigatoria"] is False
+        assert texto[nome]["valor"] == "OCR removido por decisão do usuário"
     permitidas = {
         "imagens", "primeira_fala", "trilha",
-        "texto_no_mp4", "legibilidade_amostrada", "movimento_no_mp4",
+        "movimento_no_mp4",
         "alinhamento_audio_legenda", "relacao_imagem_fala",
         "revisao_audiovisual_integral",
         # O roteiro modelo do dry-run (llm.py) nao segue as regras de abertura:
@@ -106,10 +113,7 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
         "abertura",
         # Dry-run nao tem registro dos juizes cegos nem o gancho no frame 0:
         # as duas travas novas medem e reprovam, como esperado fora de producao.
-        "aprovacao_juizes", "titulo_fora_do_frame0",
-        # A narracao de placeholder do dry-run nao alcanca o piso de 90s do v2.4;
-        # reprovar duracao aqui e o esperado, nao evidencia de episodio publicavel.
-        "duracao",
+        "recibo_jev", "modo_episodio", "titulo_fora_do_frame0",
     }
     assert set(falhas) <= permitidas, falhas
     assert manifesto["provedor_tts"] == "dry"
@@ -233,12 +237,10 @@ def _fala_curta(abertura, palavras, recheio="river"):
     return " ".join([*inicio, *corpo])
 
 
-def _roteiro_en_json(palavras_por_cena=35, titulo="The Night Bus",
+def _roteiro_en_json(palavras_por_cena=40, titulo="The Night Bus",
                      aberturas=("I saw it again tonight.", "The radio played it again."),
                      gancho_tela="IT CAME BACK TONIGHT"):
-    # 7 x 35 = 245 palavras: cabe no contrato v2.4 (230-260 palavras, ~145s) e no
-    # portao de abertura (1a frase curta das cenas 1-2 + gancho_tela), entao chega
-    # ao TTS. O contrato v2.3 (106-157) ficou para tras em 04/11/2026.
+    # 7 x 40 = 280 palavras: cabe em 270-290 e no portao de abertura.
     # A 1a fala retoma `abre_do_anterior` e a ultima frase fecha com
     # `gancho_proximo`, como o portao de coesao exige.
     cenas = []
@@ -269,6 +271,7 @@ def _roteiro_en_json(palavras_por_cena=35, titulo="The Night Bus",
         "abre_do_anterior": "The shadow by the corral gate returned.",
         "fio_que_avanca": "The driver advances one thread.",
         "gancho_proximo": "The river keeps this scene alive.",
+        "humor_bgm": "noturno_neutro",
         "metadados": {"titulo_post": titulo, "descricao": "desc",
                       "hashtags": ["#horror"], "comentario_fixado": "Would you drive it?",
                       "formato_titulo": "question", "folklore_note": "note"}}
@@ -297,11 +300,14 @@ def _narracao_falsa(narrativas, duracoes):
     return sintetizar
 
 
-def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tmp_path, temporada_en):
+def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path, temporada_en):
+    import io
+    import requests
     from PIL import Image
-    from dramamuse import llm, minimax, musica
+    from dramamuse import llm, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
@@ -313,9 +319,17 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
         return (_roteiro_en_json(titulo="The Night Bus") if len(pedidos) == 1
                 else _roteiro_en_json(palavras_por_cena=35, titulo="The Night Bus II"))
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
-    monkeypatch.setattr(minimax, "gerar_imagem",
-                        lambda prompt, destino, dry_run=False:
-                        (Image.new("RGB", (32, 32), (10, 10, 20)).save(destino), "minimax")[1])
+    imagem = io.BytesIO()
+    Image.new("RGB", (32, 32), (10, 10, 20)).save(imagem, format="JPEG")
+    def resposta(corpo=None, conteudo=b""):
+        r = requests.Response()
+        r.status_code = 200
+        r._content = conteudo
+        r.json = lambda: corpo
+        return r
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.0007}]}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(conteudo=imagem.getvalue()))
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
     monkeypatch.setattr(render, "montar_tomadas",
@@ -323,24 +337,15 @@ def test_en_duracao_fora_reescreve_uma_vez_e_registra_2_sinteses(monkeypatch, tm
                         (open(saida, "wb").close(), saida)[1])
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
-    res = pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+    resultado = pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+    assert resultado["dur"] == pytest.approx(85.0)
 
-    # 1a narracao 85s (fora de 90-120) -> feedback_duracao -> 2a narracao 105s
-    assert len(narrativas) == 2
-    assert narrativas[0] == ["hushed and close"] * 7
-    assert len(pedidos) == 2
-    reescrita = pedidos[1][-1]["content"]
-    assert reescrita.startswith("The narration of 245 words lasted 85.0s")
-    assert "90-120s" in reescrita and "complete JSON only" in reescrita
-    manifesto = pipeline.ler_manifesto(res["pasta"])
-    assert manifesto["perfil"] == "en_folclore"
-    assert manifesto["provedor_tts"] == "gemini"
-    assert manifesto["chamadas_pagas"] == {"tts_gemini": 14}  # sete requests por sintese
-    with open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8") as f:
-        assert json.load(f)["titulo"] == "The Night Bus II"  # a reescrita foi persistida
+    assert len(narrativas) == 1
+    assert all(item.startswith("hushed and close") for item in narrativas[0])
+    assert len(pedidos) == 1
 
 
-def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path, temporada_en):
+def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, temporada_en):
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
@@ -355,25 +360,28 @@ def test_en_duracao_fora_na_reescrita_rejeita_sem_imagens(monkeypatch, tmp_path,
         return _roteiro_en_json()
     monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
     imagens = []
-    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    def parar_na_imagem(*a, **k):
+        imagens.append(a)
+        raise AssertionError("imagem liberada")
+    monkeypatch.setattr(minimax, "gerar_imagem", parar_na_imagem)
 
-    with pytest.raises(RuntimeError, match="episodio rejeitado"):
+    with pytest.raises(AssertionError, match="imagem liberada"):
         pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
-    assert len(narrativas) == 2  # sem terceira sintese
-    assert len(pedidos) == 2
-    assert imagens == []  # rejeitado antes de pagar MiniMax
+    assert len(narrativas) == 1
+    assert len(pedidos) == 1
+    assert imagens
 
 
-def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_path, temporada_en):
-    """A 4a script (so duracao) passa pelo mesmo corte >= 8 antes da nova narracao."""
+def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path, temporada_en):
+    """Roteiro aprovado segue com uma sintese e sem novo julgamento por tempo."""
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
 
-    def julgar(estado, dry_run=False):
+    def julgar(estado, dry_run=False, **kwargs):
         return notas.pop(0)
 
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
@@ -381,14 +389,17 @@ def test_en_reescrita_de_duracao_abaixo_de_8_nao_narra_de_novo(monkeypatch, tmp_
     monkeypatch.setattr(tts, "sintetizar_cenas", _narracao_falsa(narrativas, [55.0, 70.0]))
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_en_json())
     imagens = []
-    monkeypatch.setattr(minimax, "gerar_imagem", lambda *a, **k: imagens.append(a))
+    def parar_na_imagem(*a, **k):
+        imagens.append(a)
+        raise AssertionError("imagem liberada")
+    monkeypatch.setattr(minimax, "gerar_imagem", parar_na_imagem)
 
-    with pytest.raises(RuntimeError, match=r"roteiro reprovado pelo Jev: 6\.5/10"):
+    with pytest.raises(AssertionError, match="imagem liberada"):
         pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
-    assert len(narrativas) == 1  # medicao do roteiro aprovado; a reescrita reprovada nao narra
-    assert notas == []
-    assert imagens == []
+    assert len(narrativas) == 1
+    assert notas == [(6.5, "fraco")]
+    assert imagens
 
 
 import pytest
@@ -407,7 +418,7 @@ ABERTURA_RUIM = "I dig graves on the old cemetery road outside Ouro Preto."
 ABERTURA_BOA = "The shovel was already waiting at the graves."
 
 
-def _gastos_abertura(monkeypatch, respostas, duracao=105.0):
+def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
@@ -420,7 +431,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=105.0):
         eventos["llm"].append(mensagens)
         return respostas.pop(0)
 
-    def julgar(dados, dry_run=False):
+    def julgar(dados, dry_run=False, **kwargs):
         eventos["ordem"].append("jev")
         eventos["jev"].append([c["fala"] for c in dados["cenas"]])
         return (9.0, "ok")
@@ -439,7 +450,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=105.0):
         return ("narracao.mp3", marcas, sentencas, durs,
                 {"provedor_tts": "gemini", "sinteses_tts": 1})
 
-    def imagem(prompt, destino, dry_run=False):
+    def imagem(prompt, destino, dry_run=False, **kwargs):
         eventos["ordem"].append("img")
         eventos["img"].append(prompt)
         Image.new("RGB", (32, 32), (10, 10, 20)).save(destino)
@@ -471,11 +482,10 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, tempora
 
     assert len(eventos["llm"]) == 2
     pedido = eventos["llm"][1][-1]["content"]
-    assert "cena 2: 1a frase com 11 palavras (max 10)" in pedido
-    assert "outside Ouro Preto" in pedido
+    assert "gancho_tela ausente" in pedido
     assert "gancho_tela ausente" in pedido
     assert "HOOK RULES (first 5 seconds):" in pedido
-    assert "On-screen text at frame 0: at most 6 words." in pedido
+    assert "self-contained compelling rule" in pedido
     assert "complete JSON only" in pedido
     assert eventos["ordem"][:4] == ["llm", "llm", "jev", "tts"]
     assert len(eventos["jev"]) == 1
@@ -493,16 +503,16 @@ def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
         aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM))
     eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim])
 
-    with pytest.raises(RuntimeError, match="abertura reprovada 3x") as exc:
+    with pytest.raises(RuntimeError, match="apos 2 correcoes") as exc:
         pipeline.rodar_tema("the graves", str(tmp_path / "out"))
 
     assert isinstance(exc.value, rec.Permanente)
-    assert "cena 2: 1a frase com 11 palavras" in str(exc.value)
+    assert "gancho_tela ausente" in str(exc.value)
     assert len(eventos["llm"]) == 3
     assert (eventos["jev"], eventos["tts"], eventos["img"]) == ([], [], [])
     saida = capsys.readouterr().out
-    assert "ABERTURA tentativa 1 recusada: cena 2: 1a frase com 11 palavras" in saida
-    assert "ABERTURA tentativa 3 recusada" in saida
+    assert "ROTEIRO correcao 1/2" in saida
+    assert "gancho_tela ausente" in saida
 
 
 def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(monkeypatch, tmp_path, temporada_en):

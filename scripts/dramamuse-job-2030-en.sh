@@ -18,13 +18,9 @@
 # (/root/hermes-work/rotinas-vps/avisar.sh) e sai != 0 com linha FALHA.
 # DRAMAMUSE_AUTO_AGENDAR=0 desliga o agendamento (volta a so gerar e verificar).
 # Nao le temas.txt. Nao gera nao-produzido, avaliacao ou na fila (E10/E11).
-# Sem `Status: proximo`, o auto proximo (`dramamuse.auto_proximo`) escolhe o menor
-# nao-produzido depois do ultimo produzido/no ar que tenha roteiro, julga com os
-# tres juizes (deterministico + ligacao + LLM) e, so se passar, grava o roteiro
-# aprovado na secao `## Roteiro dos gates`, marca `Status: proximo` e commita o
-# arquivo no segundo cerebro. Depois a geracao normal roda neste mesmo run.
-# Reprovar sai `FALHA_AUTO_PROXIMO <id> ...` com os scores e nao altera arquivo
-# nenhum. E11-E16 (no ar) e id com historico de publicacao nunca sao escolhidos.
+# Sem `Status: proximo`, o auto proximo seleciona o menor nao-produzido elegivel
+# e marca esse capitulo. A geracao aplica as regras locais e o Jev, sem painel
+# de tres juizes nem reescrita das falas aprovadas do cerebro.
 # DRAMAMUSE_AUTO_PROXIMO=0 desliga: volta ao PULADO NADA_A_GERAR.
 # Nao regera um id com historico de publicacao (estado PUBLICACAO_*) nem um id ja gerado
 # e com recibo integral atual (JA_GERADO): nao gasta de
@@ -147,6 +143,9 @@ except Recusa as exc:
         sys.stderr.write(
             f"FALHA_AUTO_PROXIMO {auto['id']}: arquivo marcado proximo mas a "
             f"temporada recusou: {exc}\n")
+        aviso_externo.enviar(
+            f"dramamuse 18:00: {auto['id']} recusado antes da geracao: {exc}; "
+            "nada gerado, nada agendado")
         sys.exit(1)
 ep = prep.episodio
 if congelados.eh_congelado(ep) or ep.classe != "proximo":
@@ -226,10 +225,6 @@ EP=$(printf '%s' "$SEL" | cut -d' ' -f2)
 if [ "${DRAMAMUSE_EN_DRY:-}" = "1" ]; then
     echo "$(date -Is) dry-run: sem geracao, sem imagem, sem TTS, sem Buffer"
     "$PY" -m dramamuse.auto_agendar --dry-run --episodio "$EP" || exit 1
-    # OIT-28: gate da capa em shadow sobre uma pasta ja gerada (prova; nunca reprova)
-    if [ -n "${DRAMAMUSE_GATE_CAPA_PASTA:-}" ]; then
-        timeout 300 "$PY" -m dramamuse.gate_capa "$DRAMAMUSE_GATE_CAPA_PASTA" || true
-    fi
     exit 0
 fi
 
@@ -290,9 +285,6 @@ for marca in publicacao.json publicacao-tentativa.json; do
         exit 1
     fi
 done
-# OIT-28: gate da capa/frame0 em SHADOW: so registra em out/gate-capa.jsonl
-# e no job.log; nunca reprova nem muda o exit. Desligar: DRAMAMUSE_GATE_CAPA=0.
-timeout 300 "$PY" -m dramamuse.gate_capa "$PASTA" "$EP" || true
 # Agendamento no proximo dia livre (21:00 BRT): `dramamuse.auto_agendar` chama
 # publicar_episodio(agendar=ISO). Falhou: nada vai ao ar sem agenda; avisa e sai.
 set +e

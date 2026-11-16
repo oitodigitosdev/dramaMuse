@@ -12,13 +12,13 @@ avulsa nao existe mais) e roda em ordem:
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
 | Roteiro (DeepSeek V4.1 no provider Command Code) | `llm.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
-| Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN fora de 61-95s: 1 reescrita de duração, depois falha antes da imagem; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
+| Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
-| Trilha (humor via Jev + incompetech) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
+| Trilha (humor do roteiro e biblioteca preparada separadamente) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14, capa no frame 0) | `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps; `capa.jpg` 1080x1920 | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
-| Verificação | `verificar.py`, `contrato.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); com id `s01eNN`, exige o registro dos 3 juízes cegos (3 modelos distintos, média ≥ 8,5, 0 contradição) e o título/capa só no frame 0 (`aprovacao_juizes`, `titulo_fora_do_frame0`, `gancho_tela`) |
+| Verificação | `verificar.py`, `contrato.py`, `temas.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); episódio EN exige recibo Jev vigente e id `s01eNN` (`recibo_jev`, `modo_episodio`). O painel de 3 juízes não substitui o recibo. Título/capa só no frame 0 (`titulo_fora_do_frame0`, `gancho_tela`). Sem OCR; texto nos pixels não é medido. Recibo igual reutiliza a verificação |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
 | Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo dia livre | nenhum: dia ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
 
@@ -44,7 +44,7 @@ Buffer.
 
 | Etapa | Arquivos | Artefatos | Como conferir |
 |---|---|---|---|
-| Roteiros autorados (EN, 1ª pessoa, 7 cenas, 106–157 palavras, 2 imagens/cena, sem molde de frases) | `fabrica_roteiros.py`; `fabrica._escrever_episodio` só empacota | `roteiros/s01eNN.json` e `.md` (`## Roteiro dos gates`) | `--escrever-temporada --dry-run` |
+| Corpus histórico autorado (EN, 1ª pessoa, 7 cenas, 106–157 palavras, 2 imagens/cena, sem molde de frases) | `fabrica_roteiros.py`; `fabrica._escrever_episodio` só empacota | `roteiros/s01eNN.json` e `.md` (`## Roteiro dos gates`) | `--escrever-temporada --dry-run` |
 | Juiz por episódio (gancho 3 s, reviravolta, open loop, métricas, sensação humana, narrativa, PROIBIDOS EN) | `juizes.py` (`julgar_episodio`) | `notas-gates.md` | tabela com PASS/FALHA por coluna |
 | Ligação entre episódios | `juizes.julgar_ligacao` | idem (`ligacao`) | a 1ª fala de E(n+1) retoma `gancho_proximo` de E(n) |
 | Arco contra `docs/canal-en/S01.json` | `juizes.julgar_arco`, `RevisorLocal` | `arco.md` (`revisor: local`) | criatura/estrutura/local por `n`, janelas 2/3/5, fecho só no E30 |
@@ -94,8 +94,8 @@ só cria o que faltou. Outras variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
 ## Perfis
 
 `contrato.py` tem `pt_40s` (38-42s, 5-7 cenas, `cena-NN.png`) e `en_folclore`
-(61-95s, 6-8 cenas, 106-230 palavras, 12-16 imagens `imagem-NN.png` distintas
-por sha256 e 12-22 tomadas de 1,8-6s com média ≤4,5s e ≥4 movimentos sem repetir
+(duração orientativa próxima de 60s, 6-8 cenas, 270-290 palavras, 12-16 imagens `imagem-NN.png` distintas
+por sha256 e 12 tomadas no mínimo, com teto ajustado à voz medida de 1,8-6s com média ≤4,5s e ≥4 movimentos sem repetir
 em seguida; uma imagem pode voltar em outra tomada só com outro movimento. As
 tomadas `[{imagem, duracao_s, movimento}]` vêm do `manifesto.json`). O
 `--verificar` usa o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`).
@@ -124,22 +124,17 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
   mais no fluxo do short.
 - Sem as linhas: o aprovado manda na tela — um `gancho_tela` que o LLM mandou é
   descartado; a capa cai para o título do episódio.
-- Roteiro NOVO do LLM (sem aprovado): o contexto pede o campo JSON de topo `gancho_tela`
-  (`"<on-screen hook text, max 6 words, uppercase>"`); `pipeline._normalizar_gancho_tela`
-  converte string em `{"texto", "imagem_frame0"}` (frame 0 = descrição da 1ª imagem da cena 1)
-  e dict fica como veio. Antes do Jev, `abertura.checar_abertura(..., exigir_gancho_tela=True)`
-  reprova a abertura: até 2 reescritas (log `ABERTURA tentativa N recusada: ...`) e a 3ª
-  falha para o episódio sem TTS nem imagem (`abertura reprovada 3x`).
+- Roteiro novo do LLM passa pelos checks locais e Jev antes da mídia.
+  Gancho e beats são avaliados pela rubrica compartilhada; abertura e coesão
+  entram no mesmo orçamento de até duas correções. Tamanho é referência.
 - Sempre no EN: a 1ª fala do Gemini (`fala-01.wav`) perde o silêncio inicial
   (`tts.cortar_silencio_inicial`, fica 50 ms); a trilha entra com fade de 0,15 s.
 - `--verificar` (EN): `primeira_fala` ≤ 0,35 s (mede `fala-01`; dry-run não mede);
   `gancho_tela` (só com o campo) **reprova** evento `Gancho` no ASS ou o texto do gancho
   estático depois do frame 0 (o texto grande existe só na capa; a fala em karaokê
   pode coincidir com o título);
-  `abertura` exige a 1a frase das duas primeiras cenas ≤10 palavras, sem cenário/moldura
-  e sem repetir o título, com `gancho_tela` ≤6 palavras (`abertura.checar_abertura`,
-  sem exigir o campo: episódios antigos não quebram); `brilho_frame0` > 20 é só aviso,
-  não reprova.
+  `abertura` confere fala inicial e ausência de moldura; o Jev julga o gancho.
+  Os antigos limites de 10/6 palavras não são gates. `brilho_frame0` > 20 é aviso.
 
 ### Contexto da temporada (EN)
 
@@ -149,10 +144,8 @@ Imagem do frame 0: `cinematic dark horror, ... (prompt EN da imagem)`
 (resumo compacto de tudo com status `no_ar`/`agendado`/`feito`; `em_andamento` só como
 "do not repeat"; até 1500 caracteres por episódio), `CONTINUITY FACTS` (arquivo do episódio
 anterior), `DRAFT OUTLINE` (arquivo do episódio), `HOOK RULES (first 5 seconds)`
-(`abertura.REGRAS_GANCHO` + o pedido do campo JSON de topo `gancho_tela`: 1a frase
-≤10 palavras, conflito em 1a pessoa no momento mais intenso, 2a frase com prova estranha
-concreta, lugar/região só depois de ~8 s, frame 0 no objeto/ameaça e texto na tela
-≤6 palavras), `SERIAL RULES (next chapter of the series)`
+(`abertura.REGRAS_GANCHO`: evento impossível autossuficiente, protagonista,
+risco, ameaça sensorial e escalada) e `SERIAL RULES (next chapter of the series)`
 (`seriado.REGRAS_SERIADO`: mesmo caminhoneiro/cabine/gravador, primeira fala no
 último gancho falado, exatamente um fio aberto avançado, última fala é o gancho
 do próximo, sem resolver a temporada nem repetir episódio no ar) + o pedido dos
@@ -161,7 +154,7 @@ no fim, `CHARACTERS AND ARCS (canon.md)` (o canône da pasta: personagens, arcos
 estado e gancho final). Plano, biblia ou canône ausentes viram aviso no próprio
 contexto, sem derrubar a geração. O texto exato do pedido fica em
 `continuidade.txt` na pasta do episódio; `roteiro.json` ganha
-`fonte_continuidade: "temporada"` e, se faltar, o `gancho_tela` de até 6 palavras
+`fonte_continuidade: "temporada"` e, se faltar, um `gancho_tela` curto
 do `Gancho final` do canône/anterior.
 
 O próximo episódio EN sai da pasta da temporada (`canon.md` + `sNNeNN.md`);
@@ -230,22 +223,13 @@ Sem nenhum `Status: proximo` na pasta da temporada, o seletor do job chama
   (padrão `/root/work/prova-temporada/roteiros`);
 - E11–E16 (no ar) e qualquer id com `publicacao.json`/`publicacao-tentativa.json`
   nunca são escolhidos;
-- roteiro com status `roteiro ... **aprovado**` (ou já `proximo`), média ≥ 8,5,
-  0 contradição de cânone quando o registro trouxer, seção
-  `## Roteiro dos gates` legível e hash da seção conferindo (se gravado)
-  segue literal, sem reescrita, sem gates de texto no auto próximo e sem Jev
-  como trava de texto; sem hash gravado, o texto atual da seção é a versão
-  julgada (E21–E30). Hash antigo com o texto alterado não qualifica e cai no
-  julgamento atual. `--verificar` e os gates de
-  vídeo continuam valendo;
-- sem essa aprovação, julga com `juizes.julgar_episodio` + `juizes.julgar_ligacao` +
-  `juizes_llm.julgar_episodio` e, se reprovar, reescreve com
-  `juizes_llm.reescrever_guiado` até `max_reescritas` (padrão 3);
-- passou: o roteiro aprovado entra na seção, a linha `Status:` vira `proximo` e o
-  arquivo (mais a entrada do `scripts/log.py` do cérebro, quando existir) vai num
-  commit só; a geração normal roda no mesmo run;
-- reprovou: nenhum arquivo muda e o job sai com
-  `FALHA_AUTO_PROXIMO <id> det=… ligacao=… llm=… <notas> regens=… · problemas: …`.
+- marca somente a linha `Status:` como `proximo`, preservando as falas e a seção
+  dos gates. Não consulta modelos nem aprova o roteiro;
+- a geração normal segue na mesma execução. Autora, regras locais e Jev aplicam
+  o contrato atual antes de qualquer mídia. Pareceres antigos não substituem o
+  recibo Jev. Roteiro aprovado literal fora do contrato é recusado sem reescrita;
+- registra a seleção no cérebro quando o commit está habilitado. A seleção não
+  significa aprovação editorial e não publica.
 
 `DRAMAMUSE_AUTO_PROXIMO=0` desliga (volta ao `PULADO … NADA_A_GERAR`). Com
 `DRAMAMUSE_EN_DRY=1` o seletor imprime `AUTO_PROXIMO_DRY <id> fonte=…` e sai: sem

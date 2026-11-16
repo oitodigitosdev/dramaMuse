@@ -2,13 +2,13 @@
 
 App de serie: gera **um capitulo por dia** de *The Night Road Tapes*, o proximo
 da temporada. Cada capitulo continua o anterior (mesmo caminhoneiro, mesma
-cabine noturna, mesmo gravador; a primeira fala continua o gancho falado do
-capitulo anterior e a ultima fala e o gancho que o proximo abre). Saida: pasta
+cabine noturna, mesmo gravador; um gancho autossuficiente abre o capítulo,
+a continuidade vem depois e a última fala deixa o gancho do próximo). Saida: pasta
 por episodio com `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` +
 `post.md` + imagens + narracao.
 
-Contrato da serie (`en_folclore`): 61-95s, 6-8 cenas, 106-230 palavras, 12-16
-imagens e 12-22 tomadas. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
+Contrato da serie (`en_folclore`): meta flexível de cerca de 60s, 6-8 cenas, 270-290 palavras, 12-16
+imagens e 12 tomadas no mínimo, com teto ajustado à voz medida. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
 continua no codigo para o pipeline interno e os testes, mas a geracao diaria e
 a serie EN.
 
@@ -52,11 +52,17 @@ Se ambos falharem, usa MiniMax `image-01` quando `MINIMAX_API_KEY` estiver prese
 Sem chave Runware, mantém o fluxo MiniMax → Pixabay; Pixabay continua não publicável.
 O manifesto registra `runware` ou `minimax` conforme o provedor que gerou cada imagem.
 
-A narração sai logo depois do roteiro, antes de qualquer imagem. No perfil EN a
-duração estimada é conferida antes do Jev/TTS e, se a primeira síntese ficar
-fora de 61-95s, há no máximo uma reescrita de duração; se ainda não couber, o
-episódio falha antes do MiniMax. `manifesto.json` guarda a duração e o provedor
-de voz finais.
+Para um episódio independente com roteiro e julgamentos já registrados, use
+`dramamuse --avulso caminho/ep01.md --out out --dry-run`. O modo real usa
+xilogravura com Runware `runware:400@2`, incluindo referências aprovadas do
+acervo quando houver. `--teto-usd 0.02` limita o custo **estimado** das imagens
+(US$ 0,0008 por tomada), conferido antes de gerar; não limita TTS ou outros custos.
+O dry-run usa placeholders locais e não gera mídia publicável.
+
+A narração sai depois do roteiro aprovado, antes das imagens. No perfil EN,
+cerca de 60 segundos é uma meta editorial flexível. O app mede o áudio e registra
+o tempo, mas não reescreve, acelera ou reprova uma história coerente apenas para
+caber numa faixa de segundos. `manifesto.json` guarda a duração e o provedor de voz.
 
 ## Verificação (`--verificar`)
 
@@ -72,15 +78,14 @@ cenas, palavras e `titulo_post` do perfil; uma imagem e um `fala-*.mp3` por cena
 placeholder ou Pixabay); legenda de fato queimada; trilha audível nas pausas e
 crédito CC-BY no `post.md` quando a faixa exige; fim do `.srt` a até 0,5s do fim
 do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena com a fala).
-`--publicar` roda a verificação antes e o Buffer só recebe o `short.mp4` exato
+`--publicar` valida o recibo atual antes e o Buffer só recebe o `short.mp4` exato
 que passou (sha256 no `verificacao.json`).
 
-Quando a pasta tem id `s01eNN`, o `--verificar` também reprova sem o registro
-dos 3 juízes cegos de modelos distintos (`juizes-s01.md` ou
-`juizes/<ep>.json`, média ≥ 8,5 e 0 contradição de cânone) e sem o título/capa
-só no frame 0 (eventos do ASS e OCR do texto depois do frame 0). O OCR é
-amostral: frame seguinte, 0,5 s, 1,5 s, 3 s, a cada 2 s e último frame; não
-prova ausência em todos os quadros. O
+O episódio EN exige recibo Jev vigente para o roteiro, contrato, design e contexto.
+O painel de três juízes fica para calibração. Título/capa só no frame 0 é conferido
+nos eventos do ASS. Por decisão do Jarvis, não há leitura OCR no fluxo. Os arquivos
+de legenda e seus tempos continuam verificados; texto e legibilidade nos pixels
+ficam registrados como não medidos. O
 molde dos concorrentes usado para escrever a temporada é conferido por
 `dramamuse --conferir-molde <arquivo>`: sem a transcrição de cada vídeo baixado,
 recusa. Para gerar o arquivo validado, acrescente `--saida <destino.md>`;

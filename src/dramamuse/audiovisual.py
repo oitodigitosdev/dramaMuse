@@ -1,44 +1,36 @@
-"""Observed MP4 samples, separate from unmeasured editorial judgments."""
+"""Amostras do MP4 que o verificar mede de fato.
+
+Texto e legibilidade nao sao lidos. O OCR saiu por decisao do usuario.
+Movimento continua sendo mudanca de pixels no miolo de cada tomada.
+"""
 from __future__ import annotations
 
-import csv
 import io
 import math
 import os
-import re
-import shutil
 import subprocess
-import unicodedata
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING
 
 from PIL import Image, ImageChops, ImageStat
 
 from .contrato import Checagem
 
-if TYPE_CHECKING:
-    from .verificar import EstadoChecagem
 
-
-# Faixa vertical onde a legenda queimada mora: MARGIN_V 420 (subs.py) deixa o
-# texto em ~0.68..0.78 e o legado 160 em ~0.81..0.92, entao a mesma faixa mede
-# episodio velho e novo. Fica em sincronia com verificar.FAIXA_LEGENDA.
-FAIXA_LEGENDA = (0.64, 0.97)
+MOTIVO_OCR_REMOVIDO = "OCR removido por decisão do usuário"
+CAMPOS_OCR_REMOVIDOS = frozenset({"texto_obrigatorio", "altura_glifo_min_relativa"})
 
 
 @dataclass(frozen=True)
 class PoliticaAV:
-    versao: str = "av-amostras-v1"
-    texto_obrigatorio: bool = True
+    versao: str = "av-sem-ocr-v1"
     movimento_obrigatorio: bool = False
     alinhamento_obrigatorio: bool = False
     semantica_obrigatoria: bool = False
     revisao_integral_obrigatoria: bool = False
-    altura_glifo_min_relativa: float = 0.02
     mudanca_pixel_min: float = 1.0
 
     def __post_init__(self):
-        if not 0 < self.altura_glifo_min_relativa < 1 or not 0 < self.mudanca_pixel_min < 255:
+        if not 0 < self.mudanca_pixel_min < 255:
             raise ValueError("limites de observacao invalidos")
 
 
@@ -46,6 +38,8 @@ def politica(manifesto: dict, tomadas_obrigatorias: bool = False) -> PoliticaAV:
     config = manifesto.get("politica_av", {})
     if not isinstance(config, dict):
         raise ValueError("politica_av deve ser um objeto")
+    if CAMPOS_OCR_REMOVIDOS & set(config):
+        raise ValueError("campo de OCR removido em politica_av")
     allowed = set(PoliticaAV.__dataclass_fields__) - {"versao"}
     if set(config) - allowed:
         raise ValueError("campo desconhecido em politica_av")
@@ -55,66 +49,10 @@ def politica(manifesto: dict, tomadas_obrigatorias: bool = False) -> PoliticaAV:
                 raise ValueError("obrigacao audiovisual deve ser booleana")
         elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError("limite audiovisual deve ser numero finito")
-    values = {"movimento_obrigatorio": tomadas_obrigatorias, **config}
-    if config.get("texto_obrigatorio") is False or (tomadas_obrigatorias and config.get("movimento_obrigatorio") is False):
+    if tomadas_obrigatorias and config.get("movimento_obrigatorio") is False:
         raise ValueError("politica nao pode remover obrigacoes do perfil")
+    values = {"movimento_obrigatorio": tomadas_obrigatorias, **config}
     return PoliticaAV(**values)
-
-
-def _tokens(texto: str) -> list[str]:
-    normal = unicodedata.normalize("NFKD", texto.casefold())
-    normal = "".join(c for c in normal if not unicodedata.combining(c))
-    return re.findall(r"[^\W_]+", normal)
-
-
-# Digitos que o tesseract troca por letras (ficam dentro do token).
-# Nao mapear `!`/`$` aqui nem antes do tokenize: pontuacao real de
-# "Wait!" viraria "Waiti" e o match falhava (veredito FAIL do shipping).
-_OCR_CONFUSAVEIS = str.maketrans({"0": "o", "1": "i", "5": "s"})
-# So `|` precisa de fold *antes* do tokenize: senao `_tokens` parte a
-# palavra (Bugbot #142, `lob|somem`).
-_OCR_BARRA = str.maketrans({"|": "l"})
-
-
-def _fold_ocr(token: str) -> str:
-    return token.translate(_OCR_CONFUSAVEIS)
-
-
-def _fold_ocr_pre_token(texto: str) -> str:
-    return texto.translate(_OCR_BARRA)
-
-
-def _levenshtein(a: str, b: str) -> int:
-    if a == b:
-        return 0
-    if not a:
-        return len(b)
-    if not b:
-        return len(a)
-    anterior = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        atual = [i]
-        for j, cb in enumerate(b, 1):
-            custo = 0 if ca == cb else 1
-            atual.append(min(atual[j - 1] + 1, anterior[j] + 1, anterior[j - 1] + custo))
-        anterior = atual
-    return anterior[-1]
-
-
-def _token_compativel(visto: str, alvo: str) -> bool:
-    """True se o token OCR e o esperado sao o mesmo apos confusoes tipicas."""
-    if visto == alvo:
-        return True
-    fv, fa = _fold_ocr(visto), _fold_ocr(alvo)
-    if fv == fa:
-        return True
-    dist = min(_levenshtein(visto, alvo), _levenshtein(fv, fa))
-    if len(alvo) >= 6 and dist <= 1:
-        return True
-    # Palavras longas (criatura EN/PT no karaoke amarelo) admitem 2 edits.
-    if len(alvo) >= 8 and dist <= 2:
-        return True
-    return False
 
 
 def _quadro(mp4: str, tempo: float) -> Image.Image:
@@ -126,207 +64,27 @@ def _quadro(mp4: str, tempo: float) -> Image.Image:
         return imagem.convert("RGB")
 
 
-def _ocr(imagem: Image.Image) -> list[dict]:
-    executavel = shutil.which(os.getenv("DRAMAMUSE_TESSERACT", "tesseract"))
-    if not executavel:
-        raise FileNotFoundError("tesseract indisponivel")
-    buffer = io.BytesIO()
-    imagem.save(buffer, format="PNG")
-    resultado = subprocess.run(
-        [executavel, "stdin", "stdout", "-l", "eng", "--psm", "6", "tsv"],
-        input=buffer.getvalue(), capture_output=True, check=True, timeout=30)
-    linhas = csv.DictReader(io.StringIO(resultado.stdout.decode()), delimiter="\t", quoting=csv.QUOTE_NONE)
-    return [dict(texto=l["text"], altura=int(l["height"]),
-                 linha=(l["block_num"], l["par_num"], l["line_num"]))
-            for l in linhas if l.get("level") == "5" and _tokens(l.get("text", ""))]
-
-
-def _mascara_legenda(imagem: Image.Image, limiar: int = 190, tolerancia_croma: int = 16,
-                     com_enfase: bool = True) -> Image.Image:
-    """Keep only subtitle-coloured pixels (white, yellow and the crimson emphasis).
-
-    Busy backgrounds make tesseract miss burned subtitles that are plainly visible
-    (E14: 7/41 false negatives). The mask removes the background, so text that was
-    not rendered in subtitle colours still cannot be found. Pixels are also
-    required to have |R-G| <= tolerancia_croma: real subtitles are yellow
-    (R=G=255) or white, while warm glows (E15: lamp light behind the "al" of
-    "already", ~R 240-255, G 190-230) pass R>190 and G>190 and would otherwise
-    glue a phantom glyph onto the word. The third emphasis colour
-    (&H003333FF& = 255,51,51) is crimson: R high, G and B both low and close
-    to each other, so lamp glow (G > 85) and dark background still fail."""
-    vermelho, verde, azul = imagem.split()
-    r = vermelho.point(lambda v: 255 if v > limiar else 0)
-    verde_alto = verde.point(lambda v: 255 if v > limiar else 0)
-    croma_rg = ImageChops.difference(vermelho, verde).point(lambda v: 255 if v <= tolerancia_croma else 0)
-    legenda = ImageChops.multiply(ImageChops.multiply(r, verde_alto), croma_rg)
-    if not com_enfase:
-        return ImageChops.invert(legenda).convert("RGB")
-    verde_baixo = verde.point(lambda v: 255 if v <= 85 else 0)
-    azul_baixo = azul.point(lambda v: 255 if v <= 85 else 0)
-    croma_gb = ImageChops.difference(verde, azul).point(lambda v: 255 if v <= tolerancia_croma else 0)
-    enfase = ImageChops.multiply(ImageChops.multiply(verde_baixo, azul_baixo), croma_gb)
-    texto = ImageChops.lighter(legenda, ImageChops.multiply(r, enfase))
-    return ImageChops.invert(texto).convert("RGB")
-
-
-def _mascara_bloco_central(mascara: Image.Image, vao: int = 40) -> Image.Image:
-    """Zera a tinta fora do bloco de legenda que contem o centro do quadro.
-
-    A legenda e centrada (Alignment=2), mas um objeto claro e acromatico na
-    mesma faixa entra na mascara: no E21 a lanterna a direita de "wears" era
-    lida como "4" e colava na legenda. O bloco central preserva o texto e
-    descarta o objeto; sem bloco cobrindo o centro, a mascara volta intacta.
-    """
-    largura, altura = mascara.size
-    tinta = mascara.convert("L").point(lambda v: 255 if v < 128 else 0)
-    colunas = tinta.resize((largura, 1), Image.BOX).point(lambda v: 255 if v > 0 else 0)
-    faixas: list[tuple[int, int]] = []
-    for x in range(largura):
-        tem_tinta = colunas.getpixel((x, 0)) > 0
-        if tem_tinta and faixas and x - faixas[-1][1] <= vao:
-            faixas[-1] = (faixas[-1][0], x)
-        elif tem_tinta:
-            faixas.append((x, x))
-    centro = largura // 2
-    bloco = next((f for f in faixas if f[0] <= centro <= f[1]), None)
-    if bloco is None:
-        return mascara
-    dentro = Image.new("L", (largura, altura), 0)
-    dentro.paste(255, (bloco[0], 0, bloco[1] + 1, altura))
-    return Image.composite(mascara, Image.new("RGB", mascara.size, "white"), dentro)
-
-
-def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
-           politica: PoliticaAV) -> dict:
-    quadro = _quadro(mp4, tempo)
-    largura, altura = quadro.size
-    topo = 0 if gancho else int(altura * FAIXA_LEGENDA[0])
-    base = int(altura * 0.55) if gancho else int(altura * FAIXA_LEGENDA[1])
-    recorte = quadro.crop((0, topo, largura, base))
-    bruto = _medir_texto(_ocr(recorte), tempo, esperado, gancho, altura, politica)
-    if bruto["texto_presente"] and bruto["legibilidade_geometrica"]:
-        return {**bruto, "ocr": "bruto"}
-    # Luz de cena na cor da enfase (LED carmim) cola um glifo na palavra.
-    # A mascara amarela/branca ja tem a legenda; a enfase so entra se ela falhar.
-    # Em BT.709 (ARGS_COR_BT709), o amarelo do karaoke decodifica como ~(255,237,0)
-    # (|R-G| ~18-20); o segundo passe (210, 24) cobre esses quadros sem mexer nos demais.
-    mascarado = bruto
-    for limiar, tol in ((190, 16), (210, 24)):
-        for com_enfase, rotulo in ((False, "mascara_sem_enfase"), (True, "mascara_legenda")):
-            mascarado = _medir_texto(
-                _ocr(_mascara_legenda(recorte, limiar=limiar, tolerancia_croma=tol,
-                                      com_enfase=com_enfase)),
-                tempo, esperado, gancho, altura, politica)
-            if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
-                return {**mascarado, "ocr": rotulo, "texto_ocr_bruto": bruto["texto_ocr"]}
-    # Ultimo passe: o objeto claro e acromatico pode ficar na mesma faixa do
-    # texto (E21), entao a mascara boa ainda falha. O bloco central descarta o
-    # que esta fora da legenda antes do OCR.
-    mascarado = _medir_texto(
-        _ocr(_mascara_bloco_central(
-            _mascara_legenda(recorte, limiar=210, tolerancia_croma=24))),
-        tempo, esperado, gancho, altura, politica)
-    if mascarado["texto_presente"] and mascarado["legibilidade_geometrica"]:
-        return {**mascarado, "ocr": "mascara_bloco_central", "texto_ocr_bruto": bruto["texto_ocr"]}
-    return {**bruto, "ocr": "bruto", "texto_ocr_mascara": mascarado["texto_ocr"]}
-
-
-def _medir_texto(palavras: list[dict], tempo: float, esperado: str, gancho: bool,
-                 altura: int, politica: PoliticaAV) -> dict:
-    # Fold so de `|` antes do tokenize (Bugbot #142). Digitos 0/1/5 ficam
-    # no token e passam por `_fold_ocr` em `_token_compativel`.
-    visto = [t for palavra in palavras
-             for t in _tokens(_fold_ocr_pre_token(palavra["texto"]))]
-    alvo = _tokens(esperado)
-    inicio = None
-    if alvo:
-        for i in range(len(visto) - len(alvo) + 1):
-            if all(_token_compativel(visto[i + j], alvo[j]) for j in range(len(alvo))):
-                inicio = i
-                break
-    presente = inicio is not None
-    # OCR words can contain punctuation, so match glyphs through their token spans.
-    indices = []
-    pos = 0
-    for i, palavra in enumerate(palavras):
-        fim = pos + len(_tokens(_fold_ocr_pre_token(palavra["texto"])))
-        if presente and pos < inicio + len(alvo) and fim > inicio:
-            indices.append(i)
-        pos = fim
-    observadas = [palavras[i] for i in indices]
-    altura_min = min((p["altura"] for p in observadas), default=0)
-    linhas = len({p["linha"] for p in observadas})
-    legivel = presente and altura_min / altura >= politica.altura_glifo_min_relativa
-    if not gancho:
-        legivel = legivel and linhas <= 2
-    return {"tempo_s": tempo, "esperado": esperado,
-            "texto_ocr": " ".join(p["texto"] for p in palavras),
-            "texto_presente": presente, "altura_glifo_min_px": altura_min,
-            "altura_quadro_px": altura, "linhas": linhas, "legibilidade_geometrica": legivel}
-
-
-def _instantes(ini: float, fim: float, gancho: bool) -> list[float]:
-    # Frame 0 hides the hook's first glyph. The cue midpoint lands on the karaoke fill.
-    if gancho:
-        return [0.0, 0.2]
-    meio = (ini + fim) / 2
-    if fim - ini < 0.35:
-        return [meio]
-    return [meio, ini + (fim - ini) * 0.25, ini + (fim - ini) * 0.75]
+def _checagens_texto_removido() -> list[Checagem]:
+    return [Checagem(nome, False, MOTIVO_OCR_REMOVIDO,
+                     "glifos no MP4; leitura removida",
+                     estado="NOT_MEASURED", obrigatoria=False)
+            for nome in ("texto_no_mp4", "legibilidade_amostrada")]
 
 
 def medir(pasta: str, roteiro: dict, manifesto: dict,
           eventos: list[tuple[float, float, str]],
           politica: PoliticaAV = PoliticaAV()) -> tuple[list[Checagem], dict]:
+    """Mede movimento no MP4. Nao le o texto dos `eventos`."""
+    del eventos
     mp4 = os.path.join(pasta, "short.mp4")
-    checagens: list[Checagem] = []
-    detalhes = {"politica": politica.versao, "parametros_politica": asdict(politica), "metodo_texto": "tesseract-MP4-amostras",
-                "amostras_texto": [], "amostras_movimento": [],
-                "limites": ["OCR em amostras, nao revisao audiovisual integral",
-                             "altura de glifo nao mede compreensao nem contraste integral",
+    checagens: list[Checagem] = _checagens_texto_removido()
+    amostras_movimento: list[dict] = []
+    detalhes = {"politica": politica.versao, "parametros_politica": asdict(politica),
+                "metodo_texto": "nao-lido", "motivo_texto": MOTIVO_OCR_REMOVIDO,
+                "amostras_texto": [], "amostras_movimento": amostras_movimento,
+                "limites": ["OCR removido por decisão do usuário; texto e legibilidade nao sao lidos no MP4",
                              "mudanca de pixels nao comprova movimento estetico ou semantica",
                              "nao mede palavras faladas nem alinhamento audio-legenda"]}
-    pedidos = [(_instantes(ini, fim, False), texto, False)
-               for ini, fim, texto in eventos if math.isfinite(ini) and math.isfinite(fim) and fim > ini >= 0]
-    # O texto do gancho fica so na capa/frame 0; a OCR mede as legendas faladas.
-    amostras = detalhes["amostras_texto"]
-    erros = []
-    for instantes, texto, eh_gancho in pedidos:
-        escolhida = None
-        erro_total = None
-        for tempo in instantes:
-            try:
-                amostra = _texto(mp4, tempo, texto, eh_gancho, politica)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as erro:
-                erro_total = type(erro).__name__
-                continue
-            if amostra["texto_presente"] and amostra["legibilidade_geometrica"]:
-                escolhida = amostra
-                break
-            if escolhida is None:
-                escolhida = amostra
-        if escolhida is None:
-            erros.append(erro_total or "sem leitura")
-            continue
-        escolhida["tipo"] = "gancho" if eh_gancho else "legenda"
-        amostras.append(escolhida)
-    if erros or not pedidos:
-        estado: EstadoChecagem = "NOT_MEASURED"
-        valor = f"{len(amostras)}/{len(pedidos)} amostras; erros=" + (",".join(erros) or "sem eventos")
-        for nome in ("texto_no_mp4", "legibilidade_amostrada"):
-            checagens.append(Checagem(nome, False, valor, "todas as amostras medidas",
-                                      estado=estado, obrigatoria=politica.texto_obrigatorio))
-    else:
-        presentes = sum(a["texto_presente"] for a in amostras)
-        legiveis = sum(a["legibilidade_geometrica"] for a in amostras)
-        checagens += [
-            Checagem("texto_no_mp4", presentes == len(pedidos),
-                     f"{presentes}/{len(pedidos)} textos exatos em amostras",
-                     "texto esperado presente em cada amostra", obrigatoria=politica.texto_obrigatorio),
-            Checagem("legibilidade_amostrada", legiveis == len(pedidos),
-                     f"{legiveis}/{len(pedidos)} amostras com glifos e linhas conformes",
-                     f"glifos >= {politica.altura_glifo_min_relativa:g} da altura; legenda <=2 linhas",
-                     obrigatoria=politica.texto_obrigatorio)]
     inicio = 0.0
     tomadas = manifesto.get("tomadas") or []
     erros_mov = []
@@ -344,13 +102,13 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                                             int(w * .9), int(h * .55))).resize((160, 96)))
             mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
                         for a, b in zip(quadros, quadros[1:])]
-            detalhes["amostras_movimento"].append({"inicio_s": inicio,
+            amostras_movimento.append({"inicio_s": inicio,
                 "tempos_s": tempos, "mudanca_pixel_media": mudancas,
                 "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas)})
             inicio += duracao
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
             erros_mov.append(type(erro).__name__)
-    medidas = detalhes["amostras_movimento"]
+    medidas = amostras_movimento
     if erros_mov or not tomadas:
         checagens.append(Checagem("movimento_no_mp4", False,
             f"{len(medidas)}/{len(tomadas)} tomadas; erros=" + (",".join(erros_mov) or "sem tomadas"),

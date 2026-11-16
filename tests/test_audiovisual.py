@@ -1,8 +1,9 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from dramamuse.audiovisual import PoliticaAV, medir
+from dramamuse.audiovisual import MOTIVO_OCR_REMOVIDO, PoliticaAV, medir
 
 
 @pytest.fixture
@@ -28,42 +29,56 @@ def executar(pasta, **politica):
     return {c.nome: c for c in checks}, detalhes
 
 
-def test_exact_words_and_motion_are_observed(video):
-    checks, detalhes = executar(video(), movimento_obrigatorio=True)
-    assert checks["texto_no_mp4"].estado == "PASS"
-    assert checks["legibilidade_amostrada"].estado == "PASS"
+def _assert_texto_nao_lido(checks):
+    for nome in ("texto_no_mp4", "legibilidade_amostrada"):
+        assert checks[nome].estado == "NOT_MEASURED"
+        assert checks[nome].obrigatoria is False
+        assert checks[nome].ok is True
+        assert checks[nome].valor == MOTIVO_OCR_REMOVIDO
+        assert checks[nome].valor == "OCR removido por decisão do usuário"
+
+
+def _vigia_sem_tesseract(monkeypatch):
+    real = subprocess.run
+
+    def vigia(cmd, *args, **kwargs):
+        argv = cmd if isinstance(cmd, (list, tuple)) else [cmd]
+        assert not any("tesseract" in str(parte) for parte in argv), argv
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", vigia)
+
+
+def test_texto_queimado_nao_vira_pass_e_movimento_mede(video, monkeypatch):
+    pasta = video()
+    monkeypatch.setenv("DRAMAMUSE_TESSERACT", "/not-installed/tesseract")
+    _vigia_sem_tesseract(monkeypatch)
+    checks, detalhes = executar(pasta, movimento_obrigatorio=True)
+    _assert_texto_nao_lido(checks)
     assert checks["movimento_no_mp4"].estado == "PASS"
-    assert len(detalhes["amostras_texto"]) == 1
-    assert detalhes["amostras_texto"][0]["tipo"] == "legenda"
+    assert detalhes["amostras_texto"] == []
+    assert detalhes["metodo_texto"] == "nao-lido"
     assert detalhes["amostras_movimento"][0]["tempos_s"] == [.4, 1., 1.6]
     assert checks["relacao_imagem_fala"].estado == "NOT_MEASURED"
 
 
-def test_hook_text_is_not_required_in_the_mp4(video):
-    """O gancho serve so para a capa/frame 0; a OCR nao o exige no video."""
+def test_gancho_queimado_tambem_nao_e_lido(video, monkeypatch):
+    _vigia_sem_tesseract(monkeypatch)
     checks, detalhes = executar(video(gancho=False))
-    assert checks["texto_no_mp4"].estado == "PASS"
-    assert len(detalhes["amostras_texto"]) == 1
-    assert detalhes["amostras_texto"][0]["texto_presente"] is True
-    assert all(a["tipo"] == "legenda" for a in detalhes["amostras_texto"])
+    _assert_texto_nao_lido(checks)
+    assert detalhes["amostras_texto"] == []
 
 
-def test_tiny_caption_cannot_pass_legibility(video):
+def test_glifo_minusculo_nao_vira_pass_nem_fail_de_leitura(video):
     checks, _ = executar(video(fonte=5))
-    assert checks["legibilidade_amostrada"].estado == "FAIL"
+    _assert_texto_nao_lido(checks)
 
 
 def test_declared_motion_does_not_replace_measurement(video):
     checks, _ = executar(video(movendo=False), movimento_obrigatorio=True)
     assert checks["movimento_no_mp4"].estado == "FAIL"
     assert checks["movimento_no_mp4"].ok is False
-
-
-def test_missing_ocr_blocks_required_text(video, monkeypatch):
-    monkeypatch.setenv("DRAMAMUSE_TESSERACT", "/not-installed/tesseract")
-    checks, _ = executar(video())
-    assert checks["texto_no_mp4"].estado == "NOT_MEASURED"
-    assert checks["texto_no_mp4"].ok is False
+    _assert_texto_nao_lido(checks)
 
 
 def test_unknown_required_review_does_not_approve(video):
@@ -82,13 +97,21 @@ def test_estimated_manifest_cannot_manufacture_alignment(video):
     assert check.ok is False
 
 
-@pytest.mark.parametrize("limites", [dict(altura_glifo_min_relativa=0), dict(mudanca_pixel_min=0), dict(mudanca_pixel_min=float("nan"))])
+@pytest.mark.parametrize("limites", [dict(mudanca_pixel_min=0), dict(mudanca_pixel_min=float("nan"))])
 def test_invalid_observation_policy_rejected(limites):
     with pytest.raises(ValueError):
         PoliticaAV(**limites)
 
 
-@pytest.mark.parametrize("config", [None, {"inventado": True}, {"semantica_obrigatoria": "false"}, {"altura_glifo_min_relativa": True}, {"texto_obrigatorio": False}])
+@pytest.mark.parametrize("config", [
+    None,
+    {"inventado": True},
+    {"semantica_obrigatoria": "false"},
+    {"altura_glifo_min_relativa": True},
+    {"altura_glifo_min_relativa": 0.02},
+    {"texto_obrigatorio": False},
+    {"texto_obrigatorio": True},
+])
 def test_manifest_policy_cannot_silently_remove_required_measurement(config):
     from dramamuse.audiovisual import politica
     with pytest.raises(ValueError):
@@ -97,8 +120,12 @@ def test_manifest_policy_cannot_silently_remove_required_measurement(config):
 
 def test_profile_motion_obligation_and_explicit_unknown_policy():
     from dramamuse.audiovisual import politica
+    from dramamuse.artifacts import verifier_policy
     assert politica({}, True).movimento_obrigatorio is True
     assert politica({"politica_av": {"semantica_obrigatoria": True}}).semantica_obrigatoria is True
+    assert politica({}).versao == "av-sem-ocr-v1"
+    assert verifier_policy()["audiovisual_defaults"]["versao"] == "av-sem-ocr-v1"
+    assert "texto_obrigatorio" not in verifier_policy()["audiovisual_defaults"]
     with pytest.raises(ValueError):
         politica({"politica_av": {"movimento_obrigatorio": False}}, True)
 
@@ -112,6 +139,7 @@ def test_animated_caption_region_cannot_manufacture_scene_motion(tmp_path):
     assert check.estado == "FAIL"
     assert details["amostras_movimento"][0]["mudanca_pixel_media"] == [0, 0]
 
+
 def test_string_narracao_does_not_crash_or_pass(video):
     checks, _ = medir(str(video()), {"narracao": "plain spoken text without sentence objects"},
                       {"tomadas": [{"duracao_s": 2}]},
@@ -122,69 +150,18 @@ def test_string_narracao_does_not_crash_or_pass(video):
     assert by_name["relacao_imagem_fala"].estado == "NOT_MEASURED"
 
 
-def test_literal_ocr_quote_does_not_hide_following_caption(monkeypatch, tmp_path):
-    from PIL import Image
+def test_runtime_nao_nomeia_tesseract():
+    raiz = Path(__file__).resolve().parents[1]
+    alvos = [p for p in (raiz / "src").rglob("*.py") if p.is_file()]
+    alvos += [p for p in (raiz / "scripts").glob("*") if p.is_file()]
+    alvos.append(raiz / ".github/workflows/offline.yml")
+    ruins = []
+    for caminho in alvos:
+        texto = caminho.read_text(encoding="utf-8", errors="ignore").casefold()
+        if "tesseract" in texto:
+            ruins.append(str(caminho.relative_to(raiz)))
+    assert not ruins
     from dramamuse import audiovisual
-
-    tsv = (
-        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
-        '5\t1\t1\t1\t1\t1\t0\t0\t10\t10\t0\t"\n'
-        "5\t1\t1\t1\t2\t1\t0\t100\t100\t40\t96\twhoever\n"
-        "5\t1\t1\t1\t2\t2\t110\t100\t100\t40\t96\thears\n"
-        "5\t1\t1\t1\t2\t3\t220\t100\t30\t40\t96\tit\n"
-        "5\t1\t1\t1\t2\t4\t260\t100\t100\t40\t96\tpromises\n"
-        "5\t1\t1\t1\t3\t1\t0\t150\t100\t40\t96\ttobacco\n"
-        "5\t1\t1\t1\t3\t2\t110\t150\t50\t40\t96\tfor\n"
-        "5\t1\t1\t1\t3\t3\t170\t150\t100\t40\t96\ttomorrow;\n"
-    )
-    monkeypatch.setattr(audiovisual, "_quadro", lambda *args: Image.new("RGB", (360, 640)))
-    monkeypatch.setattr(audiovisual.shutil, "which", lambda name: "tesseract")
-    monkeypatch.setattr(audiovisual.subprocess, "run", lambda *args, **kwargs:
-                        subprocess.CompletedProcess(args[0], 0, stdout=tsv.encode()))
-
-    checks, details = medir(str(tmp_path), {}, {},
-                           [(0, 2, "whoever hears it promises tobacco for tomorrow;")])
-    by_name = {check.nome: check for check in checks}
-    assert by_name["texto_no_mp4"].estado == "PASS"
-    assert by_name["legibilidade_amostrada"].estado == "PASS"
-    assert details["amostras_texto"][0]["texto_ocr"] == "whoever hears it promises tobacco for tomorrow;"
-    assert details["amostras_texto"][0]["linhas"] == 2
-
-
-def _leitura(tempo, esperado, presente):
-    return {"tempo_s": tempo, "esperado": esperado,
-            "texto_ocr": esperado if presente else "ruido",
-            "texto_presente": presente, "altura_glifo_min_px": 80,
-            "altura_quadro_px": 1920, "linhas": 1,
-            "legibilidade_geometrica": presente}
-
-
-def test_one_miss_in_a_cue_does_not_reject_a_later_read(monkeypatch, tmp_path):
-    vistos = {"gancho": 0, "legenda": 0}
-
-    def falso(mp4, tempo, esperado, gancho, politica):
-        chave = "gancho" if gancho else "legenda"
-        vistos[chave] += 1
-        return _leitura(tempo, esperado, vistos[chave] > 1)
-
-    monkeypatch.setattr("dramamuse.audiovisual._texto", falso)
-    checks, detalhes = medir(str(tmp_path),
-                             {"gancho_tela": {"texto": "I ANSWERED ARLINDO'S LIGHT"}}, {},
-                             [(0.0, 1.0, "northbound BR-364,")])
-    por_nome = {c.nome: c for c in checks}
-    assert por_nome["texto_no_mp4"].estado == "PASS"
-    assert por_nome["legibilidade_amostrada"].estado == "PASS"
-    assert len(detalhes["amostras_texto"]) == 1
-    assert all(a["texto_presente"] for a in detalhes["amostras_texto"])
-    assert vistos == {"gancho": 0, "legenda": 2}
-
-
-def test_text_missing_for_the_whole_cue_still_fails(monkeypatch, tmp_path):
-    monkeypatch.setattr("dramamuse.audiovisual._texto",
-                        lambda *args, **kwargs: _leitura(args[1], args[2], False))
-    checks, _ = medir(str(tmp_path),
-                      {"gancho_tela": {"texto": "I ANSWERED ARLINDO'S LIGHT"}}, {},
-                      [(0.0, 1.0, "northbound BR-364,")])
-    por_nome = {c.nome: c for c in checks}
-    assert por_nome["texto_no_mp4"].estado == "FAIL"
-    assert por_nome["legibilidade_amostrada"].estado == "FAIL"
+    for nome in ("_ocr", "_texto", "_medir_texto", "_mascara_legenda",
+                 "_mascara_cores_legenda", "_mascara_bloco_central", "_fold_ocr"):
+        assert not hasattr(audiovisual, nome)

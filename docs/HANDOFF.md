@@ -17,7 +17,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
    deixe branch `feat/`/`fix/` remota depois do merge em `staging`. Nunca em `/projetos/*`.
    Uma coisa por PR, com teste; sem promover `staging`→`main`, deploy, cron, publicação,
    serviço ou chamada paga sem ok explícito do Jarvis (lista completa em `AGENTS.md`).
-4. Ao terminar: registre o dia em `diario/AAAA-MM-DD.md` do segundo-cérebro e atualize
+4. Ao terminar: registre via `scripts/log.py` em `log.md` do segundo-cérebro e atualize
    a página do projeto. Se o processo do repo mudou, atualize este arquivo e
    `AGENTS.md` no mesmo PR para `staging`.
 
@@ -58,16 +58,32 @@ histórico de publicação. `DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e verif
 gate/verificação/journal/Buffer falhando não agenda, avisa em `dramamuse-avisos` e
 sai com FALHA.
 
-O portão de coesão falada do seriado (`seriado.checar_coesao`, campos
-`abre_do_anterior`/`fio_que_avanca`/`gancho_proximo`) **já está na main** via #92
-(`f494f03`) e mede `prep.anterior.texto`. Este PR não o reimplementa nem o desliga: só
-acrescenta, no fim de `temporada.contexto()`, o bloco `CHARACTERS AND ARCS (canon.md)`.
-As linhas de HOOK RULES / `gancho_tela` / SERIAL RULES ficam antes, para o portão
-continuar lendo `prep.anterior.texto`. Contrato, `--verificar` reprovado e recusa não
-retentam e não publicam; a reescrita de qualidade (Jev, abertura, coesão, duração
-estimada) continua.
+O capítulo diário pede uma autora, regras locais e um Jev. Abertura, coesão e nota compartilham no máximo duas correções.
+Palavras e duração são referências editoriais; a aprovação julga a qualidade dos beats. A voz é medida logo depois
+do TTS. A duração é orientativa e não para uma história aprovada. O áudio não é
+acelerado para caber numa margem estreita. O alvo prático
+pedido ao TTS é 63 s. Cerca de 60 s e 4,5–4,8 palavras/s são referência de pesquisa,
+não taxa medida. Não houve teste de voz autorizado, então naturalidade nessa faixa
+não está provada.
 
-### Fábrica de roteiro (processo desde 2026-10-20)
+`RegrasRoteiro` (`en-folclore-2026-11-15`) é a única cópia de palavras (270–290) e
+duração. O recibo Jev amarra o roteiro cru, essa versão, o design e a continuidade.
+O painel de três juízes não escolhe o capítulo e não substitui o recibo. `auto_proximo.rodar`
+marca somente `proximo`, sem juízes nem reescrita. Um `--verificar` repetido com o mesmo inventário,
+contrato e política devolve o recibo sem repetir a verificação. O OCR foi retirado
+por decisão explícita do Jarvis: texto e legibilidade nos pixels ficam registrados
+como não medidos, sem substituir as checagens de ASS/SRT, áudio e integridade. Detalhe em
+`docs/fluxo-editorial.md`.
+
+Pesquisa de títulos e juízes visuais de imagens/capas saem do caminho diário.
+As ferramentas de análise separada permanecem. A retirada vale para o pipeline e
+para o wrapper versionado. Ela não instala alterações no wrapper vivo nem em produção.
+
+O pedido pede o callback depois da primeira frase. A medida de `checar_coesao` continua
+na primeira cena inteira, para o corpus já escrito não reprovar. Roteiro aprovado
+literal preserva suas falas; palavras e duração não bloqueiam a avaliação de qualidade.
+
+### Fábrica e corpus históricos (fora do job diário)
 
 O roteiro passou a ser o **passo 1** da fábrica, com o render como passo 2. A
 temporada inteira (o tamanho vem da config; S01 = 30) é escrita e aprovada por
@@ -115,3 +131,17 @@ Com `RUNWARE_API_KEY`, `minimax.gerar_imagem` tenta Runware FLUX.2 [klein] 9B
 Sem Runware, mantém MiniMax → Pixabay. `--verificar` aceita `runware` e `minimax`
 no manifesto; Pixabay/placeholder continuam reprovados. As requisições Runware
 usam o mesmo orçamento e a mesma redação de segredos dos demais provedores.
+
+## Retomar imagens após recusa da Runware
+
+`concurrentRequestLimitExceeded` com HTTP 400 é reserva temporária no provedor:
+a inferência espera 5s/15s, no máximo três tentativas com o mesmo UUID/modelo,
+e termina sem fallback se a reserva persistir. Não significa saldo total zerado.
+O saldo se consulta por `accountManagement/getDetails`; essa resposta não informa
+quanto ainda está reservado.
+
+A recuperação registra origem e SHA-256 por imagem concluída em `recuperacao.json`.
+A retomada só reutiliza o arquivo quando esse recibo confere; arquivo sem recibo
+não é considerado pago/confiável por existir no disco. O custo real e estimado
+acumulado também fica no sidecar, incluindo falhas. Retomar não zera o custo nem
+aumenta o teto anterior. O recibo Jev válido do avulso também é reutilizado.

@@ -138,6 +138,9 @@ def classificar_status(status: str) -> str:
                 classes.add(NO_AR)
             elif token in _DECLARACOES:
                 classes.add(_DECLARACOES[token])
+            elif (classes == {NAO_PRODUZIDO}
+                  and token == "aguardando julgamento e aprovacao de marcos"):
+                continue
             elif token not in _ANOTACOES and not re.fullmatch(r"rev\d+", token):
                 break
         else:
@@ -498,7 +501,7 @@ def contexto(episodios: list[Episodio], episodio: Episodio) -> str:
         '"gancho_tela": "<on-screen hook text, max 6 words, uppercase>".\n'
         f"SERIAL RULES (next chapter of the series):\n{REGRAS_SERIADO}\n"
         "Return the top-level JSON fields "
-        '"abre_do_anterior": "<first spoken line continuing the previous '
+        '"abre_do_anterior": "<callback after the opening sentence continuing the previous '
         "chapter's last spoken hook>\", "
         '"fio_que_avanca": "<the one open thread advanced in this chapter>", '
         '"gancho_proximo": "<the last spoken line: the hook the next chapter '
@@ -756,11 +759,18 @@ def roteiro_aprovado(texto: str, nome: str = "episodio") -> RoteiroAprovado | No
 
 
 def checar_aprovado_cabe(aprovado: RoteiroAprovado, ct, nome: str = "episodio") -> None:
-    """Falha cedo (antes de LLM, Jev, TTS e imagem) se o aprovado nao cabe no perfil."""
+    """Falha cedo (antes de LLM, Jev, TTS e imagem) se o aprovado nao cabe no perfil.
+
+    Sem taxa medida, a duracao nao e estimada. Palavras e cenas fora da regra
+    vigente recusam o literal; ninguem reescreve a narracao aprovada.
+    """
     erros = []
     lo, hi = ct.cenas
     if not lo <= len(aprovado.falas) <= hi:
         erros.append(f"cenas: {len(aprovado.falas)} (esperado {lo} a {hi})")
+    plo, phi = ct.palavras
+    if ct.nome != "en_folclore" and not plo <= aprovado.palavras <= phi:
+        erros.append(f"palavras: {aprovado.palavras} (esperado {plo} a {phi})")
     chec = ct.checar_duracao_estimada(aprovado.palavras)
     if chec is not None and not chec.ok:
         erros.append(chec.motivo)

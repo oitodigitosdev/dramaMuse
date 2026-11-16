@@ -9,13 +9,14 @@ import sys
 import pytest
 from PIL import Image
 
-from dramamuse import audiovisual, minimax, subs
+from dramamuse import minimax, subs, temas
+from dramamuse.contrato import EN_FOLCLORE
 from dramamuse.verificar import _checar_titulo_fora_do_frame0, verificar
 
-pytestmark = [pytest.mark.slow, pytest.mark.timeout(900)]  # render real + OCR
+pytestmark = [pytest.mark.slow, pytest.mark.timeout(900)]  # render real
 
 CENAS = 6
-# Id do episodio EN de fixture: com id, o `--verificar` exige o registro dos juizes.
+# Id do episodio EN sintetico.
 ID_EN = "s01e02"
 CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttps://incompetech.com/\nhttps://creativecommons.org/licenses/by/4.0/"
 
@@ -25,12 +26,7 @@ MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
 
 @pytest.fixture(scope="module", autouse=True)
 def cerebro_dos_juizes(tmp_path_factory):
-    """Cerebro minimo com o registro aprovado do episodio EN desta fixture.
-
-    O `--verificar` recusa episodio EN identificavel sem o registro dos tres
-    juizes cegos, que mora no segundo cerebro (`RV_CEREBRO`). Apontar para um
-    cerebro montado aqui mantem o teste offline e longe do clone da maquina.
-    """
+    """Isola o cerebro da maquina durante a verificacao offline."""
     s01 = (tmp_path_factory.mktemp("cerebro") / "projetos" / "canais"
            / "arquivo-sombrio" / "s01")
     (s01 / "juizes").mkdir(parents=True)
@@ -66,8 +62,10 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
                                + " ".join(["palavra"] * (palavras - 3)) + ".")
     roteiro = {"titulo": "t", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas],
                "metadados": {"titulo_post": "O porteiro abriu a caixa (voce abriria?)"}}
-    if tomadas:  # episodio EN identificavel: a trava dos juizes consulta o id
+    if tomadas:
         roteiro["id"] = ID_EN
+        roteiro["jev"] = {"nota": 9.0, "corte": 8.0, "aprovado": True,
+                          "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
         json.dump(roteiro, f)
     frases = []
@@ -132,10 +130,25 @@ def copia_boa(episodio_bom, tmp_path):
     return shutil.copytree(episodio_bom, tmp_path / "ep")
 
 
-def test_episodio_bom_aprovado_com_prova(copia_boa):
+def test_episodio_bom_aprovado_com_prova(copia_boa, monkeypatch):
+    real = subprocess.run
+
+    def vigia(cmd, *args, **kwargs):
+        argv = cmd if isinstance(cmd, (list, tuple)) else [cmd]
+        if any("tesseract" in os.path.basename(str(parte)) for parte in argv):
+            raise AssertionError(argv)
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", vigia)
     rel = verificar(copia_boa)
     assert rel["motivos"] == []
     assert rel["ok"] is True
+    for nome in ("texto_no_mp4", "legibilidade_amostrada"):
+        check = next(c for c in rel["checagens"] if c["nome"] == nome)
+        assert check["estado"] == "NOT_MEASURED"
+        assert check["obrigatoria"] is False
+        assert check["valor"] == "OCR removido por decisão do usuário"
+        assert check["estado"] != "PASS"
     with open(os.path.join(copia_boa, "verificacao.json"), encoding="utf-8") as f:
         assert json.load(f)["ok"] is True
     with Image.open(rel["prova"]) as prova:
@@ -174,8 +187,10 @@ def test_sem_legenda_queimada_reprova(tmp_path):
     rel = verificar(_episodio(tmp_path / "ep", legenda=False))
     checks = {c["nome"]: c for c in rel["checagens"]}
     assert checks["legendas_queimadas"]["estado"] == "FAIL"
-    assert checks["texto_no_mp4"]["estado"] == "FAIL"
-    assert checks["legibilidade_amostrada"]["estado"] == "FAIL"
+    for nome in ("texto_no_mp4", "legibilidade_amostrada"):
+        assert checks[nome]["estado"] == "NOT_MEASURED"
+        assert checks[nome]["obrigatoria"] is False
+        assert checks[nome]["valor"] == "OCR removido por decisão do usuário"
 
 
 def test_episodio_sem_manifesto_recusa_e_revoga_recibo(copia_boa):
@@ -214,12 +229,12 @@ def test_episodio_antigo_sem_perfil_usa_o_perfil_ativo(copia_boa, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     rel = verificar(copia_boa)
     assert rel["perfil"] == "en_folclore"
-    assert "duracao: 40.0s (esperado 90 a 120s)" in rel["motivos"]
+    assert not any(c["nome"] == "duracao" and not c["ok"] for c in rel["checagens"])
 
 
 @pytest.fixture(scope="module")
 def episodio_en(tmp_path_factory):
-    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=92.0, cenas=8, palavras=29,
+    return _episodio(tmp_path_factory.mktemp("en") / "ep", dur=92.0, cenas=8, palavras=35,
                      tomadas=21, imagens=14)
 
 
@@ -248,10 +263,10 @@ def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
         "primeira_fala: nao medido; sem fala-01 nem narracao.mp3 (esperado ate 0.35s)"]
 
 
-def test_episodio_en_de_58s_reprova(tmp_path):
-    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=8, palavras=29,
+def test_episodio_en_de_58s_aprovado(tmp_path):
+    rel = verificar(_episodio(tmp_path / "ep", dur=58.0, cenas=8, palavras=35,
                               tomadas=21, imagens=14))
-    assert rel["motivos"] == ["duracao: 58.0s (esperado 90 a 120s)"]
+    assert rel["motivos"] == []
 
 
 def test_11_imagens_distintas_reprova_mesmo_com_14_arquivos(copia_en):
@@ -272,7 +287,7 @@ def test_mesma_imagem_com_mesmo_movimento_reprova(copia_en):
 
 def test_46_tomadas_reprova(copia_en):
     _manifesto(copia_en, tomadas=_tomadas(46, 14, 92.0))
-    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 20 a 44)"]
+    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 12 a 37)"]
 
 
 def test_tomada_de_7s_reprova(copia_en):
@@ -399,13 +414,13 @@ def test_cli_reports_optional_unknown_and_required_alignment(copia_boa):
     assert check["obrigatoria"] is True and check["ok"] is False
 
 
-def test_cli_missing_ocr_is_required_not_measured(copia_boa):
+def test_cli_registra_ocr_removido_sem_reprovar(copia_boa):
     env = dict(os.environ, DRAMAMUSE_TESSERACT="/not-installed/tesseract")
     r = subprocess.run([sys.executable, "-m", "dramamuse.cli", "--verificar", copia_boa],
                        capture_output=True, text=True, env=env)
-    assert r.returncode == 1
-    assert "NOT_MEASURED texto_no_mp4" in r.stdout
-    assert "NOT_MEASURED legibilidade_amostrada" in r.stdout
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "NOT_MEASURED texto_no_mp4: OCR removido por decisão do usuário" in r.stdout
+    assert "NOT_MEASURED legibilidade_amostrada: OCR removido por decisão do usuário" in r.stdout
 
 
 # --- titulo/capa so no frame 0 -----------------------------------------------
@@ -416,25 +431,6 @@ def test_ass_com_gancho_depois_do_frame0_reprova(tmp_path):
     check = _checar_titulo_fora_do_frame0(str(tmp_path), "nao-usado.mp4", 30.0, 40.0, {})
     assert check.ok is False and check.estado == "FAIL"
     assert "comeca em 1.00s" in check.valor
-
-
-def test_ocr_consegue_extrair_o_ultimo_frame_real(tmp_path, monkeypatch):
-    mp4 = str(tmp_path / "curto.mp4")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-                    "color=c=black:s=108x192:r=30:d=1", "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p", mp4], check=True)
-    (tmp_path / "legendas.ass").write_text("", encoding="utf-8")
-    quadros = []
-
-    def medir(_mp4, tempo, *_):
-        quadros.append(audiovisual._quadro(_mp4, tempo))
-        return {"texto_presente": False}
-
-    monkeypatch.setattr(audiovisual, "_texto", medir)
-    check = _checar_titulo_fora_do_frame0(
-        str(tmp_path), mp4, 30, 1, {"titulo": "TITULO AUSENTE"})
-    assert check.ok, check.valor
-    assert len(quadros) == 3  # frame seguinte, 0,5 s e ultimo frame
 
 
 def test_ass_com_gancho_que_dura_alem_do_frame0_reprova(tmp_path):
@@ -450,40 +446,8 @@ def test_ass_com_gancho_no_frame0_passa(tmp_path):
         "Dialogue: 1,0:00:00.00,0:00:00.03,Gancho,HOOK\n", encoding="utf-8")
     check = _checar_titulo_fora_do_frame0(str(tmp_path), "nao-usado.mp4", 30.0, 40.0, {})
     assert check.ok is True
-
-
-def test_ocr_acha_o_titulo_em_1_5s_reprova(tmp_path, monkeypatch):
-    (tmp_path / "legendas.ass").write_text("", encoding="utf-8")
-    tempos = []
-
-    def ocr_falso(_mp4, tempo, _esperado, _gancho, _politica):
-        tempos.append(tempo)
-        return {"texto_presente": tempo == 1.5, "legibilidade_geometrica": tempo == 1.5}
-
-    monkeypatch.setattr(audiovisual, "_texto", ocr_falso)
-    check = _checar_titulo_fora_do_frame0(
-        str(tmp_path), "nao-usado.mp4", 30.0, 40.0,
-        {"gancho_tela": {"texto": "NEVER TAKE THE TAPE"}})
-    assert check.ok is False
-    assert 1 / 30 in tempos and 1.5 in tempos
-    assert "OCR achou" in check.valor and "1.5s" in check.valor
-
-
-def test_sem_gancho_tela_o_titulo_da_capa_tambem_e_procurado(tmp_path, monkeypatch):
-    (tmp_path / "legendas.ass").write_text("", encoding="utf-8")
-    procurados = []
-
-    def ocr_falso(_mp4, tempo, esperado, _gancho, _politica):
-        procurados.append(esperado)
-        return {"texto_presente": tempo == 3.0, "legibilidade_geometrica": tempo == 3.0}
-
-    monkeypatch.setattr(audiovisual, "_texto", ocr_falso)
-    check = _checar_titulo_fora_do_frame0(
-        str(tmp_path), "nao-usado.mp4", 30.0, 40.0,
-        {"titulo": "THE LAUGH IS INSIDE", "gancho_tela": None})
-    assert check.ok is False
-    assert procurados and set(procurados) == {"THE LAUGH IS INSIDE"}
-    assert "OCR achou 'THE LAUGH IS INSIDE' em 3s" in check.valor
+    assert "inspecao da fonte ASS" in check.esperado
+    assert "OCR" not in check.valor
 
 
 def _queimar_titulo(pasta, texto, inicio=1.0, fim=2.0):
@@ -501,7 +465,7 @@ def _queimar_titulo(pasta, texto, inicio=1.0, fim=2.0):
     os.replace(tmp, mp4)
 
 
-def test_ocr_do_titulo_visivel_em_1_5s_reprova(copia_boa):
+def test_titulo_queimado_no_mp4_nao_e_lido(copia_boa):
     texto = "NEVER TAKE THE TAPE"
     _queimar_titulo(copia_boa, texto)
     caminho = os.path.join(copia_boa, "roteiro.json")
@@ -512,25 +476,20 @@ def test_ocr_do_titulo_visivel_em_1_5s_reprova(copia_boa):
         json.dump(roteiro, f)
     rel = verificar(copia_boa)
     check = next(c for c in rel["checagens"] if c["nome"] == "titulo_fora_do_frame0")
-    assert check["ok"] is False
-    assert "OCR achou" in check["valor"] and "1.5s" in check["valor"]
+    assert check["ok"] is True
+    assert texto in check["valor"]
+    assert "nao lido no MP4" in check["valor"]
+    assert "ausente" not in check["valor"].casefold()
+    assert "OCR" not in check["valor"]
 
 
-@pytest.mark.parametrize("quando", [1 / 30, 30.0])
-def test_ocr_cobre_frame_seguinte_e_final_do_video(tmp_path, monkeypatch, quando):
-    (tmp_path / "legendas.ass").write_text("", encoding="utf-8")
-    monkeypatch.setattr(audiovisual, "_texto", lambda _mp4, tempo, *_:
-                        {"texto_presente": abs(tempo - quando) < 0.001})
-    check = _checar_titulo_fora_do_frame0(str(tmp_path), "falso.mp4", 30, 40,
-                                         {"titulo": "NEVER TAKE THE TAPE"})
-    assert check.ok is False
-
-
-def test_titulo_ass_com_estilo_generico_fora_do_frame0_reprova(tmp_path, monkeypatch):
+def test_titulo_ass_com_estilo_generico_fora_do_frame0_reprova(tmp_path):
     (tmp_path / "legendas.ass").write_text(
         "Dialogue: 0,0:00:20.00,0:00:22.00,Default,,0,0,0,,NEVER TAKE THE TAPE\n",
         encoding="utf-8")
-    monkeypatch.setattr(audiovisual, "_texto", lambda *_: {"texto_presente": False})
     check = _checar_titulo_fora_do_frame0(str(tmp_path), "falso.mp4", 30, 40,
                                          {"titulo": "NEVER TAKE THE TAPE"})
     assert check.ok is False
+    assert check.estado == "FAIL"
+    assert "20.00s" in check.valor
+    assert "OCR" not in check.valor

@@ -1,4 +1,4 @@
-import json, os
+import json, os, subprocess, sys
 from PIL import Image
 import pytest
 from dramamuse import gate_capa as g
@@ -71,7 +71,114 @@ def test_pula_sem_chave_e_desligado(img, monkeypatch, capsys):
     assert g.main([]) == 0
 
 
-def test_job_chama_gate_em_shadow():
+def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
+    """O job versionado nao dispara o gate, com a flag ligada, no dry-run e depois do verificar.
+
+    O aviso de recusa do seletor continua no texto. O aviso nao cita o jsonl do shadow.
+    """
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    s = open(os.path.join(raiz, "scripts", "dramamuse-job-2030-en.sh"), encoding="utf-8").read()
-    assert "-m dramamuse.gate_capa" in s and "|| true" in s.split("-m dramamuse.gate_capa", 1)[1].splitlines()[0]
+    script = os.path.join(raiz, "scripts", "dramamuse-job-2030-en.sh")
+    texto = open(script, encoding="utf-8").read()
+    assert "-m dramamuse.gate_capa" not in texto
+    assert "gate-capa.jsonl" not in texto
+    assert "titulos-sugeridos.jsonl" not in texto
+    assert "recusado antes da geracao" in texto
+    sintaxe = subprocess.run(["sh", "-n", script], capture_output=True, text=True)
+    assert sintaxe.returncode == 0, sintaxe.stderr
+
+    def rodar(modo):
+        base = tmp_path / modo
+        dados = base / "dados"
+        temporada = base / "temporada"
+        binario = base / "app" / ".venv" / "bin"
+        for pasta in (dados, temporada, binario):
+            pasta.mkdir(parents=True)
+        (temporada / "s01e20.md").write_text("Status: feito\n", encoding="utf-8")
+        (temporada / "s01e21.md").write_text("Status: proximo\n", encoding="utf-8")
+        log = base / "chamadas.jsonl"
+        python = binario / "python"
+        python.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            f"log = {str(log)!r}\n"
+            "with open(log, 'a', encoding='utf-8') as fh:\n"
+            "    fh.write(json.dumps({'argv': sys.argv[1:]}) + '\\n')\n"
+            "if '-m' in sys.argv:\n"
+            "    raise SystemExit(0)\n"
+            "if sys.argv[1:2] == ['-']:\n"
+            "    sys.argv = ['-'] + sys.argv[2:]\n"
+            "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
+            encoding="utf-8",
+        )
+        python.chmod(0o755)
+        cli = binario / "dramamuse"
+        cli.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"log = {str(log)!r}\n"
+            "with open(log, 'a', encoding='utf-8') as fh:\n"
+            "    fh.write(json.dumps({'cli': sys.argv[1:]}) + '\\n')\n"
+            "if '--verificar' in sys.argv:\n"
+            "    raise SystemExit(0)\n"
+            "destino = Path('out') / 'ep'\n"
+            "destino.mkdir(parents=True, exist_ok=True)\n"
+            "(destino / 'temporada.json').write_text(json.dumps({'id': 's01e21'}), encoding='utf-8')\n"
+            "(destino / 'short.mp4').write_bytes(b'video-falso')\n"
+            "raise SystemExit(0)\n",
+            encoding="utf-8",
+        )
+        cli.chmod(0o755)
+        corpo = texto.replace(
+            "APP=/projetos/dramaMuse-prod\n", f'APP="{binario.parents[1]}"\n', 1)
+        corpo = corpo.replace(
+            "exec 9>/tmp/dramamuse.lock\n", f'exec 9>"{base / "job.lock"}"\n', 1)
+        env = {
+            "PATH": os.defpath,
+            "PYTHONPATH": os.path.join(raiz, "src"),
+            "DRAMAMUSE_DADOS": str(dados),
+            "DRAMAMUSE_TEMPORADA": str(temporada),
+            "DRAMAMUSE_PERFIL": "en_folclore",
+            "DRAMAMUSE_AVISO": "0",
+            "DRAMAMUSE_GATE_CAPA": "1",
+            "DRAMAMUSE_JUIZ_VISUAL": "1",
+            "DRAMAMUSE_TITULOS": "1",
+            "HOME": str(base),
+            "LANG": "C.UTF-8",
+        }
+        if modo == "dry":
+            env["DRAMAMUSE_EN_DRY"] = "1"
+            env["DRAMAMUSE_GATE_CAPA_PASTA"] = str(base / "capa-pronta")
+        proc = subprocess.run(
+            ["sh", "-c", corpo], cwd=base, env=env,
+            capture_output=True, text=True, timeout=30,
+        )
+        linhas = []
+        if log.exists():
+            linhas = [json.loads(item) for item in log.read_text(encoding="utf-8").splitlines() if item.strip()]
+        gates = [
+            item for item in linhas
+            if "dramamuse.gate_capa" in item.get("argv", [])
+            or "dramamuse.gate_capa" in item.get("cli", [])
+        ]
+        return proc, linhas, gates
+
+    dry, chamadas_dry, gates_dry = rodar("dry")
+    assert dry.returncode == 0, dry.stderr
+    assert "dry-run: sem geracao" in dry.stdout
+    assert any(
+        item.get("argv", [])[:3] == ["-m", "dramamuse.auto_agendar", "--dry-run"]
+        for item in chamadas_dry
+    )
+    assert gates_dry == []
+
+    full, chamadas_full, gates_full = rodar("full")
+    assert full.returncode == 0, full.stderr + full.stdout
+    assert "gerado, verificado e na agenda" in full.stdout
+    assert any("--verificar" in item.get("cli", []) for item in chamadas_full)
+    assert any(
+        item.get("argv", [])[:2] == ["-m", "dramamuse.auto_agendar"]
+        and "--dry-run" not in item.get("argv", [])
+        for item in chamadas_full
+    )
+    assert gates_full == []

@@ -1,12 +1,10 @@
 """Seriado The Night Road Tapes: regras do capitulo continuo e coesao mensuravel.
 
 O app agora gera UM capitulo por dia da serie, e o capitulo novo tem de
-continuar o anterior: mesmo narrador, primeira fala no ultimo gancho falado do
-capitulo anterior, exatamente um fio aberto avancado, e ultima fala = o gancho
-que o proximo capitulo e obrigado a abrir. `checar_coesao` mede isso sem LLM:
-contagem de palavras e tokens distintivos em comum com a cauda do texto do
-capitulo anterior, com a primeira fala falada e com a ultima frase da ultima
-fala. O LLM nao passa pelo portao se nao bater; reescreve ate 3x (pipeline).
+continuar o anterior: mesmo narrador, o gancho do capitulo anterior falado
+depois da primeira frase, exatamente um fio aberto avancado, e ultima fala = o
+gancho que o proximo capitulo e obrigado a abrir. A primeira frase fica livre
+para o gancho de abertura. `checar_coesao` mede isso sem LLM.
 """
 from __future__ import annotations
 
@@ -14,11 +12,12 @@ import math
 import re
 
 REGRAS_SERIADO = (
-    "- This is the next chapter of ONE ongoing series, not a standalone tale: "
-    "the same truck driver in the same night cab with the same recorder, in first "
-    "person.\n"
-    "- The first spoken line continues the last spoken hook of the previous "
-    "chapter; it never restarts the series and never opens a new unrelated "
+    "- This is the next chapter of ONE ongoing series: the same truck driver in "
+    "the same night cab with the same recorder, in first person.\n"
+    "- The first spoken sentence is a standalone hook. Do not open it with the "
+    "previous chapter's callback.\n"
+    "- After that first sentence, speak the previous chapter's last hook "
+    "(abre_do_anterior). Do not restart the series and do not open an unrelated "
     "account.\n"
     "- Advance exactly one open thread from the previous chapter; the other open "
     "threads stay hanging.\n"
@@ -43,8 +42,8 @@ MIN_PALAVRAS_FIO = 3
 MIN_PALAVRAS_GANCHO = 4
 MIN_TOKENS_GANCHO = 2
 ULTIMAS_PALAVRAS_ANTERIOR = 80
-# Cobertura falada: a primeira fala e a ultima frase da ultima fala precisam
-# repetir a maior parte dos tokens distintivos do campo correspondente.
+# Cobertura falada: o texto depois da primeira frase, e a ultima frase da ultima
+# fala, precisam repetir a maior parte dos tokens distintivos do campo.
 FRACAO_TOKENS_ABRE_NA_PRIMEIRA_FALA = 0.6
 FRACAO_TOKENS_GANCHO_NA_ULTIMA_FRASE = 0.6
 MIN_TOKENS_COBERTURA_FALADA = 2
@@ -107,9 +106,10 @@ def checar_coesao(roteiro: dict, texto_anterior: str) -> list[str]:
     * abre_do_anterior: >= 4 palavras e >= 2 tokens distintivos em comum com as
       ultimas 80 palavras do texto do capitulo anterior.
     * abre_na_primeira_fala: com A = tokens distintivos de abre_do_anterior,
-      a primeira fala precisa repetir >= max(2, ceil(0.6*|A|)) tokens de A
-      (`FRACAO_TOKENS_ABRE_NA_PRIMEIRA_FALA`,
-      `MIN_TOKENS_COBERTURA_FALADA`).
+      a primeira cena falada precisa repetir >= max(2, ceil(0.6*|A|)) tokens
+      de A. O pedido pede que isso nao seja a primeira frase, para nao brigar
+      com o gancho; a medida continua na cena inteira, senao o corpus ja
+      escrito reprovaria.
     * fio_que_avanca: >= 3 palavras.
     * gancho_proximo: >= 4 palavras e >= 2 tokens distintivos em comum com a
       fala da ultima cena.
@@ -130,7 +130,6 @@ def checar_coesao(roteiro: dict, texto_anterior: str) -> list[str]:
     abre = texto("abre_do_anterior")
     fio = texto("fio_que_avanca")
     gancho = texto("gancho_proximo")
-    primeira_fala = _primeira_fala(dados)
     ultima_fala = _ultima_fala(dados)
     ultima_frase = _ultima_frase(ultima_fala)
 
@@ -157,7 +156,7 @@ def checar_coesao(roteiro: dict, texto_anterior: str) -> list[str]:
                 f"abre_do_anterior sem {MIN_TOKENS_ABRE} tokens do final do "
                 "capitulo anterior")
         if tokens_abre:
-            cobertura = tokens_abre & _tokens_distintivos(primeira_fala)
+            cobertura = tokens_abre & _tokens_distintivos(_primeira_fala(dados))
             exigidos = _min_tokens_cobertura(
                 tokens_abre, FRACAO_TOKENS_ABRE_NA_PRIMEIRA_FALA)
             if len(cobertura) < exigidos:

@@ -76,7 +76,7 @@ def _tts_falso(capturadas=None, erro=None):
 _tts_quebrado = _tts_falso(erro="parei no TTS")
 
 
-def _imagem_falsa(prompt, destino, dry_run=False):
+def _imagem_falsa(prompt, destino, dry_run=False, **kwargs):
     with open(destino, "wb") as f:
         f.write(b"png novo")
     return "placeholder"

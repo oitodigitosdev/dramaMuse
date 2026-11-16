@@ -70,20 +70,20 @@ def test_prefixo_de_cenario_ou_moldura_falha():
         assert any("cenario" in p for p in problemas), fala
 
 
-def test_primeira_frase_longa_falha():
+def test_primeira_frase_longa_nao_reprova_por_tamanho():
     fala = ("The old trucker stopped his rig at the wooden bridge tonight. "
             "Then he waited.")
     problemas = checar_abertura({"cenas": [{"fala": fala}]})
     assert MAX_PALAVRAS_FRASE == 10
-    assert any("com 11 palavras" in p for p in problemas)
+    assert not any("palavras" in p for p in problemas)
 
 
-def test_gancho_tela_longo_falha():
+def test_gancho_tela_longo_nao_reprova_por_tamanho():
     roteiro = _e13()
     roteiro["gancho_tela"] = {"texto": "This on screen hook has seven words"}
     problemas = checar_abertura(roteiro)
     assert MAX_PALAVRAS_GANCHO_TELA == 6
-    assert any("gancho_tela com 7 palavras" in p for p in problemas)
+    assert not any("palavras" in p for p in problemas)
 
 
 def test_frase_sem_pontuacao_curta_parece_titulo():

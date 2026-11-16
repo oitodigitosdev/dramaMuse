@@ -16,7 +16,7 @@ import re
 
 import requests
 
-from .contrato import perfil_ativo
+from .contrato import Contrato, perfil_ativo
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
 MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
@@ -59,7 +59,7 @@ def consultar_jev(estado, perguntas: dict) -> dict:
 
 
 CRITERIOS_QUALIDADE_ROTEIRO = [
-    "unpublishable: incoherent, off-niche, or unsafe to monetize",
+    "incoherent story with no meaningful progression",
     "very weak: no hook and no story",
     "weak: generic premise, no tension",
     "below cut: moves, but the hook does not hold",
@@ -86,37 +86,89 @@ def passa_corte(nota: float, corte: float = CORTE_QUALIDADE_ROTEIRO) -> bool:
     return nota_julgada(nota) >= corte
 
 
+BEATS_ROTEIRO = {
+    "risco": "a named protagonist and clear stakes",
+    "manifestacao": "the threat appears through action or sensory detail",
+    "escalada": "a failed attempt and repeated tension build escalation",
+    "piora": "the danger worsens before the twist",
+    "virada": "the twist is earned and shown through action",
+    "resolucao": "the protagonist escapes or changes while the threat remains",
+    "fecho": "a new present threat or ambiguity ends the story without mechanical repetition",
+}
+
 def _perguntas_qualidade_roteiro() -> dict:
-    """Batch: quality score + publish/rewrite nouls in one Jev call (docs best practice)."""
+    """Score e o unico corte. Os nouls entram no mesmo pedido e so sao logados."""
     return {
         "qualidade": {
             "type": "score",
             "instructions": (
-                "Rate this ready horror short script on hook strength, open loops, "
-                "payoff, originality, and monetization safety. Ordered worst to best."
+                "Rate this ready horror short script against the story rubric. Judge "
+                "the spoken story, not image prompts or fixed visual design. A weak hook must score below the "
+                "approval cut. Judge named stakes, sensory manifestation, failed attempt, "
+                "worsening danger, earned twist, resolution and a closing new threat "
+                "or ambiguity. Do not reject for word count or duration. Ordered worst to best. "
+                "The score is a rating, not a probability."
             ),
             "criteria": CRITERIOS_QUALIDADE_ROTEIRO,
         },
-        "publish_ready": {
-            "type": "noul",
-            "instructions": (
-                "This script is publish-ready for a dark horror Shorts channel: "
-                "strong 0-3s hook, sustained open loops, unsettling payoff, "
-                "original fiction that is safe to monetize."
-            ),
+        "gancho": {
+            "type": "score",
+            "instructions": "Rate whether the self-contained opening is compelling and makes the viewer want to continue. Do not judge word count or duration.",
+            "criteria": ["no hook", "confusing and inert", "generic with no tension", "weak, no compelling question", "mild intrigue", "some intrigue but weak stakes", "engaging with unclear stakes", "compelling but imperfect", "compelling with clear stakes", "exceptional hook"],
         },
-        "needs_rewrite": {
-            "type": "noul",
-            "instructions": (
-                "This script should be rewritten once before narration: weak hook, "
-                "early payoff, generic premise, broken continuity, or monetization risk."
-            ),
+        **{
+            nome: {
+                "type": "score",
+                "instructions": f"Assess whether {descricao}. Judge story quality, never word count or duration.",
+                "criteria": [f"absent or fails: {descricao}",
+                             f"partly succeeds: {descricao}",
+                             f"succeeds: {descricao}"],
+            }
+            for nome, descricao in BEATS_ROTEIRO.items()
         },
     }
 
 
-def montar_estado_roteiro(roteiro) -> dict:
-    """Structured EN state for Jev: only what the decision needs (not loose prose)."""
+def design_do_roteiro(roteiro: dict, ct=None) -> dict:
+    """Design e prompts que a imagem realmente recebe. Avulso e serie nao se misturam."""
+    if not isinstance(roteiro, dict):
+        return {"modo": "indefinido", "prompts": []}
+    from .contrato import perfil_ativo
+    ct = ct or perfil_ativo()
+    avulso = roteiro.get("avulso") is True
+    from .pipeline import _prompt_da_imagem
+    prompts = []
+    for cena in roteiro.get("cenas") or []:
+        if not isinstance(cena, dict):
+            continue
+        if ct.tomadas or avulso:
+            for img in cena.get("imagens") or []:
+                if isinstance(img, dict):
+                    prompts.append(_prompt_da_imagem(
+                        str(img.get("descricao") or ""),
+                        str(img.get("personagens") or ""),
+                        ct.nome, avulso=avulso))
+        elif cena.get("prompt_imagem"):
+            prompts.append(_prompt_da_imagem(
+                str(cena.get("prompt_imagem") or ""),
+                str(cena.get("personagens") or ""),
+                ct.nome))
+    if avulso:
+        from .estilo_xilogravura import ESTILO, MODELO
+        return {"modo": "avulso", "estilo": ESTILO, "modelo": MODELO, "prompts": prompts}
+    if ct.tomadas:
+        from .temporada import PALETA_TEMPORADA_PADRAO
+        return {"modo": "seriado", "paleta": PALETA_TEMPORADA_PADRAO, "prompts": prompts}
+    return {"modo": "pt", "prompts": prompts}
+
+
+def montar_estado_roteiro(roteiro, *, regras=None, design=None,
+                          continuidade: str = "") -> dict:
+    """Estado que o Jev ve: roteiro cru, regras, design e continuidade.
+
+    O resumo (hook, scenes) continua no estado para a leitura. O hash usa o
+    roteiro inteiro, sem reconstruir cena. `jev` fica de fora.
+    """
     if isinstance(roteiro, str):
         texto = roteiro.strip()
         return {
@@ -167,6 +219,10 @@ def montar_estado_roteiro(roteiro) -> dict:
         "word_count": len((narracao or " ".join(falas)).split()),
         "scenes": [{"index": i + 1, "speech": f} for i, f in enumerate(falas)],
         "channel": "dark horror short",
+        "roteiro": {k: v for k, v in roteiro.items() if k != "jev"} if isinstance(roteiro, dict) else None,
+        "regras": dataclasses.asdict(regras) if regras is not None else None,
+        "design": design,
+        "continuidade_contexto": continuidade or "",
     }
 
 
@@ -176,24 +232,39 @@ def _sha256_json(objeto) -> str:
         allow_nan=False).encode("utf-8")).hexdigest()
 
 
-def vinculo_jev(roteiro: dict, dry_run: bool = False) -> dict:
+def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[Contrato, dict, dict]:
+    """(contrato, design, estado) usados juntos pelo julgamento e pelo recibo."""
+    from .contrato import contrato_do_roteiro
+    ct = contrato_do_roteiro(contrato or perfil_ativo(), roteiro if isinstance(roteiro, dict) else {})
+    design = design_do_roteiro(roteiro, ct) if isinstance(roteiro, dict) else None
+    estado = montar_estado_roteiro(
+        roteiro, regras=ct.regras, design=design, continuidade=continuidade or "")
+    return ct, design, estado
+
+
+def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
+                continuidade: str = "", contrato=None) -> dict:
     """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
 
-    Mudanca semantica do mapeamento exige incrementar sua versao nas regras.
+    O roteiro entra cru, menos `jev`. Regras, design e continuidade entram no
+    estado e no hash. Nao e um veredito deterministico do modelo.
     """
+    ct, design, estado = _pacote_jev(roteiro, continuidade, contrato)
     regras = {
-        "versao": "dramamuse.jev.rules.v2",
+        "versao": "dramamuse.jev.rules.v3",
+        "regras_roteiro": dataclasses.asdict(ct.regras),
         "perguntas": _perguntas_qualidade_roteiro(),
         "corte": CORTE_QUALIDADE_ROTEIRO,
         "arredondamento": "nota_julgada-1-decimal-v1",
         "mapeamento": "mapear_nota_0_a_10-v1",
-        "perfil": dataclasses.asdict(perfil_ativo()),
+        "design": design,
+        "perfil": ct.nome,
     }
     base = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/")
     return {
         "schema": "dramamuse.jev.v1",
         "roteiro_sha256": _sha256_json({k: v for k, v in roteiro.items() if k != "jev"}),
-        "estado_sha256": _sha256_json(montar_estado_roteiro(roteiro)),
+        "estado_sha256": _sha256_json(estado),
         "regras_sha256": _sha256_json(regras),
         "modelo": os.getenv("TYPESAFE_MODELO", MODELO_JEV_PADRAO),
         "provedor_sha256": hashlib.sha256(base.encode("utf-8")).hexdigest(),
@@ -206,8 +277,12 @@ def _nota_jev_valida(nota: object) -> bool:
             and math.isfinite(nota))
 
 
-def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False) -> bool:
-    """Cache aprovado so vale para o mesmo roteiro e contexto, inclusive simulacao."""
+def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
+                      continuidade: str = "", contrato=None) -> bool:
+    """Cache aprovado so vale para o mesmo roteiro, regras, design e contexto.
+
+    Origem dry-run nao vale com dry_run falso. Recibo reprovado nao passa aqui.
+    """
     if not isinstance(jev, dict) or jev.get("aprovado") is not True:
         return False
     nota, corte = jev.get("nota"), jev.get("corte")
@@ -219,7 +294,7 @@ def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False) -> bool
     if not isinstance(vinculo, dict):
         return False
     try:
-        esperado = vinculo_jev(roteiro, dry_run)
+        esperado = vinculo_jev(roteiro, dry_run, continuidade=continuidade, contrato=contrato)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         return False
     return (vinculo.keys() == esperado.keys()
@@ -336,7 +411,8 @@ def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
     return nota, motivo
 
 
-def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
+def julgar_roteiro(roteiro, dry_run: bool = False, *,
+                   continuidade: str = "") -> tuple[float, str]:
     """Julga o roteiro pronto com state estruturado EN. Sem chave nao passa.
 
     Aceita o dict do roteiro, um state ja montado, ou string (legado).
@@ -347,7 +423,7 @@ def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
     if not os.getenv("TYPESAFE_API_KEY"):
         raise RuntimeError(
             "TYPESAFE_API_KEY ausente: roteiro sem julgamento do Jev, episodio parado")
-    estado = montar_estado_roteiro(roteiro)
+    _ct, _design, estado = _pacote_jev(roteiro, continuidade)
     falas = estado.get("scenes") or []
     if not falas and not str(estado.get("hook") or "").strip():
         raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
@@ -369,24 +445,32 @@ def julgar_roteiro(roteiro, dry_run: bool = False) -> tuple[float, str]:
         if not math.isfinite(limite) or not 0 <= numero <= limite:
             raise ValueError("qualidade fora da escala")
         nota, motivo = mapear_nota_0_a_10(qualidade, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
-        probabilidades = []
+        if _ct.nome == "en_folclore":
+            gancho = respostas.get("gancho")
+            if not isinstance(gancho, dict):
+                raise ValueError("gancho sem nota")
+            tipo_gancho, topo_gancho = _escala_nota(gancho, 10)
+            if tipo_gancho != "score" or topo_gancho != 9:
+                raise ValueError("gancho exige score na escala 0-9")
+            valor_gancho = _como_float(gancho.get("score"))
+            if valor_gancho is None or not math.isfinite(valor_gancho) or not 0 <= valor_gancho <= 9:
+                raise ValueError("gancho fora da escala")
+            nota_gancho = valor_gancho / 9 * 10
+            if not passa_corte(nota_gancho):
+                nota = min(nota, nota_gancho)
+                motivo = f"gancho reprovado: nota {nota_gancho:.1f}/10"
+        extras = []
         for campo in ("publish_ready", "needs_rewrite"):
             if campo not in respostas:
-                probabilidades.append(0.0)
                 continue
             resposta = respostas[campo]
             valor = _como_float(resposta.get("noul")) if isinstance(resposta, dict) else None
             if valor is None or not math.isfinite(valor) or not 0 <= valor <= 1:
                 raise ValueError(f"{campo} sem probabilidade valida")
-            probabilidades.append(valor)
-        publish, rewrite = probabilidades
+            if valor:
+                extras.append(f"{campo}={valor:.2f}")
     except (ValueError, TypeError, AttributeError, OverflowError) as e:
         raise RuntimeError("resposta Jev invalida: roteiro sem julgamento utilizavel, episodio parado") from e
-    extras = []
-    if publish:
-        extras.append(f"publish_ready={publish:.2f}")
-    if rewrite:
-        extras.append(f"needs_rewrite={rewrite:.2f}")
     if extras:
         motivo = f"{motivo} ({', '.join(extras)})"
     return nota, motivo

@@ -12,7 +12,7 @@ Gerar em dry-run builds one placeholder episode of the season with no paid API c
 
 - Run `.venv/bin/dramamuse --dry-run --out <dir>` from a checkout that has no `.env`, with `DRAMAMUSE_TEMPORADA` pointing at a season whose next episode has a script. Without `DRAMAMUSE_PERFIL` the CLI sets `en_folclore`; `DRAMAMUSE_PERFIL=pt_40s` is refused with `forma legada removida: a fila temas.txt acabou`.
 - Run `scripts/job_s01_cerebro.sh` with `DRAMAMUSE_S01_GERAR=dry-run` to do that generation into `DRAMAMUSE_S01_OUT` (default `<repo>/out-s01-check`).
-- Run `python scripts/checar_s01.py --pasta <temporada> --gerar --out <dir>` for the same path without the CLI's profile defaulting.
+- Run `python scripts/checar_s01.py --pasta <temporada> --gerar --out <dir>` for the same offline path; this script explicitly sets `DRAMAMUSE_PERFIL=en_folclore`.
 - Do not add `--publicar`, `--rascunho`, or `--agendar`.
 
 ## Driving it with control-dramamuse
@@ -21,9 +21,10 @@ Preconditions:
 
 - `control-dramamuse doctor` is `ok`.
 - `<dir>` is an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
+- The working directory has a `musica/` directory with at least one credited track (`<faixa>.mp3` plus `<faixa>.credito.txt`). The pipeline looks for `musica/` relative to the cwd, and dry-run narration is silence: without a bed the final `loudnorm` pass receives `-inf` and the render fails with `Numerical result out of range` before writing `short.mp4`. Supply a synthetic credited bed when the checkout has no music library.
 - `DRAMAMUSE_TEMPORADA` points at a season whose next episode has an authored script. The committed `tests/fixtures/s01-teste` is not enough: it exercises the selector only.
 - You accept a full offline render (ffmpeg, no MiniMax, no Buffer). Skip this feature when the task forbids episode generation. Prove `selecionar-episodio` instead.
-- Paid keys are out of the process and the network is off, so a dry-run cannot spend even if a code path reaches a provider: run from an empty scratch `cwd` with `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse ...` (root, Linux). `unshare -n` leaves only loopback.
+- Paid keys are out of the process and the network is off, so a dry-run cannot spend even if a code path reaches a provider: run from an empty scratch `cwd` with `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 DRAMAMUSE_TEMPORADA=<synthetic-season> unshare -n <checkout>/.venv/bin/dramamuse ...` (root, Linux). `unshare -n` leaves only loopback.
 
 - **Render the next episode.** The harness has no subcommand that calls `rodar_lote`, because that is a generation. The operator command is `.venv/bin/dramamuse --dry-run --out <dir>`. Exit code `0` and stdout ends with `Concluido.` `<dir>/<slug>/` contains `roteiro.json`, `short.mp4`, `manifesto.json`, and `temporada.json`. No `publicacao.json`.
 - **Show it is not approved.** Capture the harness stdout JSON externally, without `--evidence`. Choose a new prefix in an existing delegation or managed-artifacts directory so previous evidence is not overwritten. Preserve stderr and the exit code separately:
@@ -52,6 +53,7 @@ Preconditions:
 - Noncanonical caches are deliberately not migrated. Normalization can discard scene fields, trim speech, fill metadata, or replace `narracao`. If that changes bound content, even a RAW-valid receipt is obsolete for media and is refused. Do not recompute binding for a loaded score to make it pass. A fresh successful judgment captures its binding immediately before the judge and persists it with the score. Evidence belongs in delegation or managed artifacts; no real episode migration is authorized by this contract.
 - Placeholder audio is estimated silence and placeholder images are not provider art, so `trilha`, `imagens`, and the audiovisual samples fail `--verificar`. A rejected dry-run episode is the expected contract result, not a broken install.
 - 2026-11-01, measured: with `DRAMAMUSE_TEMPORADA=tests/fixtures/s01-teste` (no script) the run printed `Tomadas: 15 em 14 imagens` and died rendering `imagem-09.png` (`ffmpeg` exit 254), leaving only `recuperacao.json`. That fixture drives the selector, not the generator; point `DRAMAMUSE_TEMPORADA` at a season with an authored script before calling this a generator failure.
+- 2026-11-08, measured on ffmpeg 6.1.1: an outline season (`s01e11` feito, `s01e12` proximo) under `unshare -n` reached `Jev roteiro: 9.0/10` and `Tomadas: 21 em 14 imagens`, then exited 1 with `falha ao queimar legenda/loudnorm (libass?): option 'measured_I' to filter 'loudnorm': Numerical result out of range`. Placeholder narration measured `input_i: -inf`, and the second loudnorm pass rejected `measured_I=-inf`; no `short.mp4` and no `publicacao.json`. The same command run with one credited track under `musica/` exited 0 and printed `Concluido.` That is a product failure on silent input, not a successful dry-run and not a harness bug: do not edit this map to treat exit 1 as the contract, and do not blame the season when the bed is the missing piece.
 - The CLI no longer refuses `en_folclore` without `--dry-run` (the guard left `cli.py` with PR 12). Dropping `--dry-run` there is a real EN episode with Command Code (DeepSeek) roteiro, Jev, Gemini TTS, and MiniMax. Never drop it.
 - `carregar_dotenv()` reads `.env` from the current directory, then from the root of the checkout that `.venv` installed (`src/dramamuse/utils.py`). Neither may have a `.env`. Never `cd` into `/projetos/dramaMuse-dados`.
-- The daily job `scripts/job_diario.sh` is the production publisher. Do not start it to learn what dry-run does.
+- `scripts/job_diario.sh` is a removed legacy entry point. Stderr is `forma legada removida: use /root/hermes-work/dramamuse-job-2030-en.sh (o job do proximo capitulo).` and the exit code is 1. It does not generate or publish.

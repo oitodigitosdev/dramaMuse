@@ -131,12 +131,26 @@ def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     salvar(pasta, estado)
 
 
+def _hashes_audio(pasta: str) -> dict:
+    arquivos = {p for padrao in ARTEFATOS["tts"]
+                for p in glob.glob(os.path.join(pasta, padrao))}
+    if any(os.path.islink(p) for p in arquivos):
+        return {}
+    hashes = {}
+    for arquivo in sorted(arquivos):
+        with open(arquivo, "rb") as f:
+            hashes[os.path.basename(arquivo)] = hashlib.file_digest(f, "sha256").hexdigest()
+    return hashes
+
+
 def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
     estado = carregar(pasta)
     if etapa not in estado["concluidas"]:
         estado["concluidas"].append(etapa)
     if saida is not None:
         estado.setdefault("saidas", {})[etapa] = saida
+    if etapa == "tts":
+        estado["hash_artefatos_tts"] = _hashes_audio(pasta)
     estado["ultimo_erro"] = None
     salvar(pasta, estado)
     return estado
@@ -166,8 +180,29 @@ def pode_pular(pasta: str, etapa: str) -> bool:
         return False
     if etapa == "tts":
         saida = estado.get("saidas", {}).get("tts")
-        return isinstance(saida, dict) and "durs" in saida
+        hashes = estado.get("hash_artefatos_tts")
+        return (isinstance(saida, dict) and "durs" in saida
+                and isinstance(hashes, dict) and "narracao.mp3" in hashes
+                and hashes == _hashes_audio(pasta))
     return True
+
+
+def origem_imagem(pasta: str, nome: str) -> str | None:
+    recibo = carregar(pasta).get("imagens_parciais", {}).get(nome)
+    path = os.path.join(pasta, nome)
+    if not recibo or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    return recibo["origem"] if digest == recibo["sha256"] else None
+
+
+def registrar_imagem(pasta: str, nome: str, origem: str) -> None:
+    with open(os.path.join(pasta, nome), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    estado = carregar(pasta)
+    estado.setdefault("imagens_parciais", {})[nome] = {"origem": origem, "sha256": digest}
+    salvar(pasta, estado)
 
 
 def executar(pasta: str, etapa: str, produzir):
@@ -233,4 +268,8 @@ def preservar(staging: str, destino: str, pronto: str | None) -> None:
         else:
             return
     os.makedirs(destino, exist_ok=True)
+    anterior = carregar(destino).get("hash_insumos", {}).get("imagens")
+    atual = carregar(staging).get("hash_insumos", {}).get("imagens")
+    if anterior and anterior != atual:
+        _apagar_padroes(destino, ARTEFATOS["imagens"])
     retomar(staging, destino)

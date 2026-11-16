@@ -30,6 +30,7 @@ CHECHAR = ROOT / "scripts" / "checar_s01.py"
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 FORBIDDEN_PREFIXES = (
     "/projetos/dramaMuse-prod",
+    "/projetos/dramaMuse-prod.releases",
     "/projetos/dramaMuse-dados",
     "/projetos/dramaMuse",
 )
@@ -107,13 +108,34 @@ def scratch_dir(run_id: str) -> Path:
 def refuse_prod(path: Path) -> Path:
     resolved = path.resolve()
     text = str(resolved)
+    candidates = (str(path.absolute()), text)
     for prefix in FORBIDDEN_PREFIXES:
-        if text == prefix or text.startswith(prefix + "/"):
+        if any(value == prefix or value.startswith(prefix + "/") for value in candidates):
             raise HarnessError(
                 f"recuso {text}: o harness nao le nem escreve em {prefix}. "
                 "Use uma copia ou um fixture em /tmp."
             )
     return resolved
+
+
+def refuse_venv_outside_checkout() -> None:
+    """Refuse a .venv that resolves outside this checkout, before re-exec or install.
+
+    Prefix checks miss `/projetos/dramaMuse-prod.releases`: that path is not
+    `/projetos/dramaMuse-prod`. resolve() follows the symlink, so containment
+    is the check.
+    """
+    link = ROOT / ".venv"
+    if not link.exists() and not link.is_symlink():
+        return
+    resolved = link.resolve()
+    root = ROOT.resolve()
+    if resolved == root or root in resolved.parents:
+        return
+    raise HarnessError(
+        f"recuso .venv: resolve para {resolved}, fora deste checkout ({root}). "
+        "Nao sigo o link. Deixe-o intacto e use um clone com venv em /tmp."
+    )
 
 
 def strip_paid_env() -> int:
@@ -743,7 +765,9 @@ def cmd_publish_plan(args: argparse.Namespace) -> int:
         "schedule": schedule,
         "would_skip": SKIPPED_PUBLISH,
         "would_require_before_any_post": [
-            "dramamuse --verificar grava verificacao.json com ok=true",
+            "dramamuse --verificar grava recibo schema=2, ok=true, state=approved",
+            "tentativa ativa, inventario, contrato e politica efetiva vinculados ao recibo",
+            "snapshot irmao .bundles preservado e igual ao inventario aprovado",
             "short_sha256 igual ao sha256 do short.mp4 atual",
             "DRAMAMUSE_PERFIL explicito igual ao perfil verificado",
             "BUFFER_API_KEY e BUFFER_CHANNEL_* conferidos na org",
@@ -904,9 +928,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    reexec_venv_if_present()
     parser = build_parser()
     try:
+        # Containment before following interpreter links or installing.
+        refuse_venv_outside_checkout()
+        refuse_prod(ROOT / ".venv" / "bin" / "python")
+        reexec_venv_if_present()
         args = parser.parse_args(argv)
         return args.func(args)
     except HarnessError as exc:

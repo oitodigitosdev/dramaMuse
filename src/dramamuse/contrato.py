@@ -1,8 +1,8 @@
 """Contrato do episodio publicavel por perfil: fonte unica dos limites usada pela
 geracao do roteiro (llm, --reaproveitar), pelo `--verificar` e pelo publicar.
 
-`CONTRATO` e o perfil PT (a geracao so existe em PT por enquanto); `verificar`
-e `publicar` usam `perfil_ativo()`, escolhido por DRAMAMUSE_PERFIL."""
+`CONTRATO` preserva o perfil PT para uso interno. A geração diária usa o perfil
+EN; `verificar` identifica o perfil do artefato e `publicar` exige seu recibo."""
 from __future__ import annotations
 
 import os
@@ -45,16 +45,88 @@ def faixa(nome: str, valor: float, limites: tuple[float, float],
 
 
 @dataclass(frozen=True)
+class RegrasRoteiro:
+    """Limites editoriais e a rubrica. Unica copia editavel de palavras e duracao.
+
+    `referencia_duracao_s` e `referencia_palavras_por_s` sao rotulo de pesquisa.
+    Nao estimam a voz e nao aprovam episodio. `evidencia_palavras_por_s` guarda
+    uma medicao antiga e tambem nao e portao. `duracao_flexivel` torna
+    `duracao_s` uma meta editorial, sem bloquear uma historia aprovada.
+    """
+    versao: str
+    palavras: tuple[int, int]
+    palavras_alvo: int
+    duracao_s: tuple[float, float]
+    duracao_alvo_s: float
+    rubrica: str = ""
+    referencia_duracao_s: float | None = None
+    referencia_palavras_por_s: tuple[float, float] | None = None
+    evidencia_palavras_por_s: tuple[float, float] | None = None
+    entrega_voz: str = ""
+    duracao_flexivel: bool = False
+
+
+REGRAS_PT = RegrasRoteiro(
+    versao="pt-40s-interno",
+    palavras=(90, 140),
+    palavras_alvo=120,
+    duracao_s=(38.0, 42.0),
+    duracao_alvo_s=40.0,
+)
+
+RUBRICA_EN = (
+    "Judge the spoken story: a compelling self-contained hook, a named "
+    "protagonist and stakes, a sensory manifestation, escalating tension with "
+    "a failed attempt, repeated tension and worsening danger, an earned twist shown through action, "
+    "a resolution, and a closing new present threat or ambiguity. Avoid "
+    "mechanical repetition of the opening. Natural narration, no encyclopedia "
+    "definition or AI cliches. Do not reject for word count or duration."
+)
+
+REGRAS_EN = RegrasRoteiro(
+    versao="en-folclore-2026-11-15",
+    palavras=(270, 290),
+    palavras_alvo=280,
+    duracao_s=(61.0, 65.0),
+    duracao_alvo_s=63.0,
+    rubrica=RUBRICA_EN,
+    referencia_duracao_s=60.0,
+    referencia_palavras_por_s=(4.5, 4.8),
+    entrega_voz=(
+        "Brisk, fluent, natural adult narration. "
+        "Do not shout, rush individual words, or drag."
+    ),
+    duracao_flexivel=True,
+)
+
+# Temporada autorada no formato v2.4. Calibracao, nao geracao diaria.
+REGRAS_V24_HISTORICO = RegrasRoteiro(
+    versao="en-v2.4-historico",
+    palavras=(230, 260),
+    palavras_alvo=245,
+    duracao_s=(90.0, 120.0),
+    duracao_alvo_s=105.0,
+    evidencia_palavras_por_s=(2.30, 2.42),
+)
+
+# Corpus autorado E16-E20. Nao e perfil diario e nao estima a voz nova.
+REGRAS_CORPUS_HISTORICO = RegrasRoteiro(
+    versao="en-corpus-historico-v2.3",
+    palavras=(106, 157),
+    palavras_alvo=127,
+    duracao_s=(61.0, 95.0),
+    duracao_alvo_s=75.0,
+    evidencia_palavras_por_s=(2.30, 2.42),
+)
+
+
+@dataclass(frozen=True)
 class Contrato:
     nome: str = "pt_40s"
+    regras: RegrasRoteiro = REGRAS_PT
     cenas: tuple[int, int] = (5, 7)
-    # so sanidade: quem decide e a duracao medida. O edge-tts fez 2,4-3,2 palavras/s em
-    # 19 roteiros reais (set/2026); com o ajuste de ritmo, 90-140 palavras cabem em 40s.
-    palavras: tuple[int, int] = (90, 140)
-    palavras_alvo: int = 120
-    duracao_s: tuple[float, float] = (38.0, 42.0)
-    duracao_alvo_s: float = 40.0
-    # pontos de rate do edge-tts em torno do ritmo base (+10%): de 0% a +20%
+    # pontos de rate do edge-tts em torno do ritmo base (+10%): de 0% a +20%.
+    # O EN diario fica em 0: nao ha segunda sintese nem compressao do audio.
     ajuste_ritmo_max_pct: int = 10
     # render normaliza em -14 LUFS; o loudnorm de passada unica entrega -14,3 a -15,0
     lufs: tuple[float, float] = (-16.0, -13.0)
@@ -72,10 +144,25 @@ class Contrato:
     tomada_s: tuple[float, float] = (1.8, 6.0)
     tomada_media_max_s: float = 4.5
     movimentos_distintos_min: int = 4
-    # Taxa real da voz (palavras/s: mais lenta, mais rapida), medida em episodios
-    # narrados. Com ela a duracao e estimada ANTES do TTS. None = sem estimativa
-    # (PT: o edge ajusta o ritmo depois de medir).
+    # Taxa medida da voz, so quando existe medicao nova. None nao estima.
+    # A referencia de pesquisa mora em `regras` e nao entra aqui.
     palavras_por_s: tuple[float, float] | None = None
+
+    @property
+    def palavras(self) -> tuple[int, int]:
+        return self.regras.palavras
+
+    @property
+    def palavras_alvo(self) -> int:
+        return self.regras.palavras_alvo
+
+    @property
+    def duracao_s(self) -> tuple[float, float]:
+        return self.regras.duracao_s
+
+    @property
+    def duracao_alvo_s(self) -> float:
+        return self.regras.duracao_alvo_s
 
     def checar_roteiro(self, roteiro: dict) -> list[Checagem]:
         cenas = roteiro.get("cenas", [])
@@ -83,23 +170,50 @@ class Contrato:
         titulo = str((roteiro.get("metadados") or {}).get("titulo_post", ""))
         return [
             faixa("cenas", len(cenas), self.cenas, casas=0),
-            faixa("palavras", palavras, self.palavras, casas=0),
+            *([] if self.nome == "en_folclore" else [faixa("palavras", palavras, self.palavras, casas=0)]),
             faixa("titulo_post", len(titulo), (1, self.titulo_max), " caracteres", casas=0),
         ]
 
     def erros_roteiro(self, roteiro: dict) -> list[str]:
         return [c.motivo for c in self.checar_roteiro(roteiro) if not c.ok]
 
+    def limites_tomadas(self, segundos: float) -> tuple[int, int]:
+        """A voz flexivel amplia o plano, com folga para cortes por cena."""
+        import math
+        if self.tomadas is None:
+            raise ValueError("perfil sem tomadas")
+        if not math.isfinite(segundos) or segundos <= 0:
+            raise ValueError("duracao das tomadas deve ser finita e positiva")
+        if not self.regras.duracao_flexivel:
+            return self.tomadas
+        minimo, teto = self.tomadas
+        necessario = math.ceil(segundos / self.tomada_media_max_s) + 2 * self.cenas[1]
+        return minimo, max(teto, necessario)
+
+    def checar_duracao(self, segundos: float) -> Checagem:
+        """Mede sempre; a meta flexivel nao reprova uma historia aprovada."""
+        import math
+        lo, hi = self.duracao_s
+        valida = math.isfinite(segundos) and segundos > 0
+        dentro = lo <= segundos <= hi
+        flexivel = self.regras.duracao_flexivel
+        esperado = (f"meta orientativa {lo:g}-{hi:g}s; preservar coerencia e voz natural"
+                    if flexivel else f"{lo:g} a {hi:g}s")
+        valor = f"{segundos:.1f}s"
+        if flexivel and not dentro:
+            valor += "; fora da meta orientativa, sem bloqueio por tempo"
+        return Checagem("duracao", valida and (flexivel or dentro), valor, esperado)
+
     def duracao_estimada(self, palavras: int) -> tuple[float, float] | None:
         """(mais curta, mais longa) em segundos pela taxa medida da voz."""
-        if not self.palavras_por_s:
+        if self.regras.duracao_flexivel or not self.palavras_por_s:
             return None
         lenta, rapida = self.palavras_por_s
         return palavras / rapida, palavras / lenta
 
     def palavras_que_cabem(self) -> tuple[int, int] | None:
         """Faixa de palavras cuja duracao estimada cabe inteira em `duracao_s`."""
-        if not self.palavras_por_s:
+        if self.regras.duracao_flexivel or not self.palavras_por_s:
             return None
         import math
         lenta, rapida = self.palavras_por_s
@@ -122,28 +236,20 @@ class Contrato:
 
 
 PT_40S = Contrato()
-# TikTok Creator Rewards exige "over 1 minute": piso de 61s. Gemini nao tem rate.
-# Voz Gemini medida (ffprobe da narracao.mp3): S01E12 163 palavras em 94,4s = 1,73/s;
-# S01E13 (2026-10-05) 169 palavras em 101,5s = 1,665/s.
-#
-# v2.4 (05/11/2026, decisao do Jarvis): os roteiros aprovados E21-E30 (237-259
-# palavras, media 8,5+ dos juizes cegos) e que mandam no formato; o episodio sai com
-# ~1:45-1:50. A faixa antiga de 61-95s / 106-157 palavras barrava todo roteiro
-# aprovado antes do TTS (`checar_aprovado_cabe`).
-#
-# A taxa da voz foi MEDIDA de novo em 05/11/2026, com o E21 aprovado (251 palavras):
-# sintese Gemini direta = 93,2 s (2,69 palavras/s) e pipeline completo = 106,0 s
-# (2,37 palavras/s, com as pausas entre cenas). Os 1,66-1,73 palavras/s de E12/E13
-# (set/2026) nao valem mais para a voz de hoje: com eles o E21 "duraria" 145 s.
-# Por isso a faixa e (90, 120) s, alvo 105 s, com 2,30-2,42 palavras/s.
-#
-# Tomadas: a media de 4,5 s continua; em ~106 s isso da ~24 tomadas, entao a faixa
-# vira (20, 44) — o teto de 22 tinha sido escrito para 75 s.
-EN_FOLCLORE = replace(PT_40S, nome="en_folclore", cenas=(6, 8), palavras=(230, 260),
-                      palavras_alvo=245, duracao_s=(90.0, 120.0), duracao_alvo_s=105.0,
-                      ajuste_ritmo_max_pct=0, tomadas=(20, 44), imagens=(12, 16),
-                      palavras_por_s=(2.30, 2.42))
+# TikTok Creator Rewards: video original de alta qualidade com mais de um minuto.
+# Meta orientativa 61-65 s, alvo pratico 63 s, sem bloqueio por tempo. Cerca de 60 s e 4,5-4,8 palavras/s
+# ficam na rubrica como referencia de pesquisa, nao como taxa da voz.
+# O teto de tomadas acompanha a voz medida; imagens seguem 12-16.
+# Sem palavras_por_s: nao ha estimador ate medir a voz pedida.
+EN_FOLCLORE = replace(PT_40S, nome="en_folclore", regras=REGRAS_EN, cenas=(6, 8),
+                      ajuste_ritmo_max_pct=0, tomadas=(12, 30), imagens=(12, 16))
+CONTRATO_V24 = replace(EN_FOLCLORE, regras=REGRAS_V24_HISTORICO, tomadas=(20, 44))
 PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE)}
+
+
+def contrato_do_roteiro(contrato: Contrato, roteiro: dict) -> Contrato:
+    """O avulso usa as mesmas regras do perfil. O modo so muda o design da imagem."""
+    return contrato
 CONTRATO = PT_40S
 
 

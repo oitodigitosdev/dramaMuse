@@ -723,6 +723,7 @@ def _loudnorm_medido(caminho: str) -> str:
     medidos na passada final (a passada unica erra o alvo em conteudo com trechos
     quietos, ex. trilha legada com um trecho mudo)."""
     import json as _json
+    import math
 
     r = _executar(["ffmpeg", "-nostats", "-i", caminho, "-vn", "-af",
                         "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
@@ -730,12 +731,18 @@ def _loudnorm_medido(caminho: str) -> str:
     try:
         texto = r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1]
         dados = _json.loads(texto)
-        valores = ":".join(f"{k}={dados[v]}" for k, v in (
+        limites = {"input_i": (-99, 0), "input_tp": (-99, 0),
+                   "input_lra": (0, 99), "input_thresh": (-99, 0)}
+        numeros = {k: float(dados[k]) for k in (*limites, "target_offset")}
+        if any(not math.isfinite(v) for v in numeros.values()) or any(
+                not minimo <= numeros[k] <= maximo for k, (minimo, maximo) in limites.items()):
+            raise ValueError("medida loudnorm fora da faixa")
+        valores = ":".join(f"{k}={numeros[v]}" for k, v in (
             ("measured_I", "input_i"), ("measured_TP", "input_tp"),
             ("measured_LRA", "input_lra"), ("measured_thresh", "input_thresh"),
             ("offset", "target_offset")))
         return f"loudnorm=I=-14:TP=-1.5:LRA=11:{valores}:linear=true"
-    except (ValueError, KeyError):  # medida indisponivel: cai na passada unica
+    except (ValueError, KeyError, TypeError, OverflowError):  # medida indisponivel: cai na passada unica
         return "loudnorm=I=-14:TP=-1.5:LRA=11"
 
 

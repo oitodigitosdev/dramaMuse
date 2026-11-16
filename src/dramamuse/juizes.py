@@ -8,23 +8,9 @@ deterministicos ANTES de qualquer render. Cada juiz devolve
 `notas` diz o que foi medido (o valor, nao opiniao); `problemas` sao frases
 curtas que o escritor local (`fabrica._corrigir`) tenta corrigir na reescrita.
 
-Checagens do episodio (`julgar_episodio`):
-- gancho 3s: `abertura.checar_abertura` com `exigir_gancho_tela=True`;
-- reviravolta: campo string com >=3 palavras, >=2 tokens distintivos na ULTIMA
-  cena e nenhum na primeira;
-- open loop: `gancho_proximo` >=4 palavras coberto pela ultima frase da ultima
-  fala; com anterior (e os campos do seriado) roda `seriado.checar_coesao`;
-- metricas virais: 6-8 cenas, 106-157 palavras faladas (faixa que o contrato
-  `en_folclore` aceita em 61-95 s a 1,66-1,73 palavras/s), `loop_fim_inicio`
-  na 1a e na ultima frase (com ` / `, cada lado na sua ponta, em qualquer
-  ordem), frases-robô proibidas;
-- anti-slop (OIT-75): clichê de IA (`validacao.FRASES_PROIBIDAS_SLOP`) no
-  título, no gancho, no título do post ou em qualquer fala reprova o episódio;
-- rehook de meio e loop invisível (OIT-75): quando o roteiro declara `rehook`
-  (e sempre em `avaliar_estrutura`), a cena 3 ou 4 precisa derrubar a primeira
-  suposição, e a última fala não pode assinar embaixo nem soltar o replay;
-- sensacao humana: desvio padrao do tamanho das frases >= 1,5 palavra;
-- narrativa: >= 4 frases (slideshow sem narracao reprova).
+Checagens do episodio verificam dados estruturais e anti-slop. A qualidade
+semantica dos beats e julgada pelo modelo, sem exigir repeticao lexical,
+contagem de palavras ou rehook fixo no meio.
 
 O arco (`julgar_arco`) compara o lote com o plano `docs/canal-en/S01.json`
 (criatura, estrutura, local por episodio; janelas de repeticao sobre a sequencia
@@ -42,7 +28,7 @@ import statistics
 import unicodedata
 
 from .abertura import checar_abertura
-from .contrato import EN_FOLCLORE
+from .contrato import CONTRATO_V24, EN_FOLCLORE
 from .seriado import (
     _primeira_fala,
     _tokens_distintivos,
@@ -53,8 +39,6 @@ from .seriado import (
 from .validacao import (
     FRASES_PROIBIDAS_SLOP,
     achar_frases_slop,
-    validar_loop_invisivel,
-    validar_rehook_meio,
 )
 
 # Uma fonte so: cenas e tamanho do episodio vem do contrato do perfil EN.
@@ -329,14 +313,13 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     `seriado.checar_coesao`. Sem anterior, exige so o gancho proprio.
     `ficha` (entrada do plano) e opcional: quando vem, confere criatura,
     estrutura e local declarados.
-    `ct` e o contrato do perfil (padrao: `contrato.EN_FOLCLORE`, o vigente); o
-    corpus autorado congelado passa o dele, para o tamanho do episodio ter um
-    numero so por rodada em vez de outro copiado aqui.
+    `ct` e o contrato do juiz. O padrao e o historico v2.4, o tamanho da
+    temporada ja escrita. O capitulo diario nao passa por este juiz; ele usa
+    `contrato.EN_FOLCLORE`. O corpus v2.3 passa `CONTRATO_DO_CORPUS`.
     """
-    ct = ct or EN_FOLCLORE
+    ct = ct or CONTRATO_V24
     dados = roteiro if isinstance(roteiro, dict) else {}
     cenas = [c for c in (dados.get("cenas") or []) if isinstance(c, dict)]
-    falas = _falas(dados)
     narracao = _narracao(dados)
     notas: list[dict] = []
     problemas: list[str] = []
@@ -344,36 +327,14 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     # 1) gancho dos 3 s (mesma regra do pipeline, com o texto de tela exigido)
     achados = checar_abertura(dados, exigir_gancho_tela=True)
     _anotar(notas, "gancho_3s", not achados,
-            "ok: 1a frase das 2 primeiras cenas <=10 palavras, sem cenario, "
-            "gancho_tela <=6 palavras" if not achados else "; ".join(achados),
+            "ok: abertura presente" if not achados else "; ".join(achados),
             problemas, achados)
 
-    # 2) reviravolta no fim, nunca no comeco
-    valor = dados.get("reviravolta")
-    reviravolta = valor.strip() if isinstance(valor, str) else ""
-    primeira_cena = falas[0] if falas else ""
-    ultima_cena = falas[-1] if falas else ""
-    tokens_rev = _tokens_distintivos(reviravolta)
-    na_ultima = tokens_rev & _tokens_distintivos(ultima_cena)
-    na_primeira = tokens_rev & _tokens_distintivos(primeira_cena)
-    falhas: list[str] = []
-    if not reviravolta:
-        falhas.append("reviravolta ausente ou vazia")
-    else:
-        if len(reviravolta.split()) < MIN_PALAVRAS_REVIRAOLTA:
-            falhas.append(
-                f"reviravolta com {len(reviravolta.split())} palavras "
-                f"(minimo {MIN_PALAVRAS_REVIRAOLTA})")
-        if len(na_ultima) < MIN_TOKENS_REVIRAOLTA:
-            falhas.append(
-                f"reviravolta sem {MIN_TOKENS_REVIRAOLTA} tokens distintivos na "
-                f"ultima cena ({len(na_ultima)})")
-        if na_primeira:
-            falhas.append(
-                "reviravolta entrega cedo: tokens na primeira cena "
-                f"({', '.join(sorted(na_primeira))})")
+    # A presenca e estrutural; a qualidade da virada cabe ao juiz semantico.
+    reviravolta = str(dados.get("reviravolta") or "").strip()
+    falhas = [] if reviravolta else ["reviravolta ausente ou vazia"]
     _anotar(notas, "reviravolta", not falhas,
-            "ok" if not falhas else "; ".join(falhas), problemas, falhas)
+            "presente" if not falhas else falhas[0], problemas, falhas)
 
     # 3) open loop: gancho proprio + (se houver) coesao com o anterior
     gancho = dados.get("gancho_proximo")
@@ -389,10 +350,6 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     if not gancho:
         falhas.append("gancho_proximo ausente ou vazio")
     else:
-        if len(gancho.split()) < MIN_PALAVRAS_GANCHO:
-            falhas.append(
-                f"gancho_proximo com {len(gancho.split())} palavras "
-                f"(minimo {MIN_PALAVRAS_GANCHO})")
         if not tokens_gancho:
             falhas.append("gancho_proximo sem tokens distintivos: nao da para medir o loop")
         elif len(cobertura) < exigidos:
@@ -413,39 +370,14 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
 
     # 4) metricas virais mensuraveis (nada de % de retencao inventada)
     palavras = len(narracao.split())
-    primeira_frase = _sentencas(falas[0])[0] if falas and _sentencas(falas[0]) else ""
-    ultima_frase = _sentencas(falas[-1])[-1] if falas and _sentencas(falas[-1]) else ""
-    tokens_inicio = _tokens_distintivos(primeira_frase)
-    tokens_fim = _tokens_distintivos(ultima_frase)
-    exigidos_inicio, exigidos_fim = _encaixe_do_loop(
-        str(dados.get("loop_fim_inicio") or ""), tokens_inicio, tokens_fim)
-    tokens_loop = exigidos_inicio | exigidos_fim
-    no_inicio = exigidos_inicio & tokens_inicio
-    no_fim = exigidos_fim & tokens_fim
     robo = [f for f in FRASES_ROBO if f in _normalizar(narracao)]
     falhas = []
     cenas_lo, cenas_hi = ct.cenas
-    palavras_lo, palavras_hi = ct.palavras
     if not cenas_lo <= len(cenas) <= cenas_hi:
         falhas.append(f"cenas: {len(cenas)} (esperado {cenas_lo} a {cenas_hi})")
-    if not palavras_lo <= palavras <= palavras_hi:
-        falhas.append(
-            f"palavras faladas: {palavras} (esperado {palavras_lo} a {palavras_hi})")
-    if not tokens_loop:
-        falhas.append(
-            "loop_fim_inicio só com palavra de função: precisa de um substantivo "
-            "concreto (objeto/ameaca) na 1a e na ultima frase")
-    elif no_inicio != exigidos_inicio or no_fim != exigidos_fim:
-        faltando_inicio = sorted(exigidos_inicio - no_inicio)
-        faltando_fim = sorted(exigidos_fim - no_fim)
-        falhas.append(
-            "loop_fim_inicio nao fecha o replay "
-            f"(falta na 1a frase: {faltando_inicio or 'nada'}; "
-            f"falta na ultima frase: {faltando_fim or 'nada'})")
     if robo:
         falhas.append(f"frase de robo proibida: {', '.join(robo)}")
-    detalhe = (f"{len(cenas)} cenas, {palavras} palavras, loop "
-               f"{'ok' if tokens_loop and no_inicio == exigidos_inicio and no_fim == exigidos_fim else 'falhou'}")
+    detalhe = f"{len(cenas)} cenas, {palavras} palavras (informativo)"
     _anotar(notas, "metricas_virais", not falhas,
             detalhe if not falhas else f"{detalhe}; {'; '.join(falhas)}",
             problemas, falhas)
@@ -488,19 +420,6 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
             if not falhas else "; ".join(falhas),
             problemas, falhas)
 
-    # 6d) loop invisivel: a ultima fala fecha o replay e nao assina embaixo
-    ok_loop, detalhe_loop = validar_loop_invisivel(dados)
-    _anotar(notas, "loop_invisivel", ok_loop, detalhe_loop, problemas,
-            [] if ok_loop else [detalhe_loop])
-
-    # 6e) rehook de meio: exigido de quem declara o campo (a fabrica autorada
-    # sempre declara). Roteiro legado sem o campo nao e reprovado por ausencia;
-    # `avaliar_estrutura` e o portao que exige sempre.
-    if "rehook" in dados:
-        ok_rehook, detalhe_rehook = validar_rehook_meio(dados)
-        _anotar(notas, "rehook_meio", ok_rehook, detalhe_rehook, problemas,
-                [] if ok_rehook else [detalhe_rehook])
-
     # 7) ficha do plano (opcional, quando vem)
     if ficha:
         falhas = []
@@ -520,28 +439,10 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
 
 
 def avaliar_estrutura(roteiro: dict, perfil=None) -> dict:
-    """Portão de estrutura completo (OIT-75): juiz do episódio + os campos novos.
-
-    `julgar_episodio` já mede gancho, reviravolta, open loop, métricas, prosa e
-    anti-slop. Aqui o rehook de meio e o loop invisível são exigidos SEMPRE (não
-    só de quem declara o campo), inclusive de roteiro legado sem `rehook`:
-    nesse caso a cena 3 ou 4 precisa carregar um marcador de virada.
-
-    `perfil` é só rótulo (o nome do contrato ativo), para o relatório dizer sob
-    qual perfil o roteiro foi medido; nenhuma regra muda com ele.
-    """
+    """Avalia a estrutura mensurável; a qualidade dos beats fica com o modelo."""
     rel = julgar_episodio(roteiro if isinstance(roteiro, dict) else {},
                           ct=perfil if perfil is not None else None)
-    notas = rel["notas"]
     problemas = rel["problemas"]
-    nomes = {n["nome"] for n in notas}
-    for nome, validar in (("rehook_meio", validar_rehook_meio),
-                          ("loop_invisivel", validar_loop_invisivel)):
-        if nome in nomes:
-            continue
-        ok, detalhe = validar(roteiro if isinstance(roteiro, dict) else {})
-        _anotar(notas, nome, ok, detalhe, problemas,
-                [] if ok else [detalhe])
     rel["ok"] = not problemas
     if perfil is not None:
         rel["perfil"] = getattr(perfil, "nome", str(perfil))

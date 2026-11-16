@@ -346,20 +346,14 @@ def _prompt_episodio(roteiro: dict, anterior, seguinte, anteriores) -> str:
         '"autenticidade_youtube": {...}}',
         "",
         "Rules for the scores:",
-        "- gancho_3s: does the first sentence (max 10 words, no scenery) open on "
-        "an impossible claim, a forbidden rule or a transgression, and does the "
-        "second sentence escalate with a concrete strange proof?",
-        "- reviravolta: is the twist in the last scene, earned by what came "
-        "before, and not delivered early? Also grade the MID-VIDEO REHOOK: "
-        "around 15-20s (scene 3 or 4) one sentence must contradict the "
-        "viewer's first assumption and reopen the tension before the climax. "
-        "An episode that climbs in a straight line to the twist fails this.",
-        "- loop_aberto: does the last line leave one concrete thread open for the "
-        "next chapter instead of resolving the season? Also grade the SEAMLESS "
-        "LOOP: the final sentence must hand the viewer back into the opening "
-        "sentence of scene 1, so a replay feels continuous (same object, image "
-        "or phrase). A dead sign-off (\"the end\", \"thanks for watching\", "
-        "\"subscribe\") fails this.",
+        "- gancho_3s: does the self-contained opening hook the viewer with "
+        "a rule or an uncanny event and clear stakes? A weak hook fails. "
+        "Do not judge word count or elapsed seconds.",
+        "- reviravolta: does the story establish a named protagonist and stakes, "
+        "a sensory manifestation, a failed attempt and worsening danger? Is "
+        "the twist earned and shown through action?",
+        "- loop_aberto: does the resolution lead to a new present threat or "
+        "ambiguity, without mechanically repeating the opening?",
         "- autenticidade_youtube: YouTube channel monetization policy on "
         "'inauthentic content' flags templated storylines, the same situation "
         "with the same outcome over and over, generic AI narration and slideshow "
