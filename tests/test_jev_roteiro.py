@@ -144,8 +144,7 @@ def test_passa_na_terceira_tentativa(monkeypatch, tmp_path, tentativa):
     assert "average" in pedidos[2][-1]["content"]
     assert "minimo 8" in pedidos[1][-1]["content"]
     pasta = tmp_path / "tema"
-    post = tentativa["post.md"].decode("utf-8")
-    assert "Jev:" in post
+    assert "post.md" not in tentativa
     roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["nota"] == 10.0
     assert roteiro["jev"]["aprovado"] is True
@@ -159,9 +158,7 @@ def test_tres_reprovacoes_param_antes_de_tts_e_imagem(monkeypatch, tmp_path, ten
     assert len(estados) == 3
     assert tts_calls == []
     assert imagens == []
-    post = tentativa["post.md"].decode("utf-8")
-    assert "6.7/10" in post
-    assert "reprovado" in post
+    assert "post.md" not in tentativa
     roteiro = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert roteiro["jev"]["aprovado"] is False
 
@@ -191,9 +188,10 @@ def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path, tentativa)
     assert tts_calls == []
     assert imagens == []
     if tentativa:
-        post = tentativa["post.md"].decode("utf-8")
-        assert "TYPESAFE_API_KEY ausente" in post
-        assert "reprovado" in post
+        assert "post.md" not in tentativa
+        recibo = json.loads(tentativa["roteiro.json"].decode("utf-8"))["jev"]
+        assert "TYPESAFE_API_KEY ausente" in recibo["motivo"]
+        assert recibo["aprovado"] is False
 
 
 def test_reprovado_deixa_o_tema_na_cabeca_da_fila(monkeypatch, tmp_path):

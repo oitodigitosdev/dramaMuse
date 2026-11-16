@@ -65,3 +65,35 @@ def test_agentes_documentam_staging_e_main():
     assert "`staging`" in agents and "`main`" in agents
     assert "origin/staging" in handoff
     assert "lane-e21-candidate" in agents
+
+
+def _gravadores_post(texto):
+    import ast
+    gravadores = []
+    for funcao in ast.walk(ast.parse(texto)):
+        if not isinstance(funcao, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        nos = list(ast.walk(funcao))
+        menciona_post = any(isinstance(n, ast.Constant) and n.value == 'post.md' for n in nos)
+        escreve = any(
+            isinstance(n, ast.Call) and (
+                isinstance(n.func, ast.Attribute) and n.func.attr in ('write_text', 'write_bytes')
+                or isinstance(n.func, ast.Name) and n.func.id == 'open' and any(
+                    isinstance(v, ast.Constant) and isinstance(v.value, str)
+                    and any(m in v.value for m in ('w', 'a', '+'))
+                    for v in [*n.args[1:2], *(k.value for k in n.keywords if k.arg == 'mode')]))
+            for n in nos)
+        if menciona_post and escreve:
+            gravadores.append(funcao.name)
+    return gravadores
+
+
+def test_post_tem_um_dono_para_preservar_creditos():
+    achados = []
+    for caminho in glob.glob(os.path.join(RAIZ, 'src', '**', '*.py'), recursive=True):
+        with open(caminho, encoding='utf-8') as arquivo:
+            for funcao in _gravadores_post(arquivo.read()):
+                if os.path.basename(caminho) != 'pipeline.py' or funcao != 'escrever_post':
+                    achados.append(f'{os.path.relpath(caminho, RAIZ)}:{funcao}')
+    assert not achados, (f'post.md tem gravadores indevidos em {achados}; '
+                         'use pipeline.escrever_post; recibo Jev pertence ao roteiro.json')

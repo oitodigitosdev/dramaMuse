@@ -111,6 +111,7 @@ doc) e atualize esta tabela no mesmo PR.
 
 | Regra | O que aplica |
 |---|---|
+| Jev só grava o recibo em roteiro.json; post.md preserva direitos e metadados | Dono único pipeline.escrever_post + tests/test_post_preservado.py e test_post_tem_um_dono_para_preservar_creditos; regra detecta a gravação histórica de _registrar_jev |
 | pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
