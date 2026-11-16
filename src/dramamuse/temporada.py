@@ -769,7 +769,7 @@ def checar_aprovado_cabe(aprovado: RoteiroAprovado, ct, nome: str = "episodio") 
     if not lo <= len(aprovado.falas) <= hi:
         erros.append(f"cenas: {len(aprovado.falas)} (esperado {lo} a {hi})")
     plo, phi = ct.palavras
-    if not plo <= aprovado.palavras <= phi:
+    if ct.nome != "en_folclore" and not plo <= aprovado.palavras <= phi:
         erros.append(f"palavras: {aprovado.palavras} (esperado {plo} a {phi})")
     chec = ct.checar_duracao_estimada(aprovado.palavras)
     if chec is not None and not chec.ok:

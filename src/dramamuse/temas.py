@@ -59,7 +59,7 @@ def consultar_jev(estado, perguntas: dict) -> dict:
 
 
 CRITERIOS_QUALIDADE_ROTEIRO = [
-    "unpublishable: incoherent, off-niche, or unsafe to monetize",
+    "incoherent story with no meaningful progression",
     "very weak: no hook and no story",
     "weak: generic premise, no tension",
     "below cut: moves, but the hook does not hold",
@@ -86,19 +86,46 @@ def passa_corte(nota: float, corte: float = CORTE_QUALIDADE_ROTEIRO) -> bool:
     return nota_julgada(nota) >= corte
 
 
+BEATS_ROTEIRO = {
+    "risco": "a named protagonist and clear stakes",
+    "manifestacao": "the threat appears through action or sensory detail",
+    "escalada": "a failed attempt and repeated tension build escalation",
+    "piora": "the danger worsens before the twist",
+    "virada": "the twist is earned and shown through action",
+    "resolucao": "the protagonist escapes or changes while the threat remains",
+    "fecho": "a new present threat or ambiguity ends the story without mechanical repetition",
+}
+
 def _perguntas_qualidade_roteiro() -> dict:
     """Score e o unico corte. Os nouls entram no mesmo pedido e so sao logados."""
     return {
         "qualidade": {
             "type": "score",
             "instructions": (
-                "Rate this ready horror short script against the rubric, image "
-                "prompts and fixed design in the state. Ordered worst to best. "
+                "Rate this ready horror short script against the story rubric. Judge "
+                "the spoken story, not image prompts or fixed visual design. A weak hook must score below the "
+                "approval cut. Judge named stakes, sensory manifestation, failed attempt, "
+                "worsening danger, earned twist, resolution and a closing new threat "
+                "or ambiguity. Do not reject for word count or duration. Ordered worst to best. "
                 "The score is a rating, not a probability."
             ),
             "criteria": CRITERIOS_QUALIDADE_ROTEIRO,
         },
-
+        "gancho": {
+            "type": "score",
+            "instructions": "Rate whether the self-contained opening is compelling and makes the viewer want to continue. Do not judge word count or duration.",
+            "criteria": ["no hook", "confusing and inert", "generic with no tension", "weak, no compelling question", "mild intrigue", "some intrigue but weak stakes", "engaging with unclear stakes", "compelling but imperfect", "compelling with clear stakes", "exceptional hook"],
+        },
+        **{
+            nome: {
+                "type": "score",
+                "instructions": f"Assess whether {descricao}. Judge story quality, never word count or duration.",
+                "criteria": [f"absent or fails: {descricao}",
+                             f"partly succeeds: {descricao}",
+                             f"succeeds: {descricao}"],
+            }
+            for nome, descricao in BEATS_ROTEIRO.items()
+        },
     }
 
 
@@ -418,6 +445,20 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
         if not math.isfinite(limite) or not 0 <= numero <= limite:
             raise ValueError("qualidade fora da escala")
         nota, motivo = mapear_nota_0_a_10(qualidade, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+        if _ct.nome == "en_folclore":
+            gancho = respostas.get("gancho")
+            if not isinstance(gancho, dict):
+                raise ValueError("gancho sem nota")
+            tipo_gancho, topo_gancho = _escala_nota(gancho, 10)
+            if tipo_gancho != "score" or topo_gancho != 9:
+                raise ValueError("gancho exige score na escala 0-9")
+            valor_gancho = _como_float(gancho.get("score"))
+            if valor_gancho is None or not math.isfinite(valor_gancho) or not 0 <= valor_gancho <= 9:
+                raise ValueError("gancho fora da escala")
+            nota_gancho = valor_gancho / 9 * 10
+            if not passa_corte(nota_gancho):
+                nota = min(nota, nota_gancho)
+                motivo = f"gancho reprovado: nota {nota_gancho:.1f}/10"
         extras = []
         for campo in ("publish_ready", "needs_rewrite"):
             if campo not in respostas:

@@ -476,19 +476,21 @@ def test_historico_de_publicacao_no_episodio_novo_nao_reagenda(
 
 def test_gate_reprovado_no_auto_proximo_avisa_e_nao_agenda(
         tmp_path, temporada_proxima):
-    """Roteiro literal curto é recusado no contrato, com aviso e sem mídia."""
+    """Roteiro com quantidade inválida de cenas é recusado sem mídia."""
     from test_auto_proximo import arquivo_de_episodio, roteiro_autorado
 
     pasta = temporada_proxima
     (pasta / "s01e21.md").unlink()
     (pasta / "s01e20.md").write_text("Status: no ar.\n", encoding="utf-8")
+    roteiro = roteiro_autorado(21)
+    roteiro["cenas"] = roteiro["cenas"][:5]
     (pasta / "s01e21.md").write_text(
-        arquivo_de_episodio("nao-produzido. Sem roteiro.", roteiro_autorado(21),
+        arquivo_de_episodio("nao-produzido. Sem roteiro.", roteiro,
                             numero=21), encoding="utf-8")
     rodar, dados, cli, agenda, _, log = _wrapper(tmp_path, pasta)
     resultado = rodar()
     assert resultado.returncode == 1, resultado.stderr
-    assert "245 (esperado 270 a 290)" in resultado.stderr
+    assert "cenas: 5" in resultado.stderr
     assert "recusado antes da geracao" in log.read_text()
     assert not cli.exists(), "sem proximo nao gera"
     assert not agenda.exists(), "sem proximo nao agenda"

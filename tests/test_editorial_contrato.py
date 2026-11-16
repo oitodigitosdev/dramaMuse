@@ -59,13 +59,16 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
         def json(self):
             if "resposta_arquivo" in caso:
                 return json.loads((FIXTURES / caso["resposta_arquivo"]).read_text(encoding="utf-8"))
-            return {"answers": copy.deepcopy(caso["respostas"][len(julgamentos) - 1])}
+            respostas = copy.deepcopy(caso["respostas"][len(julgamentos) - 1])
+            if isinstance(respostas, dict):
+                respostas["gancho"] = {"type": "score", "score": 9}
+            return {"answers": respostas}
 
     def consultar(url, **kwargs):
         julgamentos.append(kwargs["json"])
         assert url == "https://editorial.invalid/v1/systemone"
         assert kwargs["json"]["state"]["hook"] == dados["cenas"][0]["fala"]
-        assert set(kwargs["json"]["questions"]) == {"qualidade"}
+        assert set(kwargs["json"]["questions"]) == {"qualidade", "gancho", *temas.BEATS_ROTEIRO}
         return Resposta()
 
     def narrar(*args, **kwargs):
@@ -101,10 +104,9 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
         assert salvo["jev"]["tentativa"] == caso["julgamentos"]
         assert salvo["jev"]["corte"] == 8
         assert salvo["jev"]["nota"] == caso.get("nota")
-        post = tentativa["post.md"].decode("utf-8")
-        assert f"Status: {'aprovado' if caso['atinge_tts'] else 'reprovado'}" in post
+        assert "post.md" not in tentativa
         if caso["id"] == "conflito-publish-rewrite":
-            assert "publish_ready=0.99, needs_rewrite=0.99" in post
+            assert "publish_ready=0.99, needs_rewrite=0.99" in salvo["jev"]["motivo"]
     assert not (pasta / "short.mp4").exists()
     assert not (pasta / "manifesto.json").exists()
 

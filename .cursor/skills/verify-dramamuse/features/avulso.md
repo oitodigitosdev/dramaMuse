@@ -27,7 +27,7 @@ Preconditions:
   ````
 
 - **Budget refusal.** Run the entry command with `--teto-usd -1`. Expect nonzero and `--teto-usd exige avulso e valor finito nao negativo`; no media is generated.
-- **Invalid literal script.** After another doctor, run the one-scene, three-word example without the budget flag. Expect exit 1 and `roteiro fora do contrato: cenas: 1 (esperado 6 a 8); palavras: 3 (esperado 270 a 290)` before narration or images; preserve the actual reason and exit. Missing sibling three-judge records are no longer a generation prerequisite.
+- **Invalid literal script.** After another doctor, run the one-scene, three-word example without the budget flag. Expect exit 1 and `roteiro fora do contrato: cenas: 1 (esperado 6 a 8)` before narration or images; preserve the actual reason and exit. Missing sibling three-judge records are no longer a generation prerequisite.
 - **Proof.** Capture commands/stdout/stderr/exits externally. Mark media generation unverified when only refusal was driven. Do not invent a valid receipt to reach media. Remove staging/recovery output only after preserving evidence.
 
 ## Gotchas

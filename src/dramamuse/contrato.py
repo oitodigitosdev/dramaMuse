@@ -75,16 +75,12 @@ REGRAS_PT = RegrasRoteiro(
 )
 
 RUBRICA_EN = (
-    "Standalone cold open. The first spoken sentence is the hook, at most 10 words, "
-    "with no scenery or frame. gancho_tela has at most 6 words and appears only on "
-    "frame 0. Tell one coherent spoken story. Name an adult protagonist early. "
-    "Show the monster through sensory action. Include one attempt that fails. "
-    "Place the twist between 75% and 85% of the narration. End on a physical payoff "
-    "or a new threat that is present now. No encyclopedia definition. No AI tics. "
-    "Serial continuity is spoken after the opening sentence, never instead of it. "
-    "Duration is an editorial target, never a reason to reject a coherent story. "
-    "Research references are not a measured voice rate. Ask for a brisk fluent "
-    "reading at the contract target. Do not speed up finished audio."
+    "Judge the spoken story: a compelling self-contained hook, a named "
+    "protagonist and stakes, a sensory manifestation, escalating tension with "
+    "a failed attempt, repeated tension and worsening danger, an earned twist shown through action, "
+    "a resolution, and a closing new present threat or ambiguity. Avoid "
+    "mechanical repetition of the opening. Natural narration, no encyclopedia "
+    "definition or AI cliches. Do not reject for word count or duration."
 )
 
 REGRAS_EN = RegrasRoteiro(
@@ -174,7 +170,7 @@ class Contrato:
         titulo = str((roteiro.get("metadados") or {}).get("titulo_post", ""))
         return [
             faixa("cenas", len(cenas), self.cenas, casas=0),
-            faixa("palavras", palavras, self.palavras, casas=0),
+            *([] if self.nome == "en_folclore" else [faixa("palavras", palavras, self.palavras, casas=0)]),
             faixa("titulo_post", len(titulo), (1, self.titulo_max), " caracteres", casas=0),
         ]
 

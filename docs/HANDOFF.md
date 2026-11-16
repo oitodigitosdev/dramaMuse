@@ -17,7 +17,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
    deixe branch `feat/`/`fix/` remota depois do merge em `staging`. Nunca em `/projetos/*`.
    Uma coisa por PR, com teste; sem promover `staging`→`main`, deploy, cron, publicação,
    serviço ou chamada paga sem ok explícito do Jarvis (lista completa em `AGENTS.md`).
-4. Ao terminar: registre o dia em `diario/AAAA-MM-DD.md` do segundo-cérebro e atualize
+4. Ao terminar: registre via `scripts/log.py` em `log.md` do segundo-cérebro e atualize
    a página do projeto. Se o processo do repo mudou, atualize este arquivo e
    `AGENTS.md` no mesmo PR para `staging`.
 
@@ -58,8 +58,8 @@ histórico de publicação. `DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e verif
 gate/verificação/journal/Buffer falhando não agenda, avisa em `dramamuse-avisos` e
 sai com FALHA.
 
-O capítulo diário pede uma autora, regras locais e um Jev. Abertura, coesão, contagem
-de palavras e nota compartilham no máximo duas correções. A voz é medida logo depois
+O capítulo diário pede uma autora, regras locais e um Jev. Abertura, coesão e nota compartilham no máximo duas correções.
+Palavras e duração são referências editoriais; a aprovação julga a qualidade dos beats. A voz é medida logo depois
 do TTS. A duração é orientativa e não para uma história aprovada. O áudio não é
 acelerado para caber numa margem estreita. O alvo prático
 pedido ao TTS é 63 s. Cerca de 60 s e 4,5–4,8 palavras/s são referência de pesquisa,
@@ -81,9 +81,9 @@ para o wrapper versionado. Ela não instala alterações no wrapper vivo nem em 
 
 O pedido pede o callback depois da primeira frase. A medida de `checar_coesao` continua
 na primeira cena inteira, para o corpus já escrito não reprovar. Roteiro aprovado
-literal fora de 270–290 palavras é recusado, sem reescrita.
+literal preserva suas falas; palavras e duração não bloqueiam a avaliação de qualidade.
 
-### Fábrica de roteiro (processo desde 2026-10-20)
+### Fábrica e corpus históricos (fora do job diário)
 
 O roteiro passou a ser o **passo 1** da fábrica, com o render como passo 2. A
 temporada inteira (o tamanho vem da config; S01 = 30) é escrita e aprovada por

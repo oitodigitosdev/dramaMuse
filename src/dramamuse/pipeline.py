@@ -33,11 +33,16 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     ct = ct or perfil_ativo()
     dest = os.path.join(pasta, "post.md")
     tags = " ".join(meta.get("hashtags", []))
-    cred = musica.credito(trilha)
-    if trilha and cred:
+    cred = None
+    if trilha:
         from .artifacts import rights
-        with open(os.path.join(pasta, "credito.txt"), "w", encoding="utf-8") as evidence:
-            evidence.write(cred)
+        evidencia = os.path.join(pasta, "credito.txt")
+        if not os.path.isfile(evidencia):
+            cred = musica.credito(trilha)
+            if not cred:
+                raise RuntimeError("credito da trilha ausente para escrever o post")
+            with open(evidencia, "w", encoding="utf-8") as arquivo:
+                arquivo.write(cred)
         cred = rights(pasta, {"trilha": os.path.basename(trilha)})
     linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:
@@ -84,17 +89,13 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
         roteiro["jev"]["vinculo"] = vinculo
     if nota is None:
         linha = f"Jev roteiro: sem nota (tentativa {tentativa}) — {motivo}"
-        nota_txt = "sem nota"
     else:
         linha = f"Jev roteiro: {float(nota):.1f}/10 (tentativa {tentativa}) — {motivo}"
-        nota_txt = f"{float(nota):.1f}/10"
     print(linha, flush=True)
     os.makedirs(pasta, exist_ok=True)
     with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
         json.dump(roteiro, f, ensure_ascii=False, indent=2)
-    status = "aprovado" if aprovado else "reprovado"
-    with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
-        f.write(f"Jev: {nota_txt} — {motivo}\nStatus: {status}\nTentativa: {tentativa}\n")
+
 
 
 def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:

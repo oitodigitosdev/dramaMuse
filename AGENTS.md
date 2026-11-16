@@ -95,18 +95,12 @@ E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 12. **Retomada e reuso de roteiro são validados com a forma real do artefato**: o recibo
     Jev vincula o roteiro como o app grava (cenas EN com `imagens`/`estilo_voz`); não
     reconstrua a forma "canônica" com perdas.
-13. **A abertura (EN) vale desde o primeiro frame**: 1a frase das duas primeiras cenas com
-    até 10 palavras, sem cenário/moldura ("On a", "In the", "I live in", "tape", "recording");
-    `gancho_tela` com até 6 palavras; o contexto do roteiro leva as `REGRAS_GANCHO` + o campo
-    `gancho_tela`; abertura, coesão, contagem de palavras e Jev compartilham no máximo
-    2 correções da autora. A 3a falha para sem TTS nem imagem. O `--verificar` reprova
-    (`abertura`) fora disso, sem exigir o campo.
+13. **Abertura e roteiro EN são julgados pela qualidade da história**: gancho autossuficiente, risco, manifestação, escalada, piora, virada, resolução e fecho com ameaça nova ou ambiguidade. A contagem de palavras e a duração não decidem a aprovação. O Jev avalia o gancho separadamente; recibo vincula roteiro e rubrica.
 14. **O capítulo novo continua o anterior (EN)**: o pedido pede gancho na primeira frase
     e o callback de `abre_do_anterior` depois dela. `seriado.checar_coesao` mede os tokens
     na primeira cena inteira (o corpus já escrito continua válido), `fio_que_avanca` com
     ≥3 palavras e `gancho_proximo` na última frase. Cada cobertura pede
-    ≥ `max(2, ceil(0.6 × tokens distintivos do campo))`. Roteiro aprovado literal fora
-    da faixa de palavras vigente é recusado, sem reescrita. `--dry-run` não passa por
+    ≥ `max(2, ceil(0.6 × tokens distintivos do campo))`. A contagem de palavras não bloqueia roteiro literal. `--dry-run` não passa por
     esse portão.
 
 ## Regras e o que as aplica
@@ -117,12 +111,15 @@ doc) e atualize esta tabela no mesmo PR.
 
 | Regra | O que aplica |
 |---|---|
+| Autora EN recebe a rubrica do contrato sem estrutura mecânica paralela | llm_prompt usa ct.regras.rubrica; test_autora_en_usa_a_rubrica_sem_estrutura_mecanica_paralela detecta as instruções históricas conflitantes |
+| Gancho do Jev só aceita score na escala declarada 0–9 | temas._escala_nota na fronteira + tests/test_qualidade_brief9.py (noul e escala 0–100 não aprovam) |
+| Jev só grava o recibo em roteiro.json; post.md preserva direitos e metadados | Dono único pipeline.escrever_post + tests/test_post_preservado.py e test_post_tem_um_dono_para_preservar_creditos; regra detecta a gravação histórica de _registrar_jev |
 | pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
 | Reserva Runware não dispara fallback; retomada preserva imagens pagas e custo/teto | `minimax.RunwareOcupada` (3 tentativas, 5s/15s) + recibos SHA-256 e custo em `recuperacao.json`; `tests/test_runware_imagem.py`, `tests/test_recuperacao.py`, `tests/test_avulso_pipeline.py` |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
-| Abertura (EN) de até 10 palavras, sem cenário, `gancho_tela` ≤ 6, no máximo 2 correções no total com coesão, palavras e Jev (13) | `pipeline._julgar_script` + `abertura.checar_abertura` e sem exigir o campo no `--verificar` + `tests/test_abertura.py`/`tests/test_fluxo_editorial.py` na CI |
+| História EN é avaliada por qualidade; palavras e duração são informativas (13) | `contrato`, `temas.julgar_roteiro` e `tests/test_qualidade_brief9.py` |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |
