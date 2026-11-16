@@ -1,6 +1,8 @@
+import json
 import os
-from pathlib import Path
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -161,3 +163,56 @@ def test_sem_uv_no_path_usa_o_de_home_local_bin(deployment, tmp_path):
     result = run(run_env)
     assert result.returncode == 0, result.stderr + result.stdout
     assert git(prod, 'rev-parse', 'HEAD') == target
+
+
+@pytest.mark.parametrize('fail_validation', [False, True])
+@pytest.mark.parametrize('inherited_environment', [False, True])
+def test_healthcheck_valida_clone_temporario_sem_relaxar_guarda(deployment, tmp_path, fail_validation, inherited_environment):
+    prod, _source, old, target, env = deployment
+    log = tmp_path / 'validation.json'
+    test_code = f"#!{sys.executable}\n" + """import json, os, pathlib, subprocess, sys
+root = pathlib.Path.cwd()
+assert root.parent == pathlib.Path('/tmp') and root.name.startswith('dramamuse-deploy-test-')
+assert not any(k in os.environ for k in ('PYTHONPATH', 'VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT'))
+head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+pathlib.Path(os.environ['VALIDATION_LOG']).write_text(json.dumps({
+    'root': str(root), 'head': head, 'argv': sys.argv[1:]}))
+sys.exit(int(os.environ['FAIL_VALIDATION']))
+"""
+    fake_uv = tmp_path / 'uv'
+    fake_uv.write_text(f'''#!{sys.executable}
+import os, pathlib, sys
+if sys.argv[1] == 'sync':
+    assert not any(k in os.environ for k in ('PYTHONPATH', 'VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT'))
+    bin = pathlib.Path('.venv/bin')
+    bin.mkdir(parents=True, exist_ok=True)
+    test = bin / 'python'
+    test.write_text({test_code!r})
+    cli = bin / 'dramamuse'
+    cli.write_text('#!/bin/sh\\nexit 0\\n')
+    test.chmod(0o755)
+    cli.chmod(0o755)
+''')
+    fake_uv.chmod(0o755)
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    unshare = bindir / 'unshare'
+    unshare.write_text('#!/bin/sh\n[ "$1" = --net ] || exit 99\nshift\nexec "$@"\n')
+    unshare.chmod(0o755)
+    run_env = {k: v for k, v in env.items() if k not in ('DRAMAMUSE_INSTALLER', 'DRAMAMUSE_HEALTHCHECK')}
+    run_env.update(DRAMAMUSE_UV=str(fake_uv), VALIDATION_LOG=str(log),
+                   FAIL_VALIDATION='1' if fail_validation else '0',
+                   PATH=str(bindir) + ':' + env['PATH'])
+    for name in ('PYTHONPATH', 'VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT'):
+        run_env.pop(name, None)
+    if inherited_environment:
+        run_env.update(PYTHONPATH=str(prod), VIRTUAL_ENV=str(prod / '.venv'),
+                       UV_PROJECT_ENVIRONMENT=str(prod / 'must-not-use'))
+    result = run(run_env)
+    assert (result.returncode != 0) == fail_validation, result.stdout + result.stderr
+    proof = json.loads(log.read_text())
+    assert proof['head'] == target
+    assert proof['argv'] == ['-m', 'pytest', '-q']
+    assert not Path(proof['root']).exists(), 'snapshot deve ser limpo inclusive em falha'
+    assert git(prod, 'rev-parse', 'HEAD') == (old if fail_validation else target)
+    assert not (prod / 'must-not-use').exists()
