@@ -11,7 +11,7 @@ avulsa nao existe mais) e roda em ordem:
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
-| Roteiro (DeepSeek V4.1 no provider Command Code) | `llm.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
+| Roteiro (Gemini 4 Hydrogen high; fallbacks autenticados Grok/Kimi/GLM/DeepSeek) | `llm.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
 | Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |

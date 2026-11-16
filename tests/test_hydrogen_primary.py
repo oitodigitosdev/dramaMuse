@@ -107,6 +107,7 @@ def test_envia_api_nativa_json_e_contexto_das_correcoes(monkeypatch, effort, thi
 @pytest.mark.parametrize("payload", [
     {"candidates": []},
     {"promptFeedback": {"blockReason": "SAFETY"}},
+    {"candidates": [{"content": None, "finishReason": "SAFETY"}]},
     {"candidates": [{"content": {"parts": [{"thought": True, "text": "private"}]}}]},
 ])
 def test_resposta_sem_fala_nao_vira_roteiro(monkeypatch, payload):
@@ -154,3 +155,33 @@ def test_erro_de_payload_google_nao_e_escondido_por_fallback(monkeypatch):
     with pytest.raises(requests.HTTPError):
         llm.completar([{"role": "user", "content": "oi"}])
     assert calls == [BASE + "/models/" + MODEL + ":generateContent"]
+
+
+def test_gerar_roteiro_en_passa_pelo_hydrogen_e_normaliza_o_json(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    model_script = llm._modelo_local_en("s01e21")
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        return response({"candidates": [{"finishReason": "STOP", "content": {
+            "parts": [{"text": json.dumps(model_script)}]}}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    script = llm.gerar_roteiro("s01e21", continuidade="standalone test context")
+    assert script["narracao"] == " ".join(c["fala"] for c in script["cenas"])
+    assert script["metadados"]["titulo_post"]
+    assert len(calls) == 1
+    assert calls[0][0] == BASE + "/models/" + MODEL + ":generateContent"
+    assert calls[0][1]["json"]["generationConfig"]["thinkingConfig"] == {
+        "thinkingLevel": "HIGH"}
+
+
+def test_preflight_aceita_gemini_sem_assinaturas_alternativas(monkeypatch):
+    from dramamuse import custo
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
+    custo.preflight()
