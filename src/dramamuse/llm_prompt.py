@@ -107,8 +107,7 @@ PERSONAGENS_FIXOS_EN = (
     "across scenes (same room, same palette, same look) so the shots feel continuous."
 )
 
-# Regras de estrutura medidas pelos juizes (OIT-75). Ficam num literal so para o
-# pedido PT e o EN dizerem exatamente a mesma coisa que `validacao` mede.
+# O perfil PT histórico conserva a estrutura OIT-75. O EN usa ct.regras.rubrica.
 _LISTA_SLOP = ", ".join(f'"{frase}"' for frase in FRASES_PROIBIDAS_SLOP)
 REGRAS_ESTRUTURA = (
     "Regras de estrutura (medidas pelos juizes, nao sao opcionais): "
@@ -118,16 +117,9 @@ REGRAS_ESTRUTURA = (
     "emendar, no sentido ou na gramatica, na primeira frase, para o replay "
     "parecer continuo; SEM CLICHE DE IA: nunca use " + _LISTA_SLOP + "."
 )
-REGRAS_ESTRUTURA_EN = (
-    "Structure rules (measured by the judges, not optional): "
-    "MID-VIDEO REHOOK (scene 3 or 4, around 15-20s): one sharp sentence that "
-    "contradicts the viewer's first suspicion and reopens the tension before the "
-    "climax; SEAMLESS LOOP (last scene -> scene 1): the final sentence must "
-    "grammatically or semantically echo the opening sentence, so a replay feels "
-    "continuous; NO AI CLICHES: never use " + _LISTA_SLOP + "."
-)
+REGRAS_ANTI_SLOP_EN = "NO AI CLICHES: never use " + _LISTA_SLOP + "."
 SYSTEM = f"{SYSTEM} {REGRAS_ESTRUTURA}"
-SYSTEM_EN = f"{SYSTEM_EN} {REGRAS_ESTRUTURA_EN}"
+SYSTEM_EN = f"{SYSTEM_EN} {REGRAS_ANTI_SLOP_EN}"
 
 
 def _alvos(ct) -> tuple[int, int]:
@@ -183,13 +175,10 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "sentence, never as that first sentence); fio_que_avanca (the one open thread "
         "this chapter advances); gancho_proximo (the last spoken line: the hook the "
         "next chapter must open); humor_bgm (exactly one of: relato_sobrenatural, "
-        "caso_estranho, terror_psicologico, noturno_neutro); rehook (one sharp "
-        "sentence placed in scene 3 or 4 that "
-        "contradicts the first suspicion and reopens the tension); loop_fim_inicio "
-        "(the concrete object or phrase the last sentence shares with the first "
-        "sentence, so the replay loops);\n"
+        "caso_estranho, terror_psicologico, noturno_neutro);\n"
         f"cenas: array of {cenas} scenes (accept {min_c}-{max_c} if the story needs, keeping "
-        f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total, "
+        f"the total), each one with fala (~{por_cena} words, {lo}-{hi} words total as a "
+        "reference only; do not sacrifice story quality to word count, "
         f"approximate editorial target {ct.duracao_alvo_s:g}s; duration is flexible, "
         "prioritize a coherent story and natural narration, English, no emojis), "
         "estilo_voz (short delivery note for the narrator's voice, ex: 'hushed and close'), "
@@ -212,7 +201,7 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "before dawn. The first sentence is a standalone hook. A later sentence speaks "
         "abre_do_anterior. The last sentence of the narration must be gancho_proximo. "
         f"{ct.regras.rubrica} "
-        f"{REGRAS_ESTRUTURA_EN} "
+        f"{REGRAS_ANTI_SLOP_EN} "
         "Every image descricao ends with the fixed season palette: "
         f"{PALETA_TEMPORADA_PADRAO}."
     )

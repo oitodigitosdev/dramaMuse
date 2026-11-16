@@ -60,3 +60,16 @@ def test_jev_recusa_tipo_ou_escala_incompativel_no_gancho(monkeypatch, gancho):
     with pytest.raises(RuntimeError, match='resposta Jev invalida') as falha:
         temas.julgar_roteiro({'cenas': [{'fala': 'A shadow moved.'}]})
     assert 'gancho' in str(falha.value.__cause__)
+
+
+def test_autora_en_usa_a_rubrica_sem_estrutura_mecanica_paralela():
+    from dataclasses import replace
+    from dramamuse import llm_prompt
+    contrato = replace(EN_FOLCLORE, regras=replace(EN_FOLCLORE.regras, rubrica='RUBRICA COMPARTILHADA'))
+    pedido = llm_prompt._prompt_usuario_en('Synthetic', contrato)
+    assert contrato.regras.rubrica in pedido
+    texto = (llm_prompt.SYSTEM_EN + pedido).lower()
+    for regra_antiga in ('mid-video rehook', '15-20s', 'semantically echo',
+                         'last sentence shares with the first'):
+        assert regra_antiga not in texto
+    assert 'no ai cliches' in texto

@@ -81,9 +81,9 @@ para o wrapper versionado. Ela não instala alterações no wrapper vivo nem em 
 
 O pedido pede o callback depois da primeira frase. A medida de `checar_coesao` continua
 na primeira cena inteira, para o corpus já escrito não reprovar. Roteiro aprovado
-literal fora de 270–290 palavras é recusado, sem reescrita.
+literal preserva suas falas; palavras e duração não bloqueiam a avaliação de qualidade.
 
-### Fábrica de roteiro (processo desde 2026-10-20)
+### Fábrica e corpus históricos (fora do job diário)
 
 O roteiro passou a ser o **passo 1** da fábrica, com o render como passo 2. A
 temporada inteira (o tamanho vem da config; S01 = 30) é escrita e aprovada por

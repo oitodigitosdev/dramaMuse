@@ -28,9 +28,9 @@ coerente e aprovada não reprova só por sair da meta de segundos. A meta editor
 
 O hook é autossuficiente: uma regra impossível, um fato estranho ou perigo
 concreto. O bloco inicial do template tem 13–20 palavras; isso não significa
-uma única frase nem 13–20 palavras no cartaz. A primeira frase de cada uma das duas primeiras cenas continua limitada
-a 10 palavras pelo gate atual. O cartaz `gancho_tela` usa até 6 palavras do
-começo literal da fala, sem revelar a virada. A capa aparece só no frame 0.
+uma única frase nem um limite para o cartaz. A qualidade do gancho é avaliada
+pelo Jev; os antigos limites de 10/6 palavras não são gates. O cartaz
+`gancho_tela` apoia a abertura sem revelar a virada. A capa aparece só no frame 0.
 
 O protagonista é nomeado cedo, age e enfrenta uma tentativa que falha. A criatura
 aparece por ação ou sensação, sem definição enciclopédica. A virada chega perto

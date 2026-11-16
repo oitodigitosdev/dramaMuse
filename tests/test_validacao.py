@@ -216,14 +216,12 @@ def test_avaliar_estrutura_aceita_o_roteiro_autorado():
 
 # --- prompts -----------------------------------------------------------------
 
-def test_prompt_en_pede_rehook_loop_e_anti_slop():
+def test_prompt_en_pede_rubrica_compartilhada_e_anti_slop():
     pedido = llm_prompt._prompt_usuario_en("s01e17 season outline", EN_FOLCLORE)
 
-    assert "MID-VIDEO REHOOK" in pedido
-    assert "SEAMLESS LOOP" in pedido
+    assert EN_FOLCLORE.regras.rubrica in pedido
     assert "NO AI CLICHES" in pedido
     assert "little did they know" in pedido
-    assert "rehook" in pedido and "loop_fim_inicio" in pedido
 
 
 def test_prompt_pt_pede_rehook_loop_e_anti_slop():
@@ -234,9 +232,9 @@ def test_prompt_pt_pede_rehook_loop_e_anti_slop():
     assert "SEM CLICHE DE IA" in pedido
 
 
-def test_system_en_carrega_as_regras_de_estrutura():
-    assert "MID-VIDEO REHOOK" in llm_prompt.SYSTEM_EN
-    assert "SEAMLESS LOOP" in llm_prompt.SYSTEM_EN
+def test_system_en_mantem_anti_slop_sem_estrutura_mecanica():
+    assert "MID-VIDEO REHOOK" not in llm_prompt.SYSTEM_EN
+    assert "SEAMLESS LOOP" not in llm_prompt.SYSTEM_EN
     assert "NO AI CLICHES" in llm_prompt.SYSTEM_EN
 
 

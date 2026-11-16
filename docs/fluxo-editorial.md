@@ -7,11 +7,12 @@ objeto. Não existe uma segunda cópia editável.
 ## O que o job faz
 
 1. A autora escreve o roteiro na cadeia de `llm.py`.
-2. Regras locais conferem palavras (270–290), `humor_bgm` (`musica.HUMORES`),
-   abertura e coesão. O Jev dá uma nota Score de 0 a 10. O corte continua 8,0
-   na casa do log. Somente a pergunta Score é enviada.
-3. Abertura, coesão, palavras e Jev gastam o mesmo orçamento: no máximo duas
-   correções. A terceira falha para sem TTS e sem imagem.
+2. Regras locais conferem cenas, metadados, `humor_bgm`, abertura e continuidade.
+   O Jev julga gancho e beats da rubrica compartilhada em uma única chamada.
+   A nota geral e o gancho precisam passar pelo corte 8,0 na casa do log.
+3. Problemas locais e Jev compartilham no máximo duas correções.
+   A terceira falha para sem TTS e sem imagem. Palavras e duração são referências,
+   sem recusa ou reescrita apenas para caber em uma faixa.
 4. O crédito da trilha é conferido antes do TTS. `musica.garantir` não roda
    no episódio.
 5. O TTS recebe um pedido de leitura ágil por cena. O alvo de 63 s é distribuído
@@ -66,8 +67,9 @@ Não houve síntese autorizada da voz nova. O pedido de 63 s no estilo do TTS
 não prova a duração nem a naturalidade da narração. O tempo é registrado,
 mas sair da meta não reprova uma história coerente e aprovada.
 
-Roteiro aprovado no cérebro com menos de 270 palavras é recusado. Ninguém
-reescreve essas falas para caber.
+Roteiro literal aprovado preserva as falas. O Jev avalia a qualidade; tamanho
+não é motivo de recusa. O registro Jev grava somente `roteiro.json`;
+`pipeline.escrever_post` é o único dono do post e preserva os créditos do episódio.
 
 Tomadas do perfil diário: mínimo de 12 e teto ajustado à voz medida, cada uma entre 1,8 s e 6 s. Imagens: 12–16.
 
