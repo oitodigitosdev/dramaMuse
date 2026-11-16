@@ -130,6 +130,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Checagem diária olha o cérebro/fixture, nunca a fila viva | `scripts/checar_s01.py --verificacao` + fixture `tests/fixtures/s01-teste` (#78) |
 | NOT_MEASURED é aviso registrado (`obrigatoria=false`), nunca PASS silencioso | `verificar.py` grava o estado por checagem em `verificacao.json` |
 | Prod = commit da main (release nova, sem cópia por cima de HEAD velho) | `scripts/deploy.sh` (clone limpo da main, symlink de release, recusa checkout sujo) + `tests/test_deploy.py` na CI |
+| Suíte do deploy roda fora dos caminhos protegidos, sem relaxar o harness | `scripts/deploy.sh` clona o mesmo HEAD em `/tmp`, instala venv isolada, testa sem rede e limpa em falha; `test_healthcheck_valida_clone_temporario_sem_relaxar_guarda` |
 | Tarefa interrompida: antes de continuar, confira branch, PR, prod e saídas | revisão (sem automação); `recuperacao.json` por etapa no pipeline |
 | `manifesto.json` só muda por `dramamuse.manifesto` (`criar` no render, `atualizar` depois) | `tests/test_regras_repo.py::test_so_o_modulo_manifesto_grava_manifesto_json` na CI (OIT-37) |
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |

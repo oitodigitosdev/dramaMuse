@@ -41,7 +41,7 @@ O padrão continua `/projetos/dramaMuse-prod`, com dados fora do checkout em `/p
 DRAMAMUSE_UV=/caminho/para/uv scripts/deploy.sh
 ```
 
-O script clona `origin/main` em uma pasta nova de `/projetos/dramaMuse-prod.releases`, instala uma venv própria, roda toda a suíte, e confere `dramamuse --help`. Falha de instalação ou healthcheck remove somente a candidata e mantém código, venv, configuração e link ativo anteriores. O healthcheck roda antes de conectar configuração operacional à candidata.
+O script clona `origin/main` em uma pasta nova de `/projetos/dramaMuse-prod.releases`, instala uma venv própria e confere `dramamuse --help`. A suíte inteira roda sem rede em um clone descartável do mesmo commit em `/tmp`, com outra venv, antes da ativação. O harness continua recusando caminhos de produção e de releases. O clone de testes é removido também em falha ou sinal; sua configuração Python herdada não pode redirecionar a validação à produção. Falha de instalação ou healthcheck remove somente a candidata e mantém código, venv, configuração e link ativo anteriores. O healthcheck roda antes de conectar configuração operacional à candidata.
 
 Na primeira atualização de um checkout limpo, o script retém a pasta original em `previous-*` e substitui o caminho ativo por um link. Em atualizações seguintes, troca o link com `mv -T`. `.env` e `chaves` continuam na release anterior e a nova release recebe links para esses caminhos, sem ler seus valores. Não descarte releases anteriores enquanto contiverem configuração ou forem destino desses links. Dados, cron e wrapper vivo não são migrados pelo script.
 
