@@ -104,10 +104,9 @@ def test_corpus_pelo_pipeline_publico(caso, monkeypatch, tmp_path, tentativa):
         assert salvo["jev"]["tentativa"] == caso["julgamentos"]
         assert salvo["jev"]["corte"] == 8
         assert salvo["jev"]["nota"] == caso.get("nota")
-        post = tentativa["post.md"].decode("utf-8")
-        assert f"Status: {'aprovado' if caso['atinge_tts'] else 'reprovado'}" in post
+        assert "post.md" not in tentativa
         if caso["id"] == "conflito-publish-rewrite":
-            assert "publish_ready=0.99, needs_rewrite=0.99" in post
+            assert "publish_ready=0.99, needs_rewrite=0.99" in salvo["jev"]["motivo"]
     assert not (pasta / "short.mp4").exists()
     assert not (pasta / "manifesto.json").exists()
 
