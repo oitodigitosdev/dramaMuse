@@ -320,7 +320,6 @@ def julgar_episodio(roteiro: dict, anterior: str = "",
     ct = ct or CONTRATO_V24
     dados = roteiro if isinstance(roteiro, dict) else {}
     cenas = [c for c in (dados.get("cenas") or []) if isinstance(c, dict)]
-    falas = _falas(dados)
     narracao = _narracao(dados)
     notas: list[dict] = []
     problemas: list[str] = []
