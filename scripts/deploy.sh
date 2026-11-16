@@ -25,10 +25,12 @@ mkdir -p "$RELEASES"
 CANDIDATE=$(mktemp -d "$RELEASES/release-XXXXXXXX")
 LINK="$PROD.next.$$"
 BACKUP=
+VALIDATION=
 cleanup() {
     code=$?
     trap - EXIT HUP INT TERM
     rm -f "$LINK"
+    [ -z "$VALIDATION" ] || rm -rf "$VALIDATION"
     ACTIVE=0
     if [ -L "$PROD" ] && [ "$(readlink "$PROD")" = "$CANDIDATE" ]; then
         ACTIVE=1
@@ -59,12 +61,24 @@ else
     # O deploy roda sem o PATH interativo (uv mora em ~/.local/bin): ache o uv aqui.
     UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
     [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
-    (cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
+    (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
+     cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
 fi
 if [ -n "${DRAMAMUSE_HEALTHCHECK:-}" ]; then
     "$DRAMAMUSE_HEALTHCHECK" "$CANDIDATE"
 else
-    (cd "$CANDIDATE" && .venv/bin/python -m pytest -q && .venv/bin/dramamuse --help >/dev/null)
+    # O harness recusa caminhos de producao, inclusive releases candidatas.
+    # Teste o mesmo commit em /tmp; a venv da release fica no endereco final.
+    VALIDATION=$(mktemp -d /tmp/dramamuse-deploy-test-XXXXXXXX)
+    git clone -q --no-hardlinks "$CANDIDATE" "$VALIDATION"
+    [ "$(git -C "$VALIDATION" rev-parse HEAD)" = "$TARGET" ] || fail 'validation HEAD differs from candidate'
+    UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
+    [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
+    (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
+     cd "$VALIDATION" && "$UV" lock --check && "$UV" sync --frozen --extra test && unshare --net .venv/bin/python -m pytest -q)
+    [ -z "$(git -C "$VALIDATION" status --porcelain)" ] || fail 'validation modified tracked files or added untracked files'
+    (unset PYTHONPATH VIRTUAL_ENV
+     cd "$CANDIDATE" && .venv/bin/dramamuse --help >/dev/null)
 fi
 [ -x "$CANDIDATE/.venv/bin/dramamuse" ] || fail 'installer did not produce the CLI'
 [ -z "$(git -C "$CANDIDATE" status --porcelain)" ] || fail 'candidate modified tracked files or added untracked files'
