@@ -449,6 +449,9 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
             gancho = respostas.get("gancho")
             if not isinstance(gancho, dict):
                 raise ValueError("gancho sem nota")
+            tipo_gancho, topo_gancho = _escala_nota(gancho, 10)
+            if tipo_gancho != "score" or topo_gancho != 9:
+                raise ValueError("gancho exige score na escala 0-9")
             valor_gancho = _como_float(gancho.get("score"))
             if valor_gancho is None or not math.isfinite(valor_gancho) or not 0 <= valor_gancho <= 9:
                 raise ValueError("gancho fora da escala")

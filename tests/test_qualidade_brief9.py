@@ -1,3 +1,5 @@
+import pytest
+
 from dramamuse.contrato import EN_FOLCLORE
 from dramamuse import temas
 
@@ -43,3 +45,18 @@ def test_ep01_fora_da_faixa_segue_ao_jev(monkeypatch):
     })
     nota, _ = temas.julgar_roteiro(roteiro)
     assert temas.passa_corte(nota)
+
+
+
+@pytest.mark.parametrize('gancho', [
+    {'type': 'noul', 'score': 9},
+    {'type': 'score', 'score': 9, 'legend': {'0': 'bad', '100': 'excellent'}},
+])
+def test_jev_recusa_tipo_ou_escala_incompativel_no_gancho(monkeypatch, gancho):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *args: {
+        'qualidade': {'type': 'score', 'score': 9}, 'gancho': gancho})
+    with pytest.raises(RuntimeError, match='resposta Jev invalida') as falha:
+        temas.julgar_roteiro({'cenas': [{'fala': 'A shadow moved.'}]})
+    assert 'gancho' in str(falha.value.__cause__)
