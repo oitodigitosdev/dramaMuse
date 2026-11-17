@@ -446,6 +446,29 @@ def humor_explicito(dados: dict, *, literal: bool = False, exigir: bool = False)
         "humor_bgm ausente: use um de " + ", ".join(musica.HUMORES))
 
 
+def cena_virada_efetiva(dados: dict) -> int | None:
+    """Cena (1-based) da virada declarada pelo roteiro; ausente/invalida usa 70%.
+
+    O campo `cena_virada` e do roteiro (o texto diz onde a reviravolta cai); so
+    vale inteiro entre 2 e o total de cenas. Roteiro antigo sem o campo continua
+    funcionando pelo padrao calculado, o mesmo do render.
+    """
+    if not isinstance(dados, dict):
+        return None
+    cenas = dados.get("cenas")
+    n_cenas = len(cenas) if isinstance(cenas, list) else 0
+    if n_cenas < 2:
+        return None
+    declarada = dados.get("cena_virada")
+    if (isinstance(declarada, float) and math.isfinite(declarada)
+            and declarada.is_integer()):
+        declarada = int(declarada)
+    if (isinstance(declarada, int) and not isinstance(declarada, bool)
+            and 2 <= declarada <= n_cenas):
+        return declarada
+    return render.cena_virada_padrao(n_cenas)
+
+
 def _continuidade_da_pasta(pasta: str, fallback: str | None = None) -> str:
     caminho = os.path.join(pasta, "continuidade.txt")
     if os.path.isfile(caminho):
@@ -874,6 +897,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     elif roteiro_novo and not dry_run:
         _exigir_duracao_estimada(roteiro, ct, "roteiro")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+    virada = cena_virada_efetiva(roteiro)
 
     humor = ""
     trilha = bgm
@@ -1078,14 +1102,16 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if ct.tomadas:
             assert ct.tomadas is not None
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
-                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1])
+                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1],
+                                           cena_virada=virada)
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
-                                      os.path.join(pasta, "short.mp4"), bgm=trilha)
+                                      os.path.join(pasta, "short.mp4"), bgm=trilha,
+                                      cena_virada=virada)
         else:
             toms = None
             mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                               durs=durs, bgm=trilha)
+                               durs=durs, bgm=trilha, cena_virada=virada)
         # O Buffer nao aceita capa separada: a capa com titulo vai no frame 0 do
         # proprio video. Do frame 1 em diante a cena 1 fica sem texto queimado.
         _queimar_capa_no_frame0(pasta, roteiro, mp, prep=prep)

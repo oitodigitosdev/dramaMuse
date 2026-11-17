@@ -32,7 +32,7 @@ def offline(monkeypatch, trilha_com_credito):
     monkeypatch.setattr(render, "montar_tomadas", proibido)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "0")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fixture-offline")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_BASE", "https://editorial.invalid/v1")

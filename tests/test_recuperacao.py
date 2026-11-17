@@ -49,7 +49,7 @@ def _png(prompt, destino, dry_run=False, **kwargs):
     return "minimax"
 
 
-def _mp4(imagens, audio, ass, destino, durs=None, bgm=None):
+def _mp4(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
     with open(destino, "wb") as f:
         f.write(b"\x00\x00\x00\x18ftypmp42")
     return destino
@@ -58,7 +58,7 @@ def _mp4(imagens, audio, ass, destino, durs=None, bgm=None):
 @pytest.fixture
 def geracao(monkeypatch, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fixture-offline")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
@@ -424,7 +424,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
 
-    def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None):
+    def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
         with open(saida, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")
         return saida

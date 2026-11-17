@@ -62,7 +62,7 @@ def _tts_falso(chamadas):
 
 def _preparar(monkeypatch, tmp_path, notas):
     from dramamuse import llm, minimax, temas, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     pedidos, estados, imagens, tts_calls = [], [], [], []
 
@@ -174,7 +174,7 @@ def test_abaixo_de_8_nao_chama_tts_nem_imagem_na_primeira(monkeypatch, tmp_path)
 
 def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path, tentativa):
     from dramamuse import llm, minimax, temas, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     chamadas = []
     tts_calls, imagens = [], []
@@ -196,7 +196,7 @@ def test_sem_chave_nao_passa_e_nao_chama_o_jev(monkeypatch, tmp_path, tentativa)
 
 def test_reprovado_deixa_o_tema_na_cabeca_da_fila(monkeypatch, tmp_path):
     from dramamuse import llm, temas
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_json())
     monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: _resposta(1))
@@ -321,7 +321,7 @@ def test_reaproveitar_nota_8_legada_recusa_sem_novo_julgamento(monkeypatch, tmp_
 def test_terceira_aprovacao_julga_reescrita_de_duracao_antes_da_nova_tts(monkeypatch, tmp_path):
     """Passar so na 3a nao esgota a duracao. A reescrita e julgada e, se falha, nao narra."""
     from dramamuse import llm, minimax, temas, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     ordem = []
     notas = [0, 4, 9, 3]
@@ -357,7 +357,7 @@ def test_terceira_aprovacao_julga_reescrita_de_duracao_antes_da_nova_tts(monkeyp
 
 def test_reescrita_de_duracao_aprovada_narra_e_rejeita_sem_imagem(monkeypatch, tmp_path):
     from dramamuse import llm, minimax, temas, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [0, 4, 9, 9]
     ordem = []
@@ -455,7 +455,7 @@ def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path, tentativa
     8.0 tem de seguir para a nova narracao. Nao e reprovado apos 2 tentativas.
     """
     from dramamuse import llm, minimax, temas, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [7.56, 7.16]
     ordem = []
@@ -495,7 +495,7 @@ def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path, tentativa
 def test_reescrita_reprovada_nao_apaga_o_roteiro_aprovado(monkeypatch, tmp_path, tentativa):
     """Voz fora da faixa para sem imagem e sem apagar o roteiro que o Jev aprovou."""
     from dramamuse import llm, minimax, temas, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [7.56, 1]
     ordem = []
@@ -1027,7 +1027,7 @@ def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
                                                        offline_sem_rede, reescrita_aprovada, tentativa):
     from dramamuse import llm, minimax, temas, tts
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
-    monkeypatch.setenv('COMMANDCODE_API_KEY', 'fake')
+    monkeypatch.setenv('GEMINI_API_KEY', 'fake')
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
     pedidos, estados, narrados = [], [], []
 
@@ -1070,7 +1070,7 @@ def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
 def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_sem_rede, reaproveitar, tentativa):
     from dramamuse import llm, temas, tts
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
-    monkeypatch.setenv('COMMANDCODE_API_KEY', 'fake')
+    monkeypatch.setenv('GEMINI_API_KEY', 'fake')
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
     monkeypatch.setenv('TYPESAFE_MODELO', 'fake-antes-do-judge')
     if reaproveitar:
