@@ -87,6 +87,7 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
     manifesto = pipeline.ler_manifesto(pasta)
     assert manifesto["perfil"] == "en_folclore"
+    assert manifesto["pausas_cortadas_s"] == 0.0  # dry-run nao toca no audio
     assert len(manifesto["duracoes_cenas"]) == len(cenas)
     _checar_tomadas(manifesto["tomadas"])
     pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
@@ -156,7 +157,7 @@ def _audio_falso(destino, dur=1.2):
 
 def _edge_falso(chamadas):
     """Sintese edge sem rede: escreve um tom real e devolve sentencas karaoke."""
-    def um_falso(texto, destino, voz, dry_run, ritmo=10, boundary=None):
+    def um_falso(texto, destino, voz, dry_run, ritmo=10, boundary=None, **kwargs):
         chamadas.append((voz, boundary))
         _audio_falso(destino, 1.0)
         return ([{"inicio": 0.0, "fim": 1.0,
@@ -180,7 +181,8 @@ def test_tts_en_gemini_grava_wav_por_cena_e_registra_provedor(monkeypatch, tmp_p
     audio, marcas, sentencas, durs, info = tts.sintetizar_cenas(
         falas, str(tmp_path), dry_run=False, estilos=estilos)
 
-    assert info == {"provedor_tts": "gemini", "sinteses_tts": 1}
+    assert info == {"provedor_tts": "gemini", "sinteses_tts": 1,
+                    "pausas_cortadas_s": 0.0}
     assert chamadas == [(falas[0], estilos[0]), (falas[1], estilos[1])]
     assert glob.glob(str(tmp_path / "fala-*.wav"))
     assert not glob.glob(str(tmp_path / "fala-*.mp3"))
@@ -210,7 +212,8 @@ def test_tts_en_erro_no_gemini_cai_edge_no_episodio_inteiro(monkeypatch, tmp_pat
     audio, marcas, sentencas, durs, info = tts.sintetizar_cenas(
         ["one two", "three four"], str(tmp_path), dry_run=False)
 
-    assert info == {"provedor_tts": "edge", "sinteses_tts": 1}
+    assert info == {"provedor_tts": "edge", "sinteses_tts": 1,
+                    "pausas_cortadas_s": 0.0}
     assert len(tentativas) == 3  # cena 1 ok; cena 2 falha + 1 retry
     assert edge == [(tts.VOZ_PADRAO_EN, "WordBoundary")] * 2
     assert not glob.glob(str(tmp_path / "fala-*.wav"))  # nada da voz Gemini fica
@@ -227,7 +230,8 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
 
     _, _, _, _, info = tts.sintetizar_cenas(["one"], str(tmp_path), dry_run=False)
 
-    assert info == {"provedor_tts": "edge", "sinteses_tts": 0}
+    assert info == {"provedor_tts": "edge", "sinteses_tts": 0,
+                    "pausas_cortadas_s": 0.0}
     assert gemini == []
 
 

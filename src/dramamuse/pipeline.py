@@ -234,7 +234,8 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
             "ritmo": ritmo, "duracao_base": base,
             "provedor_tts": info.get("provedor_tts"),
-            "sinteses_tts": info.get("sinteses_tts", 0)}
+            "sinteses_tts": info.get("sinteses_tts", 0),
+            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0)}
 
 
 def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
@@ -1103,6 +1104,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                  "credito": cred if cred else None,
                  "ritmo": f"{narracao['ritmo']:+d}%",
                  "duracao_narracao_s": round(sum(durs), 2),
+                 "pausas_cortadas_s": round(
+                     float(narracao.get("pausas_cortadas_s") or 0.0), 2),
                  "provedor_tts": narracao.get("provedor_tts"),
                  "requests_provedores": custo.contagens(),
                  "chamadas_pagas": {"tts_gemini": custo.contagens().get("tts_gemini", 0)}}
