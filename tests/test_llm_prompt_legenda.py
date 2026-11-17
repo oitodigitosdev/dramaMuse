@@ -6,5 +6,6 @@ from dramamuse.contrato import perfil
 def test_pedido_en_nao_manda_prefixar_a_legenda_do_post():
     pedido = llm._prompt_usuario_en("tema", perfil("en_folclore"))
     assert "Every descricao must start with" not in pedido
-    assert f"Every image descricao (inside imagens) must start with: {llm.ESTILO_FIXO}." in pedido
-    assert "metadados.descricao is the caption viewers read" in pedido
+    from dramamuse.estilo_xilogravura import ESTILO
+    assert f"All descriptions start with {ESTILO}." in pedido
+    assert "No image-prompt words in viewer captions" in pedido

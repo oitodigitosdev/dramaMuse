@@ -5,7 +5,15 @@ import os
 
 import pytest
 
-from dramamuse import capa, llm, minimax, pipeline, recuperacao, render, tts
+from dramamuse import capa, llm, minimax, musica, pipeline, recuperacao, render, tts
+
+
+def _trilha_com_credito(tmp_path):
+    faixa = tmp_path / "trilha-ok.mp3"
+    faixa.write_bytes(b"x")
+    (tmp_path / "trilha-ok.credito.txt").write_text(
+        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+    return str(faixa)
 
 
 def _queimar_falso(video_in, capa_jpg, video_out):
@@ -59,7 +67,7 @@ def geracao(monkeypatch, tmp_path):
     monkeypatch.setattr(minimax, "gerar_imagem", _png)
     monkeypatch.setattr(render, "montar", _mp4)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
-    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: None)
     monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
     def _srt(frases, dest):
@@ -77,6 +85,104 @@ def geracao(monkeypatch, tmp_path):
     return tmp_path
 
 
+def _esperas(monkeypatch):
+    registro = []
+    monkeypatch.setattr(recuperacao, "_dormir", registro.append, raising=False)
+    return registro
+
+
+def test_falha_passageira_de_imagem_retenta_no_mesmo_job(geracao, monkeypatch, capsys):
+    chamadas = {"img": 0, "tts": 0}
+
+    def tts_conta(*a, **k):
+        chamadas["tts"] += 1
+        return _tts_ok()(*a, **k)
+
+    def img(prompt, destino, dry_run=False, **kwargs):
+        chamadas["img"] += 1
+        if chamadas["img"] == 1:
+            raise RuntimeError("minimax 502")
+        return _png(prompt, destino, dry_run=dry_run)
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
+    monkeypatch.setattr(minimax, "gerar_imagem", img)
+    esperas = _esperas(monkeypatch)
+
+    res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+
+    assert os.path.isfile(res["mp4"])
+    assert chamadas["tts"] == 1
+    assert chamadas["img"] == 7  # 6 da primeira tentativa + a que falhou de novo
+    assert esperas == [recuperacao.ESPERA_S["imagens"]]
+    assert ("imagens: tentativa 1/6 falhou (minimax 502); "
+            "nova tentativa em 60s") in capsys.readouterr().out
+
+
+def test_tts_que_sempre_falha_esgota_numa_unica_chamada(geracao, monkeypatch, capsys):
+    chamadas = {"tts": 0}
+
+    def tts_falha(*a, **k):
+        chamadas["tts"] += 1
+        raise RuntimeError("edge offline")
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_falha)
+    esperas = _esperas(monkeypatch)
+
+    with pytest.raises(recuperacao.Esgotada) as exc:
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+
+    pasta = geracao / "o-quarto-7-estava-ocupado"
+    estado = recuperacao.carregar(str(pasta))
+    mensagem = str(exc.value)
+    assert chamadas["tts"] == 2
+    assert esperas == [recuperacao.ESPERA_S["tts"]]
+    assert estado["tentativas"]["tts"] == 2
+    assert estado["esgotada"] == "tts"
+    assert "recuperacao esgotada na etapa tts" in mensagem
+    assert "apos 2 tentativas" in mensagem
+    assert "edge offline" in mensagem
+    assert "precisa de uma pessoa" in mensagem
+    assert str(pasta / "recuperacao.json") in mensagem
+    assert ("tts: tentativa 1/2 falhou (edge offline); "
+            "nova tentativa em 30s") in capsys.readouterr().out
+
+
+def test_retentativa_no_mesmo_job_preserva_imagens_pagas_e_teto_runware(
+        geracao, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    chamadas, custos = [], []
+
+    def img(prompt, destino, dry_run=False, **kwargs):
+        nome = os.path.basename(destino)
+        conta = kwargs["custo"]
+        chamadas.append(nome)
+        custos.append((conta["real_usd"], conta["teto_usd"]))
+        if len(chamadas) == 4:
+            raise RuntimeError("concurrentRequestLimitExceeded")
+        conta["real_usd"] += 0.001
+        conta["imagens"][nome] = {"real_usd": 0.001, "estimado_usd": 0.0}
+        return _png(prompt, destino, dry_run=dry_run)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img)
+    esperas = _esperas(monkeypatch)
+    roteiro = {**json.loads(_roteiro()), "avulso": True, "id": "ep01"}
+
+    res = pipeline.rodar_tema("ep01", str(geracao), roteiro_avulso=roteiro,
+                              teto_usd=0.1)
+
+    assert os.path.isfile(res["mp4"])
+    assert chamadas == ["cena-01.png", "cena-02.png", "cena-03.png", "cena-04.png",
+                        "cena-04.png", "cena-05.png", "cena-06.png"]
+    assert [real for real, _ in custos] == pytest.approx(
+        [0.0, 0.001, 0.002, 0.003, 0.003, 0.004, 0.005])
+    assert {teto for _, teto in custos} == {0.1}
+    assert esperas == [recuperacao.ESPERA_S["imagens"]]
+    manifesto = json.loads(
+        (geracao / "ep01" / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["custo_runware"]["real_usd"] == pytest.approx(0.006)
+    assert manifesto["custo_runware"]["teto_usd"] == 0.1
+
+
 def test_imagem_falha_uma_vez_e_so_repete_a_etapa(geracao, monkeypatch):
     chamadas = {"img": 0, "tts": 0}
 
@@ -92,32 +198,36 @@ def test_imagem_falha_uma_vez_e_so_repete_a_etapa(geracao, monkeypatch):
 
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", img)
-    with pytest.raises(RuntimeError, match="minimax 502"):
-        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
-    tts_antes = chamadas["tts"]
-    assert tts_antes >= 1
     res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     assert os.path.isfile(res["mp4"])
     estado = json.loads(open(os.path.join(res["pasta"], "recuperacao.json"), encoding="utf-8").read())
     assert estado["policy"] == recuperacao.POLICY
     assert "imagens" in estado["concluidas"]
     assert estado["esgotada"] is None
-    assert chamadas["tts"] == tts_antes
-    assert chamadas["img"] > 6  # primeira cena falhou; a retomada recomeça a etapa
+    assert chamadas["tts"] == 1
+    assert chamadas["img"] == 7  # 6 imagens + a que falhou, retentada no mesmo job
     assert not os.path.isfile(os.path.join(res["pasta"], "publicacao.json"))
 
 
 def test_esgotamento_deixa_estado_explicito_sem_publicar(geracao, monkeypatch):
-    monkeypatch.setattr(minimax, "gerar_imagem",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("minimax 502")))
-    with pytest.raises(RuntimeError, match="minimax 502"):
-        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
-    with pytest.raises(recuperacao.Esgotada, match="recuperacao esgotada na etapa imagens"):
+    chamadas = {"img": 0}
+
+    def img(*a, **k):
+        chamadas["img"] += 1
+        raise RuntimeError("minimax 502")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img)
+    with pytest.raises(recuperacao.Esgotada) as exc:
         pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     pasta = geracao / "o-quarto-7-estava-ocupado"
     estado = json.loads((pasta / "recuperacao.json").read_text(encoding="utf-8"))
+    assert chamadas["img"] == recuperacao.TETO["imagens"] * 6
     assert estado["esgotada"] == "imagens"
-    assert estado["tentativas"]["imagens"] >= estado["teto"]["imagens"]
+    assert estado["tentativas"]["imagens"] == recuperacao.TETO["imagens"]
+    assert "recuperacao esgotada na etapa imagens" in str(exc.value)
+    assert "minimax 502" in str(exc.value)
+    assert "precisa de uma pessoa" in str(exc.value)
+    assert str(pasta / "recuperacao.json") in str(exc.value)
     assert not (pasta / "publicacao.json").exists()
     assert not (pasta / "short.mp4").exists()
 
@@ -311,7 +421,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     monkeypatch.setattr("dramamuse.tts.sintetizar_cenas", conta("tts"))
     monkeypatch.setattr("dramamuse.minimax.gerar_imagem", conta("imagem"))
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", conta("jev"))
-    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
 
     def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None):
@@ -322,7 +432,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     monkeypatch.setattr("dramamuse.render.montar_tomadas", montar_tomadas)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
-    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
+    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path), prep=preparar_geracao())
     assert os.path.isfile(res["mp4"])
     assert upstream == {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}, upstream
 
@@ -413,13 +523,13 @@ def test_retomada_nao_repete_imagens_pagas_e_preserva_teto(geracao, monkeypatch)
         conta['imagens'][nome] = {'real_usd': 0.001, 'estimado_usd': 0.0}
         return _png(prompt, destino)
     monkeypatch.setattr(minimax, 'gerar_imagem', img)
-    with pytest.raises(RuntimeError, match='concurrentRequestLimitExceeded'):
-        pipeline.rodar_tema('o quarto 7 estava ocupado', str(geracao))
+    esperas = _esperas(monkeypatch)
     res = pipeline.rodar_tema('o quarto 7 estava ocupado', str(geracao))
     assert Path(res['mp4']).is_file()
     for i in range(1, 6):
         assert chamadas.count(f'cena-{i:02d}.png') == 1
     assert chamadas.count('cena-06.png') == 2
+    assert esperas == [recuperacao.ESPERA_S['imagens']]
     manifesto = json.loads((Path(res['pasta']) / 'manifesto.json').read_text())
     assert manifesto['custo_runware']['real_usd'] == pytest.approx(0.006)
     assert manifesto['custo_runware']['teto_usd'] is None
@@ -449,7 +559,44 @@ def test_avulso_retomado_usa_recibo_jev_sem_nova_chamada(geracao, monkeypatch):
         return _png(prompt, destino)
     monkeypatch.setattr(minimax, 'gerar_imagem', img)
     roteiro = {**json.loads(_roteiro()), 'avulso': True, 'id': 'ep01'}
-    with pytest.raises(RuntimeError, match='reserva Runware'):
-        pipeline.rodar_tema('ep01', str(geracao), roteiro_avulso=copy.deepcopy(roteiro))
-    pipeline.rodar_tema('ep01', str(geracao), roteiro_avulso=copy.deepcopy(roteiro))
+    res = pipeline.rodar_tema('ep01', str(geracao),
+                              roteiro_avulso=copy.deepcopy(roteiro))
+    assert os.path.isfile(res['mp4'])
+    assert chamadas.count('falhou') == 1
     assert chamadas.count('jev') == 1
+
+
+def test_migra_teto_antigo_de_imagens_sem_zerar_historico(tmp_path):
+    estado = recuperacao.novo()
+    estado['policy'] = 'recuperacao-por-etapa-v1'
+    estado['teto']['imagens'] = 2
+    estado['tentativas']['imagens'] = 2
+    estado['esgotada'] = 'imagens'
+    estado['custo_runware'] = {'real_usd': 0.01, 'estimado_usd': 0.002, 'teto_usd': 0.025}
+    recuperacao.salvar(str(tmp_path), estado)
+    novo = recuperacao.carregar(str(tmp_path))
+    assert novo['teto']['imagens'] == 6
+    assert novo['tentativas']['imagens'] == 2
+    assert novo['esgotada'] is None
+    assert novo['custo_runware'] == estado['custo_runware']
+    assert novo['teto']['tts'] == 2
+    recuperacao.salvar(str(tmp_path), novo)
+    assert recuperacao.carregar(str(tmp_path)) == novo
+
+
+def test_teto_novo_esgota_na_sexta_falha_e_nao_reabre(tmp_path):
+    for _ in range(5):
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+    estado = recuperacao.carregar(str(tmp_path))
+    assert estado['tentativas']['imagens'] == 6
+    assert estado['esgotada'] == 'imagens'
+    with pytest.raises(recuperacao.Esgotada) as exc:
+        recuperacao.executar(str(tmp_path), 'imagens', lambda: pytest.fail('não deve gerar'))
+    mensagem = str(exc.value)
+    assert 'recuperacao esgotada na etapa imagens' in mensagem
+    assert '6 tentativas' in mensagem
+    assert 'ocupada' in mensagem
+    assert 'precisa de uma pessoa' in mensagem
+    assert str(tmp_path / 'recuperacao.json') in mensagem

@@ -272,36 +272,22 @@ def ler_avulso(caminho: str) -> dict:
 
 
 def _opcoes_imagem_avulsa(img: dict, indice: int) -> dict:
-    import base64
-    from . import acervo_imagens, estilo_xilogravura as estilo
-
-    personagens = img.get("personagens") or []
-    if isinstance(personagens, str):
-        personagens = [p.strip() for p in personagens.split(",") if p.strip()]
-    opcoes = {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
-              "seed": estilo.seed_para(indice)}
-    for personagem in personagens:
-        ref = acervo_imagens.referencia(acervo_imagens.Necessidade(
-            descricao=str(img["descricao"]), personagem=personagem))
-        if ref:
-            caminho = acervo_imagens._raiz() / ref["arquivo"]
-            opcoes["referencia"] = "data:image/jpeg;base64," + base64.b64encode(
-                caminho.read_bytes()).decode("ascii")
-            break
-    return opcoes
+    from . import estilo_xilogravura as estilo
+    return {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
+            "seed": estilo.seed_para(indice)}
 
 
 def _prompt_da_imagem(descricao: str, personagens: str = "",
-                      perfil: str | None = None, *, avulso: bool = False) -> str:
+                      perfil: str | None = None, *, avulso: bool | None = None) -> str:
     """Prompt de imagem com as duas camadas: ficha canonica do elenco (OIT-69)
     antes e paleta fixa da temporada (OIT-80) no fim.
 
     A ficha entra primeiro porque valida os descritores do personagem; a paleta
     e um sufixo de estilo da temporada e nao interfere nessa checagem.
     """
-    if avulso:
+    if avulso or (avulso is None and perfil == "en_folclore"):
         from .estilo_xilogravura import prompt_final
-        return prompt_final(_prompt_com_ficha_elenco(descricao, personagens))
+        return prompt_final(descricao)
     return imagens_mod.prompt_com_paleta(
         _prompt_com_ficha_elenco(descricao, personagens), perfil)
 
@@ -579,10 +565,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     if reaproveitar and ct.tomadas:
         raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
     continuidade = None
-    if ct.tomadas and roteiro_avulso is None:
-        if prep is None:
-            from .temporada import preparar_geracao
-            prep = preparar_geracao()
+    if ct.tomadas and roteiro_avulso is None and prep is not None:
         from .temporada import pode_gerar
         pode_gerar(prep.episodio)
         tema = prep.tema
@@ -639,7 +622,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
                                     do_cerebro=do_cerebro, continuidade=continuidade, **extras)
-    except BaseException:
+    except BaseException as erro:
         from . import recuperacao as rec
         custos = extras["custo_runware"]
         if custo_restaurado and (custos["real_usd"] or custos["estimado_usd"]):
@@ -652,6 +635,15 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
+        if isinstance(erro, rec.Esgotada):
+            # A mensagem nasce no staging, que acaba de ser apagado; o sidecar
+            # preservado no destino é o caminho que a pessoa precisa editar.
+            try:
+                estado = rec.carregar(destino)
+            except RuntimeError:
+                estado = {}
+            if estado.get("esgotada"):
+                raise rec.Esgotada(rec.mensagem_esgotada(destino, estado)) from erro
         raise
     with artifacts.slot(destino):
         if artifacts.inventory(destino) != expected:
@@ -715,6 +707,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     correcoes = {"n": 0}
     # Abertura e coesao: roteiro novo do en_folclore. O aprovado literal e
     # recusado sem reescrita. O dry-run nao passa por esses portoes.
+    avulso = bool(ct.tomadas and prep is None)
     gate_local = ct.tomadas and do_cerebro is None and not dry_run and roteiro_avulso is None
 
     from . import temporada as temporada_mod
@@ -773,11 +766,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
-            problemas += seriado.checar_coesao(dados, anterior)
+            if not avulso:
+                problemas += seriado.checar_coesao(dados, anterior)
         return problemas
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
         """Autora ja rodou. No maximo duas correcoes no total, depois o Jev."""
+        if avulso:
+            from .avulsos import marcar
+            marcar(dados, tema)
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
         if not dry_run:
@@ -834,6 +831,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     if roteiro_avulso is not None:
         roteiro = _normalizar_roteiro(dict(roteiro_avulso), tema)
+        if avulso:
+            from .avulsos import marcar
+            marcar(roteiro, tema)
         if retomando and os.path.exists(roteiro_path):
             legenda.limpar_metadados(roteiro.get("metadados") or {})
             _normalizar_gancho_tela(roteiro)
@@ -887,6 +887,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             exigir=bool(ct.tomadas) and do_cerebro is None and not dry_run)
         trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
+            if not dry_run:
+                raise rec.Permanente(
+                    f"sem trilha com credito para o humor {humor}; recusando antes de "
+                    "TTS/imagem: musica/ sem faixa (confira musica.escolher)")
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
         else:
             musica.credito_para_uso(trilha)
@@ -939,6 +943,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         print(f"Voz medida: {duracao.valor} ({duracao.esperado})", flush=True)
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
+    # Recibos gravados por esta execucao: a retentativa no mesmo job pode pular
+    # a imagem sem exigir o hash de uma execucao anterior.
+    imagens_desta_execucao: set[str] = set()
 
     def imagem_valida(dest):
         try:
@@ -974,9 +981,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                         personagens = ", ".join(personagens)
                     prompt = _prompt_da_imagem(
                         str(img["descricao"]), str(personagens), ct.nome,
-                        avulso=roteiro_avulso is not None)
+                        avulso=avulso)
                     kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
-                              if roteiro_avulso is not None else {})
+                              if avulso else {})
                     pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)
@@ -994,9 +1001,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 feitos.append(dest)
         pendentes = []
         for i, prompt, dest, kwargs in pedidos:
-            origem = rec.origem_imagem(pasta, os.path.basename(dest))
-            if origem is not None and (roteiro_avulso is None or
-                                       (imagens_compativeis and imagem_valida(dest))):
+            nome = os.path.basename(dest)
+            origem = rec.origem_imagem(pasta, nome)
+            if origem is not None and (
+                    roteiro_avulso is None or nome in imagens_desta_execucao
+                    or (imagens_compativeis and imagem_valida(dest))):
                 orig[i] = origem
             else:
                 pendentes.append((i, prompt, dest, kwargs))
@@ -1009,6 +1018,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     **({"custo": custo_runware} if custo_runware is not None else {}),
                     **kwargs)
                 rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                imagens_desta_execucao.add(os.path.basename(dest))
         else:
             erro = None
             with ThreadPoolExecutor(max_workers=4) as executor:
@@ -1022,6 +1032,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     try:
                         orig[i] = futuro.result()
                         rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                        imagens_desta_execucao.add(os.path.basename(dest))
                     except Exception as falha:
                         if erro is None:
                             erro = falha
@@ -1119,10 +1130,8 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
 
     prep = None
     if perfil_ativo().tomadas:
-        # EN: um episodio so, o proximo da temporada. A fila de temas nao escolhe.
-        from .temporada import preparar_geracao
-        prep = preparar_geracao()  # aprovado que nao cabe ja e Recusa aqui
-        temas = [prep.tema]
+        from .avulsos import tema_do_dia
+        temas = [tema_do_dia()]
     else:
         temas = ler_temas(temas_txt)[:limite]
     resultados = []

@@ -37,6 +37,7 @@ def test_fluxo_avulso_nao_carrega_temporada(tmp_path, monkeypatch):
 def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
     import sys
     from dramamuse import cli
+    monkeypatch.setattr(cli, 'carregar_dotenv', lambda: None)
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
     caminho = tmp_path / 'ep01.md'
     caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}, {'descricao': 'A room'}]}]}) + '\n```', encoding='utf-8')
@@ -68,8 +69,7 @@ def test_contrato_avulso_usa_a_faixa_do_perfil(monkeypatch):
     assert pipeline._normalizar_roteiro(curto, 'ep01')['avulso'] is True
 
 
-def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
-    import base64
+def test_runware_avulso_envia_configuracao_sem_referencia_da_serie(tmp_path, monkeypatch):
     from pathlib import Path
     from dramamuse import minimax
 
@@ -99,10 +99,9 @@ def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
     for item in chamadas:
         assert (item['model'], item['width'], item['height']) == ('runware:400@2', 768, 1344)
     assert [p['seed'] for p in chamadas] == [4242, 4243, 4244]
-    esperado = 'data:image/jpeg;base64,' + base64.b64encode(imagem).decode('ascii')
-    assert chamadas[0]['inputs']['referenceImages'] == [esperado]
+    assert 'inputs' not in chamadas[0]
     assert 'inputs' not in chamadas[1]
-    assert chamadas[2]['inputs']['referenceImages'] == [esperado]
+    assert 'inputs' not in chamadas[2]
 
 
 def test_teto_barra_antes_de_gerar(tmp_path, monkeypatch):
@@ -230,7 +229,9 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
     def gerar(prompt, destino, **kw):
         chamadas.append((os.path.basename(destino), kw['custo']['real_usd']))
         if os.path.basename(destino) == 'imagem-16.png' and primeira[0]:
-            raise RuntimeError('falha simulada')
+            # Permanente simula a execucao interrompida que exige retomada em
+            # outro job, sem a retentativa interna que a falha passageira teria.
+            raise recuperacao.Permanente('falha simulada')
         Image.new('RGB', (2, 2)).save(destino)
         kw['custo']['real_usd'] += 0.001
         return 'runware'
@@ -239,7 +240,7 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
                'cenas': [{'fala': ' '.join(['word'] * 35),
                           'imagens': [{'descricao': f'cena {i} imagem {j}'} for j in range(2)]}
                          for i in range(8)]}
-    with pytest.raises(RuntimeError, match='falha simulada'):
+    with pytest.raises(recuperacao.Permanente, match='falha simulada'):
         pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
     chamadas.clear()
     if alteracao == 'corrompida':

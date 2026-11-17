@@ -1,7 +1,6 @@
 """Contrato do wrapper vivo, com temporada e comandos isolados em tmp_path."""
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -18,18 +17,14 @@ def test_referencia_executavel_e_sintaxe_sh():
     assert resultado.returncode == 0, resultado.stderr
 
 
-def test_comandos_geram_e_verificam_e_o_agendamento_nao_usa_a_cli():
-    """Gerar e verificar sao as unicas chamadas da CLI; a agenda vai pelo modulo."""
-    comandos = [
-        shlex.split(linha) for linha in WRAPPER.read_text(encoding="utf-8").splitlines()
-        if linha.startswith('"$DRAMAMUSE" ')
-    ]
-    assert comandos == [
-        ["$DRAMAMUSE", "--temas", "$DADOS/temas-en-nao-usar.txt", "--out", "out", "--limite", "1"],
-        ["$DRAMAMUSE", "--verificar", "$PASTA"],
-    ]
-    assert all("--publicar" not in comando for comando in comandos)
-    assert '"$PY" -m dramamuse.auto_agendar "$PASTA"' in WRAPPER.read_text(encoding="utf-8")
+def test_job_apenas_gera_e_verifica_sem_agendar():
+    texto = WRAPPER.read_text()
+    assert '"$DRAMAMUSE" --tema "$EP" --out out' in texto
+    assert '"$DRAMAMUSE" --verificar "$PASTA"' in texto
+    assert 'auto_agendar' not in texto
+    assert 'preparar_geracao' not in texto
+    assert 'DRAMAMUSE_TEMPORADA' not in texto
+    assert '--publicar' not in texto
 
 
 def test_lock_compartilhado_e_exportacao_capa():
@@ -51,7 +46,8 @@ def job_isolado(tmp_path):
     python.write_text(
         f"#!{sys.executable}\n"
         "import sys\n"
-        "from dramamuse import utils\n"
+        "from dramamuse import utils, avulsos\n"
+        "avulsos.tema_do_dia = lambda: 'avulso-2000-01-01'\n"
         "def sem_rede(evento, args):\n"
         "    if evento.startswith('socket.'):\n"
         "        raise AssertionError('rede proibida no teste do wrapper')\n"
@@ -105,79 +101,49 @@ def test_recusa_perfil_diferente_antes_de_ler_dados(job_isolado):
     assert not (dados / "chamada-cli.json").exists()
 
 
-@pytest.mark.parametrize("marcador", ["PUBLICACAO_INCERTO", "JA_GERADO"])
-def test_episodio_existente_nao_chama_geracao(job_isolado, marcador):
-    dados, _, rodar = job_isolado
-    pasta = dados / "out" / "episodio-fixture"
-    pasta.mkdir(parents=True)
-    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}), encoding="utf-8")
-    if marcador == "PUBLICACAO_INCERTO":
-        (pasta / "publicacao.json").write_text(
-            json.dumps({"posts": {"youtube": "post-fixture"}}), encoding="utf-8",
-        )
-    else:
-        from test_publicar import _pasta_verificada
-        _pasta_verificada(pasta)
-    antes = {p.name: p.read_bytes() for p in pasta.iterdir()}
-    resultado = rodar()
-    assert resultado.returncode == (1 if marcador == "PUBLICACAO_INCERTO" else 0), resultado.stderr
-    assert f"{marcador} s01e21 out/episodio-fixture" in resultado.stdout
-    assert not (dados / "chamada-cli.json").exists()
-    assert antes == {p.name: p.read_bytes() for p in pasta.iterdir()}
-
-
-@pytest.mark.parametrize("status", ["no ar", "agendado"])
-def test_pulado_nao_inventa_proximo(job_isolado, status):
+def test_dry_run_nao_consulta_temporada(job_isolado):
     dados, temporada, rodar = job_isolado
-    (temporada / "s01e21.md").write_text(f"Status: {status}\n", encoding="utf-8")
-    resultado = rodar()
-    assert resultado.returncode == 0, resultado.stderr
-    assert "PULADO s01e21=no_ar NADA_A_GERAR" in resultado.stdout
-    assert not (dados / "chamada-cli.json").exists()
-    assert not (dados / "out").exists()
-
-
-def test_seletor_usa_preparar_geracao_real_sem_gerar(job_isolado, monkeypatch):
-    from dramamuse.temporada import preparar_geracao
-
-    dados, temporada, rodar = job_isolado
-    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    preparo = preparar_geracao(str(temporada))
-    assert preparo.episodio.id == "s01e21"
-    assert preparo.anterior.id == "s01e20"
+    import shutil
+    shutil.rmtree(temporada)
     resultado = rodar(DRAMAMUSE_EN_DRY="1")
     assert resultado.returncode == 0, resultado.stderr
-    assert "SELECIONADO s01e21 proximo anterior=s01e20:feito perfil=en_folclore" in resultado.stdout
+    assert "SELECIONADO avulso-" in resultado.stdout
     assert "dry-run: sem geracao" in resultado.stdout
     assert not (dados / "chamada-cli.json").exists()
 
 
 @pytest.mark.parametrize("capa", [None, "0"])
-def test_geracao_exporta_capa_e_propaga_falha_sem_publicar(job_isolado, capa):
+def test_geracao_independente_propaga_falha(job_isolado, capa):
     dados, _, rodar = job_isolado
     resultado = rodar(**({} if capa is None else {"DRAMAMUSE_CAPA": capa}))
     assert resultado.returncode == 97, resultado.stderr
-    chamada = json.loads((dados / "chamada-cli.json").read_text(encoding="utf-8"))
-    assert chamada == {
-        "argv": ["--temas", str(dados / "temas-en-nao-usar.txt"), "--out", "out", "--limite", "1"],
-        "capa": "1" if capa is None else capa,
-    }
-    assert "FALHA: geracao EN s01e21 saiu com codigo 97" in resultado.stdout
-    assert not (dados / "out").exists()
+    chamada = json.loads((dados / "chamada-cli.json").read_text())
+    assert chamada['argv'][0] == '--tema'
+    assert chamada['argv'][1].startswith('avulso-')
+    assert chamada['argv'][2:] == ['--out', 'out']
+    assert chamada['capa'] == ('1' if capa is None else capa)
+    assert 'FALHA: geracao avulsa' in resultado.stdout
 
 
-@pytest.mark.parametrize("video", [False, True])
-def test_relatorio_legado_nao_vira_ja_gerado(job_isolado, video):
+def test_job_nao_regenera_artefato_ja_verificado(job_isolado):
+    from test_publicar import _pasta_verificada
     dados, _, rodar = job_isolado
-    pasta = dados / "out" / "episodio-fixture"
+    pasta = dados/'out'/'avulso-2000-01-01'
     pasta.mkdir(parents=True)
-    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}))
-    (pasta / "roteiro.json").write_text("{}")
-    (pasta / "verificacao.json").write_text('{"ok": true, "short_sha256": "old"}')
-    if video:
-        (pasta / "short.mp4").write_bytes(b"corrupted")
-    result = rodar(DRAMAMUSE_EN_DRY="1")
+    _pasta_verificada(pasta)
+    antes = (pasta/'short.mp4').read_bytes()
+    result = rodar()
     assert result.returncode == 0, result.stderr
-    assert "JA_GERADO" not in result.stdout
-    assert "SELECIONADO s01e21" in result.stdout
-    assert not (dados / "chamada-cli.json").exists()
+    assert 'JA_GERADO' in result.stdout
+    assert not (dados/'chamada-cli.json').exists()
+    assert (pasta/'short.mp4').read_bytes() == antes
+
+
+def test_job_nao_regenera_com_publicacao_pendente(job_isolado):
+    dados, _, rodar = job_isolado
+    pasta = dados/'out'/'avulso-2000-01-01'
+    pasta.mkdir(parents=True)
+    (pasta/'publicacao.json').write_text('{"posts":{"youtube":"pendente"}}')
+    result = rodar()
+    assert result.returncode == 1
+    assert not (dados/'chamada-cli.json').exists()

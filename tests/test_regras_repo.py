@@ -57,6 +57,23 @@ def test_so_o_modulo_manifesto_grava_manifesto_json():
                          "dramamuse.manifesto.atualizar(pasta, campo=valor) (ou criar no render)")
 
 
+SEM_TRAVA_JUIZES = "SEM_TRAVA_JUIZES"
+
+
+def test_trava_dos_juizes_nao_tem_desligamento_por_env():
+    achados = []
+    # scripts/dramamuse_lane.py cita o nome so na lista de envs proibidas da lane.
+    arquivos = glob.glob(os.path.join(RAIZ, "src", "dramamuse", "**", "*.py"),
+                         recursive=True)
+    for caminho in arquivos:
+        with open(caminho, encoding="utf-8") as f:
+            if SEM_TRAVA_JUIZES in f.read():
+                achados.append(os.path.relpath(caminho, RAIZ))
+    assert not achados, (
+        "trava dos juizes nao tem desligamento por env; veja "
+        f"juizo_roteiro.aprovacao_juizes; achado em {achados}")
+
+
 def test_agentes_documentam_staging_e_main():
     # 07/11: varias branches feat/fix/arquivo-vps e worktrees; Jarvis pediu so staging+main.
     agents = open(os.path.join(RAIZ, "AGENTS.md"), encoding="utf-8").read()

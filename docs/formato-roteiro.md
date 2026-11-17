@@ -35,14 +35,13 @@ pelo Jev; os antigos limites de 10/6 palavras não são gates. O cartaz
 O protagonista é nomeado cedo, age e enfrenta uma tentativa que falha. A criatura
 aparece por ação ou sensação, sem definição enciclopédica. A virada chega perto
 de 75–85% da história; o fecho traz ameaça nova ou ambiguidade, sem repetir
-mecanicamente o gancho. Na série, a continuidade entra depois do hook. Um roteiro
-avulso precisa funcionar sozinho. Regras do cânone continuam valendo para a série.
+mecanicamente o gancho. Todo roteiro novo funciona sozinho, sem temporada, callback ou conexão com vídeos anteriores.
 
 ## Design
 
-No modo avulso, a direção definida é xilogravura sombria, preto e off-white com
-acento vermelho. Referências aprovadas de personagem acompanham os prompts de
-imagem. A capa e a legenda têm funções diferentes: cartaz só no frame 0, karaokê
+A direção padrão é xilogravura sombria, preto e off-white com acento vermelho.
+Personagens são consistentes dentro da própria história; fichas e referências
+da temporada não são injetadas automaticamente. A capa e a legenda têm funções diferentes: cartaz só no frame 0, karaokê
 sobre a fala. O prompt textual não comprova a aparência da imagem gerada.
 
 ## Fluxo implementado

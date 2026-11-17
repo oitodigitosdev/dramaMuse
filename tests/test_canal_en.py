@@ -79,6 +79,9 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
     cenas = roteiro["cenas"]
+    assert roteiro["avulso"] is True
+    assert not os.path.exists(os.path.join(pasta, "temporada.json"))
+    assert not os.path.exists(os.path.join(pasta, "continuidade.txt"))
     assert 6 <= len(cenas) <= 8
     assert all(len(c["imagens"]) == 2 for c in cenas)
 
@@ -300,13 +303,15 @@ def _narracao_falsa(narrativas, duracoes):
     return sintetizar
 
 
-def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path, temporada_en):
+def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
     import io
     import requests
     from PIL import Image
     from dramamuse import llm, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
@@ -331,7 +336,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path,
         {"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.0007}]}))
     monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(conteudo=imagem.getvalue()))
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
-    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None:
                         (open(saida, "wb").close(), saida)[1])
@@ -346,9 +351,10 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path,
 
 
 def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, temporada_en):
-    from dramamuse import llm, minimax
+    from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
@@ -362,10 +368,10 @@ def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, 
     imagens = []
     def parar_na_imagem(*a, **k):
         imagens.append(a)
-        raise AssertionError("imagem liberada")
+        raise recuperacao.Permanente("imagem liberada")
     monkeypatch.setattr(minimax, "gerar_imagem", parar_na_imagem)
 
-    with pytest.raises(AssertionError, match="imagem liberada"):
+    with pytest.raises(recuperacao.Permanente, match="imagem liberada"):
         pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
     assert len(narrativas) == 1
@@ -375,9 +381,10 @@ def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, 
 
 def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path, temporada_en):
     """Roteiro aprovado segue com uma sintese e sem novo julgamento por tempo."""
-    from dramamuse import llm, minimax
+    from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
 
@@ -391,10 +398,10 @@ def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path,
     imagens = []
     def parar_na_imagem(*a, **k):
         imagens.append(a)
-        raise AssertionError("imagem liberada")
+        raise recuperacao.Permanente("imagem liberada")
     monkeypatch.setattr(minimax, "gerar_imagem", parar_na_imagem)
 
-    with pytest.raises(AssertionError, match="imagem liberada"):
+    with pytest.raises(recuperacao.Permanente, match="imagem liberada"):
         pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
     assert len(narrativas) == 1
@@ -418,11 +425,12 @@ ABERTURA_RUIM = "I dig graves on the old cemetery road outside Ouro Preto."
 ABERTURA_BOA = "The shovel was already waiting at the graves."
 
 
-def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
+def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": []}
 
@@ -461,7 +469,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
     monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
     monkeypatch.setattr(minimax, "gerar_imagem", imagem)
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
-    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha)
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None:
                         (open(saida, "wb").close(), saida)[1])
@@ -469,14 +477,16 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
     return eventos
 
 
-def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, temporada_en):
+def test_abertura_reescreve_antes_do_jev_e_do_tts(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
     v1 = json.loads(_roteiro_en_json(
         titulo="The Graves", gancho_tela=None,
         aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM)))
     v2 = json.loads(_roteiro_en_json(
         titulo="The Graves", gancho_tela="THE GRAVES WERE ALREADY OPEN",
         aberturas=("Never take a tape from a dying woman.", ABERTURA_BOA)))
-    eventos = _gastos_abertura(monkeypatch, [json.dumps(v1), json.dumps(v2)])
+    eventos = _gastos_abertura(monkeypatch, [json.dumps(v1), json.dumps(v2)],
+                               trilha=trilha_com_credito)
 
     res = pipeline.rodar_tema("the graves", str(tmp_path / "out"))
 
@@ -495,13 +505,14 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, tempora
     assert roteiro["gancho_tela"]["texto"] == "THE GRAVES WERE ALREADY OPEN"
 
 
-def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
-                                                          temporada_en, capsys):
+def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(
+        monkeypatch, tmp_path, temporada_en, capsys, trilha_com_credito):
     from dramamuse import recuperacao as rec
     ruim = _roteiro_en_json(
         titulo="The Graves", gancho_tela=None,
         aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM))
-    eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim])
+    eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim],
+                               trilha=trilha_com_credito)
 
     with pytest.raises(RuntimeError, match="apos 2 correcoes") as exc:
         pipeline.rodar_tema("the graves", str(tmp_path / "out"))
@@ -515,9 +526,11 @@ def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
     assert "gancho_tela ausente" in saida
 
 
-def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(monkeypatch, tmp_path, temporada_en):
+def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
     eventos = _gastos_abertura(monkeypatch, [
-        _roteiro_en_json(titulo="The Ferry", gancho_tela="NEVER TAKE A TAPE")])
+        _roteiro_en_json(titulo="The Ferry", gancho_tela="NEVER TAKE A TAPE")],
+        trilha=trilha_com_credito)
 
     res = pipeline.rodar_tema("the ferry", str(tmp_path / "out"))
 

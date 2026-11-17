@@ -44,6 +44,18 @@ def audio_mp3(tmp_path):
 
 
 @pytest.fixture
+def trilha_com_credito(tmp_path):
+    """Faixa local com sidecar CC-BY valido para geracoes nao-dry-run."""
+    from dramamuse import musica
+
+    faixa = tmp_path / "trilha-fixture.mp3"
+    faixa.write_bytes(b"x")
+    (tmp_path / "trilha-fixture.credito.txt").write_text(
+        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+    return str(faixa)
+
+
+@pytest.fixture
 def tentativa(monkeypatch):
     """Observa a tentativa privada sem impedir sua limpeza ou promoção."""
     from pathlib import Path
@@ -116,8 +128,8 @@ def sem_juiz_visual_por_env(monkeypatch):
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
-    # o provider do roteiro e escolhido pela chave presente: sem ela, o OpenCode Go
-    # (primario) nao entra e o teste nao depende da maquina de quem roda.
+    # Os testes optam pelos provedores explicitamente, sem herdar as chaves reais.
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
     for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
@@ -129,6 +141,14 @@ def configuracao_provedores_fake(monkeypatch, request):
 def sem_runware_por_env(monkeypatch):
     """Os testes optam pela Runware explicitamente, sem herdar chave da máquina."""
     monkeypatch.delenv("RUNWARE_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def sem_espera_real_entre_retentativas(monkeypatch):
+    """No job a retentativa espera ESPERA_S; na suíte, o teste que precisa
+    medir a espera troca `_dormir` de novo no próprio corpo."""
+    from dramamuse import recuperacao
+    monkeypatch.setattr(recuperacao, "_dormir", lambda _segundos: None)
 
 
 @pytest.fixture(autouse=True)

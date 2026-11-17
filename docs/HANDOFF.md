@@ -1,3 +1,22 @@
+# Padrão vigente para vídeos novos
+
+Por decisão do Jarvis, novos vídeos são **avulsos e independentes**, em
+**xilogravura sombria preto/off-white/vermelho**. O nome técnico do perfil ainda
+é `en_folclore`; ele não seleciona mais capítulo de temporada. Não gerar uma
+variante S01 para validar o fluxo atual. Use `--tema "premissa"` ou a seleção
+diária avulsa, com Hydrogen high como roteirista principal. Série, cânone e
+roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
+
+O job versionado gera e verifica, sem agendar publicação. Merge/deploy não
+instala wrapper vivo nem cron. Estado implantado e próximos passos continuam
+exclusivamente no segundo cérebro. Consulte `docs/fluxo-editorial.md`.
+
+---
+
+## Registro histórico do handoff anterior
+
+As seções abaixo descrevem versões anteriores; não substituem o padrão acima.
+
 # HANDOFF — dramaMuse
 
 Como retomar o trabalho neste repo. O **estado vigente** (episódio atual, decisões do
@@ -27,6 +46,9 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   Procedimento e diagnóstico em [CI no Instabox](../DEPLOY.md#ci-no-instabox).
 - Pipeline, etapas e artefatos: `FEATURE_MAP.md`; visão geral: `README.md`; limites de
   contrato: `src/dramamuse/contrato.py` (tabela única).
+- Roteirista padrão: Gemini 4 Hydrogen `high`, API nativa e `GEMINI_API_KEY`.
+  `llm.py` mantém os fallbacks autenticados e os overrides explícitos. Os prompts,
+  o Jev e o teto de correções não mudam quando o provedor do roteiro muda.
 - Operação: `DEPLOY.md` (release isolada, rollback, configuração preservada). O wrapper
   do cron das 18:00 BRT é `scripts/dramamuse-job-2030-en.sh`; a cópia viva e a
   instalação exigem autorização separada e não acompanham merge.
@@ -145,3 +167,21 @@ A retomada só reutiliza o arquivo quando esse recibo confere; arquivo sem recib
 não é considerado pago/confiável por existir no disco. O custo real e estimado
 acumulado também fica no sidecar, incluindo falhas. Retomar não zera o custo nem
 aumenta o teto anterior. O recibo Jev válido do avulso também é reutilizado.
+
+
+### Sobrecarga HTTP 429 e teto de recuperação
+
+`429 serviceOverloaded` permite seis envios da mesma tarefa/modelo, com pausas
+5, 15, 30, 60 e 60 segundos. A sexta recusa encerra essa execução sem fallback.
+A espera total programada é 170 segundos, além da latência HTTP. Erros de chave,
+saldo e outros códigos não entram nessa espera. O limite de concorrência HTTP 400
+continua com três envios. Cada envio consome a reserva normal de requests.
+
+A etapa de imagens admite seis falhas acumuladas e as outras etapas duas; a
+retentativa acontece no mesmo job (espera de 60 s para imagens e 30 s para TTS),
+não só na retomada do dia seguinte. São dois limites distintos: envios por
+inferência e falhas da etapa. Na primeira leitura de um sidecar v1, o teto antigo de duas falhas de imagens
+passa a seis, preservando as tentativas já usadas e liberando o esgotamento apenas
+se ainda houver saldo de tentativas. A política v2 não reabre após a sexta falha.
+Tetos personalizados permanecem. Roteiro, voz, imagens comprovadas e custos são
+reutilizados pelas mesmas regras anteriores. Tetos de requests e dólares não sobem.

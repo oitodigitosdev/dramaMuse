@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import pipeline
+from dramamuse import pipeline, recuperacao
 from dramamuse.temas import (
     CORTE_QUALIDADE_ROTEIRO,
     CRITERIOS_QUALIDADE_ROTEIRO,
@@ -724,22 +724,24 @@ def test_offline_pipeline_valido_chega_depois_do_judge(monkeypatch, tmp_path,
 
     monkeypatch.setattr(tts, 'sintetizar_cenas', sintetizar)
     if entrada == 'tema':
-        with pytest.raises(RuntimeError) as exc:
+        with pytest.raises(recuperacao.Esgotada) as exc:
             pipeline.rodar_tema('tema', str(tmp_path / 'out'), dry_run=dry_run)
-        assert str(exc.value) == 'sentinela depois do judge'
+        assert 'recuperacao esgotada na etapa tts' in str(exc.value)
+        assert 'sentinela depois do judge' in str(exc.value)
     else:
         fila = tmp_path / 'fila.txt'
         fila.write_text('tema\n', encoding='utf-8')
         with pytest.raises(SystemExit) as exc:
             pipeline.rodar_lote(str(fila), str(tmp_path / 'out'), dry_run=dry_run)
-        assert str(exc.value) == 'Falhas:\ntema: sentinela depois do judge'
+        assert str(exc.value).startswith('Falhas:\ntema: recuperacao esgotada na etapa tts')
+        assert 'sentinela depois do judge' in str(exc.value)
     dados = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert dados['jev']['nota'] == (9.0 if dry_run else 8.0)
     assert dados['jev']['motivo'] == ('dry-run: Jev skipped' if dry_run else
                                       'very good: almost ready, payoff needs one tighten')
     assert len(estados) == (0 if dry_run else 1)
     assert len(pedidos) == (0 if dry_run else 1)
-    assert tts_calls == ['sentinela']
+    assert tts_calls == ['sentinela'] * recuperacao.TETO['tts']
     assert imagens == []
 
 
@@ -782,7 +784,13 @@ def _entrada_recibo(entrada, tmp_path, fila, dry_run=False):
 def _esperar_recibo(entrada, executar, literal):
     with pytest.raises(RuntimeError if entrada == 'tema' else SystemExit) as exc:
         executar()
-    assert str(exc.value) == (literal if entrada == 'tema' else 'Falhas:\ntema: ' + literal)
+    mensagem = str(exc.value)
+    if literal == _TTS_RECIBO:
+        prefixo = '' if entrada == 'tema' else 'Falhas:\ntema: '
+        assert mensagem.startswith(prefixo + 'recuperacao esgotada na etapa tts')
+        assert literal in mensagem
+        return
+    assert mensagem == (literal if entrada == 'tema' else 'Falhas:\ntema: ' + literal)
 
 
 def _upstreams_recibo(monkeypatch):
@@ -897,7 +905,7 @@ def test_recibo_cache_canonico_valido_chega_tts_sem_rejudge(monkeypatch, tmp_pat
     calls = _upstreams_recibo(monkeypatch)
     antes = (tmp_path / 'tema' / 'roteiro.json').read_bytes()
     _esperar_recibo(entrada, lambda: _entrada_recibo(entrada, tmp_path, fila, dry_run), _TTS_RECIBO)
-    assert calls == ['tts']
+    assert calls == ['tts'] * recuperacao.TETO['tts']
     assert (tmp_path / 'tema' / 'roteiro.json').read_bytes() == antes
 
 
@@ -912,7 +920,7 @@ def test_recibo_vinculado_ao_raw_inteiro_autoriza_reuso(monkeypatch, tmp_path, o
     fila = _cache_recibo(tmp_path, dados)
     calls = _upstreams_recibo(monkeypatch)
     _esperar_recibo('tema', lambda: _entrada_recibo('tema', tmp_path, fila), _TTS_RECIBO)
-    assert calls == ['tts']
+    assert calls == ['tts'] * recuperacao.TETO['tts']
 
 
 @pytest.mark.parametrize('contexto', ['modelo', 'base', 'perfil', 'perguntas', 'corte-regra'])
@@ -991,7 +999,7 @@ def test_recibo_sem_julgamento_julga_e_persiste_vinculo(monkeypatch, tmp_path,
     assert persistido['jev']['vinculo'] == _vinculo_independente(dados)
     _ct, _design, estado = temas._pacote_jev(dados, "")
     assert estados == [estado]
-    assert calls == ['tts']
+    assert calls == ['tts'] * recuperacao.TETO['tts']
 
 
 @pytest.mark.parametrize('nota', [float('nan'), float('inf'), -float('inf'), -1.0, 11.0, True, '9'])
@@ -1075,9 +1083,10 @@ def test_recibo_captura_contexto_antes_do_judge(monkeypatch, tmp_path, offline_s
 
     monkeypatch.setattr(temas, 'consultar_jev', transporte)
     monkeypatch.setattr(tts, 'sintetizar_cenas', lambda *a: (_ for _ in ()).throw(RuntimeError(_TTS_RECIBO)))
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(recuperacao.Esgotada) as exc:
         pipeline.rodar_tema('tema', str(tmp_path), reaproveitar=reaproveitar)
-    assert str(exc.value) == _TTS_RECIBO
+    assert 'recuperacao esgotada na etapa tts' in str(exc.value)
+    assert _TTS_RECIBO in str(exc.value)
     final = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert final['jev']['vinculo']['modelo'] == 'fake-antes-do-judge'
     monkeypatch.setenv('TYPESAFE_MODELO', 'fake-antes-do-judge')

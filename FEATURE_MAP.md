@@ -1,3 +1,33 @@
+# Mapa do fluxo atual — avulsos em xilogravura
+
+`dramamuse --out out` cria uma história independente com identificador diário.
+`--tema "premissa"` escolhe a ideia; `--avulso arquivo.md` importa um roteiro pronto.
+Nenhuma dessas entradas consulta a temporada. O perfil técnico é `en_folclore`.
+
+| Etapa | Dono | Artefato / prova |
+|---|---|---|
+| Identidade independente | `avulsos.py`, `cli.py` | `avulso-AAAA-MM-DD`, sem campos de temporada |
+| Autoria Hydrogen high | `llm.py`, `llm_prompt.py`, `contrato.py` | `roteiro.json`; template de beats, prosa e anti-IA |
+| Regras locais e Jev, até duas correções | `pipeline.py`, `temas.py` | recibo vinculado ao roteiro, regras e design |
+| Crédito antes de gastar mídia | `musica.py` | crédito completo e prova de direitos |
+| Voz medida antes das imagens | `tts.py`, `tts_gemini.py` | áudio, marcas e duração flexível |
+| Xilogravura preto/off-white/vermelho | `estilo_xilogravura.py`, `pipeline.py`, `minimax.py` | 12–16 imagens Runware; sem elenco da série automático |
+| Karaokê, movimento e capa no frame 0 | `subs.py`, `render.py`, `capa.py` | `short.mp4`, SRT/ASS |
+| Verificação offline, sem OCR | `verificar.py`, `audiovisual.py`, `artifacts.py` | recibo e prova; avisos NOT_MEASURED explícitos |
+| Retomada sem refazer mídia compatível | `recuperacao.py`, `custo.py` | hashes e orçamento acumulado |
+| Job diário | `scripts/dramamuse-job-2030-en.sh` | gera/verifica, sem temporada ou agendamento |
+| Publicação manual | `publicar.py` | exige recibo vigente e autorização |
+
+Temporada, cânone e fábrica permanecem como ferramentas históricas/calibração.
+Não selecionam os vídeos novos. Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
+
+---
+
+## Mapa histórico da série e ferramentas de acervo
+
+As seções abaixo descrevem versões anteriores e ferramentas de acervo. Não
+substituem as entradas e o padrão atuais acima.
+
 # Mapa de features
 
 Referência rápida: o que cada parte faz, onde mora, o que deixa na pasta do
@@ -11,7 +41,7 @@ avulsa nao existe mais) e roda em ordem:
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
-| Roteiro (DeepSeek V4.1 no provider Command Code) | `llm.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
+| Roteiro (Gemini 4 Hydrogen high; fallbacks autenticados Grok/Kimi/GLM/DeepSeek) | `llm.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
 | Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |

@@ -207,7 +207,7 @@ def test_gerar_roteiro_en_embute_o_esboco_sem_rede(monkeypatch, tmp_path):
 
     monkeypatch.setattr(llm, "_chamar_llm", falso)
     monkeypatch.setattr(llm, "_normalizar", lambda dados, tema: dados or {"titulo": "t"})
-    llm.gerar_roteiro("ignorado", dry_run=False)
+    llm.gerar_roteiro("ignorado", dry_run=False, continuidade=preparar_geracao(str(tmp_path)).contexto)
     assert "gravador liga sozinho" in vistos[0]
     assert "Don't come looking for me" in vistos[0]
     assert "s01e11=em_andamento" in vistos[0]
@@ -286,18 +286,17 @@ def test_lote_en_gera_um_so_e_ignora_a_fila(monkeypatch, tmp_path):
     res = pipeline.rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True, limite=5)
     assert len(res) == 1
     assert len(chamadas) == 1
-    assert chamadas[0].episodio.id == "s01e12"
+    assert chamadas[0] is None
 
 
-def test_lote_en_sem_pasta_nao_gera(monkeypatch, tmp_path):
+def test_lote_en_sem_pasta_da_temporada_continua_avulso(monkeypatch, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(tmp_path / "ausente"))
-    from dramamuse.pipeline import rodar_lote
-    temas = tmp_path / "temas.txt"
-    temas.write_text("um\ndois\n", encoding="utf-8")
-    with pytest.raises(Recusa, match="nao inventa episodio"):
-        rodar_lote(str(temas), str(tmp_path / "out"), dry_run=True)
-    assert not (tmp_path / "out").exists()
+    from dramamuse import pipeline
+    chamadas = []
+    monkeypatch.setattr(pipeline, 'rodar_tema', lambda tema, out, **kw: chamadas.append(tema) or {})
+    pipeline.rodar_lote('fila-ausente.txt', str(tmp_path/'out'), dry_run=True)
+    assert len(chamadas) == 1 and chamadas[0].startswith('avulso-')
 
 
 def test_script_de_check_nao_publica():

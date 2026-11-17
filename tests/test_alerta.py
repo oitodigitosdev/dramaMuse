@@ -37,6 +37,10 @@ def test_cli_recusa_grava_alerta_e_nao_publica(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(tmp_path / SEGREDO))
     monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    from dramamuse.temporada import Recusa
+    def recusar(*a, **k):
+        raise Recusa(f"fixture de recusa com {SEGREDO}")
+    monkeypatch.setattr(cli, "rodar_lote", recusar)
     out = tmp_path / "out"
     monkeypatch.setattr(sys, "argv",
                         ["dramamuse", "--out", str(out), "--limite", "1"])

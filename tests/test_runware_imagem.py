@@ -557,3 +557,43 @@ def test_reserva_do_piloto_espera_e_tenta_mesmo_modelo(monkeypatch, tmp_path):
     assert esperas == [5]
     assert conta['real_usd'] == pytest.approx(0.01794)
     assert conta['estimado_usd'] == pytest.approx(0.00169)
+
+
+@pytest.mark.parametrize('falhas', [5, 6])
+def test_sobrecarga_429_espera_ate_seis_vezes_sem_trocar_tarefa(monkeypatch, tmp_path, falhas):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'runware-fixture')
+    pedidos, pausas = [], []
+    monkeypatch.setattr(time, 'sleep', pausas.append)
+    def post(url, **kwargs):
+        pedidos.append(kwargs['json'][0].copy())
+        if len(pedidos) <= falhas:
+            return resposta({'errors': [{'code': 'serviceOverloaded'}]}, status=429)
+        return resposta({'data': [{'imageURL': 'https://fixture.invalid/image.jpg', 'cost': 0.001}]})
+    monkeypatch.setattr(requests, 'post', post)
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: resposta(content=imagem()))
+    destino = tmp_path / 'imagem.png'
+    if falhas == 6:
+        with pytest.raises(minimax.RunwareOcupada):
+            minimax.gerar_imagem('prompt', str(destino), model='runware:400@2')
+        assert not destino.exists()
+    else:
+        assert minimax.gerar_imagem('prompt', str(destino), model='runware:400@2') == 'runware'
+        assert destino.exists()
+    assert len(pedidos) == 6
+    assert pausas == [5, 15, 30, 60, 60]
+    assert all(p == pedidos[0] for p in pedidos)
+
+
+@pytest.mark.parametrize('status,codigo', [(401, 'invalidApiKey'), (402, 'insufficientBalance'), (429, 'otherError')])
+def test_erro_sem_sobrecarga_nao_entra_nas_seis_tentativas(monkeypatch, tmp_path, status, codigo):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'runware-fixture')
+    pedidos, pausas = [], []
+    monkeypatch.setattr(time, 'sleep', pausas.append)
+    def post(*a, **k):
+        pedidos.append(k['json'])
+        return resposta({'errors': [{'code': codigo}]}, status=status)
+    monkeypatch.setattr(requests, 'post', post)
+    with pytest.raises(requests.HTTPError):
+        minimax.gerar_imagem('prompt', str(tmp_path / 'imagem.png'), model='runware:400@2')
+    assert len(pedidos) == 1
+    assert pausas == []

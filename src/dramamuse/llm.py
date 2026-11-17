@@ -1,6 +1,6 @@
-"""Roteiro e cenas via assinaturas xAI, Command Code e OpenCode Go.
+"""Roteiro e cenas via Gemini, xAI, Command Code e OpenCode Go.
 
-A cadeia intercala Grok, Kimi, GLM e DeepSeek, incluindo apenas os provedores com
+A cadeia começa com Hydrogen e segue por Grok, Kimi, GLM e DeepSeek, incluindo os provedores com
 credencial. Cada modelo tem seu effort padrao; DRAMAMUSE_LLM_EFFORT sobrescreve
 esse valor em toda a cadeia. DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona
 uma configuracao unica, com credencial escolhida pela URL do provider.
@@ -26,6 +26,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Callable, NamedTuple
+from urllib.parse import urlsplit
 
 import httpx
 import requests
@@ -61,14 +62,17 @@ from .llm_prompt import (
 EFFORTS_VALIDOS = ("off", "low", "high", "max")
 PADRAO_EFFORT = "high"
 PROVEDOR_XAI = "xai"
+PROVEDOR_GEMINI = "gemini"
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_MODEL = "gemini-4-hydrogen"
 XAI_BASE = "https://api.x.ai/v1"
 XAI_MODEL = "grok-4.7"
 XAI_FALLBACK_MODEL = "grok-4.6"
 XAI_OAUTH_TOKEN_URL = "https://auth.x.ai/oauth2/token"
 XAI_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
 HERMES_AUTH_PATH = Path.home() / ".hermes" / "auth.json"
-PADRAO_BASE = XAI_BASE
-PADRAO_MODEL = XAI_MODEL
+PADRAO_BASE = GEMINI_BASE
+PADRAO_MODEL = GEMINI_MODEL
 COMMANDCODE_BASE = "https://api.commandcode.ai/provider/v1"
 COMMANDCODE_FAST_MODEL = "deepseek/deepseek-v4.1-flash"
 OC_GO_BASE = "https://opencode.ai/inference/go/openai/v1"
@@ -79,6 +83,7 @@ PROVEDOR_OC_GO = "opencode-go"
 PROVEDOR_COMMANDCODE = "commandcode"
 PROVEDOR_OVERRIDE = "override"
 CADEIA_ASSINATURAS = (
+    (PROVEDOR_GEMINI, GEMINI_BASE, GEMINI_MODEL, "high"),
     (PROVEDOR_XAI, XAI_BASE, XAI_MODEL, "high"),
     (PROVEDOR_XAI, XAI_BASE, XAI_FALLBACK_MODEL, "high"),
     (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_MODEL, "high"),
@@ -92,8 +97,8 @@ USER_AGENT_LLM = "dramamuse/1.0"
 # Corpo de 400/403 que indica credito/billing/plano: troca de provider sem retentar.
 MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
                       "payment", "quota", "model_not_in_plan")
-SEM_CHAVE = ("XAI_API_KEY, OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
-             "exige a credencial de um provider (env XAI_API_KEY, OPENCODE_GO_API_KEY, "
+SEM_CHAVE = ("GEMINI_API_KEY, XAI_API_KEY, OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
+             "exige a credencial de um provider (env GEMINI_API_KEY, XAI_API_KEY, OPENCODE_GO_API_KEY, "
              "COMMANDCODE_API_KEY ou COMMAND_CODE_API_KEY, ou ~/.hermes/auth.json ou ~/.commandcode/auth.json)")
 MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
 TIMEOUT_LLM_S = 600
@@ -188,6 +193,8 @@ def _fallback_imediato(erro: BaseException) -> bool:
     if status not in (400, 403):
         return False
     corpo = _corpo_do_erro(erro).lower()
+    if "api_key_invalid" in corpo:
+        return True
     return any(marcador in corpo for marcador in MARCADORES_BILLING)
 
 
@@ -428,15 +435,14 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     Roteiro literal aprovado preserva suas falas; dry-run não chama modelos.
     """
     ct = perfil_ativo()
-    if ct.tomadas and continuidade is None and not dry_run:
-        from .temporada import preparar_geracao
-        prep = preparar_geracao()
-        tema, continuidade = prep.tema, prep.contexto
     if dry_run:
         # Com roteiro aprovado, o modelo do --dry-run usa as falas aprovadas: a
         # previa sem gasto tem a mesma narracao e o mesmo numero de cenas.
         dados = (_modelo_local_en(tema, aprovado=aprovado) if ct.tomadas
                  else _modelo_local(tema))
+        if ct.tomadas and not continuidade and aprovado is None:
+            from .avulsos import marcar
+            marcar(dados, tema)
         if antes_de_medir is not None:
             for _ in range(3):
                 pedido = antes_de_medir(dados)
@@ -449,7 +455,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         raise RuntimeError(SEM_CHAVE)
     sessao = str(uuid.uuid4())  # id estavel da execucao: vale nas reescritas
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(
+        from .llm_prompt import SYSTEM_SERIADO
+        sistema, usuario = (SYSTEM_SERIADO if continuidade else SYSTEM_EN), _prompt_usuario_en(
             tema, ct, continuidade,
             vozes_personagem=bool(os.getenv("DRAMAMUSE_VOZES_PERSONAGEM")))
     else:
@@ -504,6 +511,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             erro = rec.Permanente(redigir(str(e)))
             _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
             raise erro from e
+        if ct.tomadas and not continuidade and aprovado is None:
+            from .avulsos import marcar
+            marcar(dados, tema)
         pedido = antes_de_medir(dados) if antes_de_medir else None
         if pedido is None:
             pedido = medir(dados) if medir else None
@@ -526,7 +536,7 @@ class ConfigLLM(NamedTuple):
     chave: str
     effort: str
     max_tokens: int
-    nome: str  # nome do provider, so para log ("xai"/"opencode-go"/"commandcode"/"override")
+    nome: str  # nome do provider, so para log
 
 
 def _jwt_expira_em_breve(token: str, margem_s: int = 120) -> bool:
@@ -643,7 +653,14 @@ def _chave_opencode_go() -> str:
 
 def tem_chave_roteiro() -> bool:
     """Existe credencial de algum provider do roteiro?"""
-    return bool(_chave_xai() or _chave_opencode_go() or _chave_llm())
+    from .tts_gemini import chave as chave_gemini
+
+    return bool(chave_gemini() or _chave_xai() or _chave_opencode_go() or _chave_llm())
+
+
+def _eh_gemini(base: str) -> bool:
+    url = urlsplit(base)
+    return url.scheme == "https" and url.hostname == "generativelanguage.googleapis.com"
 
 
 def _effort_e_tokens() -> tuple[str, int]:
@@ -660,15 +677,20 @@ def _effort_e_tokens() -> tuple[str, int]:
 
 def _cadeia_llm() -> list[ConfigLLM]:
     """Cadeia de assinaturas filtrada por credencial, ou um override explicito."""
+    from .tts_gemini import chave as chave_gemini
+
     effort, max_tokens = _effort_e_tokens()
     effort_env = os.getenv("DRAMAMUSE_LLM_EFFORT")
     base_env = os.getenv("DRAMAMUSE_LLM_BASE")
     model_env = os.getenv("DRAMAMUSE_LLM_MODEL")
     chave_xai = _chave_xai()
+    chave_google = chave_gemini()
     chave_oc, chave_cc = _chave_opencode_go(), _chave_llm()
     if base_env is not None or model_env is not None:
         base = (base_env or PADRAO_BASE).rstrip("/")
-        if "api.x.ai" in base:
+        if _eh_gemini(base):
+            chave = chave_google
+        elif "api.x.ai" in base:
             chave = chave_xai
         elif "opencode.ai" in base:
             chave = chave_oc
@@ -677,7 +699,8 @@ def _cadeia_llm() -> list[ConfigLLM]:
         return [ConfigLLM(base=base,
                           model=model_env or PADRAO_MODEL, chave=chave,
                           effort=effort, max_tokens=max_tokens, nome=PROVEDOR_OVERRIDE)]
-    chaves = {PROVEDOR_XAI: chave_xai, PROVEDOR_COMMANDCODE: chave_cc,
+    chaves = {PROVEDOR_GEMINI: chave_google,
+              PROVEDOR_XAI: chave_xai, PROVEDOR_COMMANDCODE: chave_cc,
               PROVEDOR_OC_GO: chave_oc}
     return [ConfigLLM(base=base, model=model, chave=chaves[nome],
                       effort=effort_env or padrao, max_tokens=max_tokens, nome=nome)
@@ -687,14 +710,48 @@ def _cadeia_llm() -> list[ConfigLLM]:
 def _config_llm() -> ConfigLLM:
     """Provider primario (o primeiro da cadeia), modelo, credencial, effort e tokens.
 
-    Sem nenhuma chave devolve a xAI com chave vazia; `gerar_roteiro` recusa.
+    Sem nenhuma chave devolve Gemini com chave vazia; `gerar_roteiro` recusa.
     """
     cadeia = _cadeia_llm()
     if cadeia:
         return cadeia[0]
     effort, max_tokens = _effort_e_tokens()
     return ConfigLLM(base=PADRAO_BASE, model=PADRAO_MODEL, chave="",
-                     effort=effort, max_tokens=max_tokens, nome=PROVEDOR_XAI)
+                     effort=effort, max_tokens=max_tokens, nome=PROVEDOR_GEMINI)
+
+
+def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
+                   effort: str, max_tokens: int) -> str:
+    from .utils import executar_http, verificar_http
+
+    sistema = [{"text": m["content"]} for m in mensagens if m["role"] == "system"]
+    corpo = {
+        "contents": [{"role": "model" if m["role"] == "assistant" else "user",
+                      "parts": [{"text": m["content"]}]}
+                     for m in mensagens if m["role"] != "system"],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "maxOutputTokens": max_tokens,
+            "thinkingConfig": {"thinkingLevel": {
+                "off": "LOW", "low": "LOW", "high": "HIGH", "max": "XHIGH",
+            }[effort]},
+        },
+    }
+    if sistema:
+        corpo["systemInstruction"] = {"parts": sistema}
+    resposta = executar_http(
+        requests.post, f"{base}/models/{model}:generateContent",
+        headers={"x-goog-api-key": chave, "User-Agent": USER_AGENT_LLM},
+        json=corpo, timeout=TIMEOUT_LLM_S, _servico="llm")
+    verificar_http(resposta)
+    candidatos = resposta.json().get("candidates") or []
+    candidato = candidatos[0] if candidatos else {}
+    partes = (candidato.get("content") or {}).get("parts") or []
+    texto = "".join(p.get("text", "") for p in partes
+                    if not p.get("thought"))
+    if not texto.strip():
+        raise RuntimeError(f"Gemini sem conteudo (finish={candidato.get('finishReason')})")
+    return texto
 
 
 def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
@@ -702,6 +759,8 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
                 max_tokens: int = MAX_TOKENS_LLM_PADRAO,
                 sessao: str | None = None) -> str:
     from .utils import executar_http, verificar_http
+    if _eh_gemini(base) and not urlsplit(base).path.rstrip("/").endswith("/openai"):
+        return _chamar_gemini(base, model, chave, mensagens, effort, max_tokens)
     headers = {"Authorization": f"Bearer {chave}", "User-Agent": USER_AGENT_LLM}
     if "api.x.ai" in base and sessao:
         headers["x-grok-conv-id"] = sessao

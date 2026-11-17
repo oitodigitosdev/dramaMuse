@@ -75,16 +75,20 @@ REGRAS_PT = RegrasRoteiro(
 )
 
 RUBRICA_EN = (
-    "Judge the spoken story: a compelling self-contained hook, a named "
+    "Judge a standalone spoken story, comprehensible without earlier videos: "
+    "a compelling self-contained hook, a named "
     "protagonist and stakes, a sensory manifestation, escalating tension with "
     "a failed attempt, repeated tension and worsening danger, an earned twist shown through action, "
     "a resolution, and a closing new present threat or ambiguity. Avoid "
     "mechanical repetition of the opening. Natural narration, no encyclopedia "
-    "definition or AI cliches. Do not reject for word count or duration."
+    "definition or AI cliches. Evaluate causal narrative, editorial retention potential, "
+    "spoken prose, emotional involvement and viral potential without claiming measured "
+    "audience results. Respect the standalone story and its own supernatural rules, "
+    "objects and geography. Do not reject for word count or duration."
 )
 
 REGRAS_EN = RegrasRoteiro(
-    versao="en-folclore-2026-11-15",
+    versao="en-avulso-2026-11-17",
     palavras=(270, 290),
     palavras_alvo=280,
     duracao_s=(61.0, 65.0),

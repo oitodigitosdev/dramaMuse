@@ -153,7 +153,7 @@ def test_config_llm_usa_os_padroes_do_grok(monkeypatch):
 def ambiente_cadeia(monkeypatch):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
                  "DRAMAMUSE_LLM_MAX_TOKENS", "COMMANDCODE_API_KEY", "COMMAND_CODE_API_KEY",
-                 "OPENCODE_GO_API_KEY", "XAI_API_KEY"):
+                 "OPENCODE_GO_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
     return monkeypatch
@@ -195,18 +195,20 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_
 
 @pytest.mark.parametrize("variavel, valor, base, model", [
     ("DRAMAMUSE_LLM_BASE", "https://opencode.ai/custom/v1/",
-     "https://opencode.ai/custom/v1", "grok-4.7"),
-    ("DRAMAMUSE_LLM_MODEL", "modelo-x", "https://api.x.ai/v1", "modelo-x"),
+     "https://opencode.ai/custom/v1", "gemini-4-hydrogen"),
+    ("DRAMAMUSE_LLM_MODEL", "modelo-x",
+     "https://generativelanguage.googleapis.com/v1beta", "modelo-x"),
 ])
 @pytest.mark.parametrize("com_cc", [True, False])
 def test_cadeia_llm_override_unico(ambiente_cadeia, variavel, valor, base, model, com_cc):
     ambiente_cadeia.setenv(variavel, valor)
     ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
     ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
+    ambiente_cadeia.setenv("GEMINI_API_KEY", "gemini-fake")
     if com_cc:
         ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
     assert llm._cadeia_llm() == [
-        llm.ConfigLLM(base, model, "oc-fake" if "opencode.ai" in base else "xai-fake", "high", 32000,
+        llm.ConfigLLM(base, model, "oc-fake" if "opencode.ai" in base else "gemini-fake", "high", 32000,
                       "override")]
 
 
@@ -379,9 +381,9 @@ def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en)
 
     assert pedidos[0][0]["content"] == llm.SYSTEM_EN
     prompt = pedidos[0][1]["content"]
-    assert "first_person_confession" in prompt
+    assert "standalone" in prompt
     assert "270-290 words" in prompt
-    assert "~40 words" in prompt
+    assert "6-8 scenes" in prompt
     assert 6 <= len(dados["cenas"]) <= 8
     assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
     assert all(c["estilo_voz"] for c in dados["cenas"])
@@ -587,22 +589,22 @@ def test_feedback_duracao_pt_continua_em_portugues():
     assert pedido.startswith("A narracao de 120 palavras durou 30,0s; precisa de 38-42s")
 
 
-def test_system_en_e_da_temporada_night_road_tapes():
+def test_system_en_e_independente_no_canal_night_road_tapes():
     assert "The Night Road Tapes" in llm.SYSTEM_EN
     assert "Brazilian Night" not in llm.SYSTEM_EN
     assert "one complete account" not in llm.SYSTEM_EN
-    assert "next chapter" in llm.SYSTEM_EN.lower()
+    assert "standalone" in llm.SYSTEM_EN.lower()
 
 
 def test_en_prompt_pede_o_titulo_com_a_temporada():
     from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE)
+    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE, "historical continuity")
     assert "<Title> | The Night Road Tapes S01ENN" in pedido
 
 
 def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():
     from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE)
+    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE, "historical continuity")
     assert "abre_do_anterior" in pedido
     assert "fio_que_avanca" in pedido
     assert "gancho_proximo" in pedido

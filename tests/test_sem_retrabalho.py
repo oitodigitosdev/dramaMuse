@@ -153,7 +153,7 @@ def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
 
 @pytest.mark.parametrize("falha_na", [1, 4, None])
 def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
-        monkeypatch, tmp_path, falha_na):
+        monkeypatch, tmp_path, falha_na, trilha_com_credito):
     from PIL import Image
     from dramamuse import minimax, recuperacao, temas
     from dramamuse.contrato import EN_FOLCLORE
@@ -169,19 +169,21 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
                   for i in range(7)],
     }
     monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (9.0, "ok"))
-    monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: trilha_com_credito)
     tts_chamadas = []
 
     def narrar(*a, **k):
         tts_chamadas.append(1)
         (tmp_path / "narracao.mp3").write_bytes(b"audio offline")
         return {"audio": "narracao.mp3", "durs": [9.0] * 7,
-                "marcas": [], "sentencas": [], "ritmo": 0}, dados, ["hushed"] * 7
+                "marcas": [], "sentencas": [], "ritmo": 0}, a[1], ["hushed"] * 7
 
     monkeypatch.setattr(pipeline, "_etapa_tts", narrar)
     conta = {"real_usd": 0.0, "teto_usd": 0.05, "imagens": {}}
     chamadas = []
-    erro = minimax.RunwareOcupada("concurrentRequestLimitExceeded")
+    # Falha passageira agora retenta dentro do mesmo job; Permanente simula a
+    # execucao interrompida que exige retomada em outro job.
+    erro = recuperacao.Permanente("concurrentRequestLimitExceeded")
     falhar = falha_na is not None
 
     def gerar(prompt, destino, **kwargs):
@@ -196,8 +198,8 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
 
     monkeypatch.setattr(minimax, "gerar_imagem", gerar)
 
-    class ImagensConcluidas(Exception):
-        pass
+    class ImagensConcluidas(recuperacao.Permanente):
+        """Sentinela nao retentavel: o render nao roda neste teste de retomada."""
 
     def renderizar(*a, **k):
         raise ImagensConcluidas
@@ -209,7 +211,7 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
                                 roteiro_avulso=dados, custo_runware=conta)
 
     if falha_na is not None:
-        with pytest.raises(minimax.RunwareOcupada) as recebido:
+        with pytest.raises(recuperacao.Permanente) as recebido:
             executar()
         assert recebido.value is erro
         assert len(chamadas) == falha_na

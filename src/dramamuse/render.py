@@ -293,6 +293,11 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
 # --- perfil com tomadas (en_folclore): cortes de 1,8-6 s, media <=4,5 s ---
 
 MOVIMENTOS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "hold_drift")
+# Tomada que repete a imagem da anterior: punch-in de 1,45 a 1,52, centrado no
+# terco esquerdo, no direito ou no centro. Pan na mesma imagem voltaria pelo
+# mesmo caminho; o corte tem de fechar o enquadramento.
+MOVIMENTOS_CONTINUACAO = ("punch_esquerda", "punch_direita", "punch_centro")
+PUNCH_ZOOM = (1.45, 1.52)
 MIN_TOMADA_FRAMES = 54   # 1,8 s (nome do OIT-74; TOMADA_MIN_FRAMES fica como alias)
 TOMADA_MIN_FRAMES = MIN_TOMADA_FRAMES
 TOMADA_MAX_FRAMES = 180  # 6,0 s
@@ -553,6 +558,24 @@ def camera_da_cena(cena: dict, *, gancho: bool = False, final: bool = False) -> 
     return "neutra"
 
 
+def _escolher_movimento(catalogo: tuple[str, ...], rot: int, nome: str,
+                        ultimo: str | None,
+                        usados: set[tuple[str, str]]) -> tuple[str, int]:
+    """Primeiro movimento da rotacao que nao repete o anterior nem o par imagem/movimento.
+
+    Se o catalogo da tomada esgotar (mais tomadas seguidas da mesma imagem do que
+    punches), completa com `MOVIMENTOS`, mantendo as duas proibicoes.
+    """
+    for k in range(len(catalogo)):
+        candidato = catalogo[(rot + k) % len(catalogo)]
+        if candidato != ultimo and (nome, candidato) not in usados:
+            return candidato, (rot + k + 1) % len(catalogo)
+    for candidato in MOVIMENTOS:
+        if candidato != ultimo and (nome, candidato) not in usados:
+            return candidato, rot % len(catalogo)
+    return next(m for m in catalogo if m != ultimo), rot % len(catalogo)
+
+
 def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      ancoras: list[list[float]] | None = None,
                      legenda_cenas: list[list[dict]] | None = None,
@@ -561,8 +584,9 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      tomadas_teto: int = 22) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
-    roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com outro
-    movimento e nenhum movimento se repete em seguida. Duracao em frames exatos
+    roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com um
+    punch de `MOVIMENTOS_CONTINUACAO` (nunca o mesmo da tomada anterior) e nenhum
+    movimento se repete em seguida. Duracao em frames exatos
     de 30 fps, para a soma das tomadas bater com a duracao do video (checagem
     do `--verificar`).
 
@@ -606,20 +630,17 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     tomadas: list[dict] = []
     usados: set[tuple[str, str]] = set()
     ultimo: str | None = None
+    anterior: str | None = None
     rot = int(semente) % len(MOVIMENTOS)
     for i, partes_cena in enumerate(partes):
         nomes = [os.path.basename(imagens[2 * i]), os.path.basename(imagens[2 * i + 1])]
         for j, (imagem_i, frames) in enumerate(partes_cena):
             nome = nomes[imagem_i]
-            for k in range(len(MOVIMENTOS)):
-                cand = MOVIMENTOS[(rot + k) % len(MOVIMENTOS)]
-                if cand != ultimo and (nome, cand) not in usados:
-                    rot = (rot + k + 1) % len(MOVIMENTOS)
-                    break
-            else:
-                cand = next(m for m in MOVIMENTOS if m != ultimo)
+            catalogo = MOVIMENTOS_CONTINUACAO if nome == anterior else MOVIMENTOS
+            cand, rot = _escolher_movimento(catalogo, rot, nome, ultimo, usados)
             usados.add((nome, cand))
             ultimo = cand
+            anterior = nome
             tomadas.append({"imagem": nome, "duracao_s": round(frames / FPS, 3),
                             "movimento": cand, "cena": i + 1})
             if cenas is not None:
@@ -751,18 +772,26 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
     """Filtro de uma tomada: upscale 1,5x + recorte 9:16 + movimento (zoom/pan).
 
     `camera` (OIT-68) troca o movimento por uma direcao por emocao; `neutra`
-    mantem o Ken Burns de sempre. `com_fade` liga a transicao curta da reviravolta
-    (OIT-78) sem mexer no numero de frames: `fade` nao descarta quadro, so muda o
-    brilho dos primeiros.
+    mantem o Ken Burns de sempre. Punch de continuacao prevalece sobre a camera,
+    que so mantem a vinheta da revelacao. `com_fade` liga a transicao curta da
+    reviravolta (OIT-78) sem mexer no numero de frames: `fade` nao descarta
+    quadro, so muda o brilho dos primeiros.
     """
     f = max(1, frames)
     centro = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    punch_zoom = PUNCH_ZOOM[1] - PUNCH_ZOOM[0]
 
     def pan_x(sentido: str) -> str:
         return f"x='(iw-iw/zoom)*({sentido})':y='ih/2-(ih/zoom/2)'"
 
     def pan_y(sentido: str) -> str:
         return f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*({sentido})'"
+
+    def punch(fracao: str) -> str:
+        # Centro do recorte o mais perto possivel do ponto pedido sem passar da
+        # area que o zoom deixa ver.
+        alvo = f"{fracao}*iw-(iw/(2*zoom))"
+        return f"x='max(0,min(iw-iw/zoom,{alvo}))':y='ih/2-(ih/zoom/2)'"
 
     z, xy = {
         "zoom_in": (f"1+0.12*on/{f}", centro),
@@ -772,17 +801,22 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
         "pan_right": ("1.12", pan_x(f"on/{f}")),
         "pan_up": ("1.12", pan_y(f"1-on/{f}")),
         "pan_down": ("1.12", pan_y(f"on/{f}")),
+        "punch_esquerda": (f"{PUNCH_ZOOM[0]}+{punch_zoom:g}*on/{f}", punch("1/3")),
+        "punch_direita": (f"{PUNCH_ZOOM[0]}+{punch_zoom:g}*on/{f}", punch("2/3")),
+        "punch_centro": (f"{PUNCH_ZOOM[0]}+{punch_zoom:g}*on/{f}", punch("1/2")),
     }[movimento]
+    continuacao = movimento in MOVIMENTOS_CONTINUACAO
     efeito = ""
     if camera == "gancho":
         # Push-in em 45 frames (1,5 s); drift depois evita congelar o gancho.
-        z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
+        if not continuacao:
+            z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
     elif camera == "tensao":
-        z = f"1.06+0.20*on/{f}"
-        # ~1 px na saída: mão discreta, determinística, sem bordas pretas.
-        xy = xy.replace("x='", "x='2*sin(on*1.7)+").replace("y='", "y='2*sin(on*1.3)+")
+        if not continuacao:
+            z = f"1.06+0.20*on/{f}"
     elif camera == "revelacao":
-        z = f"1.20-0.16*on/{f}"
+        if not continuacao:
+            z = f"1.20-0.16*on/{f}"
         efeito = ",vignette=angle=PI/8"
     elif camera != "neutra":
         raise ValueError(f"camera desconhecida: {camera}")

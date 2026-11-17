@@ -12,12 +12,15 @@ import hashlib
 import json
 import os
 import shutil
+import time
 
 SCHEMA = 1
-POLICY = "recuperacao-por-etapa-v1"
+POLICY = "recuperacao-por-etapa-v2"
 ARQUIVO = "recuperacao.json"
 ETAPAS = ("tts", "imagens", "legendas", "render")
-TETO = {etapa: 2 for etapa in ETAPAS}
+TETO = {etapa: (6 if etapa == "imagens" else 2) for etapa in ETAPAS}
+ESPERA_S = {"tts": 30, "imagens": 60}
+_dormir = time.sleep
 DEPENDENTES = {
     "tts": ("legendas", "render", "verificar"),
     "imagens": ("render", "verificar"),
@@ -64,11 +67,19 @@ def carregar(pasta: str) -> dict:
         return novo()
     with open(path, encoding="utf-8") as f:
         dados = json.load(f)
-    if dados.get("schema") != SCHEMA or dados.get("policy") != POLICY:
+    if dados.get("schema") != SCHEMA or dados.get("policy") not in (POLICY, "recuperacao-por-etapa-v1"):
         raise RuntimeError("recuperacao.json invalido; recusando retomar geracao")
     for campo in ("tentativas", "teto", "concluidas", "saidas"):
         if campo not in dados:
             raise RuntimeError("recuperacao.json invalido; recusando retomar geracao")
+    if dados["policy"] == "recuperacao-por-etapa-v1":
+        # Migração única: preserva falhas, mídia e custo; só amplia o teto antigo.
+        if dados["teto"].get("imagens") == 2:
+            dados["teto"]["imagens"] = TETO["imagens"]
+            if (dados.get("esgotada") == "imagens"
+                    and dados["tentativas"]["imagens"] < TETO["imagens"]):
+                dados["esgotada"] = None
+        dados["policy"] = POLICY
     return dados
 
 
@@ -156,6 +167,18 @@ def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
     return estado
 
 
+def mensagem_esgotada(pasta: str, estado: dict) -> str:
+    etapa = estado["esgotada"]
+    tentativas = estado["tentativas"].get(etapa, 0)
+    ultimo = estado.get("ultimo_erro") or "sem erro registrado"
+    return (
+        f"recuperacao esgotada na etapa {etapa} apos {tentativas} tentativas; "
+        f"ultimo erro: {ultimo}. precisa de uma pessoa: o job nao tenta de novo "
+        f"sozinho; para liberar, zere esgotada e tentativas.{etapa} em "
+        f"{caminho(pasta)}"
+    )
+
+
 def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
     estado = carregar(pasta)
     estado["tentativas"][etapa] = int(estado["tentativas"].get(etapa, 0)) + 1
@@ -166,10 +189,7 @@ def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
     if estado["tentativas"][etapa] >= int(estado["teto"][etapa]):
         estado["esgotada"] = etapa
         salvar(pasta, estado)
-        raise Esgotada(
-            f"recuperacao esgotada na etapa {etapa} apos "
-            f"{estado['tentativas'][etapa]} tentativas — {erro}"
-        ) from erro
+        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro
     salvar(pasta, estado)
     return estado
 
@@ -205,25 +225,35 @@ def registrar_imagem(pasta: str, nome: str, origem: str) -> None:
     salvar(pasta, estado)
 
 
+def _erro_curto(erro: BaseException) -> str:
+    texto = " ".join(str(erro).split())
+    return texto if len(texto) <= 160 else texto[:157] + "..."
+
+
 def executar(pasta: str, etapa: str, produzir):
-    """Roda `produzir` uma vez. Falha transiente fica no sidecar; a próxima
-    `rodar_tema` retoma. Esgotamento e falha permanente não retentam aqui."""
-    estado = carregar(pasta)
-    if estado.get("esgotada"):
-        raise Esgotada(
-            f"recuperacao esgotada na etapa {estado['esgotada']}; recusando nova geracao"
-        )
-    if pode_pular(pasta, etapa):
-        return estado.get("saidas", {}).get(etapa)
-    try:
-        saida = produzir()
-    except (Esgotada, Permanente):
-        raise
-    except Exception as erro:
-        registrar_falha(pasta, etapa, erro)
-        raise
-    marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
-    return saida
+    """Roda `produzir` e retenta falha passageira no mesmo job até o teto da
+    etapa, com espera entre tentativas. Esgotamento e falha permanente não
+    retentam; a etapa invalidada por `registrar_falha` não é pulada."""
+    while True:
+        estado = carregar(pasta)
+        if estado.get("esgotada"):
+            raise Esgotada(mensagem_esgotada(pasta, estado))
+        if pode_pular(pasta, etapa):
+            return estado.get("saidas", {}).get(etapa)
+        try:
+            saida = produzir()
+        except (Esgotada, Permanente):
+            raise
+        except Exception as erro:
+            estado = registrar_falha(pasta, etapa, erro)
+            espera = ESPERA_S.get(etapa, 0)
+            print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
+                  f"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); "
+                  f"nova tentativa em {espera}s", flush=True)
+            _dormir(espera)
+            continue
+        marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
+        return saida
 
 
 def _jsonizavel(valor) -> bool:
