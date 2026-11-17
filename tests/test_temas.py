@@ -49,7 +49,8 @@ def test_cli_geracao_com_pt_40s_e_forma_legada(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["dramamuse", "--out", "out"])
     with pytest.raises(SystemExit) as erro:
         cli.main()
-    assert str(erro.value) == FILA_REMOVIDA
+    assert "forma legada removida" in str(erro.value)
+    assert "--tema" in str(erro.value)
 
 
 def test_cli_abastecer_temas_sai_antes_de_chamar_a_api(monkeypatch):
@@ -59,7 +60,8 @@ def test_cli_abastecer_temas_sai_antes_de_chamar_a_api(monkeypatch):
                         ["dramamuse", "--abastecer-temas", "5"])
     with pytest.raises(SystemExit) as erro:
         cli.main()
-    assert str(erro.value) == ABASTECER_REMOVIDO
+    assert "forma legada removida" in str(erro.value)
+    assert "avulso independente" in str(erro.value)
 
 
 def test_cli_publicar_e_verificar_nao_mudam_o_perfil(monkeypatch):

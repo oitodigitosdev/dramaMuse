@@ -34,7 +34,7 @@ def test_aplica_e_checa_todos_os_personagens_listados():
     assert elenco.checar_ficha_elenco("Empty road at night", "none")
 
 
-def test_pipeline_aplica_ficha_nas_imagens_do_roteiro(monkeypatch, tmp_path):
+def test_pipeline_avulso_nao_injeta_ficha_do_elenco_da_serie(monkeypatch, tmp_path):
     cenas = []
     for indice in range(6):
         imagens = [
@@ -76,8 +76,10 @@ def test_pipeline_aplica_ficha_nas_imagens_do_roteiro(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="parou depois das tomadas com elenco"):
         pipeline._gerar_episodio(str(pasta), "The Night Road", dry_run=True, ct=EN_FOLCLORE)
 
-    assert elenco.checar_ficha_elenco(prompts["imagem-01.png"], "ze_arlindo")
-    assert elenco.checar_ficha_elenco(prompts["imagem-02.png"], "dona_benedita")
+    assert not elenco.checar_ficha_elenco(prompts["imagem-01.png"], "ze_arlindo")
+    assert not elenco.checar_ficha_elenco(prompts["imagem-02.png"], "dona_benedita")
+    from dramamuse.estilo_xilogravura import ESTILO
+    assert all(ESTILO in prompt for prompt in prompts.values())
 
 
 def test_gerar_imagem_encaminha_seed_e_subject_reference(monkeypatch, tmp_path):

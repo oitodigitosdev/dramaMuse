@@ -45,7 +45,7 @@ SYSTEM = (
 
 # perfil en_folclore (M3): a voz do canal em ingles. A biblia/universo (M2) entra
 # no contexto via temporada.contexto (biblia + plano + o que ja saiu).
-SYSTEM_EN = (
+SYSTEM_SERIADO = (
     "You are the writer for \"The Night Road Tapes\", an English-language horror shorts "
     "channel told as one continuous series. The narrator is the same truck driver in the "
     "same night cab, with the same recorder, collecting testimonies (tapes, radio logs, "
@@ -67,7 +67,7 @@ SYSTEM_EN = (
     "structure between episodes. Respond with ONLY valid JSON, no markdown."
 )
 
-SYSTEM_AVULSO = (
+SYSTEM_EN = (
     'You write standalone English-language folklore horror shorts for "The Night Road Tapes". '
     "Each story is complete and understandable on its own, with its own named adult protagonist. "
     "No shared narrator, truck driver, season, canon, callback, previous chapter or sequel hook. "
@@ -170,6 +170,7 @@ REGRAS_ESTRUTURA = (
 REGRAS_ANTI_SLOP_EN = "NO AI CLICHES: never use " + _LISTA_SLOP + "."
 SYSTEM = f"{SYSTEM} {REGRAS_ESTRUTURA}"
 SYSTEM_EN = f"{SYSTEM_EN} {REGRAS_ANTI_SLOP_EN}"
+SYSTEM_SERIADO = f"{SYSTEM_SERIADO} {REGRAS_ANTI_SLOP_EN}"
 
 
 def _alvos(ct) -> tuple[int, int]:
@@ -369,7 +370,11 @@ def _modelo_local_en(tema: str, aprovado=None) -> dict:
     numero de cenas (o LLM real so escreve imagens, estilo e metadados)."""
     from .llm import _normalizar  # validacao mora em llm.py (patch de teste vale aqui)
 
-    estilo = ESTILO_FIXO
+    if re.fullmatch(r"avulso-\d{4}-\d{2}-\d{2}", tema):
+        tema = "The Passenger Beneath the Bridge"
+
+    from .estilo_xilogravura import ESTILO
+    estilo = ESTILO
     cenas = [
         ("I took the night shift on the river road because the day bus stopped running it, "
          "and the dispatcher pays double for that route after dark. No one around here "

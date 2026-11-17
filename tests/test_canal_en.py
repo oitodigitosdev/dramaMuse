@@ -79,6 +79,9 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
     cenas = roteiro["cenas"]
+    assert roteiro["avulso"] is True
+    assert not os.path.exists(os.path.join(pasta, "temporada.json"))
+    assert not os.path.exists(os.path.join(pasta, "continuidade.txt"))
     assert 6 <= len(cenas) <= 8
     assert all(len(c["imagens"]) == 2 for c in cenas)
 
@@ -307,6 +310,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path,
     from dramamuse import llm, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
@@ -349,6 +353,7 @@ def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, 
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     narrativas = []
@@ -378,6 +383,7 @@ def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path,
     from dramamuse import llm, minimax
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
 
@@ -423,6 +429,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": []}
 

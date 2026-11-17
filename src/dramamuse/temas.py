@@ -202,6 +202,7 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
     meio = falas[n // 2] if n else ""
     meta = roteiro.get("metadados") if isinstance(roteiro.get("metadados"), dict) else {}
     return {
+        "modo": "avulso" if roteiro.get("avulso") is True else "legado",
         "title": str(roteiro.get("titulo") or ""),
         "hook": falas[0] if falas else "",
         "tension": " ".join(falas[1:3]) if n > 1 else "",

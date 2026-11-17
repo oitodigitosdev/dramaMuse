@@ -1,10 +1,7 @@
 """CLI: dramamuse --out out [--dry-run]
 
-O app gera UM capitulo por dia da serie The Night Road Tapes (o proximo da
-temporada). A fila avulsa (`temas.txt` / `--abastecer-temas`) e forma legada:
-sai na hora com "forma legada removida". Gerar e publicar sao comandos
-separados. --publicar nao chama o gerador: so publica a pasta --episodio se ela
-ja tem short.mp4 que passou na verificacao.
+O padrão é um vídeo independente por dia, em xilogravura. --tema escolhe a
+premissa; --avulso importa um roteiro escrito. Publicação é um comando separado.
 """
 from __future__ import annotations
 
@@ -16,11 +13,11 @@ from .utils import carregar_dotenv
 
 ABASTECER_REMOVIDO = (
     "forma legada removida: --abastecer-temas nao existe mais; a fila temas.txt "
-    "acabou e o app so gera o proximo capitulo (en_folclore, um video por dia)."
+    "acabou; o padrao e um video avulso independente por dia."
 )
 FILA_REMOVIDA = (
-    "forma legada removida: a fila temas.txt acabou e o app so gera o proximo "
-    "capitulo (en_folclore, um video por dia)."
+    "forma legada removida: a fila temas.txt acabou; use --tema para uma premissa "
+    "avulsa (en_folclore, um video por dia)."
 )
 FABRICA_SEM_REDE = (
     "a fabrica de roteiro em rede nao esta liberada: use --escrever-temporada "
@@ -281,7 +278,7 @@ def main() -> None:
         _publicar_ja_verificado(args)
         print("Concluido.")
         return
-    # Geracao: o app so gera o proximo capitulo da serie. Sem perfil explicito,
+    # Geracao: avulsos independentes. Sem perfil explicito,
     # en_folclore; pt_40s explicito e a forma legada de geracao avulsa (fila).
     perfil = os.environ.get("DRAMAMUSE_PERFIL")
     if perfil is None:

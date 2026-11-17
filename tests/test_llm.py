@@ -381,9 +381,9 @@ def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en)
 
     assert pedidos[0][0]["content"] == llm.SYSTEM_EN
     prompt = pedidos[0][1]["content"]
-    assert "first_person_confession" in prompt
+    assert "standalone" in prompt
     assert "270-290 words" in prompt
-    assert "~40 words" in prompt
+    assert "6-8 scenes" in prompt
     assert 6 <= len(dados["cenas"]) <= 8
     assert all(len(c["imagens"]) == 2 for c in dados["cenas"])
     assert all(c["estilo_voz"] for c in dados["cenas"])
@@ -589,22 +589,22 @@ def test_feedback_duracao_pt_continua_em_portugues():
     assert pedido.startswith("A narracao de 120 palavras durou 30,0s; precisa de 38-42s")
 
 
-def test_system_en_e_da_temporada_night_road_tapes():
+def test_system_en_e_independente_no_canal_night_road_tapes():
     assert "The Night Road Tapes" in llm.SYSTEM_EN
     assert "Brazilian Night" not in llm.SYSTEM_EN
     assert "one complete account" not in llm.SYSTEM_EN
-    assert "next chapter" in llm.SYSTEM_EN.lower()
+    assert "standalone" in llm.SYSTEM_EN.lower()
 
 
 def test_en_prompt_pede_o_titulo_com_a_temporada():
     from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE)
+    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE, "historical continuity")
     assert "<Title> | The Night Road Tapes S01ENN" in pedido
 
 
 def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():
     from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE)
+    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE, "historical continuity")
     assert "abre_do_anterior" in pedido
     assert "fio_que_avanca" in pedido
     assert "gancho_proximo" in pedido

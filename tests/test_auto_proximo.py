@@ -408,12 +408,12 @@ def job_dry(tmp_path, temporada_vazia, saida):
     return resultado, dados, ambiente, texto
 
 
-def test_job_sem_proximo_imprime_auto_proximo_dry(job_dry, tmp_path):
+def test_job_nao_consulta_auto_proximo_no_padrao_avulso(job_dry, tmp_path):
     resultado, dados, ambiente, _ = job_dry
     assert resultado.returncode == 0, resultado.stderr
-    assert "AUTO_PROXIMO_DRY s01e17" in resultado.stdout
-    assert "Roteiro dos gates" in resultado.stdout
-    assert "sem LLM, sem escrita, sem geracao" in resultado.stdout
+    assert "SELECIONADO avulso-" in resultado.stdout
+    assert "AUTO_PROXIMO_DRY" not in resultado.stdout
+    assert "dry-run: sem geracao" in resultado.stdout
     assert not (dados / "chamada-cli.json").exists()
     assert not (tmp_path / "chamada-cli.json").exists()
     assert "Status: nao-produzido" in (Path(ambiente["DRAMAMUSE_TEMPORADA"])

@@ -272,36 +272,22 @@ def ler_avulso(caminho: str) -> dict:
 
 
 def _opcoes_imagem_avulsa(img: dict, indice: int) -> dict:
-    import base64
-    from . import acervo_imagens, estilo_xilogravura as estilo
-
-    personagens = img.get("personagens") or []
-    if isinstance(personagens, str):
-        personagens = [p.strip() for p in personagens.split(",") if p.strip()]
-    opcoes = {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
-              "seed": estilo.seed_para(indice)}
-    for personagem in personagens:
-        ref = acervo_imagens.referencia(acervo_imagens.Necessidade(
-            descricao=str(img["descricao"]), personagem=personagem))
-        if ref:
-            caminho = acervo_imagens._raiz() / ref["arquivo"]
-            opcoes["referencia"] = "data:image/jpeg;base64," + base64.b64encode(
-                caminho.read_bytes()).decode("ascii")
-            break
-    return opcoes
+    from . import estilo_xilogravura as estilo
+    return {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
+            "seed": estilo.seed_para(indice)}
 
 
 def _prompt_da_imagem(descricao: str, personagens: str = "",
-                      perfil: str | None = None, *, avulso: bool = False) -> str:
+                      perfil: str | None = None, *, avulso: bool | None = None) -> str:
     """Prompt de imagem com as duas camadas: ficha canonica do elenco (OIT-69)
     antes e paleta fixa da temporada (OIT-80) no fim.
 
     A ficha entra primeiro porque valida os descritores do personagem; a paleta
     e um sufixo de estilo da temporada e nao interfere nessa checagem.
     """
-    if avulso or perfil == "en_folclore":
+    if avulso or (avulso is None and perfil == "en_folclore"):
         from .estilo_xilogravura import prompt_final
-        return prompt_final(_prompt_com_ficha_elenco(descricao, personagens))
+        return prompt_final(descricao)
     return imagens_mod.prompt_com_paleta(
         _prompt_com_ficha_elenco(descricao, personagens), perfil)
 
@@ -777,6 +763,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
         """Autora ja rodou. No maximo duas correcoes no total, depois o Jev."""
+        if avulso:
+            from .avulsos import marcar
+            marcar(dados, tema)
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
         if not dry_run:
@@ -833,6 +822,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     if roteiro_avulso is not None:
         roteiro = _normalizar_roteiro(dict(roteiro_avulso), tema)
+        if avulso:
+            from .avulsos import marcar
+            marcar(roteiro, tema)
         if retomando and os.path.exists(roteiro_path):
             legenda.limpar_metadados(roteiro.get("metadados") or {})
             _normalizar_gancho_tela(roteiro)

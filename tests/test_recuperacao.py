@@ -322,7 +322,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     monkeypatch.setattr("dramamuse.render.montar_tomadas", montar_tomadas)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
-    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
+    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path), prep=preparar_geracao())
     assert os.path.isfile(res["mp4"])
     assert upstream == {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}, upstream
 

@@ -37,6 +37,7 @@ def test_fluxo_avulso_nao_carrega_temporada(tmp_path, monkeypatch):
 def test_cli_avulso_encaminha_roteiro(tmp_path, monkeypatch):
     import sys
     from dramamuse import cli
+    monkeypatch.setattr(cli, 'carregar_dotenv', lambda: None)
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
     caminho = tmp_path / 'ep01.md'
     caminho.write_text('```json\n' + json.dumps({'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}, {'descricao': 'A room'}]}]}) + '\n```', encoding='utf-8')
@@ -68,7 +69,7 @@ def test_contrato_avulso_usa_a_faixa_do_perfil(monkeypatch):
     assert pipeline._normalizar_roteiro(curto, 'ep01')['avulso'] is True
 
 
-def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
+def test_runware_avulso_envia_configuracao_sem_referencia_da_serie(tmp_path, monkeypatch):
     import base64
     from pathlib import Path
     from dramamuse import minimax
@@ -100,9 +101,9 @@ def test_runware_avulso_envia_referencia_e_configuracao(tmp_path, monkeypatch):
         assert (item['model'], item['width'], item['height']) == ('runware:400@2', 768, 1344)
     assert [p['seed'] for p in chamadas] == [4242, 4243, 4244]
     esperado = 'data:image/jpeg;base64,' + base64.b64encode(imagem).decode('ascii')
-    assert chamadas[0]['inputs']['referenceImages'] == [esperado]
+    assert 'inputs' not in chamadas[0]
     assert 'inputs' not in chamadas[1]
-    assert chamadas[2]['inputs']['referenceImages'] == [esperado]
+    assert 'inputs' not in chamadas[2]
 
 
 def test_teto_barra_antes_de_gerar(tmp_path, monkeypatch):

@@ -1,3 +1,22 @@
+# Padrão vigente para vídeos novos
+
+Por decisão do Jarvis, novos vídeos são **avulsos e independentes**, em
+**xilogravura sombria preto/off-white/vermelho**. O nome técnico do perfil ainda
+é `en_folclore`; ele não seleciona mais capítulo de temporada. Não gerar uma
+variante S01 para validar o fluxo atual. Use `--tema "premissa"` ou a seleção
+diária avulsa, com Hydrogen high como roteirista principal. Série, cânone e
+roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
+
+O job versionado gera e verifica, sem agendar publicação. Merge/deploy não
+instala wrapper vivo nem cron. Estado implantado e próximos passos continuam
+exclusivamente no segundo cérebro. Consulte `docs/fluxo-editorial.md`.
+
+---
+
+## Registro histórico do handoff anterior
+
+As seções abaixo descrevem versões anteriores; não substituem o padrão acima.
+
 # HANDOFF — dramaMuse
 
 Como retomar o trabalho neste repo. O **estado vigente** (episódio atual, decisões do

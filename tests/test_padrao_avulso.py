@@ -48,7 +48,26 @@ def test_entrada_cli_aceita_premissa_sem_temporada(tmp_path, monkeypatch):
     import sys
     from dramamuse import cli
     calls = []
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
     monkeypatch.setattr(pipeline, 'rodar_tema', lambda *a, **kw: calls.append((a, kw)))
     monkeypatch.setattr(sys, 'argv', ['dramamuse', '--tema', 'A ferry at midnight', '--out', str(tmp_path), '--dry-run'])
     cli.main()
     assert calls[0][0][0] == 'A ferry at midnight'
+
+
+def test_avulso_nao_injeta_elenco_da_serie(monkeypatch):
+    monkeypatch.setattr(pipeline, '_prompt_com_ficha_elenco', sem_temporada)
+    prompt = pipeline._prompt_da_imagem('An adult woman at the gate', 'dalva', 'en_folclore')
+    assert estilo_xilogravura.ESTILO in prompt
+    assert 'An adult woman' in prompt
+    options = pipeline._opcoes_imagem_avulsa({'descricao': 'A gate', 'personagens': ['dalva']}, 1)
+    assert 'referencia' not in options
+
+
+def test_dry_run_diario_nao_trata_identificador_como_ano_da_historia(monkeypatch):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    r = llm.gerar_roteiro('avulso-2026-11-17', dry_run=True)
+    assert r['id'] == 'avulso-2026-11-17'
+    assert '2026' not in r['metadados']['titulo_post']
+    assert r['avulso'] is True

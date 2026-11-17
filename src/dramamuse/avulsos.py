@@ -12,6 +12,6 @@ def tema_do_dia() -> str:
 def marcar(roteiro: dict, tema: str) -> dict:
     roteiro["avulso"] = True
     roteiro["id"] = slugify(tema)
-    for campo in ("abre_do_anterior", "fio_que_avanca", "gancho_proximo", "temporada", "episodio", "fonte_continuidade"):
+    for campo in ("abre_do_anterior", "fio_que_avanca", "gancho_proximo", "continuidade", "temporada", "episodio", "fonte_continuidade"):
         roteiro.pop(campo, None)
     return roteiro

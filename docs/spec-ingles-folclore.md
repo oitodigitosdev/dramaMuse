@@ -1,5 +1,8 @@
 # Especificação do canal EN
 
+O padrão são histórias avulsas e independentes, em xilogravura sombria
+preto/off-white/vermelho, sem temporada ou callback. Hydrogen high escreve.
+
 A referência editorial está em [Formato do roteiro](formato-roteiro.md).
 O funcionamento implementado está em [Fluxo editorial diário](fluxo-editorial.md).
 A fonte executada é `src/dramamuse/contrato.py`, em `REGRAS_EN`.

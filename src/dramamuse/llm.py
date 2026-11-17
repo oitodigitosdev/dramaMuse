@@ -455,8 +455,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         raise RuntimeError(SEM_CHAVE)
     sessao = str(uuid.uuid4())  # id estavel da execucao: vale nas reescritas
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        from .llm_prompt import SYSTEM_AVULSO
-        sistema, usuario = (SYSTEM_EN if continuidade else SYSTEM_AVULSO), _prompt_usuario_en(
+        from .llm_prompt import SYSTEM_SERIADO
+        sistema, usuario = (SYSTEM_SERIADO if continuidade else SYSTEM_EN), _prompt_usuario_en(
             tema, ct, continuidade,
             vozes_personagem=bool(os.getenv("DRAMAMUSE_VOZES_PERSONAGEM")))
     else:
