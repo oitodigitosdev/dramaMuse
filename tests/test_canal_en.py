@@ -134,8 +134,7 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
 def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
     env = dict(os.environ, DRAMAMUSE_PERFIL='en_folclore', HOME=str(tmp_path))
-    for k in ('META_API_KEY', 'MUSE', 'COMMANDCODE_API_KEY', 'COMMAND_CODE_API_KEY',
-              'XAI_API_KEY', 'OPENCODE_GO_API_KEY', 'GEMINI_API_KEY', 'MINIMAX_API_KEY', 'RUNWARE_API_KEY'):
+    for k in ('META_API_KEY', 'MUSE', 'GEMINI_API_KEY', 'MINIMAX_API_KEY', 'RUNWARE_API_KEY'):
         env[k] = ''
     temas = tmp_path / "temas.txt"
     temas.write_text("the night bus on the river road\n", encoding="utf-8")
@@ -310,7 +309,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
     from PIL import Image
     from dramamuse import llm, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
@@ -353,7 +352,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
 def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, temporada_en):
     from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
@@ -383,7 +382,7 @@ def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path,
     """Roteiro aprovado segue com uma sintese e sem novo julgamento por tempo."""
     from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
@@ -414,7 +413,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
-    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
@@ -429,7 +428,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
     eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": []}

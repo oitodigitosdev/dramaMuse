@@ -290,7 +290,7 @@ def test_cli_en_gera_no_dry_run_e_sem_guard_na_geracao_real(monkeypatch):
     assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is True
 
     # sem --dry-run: o guard "geracao real ainda nao existe" saiu (M5); o pedido
-    # chega ao rodar_lote - o proximo portao e a chave do roteiro (COMMANDCODE_API_KEY)
+    # chega ao rodar_lote - o proximo portao e a chave do roteiro (GEMINI_API_KEY)
     chamadas.clear()
     monkeypatch.setattr("sys.argv", ["dramamuse", "--temas", "temas.txt", "--out", "out"])
     cli.main()
