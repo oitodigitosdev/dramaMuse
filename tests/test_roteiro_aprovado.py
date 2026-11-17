@@ -340,7 +340,7 @@ def test_aprovado_que_nao_cabe_para_antes_de_llm_jev_tts_e_imagem(tmp_path, monk
     temas = tmp_path / "temas.txt"
     temas.write_text("nao usar\n", encoding="utf-8")
     with pytest.raises(Recusa, match="roteiro aprovado nao cabe"):
-        pipeline.rodar_lote(str(temas), str(tmp_path / "out"))
+        preparar_geracao(str(pasta))
     assert (g.llm, g.jev, g.tts, g.img) == ([], [], [], [])
     assert not (tmp_path / "out").exists()
 
@@ -351,7 +351,7 @@ def test_aprovado_que_nao_cabe_tambem_para_no_dry_run(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
     monkeypatch.setenv("DRAMAMUSE_EN_DRY", "1")
     with pytest.raises(Recusa, match="roteiro aprovado nao cabe"):
-        pipeline.rodar_lote("nao-usar.txt", str(tmp_path / "out"), dry_run=True)
+        preparar_geracao(str(pasta))
     assert (g.llm, g.tts, g.img) == ([], [], [])
 
 
@@ -432,6 +432,7 @@ def test_sem_aprovado_roteiro_fora_do_contrato_para_antes_do_jev_e_do_tts(
     """315 palavras pedem correcao e, depois de duas, param sem Jev, TTS ou imagem."""
     longo = _roteiro_llm([_fala_llm(i, 45) for i in range(7)],
                          gancho_tela="COUNT THE GRAVES")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     g = _Gastos(monkeypatch, duracao=63.0, respostas=[longo, longo, longo])
     with pytest.raises(RuntimeError, match="apos 2 correcoes"):
         pipeline.rodar_tema("x", str(tmp_path / "out"))
@@ -439,22 +440,16 @@ def test_sem_aprovado_roteiro_fora_do_contrato_para_antes_do_jev_e_do_tts(
     assert len(g.llm) == 3
 
 
-def test_cli_recusa_do_aprovado_sai_limpo_sem_traceback(tmp_path, monkeypatch, capsys):
+def test_cli_avulso_nao_consulta_aprovado_da_temporada(tmp_path, monkeypatch):
     from dramamuse import cli
-    g = _Gastos(monkeypatch)
     pasta = _temporada(tmp_path, _md(E13_APROVADO[:5]))
     monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(pasta))
-    monkeypatch.setattr("sys.argv", ["dramamuse", "--temas", "nao-usar.txt",
-                                     "--out", str(tmp_path / "out"), "--limite", "1"])
-    with pytest.raises(SystemExit) as exc:
-        cli.main()
-    assert str(exc.value).startswith("FALHA recusa: s01e13: roteiro aprovado nao cabe")
-    assert (g.llm, g.jev, g.tts, g.img) == ([], [], [], [])
-    # a recusa vira alerta local (nada de episodio gerado nem publicacao)
-    alertas = list((tmp_path / "out" / "alertas").glob("*-recusa.json"))
-    assert len(alertas) == 1
-    assert not (tmp_path / "out" / "s01e13").exists()
-    assert not list((tmp_path / "out").rglob("publicacao*.json"))
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr("sys.argv", ["dramamuse", "--out", str(tmp_path / "out"), "--dry-run"])
+    chamadas = []
+    monkeypatch.setattr(pipeline, 'rodar_tema', lambda tema, out, **kw: chamadas.append(kw) or {})
+    cli.main()
+    assert chamadas[0].get('prep') is None
 
 
 # --- gancho na tela e imagem do frame 0 (gancho A do E13, 2026-10-06) -------------

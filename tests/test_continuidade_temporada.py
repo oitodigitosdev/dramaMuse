@@ -99,7 +99,9 @@ def test_dry_run_grava_continuidade_e_campos_sem_publicar(tmp_path, monkeypatch)
     monkeypatch.delenv("DRAMAMUSE_ALERTA", raising=False)
     out = tmp_path / "out"
 
-    pipeline.rodar_lote(str(tmp_path / "nao-usar.txt"), str(out), dry_run=True, limite=1)
+    # Temporada so com contexto explicito: o lote padrao agora gera avulso.
+    prep = temporada.preparar_geracao()
+    pipeline.rodar_tema(prep.tema, str(out), dry_run=True, prep=prep)
 
     episodios = [p for p in out.iterdir() if p.is_dir() and not p.name.startswith(".")]
     assert len(episodios) == 1

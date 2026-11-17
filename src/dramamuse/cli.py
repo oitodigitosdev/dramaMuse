@@ -1,10 +1,7 @@
 """CLI: dramamuse --out out [--dry-run]
 
-O app gera UM capitulo por dia da serie The Night Road Tapes (o proximo da
-temporada). A fila avulsa (`temas.txt` / `--abastecer-temas`) e forma legada:
-sai na hora com "forma legada removida". Gerar e publicar sao comandos
-separados. --publicar nao chama o gerador: so publica a pasta --episodio se ela
-ja tem short.mp4 que passou na verificacao.
+O padrão é um vídeo independente por dia, em xilogravura. --tema escolhe a
+premissa; --avulso importa um roteiro escrito. Publicação é um comando separado.
 """
 from __future__ import annotations
 
@@ -16,11 +13,11 @@ from .utils import carregar_dotenv
 
 ABASTECER_REMOVIDO = (
     "forma legada removida: --abastecer-temas nao existe mais; a fila temas.txt "
-    "acabou e o app so gera o proximo capitulo (en_folclore, um video por dia)."
+    "acabou; o padrao e um video avulso independente por dia."
 )
 FILA_REMOVIDA = (
-    "forma legada removida: a fila temas.txt acabou e o app so gera o proximo "
-    "capitulo (en_folclore, um video por dia)."
+    "forma legada removida: a fila temas.txt acabou; use --tema para uma premissa "
+    "avulsa (en_folclore, um video por dia)."
 )
 FABRICA_SEM_REDE = (
     "a fabrica de roteiro em rede nao esta liberada: use --escrever-temporada "
@@ -176,6 +173,7 @@ def main() -> None:
                     help="legado: a geracao diaria ignora a fila e usa a temporada")
     ap.add_argument("--out", default="out")
     ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD")
+    ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
     ap.add_argument("--voz", default=None, help="voz TTS (padrao: a do perfil ativo)")
     ap.add_argument("--musica", default=None, help="mp3 de trilha (opcional)")
@@ -280,7 +278,7 @@ def main() -> None:
         _publicar_ja_verificado(args)
         print("Concluido.")
         return
-    # Geracao: o app so gera o proximo capitulo da serie. Sem perfil explicito,
+    # Geracao: avulsos independentes. Sem perfil explicito,
     # en_folclore; pt_40s explicito e a forma legada de geracao avulsa (fila).
     perfil = os.environ.get("DRAMAMUSE_PERFIL")
     if perfil is None:
@@ -293,7 +291,13 @@ def main() -> None:
     from .temporada import Recusa
     try:
         try:
-            if args.avulso:
+            if args.tema and args.avulso:
+                raise SystemExit("use --tema ou --avulso, nao ambos")
+            if args.tema:
+                from .pipeline import rodar_tema
+                rodar_tema(args.tema, args.out, voz=args.voz, bgm=args.musica,
+                           dry_run=args.dry_run, teto_usd=args.teto_usd)
+            elif args.avulso:
                 from .pipeline import ler_avulso, rodar_tema
                 roteiro = ler_avulso(args.avulso)
                 rodar_tema(roteiro["id"], args.out, voz=args.voz, bgm=args.musica,

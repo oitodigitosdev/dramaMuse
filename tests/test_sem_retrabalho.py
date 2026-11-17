@@ -176,7 +176,7 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
         tts_chamadas.append(1)
         (tmp_path / "narracao.mp3").write_bytes(b"audio offline")
         return {"audio": "narracao.mp3", "durs": [9.0] * 7,
-                "marcas": [], "sentencas": [], "ritmo": 0}, dados, ["hushed"] * 7
+                "marcas": [], "sentencas": [], "ritmo": 0}, a[1], ["hushed"] * 7
 
     monkeypatch.setattr(pipeline, "_etapa_tts", narrar)
     conta = {"real_usd": 0.0, "teto_usd": 0.05, "imagens": {}}

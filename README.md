@@ -1,16 +1,14 @@
-# DramaMuse — serie de terror diaria
+# DramaMuse — vídeos independentes de terror
 
-App de serie: gera **um capitulo por dia** de *The Night Road Tapes*, o proximo
-da temporada. Cada capitulo continua o anterior (mesmo caminhoneiro, mesma
-cabine noturna, mesmo gravador; um gancho autossuficiente abre o capítulo,
-a continuidade vem depois e a última fala deixa o gancho do próximo). Saida: pasta
-por episodio com `short.mp4` 9:16 + `legendas.srt/.ass` + `roteiro.json` +
-`post.md` + imagens + narracao.
+O padrão é um vídeo avulso por dia: cada história tem começo, desenvolvimento e
+fecho próprios, sem temporada, narrador recorrente ou callback. O visual padrão é
+**xilogravura sombria, preto e off-white com acento vermelho**.
 
-Contrato da serie (`en_folclore`): meta flexível de cerca de 60s, 6-8 cenas, 270-290 palavras, 12-16
-imagens e 12 tomadas no mínimo, com teto ajustado à voz medida. O contrato `pt_40s` (38-42s, 5-7 cenas, ~120 palavras)
-continua no codigo para o pipeline interno e os testes, mas a geracao diaria e
-a serie EN.
+Hydrogen high escreve; regras locais e Jev avaliam; até duas correções; crédito
+da trilha; voz medida; imagens Runware; render; verificação. Publicação é manual.
+O perfil técnico mantém o nome `en_folclore`: 6–8 cenas, duas imagens por cena,
+270–290 palavras e cerca de 60 segundos como referências flexíveis. Não acelerar
+nem reprovar uma história coerente somente pela duração.
 
 ## Setup (ambiente dentro do projeto)
 
@@ -18,7 +16,7 @@ a serie EN.
 python3 -m venv .venv  # ou: uv venv && uv pip install -e ".[test]"
 source .venv/bin/activate
 pip install -e ".[test]"
-cp .env.example .env   # preencha RUNWARE_API_KEY (ou MINIMAX_API_KEY) e GEMINI_API_KEY
+cp .env.example .env   # preencha RUNWARE_API_KEY, TYPESAFE_API_KEY e GEMINI_API_KEY
 ```
 
 A CI do GitHub Actions roda no Instabox com `instabox-medium`.
@@ -28,10 +26,12 @@ Consulte [CI no Instabox](DEPLOY.md#ci-no-instabox) para conferir os checks e o 
 
 ```
 source .venv/bin/activate
-# sem gastar nada (placeholders offline): o proximo capitulo da serie
+# sem gastar nada (placeholders offline): uma história independente
 dramamuse --out out --dry-run
-# valendo (Runware/MiniMax + edge-tts/Gemini + Gemini 4 Hydrogen no roteiro):
+# valendo (Hydrogen + Jev + Gemini/edge TTS + Runware):
 dramamuse --out out
+# premissa escolhida, sem consultar temporada:
+dramamuse --tema "A ferry carrying a forbidden passenger at midnight" --out out
 # publicar um episodio ja gerado e verificado (comando separado):
 dramamuse --publicar --episodio out/<slug>
 ```
@@ -52,19 +52,16 @@ valores correspondem a LOW/LOW/HIGH/XHIGH, pois o modelo não desliga o raciocí
 Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
-Com `RUNWARE_API_KEY`, imagens usam a API oficial Runware: FLUX.2 [klein] 9B
-(`runware:400@2`), depois 4B (`runware:400@4`) em caso de falha, em 768×1344.
-`RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL` e `RUNWARE_BASE` permitem ajustes.
-Se ambos falharem, usa MiniMax `image-01` quando `MINIMAX_API_KEY` estiver presente.
-Sem chave Runware, mantém o fluxo MiniMax → Pixabay; Pixabay continua não publicável.
-O manifesto registra `runware` ou `minimax` conforme o provedor que gerou cada imagem.
+A imagem padrão usa Runware `runware:400@2`, 768×1344, estilo e seed definidos
+em `estilo_xilogravura.py`. A geração normal não busca fichas ou referências do
+elenco da temporada. MiniMax e Pixabay permanecem em ferramentas históricas,
+sem fallback automático neste caminho de xilogravura.
 
-Para um episódio independente com roteiro e julgamentos já registrados, use
-`dramamuse --avulso caminho/ep01.md --out out --dry-run`. O modo real usa
-xilogravura com Runware `runware:400@2`, incluindo referências aprovadas do
-acervo quando houver. `--teto-usd 0.02` limita o custo **estimado** das imagens
-(US$ 0,0008 por tomada), conferido antes de gerar; não limita TTS ou outros custos.
-O dry-run usa placeholders locais e não gera mídia publicável.
+Sem `--tema`, o identificador diário é `avulso-AAAA-MM-DD` no fuso de Brasília,
+e o modelo inventa uma premissa original. O job versionado não lê temporada nem
+fila de temas, não chama o painel de três juízes e não agenda publicação.
+`--avulso caminho/ep01.md` importa um roteiro já escrito. `--teto-usd 0.02`
+limita o custo estimado das imagens, não os custos de roteiro, Jev ou voz.
 
 A narração sai depois do roteiro aprovado, antes das imagens. No perfil EN,
 cerca de 60 segundos é uma meta editorial flexível. O app mede o áudio e registra

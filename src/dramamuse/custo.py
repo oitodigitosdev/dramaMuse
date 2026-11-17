@@ -187,11 +187,15 @@ def geracao(funcao):
         dry_run = valores.arguments["dry_run"]
         roteiro_avulso = valores.arguments.get("roteiro_avulso")
         teto_usd = valores.arguments.get("teto_usd")
+        from .contrato import perfil_ativo
+        ct = perfil_ativo()
+        avulso = roteiro_avulso is not None or (bool(ct.tomadas) and valores.arguments.get("prep") is None)
         if teto_usd is not None:
             from .estilo_xilogravura import CUSTO_ESTIMADO_USD
-            if roteiro_avulso is None or not math.isfinite(teto_usd) or teto_usd < 0:
+            if not avulso or not math.isfinite(teto_usd) or teto_usd < 0:
                 raise ValueError("--teto-usd exige avulso e valor finito nao negativo")
-            quantidade = sum(len(c.get("imagens") or []) for c in roteiro_avulso.get("cenas", []))
+            quantidade = (sum(len(c.get("imagens") or []) for c in roteiro_avulso.get("cenas", []))
+                          if roteiro_avulso is not None else ct.imagens[1])
             destino = Path(valores.arguments["out_dir"]) / slugify(valores.arguments["tema"])
             retomada = (destino / "recuperacao.json").is_file()
             if not dry_run and not retomada and quantidade * CUSTO_ESTIMADO_USD > teto_usd + 1e-12:
@@ -201,14 +205,7 @@ def geracao(funcao):
         from .contrato import perfil_ativo
         ct = perfil_ativo()
         tema = valores.arguments["tema"]
-        preflight(dry_run, cache_roteiro=True, cache_julgamento=True, avulso=roteiro_avulso is not None)
-        if not dry_run and ct.tomadas and roteiro_avulso is None:
-            prep = valores.arguments["prep"]
-            if prep is None:
-                from .temporada import preparar_geracao
-                prep = preparar_geracao()
-                valores.arguments["prep"] = prep
-            tema = prep.tema
+        preflight(dry_run, cache_roteiro=True, cache_julgamento=True, avulso=avulso)
         inicial = Path(valores.arguments["out_dir"]) / slugify(tema)
         cache = valores.arguments["reaproveitar"] and (inicial / "roteiro.json").is_file()
         julgamento_cache = False
@@ -221,7 +218,7 @@ def geracao(funcao):
             _exigir_jev_para_reaproveitar(str(inicial), efetivo, dry_run=False, somente_cache=True)
             _exigir_duracao_estimada(efetivo, ct, "roteiro reaproveitado")
             julgamento_cache = temas.recibo_jev_valido(efetivo.get("jev"), efetivo, False)
-        preflight(dry_run, cache_roteiro=cache or roteiro_avulso is not None, cache_julgamento=julgamento_cache, avulso=roteiro_avulso is not None)
+        preflight(dry_run, cache_roteiro=cache or roteiro_avulso is not None, cache_julgamento=julgamento_cache, avulso=avulso)
         if dry_run:
             return funcao(*args, **kwargs)
         destino = Path(valores.arguments["out_dir"]) / slugify(tema)

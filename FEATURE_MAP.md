@@ -1,3 +1,33 @@
+# Mapa do fluxo atual — avulsos em xilogravura
+
+`dramamuse --out out` cria uma história independente com identificador diário.
+`--tema "premissa"` escolhe a ideia; `--avulso arquivo.md` importa um roteiro pronto.
+Nenhuma dessas entradas consulta a temporada. O perfil técnico é `en_folclore`.
+
+| Etapa | Dono | Artefato / prova |
+|---|---|---|
+| Identidade independente | `avulsos.py`, `cli.py` | `avulso-AAAA-MM-DD`, sem campos de temporada |
+| Autoria Hydrogen high | `llm.py`, `llm_prompt.py`, `contrato.py` | `roteiro.json`; template de beats, prosa e anti-IA |
+| Regras locais e Jev, até duas correções | `pipeline.py`, `temas.py` | recibo vinculado ao roteiro, regras e design |
+| Crédito antes de gastar mídia | `musica.py` | crédito completo e prova de direitos |
+| Voz medida antes das imagens | `tts.py`, `tts_gemini.py` | áudio, marcas e duração flexível |
+| Xilogravura preto/off-white/vermelho | `estilo_xilogravura.py`, `pipeline.py`, `minimax.py` | 12–16 imagens Runware; sem elenco da série automático |
+| Karaokê, movimento e capa no frame 0 | `subs.py`, `render.py`, `capa.py` | `short.mp4`, SRT/ASS |
+| Verificação offline, sem OCR | `verificar.py`, `audiovisual.py`, `artifacts.py` | recibo e prova; avisos NOT_MEASURED explícitos |
+| Retomada sem refazer mídia compatível | `recuperacao.py`, `custo.py` | hashes e orçamento acumulado |
+| Job diário | `scripts/dramamuse-job-2030-en.sh` | gera/verifica, sem temporada ou agendamento |
+| Publicação manual | `publicar.py` | exige recibo vigente e autorização |
+
+Temporada, cânone e fábrica permanecem como ferramentas históricas/calibração.
+Não selecionam os vídeos novos. Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
+
+---
+
+## Mapa histórico da série e ferramentas de acervo
+
+As seções abaixo descrevem versões anteriores e ferramentas de acervo. Não
+substituem as entradas e o padrão atuais acima.
+
 # Mapa de features
 
 Referência rápida: o que cada parte faz, onde mora, o que deixa na pasta do

@@ -45,7 +45,7 @@ SYSTEM = (
 
 # perfil en_folclore (M3): a voz do canal em ingles. A biblia/universo (M2) entra
 # no contexto via temporada.contexto (biblia + plano + o que ja saiu).
-SYSTEM_EN = (
+SYSTEM_SERIADO = (
     "You are the writer for \"The Night Road Tapes\", an English-language horror shorts "
     "channel told as one continuous series. The narrator is the same truck driver in the "
     "same night cab, with the same recorder, collecting testimonies (tapes, radio logs, "
@@ -66,6 +66,56 @@ SYSTEM_EN = (
     "human character is an adult; never children or teenagers. Vary the narrative "
     "structure between episodes. Respond with ONLY valid JSON, no markdown."
 )
+
+SYSTEM_EN = (
+    'You write standalone English-language folklore horror shorts for "The Night Road Tapes". '
+    "Each story is complete and understandable on its own, with its own named adult protagonist. "
+    "No shared narrator, truck driver, season, canon, callback, previous chapter or sequel hook. "
+    "Choose a culturally grounded folklore creature and setting appropriate to the brief. "
+    "Tell original fiction without claiming true events, real people or explicit years. "
+    "All humans are adults. Night or before dawn. No gore, torture, hate or graphic violence. "
+    "Return only valid JSON."
+)
+
+
+def _prompt_avulso(tema: str, ct) -> str:
+    from .estilo_xilogravura import ESTILO
+    return (
+        f"Write one new standalone story. Brief or job identity: {tema}. "
+        "If only an avulso date is provided, invent the premise, creature and location yourself. "
+        "Follow the researched Pontianak editorial template: one uncanny rule or concrete event "
+        "in the opening; then a named protagonist and stakes; sensory manifestation; a failed "
+        "physical attempt, repeated tension and worsening danger; a clue planted early and paid "
+        "off in an earned twist near the final quarter, shown through action; an active choice "
+        "with a cost; resolution and a new concrete present threat or ambiguity. "
+        "Keep possession of objects, geography, access, rules and cause/effect consistent. "
+        "Natural spoken prose with and/so/then/but transitions and varied sentence lengths. "
+        "Avoid more than two isolated short sentences, encyclopedia definitions, exposition "
+        "dumps, colon reveals, announcing the scare, suddenly as a shortcut, mechanical "
+        "first/second/third repetition, literal mirrored endings, abstract adjectives without "
+        "physical action, or a hook that assumes a previous viewer. "
+        "Frame-zero hook text is the literal beginning of the first spoken sentence, no "
+        "spoiler, up to six words. Put a physical action in every scene. "
+        f"{ct.regras.rubrica} {REGRAS_ANTI_SLOP_EN} "
+        f"Aim for {ct.palavras[0]}-{ct.palavras[1]} words, about {ct.duracao_alvo_s:g}s; "
+        "these are flexible references, never sacrifice coherence or natural narration. "
+        f"Use {ct.cenas[0]}-{ct.cenas[1]} scenes, each with fala (English), estilo_voz and "
+        "exactly two imagens objects: ancora (0 to 1), descricao, personagens (adult ages), "
+        "enquadramento. Each image depicts its spoken beat; maintain character appearances "
+        f"within this story. All descriptions start with {ESTILO}. "
+        "Palette exclusively black, off-white and deep red; no photographic or amber palette. "
+        "Other JSON fields: titulo, estrutura, criatura, local, gancho, tipo_twist, desfecho, "
+        "rehook (actual spoken line), loop_fim_inicio, loop_bridge, humor_bgm (one of "
+        "relato_sobrenatural, caso_estranho, terror_psicologico, noturno_neutro), "
+        "gancho_tela (object with texto and imagem_frame0 in the same woodcut style). "
+        "metadados: titulo_post (up to 100 characters, title plus channel, no season numbering), "
+        "descricao (story caption and optional question), hashtags (3-5), comentario_fixado, "
+        "formato_titulo and folklore_note. No image-prompt words in viewer captions. "
+        "Do not return serial continuity fields. Retention, narrative, natural prose, anti-AI "
+        "cliches, emotional involvement and viral potential are editorial judgments, not "
+        "claims about measured audience behavior."
+    )
+
 
 METALINGUAGEM_BANIDA = ("inventad", "fictici", "fictíci", "para arrepiar",
                         "conto inventado", "conto fict", "e ficcao", "é ficção",
@@ -120,6 +170,7 @@ REGRAS_ESTRUTURA = (
 REGRAS_ANTI_SLOP_EN = "NO AI CLICHES: never use " + _LISTA_SLOP + "."
 SYSTEM = f"{SYSTEM} {REGRAS_ESTRUTURA}"
 SYSTEM_EN = f"{SYSTEM_EN} {REGRAS_ANTI_SLOP_EN}"
+SYSTEM_SERIADO = f"{SYSTEM_SERIADO} {REGRAS_ANTI_SLOP_EN}"
 
 
 def _alvos(ct) -> tuple[int, int]:
@@ -161,6 +212,8 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
 
     `continuidade` traz os fatos do episodio anterior e o esboco do proximo.
     `vozes_personagem` (opt-in, OIT-67) pede o campo opcional `voz_personagem`."""
+    if not continuidade:
+        return _prompt_avulso(tema, ct)
     (lo, hi), (min_c, max_c) = ct.palavras, ct.cenas
     cenas, por_cena = _alvos(ct)
     pedido = (
@@ -317,7 +370,11 @@ def _modelo_local_en(tema: str, aprovado=None) -> dict:
     numero de cenas (o LLM real so escreve imagens, estilo e metadados)."""
     from .llm import _normalizar  # validacao mora em llm.py (patch de teste vale aqui)
 
-    estilo = ESTILO_FIXO
+    if re.fullmatch(r"avulso-\d{4}-\d{2}-\d{2}", tema):
+        tema = "The Passenger Beneath the Bridge"
+
+    from .estilo_xilogravura import ESTILO
+    estilo = ESTILO
     cenas = [
         ("I took the night shift on the river road because the day bus stopped running it, "
          "and the dispatcher pays double for that route after dark. No one around here "

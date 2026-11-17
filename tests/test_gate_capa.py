@@ -82,7 +82,7 @@ def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
     assert "-m dramamuse.gate_capa" not in texto
     assert "gate-capa.jsonl" not in texto
     assert "titulos-sugeridos.jsonl" not in texto
-    assert "recusado antes da geracao" in texto
+    assert "preparar_geracao" not in texto
     sintaxe = subprocess.run(["sh", "-n", script], capture_output=True, text=True)
     assert sintaxe.returncode == 0, sintaxe.stderr
 
@@ -166,7 +166,7 @@ def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
     dry, chamadas_dry, gates_dry = rodar("dry")
     assert dry.returncode == 0, dry.stderr
     assert "dry-run: sem geracao" in dry.stdout
-    assert any(
+    assert not any(
         item.get("argv", [])[:3] == ["-m", "dramamuse.auto_agendar", "--dry-run"]
         for item in chamadas_dry
     )
@@ -174,9 +174,9 @@ def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
 
     full, chamadas_full, gates_full = rodar("full")
     assert full.returncode == 0, full.stderr + full.stdout
-    assert "gerado, verificado e na agenda" in full.stdout
+    assert "publicação manual" in full.stdout
     assert any("--verificar" in item.get("cli", []) for item in chamadas_full)
-    assert any(
+    assert not any(
         item.get("argv", [])[:2] == ["-m", "dramamuse.auto_agendar"]
         and "--dry-run" not in item.get("argv", [])
         for item in chamadas_full

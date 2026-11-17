@@ -229,7 +229,7 @@ def test_imagens_paralelas_preservam_ordem_e_humor(
     barreira = threading.Barrier(4, timeout=2)
     saidas = []
 
-    def gerar(prompt, destino, dry_run=False):
+    def gerar(prompt, destino, dry_run=False, **kwargs):
         assert custo.ativo()
         if int(Path(destino).stem.split("-")[-1]) <= 4:
             barreira.wait()

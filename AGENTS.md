@@ -7,15 +7,14 @@ Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (proto
 
 ## O que é
 
-App de serie em Python (`dramamuse`): gera **um capitulo por dia** de *The Night
-Road Tapes*, o proximo da temporada, com continuidade real do anterior (roteiro LLM →
-voz → imagens MiniMax → legenda karaokê → trilha → render ffmpeg → `--verificar`;
-Buffer só num passo separado). O cron EN das 18:00 BRT gera e verifica o episódio.
-O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; o `auto_agendar` só agenda com
-`DRAMAMUSE_AUTO_AGENDAR=1` explícito — sem o flag, só gera e verifica. O primeiro
-"pode ir" de episódio novo continua com o Jarvis.
-O perfil `en_folclore` tem a spec em `docs/spec-ingles-folclore.md`. A implantação vigente
-não é inferida do estado deste checkout.
+App Python (`dramamuse`) de vídeos de terror **avulsos e independentes**. Xilogravura
+sombria, preto/off-white com acento vermelho é o padrão, sem temporada, callback
+ou narrador recorrente. Hydrogen high → regras locais + Jev → até duas correções
+→ crédito da trilha → voz medida → imagens Runware → legenda → render → verificar.
+Publicação é separada e manual. O nome técnico `en_folclore` não implica série.
+O `auto_agendar` só agenda com `DRAMAMUSE_AUTO_AGENDAR=1` explícito; sem o flag, só
+gera e verifica. O primeiro "pode ir" de episódio novo continua com o Jarvis.
+A implantação vigente não é inferida do estado deste checkout.
 
 ## Mapa do repo
 
@@ -25,7 +24,7 @@ não é inferida do estado deste checkout.
 | `src/dramamuse/contrato.py` | `CONTRATO`: a tabela única de limites (duração, cenas, palavras, título). Roteiro e `--verificar` usam a mesma |
 | `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
-| `src/dramamuse/pipeline.py`, `llm.py`, `temporada.py`, `seriado.py`, `abertura.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline, continuidade do seriado e portões de abertura/coesão |
+| `src/dramamuse/pipeline.py`, `llm.py`, `temporada.py`, `seriado.py`, `abertura.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline; temporada/seriado são ferramentas históricas |
 | `scripts/job_diario.sh` | forma legada: sai com `exit 1` e "forma legada removida"; o job vivo é `dramamuse-job-2030-en.sh` |
 | `scripts/deploy.sh` | prepara release e venv isoladas, recusa checkout sujo, mantém versão anterior em falhas |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
@@ -46,7 +45,7 @@ uv venv .venv && uv pip install --python .venv/bin/python -e ".[test]"
 # gerar sem gastar nada (placeholders; NUNCA publicável e sempre REPROVA no verificar, é esperado)
 .venv/bin/dramamuse --out out --dry-run
 
-# gerar o proximo capitulo da serie (um por dia; sem DRAMAMUSE_PERFIL usa en_folclore)
+# gerar um vídeo independente (um por dia; perfil técnico en_folclore)
 .venv/bin/dramamuse --out out
 
 # verificar um episódio pronto (código 1 = reprovado)
@@ -97,12 +96,10 @@ E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
     Jev vincula o roteiro como o app grava (cenas EN com `imagens`/`estilo_voz`); não
     reconstrua a forma "canônica" com perdas.
 13. **Abertura e roteiro EN são julgados pela qualidade da história**: gancho autossuficiente, risco, manifestação, escalada, piora, virada, resolução e fecho com ameaça nova ou ambiguidade. A contagem de palavras e a duração não decidem a aprovação. O Jev avalia o gancho separadamente; recibo vincula roteiro e rubrica.
-14. **O capítulo novo continua o anterior (EN)**: o pedido pede gancho na primeira frase
-    e o callback de `abre_do_anterior` depois dela. `seriado.checar_coesao` mede os tokens
-    na primeira cena inteira (o corpus já escrito continua válido), `fio_que_avanca` com
-    ≥3 palavras e `gancho_proximo` na última frase. Cada cobertura pede
-    ≥ `max(2, ceil(0.6 × tokens distintivos do campo))`. A contagem de palavras não bloqueia roteiro literal. `--dry-run` não passa por
-    esse portão.
+14. **Vídeos novos são independentes**: não ler temporada para gerar, não exigir
+callback, não reaproveitar elenco canônico. O identificador diário é avulso;
+`--tema` permite informar uma premissa. Xilogravura é padrão para imagens e capa.
+Os arquivos e ferramentas da série ficam para leitura e calibração histórica.
 
 ## Regras e o que as aplica
 
@@ -112,6 +109,7 @@ doc) e atualize esta tabela no mesmo PR.
 
 | Regra | O que aplica |
 |---|---|
+| Avulsos e xilogravura como padrão, sem consulta à temporada ou elenco canônico | `avulsos`, `llm.gerar_roteiro`, `pipeline`, job versionado + `tests/test_padrao_avulso.py`/`tests/test_wrapper_2030.py` |
 | Autora EN recebe a rubrica do contrato sem estrutura mecânica paralela | llm_prompt usa ct.regras.rubrica; test_autora_en_usa_a_rubrica_sem_estrutura_mecanica_paralela detecta as instruções históricas conflitantes |
 | Gancho do Jev só aceita score na escala declarada 0–9 | temas._escala_nota na fronteira + tests/test_qualidade_brief9.py (noul e escala 0–100 não aprovam) |
 | Jev só grava o recibo em roteiro.json; post.md preserva direitos e metadados | Dono único pipeline.escrever_post + tests/test_post_preservado.py e test_post_tem_um_dono_para_preservar_creditos; regra detecta a gravação histórica de _registrar_jev |

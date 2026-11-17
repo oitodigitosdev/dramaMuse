@@ -1,13 +1,15 @@
+> Padrão vigente: histórias avulsas e xilogravura. O perfil técnico conserva o nome `en_folclore`. A série é acervo histórico e não seleciona vídeos novos.
+
 # Fluxo editorial diário
 
-Versão das regras EN: `en-folclore-2026-11-15`, em `contrato.REGRAS_EN`.
+Versão das regras EN: `en-avulso-2026-11-17`, em `contrato.REGRAS_EN`.
 `Contrato.palavras`, `palavras_alvo`, `duracao_s` e `duracao_alvo_s` leem esse
 objeto. Não existe uma segunda cópia editável.
 
 ## O que o job faz
 
 1. A autora escreve o roteiro na cadeia de `llm.py`.
-2. Regras locais conferem cenas, metadados, `humor_bgm`, abertura e continuidade.
+2. Regras locais conferem cenas, metadados, `humor_bgm`, abertura. Cada história precisa funcionar sozinha.
    O Jev julga gancho e beats da rubrica compartilhada em uma única chamada.
    A nota geral e o gancho precisam passar pelo corte 8,0 na casa do log.
 3. Problemas locais e Jev compartilham no máximo duas correções.
@@ -23,8 +25,8 @@ objeto. Não existe uma segunda cópia editável.
 7. O `--verificar` exige o recibo Jev vigente, offline. Origem `dry-run` não
    publica. O painel de três juízes não aprova no lugar do recibo.
 
-A seleção automática marca o próximo capítulo em ordem, sem juízes nem reescrita.
-O contexto de continuidade faz parte do snapshot e do recibo. Áudio alterado não
+O job seleciona um identificador avulso por dia, sem ler a temporada.
+Não há callback, narrador recorrente ou gancho para outro episódio. Áudio alterado não
 é reaproveitado; voz, modelo e regras entram na identidade da síntese.
 
 ## Trabalho retirado do caminho diário
@@ -63,7 +65,7 @@ vídeo. O recibo antigo é invalidado pela mudança da política.
 
 ## Limitações
 
-Não houve síntese autorizada da voz nova. O pedido de 63 s no estilo do TTS
+O pedido de 63 s no estilo do TTS
 não prova a duração nem a naturalidade da narração. O tempo é registrado,
 mas sair da meta não reprova uma história coerente e aprovada.
 
@@ -77,7 +79,7 @@ Tomadas do perfil diário: mínimo de 12 e teto ajustado à voz medida, cada uma
 
 ```mermaid
 flowchart TD
-    A[Selecionar próximo capítulo] --> B[Autora escreve ou preserva roteiro literal]
+    A[Selecionar vídeo avulso do dia] --> B[Hydrogen escreve história independente]
     B --> C{Regras locais e Jev aprovam?}
     C -- Não, com correções restantes --> D[Mesma autora corrige]
     D --> C
