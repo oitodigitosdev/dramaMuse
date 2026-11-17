@@ -151,6 +151,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Corte na mesma imagem é punch-in (zoom ≥ 15% mais fechado), nunca vai-e-volta | `render.MOVIMENTOS_CONTINUACAO` + `tests/test_corte_mesma_imagem.py` (ffmpeg real) na CI |
 | Câmera não treme: tranco ≤ 3 px por quadro em toda câmera × movimento, medido no vídeo renderizado (não no texto do filtro) | `tests/test_tremor_camera.py` na CI (aponta `render._filtro_tomada`) |
 | Legenda legível em fundo claro e escuro: contorno preto opaco, medido com libass num quadro creme e num escuro | `tests/test_legenda_contraste.py` na CI (aponta `subs.escrever_ass`) |
+| Hook forte no texto e na imagem: 1a frase com a coisa errada (sem aviso generico), frame 0 e 1a imagem com a ameaca; Jev julga as quatro pecas juntas | `abertura` (regra local) + pergunta `gancho` do Jev em `temas` + testes na CI |
 
 ## Proibido sem ok explícito do Jarvis
 

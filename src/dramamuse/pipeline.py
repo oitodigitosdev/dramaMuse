@@ -765,6 +765,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             problemas += _problemas_humor(dados)
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
+            problemas += abertura.checar_gancho_forte(dados)
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
             if not avulso:
                 problemas += seriado.checar_coesao(dados, anterior)

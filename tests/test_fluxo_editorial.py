@@ -11,16 +11,18 @@ def _roteiro_en(palavras_cena=40):
     fala = " ".join(["night"] * palavras_cena)
     return {
         "titulo": "The mile",
+        "criatura": "boiuna",
         "humor_bgm": "noturno_neutro",
         "abre_do_anterior": "The shadow at the corral gate answered.",
         "fio_que_avanca": "The driver follows the river road.",
         "gancho_proximo": "The recorder asks who is driving.",
-        "gancho_tela": {"texto": "She is already here", "imagem_frame0": "close threat"},
+        "gancho_tela": {"texto": "She is already here",
+                        "imagem_frame0": "close-up of the boiuna's red eye in the cab"},
         "cenas": [
             {"fala": "I stopped the truck. The shadow at the corral gate answered. " + fala,
              "estilo_voz": "hushed",
              "imagens": [
-                 {"ancora": 0.0, "descricao": "close threat in the cab",
+                 {"ancora": 0.0, "descricao": "close-up of the boiuna's red eye in the cab",
                   "personagens": "none", "enquadramento": "close-up"},
                  {"ancora": 0.5, "descricao": "empty road behind the truck",
                   "personagens": "none", "enquadramento": "wide"},
