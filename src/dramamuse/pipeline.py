@@ -639,7 +639,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                     duracao_max_teste=duracao_max_teste,
                                     reaproveitar=reaproveitar, prep=prep, ct=ct,
                                     do_cerebro=do_cerebro, continuidade=continuidade, **extras)
-    except BaseException:
+    except BaseException as erro:
         from . import recuperacao as rec
         custos = extras["custo_runware"]
         if custo_restaurado and (custos["real_usd"] or custos["estimado_usd"]):
@@ -652,6 +652,15 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
+        if isinstance(erro, rec.Esgotada):
+            # A mensagem nasce no staging, que acaba de ser apagado; o sidecar
+            # preservado no destino é o caminho que a pessoa precisa editar.
+            try:
+                estado = rec.carregar(destino)
+            except RuntimeError:
+                estado = {}
+            if estado.get("esgotada"):
+                raise rec.Esgotada(rec.mensagem_esgotada(destino, estado)) from erro
         raise
     with artifacts.slot(destino):
         if artifacts.inventory(destino) != expected:
@@ -939,6 +948,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         print(f"Voz medida: {duracao.valor} ({duracao.esperado})", flush=True)
     origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
     imagens, origens = [], []
+    # Recibos gravados por esta execucao: a retentativa no mesmo job pode pular
+    # a imagem sem exigir o hash de uma execucao anterior.
+    imagens_desta_execucao: set[str] = set()
 
     def imagem_valida(dest):
         try:
@@ -994,9 +1006,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 feitos.append(dest)
         pendentes = []
         for i, prompt, dest, kwargs in pedidos:
-            origem = rec.origem_imagem(pasta, os.path.basename(dest))
-            if origem is not None and (roteiro_avulso is None or
-                                       (imagens_compativeis and imagem_valida(dest))):
+            nome = os.path.basename(dest)
+            origem = rec.origem_imagem(pasta, nome)
+            if origem is not None and (
+                    roteiro_avulso is None or nome in imagens_desta_execucao
+                    or (imagens_compativeis and imagem_valida(dest))):
                 orig[i] = origem
             else:
                 pendentes.append((i, prompt, dest, kwargs))
@@ -1009,6 +1023,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     **({"custo": custo_runware} if custo_runware is not None else {}),
                     **kwargs)
                 rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                imagens_desta_execucao.add(os.path.basename(dest))
         else:
             erro = None
             with ThreadPoolExecutor(max_workers=4) as executor:
@@ -1022,6 +1037,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     try:
                         orig[i] = futuro.result()
                         rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                        imagens_desta_execucao.add(os.path.basename(dest))
                     except Exception as falha:
                         if erro is None:
                             erro = falha

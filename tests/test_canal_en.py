@@ -346,7 +346,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path,
 
 
 def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, temporada_en):
-    from dramamuse import llm, minimax
+    from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
@@ -362,10 +362,10 @@ def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, 
     imagens = []
     def parar_na_imagem(*a, **k):
         imagens.append(a)
-        raise AssertionError("imagem liberada")
+        raise recuperacao.Permanente("imagem liberada")
     monkeypatch.setattr(minimax, "gerar_imagem", parar_na_imagem)
 
-    with pytest.raises(AssertionError, match="imagem liberada"):
+    with pytest.raises(recuperacao.Permanente, match="imagem liberada"):
         pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
     assert len(narrativas) == 1
@@ -375,7 +375,7 @@ def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, 
 
 def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path, temporada_en):
     """Roteiro aprovado segue com uma sintese e sem novo julgamento por tempo."""
-    from dramamuse import llm, minimax
+    from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
@@ -391,10 +391,10 @@ def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path,
     imagens = []
     def parar_na_imagem(*a, **k):
         imagens.append(a)
-        raise AssertionError("imagem liberada")
+        raise recuperacao.Permanente("imagem liberada")
     monkeypatch.setattr(minimax, "gerar_imagem", parar_na_imagem)
 
-    with pytest.raises(AssertionError, match="imagem liberada"):
+    with pytest.raises(recuperacao.Permanente, match="imagem liberada"):
         pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
 
     assert len(narrativas) == 1
