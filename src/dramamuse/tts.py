@@ -40,6 +40,8 @@ RITMO_PCT = 10  # ritmo agil de short; voz grave preservada
 SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
 RETRIES_CENA_MAX = 2  # retries de cena do Gemini por episodio (teto P16)
 PAUSA_RETRY_S = 1.5
+PAUSA_MAX_S = 0.25  # pausa interna da fala vira no maximo isso antes das marcas
+PAUSA_ENTRE_CENAS_MAX_S = 0.35  # respiro maximo no inicio das falas 2..n
 
 # OIT-73: cadencia do fallback edge por estilo de voz. O PT nao usa estilo por
 # cena; o EN usa quando o Gemini cai para o edge no episodio inteiro.
@@ -228,6 +230,25 @@ def _silencios(caminho: str, ruido_db: float = -38.0,
     return achados
 
 
+def remapear_ms(t_ms: float, removidos: list[tuple[float, float]]) -> int:
+    """Leva um tempo da linha original para a linha encurtada por `comprimir_pausas`.
+
+    `removidos` vem em segundos, na linha original. Um tempo dentro de um trecho
+    removido cai no inicio desse trecho na linha nova.
+    """
+    t = float(t_ms)
+    desloc = 0.0
+    for ini_s, fim_s in sorted(removidos):
+        ini, fim = float(ini_s) * 1000.0, float(fim_s) * 1000.0
+        if t <= ini:
+            break
+        if t < fim:
+            t = ini
+            break
+        desloc += fim - ini
+    return int(round(t - desloc))
+
+
 def _formato_audio(caminho: str) -> str:
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
                         "format=format_name", "-of", "csv=p=0", caminho],
@@ -238,13 +259,16 @@ def _formato_audio(caminho: str) -> str:
 def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
                            fim_max_s: float = 1.5,
                            margem_s: float = 0.06, *,
-                           inicio: bool = True) -> tuple[float, float]:
+                           inicio: bool = True,
+                           respiro_max_s: float | None = None
+                           ) -> tuple[float, float]:
     """Tira o silencio das duas bordas, mantendo `margem_s` para nao cortar
     consoante. Devolve `(corte_ini_s, corte_fim_s)`; `(0, 0)` quando nao ha o
     que cortar, o arquivo nao tem audio valido ou sobraria menos de 0,25 s.
 
     `inicio=False` corta so a borda final: a pausa antes da cena continua no
-    audio (OIT-69), enquanto o silencio morto do fim sai do mesmo jeito.
+    audio (OIT-69), enquanto o silencio morto do fim sai do mesmo jeito. Com
+    `respiro_max_s`, a pausa inicial preservada fica limitada a esse respiro.
 
     O corte e refeito no proprio arquivo (mp3 com libmp3lame; wav com pcm).
     """
@@ -257,10 +281,12 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
         return (0.0, 0.0)
     corte_ini = corte_fim = 0.0
     if silencios:
-        if inicio:
-            ini, fim = silencios[0]
-            if ini <= 0.05:
+        ini, fim = silencios[0]
+        if ini <= 0.05:
+            if inicio:
                 corte_ini = min(max(0.0, fim - margem_s), max(0.0, inicio_max_s))
+            elif respiro_max_s is not None and fim > respiro_max_s:
+                corte_ini = fim - max(0.0, respiro_max_s)
         ini, fim = silencios[-1]
         if dur - fim <= 0.08:
             corte_fim = min(max(0.0, dur - ini - margem_s), max(0.0, fim_max_s))
@@ -293,6 +319,84 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
             os.remove(tmp)
         return (0.0, 0.0)
     return (round(corte_ini, 3), round(corte_fim, 3))
+
+
+def comprimir_pausas(caminho: str, max_pausa_s: float = PAUSA_MAX_S
+                     ) -> list[tuple[float, float]]:
+    """Encurta as pausas internas para `max_pausa_s`, no proprio audio.
+
+    A borda inicial e a final ficam como estao (o respiro entre cenas e o corte
+    de bordas cuidam delas). De cada pausa longa sobra metade de `max_pausa_s`
+    de cada lado, para nao cortar consoante. Devolve os trechos removidos na
+    linha do tempo original; falha do ffmpeg ou arquivo sem pausa longa nao
+    muda o arquivo e devolve [].
+    """
+    try:
+        dur = duracao_s(caminho)
+        silencios = _silencios(caminho)
+    except Exception as e:  # noqa: BLE001 - audio original continua valido
+        print(f"Aviso: nao medi as pausas de {os.path.basename(caminho)} "
+              f"({type(e).__name__}); fala mantida como veio", flush=True)
+        return []
+    limite = max(0.0, float(max_pausa_s))
+    metade = limite / 2
+    removidos = []
+    for ini, fim in silencios:
+        if ini <= 0.05 or dur - fim <= 0.08:
+            continue  # borda: respiro de abertura ou silencio final
+        if fim - ini <= limite:
+            continue
+        removidos.append((round(ini + metade, 3), round(fim - metade, 3)))
+    removidos = [(ini, fim) for ini, fim in removidos if fim - ini > 0.001]
+    if not removidos:
+        return []
+
+    segmentos, cursor = [], 0.0
+    for ini, fim in removidos:
+        if ini - cursor > 0.001:
+            segmentos.append((cursor, ini))
+        cursor = fim
+    if dur - cursor > 0.001:
+        segmentos.append((cursor, dur))
+    if not segmentos:
+        return []
+    try:
+        formato = _formato_audio(caminho)
+    except Exception:  # noqa: BLE001 - decide pelo sufixo quando o probe falha
+        formato = "mp3" if caminho.lower().endswith(".mp3") else "wav"
+    mp3 = "mp3" in formato
+    codec = ["-c:a", "libmp3lame", "-q:a", "2"] if mp3 else ["-c:a", "pcm_s16le"]
+    saida = ["-f", "mp3"] if mp3 else ["-f", "wav"]
+    n = len(segmentos)
+    grafo = (
+        f"[0:a]asplit={n}" + "".join(f"[a{i}]" for i in range(n)) + ";"
+        + "".join(f"[a{i}]atrim=start={ini:.3f}:end={fim:.3f},"
+                  f"asetpts=PTS-STARTPTS[s{i}];"
+                  for i, (ini, fim) in enumerate(segmentos))
+        + "".join(f"[s{i}]" for i in range(n))
+        + f"concat=n={n}:v=0:a=1[out]")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                dir=os.path.dirname(os.path.abspath(caminho)),
+                suffix=".mp3" if mp3 else ".wav", delete=False) as f:
+            tmp = f.name
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", caminho,
+                        "-filter_complex", grafo, "-map", "[out]", *codec,
+                        *saida, tmp],
+                       check=True, capture_output=True, timeout=120)
+        if os.path.getsize(tmp) == 0:
+            raise RuntimeError("corte vazio")
+        if duracao_s(tmp) <= 0:
+            raise RuntimeError("corte sem audio")
+        os.replace(tmp, caminho)
+    except Exception as e:  # noqa: BLE001 - audio original continua valido
+        print(f"Aviso: nao comprimi as pausas de {os.path.basename(caminho)} "
+              f"({type(e).__name__}); fala mantida como veio", flush=True)
+        if tmp and os.path.exists(tmp):
+            os.remove(tmp)
+        return []
+    return removidos
 
 
 def _deslocar_marcas(marcas: list[dict], corte_ini_s: float,
@@ -329,6 +433,46 @@ def _deslocar_sentencas(sentencas: list[dict], corte_ini_s: float,
         else:
             ini = min(max(0.0, float(s.get("inicio", 0.0)) - corte_ini_s), float(dur_s))
             fim = min(float(dur_s), max(ini, float(s.get("fim", 0.0)) - corte_ini_s))
+        saida.append({**s, "inicio": ini, "fim": fim, "palavras": palavras})
+    return saida
+
+
+def _remapear_marcas(marcas: list[dict], removidos: list[tuple[float, float]],
+                     dur_ms: int) -> list[dict]:
+    """Leva as palavras para a linha encurtada e prende em [0, dur], sem sobrepor."""
+    saida: list[dict] = []
+    anterior = 0
+    for m in marcas:
+        ini = remapear_ms(m.get("start_ms", 0), removidos)
+        fim = remapear_ms(m.get("end_ms", ini + 1), removidos)
+        ini = min(max(0, ini), max(0, dur_ms - 1))
+        ini = max(ini, anterior)
+        if ini >= dur_ms:
+            ini = max(0, dur_ms - 1)
+        fim = min(max(fim, ini + 1), dur_ms)
+        if fim <= ini:
+            fim = min(dur_ms, ini + 1)
+        saida.append({**m, "start_ms": ini, "end_ms": fim})
+        anterior = fim
+    return saida
+
+
+def _remapear_sentencas(sentencas: list[dict],
+                        removidos: list[tuple[float, float]],
+                        dur_s: float) -> list[dict]:
+    """Remapeia sentencas e palavras para depois dos trechos removidos."""
+    dur_ms = max(1, int(round(float(dur_s) * 1000)))
+    saida = []
+    for s in sentencas:
+        palavras = _remapear_marcas(list(s.get("palavras") or []), removidos, dur_ms)
+        if palavras:
+            ini = palavras[0]["start_ms"] / 1000.0
+            fim = palavras[-1]["end_ms"] / 1000.0
+        else:
+            ini = remapear_ms(float(s.get("inicio", 0.0)) * 1000, removidos) / 1000.0
+            fim = remapear_ms(float(s.get("fim", 0.0)) * 1000, removidos) / 1000.0
+            ini = min(max(0.0, ini), float(dur_s))
+            fim = min(float(dur_s), max(ini, fim))
         saida.append({**s, "inicio": ini, "fim": fim, "palavras": palavras})
     return saida
 
@@ -449,12 +593,15 @@ def distribuir_palavras_acustico(fala: str, inicio_ms: int, fim_ms: int,
 def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
                    ritmo: int = RITMO_PCT,
                    boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None,
-                   *, max_tentativas: int = 3
+                   *, max_tentativas: int = 3,
+                   contabilidade: dict | None = None
                    ) -> tuple[list[dict], float]:
     """Uma fala -> arquivo. Retorna (sentencas locais em segundos, duracao).
 
     O audio sintetizado passa por `cortar_silencio_bordas` e as marcas recuam o
-    corte inicial: vale para TODAS as cenas, nao so a primeira.
+    corte inicial: vale para TODAS as cenas, nao so a primeira. Depois
+    `comprimir_pausas` encurta as pausas internas e as marcas sao remapeadas
+    para a linha nova; `contabilidade` recebe o total cortado.
     """
     if not dry_run:
         erro: object = "sem audio"
@@ -471,7 +618,15 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
                     if corte_ini or corte_fim:
                         dur = duracao_s(temporario)
                         sentencas = _deslocar_sentencas(sentencas, corte_ini, dur)
+                    removidos = comprimir_pausas(temporario)
+                    if removidos:
+                        dur = duracao_s(temporario)
+                        sentencas = _remapear_sentencas(sentencas, removidos, dur)
                     os.replace(temporario, destino)
+                    if contabilidade is not None and removidos:
+                        contabilidade["pausas_cortadas_s"] = (
+                            float(contabilidade.get("pausas_cortadas_s", 0.0))
+                            + sum(fim - ini for ini, fim in removidos))
                     return sentencas, dur
             except OrcamentoEsgotado:
                 raise
@@ -537,17 +692,21 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
                      ritmo: int = RITMO_PCT,
                      boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None,
                      estilos: list[str] | None = None
-                     ) -> tuple[str, list[dict], list[dict], list[float]]:
+                     ) -> tuple[str, list[dict], list[dict], list[float], float]:
+    conta: dict = {"pausas_cortadas_s": 0.0}
+
     def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
         ritmo_cena = _ritmo_de_estilo(estilo, ritmo) if estilo else ritmo
-        return _sintetizar_um(fala, dest, voz, dry_run, ritmo_cena, boundary)
+        return _sintetizar_um(fala, dest, voz, dry_run, ritmo_cena, boundary,
+                              contabilidade=conta)
 
     partes, marcas, sentencas, durs = _coletar(
         falas, pasta,
         lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.mp3"),
         _um)
-    return _concatenar(partes, pasta), marcas, sentencas, durs
+    return (_concatenar(partes, pasta), marcas, sentencas, durs,
+            round(float(conta["pausas_cortadas_s"]), 3))
 
 
 SILENCIO_INICIAL_DB = -50  # abaixo disso e silencio antes da 1a palavra
@@ -592,32 +751,45 @@ def narrar_cena(c: Cena, destino_mp3: str, max_tentativas: int = 3) -> list[dict
 
 
 def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
-                 primeira: bool = True) -> list[dict]:
-    """Sintetiza uma cena no Gemini, corta as bordas e alinha as palavras pelas
-    ilhas de fala medidas no audio final. `voz` (OIT-67) e a voz Gemini do
-    personagem; sem ela a chamada continua identica a de antes. `primeira`
-    liga o corte da borda inicial: so a fala que abre o episodio perde o
-    silencio da frente, as outras mantem a pausa entre cenas (OIT-69)."""
+                 primeira: bool = True, *,
+                 contabilidade: dict | None = None) -> list[dict]:
+    """Sintetiza uma cena no Gemini, corta as bordas, comprime as pausas
+    internas e so entao alinha as palavras pelas ilhas de fala medidas no audio
+    final. `voz` (OIT-67) e a voz Gemini do personagem; sem ela a chamada
+    continua identica a de antes. `primeira` liga o corte da borda inicial: so
+    a fala que abre o episodio perde o silencio da frente; as outras mantem no
+    maximo `PAUSA_ENTRE_CENAS_MAX_S` de respiro (OIT-69). `contabilidade`
+    recebe o total de pausas cortadas."""
     fala = str(_campo(c, "fala", "") or "")
     estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
     if voz:
         tts_gemini.sintetizar(fala, destino_mp3, estilo, voz=voz)
     else:
         tts_gemini.sintetizar(fala, destino_mp3, estilo)
-    cortar_silencio_bordas(destino_mp3, inicio=primeira)
+    cortar_silencio_bordas(
+        destino_mp3, inicio=primeira,
+        respiro_max_s=None if primeira else PAUSA_ENTRE_CENAS_MAX_S)
+    removidos = comprimir_pausas(destino_mp3)
     dur = duracao_s(destino_mp3)
-    return distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
-                                        caminho_audio=destino_mp3)
+    marcas = distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
+                                          caminho_audio=destino_mp3)
+    if contabilidade is not None and removidos:
+        contabilidade["pausas_cortadas_s"] = (
+            float(contabilidade.get("pausas_cortadas_s", 0.0))
+            + sum(fim - ini for ini, fim in removidos))
+    return marcas
 
 
 def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
                        vozes: list[str | None] | None = None
-                       ) -> tuple[str, list[dict], list[dict], list[float]]:
+                       ) -> tuple[str, list[dict], list[dict], list[float], float]:
     """Uma chamada por cena; erros de rede ganham no maximo RETRIES_CENA_MAX
     novas tentativas no episodio (teto P16). Erro persistente propaga e o
     episodio inteiro cai no fallback edge. `vozes` = `voz_personagem` por cena:
-    resolve para a voz Gemini do personagem (ou a padrao, quando ausente)."""
+    resolve para a voz Gemini do personagem (ou a padrao, quando ausente).
+    Devolve tambem o total de pausas internas cortadas."""
     retries = 0
+    conta: dict = {"pausas_cortadas_s": 0.0}
 
     def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
         nonlocal retries
@@ -625,7 +797,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         voz_cena = voz_de_personagem(vozes[i - 1]) if vozes and i - 1 < len(vozes) else None
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
         try:
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
+            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1,
+                                  contabilidade=conta)
         except OrcamentoEsgotado:
             raise
         except Exception as e:
@@ -635,7 +808,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
             print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
+            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1,
+                                  contabilidade=conta)
         if i == 1:
             cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
         dur = duracao_audio(dest)
@@ -645,7 +819,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
     partes, marcas, sentencas, durs = _coletar(
         falas, pasta,
         lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.wav"), _um)
-    return _concatenar(partes, pasta), marcas, sentencas, durs
+    return (_concatenar(partes, pasta), marcas, sentencas, durs,
+            round(float(conta["pausas_cortadas_s"]), 3))
 
 
 def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
@@ -656,9 +831,11 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
     o provedor escolhido narra todas as cenas, nunca mistura vozes."""
     if tts_gemini.disponivel():
         try:
-            audio, marcas, sentencas, durs = _sintetizar_gemini(falas, pasta, estilos, vozes)
-            return audio, marcas, sentencas, durs, {"provedor_tts": "gemini",
-                                                    "sinteses_tts": 1}
+            audio, marcas, sentencas, durs, cortadas = _sintetizar_gemini(
+                falas, pasta, estilos, vozes)
+            return audio, marcas, sentencas, durs, {
+                "provedor_tts": "gemini", "sinteses_tts": 1,
+                "pausas_cortadas_s": cortadas}
         except OrcamentoEsgotado:
             raise
         except Exception as e:
@@ -671,10 +848,12 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
         print(f"Aviso: GEMINI_API_KEY ausente; narracao EN no fallback edge ({voz_fallback})",
               flush=True)
         sinteses = 0
-    audio, marcas, sentencas, durs = _sintetizar_edge(
+    audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
         falas, pasta, voz_fallback, False, RITMO_PCT, boundary="WordBoundary",
         estilos=estilos)
-    return audio, marcas, sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": sinteses}
+    return audio, marcas, sentencas, durs, {
+        "provedor_tts": "edge", "sinteses_tts": sinteses,
+        "pausas_cortadas_s": cortadas}
 
 
 def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
@@ -685,17 +864,24 @@ def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
     """Sintetiza cada fala separada e concatena na fachada do perfil ativo.
     `vozes` = `voz_personagem` por cena (OIT-67): resolve para a voz Gemini do
     personagem com fallback para a narracao. Devolve tambem `info`: `provedor_tts`
-    (gemini/edge/dry) e `sinteses_tts` (sinteses completas do Gemini tentadas
-    neste chamado, para o teto P16)."""
+    (gemini/edge/dry), `sinteses_tts` (sinteses completas do Gemini tentadas
+    neste chamado, para o teto P16) e `pausas_cortadas_s` (total de pausa
+    interna removida do audio)."""
     ct = perfil_ativo()
     voz = voz or voz_padrao(ct)
     if dry_run:
-        audio, marcas, sentencas, durs = _sintetizar_edge(falas, pasta, voz, True, ritmo)
-        return audio, marcas, sentencas, durs, {"provedor_tts": "dry", "sinteses_tts": 0}
+        audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
+            falas, pasta, voz, True, ritmo)
+        return audio, marcas, sentencas, durs, {
+            "provedor_tts": "dry", "sinteses_tts": 0,
+            "pausas_cortadas_s": cortadas}
     if ct.tomadas:
         return _sintetizar_en(falas, pasta, voz, estilos, vozes)
-    audio, marcas, sentencas, durs = _sintetizar_edge(falas, pasta, voz, False, ritmo)
-    return audio, marcas, sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 0}
+    audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
+        falas, pasta, voz, False, ritmo)
+    return audio, marcas, sentencas, durs, {
+        "provedor_tts": "edge", "sinteses_tts": 0,
+        "pausas_cortadas_s": cortadas}
 
 
 def sintetizar(texto: str, destino: str, voz: str = VOZ_PADRAO,

@@ -57,10 +57,11 @@ def test_gemini_corta_o_silencio_so_da_fala_01(tmp_path, monkeypatch):
         _audio(dest, 0.4)
 
     monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
-    _, _, _, durs = tts._sintetizar_gemini(["One two.", "Three four."], str(tmp_path), None)
+    _, _, _, durs, _ = tts._sintetizar_gemini(["One two.", "Three four."], str(tmp_path), None)
     assert verificar._inicio_da_fala(str(tmp_path / "fala-01.wav")) <= 0.1
-    assert verificar._inicio_da_fala(str(tmp_path / "fala-02.wav")) > 0.3  # pausa entre cenas fica
-    assert durs[0] < durs[1] - 0.3
+    # a pausa entre cenas fica, mas limitada ao respiro maximo
+    assert 0.3 < verificar._inicio_da_fala(str(tmp_path / "fala-02.wav")) <= 0.36
+    assert durs[1] > durs[0]
 
 
 def test_verificar_primeira_fala(tmp_path):

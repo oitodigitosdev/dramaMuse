@@ -67,7 +67,7 @@ def test_prompt_de_imagem_mutado_invalida_o_recibo(monkeypatch):
 
 def test_duas_correcoes_no_maximo_e_sem_imagem(monkeypatch, tmp_path):
     from dramamuse import llm, minimax
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     pedidos = []
 
@@ -94,7 +94,7 @@ def test_duas_correcoes_no_maximo_e_sem_imagem(monkeypatch, tmp_path):
 @pytest.mark.parametrize("duracao", [55.0, 70.0, 104.467, 130.0])
 def test_voz_fora_da_meta_com_roteiro_aprovado_segue_para_imagens(monkeypatch, tmp_path, duracao):
     from dramamuse import llm, minimax, recuperacao, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     roteiro = _roteiro_en()

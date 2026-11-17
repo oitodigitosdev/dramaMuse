@@ -88,6 +88,7 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
     manifesto = pipeline.ler_manifesto(pasta)
     assert manifesto["perfil"] == "en_folclore"
+    assert manifesto["pausas_cortadas_s"] == 0.0  # dry-run nao toca no audio
     assert len(manifesto["duracoes_cenas"]) == len(cenas)
     _checar_tomadas(manifesto["tomadas"])
     pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
@@ -135,8 +136,7 @@ def test_dry_run_en_ponta_a_ponta(tmp_path, monkeypatch, temporada_en):
 
 def test_cli_en_real_chega_ao_llm_sem_o_guard_antigo(tmp_path, temporada_en):
     env = dict(os.environ, DRAMAMUSE_PERFIL='en_folclore', HOME=str(tmp_path))
-    for k in ('META_API_KEY', 'MUSE', 'COMMANDCODE_API_KEY', 'COMMAND_CODE_API_KEY',
-              'XAI_API_KEY', 'OPENCODE_GO_API_KEY', 'GEMINI_API_KEY', 'MINIMAX_API_KEY', 'RUNWARE_API_KEY'):
+    for k in ('META_API_KEY', 'MUSE', 'GEMINI_API_KEY', 'MINIMAX_API_KEY', 'RUNWARE_API_KEY'):
         env[k] = ''
     temas = tmp_path / "temas.txt"
     temas.write_text("the night bus on the river road\n", encoding="utf-8")
@@ -157,7 +157,7 @@ def _audio_falso(destino, dur=1.2):
 
 def _edge_falso(chamadas):
     """Sintese edge sem rede: escreve um tom real e devolve sentencas karaoke."""
-    def um_falso(texto, destino, voz, dry_run, ritmo=10, boundary=None):
+    def um_falso(texto, destino, voz, dry_run, ritmo=10, boundary=None, **kwargs):
         chamadas.append((voz, boundary))
         _audio_falso(destino, 1.0)
         return ([{"inicio": 0.0, "fim": 1.0,
@@ -181,7 +181,8 @@ def test_tts_en_gemini_grava_wav_por_cena_e_registra_provedor(monkeypatch, tmp_p
     audio, marcas, sentencas, durs, info = tts.sintetizar_cenas(
         falas, str(tmp_path), dry_run=False, estilos=estilos)
 
-    assert info == {"provedor_tts": "gemini", "sinteses_tts": 1}
+    assert info == {"provedor_tts": "gemini", "sinteses_tts": 1,
+                    "pausas_cortadas_s": 0.0}
     assert chamadas == [(falas[0], estilos[0]), (falas[1], estilos[1])]
     assert glob.glob(str(tmp_path / "fala-*.wav"))
     assert not glob.glob(str(tmp_path / "fala-*.mp3"))
@@ -211,7 +212,8 @@ def test_tts_en_erro_no_gemini_cai_edge_no_episodio_inteiro(monkeypatch, tmp_pat
     audio, marcas, sentencas, durs, info = tts.sintetizar_cenas(
         ["one two", "three four"], str(tmp_path), dry_run=False)
 
-    assert info == {"provedor_tts": "edge", "sinteses_tts": 1}
+    assert info == {"provedor_tts": "edge", "sinteses_tts": 1,
+                    "pausas_cortadas_s": 0.0}
     assert len(tentativas) == 3  # cena 1 ok; cena 2 falha + 1 retry
     assert edge == [(tts.VOZ_PADRAO_EN, "WordBoundary")] * 2
     assert not glob.glob(str(tmp_path / "fala-*.wav"))  # nada da voz Gemini fica
@@ -228,7 +230,8 @@ def test_tts_en_sem_chave_usa_edge_direto(monkeypatch, tmp_path):
 
     _, _, _, _, info = tts.sintetizar_cenas(["one"], str(tmp_path), dry_run=False)
 
-    assert info == {"provedor_tts": "edge", "sinteses_tts": 0}
+    assert info == {"provedor_tts": "edge", "sinteses_tts": 0,
+                    "pausas_cortadas_s": 0.0}
     assert gemini == []
 
 
@@ -314,7 +317,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
     from PIL import Image
     from dramamuse import llm, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
@@ -342,7 +345,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
     monkeypatch.setattr(render, "montar_tomadas",
-                        lambda pasta, tomadas, audio, ass, saida, bgm=None:
+                        lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None:
                         (open(saida, "wb").close(), saida)[1])
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
@@ -357,7 +360,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
 def test_en_duracao_de_55s_libera_imagens_sem_reescrever(monkeypatch, tmp_path, temporada_en):
     from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")  # classificador offline na fixture
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
@@ -387,7 +390,7 @@ def test_en_duracao_flexivel_nao_gasta_segundo_julgamento(monkeypatch, tmp_path,
     """Roteiro aprovado segue com uma sintese e sem novo julgamento por tempo."""
     from dramamuse import llm, minimax, recuperacao
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     notas = [(9.0, "ok"), (6.5, "fraco")]
@@ -418,7 +421,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
     from dramamuse import musica
-    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
@@ -433,10 +436,10 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
-    eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": []}
+    eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": [], "render": []}
 
     def llm_falso(base, model, chave, mensagens, **k):
         eventos["ordem"].append("llm")
@@ -474,11 +477,34 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     monkeypatch.setattr(minimax, "gerar_imagem", imagem)
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha)
-    monkeypatch.setattr(render, "montar_tomadas",
-                        lambda pasta, tomadas, audio, ass, saida, bgm=None:
-                        (open(saida, "wb").close(), saida)[1])
+    planejar = render.planejar_tomadas
+
+    def planejar_observando(*args, **kwargs):
+        eventos["render"].append(("planejar", kwargs.get("cena_virada")))
+        return planejar(*args, **kwargs)
+
+    def montar_observando(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+        eventos["render"].append(("montar", cena_virada))
+        with open(saida, "wb"):
+            pass
+        return saida
+
+    monkeypatch.setattr(render, "planejar_tomadas", planejar_observando)
+    monkeypatch.setattr(render, "montar_tomadas", montar_observando)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
     return eventos
+
+
+def test_render_recebe_a_cena_da_virada_do_roteiro(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
+    dados = json.loads(_roteiro_en_json(titulo="The Night Bus"))
+    dados["cena_virada"] = 3
+    eventos = _gastos_abertura(monkeypatch, [json.dumps(dados)],
+                               trilha=trilha_com_credito)
+
+    pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+
+    assert eventos["render"] == [("planejar", 3), ("montar", 3)]
 
 
 def test_abertura_reescreve_antes_do_jev_e_do_tts(

@@ -78,7 +78,7 @@ def test_cli_verificar_reprovado_grava_alerta_na_pasta(tmp_path, monkeypatch):
 
 
 def test_contrato_grava_alerta_quando_env_aponta_o_diretorio(tmp_path, monkeypatch):
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("META_API_KEY", SEGREDO)
     monkeypatch.setenv("DRAMAMUSE_ALERTA", str(tmp_path))
 
@@ -101,7 +101,7 @@ def test_contrato_grava_alerta_quando_env_aponta_o_diretorio(tmp_path, monkeypat
 
 
 def test_contrato_sem_env_nao_suja_o_cwd(tmp_path, monkeypatch):
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.delenv("DRAMAMUSE_ALERTA", raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(llm, "_chamar_llm",

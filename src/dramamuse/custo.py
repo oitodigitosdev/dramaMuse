@@ -50,8 +50,7 @@ def preflight(dry_run: bool = False, cache_roteiro: bool = False, cache_julgamen
     ausentes = [nome for nome in necessarios
                 if not sem_bearer(os.getenv(nome, ""))]
     if not cache_roteiro and not tem_chave_roteiro():
-        # qualquer um dos dois providers do roteiro basta (OpenCode Go ou Command Code)
-        ausentes += ["COMMANDCODE_API_KEY", "OPENCODE_GO_API_KEY"]
+        ausentes += ["GEMINI_API_KEY", "credencial openai-codex do Hermes"]
     if ausentes:
         raise RuntimeError("Preflight: " + ", ".join(nome + " ausente" for nome in ausentes))
 

@@ -48,7 +48,7 @@ def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
             f.write(b"\x89PNG\r\n\x1a\n")
         return "minimax"
 
-    def render_conta(imagens, audio, ass, destino, durs=None, bgm=None):
+    def render_conta(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
         efeitos["render"] += 1
         with open(destino, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")

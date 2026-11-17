@@ -1,13 +1,14 @@
-"""Roteiro e cenas via Gemini, xAI, Command Code e OpenCode Go.
+"""Roteiro e cenas via Gemini Hydrogen, com fallback GPT-6.2-Sol no Codex.
 
-A cadeia começa com Hydrogen e segue por Grok, Kimi, GLM e DeepSeek, incluindo os provedores com
-credencial. Cada modelo tem seu effort padrao; DRAMAMUSE_LLM_EFFORT sobrescreve
-esse valor em toda a cadeia. DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona
-uma configuracao unica, com credencial escolhida pela URL do provider.
+A cadeia comeca com Hydrogen (Gemini, effort high) e cai no GPT-6.2-Sol (backend
+Codex do ChatGPT, effort medium) pelo token OAuth que o Hermes mantem em
+~/.hermes/auth.json. O token nao e renovado aqui: expirado, o elo falha com erro
+claro e o Hermes e quem renova. DRAMAMUSE_LLM_EFFORT sobrescreve o effort padrao
+em toda a cadeia; DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona uma
+configuracao unica, com credencial escolhida pela URL do provider.
 
 Erros 401/402 e 400/403 de credito ou plano passam ao proximo modelo. Timeout,
-429 e 5xx esgotam tres tentativas antes do fallback. O OpenCode Go recebe o header
-x-opencode-session; a xAI recebe x-grok-conv-id na mesma sessao das reescritas.
+429 e 5xx esgotam tres tentativas antes do fallback.
 
 Prompts e roteiros deterministas de dry-run ficam em llm_prompt.py. A validacao
 do contrato usa o perfil ativo; sem dry-run, a falta de credenciais aborta.
@@ -16,19 +17,15 @@ from __future__ import annotations
 
 import base64
 import binascii
-import fcntl
 import json
 import os
 import re
 import sys
-import tempfile
 import time
-import uuid
 from pathlib import Path
 from typing import Callable, NamedTuple
 from urllib.parse import urlsplit
 
-import httpx
 import requests
 
 from .contrato import perfil_ativo
@@ -61,45 +58,29 @@ from .llm_prompt import (
 
 EFFORTS_VALIDOS = ("off", "low", "high", "max")
 PADRAO_EFFORT = "high"
-PROVEDOR_XAI = "xai"
 PROVEDOR_GEMINI = "gemini"
+PROVEDOR_CODEX = "openai-codex"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_MODEL = "gemini-4-hydrogen"
-XAI_BASE = "https://api.x.ai/v1"
-XAI_MODEL = "grok-4.7"
-XAI_FALLBACK_MODEL = "grok-4.6"
-XAI_OAUTH_TOKEN_URL = "https://auth.x.ai/oauth2/token"
-XAI_OAUTH_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
+CODEX_BASE = "https://chatgpt.com/backend-api/codex"
+CODEX_MODEL = "gpt-6.2-sol"
+CODEX_EFFORT = "medium"
 HERMES_AUTH_PATH = Path.home() / ".hermes" / "auth.json"
 PADRAO_BASE = GEMINI_BASE
 PADRAO_MODEL = GEMINI_MODEL
-COMMANDCODE_BASE = "https://api.commandcode.ai/provider/v1"
-COMMANDCODE_FAST_MODEL = "deepseek/deepseek-v4.1-flash"
-OC_GO_BASE = "https://opencode.ai/inference/go/openai/v1"
-OC_GO_MODEL = "kimi-k3.1-pro"
-OC_GO_FALLBACK_MODEL = "glm-5.3"
-OC_GO_FAST_MODEL = "deepseek-v4.1-flash"
-PROVEDOR_OC_GO = "opencode-go"
-PROVEDOR_COMMANDCODE = "commandcode"
 PROVEDOR_OVERRIDE = "override"
 CADEIA_ASSINATURAS = (
     (PROVEDOR_GEMINI, GEMINI_BASE, GEMINI_MODEL, "high"),
-    (PROVEDOR_XAI, XAI_BASE, XAI_MODEL, "high"),
-    (PROVEDOR_XAI, XAI_BASE, XAI_FALLBACK_MODEL, "high"),
-    (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_MODEL, "high"),
-    (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, "moonshotai/Kimi-K3.1-Pro", "high"),
-    (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_FALLBACK_MODEL, "high"),
-    (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, "zai-org/GLM-5.3", "high"),
-    (PROVEDOR_OC_GO, OC_GO_BASE, OC_GO_FAST_MODEL, "max"),
-    (PROVEDOR_COMMANDCODE, COMMANDCODE_BASE, COMMANDCODE_FAST_MODEL, "max"),
+    (PROVEDOR_CODEX, CODEX_BASE, CODEX_MODEL, CODEX_EFFORT),
 )
 USER_AGENT_LLM = "dramamuse/1.0"
 # Corpo de 400/403 que indica credito/billing/plano: troca de provider sem retentar.
 MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
                       "payment", "quota", "model_not_in_plan")
-SEM_CHAVE = ("GEMINI_API_KEY, XAI_API_KEY, OPENCODE_GO_API_KEY e COMMANDCODE_API_KEY ausentes: sem --dry-run o roteiro "
-             "exige a credencial de um provider (env GEMINI_API_KEY, XAI_API_KEY, OPENCODE_GO_API_KEY, "
-             "COMMANDCODE_API_KEY ou COMMAND_CODE_API_KEY, ou ~/.hermes/auth.json ou ~/.commandcode/auth.json)")
+SEM_CHAVE = ("GEMINI_API_KEY ausente e sem credencial openai-codex no pool do Hermes "
+             "(~/.hermes/auth.json): sem --dry-run o roteiro exige GEMINI_API_KEY "
+             "ou o token do Codex conectado ao Hermes")
+TOKEN_CODEX_EXPIRADO = "token do Codex expirado; o Hermes renova"
 MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
 TIMEOUT_LLM_S = 600
 # Retentativa HTTP so de falha transitoria; nao consome reescrita de qualidade.
@@ -120,6 +101,10 @@ class TransitorioEsgotado(RuntimeError):
     """As tentativas HTTP transitorias acabaram: o roteiro nao foi escrito."""
 
 
+class TokenCodexExpirado(RuntimeError):
+    """Token do pool openai-codex vencido ou recusado; o Hermes e quem renova."""
+
+
 def _status_http(erro: BaseException) -> int | None:
     resposta = getattr(erro, "response", None)
     status = getattr(resposta, "status_code", None)
@@ -136,8 +121,7 @@ def _transitorio(erro: BaseException) -> bool:
     return False
 
 
-def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict],
-                      sessao: str | None = None) -> str:
+def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
     """`_chamar_llm` ate 3 vezes, so em falha transitoria, com backoff 1s/2s."""
     from .custo import OrcamentoEsgotado
     from .utils import redigir
@@ -146,7 +130,7 @@ def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict],
         try:
             return _chamar_llm(cfg.base, cfg.model, cfg.chave, mensagens,
                                effort=cfg.effort, max_tokens=cfg.max_tokens,
-                               sessao=sessao)
+                               provedor=cfg.nome)
         except OrcamentoEsgotado:
             raise
         except Exception as erro:
@@ -184,9 +168,11 @@ def _eh_erro_billing(erro: BaseException) -> bool:
 def _fallback_imediato(erro: BaseException) -> bool:
     """401/402 e 400/403 de credito/billing trocam de provider na hora, sem retentar.
 
-    400 que nao e billing (ex.: MissingSessionID do OpenCode Go) e bug nosso: estoura.
-    403 sem marcador (ex.: modelo fora do plano sem detalhe no corpo) tambem estoura.
+    400 que nao e billing e bug nosso: estoura. 403 sem marcador (ex.: modelo fora
+    do plano sem detalhe no corpo) tambem estoura.
     """
+    if isinstance(erro, TokenCodexExpirado):
+        return True
     status = _status_http(erro)
     if status in (401, 402):
         return True
@@ -198,12 +184,8 @@ def _fallback_imediato(erro: BaseException) -> bool:
     return any(marcador in corpo for marcador in MARCADORES_BILLING)
 
 
-def completar(mensagens: list[dict], *, sessao: str | None = None) -> str:
-    """Pede o roteiro na cadeia de providers e devolve o content do primeiro que responder.
-
-    `sessao` e o id estavel (uuid) da execucao: vai no header x-opencode-session do
-    OpenCode Go e se repete nas reescritas. Sem `sessao`, cada chamada tem o seu.
-    """
+def completar(mensagens: list[dict]) -> str:
+    """Pede o roteiro na cadeia de providers e devolve o texto do primeiro que responder."""
     from .utils import redigir
 
     cadeia = _cadeia_llm()
@@ -218,11 +200,10 @@ def completar(mensagens: list[dict], *, sessao: str | None = None) -> str:
         else:
             quentes.append(cfg)
     cadeia = quentes + frios
-    sessao = sessao or str(uuid.uuid4())
     for indice, cfg in enumerate(cadeia):
         proximo = cadeia[indice + 1] if indice + 1 < len(cadeia) else None
         try:
-            texto = _chamar_com_retry(cfg, mensagens, sessao=sessao)
+            texto = _chamar_com_retry(cfg, mensagens)
         except TransitorioEsgotado:
             if proximo is None:
                 raise
@@ -453,7 +434,6 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     cfg = _config_llm()
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
-    sessao = str(uuid.uuid4())  # id estavel da execucao: vale nas reescritas
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
         from .llm_prompt import SYSTEM_SERIADO
         sistema, usuario = (SYSTEM_SERIADO if continuidade else SYSTEM_EN), _prompt_usuario_en(
@@ -472,7 +452,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     def _pedir(mensagens: list[dict]) -> str:
         """Chamada na cadeia de providers (retry transitorio); falha vira alerta local."""
         try:
-            return completar(mensagens, sessao=sessao)
+            return completar(mensagens)
         except TransitorioEsgotado as erro:
             _registrar_alerta(_id_episodio(tema), "transiente_esgotado", str(erro))
             raise
@@ -527,7 +507,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         mensagens = mensagens + [{"role": "assistant", "content": texto},
                                  {"role": "user", "content": pedido}]
         texto = _pedir(mensagens)
-    raise RuntimeError(f"DeepSeek falhou 3x: {ultimo_erro}")
+    raise RuntimeError(f"LLM falhou 3x: {ultimo_erro}")
 
 
 class ConfigLLM(NamedTuple):
@@ -539,128 +519,79 @@ class ConfigLLM(NamedTuple):
     nome: str  # nome do provider, so para log
 
 
-def _jwt_expira_em_breve(token: str, margem_s: int = 120) -> bool:
-    """Inspeciona somente exp; nao autentica nem valida a assinatura do JWT."""
+def _payload_jwt(token: str) -> dict | None:
+    """Payload do JWT sem validar a assinatura; None quando o formato nao ajuda."""
     partes = token.split(".")
     if len(partes) != 3:
-        return False
+        return None
     try:
         payload = json.loads(base64.urlsafe_b64decode(
             partes[1] + "=" * (-len(partes[1]) % 4)))
-        exp = payload.get("exp") if isinstance(payload, dict) else None
-        return isinstance(exp, (int, float)) and exp <= time.time() + margem_s
     except (ValueError, binascii.Error, UnicodeError):
-        return False
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
-def _chave_xai_do_arquivo(caminho: Path = HERMES_AUTH_PATH) -> str:
-    """Le o OAuth do Hermes e renova sob lock, sem registrar credenciais."""
-    access_token = ""
+def _jwt_expira_em_breve(token: str, margem_s: int = 120) -> bool:
+    """Inspeciona somente exp; nao autentica nem valida a assinatura do JWT."""
+    payload = _payload_jwt(token)
+    exp = payload.get("exp") if payload else None
+    return isinstance(exp, (int, float)) and exp <= time.time() + margem_s
 
-    def ler() -> tuple[dict, dict, dict]:
+
+def _conta_codex(token: str) -> str:
+    """chatgpt_account_id do payload; o Codex recusa o request sem esse id."""
+    payload = _payload_jwt(token) or {}
+    auth = payload.get("https://api.openai.com/auth")
+    conta = auth.get("chatgpt_account_id") if isinstance(auth, dict) else None
+    return conta if isinstance(conta, str) else ""
+
+
+def _credencial_codex(caminho: Path | None = None) -> tuple[str, str] | None:
+    """(access_token, base_url) do primeiro item do pool openai-codex do Hermes.
+
+    Le apenas; nao renova o token, porque o refresh rotaciona e derrubaria o
+    Hermes e o Codex CLI que compartilham esse arquivo.
+    """
+    caminho = Path(caminho) if caminho is not None else HERMES_AUTH_PATH
+    try:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
-        state = dados["providers"]["xai-oauth"]
-        tokens = state["tokens"]
-        if not isinstance(state, dict) or not isinstance(tokens, dict):
-            raise ValueError("OAuth sem tokens")
-        return dados, state, tokens
-
-    try:
-        dados, state, tokens = ler()
-        access_token = tokens.get("access_token") or ""
-        if not isinstance(access_token, str):
-            return ""
-        if not _jwt_expira_em_breve(access_token) or not tokens.get("refresh_token"):
-            return access_token
-        with caminho.with_suffix(".lock").open("a", encoding="utf-8") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            dados, state, tokens = ler()
-            access_token = tokens.get("access_token") or ""
-            if not isinstance(access_token, str):
-                return ""
-            refresh_token = tokens.get("refresh_token")
-            if not _jwt_expira_em_breve(access_token) or not refresh_token:
-                return access_token
-            resposta = httpx.post(XAI_OAUTH_TOKEN_URL, data={
-                "grant_type": "refresh_token", "client_id": XAI_OAUTH_CLIENT_ID,
-                "refresh_token": refresh_token}, timeout=15)
-            if resposta.status_code != 200:
-                return access_token
-            renovado = resposta.json()
-            novo_access = renovado.get("access_token")
-            if not isinstance(novo_access, str) or not novo_access:
-                return access_token
-            tokens["access_token"] = novo_access
-            if renovado.get("refresh_token"):
-                tokens["refresh_token"] = renovado["refresh_token"]
-            state["last_refresh"] = time.time()
-            pool = dados.get("credential_pool") or {}
-            pool = pool.get("xai-oauth", []) if isinstance(pool, dict) else []
-            entradas = pool.values() if isinstance(pool, dict) else pool or []
-            for entrada in entradas:
-                if isinstance(entrada, dict) and entrada.get("refresh_token") == refresh_token:
-                    entrada["access_token"] = novo_access
-                    entrada["refresh_token"] = tokens["refresh_token"]
-            # mkstemp cria com 0600; replace publica o JSON completo no mesmo filesystem.
-            fd, temporario = tempfile.mkstemp(dir=caminho.parent, prefix=".xai-auth-")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
-                    os.fchmod(arquivo.fileno(), 0o600)
-                    json.dump(dados, arquivo, ensure_ascii=False, indent=2)
-                    arquivo.write("\n")
-                    arquivo.flush()
-                    os.fsync(arquivo.fileno())
-                os.replace(temporario, caminho)
-            finally:
-                Path(temporario).unlink(missing_ok=True)
-            return novo_access
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, httpx.HTTPError):
-        return access_token
-
-
-def _chave_xai() -> str:
-    """Env tem prioridade sobre o OAuth da assinatura conectada ao Hermes."""
-    return os.environ.get("XAI_API_KEY", "").strip() or _chave_xai_do_arquivo()
-
-
-def _chave_do_arquivo() -> str:
-    """apiKey de ~/.commandcode/auth.json (login do provider), quando existir."""
-    try:
-        dados = json.loads(
-            (Path.home() / ".commandcode" / "auth.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ""
-    if not isinstance(dados, dict):
-        return ""
-    return str(dados.get("apiKey") or "")
-
-
-def _chave_llm() -> str:
-    """Chave do Command Code (env ou auth.json). Nao mistura a do OpenCode Go."""
-    from .utils import sem_bearer
-
-    return sem_bearer(os.getenv("COMMANDCODE_API_KEY", "")
-                      or os.getenv("COMMAND_CODE_API_KEY", "")
-                      or _chave_do_arquivo())
-
-
-def _chave_opencode_go() -> str:
-    """Chave do OpenCode Go (OPENCODE_GO_API_KEY), sem o prefixo Bearer."""
-    from .utils import sem_bearer
-
-    return sem_bearer(os.getenv("OPENCODE_GO_API_KEY", ""))
+        return None
+    pool = dados.get("credential_pool") if isinstance(dados, dict) else None
+    entradas = pool.get(PROVEDOR_CODEX) if isinstance(pool, dict) else None
+    if isinstance(entradas, dict):
+        entradas = list(entradas.values())
+    if not isinstance(entradas, list):
+        return None
+    for entrada in entradas:
+        if not isinstance(entrada, dict):
+            continue
+        token = entrada.get("access_token")
+        if not isinstance(token, str) or not token.strip():
+            continue
+        base = entrada.get("base_url")
+        base = base.strip() if isinstance(base, str) and base.strip() else CODEX_BASE
+        return token.strip(), base.rstrip("/")
+    return None
 
 
 def tem_chave_roteiro() -> bool:
     """Existe credencial de algum provider do roteiro?"""
     from .tts_gemini import chave as chave_gemini
 
-    return bool(chave_gemini() or _chave_xai() or _chave_opencode_go() or _chave_llm())
+    return bool(chave_gemini() or _credencial_codex())
 
 
 def _eh_gemini(base: str) -> bool:
     url = urlsplit(base)
     return url.scheme == "https" and url.hostname == "generativelanguage.googleapis.com"
+
+
+def _eh_codex(base: str) -> bool:
+    url = urlsplit(base)
+    return (url.scheme == "https" and url.hostname == "chatgpt.com"
+            and url.path.rstrip("/").endswith("/codex"))
 
 
 def _effort_e_tokens() -> tuple[str, int]:
@@ -683,26 +614,19 @@ def _cadeia_llm() -> list[ConfigLLM]:
     effort_env = os.getenv("DRAMAMUSE_LLM_EFFORT")
     base_env = os.getenv("DRAMAMUSE_LLM_BASE")
     model_env = os.getenv("DRAMAMUSE_LLM_MODEL")
-    chave_xai = _chave_xai()
     chave_google = chave_gemini()
-    chave_oc, chave_cc = _chave_opencode_go(), _chave_llm()
+    credencial_codex = _credencial_codex()
+    token_codex, base_codex = credencial_codex or ("", CODEX_BASE)
     if base_env is not None or model_env is not None:
         base = (base_env or PADRAO_BASE).rstrip("/")
-        if _eh_gemini(base):
-            chave = chave_google
-        elif "api.x.ai" in base:
-            chave = chave_xai
-        elif "opencode.ai" in base:
-            chave = chave_oc
-        else:
-            chave = chave_cc or chave_xai or chave_oc
+        chave = (chave_google if _eh_gemini(base)
+                 else token_codex if _eh_codex(base) else "")
         return [ConfigLLM(base=base,
                           model=model_env or PADRAO_MODEL, chave=chave,
                           effort=effort, max_tokens=max_tokens, nome=PROVEDOR_OVERRIDE)]
-    chaves = {PROVEDOR_GEMINI: chave_google,
-              PROVEDOR_XAI: chave_xai, PROVEDOR_COMMANDCODE: chave_cc,
-              PROVEDOR_OC_GO: chave_oc}
-    return [ConfigLLM(base=base, model=model, chave=chaves[nome],
+    chaves = {PROVEDOR_GEMINI: chave_google, PROVEDOR_CODEX: token_codex}
+    bases = {PROVEDOR_CODEX: base_codex}
+    return [ConfigLLM(base=bases.get(nome, base), model=model, chave=chaves[nome],
                       effort=effort_env or padrao, max_tokens=max_tokens, nome=nome)
             for nome, base, model, padrao in CADEIA_ASSINATURAS if chaves[nome]]
 
@@ -754,27 +678,128 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
     return texto
 
 
+def _texto_sse_codex(resposta) -> str:
+    """Texto de `response.completed` no SSE; deltas parciais nao viram roteiro."""
+    from .utils import iterar_http
+
+    evento, buffer, texto = "", "", ""
+
+    def consumir(linha: str) -> None:
+        nonlocal evento, texto
+        linha = linha.rstrip("\r")
+        if linha.startswith("event:"):
+            evento = linha[len("event:"):].strip()
+            return
+        if not linha.startswith("data:"):
+            return
+        try:
+            dado = json.loads(linha[len("data:"):].strip())
+        except ValueError:
+            return
+        if not isinstance(dado, dict):
+            return
+        if evento != "response.completed" and dado.get("type") != "response.completed":
+            return
+        final = dado.get("response")
+        if not isinstance(final, dict):
+            return
+        partes = []
+        for item in final.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            for conteudo in item.get("content") or []:
+                if (isinstance(conteudo, dict)
+                        and conteudo.get("type") == "output_text"
+                        and isinstance(conteudo.get("text"), str)):
+                    partes.append(conteudo["text"])
+        if partes:
+            texto = "".join(partes)
+
+    for bloco in iterar_http(resposta):
+        buffer += bloco.decode("utf-8", errors="replace")
+        while "\n" in buffer:
+            linha, buffer = buffer.split("\n", 1)
+            consumir(linha)
+    if buffer:
+        consumir(buffer)
+    return texto
+
+
+def _chamar_codex(base: str, model: str, chave: str, mensagens: list[dict],
+                  effort: str) -> str:
+    """Backend Codex do ChatGPT: SSE em /responses, sem renovar o token OAuth."""
+    from .utils import executar_http, verificar_http
+
+    if _jwt_expira_em_breve(chave, margem_s=0):
+        raise TokenCodexExpirado(TOKEN_CODEX_EXPIRADO)
+    conta = _conta_codex(chave)
+    if not conta:
+        raise RuntimeError("credencial do Codex sem chatgpt_account_id no token")
+    sistema = "\n\n".join(str(m.get("content") or "") for m in mensagens
+                          if m.get("role") == "system")
+    entrada = []
+    for mensagem in mensagens:
+        papel = mensagem.get("role")
+        if papel == "system":
+            continue
+        assistente = papel == "assistant"
+        entrada.append({
+            "role": "assistant" if assistente else "user",
+            "content": [{"type": "output_text" if assistente else "input_text",
+                         "text": str(mensagem.get("content") or "")}],
+        })
+    corpo = {
+        "model": model,
+        "instructions": sistema,
+        "input": entrada,
+        "reasoning": {"effort": effort},
+        "stream": True,
+        "store": False,
+    }
+    headers = {
+        "Authorization": f"Bearer {chave}",
+        "Content-Type": "application/json",
+        "chatgpt-account-id": conta,
+        "OpenAI-Beta": "responses=experimental",
+        "originator": "codex_cli_rs",
+        "Accept": "text/event-stream",
+    }
+    try:
+        resposta = executar_http(
+            requests.post, f"{base.rstrip('/')}/responses",
+            headers=headers, json=corpo, timeout=TIMEOUT_LLM_S,
+            stream=True, _servico="llm")
+        verificar_http(resposta)
+    except Exception as erro:
+        if _status_http(erro) == 401:
+            raise TokenCodexExpirado(TOKEN_CODEX_EXPIRADO) from erro
+        raise
+    try:
+        texto = _texto_sse_codex(resposta)
+    finally:
+        resposta.close()
+    if not texto.strip():
+        raise RuntimeError("Codex sem conteudo (response.completed sem output_text)")
+    return texto
+
+
 def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
                 effort: str = PADRAO_EFFORT,
                 max_tokens: int = MAX_TOKENS_LLM_PADRAO,
-                sessao: str | None = None) -> str:
+                provedor: str = "") -> str:
     from .utils import executar_http, verificar_http
+    if provedor == PROVEDOR_CODEX or _eh_codex(base):
+        return _chamar_codex(base, model, chave, mensagens, effort)
     if _eh_gemini(base) and not urlsplit(base).path.rstrip("/").endswith("/openai"):
         return _chamar_gemini(base, model, chave, mensagens, effort, max_tokens)
     headers = {"Authorization": f"Bearer {chave}", "User-Agent": USER_AGENT_LLM}
-    if "api.x.ai" in base and sessao:
-        headers["x-grok-conv-id"] = sessao
-    if "opencode.ai" in base:
-        # O gateway do OpenCode Go recusa a chamada sem sessao (400 MissingSessionID);
-        # chamadas avulsas (sem `sessao`) ganham um uuid proprio.
-        headers["x-opencode-session"] = sessao or str(uuid.uuid4())
     r = executar_http(requests.post,
         f"{base}/chat/completions",
         headers=headers,
         json={
             "model": model,
             "messages": mensagens,
-            # DeepSeek V4.1: sem temperature; o effort gasta tokens de raciocinio
+            # Sem temperature: o effort gasta tokens de raciocinio
             "max_completion_tokens": max_tokens,
             "reasoning_effort": effort,
         },
@@ -786,7 +811,7 @@ def _chamar_llm(base: str, model: str, chave: str, mensagens: list[dict],
     texto = escolha["message"].get("content")  # so content: reasoning_content nao vale
     if not texto:
         raise RuntimeError(
-            f"DeepSeek sem conteudo (finish={escolha.get('finish_reason')}, "
+            f"LLM sem conteudo (finish={escolha.get('finish_reason')}, "
             f"usage={corpo.get('usage')})"
         )
     return texto
