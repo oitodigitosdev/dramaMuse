@@ -65,7 +65,6 @@ def sem_avisar_de_verdade(monkeypatch, tmp_path):
     monkeypatch.delenv(aviso.VARIAVEL_CANAL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL_HORA, raising=False)
-    monkeypatch.delenv(auto_agendar.VARIAVEL_SEM_TRAVA_JUIZES, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -242,7 +241,8 @@ def test_verificacao_reprovada_nao_agenda_e_avisa(tmp_path, buffer, monkeypatch)
 def test_env_antiga_nao_permite_agendar_reprovado(tmp_path, buffer, monkeypatch):
     out = tmp_path / "out"
     pasta = episodio(out, "s01e21-gerado")
-    monkeypatch.setenv(auto_agendar.VARIAVEL_SEM_TRAVA_JUIZES, "1")
+    variavel_antiga = "DRAMAMUSE_SEM_TRAVA_JUIZES"
+    monkeypatch.setenv(variavel_antiga, "1")
     monkeypatch.setattr(auto_agendar, "_verificar_episodio",
                         lambda _: {"ok": False, "motivos": ["sem juizes"]})
     with pytest.raises(auto_agendar.RecusaAgenda, match="sem juizes"):

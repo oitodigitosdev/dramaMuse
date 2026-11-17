@@ -42,7 +42,6 @@ from . import auto_proximo, aviso, congelados, custo, publicar
 
 VARIAVEL = "DRAMAMUSE_AUTO_AGENDAR"
 VARIAVEL_HORA = "DRAMAMUSE_AUTO_AGENDAR_HORA"
-VARIAVEL_SEM_TRAVA_JUIZES = "DRAMAMUSE_SEM_TRAVA_JUIZES"
 HORA_PADRAO = 21  # slot do canal EN (21:00 BRT), o mesmo horario do cron
 LIGADOS = ("1", "true", "sim", "yes", "on")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
