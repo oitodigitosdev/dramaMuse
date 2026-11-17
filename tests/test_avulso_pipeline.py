@@ -230,7 +230,9 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
     def gerar(prompt, destino, **kw):
         chamadas.append((os.path.basename(destino), kw['custo']['real_usd']))
         if os.path.basename(destino) == 'imagem-16.png' and primeira[0]:
-            raise RuntimeError('falha simulada')
+            # Permanente simula a execucao interrompida que exige retomada em
+            # outro job, sem a retentativa interna que a falha passageira teria.
+            raise recuperacao.Permanente('falha simulada')
         Image.new('RGB', (2, 2)).save(destino)
         kw['custo']['real_usd'] += 0.001
         return 'runware'
@@ -239,7 +241,7 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
                'cenas': [{'fala': ' '.join(['word'] * 35),
                           'imagens': [{'descricao': f'cena {i} imagem {j}'} for j in range(2)]}
                          for i in range(8)]}
-    with pytest.raises(RuntimeError, match='falha simulada'):
+    with pytest.raises(recuperacao.Permanente, match='falha simulada'):
         pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
     chamadas.clear()
     if alteracao == 'corrompida':

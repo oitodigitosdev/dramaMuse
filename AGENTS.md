@@ -135,6 +135,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Prod = commit da main (release nova, sem cópia por cima de HEAD velho) | `scripts/deploy.sh` (clone limpo da main, symlink de release, recusa checkout sujo) + `tests/test_deploy.py` na CI |
 | Suíte do deploy roda fora dos caminhos protegidos, sem relaxar o harness | `scripts/deploy.sh` clona o mesmo HEAD em `/tmp`, instala venv isolada, testa sem rede e limpa em falha; `test_healthcheck_valida_clone_temporario_sem_relaxar_guarda` |
 | Tarefa interrompida: antes de continuar, confira branch, PR, prod e saídas | revisão (sem automação); `recuperacao.json` por etapa no pipeline |
+| Falha passageira de etapa retenta no mesmo job até o teto (`recuperacao.TETO`); etapa esgotada para e diz como destravar, sem repetir gasto | `recuperacao.executar` + `tests/test_recuperacao.py` na CI |
 | `manifesto.json` só muda por `dramamuse.manifesto` (`criar` no render, `atualizar` depois) | `tests/test_regras_repo.py::test_so_o_modulo_manifesto_grava_manifesto_json` na CI (OIT-37) |
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
 | Juízes visuais e pesquisa de títulos ficam fora do caminho diário; análise separada não altera o episódio | Pipeline e wrapper versionado não chamam `juiz_visual`, `gate_capa` ou `busca_titulos`; testes dessas ferramentas preservam seu uso separado |

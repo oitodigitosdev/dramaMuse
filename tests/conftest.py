@@ -144,6 +144,14 @@ def sem_runware_por_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def sem_espera_real_entre_retentativas(monkeypatch):
+    """No job a retentativa espera ESPERA_S; na suíte, o teste que precisa
+    medir a espera troca `_dormir` de novo no próprio corpo."""
+    from dramamuse import recuperacao
+    monkeypatch.setattr(recuperacao, "_dormir", lambda _segundos: None)
+
+
+@pytest.fixture(autouse=True)
 def sem_provedores_frios_entre_testes():
     from dramamuse import llm
 

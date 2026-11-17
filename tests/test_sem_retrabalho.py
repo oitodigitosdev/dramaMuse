@@ -181,7 +181,9 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
     monkeypatch.setattr(pipeline, "_etapa_tts", narrar)
     conta = {"real_usd": 0.0, "teto_usd": 0.05, "imagens": {}}
     chamadas = []
-    erro = minimax.RunwareOcupada("concurrentRequestLimitExceeded")
+    # Falha passageira agora retenta dentro do mesmo job; Permanente simula a
+    # execucao interrompida que exige retomada em outro job.
+    erro = recuperacao.Permanente("concurrentRequestLimitExceeded")
     falhar = falha_na is not None
 
     def gerar(prompt, destino, **kwargs):
@@ -196,8 +198,8 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
 
     monkeypatch.setattr(minimax, "gerar_imagem", gerar)
 
-    class ImagensConcluidas(Exception):
-        pass
+    class ImagensConcluidas(recuperacao.Permanente):
+        """Sentinela nao retentavel: o render nao roda neste teste de retomada."""
 
     def renderizar(*a, **k):
         raise ImagensConcluidas
@@ -209,7 +211,7 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
                                 roteiro_avulso=dados, custo_runware=conta)
 
     if falha_na is not None:
-        with pytest.raises(minimax.RunwareOcupada) as recebido:
+        with pytest.raises(recuperacao.Permanente) as recebido:
             executar()
         assert recebido.value is erro
         assert len(chamadas) == falha_na
