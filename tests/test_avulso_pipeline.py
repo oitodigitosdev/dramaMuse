@@ -70,7 +70,6 @@ def test_contrato_avulso_usa_a_faixa_do_perfil(monkeypatch):
 
 
 def test_runware_avulso_envia_configuracao_sem_referencia_da_serie(tmp_path, monkeypatch):
-    import base64
     from pathlib import Path
     from dramamuse import minimax
 
@@ -100,7 +99,6 @@ def test_runware_avulso_envia_configuracao_sem_referencia_da_serie(tmp_path, mon
     for item in chamadas:
         assert (item['model'], item['width'], item['height']) == ('runware:400@2', 768, 1344)
     assert [p['seed'] for p in chamadas] == [4242, 4243, 4244]
-    esperado = 'data:image/jpeg;base64,' + base64.b64encode(imagem).decode('ascii')
     assert 'inputs' not in chamadas[0]
     assert 'inputs' not in chamadas[1]
     assert 'inputs' not in chamadas[2]

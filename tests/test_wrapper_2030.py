@@ -1,7 +1,6 @@
 """Contrato do wrapper vivo, com temporada e comandos isolados em tmp_path."""
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
