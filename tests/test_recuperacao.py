@@ -112,6 +112,9 @@ def test_esgotamento_deixa_estado_explicito_sem_publicar(geracao, monkeypatch):
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("minimax 502")))
     with pytest.raises(RuntimeError, match="minimax 502"):
         pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    for _ in range(recuperacao.TETO["imagens"] - 2):
+        with pytest.raises(RuntimeError, match="minimax 502"):
+            pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     with pytest.raises(recuperacao.Esgotada, match="recuperacao esgotada na etapa imagens"):
         pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     pasta = geracao / "o-quarto-7-estava-ocupado"

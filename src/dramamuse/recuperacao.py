@@ -14,10 +14,10 @@ import os
 import shutil
 
 SCHEMA = 1
-POLICY = "recuperacao-por-etapa-v1"
+POLICY = "recuperacao-por-etapa-v2"
 ARQUIVO = "recuperacao.json"
 ETAPAS = ("tts", "imagens", "legendas", "render")
-TETO = {etapa: 2 for etapa in ETAPAS}
+TETO = {etapa: (6 if etapa == "imagens" else 2) for etapa in ETAPAS}
 DEPENDENTES = {
     "tts": ("legendas", "render", "verificar"),
     "imagens": ("render", "verificar"),
@@ -64,11 +64,19 @@ def carregar(pasta: str) -> dict:
         return novo()
     with open(path, encoding="utf-8") as f:
         dados = json.load(f)
-    if dados.get("schema") != SCHEMA or dados.get("policy") != POLICY:
+    if dados.get("schema") != SCHEMA or dados.get("policy") not in (POLICY, "recuperacao-por-etapa-v1"):
         raise RuntimeError("recuperacao.json invalido; recusando retomar geracao")
     for campo in ("tentativas", "teto", "concluidas", "saidas"):
         if campo not in dados:
             raise RuntimeError("recuperacao.json invalido; recusando retomar geracao")
+    if dados["policy"] == "recuperacao-por-etapa-v1":
+        # Migração única: preserva falhas, mídia e custo; só amplia o teto antigo.
+        if dados["teto"].get("imagens") == 2:
+            dados["teto"]["imagens"] = TETO["imagens"]
+            if (dados.get("esgotada") == "imagens"
+                    and dados["tentativas"]["imagens"] < TETO["imagens"]):
+                dados["esgotada"] = None
+        dados["policy"] = POLICY
     return dados
 
 

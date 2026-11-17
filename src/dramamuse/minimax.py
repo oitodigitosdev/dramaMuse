@@ -144,7 +144,7 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
         try:
-            for tentativa, espera in enumerate((5, 15, None), 1):
+            for tentativa, espera in enumerate((5, 15, 30, 60, 60, None), 1):
                 resposta = executar_http(
                     requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
                     headers={"Authorization": f"Bearer {key}"}, json=[payload],
@@ -152,18 +152,22 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                 try:
                     corpo = resposta.json()
                     erros = corpo.get("errors", []) if isinstance(corpo, dict) else []
-                    ocupada = (resposta.status_code == 400 and len(erros) == 1
-                               and erros[0].get("code") == "concurrentRequestLimitExceeded")
+                    concorrencia = (resposta.status_code == 400 and len(erros) == 1
+                                   and erros[0].get("code") == "concurrentRequestLimitExceeded")
+                    sobrecarga = (resposta.status_code == 429 and len(erros) == 1
+                                  and erros[0].get("code") == "serviceOverloaded")
+                    ocupada = concorrencia or sobrecarga
                 except (ValueError, TypeError, AttributeError):
                     ocupada = False
                 if not ocupada:
                     break
-                if espera is None:
+                limite = 3 if concorrencia else 6
+                if tentativa >= limite:
                     raise RunwareOcupada(
                         f"Runware ocupada apos {tentativa} tentativas; "
                         f"{_diagnostico_runware(resposta)}", response=resposta)
-                print(f"Runware: creditos reservados; aguardando {espera}s "
-                      f"antes da tentativa {tentativa + 1}/3", flush=True)
+                print(f"Runware temporariamente ocupada; aguardando {espera}s "
+                      f"antes da tentativa {tentativa + 1}/{limite}", flush=True)
                 time.sleep(espera)
             try:
                 item_custo = resposta.json()["data"][0]
