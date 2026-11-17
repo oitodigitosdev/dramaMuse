@@ -41,7 +41,7 @@ avulsa nao existe mais) e roda em ordem:
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
-| Roteiro (Gemini 4 Hydrogen high; fallbacks autenticados Grok/Kimi/GLM/DeepSeek) | `llm.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
+| Roteiro (Gemini 4 Hydrogen high; fallback GPT-6.2-Sol medium via Codex OAuth do Hermes) | `llm.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
 | Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
@@ -213,9 +213,10 @@ com o teste que a cobria; não há mais comando de CLI para tema avulso.
 
 ## Variáveis de ambiente
 
-`COMMANDCODE_API_KEY` (ou `COMMAND_CODE_API_KEY`, ou o `apiKey` de
-`~/.commandcode/auth.json`), `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`,
-`DRAMAMUSE_LLM_EFFORT` (off/low/high/max, padrão max) e `DRAMAMUSE_LLM_MAX_TOKENS`
+`GEMINI_API_KEY` (Hydrogen high) e o pool `openai-codex` de
+`~/.hermes/auth.json` (GPT-6.2-Sol medium, sem renovar o token),
+`DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`,
+`DRAMAMUSE_LLM_EFFORT` (off/low/high/max, padrão high) e `DRAMAMUSE_LLM_MAX_TOKENS`
 para o roteiro; `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
 `RUNWARE_BASE`, `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `PIXABAY_API_KEY` (ou linha `pixabay=` em `chaves`), `TYPESAFE_API_KEY`,

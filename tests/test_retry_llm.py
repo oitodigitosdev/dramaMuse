@@ -24,7 +24,7 @@ def _http_erro(status):
 
 
 def _preparar(monkeypatch, respostas):
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     dormidas = []
     chamadas = []
     monkeypatch.setattr(llm, "_dormir", lambda s: dormidas.append(s))

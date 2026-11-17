@@ -47,8 +47,10 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 - Pipeline, etapas e artefatos: `FEATURE_MAP.md`; visão geral: `README.md`; limites de
   contrato: `src/dramamuse/contrato.py` (tabela única).
 - Roteirista padrão: Gemini 4 Hydrogen `high`, API nativa e `GEMINI_API_KEY`.
-  `llm.py` mantém os fallbacks autenticados e os overrides explícitos. Os prompts,
-  o Jev e o teto de correções não mudam quando o provedor do roteiro muda.
+  Fallback GPT-6.2-Sol `medium` pelo backend Codex do ChatGPT, com o token
+  `openai-codex` do Hermes (`~/.hermes/auth.json`); o app não renova esse token.
+  `llm.py` mantém os overrides explícitos. Os prompts, o Jev e o teto de correções
+  não mudam quando o provedor do roteiro muda.
 - Operação: `DEPLOY.md` (release isolada, rollback, configuração preservada). O wrapper
   do cron das 18:00 BRT é `scripts/dramamuse-job-2030-en.sh`; a cópia viva e a
   instalação exigem autorização separada e não acompanham merge.

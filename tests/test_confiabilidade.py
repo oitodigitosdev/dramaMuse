@@ -51,7 +51,7 @@ def test_minimax_e_pixabay_falham_erro_claro(monkeypatch):
 def test_llm_tenta_de_novo_ate_dar(monkeypatch):
     import requests
 
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setattr(llm, "_dormir", lambda s: None)
     n = {"i": 0}
 
@@ -68,7 +68,7 @@ def test_llm_tenta_de_novo_ate_dar(monkeypatch):
 def test_llm_falha_transitoria_3x_erro_claro(monkeypatch):
     import requests
 
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setattr(llm, "_dormir", lambda s: None)
     monkeypatch.setattr(llm, "_chamar_llm",
                         lambda *a, **k: (_ for _ in ()).throw(requests.Timeout("sempre")))
@@ -80,10 +80,9 @@ def test_llm_falha_transitoria_3x_erro_claro(monkeypatch):
 
 
 def test_sem_chaves_fora_do_dry_run_aborta(monkeypatch, tmp_path):
-    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
-    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
-    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
     temas = tmp_path / "temas.txt"
     temas.write_text("o quarto 7\n", encoding="utf-8")
     with pytest.raises(SystemExit) as e:

@@ -125,14 +125,31 @@ def sem_juiz_visual_por_env(monkeypatch):
     """
     monkeypatch.setenv("DRAMAMUSE_JUIZ_VISUAL", "0")
 
+def _token_codex_fixture() -> str:
+    import base64
+    import json
+
+    payload = {"exp": 9999999999,
+               "https://api.openai.com/auth": {"chatgpt_account_id": "conta-fixture"}}
+    corpo = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    return f"cabecalho.{corpo}.assinatura"
+
+
 @pytest.fixture(autouse=True)
-def configuracao_provedores_fake(monkeypatch, request):
-    from dramamuse import musica
+def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
+    import json
+
+    from dramamuse import llm, musica
     # Os testes optam pelos provedores explicitamente, sem herdar as chaves reais.
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
-    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
+    # Credencial Codex de fixture: da um provider ao roteiro sem tocar no Hermes real.
+    auth = tmp_path_factory.mktemp("hermes-auth") / "auth.json"
+    auth.write_text(json.dumps({"credential_pool": {"openai-codex": [{
+        "access_token": _token_codex_fixture(), "base_url": llm.CODEX_BASE}]}}),
+        encoding="utf-8")
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", auth)
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 

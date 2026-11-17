@@ -1,20 +1,15 @@
 import base64
 import json
 
-import httpx
-
 import pytest
 
 from dramamuse import llm
 
 
 @pytest.fixture(autouse=True)
-def _sem_chaves_reais(monkeypatch):
-    """Bloqueia acesso ao OAuth real; devolve o leitor para fixtures temporarias."""
-    leitor = llm._chave_xai_do_arquivo
-    monkeypatch.delenv("XAI_API_KEY", raising=False)
-    monkeypatch.setattr(llm, "_chave_xai_do_arquivo", lambda: "")
-    return leitor
+def _sem_chaves_reais(monkeypatch, tmp_path):
+    """Bloqueia o auth.json real do Hermes; testes de Codex apontam o caminho."""
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
 
 
 def test_extrair_json_com_cerca():
@@ -56,7 +51,7 @@ def _palavras(n):
 
 def test_roteiro_curto_falha_na_primeira_resposta_sem_reescrita(monkeypatch):
     """Contrato fora da faixa nao vira pedido de reescrita: falha permanente, 1 chamada."""
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     curto = json.dumps(_roteiro([_palavras(24)] * 3 + [_palavras(25)]))
     pedidos = []
 
@@ -71,7 +66,7 @@ def test_roteiro_curto_falha_na_primeira_resposta_sem_reescrita(monkeypatch):
 
 
 def test_roteiro_fora_do_contrato_falha_com_o_erro_medido(monkeypatch):
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     pedidos = []
     monkeypatch.setattr(
         llm, "_chamar_llm",
@@ -104,7 +99,7 @@ def test_noite_adultos_e_baba_passam():
     assert dados["narracao"].startswith("A babá atendeu às três da manhã")
 
 
-def test_chamar_llm_envia_parametros_do_deepseek(monkeypatch):
+def test_chamar_llm_envia_parametros_openai_compativel(monkeypatch):
     import requests
 
     enviados = {}
@@ -118,14 +113,14 @@ def test_chamar_llm_envia_parametros_do_deepseek(monkeypatch):
         return resposta
 
     monkeypatch.setattr(requests, "post", transporte)
-    texto = llm._chamar_llm("https://fixture.invalid/v1", "deepseek/deepseek-v4.1-flash",
+    texto = llm._chamar_llm("https://fixture.invalid/v1", "modelo-x",
                             "chave-fake", [{"role": "user", "content": "oi"}],
                             effort="high", max_tokens=1234)
 
     assert texto == "{}"
     assert enviados["url"] == "https://fixture.invalid/v1/chat/completions"
     payload = enviados["json"]
-    assert payload["model"] == "deepseek/deepseek-v4.1-flash"
+    assert payload["model"] == "modelo-x"
     assert payload["messages"] == [{"role": "user", "content": "oi"}]
     assert payload["max_completion_tokens"] == 1234
     assert payload["reasoning_effort"] == "high"
@@ -134,98 +129,89 @@ def test_chamar_llm_envia_parametros_do_deepseek(monkeypatch):
     assert enviados["timeout"] == 600
 
 
-def test_config_llm_usa_os_padroes_do_grok(monkeypatch):
+def test_config_llm_usa_os_padroes_do_codex(monkeypatch, tmp_path):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
                  "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(nome, raising=False)
-    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
-    monkeypatch.setenv("XAI_API_KEY", "fake")
+    token = _jwt({"exp": 9999999999,
+                  "https://api.openai.com/auth": {"chatgpt_account_id": "conta"}})
+    caminho = tmp_path / "auth.json"
+    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
+        "access_token": token, "base_url": llm.CODEX_BASE}]}}), encoding="utf-8")
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
     cfg = llm._config_llm()
-    assert cfg.base == "https://api.x.ai/v1"
-    assert cfg.model == "grok-4.7"
-    assert cfg.effort == "high"
+    assert cfg.base == llm.CODEX_BASE
+    assert cfg.model == "gpt-6.2-sol"
+    assert cfg.effort == "medium"
     assert cfg.max_tokens == 32000
-    assert cfg.chave == "fake"
-    assert cfg.nome == "xai"
+    assert cfg.chave == token
+    assert cfg.nome == "openai-codex"
 
 
 @pytest.fixture
-def ambiente_cadeia(monkeypatch):
+def ambiente_cadeia(monkeypatch, tmp_path):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
-                 "DRAMAMUSE_LLM_MAX_TOKENS", "COMMANDCODE_API_KEY", "COMMAND_CODE_API_KEY",
-                 "OPENCODE_GO_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY"):
+                 "DRAMAMUSE_LLM_MAX_TOKENS", "GEMINI_API_KEY"):
         monkeypatch.delenv(nome, raising=False)
-    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
     return monkeypatch
 
 
-@pytest.mark.parametrize("com_xai", [True, False])
-@pytest.mark.parametrize("com_cc, com_oc", [(True, True), (True, False), (False, True),
-                                          (False, False)])
+def _auth_codex(tmp_path):
+    token = _jwt({"exp": 9999999999,
+                  "https://api.openai.com/auth": {"chatgpt_account_id": "conta"}})
+    caminho = tmp_path / "auth.json"
+    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
+        "access_token": token, "base_url": llm.CODEX_BASE}]}}), encoding="utf-8")
+    return caminho, token
+
+
+@pytest.mark.parametrize("com_gemini, com_codex", [(True, True), (True, False),
+                                                   (False, True), (False, False)])
 @pytest.mark.parametrize("effort", [None, "off", "low", "high", "max"])
-def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(ambiente_cadeia, com_cc, com_oc, com_xai,
-                                                       effort):
-    if com_xai:
-        ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
-    if com_cc:
-        ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
-    if com_oc:
-        ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
+def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(
+        ambiente_cadeia, tmp_path, com_gemini, com_codex, effort):
+    if com_gemini:
+        ambiente_cadeia.setenv("GEMINI_API_KEY", "gemini-fake")
+    token = ""
+    if com_codex:
+        caminho, token = _auth_codex(tmp_path)
+        ambiente_cadeia.setattr(llm, "HERMES_AUTH_PATH", caminho)
     if effort is not None:
         ambiente_cadeia.setenv("DRAMAMUSE_LLM_EFFORT", effort)
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "1234")
-    cc = "https://api.commandcode.ai/provider/v1"
-    oc = "https://opencode.ai/inference/go/openai/v1"
-    modelos = [
-        ("xai", "https://api.x.ai/v1", "grok-4.7", "high", "xai-fake"),
-        ("xai", "https://api.x.ai/v1", "grok-4.6", "high", "xai-fake"),
-        ("opencode-go", oc, "kimi-k3.1-pro", "high", "oc-fake"),
-        ("commandcode", cc, "moonshotai/Kimi-K3.1-Pro", "high", "cc-fake"),
-        ("opencode-go", oc, "glm-5.3", "high", "oc-fake"),
-        ("commandcode", cc, "zai-org/GLM-5.3", "high", "cc-fake"),
-        ("opencode-go", oc, "deepseek-v4.1-flash", "max", "oc-fake"),
-        ("commandcode", cc, "deepseek/deepseek-v4.1-flash", "max", "cc-fake"),
-    ]
-    esperado = [llm.ConfigLLM(base, model, chave, effort or padrao, 1234, nome)
-                for nome, base, model, padrao, chave in modelos
-                if (nome == "commandcode" and com_cc) or (nome == "opencode-go" and com_oc)
-                or (nome == "xai" and com_xai)]
+    esperado = []
+    if com_gemini:
+        esperado.append(llm.ConfigLLM(llm.GEMINI_BASE, llm.GEMINI_MODEL, "gemini-fake",
+                                      effort or "high", 1234, "gemini"))
+    if com_codex:
+        esperado.append(llm.ConfigLLM(llm.CODEX_BASE, llm.CODEX_MODEL, token,
+                                      effort or "medium", 1234, "openai-codex"))
     assert llm._cadeia_llm() == esperado
 
 
-@pytest.mark.parametrize("variavel, valor, base, model", [
-    ("DRAMAMUSE_LLM_BASE", "https://opencode.ai/custom/v1/",
-     "https://opencode.ai/custom/v1", "gemini-4-hydrogen"),
-    ("DRAMAMUSE_LLM_MODEL", "modelo-x",
-     "https://generativelanguage.googleapis.com/v1beta", "modelo-x"),
-])
-@pytest.mark.parametrize("com_cc", [True, False])
-def test_cadeia_llm_override_unico(ambiente_cadeia, variavel, valor, base, model, com_cc):
-    ambiente_cadeia.setenv(variavel, valor)
-    ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
-    ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
-    ambiente_cadeia.setenv("GEMINI_API_KEY", "gemini-fake")
-    if com_cc:
-        ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
+def test_cadeia_llm_override_codex_usa_o_token_do_hermes(ambiente_cadeia, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    ambiente_cadeia.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    ambiente_cadeia.setenv("DRAMAMUSE_LLM_BASE", llm.CODEX_BASE + "/")
+    ambiente_cadeia.setenv("DRAMAMUSE_LLM_MODEL", "gpt-6.2-sol")
     assert llm._cadeia_llm() == [
-        llm.ConfigLLM(base, model, "oc-fake" if "opencode.ai" in base else "gemini-fake", "high", 32000,
-                      "override")]
+        llm.ConfigLLM(llm.CODEX_BASE, "gpt-6.2-sol", token, "high", 32000, "override")]
 
 
-def test_config_llm_le_o_ambiente(monkeypatch):
-    monkeypatch.setenv("DRAMAMUSE_LLM_BASE", "https://outro.invalid/v1/")
+def test_config_llm_le_o_ambiente(monkeypatch, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setenv("DRAMAMUSE_LLM_BASE", llm.CODEX_BASE + "/")
     monkeypatch.setenv("DRAMAMUSE_LLM_MODEL", "modelo-x")
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", "low")
     monkeypatch.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "999")
-    monkeypatch.delenv("OPENCODE_GO_API_KEY", raising=False)
-    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
-    monkeypatch.setenv("COMMAND_CODE_API_KEY", "Bearer fake-2")
     cfg = llm._config_llm()
-    assert cfg.base == "https://outro.invalid/v1"
+    assert cfg.base == llm.CODEX_BASE
     assert cfg.model == "modelo-x"
     assert cfg.effort == "low"
     assert cfg.max_tokens == 999
-    assert cfg.chave == "fake-2"
+    assert cfg.chave == token
     assert cfg.nome == "override"
 
 
@@ -248,29 +234,29 @@ def test_config_llm_recusa_max_tokens_nao_inteiro(monkeypatch):
         llm._config_llm()
 
 
-def test_chave_llm_prefere_o_env_e_cai_no_auth_json(monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    pasta = tmp_path / ".commandcode"
-    pasta.mkdir()
-    (pasta / "auth.json").write_text(json.dumps({"apiKey": "do-arquivo"}), encoding="utf-8")
-    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
-    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
-    assert llm._chave_llm() == "do-arquivo"
-    monkeypatch.setenv("COMMAND_CODE_API_KEY", "Bearer do-alias")
-    assert llm._chave_llm() == "do-alias"
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "do-principal")
-    assert llm._chave_llm() == "do-principal"
+def test_credencial_codex_usa_o_primeiro_item_do_pool(tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    assert llm._credencial_codex(caminho) == (token, llm.CODEX_BASE)
 
 
-@pytest.mark.parametrize("conteudo", ["{quebrado", "", "null"])
-def test_chave_llm_ignora_auth_json_invalido(monkeypatch, tmp_path, conteudo):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    pasta = tmp_path / ".commandcode"
-    pasta.mkdir()
-    (pasta / "auth.json").write_text(conteudo, encoding="utf-8")
-    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
-    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
-    assert llm._chave_llm() == ""
+def test_credencial_codex_usa_base_url_do_pool(tmp_path):
+    token = _jwt({"exp": 9999999999,
+                  "https://api.openai.com/auth": {"chatgpt_account_id": "conta"}})
+    caminho = tmp_path / "auth.json"
+    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
+        "access_token": token, "base_url": llm.CODEX_BASE + "/"}]}}),
+        encoding="utf-8")
+    assert llm._credencial_codex(caminho) == (token, llm.CODEX_BASE)
+
+
+@pytest.mark.parametrize("conteudo", [None, "{quebrado", "", "null", "{}",
+                                      '{"credential_pool": {"openai-codex": []}}',
+                                      '{"credential_pool": {"openai-codex": [{}]}}'])
+def test_credencial_codex_ignora_arquivo_sem_token(tmp_path, conteudo):
+    caminho = tmp_path / "auth.json"
+    if conteudo is not None:
+        caminho.write_text(conteudo, encoding="utf-8")
+    assert llm._credencial_codex(caminho) is None
 
 
 def test_chamar_llm_usa_so_content_e_ignora_reasoning(monkeypatch):
@@ -299,7 +285,7 @@ def test_chamar_llm_sem_content_aborta_com_finish_e_usage(monkeypatch):
         return resposta
 
     monkeypatch.setattr(requests, "post", transporte)
-    with pytest.raises(RuntimeError, match=r"DeepSeek sem conteudo \(finish=length"):
+    with pytest.raises(RuntimeError, match=r"LLM sem conteudo \(finish=length"):
         llm._chamar_llm("https://fixture.invalid/v1", "m", "k", [])
 
 
@@ -369,7 +355,7 @@ def _en_em(mudanca) -> dict:
 
 def test_en_geracao_real_usa_system_e_prompt_proprios(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     pedidos = []
 
     def falso(base, model, chave, mensagens, **k):
@@ -403,12 +389,11 @@ def test_en_dry_run_modelo_no_contrato(monkeypatch):
     assert all(0.0 <= i["ancora"] <= 1.0 for c in dados["cenas"] for i in c["imagens"])
 
 
-def test_en_sem_chave_aborta(monkeypatch, temporada_en):
+def test_en_sem_chave_aborta(monkeypatch, temporada_en, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.delenv("COMMANDCODE_API_KEY", raising=False)
-    monkeypatch.delenv("COMMAND_CODE_API_KEY", raising=False)
-    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
-    with pytest.raises(RuntimeError, match="COMMANDCODE_API_KEY ausente"):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    with pytest.raises(RuntimeError, match=r"GEMINI_API_KEY ausente.*openai-codex"):
         llm.gerar_roteiro("tema", dry_run=False)
 
 
@@ -514,7 +499,7 @@ def test_en_descricao_nao_texto_ainda_reprova(monkeypatch, valor):
 def test_en_personagens_lista_nao_gasta_tentativa(monkeypatch, temporada_en):
     """O mesmo payload do job de 2026-10-19 volta na primeira tentativa, sem reescrita."""
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     roteiro = json.loads(json.dumps(_bom_roteiro_en()))
     for c in roteiro["cenas"]:
         c["imagens"][0]["personagens"] = ["one 40-year-old bus driver"]
@@ -559,7 +544,7 @@ def test_en_ano_no_folklore_note_reprova(monkeypatch):
 
 def test_en_contrato_invalido_falha_na_primeira_resposta(monkeypatch, temporada_en):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     ruim = json.loads(json.dumps(_bom_roteiro_en()))
     ruim["cenas"] = ruim["cenas"][:4]
     pedidos = []
@@ -645,188 +630,8 @@ def test_jwt_expiracao(monkeypatch, payload, esperado):
 
 
 @pytest.mark.parametrize("token", ["opaco", "a.b", "a.!.c", "a.b.c.d"])
-def test_jwt_invalido_nao_exige_refresh(token):
+def test_jwt_invalido_nao_e_tratado_como_expirado(token):
     assert llm._jwt_expira_em_breve(token) is False
-
-
-def _auth_xai(tmp_path, token, refresh="refresh-antigo"):
-    caminho = tmp_path / "auth.json"
-    dados = {
-        "providers": {"xai-oauth": {"tokens": {
-            "access_token": token, "refresh_token": refresh}, "outro": "preservado"}},
-        "credential_pool": {"xai-oauth": [
-            {"access_token": token, "refresh_token": refresh, "id": "vinculado"},
-            {"access_token": "outra-conta", "refresh_token": "outro-refresh"}]},
-        "outro_provider": {"estado": "preservado"},
-    }
-    caminho.write_text(json.dumps(dados))
-    return caminho, dados
-
-
-def test_chave_xai_valida_sem_rede(tmp_path, monkeypatch, _sem_chaves_reais):
-    token = _jwt({"exp": 9999999999})
-    caminho, _ = _auth_xai(tmp_path, token)
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("nao deve renovar"))
-    antes = caminho.read_bytes()
-    assert _sem_chaves_reais(caminho) == token
-    assert caminho.read_bytes() == antes
-    assert not caminho.with_suffix(".lock").exists()
-
-
-@pytest.mark.parametrize("novo_refresh", [None, "refresh-novo"])
-def test_chave_xai_renova_e_sincroniza_pool(tmp_path, monkeypatch, _sem_chaves_reais,
-                                           novo_refresh):
-    caminho, antes = _auth_xai(tmp_path, _jwt({"exp": 1}))
-    novo = _jwt({"exp": 9999999999})
-    monkeypatch.setattr(llm.time, "time", lambda: 1000)
-    chamadas = []
-
-    def post(url, **kwargs):
-        chamadas.append((url, kwargs))
-        dados = {"access_token": novo}
-        if novo_refresh:
-            dados["refresh_token"] = novo_refresh
-        return httpx.Response(200, json=dados)
-
-    monkeypatch.setattr(httpx, "post", post)
-    assert _sem_chaves_reais(caminho) == novo
-    assert chamadas == [("https://auth.x.ai/oauth2/token", {
-        "data": {"grant_type": "refresh_token",
-                 "client_id": "b1a00492-073a-47ea-816f-4c329264a828",
-                 "refresh_token": "refresh-antigo"}, "timeout": 15})]
-    depois = json.loads(caminho.read_text())
-    estado = depois["providers"]["xai-oauth"]
-    assert estado["tokens"] == {
-        "access_token": novo, "refresh_token": novo_refresh or "refresh-antigo"}
-    assert estado["last_refresh"] == 1000
-    assert estado["outro"] == "preservado"
-    assert depois["credential_pool"]["xai-oauth"][0] == {
-        **estado["tokens"], "id": "vinculado"}
-    assert depois["credential_pool"]["xai-oauth"][1] == antes["credential_pool"]["xai-oauth"][1]
-    assert depois["outro_provider"] == antes["outro_provider"]
-    assert caminho.stat().st_mode & 0o777 == 0o600
-
-
-@pytest.mark.parametrize("falha", ["http", "timeout", "json", "sem_token"])
-def test_chave_xai_refresh_falha_preserva_arquivo(tmp_path, monkeypatch, _sem_chaves_reais, falha):
-    token = _jwt({"exp": 1})
-    caminho, _ = _auth_xai(tmp_path, token)
-    antes = caminho.read_bytes()
-
-    def post(*a, **k):
-        if falha == "timeout":
-            raise httpx.ReadTimeout("fixture")
-        if falha == "json":
-            return httpx.Response(200, text="invalido")
-        return httpx.Response(401 if falha == "http" else 200, json={})
-
-    monkeypatch.setattr(httpx, "post", post)
-    assert _sem_chaves_reais(caminho) == token
-    assert caminho.read_bytes() == antes
-
-
-def test_chave_xai_rele_apos_lock(tmp_path, monkeypatch, _sem_chaves_reais):
-    import fcntl
-
-    caminho, dados = _auth_xai(tmp_path, _jwt({"exp": 1}))
-    novo = _jwt({"exp": 9999999999})
-    flock = fcntl.flock
-
-    def lock(arquivo, operacao):
-        flock(arquivo, operacao)
-        if operacao == fcntl.LOCK_EX:
-            dados["providers"]["xai-oauth"]["tokens"]["access_token"] = novo
-            caminho.write_text(json.dumps(dados))
-
-    monkeypatch.setattr(fcntl, "flock", lock)
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("refresh duplicado"))
-    assert _sem_chaves_reais(caminho) == novo
-
-
-@pytest.mark.parametrize("conteudo", [None, "{invalido", "null", "{}", '{"providers": []}'])
-def test_chave_xai_arquivo_ausente_ou_invalido(tmp_path, _sem_chaves_reais, conteudo):
-    caminho = tmp_path / "auth.json"
-    if conteudo is not None:
-        caminho.write_text(conteudo)
-    assert _sem_chaves_reais(caminho) == ""
-
-
-def test_chave_xai_sem_refresh_devolve_access(tmp_path, _sem_chaves_reais):
-    token = _jwt({"exp": 1})
-    caminho, _ = _auth_xai(tmp_path, token, refresh="")
-    assert _sem_chaves_reais(caminho) == token
-
-
-def test_chave_xai_prefere_env_e_reconhece_credencial(monkeypatch):
-    monkeypatch.setenv("XAI_API_KEY", "  xai-env  ")
-    monkeypatch.setattr(llm, "_chave_xai_do_arquivo",
-                        lambda: pytest.fail("env deve ter prioridade"))
-    assert llm._chave_xai() == "xai-env"
-    assert llm.tem_chave_roteiro()
-    monkeypatch.setenv("XAI_API_KEY", "  ")
-    monkeypatch.setattr(llm, "_chave_xai_do_arquivo", lambda: "xai-arquivo")
-    assert llm._chave_xai() == "xai-arquivo"
-
-
-@pytest.mark.parametrize("com_cc, com_xai, esperado", [
-    (True, True, "cc-fake"), (False, True, "xai-fake"), (False, False, "oc-fake"),
-])
-def test_override_base_desconhecida_prioriza_chave(ambiente_cadeia, com_cc, com_xai, esperado):
-    ambiente_cadeia.setenv("DRAMAMUSE_LLM_BASE", "https://fixture.invalid/v1")
-    ambiente_cadeia.setenv("OPENCODE_GO_API_KEY", "oc-fake")
-    if com_cc:
-        ambiente_cadeia.setenv("COMMANDCODE_API_KEY", "cc-fake")
-    if com_xai:
-        ambiente_cadeia.setenv("XAI_API_KEY", "xai-fake")
-    assert llm._config_llm().chave == esperado
-
-
-@pytest.mark.parametrize("base, sessao, esperado", [
-    ("https://api.x.ai/v1", "conversa-fixa", "conversa-fixa"),
-    ("https://api.x.ai/v1", None, None),
-    ("https://fixture.invalid/v1", "conversa-fixa", None),
-])
-def test_chamar_llm_header_conversa_xai(monkeypatch, base, sessao, esperado):
-    import requests
-
-    def post(url, **kwargs):
-        assert kwargs["headers"].get("x-grok-conv-id") == esperado
-        resposta = requests.Response()
-        resposta.status_code = 200
-        resposta._content = b'{"choices": [{"message": {"content": "ok"}}]}'
-        return resposta
-
-    monkeypatch.setattr(requests, "post", post)
-    assert llm._chamar_llm(base, "grok-4.7", "fake", [], sessao=sessao) == "ok"
-
-
-def test_chave_xai_falha_na_gravacao_preserva_original(tmp_path, monkeypatch, _sem_chaves_reais):
-    token = _jwt({"exp": 1})
-    caminho, _ = _auth_xai(tmp_path, token)
-    antes = caminho.read_bytes()
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(
-        200, json={"access_token": "novo-access", "refresh_token": "novo-refresh"}))
-
-    def falhar(*a):
-        raise OSError("fixture de falha atomica")
-
-    monkeypatch.setattr(llm.os, "replace", falhar)
-    assert _sem_chaves_reais(caminho) == token
-    assert caminho.read_bytes() == antes
-    assert not list(tmp_path.glob(".xai-auth-*"))
-
-
-def test_chave_xai_pool_por_id(tmp_path, monkeypatch, _sem_chaves_reais):
-    caminho, dados = _auth_xai(tmp_path, _jwt({"exp": 1}))
-    dados["credential_pool"]["xai-oauth"] = {
-        "conta": dados["credential_pool"]["xai-oauth"][0]}
-    caminho.write_text(json.dumps(dados))
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(
-        200, json={"access_token": "novo-access", "refresh_token": "novo-refresh"}))
-    assert _sem_chaves_reais(caminho) == "novo-access"
-    entrada = json.loads(caminho.read_text())["credential_pool"]["xai-oauth"]["conta"]
-    assert entrada["access_token"] == "novo-access"
-    assert entrada["refresh_token"] == "novo-refresh"
 
 
 @pytest.mark.parametrize("status,corpo", [(402, ""), (403, "insufficient credits")])
@@ -873,10 +678,10 @@ def test_provedores_todos_frios_continuam_disponiveis(monkeypatch):
 
 
 def test_completar_deixa_stdout_limpo_para_o_seletor(monkeypatch, capsys):
-    cfg = llm.ConfigLLM("https://fixture.invalid", "a", "fake", "high", 100, "xai")
+    cfg = llm.ConfigLLM("https://fixture.invalid", "a", "fake", "high", 100, "openai-codex")
     monkeypatch.setattr(llm, "_cadeia_llm", lambda: [cfg])
     monkeypatch.setattr(llm, "_chamar_com_retry", lambda *a, **k: "roteiro")
     assert llm.completar([]) == "roteiro"
     capturado = capsys.readouterr()
     assert capturado.out == ""
-    assert "LLM provider xai" in capturado.err
+    assert "LLM provider openai-codex" in capturado.err
