@@ -11,8 +11,9 @@ App de serie em Python (`dramamuse`): gera **um capitulo por dia** de *The Night
 Road Tapes*, o proximo da temporada, com continuidade real do anterior (roteiro LLM →
 voz → imagens MiniMax → legenda karaokê → trilha → render ffmpeg → `--verificar`;
 Buffer só num passo separado). O cron EN das 18:00 BRT gera e verifica o episódio.
-O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; sem o flag, o `auto_agendar` agenda
-no próximo dia livre. O primeiro "pode ir" de episódio novo continua com o Jarvis.
+O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; o `auto_agendar` só agenda com
+`DRAMAMUSE_AUTO_AGENDAR=1` explícito — sem o flag, só gera e verifica. O primeiro
+"pode ir" de episódio novo continua com o Jarvis.
 O perfil `en_folclore` tem a spec em `docs/spec-ingles-folclore.md`. A implantação vigente
 não é inferida do estado deste checkout.
 
@@ -117,6 +118,7 @@ doc) e atualize esta tabela no mesmo PR.
 | pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
+| Sem trilha não há geração: recusa antes de TTS/imagem (o `--verificar` reprova episódio sem trilha) | `pipeline._escolher_trilha` levanta `Permanente` + `tests/test_credito_trilha.py` na CI |
 | Reserva Runware não dispara fallback; retomada preserva imagens pagas e custo/teto | `minimax.RunwareOcupada` (3 tentativas, 5s/15s) + recibos SHA-256 e custo em `recuperacao.json`; `tests/test_runware_imagem.py`, `tests/test_recuperacao.py`, `tests/test_avulso_pipeline.py` |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
 | Roteirista padrão Hydrogen high com GEMINI_API_KEY; preservar contexto de correção e fallback autenticado | `llm.CADEIA_ASSINATURAS` + transporte nativo; `tests/test_hydrogen_primary.py` testa prioridade, preflight, JSON, contexto, quota e chave inválida sem rede |
@@ -138,9 +140,11 @@ doc) e atualize esta tabela no mesmo PR.
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
 | Juízes visuais e pesquisa de títulos ficam fora do caminho diário; análise separada não altera o episódio | Pipeline e wrapper versionado não chamam `juiz_visual`, `gate_capa` ou `busca_titulos`; testes dessas ferramentas preservam seu uso separado |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
+| Agenda automática só com `DRAMAMUSE_AUTO_AGENDAR=1` explícito; ausente ou outro valor não agenda | `auto_agendar.ligado` + `tests/test_auto_agendar.py` na CI |
 | Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
 | Recibo Jev vigente no episódio EN, título só no frame 0 e molde com transcrição. O painel de 3 juízes fica para calibração e não substitui o recibo | `verificar.py` (`recibo_jev`, `modo_episodio`, `titulo_fora_do_frame0`) + `temas.recibo_jev_valido` + `juizo_roteiro.aprovacao_juizes` (calibração) + `molde.conferir` + `tests/test_fluxo_editorial.py`/`tests/test_jev_roteiro.py`/`tests/test_molde.py` na CI |
 | Juízes: `pasta_s01` usa path que existe (`RV_CEREBRO` → `DRAMAMUSE_TEMPORADA` → padrao); path fantasma da VPS não mascara a temporada da lane | `juizo_roteiro.pasta_s01` + `tests/test_juizes.py::test_rv_cerebro_inexistente_cai_na_temporada_montada` |
+| Trava dos juízes não tem desligamento por variável de ambiente | `tests/test_regras_repo.py::test_trava_dos_juizes_nao_tem_desligamento_por_env` (proíbe `SEM_TRAVA_JUIZES` em `src/`; a lane mantém o nome na lista de envs proibidas) |
 | Uma coisa por PR; commit pt-BR imperativo; sem force-push/rebase | revisão do PR (sem automação) |
 | Remotes permanentes só `main` e `staging`; pin da lane em tag | `tests/test_regras_repo.py::test_agentes_documentam_staging_e_main` na CI |
 | Lane: `preparar --raiz X` grava launcher em `~/.local/bin/<nome-de-X>` com `DRAMAMUSE_LANE_RAIZ/BIN`; não sobrescreve a lane principal | `dramamuse_lane.bin_padrao`/`instalar_launcher` + `tests/test_lane_local.py::test_bin_padrao_segue_o_nome_da_raiz` |
@@ -165,7 +169,7 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
   código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
   `/projetos/dramaMuse-dados`, cron `0 21 * * *` UTC = 18:00 BRT:
   `/root/hermes-work/dramamuse-job-2030-en.sh`. Não é `scripts/job_diario.sh`.
-  Gera e verifica. O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; sem o flag, agenda via `auto_agendar` (Cloudinary e Buffer). Publicar um episódio novo exige um sim novo do Jarvis.
+  Gera e verifica. O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; o `auto_agendar` só agenda com `DRAMAMUSE_AUTO_AGENDAR=1` explícito — sem o flag, só gera e verifica (Buffer e Cloudinary não são tocados). Publicar um episódio novo exige um sim novo do Jarvis.
 - Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
   `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
 - Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.

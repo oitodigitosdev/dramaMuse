@@ -25,7 +25,6 @@ def cerebro(tmp_path, monkeypatch):
     s01 = raiz / "projetos" / "canais" / "arquivo-sombrio" / "s01"
     s01.mkdir(parents=True)
     monkeypatch.setenv(juizo_roteiro.VARIAVEL_CEREBRO, str(raiz))
-    monkeypatch.delenv(verificar.VARIAVEL_SEM_TRAVA_JUIZES, raising=False)
     return s01
 
 
@@ -121,7 +120,8 @@ def test_verificar_trava_episodio_identificavel_sem_registro(cerebro, tmp_path):
 
 
 def test_env_antiga_nao_desliga_trava_dos_juizes(cerebro, tmp_path, monkeypatch):
-    monkeypatch.setenv(verificar.VARIAVEL_SEM_TRAVA_JUIZES, "1")
+    variavel_antiga = "DRAMAMUSE_SEM_TRAVA_JUIZES"
+    monkeypatch.setenv(variavel_antiga, "1")
     check = verificar._checar_aprovacao_juizes(str(tmp_path), {"id": "s01e21"})
     assert check is not None and check.ok is False
     assert "sem registro" in check.valor

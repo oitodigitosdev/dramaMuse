@@ -44,6 +44,18 @@ def audio_mp3(tmp_path):
 
 
 @pytest.fixture
+def trilha_com_credito(tmp_path):
+    """Faixa local com sidecar CC-BY valido para geracoes nao-dry-run."""
+    from dramamuse import musica
+
+    faixa = tmp_path / "trilha-fixture.mp3"
+    faixa.write_bytes(b"x")
+    (tmp_path / "trilha-fixture.credito.txt").write_text(
+        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+    return str(faixa)
+
+
+@pytest.fixture
 def tentativa(monkeypatch):
     """Observa a tentativa privada sem impedir sua limpeza ou promoção."""
     from pathlib import Path

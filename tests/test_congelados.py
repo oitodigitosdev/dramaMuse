@@ -75,7 +75,8 @@ def test_seletor_nao_escolhe_e16(tmp_path, monkeypatch):
     assert candidato is not None and candidato.id == "s01e17"
 
 
-def test_agendador_recusa_e16(tmp_path):
+def test_agendador_recusa_e16(tmp_path, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
     pasta = tmp_path / "s01e16-gerado"
     pasta.mkdir()
     (pasta / "temporada.json").write_text(json.dumps({"id": "s01e16"}),
