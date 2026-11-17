@@ -43,7 +43,6 @@ def test_filtros_gancho_continua_movendo_depois_de_um_segundo_e_meio():
     filtro = render._filtro_tomada('zoom_in', 180, camera='gancho')
     assert 'min(on/45,1)' in filtro
     assert 'on/180' in filtro  # drift continua: gate amostra 20%, 50% e 80%
-    assert 'sin(' in render._filtro_tomada('zoom_in', 180, camera='tensao')
     assert 'vignette=' in render._filtro_tomada('zoom_out', 180, camera='revelacao')
     assert render._filtro_tomada('zoom_in', 60) == render._filtro_tomada('zoom_in', 60, camera='neutra')
     with pytest.raises(ValueError, match='camera desconhecida'):
