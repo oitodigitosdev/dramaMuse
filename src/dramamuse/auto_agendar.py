@@ -21,8 +21,9 @@ Regras que este modulo garante:
 - **journal ilegivel bloqueia**: sem saber os dias ocupados, nao agendo (recusa);
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
   sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
-- `DRAMAMUSE_AUTO_AGENDAR=0` desliga (o job volta a so gerar e verificar) e
-  `DRAMAMUSE_AUTO_AGENDAR_HORA=<0-23>` troca o slot.
+- **agenda desligada por padrao**: so `DRAMAMUSE_AUTO_AGENDAR=1` (ou
+  true/sim/yes/on) agenda; ausente, vazia ou qualquer outro valor so gera e
+  verifica. `DRAMAMUSE_AUTO_AGENDAR_HORA=<0-23>` troca o slot.
 
 O upload ao Cloudinary exige dono de orcamento ativo, como na CLI: a chamada ao
 Buffer roda dentro de `custo.execucao(pasta)`.
@@ -43,7 +44,7 @@ VARIAVEL = "DRAMAMUSE_AUTO_AGENDAR"
 VARIAVEL_HORA = "DRAMAMUSE_AUTO_AGENDAR_HORA"
 VARIAVEL_SEM_TRAVA_JUIZES = "DRAMAMUSE_SEM_TRAVA_JUIZES"
 HORA_PADRAO = 21  # slot do canal EN (21:00 BRT), o mesmo horario do cron
-DESLIGADOS = ("0", "false", "nao", "no", "off")
+LIGADOS = ("1", "true", "sim", "yes", "on")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
 
 
@@ -54,8 +55,8 @@ class RecusaAgenda(RuntimeError):
 # --- configuracao -------------------------------------------------------------
 
 def ligado() -> bool:
-    """`DRAMAMUSE_AUTO_AGENDAR=1` (padrao) liga; 0/false/nao/off desliga."""
-    return os.environ.get(VARIAVEL, "1").strip().lower() not in DESLIGADOS
+    """So `DRAMAMUSE_AUTO_AGENDAR=1` (true/sim/yes/on) liga; ausente ou outro valor desliga."""
+    return os.environ.get(VARIAVEL, "").strip().lower() in LIGADOS
 
 
 def _verificar_episodio(pasta: str) -> dict:
