@@ -1,4 +1,5 @@
 """Canal EN: tomadas do plano de render e dry-run ponta a ponta do perfil en_folclore."""
+import copy
 import glob
 import json
 import os
@@ -261,11 +262,14 @@ def _roteiro_en_json(palavras_por_cena=40, titulo="The Night Bus",
                                recheio="the river keeps this scene alive")
         else:
             fala = f"Scene {i} " + " ".join(["river"] * (palavras_por_cena - 2))
+        primeira = (f"boiuna rising in fog over the river road, take one, scene {i}"
+                    if i == 0
+                    else f"fog over the river road, take one, scene {i}")
         cenas.append({
             "fala": fala,
             "estilo_voz": "hushed and close",
             "imagens": [
-                {"ancora": 0.25, "descricao": f"fog over the river road, take one, scene {i}",
+                {"ancora": 0.25, "descricao": primeira,
                  "personagens": "one 40-year-old driver", "enquadramento": "wide shot"},
                 {"ancora": 0.65, "descricao": f"dented dashboard at night, take two, scene {i}",
                  "personagens": "none", "enquadramento": "close-up"},
@@ -510,7 +514,7 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(
         aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM)))
     v2 = json.loads(_roteiro_en_json(
         titulo="The Graves", gancho_tela="THE GRAVES WERE ALREADY OPEN",
-        aberturas=("Never take a tape from a dying woman.", ABERTURA_BOA)))
+        aberturas=("A dead woman's tape started in my cab.", ABERTURA_BOA)))
     eventos = _gastos_abertura(monkeypatch, [json.dumps(v1), json.dumps(v2)],
                                trilha=trilha_com_credito)
 
@@ -529,6 +533,30 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(
     roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
     assert [c["fala"] for c in roteiro["cenas"]] == [c["fala"] for c in v2["cenas"]]
     assert roteiro["gancho_tela"]["texto"] == "THE GRAVES WERE ALREADY OPEN"
+
+
+def test_imagem_do_frame0_sem_ameaca_reescreve_antes_do_jev(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
+    bom = json.loads(_roteiro_en_json(
+        titulo="The Graves", gancho_tela="THE GRAVES WERE ALREADY OPEN",
+        aberturas=("The first grave was open before I dug.", ABERTURA_BOA)))
+    ruim = copy.deepcopy(bom)
+    ruim["gancho_tela"] = {"texto": "THE GRAVES WERE ALREADY OPEN",
+                           "imagem_frame0": "fog over the river road"}
+    ruim["cenas"][0]["imagens"][0]["descricao"] = "fog over the river road"
+    eventos = _gastos_abertura(monkeypatch, [json.dumps(ruim), json.dumps(bom)],
+                               trilha=trilha_com_credito)
+
+    res = pipeline.rodar_tema("the graves", str(tmp_path / "out"))
+
+    assert len(eventos["llm"]) == 2
+    pedido = eventos["llm"][1][-1]["content"]
+    assert "frame 0 nao mostra a criatura/ameaca" in pedido
+    assert "1a imagem da cena 1 nao mostra a criatura/ameaca" in pedido
+    assert "HOOK RULES (first 5 seconds):" in pedido
+    assert eventos["ordem"][:4] == ["llm", "llm", "jev", "tts"]
+    roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
+    assert [c["fala"] for c in roteiro["cenas"]] == [c["fala"] for c in bom["cenas"]]
 
 
 def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(
@@ -563,7 +591,7 @@ def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(
     roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
     assert roteiro["gancho_tela"] == {
         "texto": "NEVER TAKE A TAPE",
-        "imagem_frame0": "fog over the river road, take one, scene 0"}
+        "imagem_frame0": "boiuna rising in fog over the river road, take one, scene 0"}
     ass = open(os.path.join(res["pasta"], "legendas.ass"), encoding="utf-8").read()
     assert "Gancho" not in ass
     assert "Dialogue: 1,0:00:00.00," not in ass

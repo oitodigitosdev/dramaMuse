@@ -16,6 +16,7 @@ import re
 
 import requests
 
+from .abertura import imagem_do_frame_zero, primeira_frase, primeira_imagem_da_cena
 from .contrato import Contrato, perfil_ativo
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
@@ -113,7 +114,13 @@ def _perguntas_qualidade_roteiro() -> dict:
         },
         "gancho": {
             "type": "score",
-            "instructions": "Rate whether the self-contained opening is compelling and makes the viewer want to continue. Do not judge word count or duration.",
+            "instructions": (
+                "Rate the opening as the viewer meets it in the first two seconds: "
+                "first spoken sentence, on-screen text and the frame-zero and first "
+                "images. A strong hook shows the wrong thing or immediate danger "
+                "with stakes, in words and image; generic warnings, scenery-only "
+                "images or a threat that is only implied score low."
+            ),
             "criteria": ["no hook", "confusing and inert", "generic with no tension", "weak, no compelling question", "mild intrigue", "some intrigue but weak stakes", "engaging with unclear stakes", "compelling but imperfect", "compelling with clear stakes", "exceptional hook"],
         },
         **{
@@ -162,17 +169,45 @@ def design_do_roteiro(roteiro: dict, ct=None) -> dict:
     return {"modo": "pt", "prompts": prompts}
 
 
+def _hook_pieces(roteiro: dict) -> dict:
+    """As quatro pecas do hook que o Jev julga na pergunta `gancho`."""
+    cenas = roteiro.get("cenas") if isinstance(roteiro, dict) else None
+    fala = ""
+    if isinstance(cenas, list) and cenas and isinstance(cenas[0], dict):
+        fala = str(cenas[0].get("fala") or "").strip()
+    gancho = roteiro.get("gancho_tela") if isinstance(roteiro, dict) else None
+    if isinstance(gancho, dict):
+        texto = str(gancho.get("texto") or "").strip()
+    elif isinstance(gancho, str):
+        texto = gancho.strip()
+    else:
+        texto = ""
+    return {
+        "first_spoken_sentence": primeira_frase(fala) if fala else "",
+        "screen_text": texto,
+        "frame_zero_image": imagem_do_frame_zero(roteiro) if isinstance(roteiro, dict) else "",
+        "first_scene_image": (primeira_imagem_da_cena(roteiro)
+                              if isinstance(roteiro, dict) else ""),
+    }
+
+
 def montar_estado_roteiro(roteiro, *, regras=None, design=None,
                           continuidade: str = "") -> dict:
     """Estado que o Jev ve: roteiro cru, regras, design e continuidade.
 
-    O resumo (hook, scenes) continua no estado para a leitura. O hash usa o
-    roteiro inteiro, sem reconstruir cena. `jev` fica de fora.
+    O resumo (hook, hook_pieces, scenes) continua no estado para a leitura. O
+    hash usa o roteiro inteiro, sem reconstruir cena. `jev` fica de fora.
     """
     if isinstance(roteiro, str):
         texto = roteiro.strip()
         return {
             "hook": texto[:240],
+            "hook_pieces": {
+                "first_spoken_sentence": primeira_frase(texto) if texto else "",
+                "screen_text": "",
+                "frame_zero_image": "",
+                "first_scene_image": "",
+            },
             "tension": "",
             "twist": "",
             "payoff": "",
@@ -187,7 +222,9 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
     if not isinstance(roteiro, dict):
         raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
     if "hook" in roteiro and "scenes" in roteiro and "cenas" not in roteiro:
-        return roteiro
+        estado = dict(roteiro)
+        estado.setdefault("hook_pieces", _hook_pieces(roteiro.get("roteiro") or {}))
+        return estado
     cenas = roteiro.get("cenas") or []
     falas = []
     for cena in cenas:
@@ -205,6 +242,7 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
         "modo": "avulso" if roteiro.get("avulso") is True else "legado",
         "title": str(roteiro.get("titulo") or ""),
         "hook": falas[0] if falas else "",
+        "hook_pieces": _hook_pieces(roteiro),
         "tension": " ".join(falas[1:3]) if n > 1 else "",
         "twist": meio,
         "payoff": falas[-2] if n >= 2 else (falas[-1] if falas else ""),

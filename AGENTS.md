@@ -153,6 +153,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Legenda legível em fundo claro e escuro: contorno preto opaco, medido com libass num quadro creme e num escuro | `tests/test_legenda_contraste.py` na CI (aponta `subs.escrever_ass`) |
 | Virada vem do roteiro (`cena_virada`): fade, boom e drop da trilha caem nela; SFX ligados por padrao no en_folclore, whoosh so em troca de imagem | `render.calcular_eventos_sfx`/`filtro_audio` + testes de render na CI |
 | Pausa interna da fala > 0,25 s vira 0,25 s antes das marcas; trilha, SFX e tomadas seguem a linha do tempo nova | `tts.comprimir_pausas` + testes de TTS/render na CI |
+| Hook forte no texto e na imagem: 1a frase com a coisa errada (sem aviso generico), frame 0 e 1a imagem com a ameaca; Jev julga as quatro pecas juntas | `abertura` (regra local) + pergunta `gancho` do Jev em `temas` + testes na CI |
 
 ## Proibido sem ok explícito do Jarvis
 
