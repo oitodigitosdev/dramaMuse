@@ -453,3 +453,21 @@ def test_avulso_retomado_usa_recibo_jev_sem_nova_chamada(geracao, monkeypatch):
         pipeline.rodar_tema('ep01', str(geracao), roteiro_avulso=copy.deepcopy(roteiro))
     pipeline.rodar_tema('ep01', str(geracao), roteiro_avulso=copy.deepcopy(roteiro))
     assert chamadas.count('jev') == 1
+
+
+def test_migra_teto_antigo_de_imagens_sem_zerar_historico(tmp_path):
+    estado = recuperacao.novo()
+    estado['policy'] = 'recuperacao-por-etapa-v1'
+    estado['teto']['imagens'] = 2
+    estado['tentativas']['imagens'] = 2
+    estado['esgotada'] = 'imagens'
+    estado['custo_runware'] = {'real_usd': 0.01, 'estimado_usd': 0.002, 'teto_usd': 0.025}
+    recuperacao.salvar(str(tmp_path), estado)
+    novo = recuperacao.carregar(str(tmp_path))
+    assert novo['teto']['imagens'] == 6
+    assert novo['tentativas']['imagens'] == 2
+    assert novo['esgotada'] is None
+    assert novo['custo_runware'] == estado['custo_runware']
+    assert novo['teto']['tts'] == 2
+    recuperacao.salvar(str(tmp_path), novo)
+    assert recuperacao.carregar(str(tmp_path)) == novo
