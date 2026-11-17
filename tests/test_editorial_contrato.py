@@ -14,7 +14,7 @@ CORPUS = json.loads((FIXTURES / "corpus.v1.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
+def offline(monkeypatch, trilha_com_credito):
     def proibido(*args, **kwargs):
         pytest.fail("efeito externo proibido no contrato editorial")
 
@@ -24,9 +24,9 @@ def offline(monkeypatch):
     monkeypatch.setattr(requests.sessions.Session, "request", proibido)
     monkeypatch.setattr(llm, "_chamar_llm", proibido)
     monkeypatch.setattr(minimax, "gerar_imagem", proibido)
-    # A escolha da trilha e leitura local (sem rede) e roda antes do TTS; sem
-    # faixa, o caso segue ate a fronteira que ele testa. Baixar biblioteca nao.
-    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    # A escolha da trilha e leitura local (sem rede) e roda antes do TTS; a
+    # faixa com credito deixa o caso chegar a fronteira que ele testa.
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: trilha_com_credito)
     monkeypatch.setattr(musica, "garantir", proibido)
     monkeypatch.setattr(render, "montar", proibido)
     monkeypatch.setattr(render, "montar_tomadas", proibido)
