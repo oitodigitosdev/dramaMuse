@@ -148,3 +148,20 @@ A retomada só reutiliza o arquivo quando esse recibo confere; arquivo sem recib
 não é considerado pago/confiável por existir no disco. O custo real e estimado
 acumulado também fica no sidecar, incluindo falhas. Retomar não zera o custo nem
 aumenta o teto anterior. O recibo Jev válido do avulso também é reutilizado.
+
+
+### Sobrecarga HTTP 429 e teto de recuperação
+
+`429 serviceOverloaded` permite seis envios da mesma tarefa/modelo, com pausas
+5, 15, 30, 60 e 60 segundos. A sexta recusa encerra essa execução sem fallback.
+A espera total programada é 170 segundos, além da latência HTTP. Erros de chave,
+saldo e outros códigos não entram nessa espera. O limite de concorrência HTTP 400
+continua com três envios. Cada envio consome a reserva normal de requests.
+
+A etapa de imagens admite seis falhas acumuladas entre retomadas; as outras
+etapas mantêm duas. São dois limites distintos: envios por inferência e falhas da
+etapa. Na primeira leitura de um sidecar v1, o teto antigo de duas falhas de imagens
+passa a seis, preservando as tentativas já usadas e liberando o esgotamento apenas
+se ainda houver saldo de tentativas. A política v2 não reabre após a sexta falha.
+Tetos personalizados permanecem. Roteiro, voz, imagens comprovadas e custos são
+reutilizados pelas mesmas regras anteriores. Tetos de requests e dólares não sobem.
