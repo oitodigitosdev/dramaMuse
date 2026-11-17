@@ -474,3 +474,15 @@ def test_migra_teto_antigo_de_imagens_sem_zerar_historico(tmp_path):
     assert novo['teto']['tts'] == 2
     recuperacao.salvar(str(tmp_path), novo)
     assert recuperacao.carregar(str(tmp_path)) == novo
+
+
+def test_teto_novo_esgota_na_sexta_falha_e_nao_reabre(tmp_path):
+    for _ in range(5):
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+    estado = recuperacao.carregar(str(tmp_path))
+    assert estado['tentativas']['imagens'] == 6
+    assert estado['esgotada'] == 'imagens'
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.executar(str(tmp_path), 'imagens', lambda: pytest.fail('não deve gerar'))

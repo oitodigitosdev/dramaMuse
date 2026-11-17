@@ -582,3 +582,18 @@ def test_sobrecarga_429_espera_ate_seis_vezes_sem_trocar_tarefa(monkeypatch, tmp
     assert len(pedidos) == 6
     assert pausas == [5, 15, 30, 60, 60]
     assert all(p == pedidos[0] for p in pedidos)
+
+
+@pytest.mark.parametrize('status,codigo', [(401, 'invalidApiKey'), (402, 'insufficientBalance'), (429, 'otherError')])
+def test_erro_sem_sobrecarga_nao_entra_nas_seis_tentativas(monkeypatch, tmp_path, status, codigo):
+    monkeypatch.setenv('RUNWARE_API_KEY', 'runware-fixture')
+    pedidos, pausas = [], []
+    monkeypatch.setattr(time, 'sleep', pausas.append)
+    def post(*a, **k):
+        pedidos.append(k['json'])
+        return resposta({'errors': [{'code': codigo}]}, status=status)
+    monkeypatch.setattr(requests, 'post', post)
+    with pytest.raises(requests.HTTPError):
+        minimax.gerar_imagem('prompt', str(tmp_path / 'imagem.png'), model='runware:400@2')
+    assert len(pedidos) == 1
+    assert pausas == []
