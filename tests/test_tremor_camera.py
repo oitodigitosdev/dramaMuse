@@ -37,7 +37,7 @@ def _centroide(data):
 
 
 @pytest.mark.parametrize('camera', CAMERAS)
-@pytest.mark.parametrize('movimento', render.MOVIMENTOS)
+@pytest.mark.parametrize('movimento', render.MOVIMENTOS + render.MOVIMENTOS_CONTINUACAO)
 def test_camera_nao_treme(origem, camera, movimento):
     filtro = render._filtro_tomada(movimento, QUADROS, camera=camera)
     bruto = subprocess.run(
