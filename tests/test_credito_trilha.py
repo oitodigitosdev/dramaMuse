@@ -78,6 +78,24 @@ def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
     assert efeitos["render"] == off["render"], efeitos
 
 
+def test_sem_trilha_recusa_antes_de_tts_e_imagem(monkeypatch, tmp_path):
+    """Pasta musica/ vazia: recusa de graca, antes do TTS e das imagens."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_pt())
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
+    monkeypatch.setattr(tts, "sintetizar_cenas",
+                        lambda *a, **k: pytest.fail("nao deve gastar com TTS"))
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda *a, **k: pytest.fail("nao deve gastar com imagem"))
+
+    with pytest.raises(RuntimeError, match="sem trilha"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(tmp_path))
+
+    assert not (tmp_path / "o-quarto-7-estava-ocupado" / "short.mp4").exists()
+
+
 def test_biblioteca_do_repo_tem_credito_completo():
     """Toda faixa versionada em musica/ tem sidecar com autor, fonte e licenca."""
     raiz = os.path.join(os.path.dirname(__file__), os.pardir, "musica")

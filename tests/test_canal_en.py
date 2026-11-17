@@ -300,7 +300,8 @@ def _narracao_falsa(narrativas, duracoes):
     return sintetizar
 
 
-def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path, temporada_en):
+def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
     import io
     import requests
     from PIL import Image
@@ -331,7 +332,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(monkeypatch, tmp_path,
         {"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.0007}]}))
     monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(conteudo=imagem.getvalue()))
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
-    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None:
                         (open(saida, "wb").close(), saida)[1])
@@ -418,7 +419,7 @@ ABERTURA_RUIM = "I dig graves on the old cemetery road outside Ouro Preto."
 ABERTURA_BOA = "The shovel was already waiting at the graves."
 
 
-def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
+def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     from PIL import Image
     from dramamuse import llm, minimax, musica
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
@@ -461,7 +462,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
     monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
     monkeypatch.setattr(minimax, "gerar_imagem", imagem)
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
-    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha)
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None:
                         (open(saida, "wb").close(), saida)[1])
@@ -469,14 +470,16 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0):
     return eventos
 
 
-def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, temporada_en):
+def test_abertura_reescreve_antes_do_jev_e_do_tts(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
     v1 = json.loads(_roteiro_en_json(
         titulo="The Graves", gancho_tela=None,
         aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM)))
     v2 = json.loads(_roteiro_en_json(
         titulo="The Graves", gancho_tela="THE GRAVES WERE ALREADY OPEN",
         aberturas=("Never take a tape from a dying woman.", ABERTURA_BOA)))
-    eventos = _gastos_abertura(monkeypatch, [json.dumps(v1), json.dumps(v2)])
+    eventos = _gastos_abertura(monkeypatch, [json.dumps(v1), json.dumps(v2)],
+                               trilha=trilha_com_credito)
 
     res = pipeline.rodar_tema("the graves", str(tmp_path / "out"))
 
@@ -495,13 +498,14 @@ def test_abertura_reescreve_antes_do_jev_e_do_tts(monkeypatch, tmp_path, tempora
     assert roteiro["gancho_tela"]["texto"] == "THE GRAVES WERE ALREADY OPEN"
 
 
-def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
-                                                          temporada_en, capsys):
+def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(
+        monkeypatch, tmp_path, temporada_en, capsys, trilha_com_credito):
     from dramamuse import recuperacao as rec
     ruim = _roteiro_en_json(
         titulo="The Graves", gancho_tela=None,
         aberturas=("Never take a tape from a dying woman.", ABERTURA_RUIM))
-    eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim])
+    eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim],
+                               trilha=trilha_com_credito)
 
     with pytest.raises(RuntimeError, match="apos 2 correcoes") as exc:
         pipeline.rodar_tema("the graves", str(tmp_path / "out"))
@@ -515,9 +519,11 @@ def test_abertura_reprovada_3x_para_antes_de_tts_e_imagem(monkeypatch, tmp_path,
     assert "gancho_tela ausente" in saida
 
 
-def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(monkeypatch, tmp_path, temporada_en):
+def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
     eventos = _gastos_abertura(monkeypatch, [
-        _roteiro_en_json(titulo="The Ferry", gancho_tela="NEVER TAKE A TAPE")])
+        _roteiro_en_json(titulo="The Ferry", gancho_tela="NEVER TAKE A TAPE")],
+        trilha=trilha_com_credito)
 
     res = pipeline.rodar_tema("the ferry", str(tmp_path / "out"))
 
