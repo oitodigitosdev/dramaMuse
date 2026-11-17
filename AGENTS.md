@@ -152,6 +152,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Câmera não treme: tranco ≤ 3 px por quadro em toda câmera × movimento, medido no vídeo renderizado (não no texto do filtro) | `tests/test_tremor_camera.py` na CI (aponta `render._filtro_tomada`) |
 | Legenda legível em fundo claro e escuro: contorno preto opaco, medido com libass num quadro creme e num escuro | `tests/test_legenda_contraste.py` na CI (aponta `subs.escrever_ass`) |
 | Virada vem do roteiro (`cena_virada`): fade, boom e drop da trilha caem nela; SFX ligados por padrao no en_folclore, whoosh so em troca de imagem | `render.calcular_eventos_sfx`/`filtro_audio` + testes de render na CI |
+| Pausa interna da fala > 0,25 s vira 0,25 s antes das marcas; trilha, SFX e tomadas seguem a linha do tempo nova | `tts.comprimir_pausas` + testes de TTS/render na CI |
 
 ## Proibido sem ok explícito do Jarvis
 
