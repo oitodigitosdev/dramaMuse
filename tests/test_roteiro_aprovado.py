@@ -324,7 +324,7 @@ class _Gastos:
         monkeypatch.setattr(minimax, "gerar_imagem", imagem)
         monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
         monkeypatch.setattr(render, "montar_tomadas",
-                            lambda pasta, tomadas, audio, ass, saida, bgm=None:
+                            lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None:
                             (open(saida, "wb").close(), saida)[1])
         monkeypatch.setattr(capa, "queimar_no_frame0",
                             lambda video_in, capa_jpg, video_out:

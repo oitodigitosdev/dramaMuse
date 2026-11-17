@@ -338,7 +338,7 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
     monkeypatch.setattr(render, "montar_tomadas",
-                        lambda pasta, tomadas, audio, ass, saida, bgm=None:
+                        lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None:
                         (open(saida, "wb").close(), saida)[1])
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
@@ -432,7 +432,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
-    eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": []}
+    eventos = {"ordem": [], "llm": [], "jev": [], "tts": [], "img": [], "render": []}
 
     def llm_falso(base, model, chave, mensagens, **k):
         eventos["ordem"].append("llm")
@@ -470,11 +470,34 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     monkeypatch.setattr(minimax, "gerar_imagem", imagem)
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha)
-    monkeypatch.setattr(render, "montar_tomadas",
-                        lambda pasta, tomadas, audio, ass, saida, bgm=None:
-                        (open(saida, "wb").close(), saida)[1])
+    planejar = render.planejar_tomadas
+
+    def planejar_observando(*args, **kwargs):
+        eventos["render"].append(("planejar", kwargs.get("cena_virada")))
+        return planejar(*args, **kwargs)
+
+    def montar_observando(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+        eventos["render"].append(("montar", cena_virada))
+        with open(saida, "wb"):
+            pass
+        return saida
+
+    monkeypatch.setattr(render, "planejar_tomadas", planejar_observando)
+    monkeypatch.setattr(render, "montar_tomadas", montar_observando)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
     return eventos
+
+
+def test_render_recebe_a_cena_da_virada_do_roteiro(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
+    dados = json.loads(_roteiro_en_json(titulo="The Night Bus"))
+    dados["cena_virada"] = 3
+    eventos = _gastos_abertura(monkeypatch, [json.dumps(dados)],
+                               trilha=trilha_com_credito)
+
+    pipeline.rodar_tema("the night bus", str(tmp_path / "out"))
+
+    assert eventos["render"] == [("planejar", 3), ("montar", 3)]
 
 
 def test_abertura_reescreve_antes_do_jev_e_do_tts(

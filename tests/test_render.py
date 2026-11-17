@@ -95,14 +95,17 @@ def test_eventos_sfx_whoosh_nos_cortes_e_boom_na_reviravolta():
     assert eventos == render.calcular_eventos_sfx(cenas)  # determinista
 
 
-def test_eventos_sfx_sem_cena_5_nao_tem_boom():
+def test_eventos_sfx_de_4_cenas_usa_o_padrao_de_70_por_cento():
+    # sem cena 5 o boom nao desaparecia: o padrao (round(0,7 * 4) = 3) vale para
+    # roteiro antigo sem `cena_virada`.
     eventos = render.calcular_eventos_sfx([10.0] * 4)
-    assert eventos and all(e["tipo"] == "whoosh" for e in eventos)
+    assert [e["tempo_s"] for e in eventos if e["tipo"] == "impact_boom"] == [20.0]
+    assert any(e["tipo"] == "whoosh" for e in eventos)
 
 
 def test_eventos_sfx_usa_os_cortes_das_tomadas():
     tomadas = [{"duracao_s": 2.5} for _ in range(10)]
-    eventos = render.calcular_eventos_sfx([5.0] * 5, tomadas=tomadas)
+    eventos = render.calcular_eventos_sfx([5.0] * 5, tomadas=tomadas, cena_virada=5)
     whooshes = [e for e in eventos if e["tipo"] == "whoosh"]
     assert whooshes[0]["tempo_s"] == 2.5  # corte de tomada, nao de cena
     assert all(b["tempo_s"] - a["tempo_s"] >= render.SFX_WHOOSH_GAP_S
@@ -117,12 +120,14 @@ def test_filtro_sfx_audio_adelay_volume_e_indices():
     assert entradas == ["-i", render.SFX_WHOOSH, "-i", render.SFX_BOOM]
     assert "adelay=10000|10000" in grafo and "volume=-18dB" in grafo
     assert "adelay=40000|40000" in grafo and "volume=-14dB" in grafo
-    assert "[0:a]" in grafo and "amix=inputs=3" in grafo
-    assert grafo.endswith("[aout]") and proximo == 2
+    assert "[0:a]aformat" in grafo and "amix=inputs=3" in grafo
+    # o base e [0:a]; os SFX vem depois dele, sem reusar a entrada do audio
+    assert "[1:a]aresample" in grafo and "[2:a]aresample" in grafo
+    assert grafo.endswith("[aout]") and proximo == 3
     # indice base deslocado nao muda nada alem dos rotulos das entradas
     entradas2, grafo2, proximo2 = render.filtro_sfx_audio(eventos, 3)
-    assert entradas2 == entradas and proximo2 == 5
-    assert "[3:a]aformat" in grafo2 and "[4:a]" in grafo2
+    assert entradas2 == entradas and proximo2 == 6
+    assert "[3:a]aformat" in grafo2 and "[4:a]aresample" in grafo2
 
 
 def test_filtro_sfx_audio_sem_eventos_nao_gera_grafo():
@@ -135,7 +140,7 @@ def test_filtro_sfx_audio_sem_banco_nao_quebra(monkeypatch, tmp_path):
                {"tipo": "impact_boom", "tempo_s": 40.0, "volume_db": -14.0}]
     entradas, grafo, proximo = render.filtro_sfx_audio(eventos, 0)
     assert entradas == ["-i", render.SFX_BOOM]
-    assert "adelay=40000" in grafo and proximo == 1
+    assert "adelay=40000" in grafo and proximo == 2
 
 
 # --- OIT-74: corte na ancora do roteiro ---
@@ -467,7 +472,8 @@ def test_montar_tomadas_aplica_fade_so_no_primeiro_plano_da_cena_5(monkeypatch, 
 
     monkeypatch.setattr(render, "_executar", falso_executar)
     saida = str(tmp_path / "short.mp4")
-    render.montar_tomadas(str(tmp_path), tomadas, "voz.mp3", "l.ass", saida)
+    render.montar_tomadas(str(tmp_path), tomadas, "voz.mp3", "l.ass", saida,
+                          cena_virada=5)
     assert sorted(vistos) == list(range(10))
     assert [frames for frames, _ in (vistos[i] for i in range(10))] == ["12"] * 10
     com_fade = [i for i in range(10) if "fade=t=in" in vistos[i][1]]
