@@ -1,5 +1,6 @@
 """Tremor de camera: mede o tranco quadro a quadro no video renderizado de verdade."""
 import subprocess
+from itertools import pairwise
 
 import pytest
 from PIL import Image
@@ -47,8 +48,8 @@ def test_camera_nao_treme(origem, camera, movimento):
     tamanho = LARGURA * ALTURA
     centros = [_centroide(bruto[i * tamanho:(i + 1) * tamanho])
                for i in range(QUADROS)][2:]
-    velocidades = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(centros, centros[1:])]
-    trancos = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(velocidades, velocidades[1:])]
+    velocidades = [(b[0] - a[0], b[1] - a[1]) for a, b in pairwise(centros)]
+    trancos = [(b[0] - a[0], b[1] - a[1]) for a, b in pairwise(velocidades)]
     maior = 2 * max(max(abs(tx), abs(ty)) for tx, ty in trancos)
     assert maior <= 3.0, (
         f'{camera}/{movimento}: tranco {maior:.2f} px quadro a quadro; '
