@@ -202,13 +202,6 @@ def geracao(funcao):
         ct = perfil_ativo()
         tema = valores.arguments["tema"]
         preflight(dry_run, cache_roteiro=True, cache_julgamento=True, avulso=roteiro_avulso is not None)
-        if not dry_run and ct.tomadas and roteiro_avulso is None:
-            prep = valores.arguments["prep"]
-            if prep is None:
-                from .temporada import preparar_geracao
-                prep = preparar_geracao()
-                valores.arguments["prep"] = prep
-            tema = prep.tema
         inicial = Path(valores.arguments["out_dir"]) / slugify(tema)
         cache = valores.arguments["reaproveitar"] and (inicial / "roteiro.json").is_file()
         julgamento_cache = False

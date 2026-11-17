@@ -176,6 +176,7 @@ def main() -> None:
                     help="legado: a geracao diaria ignora a fila e usa a temporada")
     ap.add_argument("--out", default="out")
     ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD")
+    ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
     ap.add_argument("--voz", default=None, help="voz TTS (padrao: a do perfil ativo)")
     ap.add_argument("--musica", default=None, help="mp3 de trilha (opcional)")
@@ -293,7 +294,13 @@ def main() -> None:
     from .temporada import Recusa
     try:
         try:
-            if args.avulso:
+            if args.tema and args.avulso:
+                raise SystemExit("use --tema ou --avulso, nao ambos")
+            if args.tema:
+                from .pipeline import rodar_tema
+                rodar_tema(args.tema, args.out, voz=args.voz, bgm=args.musica,
+                           dry_run=args.dry_run, teto_usd=args.teto_usd)
+            elif args.avulso:
                 from .pipeline import ler_avulso, rodar_tema
                 roteiro = ler_avulso(args.avulso)
                 rodar_tema(roteiro["id"], args.out, voz=args.voz, bgm=args.musica,

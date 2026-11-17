@@ -299,7 +299,7 @@ def _prompt_da_imagem(descricao: str, personagens: str = "",
     A ficha entra primeiro porque valida os descritores do personagem; a paleta
     e um sufixo de estilo da temporada e nao interfere nessa checagem.
     """
-    if avulso:
+    if avulso or perfil == "en_folclore":
         from .estilo_xilogravura import prompt_final
         return prompt_final(_prompt_com_ficha_elenco(descricao, personagens))
     return imagens_mod.prompt_com_paleta(
@@ -579,10 +579,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     if reaproveitar and ct.tomadas:
         raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
     continuidade = None
-    if ct.tomadas and roteiro_avulso is None:
-        if prep is None:
-            from .temporada import preparar_geracao
-            prep = preparar_geracao()
+    if ct.tomadas and roteiro_avulso is None and prep is not None:
         from .temporada import pode_gerar
         pode_gerar(prep.episodio)
         tema = prep.tema
@@ -715,6 +712,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     correcoes = {"n": 0}
     # Abertura e coesao: roteiro novo do en_folclore. O aprovado literal e
     # recusado sem reescrita. O dry-run nao passa por esses portoes.
+    avulso = bool(ct.tomadas and prep is None)
     gate_local = ct.tomadas and do_cerebro is None and not dry_run and roteiro_avulso is None
 
     from . import temporada as temporada_mod
@@ -773,7 +771,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
-            problemas += seriado.checar_coesao(dados, anterior)
+            if not avulso:
+                problemas += seriado.checar_coesao(dados, anterior)
         return problemas
 
     def _julgar_script(dados: dict, retentar: bool) -> str | None:
@@ -974,9 +973,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                         personagens = ", ".join(personagens)
                     prompt = _prompt_da_imagem(
                         str(img["descricao"]), str(personagens), ct.nome,
-                        avulso=roteiro_avulso is not None)
+                        avulso=avulso)
                     kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
-                              if roteiro_avulso is not None else {})
+                              if avulso else {})
                     pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)
@@ -1119,10 +1118,8 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
 
     prep = None
     if perfil_ativo().tomadas:
-        # EN: um episodio so, o proximo da temporada. A fila de temas nao escolhe.
-        from .temporada import preparar_geracao
-        prep = preparar_geracao()  # aprovado que nao cabe ja e Recusa aqui
-        temas = [prep.tema]
+        from .avulsos import tema_do_dia
+        temas = [tema_do_dia()]
     else:
         temas = ler_temas(temas_txt)[:limite]
     resultados = []

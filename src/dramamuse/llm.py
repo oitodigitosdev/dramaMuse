@@ -435,15 +435,14 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     Roteiro literal aprovado preserva suas falas; dry-run não chama modelos.
     """
     ct = perfil_ativo()
-    if ct.tomadas and continuidade is None and not dry_run:
-        from .temporada import preparar_geracao
-        prep = preparar_geracao()
-        tema, continuidade = prep.tema, prep.contexto
     if dry_run:
         # Com roteiro aprovado, o modelo do --dry-run usa as falas aprovadas: a
         # previa sem gasto tem a mesma narracao e o mesmo numero de cenas.
         dados = (_modelo_local_en(tema, aprovado=aprovado) if ct.tomadas
                  else _modelo_local(tema))
+        if ct.tomadas and not continuidade and aprovado is None:
+            from .avulsos import marcar
+            marcar(dados, tema)
         if antes_de_medir is not None:
             for _ in range(3):
                 pedido = antes_de_medir(dados)
@@ -456,7 +455,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         raise RuntimeError(SEM_CHAVE)
     sessao = str(uuid.uuid4())  # id estavel da execucao: vale nas reescritas
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(
+        from .llm_prompt import SYSTEM_AVULSO
+        sistema, usuario = (SYSTEM_EN if continuidade else SYSTEM_AVULSO), _prompt_usuario_en(
             tema, ct, continuidade,
             vozes_personagem=bool(os.getenv("DRAMAMUSE_VOZES_PERSONAGEM")))
     else:
@@ -511,6 +511,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             erro = rec.Permanente(redigir(str(e)))
             _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
             raise erro from e
+        if ct.tomadas and not continuidade and aprovado is None:
+            from .avulsos import marcar
+            marcar(dados, tema)
         pedido = antes_de_medir(dados) if antes_de_medir else None
         if pedido is None:
             pedido = medir(dados) if medir else None
