@@ -221,7 +221,7 @@ def test_cache_aprovado_dispensa_o_roteiro_e_o_jev_mas_nao_minimax(monkeypatch, 
     monkeypatch.setattr(pipeline, "narrar", tts)
     with pytest.raises(RuntimeError, match="fronteira TTS"):
         pipeline.rodar_tema("tema", str(tmp_path), reaproveitar=True)
-    assert chamadas == ["tts"]
+    assert chamadas == ["tts", "tts"]  # a etapa tts esgota no teto, numa unica chamada
     chamadas.clear()
     monkeypatch.delenv("MINIMAX_API_KEY")
     with pytest.raises(RuntimeError, match="MINIMAX_API_KEY"):

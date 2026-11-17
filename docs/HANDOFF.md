@@ -158,9 +158,10 @@ A espera total programada é 170 segundos, além da latência HTTP. Erros de cha
 saldo e outros códigos não entram nessa espera. O limite de concorrência HTTP 400
 continua com três envios. Cada envio consome a reserva normal de requests.
 
-A etapa de imagens admite seis falhas acumuladas entre retomadas; as outras
-etapas mantêm duas. São dois limites distintos: envios por inferência e falhas da
-etapa. Na primeira leitura de um sidecar v1, o teto antigo de duas falhas de imagens
+A etapa de imagens admite seis falhas acumuladas e as outras etapas duas; a
+retentativa acontece no mesmo job (espera de 60 s para imagens e 30 s para TTS),
+não só na retomada do dia seguinte. São dois limites distintos: envios por
+inferência e falhas da etapa. Na primeira leitura de um sidecar v1, o teto antigo de duas falhas de imagens
 passa a seis, preservando as tentativas já usadas e liberando o esgotamento apenas
 se ainda houver saldo de tentativas. A política v2 não reabre após a sexta falha.
 Tetos personalizados permanecem. Roteiro, voz, imagens comprovadas e custos são

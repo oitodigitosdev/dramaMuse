@@ -155,9 +155,13 @@ def test_reaproveitar_episodio_pronto_le_a_versao_preservada(tmp_path, monkeypat
     antes = _conteudo(pasta)
     narradas = []
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso(narradas, erro="parei no TTS"))
+    from dramamuse import recuperacao
+
     with pytest.raises(RuntimeError, match="parei no TTS"):
         pipeline.rodar_tema("tema", str(tmp_path), dry_run=True, reaproveitar=True)
-    assert narradas == [falas]  # reusou o roteiro da pasta preservada
+    # Reusou o roteiro preservado em todas as tentativas ate esgotar o teto.
+    assert len(narradas) == recuperacao.TETO["tts"]
+    assert all(narrada == falas for narrada in narradas)
     assert _conteudo(pasta) == antes
     assert list(tmp_path.glob("tema.anterior-*")) == []
     assert list(tmp_path.glob(".*.staging-*")) == []
