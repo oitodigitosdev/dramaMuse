@@ -779,8 +779,6 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
         z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
     elif camera == "tensao":
         z = f"1.06+0.20*on/{f}"
-        # ~1 px na saída: mão discreta, determinística, sem bordas pretas.
-        xy = xy.replace("x='", "x='2*sin(on*1.7)+").replace("y='", "y='2*sin(on*1.3)+")
     elif camera == "revelacao":
         z = f"1.20-0.16*on/{f}"
         efeito = ",vignette=angle=PI/8"

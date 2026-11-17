@@ -334,8 +334,8 @@ def escrever_ass(frases: list[dict], destino: str) -> str:
            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, "
            "PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
-           f"Style: TikTok,{FONTE_LEGENDA[0]},{FONTE_LEGENDA[2]},&H0000FFFF,&H00FFFFFF,&H80000000,&H80000000,"
-           f"-1,0,1,2,1,2,60,60,{MARGIN_V}\n"
+           f"Style: TikTok,{FONTE_LEGENDA[0]},{FONTE_LEGENDA[2]},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
+           f"-1,0,1,5,1,2,60,60,{MARGIN_V}\n"
            "[Events]\nFormat: Layer, Start, End, Style, Text\n")
 
     with open(destino, "w", encoding="utf-8") as f:
