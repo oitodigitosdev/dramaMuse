@@ -144,7 +144,7 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
         try:
-            for tentativa, espera in enumerate((5, 15, 30, 60, 60, None), 1):
+            for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
                 resposta = executar_http(
                     requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
                     headers={"Authorization": f"Bearer {key}"}, json=[payload],
