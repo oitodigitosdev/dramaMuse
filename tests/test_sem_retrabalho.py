@@ -153,7 +153,7 @@ def test_aprovado_com_hash_conferindo_nao_chama_jev(episodio, monkeypatch):
 
 @pytest.mark.parametrize("falha_na", [1, 4, None])
 def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
-        monkeypatch, tmp_path, falha_na):
+        monkeypatch, tmp_path, falha_na, trilha_com_credito):
     from PIL import Image
     from dramamuse import minimax, recuperacao, temas
     from dramamuse.contrato import EN_FOLCLORE
@@ -169,7 +169,7 @@ def test_lote_runware_para_na_falha_e_retoma_sem_repetir_sucessos(
                   for i in range(7)],
     }
     monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (9.0, "ok"))
-    monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline.musica, "escolher", lambda *a, **k: trilha_com_credito)
     tts_chamadas = []
 
     def narrar(*a, **k):

@@ -323,7 +323,6 @@ class _Gastos:
         monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
         monkeypatch.setattr(minimax, "gerar_imagem", imagem)
         monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
-        monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
         monkeypatch.setattr(render, "montar_tomadas",
                             lambda pasta, tomadas, audio, ass, saida, bgm=None:
                             (open(saida, "wb").close(), saida)[1])
@@ -569,12 +568,13 @@ def test_dry_run_com_gancho_poe_o_texto_so_na_capa(tmp_path, monkeypatch):
 import pytest
 
 @pytest.fixture(autouse=True)
-def configuracao_provedores_fake(monkeypatch, request):
+def configuracao_provedores_fake(monkeypatch, request, trilha_com_credito):
     from dramamuse import musica
     for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
 
 
 def test_legenda_com_prefixo_de_estilo_sai_limpa_e_o_recibo_jev_vale(tmp_path, monkeypatch):

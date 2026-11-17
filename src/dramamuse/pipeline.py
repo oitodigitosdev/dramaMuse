@@ -878,6 +878,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             exigir=bool(ct.tomadas) and do_cerebro is None and not dry_run)
         trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
+            if not dry_run:
+                raise rec.Permanente(
+                    f"sem trilha com credito para o humor {humor}; recusando antes de "
+                    "TTS/imagem: musica/ sem faixa (confira musica.escolher)")
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
         else:
             musica.credito_para_uso(trilha)

@@ -65,7 +65,12 @@ def sem_avisar_de_verdade(monkeypatch, tmp_path):
     monkeypatch.delenv(aviso.VARIAVEL_CANAL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL_HORA, raising=False)
-    monkeypatch.delenv(auto_agendar.VARIAVEL_SEM_TRAVA_JUIZES, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def agenda_ligada_por_padrao(monkeypatch, sem_avisar_de_verdade):
+    """Os testes de agendamento medem o caminho ligado; sem a env o modulo desliga."""
+    monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
 
 
 @pytest.fixture(autouse=True)
@@ -236,7 +241,8 @@ def test_verificacao_reprovada_nao_agenda_e_avisa(tmp_path, buffer, monkeypatch)
 def test_env_antiga_nao_permite_agendar_reprovado(tmp_path, buffer, monkeypatch):
     out = tmp_path / "out"
     pasta = episodio(out, "s01e21-gerado")
-    monkeypatch.setenv(auto_agendar.VARIAVEL_SEM_TRAVA_JUIZES, "1")
+    variavel_antiga = "DRAMAMUSE_SEM_TRAVA_JUIZES"
+    monkeypatch.setenv(variavel_antiga, "1")
     monkeypatch.setattr(auto_agendar, "_verificar_episodio",
                         lambda _: {"ok": False, "motivos": ["sem juizes"]})
     with pytest.raises(auto_agendar.RecusaAgenda, match="sem juizes"):
@@ -256,7 +262,44 @@ def test_desligado_por_env_nao_toca_em_nada(tmp_path, monkeypatch):
     assert rel["ok"] is False and rel["motivo"] == "desligado" and chamou == []
     assert not Path(pasta, "publicacao.json").exists()
     monkeypatch.delenv(auto_agendar.VARIAVEL)
+    assert auto_agendar.ligado() is False
+
+
+@pytest.mark.parametrize("valor", ["1", "true", "sim", "yes", "on", " TRUE ", "Sim"])
+def test_ligado_so_com_valor_explicito_de_ligar(monkeypatch, valor):
+    monkeypatch.setenv(auto_agendar.VARIAVEL, valor)
     assert auto_agendar.ligado() is True
+
+
+@pytest.mark.parametrize("valor", ["", "0", "false", "nao", "no", "off", "talvez", "2"])
+def test_valor_estranho_desliga(monkeypatch, valor):
+    monkeypatch.setenv(auto_agendar.VARIAVEL, valor)
+    assert auto_agendar.ligado() is False
+
+
+def test_variavel_ausente_desliga(monkeypatch):
+    monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
+    assert auto_agendar.ligado() is False
+
+
+def test_variavel_ausente_nao_chama_buffer_nem_cloudinary(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is False and rel["motivo"] == "desligado"
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not Path(pasta, "publicacao.json").exists()
+
+
+def test_valor_estranho_nao_agenda(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    monkeypatch.setenv(auto_agendar.VARIAVEL, "talvez")
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is False and rel["motivo"] == "desligado"
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not Path(pasta, "publicacao.json").exists()
 
 
 # --- CLI / dry-run ------------------------------------------------------------

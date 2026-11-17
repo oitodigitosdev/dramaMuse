@@ -39,8 +39,6 @@ ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware"}
 # os dois para episodio antigo e novo medirem igual.
 FAIXA_LEGENDA = (0.64, 0.97)
 MIN_PIXELS_LEGENDA = 400
-# Nome legado: a variavel nao permite mais ignorar a aprovacao dos juizes.
-VARIAVEL_SEM_TRAVA_JUIZES = "DRAMAMUSE_SEM_TRAVA_JUIZES"
 EPISODIO = re.compile(r"s\d{2}e\d{2}")
 ESTILOS_TITULO = ("gancho", "capa", "titulo", "title")
 

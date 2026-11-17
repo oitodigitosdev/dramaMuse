@@ -5,7 +5,15 @@ import os
 
 import pytest
 
-from dramamuse import capa, llm, minimax, pipeline, recuperacao, render, tts
+from dramamuse import capa, llm, minimax, musica, pipeline, recuperacao, render, tts
+
+
+def _trilha_com_credito(tmp_path):
+    faixa = tmp_path / "trilha-ok.mp3"
+    faixa.write_bytes(b"x")
+    (tmp_path / "trilha-ok.credito.txt").write_text(
+        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+    return str(faixa)
 
 
 def _queimar_falso(video_in, capa_jpg, video_out):
@@ -59,7 +67,7 @@ def geracao(monkeypatch, tmp_path):
     monkeypatch.setattr(minimax, "gerar_imagem", _png)
     monkeypatch.setattr(render, "montar", _mp4)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
-    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: None)
     monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
     def _srt(frases, dest):
@@ -112,6 +120,9 @@ def test_esgotamento_deixa_estado_explicito_sem_publicar(geracao, monkeypatch):
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("minimax 502")))
     with pytest.raises(RuntimeError, match="minimax 502"):
         pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    for _ in range(recuperacao.TETO["imagens"] - 2):
+        with pytest.raises(RuntimeError, match="minimax 502"):
+            pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     with pytest.raises(recuperacao.Esgotada, match="recuperacao esgotada na etapa imagens"):
         pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     pasta = geracao / "o-quarto-7-estava-ocupado"
@@ -311,7 +322,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     monkeypatch.setattr("dramamuse.tts.sintetizar_cenas", conta("tts"))
     monkeypatch.setattr("dramamuse.minimax.gerar_imagem", conta("imagem"))
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", conta("jev"))
-    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
 
     def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None):
@@ -453,3 +464,33 @@ def test_avulso_retomado_usa_recibo_jev_sem_nova_chamada(geracao, monkeypatch):
         pipeline.rodar_tema('ep01', str(geracao), roteiro_avulso=copy.deepcopy(roteiro))
     pipeline.rodar_tema('ep01', str(geracao), roteiro_avulso=copy.deepcopy(roteiro))
     assert chamadas.count('jev') == 1
+
+
+def test_migra_teto_antigo_de_imagens_sem_zerar_historico(tmp_path):
+    estado = recuperacao.novo()
+    estado['policy'] = 'recuperacao-por-etapa-v1'
+    estado['teto']['imagens'] = 2
+    estado['tentativas']['imagens'] = 2
+    estado['esgotada'] = 'imagens'
+    estado['custo_runware'] = {'real_usd': 0.01, 'estimado_usd': 0.002, 'teto_usd': 0.025}
+    recuperacao.salvar(str(tmp_path), estado)
+    novo = recuperacao.carregar(str(tmp_path))
+    assert novo['teto']['imagens'] == 6
+    assert novo['tentativas']['imagens'] == 2
+    assert novo['esgotada'] is None
+    assert novo['custo_runware'] == estado['custo_runware']
+    assert novo['teto']['tts'] == 2
+    recuperacao.salvar(str(tmp_path), novo)
+    assert recuperacao.carregar(str(tmp_path)) == novo
+
+
+def test_teto_novo_esgota_na_sexta_falha_e_nao_reabre(tmp_path):
+    for _ in range(5):
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+    estado = recuperacao.carregar(str(tmp_path))
+    assert estado['tentativas']['imagens'] == 6
+    assert estado['esgotada'] == 'imagens'
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.executar(str(tmp_path), 'imagens', lambda: pytest.fail('não deve gerar'))
