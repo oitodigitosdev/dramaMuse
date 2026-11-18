@@ -653,7 +653,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             relatorio = os.path.join(out_dir, os.path.basename(staging) + ".custo-runware.json")
             with open(relatorio, "w", encoding="utf-8") as f:
                 json.dump(custos, f, ensure_ascii=False, indent=2)
-        if custo_restaurado:
+        if custo_restaurado and (os.path.isfile(rec.caminho(staging))
+                                 or custos["real_usd"] or custos["estimado_usd"]):
             estado = rec.carregar(staging)
             estado["custo_runware"] = custos
             rec.salvar(staging, estado)
