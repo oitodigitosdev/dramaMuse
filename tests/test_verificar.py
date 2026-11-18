@@ -493,3 +493,15 @@ def test_titulo_ass_com_estilo_generico_fora_do_frame0_reprova(tmp_path):
     assert check.estado == "FAIL"
     assert "20.00s" in check.valor
     assert "OCR" not in check.valor
+
+
+def test_gancho_tela_em_string_nao_derruba_o_verificar(copia_boa):
+    """`gancho_tela` em string é forma aceita (abertura/pipeline): verifica sem crash."""
+    caminho = os.path.join(copia_boa, "roteiro.json")
+    with open(caminho, encoding="utf-8") as f:
+        roteiro = json.load(f)
+    roteiro["gancho_tela"] = "NEVER TAKE THE TAPE"
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+    rel = verificar(copia_boa)
+    assert any(c["nome"] == "gancho_tela" for c in rel["checagens"])
