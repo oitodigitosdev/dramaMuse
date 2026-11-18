@@ -44,8 +44,8 @@ def _tts_ok():
 
 
 def _png(prompt, destino, dry_run=False, **kwargs):
-    with open(destino, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n")
+    from PIL import Image
+    Image.new("RGB", (8, 8), (30, 30, 30)).save(destino, "PNG")
     return "minimax"
 
 
@@ -398,7 +398,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     nomes = []
     for i in range(12):
         nome = f"imagem-{i + 1:02d}.png"
-        (pasta / nome).write_bytes(b"\x89PNG\r\n\x1a\n")
+        _png("", str(pasta / nome))
         nomes.append(nome)
     recuperacao.marcar_ok(str(pasta), "imagens", {"imagens": nomes,
                                                   "origens": ["minimax"] * 12})
@@ -600,3 +600,15 @@ def test_teto_novo_esgota_na_sexta_falha_e_nao_reabre(tmp_path):
     assert 'ocupada' in mensagem
     assert 'precisa de uma pessoa' in mensagem
     assert str(tmp_path / 'recuperacao.json') in mensagem
+
+
+def test_jev_reprovado_nao_trava_a_proxima_tentativa(geracao, monkeypatch):
+    """Falha antes das etapas não grava sidecar: a próxima rodada pede roteiro novo."""
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (5.0, "fraco"))
+    with pytest.raises(RuntimeError, match="reprovado"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    assert not (geracao / "o-quarto-7-estava-ocupado" / "recuperacao.json").exists()
+
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+    assert os.path.isfile(os.path.join(res["pasta"], "short.mp4"))

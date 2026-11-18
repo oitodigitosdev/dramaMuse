@@ -647,7 +647,8 @@ def _medir(pasta: str) -> dict:
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
-    texto_gancho = str((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
+    gancho = roteiro.get("gancho_tela")
+    texto_gancho = str((gancho.get("texto") if isinstance(gancho, dict) else gancho) or "").strip()
     if texto_gancho:
         checagens.append(_checar_gancho(pasta, texto_gancho))
     modo = _checar_modo(pasta, roteiro, contrato)
