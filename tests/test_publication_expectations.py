@@ -112,7 +112,7 @@ def test_divergent_create_reconciles_only_exact_frozen_creation(ready, monkeypat
     assert len(journal(ready)['operacoes'][0]['destinos']['youtube']['tentativas']) == 1
 
 
-def test_create_error_keeps_buffer_reason(ready, monkeypatch):
+def test_create_error_keeps_buffer_reason(ready, monkeypatch):  # noqa: F811 -- fixture importada de test_journal_r4
     """Resultado incerto continua bloqueando retry, mas o motivo do Buffer aparece."""
     def recusa(*a):
         raise RuntimeError('Buffer: dueAt must be in the future')
