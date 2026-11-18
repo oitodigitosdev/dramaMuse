@@ -432,11 +432,13 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
                 try:
                     response = criar_post(token, wire)
                     post = _observed_intention(response, ids[service], wire)
-                except Exception:
+                except Exception as erro:
                     identity = response.get("id") if isinstance(response, dict) else None
-                    journal.uncertain(service, "resultado remoto desconhecido",
+                    motivo = redigir(str(erro))[:300]
+                    journal.uncertain(service, f"resultado remoto desconhecido: {motivo}",
                                       post_id=identity if isinstance(identity, str) and identity else None)
-                    raise RuntimeError("publicacao incompleta: resultado incerto; nenhuma repeticao automatica") from None
+                    raise RuntimeError(f"publicacao incompleta: resultado incerto ({motivo}); "
+                                       "nenhuma repeticao automatica") from None
                 journal.confirmed(service, post)
         return [{"servico": service, **journal.operation["destinos"][service]["estado"]["post"]}
                 for service in servicos]
