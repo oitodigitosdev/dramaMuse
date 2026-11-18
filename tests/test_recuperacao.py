@@ -44,8 +44,8 @@ def _tts_ok():
 
 
 def _png(prompt, destino, dry_run=False, **kwargs):
-    with open(destino, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n")
+    from PIL import Image
+    Image.new("RGB", (8, 8), (30, 30, 30)).save(destino, "PNG")
     return "minimax"
 
 
@@ -398,7 +398,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     nomes = []
     for i in range(12):
         nome = f"imagem-{i + 1:02d}.png"
-        (pasta / nome).write_bytes(b"\x89PNG\r\n\x1a\n")
+        _png("", str(pasta / nome))
         nomes.append(nome)
     recuperacao.marcar_ok(str(pasta), "imagens", {"imagens": nomes,
                                                   "origens": ["minimax"] * 12})

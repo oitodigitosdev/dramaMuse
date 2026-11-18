@@ -250,7 +250,7 @@ def desenhar(dados: dict) -> Image.Image:
     d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26, fill=(0, 0, 0, 150))
     d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
     d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16), fill=VERMELHO)
-    f_selo, tam = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 120, sx1 - sx0 - 150)
+    f_selo, tam = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 60, sx1 - sx0 - 150)
     x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
     d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
            selo_txt, font=f_selo, fill=PRETO)
@@ -412,8 +412,9 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     `dados` = {serie, temporada: 'S01', episodio: 'E17', n_temporada,
     n_episodio, gancho}. Texto dentro da zona segura de `desenhar`.
     """
-    capa = _fundo_sintetico(sum(map(ord, dados["temporada"] + dados["episodio"]
-                                    + dados["gancho"])))
+    semente = sum(map(ord, dados["temporada"] + dados["episodio"] + dados["gancho"]))
+    imagem = dados.get("imagem")
+    capa = _fundo(imagem, semente) if imagem else _fundo_sintetico(semente)
     d = ImageDraw.Draw(capa, "RGBA")
     centro = LARGURA / 2
 
@@ -430,7 +431,8 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
     d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16),
               fill=VERMELHO)
-    f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 120, sx1 - sx0 - 150)
+    # O id avulso (AVULSO-AAAA-MM-DD) tem 17 caracteres: so cabe abaixo de 120 px.
+    f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 60, sx1 - sx0 - 150)
     x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
     d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
            selo_txt, font=f_selo, fill=PRETO)
@@ -455,12 +457,14 @@ def desenhar_gancho(dados: dict) -> Image.Image:
 
 def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
                    temporada: int = 1, episodio: int = 17,
-                   identificacao_avulso: str = "") -> str:
-    """Grava uma capa 1080x1920 so com Pillow (sem imagem, sem rede) e devolve o caminho."""
+                   identificacao_avulso: str = "", imagem: str = "") -> str:
+    """Grava uma capa 1080x1920 com Pillow (sem rede) e devolve o caminho.
+
+    Com `imagem`, o fundo e essa imagem do episodio; sem ela, o fundo sintetico."""
     dados = {"serie": serie, "temporada": f"S{temporada:02d}",
              "episodio": f"E{episodio:02d}", "n_temporada": temporada,
              "n_episodio": episodio, "gancho": gancho,
-             "identificacao_avulso": identificacao_avulso}
+             "identificacao_avulso": identificacao_avulso, "imagem": imagem}
     os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
     img = desenhar_gancho(dados)
     tmp = saida + ".tmp"

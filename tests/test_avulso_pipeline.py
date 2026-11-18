@@ -259,3 +259,14 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
         pipeline.rodar_tema('ep01', str(tmp_path), dry_run=True, roteiro_avulso=roteiro, teto_usd=.1)
     assert {int(nome[7:9]) for nome, _ in chamadas} == esperadas
     assert min(custo for _, custo in chamadas) == pytest.approx(.015)
+
+
+def test_capa_avulsa_usa_a_imagem_do_episodio_no_fundo(tmp_path):
+    """O frame 0 mostra a ameaça da 1a imagem, não um fundo sem o episódio."""
+    from PIL import Image
+    Image.new('RGB', (768, 1344), (200, 20, 20)).save(tmp_path / 'imagem-01.png')
+    caminho = pipeline._capa_do_frame0(
+        str(tmp_path), {'avulso': True, 'id': 'avulso-2026-11-18', 'titulo': 'The Knocks'})
+    with Image.open(caminho) as im:
+        r, g, b = im.convert('RGB').getpixel((540, 960))
+    assert r > 100 and r > 2 * g and r > 2 * b

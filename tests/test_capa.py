@@ -122,3 +122,18 @@ def test_cartela_recusa_episodio_ja_publicado(tmp_path):
     (p / "publicacao.json").write_text("{}")
     with pytest.raises(RuntimeError, match="publicacao incerto ou pendente"):
         capa.cartela_final(str(p))
+
+
+def test_selo_avulso_cabe_na_faixa(tmp_path):
+    """O id avulso (AVULSO-AAAA-MM-DD) não vaza para fora da faixa âmbar."""
+    branco = tmp_path / "branco.png"
+    Image.new("RGB", (1080, 1920), (255, 255, 255)).save(branco)
+    caminho = capa.capa_do_gancho(str(tmp_path / "capa.jpg"), "IT SPELLED THE NAME",
+                                  identificacao_avulso="AVULSO-2026-11-18", imagem=str(branco))
+    centro = capa.LARGURA // 2
+    with Image.open(caminho) as im:
+        cinza = im.convert("L")
+        fora = [cinza.getpixel((x, y))
+                for y in range(capa.SELO[0], capa.SELO[1], 3)
+                for x in [*range(centro - 420, centro - 350, 3), *range(centro + 350, centro + 420, 3)]]
+    assert min(fora) > 60
