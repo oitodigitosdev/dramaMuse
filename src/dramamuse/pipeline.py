@@ -489,9 +489,14 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
              else str(gancho or "")).strip()
     texto = texto or str(roteiro.get("titulo") or "THE NIGHT ROAD TAPES")
+    # A 1a imagem da cena 1 mostra a ameaca (regra de abertura); o frame 0 a usa
+    # de fundo para o gancho em tela nao abrir sobre um quadro sem o episodio.
+    primeira = os.path.join(pasta, "imagem-01.png")
+    imagem = primeira if os.path.isfile(primeira) else ""
     if roteiro.get("avulso"):
         return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
-                                   identificacao_avulso=str(roteiro.get("id") or "AVULSO").upper())
+                                   identificacao_avulso=str(roteiro.get("id") or "AVULSO").upper(),
+                                   imagem=imagem)
     numeros = {}
     episodio = getattr(prep, "episodio", None)
     if episodio is not None:
@@ -505,7 +510,7 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
                 pass
     return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
                                temporada=int(numeros.get("temporada", 1)),
-                               episodio=int(numeros.get("episodio", 17)))
+                               episodio=int(numeros.get("episodio", 17)), imagem=imagem)
 
 
 def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> str:

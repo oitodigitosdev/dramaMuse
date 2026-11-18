@@ -412,8 +412,9 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     `dados` = {serie, temporada: 'S01', episodio: 'E17', n_temporada,
     n_episodio, gancho}. Texto dentro da zona segura de `desenhar`.
     """
-    capa = _fundo_sintetico(sum(map(ord, dados["temporada"] + dados["episodio"]
-                                    + dados["gancho"])))
+    semente = sum(map(ord, dados["temporada"] + dados["episodio"] + dados["gancho"]))
+    imagem = dados.get("imagem")
+    capa = _fundo(imagem, semente) if imagem else _fundo_sintetico(semente)
     d = ImageDraw.Draw(capa, "RGBA")
     centro = LARGURA / 2
 
@@ -455,12 +456,14 @@ def desenhar_gancho(dados: dict) -> Image.Image:
 
 def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
                    temporada: int = 1, episodio: int = 17,
-                   identificacao_avulso: str = "") -> str:
-    """Grava uma capa 1080x1920 so com Pillow (sem imagem, sem rede) e devolve o caminho."""
+                   identificacao_avulso: str = "", imagem: str = "") -> str:
+    """Grava uma capa 1080x1920 com Pillow (sem rede) e devolve o caminho.
+
+    Com `imagem`, o fundo e essa imagem do episodio; sem ela, o fundo sintetico."""
     dados = {"serie": serie, "temporada": f"S{temporada:02d}",
              "episodio": f"E{episodio:02d}", "n_temporada": temporada,
              "n_episodio": episodio, "gancho": gancho,
-             "identificacao_avulso": identificacao_avulso}
+             "identificacao_avulso": identificacao_avulso, "imagem": imagem}
     os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
     img = desenhar_gancho(dados)
     tmp = saida + ".tmp"
