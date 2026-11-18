@@ -250,7 +250,7 @@ def desenhar(dados: dict) -> Image.Image:
     d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26, fill=(0, 0, 0, 150))
     d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
     d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16), fill=VERMELHO)
-    f_selo, tam = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 120, sx1 - sx0 - 150)
+    f_selo, tam = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 60, sx1 - sx0 - 150)
     x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
     d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
            selo_txt, font=f_selo, fill=PRETO)
@@ -431,7 +431,8 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
     d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16),
               fill=VERMELHO)
-    f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 120, sx1 - sx0 - 150)
+    # O id avulso (AVULSO-AAAA-MM-DD) tem 17 caracteres: so cabe abaixo de 120 px.
+    f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 60, sx1 - sx0 - 150)
     x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
     d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
            selo_txt, font=f_selo, fill=PRETO)
