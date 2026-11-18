@@ -138,4 +138,6 @@ def test_gemini_cena_alinhia_pelas_ilhas_medidas(tmp_path, monkeypatch):
         tts.Cena(id=4, fala="um dois tres quatro cinco seis"), destino)
 
     assert len(marcas) == 6
-    assert any(b["start_ms"] - a["end_ms"] >= 400 for a, b in zip(marcas, marcas[1:], strict=False))
+    # a pausa de 0,6 s foi comprimida para 0,25 s antes de distribuir as palavras
+    assert any(b["start_ms"] - a["end_ms"] >= 200 for a, b in zip(marcas, marcas[1:], strict=False))
+    assert abs(tts.duracao_audio(destino) - 1.25) < 0.05

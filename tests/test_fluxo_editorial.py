@@ -11,16 +11,18 @@ def _roteiro_en(palavras_cena=40):
     fala = " ".join(["night"] * palavras_cena)
     return {
         "titulo": "The mile",
+        "criatura": "boiuna",
         "humor_bgm": "noturno_neutro",
         "abre_do_anterior": "The shadow at the corral gate answered.",
         "fio_que_avanca": "The driver follows the river road.",
         "gancho_proximo": "The recorder asks who is driving.",
-        "gancho_tela": {"texto": "She is already here", "imagem_frame0": "close threat"},
+        "gancho_tela": {"texto": "She is already here",
+                        "imagem_frame0": "close-up of the boiuna's red eye in the cab"},
         "cenas": [
             {"fala": "I stopped the truck. The shadow at the corral gate answered. " + fala,
              "estilo_voz": "hushed",
              "imagens": [
-                 {"ancora": 0.0, "descricao": "close threat in the cab",
+                 {"ancora": 0.0, "descricao": "close-up of the boiuna's red eye in the cab",
                   "personagens": "none", "enquadramento": "close-up"},
                  {"ancora": 0.5, "descricao": "empty road behind the truck",
                   "personagens": "none", "enquadramento": "wide"},
@@ -65,7 +67,7 @@ def test_prompt_de_imagem_mutado_invalida_o_recibo(monkeypatch):
 
 def test_duas_correcoes_no_maximo_e_sem_imagem(monkeypatch, tmp_path):
     from dramamuse import llm, minimax
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     pedidos = []
 
@@ -92,7 +94,7 @@ def test_duas_correcoes_no_maximo_e_sem_imagem(monkeypatch, tmp_path):
 @pytest.mark.parametrize("duracao", [55.0, 70.0, 104.467, 130.0])
 def test_voz_fora_da_meta_com_roteiro_aprovado_segue_para_imagens(monkeypatch, tmp_path, duracao):
     from dramamuse import llm, minimax, recuperacao, tts
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
     roteiro = _roteiro_en()

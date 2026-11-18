@@ -14,7 +14,7 @@ import time
 import types
 import unicodedata
 
-from .contrato import CONTRATO
+from .contrato import CONTRATO, perfil_ativo
 
 W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
 # BT.709 explicito: sem a etiqueta o YouTube/TikTok adivinham o espaco de cor e o
@@ -29,7 +29,9 @@ ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
 FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).
 FADEOUT_REVIRAVOLTA_S = 0.18
-CENA_REVIRAVOLTA = 5
+# Drop da trilha imediatamente antes da virada: quase mudo e volta no boom.
+DROP_TRILHA_DB = -30.0
+DROP_TRILHA_S = 0.6
 # Tres ffmpeg de segmento ao mesmo tempo: cabe nos vCPU da VPS e corta o tempo do
 # render sem competir com o TTS (que ja terminou quando o render comeca).
 MAX_WORKERS_RENDER = 3
@@ -106,20 +108,59 @@ def _rodar_segmentos(comandos: list[list[str]]) -> None:
             raise
 
 
-def filtro_audio(total: float) -> str:
+def cena_virada_padrao(n_cenas: int) -> int | None:
+    """Cena da virada quando o roteiro nao declara: ~70% do episodio (5 de 7)."""
+    if n_cenas < 2:
+        return None
+    return min(n_cenas, max(2, round(0.7 * n_cenas)))
+
+
+def _cena_virada_valida(valor: object, n_cenas: int) -> bool:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return False
+    return (math.isfinite(valor) and float(valor).is_integer()
+            and 2 <= int(valor) <= n_cenas)
+
+
+def _resolver_virada(cena_virada: int | None, n_cenas: int) -> int | None:
+    """A cena declarada, quando valida; senao o padrao de 70% do episodio."""
+    if cena_virada is not None and _cena_virada_valida(cena_virada, n_cenas):
+        return int(cena_virada)
+    return cena_virada_padrao(n_cenas)
+
+
+def _tempo_da_virada(cenas_duracoes: list[float], cena_virada: int | None) -> float | None:
+    """Instante de entrada da cena da virada; None quando o episodio nao tem uma."""
+    cena = _resolver_virada(cena_virada, len(cenas_duracoes))
+    if cena is None:
+        return None
+    tempo = sum(float(d) for d in cenas_duracoes[:cena - 1])
+    return tempo if tempo > 0 else None
+
+
+def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
     que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
 
     silenceremove antes do loop: faixas como ghostpocalypse tem descansos mudos
     no meio. A pausa da narracao que cai em cima fica abaixo de -45 dB e o
     verificar reprova. O corte continua o mesmo do verificar; o descanso sai.
+    `drop_s` (entrada da virada) abaixa a trilha por `DROP_TRILHA_S` antes do
+    instante e devolve o volume no proprio instante, sem cortar a faixa.
     """
     fim = max(total - 1.5, 0)
+    drop = ""
+    if drop_s is not None and math.isfinite(drop_s) and 0 < drop_s <= total:
+        inicio = max(0.0, drop_s - DROP_TRILHA_S)
+        ganho = 10 ** (DROP_TRILHA_DB / 20)
+        drop = (f",volume=volume='if(between(t,{inicio:.3f},{drop_s:.3f}),"
+                f"{ganho:.6f},1)':eval=frame")
     return (
         "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
         "stop_periods=-1:stop_duration=0.25:stop_threshold=-35dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
-        f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5[trilha];"
+        f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5"
+        f"{drop}[trilha];"
         "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
         "[voz][duck]amix=inputs=2:duration=first:normalize=0[a]"
@@ -137,22 +178,31 @@ SFX_VOLUME_BOOM_DB = -14.0
 
 
 def calcular_eventos_sfx(cenas_duracoes: list[float],
-                         tomadas: list[dict] | None = None) -> list[dict]:
-    """Cues de SFX deterministas: whoosh nos cortes internos, boom na reviravolta.
+                         tomadas: list[dict] | None = None,
+                         cena_virada: int | None = None) -> list[dict]:
+    """Cues de SFX deterministas: whoosh nos cortes, boom na cena da virada.
 
     Sem `tomadas`, os cortes sao as fronteiras de cena (caminho `montar`); com
-    `tomadas`, cada troca de plano. O boom fica na entrada da cena 5, onde mora a
-    reviravolta do formato (nao depende de acaso: mesma entrada, mesma saida).
+    `tomadas`, cada corte que troca de imagem — punch-in na mesma imagem nao
+    leva whoosh. O boom fica na entrada de `cena_virada` (a do roteiro; sem ela,
+    o padrao de 70% do episodio), nunca numa posicao fixa.
     """
-    duracoes = ([float(t.get("duracao_s") or 0.0) for t in tomadas] if tomadas
+    lista = tomadas or []
+    duracoes = ([float(t.get("duracao_s") or 0.0) for t in lista] if lista
                 else [float(d) for d in cenas_duracoes])
-    entrada_boom = (sum(float(d) for d in cenas_duracoes[:CENA_REVIRAVOLTA - 1])
-                    if len(cenas_duracoes) >= CENA_REVIRAVOLTA else None)
+    entrada_boom = _tempo_da_virada([float(d) for d in cenas_duracoes], cena_virada)
+    tem_imagens = bool(lista) and all(
+        isinstance(t.get("imagem"), str) and t["imagem"] for t in lista)
     eventos: list[dict] = []
     tempo = 0.0
     ultimo_whoosh: float | None = None
-    for dur in duracoes:
+    for indice, dur in enumerate(duracoes):
         tempo += dur
+        if tem_imagens:
+            if indice + 1 >= len(lista):
+                continue  # o fim do video nao e corte
+            if lista[indice + 1].get("imagem") == lista[indice].get("imagem"):
+                continue  # punch-in na mesma imagem: sem whoosh
         if len([e for e in eventos if e["tipo"] == "whoosh"]) >= SFX_WHOOSH_MAX:
             continue
         if tempo <= SFX_CORTE_MIN_S:
@@ -178,10 +228,11 @@ def filtro_sfx_audio(eventos_sfx: list[dict],
     Devolve `(argumentos_de_entrada, grafo, proximo_indice)`. O grafo termina em
     `[aout]`, a uma passada de loudnorm do arquivo final; o whoosh/boom entra
     adiantado com `adelay` e o `amix` nao normaliza (senao a voz abaixaria).
+    `idx_base` e a entrada do audio base; os SFX entram logo depois dela.
     """
     entradas: list[str] = []
     partes: list[str] = []
-    idx = idx_base
+    idx = idx_base + 1
     rotulos: list[str] = []
     for numero, evento in enumerate(eventos_sfx):
         tipo = str(evento.get("tipo") or "")
@@ -197,7 +248,7 @@ def filtro_sfx_audio(eventos_sfx: list[dict],
         rotulos.append(rotulo)
         idx += 1
     if not partes:
-        return [], "", idx
+        return [], "", idx_base
     partes.append(f"[{idx_base}:a]aformat=fltp:48000:stereo[base]")
     mistura = "".join(f"[{r}]" for r in rotulos)
     partes.append(f"[base]{mistura}amix=inputs={len(rotulos) + 1}:duration=first:"
@@ -206,7 +257,13 @@ def filtro_sfx_audio(eventos_sfx: list[dict],
 
 
 def _sfx_ligado(usar_sfx: bool | None = None) -> bool:
-    return bool(usar_sfx) or os.environ.get("DRAMAMUSE_SFX") == "1"
+    """SFX no perfil com tomadas por padrao; `DRAMAMUSE_SFX=0` desliga de vez."""
+    valor = (os.environ.get("DRAMAMUSE_SFX") or "").strip().lower()
+    if valor in ("0", "false", "off", "no", "nao"):
+        return False
+    if bool(usar_sfx) or valor in ("1", "true", "on", "yes", "sim"):
+        return True
+    return bool(perfil_ativo().tomadas)
 
 
 def _grafo_sfx(eventos: list[dict], idx_base: int,
@@ -221,8 +278,9 @@ def _grafo_sfx(eventos: list[dict], idx_base: int,
 @_limitar
 def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None,
-           usar_sfx: bool = False) -> str:
+           usar_sfx: bool = False, cena_virada: int | None = None) -> str:
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
+    cena_virada = _resolver_virada(cena_virada, len(durs))
     segs: list[str] = []
     try:
         comandos: list[list[str]] = []
@@ -240,7 +298,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                       f"zoompan={zoom}:d={frames}:"
                       "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                       f"s={W}x{H}:fps={FPS}")
-            if i == CENA_REVIRAVOLTA - 1:  # uma imagem por cena neste caminho
+            if cena_virada is not None and i == cena_virada - 1:  # uma imagem por cena
                 filtro += f",fade=t=in:st=0:d={FADEOUT_REVIRAVOLTA_S:g}"
             segs.append(seg)
             comandos.append(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
@@ -257,7 +315,8 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         # audio: narracao + trilha com ducking suave pela voz
         if bgm and os.path.exists(bgm):
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
-                    "-i", bgm, "-filter_complex", filtro_audio(sum(durs)),
+                    "-i", bgm, "-filter_complex",
+                    filtro_audio(sum(durs), drop_s=_tempo_da_virada(list(durs), cena_virada)),
                     "-map", "0:v", "-map", "[a]", "-c:v", "copy",
                     "-c:a", "aac", "-shortest", f"{saida}.av.mp4"])
         else:
@@ -265,7 +324,8 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-shortest", f"{saida}.av.mp4"])
         # passada final: legenda + loudnorm (+ SFX opt-in, sempre antes do loudnorm)
-        eventos = calcular_eventos_sfx(list(durs)) if _sfx_ligado(usar_sfx) else []
+        eventos = (calcular_eventos_sfx(list(durs), cena_virada=cena_virada)
+                   if _sfx_ligado(usar_sfx) else [])
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, "loudnorm=I=-14:TP=-1.5:LRA=11")
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
                    *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
@@ -581,7 +641,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      legenda_cenas: list[list[dict]] | None = None,
                      semente: int = 0, *,
                      cenas: list[dict] | None = None,
-                     tomadas_teto: int = 22) -> list[dict]:
+                     tomadas_teto: int = 22,
+                     cena_virada: int | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
     roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com um
@@ -601,11 +662,13 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
 
     `tomadas_teto` e o teto de tomadas do contrato (`contrato.EN_FOLCLORE.tomadas`):
     a media de 4,5 s num episodio de ~145 s pede ~33 tomadas, entao quem chama passa
-    o teto do perfil em vez do 22 fixo que valia para 75 s.
+    o teto do perfil em vez do 22 fixo que valia para 75 s. `cena_virada` vem do
+    roteiro e marca a primeira tomada da cena; sem ela, vale o padrao de 70%.
     """
     assert len(imagens) == 2 * len(duracoes), "perfil com tomadas exige 2 imagens por cena"
     if cenas is not None and len(cenas) != len(duracoes):
         raise ValueError("cenas e duracoes devem ter o mesmo tamanho")
+    virada = _resolver_virada(cena_virada, len(duracoes))
     total = sum(duracoes)
     frames_total = int(round(total * FPS))
     n = _n_tomadas(duracoes, total, teto=tomadas_teto)
@@ -643,6 +706,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
             anterior = nome
             tomadas.append({"imagem": nome, "duracao_s": round(frames / FPS, 3),
                             "movimento": cand, "cena": i + 1})
+            if j == 0 and i + 1 == virada:
+                tomadas[-1]["virada"] = True
             if cenas is not None:
                 tomadas[-1]["camera"] = camera_da_cena(
                     cenas[i], gancho=i == 0 and j == 0, final=i == len(cenas) - 1)
@@ -673,10 +738,16 @@ def _duracoes_por_cena(tomadas: list[dict]) -> list[float]:
 
 @_limitar
 def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida: str,
-                   bgm: str | None = None, usar_sfx: bool = False) -> str:
+                   bgm: str | None = None, usar_sfx: bool = False,
+                   cena_virada: int | None = None) -> str:
     """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
-    O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao."""
+    O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao.
+    `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela."""
     total = sum(float(t["duracao_s"]) for t in tomadas)
+    duracoes_cena = _duracoes_por_cena(tomadas)
+    if not _cena_virada_valida(cena_virada, len(duracoes_cena)):
+        cena_virada = next((t.get("cena") for t in tomadas if t.get("virada")), None)
+    cena_virada = _resolver_virada(cena_virada, len(duracoes_cena))
     lim = f"{total:.3f}"
     segs: list[str] = []
     try:
@@ -685,9 +756,9 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             img = os.path.join(pasta, str(t["imagem"]))
             frames = max(1, round(float(t["duracao_s"]) * FPS))
             seg = f"{saida}.seg{i}.mp4"
-            # a reviravolta entra com fade: o primeiro plano da cena 5
+            # a virada entra com fade no primeiro plano da cena
             primeira = i == 0 or tomadas[i - 1].get("cena") != t.get("cena")
-            com_fade = t.get("cena") == CENA_REVIRAVOLTA and primeira
+            com_fade = cena_virada is not None and t.get("cena") == cena_virada and primeira
             segs.append(seg)
             comandos.append(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
                              "-vf", _filtro_tomada(str(t["movimento"]), frames,
@@ -705,14 +776,16 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                 "-i", lista, "-c", "copy", video])
         if bgm and os.path.exists(bgm):
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
-                    "-i", bgm, "-filter_complex", filtro_audio(total),
+                    "-i", bgm, "-filter_complex",
+                    filtro_audio(total, drop_s=_tempo_da_virada(duracoes_cena, cena_virada)),
                     "-map", "0:v", "-map", "[a]", "-c:v", "copy",
                     "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
         else:
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
-        eventos = (calcular_eventos_sfx(_duracoes_por_cena(tomadas), tomadas=tomadas)
+        eventos = (calcular_eventos_sfx(duracoes_cena, tomadas=tomadas,
+                                        cena_virada=cena_virada)
                    if _sfx_ligado(usar_sfx) else [])
         loudnorm = _loudnorm_medido(f"{saida}.av.mp4")
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)

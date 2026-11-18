@@ -287,7 +287,7 @@ class _Gastos:
         self.respostas = list(respostas or [])
         self.notas = list(notas or [])
         monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-        monkeypatch.setenv("COMMANDCODE_API_KEY", "fake")
+        monkeypatch.setenv("GEMINI_API_KEY", "fake")
         monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
         monkeypatch.delenv("DRAMAMUSE_EN_DRY", raising=False)
 
@@ -324,7 +324,7 @@ class _Gastos:
         monkeypatch.setattr(minimax, "gerar_imagem", imagem)
         monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
         monkeypatch.setattr(render, "montar_tomadas",
-                            lambda pasta, tomadas, audio, ass, saida, bgm=None:
+                            lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None:
                             (open(saida, "wb").close(), saida)[1])
         monkeypatch.setattr(capa, "queimar_no_frame0",
                             lambda video_in, capa_jpg, video_out:
@@ -570,7 +570,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request, trilha_com_credito):
     from dramamuse import musica
-    for nome in ("META_API_KEY", "COMMANDCODE_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")

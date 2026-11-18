@@ -909,7 +909,7 @@ def linha_diario(rel: dict) -> str:
     erro = rel.get("erro") or "sem erro"
     publicou = "sim" if rel.get("publicou") else "nao"
     return (
-        f"- {agora} · [grok] · check S01: leu {rel.get('pasta')}; "
+        f"- {agora} · [dramamuse] · check S01: leu {rel.get('pasta')}; "
         f"episodio {ep} ({rel.get('classe')}); "
         f"pode_gerar={rel.get('pode_gerar')}; terminou={rel.get('terminou')}; "
         f"publicou={publicou}; erro: {erro}.\n"

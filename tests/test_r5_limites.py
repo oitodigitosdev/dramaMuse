@@ -28,7 +28,7 @@ def test_otimizacao_nao_remove_validacao():
 
 def test_preflight_sem_minimax_antes_de_api(monkeypatch, tmp_path):
     from dramamuse import pipeline
-    monkeypatch.setenv("COMMANDCODE_API_KEY", "fixture")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
     monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
     chamadas = []
@@ -128,7 +128,7 @@ def test_llm_transporte_oculta_url_e_header(monkeypatch):
     import requests
     import traceback
     segredo = "fixture-r5-secret"
-    monkeypatch.setenv("COMMANDCODE_API_KEY", segredo)
+    monkeypatch.setenv("GEMINI_API_KEY", segredo)
     def post(*args, **kwargs):
         raise requests.ConnectionError("URL ?key=" + segredo + " header Authorization: Bearer " + segredo)
     monkeypatch.setattr(requests, "post", post)
@@ -208,9 +208,9 @@ def test_cache_aprovado_dispensa_o_roteiro_e_o_jev_mas_nao_minimax(monkeypatch, 
     from dramamuse import pipeline, temas
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture")
-    for nome in ("COMMANDCODE_API_KEY", "COMMAND_CODE_API_KEY", "TYPESAFE_API_KEY"):
+    for nome in ("GEMINI_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.delenv(nome, raising=False)
-    monkeypatch.setattr(llm, "_chave_do_arquivo", lambda: "")
+    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
     _cache_aprovado(tmp_path / "tema")
     chamadas = []
     monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: chamadas.append("roteiro"))

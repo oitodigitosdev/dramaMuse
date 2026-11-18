@@ -234,7 +234,8 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
             "ritmo": ritmo, "duracao_base": base,
             "provedor_tts": info.get("provedor_tts"),
-            "sinteses_tts": info.get("sinteses_tts", 0)}
+            "sinteses_tts": info.get("sinteses_tts", 0),
+            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0)}
 
 
 def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
@@ -443,6 +444,29 @@ def humor_explicito(dados: dict, *, literal: bool = False, exigir: bool = False)
         return HUMOR_PADRAO_LITERAL
     raise RuntimeError(
         "humor_bgm ausente: use um de " + ", ".join(musica.HUMORES))
+
+
+def cena_virada_efetiva(dados: dict) -> int | None:
+    """Cena (1-based) da virada declarada pelo roteiro; ausente/invalida usa 70%.
+
+    O campo `cena_virada` e do roteiro (o texto diz onde a reviravolta cai); so
+    vale inteiro entre 2 e o total de cenas. Roteiro antigo sem o campo continua
+    funcionando pelo padrao calculado, o mesmo do render.
+    """
+    if not isinstance(dados, dict):
+        return None
+    cenas = dados.get("cenas")
+    n_cenas = len(cenas) if isinstance(cenas, list) else 0
+    if n_cenas < 2:
+        return None
+    declarada = dados.get("cena_virada")
+    if (isinstance(declarada, float) and math.isfinite(declarada)
+            and declarada.is_integer()):
+        declarada = int(declarada)
+    if (isinstance(declarada, int) and not isinstance(declarada, bool)
+            and 2 <= declarada <= n_cenas):
+        return declarada
+    return render.cena_virada_padrao(n_cenas)
 
 
 def _continuidade_da_pasta(pasta: str, fallback: str | None = None) -> str:
@@ -765,6 +789,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             problemas += _problemas_humor(dados)
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
+            problemas += abertura.checar_gancho_forte(dados)
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
             if not avulso:
                 problemas += seriado.checar_coesao(dados, anterior)
@@ -873,6 +898,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     elif roteiro_novo and not dry_run:
         _exigir_duracao_estimada(roteiro, ct, "roteiro")
     estilos = [c.get("estilo_voz") for c in roteiro["cenas"]] if ct.tomadas else None
+    virada = cena_virada_efetiva(roteiro)
 
     humor = ""
     trilha = bgm
@@ -1077,14 +1103,16 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if ct.tomadas:
             assert ct.tomadas is not None
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
-                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1])
+                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1],
+                                           cena_virada=virada)
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
-                                      os.path.join(pasta, "short.mp4"), bgm=trilha)
+                                      os.path.join(pasta, "short.mp4"), bgm=trilha,
+                                      cena_virada=virada)
         else:
             toms = None
             mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                               durs=durs, bgm=trilha)
+                               durs=durs, bgm=trilha, cena_virada=virada)
         # O Buffer nao aceita capa separada: a capa com titulo vai no frame 0 do
         # proprio video. Do frame 1 em diante a cena 1 fica sem texto queimado.
         _queimar_capa_no_frame0(pasta, roteiro, mp, prep=prep)
@@ -1103,6 +1131,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                  "credito": cred if cred else None,
                  "ritmo": f"{narracao['ritmo']:+d}%",
                  "duracao_narracao_s": round(sum(durs), 2),
+                 "pausas_cortadas_s": round(
+                     float(narracao.get("pausas_cortadas_s") or 0.0), 2),
                  "provedor_tts": narracao.get("provedor_tts"),
                  "requests_provedores": custo.contagens(),
                  "chamadas_pagas": {"tts_gemini": custo.contagens().get("tts_gemini", 0)}}

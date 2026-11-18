@@ -77,6 +77,17 @@ SYSTEM_EN = (
     "Return only valid JSON."
 )
 
+REGRAS_GANCHO_EN = (
+    "HOOK (first two seconds, judged): the first spoken sentence shows the wrong "
+    "thing (the concrete threat or anomaly) or immediate danger with stakes, in at "
+    "most 10 words; never open with a generic warning (never, don't, do not, "
+    "beware), a rhetorical question or a scenery/setup line. gancho_tela.imagem_frame0 "
+    "and the anchor-0 image of scene 1 show that threat or anomaly as the main "
+    "subject, in close-up or medium shot, with the deep red accent on the wrong "
+    "detail; a scenery-only or atmosphere-only shot is not a hook image. Name the "
+    "creature or the concrete threat in both image descriptions. "
+)
+
 
 def _prompt_avulso(tema: str, ct) -> str:
     from .estilo_xilogravura import ESTILO
@@ -94,6 +105,7 @@ def _prompt_avulso(tema: str, ct) -> str:
         "dumps, colon reveals, announcing the scare, suddenly as a shortcut, mechanical "
         "first/second/third repetition, literal mirrored endings, abstract adjectives without "
         "physical action, or a hook that assumes a previous viewer. "
+        f"{REGRAS_GANCHO_EN}"
         "Frame-zero hook text is the literal beginning of the first spoken sentence, no "
         "spoiler, up to six words. Put a physical action in every scene. "
         f"{ct.regras.rubrica} {REGRAS_ANTI_SLOP_EN} "
@@ -105,6 +117,8 @@ def _prompt_avulso(tema: str, ct) -> str:
         f"within this story. All descriptions start with {ESTILO}. "
         "Palette exclusively black, off-white and deep red; no photographic or amber palette. "
         "Other JSON fields: titulo, estrutura, criatura, local, gancho, tipo_twist, desfecho, "
+        "cena_virada (1-based number of the scene where the twist lands, between 2 and the "
+        "scene count), "
         "rehook (actual spoken line), loop_fim_inicio, loop_bridge, humor_bgm (one of "
         "relato_sobrenatural, caso_estranho, terror_psicologico, noturno_neutro), "
         "gancho_tela (object with texto and imagem_frame0 in the same woodcut style). "
@@ -223,7 +237,8 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         f"estrutura (pick ONE: {', '.join(ESTRUTURAS_EN)}; the story must actually follow it); "
         "criatura (the Brazilian folklore creature, short id); "
         "local (Brazilian region/place + scene, ex: 'Belem, Para (Ver-o-Peso market at closing time)'); "
-        "gancho (one-line hook); tipo_twist; desfecho (one-line ending); "
+        "gancho (one-line hook); tipo_twist; cena_virada (1-based scene where the "
+        "twist lands, from 2 to the scene count); desfecho (one-line ending); "
         "abre_do_anterior (the previous chapter's last hook, spoken AFTER the first "
         "sentence, never as that first sentence); fio_que_avanca (the one open thread "
         "this chapter advances); gancho_proximo (the last spoken line: the hook the "
@@ -251,7 +266,9 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "Every human in an image descricao is an adult with an explicit age (ex: 'a 40-year-old bus "
         "driver', 'a 60-year-old doorman'); never child, kid, teen, young girl or young boy. "
         "Each image must illustrate the beat of its fala. The story happens at night or "
-        "before dawn. The first sentence is a standalone hook. A later sentence speaks "
+        "before dawn. The first sentence is a standalone hook. "
+        f"{REGRAS_GANCHO_EN}"
+        "A later sentence speaks "
         "abre_do_anterior. The last sentence of the narration must be gancho_proximo. "
         f"{ct.regras.rubrica} "
         f"{REGRAS_ANTI_SLOP_EN} "
