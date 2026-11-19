@@ -59,6 +59,10 @@
     "masculino": ["Chinedu", "Emeka", "Ifeanyi", "Obinna", "Uche", "Tunde", "Femi", "Adewale", "Kunle", "Segun", "Bola", "Chukwu", "Nnamdi", "Olumide", "Babatunde", "Kelechi", "Uzoma", "Ayo", "Dele", "Nkem"],
     "feminino": ["Ngozi", "Adaeze", "Chiamaka", "Funmilayo", "Yetunde", "Bunmi", "Amara", "Nneka", "Ifeoma", "Temi", "Kemi", "Folake", "Yemi", "Chidinma", "Ada", "Bisi", "Sade", "Nkechi", "Onyeka", "Efe"]
   },
+  "tailandesa": {
+    "masculino": ["Somchai", "Somsak", "Sombat", "Anan", "Arthit", "Chai", "Damrong", "Ekkachai", "Kittisak", "Narong", "Niran", "Pramote", "Prasert", "Preecha", "Sakda", "Sarawut", "Thanawat", "Wichai", "Witthaya", "Yutthana"],
+    "feminino": ["Siriporn", "Malee", "Mali", "Nok", "Ploy", "Kanya", "Kanchana", "Ladda", "Pim", "Pranee", "Ratana", "Suda", "Sunisa", "Thanya", "Ubon", "Wandee", "Waraporn", "Chalida", "Duangjai", "Nattaya"]
+  },
   "generica": {
     "masculino": ["John", "James", "Michael", "David", "Daniel", "Paul", "Peter", "Mark", "Thomas", "Robert", "William", "Joseph", "Samuel", "Gabriel", "Victor", "Alex", "Adrian", "Leo", "Marco", "Elias"],
     "feminino": ["Mary", "Anna", "Sarah", "Elena", "Maria", "Julia", "Clara", "Sophie", "Laura", "Emma", "Lucia", "Nina", "Alice", "Rosa", "Isabel", "Diana", "Eva", "Nora", "Irene", "Maya"]

@@ -156,11 +156,12 @@ def _modelar(args) -> None:
         return
     tema = args.tema or str(ref.get("id") or "")
     texto = modelado.texto_da_referencia(ref)
-    trocas = modelado.trocas_salvas(
-        ref, lambda: modelado.trocas_de_nome(
+    salvas = modelado.trocas_salvas(
+        ref, lambda: modelado.cultura_e_trocas(
             texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
             evidencia=modelado.evidencia_da_referencia(ref)), dry_run=args.dry_run)
-    roteiro = modelado.montar_roteiro(ref, trocas)
+    trocas = salvas["trocas"]
+    roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"])
     try:
         modelado.conferir_literal(ref, roteiro)
     except ValueError as erro:
