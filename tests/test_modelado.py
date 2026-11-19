@@ -1,0 +1,470 @@
+"""Roteiro modelado a partir de um viral: selecao, trocas de nome e cartela.
+
+Tudo offline: o LLM e falso, o storyboard e a transcricao vem das fixtures reais
+do La Tunda e a midia pesada fica no teste slow.
+"""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from dramamuse import capa, cli, llm, minimax, modelado, musica, pipeline, referencias, render, tts
+
+FIXTURES = Path(__file__).parent / "fixtures" / "referencias"
+ID_TUNDA = "7705604752825928991"
+
+
+def _transcricao() -> str:
+    dados = json.loads((FIXTURES / "treg_tiktok_transcricao.json").read_text(encoding="utf-8"))
+    return dados["output"]["data"]["transcript"]
+
+
+def _frases() -> list[dict]:
+    return referencias.parse_vtt(_transcricao())
+
+
+def _storyboard_bruto():
+    return json.loads((FIXTURES / "gemini_storyboard.json").read_text(encoding="utf-8"))
+
+
+def _candidato(identificador: str) -> dict:
+    dados = (FIXTURES / "treg_tiktok_busca.json").read_text(encoding="utf-8")
+    return next(c for c in referencias.parse_busca(dados) if c["id"] == identificador)
+
+
+def _criar_referencia(raiz, identificador: str, *, views=None, publicado_em=None,
+                      narrador=False, frases=None, storyboard=None, descricao=None,
+                      duracao_s=None) -> Path:
+    pasta = Path(raiz) / "referencias" / identificador
+    pasta.mkdir(parents=True, exist_ok=True)
+    candidato = _candidato(identificador) if identificador == ID_TUNDA else {}
+    meta = {
+        "id": identificador,
+        "plataforma": "tiktok",
+        "autor": candidato.get("autor", "autor-teste"),
+        "url": candidato.get("url", f"https://example.invalid/video/{identificador}"),
+        "views": candidato.get("views", 1000) if views is None else views,
+        "duracao_s": duracao_s or candidato.get("duracao_s", 103.68),
+        "publicado_em": publicado_em or candidato.get("publicado_em", "2026-01-01"),
+        "descricao": descricao if descricao is not None else candidato.get("descricao", ""),
+        "coletado_em": "2026-11-19T00:00:00+00:00",
+    }
+    storyboard = (storyboard if storyboard is not None
+                  else referencias.normalizar_storyboard(_storyboard_bruto(), meta["duracao_s"]))
+    storyboard = dict(storyboard)
+    storyboard["narrador_em_camera"] = narrador
+    (pasta / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    (pasta / "transcricao.vtt").write_text(_transcricao(), encoding="utf-8")
+    (pasta / "frases.json").write_text(json.dumps(frases or _frases()), encoding="utf-8")
+    (pasta / "storyboard.json").write_text(json.dumps(storyboard), encoding="utf-8")
+    return pasta
+
+
+def _referencia(raiz, identificador: str) -> dict:
+    return next(ref for ref in referencias.listar(str(raiz)) if ref["id"] == identificador)
+
+
+# --- base de nomes -----------------------------------------------------------
+
+def test_base_de_nomes_tem_as_culturas_e_vinte_por_genero():
+    base = modelado.base_de_nomes()
+    assert set(base) == {
+        "filipina", "indonesia_javanesa", "japonesa", "mexicana", "equatoriana",
+        "brasileira", "americana", "britanica", "romena", "india", "malaia",
+        "chilena", "coreana", "chinesa", "nigeriana", "generica"}
+    for cultura in base.values():
+        assert len(cultura["masculino"]) == 20
+        assert len(cultura["feminino"]) == 20
+        assert len(set(cultura["masculino"])) == 20
+        assert len(set(cultura["feminino"])) == 20
+    assert "Harjo" in base["indonesia_javanesa"]["masculino"]
+
+
+# --- selecao -----------------------------------------------------------------
+
+def test_escolher_referencia_ordena_views_e_publicado_e_pula_narrador(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "antiga", views=100, publicado_em="2026-01-01")
+    _criar_referencia(raiz, "recente", views=100, publicado_em="2026-04-01")
+    _criar_referencia(raiz, "popular", views=900, publicado_em="2026-02-01")
+    _criar_referencia(raiz, "narrador", views=9999, publicado_em="2026-05-01",
+                      narrador=True)
+    out = tmp_path / "out"
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "popular"
+    (out / "ep1").mkdir(parents=True)
+    (out / "ep1" / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "popular"}}), encoding="utf-8")
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "recente"
+    (out / "ep2").mkdir()
+    (out / "ep2" / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "recente"}}), encoding="utf-8")
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "antiga"
+    assert modelado.escolher_referencia(str(raiz), str(out), preferida="popular") is None
+
+
+# --- montagem do roteiro -----------------------------------------------------
+
+def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA, views=1234)
+    ref = _referencia(raiz, ID_TUNDA)
+    roteiro = modelado.montar_roteiro(ref, [])
+
+    assert roteiro["modo"] == "modelado"
+    assert roteiro["referencia"] == {
+        "id": ID_TUNDA, "url": ref["url"], "autor": ref["autor"], "views": 1234}
+    assert roteiro["humor_bgm"] in musica.HUMORES
+    assert 2 <= roteiro["cena_virada"] <= len(roteiro["cenas"])
+
+    grupos = modelado._grupos_de_frases(_frases())
+    assert [cena["fala"] for cena in roteiro["cenas"]] == [
+        " ".join(frase["texto"] for frase in grupo) for grupo in grupos]
+    for grupo in grupos[:-1]:
+        assert sum(frase["fim_s"] - frase["inicio_s"] for frase in grupo) >= 6.0
+    assert roteiro["cenas"][-1]["estilo_voz"] == modelado.ESTILO_VOZ_FINAL
+    assert all(cena["estilo_voz"] == modelado.ESTILO_VOZ
+               for cena in roteiro["cenas"][:-1])
+
+    juntas = " ".join(frase["texto"] for frase in _frases())
+    assert roteiro["gancho_tela"]["texto"] == " ".join(juntas.split()[:6])
+    assert roteiro["gancho_tela"]["imagem_frame0"]
+    assert 3 <= len(roteiro["metadados"]["hashtags"]) <= 5
+    assert len(roteiro["metadados"]["titulo_post"]) <= 100
+    assert "s0" not in roteiro["metadados"]["titulo_post"].lower()
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_montar_roteiro_imagens_seguem_as_tomadas_sobrepostas(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    ref = _referencia(raiz, ID_TUNDA)
+    roteiro = modelado.montar_roteiro(ref, [])
+    storyboard = modelado.storyboard_da_referencia(ref)
+    tomadas = sorted(storyboard["tomadas"], key=lambda tomada: tomada["inicio_s"])
+    grupos = modelado._grupos_de_frases(_frases())
+
+    for cena, grupo in zip(roteiro["cenas"], grupos, strict=True):
+        inicio, fim = grupo[0]["inicio_s"], grupo[-1]["fim_s"]
+        duracao = fim - inicio
+        selecionadas = [tomada for tomada in tomadas
+                        if tomada["inicio_s"] < fim and tomada["fim_s"] > inicio]
+        esperadas = []
+        for indice, tomada in enumerate(selecionadas):
+            ancora = 0.0 if indice == 0 else (tomada["inicio_s"] - inicio) / duracao
+            if indice > 0 and ancora >= modelado.ANCORA_MAX:
+                continue
+            if esperadas and ancora <= esperadas[-1][0]:
+                continue
+            esperadas.append((ancora, tomada))
+        assert len(cena["imagens"]) == len(esperadas)
+        ancoras = [imagem["ancora"] for imagem in cena["imagens"]]
+        assert ancoras[0] == 0.0
+        assert all(b > a for a, b in zip(ancoras, ancoras[1:], strict=False))
+        assert all(0.0 <= ancora < 1.0 for ancora in ancoras)
+        for imagem, (ancora, tomada) in zip(cena["imagens"], esperadas, strict=True):
+            assert imagem["ancora"] == pytest.approx(ancora)
+            assert imagem["personagens"] == ""
+            assert imagem["enquadramento"] == tomada["enquadramento"]
+            if tomada["tipo"].startswith("cartela"):
+                assert imagem["tipo"] == "cartela"
+                assert imagem["texto"] == tomada["texto_tela"]
+                assert imagem["descricao"].endswith(modelado.SUFIXO_IMAGEM)
+            else:
+                assert imagem["descricao"] == (
+                    tomada["prompt_imagem"].rstrip(".") + modelado.SUFIXO_IMAGEM)
+
+
+def test_montar_roteiro_com_troca_de_nome_e_conferir_literal(tmp_path):
+    raiz = tmp_path / "dados"
+    frases = [
+        {"inicio_s": 0.0, "fim_s": 3.0,
+         "texto": "My neighbor Pak Harjo warned us about the forest."},
+        {"inicio_s": 3.2, "fim_s": 7.2,
+         "texto": "He said the old woman calls his name every night."},
+    ]
+    tomadas = [
+        {"inicio_s": 0.0, "fim_s": 3.0, "tipo": "ilustracao", "assunto": "a village",
+         "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": "a village at night in woodcut"},
+        {"inicio_s": 3.0, "fim_s": 5.0, "tipo": "ilustracao", "assunto": "an old woman",
+         "enquadramento": "medium", "texto_tela": "",
+         "prompt_imagem": "an old woman among trees in woodcut"},
+        {"inicio_s": 5.0, "fim_s": 8.0, "tipo": "ilustracao", "assunto": "a path",
+         "enquadramento": "close", "texto_tela": "",
+         "prompt_imagem": "a dark path in woodcut"},
+    ]
+    _criar_referencia(raiz, "custom", frases=frases, duracao_s=8.0,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False})
+    ref = _referencia(raiz, "custom")
+
+    roteiro = modelado.montar_roteiro(ref, [{"de": "Harjo", "para": "Sutrisno"}])
+    assert "Pak Sutrisno" in roteiro["cenas"][0]["fala"]
+    assert "Harjo" not in roteiro["cenas"][0]["fala"]
+    assert roteiro["trocas_de_nome"] == [{"de": "Harjo", "para": "Sutrisno"}]
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+    roteiro["cenas"][0]["fala"] += " extra"
+    with pytest.raises(ValueError, match="literal"):
+        modelado.conferir_literal(ref, roteiro)
+
+
+# --- trocas de nome ----------------------------------------------------------
+
+def test_trocas_de_nome_troca_so_pessoa_inventada(monkeypatch):
+    texto = "My neighbor Pak Harjo warned us, but La Tunda took him anyway."
+    respostas = []
+
+    def completar(mensagens):
+        respostas.append(mensagens)
+        return ("```json\n"
+                '{"cultura": "indonesia_javanesa", '
+                '"nomes_inventados": ["Harjo", "Budi", "La Tunda", "Pak", "Pak Harjo"]}'
+                "\n```")
+
+    monkeypatch.setattr(llm, "completar", completar)
+    trocas = modelado.trocas_de_nome(texto, False, referencia_id="viral-1")
+    assert [troca["de"] for troca in trocas] == ["Harjo"]
+    novo = trocas[0]["para"]
+    assert novo in modelado.base_de_nomes()["indonesia_javanesa"]["masculino"]
+    assert novo != "Harjo"
+    assert modelado.aplicar_trocas(texto, trocas) == (
+        f"My neighbor Pak {novo} warned us, but La Tunda took him anyway.")
+    assert modelado.trocas_de_nome(texto, False, referencia_id="viral-1") == trocas
+    assert len(respostas) == 2
+    assert "Harjo" in respostas[0][0]["content"]
+
+
+@pytest.mark.parametrize("resposta", [
+    "isso nao e json",
+    '{"cultura": "atlantida", "nomes_inventados": ["Harjo"]}',
+    '{"cultura": "indonesia_javanesa", "nomes_inventados": "Harjo"}',
+])
+def test_trocas_de_nome_resposta_invalida_nao_troca(monkeypatch, capsys, resposta):
+    monkeypatch.setattr(llm, "completar", lambda mensagens: resposta)
+    assert modelado.trocas_de_nome("Pak Harjo warned us.", False,
+                                   referencia_id="x") == []
+    assert "aviso" in capsys.readouterr().out.lower()
+
+
+def test_trocas_de_nome_dry_run_nao_chama_llm(monkeypatch):
+    monkeypatch.setattr(llm, "completar", lambda mensagens: pytest.fail("chamou o LLM"))
+    assert modelado.trocas_de_nome("Pak Harjo warned us.", True) == []
+
+
+def test_aplicar_trocas_e_por_palavra_inteira():
+    texto = "Harjo and Harjoko met Harjo."
+    assert modelado.aplicar_trocas(
+        texto, [{"de": "Harjo", "para": "Sutrisno"}]) == (
+        "Sutrisno and Harjoko met Sutrisno.")
+
+
+# --- cartela -----------------------------------------------------------------
+
+def test_cartela_vira_png_com_pil(tmp_path):
+    from PIL import Image
+
+    destino = tmp_path / "cartela.png"
+    capa.desenhar_cartela(str(destino), "Don't follow the voice")
+    with Image.open(destino) as imagem:
+        assert imagem.size == (capa.CARTELA_LARGURA, capa.CARTELA_ALTURA)
+        assert imagem.convert("L").getextrema()[1] > 200
+
+
+def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    durs = [6.0] * len(falas)
+    sentencas = [{"inicio": i * 6.0, "fim": (i + 1) * 6.0, "palavras": [], "ritmo": ritmo}
+                 for i in range(len(falas))]
+    return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "dry", "sinteses_tts": 0}
+
+
+def _imagem_falsa(prompt, destino, **kwargs):
+    from PIL import Image
+    Image.new("RGB", (768, 1344), (8, 8, 14)).save(destino)
+    return "placeholder"
+
+
+def _montar_falso(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+    Path(saida).write_bytes(b"short modelado")
+    return saida
+
+
+def _queimar_falso(video_in, capa_jpg, video_out):
+    Path(video_out).write_bytes(Path(video_in).read_bytes())
+    return video_out
+
+
+def _roteiro_com_cartela():
+    return {
+        "modo": "modelado",
+        "referencia": {"id": "viral-1", "url": "https://example.invalid/1",
+                       "autor": "autor", "views": 10},
+        "titulo": "The Ticking Door",
+        "gancho_tela": {"texto": "NEVER OPEN THE TICKING DOOR",
+                        "imagem_frame0": "a ticking wooden door"},
+        "humor_bgm": "relato_sobrenatural",
+        "metadados": {"titulo_post": "The Ticking Door", "descricao": "A door ticks.",
+                      "hashtags": ["#horror"], "comentario_fixado": "Would you open it?",
+                      "formato_titulo": "impossible claim", "folklore_note": "note"},
+        "trocas_de_nome": [],
+        "cenas": [
+            {"fala": "A door opened in the hallway.", "estilo_voz": modelado.ESTILO_VOZ,
+             "imagens": [{"ancora": 0.0, "descricao": "a red door",
+                          "personagens": "", "enquadramento": "close"}]},
+            {"fala": "A voice told her to turn back.", "estilo_voz": modelado.ESTILO_VOZ_FINAL,
+             "imagens": [{"ancora": 0.0, "tipo": "cartela", "texto": "TURN BACK",
+                          "descricao": "on-screen text card: TURN BACK",
+                          "personagens": "", "enquadramento": "close"}]},
+        ],
+    }
+
+
+def test_verificar_aceita_origem_cartela(tmp_path):
+    from PIL import Image
+
+    from dramamuse import verificar
+
+    cartela = tmp_path / "imagem-01.png"
+    Image.new("RGB", (768, 1344), (8, 8, 14)).save(cartela)
+    assert verificar._checar_imagens([str(cartela)], {"imagens": ["cartela"]}).ok
+    assert not verificar._checar_imagens(
+        [str(cartela)], {"imagens": ["placeholder"]}).ok
+
+
+def test_cartela_nao_vai_ao_runware_e_vira_png(tmp_path, monkeypatch):
+    from PIL import Image
+
+    chamadas = []
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, **kwargs: (
+                            chamadas.append(prompt), _imagem_falsa(prompt, destino))[1])
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+
+    resultado = pipeline.rodar_tema("viral-cartela", str(tmp_path / "out"),
+                                    dry_run=True, roteiro_avulso=_roteiro_com_cartela())
+    pasta = Path(resultado["pasta"])
+    assert (pasta / "short.mp4").is_file()
+    assert len(chamadas) == 1
+    with Image.open(pasta / "imagem-02.png") as imagem:
+        assert imagem.size == (capa.CARTELA_LARGURA, capa.CARTELA_ALTURA)
+    manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["imagens"] == ["placeholder", "cartela"]
+    roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["cenas"][1]["imagens"][0]["tipo"] == "cartela"
+
+
+# --- CLI ---------------------------------------------------------------------
+
+def _cli(monkeypatch, argv):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", *argv])
+    cli.main()
+
+
+def test_cli_modelar_monta_roteiro_e_chama_o_pipeline(tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    assert len(chamadas) == 1
+    args, kwargs = chamadas[0]
+    assert args == ("ep-viral", str(tmp_path / "out"))
+    assert kwargs["dry_run"] is True
+    assert kwargs["roteiro_avulso"]["modo"] == "modelado"
+    assert kwargs["roteiro_avulso"]["referencia"]["id"] == ID_TUNDA
+    assert kwargs["roteiro_avulso"]["trocas_de_nome"] == []
+    assert "referencia: " in capsys.readouterr().out
+
+
+def test_cli_modelar_sem_referencia_cai_no_avulso(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "vazio"))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    _cli(monkeypatch, ["--modelar", "--tema", "tema-x", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    assert "SEM_REFERENCIA: gerando avulso inventado" in capsys.readouterr().out
+    assert chamadas[0][0] == ("tema-x", str(tmp_path / "out"))
+    assert "roteiro_avulso" not in chamadas[0][1]
+
+
+def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    out = tmp_path / "out"
+    (out / "ep-antigo").mkdir(parents=True)
+    (out / "ep-antigo" / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": ID_TUNDA}}), encoding="utf-8")
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
+                       "--out", str(out), "--dry-run"])
+
+    assert "SEM_REFERENCIA: gerando avulso inventado" in capsys.readouterr().out
+    assert "roteiro_avulso" not in chamadas[0][1]
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(900)
+def test_cli_modelar_dry_run_ponta_a_ponta(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    out = tmp_path / "out"
+
+    _cli(monkeypatch, ["--modelar", "--out", str(out), "--dry-run"])
+
+    pasta = out / ID_TUNDA
+    assert (pasta / "short.mp4").is_file()
+    assert (pasta / "short.mp4").stat().st_size > 1000
+    roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["modo"] == "modelado"
+    assert roteiro["referencia"]["id"] == ID_TUNDA
+    assert roteiro["trocas_de_nome"] == []
+    manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["perfil"] == "en_modelado"
+    assert "cartela" in manifesto["imagens"]
+    from PIL import Image
+    cartelas = []
+    for png in pasta.glob("imagem-*.png"):
+        with Image.open(png) as imagem:
+            if imagem.size == (capa.CARTELA_LARGURA, capa.CARTELA_ALTURA):
+                cartelas.append(png)
+    assert cartelas
+
+
+def test_grafia_da_legenda_so_corrige_com_a_grafia_do_proprio_viral(monkeypatch):
+    texto = "This is Hatishak Summer, the tall woman. She saw Kuchi Sake."
+    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+        '{"cultura": "japonesa", "nomes_inventados": [], "grafias": ['
+        '{"errado": "Hatishak Summer", "certo": "Hachishakusama"},'
+        '{"errado": "Kuchi Sake", "certo": "Kuchisake-onna"}]}'))
+    trocas = modelado.trocas_de_nome(texto, False, referencia_id="v",
+                                     evidencia="Hachishakusama Japanese folklore")
+    assert trocas == [{"de": "Hatishak Summer", "para": "Hachishakusama"}]
+
+
+def test_cena_fecha_no_fim_da_frase():
+    frases = [{"inicio_s": 0.0, "fim_s": 4.0, "texto": "If you hear a deep voice going, Po,"},
+              {"inicio_s": 4.0, "fim_s": 7.0, "texto": "Po, Po, don't look"},
+              {"inicio_s": 7.0, "fim_s": 9.0, "texto": "because she will come."},
+              {"inicio_s": 9.0, "fim_s": 16.0, "texto": "I learned that rule too late."}]
+    grupos = modelado._grupos_de_frases(frases)
+    assert [len(grupo) for grupo in grupos] == [3, 1]

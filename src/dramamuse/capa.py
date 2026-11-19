@@ -23,6 +23,10 @@ registra `cartela_final_s` no manifesto (o `--verificar` desconta) e grava `capa
 offset e o sha256 do video. O pipeline nao chama mais a cartela: o Buffer nao aceita imagem de
 capa separada para video, entao a capa vai no frame 0.
 
+Cartela de texto do roteiro modelado: `desenhar_cartela` grava um PNG 768x1344 com o texto em
+caixa alta, fundo quase preto e o acento vermelho do canal; o pipeline a usa no lugar de uma
+imagem do Runware quando a tomada do viral e uma cartela.
+
 Capa no frame 0 (fluxo do pipeline): `capa_do_gancho` desenha a capa so com Pillow (fundo
 sintetico + serie + selo + texto do gancho) e `queimar_no_frame0` troca SOMENTE o frame 0 do
 video pelo still (duracao e audio preservados). Do frame 1 em diante a cena 1 fica limpa.
@@ -65,6 +69,7 @@ AMBAR = (244, 182, 52)
 CREME = (247, 242, 232)
 PRETO = (10, 10, 12)
 VERMELHO = (205, 40, 32)
+CARTELA_LARGURA, CARTELA_ALTURA = 768, 1344
 
 
 def _fonte(nome: str, tamanho: int) -> ImageFont.FreeTypeFont:
@@ -470,6 +475,66 @@ def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
     tmp = saida + ".tmp"
     fmt = "PNG" if saida.lower().endswith(".png") else "JPEG"
     img.save(tmp, fmt, **({"quality": 92, "optimize": True} if fmt == "JPEG" else {}))
+    os.replace(tmp, saida)
+    return saida
+
+
+def _linhas_da_cartela(d: ImageDraw.ImageDraw, texto: str, fonte,
+                       largura: float) -> list[str]:
+    linhas: list[str] = []
+    for paragrafo in texto.split("\n"):
+        palavras = paragrafo.split()
+        if not palavras:
+            continue
+        atual = palavras[0]
+        for palavra in palavras[1:]:
+            teste = f"{atual} {palavra}"
+            if d.textlength(teste, font=fonte) <= largura:
+                atual = teste
+            else:
+                linhas.append(atual)
+                atual = palavra
+        linhas.append(atual)
+    return linhas
+
+
+def _layout_da_cartela(d: ImageDraw.ImageDraw, texto: str,
+                       largura: float, altura: float):
+    for tamanho in range(150, 27, -4):
+        fonte = _fonte("BebasNeue-Regular.ttf", tamanho)
+        linhas = _linhas_da_cartela(d, texto, fonte, largura)
+        if len(linhas) * tamanho * 0.92 <= altura:
+            return fonte, linhas, tamanho
+    fonte = _fonte("BebasNeue-Regular.ttf", 28)
+    return fonte, _linhas_da_cartela(d, texto, fonte, largura), 28
+
+
+def desenhar_cartela(saida: str, texto: str) -> str:
+    """PNG 768x1344 de cartela: texto em caixa alta, fundo quase preto, acento vermelho."""
+    conteudo = " ".join(str(texto or "").split()).upper()
+    imagem = Image.new("RGB", (CARTELA_LARGURA, CARTELA_ALTURA), PRETO)
+    d = ImageDraw.Draw(imagem, "RGBA")
+    margem = 34
+    d.rectangle((margem, margem, CARTELA_LARGURA - margem, CARTELA_ALTURA - margem),
+                outline=(72, 54, 50), width=3)
+    d.rectangle((CARTELA_LARGURA / 2 - 90, margem + 58,
+                 CARTELA_LARGURA / 2 + 90, margem + 66), fill=VERMELHO)
+    d.ellipse((CARTELA_LARGURA / 2 - 7, CARTELA_ALTURA - margem - 72,
+               CARTELA_LARGURA / 2 + 7, CARTELA_ALTURA - margem - 58), fill=VERMELHO)
+    fonte, linhas, tamanho = _layout_da_cartela(
+        d, conteudo, CARTELA_LARGURA - 2 * margem - 70,
+        CARTELA_ALTURA - 2 * margem - 220)
+    passo = tamanho * 0.92
+    y = (CARTELA_ALTURA - passo * len(linhas)) / 2
+    for linha in linhas:
+        largura = d.textlength(linha, font=fonte)
+        x = (CARTELA_LARGURA - largura) / 2
+        d.text((x + 3, y + 5), linha, font=fonte, fill=(0, 0, 0, 200))
+        d.text((x, y), linha, font=fonte, fill=CREME)
+        y += passo
+    os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
+    tmp = saida + ".tmp"
+    imagem.save(tmp, "PNG")
     os.replace(tmp, saida)
     return saida
 

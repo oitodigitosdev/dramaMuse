@@ -124,6 +124,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Roteirista padrão Hydrogen high com GEMINI_API_KEY; fallback GPT-6.2-Sol medium pelo Codex OAuth do Hermes, sem renovar o token; preservar contexto de correção | `llm.CADEIA_ASSINATURAS` + transporte nativo/SSE; `tests/test_hydrogen_primary.py` e `tests/test_codex_fallback.py` testam prioridade, preflight, JSON, contexto, quota, token expirado e 401 sem rede |
 | História EN é avaliada por qualidade; palavras e duração são informativas (13) | `contrato`, `temas.julgar_roteiro` e `tests/test_qualidade_brief9.py` |
 | Roteiro modelado (modo=modelado): N imagens por cena, tomadas seguem as âncoras (1–6 s), abertura e Jev não travam, crianças permitidas | `contrato.EN_MODELADO`/`contrato.para_roteiro`, `pipeline._validar_modelado`, `render._partes_modelado`, `abertura` e `temas.recibo_jev_vinculado` + `tests/test_modelado_estrutura.py` na CI |
+| Roteiro modelado: fala = transcrição do viral, só nomes inventados trocados (`conferir_literal`), referência nunca reusada | `modelado.escolher_referencia`/`trocas_de_nome`/`conferir_literal` + `tests/test_modelado.py` |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |

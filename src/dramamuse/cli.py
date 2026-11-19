@@ -141,6 +141,36 @@ def _publicar_ja_verificado(args) -> None:
         raise SystemExit(1)
 
 
+def _modelar(args) -> None:
+    """Gera um episodio a partir de um viral: fala literal e nomes inventados trocados."""
+    from . import avulsos, modelado, referencias
+    from .pipeline import rodar_tema
+
+    ref = modelado.escolher_referencia(referencias.raiz_padrao(), args.out,
+                                       preferida=args.referencia)
+    if ref is None:
+        print("SEM_REFERENCIA: gerando avulso inventado")
+        tema = args.tema or avulsos.tema_do_dia()
+        rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
+                   dry_run=args.dry_run, teto_usd=args.teto_usd)
+        return
+    tema = args.tema or str(ref.get("id") or "")
+    texto = modelado.texto_da_referencia(ref)
+    trocas = modelado.trocas_de_nome(texto, args.dry_run,
+                                     referencia_id=str(ref.get("id") or ""),
+                                     evidencia=modelado.evidencia_da_referencia(ref))
+    roteiro = modelado.montar_roteiro(ref, trocas)
+    try:
+        modelado.conferir_literal(ref, roteiro)
+    except ValueError as erro:
+        raise SystemExit(f"FALHA modelado: {erro}") from None
+    print(f"referencia: {ref.get('id')} ({ref.get('autor') or 'autor desconhecido'})")
+    for troca in trocas:
+        print(f"nome trocado: {troca['de']} -> {troca['para']}")
+    rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
+               dry_run=args.dry_run, roteiro_avulso=roteiro, teto_usd=args.teto_usd)
+
+
 def _coletar_virais(args) -> None:
     """Baixa virais do nicho (treg), transcreve e grava o storyboard do Gemini."""
     from . import referencias
@@ -204,6 +234,11 @@ def main() -> None:
     ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD; com --coletar-virais, teto do custo treg (padrao 0.30)")
     ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
+    ap.add_argument("--modelar", action="store_true",
+                    help="gera a partir de um viral coletado: fala literal, storyboard do viral "
+                         "e so os nomes inventados trocados")
+    ap.add_argument("--referencia", default=None, metavar="ID",
+                    help="com --modelar, id da referencia coletada (padrao: a melhor ainda nao usada)")
     ap.add_argument("--voz", default=None, help="voz TTS (padrao: a do perfil ativo)")
     ap.add_argument("--musica", default=None, help="mp3 de trilha (opcional)")
     ap.add_argument("--limite", type=int, default=None,
@@ -334,7 +369,11 @@ def main() -> None:
         try:
             if args.tema and args.avulso:
                 raise SystemExit("use --tema ou --avulso, nao ambos")
-            if args.tema:
+            if args.modelar and args.avulso:
+                raise SystemExit("use --modelar ou --avulso, nao ambos")
+            if args.modelar:
+                _modelar(args)
+            elif args.tema:
                 from .pipeline import rodar_tema
                 rodar_tema(args.tema, args.out, voz=args.voz, bgm=args.musica,
                            dry_run=args.dry_run, teto_usd=args.teto_usd)

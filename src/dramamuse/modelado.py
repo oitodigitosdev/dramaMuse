@@ -1,0 +1,564 @@
+"""Roteiro modelado a partir de um viral coletado.
+
+A fala e a transcricao do viral; so nomes de pessoas certamente inventados pelo
+criador viram nomes da nossa base, da mesma cultura. O storyboard do viral
+define as cenas e o ritmo das tomadas. `conferir_literal` garante que nenhuma
+outra palavra do texto mudou.
+"""
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import math
+import os
+import re
+
+from . import llm, referencias
+
+NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
+SUFIXO_IMAGEM = ", fully clothed, no nudity, no text, no letters"
+ESTILO_VOZ = "tense, measured horror storytelling"
+ESTILO_VOZ_FINAL = "slow, ominous reveal"
+HUMOR_PADRAO = "relato_sobrenatural"
+MIN_CENA_S = 6.0
+MAX_CENA_S = 15.0
+FIM_DE_FRASE = (".", "!", "?", "…", '."', '?"', '!"', ".”", "?”", "!”")
+ANCORA_MAX = 0.98
+MAX_PALAVRAS_GANCHO = 6
+HASHTAGS_GENERICAS = ("#folklore", "#horrorstories", "#scarystories",
+                      "#legends", "#mythology")
+
+TRATAMENTOS = frozenset((
+    "mr", "mrs", "ms", "miss", "dr", "sir", "madam", "pak", "bu", "lola",
+    "lolo", "tito", "tita", "nenek", "kakek", "om", "tante", "mas", "mbak",
+    "bang", "kak", "ate", "kuya", "uncle", "aunt", "auntie", "grandma",
+    "grandpa", "father", "mother", "brother", "sister",
+))
+ARTIGOS_ENTIDADE = frozenset(("la", "el", "los", "las", "the", "a", "an"))
+ENTIDADES = frozenset((
+    "tunda", "llorona", "manananggal", "aswang", "pontianak", "kuntilanak",
+    "chupacabra", "kuchisake", "wendigo", "skinwalker", "dybbuk", "rusalka",
+    "moroi", "strigoi", "churel", "pret", "yakshi", "nukekubi", "jorogumo",
+    "tengu", "oni", "kappa", "duende", "curupira", "saci", "boitata", "iara",
+    "encantado", "mapinguari", "nahual", "sayona", "silbon", "cadejo",
+    "banshee", "revenant", "poltergeist",
+))
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
+_HASHTAG = re.compile(r"#\w+")
+_JSON = re.compile(r"\{.*\}", re.S)
+_ID_TEMPORADA = re.compile(r"\bs\d{1,2}e\d{1,3}\b", re.I)
+
+PROMPT_TROCAS = """You are preparing a folklore short story for a retelling.
+The text below is the transcript of the story. Identify ONLY proper names of people
+that the narrator certainly invented as characters, such as a neighbor, a friend,
+a victim or a local man. Never return creatures, legends, spirits, gods, places,
+historical figures, or titles and honorifics such as Pak, Lola, Mr, Mrs, Miss, Dr
+or Sir.
+Choose the culture that best fits the story from this list: {culturas}.
+Every returned name must appear literally in the text, exactly as written.
+The transcript comes from automatic captions. In "grafias", list proper nouns the
+captions clearly misheard (e.g. a creature name split into wrong words), with the
+correct spelling taken from the REFERENCE text.
+Reply with ONLY a JSON object in this shape:
+{{"cultura": "<one of the cultures>", "nomes_inventados": ["<name>"],
+ "grafias": [{{"errado": "<as in text>", "certo": "<as in reference>"}}]}}
+If there is no invented person name, return an empty list.
+
+REFERENCE:
+{evidencia}
+
+TEXT:
+{texto}
+"""
+
+
+def _aviso(mensagem: str) -> None:
+    print(f"aviso: {mensagem}", flush=True)
+
+
+@functools.lru_cache(maxsize=1)
+def base_de_nomes() -> dict:
+    with open(NOMES_JSON, encoding="utf-8") as arquivo:
+        return json.load(arquivo)
+
+
+def _ler_json(caminho: str):
+    with open(caminho, encoding="utf-8") as arquivo:
+        return json.load(arquivo)
+
+
+def _caminho_da_referencia(ref: dict, chave: str, nome: str) -> str:
+    caminho = str(ref.get(chave) or "")
+    if caminho:
+        return caminho
+    pasta = str(ref.get("pasta") or "")
+    if pasta:
+        return os.path.join(pasta, nome)
+    raise ValueError(f"referencia sem {nome}")
+
+
+def frases_da_referencia(ref: dict) -> list[dict]:
+    """Frases do `frases.json` da referencia, ordenadas pelo inicio."""
+    dados = _ler_json(_caminho_da_referencia(ref, "frases", "frases.json"))
+    if not isinstance(dados, list):
+        raise ValueError("referencia sem lista de frases")
+    frases: list[dict] = []
+    for item in dados:
+        if not isinstance(item, dict):
+            continue
+        try:
+            inicio = float(item["inicio_s"])
+            fim = float(item["fim_s"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        texto = " ".join(str(item.get("texto") or "").split())
+        if (texto and math.isfinite(inicio) and math.isfinite(fim)
+                and inicio >= 0 and fim > inicio):
+            frases.append({"inicio_s": inicio, "fim_s": fim, "texto": texto})
+    if not frases:
+        raise ValueError("referencia sem frases aproveitaveis")
+    frases.sort(key=lambda frase: frase["inicio_s"])
+    return frases
+
+
+def texto_da_referencia(ref: dict) -> str:
+    return " ".join(frase["texto"] for frase in frases_da_referencia(ref))
+
+
+def evidencia_da_referencia(ref: dict) -> str:
+    """Texto escrito pelo proprio criador: descricao e textos na tela."""
+    tomadas = storyboard_da_referencia(ref).get("tomadas") or []
+    textos = [str(t.get("texto_tela") or "") for t in tomadas if isinstance(t, dict)]
+    return "\n".join([str(ref.get("descricao") or ""), *textos]).strip()
+
+
+def storyboard_da_referencia(ref: dict) -> dict:
+    bruto = _ler_json(_caminho_da_referencia(ref, "storyboard", "storyboard.json"))
+    try:
+        duracao = float(ref.get("duracao_s") or 0)
+    except (TypeError, ValueError):
+        duracao = 0.0
+    if not math.isfinite(duracao) or duracao <= 0:
+        duracao = frases_da_referencia(ref)[-1]["fim_s"] + 1.0
+    storyboard = referencias.normalizar_storyboard(bruto, duracao)
+    if storyboard is None:
+        raise ValueError("referencia com storyboard invalido")
+    return storyboard
+
+
+def _views(ref: dict) -> int:
+    valor = ref.get("views")
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return 0
+    if not math.isfinite(float(valor)):
+        return 0
+    return int(valor)
+
+
+def _ids_usados(out_dir: str) -> set[str]:
+    usados: set[str] = set()
+    try:
+        nomes = os.listdir(out_dir)
+    except OSError:
+        return usados
+    for nome in nomes:
+        if nome.startswith("."):
+            continue
+        caminho = os.path.join(out_dir, nome, "roteiro.json")
+        if not os.path.isfile(caminho):
+            continue
+        try:
+            dados = _ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        referencia = dados.get("referencia") if isinstance(dados, dict) else None
+        if isinstance(referencia, dict):
+            usados.add(str(referencia.get("id") or ""))
+    return usados
+
+
+def escolher_referencia(raiz: str | None, out_dir: str,
+                        preferida: str | None = None) -> dict | None:
+    """Melhor referencia completa ainda nao usada, sem narrador em camera.
+
+    A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
+    `out_dir/*/roteiro.json` fica de fora. Ordena por views e depois por data.
+    """
+    usados = _ids_usados(out_dir)
+    candidatas: list[dict] = []
+    for ref in referencias.listar(raiz):
+        identificador = str(ref.get("id") or "")
+        if not identificador or identificador in usados:
+            continue
+        try:
+            frases_da_referencia(ref)
+            storyboard = storyboard_da_referencia(ref)
+        except (OSError, ValueError, TypeError):
+            continue
+        if storyboard["narrador_em_camera"]:
+            continue
+        candidatas.append(ref)
+    if preferida is not None:
+        return next((ref for ref in candidatas
+                     if str(ref.get("id")) == str(preferida)), None)
+    candidatas.sort(key=lambda ref: str(ref.get("publicado_em") or ""), reverse=True)
+    candidatas.sort(key=_views, reverse=True)
+    return candidatas[0] if candidatas else None
+
+
+def _genero_do_nome(nome: str) -> str | None:
+    baixo = nome.casefold()
+    achados: set[str] = set()
+    for cultura in base_de_nomes().values():
+        for genero in ("masculino", "feminino"):
+            if any(nome_base.casefold() == baixo for nome_base in cultura[genero]):
+                achados.add(genero)
+    return achados.pop() if len(achados) == 1 else None
+
+
+def _nome_no_texto(nome: str, texto: str) -> bool:
+    return bool(re.search(rf"(?<!\w){re.escape(nome)}(?!\w)", texto))
+
+
+def _pessoa_plausivel(nome: str, texto: str) -> bool:
+    nome = " ".join(str(nome).split()).strip(" .,;:!?\"'()[]")
+    if not nome or not nome[0].isupper() or not re.search(r"[A-Za-z]", nome):
+        return False
+    if any(caractere.isdigit() for caractere in nome):
+        return False
+    if not _nome_no_texto(nome, texto):
+        return False
+    tokens = nome.split()
+    if any(token.casefold() in TRATAMENTOS for token in tokens):
+        return False
+    if tokens[0].casefold() in ARTIGOS_ENTIDADE:
+        return False
+    if any(token.casefold() in ENTIDADES for token in tokens):
+        return False
+    return True
+
+
+def _escolher_substituto(nome: str, cultura: str, texto: str,
+                         usados: set[str], referencia_id: str) -> str | None:
+    base = base_de_nomes()[cultura]
+    genero = _genero_do_nome(nome)
+    opcoes = (base[genero] if genero else base["masculino"] + base["feminino"])
+    if not opcoes:
+        return None
+    semente = hashlib.sha256(f"{referencia_id}:{nome}".encode("utf-8")).digest()
+    inicio = int.from_bytes(semente[:8], "big") % len(opcoes)
+    for deslocamento in range(len(opcoes)):
+        candidato = opcoes[(inicio + deslocamento) % len(opcoes)]
+        if candidato.casefold() == nome.casefold():
+            continue
+        if candidato.casefold() in usados:
+            continue
+        if _nome_no_texto(candidato, texto):
+            continue
+        return candidato
+    return None
+
+
+def _json_da_resposta(texto: str) -> dict:
+    limpo = str(texto or "").strip()
+    achado = _JSON.search(limpo)
+    if achado is None:
+        raise ValueError("resposta sem JSON")
+    dados = json.loads(achado.group(0))
+    if not isinstance(dados, dict):
+        raise ValueError("resposta JSON nao e objeto")
+    return dados
+
+
+def _grafias(dados: dict, texto: str, evidencia: str) -> list[dict]:
+    """Correcao de legenda automatica so vale com a grafia certa no proprio viral."""
+    corrigidas = []
+    for item in dados.get("grafias") or []:
+        if not isinstance(item, dict):
+            continue
+        errado = " ".join(str(item.get("errado") or "").split())
+        certo = " ".join(str(item.get("certo") or "").split())
+        if (errado and certo and errado != certo and errado in texto
+                and certo.casefold() in evidencia.casefold()):
+            corrigidas.append({"de": errado, "para": certo})
+        elif errado or certo:
+            _aviso(f"grafia recusada: {errado!r} -> {certo!r}")
+    return corrigidas
+
+
+def trocas_de_nome(texto: str, dry_run: bool = False,
+                   referencia_id: str = "", evidencia: str = "") -> list[dict]:
+    """Nomes de pessoas inventados pelo viral viram nomes da nossa base.
+
+    Uma chamada ao LLM da cadeia do repositorio; a escolha do substituto e
+    deterministica pelo id da referencia. Resposta invalida nao troca nada.
+    """
+    if dry_run or not str(texto or "").strip():
+        return []
+    culturas = ", ".join(sorted(base_de_nomes()))
+    resposta = llm.completar([{
+        "role": "user",
+        "content": PROMPT_TROCAS.format(culturas=culturas, texto=texto,
+                                        evidencia=evidencia or "(none)"),
+    }])
+    try:
+        dados = _json_da_resposta(resposta)
+        cultura = str(dados.get("cultura") or "").strip().casefold()
+        nomes = dados.get("nomes_inventados")
+        if cultura not in base_de_nomes():
+            raise ValueError(f"cultura desconhecida: {cultura!r}")
+        if not isinstance(nomes, list):
+            raise ValueError("nomes_inventados exige lista")
+    except (ValueError, TypeError) as erro:
+        _aviso(f"trocas de nome ignoradas: {erro}")
+        return []
+    trocas: list[dict] = _grafias(dados, texto, evidencia)
+    usados: set[str] = set()
+    vistos: set[str] = set()
+    for bruto in nomes:
+        nome = " ".join(str(bruto or "").split()).strip(" .,;:!?\"'()[]")
+        if not nome or nome.casefold() in vistos:
+            continue
+        vistos.add(nome.casefold())
+        if not _pessoa_plausivel(nome, texto):
+            _aviso(f"nome recusado na troca: {nome!r}")
+            continue
+        substituto = _escolher_substituto(nome, cultura, texto, usados, referencia_id)
+        if substituto is None:
+            _aviso(f"sem substituto para o nome {nome!r}")
+            continue
+        usados.add(substituto.casefold())
+        trocas.append({"de": nome, "para": substituto})
+    trocas.sort(key=lambda troca: texto.find(troca["de"]))
+    return trocas
+
+
+def aplicar_trocas(texto: str, trocas: list[dict]) -> str:
+    """Troca por palavra inteira, preservando o tratamento ao redor do nome."""
+    mapa: dict[str, str] = {}
+    for troca in trocas or []:
+        if not isinstance(troca, dict):
+            continue
+        de = " ".join(str(troca.get("de") or "").split())
+        para = " ".join(str(troca.get("para") or "").split())
+        if de and para and de != para:
+            mapa[de] = para
+    if not mapa:
+        return texto
+    chaves = sorted(mapa, key=len, reverse=True)
+    padrao = re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(chave) for chave in chaves) + r")(?!\w)")
+    return padrao.sub(lambda achado: mapa[achado.group(0)], texto)
+
+
+def _normalizar_espacos(texto: str) -> str:
+    return " ".join(str(texto or "").split())
+
+
+def _limpar_descricao(descricao: object) -> str:
+    texto = _HASHTAG.sub(" ", str(descricao or ""))
+    texto = _EMOJI.sub(" ", texto)
+    return _normalizar_espacos(texto).strip(" -–—")
+
+
+def _titulo(ref: dict) -> str:
+    texto = _limpar_descricao(ref.get("descricao"))
+    if not texto:
+        return "The Night Road Tapes"
+    partes = re.split(r"(?<=[.!?…])\s+", texto)
+    titulo = partes[0].strip()
+    if len(titulo) > 100:
+        titulo = titulo[:100].rstrip(" ,;:-")
+    return titulo or "The Night Road Tapes"
+
+
+def _titulo_post(titulo: str) -> str:
+    limpo = _ID_TEMPORADA.sub(" ", titulo)
+    return _normalizar_espacos(limpo)[:100].strip() or "The Night Road Tapes"
+
+
+def _hashtags(ref: dict) -> list[str]:
+    vistas: list[str] = []
+    vistos: set[str] = set()
+    for tag in _HASHTAG.findall(str(ref.get("descricao") or "")):
+        chave = tag.casefold()
+        if chave not in vistos:
+            vistos.add(chave)
+            vistas.append(tag)
+    for tag in HASHTAGS_GENERICAS:
+        if len(vistas) >= 3:
+            break
+        if tag.casefold() not in vistos:
+            vistos.add(tag.casefold())
+            vistas.append(tag)
+    return vistas[:5]
+
+
+def _formato_titulo(titulo: str) -> str:
+    return "question" if "?" in titulo else "impossible claim"
+
+
+def _descricao_da_tomada(tomada: dict) -> str:
+    base = _normalizar_espacos(
+        str(tomada.get("prompt_imagem") or tomada.get("assunto") or ""))
+    base = base.rstrip(".")
+    return f"{base}{SUFIXO_IMAGEM}" if base else SUFIXO_IMAGEM.lstrip(", ")
+
+
+def _descricao_frame0(imagem: dict) -> str:
+    if imagem.get("tipo") == "cartela":
+        return f"on-screen text card: {imagem.get('texto', '')}".strip()
+    descricao = str(imagem.get("descricao") or "")
+    if descricao.endswith(SUFIXO_IMAGEM):
+        return descricao[:-len(SUFIXO_IMAGEM)].rstrip(" ,")
+    return descricao
+
+
+def _grupos_de_frases(frases: list[dict], minimo_s: float = MIN_CENA_S,
+                      maximo_s: float = MAX_CENA_S) -> list[list[dict]]:
+    """Cada cena e uma chamada de voz: fecha no fim de frase para nao pausar no meio dela."""
+    grupos: list[list[dict]] = []
+    atual: list[dict] = []
+    duracao = 0.0
+    for frase in frases:
+        atual.append(frase)
+        duracao += frase["fim_s"] - frase["inicio_s"]
+        fim_de_frase = str(frase["texto"]).rstrip().endswith(FIM_DE_FRASE)
+        if (duracao >= minimo_s and fim_de_frase) or duracao >= maximo_s:
+            grupos.append(atual)
+            atual = []
+            duracao = 0.0
+    if atual:
+        if grupos:
+            grupos[-1].extend(atual)
+        else:
+            grupos.append(atual)
+    return grupos
+
+
+def _tomadas_da_cena(tomadas: list[dict], inicio: float, fim: float) -> list[dict]:
+    selecionadas = [tomada for tomada in tomadas
+                    if tomada["inicio_s"] < fim and tomada["fim_s"] > inicio]
+    if selecionadas:
+        return selecionadas
+
+    def distancia(tomada: dict) -> float:
+        return min(abs(tomada["fim_s"] - inicio), abs(tomada["inicio_s"] - fim))
+
+    return [min(tomadas, key=distancia)] if tomadas else []
+
+
+def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float) -> list[dict]:
+    duracao = fim - inicio
+    if duracao <= 0:
+        return []
+    imagens: list[dict] = []
+    for indice, tomada in enumerate(_tomadas_da_cena(tomadas, inicio, fim)):
+        ancora = 0.0 if indice == 0 else (tomada["inicio_s"] - inicio) / duracao
+        if indice > 0 and ancora >= ANCORA_MAX:
+            continue
+        if imagens and ancora <= imagens[-1]["ancora"]:
+            continue
+        if tomada["tipo"].startswith("cartela"):
+            texto = str(tomada.get("texto_tela") or "").strip()
+            imagem = {"tipo": "cartela", "texto": texto, "ancora": ancora,
+                      "descricao": _descricao_da_tomada(tomada),
+                      "personagens": "", "enquadramento": tomada["enquadramento"]}
+        else:
+            imagem = {"ancora": ancora, "descricao": _descricao_da_tomada(tomada),
+                      "personagens": "", "enquadramento": tomada["enquadramento"]}
+        imagens.append(imagem)
+    return imagens
+
+
+def _cena_virada(grupos: list[list[dict]]) -> int | None:
+    if len(grupos) < 2:
+        return None
+    total = sum(frase["fim_s"] - frase["inicio_s"]
+                for grupo in grupos for frase in grupo)
+    alvo = total * 0.7
+    acumulado = 0.0
+    escolhida = len(grupos)
+    for indice, grupo in enumerate(grupos, 1):
+        acumulado += sum(frase["fim_s"] - frase["inicio_s"] for frase in grupo)
+        if acumulado >= alvo:
+            escolhida = indice
+            break
+    return max(2, min(escolhida, len(grupos)))
+
+
+def montar_roteiro(ref: dict, trocas: list[dict]) -> dict:
+    """Roteiro modelado puro a partir da referencia e das trocas de nome."""
+    frases = frases_da_referencia(ref)
+    storyboard = storyboard_da_referencia(ref)
+    if storyboard["narrador_em_camera"]:
+        raise ValueError("referencia com narrador em camera nao vira roteiro modelado")
+    tomadas = sorted(storyboard["tomadas"], key=lambda tomada: tomada["inicio_s"])
+    grupos = _grupos_de_frases(frases)
+    trocas = list(trocas or [])
+    cenas: list[dict] = []
+    for indice, grupo in enumerate(grupos):
+        fala = " ".join(aplicar_trocas(frase["texto"], trocas) for frase in grupo)
+        inicio = grupo[0]["inicio_s"]
+        fim = grupo[-1]["fim_s"]
+        cenas.append({
+            "fala": _normalizar_espacos(fala),
+            "estilo_voz": (ESTILO_VOZ_FINAL if indice == len(grupos) - 1 else ESTILO_VOZ),
+            "imagens": _imagens_da_cena(tomadas, inicio, fim),
+        })
+    if not cenas:
+        raise ValueError("referencia sem cenas")
+    titulo = _titulo(ref)
+    descricao = _limpar_descricao(ref.get("descricao"))[:500]
+    descricao = aplicar_trocas(descricao, trocas) or titulo
+    primeira = cenas[0]["imagens"][0]
+    roteiro: dict[str, object] = {
+        "modo": "modelado",
+        "referencia": {
+            "id": str(ref.get("id") or ""),
+            "url": str(ref.get("url") or ""),
+            "autor": str(ref.get("autor") or ""),
+            "views": _views(ref),
+        },
+        "titulo": titulo,
+        "gancho_tela": {
+            "texto": " ".join(cenas[0]["fala"].split()[:MAX_PALAVRAS_GANCHO]),
+            "imagem_frame0": _descricao_frame0(primeira),
+        },
+        "humor_bgm": HUMOR_PADRAO,
+        "metadados": {
+            "titulo_post": _titulo_post(titulo),
+            "descricao": descricao,
+            "hashtags": _hashtags(ref),
+            "comentario_fixado": "Would you have followed?",
+            "formato_titulo": _formato_titulo(titulo),
+            "folklore_note": descricao,
+        },
+        "trocas_de_nome": trocas,
+        "cenas": cenas,
+    }
+    virada = _cena_virada(grupos)
+    if virada is not None:
+        roteiro["cena_virada"] = virada
+    return roteiro
+
+
+def conferir_literal(ref: dict, roteiro: dict) -> None:
+    """A fala do roteiro, desfeitas as trocas, e a transcricao do viral."""
+    esperado = _normalizar_espacos(
+        " ".join(frase["texto"] for frase in frases_da_referencia(ref)))
+    falas = " ".join(str(cena.get("fala") or "")
+                     for cena in roteiro.get("cenas") or []
+                     if isinstance(cena, dict))
+    inversas = [{"de": troca.get("para"), "para": troca.get("de")}
+                for troca in roteiro.get("trocas_de_nome") or []
+                if isinstance(troca, dict)]
+    recebido = _normalizar_espacos(aplicar_trocas(falas, inversas))
+    if recebido != esperado:
+        posicao = next((i for i, (a, b) in enumerate(zip(recebido, esperado, strict=False))
+                        if a != b), min(len(recebido), len(esperado)))
+        raise ValueError(
+            "roteiro modelado nao preserva a transcricao literal "
+            f"(diferenca na posicao {posicao}: "
+            f"{recebido[posicao:posicao + 60]!r} != {esperado[posicao:posicao + 60]!r})")
