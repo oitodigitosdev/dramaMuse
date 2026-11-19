@@ -10,10 +10,11 @@ Continuidade entre projetos: repo privado `marcoscoelhov/segundo-cerebro` (proto
 App Python (`dramamuse`) de vídeos de terror **avulsos e independentes**. Xilogravura
 sombria, preto/off-white com acento vermelho é o padrão, sem temporada, callback
 ou narrador recorrente. Hydrogen high → regras locais + Jev → até duas correções
-→ crédito da trilha → voz medida → imagens Runware → legenda → render → verificar.
-Publicação é separada e manual. O nome técnico `en_folclore` não implica série.
-O `auto_agendar` só agenda com `DRAMAMUSE_AUTO_AGENDAR=1` explícito; sem o flag, só
-gera e verifica. O primeiro "pode ir" de episódio novo continua com o Jarvis.
+→ crédito da trilha → voz medida → imagens Runware → legenda → render → verificar
+→ agendar no próximo dia livre (21:00 BRT, Buffer). O nome técnico `en_folclore` não implica série.
+O job versionado exporta `DRAMAMUSE_AUTO_AGENDAR=1` por padrão (decisão do Jarvis em
+19/11/2026: o avulso aprovado no `--verificar` publica sozinho); `DRAMAMUSE_AUTO_AGENDAR=0`
+no ambiente volta a só gerar e verificar.
 A implantação vigente não é inferida do estado deste checkout.
 
 ## Mapa do repo
@@ -140,7 +141,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Juízes visuais e pesquisa de títulos ficam fora do caminho diário; análise separada não altera o episódio | Pipeline e wrapper versionado não chamam `juiz_visual`, `gate_capa` ou `busca_titulos`; testes dessas ferramentas preservam seu uso separado |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
 | Agenda automática só com `DRAMAMUSE_AUTO_AGENDAR=1` explícito; ausente ou outro valor não agenda | `auto_agendar.ligado` + `tests/test_auto_agendar.py` na CI |
-| Gates do roteiro não exigem o Jarvis; publicar continua manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
+| Gates do roteiro não exigem o Jarvis; fora o avulso do dia que o job gerou e verificou, publicar é manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
 | Frame 0 mostra o episódio: a capa queimada usa `imagem-01.png` de fundo e o selo cabe na faixa | `pipeline._capa_do_frame0` passa `imagem` a `capa.capa_do_gancho` + `tests/test_avulso_pipeline.py::test_capa_avulsa_usa_a_imagem_do_episodio_no_fundo` e `tests/test_capa.py::test_selo_avulso_cabe_na_faixa` |
 | Recibo Jev vigente no episódio EN, título só no frame 0 e molde com transcrição. O painel de 3 juízes fica para calibração e não substitui o recibo | `verificar.py` (`recibo_jev`, `modo_episodio`, `titulo_fora_do_frame0`) + `temas.recibo_jev_valido` + `juizo_roteiro.aprovacao_juizes` (calibração) + `molde.conferir` + `tests/test_fluxo_editorial.py`/`tests/test_jev_roteiro.py`/`tests/test_molde.py` na CI |
 | Juízes: `pasta_s01` usa path que existe (`RV_CEREBRO` → `DRAMAMUSE_TEMPORADA` → padrao); path fantasma da VPS não mascara a temporada da lane | `juizo_roteiro.pasta_s01` + `tests/test_juizes.py::test_rv_cerebro_inexistente_cai_na_temporada_montada` |
@@ -175,7 +176,7 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
   código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
   `/projetos/dramaMuse-dados`, cron `0 21 * * *` UTC = 18:00 BRT:
   `/root/hermes-work/dramamuse-job-2030-en.sh`. Não é `scripts/job_diario.sh`.
-  Gera e verifica. O job vivo está com `DRAMAMUSE_AUTO_AGENDAR=0`; o `auto_agendar` só agenda com `DRAMAMUSE_AUTO_AGENDAR=1` explícito — sem o flag, só gera e verifica (Buffer e Cloudinary não são tocados). Publicar um episódio novo exige um sim novo do Jarvis.
+  Gera, verifica e agenda no próximo dia livre (21:00 BRT) via `dramamuse.auto_agendar`; o wrapper exporta `DRAMAMUSE_AUTO_AGENDAR=1` por padrão e `=0` no ambiente desliga. Fora o avulso do dia, publicar continua manual.
 - Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
   `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
 - Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.

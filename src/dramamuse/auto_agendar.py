@@ -16,8 +16,8 @@ Regras que este modulo garante:
   antes de qualquer chamada;
 - **nada sem verificacao**: o `--verificar` roda antes de gastar Buffer; reprovou,
   avisa e nao publica (o recibo atual ainda e conferido por `artifacts.verified`);
-- **trava dos juizes cegos**: o verificar reprova sem aprovacao de 3 modelos
-  distintos, media >= 8,5 e 0 contradicao; sem override de ambiente;
+- **avulso**: a pasta sem `temporada.json` se identifica pelo `roteiro.json`
+  (`avulso: true`, `id`); a faixa congelada E11-E16/E20 so vale para temporada;
 - **journal ilegivel bloqueia**: sem saber os dias ocupados, nao agendo (recusa);
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
   sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
@@ -88,15 +88,28 @@ def hora_do_slot() -> int:
 
 # --- o que ja esta na agenda (so leitura) -------------------------------------
 
-def _id_da_pasta(pasta: str) -> str | None:
-    """Id do episodio pelo `temporada.json` da pasta de saida."""
+def _ler_json(caminho: str) -> dict:
     try:
-        with open(os.path.join(pasta, "temporada.json"), encoding="utf-8") as f:
+        with open(caminho, encoding="utf-8") as f:
             dado = json.load(f)
     except (OSError, ValueError):
-        return None
-    ident = dado.get("id") if isinstance(dado, dict) else None
-    return str(ident) if ident else None
+        return {}
+    return dado if isinstance(dado, dict) else {}
+
+
+def _identidade(pasta: str) -> tuple[str | None, bool]:
+    """(id, avulso): `temporada.json` para a temporada; `roteiro.json` avulso senao."""
+    ident = _ler_json(os.path.join(pasta, "temporada.json")).get("id")
+    if ident:
+        return str(ident), False
+    roteiro = _ler_json(os.path.join(pasta, "roteiro.json"))
+    if roteiro.get("avulso") is True and roteiro.get("id"):
+        return str(roteiro["id"]), True
+    return None, False
+
+
+def _id_da_pasta(pasta: str) -> str | None:
+    return _identidade(pasta)[0]
 
 
 def _agendas_do_journal(dado: dict) -> list[str]:
@@ -235,13 +248,15 @@ def agendar(pasta: str, *, agora: datetime | None = None,
     loga o motivo, avisa no canal de avisos e nao publica. Todas as checagens
     obrigatorias precisam passar, incluindo a aprovacao dos juizes.
     """
-    ident = _id_da_pasta(pasta)
+    ident, avulso = _identidade(pasta)
     if not ident:
-        raise RecusaAgenda(f"{pasta}: sem id de episodio em temporada.json")
+        raise RecusaAgenda(f"{pasta}: sem id de episodio (temporada.json ou "
+                           "roteiro.json avulso)")
     if not ligado():
         return {"ok": False, "motivo": "desligado", "id": ident, "agendar": None,
                 "resultados": []}
-    _conferir_congelado(ident)
+    if not avulso:
+        _conferir_congelado(ident)
     _conferir_sem_historico(pasta, ident)
     try:
         verificacao = _verificar_episodio(pasta)
@@ -282,10 +297,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         if args.dry_run:
-            ident = args.episodio or (_id_da_pasta(args.pasta) if args.pasta else None)
+            ident, avulso = (args.episodio, False) if args.episodio else (
+                _identidade(args.pasta) if args.pasta else (None, False))
             if not ident:
                 raise RecusaAgenda("--dry-run exige --episodio ou a pasta do episodio")
-            _conferir_congelado(ident)
+            if not avulso:
+                _conferir_congelado(ident)
             quando = proximo_horario(out=args.out)
             nota = "" if ligado() else f" ({VARIAVEL}=0: nao agenda)"
             print(f"AGENDARIA {ident} {quando}{nota}")
