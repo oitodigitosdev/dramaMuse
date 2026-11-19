@@ -174,9 +174,9 @@ def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
 
     full, chamadas_full, gates_full = rodar("full")
     assert full.returncode == 0, full.stderr + full.stdout
-    assert "publicação manual" in full.stdout
+    assert "APROVADO:" in full.stdout
     assert any("--verificar" in item.get("cli", []) for item in chamadas_full)
-    assert not any(
+    assert any(
         item.get("argv", [])[:2] == ["-m", "dramamuse.auto_agendar"]
         and "--dry-run" not in item.get("argv", [])
         for item in chamadas_full

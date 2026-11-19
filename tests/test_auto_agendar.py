@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from dramamuse import auto_agendar, aviso, publicar
-from test_publicar import BufferFalso, _pasta_verificada
+from test_publicar import BufferFalso, _pasta_verificada, _refresh_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "scripts" / "dramamuse-job-2030-en.sh"
@@ -35,6 +35,24 @@ def episodio(out: Path, nome: str, ok: bool = True) -> str:
     (pasta / "temporada.json").write_text(json.dumps({"id": nome.split("-")[0]}),
                                          encoding="utf-8")
     return _pasta_verificada(pasta, ok=ok)
+
+
+def episodio_avulso(out: Path, nome: str, ok: bool = True) -> str:
+    """Pasta avulsa verificada: sem temporada.json, id no roteiro.json.
+
+    `_pasta_verificada` regrava o roteiro.json; como o recibo cobre o sha desse
+    arquivo, o id avulso e mesclado depois e o snapshot do recibo e refeito.
+    """
+    pasta = out / nome
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "roteiro.json").write_text(json.dumps({"avulso": True, "id": nome}),
+                                        encoding="utf-8")
+    caminho = _pasta_verificada(pasta, ok=ok)
+    roteiro = json.loads(Path(pasta, "roteiro.json").read_text(encoding="utf-8"))
+    roteiro.update({"avulso": True, "id": nome})
+    Path(pasta, "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    _refresh_receipt(pasta)
+    return caminho
 
 
 def journal_legado(pasta: str, due_at: str | None) -> None:
@@ -302,6 +320,55 @@ def test_valor_estranho_nao_agenda(tmp_path, buffer, monkeypatch):
     assert not Path(pasta, "publicacao.json").exists()
 
 
+# --- episodio avulso (sem temporada.json) -------------------------------------
+
+def test_avulso_agenda_no_slot_de_hoje(tmp_path, buffer):
+    out = tmp_path / "out"
+    nome = "avulso-2026-10-24"
+    pasta = episodio_avulso(out, nome)
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is True and rel["id"] == nome
+    assert rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+    assert json.loads(Path(pasta, "publicacao.json").read_text())["resumo"] == "agendado"
+
+
+def test_avulso_sem_numero_nao_e_recusado_como_congelado(tmp_path, buffer):
+    out = tmp_path / "out"
+    nome = "avulso-2026-10-25"
+    pasta = episodio_avulso(out, nome)
+    # A faixa congelada recusaria um id sem numero; o avulso nao passa por ela.
+    with pytest.raises(auto_agendar.RecusaAgenda, match="sem numero de episodio"):
+        auto_agendar._conferir_congelado(nome)
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is True and rel["id"] == nome
+
+
+def test_pasta_sem_temporada_nem_roteiro_avulso_e_recusada(tmp_path):
+    out = tmp_path / "out"
+    pasta = out / "sem-identidade"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(json.dumps({"metadados": {}}), encoding="utf-8")
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="sem id de episodio"):
+        auto_agendar.agendar(str(pasta), agora=AGORA, out=str(out))
+
+
+def test_cli_dry_run_de_avulso_imprime_o_id(tmp_path, capsys):
+    out = tmp_path / "out"
+    nome = "avulso-2026-10-24"
+    pasta = episodio_avulso(out, nome)
+
+    assert auto_agendar.main([pasta, "--dry-run", "--out", str(out)]) == 0
+
+    assert f"AGENDARIA {nome} " in capsys.readouterr().out
+    assert not Path(pasta, "publicacao.json").exists()
+
+
 # --- CLI / dry-run ------------------------------------------------------------
 
 def test_cli_dry_run_nao_publica_nem_cria_journal(tmp_path, monkeypatch, capsys):
@@ -478,13 +545,24 @@ def test_job_reprovado_nao_agenda(tmp_path, temporada_proxima):
     assert not log.exists()
 
 
-def test_job_aprovado_mantem_publicacao_manual(tmp_path, temporada_proxima):
+def test_job_aprovado_agenda_o_episodio_do_dia(tmp_path, temporada_proxima):
     rodar, dados, _, agenda, dry, log = _wrapper(tmp_path, temporada_proxima)
-    resultado = rodar(DRAMAMUSE_AUTO_AGENDAR="1")
+    resultado = rodar()
     assert resultado.returncode == 0, resultado.stderr
-    assert not agenda.exists() and not dry.exists()
-    assert 'publicação manual' in resultado.stdout
+    assert agenda.exists() and not dry.exists()
+    argv = json.loads(agenda.read_text())
+    assert argv[:2] == ['-m', 'dramamuse.auto_agendar']
+    assert argv[2].startswith('out/avulso-')
+    assert 'AGENDADO' in resultado.stdout
     assert not log.exists()
+
+
+def test_job_propaga_falha_do_agendamento(tmp_path, temporada_proxima):
+    rodar, _, _, agenda, _, _ = _wrapper(tmp_path, temporada_proxima)
+    resultado = rodar(AGENDA_RC="1", AGENDA_SAIDA="FALHA auto agendar: buffer")
+    assert resultado.returncode == 1
+    assert agenda.exists()
+    assert 'FALHA auto agendar' in resultado.stdout
 
 
 def test_dry_run_avulso_nao_chama_agenda(tmp_path, temporada_proxima):

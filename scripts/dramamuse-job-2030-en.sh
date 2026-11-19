@@ -1,12 +1,13 @@
 #!/bin/sh
-# Um vídeo avulso por dia. Sem temporada, publicação ou agendamento.
+# Um vídeo avulso por dia: gera, verifica e agenda no próximo dia livre (21:00 BRT).
+# DRAMAMUSE_AUTO_AGENDAR=0 no ambiente só gera e verifica.
 set -eu
 APP=/projetos/dramaMuse-prod
 DADOS="${DRAMAMUSE_DADOS:-/projetos/dramaMuse-dados}"
 export DRAMAMUSE_DADOS="$DADOS"
 export DRAMAMUSE_PERFIL="${DRAMAMUSE_PERFIL:-en_folclore}"
 export DRAMAMUSE_CAPA="${DRAMAMUSE_CAPA:-1}"
-export DRAMAMUSE_AUTO_AGENDAR=0
+export DRAMAMUSE_AUTO_AGENDAR="${DRAMAMUSE_AUTO_AGENDAR:-1}"
 if [ "$DRAMAMUSE_PERFIL" != "en_folclore" ]; then
     echo "FALHA: este job so roda en_folclore"
     exit 1
@@ -38,8 +39,12 @@ else:
 PY
 )
 echo "$SEL"
+agendar() {
+    "$PY" -m dramamuse.auto_agendar "out/$1"
+}
 case "$SEL" in
-    JA_GERADO\ *) exit 0 ;;
+    JA_GERADO\ *) agendar "$(printf '%s' "$SEL" | cut -d' ' -f2)"; exit 0 ;;
+    PUBLICACAO_AGENDADO\ *|PUBLICACAO_PUBLICADO\ *) echo "JA_AGENDADO: nada a fazer"; exit 0 ;;
     PUBLICACAO_*) echo "FALHA: histórico de publicação; não regero"; exit 1 ;;
     SELECIONADO\ *) ;;
     *) echo "FALHA: seleção inválida"; exit 1 ;;
@@ -60,4 +65,5 @@ if [ "$rc" -ne 0 ]; then
 fi
 PASTA="out/$EP"
 "$DRAMAMUSE" --verificar "$PASTA"
-echo "APROVADO: $DADOS/$PASTA/short.mp4; publicação manual"
+echo "APROVADO: $DADOS/$PASTA/short.mp4"
+agendar "$EP"
