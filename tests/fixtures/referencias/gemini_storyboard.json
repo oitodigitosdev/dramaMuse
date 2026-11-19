@@ -1,0 +1,245 @@
+[
+ {
+  "start_s": 0.0,
+  "end_s": 5.7,
+  "type": "illustration",
+  "subject": "Mangrove forest at night with a person standing by water and a cabin on stilts",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "IN ECUADOR, IF YOUR MOTHER CALLS YOU FROM DEEP INSIDE THE FOREST..."
+ },
+ {
+  "start_s": 5.7,
+  "end_s": 7.3,
+  "type": "illustration",
+  "subject": "Close up of a woman's long blue skirt and mismatched feet",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "LOOK AT HER FEET."
+ },
+ {
+  "start_s": 7.3,
+  "end_s": 9.1,
+  "type": "illustration",
+  "subject": "Silhouette of a person walking towards a woman under the moonlight",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "BECAUSE THE WOMAN CALLING YOU"
+ },
+ {
+  "start_s": 9.1,
+  "end_s": 11.1,
+  "type": "text_card",
+  "subject": "Text warning about the mother not being who she seems",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "MIGHT NOT BE YOUR MOTHER AT ALL."
+ },
+ {
+  "start_s": 11.1,
+  "end_s": 13.4,
+  "type": "illustration",
+  "subject": "Dark mangrove forest with moon overhead",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "THEY CALL HER LA TUNDA."
+ },
+ {
+  "start_s": 13.4,
+  "end_s": 19.8,
+  "type": "illustration",
+  "subject": "Village on stilts over water at night with full moon",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "A MYSTERIOUS SPIRIT FROM THE FORESTS AND MANGROVES OF ESMERALDAS, ON ECUADOR'S PACIFIC COAST."
+ },
+ {
+  "start_s": 19.8,
+  "end_s": 24.6,
+  "type": "illustration",
+  "subject": "Silhouette of La Tunda reaching up into mangrove branches",
+  "framing": "medium",
+  "camera": "static",
+  "on_screen_text": "ACCORDING TO TRADITIONAL STORIES, LA TUNDA CAN TAKE THE APPEARANCE OF SOMEONE YOU KNOW."
+ },
+ {
+  "start_s": 24.6,
+  "end_s": 26.8,
+  "type": "illustration",
+  "subject": "Close up of La Tunda wearing traditional dress and head wrap",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "YOUR MOTHER. YOUR GRANDMOTHER."
+ },
+ {
+  "start_s": 26.8,
+  "end_s": 29.8,
+  "type": "illustration",
+  "subject": "Abstract visualization of two figures holding hands",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "SOMEONE YOU WOULD NEVER THINK TWICE ABOUT FOLLOWING."
+ },
+ {
+  "start_s": 29.8,
+  "end_s": 33.3,
+  "type": "illustration",
+  "subject": "La Tunda leading a child through the mangrove forest",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "SHE LEADS HER VICTIMS DEEPER INTO THE WILDERNESS..."
+ },
+ {
+  "start_s": 33.3,
+  "end_s": 36.0,
+  "type": "illustration",
+  "subject": "Child sitting alone in the dark forest under moonlight",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "UNTIL THEY CAN NO LONGER FIND THEIR WAY HOME."
+ },
+ {
+  "start_s": 36.0,
+  "end_s": 39.5,
+  "type": "illustration",
+  "subject": "Close up of skirt showing mismatched feet underneath",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "BUT THERE'S ONE DETAIL HER DISGUISE MAY NOT HIDE."
+ },
+ {
+  "start_s": 39.5,
+  "end_s": 41.0,
+  "type": "illustration",
+  "subject": "Close up of La Tunda's unique wooden whisk and baby-like feet",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "HER FEET."
+ },
+ {
+  "start_s": 41.0,
+  "end_s": 45.0,
+  "type": "illustration",
+  "subject": "Wooden whisk used for chocolate stirring",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "ONE RESEMBLES THE WOODEN WHISK TRADITIONALLY USED TO STIR CHOCOLATE."
+ },
+ {
+  "start_s": 45.0,
+  "end_s": 48.5,
+  "type": "illustration",
+  "subject": "Small newborn baby foot comparison",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "THE OTHER IS SAID TO BE AS SMALL AS A NEWBORN BABY'S."
+ },
+ {
+  "start_s": 48.5,
+  "end_s": 51.3,
+  "type": "illustration",
+  "subject": "La Tunda with a child under a beam of moonlight",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "AND ONCE SHE HAS LURED SOMEONE INTO THE FOREST..."
+ },
+ {
+  "start_s": 51.3,
+  "end_s": 53.3,
+  "type": "illustration",
+  "subject": "Silhouette of a trapped child in the dark",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "THEY CAN BECOME ENTUNDADOS,"
+ },
+ {
+  "start_s": 53.3,
+  "end_s": 57.0,
+  "type": "illustration",
+  "subject": "Child sitting in a hypnotic state in the forest",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "TRAPPED IN A CONFUSED, ALMOST HYPNOTIC STATE."
+ },
+ {
+  "start_s": 57.0,
+  "end_s": 63.8,
+  "type": "illustration",
+  "subject": "Hand holding cooked shrimp in supernatural fire",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "IN SOME ACCOUNTS, LA TUNDA FEEDS HER CAPTIVES SHRIMP THAT SHE HAS COOKED IN A GROTESQUE, SUPERNATURAL WAY."
+ },
+ {
+  "start_s": 63.8,
+  "end_s": 67.8,
+  "type": "illustration",
+  "subject": "Child alone in mangrove roots under moonlight",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "AND THE LONGER THEY REMAIN WITH HER... THE HARDER IT BECOMES TO RETURN."
+ },
+ {
+  "start_s": 67.8,
+  "end_s": 71.7,
+  "type": "illustration",
+  "subject": "Group of villagers gathered outside a house at night with torches",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "BUT ACCORDING TO THE FOLKLORE, FAMILIES DIDN'T ALWAYS GIVE UP."
+ },
+ {
+  "start_s": 71.7,
+  "end_s": 77.5,
+  "type": "illustration",
+  "subject": "Search party of villagers marching with drums and torches through mangroves",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "RELATIVES AND GODPARENTS WOULD ENTER THE FOREST WITH DRUMS, TRADITIONAL INSTRUMENTS, AND PRAYERS..."
+ },
+ {
+  "start_s": 77.5,
+  "end_s": 81.2,
+  "type": "illustration",
+  "subject": "Search party reaching La Tunda and child in the forest",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "HOPING TO BREAK LA TUNDA'S HOLD AND BRING THE MISSING PERSON HOME."
+ },
+ {
+  "start_s": 81.2,
+  "end_s": 87.0,
+  "type": "illustration",
+  "subject": "Distant view of forest with a single silhouette standing under moon",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "SOME TELLINGS EVEN WARN OF PEOPLE WHO REMAINED LOST FOR YEARS."
+ },
+ {
+  "start_s": 87.0,
+  "end_s": 94.0,
+  "type": "illustration",
+  "subject": "Footsteps leading across dark ground toward forest",
+  "framing": "wide",
+  "camera": "static",
+  "on_screen_text": "SO IF SOMEONE YOU LOVE CALLS YOU INTO THE FOREST... AND YOU NOTICE SOMETHING STRANGE ABOUT THEIR FOOTSTEPS..."
+ },
+ {
+  "start_s": 94.0,
+  "end_s": 99.5,
+  "type": "illustration",
+  "subject": "Close up of La Tunda staring forward with glowing aura",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "DON'T FOLLOW. BECAUSE THE REAL PERSON YOU'RE LOOKING AT... MIGHT ALREADY BE SOMEWHERE ELSE."
+ },
+ {
+  "start_s": 99.5,
+  "end_s": 103.5,
+  "type": "end_card",
+  "subject": "Title card with shadowy figure in hat and text",
+  "framing": "close",
+  "camera": "static",
+  "on_screen_text": "THE HIDDEN LORE LEGENDS THAT NEVER DIED."
+ }
+]
