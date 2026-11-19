@@ -100,7 +100,9 @@ def test_filtros_descartam_por_duracao_views_e_pasta_completa(tmp_path):
     assert referencias.motivo_descarte(
         {"id": "555", "duracao_s": 45.0, "views": 100_000}, str(base)) is None
     assert referencias.motivo_descarte(
-        {"id": "666", "duracao_s": 240.0, "views": 100_000}, str(base)) is None
+        {"id": "666", "duracao_s": 145.0, "views": 100_000}, str(base)) is None
+    assert referencias.motivo_descarte(
+        {"id": "777", "duracao_s": 177.0, "views": 100_000}, str(base)) == "duracao"
 
 
 def test_custo_do_stderr_soma_todas_as_linhas_cobradas():
@@ -265,7 +267,8 @@ def test_pedir_storyboard_envia_o_video_inline_e_le_o_json(monkeypatch, tmp_path
 
 # --- coleta ponta a ponta -----------------------------------------------------
 
-def test_coleta_cria_referencia_completa_e_e_idempotente(tmp_path):
+def test_coleta_cria_referencia_completa_e_e_idempotente(tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "DURACAO_MAX_S", 240.0)
     chamadas: list = []
     executor = _executor_falso(chamadas)
     primeiro = referencias.coletar(raiz=str(tmp_path),
@@ -355,6 +358,7 @@ def test_coleta_descarta_narrador_em_camera(tmp_path):
 
 
 def test_coleta_descarta_video_acima_do_limite_inline(tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "DURACAO_MAX_S", 240.0)
     monkeypatch.setattr(referencias, "TAMANHO_MAX_VIDEO", 4)
     resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
                                  executor=_executor_falso([]))

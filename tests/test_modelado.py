@@ -495,3 +495,16 @@ def test_retomada_do_episodio_mantem_a_propria_referencia(tmp_path):
         json.dumps({"referencia": {"id": "popular"}}), encoding="utf-8")
     assert modelado.escolher_referencia(str(raiz), str(out), tema="ep1")["id"] == "popular"
     assert modelado.escolher_referencia(str(raiz), str(out), tema="ep2")["id"] == "outra"
+
+
+def test_viral_longo_demais_para_o_shorts_fica_de_fora(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "longo", views=9000, duracao_s=177.0)
+    _criar_referencia(raiz, "curto", views=100, duracao_s=120.0)
+    assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "curto"
+
+
+def test_modelado_acima_de_3_minutos_reprova_antes_das_imagens():
+    from dramamuse.contrato import EN_MODELADO
+    assert EN_MODELADO.checar_duracao(170.0).ok
+    assert not EN_MODELADO.checar_duracao(199.6).ok

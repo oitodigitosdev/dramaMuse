@@ -51,7 +51,8 @@ PLATAFORMA = "tiktok"
 ARQUIVOS_COMPLETOS = ("meta.json", "transcricao.vtt", "frases.json", "storyboard.json")
 
 DURACAO_MIN_S = 45.0
-DURACAO_MAX_S = 240.0
+# A nossa voz sai 13-20% mais lenta que a do viral e o Shorts corta em 3 min.
+DURACAO_MAX_S = 145.0
 VIEWS_MIN_PADRAO = 100_000
 LIMITE_PADRAO = 10
 TETO_USD_PADRAO = 0.30

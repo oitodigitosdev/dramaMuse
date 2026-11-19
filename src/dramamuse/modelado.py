@@ -208,6 +208,10 @@ def escolher_referencia(raiz: str | None, out_dir: str,
         identificador = str(ref.get("id") or "")
         if not identificador or identificador in usados:
             continue
+        duracao = ref.get("duracao_s")
+        if (isinstance(duracao, (int, float)) and duracao > referencias.DURACAO_MAX_S
+                and identificador != str(preferida)):
+            continue
         try:
             frases_da_referencia(ref)
             storyboard = storyboard_da_referencia(ref)
