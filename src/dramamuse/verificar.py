@@ -34,7 +34,7 @@ from .pipeline import ler_manifesto
 EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
 ORIGEM_PUBLICAVEL = "minimax"
-ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware"}
+ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware", "cartela"}
 # Faixa da legenda na zona segura: MARGIN_V 420 (subs.py) poe o texto em
 # ~0.68..0.78 da altura e o legado MARGIN_V 160 em ~0.81..0.92; a faixa cobre
 # os dois para episodio antigo e novo medirem igual.
@@ -166,7 +166,8 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
     ruins = [f"{os.path.basename(p)[:-4]} {o}" for p, o in zip(pngs, origens)
              if o not in ORIGENS_PUBLICAVEIS]
     # Conserva o relatório legado quando não há imagens Runware no manifesto.
-    provedores = " ou ".join(sorted(ORIGENS_PUBLICAVEIS)) if "runware" in origens else ORIGEM_PUBLICAVEL
+    geradas = ORIGENS_PUBLICAVEIS - {"cartela"}
+    provedores = " ou ".join(sorted(geradas)) if "runware" in origens else ORIGEM_PUBLICAVEL
     return Checagem("imagens", not ruins and bool(pngs),
                     ", ".join(ruins) or f"{len(pngs)} {', '.join(sorted(set(origens)))}",
                     f"todas {provedores}")

@@ -1076,9 +1076,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         feitos, orig = [], []
         pedidos = []
         if ct.tomadas:
+            from . import capa as capa_mod
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
+                    if str(img.get("tipo") or "") == "cartela":
+                        capa_mod.desenhar_cartela(dest, str(img.get("texto") or ""))
+                        rec.registrar_imagem(pasta, os.path.basename(dest), "cartela")
+                        imagens_desta_execucao.add(os.path.basename(dest))
+                        orig.append("cartela")
+                        feitos.append(dest)
+                        continue
                     personagens = img.get("personagens") or ""
                     if roteiro_avulso is not None and isinstance(personagens, list):
                         personagens = ", ".join(personagens)

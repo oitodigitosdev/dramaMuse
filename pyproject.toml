@@ -25,7 +25,7 @@ dramamuse = "dramamuse.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dramamuse = ["fontes/*.ttf", "fontes/*.txt"]
+dramamuse = ["fontes/*.ttf", "fontes/*.txt", "nomes.json"]
 
 [tool.pytest.ini_options]
 # o repo e src-layout: o teste importa o codigo DESTE checkout, mesmo quando o
