@@ -72,13 +72,19 @@ def test_base_de_nomes_tem_as_culturas_e_vinte_por_genero():
     assert set(base) == {
         "filipina", "indonesia_javanesa", "japonesa", "mexicana", "equatoriana",
         "brasileira", "americana", "britanica", "romena", "india", "malaia",
-        "chilena", "coreana", "chinesa", "nigeriana", "generica"}
+        "chilena", "coreana", "chinesa", "nigeriana", "tailandesa", "generica"}
     for cultura in base.values():
         assert len(cultura["masculino"]) == 20
         assert len(cultura["feminino"]) == 20
         assert len(set(cultura["masculino"])) == 20
         assert len(set(cultura["feminino"])) == 20
     assert "Harjo" in base["indonesia_javanesa"]["masculino"]
+
+
+def test_toda_cultura_da_base_tem_adjetivo_em_ingles():
+    assert set(modelado.ADJETIVOS_CULTURA) >= set(modelado.base_de_nomes())
+    assert modelado.ADJETIVOS_CULTURA["tailandesa"] == "Thai"
+    assert modelado.ADJETIVOS_CULTURA["generica"] is None
 
 
 # --- selecao -----------------------------------------------------------------
@@ -118,7 +124,8 @@ def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
     assert roteiro["humor_bgm"] in musica.HUMORES
     assert 2 <= roteiro["cena_virada"] <= len(roteiro["cenas"])
 
-    grupos = modelado._grupos_de_frases(_frases())
+    frases = modelado.frases_da_referencia(ref)
+    grupos = modelado._grupos_de_frases(frases)
     assert [cena["fala"] for cena in roteiro["cenas"]] == [
         " ".join(frase["texto"] for frase in grupo) for grupo in grupos]
     for grupo in grupos[:-1]:
@@ -127,7 +134,7 @@ def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
     assert all(cena["estilo_voz"] == modelado.ESTILO_VOZ
                for cena in roteiro["cenas"][:-1])
 
-    juntas = " ".join(frase["texto"] for frase in _frases())
+    juntas = " ".join(frase["texto"] for frase in frases)
     assert roteiro["gancho_tela"]["texto"] == " ".join(juntas.split()[:6])
     assert roteiro["gancho_tela"]["imagem_frame0"]
     assert 3 <= len(roteiro["metadados"]["hashtags"]) <= 5
@@ -143,7 +150,7 @@ def test_montar_roteiro_imagens_seguem_as_tomadas_sobrepostas(tmp_path):
     roteiro = modelado.montar_roteiro(ref, [])
     storyboard = modelado.storyboard_da_referencia(ref)
     tomadas = sorted(storyboard["tomadas"], key=lambda tomada: tomada["inicio_s"])
-    grupos = modelado._grupos_de_frases(_frases())
+    grupos = modelado._grupos_de_frases(modelado.frases_da_referencia(ref))
 
     for cena, grupo in zip(roteiro["cenas"], grupos, strict=True):
         inicio, fim = grupo[0]["inicio_s"], grupo[-1]["fim_s"]
@@ -211,7 +218,49 @@ def test_montar_roteiro_com_troca_de_nome_e_conferir_literal(tmp_path):
         modelado.conferir_literal(ref, roteiro)
 
 
+def test_montar_roteiro_com_cultura_qualifica_as_imagens(tmp_path):
+    raiz = tmp_path / "dados"
+    frases = [
+        {"inicio_s": 0.0, "fim_s": 3.0, "texto": "In Thailand, if you come home."},
+        {"inicio_s": 3.0, "fim_s": 7.0, "texto": "They call her Mae Nak."},
+    ]
+    tomadas = [
+        {"inicio_s": 0.0, "fim_s": 3.0, "tipo": "ilustracao", "assunto": "a house",
+         "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": "a wooden house at night"},
+        {"inicio_s": 3.0, "fim_s": 5.0, "tipo": "cartela_texto", "assunto": "title card",
+         "enquadramento": "close", "texto_tela": "MAE NAK",
+         "prompt_imagem": "on-screen text card: MAE NAK"},
+        {"inicio_s": 5.0, "fim_s": 7.0, "tipo": "ilustracao", "assunto": "a woman",
+         "enquadramento": "medium", "texto_tela": "",
+         "prompt_imagem": "a young woman by the river"},
+    ]
+    _criar_referencia(raiz, "tailandes", frases=frases, duracao_s=7.0,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False})
+    ref = _referencia(raiz, "tailandes")
+
+    roteiro = modelado.montar_roteiro(ref, [], cultura="tailandesa")
+    imagens = [imagem for cena in roteiro["cenas"] for imagem in cena["imagens"]]
+    ilustracao = next(imagem for imagem in imagens if imagem.get("tipo") != "cartela")
+    cartela = next(imagem for imagem in imagens if imagem.get("tipo") == "cartela")
+    assert ilustracao["descricao"] == (
+        "a wooden house at night, Thai people and setting" + modelado.SUFIXO_IMAGEM)
+    assert "Thai people and setting" not in cartela["descricao"]
+    assert roteiro["gancho_tela"]["imagem_frame0"] == (
+        "a wooden house at night, Thai people and setting")
+
+
 # --- trocas de nome ----------------------------------------------------------
+
+def test_cultura_e_trocas_devolve_a_cultura(monkeypatch):
+    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+        '{"cultura": "indonesia_javanesa", "nomes_inventados": ["Harjo"]}'))
+    resultado = modelado.cultura_e_trocas(
+        "My neighbor Pak Harjo warned us.", False, referencia_id="viral-1")
+    assert resultado["cultura"] == "indonesia_javanesa"
+    assert [troca["de"] for troca in resultado["trocas"]] == ["Harjo"]
+
 
 def test_trocas_de_nome_troca_so_pessoa_inventada(monkeypatch):
     texto = "My neighbor Pak Harjo warned us, but La Tunda took him anyway."
@@ -461,6 +510,24 @@ def test_grafia_da_legenda_so_corrige_com_a_grafia_do_proprio_viral(monkeypatch)
     assert trocas == [{"de": "Hatishak Summer", "para": "Hachishakusama"}]
 
 
+def test_pontuacao_reconstruida_quando_a_proxima_frase_comeca_maiuscula(tmp_path):
+    frases = [
+        {"inicio_s": 0.0, "fim_s": 2.0, "texto": "In Thailand, if you come home"},
+        {"inicio_s": 2.0, "fim_s": 4.0, "texto": "and your wife is waiting"},
+        {"inicio_s": 4.0, "fim_s": 6.0, "texto": "They call her Mae Nak"},
+        {"inicio_s": 6.0, "fim_s": 8.0, "texto": "a young wife"},
+    ]
+    (tmp_path / "frases.json").write_text(json.dumps(frases), encoding="utf-8")
+
+    assert [frase["texto"] for frase in modelado.frases_da_referencia(
+        {"pasta": str(tmp_path)})] == [
+        "In Thailand, if you come home",
+        "and your wife is waiting.",
+        "They call her Mae Nak",
+        "a young wife.",
+    ]
+
+
 def test_cena_fecha_no_fim_da_frase():
     frases = [{"inicio_s": 0.0, "fim_s": 4.0, "texto": "If you hear a deep voice going, Po,"},
               {"inicio_s": 4.0, "fim_s": 7.0, "texto": "Po, Po, don't look"},
@@ -473,16 +540,31 @@ def test_cena_fecha_no_fim_da_frase():
 def test_trocas_salvas_reusa_a_primeira_resposta(tmp_path):
     ref = {"pasta": str(tmp_path)}
     chamadas = []
+    esperado = {"cultura": "indonesia_javanesa",
+                "trocas": [{"de": "Harjo", "para": "Budi"}]}
 
     def calcular():
         chamadas.append(1)
-        return [{"de": "Harjo", "para": "Budi"}]
+        return esperado
 
-    assert modelado.trocas_salvas(ref, calcular) == [{"de": "Harjo", "para": "Budi"}]
-    assert modelado.trocas_salvas(ref, lambda: pytest.fail("chamou de novo")) == [
-        {"de": "Harjo", "para": "Budi"}]
+    assert modelado.trocas_salvas(ref, calcular) == esperado
+    assert modelado.trocas_salvas(ref, lambda: pytest.fail("chamou de novo")) == esperado
     assert len(chamadas) == 1
-    assert modelado.trocas_salvas({"pasta": str(tmp_path / "x")}, lambda: [], dry_run=True) == []
+    assert json.loads((tmp_path / "trocas.json").read_text(encoding="utf-8")) == esperado
+    assert modelado.trocas_salvas({"pasta": str(tmp_path / "x")}, lambda: [],
+                                  dry_run=True) == {"cultura": None, "trocas": []}
+
+
+def test_trocas_salvas_le_formato_antigo_e_novo(tmp_path):
+    ref = {"pasta": str(tmp_path)}
+    antigo = [{"de": "Harjo", "para": "Budi"}]
+    (tmp_path / "trocas.json").write_text(json.dumps(antigo), encoding="utf-8")
+    assert modelado.trocas_salvas(ref, lambda: pytest.fail("chamou de novo")) == {
+        "cultura": None, "trocas": antigo}
+
+    novo = {"cultura": "indonesia_javanesa", "trocas": antigo}
+    (tmp_path / "trocas.json").write_text(json.dumps(novo), encoding="utf-8")
+    assert modelado.trocas_salvas(ref, lambda: pytest.fail("chamou de novo")) == novo
 
 
 def test_retomada_do_episodio_mantem_a_propria_referencia(tmp_path):

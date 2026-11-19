@@ -24,6 +24,26 @@ HUMOR_PADRAO = "relato_sobrenatural"
 MIN_CENA_S = 6.0
 MAX_CENA_S = 15.0
 FIM_DE_FRASE = (".", "!", "?", "…", '."', '?"', '!"', ".”", "?”", "!”")
+FIM_DE_FRASE_PONTUADA = (".", "!", "?", "…", '"', "”", ",")
+ADJETIVOS_CULTURA = {
+    "filipina": "Filipino",
+    "indonesia_javanesa": "Javanese Indonesian",
+    "japonesa": "Japanese",
+    "mexicana": "Mexican",
+    "equatoriana": "Ecuadorian",
+    "brasileira": "Brazilian",
+    "americana": "American",
+    "britanica": "British",
+    "romena": "Romanian",
+    "india": "Indian",
+    "malaia": "Malay",
+    "chilena": "Chilean",
+    "coreana": "Korean",
+    "chinesa": "Chinese",
+    "nigeriana": "Nigerian",
+    "tailandesa": "Thai",
+    "generica": None,
+}
 ANCORA_MAX = 0.98
 MAX_PALAVRAS_GANCHO = 6
 HASHTAGS_GENERICAS = ("#folklore", "#horrorstories", "#scarystories",
@@ -119,19 +139,39 @@ def frases_da_referencia(ref: dict) -> list[dict]:
     if not frases:
         raise ValueError("referencia sem frases aproveitaveis")
     frases.sort(key=lambda frase: frase["inicio_s"])
+    _completar_pontuacao(frases)
     return frases
+
+
+def _completar_pontuacao(frases: list[dict]) -> None:
+    """Legenda automatica sem ponto: fecha a frase quando a proxima comeca maiuscula."""
+    for indice, frase in enumerate(frases):
+        texto = str(frase["texto"])
+        if texto.endswith(FIM_DE_FRASE_PONTUADA):
+            continue
+        seguinte = frases[indice + 1]["texto"] if indice + 1 < len(frases) else ""
+        if not seguinte or seguinte[:1].isupper():
+            frase["texto"] = f"{texto}."
 
 
 def texto_da_referencia(ref: dict) -> str:
     return " ".join(frase["texto"] for frase in frases_da_referencia(ref))
 
 
-def trocas_salvas(ref: dict, calcular, dry_run: bool = False) -> list[dict]:
+def _normalizar_trocas(dados) -> dict:
+    if isinstance(dados, list):
+        return {"cultura": None, "trocas": dados}
+    if isinstance(dados, dict):
+        return {"cultura": dados.get("cultura"), "trocas": list(dados.get("trocas") or [])}
+    return {"cultura": None, "trocas": []}
+
+
+def trocas_salvas(ref: dict, calcular, dry_run: bool = False) -> dict:
     """A retomada reusa as trocas gravadas: outra resposta do LLM invalidaria a voz paga."""
     caminho = os.path.join(str(ref.get("pasta") or ""), "trocas.json")
     if not dry_run and ref.get("pasta") and os.path.isfile(caminho):
-        return _ler_json(caminho)
-    trocas = calcular()
+        return _normalizar_trocas(_ler_json(caminho))
+    trocas = _normalizar_trocas(calcular())
     if not dry_run and ref.get("pasta"):
         with open(caminho, "w", encoding="utf-8") as arquivo:
             json.dump(trocas, arquivo, ensure_ascii=False, indent=2)
@@ -308,15 +348,16 @@ def _grafias(dados: dict, texto: str, evidencia: str) -> list[dict]:
     return corrigidas
 
 
-def trocas_de_nome(texto: str, dry_run: bool = False,
-                   referencia_id: str = "", evidencia: str = "") -> list[dict]:
-    """Nomes de pessoas inventados pelo viral viram nomes da nossa base.
+def cultura_e_trocas(texto: str, dry_run: bool = False,
+                     referencia_id: str = "", evidencia: str = "") -> dict:
+    """Cultura do viral e nomes de pessoas inventados viram nomes da nossa base.
 
     Uma chamada ao LLM da cadeia do repositorio; a escolha do substituto e
     deterministica pelo id da referencia. Resposta invalida nao troca nada.
     """
+    vazio: dict = {"cultura": None, "trocas": []}
     if dry_run or not str(texto or "").strip():
-        return []
+        return vazio
     culturas = ", ".join(sorted(base_de_nomes()))
     resposta = llm.completar([{
         "role": "user",
@@ -333,7 +374,7 @@ def trocas_de_nome(texto: str, dry_run: bool = False,
             raise ValueError("nomes_inventados exige lista")
     except (ValueError, TypeError) as erro:
         _aviso(f"trocas de nome ignoradas: {erro}")
-        return []
+        return vazio
     trocas: list[dict] = _grafias(dados, texto, evidencia)
     usados: set[str] = set()
     vistos: set[str] = set()
@@ -352,7 +393,12 @@ def trocas_de_nome(texto: str, dry_run: bool = False,
         usados.add(substituto.casefold())
         trocas.append({"de": nome, "para": substituto})
     trocas.sort(key=lambda troca: texto.find(troca["de"]))
-    return trocas
+    return {"cultura": cultura, "trocas": trocas}
+
+
+def trocas_de_nome(texto: str, dry_run: bool = False,
+                   referencia_id: str = "", evidencia: str = "") -> list[dict]:
+    return cultura_e_trocas(texto, dry_run, referencia_id, evidencia)["trocas"]
 
 
 def aplicar_trocas(texto: str, trocas: list[dict]) -> str:
@@ -420,11 +466,19 @@ def _formato_titulo(titulo: str) -> str:
     return "question" if "?" in titulo else "impossible claim"
 
 
-def _descricao_da_tomada(tomada: dict) -> str:
+def _contexto_cultural(cultura: str | None) -> str:
+    adjetivo = ADJETIVOS_CULTURA.get(str(cultura or "").casefold())
+    return f", {adjetivo} people and setting" if adjetivo else ""
+
+
+def _descricao_da_tomada(tomada: dict, cultura: str | None = None) -> str:
     base = _normalizar_espacos(
         str(tomada.get("prompt_imagem") or tomada.get("assunto") or ""))
     base = base.rstrip(".")
-    return f"{base}{SUFIXO_IMAGEM}" if base else SUFIXO_IMAGEM.lstrip(", ")
+    contexto = _contexto_cultural(cultura)
+    if base:
+        return f"{base}{contexto}{SUFIXO_IMAGEM}"
+    return f"{contexto.lstrip(', ')}{SUFIXO_IMAGEM}" if contexto else SUFIXO_IMAGEM.lstrip(", ")
 
 
 def _descricao_frame0(imagem: dict) -> str:
@@ -470,7 +524,8 @@ def _tomadas_da_cena(tomadas: list[dict], inicio: float, fim: float) -> list[dic
     return [min(tomadas, key=distancia)] if tomadas else []
 
 
-def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float) -> list[dict]:
+def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float,
+                     cultura: str | None = None) -> list[dict]:
     duracao = fim - inicio
     if duracao <= 0:
         return []
@@ -487,7 +542,8 @@ def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float) -> list[dic
                       "descricao": _descricao_da_tomada(tomada),
                       "personagens": "", "enquadramento": tomada["enquadramento"]}
         else:
-            imagem = {"ancora": ancora, "descricao": _descricao_da_tomada(tomada),
+            imagem = {"ancora": ancora,
+                      "descricao": _descricao_da_tomada(tomada, cultura),
                       "personagens": "", "enquadramento": tomada["enquadramento"]}
         imagens.append(imagem)
     return imagens
@@ -509,7 +565,8 @@ def _cena_virada(grupos: list[list[dict]]) -> int | None:
     return max(2, min(escolhida, len(grupos)))
 
 
-def montar_roteiro(ref: dict, trocas: list[dict]) -> dict:
+def montar_roteiro(ref: dict, trocas: list[dict],
+                   cultura: str | None = None) -> dict:
     """Roteiro modelado puro a partir da referencia e das trocas de nome."""
     frases = frases_da_referencia(ref)
     storyboard = storyboard_da_referencia(ref)
@@ -526,7 +583,7 @@ def montar_roteiro(ref: dict, trocas: list[dict]) -> dict:
         cenas.append({
             "fala": _normalizar_espacos(fala),
             "estilo_voz": (ESTILO_VOZ_FINAL if indice == len(grupos) - 1 else ESTILO_VOZ),
-            "imagens": _imagens_da_cena(tomadas, inicio, fim),
+            "imagens": _imagens_da_cena(tomadas, inicio, fim, cultura),
         })
     if not cenas:
         raise ValueError("referencia sem cenas")
