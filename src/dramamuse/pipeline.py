@@ -24,7 +24,7 @@ from . import imagens as imagens_mod
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from . import seriado
-from .contrato import perfil_ativo
+from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .utils import slugify
 
 
@@ -98,6 +98,48 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
 
 
 
+def _validar_modelado(roteiro: dict) -> None:
+    """Roteiro modelado: cena com N >= 1 imagens e ancoras que abrem planos.
+
+    A primeira ancora e 0.0 e as demais sao estritamente crescentes em [0, 1).
+    A descricao aceita `prompt`/`imagem` como fallback, igual ao avulso."""
+    referencia = roteiro.get("referencia")
+    if referencia is not None and not isinstance(referencia, dict):
+        raise ValueError("roteiro modelado: referencia exige objeto")
+    for numero, cena in enumerate(roteiro.get("cenas") or [], 1):
+        if not isinstance(cena, dict):
+            raise ValueError(f"cena {numero} modelada exige objeto")
+        imagens = cena.get("imagens")
+        if not isinstance(imagens, list) or not imagens:
+            raise ValueError(f"cena {numero} modelada exige pelo menos 1 imagem")
+        anteriores: list[float] = []
+        normalizadas = []
+        for indice, imagem in enumerate(imagens, 1):
+            if not isinstance(imagem, dict):
+                raise ValueError(f"cena {numero} imagem {indice}: objeto esperado")
+            descricao = imagem.get("descricao") or imagem.get("prompt") or ""
+            if not str(descricao).strip():
+                raise ValueError(f"cena {numero} imagem {indice}: descricao ausente")
+            imagem = {**imagem, "descricao": str(descricao).strip()}
+            ancora = imagem.get("ancora")
+            if (isinstance(ancora, bool) or not isinstance(ancora, (int, float))
+                    or not math.isfinite(float(ancora))
+                    or not 0.0 <= float(ancora) < 1.0):
+                raise ValueError(
+                    f"cena {numero} imagem {indice}: ancora invalida "
+                    f"(esperado numero em [0, 1))")
+            if indice == 1 and float(ancora) != 0.0:
+                raise ValueError(
+                    f"cena {numero}: a primeira imagem modelada exige ancora 0.0")
+            if anteriores and float(ancora) <= anteriores[-1]:
+                raise ValueError(
+                    f"cena {numero} imagem {indice}: ancoras precisam ser "
+                    "estritamente crescentes")
+            anteriores.append(float(ancora))
+            normalizadas.append(imagem)
+        cena["imagens"] = normalizadas
+
+
 def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     """Tolera roteiros legados sem descartar o que o recibo Jev vincula: cena com
     `legenda`/`texto` ganha `fala`; `prompt_imagem` cai de `prompt`/`imagem` quando
@@ -121,6 +163,8 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     roteiro["cenas"] = cenas
     if not cenas:
         raise ValueError("roteiro sem falas aproveitaveis")
+    if eh_modelado(roteiro):
+        _validar_modelado(roteiro)
     import re as _re
     roteiro["narracao"] = _re.sub(
         r"\s+", " ", " ".join(c["fala"] for c in cenas)).strip()
@@ -131,8 +175,7 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     meta.setdefault("hashtags", ["#terror", "#misterio", "#shorts"])
     meta.setdefault("comentario_fixado", "Voce teria coragem?")
     roteiro["metadados"] = meta
-    from .contrato import contrato_do_roteiro
-    erros = contrato_do_roteiro(perfil_ativo(), roteiro).erros_roteiro(roteiro)
+    erros = para_roteiro(roteiro).erros_roteiro(roteiro)
     if erros:
         raise ValueError(f"roteiro fora do contrato: {'; '.join(erros)}")
     return roteiro
@@ -148,10 +191,11 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     """
     from . import temas
 
+    modelado = eh_modelado(roteiro)
     jev = roteiro.get("jev")
     nota = jev.get("nota") if isinstance(jev, dict) else None
-    if type(nota) in (int, float) and math.isfinite(nota) and (
-            not temas.passa_corte(nota) or jev.get("aprovado") is False):
+    if (not modelado and type(nota) in (int, float) and math.isfinite(nota)
+            and (not temas.passa_corte(nota) or jev.get("aprovado") is False)):
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado")
@@ -159,7 +203,13 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
                       and nota is None and "vinculo" not in jev)
     continuidade = _continuidade_da_pasta(pasta)
     if not sem_julgamento:
-        if not temas.recibo_jev_valido(jev, roteiro, dry_run, continuidade=continuidade):
+        if modelado:
+            valido = temas.recibo_jev_vinculado(
+                jev, roteiro, dry_run, continuidade=continuidade)
+        else:
+            valido = temas.recibo_jev_valido(
+                jev, roteiro, dry_run, continuidade=continuidade)
+        if not valido:
             raise RuntimeError(
                 "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
         return
@@ -183,7 +233,7 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
         raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
     aprovado = temas.passa_corte(nota_j)
     _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado, vinculo=vinculo)
-    if not aprovado:
+    if not aprovado and not modelado:
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {nota_j:.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado — "
@@ -255,10 +305,14 @@ def ler_avulso(caminho: str) -> dict:
     roteiro = json.loads(blocos[0])
     if not isinstance(roteiro, dict) or not isinstance(roteiro.get("cenas"), list) or not roteiro["cenas"]:
         raise ValueError("roteiro avulso sem cenas")
+    modelado = eh_modelado(roteiro)
     for cena in roteiro["cenas"]:
         if not isinstance(cena, dict) or not isinstance(cena.get("imagens"), list):
             raise ValueError("cena avulsa sem imagens")
-        if len(cena["imagens"]) != 2:
+        if modelado:
+            if not cena["imagens"]:
+                raise ValueError("cena modelada exige pelo menos 1 imagem")
+        elif len(cena["imagens"]) != 2:
             raise ValueError("cada cena avulsa exige exatamente 2 imagens")
         for imagem in cena["imagens"]:
             if not isinstance(imagem, dict):
@@ -266,6 +320,8 @@ def ler_avulso(caminho: str) -> dict:
             imagem["descricao"] = imagem.get("descricao") or imagem.get("prompt") or ""
             if not str(imagem["descricao"]).strip():
                 raise ValueError("imagem avulsa sem descricao")
+    if modelado:
+        _validar_modelado(roteiro)
     roteiro["id"] = os.path.splitext(os.path.basename(caminho))[0]
     roteiro["avulso"] = True
     roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
@@ -590,9 +646,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     from . import temas
 
     temas.jev_offline(dry_run)
-    ct = perfil_ativo()
+    ct = para_roteiro(roteiro_avulso)
     if reaproveitar and ct.tomadas:
-        raise RuntimeError("--reaproveitar ainda nao existe para o perfil en_folclore")
+        raise RuntimeError(f"--reaproveitar ainda nao existe para o perfil {ct.nome}")
     continuidade = None
     if ct.tomadas and roteiro_avulso is None and prep is not None:
         from .temporada import pode_gerar
@@ -808,22 +864,32 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             marcar(dados, tema)
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
+        modelado = eh_modelado(dados)
         if not dry_run:
-            locais = _problemas_locais(dados)
-            if locais:
-                if do_cerebro is not None:
-                    _recusar_literal("regras", locais)
-                if not retentar:
+            if modelado:
+                # Texto do viral nao e reescrito: so falta fala na cena 1 ou
+                # gancho_tela.texto, e isso se conserta na origem, nao no job.
+                minimos = abertura.checar_abertura(dados, exigir_gancho_tela=True)
+                if minimos:
                     raise rec.Permanente(
-                        f"roteiro fora das regras: {'; '.join(locais)}")
-                pedido = ("Fix these checks and reply with the complete JSON only:\n"
-                          + "\n".join(f"- {p}" for p in locais))
-                if any(p.startswith("cena ") or "gancho_tela" in p for p in locais):
-                    pedido += "\nHOOK RULES (first 5 seconds):\n" + abertura.REGRAS_GANCHO
-                if any("abre_do_anterior" in p or "fio_que_avanca" in p
-                       or "gancho_proximo" in p for p in locais):
-                    pedido += "\n" + seriado.REGRAS_SERIADO
-                return _pedir_correcao("ROTEIRO", locais, pedido)
+                        "roteiro modelado fora da abertura minima: "
+                        + "; ".join(minimos))
+            else:
+                locais = _problemas_locais(dados)
+                if locais:
+                    if do_cerebro is not None:
+                        _recusar_literal("regras", locais)
+                    if not retentar:
+                        raise rec.Permanente(
+                            f"roteiro fora das regras: {'; '.join(locais)}")
+                    pedido = ("Fix these checks and reply with the complete JSON only:\n"
+                              + "\n".join(f"- {p}" for p in locais))
+                    if any(p.startswith("cena ") or "gancho_tela" in p for p in locais):
+                        pedido += "\nHOOK RULES (first 5 seconds):\n" + abertura.REGRAS_GANCHO
+                    if any("abre_do_anterior" in p or "fio_que_avanca" in p
+                           or "gancho_proximo" in p for p in locais):
+                        pedido += "\n" + seriado.REGRAS_SERIADO
+                    return _pedir_correcao("ROTEIRO", locais, pedido)
         tentativa = correcoes["n"] + 1
         ctx = _contexto_jev()
         vinculo = temas.vinculo_jev(dados, dry_run, continuidade=ctx)
@@ -837,7 +903,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
         aprovado = temas.passa_corte(nota)
         _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado, vinculo=vinculo)
-        if aprovado:
+        if aprovado or modelado:
             return None
         if not retentar or do_cerebro is not None or correcoes["n"] >= MAX_CORRECOES:
             raise RuntimeError(
@@ -871,7 +937,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             with open(roteiro_path, encoding="utf-8") as f:
                 roteiro["jev"] = json.load(f).get("jev")
             _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-            if not temas.recibo_jev_valido(
+            validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
+                         else temas.recibo_jev_valido)
+            if not validador(
                     roteiro.get("jev"), roteiro, dry_run,
                     continuidade=_continuidade_da_pasta(pasta)):
                 raise RuntimeError(
@@ -899,6 +967,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                                     aprovado=do_cerebro)
         gravar(roteiro)
         roteiro_novo = True
+    if eh_modelado(roteiro):
+        ct = para_roteiro(roteiro)
     if do_cerebro is not None:
         _exigir_duracao_estimada(roteiro, ct, "roteiro aprovado")
     elif roteiro_novo and not dry_run:
@@ -916,7 +986,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         nonlocal humor, trilha
         humor = humor_explicito(
             dados, literal=do_cerebro is not None,
-            exigir=bool(ct.tomadas) and do_cerebro is None and not dry_run)
+            exigir=(bool(ct.tomadas) and do_cerebro is None and not dry_run
+                    and not eh_modelado(dados)))
         trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             if not dry_run:
@@ -1108,7 +1179,12 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     def _render():
         if ct.tomadas:
             assert ct.tomadas is not None
+            modelado = eh_modelado(roteiro)
+            por_cena = [len(c.get("imagens") or []) for c in roteiro["cenas"]] if modelado else None
+            ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
+                        for c in roteiro["cenas"]] if modelado else None)
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
+                                           ancoras=ancoras, imagens_por_cena=por_cena,
                                            tomadas_teto=ct.limites_tomadas(sum(durs))[1],
                                            cena_virada=virada)
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
