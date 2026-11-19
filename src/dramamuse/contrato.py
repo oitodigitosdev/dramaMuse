@@ -210,8 +210,8 @@ class Contrato:
         lo, hi = self.duracao_s
         valida = math.isfinite(segundos) and segundos > 0
         if self.regras.sem_meta:
-            return Checagem("duracao", valida, f"{segundos:.1f}s",
-                            "sem meta de duracao; duracao valida")
+            return Checagem("duracao", valida and segundos <= hi, f"{segundos:.1f}s",
+                            f"sem meta de duracao; no maximo {hi:g}s")
         dentro = lo <= segundos <= hi
         flexivel = self.regras.duracao_flexivel
         esperado = (f"meta orientativa {lo:g}-{hi:g}s; preservar coerencia e voz natural"
@@ -264,9 +264,11 @@ EN_FOLCLORE = replace(PT_40S, nome="en_folclore", regras=REGRAS_EN, cenas=(6, 8)
 # Roteiro modelado: a transcricao/storyboard vem pronto de um viral, entao o
 # contrato nao pede palavras, duracao nem 2 imagens por cena. Cada ancora vira
 # um plano de 1,0 s a 6,0 s; o teto de tomadas e ceil(duracao / 1,0 s).
+# YouTube Shorts recusa video acima de 3 min; o modelado nao tem meta, so este teto.
+LIMITE_SHORTS_S = 179.0
 REGRAS_EN_MODELADO = replace(
     REGRAS_EN, versao="en-modelado-2026-11-19", palavras=(0, 0), palavras_alvo=0,
-    duracao_s=(0.0, 600.0), duracao_alvo_s=0.0, entrega_voz="", sem_meta=True)
+    duracao_s=(0.0, LIMITE_SHORTS_S), duracao_alvo_s=0.0, entrega_voz="", sem_meta=True)
 EN_MODELADO = replace(
     EN_FOLCLORE, nome="en_modelado", regras=REGRAS_EN_MODELADO, cenas=(1, 40),
     tomadas=(1, 1), tomadas_teto_por_segundo=1.0, imagens=None,
