@@ -141,6 +141,35 @@ def _publicar_ja_verificado(args) -> None:
         raise SystemExit(1)
 
 
+def _coletar_virais(args) -> None:
+    """Baixa virais do nicho (treg), transcreve e grava o storyboard do Gemini."""
+    from . import referencias
+    from .utils import ler_temas
+
+    termos = ler_temas(args.termos) if args.termos else None
+    limite = referencias.LIMITE_PADRAO if args.limite is None else args.limite
+    min_views = (referencias.VIEWS_MIN_PADRAO if args.min_views is None
+                 else args.min_views)
+    teto = referencias.TETO_USD_PADRAO if args.teto_usd is None else args.teto_usd
+    try:
+        resumo = referencias.coletar(termos=termos, limite=limite,
+                                     min_views=min_views, teto_usd=teto)
+    except referencias.SemConfiguracao as erro:
+        print(f"FALHA coleta de virais: {erro}")
+        raise SystemExit(1) from None
+    for aviso in resumo["avisos"]:
+        print(f"aviso: {aviso}")
+    motivos = ", ".join(f"{motivo}={quantidade}" for motivo, quantidade
+                        in sorted(resumo["descartados"].items()))
+    print(f"coleta de virais: buscas={resumo['buscas']} "
+          f"candidatos={resumo['candidatos']}")
+    print(f"descartados: {motivos or 'nenhum'}")
+    print(f"referencias novas: {resumo['novas']}")
+    print(f"custo treg somado: US$ {resumo['custo_usd']:.4f}")
+    for aweme_id in resumo["ids_novos"]:
+        print(f"referencia nova: {aweme_id}")
+
+
 def _calibrar_juizes(args) -> None:
     """Relatorio shadow juiz x metrica real. Nunca derruba o processo.
 
@@ -172,12 +201,13 @@ def main() -> None:
     ap.add_argument("--temas", default="temas.txt",
                     help="legado: a geracao diaria ignora a fila e usa a temporada")
     ap.add_argument("--out", default="out")
-    ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD")
+    ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD; com --coletar-virais, teto do custo treg (padrao 0.30)")
     ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
     ap.add_argument("--voz", default=None, help="voz TTS (padrao: a do perfil ativo)")
     ap.add_argument("--musica", default=None, help="mp3 de trilha (opcional)")
-    ap.add_argument("--limite", type=int, default=None)
+    ap.add_argument("--limite", type=int, default=None,
+                    help="com --coletar-virais, quantas referencias novas por execucao (padrao 10)")
     ap.add_argument("--dry-run", action="store_true",
                     help="sem rede: LLM modelo + PNG placeholder + audio estimado")
     ap.add_argument("--reaproveitar", action="store_true",
@@ -205,6 +235,14 @@ def main() -> None:
     ap.add_argument("--raiz-transcricoes", default=None, metavar="DIR",
                     help="com --conferir-molde, pasta das transcricoes quando os "
                          "links do molde apontam para outro lugar")
+    ap.add_argument("--coletar-virais", action="store_true",
+                    help="coleta virais de folclore do TikTok pelo treg, transcreve e "
+                         "grava o storyboard do Gemini em DRAMAMUSE_DADOS/referencias")
+    ap.add_argument("--termos", default=None, metavar="ARQ",
+                    help="com --coletar-virais, arquivo com um termo de busca por linha "
+                         "(padrao: os termos do modulo referencias)")
+    ap.add_argument("--min-views", type=int, default=None,
+                    help="com --coletar-virais, corte de views (padrao 100000)")
     ap.add_argument("--escrever-temporada", action="store_true",
                     help="passo 1 da fabrica: escreve o lote de roteiros e roda os gates "
                          "(exige --dry-run; sem LLM, sem imagem, sem publicar)")
@@ -239,6 +277,9 @@ def main() -> None:
         return
     if args.escrever_temporada:
         _escrever_temporada(args)
+        return
+    if args.coletar_virais:
+        _coletar_virais(args)
         return
     if args.abastecer_temas is not None:
         raise SystemExit(ABASTECER_REMOVIDO)

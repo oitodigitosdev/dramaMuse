@@ -1,0 +1,741 @@
+"""Coleta de virais de folclore do TikTok para servirem de referencia.
+
+Uma referencia e uma pasta `<raiz>/referencias/<aweme_id>/` com `meta.json`,
+`transcricao.vtt`, `frases.json`, `storyboard.json` e, enquanto novo, `video.mp4`
+(apagado depois de `RETENCAO_VIDEO_DIAS`). `<raiz>` e `DRAMAMUSE_DADOS` quando
+definido; senao o diretorio atual.
+
+A coleta e idempotente: pasta completa e pulada, pasta incompleta e refeita. O
+custo somado do treg (linhas `charged $X` do stderr) interrompe a busca quando
+passa de `teto_usd`; o Gemini do storyboard fica fora dessa soma. Nao publica nada.
+
+As funcoes puras (parse da busca, parse do VTT, normalizacao do storyboard,
+filtros e idioma) ficam separadas das chamadas externas, que chegam por um
+`Executor` injetavel. `coletar` sem executor usa o executor padrao e exige treg
+e `GEMINI_API_KEY`; com executor injetado, quem chama responde pela configuracao.
+"""
+from __future__ import annotations
+
+import base64
+import html
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import requests
+
+from .utils import sem_bearer, verificar_http
+
+TERMOS_PADRAO = (
+    "folklore horror story",
+    "scary folklore legend",
+    "urban legend horror story",
+    "creepy legend story",
+    "cryptid encounter story",
+    "japanese folklore horror",
+    "philippine folklore horror",
+    "mexican folklore horror",
+    "native american folklore horror",
+    "brazilian folklore horror",
+)
+
+PLATAFORMA = "tiktok"
+ARQUIVOS_COMPLETOS = ("meta.json", "transcricao.vtt", "frases.json", "storyboard.json")
+
+DURACAO_MIN_S = 45.0
+DURACAO_MAX_S = 240.0
+VIEWS_MIN_PADRAO = 100_000
+LIMITE_PADRAO = 10
+TETO_USD_PADRAO = 0.30
+RESULTADOS_POR_BUSCA = 20
+MIN_LETRAS_ASCII = 0.90
+MIN_TOMADAS = 3
+MARGEM_DURACAO_S = 0.5
+TAMANHO_MAX_VIDEO = 14 * 1024 * 1024
+RETENCAO_VIDEO_DIAS = 14
+
+COMANDO_BUSCA = "treg.tiktok.search.videos"
+COMANDO_CAPTIONS = "anyapi.tiktok.video.captions"
+
+MODELO_STORYBOARD_PADRAO = "gemini-3.5-flash-lite"
+BASE_GEMINI = "https://generativelanguage.googleapis.com"
+TIMEOUT_TREG_S = 120
+TIMEOUT_DOWNLOAD_S = 90
+TIMEOUT_GEMINI_S = 180
+USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+TIPOS_TOMADA = {
+    "illustration": "ilustracao",
+    "ilustracao": "ilustracao",
+    "text_card": "cartela_texto",
+    "cartela_texto": "cartela_texto",
+    "title_card": "cartela_titulo",
+    "cartela_titulo": "cartela_titulo",
+    "end_card": "cartela_fim",
+    "cartela_fim": "cartela_fim",
+}
+ENQUADRAMENTOS = frozenset({"wide", "medium", "close"})
+
+
+class SemConfiguracao(RuntimeError):
+    """Falta treg ou GEMINI_API_KEY; a coleta nao pode gastar nem baixar nada."""
+
+
+@dataclass(frozen=True)
+class Executor:
+    """Chamadas externas da coleta, todas substituiveis nos testes."""
+
+    treg: Callable[[str, dict], tuple[int, str, str]]
+    baixar: Callable[[str, str], None]
+    storyboard: Callable[[str, float, list[dict]], object]
+    duracao: Callable[[str], float]
+
+
+# --- raiz e pastas ------------------------------------------------------------
+
+def raiz_padrao() -> str:
+    return (os.environ.get("DRAMAMUSE_DADOS") or "").strip() or "."
+
+
+def pasta_referencias(raiz: str | None = None) -> str:
+    return os.path.join(raiz if raiz is not None else raiz_padrao(), "referencias")
+
+
+def pasta_completa(pasta: str) -> bool:
+    return all(os.path.isfile(os.path.join(pasta, nome)) for nome in ARQUIVOS_COMPLETOS)
+
+
+def listar(raiz: str | None = None) -> list[dict]:
+    """Referencias completas da raiz, com o meta e os caminhos de cada arquivo."""
+    base = pasta_referencias(raiz)
+    if not os.path.isdir(base):
+        return []
+    referencias: list[dict] = []
+    for nome in sorted(os.listdir(base)):
+        pasta = os.path.join(base, nome)
+        if not os.path.isdir(pasta) or not pasta_completa(pasta):
+            continue
+        try:
+            with open(os.path.join(pasta, "meta.json"), encoding="utf-8") as arquivo:
+                meta = json.load(arquivo)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        entrada = dict(meta)
+        video = os.path.join(pasta, "video.mp4")
+        entrada.update({
+            "pasta": pasta,
+            "meta": os.path.join(pasta, "meta.json"),
+            "transcricao": os.path.join(pasta, "transcricao.vtt"),
+            "frases": os.path.join(pasta, "frases.json"),
+            "storyboard": os.path.join(pasta, "storyboard.json"),
+            "video": video if os.path.isfile(video) else None,
+        })
+        referencias.append(entrada)
+    return referencias
+
+
+# --- funcoes puras: busca, custo e filtros -----------------------------------
+
+def _dicionario(valor) -> dict:
+    return valor if isinstance(valor, dict) else {}
+
+
+def _numero(valor) -> float | None:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    numero = float(valor)
+    return numero if math.isfinite(numero) else None
+
+
+def _data_criacao(epoch) -> str:
+    valor = _numero(epoch)
+    if valor is None or valor <= 0:
+        return ""
+    return datetime.fromtimestamp(valor, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def parse_busca(stdout: str) -> list[dict]:
+    """Candidatos da resposta de `treg.tiktok.search.videos`."""
+    dados = _dicionario(json.loads(stdout))
+    videos = _dicionario(dados.get("output")).get("videos")
+    if not isinstance(videos, list):
+        return []
+    candidatos: list[dict] = []
+    for video in videos:
+        info = _dicionario(_dicionario(video).get("aweme_info"))
+        aweme_id = str(info.get("aweme_id") or "").strip()
+        if not aweme_id:
+            continue
+        autor = str(_dicionario(info.get("author")).get("unique_id") or "").strip()
+        estatisticas = _dicionario(info.get("statistics"))
+        video_info = _dicionario(info.get("video"))
+        urls = _dicionario(video_info.get("play_addr")).get("url_list")
+        video_url = (str(urls[0]) if isinstance(urls, list) and urls
+                     and isinstance(urls[0], str) else "")
+        duracao_ms = _numero(video_info.get("duration")) or 0.0
+        views = _numero(estatisticas.get("play_count")) or 0.0
+        url = (f"https://www.tiktok.com/@{autor}/video/{aweme_id}" if autor
+               else f"https://www.tiktok.com/video/{aweme_id}")
+        candidatos.append({
+            "id": aweme_id,
+            "autor": autor,
+            "url": url,
+            "views": int(views),
+            "duracao_s": duracao_ms / 1000.0,
+            "publicado_em": _data_criacao(info.get("create_time")),
+            "descricao": str(info.get("desc") or ""),
+            "video_url": video_url,
+        })
+    return candidatos
+
+
+_COBRANCA = re.compile(r"charged\s+\$\s*(\d+(?:\.\d+)?)")
+
+
+def custo_do_stderr(stderr: str) -> float:
+    """Soma os `treg: charged $X` de uma chamada."""
+    return sum(float(valor) for valor in _COBRANCA.findall(stderr or ""))
+
+
+def motivo_descarte(candidato: dict, pasta_base: str,
+                    min_views: int = VIEWS_MIN_PADRAO) -> str | None:
+    """Primeiro filtro que derruba o candidato, na ordem do contrato da coleta."""
+    aweme_id = str(candidato.get("id") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", aweme_id):
+        return "id_invalido"
+    duracao = _numero(candidato.get("duracao_s"))
+    if duracao is None or not DURACAO_MIN_S <= duracao <= DURACAO_MAX_S:
+        return "duracao"
+    views = _numero(candidato.get("views"))
+    if views is None or views < min_views:
+        return "views"
+    if pasta_completa(os.path.join(pasta_base, aweme_id)):
+        return "ja_coletado"
+    return None
+
+
+def parse_transcricao(stdout: str) -> str:
+    """WEBVTT cru da resposta de `anyapi.tiktok.video.captions`; vazio se nao achou."""
+    dados = _dicionario(json.loads(stdout))
+    saida = _dicionario(dados.get("output"))
+    if not saida.get("found"):
+        return ""
+    transcript = _dicionario(saida.get("data")).get("transcript")
+    return transcript.strip() if isinstance(transcript, str) else ""
+
+
+# --- funcoes puras: VTT e idioma ---------------------------------------------
+
+_TEMPO = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})"
+_CUE = re.compile(rf"^{_TEMPO}\s*-->\s*{_TEMPO}(?:\s+.*)?$")
+_TAG = re.compile(r"<[^>]*>")
+
+
+def _segundos(horas, minutos, segundos, milesimos) -> float:
+    return (int(horas or 0) * 3600 + int(minutos) * 60
+            + int(segundos) + int(milesimos) / 1000.0)
+
+
+def _texto_limpo(linhas: list[str]) -> str:
+    return " ".join(" ".join(_TAG.sub("", html.unescape(linha)).split())
+                    for linha in linhas).strip()
+
+
+def parse_vtt(conteudo: str) -> list[dict]:
+    """Frases `{inicio_s, fim_s, texto}` dos cues do WEBVTT."""
+    linhas = (conteudo or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    frases: list[dict] = []
+    indice = 0
+    while indice < len(linhas):
+        achado = _CUE.match(linhas[indice].strip())
+        indice += 1
+        if achado is None:
+            continue
+        grupos = achado.groups()
+        inicio = _segundos(*grupos[:4])
+        fim = _segundos(*grupos[4:])
+        textos: list[str] = []
+        while indice < len(linhas) and linhas[indice].strip():
+            if _CUE.match(linhas[indice].strip()):
+                break
+            textos.append(linhas[indice])
+            indice += 1
+        texto = _texto_limpo(textos)
+        if texto and fim > inicio:
+            frases.append({"inicio_s": inicio, "fim_s": fim, "texto": texto})
+    return frases
+
+
+def texto_em_ingles(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
+    """Ao menos `minimo` das letras do texto sao ASCII (ingles na pratica)."""
+    letras = [caractere for caractere in (texto or "") if caractere.isalpha()]
+    if not letras:
+        return False
+    ascii_letras = sum(1 for caractere in letras if caractere.isascii())
+    return ascii_letras / len(letras) >= minimo
+
+
+# --- funcoes puras: storyboard -----------------------------------------------
+
+def _primeiro(dados: dict, chaves: tuple[str, ...]):
+    for chave in chaves:
+        if chave in dados and dados[chave] is not None:
+            return dados[chave]
+    return None
+
+
+def _booleano(valor) -> bool:
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, str):
+        return valor.strip().lower() in {"true", "sim", "yes", "1"}
+    return False
+
+
+def _normalizar_tomada(bruta) -> dict | None:
+    dados = _dicionario(bruta)
+    inicio = _numero(_primeiro(dados, ("inicio_s", "start_s", "inicio", "start")))
+    fim = _numero(_primeiro(dados, ("fim_s", "end_s", "fim", "end")))
+    tipo = TIPOS_TOMADA.get(str(_primeiro(dados, ("tipo", "type")) or "").strip().lower())
+    assunto = str(_primeiro(dados, ("assunto", "subject")) or "").strip()
+    enquadramento = str(_primeiro(dados, ("enquadramento", "framing")) or "").strip().lower()
+    texto = str(_primeiro(dados, ("texto_tela", "on_screen_text")) or "").strip()
+    prompt = str(_primeiro(dados, ("prompt_imagem", "image_prompt", "prompt")) or "").strip()
+    if (inicio is None or fim is None or tipo is None or not assunto
+            or enquadramento not in ENQUADRAMENTOS):
+        return None
+    if not prompt:
+        prompt = (f"{assunto} — black, off-white and red woodcut "
+                  "(xilogravura) illustration")
+    return {
+        "inicio_s": inicio,
+        "fim_s": fim,
+        "tipo": tipo,
+        "assunto": assunto,
+        "enquadramento": enquadramento,
+        "texto_tela": texto,
+        "prompt_imagem": prompt,
+    }
+
+
+def normalizar_storyboard(bruto, duracao_s: float) -> dict | None:
+    """Objeto do contrato ou lista de tomadas; None quando os tempos nao fecham.
+
+    Lista solta nao traz o narrador nem o estilo: viram `False` e `""`.
+    """
+    if isinstance(bruto, list):
+        casca: dict = {}
+        tomadas_brutas = bruto
+    elif isinstance(bruto, dict):
+        casca = bruto
+        tomadas_brutas = bruto.get("tomadas") or bruto.get("shots") or []
+    else:
+        return None
+    if not isinstance(tomadas_brutas, list):
+        return None
+    tomadas: list[dict] = []
+    for bruta in tomadas_brutas:
+        tomada = _normalizar_tomada(bruta)
+        if tomada is None:
+            return None
+        tomadas.append(tomada)
+    if len(tomadas) < MIN_TOMADAS:
+        return None
+    inicio_anterior: float | None = None
+    for tomada in tomadas:
+        inicio = tomada["inicio_s"]
+        fim = tomada["fim_s"]
+        if inicio < 0 or fim <= inicio or fim > duracao_s + MARGEM_DURACAO_S:
+            return None
+        if inicio_anterior is not None and inicio <= inicio_anterior:
+            return None
+        inicio_anterior = inicio
+    return {
+        "tomadas": tomadas,
+        "estilo": str(casca.get("estilo") or casca.get("style") or ""),
+        "narrador_em_camera": _booleano(
+            _primeiro(casca, ("narrador_em_camera", "narrator_on_camera"))),
+    }
+
+
+def montar_prompt_storyboard(duracao_s: float, frases: list[dict]) -> str:
+    falas = "\n".join(
+        f"[{float(frase['inicio_s']):.2f}-{float(frase['fim_s']):.2f}] {frase['texto']}"
+        for frase in frases)
+    return f"""You break a vertical short-form horror video into its exact visual shot list.
+The video lasts {duracao_s:.2f} seconds. Its spoken transcript, with timestamps, is:
+{falas}
+
+Watch the video and list EVERY visual change (cut, transition, new illustration or
+text card), including the first seconds and the ending.
+
+Rules:
+- Times are in seconds. Each shot must satisfy 0 <= inicio_s < fim_s <= {duracao_s:.2f}.
+- Shot start times strictly increase; the first shot starts at 0.
+- Give at least {MIN_TOMADAS} shots.
+- Return ONLY a JSON object in this exact shape:
+{{"tomadas": [{{"inicio_s": 0.0, "fim_s": 3.2, "tipo": "ilustracao",
+"assunto": "what is on screen", "enquadramento": "wide",
+"texto_tela": "exact on-screen text or empty string",
+"prompt_imagem": "one sentence to recreate this shot as a woodcut illustration"}}],
+"estilo": "one sentence about the overall visual style",
+"narrador_em_camera": false}}
+- "tipo" is one of "ilustracao", "cartela_texto", "cartela_titulo", "cartela_fim".
+- "enquadramento" is one of "wide", "medium", "close".
+- "prompt_imagem" is one sentence that recreates the shot in black, off-white and
+  red woodcut (xilogravura) style, without any text in the image.
+- "narrador_em_camera" is true only when a real person speaks directly to the camera.
+"""
+
+
+# --- chamadas externas -------------------------------------------------------
+
+def caminho_treg() -> str | None:
+    """`DRAMAMUSE_TREG` -> PATH -> `~/.local/bin/treg`."""
+    escolhido = (os.environ.get("DRAMAMUSE_TREG") or "").strip()
+    if escolhido:
+        return escolhido
+    achado = shutil.which("treg")
+    if achado:
+        return achado
+    padrao = os.path.expanduser("~/.local/bin/treg")
+    return padrao if os.path.isfile(padrao) else None
+
+
+def chave_gemini() -> str:
+    return sem_bearer(os.getenv("GEMINI_API_KEY", ""))
+
+
+def _executar_processo(argv: list[str]) -> tuple[int, str, str]:
+    try:
+        resultado = subprocess.run(argv, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace",
+                                   timeout=TIMEOUT_TREG_S)
+    except (OSError, subprocess.SubprocessError) as erro:
+        raise RuntimeError(f"treg nao executou ({type(erro).__name__})") from None
+    return resultado.returncode, resultado.stdout, resultado.stderr
+
+
+def chamar_treg(comando: str, dados: dict,
+                executar: Callable[[list[str]], tuple[int, str, str]] | None = None
+                ) -> tuple[int, str, str]:
+    """`treg call <comando> --method POST --data <json>`; devolve codigo, stdout, stderr."""
+    caminho = caminho_treg()
+    if caminho is None:
+        raise SemConfiguracao(
+            "treg nao encontrado: defina DRAMAMUSE_TREG, ponha o treg no PATH "
+            "ou em ~/.local/bin/treg")
+    argv = [caminho, "call", comando, "--method", "POST",
+            "--data", json.dumps(dados, ensure_ascii=False, separators=(",", ":"))]
+    return (executar or _executar_processo)(argv)
+
+
+def baixar_video(url: str, destino: str) -> None:
+    """Baixa o mp4 do CDN; o link assinado nunca entra em mensagem de erro."""
+    parcial = destino + ".part"
+    try:
+        with requests.get(url, headers={"User-Agent": USER_AGENT}, stream=True,
+                          timeout=TIMEOUT_DOWNLOAD_S) as resposta:
+            verificar_http(resposta)
+            with open(parcial, "wb") as arquivo:
+                for pedaco in resposta.iter_content(65536):
+                    arquivo.write(pedaco)
+        os.replace(parcial, destino)
+    finally:
+        if os.path.exists(parcial):
+            os.unlink(parcial)
+
+
+def duracao_video(caminho: str) -> float:
+    resultado = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "json", caminho],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=30)
+    if resultado.returncode != 0:
+        raise RuntimeError("ffprobe nao leu o video baixado")
+    try:
+        duracao = float(json.loads(resultado.stdout)["format"]["duration"])
+    except (ValueError, KeyError, TypeError) as erro:
+        raise RuntimeError("duracao invalida no video baixado") from erro
+    if not math.isfinite(duracao) or duracao <= 0:
+        raise RuntimeError("duracao invalida no video baixado")
+    return duracao
+
+
+def _json_do_texto(texto: str):
+    limpo = texto.strip()
+    if limpo.startswith("```"):
+        limpo = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", limpo)
+        limpo = re.sub(r"\s*```$", "", limpo).strip()
+    return json.loads(limpo)
+
+
+def _storyboard_da_resposta(corpo: dict):
+    textos: list[str] = []
+    candidatos = corpo.get("candidates") if isinstance(corpo, dict) else None
+    for candidato in candidatos or []:
+        conteudo = _dicionario(_dicionario(candidato).get("content"))
+        for parte in conteudo.get("parts") or []:
+            texto = _dicionario(parte).get("text")
+            if isinstance(texto, str):
+                textos.append(texto)
+    if not textos:
+        raise RuntimeError("Gemini sem texto no storyboard")
+    return _json_do_texto("\n".join(textos))
+
+
+def pedir_storyboard(caminho: str, duracao_s: float, frases: list[dict],
+                     postar=None):
+    """Pede o storyboard ao Gemini com o video inteiro no inline_data."""
+    chave = chave_gemini()
+    if not chave:
+        raise SemConfiguracao("GEMINI_API_KEY ausente: sem ela o storyboard nao e gerado")
+    modelo = ((os.getenv("DRAMAMUSE_STORYBOARD_MODEL") or "").strip()
+              or MODELO_STORYBOARD_PADRAO)
+    with open(caminho, "rb") as arquivo:
+        dados = base64.b64encode(arquivo.read()).decode("ascii")
+    corpo = {
+        "contents": [{"parts": [
+            {"inline_data": {"mime_type": "video/mp4", "data": dados},
+             "video_metadata": {"fps": 4}},
+            {"text": montar_prompt_storyboard(duracao_s, frases)},
+        ]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+    }
+    url = f"{BASE_GEMINI}/v1beta/models/{modelo}:generateContent"
+    cabecalhos = {"x-goog-api-key": chave, "Content-Type": "application/json"}
+    if postar is not None:
+        resposta = postar(url, headers=cabecalhos, json=corpo, timeout=TIMEOUT_GEMINI_S)
+    else:
+        resposta = requests.post(url, headers=cabecalhos, json=corpo,
+                                 timeout=TIMEOUT_GEMINI_S)
+    verificar_http(resposta)
+    return _storyboard_da_resposta(resposta.json())
+
+
+def executor_padrao() -> Executor:
+    return Executor(treg=chamar_treg, baixar=baixar_video,
+                    storyboard=pedir_storyboard, duracao=duracao_video)
+
+
+# --- coleta ------------------------------------------------------------------
+
+def _exigir_configuracao() -> None:
+    if caminho_treg() is None:
+        raise SemConfiguracao(
+            "treg nao encontrado: defina DRAMAMUSE_TREG, ponha o treg no PATH "
+            "ou em ~/.local/bin/treg")
+    if not chave_gemini():
+        raise SemConfiguracao(
+            "GEMINI_API_KEY ausente: sem ela o storyboard das referencias nao e gerado")
+
+
+def limpar_videos_antigos(raiz: str | None = None, dias: int = RETENCAO_VIDEO_DIAS,
+                          agora: float | None = None) -> list[str]:
+    """Apaga os `video.mp4` mais velhos que `dias`; os JSON/VTT ficam."""
+    base = pasta_referencias(raiz)
+    if not os.path.isdir(base):
+        return []
+    limite = (time.time() if agora is None else agora) - dias * 86400
+    removidos: list[str] = []
+    for nome in os.listdir(base):
+        video = os.path.join(base, nome, "video.mp4")
+        try:
+            if os.path.isfile(video) and os.path.getmtime(video) < limite:
+                os.unlink(video)
+                removidos.append(video)
+        except OSError:
+            continue
+    return removidos
+
+
+def _gravar_json(caminho: str, dados) -> None:
+    with open(caminho, "w", encoding="utf-8") as arquivo:
+        json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+        arquivo.write("\n")
+
+
+def _gravar_referencia(staging: str, candidato: dict, termo: str,
+                       transcricao: str, frases: list[dict], storyboard: dict,
+                       duracao_s: float) -> None:
+    meta = {
+        "id": candidato["id"],
+        "plataforma": PLATAFORMA,
+        "autor": candidato["autor"],
+        "url": candidato["url"],
+        "views": int(candidato["views"]),
+        "duracao_s": float(duracao_s),
+        "publicado_em": candidato["publicado_em"],
+        "descricao": candidato["descricao"],
+        "termo": termo,
+        "coletado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    _gravar_json(os.path.join(staging, "meta.json"), meta)
+    with open(os.path.join(staging, "transcricao.vtt"), "w", encoding="utf-8") as arquivo:
+        arquivo.write(transcricao if transcricao.endswith("\n") else transcricao + "\n")
+    _gravar_json(os.path.join(staging, "frases.json"), frases)
+    _gravar_json(os.path.join(staging, "storyboard.json"), storyboard)
+
+
+def _processar_candidato(candidato: dict, termo: str, base: str,
+                         executor: Executor) -> tuple[str | None, str | None, float, list[str]]:
+    """Devolve (id novo, motivo de descarte, custo treg, avisos)."""
+    aweme_id = str(candidato["id"])
+    custo = 0.0
+    avisos: list[str] = []
+    try:
+        codigo, saida, erro = executor.treg(COMANDO_CAPTIONS,
+                                            {"url": candidato["url"]})
+    except Exception as exc:  # rede/subprocesso: um candidato nao derruba a coleta
+        avisos.append(f"transcricao {aweme_id} falhou ({type(exc).__name__})")
+        return None, "transcricao", custo, avisos
+    custo += custo_do_stderr(erro)
+    if codigo != 0:
+        return None, "transcricao", custo, avisos
+    try:
+        transcricao = parse_transcricao(saida)
+    except (ValueError, TypeError, AttributeError):
+        transcricao = ""
+    if not transcricao:
+        return None, "transcricao", custo, avisos
+    if not texto_em_ingles(transcricao):
+        return None, "idioma", custo, avisos
+    frases = parse_vtt(transcricao)
+    if not frases:
+        return None, "transcricao", custo, avisos
+    if not candidato.get("video_url"):
+        return None, "download", custo, avisos
+
+    staging = tempfile.mkdtemp(prefix=f".{aweme_id}.", dir=base)
+    promovido = False
+    try:
+        video = os.path.join(staging, "video.mp4")
+        try:
+            executor.baixar(candidato["video_url"], video)
+        except Exception as exc:  # link assinado nunca vai para a mensagem
+            avisos.append(f"download {aweme_id} falhou ({type(exc).__name__})")
+            return None, "download", custo, avisos
+        if os.path.getsize(video) > TAMANHO_MAX_VIDEO:
+            return None, "tamanho", custo, avisos
+        try:
+            duracao = float(executor.duracao(video))
+        except Exception as exc:
+            avisos.append(f"duracao {aweme_id} falhou ({type(exc).__name__})")
+            return None, "duracao", custo, avisos
+        try:
+            bruto = executor.storyboard(video, duracao, frases)
+        except Exception as exc:
+            avisos.append(f"storyboard {aweme_id} falhou ({type(exc).__name__})")
+            return None, "storyboard", custo, avisos
+        storyboard = normalizar_storyboard(bruto, duracao)
+        if storyboard is None:
+            return None, "storyboard", custo, avisos
+        if storyboard["narrador_em_camera"]:
+            return None, "narrador", custo, avisos
+        _gravar_referencia(staging, candidato, termo, transcricao, frases,
+                           storyboard, duracao)
+        destino = os.path.join(base, aweme_id)
+        if os.path.isdir(destino):
+            shutil.rmtree(destino)
+        os.replace(staging, destino)
+        promovido = True
+        return aweme_id, None, custo, avisos
+    finally:
+        if not promovido:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def coletar(raiz: str | None = None, termos: list[str] | None = None,
+            limite: int = LIMITE_PADRAO, min_views: int = VIEWS_MIN_PADRAO,
+            teto_usd: float = TETO_USD_PADRAO,
+            executor: Executor | None = None) -> dict:
+    """Coleta ate `limite` referencias novas; devolve o resumo da execucao."""
+    if executor is None:
+        _exigir_configuracao()
+        executor = executor_padrao()
+    base = pasta_referencias(raiz)
+    os.makedirs(base, exist_ok=True)
+    videos_removidos = limpar_videos_antigos(raiz)
+    descartados: dict[str, int] = {}
+    avisos: list[str] = []
+    ids_novos: list[str] = []
+    custo = 0.0
+    buscas = 0
+    candidatos_total = 0
+    lista_termos = list(TERMOS_PADRAO) if termos is None else list(termos)
+
+    def descartar(motivo: str) -> None:
+        descartados[motivo] = descartados.get(motivo, 0) + 1
+
+    for termo in lista_termos:
+        if len(ids_novos) >= limite or custo > teto_usd:
+            break
+        buscas += 1
+        try:
+            codigo, saida, erro = executor.treg(
+                COMANDO_BUSCA, {"q": termo, "limit": RESULTADOS_POR_BUSCA})
+        except Exception as exc:
+            avisos.append(f"busca '{termo}' falhou ({type(exc).__name__})")
+            continue
+        custo += custo_do_stderr(erro)
+        if codigo != 0:
+            avisos.append(f"busca '{termo}' falhou (codigo {codigo})")
+            continue
+        try:
+            candidatos = parse_busca(saida)
+        except (ValueError, TypeError, AttributeError):
+            avisos.append(f"busca '{termo}' devolveu JSON invalido")
+            continue
+        candidatos_total += len(candidatos)
+        for candidato in candidatos:
+            if len(ids_novos) >= limite or custo > teto_usd:
+                break
+            motivo = motivo_descarte(candidato, base, min_views=min_views)
+            if motivo:
+                descartar(motivo)
+                continue
+            pasta = os.path.join(base, str(candidato["id"]))
+            try:
+                if os.path.isdir(pasta):
+                    shutil.rmtree(pasta)
+            except OSError:
+                avisos.append(f"pasta incompleta {candidato['id']} nao pode ser refeita")
+                descartar("erro")
+                continue
+            try:
+                novo_id, motivo, custo_candidato, avisos_candidato = _processar_candidato(
+                    candidato, termo, base, executor)
+            except OSError as exc:
+                avisos.append(f"referencia {candidato['id']} falhou "
+                              f"({type(exc).__name__})")
+                descartar("erro")
+                continue
+            custo += custo_candidato
+            avisos.extend(avisos_candidato)
+            if novo_id is not None:
+                ids_novos.append(novo_id)
+            elif motivo is not None:
+                descartar(motivo)
+
+    return {
+        "buscas": buscas,
+        "candidatos": candidatos_total,
+        "descartados": descartados,
+        "novas": len(ids_novos),
+        "ids_novos": ids_novos,
+        "custo_usd": custo,
+        "avisos": avisos,
+        "videos_removidos": videos_removidos,
+    }
