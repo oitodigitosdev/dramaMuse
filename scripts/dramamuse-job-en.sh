@@ -64,6 +64,12 @@ if [ "${DRAMAMUSE_EN_DRY:-0}" = "1" ]; then
     echo "dry-run: sem geracao, temporada ou publicação"
     exit 0
 fi
+# Video ja renderizado com verificacao vencida (deploy muda a politica): reverifica, nao regera.
+if [ -f "out/$EP/short.mp4" ] && "$DRAMAMUSE" --verificar "out/$EP"; then
+    echo "REVERIFICADO: $DADOS/out/$EP/short.mp4"
+    agendar "$EP"
+    exit 0
+fi
 set +e
 "$DRAMAMUSE" --modelar --tema "$EP" --out out
 rc=$?
