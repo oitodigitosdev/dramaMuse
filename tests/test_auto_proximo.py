@@ -17,7 +17,7 @@ from dramamuse import (auto_proximo, fabrica, fabrica_roteiros, juizes,
                        temporada)
 
 ROOT = Path(__file__).resolve().parents[1]
-WRAPPER = ROOT / "scripts" / "dramamuse-job-2030-en.sh"
+WRAPPER = ROOT / "scripts" / "dramamuse-job-en.sh"
 
 # Cauda do E16 no ar (o E17 autorado abre com "The footprints still face the vine.").
 TEXTO_E16 = ("The truck idled at the trailhead, wipers pushing through the fog. "
@@ -378,6 +378,7 @@ def job_dry(tmp_path, temporada_vazia, saida):
         "        raise AssertionError('rede proibida no teste do job')\n"
         "sys.addaudithook(sem_rede)\n"
         "utils.carregar_dotenv = lambda: None\n"
+        "sys.argv = ['-'] + sys.argv[2:]\n"
         "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
         encoding="utf-8")
     python.chmod(0o755)
@@ -402,7 +403,7 @@ def job_dry(tmp_path, temporada_vazia, saida):
         # rede proibida: o dry-run nao pode chamar LLM
         "DRAMAMUSE_EN_DRY": "1",
     }
-    resultado = subprocess.run(["sh", "-c", texto], cwd=tmp_path,
+    resultado = subprocess.run(["sh", "-c", texto, "job", "noite"], cwd=tmp_path,
                                env={**os.environ, **ambiente},
                                capture_output=True, text=True, timeout=60)
     return resultado, dados, ambiente, texto

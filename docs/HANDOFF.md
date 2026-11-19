@@ -7,9 +7,11 @@ variante S01 para validar o fluxo atual. Use `--tema "premissa"` ou a seleção
 diária avulsa, com Hydrogen high como roteirista principal. Série, cânone e
 roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
 
-O job versionado gera e verifica, sem agendar publicação. Merge/deploy não
-instala wrapper vivo nem cron. Estado implantado e próximos passos continuam
-exclusivamente no segundo cérebro. Consulte `docs/fluxo-editorial.md`.
+O job versionado roda em dois turnos (`manha`/`noite`): gera, verifica e agenda o
+avulso do turno no próximo horário livre; `DRAMAMUSE_AUTO_AGENDAR=0` volta a só
+gerar e verificar. Merge/deploy não instala wrapper vivo nem cron. Estado
+implantado e próximos passos continuam exclusivamente no segundo cérebro.
+Consulte `docs/fluxo-editorial.md`.
 
 ---
 
@@ -51,9 +53,12 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   `openai-codex` do Hermes (`~/.hermes/auth.json`); o app não renova esse token.
   `llm.py` mantém os overrides explícitos. Os prompts, o Jev e o teto de correções
   não mudam quando o provedor do roteiro muda.
-- Operação: `DEPLOY.md` (release isolada, rollback, configuração preservada). O wrapper
-  do cron das 18:00 BRT é `scripts/dramamuse-job-2030-en.sh`; a cópia viva e a
-  instalação exigem autorização separada e não acompanham merge.
+- Operação: `DEPLOY.md` (release isolada, rollback, configuração preservada). O job do
+  canal EN é `scripts/dramamuse-job-en.sh <turno>` (`manha` às 05:30 BRT, `noite` às
+  18:00 BRT); `scripts/dramamuse-job-2030-en.sh` é o alias do turno `noite`, e a coleta
+  diária é `scripts/dramamuse-coleta.sh`. `scripts/cron-dramamuse.txt` documenta as
+  linhas de cron. A cópia viva e a instalação exigem autorização separada e não
+  acompanham merge.
 - Qualidade: `dramamuse --verificar` (skill `verificar-episodio`); validação sem gasto:
   skill `validar-sem-gastar`; mudança com PR: skill `fazer-pr-dramamuse`.
 - Lane local no desktop: `docs/LANE_LOCAL.md` e `dramamuse-lane`. É outro estado, no PC.
@@ -76,11 +81,12 @@ backoff 1s/2s. Contrato fora da faixa, `--verificar` reprovado e recusa da tempo
 retentam nem publicam: viram alerta JSON local em `alertas/` (`alerta.py`, sem rede).
 
 Depois do `--verificar` aprovado, o job agenda o episódio por
-`dramamuse.auto_agendar`: próximo dia livre da agenda (slot 21:00 BRT), via
-`publicar_episodio(agendar=<ISO>)`, um episódio por dia, nunca E11–E16 nem id com
-histórico de publicação. `DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e verificar;
-gate/verificação/journal/Buffer falhando não agenda, avisa em `dramamuse-avisos` e
-sai com FALHA.
+`dramamuse.auto_agendar`: próximo horário livre da agenda (lista
+`DRAMAMUSE_AUTO_AGENDAR_SLOTS`, padrão `08:30,21:00` BRT), via
+`publicar_episodio(agendar=<ISO>)`, um episódio por horário, nunca E11–E16 nem id
+com histórico de publicação. `DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e
+verificar; gate/verificação/journal/Buffer falhando não agenda, avisa em
+`dramamuse-avisos` e sai com FALHA.
 
 O capítulo diário pede uma autora, regras locais e um Jev. Abertura, coesão e nota compartilham no máximo duas correções.
 Palavras e duração são referências editoriais; a aprovação julga a qualidade dos beats. A voz é medida logo depois
