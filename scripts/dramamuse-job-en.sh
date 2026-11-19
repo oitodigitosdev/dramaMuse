@@ -14,6 +14,8 @@ export DRAMAMUSE_DADOS="$DADOS"
 export DRAMAMUSE_PERFIL="${DRAMAMUSE_PERFIL:-en_folclore}"
 export DRAMAMUSE_CAPA="${DRAMAMUSE_CAPA:-1}"
 export DRAMAMUSE_AUTO_AGENDAR="${DRAMAMUSE_AUTO_AGENDAR:-1}"
+# O modelado segue o viral: ~20 cenas de voz e ~35 imagens com retentativas passam de 100.
+export DRAMAMUSE_MAX_REQUESTS="${DRAMAMUSE_MAX_REQUESTS:-300}"
 if [ "$DRAMAMUSE_PERFIL" != "en_folclore" ]; then
     echo "FALHA: este job so roda en_folclore"
     exit 1

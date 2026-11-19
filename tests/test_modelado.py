@@ -468,3 +468,18 @@ def test_cena_fecha_no_fim_da_frase():
               {"inicio_s": 9.0, "fim_s": 16.0, "texto": "I learned that rule too late."}]
     grupos = modelado._grupos_de_frases(frases)
     assert [len(grupo) for grupo in grupos] == [3, 1]
+
+
+def test_trocas_salvas_reusa_a_primeira_resposta(tmp_path):
+    ref = {"pasta": str(tmp_path)}
+    chamadas = []
+
+    def calcular():
+        chamadas.append(1)
+        return [{"de": "Harjo", "para": "Budi"}]
+
+    assert modelado.trocas_salvas(ref, calcular) == [{"de": "Harjo", "para": "Budi"}]
+    assert modelado.trocas_salvas(ref, lambda: pytest.fail("chamou de novo")) == [
+        {"de": "Harjo", "para": "Budi"}]
+    assert len(chamadas) == 1
+    assert modelado.trocas_salvas({"pasta": str(tmp_path / "x")}, lambda: [], dry_run=True) == []

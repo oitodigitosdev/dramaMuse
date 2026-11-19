@@ -156,9 +156,10 @@ def _modelar(args) -> None:
         return
     tema = args.tema or str(ref.get("id") or "")
     texto = modelado.texto_da_referencia(ref)
-    trocas = modelado.trocas_de_nome(texto, args.dry_run,
-                                     referencia_id=str(ref.get("id") or ""),
-                                     evidencia=modelado.evidencia_da_referencia(ref))
+    trocas = modelado.trocas_salvas(
+        ref, lambda: modelado.trocas_de_nome(
+            texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
+            evidencia=modelado.evidencia_da_referencia(ref)), dry_run=args.dry_run)
     roteiro = modelado.montar_roteiro(ref, trocas)
     try:
         modelado.conferir_literal(ref, roteiro)

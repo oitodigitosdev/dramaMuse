@@ -126,6 +126,18 @@ def texto_da_referencia(ref: dict) -> str:
     return " ".join(frase["texto"] for frase in frases_da_referencia(ref))
 
 
+def trocas_salvas(ref: dict, calcular, dry_run: bool = False) -> list[dict]:
+    """A retomada reusa as trocas gravadas: outra resposta do LLM invalidaria a voz paga."""
+    caminho = os.path.join(str(ref.get("pasta") or ""), "trocas.json")
+    if not dry_run and ref.get("pasta") and os.path.isfile(caminho):
+        return _ler_json(caminho)
+    trocas = calcular()
+    if not dry_run and ref.get("pasta"):
+        with open(caminho, "w", encoding="utf-8") as arquivo:
+            json.dump(trocas, arquivo, ensure_ascii=False, indent=2)
+    return trocas
+
+
 def evidencia_da_referencia(ref: dict) -> str:
     """Texto escrito pelo proprio criador: descricao e textos na tela."""
     tomadas = storyboard_da_referencia(ref).get("tomadas") or []
