@@ -17,11 +17,13 @@ def test_referencia_executavel_e_sintaxe_sh():
     assert resultado.returncode == 0, resultado.stderr
 
 
-def test_job_apenas_gera_e_verifica_sem_agendar():
+def test_job_gera_verifica_e_so_entao_agenda():
     texto = WRAPPER.read_text()
     assert '"$DRAMAMUSE" --tema "$EP" --out out' in texto
     assert '"$DRAMAMUSE" --verificar "$PASTA"' in texto
-    assert 'auto_agendar' not in texto
+    assert texto.index('agendar "$EP"') > texto.index('"$DRAMAMUSE" --verificar "$PASTA"')
+    assert '"$PY" -m dramamuse.auto_agendar "out/$1"' in texto
+    assert 'export DRAMAMUSE_AUTO_AGENDAR="${DRAMAMUSE_AUTO_AGENDAR:-1}"' in texto
     assert 'preparar_geracao' not in texto
     assert 'DRAMAMUSE_TEMPORADA' not in texto
     assert '--publicar' not in texto
@@ -45,7 +47,8 @@ def job_isolado(tmp_path):
     python = binario / "python"
     python.write_text(
         f"#!{sys.executable}\n"
-        "import sys\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
         "from dramamuse import utils, avulsos\n"
         "avulsos.tema_do_dia = lambda: 'avulso-2000-01-01'\n"
         "def sem_rede(evento, args):\n"
@@ -53,6 +56,12 @@ def job_isolado(tmp_path):
         "        raise AssertionError('rede proibida no teste do wrapper')\n"
         "sys.addaudithook(sem_rede)\n"
         "utils.carregar_dotenv = lambda: None\n"
+        "if sys.argv[1:3] == ['-m', 'dramamuse.auto_agendar']:\n"
+        "    Path('chamada-agenda.json').write_text(json.dumps({\n"
+        "        'argv': sys.argv[3:],\n"
+        "        'ligado': os.environ.get('DRAMAMUSE_AUTO_AGENDAR'),\n"
+        "    }))\n"
+        "    sys.exit(0)\n"
         "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
         encoding="utf-8",
     )
@@ -137,6 +146,8 @@ def test_job_nao_regenera_artefato_ja_verificado(job_isolado):
     assert 'JA_GERADO' in result.stdout
     assert not (dados/'chamada-cli.json').exists()
     assert (pasta/'short.mp4').read_bytes() == antes
+    agenda = json.loads((dados/'chamada-agenda.json').read_text())
+    assert agenda == {'argv': ['out/avulso-2000-01-01'], 'ligado': '1'}
 
 
 def test_job_nao_regenera_com_publicacao_pendente(job_isolado):
@@ -147,3 +158,34 @@ def test_job_nao_regenera_com_publicacao_pendente(job_isolado):
     result = rodar()
     assert result.returncode == 1
     assert not (dados/'chamada-cli.json').exists()
+
+
+def _journal_publicado(resumo: str) -> dict:
+    """`publicacao.json` schema 2 minimo que o `Journal` valida e o estado le."""
+    from dramamuse import artifacts
+
+    intencao = {"legacy": False, "draft": False,
+                "schedule": "2026-10-25T21:00:00-03:00",
+                "destinations": {"youtube": "yt1"},
+                "templates": {"youtube": {"text": "post"}}}
+    return {"schema_version": 2, "revisao": 0, "resumo": resumo,
+            "operacoes": [{"intencao": intencao,
+                           "intencao_sha256": artifacts.digest(intencao),
+                           "destinos": {"youtube": {
+                               "canal": "yt1",
+                               "estado": {"tipo": "preparado"},
+                               "tentativas": []}}}]}
+
+
+@pytest.mark.parametrize("resumo", ["agendado", "publicado"])
+def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
+    dados, _, rodar = job_isolado
+    pasta = dados/'out'/'avulso-2000-01-01'
+    pasta.mkdir(parents=True)
+    (pasta/'publicacao.json').write_text(json.dumps(_journal_publicado(resumo)),
+                                         encoding="utf-8")
+    result = rodar()
+    assert result.returncode == 0, result.stderr
+    assert 'JA_AGENDADO' in result.stdout
+    assert not (dados/'chamada-cli.json').exists()
+    assert not (dados/'chamada-agenda.json').exists()

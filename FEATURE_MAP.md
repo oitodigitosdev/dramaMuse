@@ -16,7 +16,7 @@ Nenhuma dessas entradas consulta a temporada. O perfil técnico é `en_folclore`
 | Verificação offline, sem OCR | `verificar.py`, `audiovisual.py`, `artifacts.py` | recibo e prova; avisos NOT_MEASURED explícitos |
 | Retomada sem refazer mídia compatível | `recuperacao.py`, `custo.py` | hashes e orçamento acumulado |
 | Job diário | `scripts/dramamuse-job-2030-en.sh` | gera/verifica, sem temporada ou agendamento |
-| Publicação manual | `publicar.py` | exige recibo vigente e autorização |
+| Publicação | `publicar.py`, `auto_agendar.py` | exige recibo vigente; o job agenda o avulso do dia, o resto é manual |
 
 Temporada, cânone e fábrica permanecem como ferramentas históricas/calibração.
 Não selecionam os vídeos novos. Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
