@@ -452,3 +452,8 @@ def test_publicar_sem_escopo_de_custo_continua_fechado(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="orcamento"):
         publicar_episodio(pasta, rascunho=True)
     assert registros == [] and falso.posts == []
+
+
+def test_modelado_verificado_publica_pelo_perfil_do_canal(tmp_path, buffer):
+    res = publicar_episodio(_pasta_verificada(tmp_path, perfil="en_modelado"), rascunho=True)
+    assert [r["id"] for r in res] == ["p-youtube", "p-instagram", "p-tiktok"]
