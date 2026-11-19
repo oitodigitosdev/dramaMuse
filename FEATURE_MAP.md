@@ -15,8 +15,9 @@ Nenhuma dessas entradas consulta a temporada. O perfil técnico é `en_folclore`
 | Karaokê, movimento e capa no frame 0 | `subs.py`, `render.py`, `capa.py` | `short.mp4`, SRT/ASS |
 | Verificação offline, sem OCR | `verificar.py`, `audiovisual.py`, `artifacts.py` | recibo e prova; avisos NOT_MEASURED explícitos |
 | Retomada sem refazer mídia compatível | `recuperacao.py`, `custo.py` | hashes e orçamento acumulado |
-| Job diário | `scripts/dramamuse-job-2030-en.sh` | gera/verifica, sem temporada ou agendamento |
-| Publicação | `publicar.py`, `auto_agendar.py` | exige recibo vigente; o job agenda o avulso do dia, o resto é manual |
+| Job diário em dois turnos | `scripts/dramamuse-job-en.sh` (`manha`/`noite`), alias `dramamuse-job-2030-en.sh` no turno `noite` | gera/verifica, sem temporada, e agenda o avulso do turno |
+| Coleta diária | `scripts/dramamuse-coleta.sh` | `--coletar-virais --limite 6`, lock próprio |
+| Publicação | `publicar.py`, `auto_agendar.py` | exige recibo vigente; o job agenda o avulso do turno, o resto é manual |
 
 Temporada, cânone e fábrica permanecem como ferramentas históricas/calibração.
 Não selecionam os vídeos novos. Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
@@ -36,7 +37,7 @@ os valores ficam no `.env` e em `chaves`, fora do git.
 
 ## Pipeline de um episódio
 
-`dramamuse --out out` gera o proximo capitulo da serie (um por dia; a fila
+`dramamuse --out out` gera o proximo capitulo da serie (um por execucao; a fila
 avulsa nao existe mais) e roda em ordem:
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
@@ -50,7 +51,7 @@ avulsa nao existe mais) e roda em ordem:
 | Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
 | Verificação | `verificar.py`, `contrato.py`, `temas.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); episódio EN exige recibo Jev vigente e id `s01eNN` (`recibo_jev`, `modo_episodio`). O painel de 3 juízes não substitui o recibo. Título/capa só no frame 0 (`titulo_fora_do_frame0`, `gancho_tela`). Sem OCR; texto nos pixels não é medido. Recibo igual reutiliza a verificação |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
-| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo dia livre | nenhum: dia ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
+| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo horário livre (padrão 08:30/21:00 BRT) | nenhum: horário ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
 
 Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (só pipeline interno PT; o EN recusa), `--musica <mp3>`, `--voz`, `--limite N`
@@ -223,24 +224,30 @@ para o roteiro; `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
 `TYPESAFE_BASE`, `TYPESAFE_MODELO`, mais as da publicação acima. Sem a credencial
 do roteiro ou uma chave de imagens (`RUNWARE_API_KEY` ou `MINIMAX_API_KEY`) fora do `--dry-run`, o episódio aborta.
 
-## Job das 18:00 (VPS)
+## Job em dois turnos (VPS)
 
-O cron `0 21 * * *` (18:00 BRT) roda `/root/hermes-work/dramamuse-job-2030-en.sh`.
-Não lê `temas.txt`. Não altere o crontab. Deploy e migração em `DEPLOY.md`
-(`scripts/deploy.sh`: só troca de versão com pytest verde).
+O canal EN roda `dramamuse-job-en.sh manha` às 05:30 BRT (cron `30 8 * * *` UTC) e
+`dramamuse-job-en.sh noite` às 18:00 BRT (cron `0 21 * * *` UTC);
+`/root/hermes-work/dramamuse-job-2030-en.sh` é o alias do turno `noite`, mantendo
+o caminho que o cron atual usa. A coleta diária roda às 04:40 BRT (cron
+`40 7 * * *` UTC). As linhas estão em `scripts/cron-dramamuse.txt`; o arquivo não
+instala nada. Não lê `temas.txt`. Não altere o crontab. Deploy e migração em
+`DEPLOY.md` (`scripts/deploy.sh`: só troca de versão com pytest verde).
 
-Desde 2026-10-06 o job gera e verifica; desde a OIT-64 ele também **agenda** o
-episódio aprovado: depois do `--verificar` ok, `dramamuse.auto_agendar` chama
-`publicar_episodio(pasta, agendar=<ISO>)` para o próximo dia livre da agenda
-(slot padrão 21:00 BRT, um episódio por dia). Qualquer outra publicação (outro
-episódio, rascunho, `--publicar` à mão) continua sendo passo separado com o
-"pode ir para o ar" do Jarvis.
+Cada turno fixa `avulso-AAAA-MM-DD-<turno>` no início e, desde 2026-10-06, gera e
+verifica; desde a OIT-64 também **agenda** o episódio aprovado: depois do
+`--verificar` ok, `dramamuse.auto_agendar` chama
+`publicar_episodio(pasta, agendar=<ISO>)` para o próximo horário livre da agenda
+(padrão 08:30/21:00 BRT, um episódio por horário). Qualquer outra publicação
+(outro episódio, rascunho, `--publicar` à mão) continua sendo passo separado com
+o "pode ir para o ar" do Jarvis.
 
 `scripts/job_diario.sh` não é esse slot e não roda mais: ele sai no início com
 `exit 1` e "forma legada removida", apontando para
 `/root/hermes-work/dramamuse-job-2030-en.sh`. Não lê `temas.txt`.
 
-Conferir: `tail out/job.log` e o `verificacao.json` do episódio do dia.
+Conferir: `tail out/job.log`, `tail out/coleta.log` e o `verificacao.json` do
+episódio do turno.
 
 ### Auto proximo (a fila não para sem humano)
 
@@ -273,11 +280,12 @@ Conferir: `PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_auto_proximo.
 
 Depois do `--verificar` ok, o job chama `dramamuse.auto_agendar <pasta>`:
 
-- o horário é o **próximo dia livre**: os dias ocupados saem dos journals
+- o horário é o **próximo horário livre**: os horários ocupados saem dos journals
   `out/*/publicacao.json` (`intencao.schedule`, `dueAt` dos posts e `agendamento`),
-  então **nunca há dois episódios no mesmo dia**; o dia de hoje só conta se ainda
-  der a margem de 30 min do Buffer antes do slot (padrão 21:00 BRT,
-  `DRAMAMUSE_AUTO_AGENDAR_HORA` troca);
+  então **nunca há dois episódios no mesmo horário**; só conta o horário que ainda
+  der a margem de 30 min do Buffer a partir de agora (padrão 08:30/21:00 BRT,
+  `DRAMAMUSE_AUTO_AGENDAR_SLOTS` troca a lista; formato `HH:MM` separado por
+  vírgula, valor inválido recusa);
 - o agendamento é `publicar.publicar_episodio(pasta, agendar=<ISO>)`, o mesmo
   caminho da CLI (journal + Cloudinary + Buffer; upload dentro de
   `custo.execucao`, como na CLI);
@@ -286,7 +294,7 @@ Depois do `--verificar` ok, o job chama `dramamuse.auto_agendar <pasta>`:
   ser desligada por variável de ambiente;
 - não agenda sem `verificacao.json` aprovado, nem E11–E16 nem E20 (todos no ar),
   nem episódio com `publicacao.json`/`publicacao-tentativa.json` (histórico);
-  journal ilegível bloqueia (sem saber os dias, não dá para prometer um por dia);
+  journal ilegível bloqueia (sem saber os horários, não dá para prometer um por horário);
 - falhou (gate, verificação, journal, Buffer): nada é agendado, o job avisa em
   `dramamuse-avisos` (`/root/hermes-work/rotinas-vps/avisar.sh`) e sai com FALHA;
 - `DRAMAMUSE_AUTO_AGENDAR=0` desliga (volta a só gerar e verificar);
@@ -330,7 +338,7 @@ ffmpeg (sem ffprobe mockado).
 | Instalação congelada | `uv.lock`, `.venv` própria | `uv lock --check`, `uv sync --frozen --extra test`, `dramamuse --help` |
 | Deploy transacional | `scripts/deploy.sh`, releases isoladas e link ativo | `tests/test_deploy.py`, remoto Git local, falhas de instalação e healthcheck |
 | Configuração operacional | `.env`, `chaves`, alterações locais em `llm.py` | fixtures conferem bytes e recusa de checkout sujo antes da instalação |
-| Wrapper EN | `scripts/dramamuse-job-2030-en.sh`, modo 100755 | `tests/test_wrapper_2030.py`, `tests/test_cron_2030.py` |
+| Wrappers EN | `scripts/dramamuse-job-en.sh`, `scripts/dramamuse-coleta.sh` e o alias `scripts/dramamuse-job-2030-en.sh`, modo 100755 | `tests/test_wrapper_2030.py`, `tests/test_auto_agendar.py`, `tests/test_cron_2030.py` |
 | CI sem rede nos testes | `.github/workflows/offline.yml` | instalação congelada, FFmpeg, CLI real, `unshare --net` e suíte completa |
 
 Provas em fixture não validam cron vivo, mídia real, APIs pagas ou publicação. O runbook operacional está em `DEPLOY.md`.

@@ -77,7 +77,7 @@ def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
     O aviso de recusa do seletor continua no texto. O aviso nao cita o jsonl do shadow.
     """
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    script = os.path.join(raiz, "scripts", "dramamuse-job-2030-en.sh")
+    script = os.path.join(raiz, "scripts", "dramamuse-job-en.sh")
     texto = open(script, encoding="utf-8").read()
     assert "-m dramamuse.gate_capa" not in texto
     assert "gate-capa.jsonl" not in texto
@@ -150,7 +150,7 @@ def test_job_nao_chama_gate_mesmo_com_as_flags(tmp_path):
             env["DRAMAMUSE_EN_DRY"] = "1"
             env["DRAMAMUSE_GATE_CAPA_PASTA"] = str(base / "capa-pronta")
         proc = subprocess.run(
-            ["sh", "-c", corpo], cwd=base, env=env,
+            ["sh", "-c", corpo, "job", "noite"], cwd=base, env=env,
             capture_output=True, text=True, timeout=30,
         )
         linhas = []
