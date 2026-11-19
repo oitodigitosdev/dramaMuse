@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from .contrato import eh_modelado
+
 REGRAS_GANCHO = (
     "- Open with a self-contained compelling rule or uncanny event.\n"
     "- The first spoken sentence shows the wrong thing (the concrete threat or "
@@ -141,6 +143,9 @@ def checar_gancho_forte(roteiro: dict) -> list[str]:
     fala = str(cenas[0].get("fala") or "").strip()
     if not fala:
         return ["cena 1: roteiro sem fala na primeira cena"]
+    if eh_modelado(roteiro):
+        # A fala vem do viral e nao e reescrita: o estilo do gancho nao e portao.
+        return []
     problemas: list[str] = []
     frase = primeira_frase(fala).replace("’", "'")
     aviso = _AVISO_GENERICO.match(frase)
@@ -188,6 +193,18 @@ def checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> list[str
             and isinstance(cenas[0], dict)
             and str(cenas[0].get("fala") or "").strip()):
         return ["cena 1: roteiro sem fala na primeira cena"]
+    if eh_modelado(roteiro):
+        # Do texto do viral so se exige fala na cena 1 e gancho_tela.texto;
+        # prefixo de cenario, aviso generico e pergunta nao reprovam o modelado.
+        faltando: list[str] = []
+        gancho = roteiro.get("gancho_tela")
+        texto = (str(gancho.get("texto") or "").strip()
+                 if isinstance(gancho, dict) else "")
+        if exigir_gancho_tela and not texto:
+            faltando.append(
+                "gancho_tela ausente: falta o texto na tela "
+                f"(max {MAX_PALAVRAS_GANCHO_TELA} palavras)")
+        return faltando
     titulo = _tokens(str(roteiro.get("titulo") or ""))
     problemas: list[str] = []
     for numero, cena in enumerate(cenas[:2], 1):
