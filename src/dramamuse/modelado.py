@@ -168,14 +168,15 @@ def _views(ref: dict) -> int:
     return int(valor)
 
 
-def _ids_usados(out_dir: str) -> set[str]:
-    usados: set[str] = set()
+def _ids_usados(out_dir: str, exceto: str | None = None) -> dict[str, str]:
+    """{episodio: id da referencia} de cada `out_dir/*/roteiro.json` modelado."""
+    usados: dict[str, str] = {}
     try:
         nomes = os.listdir(out_dir)
     except OSError:
         return usados
     for nome in nomes:
-        if nome.startswith("."):
+        if nome.startswith(".") or nome == exceto:
             continue
         caminho = os.path.join(out_dir, nome, "roteiro.json")
         if not os.path.isfile(caminho):
@@ -186,18 +187,22 @@ def _ids_usados(out_dir: str) -> set[str]:
             continue
         referencia = dados.get("referencia") if isinstance(dados, dict) else None
         if isinstance(referencia, dict):
-            usados.add(str(referencia.get("id") or ""))
+            usados[nome] = str(referencia.get("id") or "")
     return usados
 
 
 def escolher_referencia(raiz: str | None, out_dir: str,
-                        preferida: str | None = None) -> dict | None:
+                        preferida: str | None = None,
+                        tema: str | None = None) -> dict | None:
     """Melhor referencia completa ainda nao usada, sem narrador em camera.
 
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
     `out_dir/*/roteiro.json` fica de fora. Ordena por views e depois por data.
+    O episodio `tema` ja gravado mantem a sua: a retomada nao troca de viral.
     """
-    usados = _ids_usados(out_dir)
+    if tema and preferida is None:
+        preferida = _ids_usados(out_dir).get(tema) or None
+    usados = set(_ids_usados(out_dir, exceto=tema).values())
     candidatas: list[dict] = []
     for ref in referencias.listar(raiz):
         identificador = str(ref.get("id") or "")

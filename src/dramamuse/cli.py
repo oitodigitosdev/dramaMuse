@@ -147,7 +147,7 @@ def _modelar(args) -> None:
     from .pipeline import rodar_tema
 
     ref = modelado.escolher_referencia(referencias.raiz_padrao(), args.out,
-                                       preferida=args.referencia)
+                                       preferida=args.referencia, tema=args.tema)
     if ref is None:
         print("SEM_REFERENCIA: gerando avulso inventado")
         tema = args.tema or avulsos.tema_do_dia()
