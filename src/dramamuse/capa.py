@@ -539,6 +539,28 @@ def desenhar_cartela(saida: str, texto: str) -> str:
     return saida
 
 
+TAMANHO_MAX_PUBLICACAO_MB = 90  # o upload de video do Cloudinary recusa acima de 100 MB
+BITRATE_AUDIO_KBPS = 192
+
+
+def teto_de_bitrate(duracao_s: float) -> list[str]:
+    """CRF 18 com teto de taxa: video de 3+ min em xilogravura passava de 100 MB."""
+    if duracao_s <= 0:
+        return []
+    kbps = int(TAMANHO_MAX_PUBLICACAO_MB * 8000 / duracao_s) - BITRATE_AUDIO_KBPS
+    kbps = max(800, min(kbps, 8000))
+    return ["-maxrate", f"{kbps}k", "-bufsize", f"{2 * kbps}k"]
+
+
+def _duracao_s(video: str) -> float:
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "csv=p=0", video], capture_output=True, text=True, timeout=60)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
 def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
     """Troca SO o frame 0 do video pelo still da capa; duracao e audio preservados.
 
@@ -558,7 +580,8 @@ def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
     comando = ["ffmpeg", "-y", "-v", "error", "-i", video_in,
                "-i", capa_jpg, "-filter_complex", filtro, "-map", "[v]",
                "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+               "-crf", "18", *teto_de_bitrate(_duracao_s(video_in)),
+               "-pix_fmt", "yuv420p", "-c:a", "copy",
                "-movflags", "+faststart", video_out]
     subprocess.run(comando, check=True, timeout=600)
     return video_out

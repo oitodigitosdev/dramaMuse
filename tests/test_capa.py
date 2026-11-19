@@ -137,3 +137,11 @@ def test_selo_avulso_cabe_na_faixa(tmp_path):
                 for y in range(capa.SELO[0], capa.SELO[1], 3)
                 for x in [*range(centro - 420, centro - 350, 3), *range(centro + 350, centro + 420, 3)]]
     assert min(fora) > 60
+
+
+def test_teto_de_bitrate_mantem_video_longo_abaixo_do_limite_do_cloudinary():
+    for duracao in (60.0, 206.0, 240.0):
+        kbps = int(capa.teto_de_bitrate(duracao)[1].rstrip("k"))
+        megabytes = duracao * (kbps + capa.BITRATE_AUDIO_KBPS) / 8000
+        assert megabytes <= capa.TAMANHO_MAX_PUBLICACAO_MB
+    assert capa.teto_de_bitrate(0.0) == []

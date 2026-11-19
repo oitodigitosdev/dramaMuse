@@ -35,7 +35,7 @@ def test_job_gera_verifica_e_so_entao_agenda():
     texto = JOB.read_text(encoding="utf-8")
     assert '"$DRAMAMUSE" --modelar --tema "$EP" --out out' in texto
     assert '"$DRAMAMUSE" --verificar "$PASTA"' in texto
-    assert texto.index('agendar "$EP"') > texto.index('"$DRAMAMUSE" --verificar "$PASTA"')
+    assert texto.rindex('agendar "$EP"') > texto.index('"$DRAMAMUSE" --verificar "$PASTA"')
     assert '"$PY" -m dramamuse.auto_agendar "out/$1"' in texto
     assert 'export DRAMAMUSE_AUTO_AGENDAR="${DRAMAMUSE_AUTO_AGENDAR:-1}"' in texto
     assert 'preparar_geracao' not in texto
@@ -316,3 +316,25 @@ def test_coleta_com_lock_ocupado_sai_0_sem_rodar(coleta_isolada):
     assert resultado.returncode == 0
     assert "AVISO: coleta ja em andamento" in resultado.stdout
     assert not log.exists()
+
+
+def test_video_pronto_com_verificacao_vencida_reverifica_sem_regerar(job_isolado):
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / id_do_dia("noite")
+    pasta.mkdir(parents=True)
+    (pasta / "short.mp4").write_bytes(b"video")
+    resultado = rodar()
+    assert resultado.returncode == 0, resultado.stderr + resultado.stdout
+    assert "REVERIFICADO" in resultado.stdout
+    assert not (dados / "chamada-gerar.json").exists()
+    assert json.loads((dados / "chamada-agenda.json").read_text())["argv"] == [
+        f"out/{id_do_dia('noite')}"]
+
+
+def test_video_pronto_que_reprova_volta_a_gerar(job_isolado):
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / id_do_dia("noite")
+    pasta.mkdir(parents=True)
+    (pasta / "short.mp4").write_bytes(b"video")
+    resultado = rodar(VERIFICAR_RC="1")
+    assert (dados / "chamada-gerar.json").exists(), resultado.stdout
