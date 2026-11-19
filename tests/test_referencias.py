@@ -1,0 +1,477 @@
+"""Coleta de virais (treg + storyboard Gemini) offline, com fixtures reais."""
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from dramamuse import referencias
+
+FIXTURES = Path(__file__).parent / "fixtures" / "referencias"
+
+
+def _fixture(nome: str) -> str:
+    return (FIXTURES / nome).read_text(encoding="utf-8")
+
+
+def _busca_json() -> str:
+    return _fixture("treg_tiktok_busca.json")
+
+
+def _busca_uma() -> str:
+    dados = json.loads(_busca_json())
+    dados["output"]["videos"] = dados["output"]["videos"][:1]
+    return json.dumps(dados)
+
+
+def _tomada(inicio, fim, **extra) -> dict:
+    tomada = {"inicio_s": inicio, "fim_s": fim, "tipo": "ilustracao",
+              "assunto": "floresta a noite", "enquadramento": "wide",
+              "texto_tela": "", "prompt_imagem": "floresta em xilogravura"}
+    tomada.update(extra)
+    return tomada
+
+
+STORYBOARD_CURTO = [
+    {"start_s": 0.0, "end_s": 10.0, "type": "illustration", "subject": "forest",
+     "framing": "wide", "on_screen_text": "DON'T GO"},
+    {"start_s": 10.0, "end_s": 20.0, "type": "illustration", "subject": "door",
+     "framing": "medium", "on_screen_text": ""},
+    {"start_s": 20.0, "end_s": 30.0, "type": "text_card", "subject": "warning",
+     "framing": "close", "on_screen_text": "RUN"},
+]
+
+
+def _executor_falso(chamadas, *, busca=None, transcricao=None, storyboard=None,
+                    duracao=60.0, stderr_busca="treg: charged $0.001 · x",
+                    stderr_captions="treg: charged $0.0011 · y",
+                    bytes_video=b"mp4-fixture"):
+    def treg(comando, dados):
+        chamadas.append((comando, dados))
+        if comando == referencias.COMANDO_BUSCA:
+            return 0, _busca_json() if busca is None else busca, stderr_busca
+        resposta = _fixture("treg_tiktok_transcricao.json") if transcricao is None else transcricao
+        return 0, resposta, stderr_captions
+
+    def baixar(_url, destino):
+        Path(destino).write_bytes(bytes_video)
+
+    return referencias.Executor(
+        treg=treg,
+        baixar=baixar,
+        storyboard=lambda _caminho, _duracao, _frases: (
+            STORYBOARD_CURTO if storyboard is None else storyboard),
+        duracao=lambda _caminho: duracao,
+    )
+
+
+# --- parse da busca e filtros -------------------------------------------------
+
+def test_parse_busca_extrai_campos_da_fixture():
+    candidatos = referencias.parse_busca(_busca_json())
+    assert [c["id"] for c in candidatos] == [
+        "7708465641283456269", "7702646512320318734", "7705604752825928991"]
+    primeiro = candidatos[0]
+    assert primeiro["autor"] == "darkatlastales"
+    assert primeiro["url"] == ("https://www.tiktok.com/@darkatlastales/"
+                               "video/7708465641283456269")
+    assert primeiro["views"] == 1169414
+    assert primeiro["duracao_s"] == pytest.approx(72.513)
+    assert primeiro["publicado_em"] == "2026-11-15"
+    assert primeiro["video_url"].startswith("https://")
+    assert "manananggal" in primeiro["descricao"]
+
+
+def test_filtros_descartam_por_duracao_views_e_pasta_completa(tmp_path):
+    base = tmp_path / "referencias"
+    assert referencias.motivo_descarte(
+        {"id": "111", "duracao_s": 44.9, "views": 500_000}, str(base)) == "duracao"
+    assert referencias.motivo_descarte(
+        {"id": "222", "duracao_s": 240.1, "views": 500_000}, str(base)) == "duracao"
+    assert referencias.motivo_descarte(
+        {"id": "333", "duracao_s": 100.0, "views": 99_999}, str(base)) == "views"
+    completa = base / "444"
+    completa.mkdir(parents=True)
+    for nome in referencias.ARQUIVOS_COMPLETOS:
+        (completa / nome).write_text("{}", encoding="utf-8")
+    assert referencias.motivo_descarte(
+        {"id": "444", "duracao_s": 100.0, "views": 500_000}, str(base)) == "ja_coletado"
+    assert referencias.motivo_descarte(
+        {"id": "555", "duracao_s": 45.0, "views": 100_000}, str(base)) is None
+    assert referencias.motivo_descarte(
+        {"id": "666", "duracao_s": 240.0, "views": 100_000}, str(base)) is None
+
+
+def test_custo_do_stderr_soma_todas_as_linhas_cobradas():
+    stderr = ("treg: charged $0.001 · busca\n"
+              "treg: charged $0.0011 · captions\n"
+              "treg: cached\n")
+    assert referencias.custo_do_stderr(stderr) == pytest.approx(0.0021)
+    assert referencias.custo_do_stderr("") == 0.0
+
+
+# --- transcricao --------------------------------------------------------------
+
+def test_parse_transcricao_e_vtt_com_tempos_certos():
+    assert referencias.parse_transcricao('{"output": {"found": false}}') == ""
+    assert referencias.parse_transcricao(
+        '{"output": {"found": true, "data": {"transcript": "  "}}}') == ""
+    transcricao = referencias.parse_transcricao(_fixture("treg_tiktok_transcricao.json"))
+    assert transcricao.startswith("WEBVTT")
+    frases = referencias.parse_vtt(transcricao)
+    assert len(frases) == 31
+    assert frases[0] == {
+        "inicio_s": pytest.approx(0.72),
+        "fim_s": pytest.approx(5.36),
+        "texto": "In Ecuador, if your mother calls you from deep inside the forest",
+    }
+    assert frases[-1]["inicio_s"] == pytest.approx(97.921)
+    assert frases[-1]["fim_s"] == pytest.approx(99.361)
+    inicios = [frase["inicio_s"] for frase in frases]
+    assert inicios == sorted(inicios)
+
+
+def test_parse_vtt_ignora_cabecalho_note_e_cue_invalido():
+    frases = referencias.parse_vtt(
+        "WEBVTT\n\nNOTE anotacao\n\nid-1\n"
+        "00:00:01.000 --> 00:00:02.500 align:start\nHello <b>world</b>\n\n"
+        "00:00:03.000 --> 00:00:02.000\nbackwards\n")
+    assert frases == [{"inicio_s": 1.0, "fim_s": 2.5, "texto": "Hello world"}]
+
+
+def test_texto_em_ingles_exige_letras_ascii():
+    assert referencias.texto_em_ingles("A scary story about the forest")
+    assert not referencias.texto_em_ingles("")
+    assert not referencias.texto_em_ingles("怖い話、森の中の女")
+    assert not referencias.texto_em_ingles("não há mãe, irmã, avó, órfã, a lenda é má")
+
+
+# --- storyboard ---------------------------------------------------------------
+
+def test_storyboard_normaliza_lista_em_ingles_da_fixture():
+    bruto = json.loads(_fixture("gemini_storyboard.json"))
+    storyboard = referencias.normalizar_storyboard(bruto, 103.68)
+    assert storyboard is not None
+    assert len(storyboard["tomadas"]) == 27
+    primeira = storyboard["tomadas"][0]
+    assert primeira["inicio_s"] == pytest.approx(0.0)
+    assert primeira["fim_s"] == pytest.approx(5.7)
+    assert primeira["tipo"] == "ilustracao"
+    assert primeira["enquadramento"] == "wide"
+    assert primeira["assunto"].startswith("Mangrove forest")
+    assert primeira["texto_tela"].startswith("IN ECUADOR")
+    assert primeira["prompt_imagem"]
+    assert storyboard["tomadas"][-1]["tipo"] == "cartela_fim"
+    assert storyboard["narrador_em_camera"] is False
+
+
+def test_storyboard_normaliza_objeto_em_portugues():
+    bruto = {"tomadas": [_tomada(0, 4), _tomada(4, 8), _tomada(8, 12)],
+             "estilo": "xilogravura preto e off-white",
+             "narrador_em_camera": True}
+    storyboard = referencias.normalizar_storyboard(bruto, 12.0)
+    assert storyboard is not None
+    assert storyboard["estilo"] == "xilogravura preto e off-white"
+    assert storyboard["narrador_em_camera"] is True
+    assert [tomada["texto_tela"] for tomada in storyboard["tomadas"]] == ["", "", ""]
+
+
+def test_storyboard_aceita_o_limite_de_duracao_com_margem():
+    storyboard = referencias.normalizar_storyboard(
+        {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 10.5)]}, 10.0)
+    assert storyboard is not None
+    assert len(storyboard["tomadas"]) == 3
+
+
+@pytest.mark.parametrize("tempos", [
+    [(0, 1), (1, 2)],
+    [(0, 1), (2, 3), (3, 11)],
+    [(0, 1), (1, 2), (1, 3)],
+    [(0, 1), (1, 2), (2, 2)],
+    [(0, 1), (1, 2), (-1, 3)],
+])
+def test_storyboard_descarta_tempos_invalidos(tempos):
+    bruto = {"tomadas": [_tomada(inicio, fim) for inicio, fim in tempos]}
+    assert referencias.normalizar_storyboard(bruto, 10.0) is None
+
+
+# --- chamadas externas injetadas ---------------------------------------------
+
+def test_chamar_treg_monta_o_comando_da_fixture(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_TREG", "/opt/treg")
+    vistos = []
+
+    def executar(argv):
+        vistos.append(argv)
+        return 0, "{}", "treg: charged $0.001 · x"
+
+    codigo, saida, erro = referencias.chamar_treg("x.y", {"q": "a", "limit": 20},
+                                                  executar=executar)
+    assert (codigo, saida) == (0, "{}")
+    assert referencias.custo_do_stderr(erro) == pytest.approx(0.001)
+    assert vistos == [["/opt/treg", "call", "x.y", "--method", "POST",
+                       "--data", '{"q":"a","limit":20}']]
+
+
+class _RespostaGemini:
+    status_code = 200
+
+    def __init__(self, corpo):
+        self._corpo = corpo
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._corpo
+
+
+def test_pedir_storyboard_envia_o_video_inline_e_le_o_json(monkeypatch, tmp_path):
+    import base64
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
+    monkeypatch.setenv("DRAMAMUSE_STORYBOARD_MODEL", "modelo-teste")
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"mp4-fixture")
+    esperado = {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 3)],
+                "estilo": "xilogravura", "narrador_em_camera": False}
+    chamadas: list = []
+    texto = "```json\n" + json.dumps(esperado) + "\n```"
+
+    def postar(url, headers=None, json=None, timeout=None):
+        chamadas.append({"url": url, "headers": headers, "corpo": json})
+        return _RespostaGemini({"candidates": [{"content": {
+            "parts": [{"text": texto}]}}]})
+
+    recebido = referencias.pedir_storyboard(
+        str(video), 12.5,
+        [{"inicio_s": 0.0, "fim_s": 1.0, "texto": "hello"}], postar=postar)
+    assert recebido == esperado
+    chamada = chamadas[0]
+    assert chamada["url"] == ("https://generativelanguage.googleapis.com/v1beta/"
+                              "models/modelo-teste:generateContent")
+    assert chamada["headers"]["x-goog-api-key"] == "fixture-offline"
+    partes = chamada["corpo"]["contents"][0]["parts"]
+    assert partes[0]["inline_data"] == {
+        "mime_type": "video/mp4",
+        "data": base64.b64encode(b"mp4-fixture").decode("ascii")}
+    assert partes[0]["video_metadata"] == {"fps": 4}
+    assert "12.50 seconds" in partes[1]["text"]
+    assert "hello" in partes[1]["text"]
+    assert chamada["corpo"]["generationConfig"] == {
+        "responseMimeType": "application/json", "temperature": 0.2}
+
+
+# --- coleta ponta a ponta -----------------------------------------------------
+
+def test_coleta_cria_referencia_completa_e_e_idempotente(tmp_path):
+    chamadas: list = []
+    executor = _executor_falso(chamadas)
+    primeiro = referencias.coletar(raiz=str(tmp_path),
+                                   termos=["folklore horror story"],
+                                   executor=executor)
+    assert primeiro["buscas"] == 1
+    assert primeiro["candidatos"] == 3
+    assert primeiro["novas"] == 3
+    assert primeiro["custo_usd"] == pytest.approx(0.001 + 3 * 0.0011)
+
+    base = tmp_path / "referencias"
+    pastas = sorted(pasta.name for pasta in base.iterdir())
+    assert pastas == ["7702646512320318734", "7705604752825928991",
+                      "7708465641283456269"]
+    for nome in pastas:
+        pasta = base / nome
+        for arquivo in referencias.ARQUIVOS_COMPLETOS:
+            assert (pasta / arquivo).is_file(), f"{nome}/{arquivo}"
+        assert (pasta / "video.mp4").is_file()
+        meta = json.loads((pasta / "meta.json").read_text(encoding="utf-8"))
+        assert meta["id"] == nome
+        assert meta["plataforma"] == "tiktok"
+        assert meta["termo"] == "folklore horror story"
+        assert meta["duracao_s"] == pytest.approx(60.0)
+        assert meta["publicado_em"]
+        assert meta["coletado_em"]
+        assert f"/video/{nome}" in meta["url"]
+        frases = json.loads((pasta / "frases.json").read_text(encoding="utf-8"))
+        assert frases[0]["texto"].startswith("In Ecuador")
+        storyboard = json.loads((pasta / "storyboard.json").read_text(encoding="utf-8"))
+        assert len(storyboard["tomadas"]) == 3
+        assert (pasta / "transcricao.vtt").read_text(encoding="utf-8").startswith("WEBVTT")
+
+    completas = referencias.listar(str(tmp_path))
+    assert len(completas) == 3
+    assert all(os.path.isfile(item["meta"]) for item in completas)
+    assert all(os.path.isfile(item["storyboard"]) for item in completas)
+    assert all(item["video"] and os.path.isfile(item["video"]) for item in completas)
+
+    captions_antes = sum(1 for comando, _ in chamadas
+                         if comando == referencias.COMANDO_CAPTIONS)
+    assert captions_antes == 3
+    segundo = referencias.coletar(raiz=str(tmp_path),
+                                  termos=["folklore horror story"],
+                                  executor=executor)
+    assert segundo["novas"] == 0
+    assert segundo["descartados"]["ja_coletado"] == 3
+    assert sum(1 for comando, _ in chamadas
+               if comando == referencias.COMANDO_CAPTIONS) == captions_antes
+    assert sum(1 for comando, _ in chamadas
+               if comando == referencias.COMANDO_BUSCA) == 2
+
+
+def test_coleta_refaz_pasta_incompleta(tmp_path):
+    pasta = tmp_path / "referencias" / "7708465641283456269"
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text("{}", encoding="utf-8")
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 1
+    assert referencias.pasta_completa(str(pasta))
+
+
+def test_coleta_sem_raiz_usa_dramamuse_dados(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+    resumo = referencias.coletar(termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 1
+    assert (tmp_path / "referencias" / "7708465641283456269" / "meta.json").is_file()
+
+
+def test_coleta_para_no_limite_de_referencias_novas(tmp_path):
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"], limite=1,
+                                 executor=_executor_falso([]))
+    assert resumo["novas"] == 1
+
+
+def test_coleta_descarta_narrador_em_camera(tmp_path):
+    bruto = {"tomadas": [_tomada(0, 10), _tomada(10, 20), _tomada(20, 30)],
+             "estilo": "xilogravura", "narrador_em_camera": True}
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma(),
+                                                          storyboard=bruto))
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["narrador"] == 1
+    assert not (tmp_path / "referencias" / "7708465641283456269").exists()
+
+
+def test_coleta_descarta_video_acima_do_limite_inline(tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "TAMANHO_MAX_VIDEO", 4)
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([]))
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["tamanho"] == 3
+
+
+def test_teto_de_custo_interrompe_a_busca(tmp_path):
+    chamadas: list = []
+    executor = _executor_falso(chamadas, busca='{"output": {"videos": []}}',
+                               stderr_busca="treg: charged $0.4 · busca")
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["um", "dois"],
+                                 teto_usd=0.30, executor=executor)
+    assert resumo["buscas"] == 1
+    assert resumo["custo_usd"] == pytest.approx(0.4)
+    assert chamadas == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]
+
+
+def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
+    base = tmp_path / "referencias"
+    for nome in ("novo", "velho"):
+        pasta = base / nome
+        pasta.mkdir(parents=True)
+        (pasta / "meta.json").write_text("{}", encoding="utf-8")
+        (pasta / "video.mp4").write_bytes(b"x")
+    agora = 1000.0 + 20 * 86400
+    os.utime(base / "novo" / "video.mp4", (agora, agora))
+    os.utime(base / "velho" / "video.mp4", (1000.0, 1000.0))
+    removidos = referencias.limpar_videos_antigos(str(tmp_path), agora=agora)
+    assert removidos == [str(base / "velho" / "video.mp4")]
+    assert (base / "velho" / "meta.json").is_file()
+    assert (base / "novo" / "video.mp4").is_file()
+
+
+def test_raiz_padrao_usa_dramamuse_dados_e_senao_o_diretorio_atual(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+    assert referencias.pasta_referencias() == os.path.join(str(tmp_path), "referencias")
+    monkeypatch.delenv("DRAMAMUSE_DADOS")
+    monkeypatch.chdir(tmp_path)
+    assert referencias.pasta_referencias() == os.path.join(".", "referencias")
+
+
+# --- CLI ----------------------------------------------------------------------
+
+def test_cli_coletar_virais_sem_treg_sai_1_com_mensagem_clara(monkeypatch, capsys):
+    from dramamuse import cli
+
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
+    monkeypatch.setattr(referencias, "caminho_treg", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais"])
+    with pytest.raises(SystemExit) as erro:
+        cli.main()
+    assert erro.value.code == 1
+    saida = capsys.readouterr().out
+    assert "treg" in saida and "DRAMAMUSE_TREG" in saida
+
+
+def test_cli_coletar_virais_sem_gemini_sai_1(monkeypatch, capsys):
+    from dramamuse import cli
+
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(referencias, "caminho_treg", lambda: "/usr/bin/treg")
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais"])
+    with pytest.raises(SystemExit) as erro:
+        cli.main()
+    assert erro.value.code == 1
+    assert "GEMINI_API_KEY" in capsys.readouterr().out
+
+
+def test_cli_coletar_virais_imprime_resumo_e_repassa_as_opcoes(monkeypatch, capsys):
+    from dramamuse import cli
+
+    recebido: dict = {}
+
+    def coletar_falso(**kwargs):
+        recebido.update(kwargs)
+        return {"buscas": 2, "candidatos": 5,
+                "descartados": {"duracao": 1, "views": 2}, "novas": 1,
+                "ids_novos": ["123"], "custo_usd": 0.0024,
+                "avisos": ["aviso um"]}
+
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(referencias, "coletar", coletar_falso)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais",
+                                      "--limite", "3", "--min-views", "5000",
+                                      "--teto-usd", "0.5"])
+    cli.main()
+    assert recebido == {"termos": None, "limite": 3, "min_views": 5000,
+                        "teto_usd": 0.5}
+    saida = capsys.readouterr().out
+    for trecho in ("buscas=2", "candidatos=5", "duracao=1", "views=2",
+                   "referencias novas: 1", "US$ 0.0024", "aviso: aviso um",
+                   "123"):
+        assert trecho in saida
+
+
+def test_cli_coletar_virais_le_os_termos_do_arquivo(monkeypatch, tmp_path):
+    from dramamuse import cli
+
+    arquivo = tmp_path / "termos.txt"
+    arquivo.write_text("# comentario\nfolklore horror story\n\nlenda urbana\n",
+                       encoding="utf-8")
+    recebido: dict = {}
+
+    def coletar_falso(**kwargs):
+        recebido.update(kwargs)
+        return {"buscas": 0, "candidatos": 0, "descartados": {}, "novas": 0,
+                "ids_novos": [], "custo_usd": 0.0, "avisos": []}
+
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(referencias, "coletar", coletar_falso)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais",
+                                      "--termos", str(arquivo)])
+    cli.main()
+    assert recebido["termos"] == ["folklore horror story", "lenda urbana"]
+    assert recebido["limite"] == referencias.LIMITE_PADRAO
+    assert recebido["min_views"] == referencias.VIEWS_MIN_PADRAO
+    assert recebido["teto_usd"] == referencias.TETO_USD_PADRAO

@@ -27,13 +27,14 @@ from PIL import Image, ImageDraw, ImageFont, ImageStat
 
 from .abertura import checar_abertura
 from .legenda import termos_de_prompt
-from .contrato import Checagem, Contrato, faixa, perfil, perfil_ativo
+from .contrato import (Checagem, Contrato, eh_modelado, faixa, para_roteiro,
+                       perfil, perfil_ativo)
 from .pipeline import ler_manifesto
 
 EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
 ORIGEM_PUBLICAVEL = "minimax"
-ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware"}
+ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware", "cartela"}
 # Faixa da legenda na zona segura: MARGIN_V 420 (subs.py) poe o texto em
 # ~0.68..0.78 da altura e o legado MARGIN_V 160 em ~0.81..0.92; a faixa cobre
 # os dois para episodio antigo e novo medirem igual.
@@ -165,7 +166,8 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
     ruins = [f"{os.path.basename(p)[:-4]} {o}" for p, o in zip(pngs, origens)
              if o not in ORIGENS_PUBLICAVEIS]
     # Conserva o relatório legado quando não há imagens Runware no manifesto.
-    provedores = " ou ".join(sorted(ORIGENS_PUBLICAVEIS)) if "runware" in origens else ORIGEM_PUBLICAVEL
+    geradas = ORIGENS_PUBLICAVEIS - {"cartela"}
+    provedores = " ou ".join(sorted(geradas)) if "runware" in origens else ORIGEM_PUBLICAVEL
     return Checagem("imagens", not ruins and bool(pngs),
                     ", ".join(ruins) or f"{len(pngs)} {', '.join(sorted(set(origens)))}",
                     f"todas {provedores}")
@@ -217,8 +219,13 @@ def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
 
 def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
     """P7/P8: imagens distintas por conteudo; tomadas com duracao, media e movimento.
-    A mesma imagem pode voltar em outra tomada, mas nunca com o mesmo movimento."""
-    assert contrato.tomadas is not None and contrato.imagens is not None
+    A mesma imagem pode voltar em outra tomada, mas nunca com o mesmo movimento.
+
+    No modo modelado o numero de imagens vem do roteiro (checado em
+    `_checar_imagens_do_roteiro`), entao o contrato nao tem faixa de imagens; o
+    piso de movimentos distintos acompanha a quantidade de tomadas.
+    """
+    assert contrato.tomadas is not None
     tomadas = manifesto.get("tomadas") or []
     from .artifacts import owned_image
     arquivos = [str(owned_image(pasta, t.get("imagem"))) for t in tomadas]
@@ -229,13 +236,15 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     movs = [t.get("movimento") for t in tomadas]
     lo, hi = contrato.tomada_s
     seguidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
+    movimentos_min = min(contrato.movimentos_distintos_min, len(tomadas))
     checagens = [
         faixa("tomadas", len(tomadas),
               contrato.limites_tomadas(sum(durs)) if durs and math.isfinite(sum(durs)) and sum(durs) > 0
               else contrato.tomadas, casas=0),
         Checagem("tomadas_imagens", not faltando, ", ".join(faltando) or "todas presentes",
                  "imagem de cada tomada presente"),
-        faixa("imagens_distintas", len(set(hashes.values())), contrato.imagens, casas=0),
+        *([faixa("imagens_distintas", len(set(hashes.values())), contrato.imagens, casas=0)]
+          if contrato.imagens is not None else []),
         Checagem("imagem_movimento", len(set(pares)) == len(pares),
                  f"{len(pares) - len(set(pares))} tomadas repetem imagem e movimento",
                  "mesma imagem so com outro movimento"),
@@ -245,15 +254,27 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
         faixa("tomada_media", sum(durs) / len(durs) if durs else 0.0,
               (0.0, contrato.tomada_media_max_s), "s"),
         Checagem("movimentos", all(isinstance(m, str) and m.strip() for m in movs) and seguidos == 0
-                 and len(set(movs)) >= contrato.movimentos_distintos_min,
+                 and len(set(movs)) >= movimentos_min,
                  f"{len(set(movs) - {None})} distintos, {seguidos} repetidos em seguida",
-                 f">= {contrato.movimentos_distintos_min} distintos, nunca 2x seguidas"),
+                 f">= {movimentos_min} distintos, nunca 2x seguidas"),
     ]
     if not tomadas:
         checagens = [replace(c, estado="NOT_MEASURED", valor="sem tomadas")
                      if c.nome not in ("tomadas", "imagens_distintas") else c
                      for c in checagens]
     return checagens
+
+
+def _checar_imagens_do_roteiro(pngs: list[str], roteiro: dict) -> Checagem:
+    """Modo modelado: uma imagem no episodio para cada imagem declarada na cena,
+    numerada na ordem cena->imagem (`imagem-01.png` ...)."""
+    esperado = sum(len(c.get("imagens") or []) for c in roteiro.get("cenas") or []
+                   if isinstance(c, dict))
+    numeradas = [f"imagem-{i:02d}.png" for i in range(1, esperado + 1)]
+    nomes = [os.path.basename(p) for p in pngs]
+    return Checagem("imagens_cenas", bool(esperado) and nomes == numeradas,
+                    f"{len(pngs)} png, {esperado} imagens no roteiro",
+                    "imagem-NN por imagem do roteiro, na ordem cena->imagem")
 
 
 PRIMEIRA_FALA_MAX_S = 0.35  # a 1a palavra comeca ate aqui (gancho no frame 0)
@@ -518,8 +539,8 @@ def _checar_legenda_sem_prompt(pasta: str, roteiro: dict) -> Checagem:
                     "titulo/legenda/comentario sem texto de prompt de imagem")
 
 
-def _checar_abertura(roteiro: dict) -> Checagem:
-    problemas = checar_abertura(roteiro)
+def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checagem:
+    problemas = checar_abertura(roteiro, exigir_gancho_tela=exigir_gancho_tela)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
                     "abertura com fala e sem moldura")
 
@@ -571,9 +592,10 @@ def _medir(pasta: str) -> dict:
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
     manifesto = ler_manifesto(pasta)
-    contrato = perfil(manifesto["perfil"]) if manifesto.get("perfil") else perfil_ativo()
-    from .contrato import contrato_do_roteiro
-    contrato = contrato_do_roteiro(contrato, roteiro)
+    if eh_modelado(roteiro):
+        contrato = para_roteiro(roteiro)
+    else:
+        contrato = perfil(manifesto["perfil"]) if manifesto.get("perfil") else perfil_ativo()
     cenas = roteiro.get("cenas", [])
     srt = os.path.join(pasta, "legendas.srt")
     eventos = _eventos_srt(srt) if os.path.exists(srt) else []
@@ -582,6 +604,8 @@ def _medir(pasta: str) -> dict:
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
+    elif eh_modelado(roteiro):
+        checagens.append(_checar_abertura(roteiro, exigir_gancho_tela=True))
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))
@@ -598,6 +622,8 @@ def _medir(pasta: str) -> dict:
                                   "um png e um mp3 por cena",
                                   estado="NOT_MEASURED" if not pngs and not mp3s else None))
     checagens.append(_checar_imagens(pngs, manifesto))
+    if eh_modelado(roteiro):
+        checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
     dur = 0.0
     if not os.path.exists(mp4):
         checagens.append(Checagem("short.mp4", False, "ausente", "presente"))
@@ -703,9 +729,11 @@ def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
     if os.path.isfile(caminho):
         with open(caminho, encoding="utf-8") as f:
             continuidade = f.read()
+    validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
+                 else temas.recibo_jev_valido)
     try:
-        ok = temas.recibo_jev_valido(jev, roteiro, False, continuidade=continuidade,
-                                    contrato=contrato)
+        ok = validador(jev, roteiro, False, continuidade=continuidade,
+                       contrato=contrato)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         ok = False
     return Checagem(

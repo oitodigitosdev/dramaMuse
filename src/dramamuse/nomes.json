@@ -1,0 +1,66 @@
+{
+  "filipina": {
+    "masculino": ["Jose", "Juan", "Antonio", "Pedro", "Ramon", "Carlos", "Miguel", "Rafael", "Eduardo", "Rodrigo", "Manuel", "Mario", "Dante", "Andres", "Emilio", "Fernando", "Gabriel", "Isagani", "Nestor", "Reynaldo"],
+    "feminino": ["Maria", "Ana", "Rosa", "Liza", "Corazon", "Imelda", "Cristina", "Elena", "Teresa", "Luz", "Marilou", "Nena", "Divina", "Perla", "Gloria", "Aurora", "Camille", "Jasmine", "Angelica", "Rowena"]
+  },
+  "indonesia_javanesa": {
+    "masculino": ["Harjo", "Sutrisno", "Bambang", "Joko", "Budi", "Agus", "Slamet", "Suroso", "Wibowo", "Santoso", "Hadi", "Eko", "Dwi", "Sigit", "Wahyu", "Prasetyo", "Gunawan", "Surya", "Adi", "Rizky"],
+    "feminino": ["Siti", "Sri", "Dewi", "Ayu", "Rina", "Fitri", "Indah", "Ratna", "Wulan", "Kartini", "Lestari", "Ningsih", "Rahayu", "Yuni", "Putri", "Ani", "Maya", "Sari", "Nia", "Endang"]
+  },
+  "japonesa": {
+    "masculino": ["Hiroshi", "Takashi", "Kenji", "Daiki", "Haruto", "Ren", "Sota", "Kaito", "Riku", "Yuto", "Kazuki", "Taro", "Takeshi", "Akira", "Satoshi", "Naoki", "Shota", "Tatsuya", "Makoto", "Yuu"],
+    "feminino": ["Yuki", "Sakura", "Hana", "Aoi", "Yui", "Mei", "Rin", "Akari", "Emi", "Naomi", "Keiko", "Michiko", "Sachiko", "Yoko", "Ayaka", "Mio", "Saki", "Haruka", "Nanami", "Tsubaki"]
+  },
+  "mexicana": {
+    "masculino": ["Jose", "Juan", "Carlos", "Miguel", "Luis", "Jorge", "Pedro", "Rafael", "Alejandro", "Diego", "Fernando", "Ricardo", "Javier", "Manuel", "Eduardo", "Arturo", "Hector", "Sergio", "Marco", "Andres"],
+    "feminino": ["Maria", "Guadalupe", "Rosa", "Carmen", "Ana", "Laura", "Sofia", "Elena", "Isabel", "Lucia", "Fernanda", "Gabriela", "Patricia", "Veronica", "Adriana", "Teresa", "Alejandra", "Dolores", "Mariana", "Esperanza"]
+  },
+  "equatoriana": {
+    "masculino": ["Jose", "Luis", "Carlos", "Juan", "Pedro", "Diego", "Andres", "Miguel", "Jorge", "Santiago", "Sebastian", "Mateo", "Fernando", "Ricardo", "Eduardo", "Bolivar", "Galo", "Patricio", "Wilson", "Xavier"],
+    "feminino": ["Maria", "Ana", "Rosa", "Carmen", "Lucia", "Sofia", "Elena", "Isabel", "Veronica", "Fernanda", "Gabriela", "Daniela", "Paulina", "Andrea", "Mariana", "Teresa", "Dolores", "Esperanza", "Cristina", "Alexandra"]
+  },
+  "brasileira": {
+    "masculino": ["Joao", "Jose", "Carlos", "Paulo", "Pedro", "Lucas", "Gabriel", "Rafael", "Bruno", "Diego", "Marcelo", "Rodrigo", "Felipe", "Thiago", "Andre", "Fernando", "Ricardo", "Eduardo", "Luiz", "Gustavo"],
+    "feminino": ["Maria", "Ana", "Julia", "Fernanda", "Camila", "Beatriz", "Larissa", "Patricia", "Gabriela", "Amanda", "Jessica", "Leticia", "Mariana", "Carolina", "Vanessa", "Renata", "Juliana", "Luana", "Bruna", "Tatiane"]
+  },
+  "americana": {
+    "masculino": ["James", "John", "Michael", "David", "William", "Richard", "Joseph", "Thomas", "Charles", "Daniel", "Matthew", "Anthony", "Mark", "Steven", "Andrew", "Joshua", "Kevin", "Brian", "Jason", "Eric"],
+    "feminino": ["Mary", "Jennifer", "Linda", "Patricia", "Elizabeth", "Barbara", "Susan", "Jessica", "Sarah", "Karen", "Nancy", "Lisa", "Emily", "Ashley", "Emma", "Olivia", "Sophia", "Amanda", "Melissa", "Rachel"]
+  },
+  "britanica": {
+    "masculino": ["Oliver", "Jack", "Harry", "George", "James", "William", "Thomas", "Henry", "Charlie", "Jacob", "Alfie", "Frederick", "Arthur", "Edward", "Matthew", "Daniel", "Samuel", "Benjamin", "Alexander", "Michael"],
+    "feminino": ["Olivia", "Amelia", "Isla", "Emily", "Ava", "Ella", "Jessica", "Charlotte", "Sophie", "Grace", "Lily", "Alice", "Florence", "Evie", "Harriet", "Eleanor", "Elizabeth", "Sarah", "Emma", "Lucy"]
+  },
+  "romena": {
+    "masculino": ["Andrei", "Mihai", "Alexandru", "Ionut", "Cristian", "Vasile", "Stefan", "Gabriel", "Daniel", "Florin", "Radu", "Bogdan", "Adrian", "Marius", "Ion", "Constantin", "Petru", "Sorin", "Liviu", "Dragos"],
+    "feminino": ["Maria", "Elena", "Ioana", "Ana", "Andreea", "Alexandra", "Cristina", "Mihaela", "Gabriela", "Daniela", "Adriana", "Alina", "Sorina", "Larisa", "Raluca", "Bianca", "Catalina", "Simona", "Laura", "Ecaterina"]
+  },
+  "india": {
+    "masculino": ["Arjun", "Rahul", "Amit", "Rajesh", "Vikram", "Sanjay", "Rohan", "Aditya", "Karan", "Vivek", "Suresh", "Ramesh", "Anil", "Deepak", "Manish", "Nikhil", "Arun", "Vijay", "Ajay", "Prakash"],
+    "feminino": ["Priya", "Anjali", "Kavita", "Meera", "Sneha", "Pooja", "Divya", "Aishwarya", "Neha", "Shreya", "Sunita", "Anita", "Radha", "Lakshmi", "Deepa", "Ritu", "Sanjana", "Asha", "Nisha", "Swati"]
+  },
+  "malaia": {
+    "masculino": ["Ahmad", "Ismail", "Ali", "Hassan", "Amir", "Faizal", "Hafiz", "Azlan", "Ridwan", "Zulkifli", "Khairul", "Fauzi", "Shahrul", "Rosli", "Anuar", "Kamal", "Syafiq", "Hakim", "Amin", "Yusof"],
+    "feminino": ["Siti", "Nurul", "Aisyah", "Fatimah", "Aminah", "Zainab", "Farah", "Nadia", "Aina", "Syahira", "Rohana", "Salmah", "Hasnah", "Mariam", "Aida", "Izzah", "Suraya", "Farida", "Noraini", "Azizah"]
+  },
+  "chilena": {
+    "masculino": ["Jose", "Juan", "Carlos", "Luis", "Pedro", "Diego", "Sebastian", "Matias", "Felipe", "Rodrigo", "Cristian", "Andres", "Gonzalo", "Marcelo", "Pablo", "Ignacio", "Fernando", "Ricardo", "Nicolas", "Jorge"],
+    "feminino": ["Maria", "Ana", "Camila", "Javiera", "Francisca", "Valentina", "Catalina", "Constanza", "Daniela", "Paula", "Andrea", "Carolina", "Veronica", "Gabriela", "Antonia", "Isidora", "Fernanda", "Paz", "Loreto", "Ximena"]
+  },
+  "coreana": {
+    "masculino": ["Minjun", "Seojun", "Jihoon", "Junho", "Hyunwoo", "Doyun", "Jiwon", "Sungmin", "Taeyang", "Jaeho", "Donghyun", "Seungho", "Youngsoo", "Sanghyun", "Jinwoo", "Minsu", "Kyungsoo", "Changmin", "Yunho", "Taehyun"],
+    "feminino": ["Seoyeon", "Jiwoo", "Minji", "Soohyun", "Yuna", "Chaewon", "Hyerin", "Jieun", "Soyeon", "Nayeon", "Dahyun", "Eunji", "Sujin", "Hana", "Yerin", "Jimin", "Sora", "Yeji", "Hyejin", "Miyoung"]
+  },
+  "chinesa": {
+    "masculino": ["Wei", "Jun", "Hao", "Ming", "Lei", "Tao", "Feng", "Qiang", "Jian", "Peng", "Chen", "Yang", "Xiang", "Kai", "Bo", "Chao", "Guang", "Zhen", "Yong", "Lin"],
+    "feminino": ["Mei", "Li", "Fang", "Jing", "Yan", "Xia", "Hui", "Lan", "Ying", "Xin", "Yue", "Qing", "Na", "Min", "Rui", "Xiu", "Shuang", "Ling", "Ting", "Wen"]
+  },
+  "nigeriana": {
+    "masculino": ["Chinedu", "Emeka", "Ifeanyi", "Obinna", "Uche", "Tunde", "Femi", "Adewale", "Kunle", "Segun", "Bola", "Chukwu", "Nnamdi", "Olumide", "Babatunde", "Kelechi", "Uzoma", "Ayo", "Dele", "Nkem"],
+    "feminino": ["Ngozi", "Adaeze", "Chiamaka", "Funmilayo", "Yetunde", "Bunmi", "Amara", "Nneka", "Ifeoma", "Temi", "Kemi", "Folake", "Yemi", "Chidinma", "Ada", "Bisi", "Sade", "Nkechi", "Onyeka", "Efe"]
+  },
+  "generica": {
+    "masculino": ["John", "James", "Michael", "David", "Daniel", "Paul", "Peter", "Mark", "Thomas", "Robert", "William", "Joseph", "Samuel", "Gabriel", "Victor", "Alex", "Adrian", "Leo", "Marco", "Elias"],
+    "feminino": ["Mary", "Anna", "Sarah", "Elena", "Maria", "Julia", "Clara", "Sophie", "Laura", "Emma", "Lucia", "Nina", "Alice", "Rosa", "Isabel", "Diana", "Eva", "Nora", "Irene", "Maya"]
+  }
+}

@@ -1,4 +1,4 @@
-"""Auto agendar: proximo dia livre, um episodio por dia, sem duplicar — offline.
+"""Auto agendar: proximo horario livre, um episodio por horario, sem duplicar — offline.
 
 Nenhum teste abre socket: o Buffer e o Cloudinary sao os falsos de
 `test_publicar` (`_graphql` e `_host_verified` trocados), o LLM nunca e chamado e
@@ -9,7 +9,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 
 import pytest
@@ -18,14 +18,16 @@ from dramamuse import auto_agendar, aviso, publicar
 from test_publicar import BufferFalso, _pasta_verificada, _refresh_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
-WRAPPER = ROOT / "scripts" / "dramamuse-job-2030-en.sh"
+WRAPPER = ROOT / "scripts" / "dramamuse-job-en.sh"
 FUSO = publicar.FUSO_PADRAO
 
-# 2026-10-24 10:00 BRT: o slot do dia (21:00) ainda nao passou.
+# 2026-10-24 10:00 BRT: o slot da manha passou e o da noite (21:00) ainda nao.
 AGORA = datetime(2026, 10, 24, 10, 0, tzinfo=FUSO)
+MANHA_HOJE = "2026-10-24T08:30:00-03:00"
 HOJE = "2026-10-24T21:00:00-03:00"
-AMANHA = "2026-10-25T21:00:00-03:00"
-DEPOIS = "2026-10-26T21:00:00-03:00"
+AMANHA = "2026-10-25T08:30:00-03:00"
+NOITE_AMANHA = "2026-10-25T21:00:00-03:00"
+DEPOIS = "2026-10-26T08:30:00-03:00"
 
 
 def episodio(out: Path, nome: str, ok: bool = True) -> str:
@@ -82,7 +84,7 @@ def sem_avisar_de_verdade(monkeypatch, tmp_path):
     monkeypatch.delenv(aviso.VARIAVEL, raising=False)
     monkeypatch.delenv(aviso.VARIAVEL_CANAL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
-    monkeypatch.delenv(auto_agendar.VARIAVEL_HORA, raising=False)
+    monkeypatch.delenv(auto_agendar.VARIAVEL_SLOTS, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -119,56 +121,86 @@ def buffer(monkeypatch):
     return falso
 
 
-# --- o dia livre --------------------------------------------------------------
+# --- os horarios do canal -----------------------------------------------------
+
+def test_slots_padrao_sao_manha_e_noite():
+    assert auto_agendar.slots() == [time(8, 30), time(21, 0)]
+
+
+def test_slot_da_manha_conta_no_mesmo_dia(tmp_path):
+    cedo = datetime(2026, 10, 24, 6, 0, tzinfo=FUSO)
+    quando = auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=cedo)
+    assert quando.isoformat() == MANHA_HOJE
+
 
 def test_slot_do_dia_conta_quando_ainda_ha_margem(tmp_path):
-    quando = auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA)
+    quando = auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=AGORA)
     assert quando.isoformat() == HOJE
     assert quando.hour == 21
 
 
-def test_slot_passado_vai_para_amanha(tmp_path):
+def test_manha_a_menos_de_30_min_vai_para_a_noite(tmp_path):
+    perto = datetime(2026, 10, 24, 8, 10, tzinfo=FUSO)
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path),
+                                           agora=perto).isoformat() == HOJE
+
+
+def test_slot_da_noite_passado_vai_para_a_manha(tmp_path):
     tarde = datetime(2026, 10, 24, 21, 10, tzinfo=FUSO)
-    assert auto_agendar.proximo_dia_livre(out=str(tmp_path),
-                                          agora=tarde).isoformat() == AMANHA
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path),
+                                           agora=tarde).isoformat() == AMANHA
 
 
-def test_pula_dias_ocupados_e_nunca_dois_no_mesmo_dia(tmp_path):
-    hoje = episodio(tmp_path, "s01e21-gerado")
-    amanha = episodio(tmp_path, "s01e22-gerado")
-    journal_legado(hoje, HOJE)
-    Path(amanha, "publicacao.json").write_text(json.dumps({"schema_version": 2,
-        "posts": {}, "resumo": "agendado", "operacoes": [{"intencao": {"schedule": AMANHA},
-        "destinos": {}}]}), encoding="utf-8")
-    ocupados = auto_agendar.dias_ocupados(str(tmp_path))
-    assert sorted(d.isoformat() for d in ocupados) == ["2026-10-24", "2026-10-25"]
-    quando = auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA)
-    assert quando.isoformat() == DEPOIS
+def test_dois_slots_do_dia_ocupados_vao_para_a_manha_de_amanha(tmp_path):
+    journal_legado(episodio(tmp_path, "s01e21-gerado"), MANHA_HOJE)
+    journal_legado(episodio(tmp_path, "s01e22-gerado"), HOJE)
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path),
+                                           agora=AGORA).isoformat() == AMANHA
+
+
+def test_pula_horarios_ocupados_e_nunca_dois_no_mesmo_horario(tmp_path):
+    pares = [("s01e21-gerado", MANHA_HOJE), ("s01e22-gerado", HOJE),
+             ("s01e23-gerado", AMANHA), ("s01e24-gerado", NOITE_AMANHA)]
+    for nome, quando in pares:
+        journal_legado(episodio(tmp_path, nome), quando)
+    ocupados = auto_agendar.horarios_ocupados(str(tmp_path))
+    assert sorted(h.isoformat() for h in ocupados) == [
+        MANHA_HOJE, HOJE, AMANHA, NOITE_AMANHA]
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path),
+                                           agora=AGORA).isoformat() == DEPOIS
 
 
 def test_journal_ilegivel_bloqueia_a_agenda(tmp_path):
     pasta = episodio(tmp_path, "s01e21-gerado")
     Path(pasta, "publicacao.json").write_text("{nao e json", encoding="utf-8")
     with pytest.raises(auto_agendar.RecusaAgenda, match="ilegivel"):
-        auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA)
+        auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=AGORA)
 
 
-def test_hora_do_slot_por_env_e_recusa_invalida(tmp_path, monkeypatch):
-    monkeypatch.setenv(auto_agendar.VARIAVEL_HORA, "9")
-    # as 10:00 o slot das 09:00 ja passou: o proximo livre e amanha
-    assert auto_agendar.proximo_dia_livre(out=str(tmp_path), agora=AGORA).isoformat() == \
+def test_slots_por_env_respeitam_a_ordem_cronologica(tmp_path, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_SLOTS, "21:00,08:30")
+    cedo = datetime(2026, 10, 24, 6, 0, tzinfo=FUSO)
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path),
+                                           agora=cedo).isoformat() == MANHA_HOJE
+
+
+def test_slot_por_env_com_um_horario_so(tmp_path, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_SLOTS, "09:00")
+    # as 10:00 o unico slot (09:00) ja passou: o proximo livre e amanha
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=AGORA).isoformat() == \
         "2026-10-25T09:00:00-03:00"
-    monkeypatch.setenv(auto_agendar.VARIAVEL_HORA, "24")
-    with pytest.raises(auto_agendar.RecusaAgenda, match="0 e 23"):
-        auto_agendar.hora_do_slot()
-    monkeypatch.setenv(auto_agendar.VARIAVEL_HORA, "nove")
-    with pytest.raises(auto_agendar.RecusaAgenda, match="inteiro"):
-        auto_agendar.hora_do_slot()
+
+
+@pytest.mark.parametrize("valor", ["24:00", "08:60", "8:30", "08:30,", "nove"])
+def test_slots_invalidos_recusam(monkeypatch, valor):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_SLOTS, valor)
+    with pytest.raises(auto_agendar.RecusaAgenda, match="DRAMAMUSE_AUTO_AGENDAR_SLOTS"):
+        auto_agendar.slots()
 
 
 # --- agendamento de verdade (Buffer falso) -----------------------------------
 
-def test_agenda_no_dia_livre_e_o_seguinte_vai_para_o_outro_dia(tmp_path, buffer):
+def test_agenda_no_horario_livre_e_o_seguinte_vai_para_o_proximo(tmp_path, buffer):
     out = tmp_path / "out"
     primeiro = episodio(out, "s01e21-gerado")
     segundo = episodio(out, "s01e22-gerado")
@@ -181,9 +213,9 @@ def test_agenda_no_dia_livre_e_o_seguinte_vai_para_o_outro_dia(tmp_path, buffer)
     rel2 = auto_agendar.agendar(segundo, agora=AGORA, canais=["youtube"], out=str(out))
     assert rel2["agendar"] == AMANHA
     assert [p["dueAt"] for p in buffer.posts] == [HOJE, AMANHA]
-    # o journal do primeiro continua no dia dele: nada foi duplicado
-    assert auto_agendar.dias_ocupados(str(out))[
-        datetime.fromisoformat(HOJE).date()] == ["s01e21"]
+    # o journal do primeiro continua no horario dele: nada foi duplicado
+    assert auto_agendar.horarios_ocupados(str(out))[
+        datetime.fromisoformat(HOJE)] == ["s01e21"]
 
 
 def test_journal_ja_agendado_nao_e_reagendado(tmp_path, buffer):
@@ -382,7 +414,7 @@ def test_cli_dry_run_nao_publica_nem_cria_journal(tmp_path, monkeypatch, capsys)
     assert auto_agendar.main(["--episodio", "s01e28", "--out", str(out),
                               "--dry-run"]) == 0
     saida = capsys.readouterr().out
-    esperado = auto_agendar.proximo_dia_livre(out=str(out)).isoformat()
+    esperado = auto_agendar.proximo_slot_livre(out=str(out)).isoformat()
     assert f"AGENDARIA s01e28 {esperado}" in saida
     assert not Path(pasta, "publicacao.json").exists()
 
@@ -521,7 +553,7 @@ def _wrapper(tmp_path, temporada: Path):
     }
 
     def rodar(**variaveis):
-        return subprocess.run(["sh", "-c", texto], cwd=tmp_path,
+        return subprocess.run(["sh", "-c", texto, "job", "noite"], cwd=tmp_path,
                               env={**ambiente, **variaveis}, capture_output=True,
                               text=True, timeout=120)
 
@@ -545,7 +577,7 @@ def test_job_reprovado_nao_agenda(tmp_path, temporada_proxima):
     assert not log.exists()
 
 
-def test_job_aprovado_agenda_o_episodio_do_dia(tmp_path, temporada_proxima):
+def test_job_aprovado_agenda_o_episodio_do_turno(tmp_path, temporada_proxima):
     rodar, dados, _, agenda, dry, log = _wrapper(tmp_path, temporada_proxima)
     resultado = rodar()
     assert resultado.returncode == 0, resultado.stderr

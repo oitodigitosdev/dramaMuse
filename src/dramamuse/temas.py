@@ -273,8 +273,11 @@ def _sha256_json(objeto) -> str:
 
 def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[Contrato, dict, dict]:
     """(contrato, design, estado) usados juntos pelo julgamento e pelo recibo."""
-    from .contrato import contrato_do_roteiro
-    ct = contrato_do_roteiro(contrato or perfil_ativo(), roteiro if isinstance(roteiro, dict) else {})
+    from .contrato import eh_modelado, para_roteiro
+    if contrato is None:
+        ct = (para_roteiro(roteiro) if eh_modelado(roteiro) else perfil_ativo())
+    else:
+        ct = contrato
     design = design_do_roteiro(roteiro, ct) if isinstance(roteiro, dict) else None
     estado = montar_estado_roteiro(
         roteiro, regras=ct.regras, design=design, continuidade=continuidade or "")
@@ -316,6 +319,19 @@ def _nota_jev_valida(nota: object) -> bool:
             and math.isfinite(nota))
 
 
+def _vinculo_confere(vinculo: object, roteiro: dict, dry_run: bool,
+                     continuidade: str, contrato) -> bool:
+    if not isinstance(vinculo, dict):
+        return False
+    try:
+        esperado = vinculo_jev(roteiro, dry_run, continuidade=continuidade, contrato=contrato)
+    except (TypeError, ValueError, RuntimeError, OverflowError):
+        return False
+    return (vinculo.keys() == esperado.keys()
+            and all(type(v) is str for v in vinculo.values())
+            and vinculo == esperado)
+
+
 def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
                       continuidade: str = "", contrato=None) -> bool:
     """Cache aprovado so vale para o mesmo roteiro, regras, design e contexto.
@@ -329,16 +345,20 @@ def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
             or type(corte) not in (int, float) or corte != CORTE_QUALIDADE_ROTEIRO
             or not math.isfinite(corte)):
         return False
-    vinculo = jev.get("vinculo")
-    if not isinstance(vinculo, dict):
+    return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
+
+
+def recibo_jev_vinculado(jev: object, roteiro: dict, dry_run: bool = False, *,
+                         continuidade: str = "", contrato=None) -> bool:
+    """Recibo existente e vinculado ao roteiro, sem exigir nota aprovada.
+
+    Vale so para o modo modelado, cujo texto veio de um viral e nao e reescrito:
+    a nota e registrada, mas abaixo do corte nao para o episodio. O vinculo e a
+    mesma checagem do recibo aprovado (roteiro, regras, design e contexto).
+    """
+    if not isinstance(jev, dict) or not _nota_jev_valida(jev.get("nota")):
         return False
-    try:
-        esperado = vinculo_jev(roteiro, dry_run, continuidade=continuidade, contrato=contrato)
-    except (TypeError, ValueError, RuntimeError, OverflowError):
-        return False
-    return (vinculo.keys() == esperado.keys()
-            and all(type(v) is str for v in vinculo.values())
-            and vinculo == esperado)
+    return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
 
 
 def _como_float(valor):

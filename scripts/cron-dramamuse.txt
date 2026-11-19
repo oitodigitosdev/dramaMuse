@@ -1,0 +1,10 @@
+# Cron de producao do dramaMuse (America/Sao_Paulo, UTC-3).
+# Documentacao versionada: este arquivo nao instala nada; alterar o crontab
+# exige ok explicito do Jarvis.
+#
+# 04:40 BRT  coleta diaria dos virais
+# 05:30 BRT  turno manha (agenda 08:30 BRT)
+# 18:00 BRT  turno noite (agenda 21:00 BRT); o 2030 e o alias do turno noite
+40 7 * * * DRAMAMUSE_DADOS=/projetos/dramaMuse-dados DRAMAMUSE_PERFIL=en_folclore /root/hermes-work/dramamuse-coleta.sh >> /projetos/dramaMuse-dados/out/coleta.log 2>&1
+30 8 * * * DRAMAMUSE_DADOS=/projetos/dramaMuse-dados DRAMAMUSE_PERFIL=en_folclore /root/hermes-work/dramamuse-job-en.sh manha >> /projetos/dramaMuse-dados/out/job.log 2>&1
+0 21 * * * timeout 300 /root/hermes-work/rotinas-vps/preflight-job-2030.py; [ $? -ne 3 ] && DRAMAMUSE_DADOS=/projetos/dramaMuse-dados DRAMAMUSE_PERFIL=en_folclore /root/hermes-work/dramamuse-job-2030-en.sh >> /projetos/dramaMuse-dados/out/job.log 2>&1

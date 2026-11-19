@@ -11,10 +11,11 @@ App Python (`dramamuse`) de vídeos de terror **avulsos e independentes**. Xilog
 sombria, preto/off-white com acento vermelho é o padrão, sem temporada, callback
 ou narrador recorrente. Hydrogen high → regras locais + Jev → até duas correções
 → crédito da trilha → voz medida → imagens Runware → legenda → render → verificar
-→ agendar no próximo dia livre (21:00 BRT, Buffer). O nome técnico `en_folclore` não implica série.
-O job versionado exporta `DRAMAMUSE_AUTO_AGENDAR=1` por padrão (decisão do Jarvis em
-19/11/2026: o avulso aprovado no `--verificar` publica sozinho); `DRAMAMUSE_AUTO_AGENDAR=0`
-no ambiente volta a só gerar e verificar.
+→ agendar no próximo horário livre (08:30 ou 21:00 BRT, Buffer). O nome técnico `en_folclore` não implica série.
+O job versionado roda em dois turnos por dia (`manha` e `noite`), exporta
+`DRAMAMUSE_AUTO_AGENDAR=1` por padrão (decisão do Jarvis em 19/11/2026: o avulso aprovado
+no `--verificar` publica sozinho); `DRAMAMUSE_AUTO_AGENDAR=0` no ambiente volta a só gerar
+e verificar.
 A implantação vigente não é inferida do estado deste checkout.
 
 ## Mapa do repo
@@ -26,7 +27,9 @@ A implantação vigente não é inferida do estado deste checkout.
 | `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
 | `src/dramamuse/pipeline.py`, `llm.py`, `temporada.py`, `seriado.py`, `abertura.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline; temporada/seriado são ferramentas históricas |
-| `scripts/job_diario.sh` | forma legada: sai com `exit 1` e "forma legada removida"; o job vivo é `dramamuse-job-2030-en.sh` |
+| `scripts/job_diario.sh` | forma legada: sai com `exit 1` e "forma legada removida"; o job vivo é `dramamuse-job-en.sh <turno>` (`dramamuse-job-2030-en.sh` é o alias do turno `noite`) |
+| `scripts/dramamuse-coleta.sh` | coleta diária dos virais (`--coletar-virais`), lock próprio; ocupado sai 0 |
+| `scripts/cron-dramamuse.txt` | documentação versionada do cron de produção (coleta + dois turnos); não instala nada |
 | `scripts/deploy.sh` | prepara release e venv isoladas, recusa checkout sujo, mantém versão anterior em falhas |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
 | `docs/HANDOFF.md` | como retomar e o que é estável; o estado vigente mora no segundo-cérebro (não duplicar aqui) |
@@ -46,7 +49,7 @@ uv venv .venv && uv pip install --python .venv/bin/python -e ".[test]"
 # gerar sem gastar nada (placeholders; NUNCA publicável e sempre REPROVA no verificar, é esperado)
 .venv/bin/dramamuse --out out --dry-run
 
-# gerar um vídeo independente (um por dia; perfil técnico en_folclore)
+# gerar um vídeo independente (o job roda dois turnos por dia; perfil técnico en_folclore)
 .venv/bin/dramamuse --out out
 
 # verificar um episódio pronto (código 1 = reprovado)
@@ -123,6 +126,8 @@ doc) e atualize esta tabela no mesmo PR.
 | Falha antes das etapas pagas (roteiro/Jev) não deixa `recuperacao.json`: a próxima rodada pede roteiro novo em vez de travar no reprovado | `pipeline.rodar_tema` só grava o sidecar no `except` se ele já existe ou houve custo + `tests/test_recuperacao.py::test_jev_reprovado_nao_trava_a_proxima_tentativa` |
 | Roteirista padrão Hydrogen high com GEMINI_API_KEY; fallback GPT-6.2-Sol medium pelo Codex OAuth do Hermes, sem renovar o token; preservar contexto de correção | `llm.CADEIA_ASSINATURAS` + transporte nativo/SSE; `tests/test_hydrogen_primary.py` e `tests/test_codex_fallback.py` testam prioridade, preflight, JSON, contexto, quota, token expirado e 401 sem rede |
 | História EN é avaliada por qualidade; palavras e duração são informativas (13) | `contrato`, `temas.julgar_roteiro` e `tests/test_qualidade_brief9.py` |
+| Roteiro modelado (modo=modelado): N imagens por cena, tomadas seguem as âncoras (1–6 s), abertura e Jev não travam, crianças permitidas | `contrato.EN_MODELADO`/`contrato.para_roteiro`, `pipeline._validar_modelado`, `render._partes_modelado`, `abertura` e `temas.recibo_jev_vinculado` + `tests/test_modelado_estrutura.py` na CI |
+| Roteiro modelado: fala = transcrição do viral, só nomes inventados trocados (`conferir_literal`), referência nunca reusada | `modelado.escolher_referencia`/`trocas_de_nome`/`conferir_literal` + `tests/test_modelado.py` |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |
@@ -139,8 +144,12 @@ doc) e atualize esta tabela no mesmo PR.
 | `manifesto.json` só muda por `dramamuse.manifesto` (`criar` no render, `atualizar` depois) | `tests/test_regras_repo.py::test_so_o_modulo_manifesto_grava_manifesto_json` na CI (OIT-37) |
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
 | Juízes visuais e pesquisa de títulos ficam fora do caminho diário; análise separada não altera o episódio | Pipeline e wrapper versionado não chamam `juiz_visual`, `gate_capa` ou `busca_titulos`; testes dessas ferramentas preservam seu uso separado |
+| Coleta de referências virais pelo treg + storyboard Gemini é idempotente, sem publicar e com teto de custo; só pasta com os 4 JSON/VTT conta como completa | `referencias.coletar`/`referencias.listar` + `dramamuse --coletar-virais` + `tests/test_referencias.py` na CI |
 | Merge, deploy, cron, wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
 | Agenda automática só com `DRAMAMUSE_AUTO_AGENDAR=1` explícito; ausente ou outro valor não agenda | `auto_agendar.ligado` + `tests/test_auto_agendar.py` na CI |
+| Agenda no próximo horário livre da lista `DRAMAMUSE_AUTO_AGENDAR_SLOTS` (padrão `08:30,21:00`), nunca dois no mesmo horário; valor inválido recusa | `auto_agendar.slots`/`proximo_slot_livre`/`horarios_ocupados` + `tests/test_auto_agendar.py` na CI |
+| Dois turnos por dia: `dramamuse-job-en.sh` recebe `manha` ou `noite` e fixa `avulso-AAAA-MM-DD-<turno>`; turno fora da lista sai 1; `dramamuse-job-2030-en.sh` é o alias do turno `noite` | `scripts/dramamuse-job-en.sh` + `tests/test_wrapper_2030.py` na CI |
+| Coleta diária dos virais com lock próprio; coleta já em andamento sai 0 com aviso | `scripts/dramamuse-coleta.sh` (flock `-n`) + `tests/test_wrapper_2030.py` na CI |
 | Gates do roteiro não exigem o Jarvis; fora o avulso do dia que o job gerou e verificou, publicar é manual; E11–E16 não se regera; capa com título só no frame 0 | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py` na CI |
 | Frame 0 mostra o episódio: a capa queimada usa `imagem-01.png` de fundo e o selo cabe na faixa | `pipeline._capa_do_frame0` passa `imagem` a `capa.capa_do_gancho` + `tests/test_avulso_pipeline.py::test_capa_avulsa_usa_a_imagem_do_episodio_no_fundo` e `tests/test_capa.py::test_selo_avulso_cabe_na_faixa` |
 | Recibo Jev vigente no episódio EN, título só no frame 0 e molde com transcrição. O painel de 3 juízes fica para calibração e não substitui o recibo | `verificar.py` (`recibo_jev`, `modo_episodio`, `titulo_fora_do_frame0`) + `temas.recibo_jev_valido` + `juizo_roteiro.aprovacao_juizes` (calibração) + `molde.conferir` + `tests/test_fluxo_editorial.py`/`tests/test_jev_roteiro.py`/`tests/test_molde.py` na CI |
@@ -174,9 +183,13 @@ Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** 
 
 - Host `69.62.93.146` (root). Produção **hoje** (migração feita em 25/09/2026 ~21h30 BRT):
   código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
-  `/projetos/dramaMuse-dados`, cron `0 21 * * *` UTC = 18:00 BRT:
-  `/root/hermes-work/dramamuse-job-2030-en.sh`. Não é `scripts/job_diario.sh`.
-  Gera, verifica e agenda no próximo dia livre (21:00 BRT) via `dramamuse.auto_agendar`; o wrapper exporta `DRAMAMUSE_AUTO_AGENDAR=1` por padrão e `=0` no ambiente desliga. Fora o avulso do dia, publicar continua manual.
+  `/projetos/dramaMuse-dados`. Cron documentado em `scripts/cron-dramamuse.txt`: coleta
+  `40 7 * * *` (04:40 BRT), turno `manha` `30 8 * * *` (05:30 BRT) e turno `noite`
+  `0 21 * * *` UTC = 18:00 BRT em `/root/hermes-work/dramamuse-job-2030-en.sh`
+  (alias de `dramamuse-job-en.sh noite`). Não é `scripts/job_diario.sh`.
+  Cada turno gera, verifica e agenda no próximo horário livre (08:30/21:00 BRT) via
+  `dramamuse.auto_agendar`; o wrapper exporta `DRAMAMUSE_AUTO_AGENDAR=1` por padrão e
+  `=0` no ambiente desliga. Fora o avulso do turno, publicar continua manual.
 - Checkout antigo `/projetos/dramaMuse` intacto para rollback; backups em
   `/root/crontab.antes-prod-2026-09-25` e `/root/dramaMuse-antes-prod-2026-09-25.tgz` (só com ok).
 - Agentes trabalham em clone próprio (ex.: `/root/hermes-work/dramaMuse`), **nunca** em `/projetos/*`.

@@ -361,6 +361,8 @@ PUNCH_ZOOM = (1.45, 1.52)
 MIN_TOMADA_FRAMES = 54   # 1,8 s (nome do OIT-74; TOMADA_MIN_FRAMES fica como alias)
 TOMADA_MIN_FRAMES = MIN_TOMADA_FRAMES
 TOMADA_MAX_FRAMES = 180  # 6,0 s
+# Modo modelado: a ancora do viral abre planos de 1,0 s a 6,0 s.
+MIN_TOMADA_MODELADO_FRAMES = 30  # 1,0 s
 # O corte de ancora so desliza para uma fronteira de palavra a menos de 0,4 s.
 ANCORA_RAIO_FRAMES = 12
 
@@ -486,15 +488,21 @@ def _n_tomadas(duracoes: list[float], total: float, teto: int = 44) -> list[int]
     return n
 
 
-def _ancoras_do_roteiro(imagens: list[str], n_cenas: int) -> list[list[float]] | None:
+def _ancoras_do_roteiro(imagens: list[str], n_cenas: int,
+                        imagens_por_cena: list[int] | None = None
+                        ) -> list[list[float]] | None:
     """Ancoras do `roteiro.json` que mora na mesma pasta das imagens.
 
     O pipeline passa as cenas em memoria (`cenas=`) mas nao as ancoras; o arquivo
-    do episodio e a fonte das ancoras que o LLM ja escreveu. Qualquer
-    divergencia (nome, ordem, contagem, ancora invalida) desliga o recurso e o
-    plano sai como antes: ler o roteiro nunca e motivo para falhar o render.
+    do episodio e a fonte das ancoras que o LLM ja escreveu. No modo modelado
+    `imagens_por_cena` diz quantas imagens cada cena tem; sem ele vale o par do
+    EN. Qualquer divergencia (nome, ordem, contagem, ancora invalida) desliga o
+    recurso e o plano sai como antes: ler o roteiro nunca e motivo para falhar
+    o render.
     """
-    if not imagens or n_cenas <= 0 or len(imagens) != 2 * n_cenas:
+    por_cena = list(imagens_por_cena) if imagens_por_cena is not None else [2] * n_cenas
+    if (not imagens or n_cenas <= 0 or len(por_cena) != n_cenas
+            or any(q < 1 for q in por_cena) or len(imagens) != sum(por_cena)):
         return None
     pasta = os.path.dirname(os.path.abspath(imagens[0]))
     try:
@@ -506,12 +514,15 @@ def _ancoras_do_roteiro(imagens: list[str], n_cenas: int) -> list[list[float]] |
     if not isinstance(cenas, list) or len(cenas) != n_cenas:
         return None
     ancoras: list[list[float]] = []
+    deslocamento = 0
     for i, cena in enumerate(cenas):
         imgs = cena.get("imagens") if isinstance(cena, dict) else None
-        if not isinstance(imgs, list) or len(imgs) != 2:
+        if not isinstance(imgs, list) or len(imgs) != por_cena[i]:
             return None
-        esperado = [f"imagem-{2 * i + 1:02d}.png", f"imagem-{2 * i + 2:02d}.png"]
-        if [os.path.basename(p) for p in imagens[2 * i:2 * i + 2]] != esperado:
+        esperado = [f"imagem-{deslocamento + j + 1:02d}.png"
+                    for j in range(por_cena[i])]
+        if [os.path.basename(p)
+                for p in imagens[deslocamento:deslocamento + por_cena[i]]] != esperado:
             return None
         valores = []
         for img in imgs:
@@ -522,7 +533,69 @@ def _ancoras_do_roteiro(imagens: list[str], n_cenas: int) -> list[list[float]] |
                 return None
             valores.append(float(valor))
         ancoras.append(valores)
+        deslocamento += por_cena[i]
     return ancoras
+
+
+def _ancoras_modelado(ancoras: list[float] | None) -> list[float] | None:
+    """Ancoras do modo modelado: primeira 0.0, depois estritamente crescentes."""
+    if not isinstance(ancoras, list) or not ancoras:
+        return None
+    valores = []
+    for valor in ancoras:
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+            return None
+        numero = float(valor)
+        if not math.isfinite(numero) or not 0.0 <= numero < 1.0:
+            return None
+        valores.append(numero)
+    if valores[0] != 0.0:
+        return None
+    if any(b <= a for a, b in zip(valores, valores[1:], strict=False)):
+        return None
+    return valores
+
+
+def _partes_modelado(frames: int, ancoras: list[float] | None) -> list[tuple[int, int]]:
+    """(indice da imagem, frames) de cada tomada no ritmo do viral.
+
+    Cada ancora abre o plano da sua imagem ate a proxima ancora, escalado pela
+    duracao real da cena. Intervalo abaixo de 1,0 s junta com a tomada anterior
+    (o plano curto nao vira corte) e intervalo acima de 6,0 s vira mais de uma
+    tomada da mesma imagem, com punch-in na continuacao.
+    """
+    valores = _ancoras_modelado(ancoras)
+    if valores is None:
+        raise ValueError("ancoras ausentes ou invalidas no roteiro modelado")
+    if frames <= 0:
+        raise ValueError("cena sem frames")
+    cortes = [int(round(a * frames)) for a in valores[1:]]
+    quadros = [cortes[0]] if cortes else []
+    quadros += [b - a for a, b in zip(cortes, cortes[1:], strict=False)]
+    quadros.append(frames - cortes[-1] if cortes else frames)
+    pares = [(indice, quadro) for indice, quadro in enumerate(quadros) if quadro > 0]
+    while len(pares) > 1:
+        curto = next(((i, q) for i, (_imagem, q) in enumerate(pares)
+                      if q < MIN_TOMADA_MODELADO_FRAMES), None)
+        if curto is None:
+            break
+        indice, quadro = curto
+        if indice > 0:
+            anterior, soma = pares[indice - 1]
+            pares[indice - 1] = (anterior, soma + quadro)
+            del pares[indice]
+        else:
+            seguinte, soma = pares[1]
+            pares[1] = (seguinte, quadro + soma)
+            del pares[0]
+    tomadas: list[tuple[int, int]] = []
+    for indice, quadro in pares:
+        if quadro <= TOMADA_MAX_FRAMES:
+            tomadas.append((indice, quadro))
+            continue
+        partes = math.ceil(quadro / TOMADA_MAX_FRAMES)
+        tomadas += [(indice, fatia) for fatia in _distribuir(quadro, partes)]
+    return tomadas
 
 
 def _ancoras_de_corte(ancoras: list[float] | None) -> list[float] | None:
@@ -642,7 +715,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      semente: int = 0, *,
                      cenas: list[dict] | None = None,
                      tomadas_teto: int = 22,
-                     cena_virada: int | None = None) -> list[dict]:
+                     cena_virada: int | None = None,
+                     imagens_por_cena: list[int] | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
     roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com um
@@ -660,31 +734,56 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     de camera nao entra no plano. Devolve
     `[{imagem, duracao_s, movimento, cena, camera?}]`.
 
+    `imagens_por_cena` liga o modo modelado: N imagens por cena, cada ancora abre
+    um plano de 1,0 s a 6,0 s (intervalo menor junta com a tomada anterior,
+    maior vira punch-in da mesma imagem). Sem ele, o caminho do EN continua
+    exatamente o de sempre.
+
     `tomadas_teto` e o teto de tomadas do contrato (`contrato.EN_FOLCLORE.tomadas`):
     a media de 4,5 s num episodio de ~145 s pede ~33 tomadas, entao quem chama passa
     o teto do perfil em vez do 22 fixo que valia para 75 s. `cena_virada` vem do
     roteiro e marca a primeira tomada da cena; sem ela, vale o padrao de 70%.
     """
-    assert len(imagens) == 2 * len(duracoes), "perfil com tomadas exige 2 imagens por cena"
+    modelado = imagens_por_cena is not None
+    por_cena = imagens_por_cena if imagens_por_cena is not None else []
+    if modelado:
+        if len(por_cena) != len(duracoes):
+            raise ValueError("imagens_por_cena e duracoes devem ter o mesmo tamanho")
+        if any(isinstance(q, bool) or not isinstance(q, int) or q < 1
+               for q in por_cena):
+            raise ValueError("imagens_por_cena exige inteiros >= 1")
+        if sum(por_cena) != len(imagens):
+            raise ValueError("imagens nao batem com a soma de imagens_por_cena")
+    else:
+        assert len(imagens) == 2 * len(duracoes), \
+            "perfil com tomadas exige 2 imagens por cena"
     if cenas is not None and len(cenas) != len(duracoes):
         raise ValueError("cenas e duracoes devem ter o mesmo tamanho")
     virada = _resolver_virada(cena_virada, len(duracoes))
     total = sum(duracoes)
     frames_total = int(round(total * FPS))
-    n = _n_tomadas(duracoes, total, teto=tomadas_teto)
+    n = [] if modelado else _n_tomadas(duracoes, total, teto=tomadas_teto)
     if ancoras is None:
-        ancoras = _ancoras_do_roteiro(imagens, len(duracoes))
+        ancoras = _ancoras_do_roteiro(imagens, len(duracoes), imagens_por_cena)
     partes: list[list[tuple[int, int]]] = []
     for i, fi in enumerate(_distribuir(frames_total, len(duracoes),
                                        pesos=[float(d) for d in duracoes])):
         marcas = legenda_cenas[i] if legenda_cenas and i < len(legenda_cenas) else None
         da_cena = ancoras[i] if ancoras is not None and i < len(ancoras) else None
         try:
-            p = _partes_da_cena(fi, n[i], da_cena, marcas, float(duracoes[i]))
+            if modelado:
+                p = _partes_modelado(fi, da_cena)
+            else:
+                p = _partes_da_cena(fi, n[i], da_cena, marcas, float(duracoes[i]))
         except ValueError as erro:
             raise ValueError(f"cena {i + 1}: {erro}") from erro
         quadros = [fatia for _imagem, fatia in p]
-        if quadros and (min(quadros) < TOMADA_MIN_FRAMES or max(quadros) > TOMADA_MAX_FRAMES):
+        piso = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
+        if quadros and (min(quadros) < piso or max(quadros) > TOMADA_MAX_FRAMES):
+            if modelado:
+                raise ValueError(
+                    f"cena {i + 1}: {duracoes[i]:.2f}s nao divide em tomadas de "
+                    f"{piso / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
             raise ValueError(
                 f"cena {i + 1}: {duracoes[i]:.2f}s nao divide em {n[i]} tomada(s) de "
                 f"{TOMADA_MIN_FRAMES / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
@@ -695,8 +794,15 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     ultimo: str | None = None
     anterior: str | None = None
     rot = int(semente) % len(MOVIMENTOS)
+    deslocamento = 0
     for i, partes_cena in enumerate(partes):
-        nomes = [os.path.basename(imagens[2 * i]), os.path.basename(imagens[2 * i + 1])]
+        if modelado:
+            quantidade = por_cena[i]
+            nomes = [os.path.basename(p)
+                     for p in imagens[deslocamento:deslocamento + quantidade]]
+            deslocamento += quantidade
+        else:
+            nomes = [os.path.basename(imagens[2 * i]), os.path.basename(imagens[2 * i + 1])]
         for j, (imagem_i, frames) in enumerate(partes_cena):
             nome = nomes[imagem_i]
             catalogo = MOVIMENTOS_CONTINUACAO if nome == anterior else MOVIMENTOS
@@ -712,13 +818,17 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 tomadas[-1]["camera"] = camera_da_cena(
                     cenas[i], gancho=i == 0 and j == 0, final=i == len(cenas) - 1)
     movs = [t["movimento"] for t in tomadas]
-    assert 12 <= len(tomadas) <= tomadas_teto, \
-        f"{len(tomadas)} tomadas fora de 12-{tomadas_teto}"
-    assert len(set(movs)) >= 4, "menos de 4 movimentos distintos"
+    minimo = 1 if modelado else 12
+    assert minimo <= len(tomadas) <= tomadas_teto, \
+        f"{len(tomadas)} tomadas fora de {minimo}-{tomadas_teto}"
+    assert len(set(movs)) >= min(4, len(tomadas)), "menos de 4 movimentos distintos"
     assert all(a != b for a, b in zip(movs, movs[1:])), "movimento repetido em seguida"
     assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas), \
         "mesma imagem repetida com o mesmo movimento"
-    assert abs(sum(t["duracao_s"] for t in tomadas) - frames_total / FPS) < 0.02
+    # `duracao_s` arredonda para 3 casas; o frame e a unidade que tem de fechar,
+    # inclusive num modelado com dezenas de planos curtos.
+    assert sum(round(t["duracao_s"] * FPS) for t in tomadas) == frames_total, \
+        "tomadas nao somam a duracao do video em frames"
     return tomadas
 
 

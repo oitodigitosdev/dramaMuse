@@ -64,6 +64,9 @@ class RegrasRoteiro:
     evidencia_palavras_por_s: tuple[float, float] | None = None
     entrega_voz: str = ""
     duracao_flexivel: bool = False
+    # Roteiro modelado: texto veio pronto de um viral, sem meta de palavras nem
+    # de duracao; a historia e o ritmo nao sao reescritos para caber numa faixa.
+    sem_meta: bool = False
 
 
 REGRAS_PT = RegrasRoteiro(
@@ -148,6 +151,9 @@ class Contrato:
     tomada_s: tuple[float, float] = (1.8, 6.0)
     tomada_media_max_s: float = 4.5
     movimentos_distintos_min: int = 4
+    # Modo modelado: o teto de tomadas acompanha o menor plano permitido
+    # (ceil(segundos / tomada_s[0])), porque cada ancora abre um plano.
+    tomadas_teto_por_segundo: float | None = None
     # Taxa medida da voz, so quando existe medicao nova. None nao estima.
     # A referencia de pesquisa mora em `regras` e nao entra aqui.
     palavras_por_s: tuple[float, float] | None = None
@@ -174,7 +180,8 @@ class Contrato:
         titulo = str((roteiro.get("metadados") or {}).get("titulo_post", ""))
         return [
             faixa("cenas", len(cenas), self.cenas, casas=0),
-            *([] if self.nome == "en_folclore" else [faixa("palavras", palavras, self.palavras, casas=0)]),
+            *([] if self.regras.sem_meta or self.nome == "en_folclore"
+              else [faixa("palavras", palavras, self.palavras, casas=0)]),
             faixa("titulo_post", len(titulo), (1, self.titulo_max), " caracteres", casas=0),
         ]
 
@@ -188,6 +195,9 @@ class Contrato:
             raise ValueError("perfil sem tomadas")
         if not math.isfinite(segundos) or segundos <= 0:
             raise ValueError("duracao das tomadas deve ser finita e positiva")
+        if self.tomadas_teto_por_segundo is not None:
+            minimo = self.tomadas[0]
+            return minimo, max(minimo, math.ceil(segundos / self.tomadas_teto_por_segundo))
         if not self.regras.duracao_flexivel:
             return self.tomadas
         minimo, teto = self.tomadas
@@ -199,6 +209,9 @@ class Contrato:
         import math
         lo, hi = self.duracao_s
         valida = math.isfinite(segundos) and segundos > 0
+        if self.regras.sem_meta:
+            return Checagem("duracao", valida, f"{segundos:.1f}s",
+                            "sem meta de duracao; duracao valida")
         dentro = lo <= segundos <= hi
         flexivel = self.regras.duracao_flexivel
         esperado = (f"meta orientativa {lo:g}-{hi:g}s; preservar coerencia e voz natural"
@@ -247,8 +260,31 @@ PT_40S = Contrato()
 # Sem palavras_por_s: nao ha estimador ate medir a voz pedida.
 EN_FOLCLORE = replace(PT_40S, nome="en_folclore", regras=REGRAS_EN, cenas=(6, 8),
                       ajuste_ritmo_max_pct=0, tomadas=(12, 30), imagens=(12, 16))
+
+# Roteiro modelado: a transcricao/storyboard vem pronto de um viral, entao o
+# contrato nao pede palavras, duracao nem 2 imagens por cena. Cada ancora vira
+# um plano de 1,0 s a 6,0 s; o teto de tomadas e ceil(duracao / 1,0 s).
+REGRAS_EN_MODELADO = replace(
+    REGRAS_EN, versao="en-modelado-2026-11-19", palavras=(0, 0), palavras_alvo=0,
+    duracao_s=(0.0, 600.0), duracao_alvo_s=0.0, entrega_voz="", sem_meta=True)
+EN_MODELADO = replace(
+    EN_FOLCLORE, nome="en_modelado", regras=REGRAS_EN_MODELADO, cenas=(1, 40),
+    tomadas=(1, 1), tomadas_teto_por_segundo=1.0, imagens=None,
+    tomada_s=(1.0, 6.0), tomada_media_max_s=6.0)
+
 CONTRATO_V24 = replace(EN_FOLCLORE, regras=REGRAS_V24_HISTORICO, tomadas=(20, 44))
-PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE)}
+PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE, EN_MODELADO)}
+
+
+def eh_modelado(roteiro: object) -> bool:
+    """O roteiro modelado se declara no topo; ausencia do campo e EN normal."""
+    return isinstance(roteiro, dict) and roteiro.get("modo") == "modelado"
+
+
+def para_roteiro(roteiro: dict | None) -> Contrato:
+    """Contrato que vale para este roteiro: modelado quando `modo=modelado`,
+    senao o perfil ativo."""
+    return EN_MODELADO if eh_modelado(roteiro) else perfil_ativo()
 
 
 def contrato_do_roteiro(contrato: Contrato, roteiro: dict) -> Contrato:
