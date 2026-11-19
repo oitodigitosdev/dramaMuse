@@ -483,3 +483,15 @@ def test_trocas_salvas_reusa_a_primeira_resposta(tmp_path):
         {"de": "Harjo", "para": "Budi"}]
     assert len(chamadas) == 1
     assert modelado.trocas_salvas({"pasta": str(tmp_path / "x")}, lambda: [], dry_run=True) == []
+
+
+def test_retomada_do_episodio_mantem_a_propria_referencia(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "popular", views=900, publicado_em="2026-02-01")
+    _criar_referencia(raiz, "outra", views=100, publicado_em="2026-01-01")
+    out = tmp_path / "out"
+    (out / "ep1").mkdir(parents=True)
+    (out / "ep1" / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "popular"}}), encoding="utf-8")
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep1")["id"] == "popular"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep2")["id"] == "outra"
