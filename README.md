@@ -138,10 +138,12 @@ Instagram Reels e TikTok, um `createPost` por canal com os metadados da rede.
 `--rascunho` salva sem agendar (validação); `--canais` restringe os alvos a um
 subconjunto dos serviços do perfil.
 
-O job diario do canal EN usa esse mesmo caminho sozinho, num passo a mais: depois
-do `--verificar` ok ele chama `dramamuse.auto_agendar`, que agenda o episodio no
-**proximo dia livre** (slot 21:00 BRT; nunca dois no mesmo dia, nunca E11–E16 nem
-id com historico de publicacao). Qualquer outra publicacao continua manual.
+O job diario do canal EN usa esse mesmo caminho sozinho, num passo a mais: em dois
+turnos (`manha` e `noite`), depois do `--verificar` ok ele chama
+`dramamuse.auto_agendar`, que agenda o episodio no **proximo horario livre**
+(padrao 08:30/21:00 BRT via `DRAMAMUSE_AUTO_AGENDAR_SLOTS`; nunca dois no mesmo
+horario, nunca E11–E16 nem id com historico de publicacao). Qualquer outra
+publicacao continua manual.
 
 Os canais são escolhidos só por ID: `DRAMAMUSE_PERFIL` explícito,
 `BUFFER_CHANNEL_YOUTUBE`/`_INSTAGRAM`/`_TIKTOK` e `BUFFER_ORG` quando a conta tem
@@ -182,9 +184,11 @@ e `--dry-run` nao passam por eles.
 
 O `scripts/job_diario.sh` antigo nao roda mais: ele sai com `exit 1` e aponta
 para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `0 21 * * *`,
-18:00 BRT), que gera, verifica e agenda o episodio no proximo dia livre
-(`dramamuse.auto_agendar`, 21:00 BRT, um por dia; `DRAMAMUSE_AUTO_AGENDAR=0`
-desliga).
+18:00 BRT), alias do turno `noite` de `/root/hermes-work/dramamuse-job-en.sh`.
+Os dois turnos (`manha` as 05:30 BRT e `noite` as 18:00 BRT) geram, verificam e
+agendam o episodio no proximo horario livre (`dramamuse.auto_agendar`, padrao
+08:30/21:00 BRT; `DRAMAMUSE_AUTO_AGENDAR=0` desliga). A coleta diaria roda as
+04:40 BRT; as linhas do cron estao em `scripts/cron-dramamuse.txt`.
 
 ## Lane local no desktop
 

@@ -81,9 +81,26 @@ Os dois hooks substituem gates reais para injetar falhas em fixtures. Não os de
 
 ## Conferir a referência do wrapper
 
-O cron das 18:00 BRT usa `/root/hermes-work/dramamuse-job-2030-en.sh`. A referência executável versionada é `scripts/dramamuse-job-2030-en.sh`. A versão atual gera e verifica um vídeo independente por dia, sem consultar temporada e sem agendar publicação. A referência versionada deve ser instalada separadamente após conferir o diff; o deploy do código não substitui o wrapper vivo. Não instala por deploy. `scripts/job_diario.sh` é a fila PT antiga e não deve substituir esse slot.
+O canal EN roda em dois turnos por dia. A referência executável versionada é
+`scripts/dramamuse-job-en.sh`, chamada como `dramamuse-job-en.sh manha` (cron
+`30 8 * * *` UTC = 05:30 BRT) ou `dramamuse-job-en.sh noite` (cron `0 21 * * *`
+UTC = 18:00 BRT). `/root/hermes-work/dramamuse-job-2030-en.sh` é o alias de duas
+linhas do turno `noite`, mantendo o caminho que o cron atual usa. Cada turno gera
+e verifica um vídeo independente (`avulso-AAAA-MM-DD-<turno>`) e agenda no
+próximo horário livre (08:30 ou 21:00 BRT). A coleta diária fica em
+`scripts/dramamuse-coleta.sh` (cron `40 7 * * *` UTC = 04:40 BRT). As linhas
+documentadas estão em `scripts/cron-dramamuse.txt`; o arquivo não instala nada.
 
-`tests/test_wrapper_2030.py` e `tests/test_cron_2030.py` verificam o wrapper em fixtures. A comparação da referência com a cópia viva exige leitura autorizada. A instalação manual da referência exige autorização separada, backup e rollback para o mesmo caminho, com modo 755. Não altere o crontab nem execute o wrapper para testar em dados reais.
+A referência versionada deve ser instalada separadamente após conferir o diff; o
+deploy do código não substitui o wrapper vivo. `scripts/job_diario.sh` é a fila
+PT antiga e não deve substituir esse slot.
+
+`tests/test_wrapper_2030.py`, `tests/test_auto_agendar.py` e
+`tests/test_cron_2030.py` verificam os wrappers e a agenda em fixtures. A
+comparação da referência com a cópia viva exige leitura autorizada. A instalação
+manual da referência exige autorização separada, backup e rollback para o mesmo
+caminho, com modo 755. Não altere o crontab nem execute o wrapper para testar em
+dados reais.
 
 ## Hospedagem do vídeo na publicação
 

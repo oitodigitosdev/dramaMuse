@@ -1,16 +1,17 @@
-"""Auto agendar: o episodio gerado e verificado entra na agenda do proximo dia livre.
+"""Auto agendar: o episodio gerado e verificado entra no proximo horario livre.
 
-O job das 18:00 so pede uma coisa a este modulo depois do `--verificar` aprovar:
-o proximo dia sem episodio agendado/publicado, no slot padrao (21:00 BRT), e o
-`publicar.publicar_episodio(pasta, agendar=<ISO>)` — o mesmo caminho da CLI, com
-o journal (`publicacao.json`), o Buffer e o Cloudinary de sempre.
+O job so pede uma coisa a este modulo depois do `--verificar` aprovar: o proximo
+horario sem episodio agendado/publicado, dentre os slots do canal (08:30 e 21:00
+BRT por padrao), e o `publicar.publicar_episodio(pasta, agendar=<ISO>)` — o mesmo
+caminho da CLI, com o journal (`publicacao.json`), o Buffer e o Cloudinary de
+sempre.
 
 Regras que este modulo garante:
 
-- **um episodio por dia**: os dias ocupados saem dos journals em
+- **um episodio por horario**: os horarios ocupados saem dos journals em
   `DRAMAMUSE_DADOS/out/*/publicacao.json` (`intencao.schedule`, `dueAt` dos posts e
-  `agendamento` de rascunho); o dia de hoje so vale se ainda der a margem do
-  Buffer (30 min) antes do slot, senao o proximo livre e amanha;
+  `agendamento` de rascunho); so conta o horario que ainda der a margem do Buffer
+  (30 min) a partir de agora;
 - **nada de episodio congelado ou republicado**: E11-E16 e o E20 (todos no ar) e
   pasta com `publicacao.json`/`publicacao-tentativa.json` (historico) recusam,
   antes de qualquer chamada;
@@ -18,12 +19,13 @@ Regras que este modulo garante:
   avisa e nao publica (o recibo atual ainda e conferido por `artifacts.verified`);
 - **avulso**: a pasta sem `temporada.json` se identifica pelo `roteiro.json`
   (`avulso: true`, `id`); a faixa congelada E11-E16/E20 so vale para temporada;
-- **journal ilegivel bloqueia**: sem saber os dias ocupados, nao agendo (recusa);
+- **journal ilegivel bloqueia**: sem saber os horarios ocupados, nao agendo (recusa);
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
   sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
 - **agenda desligada por padrao**: so `DRAMAMUSE_AUTO_AGENDAR=1` (ou
   true/sim/yes/on) agenda; ausente, vazia ou qualquer outro valor so gera e
-  verifica. `DRAMAMUSE_AUTO_AGENDAR_HORA=<0-23>` troca o slot.
+  verifica. `DRAMAMUSE_AUTO_AGENDAR_SLOTS=HH:MM,...` troca a lista de horarios
+  (padrao `08:30,21:00`).
 
 O upload ao Cloudinary exige dono de orcamento ativo, como na CLI: a chamada ao
 Buffer roda dentro de `custo.execucao(pasta)`.
@@ -33,16 +35,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Callable
 
 from . import auto_proximo, aviso, congelados, custo, publicar
 
 VARIAVEL = "DRAMAMUSE_AUTO_AGENDAR"
-VARIAVEL_HORA = "DRAMAMUSE_AUTO_AGENDAR_HORA"
-HORA_PADRAO = 21  # slot do canal EN (21:00 BRT), o mesmo horario do cron
+VARIAVEL_SLOTS = "DRAMAMUSE_AUTO_AGENDAR_SLOTS"
+SLOTS_PADRAO = "08:30,21:00"
+_FORMATO_SLOT = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 LIGADOS = ("1", "true", "sim", "yes", "on")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
 
@@ -72,18 +76,20 @@ def _recusar_por_verificacao(ident: str, motivo: str) -> None:
     raise RecusaAgenda(f"{ident}: --verificar reprovou ({motivo}); nada agendado")
 
 
-def hora_do_slot() -> int:
-    """Hora local do slot (`DRAMAMUSE_AUTO_AGENDAR_HORA`, padrao 21)."""
-    bruto = os.environ.get(VARIAVEL_HORA, "").strip()
-    if not bruto:
-        return HORA_PADRAO
-    try:
-        hora = int(bruto)
-    except ValueError:
-        raise RecusaAgenda(f"{VARIAVEL_HORA}={bruto!r} nao e inteiro de 0 a 23") from None
-    if not 0 <= hora <= 23:
-        raise RecusaAgenda(f"{VARIAVEL_HORA}={bruto!r} nao esta entre 0 e 23")
-    return hora
+def slots() -> list[time]:
+    """Horarios locais do canal (`DRAMAMUSE_AUTO_AGENDAR_SLOTS`, padrao 08:30,21:00)."""
+    bruto = os.environ.get(VARIAVEL_SLOTS, "").strip() or SLOTS_PADRAO
+    horarios: list[time] = []
+    for item in bruto.split(","):
+        achado = _FORMATO_SLOT.fullmatch(item.strip())
+        if achado is None:
+            raise RecusaAgenda(
+                f"{VARIAVEL_SLOTS}={bruto!r} invalido: use HH:MM separado por "
+                f"virgula (padrao {SLOTS_PADRAO})")
+        horario = time(int(achado.group(1)), int(achado.group(2)))
+        if horario not in horarios:
+            horarios.append(horario)
+    return sorted(horarios)
 
 
 # --- o que ja esta na agenda (so leitura) -------------------------------------
@@ -144,25 +150,25 @@ def _agendas_do_journal(dado: dict) -> list[str]:
     return [valor for valor in achados if isinstance(valor, str) and valor.strip()]
 
 
-def _dia_de(valor: str) -> date | None:
-    """Dia local (Sao Paulo) de um horario ISO 8601 com fuso; None se nao der."""
+def _horario_de(valor: str) -> datetime | None:
+    """Horario local (Sao Paulo) de um ISO 8601 com fuso; None se nao der."""
     try:
         quando = datetime.fromisoformat(valor.replace("Z", "+00:00"))
     except ValueError:
         return None
     if quando.tzinfo is None:
         return None
-    return quando.astimezone(publicar.FUSO_PADRAO).date()
+    return quando.astimezone(publicar.FUSO_PADRAO)
 
 
-def dias_ocupados(out: str | None = None) -> dict[date, list[str]]:
-    """{dia: [ids]} dos episodios com journal de publicacao em `out/`.
+def horarios_ocupados(out: str | None = None) -> dict[datetime, list[str]]:
+    """{horario: [ids]} dos episodios com journal de publicacao em `out/`.
 
-    Journal ilegivel e recusa: sem os dias ocupados o modulo nao consegue
-    prometer "um episodio por dia", e chutar dois no mesmo dia e pior.
+    Journal ilegivel e recusa: sem os horarios ocupados o modulo nao consegue
+    prometer "um episodio por horario", e chutar dois no mesmo horario e pior.
     """
     out = out or auto_proximo.pasta_out()
-    ocupados: dict[date, list[str]] = {}
+    ocupados: dict[datetime, list[str]] = {}
     try:
         nomes = sorted(os.listdir(out))
     except OSError:
@@ -182,35 +188,35 @@ def dias_ocupados(out: str | None = None) -> dict[date, list[str]]:
             raise RecusaAgenda(f"journal de publicacao invalido em {pasta}")
         ident = _id_da_pasta(pasta) or nome
         for valor in _agendas_do_journal(dado):
-            dia = _dia_de(valor)
-            if dia is None:
+            horario = _horario_de(valor)
+            if horario is None:
                 continue
-            marcados = ocupados.setdefault(dia, [])
+            marcados = ocupados.setdefault(horario, [])
             if ident not in marcados:
                 marcados.append(ident)
     return ocupados
 
 
-# --- escolha do dia -----------------------------------------------------------
+# --- escolha do horario -------------------------------------------------------
 
-def proximo_dia_livre(*, out: str | None = None, agora: datetime | None = None,
-                      ocupados: dict[date, list[str]] | None = None) -> datetime:
-    """Proximo dia sem episodio na agenda, no slot do canal (padrao 21:00 BRT)."""
+def proximo_slot_livre(*, out: str | None = None, agora: datetime | None = None,
+                       ocupados: dict[datetime, list[str]] | None = None) -> datetime:
+    """Primeiro horario livre, em ordem, a partir de agora + margem do Buffer."""
     agora = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(publicar.FUSO_PADRAO)
-    hora = hora_do_slot()
-    ocupados = dias_ocupados(out) if ocupados is None else ocupados
+    horarios = slots()
+    ocupados = horarios_ocupados(out) if ocupados is None else ocupados
     dia = agora.date()
-    alvo = datetime.combine(dia, time(hora), tzinfo=publicar.FUSO_PADRAO)
-    if alvo - agora < publicar.MARGEM_PADRAO:
+    while True:
+        for horario in horarios:
+            alvo = datetime.combine(dia, horario, tzinfo=publicar.FUSO_PADRAO)
+            if alvo - agora >= publicar.MARGEM_PADRAO and alvo not in ocupados:
+                return alvo
         dia += timedelta(days=1)
-    while dia in ocupados:
-        dia += timedelta(days=1)
-    return datetime.combine(dia, time(hora), tzinfo=publicar.FUSO_PADRAO)
 
 
 def proximo_horario(*, out: str | None = None, agora: datetime | None = None) -> str:
-    """O `agendar=<ISO>` do proximo dia livre."""
-    return proximo_dia_livre(out=out, agora=agora).isoformat()
+    """O `agendar=<ISO>` do proximo horario livre."""
+    return proximo_slot_livre(out=out, agora=agora).isoformat()
 
 
 # --- agendamento --------------------------------------------------------------
@@ -237,7 +243,7 @@ def agendar(pasta: str, *, agora: datetime | None = None,
             canais: tuple[str, ...] | list[str] | None = None,
             publicar_fn: Callable[..., list[dict]] | None = None,
             out: str | None = None) -> dict:
-    """Agenda o episodio verificado no proximo dia livre.
+    """Agenda o episodio verificado no proximo horario livre.
 
     Devolve `{"ok", "motivo", "id", "agendar", "resultados"}`. Desligado por env
     devolve `ok=False`/`desligado` sem tocar em nada; congelado (E11-E16, E20),
@@ -284,8 +290,9 @@ def main(argv: list[str] | None = None) -> int:
 
     carregar_dotenv()  # mesma origem de chaves da CLI (job roda com cwd em DRAMAMUSE_DADOS)
     ap = argparse.ArgumentParser(
-        description="agenda o episodio verificado no proximo dia livre (21:00 BRT "
-                    "por padrao); sem --dry-run, chama publicar_episodio(agendar=ISO)")
+        description="agenda o episodio verificado no proximo horario livre (08:30 e "
+                    "21:00 BRT por padrao); sem --dry-run, chama "
+                    "publicar_episodio(agendar=ISO)")
     ap.add_argument("pasta", nargs="?", default=None,
                     help="pasta do episodio gerado e verificado (out/<slug>)")
     ap.add_argument("--episodio", default=None,
@@ -293,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=None,
                     help="pasta de saida com os journals (padrao DRAMAMUSE_DADOS/out)")
     ap.add_argument("--dry-run", action="store_true",
-                    help="so imprime id e data calculada; sem upload, sem Buffer")
+                    help="so imprime id e horario calculado; sem upload, sem Buffer")
     args = ap.parse_args(argv)
     try:
         if args.dry_run:
