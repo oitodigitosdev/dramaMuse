@@ -238,7 +238,7 @@ def exigir_verificacao(pasta: str) -> None:
 
 def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | None):
     """Perfil explicito, igual ao da verificacao; servicos so dentro do perfil."""
-    from .contrato import perfil
+    from .contrato import canal_do_contrato, perfil
 
     nome = os.environ.get("DRAMAMUSE_PERFIL")
     if not nome:
@@ -246,7 +246,7 @@ def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | No
     contrato = perfil(nome)
     with open(os.path.join(pasta, "verificacao.json"), encoding="utf-8") as f:
         verificado = json.load(f).get("perfil", "pt_40s")
-    if verificado != contrato.nome:
+    if canal_do_contrato(verificado) != contrato.nome:
         raise RuntimeError(f"{pasta}: verificado como {verificado}, perfil ativo {contrato.nome}")
     servicos = tuple(dict.fromkeys(servicos or contrato.servicos))
     fora = [s for s in servicos if s not in contrato.servicos]
@@ -333,9 +333,9 @@ def _validate_active_binding(pasta, journal, services, receipt):
 
 
 def _historical_observation_token(proof):
-    from .contrato import perfil
+    from .contrato import canal_do_contrato, perfil
     active_profile = os.environ.get("DRAMAMUSE_PERFIL")
-    if (not active_profile or active_profile != proof.profile or
+    if (not active_profile or active_profile != canal_do_contrato(proof.profile) or
             proof.service not in perfil(active_profile).servicos):
         raise RuntimeError("perfil ativo diverge da intencao historica")
     token = os.environ.get("BUFFER_API_KEY")

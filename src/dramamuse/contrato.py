@@ -274,6 +274,13 @@ EN_MODELADO = replace(
 
 CONTRATO_V24 = replace(EN_FOLCLORE, regras=REGRAS_V24_HISTORICO, tomadas=(20, 44))
 PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE, EN_MODELADO)}
+# O modelado e um contrato de roteiro, nao um canal: publica pelo perfil do canal EN.
+CANAL_DO_CONTRATO = {EN_MODELADO.nome: EN_FOLCLORE.nome}
+
+
+def canal_do_contrato(nome: str) -> str:
+    """Perfil de publicacao (canal, servicos Buffer) de um contrato verificado."""
+    return CANAL_DO_CONTRATO.get(nome, nome)
 
 
 def eh_modelado(roteiro: object) -> bool:
