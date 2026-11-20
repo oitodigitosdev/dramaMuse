@@ -392,6 +392,11 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
             continue
         usados.add(substituto.casefold())
         trocas.append({"de": nome, "para": substituto})
+    # Grafia corrigida para um nome que tambem e trocado vai direto ao nome final:
+    # a troca e simultanea e "Lallo"->"Lalo"->"Andres" deixaria o personagem com dois nomes.
+    finais = {troca["de"]: troca["para"] for troca in trocas}
+    for troca in trocas:
+        troca["para"] = finais.get(troca["para"], troca["para"])
     trocas.sort(key=lambda troca: texto.find(troca["de"]))
     return {"cultura": cultura, "trocas": trocas}
 
@@ -623,16 +628,13 @@ def montar_roteiro(ref: dict, trocas: list[dict],
 
 
 def conferir_literal(ref: dict, roteiro: dict) -> None:
-    """A fala do roteiro, desfeitas as trocas, e a transcricao do viral."""
-    esperado = _normalizar_espacos(
-        " ".join(frase["texto"] for frase in frases_da_referencia(ref)))
-    falas = " ".join(str(cena.get("fala") or "")
-                     for cena in roteiro.get("cenas") or []
-                     if isinstance(cena, dict))
-    inversas = [{"de": troca.get("para"), "para": troca.get("de")}
-                for troca in roteiro.get("trocas_de_nome") or []
-                if isinstance(troca, dict)]
-    recebido = _normalizar_espacos(aplicar_trocas(falas, inversas))
+    """A fala do roteiro e a transcricao do viral com as trocas aplicadas, nada mais."""
+    esperado = _normalizar_espacos(aplicar_trocas(
+        " ".join(frase["texto"] for frase in frases_da_referencia(ref)),
+        roteiro.get("trocas_de_nome") or []))
+    recebido = _normalizar_espacos(" ".join(
+        str(cena.get("fala") or "") for cena in roteiro.get("cenas") or []
+        if isinstance(cena, dict)))
     if recebido != esperado:
         posicao = next((i for i, (a, b) in enumerate(zip(recebido, esperado, strict=False))
                         if a != b), min(len(recebido), len(esperado)))

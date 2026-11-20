@@ -590,3 +590,17 @@ def test_modelado_acima_de_3_minutos_reprova_antes_das_imagens():
     from dramamuse.contrato import EN_MODELADO
     assert EN_MODELADO.checar_duracao(170.0).ok
     assert not EN_MODELADO.checar_duracao(199.6).ok
+
+
+def test_grafia_e_troca_do_mesmo_personagem_viram_um_nome_so(monkeypatch):
+    texto = "My cousin Lalo picked me up. The next day, Lallo didn't wake up."
+    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+        '{"cultura": "mexicana", "nomes_inventados": ["Lalo"],'
+        ' "grafias": [{"errado": "Lallo", "certo": "Lalo"}]}'))
+    trocas = modelado.trocas_de_nome(texto, False, referencia_id="charro",
+                                     evidencia="LALO KEPT DRIVING Lalo")
+    novo = {troca["para"] for troca in trocas}
+    assert len(novo) == 1 and "Lalo" not in novo
+    resultado = modelado.aplicar_trocas(texto, trocas)
+    assert "Lalo" not in resultado and "Lallo" not in resultado
+    assert resultado.count(next(iter(novo))) == 2
