@@ -118,6 +118,29 @@ def test_offset_da_capa_so_vale_para_o_mesmo_video(tmp_path):
     assert capa.offset_da_capa(str(tmp_path / "nada"), "abc") is None
 
 
+def test_cartela_fica_na_area_segura_acima_da_legenda(tmp_path):
+    caminho = tmp_path / "cartela.png"
+    capa.desenhar_cartela(str(caminho), "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT")
+    with Image.open(caminho) as imagem:
+        caixa = imagem.convert("L").point(
+            lambda pixel: 255 if pixel > 200 else 0).getbbox()
+    assert caixa is not None
+    x0, y0, x1, y1 = caixa
+    assert x0 >= 0.12 * capa.CARTELA_LARGURA, caixa
+    assert x1 <= 0.88 * capa.CARTELA_LARGURA, caixa
+    assert y0 >= 0.12 * capa.CARTELA_ALTURA, caixa
+    assert y1 <= 0.45 * capa.CARTELA_ALTURA, caixa
+
+
+def test_cartela_quebra_em_no_maximo_cinco_linhas():
+    desenho = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    largura = capa.CARTELA_LARGURA * (1 - 2 * capa.CARTELA_MARGEM_X)
+    altura = capa.CARTELA_ALTURA * (capa.CARTELA_TEXTO_BASE - capa.CARTELA_TEXTO_TOPO)
+    _fonte, linhas, _tamanho = capa._layout_da_cartela(
+        desenho, "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT", largura, altura)
+    assert len(linhas) <= 5
+
+
 def test_cartela_recusa_episodio_ja_publicado(tmp_path):
     p = _episodio(tmp_path)
     (p / "publicacao.json").write_text("{}")

@@ -30,6 +30,7 @@ from .legenda import termos_de_prompt
 from .contrato import (Checagem, Contrato, eh_modelado, faixa, para_roteiro,
                        perfil, perfil_ativo)
 from .pipeline import ler_manifesto
+from .render import MOVIMENTO_ESTATICO
 
 EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
@@ -234,9 +235,13 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     pares = [(hashes.get(a, a), t.get("movimento")) for a, t in zip(arquivos, tomadas)]
     durs = [float(t.get("duracao_s") or 0) for t in tomadas]
     movs = [t.get("movimento") for t in tomadas]
+    # Cartela parada nao entra na rotacao: nem conta como movimento distinto,
+    # nem quebra a regra de nao repetir o movimento da tomada anterior.
+    movs_moveis = [m for m in movs if m != MOVIMENTO_ESTATICO]
+    pares_moveis = [par for par in pares if par[1] != MOVIMENTO_ESTATICO]
     lo, hi = contrato.tomada_s
-    seguidos = sum(1 for a, b in zip(movs, movs[1:]) if a == b)
-    movimentos_min = min(contrato.movimentos_distintos_min, len(tomadas))
+    seguidos = sum(1 for a, b in zip(movs_moveis, movs_moveis[1:]) if a == b)
+    movimentos_min = min(contrato.movimentos_distintos_min, len(movs_moveis))
     checagens = [
         faixa("tomadas", len(tomadas),
               contrato.limites_tomadas(sum(durs)) if durs and math.isfinite(sum(durs)) and sum(durs) > 0
@@ -245,17 +250,18 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
                  "imagem de cada tomada presente"),
         *([faixa("imagens_distintas", len(set(hashes.values())), contrato.imagens, casas=0)]
           if contrato.imagens is not None else []),
-        Checagem("imagem_movimento", len(set(pares)) == len(pares),
-                 f"{len(pares) - len(set(pares))} tomadas repetem imagem e movimento",
+        Checagem("imagem_movimento", len(set(pares_moveis)) == len(pares_moveis),
+                 f"{len(pares_moveis) - len(set(pares_moveis))} tomadas repetem imagem e movimento",
                  "mesma imagem so com outro movimento"),
         Checagem("tomada_duracao", bool(durs) and lo <= min(durs) and max(durs) <= hi,
                  f"{min(durs):.1f}-{max(durs):.1f}s" if durs else "sem tomadas",
                  f"{lo:g} a {hi:g}s"),
         faixa("tomada_media", sum(durs) / len(durs) if durs else 0.0,
               (0.0, contrato.tomada_media_max_s), "s"),
-        Checagem("movimentos", all(isinstance(m, str) and m.strip() for m in movs) and seguidos == 0
-                 and len(set(movs)) >= movimentos_min,
-                 f"{len(set(movs) - {None})} distintos, {seguidos} repetidos em seguida",
+        Checagem("movimentos", all(isinstance(m, str) and m.strip() for m in movs)
+                 and bool(movs_moveis) and seguidos == 0
+                 and len(set(movs_moveis)) >= movimentos_min,
+                 f"{len(set(movs_moveis))} distintos, {seguidos} repetidos em seguida",
                  f">= {movimentos_min} distintos, nunca 2x seguidas"),
     ]
     if not tomadas:

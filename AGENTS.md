@@ -162,6 +162,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Karaokê: pausa vira sílaba `\\kf` sem letra; fala não alonga no silêncio | `subs._grade_karaoke` + `tests/test_subs.py::test_karaoke_comeca_no_centesimo_da_palavra_e_nao_na_soma_da_fala` |
 | Âncora longa vira tomadas da mesma imagem (1,8–6 s), sem trocar no meio da fala | `render` (faixa de âncora) + `tests/test_render.py` (E21) |
 | Corte na mesma imagem é punch-in (zoom ≥ 15% mais fechado), nunca vai-e-volta | `render.MOVIMENTOS_CONTINUACAO` + `tests/test_corte_mesma_imagem.py` (ffmpeg real) na CI |
+| Cartela é estática, em área segura acima da legenda, curta e sem marca do viral; prompts sem celular/tela | `render.MOVIMENTO_ESTATICO`/`planejar_tomadas`, `capa.desenhar_cartela`, `modelado._texto_de_cartela`/`_descricao_da_tomada`, `verificar._checar_tomadas`/`audiovisual.medir` + `tests/test_cartela_estatica.py`/`tests/test_capa.py`/`tests/test_modelado.py`/`tests/test_audiovisual.py` na CI |
 | Câmera não treme: tranco ≤ 3 px por quadro em toda câmera × movimento, medido no vídeo renderizado (não no texto do filtro) | `tests/test_tremor_camera.py` na CI (aponta `render._filtro_tomada`) |
 | Legenda legível em fundo claro e escuro: contorno preto opaco, medido com libass num quadro creme e num escuro | `tests/test_legenda_contraste.py` na CI (aponta `subs.escrever_ass`) |
 | Virada vem do roteiro (`cena_virada`): fade, boom e drop da trilha caem nela; SFX ligados por padrao no en_folclore, whoosh so em troca de imagem | `render.calcular_eventos_sfx`/`filtro_audio` + testes de render na CI |

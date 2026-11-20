@@ -70,6 +70,10 @@ CREME = (247, 242, 232)
 PRETO = (10, 10, 12)
 VERMELHO = (205, 40, 32)
 CARTELA_LARGURA, CARTELA_ALTURA = 768, 1344
+# A legenda karaoke ocupa o meio e a base: o texto da cartela fica no terco superior.
+CARTELA_TEXTO_TOPO, CARTELA_TEXTO_BASE = 0.12, 0.45
+CARTELA_MARGEM_X = 0.12
+CARTELA_MAX_LINHAS = 5
 
 
 def _fonte(nome: str, tamanho: int) -> ImageFont.FreeTypeFont:
@@ -536,14 +540,24 @@ def _layout_da_cartela(d: ImageDraw.ImageDraw, texto: str,
     for tamanho in range(150, 27, -4):
         fonte = _fonte("BebasNeue-Regular.ttf", tamanho)
         linhas = _linhas_da_cartela(d, texto, fonte, largura)
-        if len(linhas) * tamanho * 0.92 <= altura:
+        if (len(linhas) <= CARTELA_MAX_LINHAS
+                and len(linhas) * tamanho * 0.92 <= altura
+                and all(d.textlength(linha, font=fonte) <= largura for linha in linhas)):
             return fonte, linhas, tamanho
     fonte = _fonte("BebasNeue-Regular.ttf", 28)
-    return fonte, _linhas_da_cartela(d, texto, fonte, largura), 28
+    linhas = _linhas_da_cartela(d, texto, fonte, largura)
+    if (len(linhas) <= CARTELA_MAX_LINHAS
+            and all(d.textlength(linha, font=fonte) <= largura for linha in linhas)):
+        return fonte, linhas, 28
+    raise ValueError(f"texto nao cabe na cartela: {texto!r}")
 
 
 def desenhar_cartela(saida: str, texto: str) -> str:
-    """PNG 768x1344 de cartela: texto em caixa alta, fundo quase preto, acento vermelho."""
+    """PNG 768x1344 de cartela: texto em caixa alta, fundo quase preto, acento vermelho.
+
+    O texto fica na area segura do terco superior: entre 12% e 45% da altura e com
+    margem lateral de 12%. O meio e a base ficam livres para a legenda karaoke.
+    """
     conteudo = " ".join(str(texto or "").split()).upper()
     imagem = Image.new("RGB", (CARTELA_LARGURA, CARTELA_ALTURA), PRETO)
     d = ImageDraw.Draw(imagem, "RGBA")
@@ -554,11 +568,13 @@ def desenhar_cartela(saida: str, texto: str) -> str:
                  CARTELA_LARGURA / 2 + 90, margem + 66), fill=VERMELHO)
     d.ellipse((CARTELA_LARGURA / 2 - 7, CARTELA_ALTURA - margem - 72,
                CARTELA_LARGURA / 2 + 7, CARTELA_ALTURA - margem - 58), fill=VERMELHO)
-    fonte, linhas, tamanho = _layout_da_cartela(
-        d, conteudo, CARTELA_LARGURA - 2 * margem - 70,
-        CARTELA_ALTURA - 2 * margem - 220)
+    x0 = round(CARTELA_LARGURA * CARTELA_MARGEM_X)
+    x1 = round(CARTELA_LARGURA * (1 - CARTELA_MARGEM_X))
+    topo = round(CARTELA_ALTURA * CARTELA_TEXTO_TOPO)
+    base = round(CARTELA_ALTURA * CARTELA_TEXTO_BASE)
+    fonte, linhas, tamanho = _layout_da_cartela(d, conteudo, x1 - x0, base - topo)
     passo = tamanho * 0.92
-    y = (CARTELA_ALTURA - passo * len(linhas)) / 2
+    y = topo + (base - topo - passo * len(linhas)) / 2
     for linha in linhas:
         largura = d.textlength(linha, font=fonte)
         x = (CARTELA_LARGURA - largura) / 2
