@@ -119,7 +119,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Jev só grava o recibo em roteiro.json; post.md preserva direitos e metadados | Dono único pipeline.escrever_post + tests/test_post_preservado.py e test_post_tem_um_dono_para_preservar_creditos; regra detecta a gravação histórica de _registrar_jev |
 | pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
-| Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline + `tests/test_credito_trilha.py` na CI |
+| Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline, que também recusa faixa ausente/ilegível; `render._exigir_bgm` recusa a faixa apagada depois da escolha + `tests/test_credito_trilha.py`/`tests/test_render.py` na CI |
 | Sem trilha não há geração: recusa antes de TTS/imagem (o `--verificar` reprova episódio sem trilha) | `pipeline._escolher_trilha` levanta `Permanente` + `tests/test_credito_trilha.py` na CI |
 | Reserva Runware não dispara fallback; retomada preserva imagens pagas e custo/teto | `minimax.RunwareOcupada` (3 tentativas, 5s/15s) + recibos SHA-256 e custo em `recuperacao.json`; `tests/test_runware_imagem.py`, `tests/test_recuperacao.py`, `tests/test_avulso_pipeline.py` |
 | Retomada/reuso na forma real do artefato (12) | `tests/test_recuperacao.py` (retomada EN com recibo real) na CI |
@@ -127,7 +127,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Roteirista padrão Hydrogen high com GEMINI_API_KEY; fallback GPT-6.2-Sol medium pelo Codex OAuth do Hermes, sem renovar o token; preservar contexto de correção | `llm.CADEIA_ASSINATURAS` + transporte nativo/SSE; `tests/test_hydrogen_primary.py` e `tests/test_codex_fallback.py` testam prioridade, preflight, JSON, contexto, quota, token expirado e 401 sem rede |
 | História EN é avaliada por qualidade; palavras e duração são informativas (13) | `contrato`, `temas.julgar_roteiro` e `tests/test_qualidade_brief9.py` |
 | Roteiro modelado (modo=modelado): N imagens por cena, tomadas seguem as âncoras (1–6 s), abertura e Jev não travam, crianças permitidas | `contrato.EN_MODELADO`/`contrato.para_roteiro`, `pipeline._validar_modelado`, `render._partes_modelado`, `abertura` e `temas.recibo_jev_vinculado` + `tests/test_modelado_estrutura.py` na CI |
-| Roteiro modelado: fala = transcrição do viral, só nomes inventados trocados (`conferir_literal`), referência nunca reusada | `modelado.escolher_referencia`/`trocas_de_nome`/`conferir_literal` + `tests/test_modelado.py` |
+| Roteiro modelado: fala = transcrição do viral, só nomes inventados trocados (`conferir_literal`), referência nunca reusada | `modelado.escolher_referencia`/`trocas_de_nome`/`conferir_literal`; `pipeline.ler_avulso` exige referência com id e confere a transcrição na fronteira + `tests/test_modelado.py`/`tests/test_cli_entradas.py` na CI |
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |

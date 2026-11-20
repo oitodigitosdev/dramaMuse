@@ -152,7 +152,8 @@ def _modelar(args) -> None:
         print("SEM_REFERENCIA: gerando avulso inventado")
         tema = args.tema or avulsos.tema_do_dia()
         rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
-                   dry_run=args.dry_run, teto_usd=args.teto_usd)
+                   dry_run=args.dry_run, reaproveitar=args.reaproveitar,
+                   teto_usd=args.teto_usd)
         return
     tema = args.tema or str(ref.get("id") or "")
     texto = modelado.texto_da_referencia(ref)
@@ -170,7 +171,8 @@ def _modelar(args) -> None:
     for troca in trocas:
         print(f"nome trocado: {troca['de']} -> {troca['para']}")
     rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
-               dry_run=args.dry_run, roteiro_avulso=roteiro, teto_usd=args.teto_usd)
+               dry_run=args.dry_run, reaproveitar=args.reaproveitar,
+               roteiro_avulso=roteiro, teto_usd=args.teto_usd)
 
 
 def _coletar_virais(args) -> None:
@@ -378,16 +380,18 @@ def main() -> None:
             elif args.tema:
                 from .pipeline import rodar_tema
                 rodar_tema(args.tema, args.out, voz=args.voz, bgm=args.musica,
-                           dry_run=args.dry_run, teto_usd=args.teto_usd)
+                           dry_run=args.dry_run, reaproveitar=args.reaproveitar,
+                           teto_usd=args.teto_usd)
             elif args.avulso:
                 from .pipeline import ler_avulso, rodar_tema
                 roteiro = ler_avulso(args.avulso)
                 rodar_tema(roteiro["id"], args.out, voz=args.voz, bgm=args.musica,
-                           dry_run=args.dry_run, roteiro_avulso=roteiro, teto_usd=args.teto_usd)
+                           dry_run=args.dry_run, reaproveitar=args.reaproveitar,
+                           roteiro_avulso=roteiro, teto_usd=args.teto_usd)
             else:
                 rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
                            dry_run=args.dry_run, limite=args.limite,
-                           reaproveitar=args.reaproveitar)
+                           reaproveitar=args.reaproveitar, teto_usd=args.teto_usd)
         except Recusa as e:
             # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
             # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.

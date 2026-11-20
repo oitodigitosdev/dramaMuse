@@ -96,6 +96,40 @@ def test_sem_trilha_recusa_antes_de_tts_e_imagem(monkeypatch, tmp_path):
     assert not (tmp_path / "o-quarto-7-estava-ocupado" / "short.mp4").exists()
 
 
+def test_credito_para_uso_recusa_faixa_ausente(tmp_path):
+    """Sidecar valido nao basta: o arquivo da trilha precisa existir e ser legivel."""
+    faixa = tmp_path / "trilha-sumida.mp3"
+    (tmp_path / "trilha-sumida.credito.txt").write_text(
+        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="trilha trilha-sumida.mp3: arquivo ausente"):
+        musica.credito_para_uso(str(faixa))
+
+
+def test_mp3_ausente_com_sidecar_valido_recusa_antes_do_tts(monkeypatch, tmp_path):
+    """Regressao (2026-11-20): a mistura caia no ramo sem trilha, sem avisar."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    faixa = tmp_path / "trilha-sumida.mp3"
+    (tmp_path / "trilha-sumida.credito.txt").write_text(
+        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+    monkeypatch.setattr(tts, "sintetizar_cenas",
+                        lambda *a, **k: pytest.fail("nao deve gastar com TTS"))
+    roteiro = {
+        "titulo": "The mile",
+        "metadados": {"titulo_post": "The mile", "descricao": "d",
+                      "hashtags": ["#horror"], "comentario_fixado": "?"},
+        "cenas": [{"fala": "A door opened in the hallway.",
+                   "imagens": [{"descricao": "a door"}, {"descricao": "a room"}]}
+                  for _ in range(6)],
+    }
+
+    with pytest.raises(RuntimeError, match="trilha trilha-sumida.mp3: arquivo ausente"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(tmp_path / "out"),
+                            bgm=str(faixa), dry_run=True, roteiro_avulso=roteiro)
+
+    assert not (tmp_path / "out" / "o-quarto-7-estava-ocupado" / "short.mp4").exists()
+
+
 def test_biblioteca_do_repo_tem_credito_completo():
     """Toda faixa versionada em musica/ tem sidecar com autor, fonte e licenca."""
     raiz = os.path.join(os.path.dirname(__file__), os.pardir, "musica")
