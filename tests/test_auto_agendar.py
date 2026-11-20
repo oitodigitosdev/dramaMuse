@@ -511,6 +511,10 @@ def _wrapper(tmp_path, temporada: Path):
         "    Path(os.environ['AGENDA_MARCA']).write_text(json.dumps(argv))\n"
         "    print(os.environ.get('AGENDA_SAIDA', 'AGENDADO s01e21 2026-10-25T21:00:00-03:00'))\n"
         "    sys.exit(int(os.environ.get('AGENDA_RC', '0')))\n"
+        "if argv[:1] == ['-c']:\n"
+        "    sys.argv = argv[:1] + argv[2:]\n"
+        "    exec(compile(argv[1], '<aviso-wrapper>', 'exec'))\n"
+        "    sys.exit(0)\n"
         "if argv[:1] == ['-']:\n"
         "    sys.argv = ['-'] + argv[1:]\n"
         "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
@@ -569,12 +573,15 @@ def temporada_proxima(tmp_path):
     return pasta
 
 
-def test_job_reprovado_nao_agenda(tmp_path, temporada_proxima):
+def test_job_reprovado_nao_agenda_e_avisa(tmp_path, temporada_proxima):
     rodar, dados, cli, agenda, _, log = _wrapper(tmp_path, temporada_proxima)
     resultado = rodar(VERIFICAR_RC="3")
     assert resultado.returncode == 3, resultado.stderr
+    assert "FALHA: --verificar reprovou" in resultado.stdout
     assert not agenda.exists()
-    assert not log.exists()
+    avisos = log.read_text(encoding="utf-8")
+    assert "dramamuse-avisos" in avisos
+    assert "avulso-" in avisos and "nada agendado" in avisos
 
 
 def test_job_aprovado_agenda_o_episodio_do_turno(tmp_path, temporada_proxima):
