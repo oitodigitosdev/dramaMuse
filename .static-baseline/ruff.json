@@ -6,7 +6,6 @@
   "src/dramamuse/host_s3.py:F401:`botocore.auth.SigV4Auth` imported but unused; consider using `importlib.util.find_spec` to test for availability": 1,
   "src/dramamuse/llm_prompt.py:B905:`zip()` without an explicit `strict=` parameter": 1,
   "src/dramamuse/pipeline.py:B905:`zip()` without an explicit `strict=` parameter": 1,
-  "src/dramamuse/pipeline.py:F841:Local variable `anterior` is assigned to but never used": 1,
   "src/dramamuse/render.py:B905:`zip()` without an explicit `strict=` parameter": 1,
   "src/dramamuse/tts.py:F401:`.custo.contagens` imported but unused": 1,
   "src/dramamuse/verificar.py:B905:`zip()` without an explicit `strict=` parameter": 4,
@@ -16,15 +15,12 @@
   "tests/test_canal_en.py:B905:`zip()` without an explicit `strict=` parameter": 1,
   "tests/test_canal_en.py:F841:Local variable `eventos` is assigned to but never used": 1,
   "tests/test_capa.py:B905:`zip()` without an explicit `strict=` parameter": 1,
-  "tests/test_capa.py:F401:`hashlib` imported but unused": 1,
   "tests/test_historical_observation.py:F401:`test_journal_r4.ready` imported but unused": 1,
   "tests/test_historical_observation.py:F811:Redefinition of unused `ready` from line 7: `ready` redefined here": 8,
   "tests/test_host_s3.py:F401:`pathlib.Path` imported but unused": 1,
   "tests/test_jev_roteiro.py:F401:`dramamuse.temas` imported but unused": 1,
   "tests/test_jev_roteiro.py:F841:Local variable `pasta` is assigned to but never used": 1,
   "tests/test_journal_publicacao_contrato.py:F401:`hashlib` imported but unused": 1,
-  "tests/test_publication_expectations.py:F401:`test_journal_r4.ready` imported but unused": 1,
-  "tests/test_publication_expectations.py:F811:Redefinition of unused `ready` from line 4: `ready` redefined here": 8,
   "tests/test_publication_writer_guards.py:F401:`test_journal_r4.ready` imported but unused": 1,
   "tests/test_publication_writer_guards.py:F811:Redefinition of unused `ready` from line 7: `ready` redefined here": 3,
   "tests/test_r5_adapter_boundaries.py:F401:`unittest.mock.patch` imported but unused": 1,
@@ -32,6 +28,5 @@
   "tests/test_r5_limites.py:F401:`dramamuse.tts_gemini` imported but unused": 1,
   "tests/test_roteiro_aprovado.py:F811:Redefinition of unused `pytest` from line 7: `pytest` redefined here": 1,
   "tests/test_subs.py:B905:`zip()` without an explicit `strict=` parameter": 1,
-  "tests/test_subs_layout.py:B905:`zip()` without an explicit `strict=` parameter": 2,
-  "tests/test_tts.py:B905:`zip()` without an explicit `strict=` parameter": 1
+  "tests/test_subs_layout.py:B905:`zip()` without an explicit `strict=` parameter": 2
 }

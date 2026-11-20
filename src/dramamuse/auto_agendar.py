@@ -245,7 +245,7 @@ def _quando_agendar(pasta: str, *, out: str, agora: datetime | None) -> str:
     if publicar.estado_publicacao(pasta) == "preparado":
         congelado = _schedule_congelado(pasta)
         quando = _horario_de(congelado) if congelado else None
-        if (quando is not None and quando - agora >= publicar.MARGEM_PADRAO
+        if (congelado and quando is not None and quando - agora >= publicar.MARGEM_PADRAO
                 and quando not in ocupados):
             return congelado
     return proximo_horario(out=out, agora=agora, ocupados=ocupados)

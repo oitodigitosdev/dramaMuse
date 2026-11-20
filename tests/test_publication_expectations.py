@@ -1,7 +1,10 @@
 import pytest
+import test_journal_r4
 
 from dramamuse import publicar
-from test_journal_r4 import ready, journal
+
+ready = test_journal_r4.ready  # fixture compartilhada (pytest acha pelo nome no módulo)
+journal = test_journal_r4.journal
 
 SCHEDULE = '2026-10-10T18:00:00-03:00'
 WRONG = '2026-10-11T18:00:00-03:00'
@@ -152,7 +155,7 @@ def test_prepared_journal_replaces_intention_keeping_hosted_media(ready, monkeyp
     assert result[0]['estado_editorial'] == 'agendado'
 
 
-def test_create_error_keeps_buffer_reason(ready, monkeypatch):  # noqa: F811 -- fixture importada de test_journal_r4
+def test_create_error_keeps_buffer_reason(ready, monkeypatch):
     """Resultado incerto continua bloqueando retry, mas o motivo do Buffer aparece."""
     def recusa(*a):
         raise RuntimeError('Buffer: dueAt must be in the future')

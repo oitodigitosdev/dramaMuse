@@ -315,7 +315,7 @@ def test_dois_agendadores_nao_escolhem_o_mesmo_horario(tmp_path, buffer):
             erros.append(exc)
 
     threads = [threading.Thread(target=agendar, args=(nome, pasta))
-               for nome, pasta in zip("ab", pastas)]
+               for nome, pasta in zip("ab", pastas, strict=True)]
     for thread in threads:
         thread.start()
     for thread in threads:
