@@ -8,14 +8,31 @@ from urllib.parse import quote, quote_plus
 import requests
 
 
+def _regra_do_nome(nome: str) -> tuple[bool, bool]:
+    """Classifica a variavel: (regra antiga, regra nova). As antigas nao filtram valor."""
+    antiga = nome.endswith(("_API_KEY", "_TOKEN", "_SECRET")) or nome.startswith(("BUFFER_", "CLOUDINARY_"))
+    elevado = nome.upper()
+    nova = (elevado.endswith(("_KEY", "_KEY_ID", "_WEBHOOK", "_PASSWORD"))
+            or "SECRET" in elevado or "TOKEN" in elevado)
+    return antiga, nova
+
+
+def _valor_da_regra_nova(valor: str) -> bool:
+    """Regra nova ignora valor curto, puramente numerico ou booleano."""
+    limpo = valor.strip().lower()
+    return len(limpo) >= 8 and not limpo.isdigit() and limpo not in {"true", "false"}
+
+
 def redigir(texto: str) -> str:
     """Oculta credenciais do ambiente e formatos conhecidos em mensagens de erro."""
     valores = set()
     for nome, valor in os.environ.items():
-        if nome.endswith(("_API_KEY", "_TOKEN", "_SECRET")) or nome.startswith(("BUFFER_", "CLOUDINARY_")):
-            for segredo in (valor, sem_bearer(valor)):
-                if segredo:
-                    valores.update((segredo, quote(segredo, safe=""), quote_plus(segredo)))
+        antiga, nova = _regra_do_nome(nome)
+        if not (antiga or nova) or (nova and not antiga and not _valor_da_regra_nova(valor)):
+            continue
+        for segredo in (valor, sem_bearer(valor)):
+            if segredo:
+                valores.update((segredo, quote(segredo, safe=""), quote_plus(segredo)))
     if valores:
         padrao = "|".join(re.escape(v) for v in sorted(valores, key=len, reverse=True))
         texto = re.sub(padrao, "***", texto)
