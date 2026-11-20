@@ -37,6 +37,10 @@ HORARIO_PADRAO = (18, 0)
 MARGEM_PADRAO = timedelta(minutes=30)  # o Buffer precisa baixar o video antes do horario
 
 
+class BufferRecusou(RuntimeError):
+    """O Buffer recusou o createPost (MutationError): nenhum post foi criado."""
+
+
 def proximo_horario_padrao(agora: datetime | None = None) -> str:
     """Proximo 18:00 de Sao Paulo com pelo menos 30 min de folga (hoje ou amanha), em ISO 8601."""
     agora = (agora or datetime.now(FUSO_PADRAO)).astimezone(FUSO_PADRAO)
@@ -204,7 +208,7 @@ mutation CriarPost($input: CreatePostInput!) {
 def criar_post(token: str, entrada: dict) -> dict:
     dados = _graphql(token, MUTACAO_CRIAR_POST, {"input": entrada})["createPost"]
     if "message" in dados:
-        raise RuntimeError(redigir(f"Buffer: {dados['message']}"))
+        raise BufferRecusou(redigir(f"Buffer: {dados['message']}"))
     if "post" not in dados:
         raise RuntimeError(redigir(f"Buffer: resposta inesperada: {dados}"))
     return dados["post"]
@@ -351,7 +355,7 @@ def _historical_observation_token(proof):
     return token
 
 
-def _observed_intention(post, channel, wire, conclusive=False):
+def _observed_intention(post, channel, wire):
     result = _post_result(post, channel)
     status = post.get("status")
     if status == "draft":
@@ -360,10 +364,37 @@ def _observed_intention(post, channel, wire, conclusive=False):
         matches = not wire.get("saveToDraft") and (
             not wire.get("dueAt") or _same_schedule(post.get("dueAt"), wire["dueAt"]))
     else:
-        matches = not conclusive
+        matches = False
     if not matches:
         raise RuntimeError("observacao remota diverge da intencao congelada")
     return result
+
+
+def _montar_intencao(pasta, bundle, receipt, servicos, ids, token, agendar, rascunho):
+    from . import artifacts
+    schedule = agendar or (None if rascunho else proximo_horario_padrao())
+    _valid_schedule(schedule)
+    with open(bundle / "roteiro.json", encoding="utf-8") as f:
+        meta = dict(json.load(f).get("metadados", {}))
+    meta["credito"] = credito_do_episodio(str(bundle))
+    title, description, tags = meta.get("titulo_post"), meta.get("descricao"), meta.get("hashtags", [])
+    if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 100 or
+            not isinstance(description, str) or not description.strip() or
+            not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags)):
+        raise RuntimeError("invalid approved publication metadata")
+    from .capa import offset_da_capa
+    offset = offset_da_capa(str(bundle), receipt["short_sha256"])
+    templates = {service: montar_input(service, ids[service], meta, "verified-media",
+                  agendar=schedule, rascunho=rascunho, thumbnail_ms=offset) for service in servicos}
+    canais = canais_do_perfil(token, servicos)
+    orgs = {canais[s]["organizationId"] for s in servicos}
+    if len(orgs) != 1 or any(canais[s]["id"] != ids[s] for s in servicos):
+        raise RuntimeError("resolved destination differs from prepared intention")
+    return {"organization": orgs.pop(), "bundle_id": receipt["bundle_id"],
+            "short_sha256": receipt["short_sha256"], "perfil": receipt["perfil"],
+            "receipt_sha256": artifacts.sha(os.path.join(pasta, "verificacao.json")),
+            "destinations": ids, "schedule": schedule, "draft": rascunho,
+            "templates": templates}
 
 
 def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None = None,
@@ -383,36 +414,27 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
         token, ids = _validate_active_binding(pasta, journal, servicos, receipt)
         if journal.data:
             intention = journal.operation["intencao"]
-            if intention["draft"] != rascunho or (agendar and not _same_schedule(intention["schedule"], agendar)):
+            preparado = journal.data.get("resumo") == "preparado"
+            muda_horario = bool(agendar and not _same_schedule(intention["schedule"], agendar))
+            if preparado and muda_horario:
+                # Nada saiu: a intencao congelada pode ser trocada sem editar post remoto.
+                hosted = journal.operation.get("hosted")
+                intention = _montar_intencao(pasta, bundle, receipt, servicos, ids, token,
+                                             agendar, rascunho)
+                journal.prepare(intention)
+                if hosted and hosted.get("video_sha256") == receipt["short_sha256"]:
+                    journal.operation["hosted"] = hosted
+                    journal.operation["hosted_sha256"] = artifacts.digest(hosted)
+                    journal.save()
+            elif intention["draft"] != rascunho or muda_horario:
                 if intention["draft"] and not rascunho and agendar:
                     return _agendar_rascunho_locked(pasta, journal, servicos, agendar)
                 raise RuntimeError("intencao mudou; horario explicito necessario para editar rascunho")
             if any(journal.operation["destinos"][s]["estado"]["tipo"] == "incerto" for s in servicos):
                 raise RuntimeError("publicacao incerto exige reconciliacao causal; retry bloqueado")
         else:
-            schedule = agendar or (None if rascunho else proximo_horario_padrao())
-            _valid_schedule(schedule)
-            with open(bundle / "roteiro.json", encoding="utf-8") as f:
-                meta = dict(json.load(f).get("metadados", {}))
-            meta["credito"] = credito_do_episodio(str(bundle))
-            title, description, tags = meta.get("titulo_post"), meta.get("descricao"), meta.get("hashtags", [])
-            if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 100 or
-                    not isinstance(description, str) or not description.strip() or
-                    not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags)):
-                raise RuntimeError("invalid approved publication metadata")
-            from .capa import offset_da_capa
-            offset = offset_da_capa(str(bundle), receipt["short_sha256"])
-            templates = {service: montar_input(service, ids[service], meta, "verified-media",
-                          agendar=schedule, rascunho=rascunho, thumbnail_ms=offset) for service in servicos}
-            canais = canais_do_perfil(token, servicos)
-            orgs = {canais[s]["organizationId"] for s in servicos}
-            if len(orgs) != 1 or any(canais[s]["id"] != ids[s] for s in servicos):
-                raise RuntimeError("resolved destination differs from prepared intention")
-            intention = {"organization": orgs.pop(), "bundle_id": receipt["bundle_id"],
-                         "short_sha256": receipt["short_sha256"], "perfil": receipt["perfil"],
-                         "receipt_sha256": artifacts.sha(os.path.join(pasta, "verificacao.json")),
-                         "destinations": ids, "schedule": schedule, "draft": rascunho,
-                         "templates": templates}
+            intention = _montar_intencao(pasta, bundle, receipt, servicos, ids, token,
+                                         agendar, rascunho)
             journal.prepare(intention)
         pending = [s for s in servicos if journal.operation["destinos"][s]["estado"]["tipo"] != "confirmado"]
         if pending:
@@ -432,6 +454,11 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
                 try:
                     response = criar_post(token, wire)
                     post = _observed_intention(response, ids[service], wire)
+                except BufferRecusou as erro:
+                    motivo = redigir(str(erro))[:300]
+                    journal.refused(service, motivo)
+                    raise RuntimeError(f"publicacao incompleta: Buffer recusou ({motivo}); "
+                                       "retomada permitida") from None
                 except Exception as erro:
                     identity = response.get("id") if isinstance(response, dict) else None
                     motivo = redigir(str(erro))[:300]
@@ -484,7 +511,7 @@ def reconciliar_publicacao(pasta, servico, evidencia=None):
                     observed.get("channelService") != proof.service or observed.get("text") != proof.text or
                     observed.get("assets") != [{"source": proof.media_url, "type": "video"}]):
                 raise RuntimeError("observacao nao corresponde ao destino causal")
-            result = _observed_intention(observed, proof.channel, proof.wire, conclusive=True)
+            result = _observed_intention(observed, proof.channel, proof.wire)
         except Exception:
             journal.uncertain(servico, "consulta remota sem conclusao")
             raise RuntimeError("incerto: observacao remota nao conclusiva; ID preservado") from None
@@ -543,7 +570,7 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
             response = editar_post(token, wire)
             if response.get("id") != post_id:
                 raise RuntimeError("edit response did not confirm exact scheduled ID")
-            result = _observed_intention(response, dest["canal"], wire, conclusive=True)
+            result = _observed_intention(response, dest["canal"], wire)
         except Exception:
             journal.uncertain(service, "edicao de agendamento sem conclusao")
             raise RuntimeError("publicacao incompleta: edicao incerto; ID preservado") from None

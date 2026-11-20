@@ -28,7 +28,8 @@ def journal(path):
 
 def test_confirmed_retry_returns_same_id_without_new_create(ready, monkeypatch):
     accepted = []
-    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: accepted.append(wire) or {'id': 'original-id'})
+    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: accepted.append(wire) or {
+        'id': 'original-id', 'status': 'draft'})
     first = publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
     second = publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
     assert first == second
@@ -56,7 +57,7 @@ def test_partial_subset_does_not_erase_other_destination(ready, monkeypatch):
         accepted.append(wire['channelId'])
         if wire['channelId'] == 'instagram-id':
             raise TimeoutError('ambiguous')
-        return {'id': 'youtube-post'}
+        return {'id': 'youtube-post', 'status': 'draft'}
     monkeypatch.setattr(publicar, 'criar_post', create)
     with pytest.raises(RuntimeError):
         publicar.publicar_episodio(ready, ['youtube', 'instagram', 'tiktok'], rascunho=True)
@@ -147,8 +148,11 @@ def test_reconcile_requires_exact_causal_receipt(ready, monkeypatch):
 
 def test_confirmed_status_not_inferred_from_dueat(ready, monkeypatch):
     monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: {'id': 'known', 'dueAt': '2000-01-01T00:00:00Z'})
-    publicar.publicar_episodio(ready, ['youtube'], agendar='2000-01-01T00:00:00Z')
-    assert journal(ready)['resumo'] == 'aceito'
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar='2000-01-01T00:00:00Z')
+    destino = journal(ready)['operacoes'][0]['destinos']['youtube']
+    assert destino['estado']['tipo'] == 'incerto'
+    assert destino['estado']['post_id'] == 'known'
 
 
 def test_same_episode_concurrent_public_calls_create_once(ready, monkeypatch, tmp_path):
@@ -188,7 +192,8 @@ def test_response_saved_failure_blocks_second_create(ready, monkeypatch):
             raise OSError('disk failed after remote accept')
         return original(path, value)
     monkeypatch.setattr(artifacts, 'atomic_json', fail_confirmed)
-    monkeypatch.setattr(publicar, 'criar_post', lambda *a: accepted.append('one') or {'id': 'one'})
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: accepted.append('one') or {
+        'id': 'one', 'status': 'draft'})
     with pytest.raises(OSError):
         publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
     monkeypatch.setattr(artifacts, 'atomic_json', original)
@@ -199,7 +204,7 @@ def test_response_saved_failure_blocks_second_create(ready, monkeypatch):
 
 @pytest.mark.parametrize('name', ['short.mp4', 'roteiro.json'])
 def test_altered_publication_artifact_refuses_without_network(ready, monkeypatch, name):
-    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'one'})
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'one', 'status': 'draft'})
     publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
     old = journal(ready)
     (Path(ready) / name).write_bytes(b'corrupted or changed')
@@ -274,15 +279,15 @@ def test_provider_query_and_edit_wire_matches_documented_schema(monkeypatch):
 
 
 
-def test_unobserved_scheduled_or_sent_response_remains_accepted(ready, monkeypatch):
+def test_unobserved_scheduled_or_sent_response_is_uncertain_not_accepted(ready, monkeypatch):
     monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'known', 'status': 'error'})
-    publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
-    assert journal(ready)['resumo'] == 'aceito'
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    assert journal(ready)['resumo'] == 'incerto'
     monkeypatch.setattr(publicar, 'consultar_post', lambda *a: {
         'id': 'known', 'channelId': 'youtube-id', 'channelService': 'youtube', 'status': 'error'})
     with pytest.raises(RuntimeError, match='incerto'):
         publicar.reconciliar_publicacao(ready, 'youtube')
-    assert journal(ready)['posts']['youtube']['id'] == 'known'
     assert journal(ready)['operacoes'][0]['destinos']['youtube']['estado']['post_id'] == 'known'
 
 

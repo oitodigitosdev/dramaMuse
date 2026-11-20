@@ -1,7 +1,10 @@
 import pytest
+import test_journal_r4
 
 from dramamuse import publicar
-from test_journal_r4 import ready, journal
+
+ready = test_journal_r4.ready  # fixture compartilhada (pytest acha pelo nome no módulo)
+journal = test_journal_r4.journal
 
 SCHEDULE = '2026-10-10T18:00:00-03:00'
 WRONG = '2026-10-11T18:00:00-03:00'
@@ -46,12 +49,24 @@ def test_create_accepts_exact_instant(ready, monkeypatch, time):
     assert journal(ready)['resumo'] == 'agendado'
 
 
-@pytest.mark.parametrize('status', [None, 'sending'])
-def test_unconclusive_create_never_claims_publication(ready, monkeypatch, status):
-    monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'post', 'status': status, 'dueAt': SCHEDULE})
-    result = publicar.publicar_episodio(ready, ['youtube'], agendar=SCHEDULE)
-    assert result[0]['estado_editorial'] == 'aceito'
-    assert journal(ready)['resumo'] == 'aceito'
+@pytest.mark.parametrize('resposta', [
+    {'id': 'post', 'status': 'error'},
+    {'id': 'post', 'status': 'desconhecido'},
+    {'id': 'post', 'status': 'scheduled', 'dueAt': WRONG},
+    {'id': 'post', 'status': None, 'dueAt': SCHEDULE},
+    {'id': 'post', 'status': 'sending', 'dueAt': SCHEDULE},
+])
+def test_create_without_conclusive_observation_is_uncertain(ready, monkeypatch, resposta):
+    creates = []
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: creates.append(a) or dict(resposta))
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=SCHEDULE)
+    state = journal(ready)['operacoes'][0]['destinos']['youtube']['estado']
+    assert state['tipo'] == 'incerto'
+    assert state['post_id'] == 'post'
+    with pytest.raises(RuntimeError, match='incerto'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=SCHEDULE)
+    assert len(creates) == 1
 
 
 @pytest.mark.parametrize('time,status,success', [(WRONG, 'scheduled', False), (SCHEDULE, 'draft', False),
@@ -112,7 +127,35 @@ def test_divergent_create_reconciles_only_exact_frozen_creation(ready, monkeypat
     assert len(journal(ready)['operacoes'][0]['destinos']['youtube']['tentativas']) == 1
 
 
-def test_create_error_keeps_buffer_reason(ready, monkeypatch):  # noqa: F811 -- fixture importada de test_journal_r4
+def test_prepared_journal_replaces_intention_keeping_hosted_media(ready, monkeypatch):
+    uploads = []
+    monkeypatch.setattr(publicar, '_host_verified', lambda path, sha: (
+        uploads.append(sha),
+        publicar.HostedMedia(sha, 'immutable-version', 'https://offline.invalid/video.mp4'))[1])
+    monkeypatch.setattr(publicar, 'criar_post', lambda *a: (_ for _ in ()).throw(
+        publicar.BufferRecusou('Buffer: recusou sem criar post')))
+
+    with pytest.raises(RuntimeError, match='Buffer recusou'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar=SCHEDULE)
+    assert journal(ready)['resumo'] == 'preparado'
+    assert len(uploads) == 1
+
+    novo = '2026-10-11T18:00:00-03:00'
+    criados = []
+    monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: criados.append(wire) or {
+        'id': 'post', 'status': 'scheduled', 'dueAt': wire['dueAt']})
+
+    result = publicar.publicar_episodio(ready, ['youtube'], agendar=novo)
+
+    op = journal(ready)['operacoes'][0]
+    assert op['intencao']['schedule'] == novo
+    assert criados[0]['dueAt'] == novo
+    assert len(uploads) == 1
+    assert op['hosted']['url'] == 'https://offline.invalid/video.mp4'
+    assert result[0]['estado_editorial'] == 'agendado'
+
+
+def test_create_error_keeps_buffer_reason(ready, monkeypatch):
     """Resultado incerto continua bloqueando retry, mas o motivo do Buffer aparece."""
     def recusa(*a):
         raise RuntimeError('Buffer: dueAt must be in the future')
