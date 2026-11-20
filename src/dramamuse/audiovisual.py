@@ -19,19 +19,27 @@ from .render import MOVIMENTO_ESTATICO
 
 MOTIVO_OCR_REMOVIDO = "OCR removido por decisão do usuário"
 CAMPOS_OCR_REMOVIDOS = frozenset({"texto_obrigatorio", "altura_glifo_min_relativa"})
+# Medido com o render real (ffmpeg/libx264, 1080x1920): cartela parada fica em
+# 0,000-0,004 de mudanca media (inclusive com o fade de 0,18 s da virada numa
+# tomada de 1 s), enquanto o menor movimento real (hold_drift) fica em ~2,1.
+# 0,25 tem folga de mais de 50x para o ruido do codigo e ~8x para o movimento.
+MUDANCA_PIXEL_ESTATICO_MAX = 0.25
 
 
 @dataclass(frozen=True)
 class PoliticaAV:
-    versao: str = "av-sem-ocr-v1"
+    versao: str = "av-sem-ocr-v2"
     movimento_obrigatorio: bool = False
     alinhamento_obrigatorio: bool = False
     semantica_obrigatoria: bool = False
     revisao_integral_obrigatoria: bool = False
     mudanca_pixel_min: float = 1.0
+    mudanca_pixel_estatico_max: float = MUDANCA_PIXEL_ESTATICO_MAX
 
     def __post_init__(self):
         if not 0 < self.mudanca_pixel_min < 255:
+            raise ValueError("limites de observacao invalidos")
+        if not 0 <= self.mudanca_pixel_estatico_max < 255:
             raise ValueError("limites de observacao invalidos")
 
 
@@ -78,7 +86,9 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
     """Mede movimento no MP4. Nao le o texto dos `eventos`.
 
     Tomada `estatico` (cartela) fica parada por desenho e nao entra na exigencia
-    de mudanca de pixels; as demais continuam medidas uma a uma.
+    de mudanca de pixels; as demais continuam medidas uma a uma. A estatica nao
+    fica sem medida: `cartela_parada_no_mp4` reprova se os pixels se mexerem
+    acima do teto da politica (regressao que volta a aplicar camera/zoompan).
     """
     del eventos
     mp4 = os.path.join(pasta, "short.mp4")
@@ -92,6 +102,9 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                              "nao mede palavras faladas nem alinhamento audio-legenda"]}
     inicio = 0.0
     tomadas = manifesto.get("tomadas") or []
+    estaticas_declaradas = sum(
+        1 for t in tomadas if isinstance(t, dict)
+        and t.get("movimento") == MOVIMENTO_ESTATICO)
     erros_mov = []
     for tomada in tomadas:
         try:
@@ -107,10 +120,13 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                                             int(w * .9), int(h * .55))).resize((160, 96)))
             mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
                         for a, b in zip(quadros, quadros[1:])]
+            estatico = tomada.get("movimento") == MOVIMENTO_ESTATICO
             amostras_movimento.append({"inicio_s": inicio,
                 "tempos_s": tempos, "mudanca_pixel_media": mudancas,
-                "estatico": tomada.get("movimento") == MOVIMENTO_ESTATICO,
-                "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas)})
+                "estatico": estatico,
+                "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas),
+                "parada_observada": (all(m <= politica.mudanca_pixel_estatico_max
+                                         for m in mudancas) if estatico else None)})
             inicio += duracao
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
             erros_mov.append(type(erro).__name__)
@@ -128,6 +144,29 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
             f"{movem}/{len(moveis)} tomadas moveis com mudanca de pixels >= "
             f"{politica.mudanca_pixel_min:g}",
             "mudanca medida em ambas as comparacoes interiores", obrigatoria=politica.movimento_obrigatorio))
+    # A marca `estatico` nao basta: a cartela tem de ficar parada nos pixels.
+    estaticas = [m for m in medidas if m["estatico"]]
+    esperado_parada = (f"mudanca de pixels <= {politica.mudanca_pixel_estatico_max:g} "
+                       "em toda tomada estatica")
+    if not estaticas_declaradas:
+        checagens.append(Checagem("cartela_parada_no_mp4", True, "sem tomada estatica",
+                                  esperado_parada, estado="NOT_MEASURED",
+                                  obrigatoria=False))
+    elif (erros_mov or len(estaticas) != estaticas_declaradas):
+        # Sem a amostra (ou com a linha do tempo interrompida por um erro) nao
+        # se afirma que a cartela ficou parada.
+        checagens.append(Checagem("cartela_parada_no_mp4", False,
+            f"{len(estaticas)}/{estaticas_declaradas} tomadas estaticas medidas; erros="
+            + (",".join(erros_mov) or "sem amostra"),
+            esperado_parada, estado="NOT_MEASURED",
+            obrigatoria=politica.movimento_obrigatorio))
+    else:
+        paradas = sum(m["parada_observada"] for m in estaticas)
+        pior = max(max(m["mudanca_pixel_media"]) for m in estaticas)
+        checagens.append(Checagem("cartela_parada_no_mp4", paradas == len(estaticas),
+            f"{paradas}/{len(estaticas)} tomadas estaticas paradas "
+            f"(maior mudanca {pior:.2f})", esperado_parada,
+            obrigatoria=politica.movimento_obrigatorio))
     narracao = roteiro.get("narracao")
     sentencas = narracao.get("sentencas") or [] if isinstance(narracao, dict) else []
     origens = sorted({str(s.get("origem_tempos", "unknown")) for s in sentencas})
