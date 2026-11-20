@@ -467,7 +467,7 @@ def _videoclip(caminho, segundos=1.0):
     return caminho
 
 
-def test_queimar_no_frame0_troca_so_o_primeiro_frame(tmp_path):
+def test_queimar_no_frame0_cobre_o_inicio_e_preserva_duracao_e_audio(tmp_path):
     video = _videoclip(str(tmp_path / "clip.mp4"))
     capa_png = tmp_path / "capa.png"
     im = Image.new("RGB", (1080, 1920), (25, 25, 35))
@@ -479,6 +479,13 @@ def test_queimar_no_frame0_troca_so_o_primeiro_frame(tmp_path):
     with Image.open(frame) as f0:
         pixel = f0.convert("RGB").getpixel((600, 1000))
     assert abs(pixel[0] - 230) < 40 and abs(pixel[1] - 180) < 40
+    # No quadro 15 (0,5 s a 30 fps) a cena ja esta limpa, sem o retangulo da capa.
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", saida, "-vf",
+                    r"select=eq(n\,15)", "-frames:v", "1", "-vsync", "0",
+                    str(tmp_path / "frame15.png")], check=True)
+    with Image.open(tmp_path / "frame15.png") as f15:
+        tarde = f15.convert("RGB").getpixel((600, 1000))
+    assert max(tarde) < 60
     duracao = float(subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=nw=1:nk=1", saida], capture_output=True, text=True,

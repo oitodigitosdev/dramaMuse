@@ -30,7 +30,7 @@ O hook é autossuficiente: uma regra impossível, um fato estranho ou perigo
 concreto. O bloco inicial do template tem 13–20 palavras; isso não significa
 uma única frase nem um limite para o cartaz. A qualidade do gancho é avaliada
 pelo Jev; os antigos limites de 10/6 palavras não são gates. O cartaz
-`gancho_tela` apoia a abertura sem revelar a virada. A capa aparece só no frame 0.
+`gancho_tela` apoia a abertura sem revelar a virada. A capa aparece nos primeiros 0,5 s (`capa.CAPA_INICIO_S`).
 
 O protagonista é nomeado cedo, age e enfrenta uma tentativa que falha. A criatura
 aparece por ação ou sensação, sem definição enciclopédica. A virada chega perto
@@ -41,7 +41,7 @@ mecanicamente o gancho. Todo roteiro novo funciona sozinho, sem temporada, callb
 
 A direção padrão é xilogravura sombria, preto e off-white com acento vermelho.
 Personagens são consistentes dentro da própria história; fichas e referências
-da temporada não são injetadas automaticamente. A capa e a legenda têm funções diferentes: cartaz só no frame 0, karaokê
+da temporada não são injetadas automaticamente. A capa e a legenda têm funções diferentes: cartaz nos primeiros 0,5 s, karaokê
 sobre a fala. O prompt textual não comprova a aparência da imagem gerada.
 
 ## Fluxo implementado
