@@ -82,6 +82,11 @@ def job_isolado(tmp_path):
         pasta.mkdir(parents=True)
     (temporada / "s01e20.md").write_text("Status: feito\n", encoding="utf-8")
     (temporada / "s01e21.md").write_text("Status: proximo\n", encoding="utf-8")
+    log_aviso = tmp_path / "aviso.log"
+    avisar = tmp_path / "avisar.sh"
+    avisar.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log_aviso}"\n',
+                      encoding="utf-8")
+    avisar.chmod(0o755)
     python = binario / "python"
     python.write_text(
         f"#!{sys.executable}\n"
@@ -99,6 +104,11 @@ def job_isolado(tmp_path):
         "        'ligado': os.environ.get('DRAMAMUSE_AUTO_AGENDAR'),\n"
         "    }))\n"
         "    sys.exit(0)\n"
+        "if sys.argv[1:2] == ['-c']:\n"
+        "    codigo = sys.argv[2]\n"
+        "    sys.argv = ['-c'] + sys.argv[3:]\n"
+        "    exec(compile(codigo, '<aviso-wrapper>', 'exec'))\n"
+        "    sys.exit(int(os.environ.get('AVISO_PY_RC', '0')))\n"
         "sys.argv = ['-'] + sys.argv[2:]\n"
         "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
         encoding="utf-8",
@@ -138,6 +148,7 @@ def job_isolado(tmp_path):
         "DRAMAMUSE_PERFIL": "en_folclore",
         # o aviso externo (avisar.sh real) tem teste proprio em test_auto_agendar
         "DRAMAMUSE_AVISO": "0",
+        "DRAMAMUSE_AVISAR": str(avisar),
     }
 
     def rodar(turno="noite", **variaveis):
@@ -206,6 +217,26 @@ def test_job_completo_verifica_e_agenda(job_isolado):
     assert agenda == {"argv": [f"out/{ep}"], "ligado": "1"}
 
 
+def test_verificar_reprovado_depois_de_gerar_avisa_e_sai_com_o_codigo(job_isolado, tmp_path):
+    dados, _, rodar = job_isolado
+    resultado = rodar(VERIFICAR_RC="3", DRAMAMUSE_AVISO="1")
+    assert resultado.returncode == 3, resultado.stderr + resultado.stdout
+    assert "FALHA: --verificar reprovou" in resultado.stdout
+    assert "APROVADO:" not in resultado.stdout
+    assert not (dados / "chamada-agenda.json").exists()
+    ep = json.loads((dados / "chamada-gerar.json").read_text())["argv"][2]
+    avisos = (tmp_path / "aviso.log").read_text(encoding="utf-8")
+    assert "dramamuse-avisos" in avisos
+    assert ep in avisos and "nada agendado" in avisos
+
+
+def test_falha_do_aviso_nao_mascara_o_codigo_do_verificar(job_isolado):
+    _, _, rodar = job_isolado
+    resultado = rodar(VERIFICAR_RC="2", DRAMAMUSE_AVISO="1", AVISO_PY_RC="9")
+    assert resultado.returncode == 2, resultado.stderr + resultado.stdout
+    assert "FALHA: --verificar reprovou" in resultado.stdout
+
+
 def test_job_nao_regenera_artefato_ja_verificado(job_isolado):
     from test_publicar import _pasta_verificada
     dados, _, rodar = job_isolado
@@ -251,7 +282,7 @@ def _journal_publicado(resumo: str) -> dict:
                                "tentativas": []}}}]}
 
 
-@pytest.mark.parametrize("resumo", ["agendado", "publicado"])
+@pytest.mark.parametrize("resumo", ["agendado", "no_ar", "publicado"])
 def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
     dados, _, rodar = job_isolado
     pasta = dados / "out" / id_do_dia("noite")
