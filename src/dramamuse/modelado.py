@@ -48,9 +48,15 @@ ADJETIVOS_CULTURA = {
 ANCORA_MAX = 0.98
 MAX_PALAVRAS_GANCHO = 6
 MAX_PALAVRAS_CARTELA = 8
-TERMOS_MARCA_CARTELA = ("remastered", "edition", "threat level", "part ",
-                        "follow", "subscribe", "@", "#")
-TERMOS_TELA = re.compile(r"\b(?:phone|smartphone|screen|app|notification)s?\b", re.I)
+# Palavra inteira: "expedition", "it followed her" e "apart" sao texto de historia.
+TERMOS_MARCA_CARTELA = re.compile(
+    r"\b(?:remastered|edition|threat level|part ?\d+|pt\.? ?\d+|follow (?:me|us|for)"
+    r"|subscribe|youtube|tiktok|www)\b|@|#|\.com\b", re.I)
+# "folding screen", "shoji screen" e "screen door" sao cenario, nao celular.
+TERMOS_TELA = re.compile(
+    r"\b(?:(?:cell|smart|mobile |i)?phones?|cellphones?|(?<!folding )(?<!shoji )"
+    r"(?<!paper )screens?(?! doors?)|apps?|notifications?|texting|text messages?"
+    r"|laptops?|tablets?|selfies?)\b", re.I)
 HASHTAGS_GENERICAS = ("#folklore", "#horrorstories", "#scarystories",
                       "#legends", "#mythology")
 
@@ -485,7 +491,7 @@ def _texto_de_cartela(texto: object) -> str | None:
     """Texto curto de cartela; None quando imita o card do viral ou e longo demais."""
     limpo = _normalizar_espacos(str(texto or "").replace("[", " ").replace("]", " "))
     baixo = limpo.casefold()
-    if any(termo in baixo for termo in TERMOS_MARCA_CARTELA):
+    if TERMOS_MARCA_CARTELA.search(baixo):
         return None
     palavras = [parte for parte in limpo.split() if re.search(r"[0-9A-Za-z]", parte)]
     if not palavras or len(palavras) > MAX_PALAVRAS_CARTELA:
@@ -494,10 +500,13 @@ def _texto_de_cartela(texto: object) -> str | None:
 
 
 def _sem_tela(texto: str) -> str:
-    """Remove as frases que falam de celular, tela, app ou notificacao."""
-    frases = re.split(r"(?<=[.!?])\s+", texto)
-    return _normalizar_espacos(" ".join(frase for frase in frases
-                                        if not TERMOS_TELA.search(frase)))
+    """Remove os trechos (entre virgulas) que falam de celular, tela, app ou notificacao.
+
+    O storyboard costuma vir numa frase so: cortar a frase inteira apagaria a tomada.
+    """
+    trechos = re.split(r"(?<=[.!?,;])\s+", texto)
+    limpo = " ".join(trecho for trecho in trechos if not TERMOS_TELA.search(trecho))
+    return _normalizar_espacos(limpo).rstrip(",;")
 
 
 def _descricao_da_tomada(tomada: dict, cultura: str | None = None) -> str:
@@ -558,7 +567,8 @@ def _tomadas_da_cena(tomadas: list[dict], inicio: float, fim: float) -> list[dic
 
 
 def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float,
-                     cultura: str | None = None) -> list[dict]:
+                     cultura: str | None = None,
+                     trocas: list[dict] | None = None) -> list[dict]:
     duracao = fim - inicio
     if duracao <= 0:
         return []
@@ -569,7 +579,8 @@ def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float,
             continue
         if imagens and ancora <= imagens[-1]["ancora"]:
             continue
-        texto = _texto_de_cartela(tomada.get("texto_tela")) \
+        texto = _texto_de_cartela(aplicar_trocas(str(tomada.get("texto_tela") or ""),
+                                                 list(trocas or []))) \
             if tomada["tipo"].startswith("cartela") else None
         if texto is not None:
             imagem = {"tipo": "cartela", "texto": texto, "ancora": ancora,
@@ -617,7 +628,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         cenas.append({
             "fala": _normalizar_espacos(fala),
             "estilo_voz": (ESTILO_VOZ_FINAL if indice == len(grupos) - 1 else ESTILO_VOZ),
-            "imagens": _imagens_da_cena(tomadas, inicio, fim, cultura),
+            "imagens": _imagens_da_cena(tomadas, inicio, fim, cultura, trocas),
         })
     if not cenas:
         raise ValueError("referencia sem cenas")

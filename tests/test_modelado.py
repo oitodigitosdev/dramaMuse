@@ -696,3 +696,26 @@ def test_grafia_e_troca_do_mesmo_personagem_viram_um_nome_so(monkeypatch):
     resultado = modelado.aplicar_trocas(texto, trocas)
     assert "Lalo" not in resultado and "Lallo" not in resultado
     assert resultado.count(next(iter(novo))) == 2
+
+
+@pytest.mark.parametrize("texto,aceito", [
+    ("The Dyatlov Pass expedition", True), ("it followed her home", True),
+    ("Part 2", False), ("REMASTERED EDITION", False), ("follow for more", False),
+    ("@darkatlas", False), ("darkatlas.com", False)])
+def test_marca_do_viral_casa_palavra_inteira(texto, aceito):
+    assert (modelado._texto_de_cartela(texto) is not None) is aceito
+
+
+@pytest.mark.parametrize("prompt,esperado", [
+    ("A woman behind a shoji screen, lantern light", "A woman behind a shoji screen, lantern light"),
+    ("Hand holding a cellphone, dark forest behind", "dark forest behind"),
+    ("A screen door creaks open at night", "A screen door creaks open at night")])
+def test_sem_tela_corta_so_o_trecho_do_celular(prompt, esperado):
+    assert modelado._sem_tela(prompt) == esperado
+
+
+def test_cartela_recebe_as_trocas_de_nome():
+    tomada = {"inicio_s": 0, "fim_s": 3, "tipo": "cartela", "texto_tela": "Lalo knew",
+              "enquadramento": "wide", "prompt_imagem": "x", "assunto": "y"}
+    imagens = modelado._imagens_da_cena([tomada], 0, 3, None, [{"de": "Lalo", "para": "Andres"}])
+    assert imagens[0]["texto"] == "Andres knew"
