@@ -1,10 +1,11 @@
 """Cartela do modelado: plano estatico e quadros iguais no ffmpeg de verdade."""
+import os
 import subprocess
 
 import pytest
 from PIL import Image, ImageChops, ImageDraw
 
-from dramamuse import render
+from dramamuse import audiovisual, capa, minimax, musica, pipeline, recuperacao, render
 
 LARGURA, ALTURA = 540, 960
 QUADROS = 45
@@ -95,3 +96,162 @@ def test_quadros_da_cartela_sao_iguais_do_inicio_ao_fim(origem, camera):
             "L", (LARGURA, ALTURA), bruto[indice * tamanho:(indice + 1) * tamanho])
         assert ImageChops.difference(primeiro, quadro).getbbox() is None, (
             f"camera={camera}: quadro {indice} mudou; cartela tem de ficar parada")
+
+
+def _renderizar(origem, pasta, movimento, duracao=1.8):
+    frames = round(duracao * render.FPS)
+    saida = pasta / "short.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(origem),
+         "-vf", render._filtro_tomada(movimento, frames),
+         "-frames:v", str(frames), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         str(saida)], check=True)
+    return {"tomadas": [{"duracao_s": duracao,
+                         "movimento": render.MOVIMENTO_ESTATICO}]}
+
+
+@pytest.mark.slow
+def test_cartela_renderizada_fica_parada_no_mp4(origem, tmp_path):
+    manifesto = _renderizar(origem, tmp_path, render.MOVIMENTO_ESTATICO)
+    checks, detalhes = audiovisual.medir(
+        str(tmp_path), {}, manifesto, [],
+        audiovisual.PoliticaAV(movimento_obrigatorio=True))
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "PASS", parada.motivo
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["parada_observada"] is True
+    assert max(amostra["mudanca_pixel_media"]) <= audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
+
+
+@pytest.mark.slow
+def test_cartela_com_movimento_forcado_reprova_no_mp4(origem, tmp_path):
+    """Simula a regressao: o filtro aplica zoompan, mas o manifesto diz estatico."""
+    manifesto = _renderizar(origem, tmp_path, "zoom_in")
+    checks, detalhes = audiovisual.medir(
+        str(tmp_path), {}, manifesto, [],
+        audiovisual.PoliticaAV(movimento_obrigatorio=True))
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "FAIL", parada.motivo
+    assert parada.ok is False
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["estatico"] is True
+    assert amostra["parada_observada"] is False
+    assert max(amostra["mudanca_pixel_media"]) > audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
+
+
+# --- retomada de roteiro antigo: cartela fora da regra vira ilustracao -------
+
+CARD_ANTIGO = (
+    "Follow for part 2 before this broadcast disappears. The remastered "
+    "edition was uploaded tonight and the original recording was never "
+    "recovered again, so save this unavailable clip immediately because the "
+    "complete documentary footage exists nowhere else and the investigation "
+    "stopped.")
+DESCRICAO_CARD = "a masked horseman offering gold on a moonlit road"
+
+
+def _roteiro_com_cartelas_antigas():
+    """Forma gravada antes da regra: cartela de ~40 palavras e marca do viral."""
+    return {
+        "modo": "modelado",
+        "referencia": {"id": "viral-001", "url": "https://example.invalid/v/1",
+                       "autor": "viral-author", "views": 1200},
+        "titulo": "The Old Card",
+        "gancho_tela": {"texto": "DON'T OPEN THE TICKING DOOR",
+                        "imagem_frame0": "a ticking wooden door"},
+        "cenas": [
+            {"fala": "In the Philippines, if you hear ticking, never open the door.",
+             "estilo_voz": "hushed and close",
+             "imagens": [
+                 {"ancora": 0.0, "descricao": "a dark road at night",
+                  "personagens": "", "enquadramento": "wide"},
+                 {"ancora": 0.35, "tipo": "cartela", "texto": CARD_ANTIGO,
+                  "descricao": DESCRICAO_CARD, "personagens": "",
+                  "enquadramento": "close-up"},
+             ]},
+            {"fala": "The ticking stopped at midnight.",
+             "estilo_voz": "hushed and close",
+             "imagens": [
+                 {"ancora": 0.0, "tipo": "cartela", "texto": "TURN BACK",
+                  "descricao": "a title card", "personagens": "",
+                  "enquadramento": "close-up"},
+             ]},
+        ],
+    }
+
+
+def test_cartela_antiga_longa_vira_ilustracao_sem_quebrar(tmp_path, monkeypatch):
+    """Retomada de roteiro gravado antes da regra: a cartela de 40 palavras com
+    a marca do viral nao pode levantar ValueError no `desenhar_cartela`; ela segue
+    o caminho da ilustracao (Runware pela `descricao`) e o render nao a marca
+    `estatico`. A cartela curta continua desenhada localmente."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+
+    def tts_falso(falas, pasta, *a, **k):
+        destino = os.path.join(pasta, "narracao.mp3")
+        with open(destino, "wb") as arquivo:
+            arquivo.write(b"RIFF")
+        durs = [8.0] * len(falas)
+        sentencas = [{"inicio": 0.0, "fim": 8.0, "palavras": [], "ritmo": 10}
+                     for _ in falas]
+        return destino, [], sentencas, durs, {"provedor_tts": "edge",
+                                              "sinteses_tts": 1}
+
+    monkeypatch.setattr("dramamuse.tts.sintetizar_cenas", tts_falso)
+    monkeypatch.setattr("dramamuse.subs.escrever_srt",
+                        lambda frases, dest: _texto(dest, "1\n"))
+    monkeypatch.setattr("dramamuse.subs.escrever_ass",
+                        lambda frases, dest: _texto(dest, "Dialogue:\n"))
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+
+    chamadas = []
+
+    def gerar(prompt, destino, dry_run=False, **kwargs):
+        chamadas.append((os.path.basename(destino), prompt))
+        Image.new("RGB", (8, 8), (30, 30, 30)).save(destino, "PNG")
+        return "runware"
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar)
+    capturado = {}
+
+    def planejar(duracoes, imagens, **kwargs):
+        capturado.update(kwargs)
+        capturado["imagens"] = [os.path.basename(p) for p in imagens]
+        raise recuperacao.Permanente("sentinela render")
+
+    monkeypatch.setattr(render, "planejar_tomadas", planejar)
+
+    tema = "cartela antiga"
+    destino = tmp_path / "out" / pipeline.slugify(tema)
+    with pytest.raises(recuperacao.Permanente, match="sentinela render"):
+        pipeline.rodar_tema(tema, str(tmp_path / "out"), dry_run=True,
+                            roteiro_avulso=_roteiro_com_cartelas_antigas())
+
+    # A longa nao foi desenhada: gerou pela Runware com a descricao do roteiro.
+    prompts = dict(chamadas)
+    assert set(prompts) == {"imagem-01.png", "imagem-02.png"}, chamadas
+    assert DESCRICAO_CARD in prompts["imagem-02.png"]
+    # A curta continua cartela local, sem passar pela Runware.
+    with Image.open(destino / "imagem-02.png") as imagem:
+        assert imagem.size == (8, 8)
+    with Image.open(destino / "imagem-03.png") as imagem:
+        assert imagem.size == (capa.CARTELA_LARGURA, capa.CARTELA_ALTURA)
+    # Render: a rejeitada perdeu `tipo` em memoria e recebe movimento normal.
+    assert capturado["cartelas"] == [[False, False], [True]]
+    assert capturado["cenas"][0]["imagens"][1].get("tipo") is None
+    assert "texto" not in capturado["cenas"][0]["imagens"][1]
+    assert capturado["cenas"][1]["imagens"][0]["tipo"] == "cartela"
+    # Recuperacao preservada: numeracao, origem por imagem e custo/teto.
+    estado = recuperacao.carregar(str(destino))
+    parciais = estado["imagens_parciais"]
+    assert parciais["imagem-01.png"]["origem"] == "runware"
+    assert parciais["imagem-02.png"]["origem"] == "runware"
+    assert parciais["imagem-03.png"]["origem"] == "cartela"
+    assert "custo_runware" in estado
+
+
+def _texto(destino, conteudo):
+    with open(destino, "w", encoding="utf-8") as arquivo:
+        arquivo.write(conteudo)
+    return destino

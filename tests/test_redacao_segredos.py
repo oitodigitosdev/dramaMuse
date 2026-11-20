@@ -133,6 +133,37 @@ def test_redigir_ambiente_vazio_e_valores_nao_sensiveis(monkeypatch):
     assert utils.redigir("perfil en_folclore") == "perfil en_folclore"
 
 
+@pytest.mark.parametrize("nome, valor", [
+    ("DRAMAMUSE_SLACK_WEBHOOK", "https://hooks.slack.invalid/services/T000/B000/credencial-falsa"),
+    ("DRAMAMUSE_S3_SECRET_ACCESS_KEY", "segredo+com/barra falsa"),
+    ("DRAMAMUSE_S3_ACCESS_KEY_ID", "chave+com/barra falsa"),
+    ("OUTRO_KEY", "credencial-falsa-de-key"),
+    ("OUTRO_KEY_ID", "identificador-falso-de-key"),
+    ("OUTRO_WEBHOOK", "webhook-falso-nao-usar"),
+    ("OUTRO_PASSWORD", "senha-falsa-nao-usar"),
+    ("OUTRO_COFRE_SECRETO", "segredo-no-meio-do-nome"),
+    ("OUTRO_COFRE_TOKEN", "token-no-meio-do-nome"),
+])
+def test_redigir_amplia_nomes_de_segredo(monkeypatch, nome, valor):
+    monkeypatch.setenv(nome, valor)
+    for variante in (valor, quote(valor, safe=""), quote_plus(valor)):
+        assert utils.redigir(f"erro {variante}") == "erro ***"
+
+
+def test_redigir_regra_nova_ignora_valor_curto_numerico_e_booleano(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_AUTO_AGENDAR", "1")
+    monkeypatch.setenv("DRAMAMUSE_KEY", "abc")
+    monkeypatch.setenv("DRAMAMUSE_PASSWORD", "12345678")
+    monkeypatch.setenv("DRAMAMUSE_WEBHOOK", "true")
+    texto = "agenda 1; chave abc; senha 12345678; webhook true"
+    assert utils.redigir(texto) == texto
+
+
+def test_redigir_regra_antiga_continua_redigindo_valor_curto(monkeypatch):
+    monkeypatch.setenv("BUFFER_ORG", "1")
+    assert utils.redigir("org 1") == "org ***"
+
+
 def test_redigir_antes_de_truncar_corpo(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
     monkeypatch.setattr(requests, "post", lambda *a, **k: resposta({"erro": "x" * 180 + SEGREDO}))

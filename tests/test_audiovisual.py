@@ -59,6 +59,10 @@ def test_texto_queimado_nao_vira_pass_e_movimento_mede(video, monkeypatch):
     assert detalhes["amostras_texto"] == []
     assert detalhes["metodo_texto"] == "nao-lido"
     assert detalhes["amostras_movimento"][0]["tempos_s"] == [.4, 1., 1.6]
+    assert detalhes["amostras_movimento"][0]["parada_observada"] is None
+    assert checks["cartela_parada_no_mp4"].estado == "NOT_MEASURED"
+    assert checks["cartela_parada_no_mp4"].obrigatoria is False
+    assert checks["cartela_parada_no_mp4"].ok is True
     assert checks["relacao_imagem_fala"].estado == "NOT_MEASURED"
 
 
@@ -97,6 +101,24 @@ def test_tomada_estatica_de_cartela_nao_exige_movimento(tmp_path):
     assert check.estado == "PASS", check.motivo
     assert check.valor.startswith("1/1")
     assert [a["estatico"] for a in detalhes["amostras_movimento"]] == [True, False]
+    paradas = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert paradas.estado == "PASS", paradas.motivo
+    assert detalhes["amostras_movimento"][0]["parada_observada"] is True
+    assert detalhes["amostras_movimento"][1]["parada_observada"] is None
+
+
+def test_cartela_marcada_estatica_que_se_move_reprova(video):
+    """Regressao: a marca `estatico` sozinha nao pode isentar a cartela do pixel."""
+    checks, detalhes = medir(
+        str(video(movendo=True)), {},
+        {"tomadas": [{"duracao_s": 2, "movimento": "estatico"}]},
+        [], PoliticaAV(movimento_obrigatorio=True))
+    check = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert check.estado == "FAIL", check.motivo
+    assert check.ok is False
+    assert detalhes["amostras_movimento"][0]["parada_observada"] is False
+    assert all(m > PoliticaAV().mudanca_pixel_estatico_max
+               for m in detalhes["amostras_movimento"][0]["mudanca_pixel_media"])
 
 
 def test_manifesto_todo_estatico_continua_reprovando(tmp_path):
@@ -131,7 +153,12 @@ def test_estimated_manifest_cannot_manufacture_alignment(video):
     assert check.ok is False
 
 
-@pytest.mark.parametrize("limites", [dict(mudanca_pixel_min=0), dict(mudanca_pixel_min=float("nan"))])
+@pytest.mark.parametrize("limites", [
+    dict(mudanca_pixel_min=0), dict(mudanca_pixel_min=float("nan")),
+    dict(mudanca_pixel_estatico_max=-0.1),
+    dict(mudanca_pixel_estatico_max=float("nan")),
+    dict(mudanca_pixel_estatico_max=255),
+])
 def test_invalid_observation_policy_rejected(limites):
     with pytest.raises(ValueError):
         PoliticaAV(**limites)
@@ -157,8 +184,11 @@ def test_profile_motion_obligation_and_explicit_unknown_policy():
     from dramamuse.artifacts import verifier_policy
     assert politica({}, True).movimento_obrigatorio is True
     assert politica({"politica_av": {"semantica_obrigatoria": True}}).semantica_obrigatoria is True
-    assert politica({}).versao == "av-sem-ocr-v1"
-    assert verifier_policy()["audiovisual_defaults"]["versao"] == "av-sem-ocr-v1"
+    assert politica({"politica_av": {"mudanca_pixel_estatico_max": 0.1}}
+                    ).mudanca_pixel_estatico_max == 0.1
+    assert politica({}).versao == "av-sem-ocr-v2"
+    assert verifier_policy()["audiovisual_defaults"]["versao"] == "av-sem-ocr-v2"
+    assert verifier_policy()["audiovisual_defaults"]["mudanca_pixel_estatico_max"] == 0.25
     assert "texto_obrigatorio" not in verifier_policy()["audiovisual_defaults"]
     with pytest.raises(ValueError):
         politica({"politica_av": {"movimento_obrigatorio": False}}, True)

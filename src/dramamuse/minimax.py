@@ -36,7 +36,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                  seed: int | None = None,
                  subject_reference: str | list[dict] | None = None, *,
                  referencia: str | None = None, width: int = 768, height: int = 1344,
-                 model: str | None = None, custo: dict | None = None) -> str:
+                 model: str | None = None, custo: dict | None = None,
+                 negativo: str | None = None) -> str:
     """Grava a imagem em `destino` e devolve a origem: runware, minimax, pixabay ou placeholder."""
     from .utils import sem_bearer
 
@@ -51,7 +52,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         if not runware_key:
             raise RuntimeError("RUNWARE_API_KEY ausente para modelo travado")
         _gerar_runware(prompt, destino, key=runware_key, model=model, seed=seed,
-                       width=width, height=height, referencia=referencia, custo=custo)
+                       width=width, height=height, referencia=referencia, custo=custo,
+                       **({"negativo": negativo} if negativo else {}))
         return "runware"
     if runware_key:
         modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
@@ -60,6 +62,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         for modelo in modelos:
             try:
                 kwargs: dict[str, Any] = {"custo": custo} if custo is not None else {}
+                if negativo:
+                    kwargs["negativo"] = negativo
                 _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed, **kwargs)
                 return "runware"
             except (OrcamentoEsgotado, RunwareOcupada):
@@ -121,7 +125,8 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
 def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                    seed: int | None = None, custo: dict | None = None,
                    width: int = 768, height: int = 1344,
-                   referencia: str | None = None) -> str:
+                   referencia: str | None = None,
+                   negativo: str | None = None) -> str:
     """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`."""
     with _SLOT_INFERENCIA_RUNWARE:
         acumulador = custo is not None and "imagens" in custo
@@ -140,6 +145,8 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         }
         if seed is not None and int(seed) > 0:
             payload["seed"] = int(seed)
+        if negativo:
+            payload["negativePrompt"] = negativo[:2000]
         if referencia:
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
