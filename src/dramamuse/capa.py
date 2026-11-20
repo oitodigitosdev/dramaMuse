@@ -50,6 +50,8 @@ import subprocess
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageStat
 
+from .render import ARGS_COR_BT709
+
 LARGURA, ALTURA = 1080, 1920
 QUADRADO = (420, 1500)          # recorte 1:1 central (grid do Instagram)
 TEXTO_X = (130, 950)            # fora da coluna de botoes a direita
@@ -354,6 +356,8 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", mp4, "-loop", "1", "-t", f"{segundos}",
                     "-i", capa, "-filter_complex", filtro, "-map", "[vo]", "-map", "[ao]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    # Este re-encode e o video final: repete as etiquetas BT.709 do render.
+                    *ARGS_COR_BT709,
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
                     "-t", f"{dur + segundos:.3f}", tmp], check=True)
     os.replace(tmp, mp4)
@@ -649,7 +653,7 @@ def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
                "-i", capa_jpg, "-filter_complex", filtro, "-map", "[v]",
                "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
                "-crf", "18", *teto_de_bitrate(_duracao_s(video_in)),
-               "-pix_fmt", "yuv420p", "-c:a", "copy",
+               "-pix_fmt", "yuv420p", *ARGS_COR_BT709, "-c:a", "copy",
                "-movflags", "+faststart", video_out]
     subprocess.run(comando, check=True, timeout=600)
     return video_out
