@@ -103,6 +103,15 @@ def job_isolado(tmp_path):
         "        'argv': sys.argv[3:],\n"
         "        'ligado': os.environ.get('DRAMAMUSE_AUTO_AGENDAR'),\n"
         "    }))\n"
+        "    if os.environ.get('AGENDA_REAL') == '1':\n"
+        "        import importlib.util\n"
+        "        spec = importlib.util.spec_from_file_location(\n"
+        "            'fakes_agenda', os.environ['AGENDA_FAKES'])\n"
+        "        fakes = importlib.util.module_from_spec(spec)\n"
+        "        spec.loader.exec_module(fakes)\n"
+        "        fakes.instalar()\n"
+        "        from dramamuse import auto_agendar\n"
+        "        sys.exit(auto_agendar.main(sys.argv[3:]))\n"
         "    sys.exit(0)\n"
         "if sys.argv[1:2] == ['-c']:\n"
         "    codigo = sys.argv[2]\n"
@@ -135,6 +144,54 @@ def job_isolado(tmp_path):
         encoding="utf-8",
     )
     cli.chmod(0o755)
+    fakes = tmp_path / "fakes_agenda.py"
+    fakes.write_text(
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "from dramamuse import publicar\n"
+        "\n"
+        "def instalar():\n"
+        "    posts = Path(os.environ['FAKES_POSTS'])\n"
+        "    falhas = Path(os.environ['FAKES_FALHAS'])\n"
+        "    uploads = Path(os.environ['FAKES_UPLOADS'])\n"
+        "    canais = [\n"
+        "        {'id': 'yt1', 'service': 'youtube', 'name': 'YT', 'isDisconnected': False, 'isLocked': False},\n"
+        "        {'id': 'ig1', 'service': 'instagram', 'name': 'IG', 'isDisconnected': False, 'isLocked': False},\n"
+        "        {'id': 'tt1', 'service': 'tiktok', 'name': 'TT', 'isDisconnected': False, 'isLocked': False},\n"
+        "    ]\n"
+        "    def anotar(caminho, dado):\n"
+        "        with caminho.open('a', encoding='utf-8') as f:\n"
+        "            f.write(json.dumps(dado) + '\\n')\n"
+        "    def graphql(token, query, variaveis=None):\n"
+        "        if 'organizations' in query:\n"
+        "            return {'account': {'organizations': [{'id': 'org1'}]}}\n"
+        "        if 'channels' in query:\n"
+        "            return {'channels': canais}\n"
+        "        entrada = variaveis['input']\n"
+        "        servico = next(iter(entrada['metadata']))\n"
+        "        anotar(falhas, {'evento': 'create', 'servico': servico})\n"
+        "        marca = falhas.parent / ('recusou-' + servico)\n"
+        "        if os.environ.get('FAKES_RECUSAR') == servico and not marca.exists():\n"
+        "            marca.write_text('1', encoding='utf-8')\n"
+        "            return {'createPost': {'message': servico + ' recusou o video'}}\n"
+        "        anotar(posts, {'servico': servico, 'channelId': entrada['channelId'],\n"
+        "                       'dueAt': entrada.get('dueAt')})\n"
+        "        return {'createPost': {'post': {'id': 'p-' + servico, 'text': '',\n"
+        "                'channelId': entrada['channelId'], 'status': 'scheduled',\n"
+        "                'dueAt': entrada.get('dueAt')}}}\n"
+        "    def host(path, sha):\n"
+        "        marca = falhas.parent / 'host-falhou'\n"
+        "        if os.environ.get('FAKES_HOST') == 'falha-uma-vez' and not marca.exists():\n"
+        "            marca.write_text('1', encoding='utf-8')\n"
+        "            raise RuntimeError('Cloudinary indisponivel (fake)')\n"
+        "        anotar(uploads, {'sha': sha})\n"
+        "        return publicar.HostedMedia(sha, 'version-1', 'https://cdn.fake/x.mp4')\n"
+        "    publicar._graphql = graphql\n"
+        "    publicar._host_verified = host\n"
+        "    from dramamuse import auto_agendar\n"
+        "    auto_agendar._verificar_episodio = lambda pasta: {'ok': True, 'motivos': []}\n",
+        encoding="utf-8",
+    )
     texto = JOB.read_text(encoding="utf-8")
     assert texto.count("APP=/projetos/dramaMuse-prod\n") == 1
     assert texto.count("exec 9>/tmp/dramamuse.lock\n") == 1
@@ -149,6 +206,14 @@ def job_isolado(tmp_path):
         # o aviso externo (avisar.sh real) tem teste proprio em test_auto_agendar
         "DRAMAMUSE_AVISO": "0",
         "DRAMAMUSE_AVISAR": str(avisar),
+        "AGENDA_FAKES": str(fakes),
+        "FAKES_POSTS": str(dados / "posts.jsonl"),
+        "FAKES_FALHAS": str(dados / "falhas.jsonl"),
+        "FAKES_UPLOADS": str(dados / "uploads.jsonl"),
+        "BUFFER_API_KEY": "fake",
+        "BUFFER_CHANNEL_YOUTUBE": "yt1",
+        "BUFFER_CHANNEL_INSTAGRAM": "ig1",
+        "BUFFER_CHANNEL_TIKTOK": "tt1",
     }
 
     def rodar(turno="noite", **variaveis):
@@ -295,6 +360,60 @@ def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
     assert not (dados / "chamada-cli.json").exists()
     assert not (dados / "chamada-gerar.json").exists()
     assert not (dados / "chamada-agenda.json").exists()
+
+
+def _jsonl(caminho: Path) -> list[dict]:
+    if not caminho.exists():
+        return []
+    return [json.loads(linha) for linha in caminho.read_text(encoding="utf-8").splitlines()]
+
+
+def test_job_retoma_quando_o_host_falhou_depois_do_prepare(job_isolado):
+    from test_auto_agendar import episodio_avulso
+
+    dados, _, rodar = job_isolado
+    pasta = Path(episodio_avulso(dados / "out", id_do_dia("noite")))
+    video = (pasta / "short.mp4").read_bytes()
+
+    primeira = rodar(AGENDA_REAL="1", FAKES_HOST="falha-uma-vez")
+    assert primeira.returncode == 1, primeira.stderr + primeira.stdout
+    assert "FALHA auto agendar:" in primeira.stdout
+    assert json.loads((pasta / "publicacao.json").read_text())["resumo"] == "preparado"
+    assert _jsonl(dados / "posts.jsonl") == []
+
+    segunda = rodar(AGENDA_REAL="1", FAKES_HOST="falha-uma-vez")
+    assert segunda.returncode == 0, segunda.stderr + segunda.stdout
+    assert "AGENDADO" in segunda.stdout
+    assert not (dados / "chamada-gerar.json").exists()
+    assert (pasta / "short.mp4").read_bytes() == video
+
+    posts = _jsonl(dados / "posts.jsonl")
+    assert sorted(post["servico"] for post in posts) == ["instagram", "tiktok", "youtube"]
+    assert len(_jsonl(dados / "uploads.jsonl")) == 1
+    assert json.loads((pasta / "publicacao.json").read_text())["resumo"] == "agendado"
+
+
+def test_job_retoma_recusa_explicita_do_buffer_e_cria_uma_vez_por_canal(job_isolado):
+    from test_auto_agendar import episodio_avulso
+
+    dados, _, rodar = job_isolado
+    pasta = Path(episodio_avulso(dados / "out", id_do_dia("noite")))
+
+    primeira = rodar(AGENDA_REAL="1", FAKES_RECUSAR="youtube")
+    assert primeira.returncode == 1, primeira.stderr + primeira.stdout
+    journal = json.loads((pasta / "publicacao.json").read_text())
+    assert journal["resumo"] == "preparado"
+    destino = journal["operacoes"][0]["destinos"]["youtube"]
+    assert destino["estado"] == {"tipo": "preparado"}
+    assert "recusou o video" in destino["tentativas"][-1]["recusa"]
+    assert _jsonl(dados / "posts.jsonl") == []
+
+    segunda = rodar(AGENDA_REAL="1", FAKES_RECUSAR="youtube")
+    assert segunda.returncode == 0, segunda.stderr + segunda.stdout
+    posts = _jsonl(dados / "posts.jsonl")
+    assert sorted(post["servico"] for post in posts) == ["instagram", "tiktok", "youtube"]
+    assert len(_jsonl(dados / "uploads.jsonl")) == 1
+    assert json.loads((pasta / "publicacao.json").read_text())["resumo"] == "agendado"
 
 
 @pytest.fixture

@@ -54,6 +54,7 @@ agendar() {
 }
 case "$SEL" in
     JA_GERADO\ *) agendar "$(printf '%s' "$SEL" | cut -d' ' -f2)"; exit 0 ;;
+    PUBLICACAO_PREPARADO\ *) agendar "$(printf '%s' "$SEL" | cut -d' ' -f2)"; exit $? ;;
     PUBLICACAO_AGENDADO\ *|PUBLICACAO_NO_AR\ *|PUBLICACAO_PUBLICADO\ *) echo "JA_AGENDADO: nada a fazer"; exit 0 ;;
     PUBLICACAO_*) echo "FALHA: histórico de publicação; não regero"; exit 1 ;;
     SELECIONADO\ *) ;;

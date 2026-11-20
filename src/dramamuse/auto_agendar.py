@@ -13,8 +13,9 @@ Regras que este modulo garante:
   `agendamento` de rascunho); so conta o horario que ainda der a margem do Buffer
   (30 min) a partir de agora;
 - **nada de episodio congelado ou republicado**: E11-E16 e o E20 (todos no ar) e
-  pasta com `publicacao.json`/`publicacao-tentativa.json` (historico) recusam,
-  antes de qualquer chamada;
+  pasta com `publicacao-tentativa.json` ou journal fora de "preparado" (historico)
+  recusam, antes de qualquer chamada; journal "preparado" (nada saiu) retoma a
+  intencao congelada e agenda no horario dela ou no proximo slot livre;
 - **nada sem verificacao**: o `--verificar` roda antes de gastar Buffer; reprovou,
   avisa e nao publica (o recibo atual ainda e conferido por `artifacts.verified`);
 - **avulso**: a pasta sem `temporada.json` se identifica pelo `roteiro.json`
@@ -33,6 +34,8 @@ Buffer roda dentro de `custo.execucao(pasta)`.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -161,13 +164,16 @@ def _horario_de(valor: str) -> datetime | None:
     return quando.astimezone(publicar.FUSO_PADRAO)
 
 
-def horarios_ocupados(out: str | None = None) -> dict[datetime, list[str]]:
+def horarios_ocupados(out: str | None = None,
+                      ignorar: str | None = None) -> dict[datetime, list[str]]:
     """{horario: [ids]} dos episodios com journal de publicacao em `out/`.
 
-    Journal ilegivel e recusa: sem os horarios ocupados o modulo nao consegue
-    prometer "um episodio por horario", e chutar dois no mesmo horario e pior.
+    `ignorar` e a pasta do episodio que esta sendo agendado: a intencao dela nao
+    ocupa horario contra ela mesma. Journal ilegivel e recusa: sem os horarios
+    ocupados o modulo nao consegue prometer "um episodio por horario".
     """
     out = out or auto_proximo.pasta_out()
+    alvo = os.path.abspath(ignorar) if ignorar else None
     ocupados: dict[datetime, list[str]] = {}
     try:
         nomes = sorted(os.listdir(out))
@@ -175,6 +181,8 @@ def horarios_ocupados(out: str | None = None) -> dict[datetime, list[str]]:
         return ocupados
     for nome in nomes:
         pasta = os.path.join(out, nome)
+        if alvo is not None and os.path.abspath(pasta) == alvo:
+            continue
         caminho = os.path.join(pasta, "publicacao.json")
         if not os.path.isfile(caminho):
             continue
@@ -214,9 +222,46 @@ def proximo_slot_livre(*, out: str | None = None, agora: datetime | None = None,
         dia += timedelta(days=1)
 
 
-def proximo_horario(*, out: str | None = None, agora: datetime | None = None) -> str:
+def proximo_horario(*, out: str | None = None, agora: datetime | None = None,
+                    ocupados: dict[datetime, list[str]] | None = None) -> str:
     """O `agendar=<ISO>` do proximo horario livre."""
-    return proximo_slot_livre(out=out, agora=agora).isoformat()
+    return proximo_slot_livre(out=out, agora=agora, ocupados=ocupados).isoformat()
+
+
+def _schedule_congelado(pasta: str) -> str | None:
+    """Horario da intencao ja gravada no journal do episodio, se houver."""
+    dado = _ler_json(os.path.join(pasta, "publicacao.json"))
+    for op in dado.get("operacoes") or []:
+        intencao = op.get("intencao") if isinstance(op, dict) else None
+        if isinstance(intencao, dict) and isinstance(intencao.get("schedule"), str):
+            return intencao["schedule"]
+    return None
+
+
+def _quando_agendar(pasta: str, *, out: str, agora: datetime | None) -> str:
+    """Horario congelado ainda valido e livre, senao o proximo slot livre."""
+    agora = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(publicar.FUSO_PADRAO)
+    ocupados = horarios_ocupados(out, ignorar=pasta)
+    if publicar.estado_publicacao(pasta) == "preparado":
+        congelado = _schedule_congelado(pasta)
+        quando = _horario_de(congelado) if congelado else None
+        if (quando is not None and quando - agora >= publicar.MARGEM_PADRAO
+                and quando not in ocupados):
+            return congelado
+    return proximo_horario(out=out, agora=agora, ocupados=ocupados)
+
+
+@contextlib.contextmanager
+def _trava_agenda(out: str):
+    """Serializa a escolha do horario e a publicacao entre agendadores."""
+    pasta = Path(out)
+    pasta.mkdir(parents=True, exist_ok=True)
+    with open(pasta / ".agenda.lock", "a") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(trava, fcntl.LOCK_UN)
 
 
 # --- agendamento --------------------------------------------------------------
@@ -234,9 +279,13 @@ def _conferir_congelado(ident: str) -> int:
 
 def _conferir_sem_historico(pasta: str, ident: str) -> None:
     marcas = [nome for nome in MARCA_HISTORICO if os.path.exists(os.path.join(pasta, nome))]
-    if marcas:
-        raise RecusaAgenda(f"{ident}: {pasta} ja tem historico de publicacao "
-                           f"({', '.join(marcas)}); nao reagendo")
+    if not marcas:
+        return
+    # Preparado sem envio (host recusou antes do createPost) pode retomar.
+    if marcas == ["publicacao.json"] and publicar.estado_publicacao(pasta) == "preparado":
+        return
+    raise RecusaAgenda(f"{ident}: {pasta} ja tem historico de publicacao "
+                       f"({', '.join(marcas)}); nao reagendo")
 
 
 def agendar(pasta: str, *, agora: datetime | None = None,
@@ -274,11 +323,13 @@ def agendar(pasta: str, *, agora: datetime | None = None,
                                  "verificacao reprovada")
     from . import artifacts
     artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
-    quando = proximo_horario(out=out, agora=agora)
-    with custo.execucao(Path(pasta)):
-        resultados = (publicar_fn or publicar.publicar_episodio)(
-            pasta, servicos=canais, agendar=quando)
-        custo.concluir()
+    out = out or auto_proximo.pasta_out()
+    with _trava_agenda(out):
+        quando = _quando_agendar(pasta, out=out, agora=agora)
+        with custo.execucao(Path(pasta)):
+            resultados = (publicar_fn or publicar.publicar_episodio)(
+                pasta, servicos=canais, agendar=quando)
+            custo.concluir()
     return {"ok": True, "motivo": None, "id": ident, "agendar": quando,
             "resultados": list(resultados or [])}
 
