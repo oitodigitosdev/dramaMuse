@@ -436,6 +436,15 @@ def _checar_capa_no_post(pasta: str, sha_video: str) -> Checagem:
         return Checagem("capa_no_post", True, "sem capa.jpg; capa nao queimada",
                         esperado, estado="NOT_MEASURED", obrigatoria=False)
     from .capa import offset_da_capa
+    try:
+        with open(os.path.join(pasta, "capa.json"), encoding="utf-8") as f:
+            cartela_s = float(json.load(f).get("segundos") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        cartela_s = 0.0
+    if cartela_s > 0:
+        return Checagem("capa_no_post", True,
+                        "capa na cartela final (formato legado), nao no frame 0",
+                        esperado, estado="NOT_MEASURED", obrigatoria=False)
     offset = offset_da_capa(pasta, sha_video)
     if offset == 0:
         return Checagem("capa_no_post", True,

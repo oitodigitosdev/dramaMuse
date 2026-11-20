@@ -21,16 +21,16 @@ perfil) e em x 130-950 (longe da coluna de botoes do TikTok/Reels).
 Cartela final (manual/legado): `cartela_final` emenda a capa nos ultimos 0,4 s do short.mp4,
 registra `cartela_final_s` no manifesto (o `--verificar` desconta) e grava `capa.json` com o
 offset e o sha256 do video. O pipeline nao chama mais a cartela: o Buffer nao aceita imagem de
-capa separada para video, entao a capa vai no frame 0.
+capa separada para video, entao a capa vai no inicio do video.
 
 Cartela de texto do roteiro modelado: `desenhar_cartela` grava um PNG 768x1344 com o texto em
 caixa alta, fundo quase preto e o acento vermelho do canal; o pipeline a usa no lugar de uma
 imagem do Runware quando a tomada do viral e uma cartela.
 
-Capa no frame 0 (fluxo do pipeline): `capa_do_gancho` desenha a capa so com Pillow (fundo
-sintetico + serie + selo + texto do gancho) e `queimar_no_frame0` troca SOMENTE o frame 0 do
-video pelo still (duracao e audio preservados). Do frame 1 em diante a cena 1 fica limpa.
-`extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` nao mudaram.
+Capa no inicio do video (fluxo do pipeline): `capa_do_gancho` desenha a capa so com Pillow
+(fundo sintetico + serie + selo + texto do gancho) e `queimar_no_frame0` cobre os primeiros
+`CAPA_INICIO_S` s do video com o still (duracao e audio preservados). Depois disso a cena
+fica limpa. `extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` nao mudaram.
 
 Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
 
@@ -57,6 +57,7 @@ SERIE_PADRAO = "The Night Road Tapes"
 NOME_ARQUIVO = "capa.jpg"
 FONTES = os.path.join(os.path.dirname(__file__), "fontes")
 CARTELA_S = 0.4
+CAPA_INICIO_S = 0.5             # a capa cobre os primeiros quadros do video
 
 # posicoes fixas (mesmas em todo episodio)
 Y_SERIE = 440
@@ -391,13 +392,14 @@ def offset_da_capa(pasta: str, sha_video: str) -> int | None:
     return None
 
 
-# --- capa no frame 0 (opt-in) -------------------------------------------------
+# --- capa no inicio do video (opt-in) -----------------------------------------
 #
 # O Buffer recusa `thumbnailUrl` em video e nao tem capa para YouTube Shorts
 # (`publicar._asset_video`; so `metadata.thumbnailOffset` no Instagram/TikTok).
-# Por isso a capa vai QUEIMADA no frame 0: `queimar_no_frame0` troca SO o frame 0
-# pelo still 1080x1920, mantendo a duracao e o audio. Nada muda no caminho padrao
-# de `montar`/`cartela`: quem chama e o job das 18:00 e a prova, com funcao
+# Por isso a capa vai QUEIMADA nos primeiros `CAPA_INICIO_S` s: `queimar_no_frame0`
+# poe o still 1080x1920 sobre esses quadros, mantendo a duracao e o audio. O nome
+# da funcao fica por compatibilidade com os chamadores. Nada muda no caminho
+# padrao de `montar`/`cartela`: quem chama e o job das 18:00 e a prova, com funcao
 # explicita, ate o Jarvis autorizar o wrapper vivo.
 
 def _fundo_sintetico(semente: int = 7) -> Image.Image:
@@ -432,7 +434,8 @@ def texto_do_selo(roteiro: dict, id: str = "") -> str:
     if avulso:
         from .modelado import ADJETIVOS_CULTURA
         adjetivo = ADJETIVOS_CULTURA.get(str(dados.get("cultura") or "").casefold())
-        return f"{adjetivo.upper()} FOLKLORE" if adjetivo else ""
+        # So o primeiro adjetivo: "JAVANESE INDONESIAN FOLKLORE" nao cabe na faixa.
+        return f"{adjetivo.split()[0].upper()} FOLKLORE" if adjetivo else ""
     achado = re.search(r"s(\d{1,2})e(\d{1,3})", identificador, re.I)
     if achado:
         return f"S{int(achado.group(1)):02d} · E{int(achado.group(2)):02d}"
@@ -594,20 +597,36 @@ def _duracao_s(video: str) -> float:
         return 0.0
 
 
-def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
-    """Troca SO o frame 0 do video pelo still da capa; duracao e audio preservados.
+def _fps_do_video(video: str) -> float:
+    """fps do primeiro fluxo de video; 30 quando o ffprobe falha."""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=r_frame_rate",
+                            "-of", "default=nw=1:nk=1", video],
+                           capture_output=True, text=True, timeout=60)
+        num, _, den = r.stdout.strip().partition("/")
+        fps = float(num) / float(den or 1)
+    except (OSError, subprocess.SubprocessError, ValueError, ZeroDivisionError):
+        return 30.0
+    return fps if fps > 0 else 30.0
 
-    O overlay so vale em `n=0` (`enable='eq(n,0)'`): nao insere frame, entao a
-    duracao continua a do video de entrada. O audio sai copiado (`-c:a copy`).
+
+def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
+    """Cobre os primeiros `CAPA_INICIO_S` s do video com o still da capa.
+
+    O overlay vale em `n < round(CAPA_INICIO_S * fps)` (15 quadros a 30 fps): nao
+    insere frame, entao a duracao continua a do video de entrada. O fps vem do
+    proprio video (30 se o ffprobe falhar); o audio sai copiado (`-c:a copy`).
     """
     if not os.path.isfile(video_in):
         raise ValueError(f"video inexistente: {video_in}")
     if not os.path.isfile(capa_jpg):
         raise ValueError(f"capa inexistente: {capa_jpg}")
+    quadros = max(1, round(CAPA_INICIO_S * _fps_do_video(video_in)))
     filtro = (f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
               f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
               f"format=yuv420p[c];"
-              f"[0:v][c]overlay=enable='eq(n,0)':format=auto[v]")
+              f"[0:v][c]overlay=enable='lt(n,{quadros})':format=auto[v]")
     # A capa entra como UM frame (sem `-loop 1`): o overlay repete o quadro e o
     # grafo termina junto com o video de entrada, entao a duracao nao muda.
     comando = ["ffmpeg", "-y", "-v", "error", "-i", video_in,
