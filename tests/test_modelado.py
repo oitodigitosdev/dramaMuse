@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import capa, cli, llm, minimax, modelado, musica, pipeline, referencias, render, tts
+from dramamuse import (capa, cli, llm, minimax, modelado, musica, pipeline,
+                       recuperacao, referencias, render, tts)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "referencias"
 ID_TUNDA = "7705604752825928991"
@@ -733,6 +734,94 @@ def test_trocas_salvas_le_formato_antigo_e_novo(tmp_path):
     novo = {"cultura": "indonesia_javanesa", "trocas": antigo}
     (tmp_path / "trocas.json").write_text(json.dumps(novo), encoding="utf-8")
     assert modelado.trocas_salvas(ref, lambda: pytest.fail("chamou de novo")) == novo
+
+
+def _tts_grava_e_conta(contador):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, **kwargs):
+        contador.append(1)
+        durs = [6.0] * len(falas)
+        sentencas = [{"inicio": i * 6.0, "fim": (i + 1) * 6.0,
+                      "palavras": [], "ritmo": ritmo} for i in range(len(falas))]
+        destino = Path(pasta) / "narracao.mp3"
+        destino.write_bytes(b"RIFF")
+        return str(destino), [], sentencas, durs, {"provedor_tts": "dry",
+                                                   "sinteses_tts": 1}
+    return sintetizar
+
+
+def test_retomada_modelado_usa_o_roteiro_salvo_quando_a_forma_muda(tmp_path, monkeypatch):
+    """Release que muda a forma do roteiro nao pode invalidar o recibo da voz paga.
+
+    `_modelar` remonta o roteiro a cada execucao. Na retomada, o recibo Jev tem
+    de ser conferido contra o roteiro.json salvo (forma real do artefato), nao
+    contra a forma nova que a release produziu."""
+    from dramamuse import temas
+
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    ref = _referencia(raiz, ID_TUNDA)
+    roteiro = modelado.montar_roteiro(ref, [])
+    tts_chamadas = []
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_grava_e_conta(tts_chamadas))
+    monkeypatch.setattr(render, "planejar_tomadas", lambda *a, **k: [])
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+
+    def interrompe(*a, **k):
+        raise recuperacao.Permanente("imagem interrompida")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", interrompe)
+    out = tmp_path / "out"
+    with pytest.raises(recuperacao.Permanente, match="imagem interrompida"):
+        pipeline.rodar_tema("ep-viral", str(out), dry_run=True, roteiro_avulso=roteiro)
+    assert len(tts_chamadas) == 1
+    assert (out / "ep-viral" / "roteiro.json").is_file()
+
+    base = modelado.montar_roteiro
+
+    def montar_com_campo(nova_ref, trocas, **kwargs):
+        novo = base(nova_ref, trocas, **kwargs)
+        for cena in novo["cenas"]:
+            for imagem in cena["imagens"]:
+                imagem["campo_novo"] = "da release"
+        return novo
+
+    monkeypatch.setattr(modelado, "montar_roteiro", montar_com_campo)
+    novo = modelado.montar_roteiro(ref, [])
+    assert "campo_novo" in novo["cenas"][0]["imagens"][0]
+
+    conferidos = []
+    original_conferir = modelado.conferir_literal
+
+    def conferir(rec_ref, rec_roteiro):
+        conferidos.append(rec_ref.get("id"))
+        return original_conferir(rec_ref, rec_roteiro)
+
+    monkeypatch.setattr(modelado, "conferir_literal", conferir)
+    geradas = []
+
+    def gera(prompt, destino, **kwargs):
+        geradas.append(Path(destino).name)
+        return _imagem_falsa(prompt, destino)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gera)
+
+    resultado = pipeline.rodar_tema("ep-viral", str(out), dry_run=True,
+                                    roteiro_avulso=novo)
+
+    assert (Path(resultado["pasta"]) / "short.mp4").is_file()
+    assert len(tts_chamadas) == 1
+    assert geradas  # chegou as imagens sem parar no recibo
+    assert conferidos == [ID_TUNDA]
+    final = json.loads((Path(resultado["pasta"]) / "roteiro.json").read_text(
+        encoding="utf-8"))
+    assert all("campo_novo" not in imagem
+               for cena in final["cenas"] for imagem in cena["imagens"])
+    assert temas.recibo_jev_vinculado(final["jev"], final, dry_run=True)
 
 
 def test_retomada_do_episodio_mantem_a_propria_referencia(tmp_path):

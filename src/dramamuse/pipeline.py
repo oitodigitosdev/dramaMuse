@@ -181,6 +181,33 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
+def _referencia_do_roteiro(roteiro: dict) -> dict | None:
+    """Referencia completa do roteiro, quando ainda esta na raiz de dados."""
+    referencia = roteiro.get("referencia")
+    identificador = (str(referencia.get("id") or "")
+                     if isinstance(referencia, dict) else "")
+    if not identificador:
+        return None
+    try:
+        from . import referencias
+        return next((item for item in referencias.listar()
+                     if str(item.get("id") or "") == identificador), None)
+    except (OSError, ValueError):
+        return None
+
+
+def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
+    """O roteiro salvo e o mesmo modelado (mesma referencia.id) do roteiro novo."""
+    def ident(roteiro):
+        referencia = roteiro.get("referencia")
+        return (str(referencia.get("id") or "")
+                if isinstance(referencia, dict) else "")
+
+    identificador = ident(novo)
+    return bool(identificador and eh_modelado(novo) and eh_modelado(salvo)
+                and identificador == ident(salvo))
+
+
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
                                  *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
@@ -698,12 +725,15 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         from .publicar import exigir_sem_publicacao_pendente
         exigir_sem_publicacao_pendente(destino)
         staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
+        from . import recuperacao as rec
+        trava_staging = rec.travar_staging(staging)
         expected = artifacts.inventory(destino)
         pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
-        from . import recuperacao as rec
         estado_anterior = rec.retomar(destino, staging) if not pronto else None
+        if estado_anterior is None and not pronto:
+            estado_anterior = rec.adotar_orfao(out_dir, slug, staging)
     custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
@@ -751,6 +781,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
+        os.close(trava_staging)
         if isinstance(erro, rec.Esgotada):
             # A mensagem nasce no staging, que acaba de ser apagado; o sidecar
             # preservado no destino é o caminho que a pessoa precisa editar.
@@ -761,19 +792,22 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             if estado.get("esgotada"):
                 raise rec.Esgotada(rec.mensagem_esgotada(destino, estado)) from erro
         raise
-    with artifacts.slot(destino):
-        if artifacts.inventory(destino) != expected:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError("episode changed during generation; refusing promotion")
-        try:
-            exigir_sem_publicacao_pendente(destino)
-        except RuntimeError:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        if os.path.isdir(destino):
-            anterior = _promover(staging, destino, pronto or "incomplete")
-        else:
-            os.rename(staging, destino)
+    try:
+        with artifacts.slot(destino):
+            if artifacts.inventory(destino) != expected:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise RuntimeError("episode changed during generation; refusing promotion")
+            try:
+                exigir_sem_publicacao_pendente(destino)
+            except RuntimeError:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if os.path.isdir(destino):
+                anterior = _promover(staging, destino, pronto or "incomplete")
+            else:
+                os.rename(staging, destino)
+    finally:
+        os.close(trava_staging)
     return {**resultado, "pasta": destino,
             "mp4": os.path.join(destino, os.path.basename(resultado["mp4"])),
             "srt": os.path.join(destino, os.path.basename(resultado["srt"])),
@@ -962,10 +996,20 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             from .avulsos import marcar
             marcar(roteiro, tema)
         if retomando and os.path.exists(roteiro_path):
-            legenda.limpar_metadados(roteiro.get("metadados") or {})
-            _normalizar_gancho_tela(roteiro)
             with open(roteiro_path, encoding="utf-8") as f:
-                roteiro["jev"] = json.load(f).get("jev")
+                salvo = json.load(f)
+            if _mesma_referencia_modelada(roteiro, salvo):
+                # Regra 12: o recibo vincula o roteiro como o app gravou; a forma
+                # remontada pela release nova nao pode invalidar a voz ja paga.
+                referencia = _referencia_do_roteiro(salvo)
+                if referencia is not None:
+                    from . import modelado
+                    modelado.conferir_literal(referencia, salvo)
+                roteiro = salvo
+            else:
+                legenda.limpar_metadados(roteiro.get("metadados") or {})
+                _normalizar_gancho_tela(roteiro)
+                roteiro["jev"] = salvo.get("jev")
             _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
             validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
                          else temas.recibo_jev_valido)
@@ -1089,10 +1133,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         except (OSError, ValueError):
             return False
 
-    if roteiro_avulso is not None:
+    if ct.tomadas:
         estado = rec.carregar(pasta)
         if "imagens" in estado["concluidas"]:
-            quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"])
+            quantidade = sum(len(c.get("imagens") or []) for c in roteiro["cenas"])
             if not imagens_compativeis or any(
                     (not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
                      or rec.origem_imagem(pasta, f"imagem-{i:02d}.png") is None)
