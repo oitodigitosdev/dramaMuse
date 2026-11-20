@@ -638,6 +638,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     primeira = cenas[0]["imagens"][0]
     roteiro: dict[str, object] = {
         "modo": "modelado",
+        "cultura": cultura,
         "referencia": {
             "id": str(ref.get("id") or ""),
             "url": str(ref.get("url") or ""),

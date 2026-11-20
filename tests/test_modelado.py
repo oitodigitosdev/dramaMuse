@@ -241,6 +241,7 @@ def test_montar_roteiro_com_cultura_qualifica_as_imagens(tmp_path):
     ref = _referencia(raiz, "tailandes")
 
     roteiro = modelado.montar_roteiro(ref, [], cultura="tailandesa")
+    assert roteiro["cultura"] == "tailandesa"
     imagens = [imagem for cena in roteiro["cenas"] for imagem in cena["imagens"]]
     ilustracao = next(imagem for imagem in imagens if imagem.get("tipo") != "cartela")
     cartela = next(imagem for imagem in imagens if imagem.get("tipo") == "cartela")

@@ -379,6 +379,14 @@ def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
         return _cartela_final(pasta, segundos)
 
 
+def gravar_capa_json(pasta: str, mp4: str, offset_ms: int, segundos: float) -> dict:
+    """Grava `capa.json` {offset_ms, short_sha256, segundos} do video final."""
+    info = {"offset_ms": offset_ms, "short_sha256": _sha256(mp4), "segundos": segundos}
+    with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f, ensure_ascii=False, indent=2)
+    return info
+
+
 def offset_da_capa(pasta: str, sha_video: str) -> int | None:
     """offset_ms da cartela se `capa.json` e do mesmo short.mp4; senao None."""
     info = _ler_json(os.path.join(pasta, "capa.json"))
@@ -415,11 +423,33 @@ def _fundo_sintetico(semente: int = 7) -> Image.Image:
                            vinheta.filter(ImageFilter.GaussianBlur(170)))
 
 
+def texto_do_selo(roteiro: dict, id: str = "") -> str:
+    """Texto do selo da capa: SxxEyy da serie, cultura do avulso ou vazio.
+
+    Avulso (id `avulso-...` ou `avulso: true`) nunca mostra o id interno; com
+    `cultura`, usa o adjetivo de `modelado.ADJETIVOS_CULTURA` em caixa alta +
+    FOLKLORE; sem cultura, devolve vazio e a capa fica so com serie e titulo.
+    """
+    dados = roteiro if isinstance(roteiro, dict) else {}
+    identificador = str(id or dados.get("id") or "").strip()
+    avulso = dados.get("avulso") is True or identificador.casefold().startswith("avulso-")
+    if avulso:
+        from .modelado import ADJETIVOS_CULTURA
+        adjetivo = ADJETIVOS_CULTURA.get(str(dados.get("cultura") or "").casefold())
+        return f"{adjetivo.upper()} FOLKLORE" if adjetivo else ""
+    achado = re.search(r"s(\d{1,2})e(\d{1,3})", identificador, re.I)
+    if achado:
+        return f"S{int(achado.group(1)):02d} · E{int(achado.group(2)):02d}"
+    return ""
+
+
 def desenhar_gancho(dados: dict) -> Image.Image:
     """Layout fixo de `desenhar` sem quadro: serie, selo e o gancho como titulo.
 
     `dados` = {serie, temporada: 'S01', episodio: 'E17', n_temporada,
-    n_episodio, gancho}. Texto dentro da zona segura de `desenhar`.
+    n_episodio, gancho, selo}. `selo` None desenha `S01 · E17`; `selo` vazio
+    omite o selo e a linha extensa; outro texto (ex.: 'CHILEAN FOLKLORE') e
+    usado no lugar do SxxEyy. Texto dentro da zona segura de `desenhar`.
     """
     semente = sum(map(ord, dados["temporada"] + dados["episodio"] + dados["gancho"]))
     imagem = dados.get("imagem")
@@ -433,20 +463,22 @@ def desenhar_gancho(dados: dict) -> Image.Image:
     d.line((centro - w / 2, Y_SERIE + 102, centro + w / 2, Y_SERIE + 102),
            fill=AMBAR + (220,), width=4)
 
-    selo_txt = dados.get("identificacao_avulso") or f"{dados['temporada']} · {dados['episodio']}"
-    sx0, sx1 = centro - 330, centro + 330
-    d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26,
-                        fill=(0, 0, 0, 150))
-    d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
-    d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16),
-              fill=VERMELHO)
-    # O id avulso (AVULSO-AAAA-MM-DD) tem 17 caracteres: so cabe abaixo de 120 px.
-    f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 60, sx1 - sx0 - 150)
-    x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
-    d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
-           selo_txt, font=f_selo, fill=PRETO)
+    selo_txt = dados.get("selo")
+    if selo_txt is None:
+        selo_txt = f"{dados['temporada']} · {dados['episodio']}"
+    if selo_txt:
+        sx0, sx1 = centro - 330, centro + 330
+        d.rounded_rectangle((sx0 + 8, SELO[0] + 12, sx1 + 8, SELO[1] + 12), radius=26,
+                            fill=(0, 0, 0, 150))
+        d.rounded_rectangle((sx0, SELO[0], sx1, SELO[1]), radius=26, fill=AMBAR)
+        d.ellipse((sx0 + 34, (SELO[0] + SELO[1]) / 2 - 16, sx0 + 66, (SELO[0] + SELO[1]) / 2 + 16),
+                  fill=VERMELHO)
+        f_selo, _ = _caber(d, selo_txt, "BebasNeue-Regular.ttf", 210, 60, sx1 - sx0 - 150)
+        x0, y0, x1, y1 = d.textbbox((0, 0), selo_txt, font=f_selo)
+        d.text((centro + 22 - (x1 - x0) / 2 - x0, (SELO[0] + SELO[1]) / 2 - (y1 - y0) / 2 - y0),
+               selo_txt, font=f_selo, fill=PRETO)
 
-    if not dados.get("identificacao_avulso"):
+    if dados.get("selo") is None:
         extenso = f"SEASON {dados['n_temporada']} · EPISODE {dados['n_episodio']}"
         _espacado(d, centro, Y_SELO_EXTENSO, extenso, _fonte("BebasNeue-Regular.ttf", 56),
                   CREME, 6)
@@ -466,14 +498,15 @@ def desenhar_gancho(dados: dict) -> Image.Image:
 
 def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
                    temporada: int = 1, episodio: int = 17,
-                   identificacao_avulso: str = "", imagem: str = "") -> str:
+                   selo: str | None = None, imagem: str = "") -> str:
     """Grava uma capa 1080x1920 com Pillow (sem rede) e devolve o caminho.
 
+    `selo` None usa `S01 · E17`; vazio omite o selo; outro texto e literal.
     Com `imagem`, o fundo e essa imagem do episodio; sem ela, o fundo sintetico."""
     dados = {"serie": serie, "temporada": f"S{temporada:02d}",
              "episodio": f"E{episodio:02d}", "n_temporada": temporada,
              "n_episodio": episodio, "gancho": gancho,
-             "identificacao_avulso": identificacao_avulso, "imagem": imagem}
+             "selo": selo, "imagem": imagem}
     os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
     img = desenhar_gancho(dados)
     tmp = saida + ".tmp"

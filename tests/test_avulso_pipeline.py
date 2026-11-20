@@ -141,7 +141,7 @@ def test_avulso_recusa_quantidade_de_imagens_antes_de_gerar(tmp_path):
             pipeline.ler_avulso(str(caminho))
 
 
-def test_capa_avulsa_identifica_avulso_sem_numero_de_serie(tmp_path, monkeypatch):
+def test_capa_avulsa_nao_mostra_o_id_interno_no_selo(tmp_path, monkeypatch):
     from dramamuse import capa
     dados = []
     textos = []
@@ -155,9 +155,26 @@ def test_capa_avulsa_identifica_avulso_sem_numero_de_serie(tmp_path, monkeypatch
         dados.append(info.copy())
         return original(info)
     monkeypatch.setattr(capa, 'desenhar_gancho', registrar)
-    pipeline._capa_do_frame0(str(tmp_path), {'avulso': True, 'id': 'ep01', 'titulo': 'The Knocks'})
-    assert dados[0]['identificacao_avulso'] == 'EP01'
-    assert 'EP01' in textos and 'S01 · E17' not in textos
+    pipeline._capa_do_frame0(str(tmp_path), {'avulso': True,
+                                             'id': 'avulso-2026-11-19-manha',
+                                             'titulo': 'The Knocks'})
+    assert dados[0]['selo'] == ''
+    assert 'AVULSO-2026-11-19-MANHA' not in textos and 'S01 · E17' not in textos
+
+
+def test_capa_avulsa_com_cultura_mostra_o_adjetivo_no_selo(tmp_path, monkeypatch):
+    from dramamuse import capa
+    textos = []
+    caber = capa._caber
+    def registrar_texto(d, texto, *args, **kwargs):
+        textos.append(texto)
+        return caber(d, texto, *args, **kwargs)
+    monkeypatch.setattr(capa, '_caber', registrar_texto)
+    pipeline._capa_do_frame0(str(tmp_path), {'avulso': True, 'id': 'viral-1',
+                                             'cultura': 'chilena',
+                                             'titulo': 'The Knocks'})
+    assert 'CHILEAN FOLKLORE' in textos
+    assert all('VIRAL-1' not in texto for texto in textos)
 
 
 def test_falha_preserva_relatorio_de_custos(tmp_path, monkeypatch):
