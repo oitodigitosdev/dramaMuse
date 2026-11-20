@@ -17,8 +17,10 @@ import re
 from . import llm, referencias
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
-SUFIXO_IMAGEM = (", fully clothed, no nudity, no text, no letters, "
-                 "no phone, no smartphone, no screen, no user interface")
+SUFIXO_IMAGEM = ", fully clothed, no nudity, no text, no letters"
+# Celular/tela vao no negativePrompt: cita-los no prompt positivo puxa o objeto.
+NEGATIVO_IMAGEM = ("phone, smartphone, cellphone, screen, user interface, app, "
+                   "notification, text, letters, watermark, logo")
 ESTILO_VOZ = "tense, measured horror storytelling"
 ESTILO_VOZ_FINAL = "slow, ominous reveal"
 HUMOR_PADRAO = "relato_sobrenatural"
@@ -589,6 +591,7 @@ def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float,
         else:
             imagem = {"ancora": ancora,
                       "descricao": _descricao_da_tomada(tomada, cultura),
+                      "negativo": NEGATIVO_IMAGEM,
                       "personagens": "", "enquadramento": tomada["enquadramento"]}
         imagens.append(imagem)
     return imagens

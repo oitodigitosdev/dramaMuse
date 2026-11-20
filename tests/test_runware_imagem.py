@@ -73,6 +73,73 @@ def test_runware_primario_payload_e_download(monkeypatch, tmp_path, seed):
         im.verify()
 
 
+def test_runware_manda_negative_prompt_so_quando_informado(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+
+    assert minimax.gerar_imagem("prompt", str(tmp_path / "sem.png")) == "runware"
+    assert "negativePrompt" not in pedidos[0]
+    assert minimax.gerar_imagem(
+        "prompt", str(tmp_path / "com.png"),
+        negativo="phone, screen") == "runware"
+    assert pedidos[1]["negativePrompt"] == "phone, screen"
+    assert pedidos[1]["positivePrompt"] == "prompt"
+
+
+@pytest.mark.parametrize("negativo", [None, ""])
+def test_runware_sem_negativo_nao_manda_negative_prompt(monkeypatch, tmp_path, negativo):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"),
+                                negativo=negativo) == "runware"
+    assert "negativePrompt" not in pedidos[0]
+
+
+def test_runware_negative_prompt_respeita_o_teto_de_2000(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    minimax.gerar_imagem("prompt", str(tmp_path / "imagem.png"),
+                         negativo="phone, " + "x" * 2100)
+    assert pedidos[0]["negativePrompt"] == ("phone, " + "x" * 2100)[:2000]
+
+
+def test_modelo_travado_tambem_recebe_o_negative_prompt(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg"}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem(
+        "prompt", str(tmp_path / "imagem.png"), model="runware:400@2",
+        negativo="phone") == "runware"
+    assert pedidos[0]["negativePrompt"] == "phone"
+
+
 def test_runware_devolve_custo_e_respeita_dimensoes(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     pedidos = []

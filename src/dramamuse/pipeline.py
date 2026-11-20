@@ -1104,6 +1104,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                         avulso=avulso)
                     kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
                               if avulso else {})
+                    negativo = img.get("negativo")
+                    if negativo:
+                        # Roteiro sem o campo mantem o payload identico (retomada
+                        # de imagens ja pagas nao deve mudar por causa da novidade).
+                        kwargs["negativo"] = str(negativo)
                     pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)
