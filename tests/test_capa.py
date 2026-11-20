@@ -259,6 +259,15 @@ def _duracao(video):
     return float(r.stdout.strip())
 
 
+def _cor_do_video(video):
+    """Etiquetas de cor do primeiro stream de video, como o ffprobe as le."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=color_space,color_primaries,color_transfer",
+                        "-of", "default=nw=1", video],
+                       capture_output=True, text=True, check=True)
+    return dict(linha.split("=", 1) for linha in r.stdout.splitlines() if "=" in linha)
+
+
 def _md5_audio(video):
     r = subprocess.run(["ffmpeg", "-v", "error", "-i", video, "-map", "0:a",
                         "-c", "copy", "-f", "md5", "-"],
@@ -286,6 +295,30 @@ def test_queimar_no_frame0_cobre_os_primeiros_meio_segundo(tmp_path):
     assert _diferenca_media(queimados[15], originais[15]) < 0.5
     assert _duracao(saida) == pytest.approx(_duracao(video), abs=0.01)
     assert _md5_audio(saida) == _md5_audio(video)
+
+
+@pytest.mark.slow
+def test_queimar_no_frame0_mantem_bt709_no_short_final(tmp_path):
+    """O re-encode da capa nao pode apagar as etiquetas BT.709 do render."""
+    video = _videoclip(str(tmp_path / "curto.mp4"))
+    capa_png = tmp_path / "capa.png"
+    Image.new("RGB", (1080, 1920), (25, 25, 35)).save(capa_png)
+    saida = str(tmp_path / "queimado.mp4")
+    capa.queimar_no_frame0(video, str(capa_png), saida)
+    assert _cor_do_video(saida) == {"color_space": "bt709", "color_primaries": "bt709",
+                                    "color_transfer": "bt709"}
+
+
+@pytest.mark.slow
+def test_cartela_final_mantem_bt709_no_short_final(tmp_path):
+    """A cartela legada tambem re-encoda o video final; as etiquetas continuam."""
+    p = _episodio(tmp_path)
+    _videoclip(str(p / "short.mp4"))
+    (p / "credito.txt").write_text(
+        "Song by Author\nhttps://source.test/song\nCC-BY 4.0", encoding="utf-8")
+    capa.cartela_final(str(p))
+    assert _cor_do_video(str(p / "short.mp4")) == {
+        "color_space": "bt709", "color_primaries": "bt709", "color_transfer": "bt709"}
 
 
 def test_teto_de_bitrate_mantem_video_longo_abaixo_do_limite_do_cloudinary():
