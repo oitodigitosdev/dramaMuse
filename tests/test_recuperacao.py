@@ -232,6 +232,141 @@ def test_esgotamento_deixa_estado_explicito_sem_publicar(geracao, monkeypatch):
     assert not (pasta / "short.mp4").exists()
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
+def test_queda_abrupta_adota_o_staging_orfao_e_nao_repete_tts(geracao, monkeypatch):
+    """SIGKILL nao roda o `except`: a midia paga no staging orfao tem de ser adotada.
+
+    Duas quedas seguidas (os._exit logo depois de marcar_ok) deixam um staging
+    novo a cada vez; a execucao seguinte adota o mais avancado, entao o TTS roda
+    uma unica vez no total e nenhum orfao sobra quando o episodio termina."""
+    tema = "o quarto 7 estava ocupado"
+    contagem = geracao / "tts.log"
+
+    def tts_conta(*a, **k):
+        with open(contagem, "a", encoding="utf-8") as f:
+            f.write("tts\n")
+        return _tts_ok()(*a, **k)
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
+    original = recuperacao.marcar_ok
+
+    def queda(etapa):
+        def marcar(pasta, nome, saida=None):
+            estado = original(pasta, nome, saida)
+            if nome == etapa:
+                os._exit(137)
+            return estado
+
+        monkeypatch.setattr(recuperacao, "marcar_ok", marcar)
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - o filho nunca volta ao pytest
+            try:
+                pipeline.rodar_tema(tema, str(geracao))
+            except BaseException:
+                os._exit(139)
+            os._exit(0)
+        _, status = os.waitpid(pid, 0)
+        monkeypatch.setattr(recuperacao, "marcar_ok", original)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 137
+
+    queda("tts")
+    pasta = geracao / "o-quarto-7-estava-ocupado"
+    assert not (pasta / "recuperacao.json").exists()
+    assert len(list(geracao.glob(".o-quarto-7-estava-ocupado.staging-*"))) == 1
+
+    queda("imagens")
+    assert contagem.read_text(encoding="utf-8").splitlines() == ["tts"]
+    # o primeiro orfao foi adotado e removido; so o da segunda queda permanece
+    assert len(list(geracao.glob(".o-quarto-7-estava-ocupado.staging-*"))) == 1
+
+    res = pipeline.rodar_tema(tema, str(geracao))
+    assert os.path.isfile(res["mp4"])
+    assert contagem.read_text(encoding="utf-8").splitlines() == ["tts"]
+    assert list(geracao.glob(".o-quarto-7-estava-ocupado.staging-*")) == []
+
+
+def test_adota_orfao_copia_o_relatorio_de_custo_e_exige_sidecar(tmp_path):
+    orfao = tmp_path / ".ep.staging-velho"
+    orfao.mkdir()
+    recuperacao.salvar(str(orfao), recuperacao.novo())
+    (orfao / "narracao.mp3").write_bytes(b"RIFF")
+    recuperacao.marcar_ok(str(orfao), "tts",
+                          {"audio": "narracao.mp3", "durs": [1.0]})
+    relatorio = {"real_usd": 0.02, "estimado_usd": 0.0, "teto_usd": 0.05,
+                 "imagens": {}}
+    (tmp_path / ".ep.staging-velho.custo-runware.json").write_text(
+        json.dumps(relatorio), encoding="utf-8")
+    novo = tmp_path / ".ep.staging-novo"
+    novo.mkdir()
+
+    estado = recuperacao.adotar_orfao(str(tmp_path), "ep", str(novo))
+
+    assert estado["concluidas"] == ["tts"]
+    assert (novo / "narracao.mp3").read_bytes() == b"RIFF"
+    copiado = novo.parent / (novo.name + ".custo-runware.json")
+    assert json.loads(copiado.read_text(encoding="utf-8")) == relatorio
+    assert not orfao.exists()
+    assert not (tmp_path / ".ep.staging-velho.custo-runware.json").exists()
+
+    sem_sidecar = tmp_path / ".ep.staging-sem-sidecar"
+    sem_sidecar.mkdir()
+    (sem_sidecar / "narracao.mp3").write_bytes(b"solta")
+    assert recuperacao.adotar_orfao(str(tmp_path), "ep", str(novo)) is None
+    assert sem_sidecar.is_dir()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
+def test_orfao_travado_por_geracao_viva_nao_e_adotado(tmp_path):
+    """Staging travado por outro processo nao e orfao.
+
+    O destino e solto antes da geracao (`artifacts.slot`), entao uma segunda
+    execucao do mesmo slug poderia adotar e apagar o staging de uma geracao
+    ainda viva, levando junto a midia paga. O flock do dono e o sinal de vida."""
+    slug = "ep"
+    orfao = tmp_path / f".{slug}.staging-vivo"
+    orfao.mkdir()
+    recuperacao.salvar(str(orfao), recuperacao.novo())
+    (orfao / "narracao.mp3").write_bytes(b"RIFF")
+    recuperacao.marcar_ok(str(orfao), "tts",
+                          {"audio": "narracao.mp3", "durs": [1.0]})
+    novo = tmp_path / f".{slug}.staging-novo"
+    novo.mkdir()
+
+    pronto_r, pronto_w = os.pipe()
+    sair_r, sair_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - o filho nunca volta ao pytest
+        os.close(pronto_r)
+        os.close(sair_w)
+        try:
+            recuperacao.travar_staging(str(orfao))
+            os.write(pronto_w, b"1")
+            os.read(sair_r, 1)
+        finally:
+            os._exit(0)
+    os.close(pronto_w)
+    os.close(sair_r)
+    try:
+        assert os.read(pronto_r, 1) == b"1"
+        assert recuperacao.adotar_orfao(str(tmp_path), slug, str(novo)) is None
+        assert orfao.is_dir()
+        assert (orfao / "recuperacao.json").is_file()
+    finally:
+        try:
+            os.write(sair_w, b"1")
+        except OSError:
+            pass
+        os.close(sair_w)
+        os.close(pronto_r)
+        _, status = os.waitpid(pid, 0)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+    estado = recuperacao.adotar_orfao(str(tmp_path), slug, str(novo))
+    assert estado["concluidas"] == ["tts"]
+    assert (novo / "narracao.mp3").read_bytes() == b"RIFF"
+    assert not orfao.exists()
+
+
 def test_restart_nao_repete_tts(geracao, monkeypatch):
     tts_n = {"n": 0}
 
@@ -399,6 +534,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     for i in range(12):
         nome = f"imagem-{i + 1:02d}.png"
         _png("", str(pasta / nome))
+        recuperacao.registrar_imagem(str(pasta), nome, "minimax")
         nomes.append(nome)
     recuperacao.marcar_ok(str(pasta), "imagens", {"imagens": nomes,
                                                   "origens": ["minimax"] * 12})
@@ -544,6 +680,62 @@ def test_imagem_alterada_nao_e_reutilizada(tmp_path):
     assert recuperacao.origem_imagem(str(tmp_path), imagem.name) is None
     imagem.unlink()
     assert recuperacao.origem_imagem(str(tmp_path), imagem.name) is None
+
+
+def test_entrada_diaria_refaz_png_alterado_antes_do_render(geracao, monkeypatch):
+    """Sem roteiro_avulso, o PNG trocado depois das imagens tambem precisa ser refeito.
+
+    Antes a conferencia de recibo (validade + sha256) so rodava no caminho
+    avulso importado; a entrada diaria inventada pulava `_imagens` e levava a
+    imagem alterada ao render sem nenhuma chamada de imagem."""
+    from PIL import Image
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr("dramamuse.llm.gerar_roteiro",
+                        lambda *a, **k: copy.deepcopy(_roteiro_retomada(8, 280)))
+    chamadas = {"tts": 0, "img": []}
+
+    def tts_conta(*a, **k):
+        chamadas["tts"] += 1
+        return _tts_ok()(*a, **k)
+
+    def img(prompt, destino, dry_run=False, **kwargs):
+        chamadas["img"].append(os.path.basename(destino))
+        return _png(prompt, destino, dry_run=dry_run)
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
+    monkeypatch.setattr(minimax, "gerar_imagem", img)
+    monkeypatch.setattr(render, "planejar_tomadas", lambda *a, **k: [])
+
+    def render_interrompido(*a, **k):
+        raise recuperacao.Permanente("render interrompido")
+
+    monkeypatch.setattr(render, "montar_tomadas", render_interrompido)
+    with pytest.raises(recuperacao.Permanente, match="render interrompido"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao), dry_run=True)
+
+    pasta = geracao / "o-quarto-7-estava-ocupado"
+    assert chamadas["tts"] == 1
+    assert len(chamadas["img"]) == 16
+    alterada = pasta / "imagem-01.png"
+    Image.new("RGB", (8, 8), "red").save(alterada)
+    assert recuperacao.origem_imagem(str(pasta), alterada.name) is None
+    chamadas["img"].clear()
+
+    def montar(*a, **k):
+        destino = a[4]
+        with open(destino, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return destino
+
+    monkeypatch.setattr(render, "montar_tomadas", montar)
+    res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao), dry_run=True)
+
+    assert os.path.isfile(res["mp4"])
+    assert chamadas["tts"] == 1
+    # a arquitetura atual resgata as imagens com recibo valido e refaz so a divergente
+    assert chamadas["img"] == ["imagem-01.png"]
+    assert recuperacao.origem_imagem(str(pasta), alterada.name) is not None
 
 
 def test_avulso_retomado_usa_recibo_jev_sem_nova_chamada(geracao, monkeypatch):

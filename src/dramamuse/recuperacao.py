@@ -7,6 +7,7 @@ publica. Este módulo não fala com Buffer, S3 ou APIs pagas.
 """
 from __future__ import annotations
 
+import fcntl
 import glob
 import hashlib
 import json
@@ -280,6 +281,81 @@ def retomar(origem: str, staging: str) -> dict | None:
         for src in glob.glob(os.path.join(origem, padrao)):
             shutil.copy2(src, os.path.join(staging, os.path.basename(src)))
     salvar(staging, estado)
+    return estado
+
+
+def travar_staging(staging: str) -> int:
+    """Trava o diretorio do staging enquanto a geracao o usa; devolve o fd.
+
+    O flock e exclusivo e bloqueante: a geracao dona segura a trava ate
+    fechar o fd. Outro processo detecta a trava em `_staging_vivo` e nao adota
+    um staging ainda em uso."""
+    fd = os.open(staging, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _staging_vivo(pasta: str) -> bool:
+    """True se outro processo ainda segura a trava do staging."""
+    try:
+        fd = os.open(pasta, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
+    """Sem sidecar no destino, retoma o staging orfao mais avancado de um crash.
+
+    Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
+    midia paga ficam no staging temporario. Adota o orfao com mais etapas
+    concluidas (empate: o mais recente), copia os mesmos artefatos de `retomar`
+    e so depois apaga os orfaos (com o relatorio de custo correspondente).
+    Staging travado por outro processo (geracao viva) nao e orfao. Sem
+    `recuperacao.json` no orfao nao ha retomada."""
+    atual = os.path.abspath(staging)
+    candidatos = []
+    for pasta in glob.glob(os.path.join(out_dir, f".{slug}.staging-*")):
+        if (not os.path.isdir(pasta) or os.path.abspath(pasta) == atual
+                or _staging_vivo(pasta)):
+            continue
+        if not os.path.isfile(caminho(pasta)):
+            continue
+        try:
+            estado = carregar(pasta)
+            recente = os.path.getmtime(caminho(pasta))
+        except (OSError, ValueError, RuntimeError, AttributeError):
+            continue
+        concluidas = estado.get("concluidas")
+        if not isinstance(concluidas, list):
+            continue
+        candidatos.append((len(concluidas), recente, pasta))
+    if not candidatos:
+        return None
+    candidatos.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    _, _, origem = candidatos[0]
+    estado = retomar(origem, staging)
+    if estado is None:
+        return None
+    relatorio = origem + ".custo-runware.json"
+    if os.path.isfile(relatorio):
+        shutil.copy2(relatorio, staging + ".custo-runware.json")
+    for _, _, pasta in candidatos:
+        shutil.rmtree(pasta, ignore_errors=True)
+        sobra = pasta + ".custo-runware.json"
+        if os.path.isfile(sobra):
+            os.remove(sobra)
     return estado
 
 
