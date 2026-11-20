@@ -5,7 +5,7 @@ import subprocess
 import pytest
 from PIL import Image, ImageChops, ImageDraw
 
-from dramamuse import capa, minimax, musica, pipeline, recuperacao, render
+from dramamuse import audiovisual, capa, minimax, musica, pipeline, recuperacao, render
 
 LARGURA, ALTURA = 540, 960
 QUADROS = 45
@@ -96,6 +96,47 @@ def test_quadros_da_cartela_sao_iguais_do_inicio_ao_fim(origem, camera):
             "L", (LARGURA, ALTURA), bruto[indice * tamanho:(indice + 1) * tamanho])
         assert ImageChops.difference(primeiro, quadro).getbbox() is None, (
             f"camera={camera}: quadro {indice} mudou; cartela tem de ficar parada")
+
+
+def _renderizar(origem, pasta, movimento, duracao=1.8):
+    frames = round(duracao * render.FPS)
+    saida = pasta / "short.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(origem),
+         "-vf", render._filtro_tomada(movimento, frames),
+         "-frames:v", str(frames), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         str(saida)], check=True)
+    return {"tomadas": [{"duracao_s": duracao,
+                         "movimento": render.MOVIMENTO_ESTATICO}]}
+
+
+@pytest.mark.slow
+def test_cartela_renderizada_fica_parada_no_mp4(origem, tmp_path):
+    manifesto = _renderizar(origem, tmp_path, render.MOVIMENTO_ESTATICO)
+    checks, detalhes = audiovisual.medir(
+        str(tmp_path), {}, manifesto, [],
+        audiovisual.PoliticaAV(movimento_obrigatorio=True))
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "PASS", parada.motivo
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["parada_observada"] is True
+    assert max(amostra["mudanca_pixel_media"]) <= audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
+
+
+@pytest.mark.slow
+def test_cartela_com_movimento_forcado_reprova_no_mp4(origem, tmp_path):
+    """Simula a regressao: o filtro aplica zoompan, mas o manifesto diz estatico."""
+    manifesto = _renderizar(origem, tmp_path, "zoom_in")
+    checks, detalhes = audiovisual.medir(
+        str(tmp_path), {}, manifesto, [],
+        audiovisual.PoliticaAV(movimento_obrigatorio=True))
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "FAIL", parada.motivo
+    assert parada.ok is False
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["estatico"] is True
+    assert amostra["parada_observada"] is False
+    assert max(amostra["mudanca_pixel_media"]) > audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
 
 
 # --- retomada de roteiro antigo: cartela fora da regra vira ilustracao -------

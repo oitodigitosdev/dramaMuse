@@ -236,7 +236,10 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     durs = [float(t.get("duracao_s") or 0) for t in tomadas]
     movs = [t.get("movimento") for t in tomadas]
     # Cartela parada nao entra na rotacao: nem conta como movimento distinto,
-    # nem quebra a regra de nao repetir o movimento da tomada anterior.
+    # nem quebra a regra de nao repetir o movimento da tomada anterior. A marca
+    # `estatico` isenta so a rotacao daqui; os pixels da cartela sao medidos em
+    # audiovisual.medir (`cartela_parada_no_mp4`), que reprova cartela marcada
+    # como parada e com camera/zoompan de verdade no MP4.
     movs_moveis = [m for m in movs if m != MOVIMENTO_ESTATICO]
     pares_moveis = [par for par in pares if par[1] != MOVIMENTO_ESTATICO]
     lo, hi = contrato.tomada_s

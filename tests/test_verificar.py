@@ -253,6 +253,21 @@ def test_episodio_en_de_92s_com_21_tomadas_e_14_imagens_aprovado(copia_en, monke
     assert (valores["tomadas"], valores["imagens_distintas"]) == ("21", "14")
 
 
+def test_tomada_marcada_estatica_que_se_move_reprova(copia_en):
+    """A marca no manifesto nao isenta a cartela: os pixels do MP4 decidem."""
+    tomadas = _manifesto(copia_en)["tomadas"]
+    tomadas[0]["movimento"] = "estatico"
+    _manifesto(copia_en, tomadas=tomadas)
+    rel = verificar(copia_en)
+    parada = next(c for c in rel["checagens"] if c["nome"] == "cartela_parada_no_mp4")
+    assert parada["estado"] == "FAIL", parada
+    assert parada["ok"] is False
+    assert any("cartela_parada_no_mp4" in m for m in rel["motivos"]), rel["motivos"]
+    amostra = rel["audiovisual"]["amostras_movimento"][0]
+    assert amostra["estatico"] is True
+    assert amostra["parada_observada"] is False
+
+
 def test_episodio_en_sem_falas_usa_duracoes_do_manifesto(copia_en):
     for mp3 in glob.glob(os.path.join(copia_en, "fala-*.mp3")):
         os.remove(mp3)
