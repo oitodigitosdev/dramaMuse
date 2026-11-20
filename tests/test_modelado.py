@@ -605,6 +605,39 @@ def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
     assert "roteiro_avulso" not in chamadas[0][1]
 
 
+def test_cli_avulso_modelado_legitimo_com_nota_baixa_continua_aceito(
+        tmp_path, monkeypatch):
+    """A excecao do modelado vale so com a transcricao conferida na fronteira."""
+    roteiro = _roteiro_com_cartela()
+    falas = [cena["fala"] for cena in roteiro["cenas"]]
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-1", frases=[
+        {"inicio_s": 0.0, "fim_s": 3.0, "texto": falas[0]},
+        {"inicio_s": 3.0, "fim_s": 6.0, "texto": falas[1]},
+    ])
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
+                        lambda *a, **k: (2.0, "fala inventada"))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, **kwargs: _imagem_falsa(prompt, destino))
+    caminho = tmp_path / "legitimo.md"
+    caminho.write_text("```json\n" + json.dumps(roteiro) + "\n```", encoding="utf-8")
+
+    _cli(monkeypatch, ["--avulso", str(caminho), "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    pasta = tmp_path / "out" / "legitimo"
+    assert (pasta / "short.mp4").is_file()
+    salvo = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    assert salvo["modo"] == "modelado"
+    assert salvo["jev"]["nota"] == 2.0
+    assert salvo["jev"]["aprovado"] is False
+
+
 @pytest.mark.slow
 @pytest.mark.timeout(900)
 def test_cli_modelar_dry_run_ponta_a_ponta(tmp_path, monkeypatch):

@@ -295,6 +295,25 @@ def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
     return prompt
 
 
+def _referencia_obrigatoria(roteiro: dict) -> dict:
+    """Referencia modelada pelo id: sem a transcricao do viral nao ha o que conferir."""
+    referencia = roteiro.get("referencia")
+    identificador = (str(referencia.get("id") or "").strip()
+                     if isinstance(referencia, dict) else "")
+    if not identificador:
+        raise ValueError(
+            "roteiro modelado sem referencia com id: informe o viral de origem; "
+            "a fala precisa ser a transcricao literal")
+    from . import referencias
+    raiz = referencias.raiz_padrao()
+    for ref in referencias.listar(raiz):
+        if str(ref.get("id") or "") == identificador:
+            return ref
+    raise ValueError(
+        f"roteiro modelado: referencia {identificador} nao encontrada em "
+        f"{referencias.pasta_referencias(raiz)}")
+
+
 def ler_avulso(caminho: str) -> dict:
     """Le o JSON de cenas de um Markdown independente."""
     with open(caminho, encoding="utf-8") as arquivo:
@@ -322,6 +341,8 @@ def ler_avulso(caminho: str) -> dict:
                 raise ValueError("imagem avulsa sem descricao")
     if modelado:
         _validar_modelado(roteiro)
+        from . import modelado as modelado_mod
+        modelado_mod.conferir_literal(_referencia_obrigatoria(roteiro), roteiro)
     roteiro["id"] = os.path.splitext(os.path.basename(caminho))[0]
     roteiro["avulso"] = True
     roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
@@ -1270,7 +1291,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
-               limite: int | None = None, reaproveitar: bool = False) -> list[dict]:
+               limite: int | None = None, reaproveitar: bool = False,
+               teto_usd: float | None = None) -> list[dict]:
     from . import temas
 
     temas.jev_offline(dry_run)
@@ -1288,7 +1310,7 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
         try:
             resultado = rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
                                    dry_run=dry_run, reaproveitar=reaproveitar,
-                                   prep=prep)
+                                   prep=prep, teto_usd=teto_usd)
             resultados.append(resultado)
             print(f"OK  {tema}")
         except Exception as e:  # continua o lote, mas registra

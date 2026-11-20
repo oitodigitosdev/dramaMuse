@@ -73,7 +73,22 @@ def test_normalizacao_recusa_ancora_invalida_no_modelado(ancoras):
         pipeline._normalizar_roteiro(roteiro, "modelado")
 
 
-def test_ler_avulso_aceita_n_imagens_so_no_modelado(tmp_path):
+def _criar_referencia(raiz):
+    pasta = raiz / "referencias" / REFERENCIA["id"]
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text(json.dumps({"id": REFERENCIA["id"]}),
+                                     encoding="utf-8")
+    (pasta / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (pasta / "frases.json").write_text(json.dumps(
+        [{"inicio_s": 0.0, "fim_s": 5.0, "texto": FALA_VIRAL}]), encoding="utf-8")
+    (pasta / "storyboard.json").write_text("{}", encoding="utf-8")
+    return pasta
+
+
+def test_ler_avulso_aceita_n_imagens_so_no_modelado(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
     for quantidade in (1, 2, 4):
         ancoras = [0.0] + [i / (quantidade + 1) for i in range(1, quantidade)]
         dados = _modelado([_cena(FALA_VIRAL, ancoras)])
