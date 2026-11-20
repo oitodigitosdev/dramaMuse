@@ -13,8 +13,9 @@ from dataclasses import asdict, dataclass
 
 from PIL import Image, ImageChops, ImageStat
 
+from .capa import CAPA_INICIO_S
 from .contrato import Checagem
-from .render import MOVIMENTO_ESTATICO
+from .render import FPS, MOVIMENTO_ESTATICO
 
 
 MOTIVO_OCR_REMOVIDO = "OCR removido por decisão do usuário"
@@ -24,6 +25,14 @@ CAMPOS_OCR_REMOVIDOS = frozenset({"texto_obrigatorio", "altura_glifo_min_relativ
 # tomada de 1 s), enquanto o menor movimento real (hold_drift) fica em ~2,1.
 # 0,25 tem folga de mais de 50x para o ruido do codigo e ~8x para o movimento.
 MUDANCA_PIXEL_ESTATICO_MAX = 0.25
+
+# A capa queimada no frame 0 cobre os primeiros `capa.CAPA_INICIO_S` s do MP4.
+# Amostra dentro dela mede a troca capa -> tomada, nao a tomada: a janela de
+# cada tomada comeca depois da capa mais um quadro de folga. Tomada com menos
+# de `MOVIMENTO_VISIVEL_MIN_S` visivel fica sem medida (fora da conta), em vez
+# de inventar movimento ou parada a partir do trecho coberto.
+FOLGA_APOS_CAPA_S = 1.0 / FPS
+MOVIMENTO_VISIVEL_MIN_S = 0.3
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,13 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
     de mudanca de pixels; as demais continuam medidas uma a uma. A estatica nao
     fica sem medida: `cartela_parada_no_mp4` reprova se os pixels se mexerem
     acima do teto da politica (regressao que volta a aplicar camera/zoompan).
+
+    A capa queimada no frame 0 cobre os primeiros `capa.CAPA_INICIO_S` s; as
+    amostras de cada tomada so valem depois dela mais um quadro. Tomada sem
+    trecho visivel suficiente aparece em `amostras_movimento` com `medida`
+    False e fica fora da conta; as tomadas medidas do mesmo tipo continuam
+    cobradas. So quando nenhuma tomada do tipo foi medida a checagem vira
+    NOT_MEASURED, nunca um PASS inventado.
     """
     del eventos
     mp4 = os.path.join(pasta, "short.mp4")
@@ -111,61 +127,101 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
             duracao = float(tomada["duracao_s"])
             if not math.isfinite(duracao) or duracao <= 0:
                 raise ValueError("duracao invalida")
-            tempos = [inicio + duracao * frac for frac in (0.2, 0.5, 0.8)]
-            quadros = []
-            for tempo in tempos:
-                imagem = _quadro(mp4, tempo).convert("L")
-                w, h = imagem.size
-                quadros.append(imagem.crop((int(w * .1), int(h * .35),
-                                            int(w * .9), int(h * .55))).resize((160, 96)))
-            mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
-                        for a, b in zip(quadros, quadros[1:])]
             estatico = tomada.get("movimento") == MOVIMENTO_ESTATICO
-            amostras_movimento.append({"inicio_s": inicio,
-                "tempos_s": tempos, "mudanca_pixel_media": mudancas,
-                "estatico": estatico,
-                "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas),
-                "parada_observada": (all(m <= politica.mudanca_pixel_estatico_max
-                                         for m in mudancas) if estatico else None)})
+            # Fora do trecho coberto pela capa e depois de um quadro de folga:
+            # amostrar dentro dela mediria a troca capa -> tomada.
+            comeco = max(inicio, CAPA_INICIO_S + FOLGA_APOS_CAPA_S)
+            visivel = inicio + duracao - comeco
+            if visivel < MOVIMENTO_VISIVEL_MIN_S:
+                amostras_movimento.append({"inicio_s": inicio,
+                    "inicio_amostrado_s": comeco, "medida": False,
+                    "motivo_nao_medida": "capa queimada no frame 0 cobre a tomada",
+                    "tempos_s": [], "mudanca_pixel_media": [],
+                    "estatico": estatico, "movimento_observado": None,
+                    "parada_observada": None})
+            else:
+                tempos = [comeco + visivel * frac for frac in (0.2, 0.5, 0.8)]
+                quadros = []
+                for tempo in tempos:
+                    imagem = _quadro(mp4, tempo).convert("L")
+                    w, h = imagem.size
+                    quadros.append(imagem.crop((int(w * .1), int(h * .35),
+                                                int(w * .9), int(h * .55))).resize((160, 96)))
+                mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
+                            for a, b in zip(quadros, quadros[1:])]
+                amostras_movimento.append({"inicio_s": inicio,
+                    "inicio_amostrado_s": comeco, "medida": True,
+                    "tempos_s": tempos, "mudanca_pixel_media": mudancas,
+                    "estatico": estatico,
+                    "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas),
+                    "parada_observada": (all(m <= politica.mudanca_pixel_estatico_max
+                                             for m in mudancas) if estatico else None)})
             inicio += duracao
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
             erros_mov.append(type(erro).__name__)
-    medidas = amostras_movimento
+    medidas = [m for m in amostras_movimento if m["medida"]]
+    moveis = [m for m in medidas if not m["estatico"]]
+    moveis_declarados = sum(1 for m in amostras_movimento if not m["estatico"])
+    moveis_ocultos = moveis_declarados - len(moveis)
     if erros_mov or not tomadas:
         checagens.append(Checagem("movimento_no_mp4", False,
             f"{len(medidas)}/{len(tomadas)} tomadas; erros=" + (",".join(erros_mov) or "sem tomadas"),
             "mudanca de pixels no interior de cada tomada", estado="NOT_MEASURED",
             obrigatoria=politica.movimento_obrigatorio))
+    elif not moveis and moveis_declarados and moveis_ocultos == moveis_declarados:
+        # Nenhuma tomada movel ficou fora da capa: nao ha o que medir. Coberta
+        # pela capa nao e erro de medicao, entao avisa sem reprovar.
+        checagens.append(Checagem("movimento_no_mp4", False,
+            f"0/{moveis_declarados} tomadas moveis medidas; {moveis_ocultos} sob a capa",
+            "mudanca de pixels no interior de cada tomada", estado="NOT_MEASURED",
+            obrigatoria=False))
     else:
         # Cartela e parada por desenho: a ausencia de mudanca ali nao reprova.
-        moveis = [m for m in medidas if not m["estatico"]]
+        # As moveis sob a capa ficam fora da conta, mas as medidas continuam
+        # cobradas uma a uma (a obrigacao da politica vale para elas).
         movem = sum(m["movimento_observado"] for m in moveis)
+        detalhe = (f"{movem}/{len(moveis)} tomadas moveis com mudanca de pixels >= "
+                   f"{politica.mudanca_pixel_min:g}")
+        if moveis_ocultos:
+            detalhe += f"; {moveis_ocultos} sob a capa"
         checagens.append(Checagem("movimento_no_mp4", bool(moveis) and movem == len(moveis),
-            f"{movem}/{len(moveis)} tomadas moveis com mudanca de pixels >= "
-            f"{politica.mudanca_pixel_min:g}",
-            "mudanca medida em ambas as comparacoes interiores", obrigatoria=politica.movimento_obrigatorio))
+            detalhe, "mudanca medida em ambas as comparacoes interiores",
+            obrigatoria=politica.movimento_obrigatorio))
     # A marca `estatico` nao basta: a cartela tem de ficar parada nos pixels.
     estaticas = [m for m in medidas if m["estatico"]]
+    estaticas_ocultas = estaticas_declaradas - len(estaticas)
     esperado_parada = (f"mudanca de pixels <= {politica.mudanca_pixel_estatico_max:g} "
                        "em toda tomada estatica")
     if not estaticas_declaradas:
         checagens.append(Checagem("cartela_parada_no_mp4", True, "sem tomada estatica",
                                   esperado_parada, estado="NOT_MEASURED",
                                   obrigatoria=False))
-    elif (erros_mov or len(estaticas) != estaticas_declaradas):
-        # Sem a amostra (ou com a linha do tempo interrompida por um erro) nao
-        # se afirma que a cartela ficou parada.
+    elif erros_mov:
+        # Com a linha do tempo interrompida por um erro nao se afirma que a
+        # cartela ficou parada.
         checagens.append(Checagem("cartela_parada_no_mp4", False,
             f"{len(estaticas)}/{estaticas_declaradas} tomadas estaticas medidas; erros="
             + (",".join(erros_mov) or "sem amostra"),
             esperado_parada, estado="NOT_MEASURED",
             obrigatoria=politica.movimento_obrigatorio))
+    elif not estaticas and estaticas_ocultas == estaticas_declaradas:
+        # Nenhuma estatica ficou fora da capa: nao ha o que medir. Coberta pela
+        # capa nao e erro de medicao, entao avisa sem reprovar.
+        checagens.append(Checagem("cartela_parada_no_mp4", False,
+            f"0/{estaticas_declaradas} tomadas estaticas medidas; "
+            f"{estaticas_ocultas} sob a capa",
+            esperado_parada, estado="NOT_MEASURED", obrigatoria=False))
     else:
+        # As estaticas sob a capa ficam fora da conta, mas as medidas continuam
+        # cobradas: uma cartela que se move no meio do video reprova.
         paradas = sum(m["parada_observada"] for m in estaticas)
         pior = max(max(m["mudanca_pixel_media"]) for m in estaticas)
+        detalhe = (f"{paradas}/{len(estaticas)} tomadas estaticas paradas "
+                   f"(maior mudanca {pior:.2f})")
+        if estaticas_ocultas:
+            detalhe += f"; {estaticas_ocultas} sob a capa"
         checagens.append(Checagem("cartela_parada_no_mp4", paradas == len(estaticas),
-            f"{paradas}/{len(estaticas)} tomadas estaticas paradas "
-            f"(maior mudanca {pior:.2f})", esperado_parada,
+            detalhe, esperado_parada,
             obrigatoria=politica.movimento_obrigatorio))
     narracao = roteiro.get("narracao")
     sentencas = narracao.get("sentencas") or [] if isinstance(narracao, dict) else []

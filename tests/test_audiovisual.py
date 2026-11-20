@@ -2,7 +2,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
+from dramamuse import audiovisual
 from dramamuse.audiovisual import MOTIVO_OCR_REMOVIDO, PoliticaAV, medir
 
 
@@ -58,7 +60,9 @@ def test_texto_queimado_nao_vira_pass_e_movimento_mede(video, monkeypatch):
     assert checks["movimento_no_mp4"].estado == "PASS"
     assert detalhes["amostras_texto"] == []
     assert detalhes["metodo_texto"] == "nao-lido"
-    assert detalhes["amostras_movimento"][0]["tempos_s"] == [.4, 1., 1.6]
+    # A amostragem comeca depois da capa (0,5 s) mais um quadro.
+    assert detalhes["amostras_movimento"][0]["tempos_s"] == pytest.approx(
+        [.8267, 1.2667, 1.7067], abs=1e-3)
     assert detalhes["amostras_movimento"][0]["parada_observada"] is None
     assert checks["cartela_parada_no_mp4"].estado == "NOT_MEASURED"
     assert checks["cartela_parada_no_mp4"].obrigatoria is False
@@ -88,7 +92,9 @@ def test_declared_motion_does_not_replace_measurement(video):
 def test_tomada_estatica_de_cartela_nao_exige_movimento(tmp_path):
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-         "-i", "nullsrc=size=360x640:rate=10:duration=2,"
+         # 30 fps: a amostragem depois da capa nao pode cair no 1o quadro da
+         # tomada seguinte por arredondamento de 0,1 s.
+         "-i", "nullsrc=size=360x640:rate=30:duration=2,"
                "geq=lum='if(lt(T,1),128,128+100*sin(X/12+T))':cb=128:cr=128",
          "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p",
          str(tmp_path / "short.mp4")], check=True)
@@ -119,6 +125,97 @@ def test_cartela_marcada_estatica_que_se_move_reprova(video):
     assert detalhes["amostras_movimento"][0]["parada_observada"] is False
     assert all(m > PoliticaAV().mudanca_pixel_estatico_max
                for m in detalhes["amostras_movimento"][0]["mudanca_pixel_media"])
+
+
+@pytest.mark.parametrize("duracao", [0.4, 0.7])
+def test_tomada_sem_trecho_visivel_depois_da_capa_nao_e_medida(
+        monkeypatch, duracao):
+    """Tomada inteira sob a capa (ou com < 0,3 s visivel) fica NOT_MEASURED.
+
+    Nenhum quadro dela e amostrado; a medida nao pode sair da troca capa ->
+    tomada nem de um trecho curto demais para afirmar movimento ou parada.
+    """
+    tempos = []
+
+    def quadro_falso(mp4, tempo):
+        tempos.append(tempo)
+        return Image.new("RGB", (100, 100), (40 * len(tempos), 0, 0))
+
+    monkeypatch.setattr(audiovisual, "_quadro", quadro_falso)
+    checks, detalhes = medir(
+        ".", {},
+        {"tomadas": [{"duracao_s": duracao, "movimento": "estatico"},
+                     {"duracao_s": 1, "movimento": "zoom_in"}]},
+        [], PoliticaAV(movimento_obrigatorio=True))
+    amostras = detalhes["amostras_movimento"]
+    assert len(tempos) == 3
+    assert all(t > audiovisual.CAPA_INICIO_S + audiovisual.FOLGA_APOS_CAPA_S
+               for t in tempos)
+    assert amostras[0]["medida"] is False
+    assert amostras[0]["tempos_s"] == []
+    assert amostras[0]["mudanca_pixel_media"] == []
+    assert amostras[0]["motivo_nao_medida"]
+    assert amostras[0]["parada_observada"] is None
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "NOT_MEASURED", parada.motivo
+    assert parada.ok is True
+    assert parada.obrigatoria is False
+    assert "sob a capa" in parada.valor
+    assert next(c for c in checks if c.nome == "movimento_no_mp4").estado == "PASS"
+
+
+def test_movel_sob_a_capa_nao_esconde_movel_parada_medida(monkeypatch):
+    """Regressao: tomada movel sob a capa nao pode zerar a cobranca das demais.
+
+    A 1a tomada movel fica inteira sob a capa; a 2a esta visivel e nao muda de
+    pixels. Antes da correcao a checagem inteira virava NOT_MEASURED (nao
+    obrigatoria) e a tomada parada passava.
+    """
+
+    def quadro_parado(mp4, tempo):
+        return Image.new("RGB", (100, 100), (60, 0, 0))
+
+    monkeypatch.setattr(audiovisual, "_quadro", quadro_parado)
+    checks, detalhes = medir(
+        ".", {},
+        {"tomadas": [{"duracao_s": 0.4, "movimento": "zoom_in"},
+                     {"duracao_s": 1, "movimento": "zoom_in"}]},
+        [], PoliticaAV(movimento_obrigatorio=True))
+    amostras = detalhes["amostras_movimento"]
+    assert amostras[0]["medida"] is False
+    assert amostras[1]["medida"] is True
+    check = next(c for c in checks if c.nome == "movimento_no_mp4")
+    assert check.estado == "FAIL", check.motivo
+    assert check.ok is False
+    assert check.obrigatoria is True
+    assert check.valor.startswith("0/1")
+    assert "1 sob a capa" in check.valor
+
+
+def test_estatica_sob_a_capa_nao_esconde_cartela_que_se_move(monkeypatch):
+    """Mesma regressao para a cartela: a estatica medida continua cobrada."""
+    tempos = []
+
+    def quadro_movendo(mp4, tempo):
+        tempos.append(tempo)
+        return Image.new("RGB", (100, 100), (40 * len(tempos), 0, 0))
+
+    monkeypatch.setattr(audiovisual, "_quadro", quadro_movendo)
+    checks, detalhes = medir(
+        ".", {},
+        {"tomadas": [{"duracao_s": 0.4, "movimento": "estatico"},
+                     {"duracao_s": 1.4, "movimento": "estatico"}]},
+        [], PoliticaAV(movimento_obrigatorio=True))
+    amostras = detalhes["amostras_movimento"]
+    assert amostras[0]["medida"] is False
+    assert amostras[1]["medida"] is True
+    assert max(amostras[1]["mudanca_pixel_media"]) > PoliticaAV().mudanca_pixel_estatico_max
+    check = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert check.estado == "FAIL", check.motivo
+    assert check.ok is False
+    assert check.obrigatoria is True
+    assert check.valor.startswith("0/1")
+    assert "1 sob a capa" in check.valor
 
 
 def test_manifesto_todo_estatico_continua_reprovando(tmp_path):

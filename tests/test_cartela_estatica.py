@@ -139,6 +139,77 @@ def test_cartela_com_movimento_forcado_reprova_no_mp4(origem, tmp_path):
     assert max(amostra["mudanca_pixel_media"]) > audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
 
 
+def _renderizar_com_capa(origem, pasta, planos):
+    """Renderiza `planos` [(movimento, duracao)] e cobre o inicio com a capa.
+
+    A capa e um still claro no lugar do `capa.jpg` real: o que importa e que os
+    primeiros `capa.CAPA_INICIO_S` s do MP4 sejam outros pixels, como no
+    `pipeline._queimar_capa_no_frame0`.
+    """
+    segmentos = []
+    for indice, (movimento, duracao) in enumerate(planos):
+        frames = round(duracao * render.FPS)
+        segmento = pasta / f"tomada-{indice}.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(origem),
+             "-vf", render._filtro_tomada(movimento, frames),
+             "-frames:v", str(frames), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             str(segmento)], check=True)
+        segmentos.append(segmento)
+    lista = pasta / "tomadas.txt"
+    lista.write_text("".join(f"file '{s}'\n" for s in segmentos), encoding="utf-8")
+    sem_capa = pasta / "sem-capa.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+         "-i", str(lista), "-c", "copy", str(sem_capa)], check=True)
+    capa_png = pasta / "capa.png"
+    Image.new("RGB", (capa.LARGURA, capa.ALTURA), (247, 242, 232)).save(capa_png)
+    capa.queimar_no_frame0(str(sem_capa), str(capa_png), str(pasta / "short.mp4"))
+    return {"tomadas": [{"duracao_s": duracao, "movimento": movimento}
+                        for movimento, duracao in planos]}
+
+
+@pytest.mark.slow
+def test_cartela_inicial_depois_da_capa_fica_parada_no_mp4(origem, tmp_path):
+    """A capa queimada nos primeiros 0,5 s nao pode contaminar a 1a tomada.
+
+    Antes da correcao as amostras de 0,5 s duma cartela de 1,4 s caem em
+    0,28/0,70/1,12 s: a primeira ve a troca capa -> cartela e reprova uma
+    cartela que esta parada.
+    """
+    manifesto = _renderizar_com_capa(
+        origem, tmp_path, [(render.MOVIMENTO_ESTATICO, 1.4), ("zoom_in", 1.2)])
+    checks, detalhes = audiovisual.medir(
+        str(tmp_path), {}, manifesto, [],
+        audiovisual.PoliticaAV(movimento_obrigatorio=True))
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "PASS", parada.motivo
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["parada_observada"] is True
+    assert max(amostra["mudanca_pixel_media"]) <= audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
+    assert min(amostra["tempos_s"]) > capa.CAPA_INICIO_S
+    assert max(amostra["tempos_s"]) < 1.4
+
+
+@pytest.mark.slow
+def test_cartela_inicial_com_zoom_depois_da_capa_reprova_no_mp4(origem, tmp_path):
+    """Mesma cartela inicial, mas o trecho depois da capa recebe zoom: reprova."""
+    manifesto = _renderizar_com_capa(
+        origem, tmp_path, [("zoom_in", 1.4), ("pan_left", 1.2)])
+    manifesto["tomadas"][0]["movimento"] = render.MOVIMENTO_ESTATICO
+    checks, detalhes = audiovisual.medir(
+        str(tmp_path), {}, manifesto, [],
+        audiovisual.PoliticaAV(movimento_obrigatorio=True))
+    parada = next(c for c in checks if c.nome == "cartela_parada_no_mp4")
+    assert parada.estado == "FAIL", parada.motivo
+    assert parada.ok is False
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["estatico"] is True
+    assert amostra["parada_observada"] is False
+    assert max(amostra["mudanca_pixel_media"]) > audiovisual.MUDANCA_PIXEL_ESTATICO_MAX
+    assert min(amostra["tempos_s"]) > capa.CAPA_INICIO_S
+
+
 # --- retomada de roteiro antigo: cartela fora da regra vira ilustracao -------
 
 CARD_ANTIGO = (
