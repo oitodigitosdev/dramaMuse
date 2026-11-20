@@ -345,8 +345,8 @@ def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
         return None
     candidatos.sort(key=lambda item: (item[0], item[1]), reverse=True)
     _, _, origem = candidatos[0]
-    estado = retomar(origem, staging)
-    if estado is None:
+    adotado = retomar(origem, staging)
+    if adotado is None:
         return None
     relatorio = origem + ".custo-runware.json"
     if os.path.isfile(relatorio):
@@ -356,7 +356,7 @@ def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
         sobra = pasta + ".custo-runware.json"
         if os.path.isfile(sobra):
             os.remove(sobra)
-    return estado
+    return adotado
 
 
 def preservar(staging: str, destino: str, pronto: str | None) -> None:
