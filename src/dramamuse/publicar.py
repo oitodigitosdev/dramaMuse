@@ -155,14 +155,14 @@ def metadata_para(servico: str, meta: dict) -> dict:
 
 def _asset_video(servico: str, url: str, meta: dict, thumbnail_ms: int | None = None) -> dict:
     """Capa: o Buffer recusa imagem de capa em video (`thumbnailUrl`); so aceita
-    `thumbnailOffset` (quadro do proprio video), e so no Instagram/TikTok. Com cartela
-    final (`capa.json`), o offset aponta para a capa; sem ela, THUMBNAIL_OFFSET_MS.
-    YouTube: sem campo de capa para Shorts no Buffer."""
+    `thumbnailOffset` (quadro do proprio video), e so no Instagram/TikTok. Com a
+    capa queimada no frame 0 (`capa.json`), o offset e 0; sem `capa.json`,
+    THUMBNAIL_OFFSET_MS. YouTube: sem campo de capa para Shorts no Buffer."""
     if servico == "youtube":
         return {"video": {"url": url,
                           "metadata": {"title": str(meta.get("titulo_post", ""))[:100]}}}
-    return {"video": {"url": url,
-                      "metadata": {"thumbnailOffset": thumbnail_ms or THUMBNAIL_OFFSET_MS}}}
+    offset = THUMBNAIL_OFFSET_MS if thumbnail_ms is None else thumbnail_ms
+    return {"video": {"url": url, "metadata": {"thumbnailOffset": offset}}}
 
 
 def montar_input(servico: str, canal_id: str, meta: dict, video_url: str,

@@ -367,6 +367,25 @@ def test_thumbnail_ms_vale_no_instagram_e_tiktok_youtube_sem_capa():
     assert "thumbnailOffset" not in yt["assets"][0]["video"]["metadata"]
 
 
+@pytest.mark.parametrize("servico", ["instagram", "tiktok"])
+def test_thumbnail_zero_mira_o_frame_0(servico):
+    entrada = montar_input(servico, "c", META, "https://x/y.mp4",
+                           agendar="2026-10-08T18:00:00-03:00", thumbnail_ms=0)
+    assert entrada["assets"][0]["video"]["metadata"] == {"thumbnailOffset": 0}
+
+
+def test_publicar_usa_offset_zero_da_capa_no_frame_0(tmp_path, buffer):
+    pasta = _pasta_verificada(tmp_path)
+    sha = hashlib.sha256(b"video").hexdigest()
+    (tmp_path / "capa.json").write_text(json.dumps(
+        {"offset_ms": 0, "short_sha256": sha, "segundos": 0}))
+    _refresh_receipt(tmp_path)
+    publicar_episodio(pasta, rascunho=True)
+    offsets = {next(iter(p["metadata"])): p["assets"][0]["video"]["metadata"].get("thumbnailOffset")
+               for p in buffer.posts}
+    assert offsets == {"youtube": None, "instagram": 0, "tiktok": 0}
+
+
 def test_publicar_usa_offset_da_cartela_so_com_capa_json_do_mesmo_video(tmp_path, buffer, capsys):
     pasta = _pasta_verificada(tmp_path)
     sha = hashlib.sha256(b"video").hexdigest()

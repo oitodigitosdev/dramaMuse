@@ -1,5 +1,6 @@
 """--verificar contra midia real gerada com ffmpeg (nada de ffprobe mockado)."""
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -493,6 +494,46 @@ def test_titulo_ass_com_estilo_generico_fora_do_frame0_reprova(tmp_path):
     assert check.estado == "FAIL"
     assert "20.00s" in check.valor
     assert "OCR" not in check.valor
+
+
+# --- capa do post -----------------------------------------------------------
+
+def _escrever_capa(pasta, **info):
+    with open(os.path.join(pasta, "capa.jpg"), "wb") as f:
+        f.write(b"capa jpeg")
+    if info:
+        with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f)
+
+
+def _sha_do_short(pasta):
+    with open(os.path.join(pasta, "short.mp4"), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def test_capa_no_post_reprova_sem_capa_json(copia_boa):
+    _escrever_capa(copia_boa)
+    rel = verificar(copia_boa)
+    check = next(c for c in rel["checagens"] if c["nome"] == "capa_no_post")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert "pipeline._queimar_capa_no_frame0" in check["valor"]
+    assert rel["ok"] is False
+
+
+def test_capa_no_post_passa_com_capa_json_offset_zero(copia_boa):
+    _escrever_capa(copia_boa, offset_ms=0, short_sha256=_sha_do_short(copia_boa),
+                   segundos=0)
+    rel = verificar(copia_boa)
+    check = next(c for c in rel["checagens"] if c["nome"] == "capa_no_post")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert rel["ok"] is True
+
+
+def test_sem_capa_jpg_registra_capa_no_post_nao_medida(copia_boa):
+    rel = verificar(copia_boa)
+    check = next(c for c in rel["checagens"] if c["nome"] == "capa_no_post")
+    assert check["estado"] == "NOT_MEASURED" and check["obrigatoria"] is False
+    assert rel["ok"] is True
 
 
 def test_gancho_tela_em_string_nao_derruba_o_verificar(copia_boa):
