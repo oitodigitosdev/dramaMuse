@@ -1191,8 +1191,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             por_cena = [len(c.get("imagens") or []) for c in roteiro["cenas"]] if modelado else None
             ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
                         for c in roteiro["cenas"]] if modelado else None)
+            cartelas = ([[str(img.get("tipo") or "") == "cartela" for img in c["imagens"]]
+                         for c in roteiro["cenas"]] if modelado else None)
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
                                            ancoras=ancoras, imagens_por_cena=por_cena,
+                                           cartelas=cartelas,
                                            tomadas_teto=ct.limites_tomadas(sum(durs))[1],
                                            cena_virada=virada)
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")

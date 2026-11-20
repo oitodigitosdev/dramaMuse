@@ -297,6 +297,24 @@ def test_verificar_estrutura_modelado(tmp_path):
     assert EN_MODELADO.checar_duracao(sum(duracoes)).ok
 
 
+def test_verificar_aceita_cartela_estatica_nas_regras_de_movimento(tmp_path):
+    from PIL import Image
+
+    for i in range(1, 5):
+        Image.new("RGB", (4, 4), (i * 9, 20, 40)).save(tmp_path / f"imagem-{i:02d}.png")
+    tomadas = [
+        {"imagem": "imagem-01.png", "duracao_s": 2.0, "movimento": "zoom_in", "cena": 1},
+        {"imagem": "imagem-02.png", "duracao_s": 2.0, "movimento": "estatico", "cena": 2},
+        {"imagem": "imagem-02.png", "duracao_s": 2.0, "movimento": "estatico", "cena": 2},
+        {"imagem": "imagem-03.png", "duracao_s": 2.0, "movimento": "zoom_out", "cena": 3},
+        {"imagem": "imagem-04.png", "duracao_s": 2.0, "movimento": "pan_left", "cena": 4},
+    ]
+    checks = {c.nome: c for c in verificar._checar_tomadas(
+        EN_MODELADO, str(tmp_path), {"tomadas": tomadas})}
+    assert checks["imagem_movimento"].ok, checks["imagem_movimento"].motivo
+    assert checks["movimentos"].ok, checks["movimentos"].motivo
+
+
 # --- ponta a ponta (midia real; roda em pytest -m slow) ---------------------
 
 def _roteiro_longo():

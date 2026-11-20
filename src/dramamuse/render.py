@@ -357,6 +357,8 @@ MOVIMENTOS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_dow
 # terco esquerdo, no direito ou no centro. Pan na mesma imagem voltaria pelo
 # mesmo caminho; o corte tem de fechar o enquadramento.
 MOVIMENTOS_CONTINUACAO = ("punch_esquerda", "punch_direita", "punch_centro")
+# Cartela de texto nao recebe camera: o quadro inteiro, parado, do inicio ao fim.
+MOVIMENTO_ESTATICO = "estatico"
 PUNCH_ZOOM = (1.45, 1.52)
 MIN_TOMADA_FRAMES = 54   # 1,8 s (nome do OIT-74; TOMADA_MIN_FRAMES fica como alias)
 TOMADA_MIN_FRAMES = MIN_TOMADA_FRAMES
@@ -716,7 +718,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      cenas: list[dict] | None = None,
                      tomadas_teto: int = 22,
                      cena_virada: int | None = None,
-                     imagens_por_cena: list[int] | None = None) -> list[dict]:
+                     imagens_por_cena: list[int] | None = None,
+                     cartelas: list[list[bool]] | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
     roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com um
@@ -739,6 +742,10 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     maior vira punch-in da mesma imagem). Sem ele, o caminho do EN continua
     exatamente o de sempre.
 
+    `cartelas` (opcional, mesma ordem cena->imagem) marca as imagens de cartela:
+    elas saem com `MOVIMENTO_ESTATICO`, sem camera e fora das regras de rotacao
+    de movimento.
+
     `tomadas_teto` e o teto de tomadas do contrato (`contrato.EN_FOLCLORE.tomadas`):
     a media de 4,5 s num episodio de ~145 s pede ~33 tomadas, entao quem chama passa
     o teto do perfil em vez do 22 fixo que valia para 75 s. `cena_virada` vem do
@@ -759,6 +766,18 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
             "perfil com tomadas exige 2 imagens por cena"
     if cenas is not None and len(cenas) != len(duracoes):
         raise ValueError("cenas e duracoes devem ter o mesmo tamanho")
+    imagens_por_cena_efetivo = por_cena if modelado else [2] * len(duracoes)
+    plano_cartelas: list[list[bool]] = []
+    if cartelas is None and cenas is not None:
+        tamanhos = [len(c.get("imagens") or []) for c in cenas]
+        if tamanhos == imagens_por_cena_efetivo:
+            plano_cartelas = [[str(img.get("tipo") or "") == "cartela"
+                               for img in c.get("imagens") or []] for c in cenas]
+    elif cartelas is not None and len(cartelas) == len(imagens_por_cena_efetivo) and all(
+            isinstance(marcas, list) and len(marcas) == quantidade
+            for marcas, quantidade in zip(cartelas, imagens_por_cena_efetivo,
+                                          strict=True)):
+        plano_cartelas = [[bool(valor) for valor in marcas] for marcas in cartelas]
     virada = _resolver_virada(cena_virada, len(duracoes))
     total = sum(duracoes)
     frames_total = int(round(total * FPS))
@@ -805,11 +824,16 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
             nomes = [os.path.basename(imagens[2 * i]), os.path.basename(imagens[2 * i + 1])]
         for j, (imagem_i, frames) in enumerate(partes_cena):
             nome = nomes[imagem_i]
-            catalogo = MOVIMENTOS_CONTINUACAO if nome == anterior else MOVIMENTOS
-            cand, rot = _escolher_movimento(catalogo, rot, nome, ultimo, usados)
-            usados.add((nome, cand))
-            ultimo = cand
-            anterior = nome
+            estatica = (i < len(plano_cartelas) and imagem_i < len(plano_cartelas[i])
+                        and plano_cartelas[i][imagem_i])
+            if estatica:
+                cand = MOVIMENTO_ESTATICO
+            else:
+                catalogo = MOVIMENTOS_CONTINUACAO if nome == anterior else MOVIMENTOS
+                cand, rot = _escolher_movimento(catalogo, rot, nome, ultimo, usados)
+                usados.add((nome, cand))
+                ultimo = cand
+                anterior = nome
             tomadas.append({"imagem": nome, "duracao_s": round(frames / FPS, 3),
                             "movimento": cand, "cena": i + 1})
             if j == 0 and i + 1 == virada:
@@ -817,13 +841,16 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
             if cenas is not None:
                 tomadas[-1]["camera"] = camera_da_cena(
                     cenas[i], gancho=i == 0 and j == 0, final=i == len(cenas) - 1)
-    movs = [t["movimento"] for t in tomadas]
+    # Cartela parada nao entra na rotacao: nem conta como movimento distinto,
+    # nem quebra a regra de nao repetir o movimento da tomada anterior.
+    movs = [t["movimento"] for t in tomadas if t["movimento"] != MOVIMENTO_ESTATICO]
     minimo = 1 if modelado else 12
     assert minimo <= len(tomadas) <= tomadas_teto, \
         f"{len(tomadas)} tomadas fora de {minimo}-{tomadas_teto}"
-    assert len(set(movs)) >= min(4, len(tomadas)), "menos de 4 movimentos distintos"
+    assert len(set(movs)) >= min(4, len(movs)), "menos de 4 movimentos distintos"
     assert all(a != b for a, b in zip(movs, movs[1:])), "movimento repetido em seguida"
-    assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas), \
+    assert len({(t["imagem"], t["movimento"]) for t in tomadas
+                if t["movimento"] != MOVIMENTO_ESTATICO}) == len(movs), \
         "mesma imagem repetida com o mesmo movimento"
     # `duracao_s` arredonda para 3 casas; o frame e a unidade que tem de fechar,
     # inclusive num modelado com dezenas de planos curtos.
@@ -956,11 +983,19 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
 
     `camera` (OIT-68) troca o movimento por uma direcao por emocao; `neutra`
     mantem o Ken Burns de sempre. Punch de continuacao prevalece sobre a camera,
-    que so mantem a vinheta da revelacao. `com_fade` liga a transicao curta da
-    reviravolta (OIT-78) sem mexer no numero de frames: `fade` nao descarta
+    que so mantem a vinheta da revelacao. `estatico` (cartela) ignora a camera e
+    o Ken Burns: o quadro inteiro fica parado. `com_fade` liga a transicao curta
+    da reviravolta (OIT-78) sem mexer no numero de frames: `fade` nao descarta
     quadro, so muda o brilho dos primeiros.
     """
     f = max(1, frames)
+    if movimento == MOVIMENTO_ESTATICO:
+        filtro = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
+                  f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                  f"fps={FPS}")
+        if com_fade:
+            filtro += f",fade=t=in:st=0:d={FADEOUT_REVIRAVOLTA_S:g}"
+        return filtro
     centro = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
     punch_zoom = PUNCH_ZOOM[1] - PUNCH_ZOOM[0]
 

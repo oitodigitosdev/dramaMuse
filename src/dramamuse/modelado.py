@@ -17,7 +17,8 @@ import re
 from . import llm, referencias
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
-SUFIXO_IMAGEM = ", fully clothed, no nudity, no text, no letters"
+SUFIXO_IMAGEM = (", fully clothed, no nudity, no text, no letters, "
+                 "no phone, no smartphone, no screen, no user interface")
 ESTILO_VOZ = "tense, measured horror storytelling"
 ESTILO_VOZ_FINAL = "slow, ominous reveal"
 HUMOR_PADRAO = "relato_sobrenatural"
@@ -46,6 +47,10 @@ ADJETIVOS_CULTURA = {
 }
 ANCORA_MAX = 0.98
 MAX_PALAVRAS_GANCHO = 6
+MAX_PALAVRAS_CARTELA = 8
+TERMOS_MARCA_CARTELA = ("remastered", "edition", "threat level", "part ",
+                        "follow", "subscribe", "@", "#")
+TERMOS_TELA = re.compile(r"\b(?:phone|smartphone|screen|app|notification)s?\b", re.I)
 HASHTAGS_GENERICAS = ("#folklore", "#horrorstories", "#scarystories",
                       "#legends", "#mythology")
 
@@ -476,10 +481,33 @@ def _contexto_cultural(cultura: str | None) -> str:
     return f", {adjetivo} people and setting" if adjetivo else ""
 
 
+def _texto_de_cartela(texto: object) -> str | None:
+    """Texto curto de cartela; None quando imita o card do viral ou e longo demais."""
+    limpo = _normalizar_espacos(str(texto or "").replace("[", " ").replace("]", " "))
+    baixo = limpo.casefold()
+    if any(termo in baixo for termo in TERMOS_MARCA_CARTELA):
+        return None
+    palavras = [parte for parte in limpo.split() if re.search(r"[0-9A-Za-z]", parte)]
+    if not palavras or len(palavras) > MAX_PALAVRAS_CARTELA:
+        return None
+    return limpo
+
+
+def _sem_tela(texto: str) -> str:
+    """Remove as frases que falam de celular, tela, app ou notificacao."""
+    frases = re.split(r"(?<=[.!?])\s+", texto)
+    return _normalizar_espacos(" ".join(frase for frase in frases
+                                        if not TERMOS_TELA.search(frase)))
+
+
 def _descricao_da_tomada(tomada: dict, cultura: str | None = None) -> str:
-    base = _normalizar_espacos(
-        str(tomada.get("prompt_imagem") or tomada.get("assunto") or ""))
-    base = base.rstrip(".")
+    prompt = _normalizar_espacos(str(tomada.get("prompt_imagem") or ""))
+    assunto = _normalizar_espacos(str(tomada.get("assunto") or ""))
+    if TERMOS_TELA.search(prompt) or TERMOS_TELA.search(assunto):
+        prompt = _sem_tela(prompt)
+        if not prompt:
+            assunto = _sem_tela(assunto)
+    base = (prompt or assunto).rstrip(".")
     contexto = _contexto_cultural(cultura)
     if base:
         return f"{base}{contexto}{SUFIXO_IMAGEM}"
@@ -541,8 +569,9 @@ def _imagens_da_cena(tomadas: list[dict], inicio: float, fim: float,
             continue
         if imagens and ancora <= imagens[-1]["ancora"]:
             continue
-        if tomada["tipo"].startswith("cartela"):
-            texto = str(tomada.get("texto_tela") or "").strip()
+        texto = _texto_de_cartela(tomada.get("texto_tela")) \
+            if tomada["tipo"].startswith("cartela") else None
+        if texto is not None:
             imagem = {"tipo": "cartela", "texto": texto, "ancora": ancora,
                       "descricao": _descricao_da_tomada(tomada),
                       "personagens": "", "enquadramento": tomada["enquadramento"]}
