@@ -534,11 +534,11 @@ def _continuidade_da_pasta(pasta: str, fallback: str | None = None) -> str:
 
 
 def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
-    """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o frame 0.
+    """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o inicio do video.
 
     O texto grande nao vai para o ASS: ele existe so na capa que
-    `queimar_no_frame0` troca no primeiro frame do short.mp4. O selo do avulso
-    nunca mostra o id interno (`capa.texto_do_selo`).
+    `queimar_no_frame0` sobrepoe aos primeiros `capa.CAPA_INICIO_S` s do short.mp4.
+    O selo do avulso nunca mostra o id interno (`capa.texto_do_selo`).
     """
     from . import capa
 
@@ -574,7 +574,7 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
 
 
 def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> str:
-    """Troca SO o frame 0 do video pela capa; do frame 1 em diante fica a cena limpa.
+    """Cobre os primeiros `capa.CAPA_INICIO_S` s do video com a capa; depois a cena fica limpa.
 
     Grava `capa.json` com offset 0 e o sha256 do mp4 final: e esse offset que o
     publicar manda ao Instagram/TikTok como capa do post.

@@ -1,11 +1,14 @@
+import glob
 import hashlib
 import json
+import os
 import subprocess
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from dramamuse import capa
+from dramamuse.modelado import ADJETIVOS_CULTURA
 
 
 def _quadro(caminho, tipo):
@@ -165,12 +168,21 @@ def test_texto_do_selo_da_serie_e_o_sxxeyy():
     assert capa.texto_do_selo({"id": "S02E04"}) == "S02 · E04"
 
 
-def test_selo_de_cultura_cabe_na_faixa(tmp_path):
-    """O selo do avulso com cultura (CHILEAN FOLKLORE) não vaza da faixa âmbar."""
+@pytest.mark.parametrize("cultura", sorted(
+    c for c, adjetivo in ADJETIVOS_CULTURA.items() if adjetivo))
+def test_selo_de_cultura_cabe_na_faixa(tmp_path, cultura):
+    """O selo de toda cultura (ex.: JAVANESE FOLKLORE) não vaza da faixa âmbar."""
+    selo = capa.texto_do_selo({"cultura": cultura}, "avulso-2026-11-20-manha")
+    assert selo.endswith(" FOLKLORE")
+    # _caber devolve o tamanho mínimo mesmo sem caber: no mínimo, o texto
+    # precisa caber na largura útil (660 - 150), senão cobre o ponto vermelho.
+    d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    fonte = capa._fonte("BebasNeue-Regular.ttf", 60)
+    assert sum(d.textlength(c, font=fonte) for c in selo) <= 510
     branco = tmp_path / "branco.png"
     Image.new("RGB", (1080, 1920), (255, 255, 255)).save(branco)
     caminho = capa.capa_do_gancho(str(tmp_path / "capa.jpg"), "IT SPELLED THE NAME",
-                                  selo="CHILEAN FOLKLORE", imagem=str(branco))
+                                  selo=selo, imagem=str(branco))
     centro = capa.LARGURA // 2
     with Image.open(caminho) as im:
         cinza = im.convert("L")
@@ -214,6 +226,66 @@ def test_queimar_capa_no_frame0_grava_capa_json_do_mp4_final(tmp_path):
     info = json.loads((tmp_path / "capa.json").read_text())
     assert info == {"offset_ms": 0, "short_sha256": sha, "segundos": 0}
     assert capa.offset_da_capa(str(tmp_path), sha) == 0
+
+
+def _videoclip_de_um_segundo(caminho):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=0xE0E0E0:s=1080x1920:d=1:r=30",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-t", "1", "-shortest", "-c:v", "libx264", "-preset",
+                    "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", caminho],
+                   check=True, timeout=600)
+    return caminho
+
+
+def _quadros(video, pasta, ate=16):
+    os.makedirs(pasta, exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video, "-vf",
+                    f"select='between(n\\,0\\,{ate})'", "-vsync", "0",
+                    os.path.join(pasta, "q-%03d.png")], check=True, timeout=600)
+    return sorted(glob.glob(os.path.join(pasta, "q-*.png")))
+
+
+def _diferenca_media(a, b):
+    with Image.open(a) as ia, Image.open(b) as ib:
+        dif = ImageChops.difference(ia.convert("RGB"), ib.convert("RGB"))
+    return sum(ImageStat.Stat(dif).mean) / 3
+
+
+def _duracao(video):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=nw=1:nk=1", video],
+                       capture_output=True, text=True, check=True)
+    return float(r.stdout.strip())
+
+
+def _md5_audio(video):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", video, "-map", "0:a",
+                        "-c", "copy", "-f", "md5", "-"],
+                       capture_output=True, text=True, check=True)
+    return r.stdout.strip()
+
+
+def test_queimar_no_frame0_cobre_os_primeiros_meio_segundo(tmp_path):
+    """Quadros 0-14 sao a capa; o 15 ja e o original, com mesma duracao e audio."""
+    video = _videoclip_de_um_segundo(str(tmp_path / "curto.mp4"))
+    capa_png = tmp_path / "capa.png"
+    im = Image.new("RGB", (1080, 1920), (25, 25, 35))
+    ImageDraw.Draw(im).rectangle((460, 900, 740, 1120), fill=(230, 180, 40))
+    im.save(capa_png)
+    saida = str(tmp_path / "queimado.mp4")
+    capa.queimar_no_frame0(video, str(capa_png), saida)
+    queimados = _quadros(saida, str(tmp_path / "queimado"))
+    originais = _quadros(video, str(tmp_path / "original"))
+    assert len(queimados) == len(originais) == 17
+    assert round(capa.CAPA_INICIO_S * 30) == 15
+    for k in range(15):
+        assert _diferenca_media(queimados[k], queimados[0]) < 0.5
+        assert _diferenca_media(queimados[k], originais[k]) > 50
+    assert _diferenca_media(queimados[15], queimados[0]) > 50
+    assert _diferenca_media(queimados[15], originais[15]) < 0.5
+    assert _duracao(saida) == pytest.approx(_duracao(video), abs=0.01)
+    assert _md5_audio(saida) == _md5_audio(video)
 
 
 def test_teto_de_bitrate_mantem_video_longo_abaixo_do_limite_do_cloudinary():

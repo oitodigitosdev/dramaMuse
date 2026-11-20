@@ -529,6 +529,16 @@ def test_capa_no_post_passa_com_capa_json_offset_zero(copia_boa):
     assert rel["ok"] is True
 
 
+def test_capa_na_cartela_final_legada_nao_reprova(copia_boa):
+    """Cartela final (S01, `capa --cartela`) grava offset no fim: legado, nao FAIL."""
+    _escrever_capa(copia_boa, offset_ms=31200, short_sha256=_sha_do_short(copia_boa),
+                   segundos=2.4)
+    rel = verificar(copia_boa)
+    check = next(c for c in rel["checagens"] if c["nome"] == "capa_no_post")
+    assert check["estado"] == "NOT_MEASURED" and check["obrigatoria"] is False
+    assert rel["ok"] is True
+
+
 def test_sem_capa_jpg_registra_capa_no_post_nao_medida(copia_boa):
     rel = verificar(copia_boa)
     check = next(c for c in rel["checagens"] if c["nome"] == "capa_no_post")

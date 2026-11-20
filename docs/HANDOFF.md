@@ -142,7 +142,7 @@ roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e
 **ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
 aprovação do Jarvis, e publicar continua manual (`--publicar` +
 `verificacao.json`), exceto o agendamento do episódio do dia que o próprio job
-gerou e verificou. A capa com o texto do gancho é queimada **só no frame 0** do
+gerou e verificou. A capa com o texto do gancho é queimada **nos primeiros 0,5 s** (`capa.CAPA_INICIO_S`) do
 `short.mp4` (`pipeline._queimar_capa_no_frame0` → `capa.queimar_no_frame0`); nenhuma
 cena recebe o Dialogue `Gancho` e a cartela final saiu do fluxo do pipeline. O job
 das 18:00 está no repo e **não** está instalado.
