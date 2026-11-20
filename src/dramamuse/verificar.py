@@ -423,6 +423,29 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
     return Checagem("titulo_fora_do_frame0", True, valor, esperado)
 
 
+def _checar_capa_no_post(pasta: str, sha_video: str) -> Checagem:
+    """Capa do post: com `capa.jpg`, `capa.json` precisa apontar o frame 0.
+
+    O publicar le `capa.offset_da_capa` com o sha do short.mp4; sem esse
+    registro o Buffer cai em THUMBNAIL_OFFSET_MS (1500) e a capa com titulo nao
+    vira a capa do post. Sem `capa.jpg`, a capa nao foi queimada e nada a medir.
+    """
+    esperado = ("capa.jpg queimada no frame 0 com capa.json offset_ms 0 e "
+                "short_sha256 do short.mp4")
+    if not os.path.isfile(os.path.join(pasta, "capa.jpg")):
+        return Checagem("capa_no_post", True, "sem capa.jpg; capa nao queimada",
+                        esperado, estado="NOT_MEASURED", obrigatoria=False)
+    from .capa import offset_da_capa
+    offset = offset_da_capa(pasta, sha_video)
+    if offset == 0:
+        return Checagem("capa_no_post", True,
+                        "capa.json offset 0 para este short.mp4", esperado)
+    valor = ("capa.json ausente ou de outro short.mp4" if offset is None
+             else f"capa.json offset {offset}ms, nao o frame 0")
+    return Checagem("capa_no_post", False,
+                    f"{valor}; grave no pipeline._queimar_capa_no_frame0", esperado)
+
+
 def _id_episodio(pasta: str, roteiro: dict) -> str | None:
     """Id `s01eNN` da pasta: temporada.json, roteiro ou nome da pasta."""
     candidatos: list[object] = []
@@ -625,6 +648,7 @@ def _medir(pasta: str) -> dict:
     if eh_modelado(roteiro):
         checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
     dur = 0.0
+    short_sha: str | None = None
     if not os.path.exists(mp4):
         checagens.append(Checagem("short.mp4", False, "ausente", "presente"))
     else:
@@ -634,6 +658,7 @@ def _medir(pasta: str) -> dict:
         num, den = (v.get("r_frame_rate") or "0/1").split("/")
         fps = int(num) / int(den)
         dur = float(info["format"]["duration"])
+        short_sha = sha256_arquivo(mp4)
         codecs = f"{v.get('codec_name')}+{a.get('codec_name')}"
         try:
             hz = int(a.get("sample_rate") or 0)
@@ -665,6 +690,7 @@ def _medir(pasta: str) -> dict:
             _checar_legendas(mp4, eventos),
             _checar_ass(pasta),
             _checar_titulo_fora_do_frame0(pasta, mp4, fps, dur, roteiro),
+            _checar_capa_no_post(pasta, short_sha),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
             faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2)
@@ -689,8 +715,7 @@ def _medir(pasta: str) -> dict:
     checagens.extend(checks_av)
     ok = all(c.ok for c in checagens)
     motivos = [c.motivo for c in checagens if not c.ok]
-    relatorio = {"ok": ok, "perfil": contrato.nome,
-                 "short_sha256": sha256_arquivo(mp4) if os.path.exists(mp4) else None,
+    relatorio = {"ok": ok, "perfil": contrato.nome, "short_sha256": short_sha,
                  "checagens": [asdict(c) for c in checagens], "audiovisual": detalhes_av}
     if os.path.exists(mp4):
         relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)

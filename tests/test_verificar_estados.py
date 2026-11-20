@@ -1,3 +1,4 @@
+import hashlib
 import json
 from dataclasses import asdict
 
@@ -41,6 +42,11 @@ def episodio(tmp_path, monkeypatch):
     for i in range(12):
         Image.new("RGB", (2, 2), (i, 20, 30)).save(tmp_path / f"imagem-{i + 1:02d}.png")
     (tmp_path / "short.mp4").write_bytes(b"fixture sem video real")
+    (tmp_path / "capa.jpg").write_bytes(b"fixture capa")
+    (tmp_path / "capa.json").write_text(json.dumps({
+        "offset_ms": 0,
+        "short_sha256": hashlib.sha256(b"fixture sem video real").hexdigest(),
+        "segundos": 0}), encoding="utf-8")
     (tmp_path / "narracao.mp3").write_bytes(b"fixture sem audio real")
     (tmp_path / "post.md").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "credito.txt").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
