@@ -1086,16 +1086,27 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         pedidos = []
         if ct.tomadas:
             from . import capa as capa_mod
+            from . import modelado as modelado_mod
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
                     if str(img.get("tipo") or "") == "cartela":
-                        capa_mod.desenhar_cartela(dest, str(img.get("texto") or ""))
-                        rec.registrar_imagem(pasta, os.path.basename(dest), "cartela")
-                        imagens_desta_execucao.add(os.path.basename(dest))
-                        orig.append("cartela")
-                        feitos.append(dest)
-                        continue
+                        texto = modelado_mod._texto_de_cartela(img.get("texto"))
+                        if texto is not None:
+                            capa_mod.desenhar_cartela(dest, texto)
+                            rec.registrar_imagem(pasta, os.path.basename(dest), "cartela")
+                            imagens_desta_execucao.add(os.path.basename(dest))
+                            orig.append("cartela")
+                            feitos.append(dest)
+                            continue
+                        # Cartela gravada antes da regra (longa ou com marca do viral):
+                        # vira ilustracao comum, como `modelado.montar_roteiro` ja faz
+                        # no roteiro novo. O dict fica coerente em memoria para o render
+                        # nao marcar `estatico` nesta imagem.
+                        img.pop("tipo", None)
+                        img.pop("texto", None)
+                        print(f"Cartela fora da regra vira ilustracao: "
+                              f"{os.path.basename(dest)}", flush=True)
                     personagens = img.get("personagens") or ""
                     if roteiro_avulso is not None and isinstance(personagens, list):
                         personagens = ", ".join(personagens)
@@ -1104,6 +1115,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                         avulso=avulso)
                     kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
                               if avulso else {})
+                    negativo = img.get("negativo")
+                    if negativo:
+                        # Roteiro sem o campo mantem o payload identico (retomada
+                        # de imagens ja pagas nao deve mudar por causa da novidade).
+                        kwargs["negativo"] = str(negativo)
                     pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)

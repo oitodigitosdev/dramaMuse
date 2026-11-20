@@ -178,9 +178,11 @@ def test_montar_roteiro_imagens_seguem_as_tomadas_sobrepostas(tmp_path):
                 assert imagem["tipo"] == "cartela"
                 assert imagem["texto"] == tomada["texto_tela"]
                 assert imagem["descricao"].endswith(modelado.SUFIXO_IMAGEM)
+                assert "negativo" not in imagem
             else:
                 assert imagem["descricao"] == (
                     tomada["prompt_imagem"].rstrip(".") + modelado.SUFIXO_IMAGEM)
+                assert imagem["negativo"] == modelado.NEGATIVO_IMAGEM
 
 
 def test_montar_roteiro_com_troca_de_nome_e_conferir_literal(tmp_path):
@@ -378,13 +380,25 @@ def test_cartela_perde_colchetes_e_espacos_duplos(tmp_path):
     assert imagem["texto"] == "JALISCO"
 
 
-def test_prompt_de_celular_sai_sem_o_aparelho_e_com_o_sufixo_novo():
+def test_prompt_de_celular_sai_sem_o_aparelho_e_nao_cita_tela():
     descricao = modelado._descricao_da_tomada({
         "assunto": "a man walking at night",
         "prompt_imagem": "a phone screen showing a message"})
     assert descricao == "a man walking at night" + modelado.SUFIXO_IMAGEM
-    assert "phone" not in descricao.split(modelado.SUFIXO_IMAGEM, 1)[0]
-    assert "no phone, no smartphone, no screen, no user interface" in descricao
+    assert "phone" not in descricao.casefold()
+    assert "screen" not in descricao.casefold()
+    assert "phone" in modelado.NEGATIVO_IMAGEM
+    assert "screen" in modelado.NEGATIVO_IMAGEM
+
+
+def test_imagem_ilustrada_leva_o_negativo_de_celular_e_tela(tmp_path):
+    roteiro = _roteiro_da_cartela(
+        tmp_path, CARD_LONGO_VIRAL,
+        prompt="a masked horseman offering gold on a moonlit road")
+    imagem = _imagem_do_plano(roteiro)
+    assert imagem["negativo"] == modelado.NEGATIVO_IMAGEM
+    assert "phone" not in imagem["descricao"].casefold()
+    assert "screen" not in imagem["descricao"].casefold()
 
 
 def test_prompt_misto_remove_so_a_frase_do_celular():
@@ -477,6 +491,34 @@ def test_cartela_nao_vai_ao_runware_e_vira_png(tmp_path, monkeypatch):
     assert manifesto["imagens"] == ["placeholder", "cartela"]
     roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
     assert roteiro["cenas"][1]["imagens"][0]["tipo"] == "cartela"
+
+
+@pytest.mark.parametrize("negativo", [modelado.NEGATIVO_IMAGEM, None])
+def test_pipeline_repassa_o_negativo_do_roteiro_ao_gerar_imagem(
+        tmp_path, monkeypatch, negativo):
+    vistos = []
+
+    def gerar(prompt, destino, **kwargs):
+        vistos.append(kwargs)
+        return _imagem_falsa(prompt, destino)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar)
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    roteiro = _roteiro_com_cartela()
+    if negativo is not None:
+        roteiro["cenas"][0]["imagens"][0]["negativo"] = negativo
+
+    pipeline.rodar_tema("viral-cartela", str(tmp_path / "out"),
+                        dry_run=True, roteiro_avulso=roteiro)
+
+    assert len(vistos) == 1
+    if negativo is None:
+        assert "negativo" not in vistos[0]
+    else:
+        assert vistos[0]["negativo"] == negativo
 
 
 def test_pipeline_passa_as_cartelas_ao_plano_de_tomadas(tmp_path, monkeypatch):
