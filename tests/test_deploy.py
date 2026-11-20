@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +65,43 @@ def test_clean_checkout_switch_preserves_configuration_and_previous_release(depl
     assert git(previous, 'rev-parse', 'HEAD') == old
     assert run(env).returncode == 0
     assert len(list((prod.parent / 'active.releases').glob('release-*'))) == 1
+
+
+def test_config_symlink_aponta_para_o_arquivo_real_e_sobrevive_a_release_removida(deployment):
+    prod, source, old, target, env = deployment
+    assert run(env).returncode == 0
+    first = prod.resolve()
+    (source / 'version').write_text('third\n')
+    git(source, 'commit', '-am', 'third')
+    result = run(env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    current = prod.resolve()
+    assert current != first
+    real_env = Path(os.path.realpath(first / '.env'))
+    direct = os.readlink(current / '.env')
+    assert Path(direct) == real_env
+    assert not Path(direct).is_symlink(), 'o alvo direto do .env deve ser o arquivo real, nao outro symlink'
+    assert os.readlink(current / 'chaves') == os.path.realpath(first / 'chaves')
+    shutil.rmtree(first)
+    assert (current / '.env').read_text() == 'fixture config, no secret\n'
+    assert (current / 'chaves' / 'fixture').read_text() == 'configuration\n'
+
+
+def test_config_com_alvo_inexistente_falha_e_mantem_a_release_ativa(deployment):
+    prod, source, old, target, env = deployment
+    assert run(env).returncode == 0
+    active = prod.resolve()
+    (source / 'version').write_text('third\n')
+    git(source, 'commit', '-am', 'third')
+    (active / '.env').unlink()
+    (active / '.env').symlink_to(active.parent / 'missing-config')
+    result = run(env)
+    assert result.returncode != 0
+    assert '.env' in result.stderr
+    assert 'broken' in result.stderr.lower()
+    assert prod.resolve() == active
+    assert git(prod, 'rev-parse', 'HEAD') == target
+    assert list((prod.parent / 'active.releases').glob('release-*')) == [active]
 
 
 @pytest.mark.parametrize('failure', ['FAIL_INSTALL', 'FAIL_HEALTH'])

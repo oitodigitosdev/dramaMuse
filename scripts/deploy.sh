@@ -93,7 +93,13 @@ if [ -n "$OLD" ]; then
     for config in .env chaves; do
         if [ -e "$OLD/$config" ] || [ -L "$OLD/$config" ]; then
             [ ! -e "$CANDIDATE/$config" ] && [ ! -L "$CANDIDATE/$config" ] || fail 'candidate contains an operational configuration path'
-            ln -s "$OLD/$config" "$CANDIDATE/$config"
+            # Resolve o alvo real: um symlink para dentro da release antiga vira
+            # uma corrente que quebra quando essa release e apagada.
+            CONFIG_TARGET=$(readlink -f "$OLD/$config") || fail "cannot resolve $config at $OLD/$config"
+            if [ -z "$CONFIG_TARGET" ] || [ ! -e "$CONFIG_TARGET" ]; then
+                fail "operational configuration $config is a broken link: $OLD/$config -> $CONFIG_TARGET"
+            fi
+            ln -s "$CONFIG_TARGET" "$CANDIDATE/$config"
         fi
     done
 fi
