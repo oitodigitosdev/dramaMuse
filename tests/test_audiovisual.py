@@ -81,6 +81,40 @@ def test_declared_motion_does_not_replace_measurement(video):
     _assert_texto_nao_lido(checks)
 
 
+def test_tomada_estatica_de_cartela_nao_exige_movimento(tmp_path):
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "nullsrc=size=360x640:rate=10:duration=2,"
+               "geq=lum='if(lt(T,1),128,128+100*sin(X/12+T))':cb=128:cr=128",
+         "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p",
+         str(tmp_path / "short.mp4")], check=True)
+    checks, detalhes = medir(
+        str(tmp_path), {},
+        {"tomadas": [{"duracao_s": 1, "movimento": "estatico"},
+                     {"duracao_s": 1, "movimento": "zoom_in"}]},
+        [], PoliticaAV(movimento_obrigatorio=True))
+    check = next(c for c in checks if c.nome == "movimento_no_mp4")
+    assert check.estado == "PASS", check.motivo
+    assert check.valor.startswith("1/1")
+    assert [a["estatico"] for a in detalhes["amostras_movimento"]] == [True, False]
+
+
+def test_manifesto_todo_estatico_continua_reprovando(tmp_path):
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "color=c=gray:s=360x640:r=10:d=2", "-c:v", "libx264",
+         "-threads", "1", "-pix_fmt", "yuv420p", str(tmp_path / "short.mp4")],
+        check=True)
+    checks, _ = medir(
+        str(tmp_path), {},
+        {"tomadas": [{"duracao_s": 1, "movimento": "estatico"},
+                     {"duracao_s": 1, "movimento": "estatico"}]},
+        [], PoliticaAV(movimento_obrigatorio=True))
+    check = next(c for c in checks if c.nome == "movimento_no_mp4")
+    assert check.estado == "FAIL"
+    assert check.ok is False
+
+
 def test_unknown_required_review_does_not_approve(video):
     checks, _ = executar(video(), alinhamento_obrigatorio=True,
                          semantica_obrigatoria=True, revisao_integral_obrigatoria=True)

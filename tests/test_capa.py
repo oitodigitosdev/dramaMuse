@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 
 import pytest
 from PIL import Image, ImageDraw
@@ -117,6 +118,29 @@ def test_offset_da_capa_so_vale_para_o_mesmo_video(tmp_path):
     assert capa.offset_da_capa(str(tmp_path / "nada"), "abc") is None
 
 
+def test_cartela_fica_na_area_segura_acima_da_legenda(tmp_path):
+    caminho = tmp_path / "cartela.png"
+    capa.desenhar_cartela(str(caminho), "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT")
+    with Image.open(caminho) as imagem:
+        caixa = imagem.convert("L").point(
+            lambda pixel: 255 if pixel > 200 else 0).getbbox()
+    assert caixa is not None
+    x0, y0, x1, y1 = caixa
+    assert x0 >= 0.12 * capa.CARTELA_LARGURA, caixa
+    assert x1 <= 0.88 * capa.CARTELA_LARGURA, caixa
+    assert y0 >= 0.12 * capa.CARTELA_ALTURA, caixa
+    assert y1 <= 0.45 * capa.CARTELA_ALTURA, caixa
+
+
+def test_cartela_quebra_em_no_maximo_cinco_linhas():
+    desenho = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    largura = capa.CARTELA_LARGURA * (1 - 2 * capa.CARTELA_MARGEM_X)
+    altura = capa.CARTELA_ALTURA * (capa.CARTELA_TEXTO_BASE - capa.CARTELA_TEXTO_TOPO)
+    _fonte, linhas, _tamanho = capa._layout_da_cartela(
+        desenho, "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT", largura, altura)
+    assert len(linhas) <= 5
+
+
 def test_cartela_recusa_episodio_ja_publicado(tmp_path):
     p = _episodio(tmp_path)
     (p / "publicacao.json").write_text("{}")
@@ -124,12 +148,29 @@ def test_cartela_recusa_episodio_ja_publicado(tmp_path):
         capa.cartela_final(str(p))
 
 
-def test_selo_avulso_cabe_na_faixa(tmp_path):
-    """O id avulso (AVULSO-AAAA-MM-DD) não vaza para fora da faixa âmbar."""
+def test_texto_do_selo_do_avulso_nunca_mostra_o_id_interno():
+    assert capa.texto_do_selo(
+        {"avulso": True, "id": "avulso-2026-11-19-manha"},
+        "avulso-2026-11-19-manha") == ""
+    assert capa.texto_do_selo({"cultura": None}, "avulso-2026-11-18") == ""
+
+
+def test_texto_do_selo_do_avulso_com_cultura_usa_o_adjetivo():
+    assert capa.texto_do_selo({"avulso": True, "cultura": "chilena"},
+                              "avulso-2026-11-19-manha") == "CHILEAN FOLKLORE"
+
+
+def test_texto_do_selo_da_serie_e_o_sxxeyy():
+    assert capa.texto_do_selo({}, "s01e13") == "S01 · E13"
+    assert capa.texto_do_selo({"id": "S02E04"}) == "S02 · E04"
+
+
+def test_selo_de_cultura_cabe_na_faixa(tmp_path):
+    """O selo do avulso com cultura (CHILEAN FOLKLORE) não vaza da faixa âmbar."""
     branco = tmp_path / "branco.png"
     Image.new("RGB", (1080, 1920), (255, 255, 255)).save(branco)
     caminho = capa.capa_do_gancho(str(tmp_path / "capa.jpg"), "IT SPELLED THE NAME",
-                                  identificacao_avulso="AVULSO-2026-11-18", imagem=str(branco))
+                                  selo="CHILEAN FOLKLORE", imagem=str(branco))
     centro = capa.LARGURA // 2
     with Image.open(caminho) as im:
         cinza = im.convert("L")
@@ -137,6 +178,42 @@ def test_selo_avulso_cabe_na_faixa(tmp_path):
                 for y in range(capa.SELO[0], capa.SELO[1], 3)
                 for x in [*range(centro - 420, centro - 350, 3), *range(centro + 350, centro + 420, 3)]]
     assert min(fora) > 60
+
+
+def test_avulso_sem_cultura_sai_sem_selo(tmp_path):
+    branco = tmp_path / "branco.png"
+    Image.new("RGB", (1080, 1920), (255, 255, 255)).save(branco)
+    caminho = capa.capa_do_gancho(str(tmp_path / "capa.jpg"), "IT SPELLED THE NAME",
+                                  selo="", imagem=str(branco))
+    centro = capa.LARGURA // 2
+    with Image.open(caminho) as im:
+        rgb = im.convert("RGB")
+        faixa = [rgb.getpixel((x, y))
+                 for y in range(580, 740, 10) for x in range(centro - 300, centro + 300, 10)]
+    assert not any(_ambar(pixel) for pixel in faixa)
+
+
+def _videoclip(caminho):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=0x101014:s=1080x1920:d=0.2:r=30",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-t", "0.2", "-shortest", "-c:v", "libx264", "-preset",
+                    "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", caminho],
+                   check=True, timeout=600)
+    return caminho
+
+
+def test_queimar_capa_no_frame0_grava_capa_json_do_mp4_final(tmp_path):
+    from dramamuse import pipeline
+    video = _videoclip(str(tmp_path / "short.mp4"))
+    pipeline._queimar_capa_no_frame0(
+        str(tmp_path), {"avulso": True, "id": "avulso-2026-11-19-manha",
+                        "cultura": "chilena", "titulo": "The Knocks"}, video)
+    with open(video, "rb") as f:
+        sha = hashlib.sha256(f.read()).hexdigest()
+    info = json.loads((tmp_path / "capa.json").read_text())
+    assert info == {"offset_ms": 0, "short_sha256": sha, "segundos": 0}
+    assert capa.offset_da_capa(str(tmp_path), sha) == 0
 
 
 def test_teto_de_bitrate_mantem_video_longo_abaixo_do_limite_do_cloudinary():

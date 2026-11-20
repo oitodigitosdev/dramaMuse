@@ -537,7 +537,8 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o frame 0.
 
     O texto grande nao vai para o ASS: ele existe so na capa que
-    `queimar_no_frame0` troca no primeiro frame do short.mp4.
+    `queimar_no_frame0` troca no primeiro frame do short.mp4. O selo do avulso
+    nunca mostra o id interno (`capa.texto_do_selo`).
     """
     from . import capa
 
@@ -549,12 +550,14 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     # de fundo para o gancho em tela nao abrir sobre um quadro sem o episodio.
     primeira = os.path.join(pasta, "imagem-01.png")
     imagem = primeira if os.path.isfile(primeira) else ""
-    if roteiro.get("avulso"):
-        return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
-                                   identificacao_avulso=str(roteiro.get("id") or "AVULSO").upper(),
-                                   imagem=imagem)
-    numeros = {}
     episodio = getattr(prep, "episodio", None)
+    identificador = str(roteiro.get("id") or "")
+    if not identificador and episodio is not None:
+        identificador = str(getattr(episodio, "id", "") or "")
+    avulso = (roteiro.get("avulso") is True
+              or identificador.casefold().startswith("avulso-"))
+    selo = capa.texto_do_selo(roteiro, identificador) if avulso else None
+    numeros = {}
     if episodio is not None:
         numeros = {"temporada": int(episodio.temporada),
                    "episodio": int(episodio.numero)}
@@ -566,11 +569,16 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
                 pass
     return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
                                temporada=int(numeros.get("temporada", 1)),
-                               episodio=int(numeros.get("episodio", 17)), imagem=imagem)
+                               episodio=int(numeros.get("episodio", 17)),
+                               selo=selo, imagem=imagem)
 
 
 def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> str:
-    """Troca SO o frame 0 do video pela capa; do frame 1 em diante fica a cena limpa."""
+    """Troca SO o frame 0 do video pela capa; do frame 1 em diante fica a cena limpa.
+
+    Grava `capa.json` com offset 0 e o sha256 do mp4 final: e esse offset que o
+    publicar manda ao Instagram/TikTok como capa do post.
+    """
     from . import capa
 
     capa_jpg = _capa_do_frame0(pasta, roteiro, prep)
@@ -581,6 +589,7 @@ def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> s
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+    capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
     return capa_jpg
 
 
@@ -1191,8 +1200,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             por_cena = [len(c.get("imagens") or []) for c in roteiro["cenas"]] if modelado else None
             ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
                         for c in roteiro["cenas"]] if modelado else None)
+            cartelas = ([[str(img.get("tipo") or "") == "cartela" for img in c["imagens"]]
+                         for c in roteiro["cenas"]] if modelado else None)
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
                                            ancoras=ancoras, imagens_por_cena=por_cena,
+                                           cartelas=cartelas,
                                            tomadas_teto=ct.limites_tomadas(sum(durs))[1],
                                            cena_virada=virada)
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")

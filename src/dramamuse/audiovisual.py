@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from PIL import Image, ImageChops, ImageStat
 
 from .contrato import Checagem
+from .render import MOVIMENTO_ESTATICO
 
 
 MOTIVO_OCR_REMOVIDO = "OCR removido por decisão do usuário"
@@ -74,7 +75,11 @@ def _checagens_texto_removido() -> list[Checagem]:
 def medir(pasta: str, roteiro: dict, manifesto: dict,
           eventos: list[tuple[float, float, str]],
           politica: PoliticaAV = PoliticaAV()) -> tuple[list[Checagem], dict]:
-    """Mede movimento no MP4. Nao le o texto dos `eventos`."""
+    """Mede movimento no MP4. Nao le o texto dos `eventos`.
+
+    Tomada `estatico` (cartela) fica parada por desenho e nao entra na exigencia
+    de mudanca de pixels; as demais continuam medidas uma a uma.
+    """
     del eventos
     mp4 = os.path.join(pasta, "short.mp4")
     checagens: list[Checagem] = _checagens_texto_removido()
@@ -104,6 +109,7 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                         for a, b in zip(quadros, quadros[1:])]
             amostras_movimento.append({"inicio_s": inicio,
                 "tempos_s": tempos, "mudanca_pixel_media": mudancas,
+                "estatico": tomada.get("movimento") == MOVIMENTO_ESTATICO,
                 "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas)})
             inicio += duracao
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
@@ -115,9 +121,12 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
             "mudanca de pixels no interior de cada tomada", estado="NOT_MEASURED",
             obrigatoria=politica.movimento_obrigatorio))
     else:
-        movem = sum(m["movimento_observado"] for m in medidas)
-        checagens.append(Checagem("movimento_no_mp4", movem == len(tomadas),
-            f"{movem}/{len(tomadas)} tomadas com mudanca de pixels >= {politica.mudanca_pixel_min:g}",
+        # Cartela e parada por desenho: a ausencia de mudanca ali nao reprova.
+        moveis = [m for m in medidas if not m["estatico"]]
+        movem = sum(m["movimento_observado"] for m in moveis)
+        checagens.append(Checagem("movimento_no_mp4", bool(moveis) and movem == len(moveis),
+            f"{movem}/{len(moveis)} tomadas moveis com mudanca de pixels >= "
+            f"{politica.mudanca_pixel_min:g}",
             "mudanca medida em ambas as comparacoes interiores", obrigatoria=politica.movimento_obrigatorio))
     narracao = roteiro.get("narracao")
     sentencas = narracao.get("sentencas") or [] if isinstance(narracao, dict) else []

@@ -241,6 +241,7 @@ def test_montar_roteiro_com_cultura_qualifica_as_imagens(tmp_path):
     ref = _referencia(raiz, "tailandes")
 
     roteiro = modelado.montar_roteiro(ref, [], cultura="tailandesa")
+    assert roteiro["cultura"] == "tailandesa"
     imagens = [imagem for cena in roteiro["cenas"] for imagem in cena["imagens"]]
     ilustracao = next(imagem for imagem in imagens if imagem.get("tipo") != "cartela")
     cartela = next(imagem for imagem in imagens if imagem.get("tipo") == "cartela")
@@ -320,6 +321,77 @@ def test_cartela_vira_png_com_pil(tmp_path):
     with Image.open(destino) as imagem:
         assert imagem.size == (capa.CARTELA_LARGURA, capa.CARTELA_ALTURA)
         assert imagem.convert("L").getextrema()[1] > 200
+
+
+CARD_LONGO_VIRAL = (
+    "EL CHARRO NEGRO [ THE BLACK HORSEMAN . JALISCO, MEXICO ] "
+    "THREAT LEVEL DEADLY REMASTERED EDITION HE OFFERS GOLD ON THE ROAD "
+    "AT NIGHT TAKE IT... AND YOU TAKE HIS PLACE THE BLACK HORSEMAN.")
+
+
+def _roteiro_da_cartela(tmp_path, texto_tela, *, assunto="a title card",
+                        prompt="an illustration of the road at night"):
+    frases = [{"inicio_s": 0.0, "fim_s": 9.0,
+               "texto": "The horseman waits on the dark road tonight."}]
+    tomadas = [
+        {"inicio_s": 0.0, "fim_s": 3.0, "tipo": "ilustracao", "assunto": "a dark road",
+         "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": "a dark road at night"},
+        {"inicio_s": 3.0, "fim_s": 5.0, "tipo": "text_card", "assunto": assunto,
+         "enquadramento": "close", "texto_tela": texto_tela, "prompt_imagem": prompt},
+        {"inicio_s": 5.0, "fim_s": 9.0, "tipo": "ilustracao", "assunto": "a horse",
+         "enquadramento": "medium", "texto_tela": "", "prompt_imagem": "a horse at night"},
+    ]
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-cartela", frases=frases, duracao_s=9.0,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False})
+    return modelado.montar_roteiro(_referencia(raiz, "viral-cartela"), [])
+
+
+def _imagem_do_plano(roteiro, indice=1):
+    return roteiro["cenas"][0]["imagens"][indice]
+
+
+def test_card_longo_do_viral_vira_ilustracao(tmp_path):
+    roteiro = _roteiro_da_cartela(
+        tmp_path, CARD_LONGO_VIRAL, assunto="the card of the black horseman",
+        prompt="a masked horseman offering gold on a moonlit road")
+    imagem = _imagem_do_plano(roteiro)
+    assert imagem.get("tipo") != "cartela"
+    assert "texto" not in imagem
+    assert imagem["descricao"] == (
+        "a masked horseman offering gold on a moonlit road" + modelado.SUFIXO_IMAGEM)
+
+
+def test_cartela_curta_do_viral_continua_cartela(tmp_path):
+    roteiro = _roteiro_da_cartela(tmp_path, "MIGHT NOT BE YOUR MOTHER AT ALL.")
+    imagem = _imagem_do_plano(roteiro)
+    assert imagem["tipo"] == "cartela"
+    assert imagem["texto"] == "MIGHT NOT BE YOUR MOTHER AT ALL."
+
+
+def test_cartela_perde_colchetes_e_espacos_duplos(tmp_path):
+    roteiro = _roteiro_da_cartela(tmp_path, "[  JALISCO  ]")
+    imagem = _imagem_do_plano(roteiro)
+    assert imagem["tipo"] == "cartela"
+    assert imagem["texto"] == "JALISCO"
+
+
+def test_prompt_de_celular_sai_sem_o_aparelho_e_com_o_sufixo_novo():
+    descricao = modelado._descricao_da_tomada({
+        "assunto": "a man walking at night",
+        "prompt_imagem": "a phone screen showing a message"})
+    assert descricao == "a man walking at night" + modelado.SUFIXO_IMAGEM
+    assert "phone" not in descricao.split(modelado.SUFIXO_IMAGEM, 1)[0]
+    assert "no phone, no smartphone, no screen, no user interface" in descricao
+
+
+def test_prompt_misto_remove_so_a_frase_do_celular():
+    descricao = modelado._descricao_da_tomada({
+        "assunto": "a road",
+        "prompt_imagem": "a dark road at night. A phone screen showing a message."})
+    assert descricao == "a dark road at night" + modelado.SUFIXO_IMAGEM
 
 
 def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
@@ -405,6 +477,27 @@ def test_cartela_nao_vai_ao_runware_e_vira_png(tmp_path, monkeypatch):
     assert manifesto["imagens"] == ["placeholder", "cartela"]
     roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
     assert roteiro["cenas"][1]["imagens"][0]["tipo"] == "cartela"
+
+
+def test_pipeline_passa_as_cartelas_ao_plano_de_tomadas(tmp_path, monkeypatch):
+    vistos = {}
+    original = render.planejar_tomadas
+
+    def espiao(*args, **kwargs):
+        vistos.update(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(render, "planejar_tomadas", espiao)
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, **kwargs: _imagem_falsa(prompt, destino))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+
+    pipeline.rodar_tema("viral-cartela", str(tmp_path / "out"),
+                        dry_run=True, roteiro_avulso=_roteiro_com_cartela())
+    assert vistos["cartelas"] == [[False], [True]]
 
 
 # --- CLI ---------------------------------------------------------------------
@@ -604,3 +697,26 @@ def test_grafia_e_troca_do_mesmo_personagem_viram_um_nome_so(monkeypatch):
     resultado = modelado.aplicar_trocas(texto, trocas)
     assert "Lalo" not in resultado and "Lallo" not in resultado
     assert resultado.count(next(iter(novo))) == 2
+
+
+@pytest.mark.parametrize("texto,aceito", [
+    ("The Dyatlov Pass expedition", True), ("it followed her home", True),
+    ("Part 2", False), ("REMASTERED EDITION", False), ("follow for more", False),
+    ("@darkatlas", False), ("darkatlas.com", False)])
+def test_marca_do_viral_casa_palavra_inteira(texto, aceito):
+    assert (modelado._texto_de_cartela(texto) is not None) is aceito
+
+
+@pytest.mark.parametrize("prompt,esperado", [
+    ("A woman behind a shoji screen, lantern light", "A woman behind a shoji screen, lantern light"),
+    ("Hand holding a cellphone, dark forest behind", "dark forest behind"),
+    ("A screen door creaks open at night", "A screen door creaks open at night")])
+def test_sem_tela_corta_so_o_trecho_do_celular(prompt, esperado):
+    assert modelado._sem_tela(prompt) == esperado
+
+
+def test_cartela_recebe_as_trocas_de_nome():
+    tomada = {"inicio_s": 0, "fim_s": 3, "tipo": "cartela", "texto_tela": "Lalo knew",
+              "enquadramento": "wide", "prompt_imagem": "x", "assunto": "y"}
+    imagens = modelado._imagens_da_cena([tomada], 0, 3, None, [{"de": "Lalo", "para": "Andres"}])
+    assert imagens[0]["texto"] == "Andres knew"
