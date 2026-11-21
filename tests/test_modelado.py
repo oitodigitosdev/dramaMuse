@@ -4,6 +4,7 @@ Tudo offline: o LLM e falso, o storyboard e a transcricao vem das fixtures reais
 do La Tunda e a midia pesada fica no teste slow.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -109,6 +110,103 @@ def test_escolher_referencia_ordena_views_e_publicado_e_pula_narrador(tmp_path):
         json.dumps({"referencia": {"id": "recente"}}), encoding="utf-8")
     assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "antiga"
     assert modelado.escolher_referencia(str(raiz), str(out), preferida="popular") is None
+
+
+FRASES_NEUTRAS = [
+    {"inicio_s": 0.0, "fim_s": 3.0, "texto": "The road was empty that night."},
+    {"inicio_s": 3.0, "fim_s": 6.0, "texto": "Nobody answered his call."},
+    {"inicio_s": 6.0, "fim_s": 9.0, "texto": "The river kept moving."},
+]
+
+
+def _storyboard_neutro() -> dict:
+    """Sem texto na tela: a lenda do candidato vem so da descricao do teste."""
+    return {"tomadas": [
+        {"inicio_s": 0.0, "fim_s": 3.0, "tipo": "ilustracao",
+         "assunto": "empty road at night", "enquadramento": "wide",
+         "texto_tela": "", "prompt_imagem": "woodcut empty road"},
+        {"inicio_s": 3.0, "fim_s": 6.0, "tipo": "ilustracao",
+         "assunto": "closed wooden door", "enquadramento": "close",
+         "texto_tela": "", "prompt_imagem": "woodcut closed door"},
+        {"inicio_s": 6.0, "fim_s": 9.0, "tipo": "ilustracao",
+         "assunto": "river under the moon", "enquadramento": "wide",
+         "texto_tela": "", "prompt_imagem": "woodcut river"},
+    ], "estilo": "woodcut", "narrador_em_camera": False}
+
+
+def _gravar_roteiro(out, nome: str, titulo: str, falas: list[str],
+                    referencia: str | None = None, mtime: float | None = None) -> None:
+    pasta = Path(out) / nome
+    pasta.mkdir(parents=True, exist_ok=True)
+    roteiro = {"titulo": titulo, "cenas": [{"fala": fala} for fala in falas]}
+    if referencia is not None:
+        roteiro["referencia"] = {"id": referencia}
+    caminho = pasta / "roteiro.json"
+    caminho.write_text(json.dumps(roteiro, ensure_ascii=False), encoding="utf-8")
+    if mtime is not None:
+        os.utime(caminho, (mtime, mtime))
+
+
+def _candidata_da_lenda(raiz, identificador: str, lenda: str, views: int) -> None:
+    _criar_referencia(raiz, identificador, views=views, descricao=lenda,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+
+
+def test_referencia_de_lenda_recente_fica_para_tras(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon-popular", "El Silbón whistles on the plains", 9000)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "avulso-2026-11-19", "The Whistler on the Plains Road",
+                    ["El Silbón followed him home."], mtime=1000)
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "llorona"
+
+
+def test_todas_as_referencias_repetindo_lenda_escolhe_a_melhor_e_avisa(
+        tmp_path, capsys):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon-popular", "El Silbón whistles on the plains", 9000)
+    _candidata_da_lenda(raiz, "silbon-fraco", "El Silbón is still out there", 100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "avulso-2026-11-19", "The Whistler on the Plains Road",
+                    ["El Silbón followed him home."], mtime=1000)
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "silbon-popular"
+    assert ("aviso: todas as referencias repetem lenda recente (silbon)"
+            in capsys.readouterr().out)
+
+
+def test_lenda_fora_da_janela_dos_seis_episodios_nao_bloqueia(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 100)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 9000)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "avulso-antigo", "The Whistler on the Plains Road",
+                    ["El Silbón followed him home."], mtime=1000)
+    for indice in range(6):
+        _gravar_roteiro(out, f"avulso-llorona-{indice}", "The Crying Woman",
+                        ["La Llorona cries by the river."], mtime=2000 + indice)
+
+    # La Llorona e a lenda recente e cede lugar; El Silbon so aparece no
+    # episodio mais antigo, fora da janela, e por isso nao bloqueia.
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "silbon"
+
+
+def test_retomada_mantem_a_referencia_gravada_mesmo_repetindo_lenda(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 100)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 9000)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "avulso-2026-11-19", "The Whistler on the Plains Road",
+                    ["El Silbón followed him home."], mtime=1000)
+    _gravar_roteiro(out, "avulso-2026-11-20", "The Whistler Comes Back",
+                    ["El Silbón followed him home."], mtime=2000)
+    _gravar_roteiro(out, "ep-retomada", "The Night of the Whistler",
+                    ["He heard the whistle again."], referencia="silbon", mtime=3000)
+
+    assert (modelado.escolher_referencia(str(raiz), str(out), tema="ep-retomada")["id"]
+            == "silbon")
 
 
 # --- montagem do roteiro -----------------------------------------------------

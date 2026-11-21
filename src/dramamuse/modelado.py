@@ -80,6 +80,7 @@ ENTIDADES = frozenset((
     "banshee", "revenant", "poltergeist", "charro negro", "imbunche",
     "hachishakusama", "teyau kin",
 ))
+JANELA_LENDA = 6
 _HASHTAG = re.compile(r"#\w+")
 _JSON = re.compile(r"\{.*\}", re.S)
 _ID_TEMPORADA = re.compile(r"\bs\d{1,2}e\d{1,3}\b", re.I)
@@ -255,6 +256,16 @@ def _ids_usados(out_dir: str, exceto: str | None = None) -> dict[str, str]:
     return usados
 
 
+def _entidade_da_referencia(ref: dict) -> str | None:
+    """Lenda do viral: a fala da referencia e o que o criador escreveu."""
+    try:
+        texto = texto_da_referencia(ref)
+        evidencia = evidencia_da_referencia(ref)
+    except (OSError, ValueError, TypeError):
+        return None
+    return entidade(f"{texto}\n{evidencia}")
+
+
 def escolher_referencia(raiz: str | None, out_dir: str,
                         preferida: str | None = None,
                         tema: str | None = None) -> dict | None:
@@ -262,6 +273,8 @@ def escolher_referencia(raiz: str | None, out_dir: str,
 
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
     `out_dir/*/roteiro.json` fica de fora. Ordena por views e depois por data.
+    Referencia de lenda ja usada nos episodios recentes (`entidades_recentes`)
+    fica para tras; sem alternativa, escolhe a melhor e avisa.
     O episodio `tema` ja gravado mantem a sua: a retomada nao troca de viral.
     """
     if tema and preferida is None:
@@ -289,7 +302,19 @@ def escolher_referencia(raiz: str | None, out_dir: str,
                      if str(ref.get("id")) == str(preferida)), None)
     candidatas.sort(key=lambda ref: str(ref.get("publicado_em") or ""), reverse=True)
     candidatas.sort(key=_views, reverse=True)
-    return candidatas[0] if candidatas else None
+    if not candidatas:
+        return None
+    recentes = entidades_recentes(out_dir, exceto=tema)
+    repetidas: list[tuple[dict, str]] = []
+    for ref in candidatas:
+        achada = _entidade_da_referencia(ref) if recentes else None
+        if achada in recentes:
+            repetidas.append((ref, achada))
+            continue
+        return ref
+    ref, achada = repetidas[0]
+    _aviso(f"todas as referencias repetem lenda recente ({achada})")
+    return ref
 
 
 def _genero_do_nome(nome: str) -> str | None:
@@ -506,6 +531,45 @@ def entidade(texto: str) -> str | None:
         if achado:
             achados.append((achado.start(), -len(nome), nome))
     return min(achados)[2] if achados else None
+
+
+def entidades_recentes(out_dir: str, exceto: str | None = None,
+                       limite: int = JANELA_LENDA) -> set[str]:
+    """Lendas dos episodios mais recentes: o turno nao repete a anterior.
+
+    Olha o titulo e as falas de cada `out_dir/*/roteiro.json`, de qualquer
+    modo, ordenados pelo mtime do roteiro.
+    """
+    roteiros: list[tuple[float, str]] = []
+    try:
+        nomes = os.listdir(out_dir)
+    except OSError:
+        return set()
+    for nome in nomes:
+        if nome.startswith(".") or nome == exceto:
+            continue
+        caminho = os.path.join(out_dir, nome, "roteiro.json")
+        if not os.path.isfile(caminho):
+            continue
+        try:
+            roteiros.append((os.path.getmtime(caminho), caminho))
+        except OSError:
+            continue
+    encontradas: set[str] = set()
+    for _, caminho in sorted(roteiros, reverse=True)[:limite]:
+        try:
+            roteiro = _ler_json(caminho)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(roteiro, dict):
+            continue
+        cenas = roteiro.get("cenas")
+        falas = ([str(cena.get("fala") or "") for cena in cenas
+                  if isinstance(cena, dict)] if isinstance(cenas, list) else [])
+        achada = entidade("\n".join([str(roteiro.get("titulo") or ""), *falas]))
+        if achada:
+            encontradas.add(achada)
+    return encontradas
 
 
 def _cortar_em_palavra(texto: str, limite: int) -> str:
