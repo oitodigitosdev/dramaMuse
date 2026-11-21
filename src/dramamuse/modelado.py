@@ -1,9 +1,10 @@
 """Roteiro modelado a partir de um viral coletado.
 
-A fala e a transcricao do viral; so nomes de pessoas certamente inventados pelo
-criador viram nomes da nossa base, da mesma cultura. O storyboard do viral
-define as cenas e o ritmo das tomadas. `conferir_literal` garante que nenhuma
-outra palavra do texto mudou.
+A fala e a historia contada na transcricao do viral, sem a chamada do criador
+para o publico; so nomes de pessoas certamente inventados pelo criador viram
+nomes da nossa base, da mesma cultura. O storyboard do viral define as cenas e
+o ritmo das tomadas. `conferir_literal` garante que nenhuma outra palavra do
+texto da historia mudou.
 """
 from __future__ import annotations
 
@@ -29,6 +30,26 @@ MIN_CENA_S = 6.0
 MAX_CENA_S = 15.0
 FIM_DE_FRASE = (".", "!", "?", "…", '."', '?"', '!"', ".”", "?”", "!”")
 FIM_DE_FRASE_PONTUADA = (".", "!", "?", "…", '"', "”", ",")
+# Chamada do criador para o publico, nunca fala da historia. Palavra inteira:
+# "she would follow the river", "a comment from the priest" e "it followed her
+# home" ficam. Os fragmentos da legenda automatica se juntam em sentenca antes
+# do teste, porque a chamada costuma atravessar dois fragmentos.
+CHAMADA_DO_CRIADOR = re.compile(
+    r"\b(?:comment\s+(?:your|below|down|if|what|which|the)\b"
+    r"|let me know\b"
+    r"|follow\s+(?:me|for|us|the account)\b"
+    r"|subscribe\b"
+    r"|like and (?:share|follow|subscribe)\b"
+    r"|hit the like\b"
+    r"|part\s+(?:2|two|\d+)\b"
+    r"|next part\b"
+    r"|next video\b"
+    r"|link\s+in\s+bio\b"
+    r"|(?:which|what) country are you from\b"
+    r"|tag\s+(?:a friend|someone)\b"
+    r"|share this\b"
+    r"|turn on (?:your )?notifications\b)",
+    re.I)
 ADJETIVOS_CULTURA = {
     "filipina": "Filipino",
     "indonesia_javanesa": "Javanese Indonesian",
@@ -174,8 +195,35 @@ def _completar_pontuacao(frases: list[dict]) -> None:
             frase["texto"] = f"{texto}."
 
 
+def frases_da_historia(ref: dict) -> list[dict]:
+    """Frases da referencia que contam a historia, sem a chamada do criador.
+
+    A legenda automatica corta a fala em fragmentos e a chamada costuma
+    atravessar dois deles ("Comment your country name" + "and I will make next
+    video..."). Os fragmentos se juntam em sentencas pelo fim de frase e a
+    sentenca que casa `CHAMADA_DO_CRIADOR` sai inteira.
+    """
+    historia: list[dict] = []
+    sentenca: list[dict] = []
+
+    def chamada() -> bool:
+        return bool(CHAMADA_DO_CRIADOR.search(
+            " ".join(item["texto"] for item in sentenca)))
+
+    for frase in frases_da_referencia(ref):
+        sentenca.append(frase)
+        if not str(frase["texto"]).rstrip().endswith(FIM_DE_FRASE):
+            continue
+        if not chamada():
+            historia.extend(sentenca)
+        sentenca = []
+    if sentenca and not chamada():
+        historia.extend(sentenca)
+    return historia
+
+
 def texto_da_referencia(ref: dict) -> str:
-    return " ".join(frase["texto"] for frase in frases_da_referencia(ref))
+    return " ".join(frase["texto"] for frase in frases_da_historia(ref))
 
 
 def _normalizar_trocas(dados) -> dict:
@@ -761,7 +809,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     O titulo, a descricao e as hashtags do post sao nossos; a descricao e as
     hashtags do criador nunca vao para o episodio.
     """
-    frases = frases_da_referencia(ref)
+    frases = frases_da_historia(ref)
     storyboard = storyboard_da_referencia(ref)
     if storyboard["narrador_em_camera"]:
         raise ValueError("referencia com narrador em camera nao vira roteiro modelado")
@@ -820,13 +868,18 @@ def montar_roteiro(ref: dict, trocas: list[dict],
 
 
 def conferir_literal(ref: dict, roteiro: dict) -> None:
-    """A fala do roteiro e a transcricao do viral com as trocas aplicadas, nada mais."""
+    """A fala do roteiro e a historia do viral com as trocas aplicadas, nada mais."""
     esperado = _normalizar_espacos(aplicar_trocas(
-        " ".join(frase["texto"] for frase in frases_da_referencia(ref)),
+        " ".join(frase["texto"] for frase in frases_da_historia(ref)),
         roteiro.get("trocas_de_nome") or []))
     recebido = _normalizar_espacos(" ".join(
         str(cena.get("fala") or "") for cena in roteiro.get("cenas") or []
         if isinstance(cena, dict)))
+    chamada = CHAMADA_DO_CRIADOR.search(recebido)
+    if chamada is not None:
+        raise ValueError(
+            "roteiro modelado mantem chamada do criador na fala "
+            f"({chamada.group(0)!r}); gere o roteiro de novo a partir da referencia")
     if recebido != esperado:
         posicao = next((i for i, (a, b) in enumerate(zip(recebido, esperado, strict=False))
                         if a != b), min(len(recebido), len(esperado)))

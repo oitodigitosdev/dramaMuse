@@ -29,6 +29,7 @@ from .abertura import checar_abertura
 from .legenda import termos_de_prompt
 from .contrato import (Checagem, Contrato, eh_modelado, faixa, para_roteiro,
                        perfil, perfil_ativo)
+from .modelado import CHAMADA_DO_CRIADOR
 from .pipeline import ler_manifesto
 from .render import MOVIMENTO_ESTATICO
 
@@ -619,6 +620,19 @@ def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checage
                     "abertura com fala e sem moldura")
 
 
+def _checar_fala_sem_chamada(roteiro: dict) -> Checagem:
+    """A fala e a historia do viral; pedir comment, follow ou part 2 fica fora."""
+    esperado = "fala so com a historia, sem chamada do criador"
+    for indice, cena in enumerate(roteiro.get("cenas") or [], 1):
+        fala = str(cena.get("fala") or "") if isinstance(cena, dict) else ""
+        achado = CHAMADA_DO_CRIADOR.search(fala)
+        if achado is not None:
+            return Checagem(
+                "fala_sem_chamada", False,
+                f"cena {indice}: chamada do criador {achado.group(0)!r}", esperado)
+    return Checagem("fala_sem_chamada", True, "sem chamada do criador", esperado)
+
+
 def _checar_brilho_frame0(mp4: str) -> Checagem:
     """So aviso (ok sempre): frame 0 quase preto nao reprova hoje."""
     try:
@@ -678,6 +692,8 @@ def _medir(pasta: str) -> dict:
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if eh_modelado(roteiro):
         checagens.append(_checar_post_proprio(roteiro))
+    if contrato.nome in ("en_folclore", "en_modelado"):
+        checagens.append(_checar_fala_sem_chamada(roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):

@@ -354,6 +354,109 @@ def test_montar_roteiro_com_cultura_qualifica_as_imagens(tmp_path):
         "a wooden house at night, Thai people and setting")
 
 
+# --- chamada do criador ------------------------------------------------------
+
+FRASES_COM_CTA_NO_FIM = [
+    {"inicio_s": 0.0, "fim_s": 5.0, "texto": "The woman walked to the river."},
+    {"inicio_s": 5.0, "fim_s": 10.0, "texto": "She heard a voice behind her."},
+    {"inicio_s": 10.0, "fim_s": 15.0,
+     "texto": "no matter how familiar the voice sounds."},
+    {"inicio_s": 15.0, "fim_s": 20.0, "texto": "Because if you do,"},
+    {"inicio_s": 20.0, "fim_s": 25.0,
+     "texto": "the Taio King will make sure you join her beneath the current forever."},
+    {"inicio_s": 25.0, "fim_s": 27.0, "texto": "Which country are you from?"},
+    {"inicio_s": 27.0, "fim_s": 29.0, "texto": "Comment your country name"},
+    {"inicio_s": 29.0, "fim_s": 32.0,
+     "texto": "and I will make next video about your country."},
+]
+
+
+def _referencia_com_frases(tmp_path, frases, identificador="viral-cta"):
+    fim = frases[-1]["fim_s"]
+    cortes = [0.0, fim / 3, 2 * fim / 3, fim]
+    tomadas = [
+        {"inicio_s": cortes[i], "fim_s": cortes[i + 1], "tipo": "ilustracao",
+         "assunto": assunto, "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": f"{assunto} in woodcut"}
+        for i, assunto in enumerate(("a dark river", "a woman at night", "the water"))
+    ]
+    _criar_referencia(tmp_path / "dados", identificador, frases=frases, duracao_s=fim,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False})
+    return _referencia(tmp_path / "dados", identificador)
+
+
+def test_cta_no_fim_do_viral_nao_entra_na_fala(tmp_path):
+    ref = _referencia_com_frases(tmp_path, FRASES_COM_CTA_NO_FIM)
+    roteiro = modelado.montar_roteiro(ref, [])
+
+    falas = " ".join(cena["fala"] for cena in roteiro["cenas"])
+    assert roteiro["cenas"][-1]["fala"].endswith("beneath the current forever.")
+    assert not modelado.CHAMADA_DO_CRIADOR.search(falas)
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+    texto = modelado.texto_da_referencia(ref)
+    assert texto.endswith("beneath the current forever.")
+    assert "country name" not in texto
+
+
+def test_cta_no_meio_da_historia_sai_e_a_historia_continua(tmp_path):
+    frases = [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": "The priest walked to the river."},
+        {"inicio_s": 5.0, "fim_s": 8.0, "texto": "Follow for part 2!"},
+        {"inicio_s": 8.0, "fim_s": 13.0, "texto": "The water rose behind him."},
+    ]
+    ref = _referencia_com_frases(tmp_path, frases)
+
+    assert [frase["texto"] for frase in modelado.frases_da_historia(ref)] == [
+        "The priest walked to the river.", "The water rose behind him."]
+    roteiro = modelado.montar_roteiro(ref, [])
+    falas = " ".join(cena["fala"] for cena in roteiro["cenas"])
+    assert "Follow" not in falas
+    assert "The priest walked to the river." in falas
+    assert "The water rose behind him." in falas
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_frases_da_historia_preserva_palavras_comuns(tmp_path):
+    frases = [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": "She would follow the river."},
+        {"inicio_s": 5.0, "fim_s": 10.0, "texto": "A comment from the priest."},
+        {"inicio_s": 10.0, "fim_s": 15.0, "texto": "It followed her home."},
+    ]
+    ref = _referencia_com_frases(tmp_path, frases)
+    assert [frase["texto"] for frase in modelado.frases_da_historia(ref)] == [
+        "She would follow the river.", "A comment from the priest.",
+        "It followed her home."]
+
+
+def test_verificar_reprova_fala_com_chamada_do_criador():
+    from dramamuse import verificar
+
+    limpo = {"cenas": [{"fala": "The water rose behind him."}]}
+    assert verificar._checar_fala_sem_chamada(limpo).ok
+
+    sujo = {"cenas": [
+        {"fala": "The water rose behind him."},
+        {"fala": "Which country are you from? Comment your country name "
+                 "and I will make next video about your country."},
+    ]}
+    check = verificar._checar_fala_sem_chamada(sujo)
+    assert check.ok is False and check.estado == "FAIL"
+    assert "cena 2" in check.valor
+    assert "chamada do criador" in check.valor
+
+
+def test_conferir_literal_recusa_roteiro_salvo_com_a_cta_antiga(tmp_path):
+    ref = _referencia_com_frases(tmp_path, FRASES_COM_CTA_NO_FIM)
+    roteiro = modelado.montar_roteiro(ref, [])
+    roteiro["cenas"][-1]["fala"] += (
+        " Which country are you from? Comment your country name "
+        "and I will make next video about your country.")
+    with pytest.raises(ValueError, match="chamada do criador"):
+        modelado.conferir_literal(ref, roteiro)
+
+
 # --- trocas de nome ----------------------------------------------------------
 
 def test_cultura_e_trocas_devolve_a_cultura(monkeypatch):

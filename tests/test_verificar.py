@@ -254,6 +254,26 @@ def test_episodio_en_de_92s_com_21_tomadas_e_14_imagens_aprovado(copia_en, monke
     assert (valores["tomadas"], valores["imagens_distintas"]) == ("21", "14")
 
 
+def test_fala_com_chamada_do_criador_reprova_o_verificar(copia_en):
+    caminho = os.path.join(copia_en, "roteiro.json")
+    with open(caminho, encoding="utf-8") as f:
+        roteiro = json.load(f)
+    roteiro["cenas"][-1]["fala"] += (
+        " Which country are you from? Comment your country name"
+        " and I will make next video about your country.")
+    roteiro["jev"] = {"nota": 9.0, "corte": 8.0, "aprovado": True,
+                      "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+
+    rel = verificar(copia_en)
+    check = next(c for c in rel["checagens"] if c["nome"] == "fala_sem_chamada")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert "cena 8" in check["valor"]
+    assert "chamada do criador" in check["valor"]
+    assert rel["ok"] is False
+
+
 def test_tomada_marcada_estatica_que_se_move_reprova(copia_en):
     """A marca no manifesto nao isenta a cartela: os pixels do MP4 decidem."""
     tomadas = _manifesto(copia_en)["tomadas"]
