@@ -348,19 +348,6 @@ def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
     return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
 
 
-def recibo_jev_vinculado(jev: object, roteiro: dict, dry_run: bool = False, *,
-                         continuidade: str = "", contrato=None) -> bool:
-    """Recibo existente e vinculado ao roteiro, sem exigir nota aprovada.
-
-    Vale so para o modo modelado, cujo texto veio de um viral e nao e reescrito:
-    a nota e registrada, mas abaixo do corte nao para o episodio. O vinculo e a
-    mesma checagem do recibo aprovado (roteiro, regras, design e contexto).
-    """
-    if not isinstance(jev, dict) or not _nota_jev_valida(jev.get("nota")):
-        return False
-    return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
-
-
 def _como_float(valor):
     if isinstance(valor, bool) or valor is None:
         return None

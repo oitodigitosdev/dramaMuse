@@ -73,7 +73,22 @@ def test_normalizacao_recusa_ancora_invalida_no_modelado(ancoras):
         pipeline._normalizar_roteiro(roteiro, "modelado")
 
 
-def test_ler_avulso_aceita_n_imagens_so_no_modelado(tmp_path):
+def _criar_referencia(raiz):
+    pasta = raiz / "referencias" / REFERENCIA["id"]
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text(json.dumps({"id": REFERENCIA["id"]}),
+                                     encoding="utf-8")
+    (pasta / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (pasta / "frases.json").write_text(json.dumps(
+        [{"inicio_s": 0.0, "fim_s": 5.0, "texto": FALA_VIRAL}]), encoding="utf-8")
+    (pasta / "storyboard.json").write_text("{}", encoding="utf-8")
+    return pasta
+
+
+def test_ler_avulso_aceita_n_imagens_so_no_modelado(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
     for quantidade in (1, 2, 4):
         ancoras = [0.0] + [i / (quantidade + 1) for i in range(1, quantidade)]
         dados = _modelado([_cena(FALA_VIRAL, ancoras)])
@@ -201,11 +216,11 @@ def test_modelado_aceita_crianca_que_o_en_normal_ainda_bloqueia(monkeypatch):
         llm._normalizar_en(normal, "tema", EN_FOLCLORE)
 
 
-# --- (e) Jev reprovado nao para o modelado ----------------------------------
+# --- (e) Jev reprovado recusa a referencia antes da midia -------------------
 
-def test_jev_reprovado_no_modelado_nao_levanta_e_grava_recibo(tmp_path, monkeypatch,
-                                                              tentativa):
-    from dramamuse import recuperacao, tts
+def test_jev_reprovado_no_modelado_recusa_antes_da_midia_e_grava_recibo(
+        tmp_path, monkeypatch, tentativa):
+    from dramamuse import tts
 
     monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (5.0, "fraco"))
     monkeypatch.setattr(tts, "sintetizar_cenas",
@@ -213,31 +228,69 @@ def test_jev_reprovado_no_modelado_nao_levanta_e_grava_recibo(tmp_path, monkeypa
                             RuntimeError("sentinela tts depois do Jev")))
     roteiro = _modelado([_cena(FALA_VIRAL, [0.0, 0.5]),
                          _cena("The ticking stopped at midnight.", [0.0, 0.4, 0.8])])
-    with pytest.raises(recuperacao.Esgotada, match="sentinela tts depois do Jev"):
+    with pytest.raises(pipeline.ReferenciaRecusada, match="5.0/10") as recusa:
         pipeline.rodar_tema("modelado jev", str(tmp_path / "out"), dry_run=True,
                             roteiro_avulso=roteiro)
+    assert recusa.value.referencia_id == REFERENCIA["id"]
     dados = json.loads(tentativa["roteiro.json"].decode("utf-8"))
     assert dados["modo"] == "modelado"
     assert dados["referencia"] == REFERENCIA
     assert dados["jev"]["nota"] == 5.0
     assert dados["jev"]["aprovado"] is False
     assert "vinculo" in dados["jev"]
+    pasta = tmp_path / "out" / "modelado-jev"
+    assert not (pasta / "recuperacao.json").exists()
+    assert not (pasta / "roteiro.json").exists()
 
 
-def test_verificar_aceita_recibo_reprovado_vinculado_no_modelado(tmp_path):
+def test_exigir_jev_para_reaproveitar_recusa_modelado_abaixo_do_corte(tmp_path):
+    roteiro = _modelado([_cena(FALA_VIRAL, [0.0, 0.5])])
+    roteiro["jev"] = {"nota": 7.6, "motivo": "gancho fraco", "tentativa": 1,
+                      "corte": 8, "aprovado": False,
+                      "vinculo": temas.vinculo_jev(roteiro, True)}
+    with pytest.raises(pipeline.ReferenciaRecusada, match="7.6/10") as recusa:
+        pipeline._exigir_jev_para_reaproveitar(str(tmp_path), roteiro, dry_run=True)
+    assert recusa.value.referencia_id == REFERENCIA["id"]
+
+
+def test_retomada_modelado_abaixo_do_corte_recusa_antes_da_midia(
+        tmp_path, monkeypatch):
+    from dramamuse import recuperacao, tts
+
+    roteiro = _modelado([_cena(FALA_VIRAL, [0.0, 0.5])])
+    roteiro["jev"] = {"nota": 7.6, "motivo": "gancho fraco", "tentativa": 1,
+                      "corte": 8, "aprovado": False}
+    pasta = tmp_path / "out" / "modelado"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    monkeypatch.setattr(tts, "sintetizar_cenas",
+                        lambda *a, **k: pytest.fail("TTS depois da recusa"))
+
+    with pytest.raises(pipeline.ReferenciaRecusada, match="7.6/10"):
+        pipeline.rodar_tema("modelado", str(tmp_path / "out"), dry_run=True,
+                            roteiro_avulso=roteiro)
+
+
+def test_verificar_recusa_recibo_modelado_abaixo_do_corte(tmp_path):
     roteiro = _modelado([_cena(FALA_VIRAL, [0.0, 0.5])])
     roteiro["avulso"] = True
     roteiro["id"] = "avulso-2026-11-19"
     roteiro["metadados"] = {"titulo_post": "The Ticking Door"}
-    roteiro["jev"] = {"nota": 5.0, "motivo": "fraco", "tentativa": 1, "corte": 8,
-                      "aprovado": False,
-                      "vinculo": temas.vinculo_jev(roteiro, False)}
-    assert verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_MODELADO).ok
+    vinculo = temas.vinculo_jev(roteiro, False)
+    roteiro["jev"] = {"nota": 7.2, "motivo": "fraco", "tentativa": 1, "corte": 8,
+                      "aprovado": False, "vinculo": vinculo}
+    assert not verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_MODELADO).ok
 
-    mudado = copy.deepcopy(roteiro)
+    aprovado = copy.deepcopy(roteiro)
+    aprovado["jev"] = {"nota": 8.0, "motivo": "pronto", "tentativa": 1, "corte": 8,
+                       "aprovado": True, "vinculo": vinculo}
+    assert verificar._checar_recibo_jev(str(tmp_path), aprovado, EN_MODELADO).ok
+
+    mudado = copy.deepcopy(aprovado)
     mudado["cenas"][0]["fala"] = "Outra fala."
     assert not verificar._checar_recibo_jev(str(tmp_path), mudado, EN_MODELADO).ok
-    sem_recibo = {k: v for k, v in roteiro.items() if k != "jev"}
+    sem_recibo = {k: v for k, v in aprovado.items() if k != "jev"}
     assert not verificar._checar_recibo_jev(str(tmp_path), sem_recibo,
                                             EN_MODELADO).ok
 
@@ -329,7 +382,8 @@ def _roteiro_longo():
               [0.0, 0.3, 0.65], personagens="a 9-year-old boy"),
     ]
     return _modelado(cenas, metadados={
-        "titulo_post": "The Ticking Door", "descricao": "A door that ticks.",
+        "titulo_post": "The Ticking Door | The Night Road Tapes",
+        "descricao": "A door that ticks.",
         "hashtags": ["#horror"], "comentario_fixado": "Would you open it?"})
 
 
@@ -364,10 +418,10 @@ def test_dry_run_modelado_ponta_a_ponta(tmp_path, monkeypatch):
     rel = verificar.verificar(pasta)
     assert rel["perfil"] == "en_modelado"
     checks = {c["nome"]: c for c in rel["checagens"]}
-    estruturais = {"cenas", "titulo_post", "abertura", "arquivos", "tomadas",
-                   "tomadas_imagens", "imagem_movimento", "tomada_duracao",
-                   "tomada_media", "movimentos", "imagens_cenas", "duracao",
-                   "tomadas_duracao_total"}
+    estruturais = {"cenas", "titulo_post", "post_proprio", "abertura", "arquivos",
+                   "tomadas", "tomadas_imagens", "imagem_movimento",
+                   "tomada_duracao", "tomada_media", "movimentos",
+                   "imagens_cenas", "duracao", "tomadas_duracao_total"}
     assert estruturais <= set(checks)
     falhas = {nome: checks[nome]["motivo"] for nome in estruturais
               if not checks[nome]["ok"]}

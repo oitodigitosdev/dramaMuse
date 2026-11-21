@@ -276,7 +276,8 @@ def test_lote_en_gera_um_so_e_ignora_a_fila(monkeypatch, tmp_path):
     chamadas = []
 
     def falso(tema, out_dir, voz=None, bgm=None, dry_run=False,
-              duracao_max_teste=None, reaproveitar=False, prep=None):
+              duracao_max_teste=None, reaproveitar=False, prep=None,
+              teto_usd=None):
         chamadas.append(prep)
         return {"pasta": str(tmp_path / "out" / "ep")}
 

@@ -546,6 +546,30 @@ def test_excecao_num_segmento_aborta_e_limpa(monkeypatch, tmp_path):
     assert not list(tmp_path.glob("short.mp4*"))
 
 
+@pytest.mark.parametrize("funcao", ["montar", "montar_tomadas"])
+def test_bgm_apagada_depois_da_escolha_faz_o_render_falhar(
+        monkeypatch, tmp_path, funcao):
+    """Faixa que sumiu nao pode cair no ramo sem trilha: o render recusa."""
+    monkeypatch.setattr(render, "_executar", _executar_falso)
+    monkeypatch.setattr(render, "_rodar", lambda *a, **k: None)
+    monkeypatch.setattr(render, "_rodar_segmentos", lambda *a, **k: None)
+    faixa = tmp_path / "trilha.mp3"
+    faixa.write_bytes(b"x")
+    faixa.unlink()
+    saida = str(tmp_path / "short.mp4")
+
+    with pytest.raises(RuntimeError, match="trilha trilha.mp3: arquivo ausente no render"):
+        if funcao == "montar":
+            render.montar([str(tmp_path / "imagem-01.png")], "voz.mp3", "l.ass",
+                          saida, durs=[1.0], bgm=str(faixa))
+        else:
+            render.montar_tomadas(
+                str(tmp_path),
+                [{"imagem": "imagem-01.png", "duracao_s": 1.0,
+                  "movimento": "zoom_in", "cena": 1}],
+                "voz.mp3", "l.ass", saida, bgm=str(faixa))
+
+
 # --- ponta a ponta com ffmpeg de verdade ---
 
 def test_montar_com_sfx_e_bt709_gera_mp4_valido(tmp_path):

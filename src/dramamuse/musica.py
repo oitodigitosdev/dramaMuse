@@ -129,6 +129,8 @@ def credito_para_uso(faixa: str | None) -> str | None:
     if not faixa:
         return None
     nome = os.path.basename(faixa)
+    if not os.path.isfile(faixa) or not os.access(faixa, os.R_OK):
+        raise RuntimeError(f"trilha {nome}: arquivo ausente ou ilegivel")
     texto = credito(faixa)
     if texto is None:
         raise RuntimeError(f"trilha {nome}: sem credito.txt (evidencia obrigatoria)")

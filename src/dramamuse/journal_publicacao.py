@@ -229,6 +229,14 @@ class Journal:
         dest['estado'] = {'tipo': 'tentando', 'tentativa_id': attempt['id'], 'post_id': post_id}
         self.save()
 
+    def refused(self, service, reason):
+        """O Buffer recusou a criacao: nenhum post existe; volta a preparado."""
+        dest = self.operation['destinos'][service]
+        if dest['tentativas']:
+            dest['tentativas'][-1]['recusa'] = reason
+        dest['estado'] = {'tipo': 'preparado'}
+        self.save()
+
     def uncertain(self, service, reason, post_id=None):
         dest = self.operation['destinos'][service]
         dest['estado'] = {'tipo': 'incerto', 'motivo': reason,

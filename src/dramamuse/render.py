@@ -275,10 +275,17 @@ def _grafo_sfx(eventos: list[dict], idx_base: int,
     return entradas, f"{grafo};[aout]{loudnorm}[a]"
 
 
+def _exigir_bgm(bgm: str | None) -> None:
+    """Trilha escolhida tem de existir no render; None e o episodio sem trilha."""
+    if bgm is not None and not os.path.isfile(bgm):
+        raise RuntimeError(f"trilha {os.path.basename(bgm)}: arquivo ausente no render")
+
+
 @_limitar
 def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None,
            usar_sfx: bool = False, cena_virada: int | None = None) -> str:
+    _exigir_bgm(bgm)
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
     cena_virada = _resolver_virada(cena_virada, len(durs))
     segs: list[str] = []
@@ -880,6 +887,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
     O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao.
     `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela."""
+    _exigir_bgm(bgm)
     total = sum(float(t["duracao_s"]) for t in tomadas)
     duracoes_cena = _duracoes_por_cena(tomadas)
     if not _cena_virada_valida(cena_virada, len(duracoes_cena)):

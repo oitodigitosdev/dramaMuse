@@ -12,7 +12,8 @@ from PIL import Image
 
 from dramamuse import minimax, subs, temas
 from dramamuse.contrato import EN_FOLCLORE
-from dramamuse.verificar import _checar_titulo_fora_do_frame0, verificar
+from dramamuse.verificar import (_checar_post_proprio,
+                                 _checar_titulo_fora_do_frame0, verificar)
 
 pytestmark = [pytest.mark.slow, pytest.mark.timeout(900)]  # render real
 
@@ -251,6 +252,26 @@ def test_episodio_en_de_92s_com_21_tomadas_e_14_imagens_aprovado(copia_en, monke
     assert rel["perfil"] == "en_folclore"
     valores = {c["nome"]: c["valor"] for c in rel["checagens"]}
     assert (valores["tomadas"], valores["imagens_distintas"]) == ("21", "14")
+
+
+def test_fala_com_chamada_do_criador_reprova_o_verificar(copia_en):
+    caminho = os.path.join(copia_en, "roteiro.json")
+    with open(caminho, encoding="utf-8") as f:
+        roteiro = json.load(f)
+    roteiro["cenas"][-1]["fala"] += (
+        " Which country are you from? Comment your country name"
+        " and I will make next video about your country.")
+    roteiro["jev"] = {"nota": 9.0, "corte": 8.0, "aprovado": True,
+                      "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+
+    rel = verificar(copia_en)
+    check = next(c for c in rel["checagens"] if c["nome"] == "fala_sem_chamada")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert "cena 8" in check["valor"]
+    assert "chamada do criador" in check["valor"]
+    assert rel["ok"] is False
 
 
 def test_tomada_marcada_estatica_que_se_move_reprova(copia_en):
@@ -571,3 +592,55 @@ def test_gancho_tela_em_string_nao_derruba_o_verificar(copia_boa):
         json.dump(roteiro, f)
     rel = verificar(copia_boa)
     assert any(c["nome"] == "gancho_tela" for c in rel["checagens"])
+
+
+# --- post proprio do episodio modelado --------------------------------------
+
+DESCRICAO_VIRAL = ('El Charro Negro "New narrated version" '
+                   '#folklore#horrorstory#scarystory#fyp#shortstory')
+
+
+def _roteiro_modelado(titulo_post, descricao, hashtags):
+    return {
+        "modo": "modelado",
+        "referencia": {"id": "7707951368941636877", "descricao": DESCRICAO_VIRAL},
+        "metadados": {"titulo_post": titulo_post, "descricao": descricao,
+                      "hashtags": hashtags},
+    }
+
+
+def test_post_proprio_reprova_modelado_com_titulo_copiado():
+    check = _checar_post_proprio(_roteiro_modelado(
+        'El Charro Negro "New narrated version" | The Night Road Tapes',
+        "He offers gold to every traveler who passes.",
+        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories"]))
+    assert check.nome == "post_proprio"
+    assert check.estado == "FAIL"
+    assert "titulo_post repete a descricao do viral" in check.valor
+
+
+def test_post_proprio_reprova_modelado_com_hashtag_do_viral():
+    check = _checar_post_proprio(_roteiro_modelado(
+        "The Rider Who Pays in Gold | The Night Road Tapes",
+        "He offers gold to every traveler who passes.",
+        ["#TheNightRoadTapes", "#fyp"]))
+    assert check.estado == "FAIL"
+    assert "#fyp" in check.valor
+
+
+def test_post_proprio_reprova_modelado_sem_a_marca_do_canal():
+    check = _checar_post_proprio(_roteiro_modelado(
+        "The Rider Who Pays in Gold",
+        "He offers gold to every traveler who passes.",
+        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories"]))
+    assert check.estado == "FAIL"
+    assert "sem a marca do canal" in check.valor
+
+
+def test_post_proprio_aprova_o_post_corrigido():
+    check = _checar_post_proprio(_roteiro_modelado(
+        "The Rider Who Pays in Gold | The Night Road Tapes",
+        "El Charro Negro rides the road at night. He offers gold to every traveler who passes.",
+        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories", "#CharroNegro"]))
+    assert check.nome == "post_proprio"
+    assert check.ok is True and check.estado == "PASS"

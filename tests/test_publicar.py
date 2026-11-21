@@ -130,7 +130,9 @@ class BufferFalso:
         if servico in self.falhar:
             return {"createPost": {"message": f"{servico} recusou"}}
         self.posts.append(entrada)
-        return {"createPost": {"post": {"id": f"p-{servico}", "text": "", "dueAt": None}}}
+        status = "draft" if entrada.get("saveToDraft") else "scheduled"
+        return {"createPost": {"post": {"id": f"p-{servico}", "text": "", "status": status,
+                                        "dueAt": entrada.get("dueAt")}}}
 
     def subir(self, caminho):
         self.uploads += 1
@@ -204,16 +206,21 @@ def test_servico_fora_do_perfil_falha(tmp_path, buffer):
         publicar_episodio(_pasta_verificada(tmp_path), servicos=["youtube", "facebook"])
 
 
-def test_failure_blocks_blind_retry_until_reconciliation(tmp_path, buffer):
+def test_recusa_explicita_do_buffer_volta_a_preparado_e_retoma(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     buffer.falhar = {"instagram"}
-    with pytest.raises(RuntimeError, match="publicacao incompleta"):
+    with pytest.raises(RuntimeError, match="Buffer recusou"):
         publicar_episodio(pasta)
     assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube"]
+    gravado = json.loads((tmp_path / "publicacao.json").read_text())
+    destino = gravado["operacoes"][0]["destinos"]["instagram"]
+    assert destino["estado"] == {"tipo": "preparado"}
+    assert "instagram recusou" in destino["tentativas"][-1]["recusa"]
     buffer.falhar = set()
-    with pytest.raises(RuntimeError, match="incerto"):
-        publicar_episodio(pasta)
-    assert len(buffer.posts) == 1
+    publicar_episodio(pasta)
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == [
+        "youtube", "instagram", "tiktok"]
+    assert json.loads((tmp_path / "publicacao.json").read_text())["resumo"] == "agendado"
 
 
 def test_servicos_repetidos_criam_um_post_por_canal(tmp_path, buffer):
@@ -221,7 +228,9 @@ def test_servicos_repetidos_criam_um_post_por_canal(tmp_path, buffer):
     resultado = publicar_episodio(pasta, servicos=["youtube", "youtube"])
     assert [(p["channelId"], next(iter(p["metadata"]))) for p in buffer.posts] == [
         ("yt1", "youtube")]
-    assert resultado == [{"servico": "youtube", "id": "p-youtube", "canal": "yt1", "dueAt": None, "estado_editorial": "aceito"}]
+    assert resultado[0]["id"] == "p-youtube"
+    assert resultado[0]["estado_editorial"] == "agendado"
+    assert resultado[0]["dueAt"] == buffer.posts[0]["dueAt"]
     assert json.loads((tmp_path / "publicacao.json").read_text())["posts"]["youtube"]["canal"] == "yt1"
 
 

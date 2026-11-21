@@ -73,7 +73,8 @@ class BufferAgenda(BufferFalso):
         post = criado.get("post") if isinstance(criado, dict) else None
         if isinstance(post, dict):
             entrada = (variaveis or {}).get("input", {})
-            post.update(status="scheduled", dueAt=entrada.get("dueAt"))
+            post.update(status=getattr(self, "status", "scheduled"),
+                        dueAt=entrada.get("dueAt"))
         return dado
 
 
@@ -216,6 +217,113 @@ def test_agenda_no_horario_livre_e_o_seguinte_vai_para_o_proximo(tmp_path, buffe
     # o journal do primeiro continua no horario dele: nada foi duplicado
     assert auto_agendar.horarios_ocupados(str(out))[
         datetime.fromisoformat(HOJE)] == ["s01e21"]
+
+
+def _host_fora(monkeypatch):
+    monkeypatch.setattr(publicar, "_host_verified",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("Cloudinary indisponivel (fake)")))
+
+
+def _host_ok(monkeypatch, buffer):
+    monkeypatch.setattr(publicar, "_host_verified",
+                        lambda path, sha: publicar.HostedMedia(
+                            sha, "version-1", buffer.subir(path)))
+
+
+def test_journal_preparado_sem_envio_retoma_no_horario_congelado(tmp_path, buffer, monkeypatch):
+    """Host falhou depois do prepare: a rodada seguinte retoma, sem novo upload."""
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    _host_fora(monkeypatch)
+    with pytest.raises(RuntimeError, match="Cloudinary indisponivel"):
+        publicar.publicar_episodio(pasta, servicos=["youtube"], agendar=HOJE)
+    assert json.loads(Path(pasta, "publicacao.json").read_text())["resumo"] == "preparado"
+    assert buffer.posts == [] and buffer.uploads == 0
+
+    _host_ok(monkeypatch, buffer)
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+    assert buffer.uploads == 1
+    journal = json.loads(Path(pasta, "publicacao.json").read_text())
+    assert journal["resumo"] == "agendado"
+    assert journal["operacoes"][0]["intencao"]["schedule"] == HOJE
+
+
+def test_journal_preparado_com_horario_passado_vai_para_o_proximo_slot(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    _host_fora(monkeypatch)
+    with pytest.raises(RuntimeError, match="Cloudinary indisponivel"):
+        publicar.publicar_episodio(pasta, servicos=["youtube"], agendar=MANHA_HOJE)
+    assert json.loads(Path(pasta, "publicacao.json").read_text())["resumo"] == "preparado"
+
+    _host_ok(monkeypatch, buffer)
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+    journal = json.loads(Path(pasta, "publicacao.json").read_text())
+    assert journal["resumo"] == "agendado"
+    assert journal["operacoes"][0]["intencao"]["schedule"] == HOJE
+
+
+def test_publicacao_tentativa_legada_ainda_recusa_mesmo_sem_resumo(tmp_path, buffer):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    Path(pasta, "publicacao-tentativa.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="historico de publicacao"):
+        auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert buffer.posts == [] and buffer.uploads == 0
+
+
+def test_cli_nao_imprime_agendado_sem_observacao_conclusiva(tmp_path, buffer, capsys):
+    buffer.status = "error"
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+
+    assert auto_agendar.main([pasta, "--out", str(out)]) == 1
+    saida = capsys.readouterr().out
+    assert "AGENDADO" not in saida
+    assert "FALHA auto agendar:" in saida
+    journal = json.loads(Path(pasta, "publicacao.json").read_text())
+    assert journal["resumo"] == "incerto"
+    assert journal["operacoes"][0]["destinos"]["youtube"]["estado"]["post_id"] == "p-youtube"
+    assert len(buffer.posts) == 1
+
+    assert auto_agendar.main([pasta, "--out", str(out)]) == 1
+    assert len(buffer.posts) == 1
+
+
+def test_dois_agendadores_nao_escolhem_o_mesmo_horario(tmp_path, buffer):
+    import threading
+
+    out = tmp_path / "out"
+    pastas = [episodio(out, "s01e21-gerado"), episodio(out, "s01e22-gerado")]
+    barreira = threading.Barrier(len(pastas))
+    resultados, erros = {}, []
+
+    def agendar(nome, pasta):
+        try:
+            barreira.wait(5)
+            resultados[nome] = auto_agendar.agendar(
+                pasta, agora=AGORA, canais=["youtube"], out=str(out))
+        except Exception as exc:  # aparece no assert, nunca some
+            erros.append(exc)
+
+    threads = [threading.Thread(target=agendar, args=(nome, pasta))
+               for nome, pasta in zip("ab", pastas, strict=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+
+    assert erros == []
+    assert sorted(rel["agendar"] for rel in resultados.values()) == sorted([HOJE, AMANHA])
+    assert sorted(post["dueAt"] for post in buffer.posts) == sorted([HOJE, AMANHA])
 
 
 def test_journal_ja_agendado_nao_e_reagendado(tmp_path, buffer):

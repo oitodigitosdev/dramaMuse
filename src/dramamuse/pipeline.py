@@ -28,6 +28,22 @@ from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .utils import slugify
 
 
+class ReferenciaRecusada(RuntimeError):
+    """Modelado abaixo do corte: a referencia e recusada antes de TTS/imagem.
+
+    O texto veio do viral e nao e reescrito, entao nao ha correcao possivel:
+    a referencia inteira fica fora e o turno tenta a proxima.
+    """
+
+    def __init__(self, nota: float, motivo: str, referencia_id: str = ""):
+        self.nota = nota
+        self.motivo = motivo
+        self.referencia_id = referencia_id
+        super().__init__(
+            f"referencia {referencia_id or '?'} recusada pelo Jev: "
+            f"{float(nota):.1f}/10 — {motivo}")
+
+
 def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
                   ct=None, jev: dict | None = None) -> str:
     ct = ct or perfil_ativo()
@@ -181,21 +197,54 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
+def _id_da_referencia(roteiro: dict) -> str:
+    referencia = roteiro.get("referencia")
+    return (str(referencia.get("id") or "")
+            if isinstance(referencia, dict) else "")
+
+
+def _referencia_do_roteiro(roteiro: dict) -> dict | None:
+    """Referencia completa do roteiro, quando ainda esta na raiz de dados."""
+    identificador = _id_da_referencia(roteiro)
+    if not identificador:
+        return None
+    try:
+        from . import referencias
+        return next((item for item in referencias.listar()
+                     if str(item.get("id") or "") == identificador), None)
+    except (OSError, ValueError):
+        return None
+
+
+def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
+    """O roteiro salvo e o mesmo modelado (mesma referencia.id) do roteiro novo."""
+    identificador = _id_da_referencia(novo)
+    return bool(identificador and eh_modelado(novo) and eh_modelado(salvo)
+                and identificador == _id_da_referencia(salvo))
+
+
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
                                  *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
-    Sem nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa).
-    So dry_run explicito simula sem rede; a entrada recusa flag conflitante/invalida.
+    No modelado a recusa e da referencia inteira (`ReferenciaRecusada`). Sem
+    nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa). So dry_run
+    explicito simula sem rede; a entrada recusa flag conflitante/invalida.
     """
     from . import temas
 
     modelado = eh_modelado(roteiro)
     jev = roteiro.get("jev")
     nota = jev.get("nota") if isinstance(jev, dict) else None
-    if (not modelado and type(nota) in (int, float) and math.isfinite(nota)
+    if (isinstance(jev, dict) and isinstance(nota, (int, float))
+            and type(nota) is not bool and math.isfinite(nota)
             and (not temas.passa_corte(nota) or jev.get("aprovado") is False)):
+        if modelado:
+            raise ReferenciaRecusada(
+                temas.nota_julgada(nota),
+                str(jev.get("motivo") or "recibo abaixo do corte"),
+                _id_da_referencia(roteiro))
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado")
@@ -203,12 +252,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
                       and nota is None and "vinculo" not in jev)
     continuidade = _continuidade_da_pasta(pasta)
     if not sem_julgamento:
-        if modelado:
-            valido = temas.recibo_jev_vinculado(
-                jev, roteiro, dry_run, continuidade=continuidade)
-        else:
-            valido = temas.recibo_jev_valido(
-                jev, roteiro, dry_run, continuidade=continuidade)
+        valido = temas.recibo_jev_valido(
+            jev, roteiro, dry_run, continuidade=continuidade)
         if not valido:
             raise RuntimeError(
                 "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
@@ -295,6 +340,25 @@ def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
     return prompt
 
 
+def _referencia_obrigatoria(roteiro: dict) -> dict:
+    """Referencia modelada pelo id: sem a transcricao do viral nao ha o que conferir."""
+    referencia = roteiro.get("referencia")
+    identificador = (str(referencia.get("id") or "").strip()
+                     if isinstance(referencia, dict) else "")
+    if not identificador:
+        raise ValueError(
+            "roteiro modelado sem referencia com id: informe o viral de origem; "
+            "a fala precisa ser a transcricao literal")
+    from . import referencias
+    raiz = referencias.raiz_padrao()
+    for ref in referencias.listar(raiz):
+        if str(ref.get("id") or "") == identificador:
+            return ref
+    raise ValueError(
+        f"roteiro modelado: referencia {identificador} nao encontrada em "
+        f"{referencias.pasta_referencias(raiz)}")
+
+
 def ler_avulso(caminho: str) -> dict:
     """Le o JSON de cenas de um Markdown independente."""
     with open(caminho, encoding="utf-8") as arquivo:
@@ -322,6 +386,8 @@ def ler_avulso(caminho: str) -> dict:
                 raise ValueError("imagem avulsa sem descricao")
     if modelado:
         _validar_modelado(roteiro)
+        from . import modelado as modelado_mod
+        modelado_mod.conferir_literal(_referencia_obrigatoria(roteiro), roteiro)
     roteiro["id"] = os.path.splitext(os.path.basename(caminho))[0]
     roteiro["avulso"] = True
     roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
@@ -677,12 +743,15 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         from .publicar import exigir_sem_publicacao_pendente
         exigir_sem_publicacao_pendente(destino)
         staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
+        from . import recuperacao as rec
+        trava_staging = rec.travar_staging(staging)
         expected = artifacts.inventory(destino)
         pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
-        from . import recuperacao as rec
         estado_anterior = rec.retomar(destino, staging) if not pronto else None
+        if estado_anterior is None and not pronto:
+            estado_anterior = rec.adotar_orfao(out_dir, slug, staging)
     custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
@@ -730,6 +799,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
         shutil.rmtree(staging, ignore_errors=True)
+        os.close(trava_staging)
         if isinstance(erro, rec.Esgotada):
             # A mensagem nasce no staging, que acaba de ser apagado; o sidecar
             # preservado no destino é o caminho que a pessoa precisa editar.
@@ -740,19 +810,22 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             if estado.get("esgotada"):
                 raise rec.Esgotada(rec.mensagem_esgotada(destino, estado)) from erro
         raise
-    with artifacts.slot(destino):
-        if artifacts.inventory(destino) != expected:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError("episode changed during generation; refusing promotion")
-        try:
-            exigir_sem_publicacao_pendente(destino)
-        except RuntimeError:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        if os.path.isdir(destino):
-            anterior = _promover(staging, destino, pronto or "incomplete")
-        else:
-            os.rename(staging, destino)
+    try:
+        with artifacts.slot(destino):
+            if artifacts.inventory(destino) != expected:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise RuntimeError("episode changed during generation; refusing promotion")
+            try:
+                exigir_sem_publicacao_pendente(destino)
+            except RuntimeError:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if os.path.isdir(destino):
+                anterior = _promover(staging, destino, pronto or "incomplete")
+            else:
+                os.rename(staging, destino)
+    finally:
+        os.close(trava_staging)
     return {**resultado, "pasta": destino,
             "mp4": os.path.join(destino, os.path.basename(resultado["mp4"])),
             "srt": os.path.join(destino, os.path.basename(resultado["srt"])),
@@ -912,8 +985,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
         aprovado = temas.passa_corte(nota)
         _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado, vinculo=vinculo)
-        if aprovado or modelado:
+        if aprovado:
             return None
+        if modelado:
+            # A fala e a transcricao do viral: nao ha correcao por LLM. A
+            # referencia inteira cai antes de TTS/imagem; o turno tenta a proxima.
+            raise ReferenciaRecusada(
+                temas.nota_julgada(nota), motivo, _id_da_referencia(dados))
         if not retentar or do_cerebro is not None or correcoes["n"] >= MAX_CORRECOES:
             raise RuntimeError(
                 f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 "
@@ -941,14 +1019,22 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             from .avulsos import marcar
             marcar(roteiro, tema)
         if retomando and os.path.exists(roteiro_path):
-            legenda.limpar_metadados(roteiro.get("metadados") or {})
-            _normalizar_gancho_tela(roteiro)
             with open(roteiro_path, encoding="utf-8") as f:
-                roteiro["jev"] = json.load(f).get("jev")
+                salvo = json.load(f)
+            if _mesma_referencia_modelada(roteiro, salvo):
+                # Regra 12: o recibo vincula o roteiro como o app gravou; a forma
+                # remontada pela release nova nao pode invalidar a voz ja paga.
+                referencia = _referencia_do_roteiro(salvo)
+                if referencia is not None:
+                    from . import modelado
+                    modelado.conferir_literal(referencia, salvo)
+                roteiro = salvo
+            else:
+                legenda.limpar_metadados(roteiro.get("metadados") or {})
+                _normalizar_gancho_tela(roteiro)
+                roteiro["jev"] = salvo.get("jev")
             _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-            validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
-                         else temas.recibo_jev_valido)
-            if not validador(
+            if not temas.recibo_jev_valido(
                     roteiro.get("jev"), roteiro, dry_run,
                     continuidade=_continuidade_da_pasta(pasta)):
                 raise RuntimeError(
@@ -1068,10 +1154,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         except (OSError, ValueError):
             return False
 
-    if roteiro_avulso is not None:
+    if ct.tomadas:
         estado = rec.carregar(pasta)
         if "imagens" in estado["concluidas"]:
-            quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"])
+            quantidade = sum(len(c.get("imagens") or []) for c in roteiro["cenas"])
             if not imagens_compativeis or any(
                     (not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
                      or rec.origem_imagem(pasta, f"imagem-{i:02d}.png") is None)
@@ -1270,7 +1356,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
 def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
                bgm: str | None = None, dry_run: bool = False,
-               limite: int | None = None, reaproveitar: bool = False) -> list[dict]:
+               limite: int | None = None, reaproveitar: bool = False,
+               teto_usd: float | None = None) -> list[dict]:
     from . import temas
 
     temas.jev_offline(dry_run)
@@ -1288,7 +1375,7 @@ def rodar_lote(temas_txt: str, out_dir: str, voz: str | None = None,
         try:
             resultado = rodar_tema(tema, out_dir, voz=voz, bgm=bgm,
                                    dry_run=dry_run, reaproveitar=reaproveitar,
-                                   prep=prep)
+                                   prep=prep, teto_usd=teto_usd)
             resultados.append(resultado)
             print(f"OK  {tema}")
         except Exception as e:  # continua o lote, mas registra

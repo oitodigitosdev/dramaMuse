@@ -76,9 +76,10 @@ def test_verified_bundle_and_literal_intent_reach_proven_adapter(tmp_path, monke
         assert Path(path).read_bytes() == b"video"
         return publicar.HostedMedia(expected, "immutable-17", "https://immutable.test/video.mp4")
     monkeypatch.setattr(publicar, "_host_verified", host)
-    monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {"id": "post-1", "dueAt": wire.get("dueAt")})
+    monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {
+        "id": "post-1", "status": "scheduled", "dueAt": wire.get("dueAt")})
     result = publicar.publicar_episodio(str(pasta), ["youtube"], agendar="2026-10-09T18:00:00-03:00")
-    assert result == [{"servico": "youtube", "id": "post-1", "canal": "exact-youtube", "dueAt": "2026-10-09T18:00:00-03:00", "estado_editorial": "aceito"}]
+    assert result == [{"servico": "youtube", "id": "post-1", "canal": "exact-youtube", "dueAt": "2026-10-09T18:00:00-03:00", "estado_editorial": "agendado"}]
     assert seen[0]["text"] == "Original\n\n#story"
     assert seen[0]["channelId"] == "exact-youtube"
     assert seen[0]["assets"] == [{"video": {"url": "https://immutable.test/video.mp4", "metadata": {"title": "Title"}}}]
@@ -220,7 +221,8 @@ def test_full_credit_literal_wire_on_all_destinations(tmp_path, monkeypatch):
     monkeypatch.setattr(publicar, "canais_do_perfil", lambda token, services: {s: {"id": "exact-" + s, "organizationId": "exact-org"} for s in services})
     monkeypatch.setattr(publicar, "_host_verified", lambda p, sha: publicar.HostedMedia(sha, "immutable-17", "https://immutable.test/video.mp4"))
     seen = []
-    monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {"id": wire["channelId"]})
+    monkeypatch.setattr(publicar, "criar_post", lambda token, wire: seen.append(wire) or {
+        "id": wire["channelId"], "status": "draft"})
     publicar.publicar_episodio(str(pasta), rascunho=True)
     assert len(seen) == 3
     assert [wire["channelId"] for wire in seen] == ["exact-youtube", "exact-instagram", "exact-tiktok"]
@@ -247,7 +249,7 @@ def test_two_publishers_create_exactly_one_remote_post(tmp_path, monkeypatch):
     def create(token, wire):
         with count.open("a") as f:
             f.write("accepted\n")
-        return {"id": "post-1"}
+        return {"id": "post-1", "status": "draft"}
     monkeypatch.setattr(publicar, "criar_post", create)
     context = multiprocessing.get_context("fork")
     results = context.Queue()
@@ -312,7 +314,7 @@ def test_generation_cannot_replace_slot_during_publication(tmp_path, monkeypatch
     def create(token, wire):
         in_create.set()
         assert release.wait(5)
-        return {"id": "post-1"}
+        return {"id": "post-1", "status": "draft"}
     monkeypatch.setattr(publicar, "criar_post", create)
     def render(path, *args, **kwargs):
         for name, data in (("short.mp4", b"new video"), ("legendas.srt", b"new captions"), ("post.md", b"new text")):

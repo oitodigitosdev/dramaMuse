@@ -29,6 +29,7 @@ from .abertura import checar_abertura
 from .legenda import termos_de_prompt
 from .contrato import (Checagem, Contrato, eh_modelado, faixa, para_roteiro,
                        perfil, perfil_ativo)
+from .modelado import CHAMADA_DO_CRIADOR
 from .pipeline import ler_manifesto
 from .render import MOVIMENTO_ESTATICO
 
@@ -580,10 +581,56 @@ def _checar_legenda_sem_prompt(pasta: str, roteiro: dict) -> Checagem:
                     "titulo/legenda/comentario sem texto de prompt de imagem")
 
 
+def _checar_post_proprio(roteiro: dict) -> Checagem:
+    """Modelado: titulo, descricao e hashtags sao nossos, nunca os do criador."""
+    from . import capa, modelado
+    meta = roteiro.get("metadados") or {}
+    referencia = roteiro.get("referencia")
+    referencia = referencia if isinstance(referencia, dict) else {}
+    descricao_viral = str(referencia.get("descricao") or "")
+    marca = f" | {capa.SERIE_PADRAO}"
+    problemas: list[str] = []
+    titulo_post = str(meta.get("titulo_post") or "").strip()
+    if not titulo_post.endswith(marca):
+        problemas.append("titulo_post sem a marca do canal")
+    if descricao_viral:
+        if modelado._repete_descricao(titulo_post, descricao_viral):
+            problemas.append("titulo_post repete a descricao do viral")
+        if modelado._repete_descricao(meta.get("descricao"), descricao_viral):
+            problemas.append("descricao repete a descricao do viral")
+        do_viral = {tag.casefold()
+                    for tag in modelado._HASHTAG.findall(descricao_viral)}
+        # As tags fixas do canal sao nossas por definicao: so as do criador contam.
+        proprias = {tag.casefold() for tag in modelado.HASHTAGS_CANAL}
+        proprias.add(modelado._hashtag_da_serie().casefold())
+        copiadas = [str(tag) for tag in meta.get("hashtags") or []
+                    if str(tag).casefold() in do_viral
+                    and str(tag).casefold() not in proprias]
+        if copiadas:
+            problemas.append("hashtags do viral: " + " ".join(copiadas))
+    return Checagem(
+        "post_proprio", not problemas,
+        "; ".join(problemas) or "titulo, descricao e hashtags proprios",
+        f"post proprio do canal (titulo terminando em {marca!r})")
+
+
 def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checagem:
     problemas = checar_abertura(roteiro, exigir_gancho_tela=exigir_gancho_tela)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
                     "abertura com fala e sem moldura")
+
+
+def _checar_fala_sem_chamada(roteiro: dict) -> Checagem:
+    """A fala e a historia do viral; pedir comment, follow ou part 2 fica fora."""
+    esperado = "fala so com a historia, sem chamada do criador"
+    for indice, cena in enumerate(roteiro.get("cenas") or [], 1):
+        fala = str(cena.get("fala") or "") if isinstance(cena, dict) else ""
+        achado = CHAMADA_DO_CRIADOR.search(fala)
+        if achado is not None:
+            return Checagem(
+                "fala_sem_chamada", False,
+                f"cena {indice}: chamada do criador {achado.group(0)!r}", esperado)
+    return Checagem("fala_sem_chamada", True, "sem chamada do criador", esperado)
 
 
 def _checar_brilho_frame0(mp4: str) -> Checagem:
@@ -643,6 +690,10 @@ def _medir(pasta: str) -> dict:
 
     checagens = contrato.checar_roteiro(roteiro)
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
+    if eh_modelado(roteiro):
+        checagens.append(_checar_post_proprio(roteiro))
+    if contrato.nome in ("en_folclore", "en_modelado"):
+        checagens.append(_checar_fala_sem_chamada(roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):
@@ -758,7 +809,11 @@ def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:
 
 
 def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
-    """Recibo Jev vigente, offline. Dry-run nao publica. Painel antigo nao substitui."""
+    """Recibo Jev vigente e aprovado no corte, offline. Dry-run nao publica.
+
+    Vale para o modelado tambem: o texto nao e reescrito, entao um recibo
+    abaixo do corte reprova o episodio em vez de aceitar a excecao antiga.
+    """
     if not contrato.tomadas:
         return None
     from . import temas
@@ -772,11 +827,9 @@ def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
     if os.path.isfile(caminho):
         with open(caminho, encoding="utf-8") as f:
             continuidade = f.read()
-    validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
-                 else temas.recibo_jev_valido)
     try:
-        ok = validador(jev, roteiro, False, continuidade=continuidade,
-                       contrato=contrato)
+        ok = temas.recibo_jev_valido(jev, roteiro, False, continuidade=continuidade,
+                                     contrato=contrato)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         ok = False
     return Checagem(
