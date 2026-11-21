@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from . import artifacts
 
-STATES = {'preparado', 'tentando', 'confirmado', 'incerto'}
+STATES = {'preparado', 'tentando', 'confirmado', 'incerto', 'retirado'}
 
 
 def now():
@@ -64,6 +64,8 @@ def _summary(op):
     states = [d['estado'] for d in op['destinos'].values()]
     if any(s['tipo'] in {'incerto', 'tentando'} for s in states):
         return 'incerto'
+    if all(s['tipo'] == 'retirado' for s in states):
+        return 'retirado'
     if any(s['tipo'] != 'confirmado' for s in states):
         return 'parcial' if any(s['tipo'] == 'confirmado' for s in states) else 'preparado'
     editorial = {s['post'].get('estado_editorial', 'aceito') for s in states}
@@ -247,6 +249,13 @@ class Journal:
         self.operation['destinos'][service]['estado'] = {'tipo': 'confirmado', 'post': post}
         self.save()
 
+    def retired(self, service, post_id, reason):
+        """O post saiu do Buffer (deletePost confirmado); o destino nao conta mais."""
+        self.operation['destinos'][service]['estado'] = {
+            'tipo': 'retirado', 'post_id': post_id, 'retirado_em': now(), 'motivo': reason}
+        self.save()
+
     def pending(self):
         return self.legacy or self.legacy_marker is not None or bool(self.data and any(
-            d['estado']['tipo'] != 'confirmado' for d in self.operation['destinos'].values()))
+            d['estado']['tipo'] not in {'confirmado', 'retirado'}
+            for d in self.operation['destinos'].values()))

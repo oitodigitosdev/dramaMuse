@@ -18,7 +18,7 @@ import hashlib
 import json
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -315,6 +315,20 @@ def _post_result(post, channel):
             "estado_editorial": editorial}
 
 
+def _destination_binding(pasta, journal, services):
+    """Token e canais do ambiente batem com os destinos do journal (sem olhar o recibo)."""
+    _perfil_da_publicacao(pasta, services)
+    token = os.environ.get("BUFFER_API_KEY")
+    ids = {s: os.environ.get("BUFFER_CHANNEL_" + s.upper()) for s in services}
+    if not token or not all(ids.values()):
+        raise RuntimeError("explicit Buffer token and exact destination IDs required")
+    intention = journal.operation["intencao"]
+    if (any(intention["destinations"].get(s) != ids[s] for s in services) or
+            (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"])):
+        raise RuntimeError("destino de publicacao mudou; historico preservado")
+    return token, ids
+
+
 def _validate_active_binding(pasta, journal, services, receipt):
     from . import artifacts
     _perfil_da_publicacao(pasta, services)
@@ -491,6 +505,102 @@ def editar_post(token, entrada):
     if "post" not in result:
         raise RuntimeError(redigir(f"Buffer editPost: {result.get('message', 'resposta inesperada')}"))
     return result["post"]
+
+
+MUTACAO_RETIRAR_POST = """mutation RetirarPost($input: DeletePostInput!) {
+  deletePost(input: $input) {
+    ... on DeletePostSuccess { id }
+    ... on VoidMutationError { message }
+  }
+}"""
+
+
+def _horarios_agendados(operation):
+    """dueAt dos posts confirmados; sem eles, o schedule congelado da intencao."""
+    horarios = []
+    for dest in operation["destinos"].values():
+        estado = dest["estado"]
+        if estado["tipo"] != "confirmado":
+            continue
+        due = (estado.get("post") or {}).get("dueAt")
+        if isinstance(due, str) and due.strip():
+            horarios.append(due)
+    if not horarios:
+        schedule = operation["intencao"].get("schedule")
+        if isinstance(schedule, str) and schedule.strip():
+            horarios.append(schedule)
+    return horarios
+
+
+def _recusar_retirada_depois_do_horario(operation):
+    """Passou do horario, o episodio pode estar no ar: nao apaga nada."""
+    agora = datetime.now(timezone.utc)
+    for valor in _horarios_agendados(operation):
+        try:
+            quando = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+            if quando.tzinfo is None:
+                raise ValueError()
+        except (AttributeError, ValueError):
+            raise RuntimeError(f"horario agendado ilegivel ({valor}); retirada bloqueada") from None
+        if quando <= agora:
+            raise RuntimeError(f"horario agendado {valor} ja passou; o episodio pode estar "
+                               "no ar e nada foi apagado")
+
+
+def retirar_publicacao(pasta: str, motivo: str) -> list[dict]:
+    """Tira do Buffer os posts agendados e grava `retirado` no journal.
+
+    Idempotente: destino ja retirado e pulado. Destino incerto/preparado exige
+    reconciliacao; horario que ja passou nao e apagado (pode estar no ar).
+    DeletePostSuccess confirma por ID; falha de rede vira `incerto` e sobe.
+    """
+    from . import artifacts
+    from .journal_publicacao import Journal
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise RuntimeError("retirar exige motivo (--motivo)")
+    with artifacts.slot(pasta):
+        journal = Journal(pasta)
+        if not journal.data or journal.legacy or journal.legacy_marker is not None:
+            raise RuntimeError("journal de publicacao ausente ou legado; reconciliacao necessaria")
+        destinos = journal.operation["destinos"]
+        for service, dest in destinos.items():
+            tipo = dest["estado"]["tipo"]
+            if tipo in {"incerto", "tentando", "preparado"}:
+                raise RuntimeError(f"publicacao {tipo} em {service}: reconciliacao "
+                                   "necessaria antes de retirar")
+        pendentes = [service for service, dest in destinos.items()
+                     if dest["estado"]["tipo"] == "confirmado"]
+        if not pendentes:
+            return []
+        _recusar_retirada_depois_do_horario(journal.operation)
+        # Retirar apaga pelo ID gravado: nao exige o recibo vigente (a politica do
+        # verificador pode ter mudado justamente pelo defeito que motiva a retirada).
+        token, _ = _destination_binding(pasta, journal, pendentes)
+        retirados = []
+        for service in pendentes:
+            post_id = destinos[service]["estado"]["post"]["id"]
+            try:
+                resposta = _graphql(token, MUTACAO_RETIRAR_POST,
+                                    {"input": {"id": post_id}})["deletePost"]
+            except Exception as erro:
+                motivo_erro = redigir(str(erro))[:300]
+                journal.uncertain(service, "deletePost sem conclusao", post_id=post_id)
+                raise RuntimeError(f"retirada incompleta: deletePost sem conclusao "
+                                   f"({motivo_erro}); estado incerto preservado") from None
+            if not isinstance(resposta, dict):
+                journal.uncertain(service, "deletePost sem conclusao", post_id=post_id)
+                raise RuntimeError("retirada incompleta: resposta inesperada do deletePost; "
+                                   "estado incerto preservado")
+            if "message" in resposta:
+                raise RuntimeError(redigir(f"Buffer deletePost: {resposta['message']}"))
+            if resposta.get("id") != post_id:
+                journal.uncertain(service, "deletePost sem conclusao", post_id=post_id)
+                raise RuntimeError("retirada incompleta: deletePost nao confirmou o mesmo "
+                                   "post; estado incerto preservado")
+            journal.retired(service, post_id, motivo)
+            retirados.append({"servico": service, "post_id": post_id})
+        return retirados
 
 
 def reconciliar_publicacao(pasta, servico, evidencia=None):

@@ -122,32 +122,46 @@ def _id_da_pasta(pasta: str) -> str | None:
 
 
 def _agendas_do_journal(dado: dict) -> list[str]:
-    """Todos os horarios que o journal afirma (intencao, edicao e posts)."""
+    """Todos os horarios que o journal afirma (intencao, edicao e posts).
+
+    Destino `retirado` saiu do Buffer: nem o horario dele nem o post antigo
+    ocupam a agenda.
+    """
     achados: list[object] = []
+    retirados: set[str] = set()
     operacoes = dado.get("operacoes")
     if isinstance(operacoes, list):
         for op in operacoes:
             if not isinstance(op, dict):
                 continue
             intencao = op.get("intencao")
-            if isinstance(intencao, dict):
-                achados.append(intencao.get("schedule"))
             destinos = op.get("destinos")
             if not isinstance(destinos, dict):
+                if isinstance(intencao, dict):
+                    achados.append(intencao.get("schedule"))
                 continue
-            for destino in destinos.values():
+            ativos = []
+            for service, destino in destinos.items():
                 if not isinstance(destino, dict):
                     continue
+                estado = destino.get("estado")
+                if isinstance(estado, dict) and estado.get("tipo") == "retirado":
+                    retirados.add(service)
+                    continue
+                ativos.append(service)
                 agendamento = destino.get("agendamento")
                 if isinstance(agendamento, dict):
                     achados.append(agendamento.get("dueAt"))
-                estado = destino.get("estado")
                 post = estado.get("post") if isinstance(estado, dict) else None
                 if isinstance(post, dict):
                     achados.append(post.get("dueAt"))
+            if isinstance(intencao, dict) and (ativos or not destinos):
+                achados.append(intencao.get("schedule"))
     posts = dado.get("posts")
     if isinstance(posts, dict):
-        for post in posts.values():
+        for service, post in posts.items():
+            if service in retirados:
+                continue
             if isinstance(post, dict):
                 achados.append(post.get("dueAt"))
     return [valor for valor in achados if isinstance(valor, str) and valor.strip()]
@@ -194,6 +208,8 @@ def horarios_ocupados(out: str | None = None,
                                f"{type(exc).__name__}") from exc
         if not isinstance(dado, dict):
             raise RecusaAgenda(f"journal de publicacao invalido em {pasta}")
+        if dado.get("resumo") == "retirado":
+            continue
         ident = _id_da_pasta(pasta) or nome
         for valor in _agendas_do_journal(dado):
             horario = _horario_de(valor)
