@@ -28,6 +28,22 @@ from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .utils import slugify
 
 
+class ReferenciaRecusada(RuntimeError):
+    """Modelado abaixo do corte: a referencia e recusada antes de TTS/imagem.
+
+    O texto veio do viral e nao e reescrito, entao nao ha correcao possivel:
+    a referencia inteira fica fora e o turno tenta a proxima.
+    """
+
+    def __init__(self, nota: float, motivo: str, referencia_id: str = ""):
+        self.nota = nota
+        self.motivo = motivo
+        self.referencia_id = referencia_id
+        super().__init__(
+            f"referencia {referencia_id or '?'} recusada pelo Jev: "
+            f"{float(nota):.1f}/10 — {motivo}")
+
+
 def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
                   ct=None, jev: dict | None = None) -> str:
     ct = ct or perfil_ativo()
@@ -181,11 +197,15 @@ def _normalizar_roteiro(roteiro: dict, tema: str) -> dict:
     return roteiro
 
 
+def _id_da_referencia(roteiro: dict) -> str:
+    referencia = roteiro.get("referencia")
+    return (str(referencia.get("id") or "")
+            if isinstance(referencia, dict) else "")
+
+
 def _referencia_do_roteiro(roteiro: dict) -> dict | None:
     """Referencia completa do roteiro, quando ainda esta na raiz de dados."""
-    referencia = roteiro.get("referencia")
-    identificador = (str(referencia.get("id") or "")
-                     if isinstance(referencia, dict) else "")
+    identificador = _id_da_referencia(roteiro)
     if not identificador:
         return None
     try:
@@ -198,14 +218,9 @@ def _referencia_do_roteiro(roteiro: dict) -> dict | None:
 
 def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
     """O roteiro salvo e o mesmo modelado (mesma referencia.id) do roteiro novo."""
-    def ident(roteiro):
-        referencia = roteiro.get("referencia")
-        return (str(referencia.get("id") or "")
-                if isinstance(referencia, dict) else "")
-
-    identificador = ident(novo)
+    identificador = _id_da_referencia(novo)
     return bool(identificador and eh_modelado(novo) and eh_modelado(salvo)
-                and identificador == ident(salvo))
+                and identificador == _id_da_referencia(salvo))
 
 
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
@@ -213,16 +228,23 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
-    Sem nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa).
-    So dry_run explicito simula sem rede; a entrada recusa flag conflitante/invalida.
+    No modelado a recusa e da referencia inteira (`ReferenciaRecusada`). Sem
+    nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa). So dry_run
+    explicito simula sem rede; a entrada recusa flag conflitante/invalida.
     """
     from . import temas
 
     modelado = eh_modelado(roteiro)
     jev = roteiro.get("jev")
     nota = jev.get("nota") if isinstance(jev, dict) else None
-    if (not modelado and type(nota) in (int, float) and math.isfinite(nota)
+    if (isinstance(jev, dict) and isinstance(nota, (int, float))
+            and type(nota) is not bool and math.isfinite(nota)
             and (not temas.passa_corte(nota) or jev.get("aprovado") is False)):
+        if modelado:
+            raise ReferenciaRecusada(
+                temas.nota_julgada(nota),
+                str(jev.get("motivo") or "recibo abaixo do corte"),
+                _id_da_referencia(roteiro))
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado")
@@ -230,12 +252,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
                       and nota is None and "vinculo" not in jev)
     continuidade = _continuidade_da_pasta(pasta)
     if not sem_julgamento:
-        if modelado:
-            valido = temas.recibo_jev_vinculado(
-                jev, roteiro, dry_run, continuidade=continuidade)
-        else:
-            valido = temas.recibo_jev_valido(
-                jev, roteiro, dry_run, continuidade=continuidade)
+        valido = temas.recibo_jev_valido(
+            jev, roteiro, dry_run, continuidade=continuidade)
         if not valido:
             raise RuntimeError(
                 "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
@@ -967,8 +985,13 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
         aprovado = temas.passa_corte(nota)
         _registrar_jev(pasta, dados, nota, motivo, tentativa, aprovado, vinculo=vinculo)
-        if aprovado or modelado:
+        if aprovado:
             return None
+        if modelado:
+            # A fala e a transcricao do viral: nao ha correcao por LLM. A
+            # referencia inteira cai antes de TTS/imagem; o turno tenta a proxima.
+            raise ReferenciaRecusada(
+                temas.nota_julgada(nota), motivo, _id_da_referencia(dados))
         if not retentar or do_cerebro is not None or correcoes["n"] >= MAX_CORRECOES:
             raise RuntimeError(
                 f"roteiro reprovado pelo Jev: {temas.nota_julgada(nota):.1f}/10 "
@@ -1011,9 +1034,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 _normalizar_gancho_tela(roteiro)
                 roteiro["jev"] = salvo.get("jev")
             _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-            validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
-                         else temas.recibo_jev_valido)
-            if not validador(
+            if not temas.recibo_jev_valido(
                     roteiro.get("jev"), roteiro, dry_run,
                     continuidade=_continuidade_da_pasta(pasta)):
                 raise RuntimeError(
