@@ -23,6 +23,7 @@ FABRICA_SEM_REDE = (
     "a fabrica de roteiro em rede nao esta liberada: use --escrever-temporada "
     "com --dry-run (escritor local + gates, sem LLM e sem imagem)."
 )
+MAX_REFERENCIAS_POR_TURNO = 3
 
 
 def _escrever_temporada(args) -> None:
@@ -141,40 +142,97 @@ def _publicar_ja_verificado(args) -> None:
         raise SystemExit(1)
 
 
-def _modelar(args) -> None:
-    """Gera um episodio a partir de um viral: fala literal e nomes inventados trocados."""
-    from . import avulsos, modelado, referencias
-    from .pipeline import rodar_tema
+def _limpar_recusada(out_dir: str, tema: str, referencia_id: str) -> None:
+    """Remove roteiro/sidecar da tentativa recusada na pasta e no staging.
 
-    ref = modelado.escolher_referencia(referencias.raiz_padrao(), args.out,
-                                       preferida=args.referencia, tema=args.tema)
-    if ref is None:
-        print("SEM_REFERENCIA: gerando avulso inventado")
-        tema = args.tema or avulsos.tema_do_dia()
-        rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
-                   dry_run=args.dry_run, reaproveitar=args.reaproveitar,
-                   teto_usd=args.teto_usd)
+    Sem isso `_ids_usados` e a retomada adotam a referencia que o Jev recusou.
+    """
+    import glob
+    import json
+
+    from .utils import slugify
+
+    slug = slugify(tema)
+    alvos = [os.path.join(out_dir, slug)]
+    alvos.extend(glob.glob(os.path.join(out_dir, f".{slug}.staging-*")))
+    for pasta in alvos:
+        caminho = os.path.join(pasta, "roteiro.json")
+        if not os.path.isfile(caminho):
+            continue
+        try:
+            with open(caminho, encoding="utf-8") as arquivo:
+                dados = json.load(arquivo)
+        except (OSError, ValueError):
+            continue
+        referencia = dados.get("referencia") if isinstance(dados, dict) else None
+        if not isinstance(referencia, dict):
+            continue
+        if str(referencia.get("id") or "") != referencia_id:
+            continue
+        for nome in ("roteiro.json", "recuperacao.json"):
+            alvo = os.path.join(pasta, nome)
+            if os.path.isfile(alvo):
+                os.remove(alvo)
+
+
+def _modelar(args) -> None:
+    """Gera um episodio a partir de um viral: fala literal e nomes inventados trocados.
+
+    Referencia abaixo do corte no Jev e recusada de vez (`recusa.json`) e o
+    turno tenta a proxima, ate `MAX_REFERENCIAS_POR_TURNO`; sem nenhuma, cai no
+    avulso inventado. A recusa acontece antes de TTS/imagem.
+    """
+    from . import avulsos, modelado, referencias
+    from .pipeline import ReferenciaRecusada, rodar_tema
+
+    raiz = referencias.raiz_padrao()
+    preferida = args.referencia
+    tema_busca = args.tema
+    for _ in range(MAX_REFERENCIAS_POR_TURNO):
+        ref = modelado.escolher_referencia(raiz, args.out, preferida=preferida,
+                                           tema=tema_busca)
+        if ref is None and (preferida is not None or tema_busca is not None):
+            # A preferida (do --referencia ou da retomada) foi recusada/usada:
+            # o turno segue para a proxima referencia em vez de desistir. Sem
+            # `tema`, a retomada nao reescolhe a mesma preferida.
+            ref = modelado.escolher_referencia(raiz, args.out)
+        preferida = None
+        tema_busca = None
+        if ref is None:
+            break
+        tema = args.tema or str(ref.get("id") or "")
+        texto = modelado.texto_da_referencia(ref)
+        salvas = modelado.trocas_salvas(
+            ref, lambda: modelado.cultura_e_trocas(
+                texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
+                evidencia=modelado.evidencia_da_referencia(ref),
+                descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
+        trocas = salvas["trocas"]
+        roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
+                                          titulo=salvas.get("titulo"))
+        try:
+            modelado.conferir_literal(ref, roteiro)
+        except ValueError as erro:
+            raise SystemExit(f"FALHA modelado: {erro}") from None
+        print(f"referencia: {ref.get('id')} ({ref.get('autor') or 'autor desconhecido'})")
+        for troca in roteiro["trocas_de_nome"]:
+            print(f"nome trocado: {troca['de']} -> {troca['para']}")
+        try:
+            rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
+                       dry_run=args.dry_run, reaproveitar=args.reaproveitar,
+                       roteiro_avulso=roteiro, teto_usd=args.teto_usd)
+        except ReferenciaRecusada as erro:
+            identificador = str(ref.get("id") or erro.referencia_id)
+            print(f"REFERENCIA_RECUSADA {identificador} {erro.nota:.1f}/10 — {erro.motivo}")
+            modelado.recusar_referencia(ref, erro.nota, erro.motivo, tema=tema)
+            _limpar_recusada(args.out, tema, identificador)
+            continue
         return
-    tema = args.tema or str(ref.get("id") or "")
-    texto = modelado.texto_da_referencia(ref)
-    salvas = modelado.trocas_salvas(
-        ref, lambda: modelado.cultura_e_trocas(
-            texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
-            evidencia=modelado.evidencia_da_referencia(ref),
-            descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
-    trocas = salvas["trocas"]
-    roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
-                                      titulo=salvas.get("titulo"))
-    try:
-        modelado.conferir_literal(ref, roteiro)
-    except ValueError as erro:
-        raise SystemExit(f"FALHA modelado: {erro}") from None
-    print(f"referencia: {ref.get('id')} ({ref.get('autor') or 'autor desconhecido'})")
-    for troca in roteiro["trocas_de_nome"]:
-        print(f"nome trocado: {troca['de']} -> {troca['para']}")
+    print("SEM_REFERENCIA: gerando avulso inventado")
+    tema = args.tema or avulsos.tema_do_dia()
     rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
                dry_run=args.dry_run, reaproveitar=args.reaproveitar,
-               roteiro_avulso=roteiro, teto_usd=args.teto_usd)
+               teto_usd=args.teto_usd)
 
 
 def _coletar_virais(args) -> None:
@@ -370,6 +428,7 @@ def main() -> None:
     # Contrato/transitorio esgotado em gerar_roteiro gravam alerta neste diretorio.
     alerta_anterior = os.environ.get("DRAMAMUSE_ALERTA")
     os.environ["DRAMAMUSE_ALERTA"] = args.out
+    from .pipeline import ReferenciaRecusada
     from .temporada import Recusa
     try:
         try:
@@ -403,6 +462,11 @@ def main() -> None:
             except OSError as exc:
                 print(f"Aviso: alerta local nao gravado ({type(exc).__name__})")
             raise SystemExit(f"FALHA recusa: {e}") from None
+        except ReferenciaRecusada as e:
+            # Fora do --modelar (ex.: --avulso modelado) nao ha proxima
+            # referencia; a falha e limpa e nao gasta midia.
+            print(f"REFERENCIA_RECUSADA {e.referencia_id} {e.nota:.1f}/10 — {e.motivo}")
+            raise SystemExit(1) from None
     finally:
         # o diretorio de alerta e por execucao: nao vaza para o processo (testes, job)
         if alerta_anterior is None:

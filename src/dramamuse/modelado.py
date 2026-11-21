@@ -16,10 +16,12 @@ import math
 import os
 import re
 import unicodedata
+from datetime import datetime, timezone
 
 from . import llm, referencias
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
+RECUSA_JSON = "recusa.json"
 SUFIXO_IMAGEM = ", fully clothed, no nudity, no text, no letters"
 # Celular/tela vao no negativePrompt: cita-los no prompt positivo puxa o objeto.
 NEGATIVO_IMAGEM = ("phone, smartphone, cellphone, screen, user interface, app, "
@@ -256,6 +258,42 @@ def trocas_salvas(ref: dict, calcular, dry_run: bool = False) -> dict:
     return trocas
 
 
+def recusa_salva(ref: dict) -> dict | None:
+    """Recusa persistente da referencia (`recusa.json`); None quando nao ha.
+
+    Arquivo ilegivel conta como recusa: referencia com marca de recusa nao volta
+    a ser escolhida so porque o JSON quebrou.
+    """
+    pasta = str(ref.get("pasta") or "")
+    caminho = os.path.join(pasta, RECUSA_JSON) if pasta else ""
+    if not caminho or not os.path.isfile(caminho):
+        return None
+    try:
+        dados = _ler_json(caminho)
+    except (OSError, ValueError):
+        return {}
+    return dados if isinstance(dados, dict) else {}
+
+
+def recusar_referencia(ref: dict, nota: float, motivo: str,
+                       tema: str | None = None) -> dict:
+    """Grava a recusa da referencia abaixo do corte na pasta dela (dono unico)."""
+    pasta = str(ref.get("pasta") or "")
+    if not pasta:
+        raise ValueError("referencia sem pasta para gravar a recusa")
+    dados = {
+        "referencia_id": str(ref.get("id") or ""),
+        "nota": float(f"{float(nota):.1f}"),
+        "motivo": str(motivo),
+        "tema": str(tema or ""),
+        "data": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    os.makedirs(pasta, exist_ok=True)
+    with open(os.path.join(pasta, RECUSA_JSON), "w", encoding="utf-8") as arquivo:
+        json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+    return dados
+
+
 def evidencia_da_referencia(ref: dict) -> str:
     """Texto escrito pelo proprio criador: descricao e textos na tela."""
     tomadas = storyboard_da_referencia(ref).get("tomadas") or []
@@ -325,10 +363,11 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     """Melhor referencia completa ainda nao usada, sem narrador em camera.
 
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
-    `out_dir/*/roteiro.json` fica de fora. Ordena por views e depois por data.
-    Referencia de lenda ja usada nos episodios recentes (`entidades_recentes`)
-    fica para tras; sem alternativa, escolhe a melhor e avisa.
-    O episodio `tema` ja gravado mantem a sua: a retomada nao troca de viral.
+    `out_dir/*/roteiro.json` fica de fora. Referencia com `recusa.json` (Jev
+    abaixo do corte) nunca volta, nem como `preferida`. Ordena por views e
+    depois por data. Lenda dos episodios recentes (`entidades_recentes`) fica
+    para tras; sem alternativa, escolhe a melhor e avisa. O episodio `tema`
+    ja gravado mantem a sua: a retomada nao troca de viral.
     """
     if tema and preferida is None:
         preferida = _ids_usados(out_dir).get(tema) or None
@@ -337,6 +376,8 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     for ref in referencias.listar(raiz):
         identificador = str(ref.get("id") or "")
         if not identificador or identificador in usados:
+            continue
+        if recusa_salva(ref) is not None:
             continue
         duracao = ref.get("duracao_s")
         if (isinstance(duracao, (int, float)) and duracao > referencias.DURACAO_MAX_S

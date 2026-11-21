@@ -809,7 +809,11 @@ def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:
 
 
 def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
-    """Recibo Jev vigente, offline. Dry-run nao publica. Painel antigo nao substitui."""
+    """Recibo Jev vigente e aprovado no corte, offline. Dry-run nao publica.
+
+    Vale para o modelado tambem: o texto nao e reescrito, entao um recibo
+    abaixo do corte reprova o episodio em vez de aceitar a excecao antiga.
+    """
     if not contrato.tomadas:
         return None
     from . import temas
@@ -823,11 +827,9 @@ def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
     if os.path.isfile(caminho):
         with open(caminho, encoding="utf-8") as f:
             continuidade = f.read()
-    validador = (temas.recibo_jev_vinculado if eh_modelado(roteiro)
-                 else temas.recibo_jev_valido)
     try:
-        ok = validador(jev, roteiro, False, continuidade=continuidade,
-                       contrato=contrato)
+        ok = temas.recibo_jev_valido(jev, roteiro, False, continuidade=continuidade,
+                                     contrato=contrato)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         ok = False
     return Checagem(

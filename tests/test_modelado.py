@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from dramamuse import (capa, cli, llm, minimax, modelado, musica, pipeline,
-                       recuperacao, referencias, render, tts)
+                       recuperacao, referencias, render, temas, tts)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "referencias"
 ID_TUNDA = "7705604752825928991"
@@ -207,6 +207,41 @@ def test_retomada_mantem_a_referencia_gravada_mesmo_repetindo_lenda(tmp_path):
 
     assert (modelado.escolher_referencia(str(raiz), str(out), tema="ep-retomada")["id"]
             == "silbon")
+
+
+def test_escolher_referencia_pula_recusa_persistente(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "recusada", views=900, publicado_em="2026-02-01")
+    _criar_referencia(raiz, "seguinte", views=100, publicado_em="2026-01-01")
+    out = tmp_path / "out"
+    ref = _referencia(raiz, "recusada")
+
+    assert modelado.recusa_salva(ref) is None
+    modelado.recusar_referencia(ref, 7.2, "gancho fraco", tema="ep-1")
+
+    recusa = modelado.recusa_salva(ref)
+    assert recusa["referencia_id"] == "recusada"
+    assert recusa["nota"] == 7.2
+    assert recusa["motivo"] == "gancho fraco"
+    assert recusa["tema"] == "ep-1"
+    assert recusa["data"].endswith("+00:00")
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "seguinte"
+    assert modelado.escolher_referencia(str(raiz), str(out),
+                                        preferida="recusada") is None
+    assert modelado.escolher_referencia(str(raiz), str(out),
+                                        tema="ep-1")["id"] == "seguinte"
+
+
+def test_escolher_referencia_trata_recusa_ilegivel_como_recusa(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "quebrada", views=900)
+    _criar_referencia(raiz, "seguinte", views=100)
+    (raiz / "referencias" / "quebrada" / modelado.RECUSA_JSON).write_text(
+        "{nao e json", encoding="utf-8")
+
+    ref = _referencia(raiz, "quebrada")
+    assert modelado.recusa_salva(ref) == {}
+    assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "seguinte"
 
 
 # --- montagem do roteiro -----------------------------------------------------
@@ -1001,9 +1036,161 @@ def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
     assert "roteiro_avulso" not in chamadas[0][1]
 
 
-def test_cli_avulso_modelado_legitimo_com_nota_baixa_continua_aceito(
+def _storyboard_com_marcador(marcador: str) -> dict:
+    return {"tomadas": [
+        {"inicio_s": float(indice * 6), "fim_s": float((indice + 1) * 6),
+         "tipo": "ilustracao", "assunto": f"{marcador} tomada {indice}",
+         "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": f"{marcador} tomada {indice}"}
+        for indice in range(3)
+    ], "estilo": "", "narrador_em_camera": False}
+
+
+def test_cli_modelar_recusa_referencia_abaixo_do_corte_e_tenta_a_proxima(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(
+        raiz, "viral-fraco", views=9000, storyboard=_storyboard_com_marcador("SHOT-FRACO"),
+        frases=[{"inicio_s": 0.0, "fim_s": 4.0, "texto": "WEAK-VIRAL first line."},
+                {"inicio_s": 4.0, "fim_s": 8.0, "texto": "WEAK-VIRAL second line."},
+                {"inicio_s": 8.0, "fim_s": 12.0, "texto": "WEAK-VIRAL third line."}])
+    _criar_referencia(raiz, "viral-forte", views=100)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    notas = {"viral-fraco": (7.2, "gancho fraco"), "viral-forte": (8.4, "pronto")}
+    monkeypatch.setattr(temas, "julgar_roteiro",
+                        lambda roteiro, *a, **k: notas[roteiro["referencia"]["id"]])
+    falas_tts: list[str] = []
+    prompts: list[str] = []
+
+    def tts_conta(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        falas_tts.extend(falas)
+        return _tts_falso(falas, pasta, voz, dry_run, ritmo, estilos)
+
+    def gera(prompt, destino, **kwargs):
+        prompts.append(prompt)
+        return _imagem_falsa(prompt, destino)
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
+    monkeypatch.setattr(minimax, "gerar_imagem", gera)
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    out = tmp_path / "out"
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out),
+                       "--dry-run"])
+
+    assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in capsys.readouterr().out
+    pasta_fraco = raiz / "referencias" / "viral-fraco"
+    recusa = json.loads((pasta_fraco / "recusa.json").read_text(encoding="utf-8"))
+    assert recusa["referencia_id"] == "viral-fraco"
+    assert recusa["nota"] == 7.2
+    assert recusa["motivo"] == "gancho fraco"
+    assert recusa["tema"] == "ep-viral"
+    assert recusa["data"]
+    roteiro = json.loads((out / "ep-viral" / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["referencia"]["id"] == "viral-forte"
+    assert roteiro["jev"]["nota"] == 8.4
+    assert roteiro["jev"]["aprovado"] is True
+    assert falas_tts and not any("WEAK-VIRAL" in fala for fala in falas_tts)
+    assert prompts and not any("SHOT-FRACO" in prompt for prompt in prompts)
+    estado = json.loads(
+        (out / "ep-viral" / "recuperacao.json").read_text(encoding="utf-8"))
+    assert estado["ultimo_erro"] is None
+    assert all(tentativa == 0 for tentativa in estado["tentativas"].values())
+    assert list(out.glob(".ep-viral.staging-*")) == []
+
+
+def test_cli_modelar_limpa_a_tentativa_recusada_antes_da_proxima(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-fraco", views=900)
+    _criar_referencia(raiz, "viral-forte", views=100)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    out = tmp_path / "out"
+    pasta = out / "ep-viral"
+    pasta.mkdir(parents=True)
+    salvo = modelado.montar_roteiro(_referencia(raiz, "viral-fraco"), [])
+    salvo["jev"] = {"nota": 7.6, "motivo": "fraco", "tentativa": 1, "corte": 8,
+                    "aprovado": False,
+                    "vinculo": temas.vinculo_jev(salvo, True)}
+    (pasta / "roteiro.json").write_text(json.dumps(salvo), encoding="utf-8")
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (8.4, "pronto"))
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, **kwargs: _imagem_falsa(prompt, destino))
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out),
+                       "--dry-run"])
+
+    assert "REFERENCIA_RECUSADA viral-fraco 7.6/10 — fraco" in capsys.readouterr().out
+    roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    assert roteiro["referencia"]["id"] == "viral-forte"
+    estado = json.loads((pasta / "recuperacao.json").read_text(encoding="utf-8"))
+    assert estado["ultimo_erro"] is None
+    assert all(tentativa == 0 for tentativa in estado["tentativas"].values())
+
+
+def test_cli_modelar_retomada_com_preferida_recusada_tenta_a_proxima(
         tmp_path, monkeypatch):
-    """A excecao do modelado vale so com a transcricao conferida na fronteira."""
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-recusada", views=900)
+    _criar_referencia(raiz, "viral-seguinte", views=100)
+    modelado.recusar_referencia(_referencia(raiz, "viral-recusada"), 7.2,
+                                "fraco", tema="ep-viral")
+    out = tmp_path / "out"
+    (out / "ep-viral").mkdir(parents=True)
+    (out / "ep-viral" / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "viral-recusada"}}), encoding="utf-8")
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *a, **k: chamadas.append(k["roteiro_avulso"]))
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out),
+                       "--dry-run"])
+
+    assert chamadas[0]["referencia"]["id"] == "viral-seguinte"
+
+
+def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    for indice in range(4):
+        _criar_referencia(raiz, f"viral-{indice}", views=1000 - indice)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+
+    def rodar(tema, out, **kwargs):
+        roteiro = kwargs.get("roteiro_avulso")
+        if roteiro is not None:
+            identificador = roteiro["referencia"]["id"]
+            chamadas.append(identificador)
+            raise pipeline.ReferenciaRecusada(7.1, "fraco", identificador)
+        chamadas.append(("avulso", tema))
+
+    monkeypatch.setattr(pipeline, "rodar_tema", rodar)
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    assert chamadas[:3] == ["viral-0", "viral-1", "viral-2"]
+    assert chamadas[3] == ("avulso", "ep-viral")
+    saida = capsys.readouterr().out
+    assert saida.count("REFERENCIA_RECUSADA") == 3
+    assert "SEM_REFERENCIA: gerando avulso inventado" in saida
+    for indice in range(3):
+        assert (raiz / "referencias" / f"viral-{indice}" / "recusa.json").is_file()
+    assert not (raiz / "referencias" / "viral-3" / "recusa.json").exists()
+
+
+def test_cli_avulso_modelado_com_nota_baixa_recusa_antes_da_midia(
+        tmp_path, monkeypatch, capsys):
+    """A excecao antiga do modelado nao vale mais: nota abaixo do corte recusa."""
     roteiro = _roteiro_com_cartela()
     falas = [cena["fala"] for cena in roteiro["cenas"]]
     raiz = tmp_path / "dados"
@@ -1014,24 +1201,23 @@ def test_cli_avulso_modelado_legitimo_com_nota_baixa_continua_aceito(
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
                         lambda *a, **k: (2.0, "fala inventada"))
-    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
-    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
-    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
-    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    midia = []
+    monkeypatch.setattr(tts, "sintetizar_cenas",
+                        lambda *a, **k: midia.append("tts") or _tts_falso(*a))
     monkeypatch.setattr(minimax, "gerar_imagem",
-                        lambda prompt, destino, **kwargs: _imagem_falsa(prompt, destino))
+                        lambda prompt, destino, **kwargs: (
+                            midia.append("imagem"), _imagem_falsa(prompt, destino))[1])
     caminho = tmp_path / "legitimo.md"
     caminho.write_text("```json\n" + json.dumps(roteiro) + "\n```", encoding="utf-8")
 
-    _cli(monkeypatch, ["--avulso", str(caminho), "--out",
-                       str(tmp_path / "out"), "--dry-run"])
+    with pytest.raises(SystemExit) as saida:
+        _cli(monkeypatch, ["--avulso", str(caminho), "--out",
+                           str(tmp_path / "out"), "--dry-run"])
 
-    pasta = tmp_path / "out" / "legitimo"
-    assert (pasta / "short.mp4").is_file()
-    salvo = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
-    assert salvo["modo"] == "modelado"
-    assert salvo["jev"]["nota"] == 2.0
-    assert salvo["jev"]["aprovado"] is False
+    assert saida.value.code == 1
+    assert "REFERENCIA_RECUSADA viral-1 2.0/10 — fala inventada" in capsys.readouterr().out
+    assert midia == []
+    assert not (tmp_path / "out" / "legitimo").exists()
 
 
 @pytest.mark.slow
@@ -1216,7 +1402,7 @@ def test_retomada_modelado_usa_o_roteiro_salvo_quando_a_forma_muda(tmp_path, mon
         encoding="utf-8"))
     assert all("campo_novo" not in imagem
                for cena in final["cenas"] for imagem in cena["imagens"])
-    assert temas.recibo_jev_vinculado(final["jev"], final, dry_run=True)
+    assert temas.recibo_jev_valido(final["jev"], final, dry_run=True)
 
 
 def test_retomada_do_episodio_mantem_a_propria_referencia(tmp_path):
