@@ -44,7 +44,7 @@ def deployment(tmp_path):
     health.write_text('#!/bin/sh\nset -eu\n[ -x "$1/.venv/bin/dramamuse" ]\n[ "${FAIL_HEALTH:-0}" = 0 ] || exit 43\n')
     health.chmod(0o755)
     env = dict(os.environ, DRAMAMUSE_PROD=str(prod), DRAMAMUSE_REPO=str(source),
-               DRAMAMUSE_DEPLOY_LOCK=str(tmp_path / 'lock'),
+               DRAMAMUSE_DEPLOY_LOCK=str(tmp_path / 'lock'), DRAMAMUSE_WRAPPERS='',
                DRAMAMUSE_INSTALLER=str(install), DRAMAMUSE_HEALTHCHECK=str(health))
     return prod, source, old, target, env
 
@@ -146,6 +146,61 @@ def test_lock_contention_refuses_before_clone(deployment):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = run(env)
     assert result.returncode != 0
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert not (prod.parent / 'active.releases').exists()
+
+
+def test_wrapper_como_copia_recusa_antes_de_criar_release(deployment, tmp_path):
+    # 19-21/11: o wrapper vivo era copia velha e nao acompanhava a release nova.
+    prod, source, old, target, env = deployment
+    active = os.path.realpath(prod)
+    wrappers = tmp_path / 'wrappers'
+    wrappers.mkdir()
+    wrapper = wrappers / 'dramamuse-job-en.sh'
+    wrapper.write_text('#!/bin/sh\n# copia congelada do wrapper\n')
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode != 0
+    assert 'nao e link' in result.stderr
+    assert 'ln -sfn' in result.stderr
+    assert os.path.realpath(prod) == active
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert not (prod.parent / 'active.releases').exists()
+    assert wrapper.read_text() == '#!/bin/sh\n# copia congelada do wrapper\n'
+
+
+def test_wrapper_como_link_para_a_release_implantada_conclui_o_deploy(deployment, tmp_path):
+    prod, source, old, target, env = deployment
+    wrappers = tmp_path / 'wrappers'
+    wrappers.mkdir()
+    wrapper = wrappers / 'dramamuse-job-en.sh'
+    wrapper.symlink_to(str(prod / 'scripts' / 'dramamuse-job-en.sh'))
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+    assert os.readlink(wrapper) == f'{prod}/scripts/dramamuse-job-en.sh'
+
+
+def test_wrapper_inexistente_nao_impede_o_deploy(deployment, tmp_path):
+    prod, source, old, target, env = deployment
+    wrapper = tmp_path / 'sem-cron' / 'dramamuse-job-en.sh'
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+
+
+def test_wrapper_ligado_a_outro_alvo_e_recusado(deployment, tmp_path):
+    prod, source, old, target, env = deployment
+    other = tmp_path / 'outro.sh'
+    other.write_text('#!/bin/sh\nexit 0\n')
+    wrapper = tmp_path / 'dramamuse-job-en.sh'
+    wrapper.symlink_to(other)
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode != 0
+    assert 'nao e link' in result.stderr
+    assert 'ln -sfn' in result.stderr
+    assert not prod.is_symlink()
     assert git(prod, 'rev-parse', 'HEAD') == old
     assert not (prod.parent / 'active.releases').exists()
 
