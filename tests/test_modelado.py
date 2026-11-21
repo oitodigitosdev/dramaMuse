@@ -121,7 +121,8 @@ def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
 
     assert roteiro["modo"] == "modelado"
     assert roteiro["referencia"] == {
-        "id": ID_TUNDA, "url": ref["url"], "autor": ref["autor"], "views": 1234}
+        "id": ID_TUNDA, "url": ref["url"], "autor": ref["autor"], "views": 1234,
+        "descricao": ref["descricao"]}
     assert roteiro["humor_bgm"] in musica.HUMORES
     assert 2 <= roteiro["cena_virada"] <= len(roteiro["cenas"])
 

@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 
 from . import llm, referencias
 
@@ -59,8 +60,9 @@ TERMOS_TELA = re.compile(
     r"\b(?:(?:cell|smart|mobile |i)?phones?|cellphones?|(?<!folding )(?<!shoji )"
     r"(?<!paper )screens?(?! doors?)|apps?|notifications?|texting|text messages?"
     r"|laptops?|tablets?|selfies?)\b", re.I)
-HASHTAGS_GENERICAS = ("#folklore", "#horrorstories", "#scarystories",
-                      "#legends", "#mythology")
+HASHTAGS_CANAL = ("#FolkloreHorror", "#ScaryStories")
+TITULO_MAX = 60
+DESCRICAO_MAX = 300
 
 TRATAMENTOS = frozenset((
     "mr", "mrs", "ms", "miss", "dr", "sir", "madam", "pak", "bu", "lola",
@@ -75,9 +77,9 @@ ENTIDADES = frozenset((
     "moroi", "strigoi", "churel", "pret", "yakshi", "nukekubi", "jorogumo",
     "tengu", "oni", "kappa", "duende", "curupira", "saci", "boitata", "iara",
     "encantado", "mapinguari", "nahual", "sayona", "silbon", "cadejo",
-    "banshee", "revenant", "poltergeist",
+    "banshee", "revenant", "poltergeist", "charro negro", "imbunche",
+    "hachishakusama", "teyau kin",
 ))
-_EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
 _HASHTAG = re.compile(r"#\w+")
 _JSON = re.compile(r"\{.*\}", re.S)
 _ID_TEMPORADA = re.compile(r"\bs\d{1,2}e\d{1,3}\b", re.I)
@@ -93,8 +95,12 @@ Every returned name must appear literally in the text, exactly as written.
 The transcript comes from automatic captions. In "grafias", list proper nouns the
 captions clearly misheard (e.g. a creature name split into wrong words), with the
 correct spelling taken from the REFERENCE text.
+Also write "titulo": an original English title for our retelling, at most 60
+characters, curious and specific. Never copy the creator's caption, description,
+hashtags or wording.
 Reply with ONLY a JSON object in this shape:
 {{"cultura": "<one of the cultures>", "nomes_inventados": ["<name>"],
+ "titulo": "<original title>",
  "grafias": [{{"errado": "<as in text>", "certo": "<as in reference>"}}]}}
 If there is no invented person name, return an empty list.
 
@@ -175,7 +181,12 @@ def _normalizar_trocas(dados) -> dict:
     if isinstance(dados, list):
         return {"cultura": None, "trocas": dados}
     if isinstance(dados, dict):
-        return {"cultura": dados.get("cultura"), "trocas": list(dados.get("trocas") or [])}
+        normalizado = {"cultura": dados.get("cultura"),
+                       "trocas": list(dados.get("trocas") or [])}
+        titulo = _normalizar_espacos(str(dados.get("titulo") or ""))
+        if titulo:
+            normalizado["titulo"] = titulo
+        return normalizado
     return {"cultura": None, "trocas": []}
 
 
@@ -362,13 +373,15 @@ def _grafias(dados: dict, texto: str, evidencia: str) -> list[dict]:
 
 
 def cultura_e_trocas(texto: str, dry_run: bool = False,
-                     referencia_id: str = "", evidencia: str = "") -> dict:
+                     referencia_id: str = "", evidencia: str = "",
+                     descricao: str = "") -> dict:
     """Cultura do viral e nomes de pessoas inventados viram nomes da nossa base.
 
     Uma chamada ao LLM da cadeia do repositorio; a escolha do substituto e
-    deterministica pelo id da referencia. Resposta invalida nao troca nada.
+    deterministica pelo id da referencia. A mesma chamada devolve o titulo
+    proprio do episodio. Resposta invalida nao troca nada.
     """
-    vazio: dict = {"cultura": None, "trocas": []}
+    vazio: dict = {"cultura": None, "trocas": [], "titulo": None}
     if dry_run or not str(texto or "").strip():
         return vazio
     culturas = ", ".join(sorted(base_de_nomes()))
@@ -388,6 +401,9 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     except (ValueError, TypeError) as erro:
         _aviso(f"trocas de nome ignoradas: {erro}")
         return vazio
+    titulo = _titulo_valido(dados.get("titulo"), descricao)
+    if dados.get("titulo") and titulo is None:
+        _aviso(f"titulo do LLM recusado: {str(dados.get('titulo'))!r}")
     trocas: list[dict] = _grafias(dados, texto, evidencia)
     usados: set[str] = set()
     vistos: set[str] = set()
@@ -411,7 +427,7 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     for troca in trocas:
         troca["para"] = finais.get(troca["para"], troca["para"])
     trocas.sort(key=lambda troca: texto.find(troca["de"]))
-    return {"cultura": cultura, "trocas": trocas}
+    return {"cultura": cultura, "trocas": trocas, "titulo": titulo}
 
 
 def trocas_de_nome(texto: str, dry_run: bool = False,
@@ -441,43 +457,104 @@ def _normalizar_espacos(texto: str) -> str:
     return " ".join(str(texto or "").split())
 
 
-def _limpar_descricao(descricao: object) -> str:
-    texto = _HASHTAG.sub(" ", str(descricao or ""))
-    texto = _EMOJI.sub(" ", texto)
-    return _normalizar_espacos(texto).strip(" -–—")
+def _sem_acento(texto: object) -> str:
+    base = unicodedata.normalize("NFKD", str(texto or "").casefold())
+    return "".join(caractere for caractere in base
+                   if not unicodedata.combining(caractere))
 
 
-def _titulo(ref: dict) -> str:
-    texto = _limpar_descricao(ref.get("descricao"))
-    if not texto:
-        return "The Night Road Tapes"
-    partes = re.split(r"(?<=[.!?…])\s+", texto)
-    titulo = partes[0].strip()
-    if len(titulo) > 100:
-        titulo = titulo[:100].rstrip(" ,;:-")
-    return titulo or "The Night Road Tapes"
+def _palavras_normalizadas(texto: object) -> list[str]:
+    """Palavras minusculas, sem acento, pontuacao nem hashtag."""
+    return re.findall(r"[a-z0-9]+", _sem_acento(_HASHTAG.sub(" ", str(texto or ""))))
+
+
+def _sem_entidades(palavras: list[str]) -> list[str]:
+    """Tira o nome da lenda: ele e o assunto da historia, nao copia do criador."""
+    nomes = sorted((tuple(nome.split()) for nome in ENTIDADES),
+                   key=len, reverse=True)
+    restantes: list[str] = []
+    indice = 0
+    while indice < len(palavras):
+        for nome in nomes:
+            if tuple(palavras[indice:indice + len(nome)]) == nome:
+                indice += len(nome)
+                break
+        else:
+            restantes.append(palavras[indice])
+            indice += 1
+    return restantes
+
+
+def _repete_descricao(texto: object, descricao: object, palavras: int = 3) -> bool:
+    """Texto repete uma sequencia de 3+ palavras da descricao do viral."""
+    do_texto = _sem_entidades(_palavras_normalizadas(texto))
+    do_viral = _sem_entidades(_palavras_normalizadas(descricao))
+    if len(do_texto) < palavras or len(do_viral) < palavras:
+        return False
+    sequencias = {tuple(do_viral[i:i + palavras])
+                  for i in range(len(do_viral) - palavras + 1)}
+    return any(tuple(do_texto[i:i + palavras]) in sequencias
+               for i in range(len(do_texto) - palavras + 1))
+
+
+def entidade(texto: str) -> str | None:
+    """Criatura ou lenda da base presente no texto (sem acento e palavra inteira)."""
+    normalizado = " ".join(_palavras_normalizadas(texto))
+    achados = []
+    for nome in ENTIDADES:
+        achado = re.search(rf"(?<!\w){re.escape(nome)}(?!\w)", normalizado)
+        if achado:
+            achados.append((achado.start(), -len(nome), nome))
+    return min(achados)[2] if achados else None
+
+
+def _cortar_em_palavra(texto: str, limite: int) -> str:
+    texto = _normalizar_espacos(texto)
+    if len(texto) <= limite:
+        return texto
+    corte = texto[:limite].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return corte or texto[:limite]
+
+
+def _frases_da_fala(fala: str, quantidade: int) -> str:
+    partes = re.split(r"(?<=[.!?…])\s+", _normalizar_espacos(fala))
+    return " ".join(partes[:quantidade]).strip()
+
+
+def _titulo_valido(titulo: object, descricao: object) -> str | None:
+    limpo = _normalizar_espacos(str(titulo or "")).strip(" \"'“”")
+    if not limpo or len(limpo) > TITULO_MAX:
+        return None
+    if _repete_descricao(limpo, descricao):
+        return None
+    return limpo
+
+
+def _titulo_da_fala(fala: str) -> str:
+    return _cortar_em_palavra(_frases_da_fala(fala, 1), TITULO_MAX)
+
+
+def _descricao_da_fala(fala: str) -> str:
+    return _cortar_em_palavra(_frases_da_fala(fala, 2), DESCRICAO_MAX)
 
 
 def _titulo_post(titulo: str) -> str:
-    limpo = _ID_TEMPORADA.sub(" ", titulo)
-    return _normalizar_espacos(limpo)[:100].strip() or "The Night Road Tapes"
+    from . import capa
+    limpo = _normalizar_espacos(_ID_TEMPORADA.sub(" ", titulo)).strip()
+    return f"{limpo} | {capa.SERIE_PADRAO}" if limpo else capa.SERIE_PADRAO
 
 
-def _hashtags(ref: dict) -> list[str]:
-    vistas: list[str] = []
-    vistos: set[str] = set()
-    for tag in _HASHTAG.findall(str(ref.get("descricao") or "")):
-        chave = tag.casefold()
-        if chave not in vistos:
-            vistos.add(chave)
-            vistas.append(tag)
-    for tag in HASHTAGS_GENERICAS:
-        if len(vistas) >= 3:
-            break
-        if tag.casefold() not in vistos:
-            vistos.add(tag.casefold())
-            vistas.append(tag)
-    return vistas[:5]
+def _hashtag_da_serie() -> str:
+    from . import capa
+    return "#" + "".join(parte.capitalize() for parte in capa.SERIE_PADRAO.split())
+
+
+def _hashtags(fala: str, evidencia: str) -> list[str]:
+    vistas = [_hashtag_da_serie(), *HASHTAGS_CANAL]
+    achada = entidade(f"{fala}\n{evidencia}")
+    if achada:
+        vistas.append("#" + "".join(parte.capitalize() for parte in achada.split()))
+    return list(dict.fromkeys(vistas))
 
 
 def _formato_titulo(titulo: str) -> str:
@@ -614,8 +691,12 @@ def _cena_virada(grupos: list[list[dict]]) -> int | None:
 
 
 def montar_roteiro(ref: dict, trocas: list[dict],
-                   cultura: str | None = None) -> dict:
-    """Roteiro modelado puro a partir da referencia e das trocas de nome."""
+                   cultura: str | None = None, titulo: str | None = None) -> dict:
+    """Roteiro modelado puro a partir da referencia e das trocas de nome.
+
+    O titulo, a descricao e as hashtags do post sao nossos; a descricao e as
+    hashtags do criador nunca vao para o episodio.
+    """
     frases = frases_da_referencia(ref)
     storyboard = storyboard_da_referencia(ref)
     if storyboard["narrador_em_camera"]:
@@ -635,9 +716,10 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         })
     if not cenas:
         raise ValueError("referencia sem cenas")
-    titulo = _titulo(ref)
-    descricao = _limpar_descricao(ref.get("descricao"))[:500]
-    descricao = aplicar_trocas(descricao, trocas) or titulo
+    descricao_viral = str(ref.get("descricao") or "")
+    titulo_proprio = (_titulo_valido(titulo, descricao_viral)
+                      or _titulo_da_fala(cenas[0]["fala"]))
+    descricao = _descricao_da_fala(cenas[0]["fala"])
     primeira = cenas[0]["imagens"][0]
     roteiro: dict[str, object] = {
         "modo": "modelado",
@@ -647,19 +729,21 @@ def montar_roteiro(ref: dict, trocas: list[dict],
             "url": str(ref.get("url") or ""),
             "autor": str(ref.get("autor") or ""),
             "views": _views(ref),
+            "descricao": descricao_viral,
         },
-        "titulo": titulo,
+        "titulo": titulo_proprio,
         "gancho_tela": {
             "texto": " ".join(cenas[0]["fala"].split()[:MAX_PALAVRAS_GANCHO]),
             "imagem_frame0": _descricao_frame0(primeira),
         },
         "humor_bgm": HUMOR_PADRAO,
         "metadados": {
-            "titulo_post": _titulo_post(titulo),
+            "titulo_post": _titulo_post(titulo_proprio),
             "descricao": descricao,
-            "hashtags": _hashtags(ref),
+            "hashtags": _hashtags(" ".join(cena["fala"] for cena in cenas),
+                                  evidencia_da_referencia(ref)),
             "comentario_fixado": "Would you have followed?",
-            "formato_titulo": _formato_titulo(titulo),
+            "formato_titulo": _formato_titulo(titulo_proprio),
             "folklore_note": descricao,
         },
         "trocas_de_nome": trocas,

@@ -580,6 +580,39 @@ def _checar_legenda_sem_prompt(pasta: str, roteiro: dict) -> Checagem:
                     "titulo/legenda/comentario sem texto de prompt de imagem")
 
 
+def _checar_post_proprio(roteiro: dict) -> Checagem:
+    """Modelado: titulo, descricao e hashtags sao nossos, nunca os do criador."""
+    from . import capa, modelado
+    meta = roteiro.get("metadados") or {}
+    referencia = roteiro.get("referencia")
+    referencia = referencia if isinstance(referencia, dict) else {}
+    descricao_viral = str(referencia.get("descricao") or "")
+    marca = f" | {capa.SERIE_PADRAO}"
+    problemas: list[str] = []
+    titulo_post = str(meta.get("titulo_post") or "").strip()
+    if not titulo_post.endswith(marca):
+        problemas.append("titulo_post sem a marca do canal")
+    if descricao_viral:
+        if modelado._repete_descricao(titulo_post, descricao_viral):
+            problemas.append("titulo_post repete a descricao do viral")
+        if modelado._repete_descricao(meta.get("descricao"), descricao_viral):
+            problemas.append("descricao repete a descricao do viral")
+        do_viral = {tag.casefold()
+                    for tag in modelado._HASHTAG.findall(descricao_viral)}
+        # As tags fixas do canal sao nossas por definicao: so as do criador contam.
+        proprias = {tag.casefold() for tag in modelado.HASHTAGS_CANAL}
+        proprias.add(modelado._hashtag_da_serie().casefold())
+        copiadas = [str(tag) for tag in meta.get("hashtags") or []
+                    if str(tag).casefold() in do_viral
+                    and str(tag).casefold() not in proprias]
+        if copiadas:
+            problemas.append("hashtags do viral: " + " ".join(copiadas))
+    return Checagem(
+        "post_proprio", not problemas,
+        "; ".join(problemas) or "titulo, descricao e hashtags proprios",
+        f"post proprio do canal (titulo terminando em {marca!r})")
+
+
 def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checagem:
     problemas = checar_abertura(roteiro, exigir_gancho_tela=exigir_gancho_tela)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
@@ -643,6 +676,8 @@ def _medir(pasta: str) -> dict:
 
     checagens = contrato.checar_roteiro(roteiro)
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
+    if eh_modelado(roteiro):
+        checagens.append(_checar_post_proprio(roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):

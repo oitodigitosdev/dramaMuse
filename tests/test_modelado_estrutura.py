@@ -344,7 +344,8 @@ def _roteiro_longo():
               [0.0, 0.3, 0.65], personagens="a 9-year-old boy"),
     ]
     return _modelado(cenas, metadados={
-        "titulo_post": "The Ticking Door", "descricao": "A door that ticks.",
+        "titulo_post": "The Ticking Door | The Night Road Tapes",
+        "descricao": "A door that ticks.",
         "hashtags": ["#horror"], "comentario_fixado": "Would you open it?"})
 
 
@@ -379,10 +380,10 @@ def test_dry_run_modelado_ponta_a_ponta(tmp_path, monkeypatch):
     rel = verificar.verificar(pasta)
     assert rel["perfil"] == "en_modelado"
     checks = {c["nome"]: c for c in rel["checagens"]}
-    estruturais = {"cenas", "titulo_post", "abertura", "arquivos", "tomadas",
-                   "tomadas_imagens", "imagem_movimento", "tomada_duracao",
-                   "tomada_media", "movimentos", "imagens_cenas", "duracao",
-                   "tomadas_duracao_total"}
+    estruturais = {"cenas", "titulo_post", "post_proprio", "abertura", "arquivos",
+                   "tomadas", "tomadas_imagens", "imagem_movimento",
+                   "tomada_duracao", "tomada_media", "movimentos",
+                   "imagens_cenas", "duracao", "tomadas_duracao_total"}
     assert estruturais <= set(checks)
     falhas = {nome: checks[nome]["motivo"] for nome in estruturais
               if not checks[nome]["ok"]}
