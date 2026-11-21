@@ -203,7 +203,7 @@ def _modelar(args) -> None:
         tema = args.tema or str(ref.get("id") or "")
         texto = modelado.texto_da_referencia(ref)
         salvas = modelado.trocas_salvas(
-            ref, lambda: modelado.cultura_e_trocas(
+            ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
                 texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
                 evidencia=modelado.evidencia_da_referencia(ref),
                 descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)

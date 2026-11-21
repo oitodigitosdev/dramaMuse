@@ -237,7 +237,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     modelado = eh_modelado(roteiro)
     jev = roteiro.get("jev")
     nota = jev.get("nota") if isinstance(jev, dict) else None
-    if (type(nota) in (int, float) and math.isfinite(nota)
+    if (isinstance(jev, dict) and isinstance(nota, (int, float))
+            and type(nota) is not bool and math.isfinite(nota)
             and (not temas.passa_corte(nota) or jev.get("aprovado") is False)):
         if modelado:
             raise ReferenciaRecusada(
