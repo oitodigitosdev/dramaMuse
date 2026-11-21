@@ -8,6 +8,7 @@ texto da historia mudou.
 """
 from __future__ import annotations
 
+import difflib
 import functools
 import hashlib
 import json
@@ -70,8 +71,12 @@ ADJETIVOS_CULTURA = {
     "generica": None,
 }
 ANCORA_MAX = 0.98
+LIMIAR_VARIANTE = 0.70
+LIMIAR_VARIANTE_UMA_PALAVRA = 0.85
 MAX_PALAVRAS_GANCHO = 6
 MAX_PALAVRAS_CARTELA = 8
+# Palavra do nome com apostrofo/hifen interno: "O'Brien", "Kuchisake-onna".
+PALAVRA_DO_NOME = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
 # Palavra inteira: "expedition", "it followed her" e "apart" sao texto de historia.
 TERMOS_MARCA_CARTELA = re.compile(
     r"\b(?:remastered|edition|threat level|part ?\d+|pt\.? ?\d+|follow (?:me|us|for)"
@@ -526,6 +531,88 @@ def aplicar_trocas(texto: str, trocas: list[dict]) -> str:
     return padrao.sub(lambda achado: mapa[achado.group(0)], texto)
 
 
+def _caixa_do_nome(nome: str) -> str:
+    """Nome todo em maiusculas (texto na tela do criador) vira Title Case."""
+    if not nome.isupper():
+        return nome
+    return " ".join(parte[:1].upper() + parte[1:].lower() for parte in nome.split())
+
+
+def _chave_de_nome(texto: str) -> str:
+    decomposto = unicodedata.normalize("NFD", texto)
+    sem_acento = "".join(c for c in decomposto if not unicodedata.combining(c))
+    return re.sub(r"\s+", "", sem_acento).casefold()
+
+
+def _similaridade_de_nomes(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(
+        None, _chave_de_nome(a), _chave_de_nome(b)).ratio()
+
+
+@functools.lru_cache(maxsize=1)
+def _nomes_protegidos() -> frozenset[str]:
+    """Nomes da base (qualquer cultura/genero) e tratamentos que nunca viram variante."""
+    return frozenset(
+        _chave_de_nome(nome)
+        for cultura in base_de_nomes().values()
+        for nomes in cultura.values()
+        for nome in nomes
+    ) | frozenset(_chave_de_nome(tratamento) for tratamento in TRATAMENTOS)
+
+
+def _sequencias_de_palavras(texto: str, palavras: int) -> list[str]:
+    tokens = PALAVRA_DO_NOME.findall(texto)
+    return [" ".join(tokens[inicio:inicio + palavras])
+            for inicio in range(len(tokens) - palavras + 1)]
+
+
+def trocas_efetivas(trocas: list[dict], texto: str) -> list[dict]:
+    """Trocas que a fala aplica: caixa do nome e variantes da legenda automatica.
+
+    A legenda escreve o mesmo nome de varios jeitos; toda sequencia parecida com
+    o `de` (nome de uma palavra) ou com o `de`/`para` (duas ou mais palavras) vira
+    troca para o mesmo nome final. Nome de uma palavra que ja e nome da base ou
+    tratamento nunca vira variante: "Andrea" nao vira "Andres" so por parecer. Roda
+    tambem sobre as trocas ja gravadas em `trocas.json`, entao a retomada nao fica
+    com a grafia antiga.
+    """
+    efetivas: list[dict] = []
+    vistos: set[str] = set()
+    for bruta in trocas or []:
+        if not isinstance(bruta, dict):
+            continue
+        de = " ".join(str(bruta.get("de") or "").split())
+        para = _caixa_do_nome(" ".join(str(bruta.get("para") or "").split()))
+        if not de or not para or de == para or de in vistos:
+            continue
+        vistos.add(de)
+        efetivas.append({"de": de, "para": para})
+    originais = list(efetivas)
+    for troca in originais:
+        de, para = troca["de"], troca["para"]
+        reservados = {outra["de"].casefold()
+                      for outra in originais if outra is not troca}
+        reservados |= {outra["para"].casefold() for outra in originais
+                       if outra is not troca and outra["para"] != para}
+        uma_palavra = len(de.split()) == 1
+        for sequencia in _sequencias_de_palavras(texto, len(de.split())):
+            palavras = sequencia.split()
+            if (sequencia == para or sequencia in vistos
+                    or sequencia.casefold() in reservados
+                    or not any(palavra[:1].isupper() for palavra in palavras)):
+                continue
+            if uma_palavra:
+                if (_similaridade_de_nomes(sequencia, de) < LIMIAR_VARIANTE_UMA_PALAVRA
+                        or _chave_de_nome(sequencia) in _nomes_protegidos()):
+                    continue
+            elif max(_similaridade_de_nomes(sequencia, de),
+                     _similaridade_de_nomes(sequencia, para)) < LIMIAR_VARIANTE:
+                continue
+            vistos.add(sequencia)
+            efetivas.append({"de": sequencia, "para": para})
+    return efetivas
+
+
 def _normalizar_espacos(texto: str) -> str:
     return " ".join(str(texto or "").split())
 
@@ -815,7 +902,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         raise ValueError("referencia com narrador em camera nao vira roteiro modelado")
     tomadas = sorted(storyboard["tomadas"], key=lambda tomada: tomada["inicio_s"])
     grupos = _grupos_de_frases(frases)
-    trocas = list(trocas or [])
+    trocas = trocas_efetivas(trocas, " ".join(frase["texto"] for frase in frases))
     cenas: list[dict] = []
     for indice, grupo in enumerate(grupos):
         fala = " ".join(aplicar_trocas(frase["texto"], trocas) for frase in grupo)

@@ -320,6 +320,199 @@ def test_montar_roteiro_com_troca_de_nome_e_conferir_literal(tmp_path):
         modelado.conferir_literal(ref, roteiro)
 
 
+ID_TAYAO = "7536047076141010198"
+
+
+def _criar_viral_do_tayao(raiz) -> dict:
+    frases = [
+        {"inicio_s": 0.0, "fim_s": 4.0,
+         "texto": "In the province, people whisper about the Tayao kin,"},
+        {"inicio_s": 4.0, "fim_s": 8.0,
+         "texto": "and the Taio King will make sure you join her beneath the "
+                  "current forever."},
+    ]
+    tomadas = [
+        {"inicio_s": 0.0, "fim_s": 2.0, "tipo": "ilustracao", "assunto": "a village",
+         "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": "a village at night in woodcut"},
+        {"inicio_s": 2.0, "fim_s": 4.0, "tipo": "ilustracao", "assunto": "a current",
+         "enquadramento": "medium", "texto_tela": "",
+         "prompt_imagem": "a dark current at night in woodcut"},
+        {"inicio_s": 4.0, "fim_s": 8.0, "tipo": "text_card", "assunto": "a title card",
+         "enquadramento": "close", "texto_tela": "TEYAU KIN",
+         "prompt_imagem": "on-screen text card: TEYAU KIN"},
+    ]
+    _criar_referencia(raiz, ID_TAYAO, frases=frases, duracao_s=8.0,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False},
+                      descricao="TEYAU KIN #folklore")
+    return _referencia(raiz, ID_TAYAO)
+
+
+def _criar_viral_do_silbon(raiz) -> dict:
+    frases = [{"inicio_s": 0.0, "fim_s": 9.0,
+               "texto": "They say El Cibón walks the river at night. Mateo saw him."}]
+    tomadas = [
+        {"inicio_s": 0.0, "fim_s": 3.0, "tipo": "ilustracao", "assunto": "a river",
+         "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": "a river at night in woodcut"},
+        {"inicio_s": 3.0, "fim_s": 6.0, "tipo": "ilustracao", "assunto": "a shadow",
+         "enquadramento": "close", "texto_tela": "",
+         "prompt_imagem": "a shadow by the river in woodcut"},
+        {"inicio_s": 6.0, "fim_s": 9.0, "tipo": "ilustracao", "assunto": "a man",
+         "enquadramento": "medium", "texto_tela": "",
+         "prompt_imagem": "a man alone at night in woodcut"},
+    ]
+    _criar_referencia(raiz, "silbon", frases=frases, duracao_s=9.0,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False},
+                      descricao="EL SILBÓN")
+    return _referencia(raiz, "silbon")
+
+
+def _fala_do_roteiro(roteiro: dict) -> str:
+    return " ".join(cena["fala"] for cena in roteiro["cenas"])
+
+
+def test_grafia_em_caixa_alta_e_variante_da_legenda_viram_um_nome_so(tmp_path, monkeypatch):
+    """Caso real do avulso-2026-11-21-manha: 'Tayao kin' e 'Taio King' no mesmo viral."""
+    ref = _criar_viral_do_tayao(tmp_path / "dados")
+    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+        '{"cultura": "generica", "nomes_inventados": [], "grafias": ['
+        '{"errado": "Tayao kin", "certo": "TEYAU KIN"}]}'))
+    trocas = modelado.trocas_de_nome(
+        modelado.texto_da_referencia(ref), False, referencia_id=ID_TAYAO,
+        evidencia=modelado.evidencia_da_referencia(ref))
+    assert trocas == [{"de": "Tayao kin", "para": "TEYAU KIN"}]
+
+    roteiro = modelado.montar_roteiro(ref, trocas)
+    fala = _fala_do_roteiro(roteiro)
+    assert fala.count("Teyau Kin") == 2
+    for proibido in ("Taio King", "Tayao kin", "TEYAU KIN"):
+        assert proibido not in fala
+    assert {"de": "Taio King", "para": "Teyau Kin"} in roteiro["trocas_de_nome"]
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_trocas_json_gravado_recebe_caixa_e_variantes_na_retomada(tmp_path):
+    ref = _criar_viral_do_tayao(tmp_path / "dados")
+    (Path(ref["pasta"]) / "trocas.json").write_text(json.dumps(
+        {"cultura": "generica",
+         "trocas": [{"de": "Tayao kin", "para": "TEYAU KIN"}]}), encoding="utf-8")
+
+    salvas = modelado.trocas_salvas(ref, lambda: pytest.fail("chamou o LLM de novo"))
+    roteiro = modelado.montar_roteiro(ref, salvas["trocas"], cultura=salvas["cultura"])
+    fala = _fala_do_roteiro(roteiro)
+    assert fala.count("Teyau Kin") == 2
+    for proibido in ("Taio King", "Tayao kin", "TEYAU KIN"):
+        assert proibido not in fala
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_grafia_em_caixa_alta_vira_title_case_sem_tocar_the_river_nem_outro_nome(tmp_path):
+    ref = _criar_viral_do_silbon(tmp_path / "dados")
+
+    roteiro = modelado.montar_roteiro(ref, [{"de": "El Cibón", "para": "EL SILBÓN"}])
+    fala = _fala_do_roteiro(roteiro)
+    assert "El Silbón" in fala
+    assert "EL SILBÓN" not in fala
+    assert "the river" in fala
+    assert "Mateo" in fala
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def _criar_viral_com_frases(raiz, identificador: str, frases: list[dict]) -> dict:
+    duracao = frases[-1]["fim_s"]
+    tomadas = [
+        {"inicio_s": 0.0, "fim_s": duracao / 2, "tipo": "ilustracao",
+         "assunto": "a face", "enquadramento": "wide", "texto_tela": "",
+         "prompt_imagem": "a face in the dark in woodcut"},
+        {"inicio_s": duracao / 2, "fim_s": duracao - 0.5, "tipo": "ilustracao",
+         "assunto": "a shadow", "enquadramento": "medium", "texto_tela": "",
+         "prompt_imagem": "a shadow on the wall in woodcut"},
+        {"inicio_s": duracao - 0.5, "fim_s": duracao, "tipo": "ilustracao",
+         "assunto": "a road", "enquadramento": "close", "texto_tela": "",
+         "prompt_imagem": "a road at night in woodcut"},
+    ]
+    _criar_referencia(raiz, identificador, frases=frases, duracao_s=duracao,
+                      storyboard={"tomadas": tomadas, "estilo": "woodcut",
+                                  "narrador_em_camera": False})
+    return _referencia(raiz, identificador)
+
+
+def test_variante_de_uma_palavra_nao_troca_andrea(tmp_path):
+    """'Andrea' (outra pessoa) nao vira 'Andres' so por parecer com o nome."""
+    ref = _criar_viral_com_frases(tmp_path / "dados", "lalo", [
+        {"inicio_s": 0.0, "fim_s": 2.0, "texto": "Lola told Lalo."},
+        {"inicio_s": 2.0, "fim_s": 4.0, "texto": "Andrea ran."},
+        {"inicio_s": 4.0, "fim_s": 6.0, "texto": "Later Lalo slept."},
+    ])
+
+    roteiro = modelado.montar_roteiro(ref, [{"de": "Lalo", "para": "Andres"}])
+    fala = _fala_do_roteiro(roteiro)
+    assert "Andrea ran." in fala
+    assert "Andres ran." not in fala
+    assert "Later Andres slept." in fala
+    assert {"de": "Andrea", "para": "Andres"} not in roteiro["trocas_de_nome"]
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_variante_de_uma_palavra_nao_troca_mario_marie_nem_rose(tmp_path):
+    """Mario, Marie e Rose sao pessoas/palavras diferentes de Maria; nenhuma vira Rosa."""
+    ref = _criar_viral_com_frases(tmp_path / "dados", "maria", [
+        {"inicio_s": 0.0, "fim_s": 2.0, "texto": "Mario and Maria."},
+        {"inicio_s": 2.0, "fim_s": 4.0, "texto": "Marie came."},
+        {"inicio_s": 4.0, "fim_s": 6.0, "texto": "Rose bloomed."},
+    ])
+
+    roteiro = modelado.montar_roteiro(ref, [{"de": "Maria", "para": "Rosa"}])
+    fala = _fala_do_roteiro(roteiro)
+    assert "Mario and Rosa." in fala
+    assert "Marie came." in fala
+    assert "Rose bloomed." in fala
+    for outra in ("Mario", "Marie", "Rose"):
+        assert {"de": outra, "para": "Rosa"} not in roteiro["trocas_de_nome"]
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_lallo_ainda_vira_andres_quando_de_e_lalo(tmp_path):
+    """Variante real da legenda (0,89 com o `de`) continua virando o nome final."""
+    ref = _criar_viral_com_frases(tmp_path / "dados", "lallo", [
+        {"inicio_s": 0.0, "fim_s": 2.0, "texto": "Lallo ran."},
+        {"inicio_s": 2.0, "fim_s": 4.0, "texto": "Lalo slept."},
+        {"inicio_s": 4.0, "fim_s": 6.0, "texto": "The door closed."},
+    ])
+
+    roteiro = modelado.montar_roteiro(ref, [{"de": "Lalo", "para": "Andres"}])
+    fala = _fala_do_roteiro(roteiro)
+    assert "Andres ran." in fala
+    assert "Andres slept." in fala
+    assert "Lallo" not in fala
+    assert {"de": "Lallo", "para": "Andres"} in roteiro["trocas_de_nome"]
+    assert modelado.conferir_literal(ref, roteiro) is None
+
+
+def test_cli_modelar_imprime_as_trocas_efetivas(tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_viral_do_tayao(raiz)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+        '{"cultura": "generica", "nomes_inventados": [], "grafias": ['
+        '{"errado": "Tayao kin", "certo": "TEYAU KIN"}]}'))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-tayao", "--out",
+                       str(tmp_path / "out")])
+
+    saida = capsys.readouterr().out
+    assert "nome trocado: Tayao kin -> Teyau Kin" in saida
+    assert "nome trocado: Taio King -> Teyau Kin" in saida
+    assert "TEYAU KIN" not in saida
+    assert _fala_do_roteiro(chamadas[0][1]["roteiro_avulso"]).count("Teyau Kin") == 2
+
+
 def test_montar_roteiro_com_cultura_qualifica_as_imagens(tmp_path):
     raiz = tmp_path / "dados"
     frases = [

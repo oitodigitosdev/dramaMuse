@@ -170,7 +170,7 @@ def _modelar(args) -> None:
     except ValueError as erro:
         raise SystemExit(f"FALHA modelado: {erro}") from None
     print(f"referencia: {ref.get('id')} ({ref.get('autor') or 'autor desconhecido'})")
-    for troca in trocas:
+    for troca in roteiro["trocas_de_nome"]:
         print(f"nome trocado: {troca['de']} -> {troca['para']}")
     rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
                dry_run=args.dry_run, reaproveitar=args.reaproveitar,
