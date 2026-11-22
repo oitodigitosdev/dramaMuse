@@ -121,9 +121,9 @@ def refuse_prod(path: Path) -> Path:
 def refuse_venv_outside_checkout() -> None:
     """Refuse a .venv that resolves outside this checkout, before re-exec or install.
 
-    Prefix checks miss `/projetos/dramaMuse-prod.releases`: that path is not
-    `/projetos/dramaMuse-prod`. resolve() follows the symlink, so containment
-    is the check.
+    The prefix list includes `/projetos/dramaMuse-prod.releases`. resolve()
+    still follows a symlink, so a target outside this checkout is refused
+    here before re-exec or install.
     """
     link = ROOT / ".venv"
     if not link.exists() and not link.is_symlink():

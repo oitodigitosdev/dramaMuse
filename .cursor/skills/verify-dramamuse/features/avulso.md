@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `avulso-read` requires one JSON block with `cenas`; each scene has exactly two `imagens` (`descricao` or `prompt`).
+- `avulso-read` requires one JSON block with `cenas`; each invented scene has exactly two `imagens` (`descricao` or `prompt`). A `modo=modelado` scene accepts one or more images and requires a reference with literal transcript validation.
 - `avulso-budget` validates a finite nonnegative `--teto-usd`, restricted to avulso. In real mode the initial image estimate must fit; dry-run does not enforce that estimate.
 - `avulso-editorial` validates the literal script with local rules and Jev before TTS or images. It does not rewrite approved dialogue. Dry-run simulates Jev and cannot approve publication.
 

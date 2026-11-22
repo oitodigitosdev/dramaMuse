@@ -29,13 +29,13 @@ Preconditions:
 - **Write one episode.** Ask for a single episode to keep the run short: `--de 17 --ate 17 --saida <dir>`. Exit code `0`; stdout is four lines (`roteiros: ...`, `notas: ...`, `arco: ... (revisor local)`, `episodios ok: 1/1`); `<dir>/roteiros/s01e17.json`, `<dir>/roteiros/s01e17.md`, `<dir>/notas-gates.md`, and `<dir>/arco.md` exist. No `short.mp4` and no `publicacao.json` anywhere.
 - **Read the gates table.** `notas-gates.md` starts with the header `| episodio | gancho | reviravolta | loop | ligacao | originalidade | desfecho | esqueleto | ok |`, one row per episode with `PASS`/`FALHA`, then `Revisor: local (deterministico, sem LLM).`, the E16 continuity line, `Publicacao: nao. Este passo so escreve roteiro.`, and the alert count.
 - **Negative: no dry-run.** Drop `--dry-run`. Exit code `1` with the `fabrica de roteiro em rede nao esta liberada` message and no files written.
-- **Negative: frozen episode.** Run `--de 11 --ate 11`. Exit code `1`, `episodios ok: 0/1`, and a `FALHA s01e11: s01e11 esta congelado (E11-E16 no ar)` line; `notas-gates.md` still documents the attempt.
+- **Negative: frozen episode.** Run `--de 11 --ate 11`. Exit code `1`, `episodios ok: 0/1`, and a `FALHA s01e11: s01e11 esta congelado (E11-E16 no ar): a fabrica nao escreve, nao regera e nao republica` line; `notas-gates.md` still documents the attempt.
 - **Proof.** Capture stdout, stderr, exit code, the `notas-gates.md` table, and the sha256 of `roteiros/s01e17.json` in an external audit directory. This feature proves the script batch, not editorial quality and not permission to render or publish.
 
 ## Gotchas
 
 - The command writes only under `--saida`. It does not edit the season markdown; the frozen belt refuses E11–E16, including explicit `--de 16`.
 - A failing episode after 3 attempts makes the whole command exit 1 and prints `FALHA <id>: ...`; the accepted episodes are still on disk. Do not delete them to "fix" the exit code.
-- `arco.md` is the local reviewer's opinion (`revisor local`). With the LLM judges enabled the report names them instead, and the run then spends model calls.
+- `arco.md` is the local reviewer's opinion (`revisor local`). The CLI keeps the local reviewer label even when optional LLM results exist separately in memory. Those optional calls are outside this offline recipe.
 - The seed hook comes from `DRAMAMUSE_TEMPORADA`; pointing it at the production season is a read of production data. Use the fixture or a copy.
 - `--escrever-temporada` does not run the render, the Jev receipt, or `--verificar`. An `episodios ok` count is not an approved episode.

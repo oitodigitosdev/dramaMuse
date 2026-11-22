@@ -5,7 +5,7 @@ Conferir o molde tells the operator whether a competitor table is backed by a do
 ## Sub-features
 
 - `molde-pass` accepts a table whose every video row links a valid transcription.
-- `molde-refuse` exits 1 when the table has no `id`/`canal` header, a row has no `.md` link, or the linked file is missing, unreadable, timeless, or shorter than 20 words.
+- `molde-refuse` exits 1 when the table has no header containing `id` and either `canal` or `views`, a row has no `.md` link, or the linked file is missing, unreadable, timeless, or shorter than 20 words.
 - `molde-root` resolves copied relative links through `--raiz-transcricoes` instead of the mold's directory.
 - `molde-write` writes `--saida` only after the same check passes. A refusal leaves an existing destination file in place.
 
@@ -30,7 +30,7 @@ Preconditions:
 
 ## Gotchas
 
-- The command only reads. It does not fetch the video named in the table. A passing file is not evidence that yt-dlp ran.
+- Without `--saida`, the command only reads. It does not fetch the video named in the table. A passing file is not evidence that yt-dlp ran.
 - A transcription without `**[0.0s]**`-style marks fails even when the prose is long. Fewer than 20 words fails even with a timestamp.
 - Relative links resolve next to the mold unless `--raiz-transcricoes` is set. A copied mold with the original relative path fails until you pass that root or keep the transcription beside it.
 - `--saida` is not a dry-run alias. It writes the validated markdown. Omit it when the proof must not create a second mold.
