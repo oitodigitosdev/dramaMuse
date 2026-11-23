@@ -327,3 +327,28 @@ def test_teto_de_bitrate_mantem_video_longo_abaixo_do_limite_do_cloudinary():
         megabytes = duracao * (kbps + capa.BITRATE_AUDIO_KBPS) / 8000
         assert megabytes <= capa.TAMANHO_MAX_PUBLICACAO_MB
     assert capa.teto_de_bitrate(0.0) == []
+
+
+def test_gravar_capa_json_preserva_bytes_da_cartela_final_e_frame0(tmp_path):
+    import hashlib
+    import json
+
+    mp4 = tmp_path / "short.mp4"
+    mp4.write_bytes(b"video-bytes")
+    sha = hashlib.sha256(b"video-bytes").hexdigest()
+
+    capa.gravar_capa_json(
+        str(tmp_path), str(mp4), offset_ms=1234, segundos=2.5, arquivo="capa.jpg",
+    )
+    esperado_cartela = json.dumps(
+        {"arquivo": "capa.jpg", "segundos": 2.5, "offset_ms": 1234, "short_sha256": sha},
+        ensure_ascii=False, indent=2,
+    ).encode("utf-8")
+    assert (tmp_path / "capa.json").read_bytes() == esperado_cartela
+
+    capa.gravar_capa_json(str(tmp_path), str(mp4), offset_ms=0, segundos=0.5)
+    esperado_frame0 = json.dumps(
+        {"offset_ms": 0, "short_sha256": sha, "segundos": 0.5},
+        ensure_ascii=False, indent=2,
+    ).encode("utf-8")
+    assert (tmp_path / "capa.json").read_bytes() == esperado_frame0

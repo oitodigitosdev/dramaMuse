@@ -22,14 +22,19 @@ FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
 
 # Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
-# O lint AST em tests/test_regras_repo.py bloqueia qualquer gravacao fora desta
-# tabela; chave com `*` casa por sufixo (o relatorio de custo leva o nome do
-# staging) e tupla vazia significa artefato legado que ninguem pode gravar.
+# O lint AST em tests/test_regras_repo.py bloqueia gravacoes estaticamente
+# resolviveis fora desta tabela (open/builtins.open/io.open/codecs.open,
+# Path.open/write_text/write_bytes, atomic_json, json.dump, shutil.copy*/move,
+# os.replace/rename). Chave com `*` casa por sufixo (o relatorio de custo leva
+# o nome do staging) e tupla vazia significa artefato legado que ninguem pode
+# gravar. Limites da analise estatica: alias de `open`, caminho recebido pronto
+# por parametro e `shutil.copy2(src, "<pasta>")` passando apenas o diretorio.
 DONOS: dict[str, tuple[str, ...]] = {
     # O relatorio de custo do staging e criado por quem gera e copiado por quem
     # adota um staging orfao; sao o mesmo papel em momentos distintos.
     "*.custo-runware.json": ("pipeline.rodar_tema", "recuperacao.adotar_orfao"),
     ".verificacao-attempt.json": ("artifacts.invalidate",),
+    "alinhamento.json": ("alinhamento.gravar_alinhamento",),
     "capa.jpg": ("capa._salvar_capa",),
     "capa.json": ("capa.gravar_capa_json",),
     "continuidade.txt": ("temporada.gravar_continuidade",),
@@ -59,8 +64,7 @@ DONOS: dict[str, tuple[str, ...]] = {
     "temporada.json": ("temporada.gravar_recibo",),
     "trocas.json": ("modelado.trocas_salvas",),
     "verificacao.json": ("artifacts.gravar_verificacao",),
-    # Legado: so sao lidos (e o marcador apagado); ninguem pode gravar de novo.
-    "alinhamento.json": (),
+    # Legado: so e lido (e o marcador apagado); ninguem pode gravar de novo.
     "publicacao-tentativa.json": (),
 }
 

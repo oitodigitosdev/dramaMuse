@@ -387,10 +387,21 @@ def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
 
 def gravar_capa_json(pasta: str, mp4: str, offset_ms: int, segundos: float,
                      *, arquivo: str | None = None) -> dict:
-    """Grava `capa.json` {offset_ms, short_sha256, segundos} do video final."""
-    info: dict = {"offset_ms": offset_ms, "short_sha256": _sha256(mp4), "segundos": segundos}
+    """Grava `capa.json` do video final (dono unico)."""
+    sha = _sha256(mp4)
     if arquivo is not None:
-        info["arquivo"] = arquivo
+        info: dict = {
+            "arquivo": arquivo,
+            "segundos": segundos,
+            "offset_ms": offset_ms,
+            "short_sha256": sha,
+        }
+    else:
+        info = {
+            "offset_ms": offset_ms,
+            "short_sha256": sha,
+            "segundos": segundos,
+        }
     with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
     return info

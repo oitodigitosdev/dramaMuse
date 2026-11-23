@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 
@@ -49,6 +50,10 @@ def gravar_roteiro(pasta: str, dados: dict) -> str:
     """Grava `roteiro.json` na pasta do episodio (dono unico)."""
     os.makedirs(pasta, exist_ok=True)
     destino = os.path.join(pasta, "roteiro.json")
+    try:
+        modo = stat.S_IMODE(os.stat(destino).st_mode)
+    except FileNotFoundError:
+        modo = 0o644
     tmp: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -59,6 +64,7 @@ def gravar_roteiro(pasta: str, dados: dict) -> str:
             json.dump(dados, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp, modo)
         os.replace(tmp, destino)
     finally:
         if tmp and os.path.exists(tmp):

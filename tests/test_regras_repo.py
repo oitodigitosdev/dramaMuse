@@ -79,6 +79,9 @@ def test_agentes_documentam_staging_e_main():
 # copia velha de `manifesto.json` e apagou `cartela_final_s`). A fonte unica de
 # quem pode gravar cada arquivo e `artifacts.DONOS`; a prova usa as fixtures em
 # tests/fixtures/dono-artefatos/ (trecho minimo de cada bug historico).
+# Limites conhecidos da analise estatica de uma passada: alias de `open`,
+# caminho recebido pronto por parametro e `shutil.copy2(src, "<pasta>")`
+# passando apenas o diretorio de destino.
 
 _DESCONHECIDO = "*"
 _MODOS_ESCRITA = frozenset("wax+")
@@ -243,10 +246,10 @@ def _alvos_de_abertura(call: ast.Call, env: dict[str, set[str]]) -> tuple[set[st
         base = _nome_chamada(func.value)
         if base in ("Image", "PIL.Image"):
             return set(), "nao"
-        if base in ("io", "codecs"):
+        if base in ("builtins", "io", "codecs"):
             estado = _eh_modo_escrita(call, env, 1)
             if estado != "nao":
-                return _resolver_expr(_arg_ou_kw(call, 0, "file"), env), estado
+                return _resolver_expr(_arg_ou_kw(call, 0, "file", "filename"), env), estado
             return set(), "nao"
         estado = _eh_modo_escrita(call, env, 0)
         if estado != "nao":
@@ -596,18 +599,20 @@ def test_cada_artefato_tem_um_dono():
 def test_lint_enxerga_as_gravacoes_que_hoje_tem_dono(monkeypatch):
     # Sem isto um resolver quebrado deixaria o lint passar sem ver as gravacoes
     # reais: limpa os donos e exige que cada artefato vigiado apareca. Ficam de
-    # fora os donos que recebem o caminho pronto (capa.jpg, legendas.*): a
-    # gravacao direta em qualquer outro lugar continua barrada, mas o resolver de
-    # uma passada nao ve o parametro dentro do dono.
+    # fora os donos que recebem o caminho pronto (capa.jpg, legendas.*): o
+    # resolver estatico de uma passada nao ve caminho recebido por parametro
+    # (nem alias de `open` ou `shutil.copy2(src, "<pasta>")`), mas bloqueia
+    # gravacoes diretas com caminho resolvivel em outros pontos.
     monkeypatch.setattr(sys.modules[__name__], "DONOS", {nome: () for nome in DONOS})
     detectados = {msg.split(" ", 1)[0] for msg in encontrar_gravacoes_fora_do_dono(RAIZ)}
     esperados = {
         "post.md", "manifesto.json", "roteiro.json", "verificacao.json",
-        ".verificacao-attempt.json", "capa.json", "temporada.json", "credito.txt",
-        "prova.jpg", "direitos.json", "continuidade.txt", "narracao.mp3",
-        "trocas.json", "recusa.json", "plano-imagens.json", "short.mp4",
-        "*.custo-runware.json", "publicacao.legacy-*.json", "publicacao.json",
-        "recuperacao.json", "run.json",
+        ".verificacao-attempt.json", "alinhamento.json", "capa.json",
+        "temporada.json", "credito.txt", "prova.jpg", "direitos.json",
+        "continuidade.txt", "narracao.mp3", "trocas.json", "recusa.json",
+        "plano-imagens.json", "short.mp4", "*.custo-runware.json",
+        "publicacao.legacy-*.json", "publicacao.json", "recuperacao.json",
+        "run.json",
     }
     assert esperados <= detectados, f"o lint nao ve as gravacoes de {sorted(esperados - detectados)}"
 
@@ -760,7 +765,7 @@ def test_lint_pega_o_codigo_real_anterior_a_cada_bug(
         (
             "src/dramamuse",
             'from os import replace\nfrom pathlib import Path\ndef bar(tmp, pasta):\n    replace(tmp, Path(pasta) / "alinhamento.json")\n',
-            "alinhamento.json gravado em src/dramamuse/invasor.py:4 (funcao bar); artefato legado sem gravador autorizado (artifacts.DONOS)",
+            "alinhamento.json gravado em src/dramamuse/invasor.py:4 (funcao bar); use alinhamento.gravar_alinhamento (artifacts.DONOS)",
         ),
         (
             "src/dramamuse",
@@ -804,6 +809,11 @@ def test_lint_pega_o_codigo_real_anterior_a_cada_bug(
             'def bar(out, staging):\n    open(f"{out}/{staging}.custo-runware.json", "w")\n',
             "*.custo-runware.json gravado em src/dramamuse/invasor.py:2 (funcao bar); "
             "use pipeline.rodar_tema ou recuperacao.adotar_orfao (artifacts.DONOS)",
+        ),
+        (
+            "src/dramamuse",
+            'import builtins\ndef bar():\n    builtins.open("out/ep/manifesto.json", "w").write("{}")\n',
+            "manifesto.json gravado em src/dramamuse/invasor.py:3 (funcao bar); use manifesto._gravar (artifacts.DONOS)",
         ),
         (
             "scripts",
