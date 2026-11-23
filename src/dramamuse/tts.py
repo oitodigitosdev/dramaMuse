@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from . import tts_gemini
+from . import alinhamento, subs, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
 from .utils import redigir, validar_audio
@@ -653,14 +653,22 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
         dest = destino_de(i, fala)
         sents, dur = sintetizar_um(i, fala, dest)
         for s in sents:
-            sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
-                              "origem_tempos": s.get("origem_tempos", "unknown"),
-                              "palavras": [
-                                  {"word": p["word"],
-                                   "start_ms": p["start_ms"] + int(t_acum * 1000),
-                                   "end_ms": p["end_ms"] + int(t_acum * 1000)}
-                                  for p in s["palavras"]]})
-            marcas.extend(sentencas[-1]["palavras"])
+            entrada = {
+                "inicio": s["inicio"] + t_acum,
+                "fim": s["fim"] + t_acum,
+                "origem_tempos": s.get("origem_tempos", "unknown"),
+                "cena": int(s.get("cena", i)),
+                "arquivo_audio": s.get("arquivo_audio") or os.path.basename(dest),
+                "palavras": [
+                    {"word": p["word"],
+                     "start_ms": p["start_ms"] + int(t_acum * 1000),
+                     "end_ms": p["end_ms"] + int(t_acum * 1000)}
+                    for p in s["palavras"]],
+            }
+            if "fracao_casamento" in s:
+                entrada["fracao_casamento"] = s["fracao_casamento"]
+            sentencas.append(entrada)
+            marcas.extend(entrada["palavras"])
         partes.append(dest)
         durs.append(dur)
         t_acum += dur
@@ -750,16 +758,53 @@ def narrar_cena(c: Cena, destino_mp3: str, max_tentativas: int = 3) -> list[dict
     return [p for s in sentencas for p in s["palavras"]]
 
 
-def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
-                 primeira: bool = True, *,
-                 contabilidade: dict | None = None) -> list[dict]:
-    """Sintetiza uma cena no Gemini, corta as bordas, comprime as pausas
-    internas e so entao alinha as palavras pelas ilhas de fala medidas no audio
-    final. `voz` (OIT-67) e a voz Gemini do personagem; sem ela a chamada
-    continua identica a de antes. `primeira` liga o corte da borda inicial: so
-    a fala que abre o episodio perde o silencio da frente; as outras mantem no
-    maximo `PAUSA_ENTRE_CENAS_MAX_S` de respiro (OIT-69). `contabilidade`
-    recebe o total de pausas cortadas."""
+def _alinhar_whisper_ligado() -> bool:
+    valor = (os.environ.get("DRAMAMUSE_ALINHAR_WHISPER") or "1").strip().lower()
+    return valor not in ("0", "false", "nao", "no", "off")
+
+
+def validar_marcas_subs(fala: str, marcas: list[dict], dur_s: float) -> bool:
+    """Rede de seguranca: garante que as marcas geram SRT/ASS sem ValueError."""
+    if len(marcas) != len(fala.split()):
+        return False
+    try:
+        subs.validar_sentencas([{"inicio": 0.0, "fim": max(0.0, dur_s), "palavras": marcas}])
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def _resolver_marcas_cena(fala: str, caminho_audio: str, dur_s: float,
+                          marcas_whisper: list[dict] | None) -> tuple[list[dict], str]:
+    if marcas_whisper is not None:
+        if validar_marcas_subs(fala, marcas_whisper, dur_s):
+            return marcas_whisper, alinhamento.ORIGEM_WHISPER
+        print(
+            f"Aviso: marcas whisper de {os.path.basename(caminho_audio)} invalidas "
+            "para ASS; usando alinhamento estimado",
+            flush=True,
+        )
+    return (
+        distribuir_palavras_acustico(fala, 0, int(round(dur_s * 1000)),
+                                     caminho_audio=caminho_audio),
+        alinhamento.ORIGEM_ESTIMADO,
+    )
+
+
+def _marcas_cena_gemini(fala: str, caminho_audio: str) -> tuple[list[dict], str]:
+    dur = duracao_audio(caminho_audio)
+    marcas_whisper = (
+        alinhamento.alinhar_palavras(fala, caminho_audio)
+        if _alinhar_whisper_ligado()
+        else None
+    )
+    return _resolver_marcas_cena(fala, caminho_audio, dur, marcas_whisper)
+
+
+def _gemini_preparar_audio(c: Cena, destino_mp3: str, voz: str | None = None,
+                           primeira: bool = True, *,
+                           contabilidade: dict | None = None) -> str:
+    """Sintetiza uma cena no Gemini e aplica todos os cortes no audio final."""
     fala = str(_campo(c, "fala", "") or "")
     estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
     if voz:
@@ -770,13 +815,22 @@ def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
         destino_mp3, inicio=primeira,
         respiro_max_s=None if primeira else PAUSA_ENTRE_CENAS_MAX_S)
     removidos = comprimir_pausas(destino_mp3)
-    dur = duracao_s(destino_mp3)
-    marcas = distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
-                                          caminho_audio=destino_mp3)
+    if primeira:
+        cortar_silencio_inicial(destino_mp3)  # 1a fala no frame 0 (<= 0,3 s)
     if contabilidade is not None and removidos:
         contabilidade["pausas_cortadas_s"] = (
             float(contabilidade.get("pausas_cortadas_s", 0.0))
             + sum(fim - ini for ini, fim in removidos))
+    return fala
+
+
+def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
+                 primeira: bool = True, *,
+                 contabilidade: dict | None = None) -> list[dict]:
+    """Sintetiza uma cena no Gemini, aplica os cortes finais e alinha as palavras."""
+    fala = _gemini_preparar_audio(c, destino_mp3, voz=voz, primeira=primeira,
+                                  contabilidade=contabilidade)
+    marcas, _ = _marcas_cena_gemini(fala, destino_mp3)
     return marcas
 
 
@@ -790,15 +844,16 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
     Devolve tambem o total de pausas internas cortadas."""
     retries = 0
     conta: dict = {"pausas_cortadas_s": 0.0}
+    preparadas: list[tuple[int, str, str, float]] = []
 
-    def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
-        nonlocal retries
+    for i, fala in enumerate(falas, 1):
+        dest = os.path.join(pasta, f"fala-{i:02d}.wav")
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
         voz_cena = voz_de_personagem(vozes[i - 1]) if vozes and i - 1 < len(vozes) else None
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
         try:
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1,
-                                  contabilidade=conta)
+            _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
+                                   contabilidade=conta)
         except OrcamentoEsgotado:
             raise
         except Exception as e:
@@ -808,19 +863,73 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
             print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1,
-                                  contabilidade=conta)
-        if i == 1:
-            cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
-        dur = duracao_audio(dest)
-        return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
-                 "origem_tempos": "estimated_acoustic_distribution"}], dur
+            _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
+                                   contabilidade=conta)
+        preparadas.append((i, fala, dest, duracao_audio(dest)))
+
+    if _alinhar_whisper_ligado() and preparadas:
+        alinhados = alinhamento.alinhar_varias(
+            [(fala, dest) for _, fala, dest, _ in preparadas]
+        )
+        fracoes = alinhamento.ultimas_fracoes(alinhados)
+    else:
+        alinhados = [None] * len(preparadas)
+        fracoes = [None] * len(preparadas)
+
+    por_cena: dict[int, tuple[list[dict], float]] = {}
+    for (i, fala, dest, dur), marcas_w, fracao in zip(
+        preparadas, alinhados, fracoes, strict=True
+    ):
+        marcas_cena, origem = _resolver_marcas_cena(fala, dest, dur, marcas_w)
+        sent = {
+            "inicio": 0.0,
+            "fim": dur,
+            "palavras": marcas_cena,
+            "origem_tempos": origem,
+            "cena": i,
+            "arquivo_audio": os.path.basename(dest),
+            "fracao_casamento": fracao,
+        }
+        por_cena[i] = ([sent], dur)
 
     partes, marcas, sentencas, durs = _coletar(
         falas, pasta,
-        lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.wav"), _um)
+        lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.wav"),
+        lambda i, _f, _d: por_cena[i],
+    )
     return (_concatenar(partes, pasta), marcas, sentencas, durs,
             round(float(conta["pausas_cortadas_s"]), 3))
+
+
+def resumo_alinhamento_cenas(falas: list[str], sentencas: list[dict],
+                             extensao_padrao: str = "wav") -> list[dict]:
+    por_cena: dict[int, list[dict]] = {}
+    for s in sentencas:
+        if isinstance(s, dict) and isinstance(s.get("cena"), int):
+            por_cena.setdefault(int(s["cena"]), []).append(s)
+    resumo: list[dict] = []
+    for i in range(1, len(falas) + 1):
+        grupo = por_cena.get(i, [])
+        if not grupo and i - 1 < len(sentencas) and isinstance(sentencas[i - 1], dict):
+            grupo = [sentencas[i - 1]]
+        origens = [str(s.get("origem_tempos") or "unknown") for s in grupo]
+        unicas = list(dict.fromkeys(origens))
+        origem = unicas[0] if len(unicas) == 1 else ("+".join(unicas) if unicas else "unknown")
+        arquivo = next(
+            (s.get("arquivo_audio") for s in grupo if isinstance(s.get("arquivo_audio"), str)),
+            f"fala-{i:02d}.{extensao_padrao}",
+        )
+        fracao = next(
+            (s.get("fracao_casamento") for s in grupo if "fracao_casamento" in s),
+            None,
+        )
+        resumo.append({
+            "cena": i,
+            "arquivo_audio": arquivo,
+            "origem_tempos": origem,
+            "fracao_casamento": fracao,
+        })
+    return resumo
 
 
 def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,

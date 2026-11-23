@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from . import abertura
+from . import alinhamento
 from . import custo
 from . import elenco
 from . import imagens as imagens_mod
@@ -223,6 +224,37 @@ def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
                 and identificador == _id_da_referencia(salvo))
 
 
+def roteiro_salvo_na_retomada(tema: str, out_dir: str,
+                              referencia_id: str | None = None) -> dict | None:
+    """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
+    slug = slugify(tema)
+    destino = os.path.join(out_dir, slug)
+    if _episodio_pronto(destino):
+        return None
+    from . import recuperacao as rec
+    pasta = rec.pasta_retomada(out_dir, slug)
+    if not pasta:
+        return None
+    roteiro_path = os.path.join(pasta, "roteiro.json")
+    if not os.path.isfile(roteiro_path):
+        return None
+    try:
+        with open(roteiro_path, encoding="utf-8") as arquivo:
+            salvo = json.load(arquivo)
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(salvo, dict) or not eh_modelado(salvo)
+            or not isinstance(salvo.get("cenas"), list) or not salvo["cenas"]):
+        return None
+    if referencia_id is not None:
+        alvo = {"modo": "modelado", "referencia": {"id": referencia_id}}
+        if not _mesma_referencia_modelada(alvo, salvo):
+            return None
+    elif not _id_da_referencia(salvo):
+        return None
+    return salvo
+
+
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
                                  *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
@@ -326,11 +358,17 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
         ritmo = tts.ritmo_para(base, ct)
         audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
         info = resto[0] if resto else info
+    ext_padrao = "wav" if info.get("provedor_tts") == "gemini" else "mp3"
+    alinhamento_cenas = (
+        info.get("alinhamento_cenas")
+        or tts.resumo_alinhamento_cenas(falas, sentencas, ext_padrao)
+    )
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
             "ritmo": ritmo, "duracao_base": base,
             "provedor_tts": info.get("provedor_tts"),
             "sinteses_tts": info.get("sinteses_tts", 0),
-            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0)}
+            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0),
+            "alinhamento_cenas": alinhamento_cenas}
 
 
 def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
@@ -934,6 +972,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             problemas += abertura.checar_gancho_forte(dados)
+            gancho = dados.get("gancho_tela")
+            texto_gancho = (str(gancho.get("texto") or "").strip()
+                            if isinstance(gancho, dict)
+                            else str(gancho or "").strip())
+            if texto_gancho:
+                from . import modelado as modelado_mod
+                erro_capa = modelado_mod.problema_capa_frase_inteira(texto_gancho)
+                if erro_capa:
+                    problemas.append(f"gancho_tela: {erro_capa}")
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
             if not avulso:
                 problemas += seriado.checar_coesao(dados, anterior)
@@ -946,6 +993,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             marcar(dados, tema)
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
+        if avulso and roteiro_avulso is None and isinstance(dados.get("gancho_tela"), dict):
+            from . import modelado as modelado_mod
+            dados["gancho_tela"]["politica_capa"] = modelado_mod.POLITICA_CAPA
         modelado = eh_modelado(dados)
         if not dry_run:
             if modelado:
@@ -1294,6 +1344,28 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     rec.executar(pasta, "legendas", _legendas)
     srt = os.path.join(pasta, "legendas.srt")
     ass = os.path.join(pasta, "legendas.ass")
+    cenas_alinhamento = narracao.get("alinhamento_cenas")
+    if not isinstance(cenas_alinhamento, list) or len(cenas_alinhamento) != len(roteiro["cenas"]):
+        cenas_alinhamento = []
+        for idx in range(1, len(roteiro["cenas"]) + 1):
+            wav_nome = f"fala-{idx:02d}.wav"
+            mp3_nome = f"fala-{idx:02d}.mp3"
+            if os.path.isfile(os.path.join(pasta, wav_nome)):
+                arq_nome: str | None = wav_nome
+            elif os.path.isfile(os.path.join(pasta, mp3_nome)):
+                arq_nome = mp3_nome
+            else:
+                arq_nome = None
+            origem = "unknown"
+            if idx - 1 < len(sentencas) and isinstance(sentencas[idx - 1], dict):
+                origem = str(sentencas[idx - 1].get("origem_tempos") or "unknown")
+            cenas_alinhamento.append({
+                "cena": idx,
+                "arquivo_audio": arq_nome,
+                "origem_tempos": origem,
+                "fracao_casamento": None,
+            })
+    alinhamento.gravar_alinhamento(pasta, cenas_alinhamento)
 
     def _render():
         if ct.tomadas:
