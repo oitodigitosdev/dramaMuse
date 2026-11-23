@@ -972,6 +972,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             problemas += abertura.checar_gancho_forte(dados)
+            gancho = dados.get("gancho_tela")
+            texto_gancho = (str(gancho.get("texto") or "").strip()
+                            if isinstance(gancho, dict)
+                            else str(gancho or "").strip())
+            if texto_gancho:
+                from . import modelado as modelado_mod
+                erro_capa = modelado_mod.problema_capa_frase_inteira(texto_gancho)
+                if erro_capa:
+                    problemas.append(f"gancho_tela: {erro_capa}")
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
             if not avulso:
                 problemas += seriado.checar_coesao(dados, anterior)
@@ -984,6 +993,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             marcar(dados, tema)
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
+        if avulso and roteiro_avulso is None and isinstance(dados.get("gancho_tela"), dict):
+            from . import modelado as modelado_mod
+            dados["gancho_tela"]["politica_capa"] = modelado_mod.POLITICA_CAPA
         modelado = eh_modelado(dados)
         if not dry_run:
             if modelado:

@@ -648,6 +648,39 @@ def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checage
                     "abertura com fala e sem moldura")
 
 
+def _politica_capa_ativa(roteiro: dict) -> bool:
+    gancho = roteiro.get("gancho_tela") if isinstance(roteiro, dict) else None
+    if not isinstance(gancho, dict):
+        return False
+    versao = gancho.get("politica_capa")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
+def _checar_capa_frase_inteira(roteiro: dict) -> Checagem:
+    """EN avulso/modelado: texto da capa nao pode terminar em palavra funcional.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`gancho_tela.politica_capa`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
+    from . import modelado
+    esperado = "capa com frase inteira, sem terminar em palavra funcional"
+    gancho = roteiro.get("gancho_tela")
+    texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
+             else str(gancho or "")).strip()
+    texto = texto or str(roteiro.get("titulo") or "").strip()
+    problema = modelado.problema_capa_frase_inteira(texto)
+    if not _politica_capa_ativa(roteiro):
+        detalhe = problema or f"capa ok: {texto!r}"
+        return Checagem(
+            "capa_frase_inteira", True,
+            f"aviso (roteiro anterior a politica_capa): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    if problema is not None:
+        return Checagem("capa_frase_inteira", False, problema, esperado)
+    return Checagem("capa_frase_inteira", True, f"capa ok: {texto!r}", esperado)
+
+
 def _checar_fala_sem_chamada(roteiro: dict) -> Checagem:
     """A fala e a historia do viral; pedir comment, follow ou part 2 fica fora."""
     esperado = "fala so com a historia, sem chamada do criador"
@@ -727,6 +760,8 @@ def _medir(pasta: str) -> dict:
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):
         checagens.append(_checar_abertura(roteiro, exigir_gancho_tela=True))
+    if contrato.tomadas and (roteiro.get("avulso") is True or eh_modelado(roteiro)):
+        checagens.append(_checar_capa_frase_inteira(roteiro))
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))

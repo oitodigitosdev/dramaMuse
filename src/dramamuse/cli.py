@@ -243,7 +243,8 @@ def _modelar(args) -> None:
                     descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
             trocas = salvas["trocas"]
             roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
-                                              titulo=salvas.get("titulo"))
+                                              titulo=salvas.get("titulo"),
+                                              capa=salvas.get("capa"))
             roteiro = modelado.reescrever_imagens(
                 roteiro, dry_run=args.dry_run, referencia=ref)
         try:
