@@ -64,7 +64,7 @@ flock -n /tmp/dramamuse.lock sh -eu -c '
 ' sh /caminho/da/release/anterior /projetos/dramaMuse-prod
 ```
 
-Essa troca restaura código e venv juntos. Não altera dados externos, cron, serviços ou configuração. Releases já instaladas também dependem de configuração existente. Não apague a pasta anterior como parte do rollback.
+Essa troca restaura código e venv juntos, e os wrappers linkados em `/root/hermes-work/` acompanham a troca do link `/projetos/dramaMuse-prod`. Voltar a uma release antiga que não contenha esses arquivos em `scripts/` deixa os links dos wrappers quebrados (confira antes da troca). Não altera dados externos, cron, serviços ou configuração. Releases já instaladas também dependem de configuração existente. Não apague a pasta anterior como parte do rollback.
 
 ## Configurar fixtures
 
@@ -73,6 +73,7 @@ Essa troca restaura código e venv juntos. Não altera dados externos, cron, ser
 | `DRAMAMUSE_PROD` | `/projetos/dramaMuse-prod` | Caminho absoluto ativo |
 | `DRAMAMUSE_REPO` | URL GitHub do repo | Remoto com branch `main` |
 | `DRAMAMUSE_DEPLOY_LOCK` | `/tmp/dramamuse.lock` | Arquivo de lock próprio em fixtures |
+| `DRAMAMUSE_WRAPPERS` | `/root/hermes-work/dramamuse-job-en.sh:/root/hermes-work/dramamuse-job-2030-en.sh:/root/hermes-work/dramamuse-coleta.sh` | Lista de wrappers vivos separada por `:`; exige link para `$DRAMAMUSE_PROD/scripts/<nome>` (ausente ignora; vazio `""` desliga, usado nas fixtures) |
 | `DRAMAMUSE_UV` | `uv` | Executável para instalação congelada |
 | `DRAMAMUSE_INSTALLER` | não definido | Executável recebe a pasta candidata como primeiro argumento |
 | `DRAMAMUSE_HEALTHCHECK` | não definido | Executável recebe a pasta candidata como primeiro argumento |
@@ -91,7 +92,8 @@ próximo horário livre (08:30 ou 21:00 BRT). A coleta diária fica em
 `scripts/dramamuse-coleta.sh` (cron `40 7 * * *` UTC = 04:40 BRT). As linhas
 documentadas estão em `scripts/cron-dramamuse.txt`; o arquivo não instala nada.
 
-Os caminhos vivos `/root/hermes-work/dramamuse-job-en.sh` e
+Os caminhos vivos `/root/hermes-work/dramamuse-job-en.sh`,
+`/root/hermes-work/dramamuse-job-2030-en.sh` e
 `/root/hermes-work/dramamuse-coleta.sh` são links simbólicos para
 `/projetos/dramaMuse-prod/scripts/<nome>` (desde 21/11/2026; antes eram cópias e
 ficavam atrás do código a cada deploy). Assim o deploy troca a release e o

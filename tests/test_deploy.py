@@ -205,6 +205,107 @@ def test_wrapper_ligado_a_outro_alvo_e_recusado(deployment, tmp_path):
     assert not (prod.parent / 'active.releases').exists()
 
 
+def test_lista_wrappers_com_segundo_como_copia_recusa_antes_de_criar_release(deployment, tmp_path):
+    prod, _source, old, _target, env = deployment
+    wrappers = tmp_path / 'wrappers'
+    wrappers.mkdir()
+    primeiro = wrappers / 'dramamuse-job-en.sh'
+    primeiro.symlink_to(str(prod / 'scripts' / 'dramamuse-job-en.sh'))
+    segundo = wrappers / 'dramamuse-job-2030-en.sh'
+    segundo.write_text('#!/bin/sh\n# copia congelada\n')
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=f'{primeiro}:{segundo}'))
+    assert result.returncode != 0
+    assert 'nao e link' in result.stderr
+    assert f'ln -sfn "{prod}/scripts/dramamuse-job-2030-en.sh" "{segundo}"' in result.stderr
+    assert not prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert not (prod.parent / 'active.releases').exists()
+    assert segundo.read_text() == '#!/bin/sh\n# copia congelada\n'
+
+
+def test_lista_wrappers_com_tres_links_certos_conclui_o_deploy(deployment, tmp_path):
+    prod, _source, _old, target, env = deployment
+    wrappers = tmp_path / 'wrappers'
+    wrappers.mkdir()
+    caminhos = []
+    for nome in ('dramamuse-job-en.sh', 'dramamuse-job-2030-en.sh', 'dramamuse-coleta.sh'):
+        wrapper = wrappers / nome
+        wrapper.symlink_to(str(prod / 'scripts' / nome))
+        caminhos.append(str(wrapper))
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=':'.join(caminhos)))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+    assert '/root/hermes-work/dramamuse-job-2030-en.sh' in SCRIPT.read_text(encoding='utf-8')
+
+
+def test_wrapper_ligado_a_release_resolvida_e_recusado(deployment, tmp_path):
+    prod, source, _old, _target, env = deployment
+    (source / 'scripts').mkdir()
+    (source / 'scripts' / 'dramamuse-job-en.sh').write_text('#!/bin/sh\nexit 0\n')
+    git(source, 'add', 'scripts')
+    git(source, 'commit', '-m', 'add script')
+    target = git(source, 'rev-parse', 'HEAD')
+    assert run(env).returncode == 0
+    resolved_release = prod.resolve()
+    assert resolved_release.parent.name == 'active.releases'
+    assert resolved_release.name.startswith('release-')
+    (source / 'version').write_text('third\n')
+    git(source, 'commit', '-am', 'third')
+    wrapper = tmp_path / 'dramamuse-job-en.sh'
+    wrapper.symlink_to(resolved_release / 'scripts' / 'dramamuse-job-en.sh')
+    assert os.path.realpath(wrapper) == os.path.realpath(prod / 'scripts' / 'dramamuse-job-en.sh')
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode != 0
+    assert 'nao e link' in result.stderr
+    assert f'ln -sfn "{prod}/scripts/dramamuse-job-en.sh" "{wrapper}"' in result.stderr
+    assert prod.resolve() == resolved_release
+    assert git(prod, 'rev-parse', 'HEAD') == target
+    assert list((prod.parent / 'active.releases').glob('release-*')) == [resolved_release]
+
+
+def test_wrapper_symlink_quebrado_para_alvo_errado_e_recusado(deployment, tmp_path):
+    prod, _source, old, _target, env = deployment
+    wrapper = tmp_path / 'dramamuse-job-en.sh'
+    wrapper.symlink_to(tmp_path / 'inexistente' / 'outro.sh')
+    assert wrapper.is_symlink() and not wrapper.exists()
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode != 0
+    assert 'nao e link' in result.stderr
+    assert f'ln -sfn "{prod}/scripts/dramamuse-job-en.sh" "{wrapper}"' in result.stderr
+    assert not prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert not (prod.parent / 'active.releases').exists()
+
+
+def test_wrapper_com_espaco_como_copia_e_recusado(deployment, tmp_path):
+    prod, _source, old, _target, env = deployment
+    wrappers = tmp_path / 'wrappers com espaco'
+    wrappers.mkdir()
+    wrapper = wrappers / 'dramamuse job.sh'
+    wrapper.write_text('#!/bin/sh\n# copia congelada\n')
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode != 0
+    assert 'nao e link' in result.stderr
+    assert f'ln -sfn "{prod}/scripts/dramamuse job.sh" "{wrapper}"' in result.stderr
+    assert not prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == old
+    assert not (prod.parent / 'active.releases').exists()
+
+
+def test_wrapper_com_espaco_como_link_certo_conclui_o_deploy(deployment, tmp_path):
+    prod, _source, _old, target, env = deployment
+    wrappers = tmp_path / 'wrappers com espaco'
+    wrappers.mkdir()
+    wrapper = wrappers / 'dramamuse job.sh'
+    wrapper.symlink_to(str(prod / 'scripts' / 'dramamuse job.sh'))
+    result = run(dict(env, DRAMAMUSE_WRAPPERS=str(wrapper)))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+    assert os.readlink(wrapper) == f'{prod}/scripts/dramamuse job.sh'
+
+
 @pytest.mark.parametrize("existing_release", [False, True])
 @pytest.mark.parametrize("boundary", ["before", "after"])
 def test_term_at_link_replacement_retains_usable_active_release(deployment, tmp_path, existing_release, boundary):
