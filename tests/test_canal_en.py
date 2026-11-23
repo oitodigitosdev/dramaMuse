@@ -591,11 +591,55 @@ def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(
     roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
     assert roteiro["gancho_tela"] == {
         "texto": "NEVER TAKE A TAPE",
-        "imagem_frame0": "boiuna rising in fog over the river road, take one, scene 0"}
+        "imagem_frame0": "boiuna rising in fog over the river road, take one, scene 0",
+        "politica_capa": 1}
     ass = open(os.path.join(res["pasta"], "legendas.ass"), encoding="utf-8").read()
     assert "Gancho" not in ass
     assert "Dialogue: 1,0:00:00.00," not in ass
     assert os.path.isfile(os.path.join(res["pasta"], "capa.jpg"))
+
+
+def test_prompt_avulso_pede_gancho_tela_completo_sem_funcional():
+    from dramamuse import llm_prompt
+    from dramamuse.contrato import EN_FOLCLORE
+
+    prompt = llm_prompt._prompt_avulso("avulso-2026-11-23", EN_FOLCLORE)
+    assert "complete, self-contained phrase or clause" in prompt
+    assert "up to six words" in prompt
+    assert "never ending on a function word" in prompt
+
+
+def test_avulso_gancho_cortado_reescreve_antes_do_jev_e_tts(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
+    ruim = _roteiro_en_json(titulo="The Ferry", gancho_tela="THE CURSE OF")
+    bom = _roteiro_en_json(titulo="The Ferry", gancho_tela="NEVER LET IT IN")
+    eventos = _gastos_abertura(monkeypatch, [ruim, bom], trilha=trilha_com_credito)
+
+    res = pipeline.rodar_tema("the ferry", str(tmp_path / "out"))
+
+    assert len(eventos["llm"]) == 2
+    pedido = eventos["llm"][1][-1]["content"]
+    assert "gancho_tela" in pedido and "'of'" in pedido
+    assert eventos["ordem"][:4] == ["llm", "llm", "jev", "tts"]
+    assert len(eventos["jev"]) == 1
+    roteiro = json.load(open(os.path.join(res["pasta"], "roteiro.json"), encoding="utf-8"))
+    assert roteiro["gancho_tela"]["texto"] == "NEVER LET IT IN"
+    assert roteiro["gancho_tela"]["politica_capa"] == 1
+
+
+def test_avulso_gancho_cortado_3x_para_antes_de_jev_tts_e_imagem(
+        monkeypatch, tmp_path, temporada_en, trilha_com_credito):
+    from dramamuse import recuperacao as rec
+
+    ruim = _roteiro_en_json(titulo="The Ferry", gancho_tela="DID YOU KNOW THAT IN THE")
+    eventos = _gastos_abertura(monkeypatch, [ruim, ruim, ruim], trilha=trilha_com_credito)
+
+    with pytest.raises(rec.Permanente, match="apos 2 correcoes") as exc:
+        pipeline.rodar_tema("the ferry", str(tmp_path / "out"))
+
+    assert "'the'" in str(exc.value)
+    assert len(eventos["llm"]) == 3
+    assert (eventos["jev"], eventos["tts"], eventos["img"]) == ([], [], [])
 
 
 def test_normalizar_gancho_tela_string_usa_a_1a_imagem_da_cena_1():

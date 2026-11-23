@@ -9,7 +9,7 @@ roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
 
 O job versionado roda em dois turnos (`manha`/`noite`): gera, verifica e agenda o
 avulso do turno no próximo horário livre; `DRAMAMUSE_AUTO_AGENDAR=0` volta a só
-gerar e verificar. Merge/deploy não instala wrapper vivo nem cron. Estado
+gerar e verificar. Merge não instala nada; o deploy troca a release e, com ela, o wrapper vivo (link para `scripts/` da release). Cron não muda. Estado
 implantado e próximos passos continuam exclusivamente no segundo cérebro.
 Consulte `docs/fluxo-editorial.md`.
 
@@ -57,8 +57,9 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   canal EN é `scripts/dramamuse-job-en.sh <turno>` (`manha` às 05:30 BRT, `noite` às
   18:00 BRT); `scripts/dramamuse-job-2030-en.sh` é o alias do turno `noite`, e a coleta
   diária é `scripts/dramamuse-coleta.sh`. `scripts/cron-dramamuse.txt` documenta as
-  linhas de cron. A cópia viva e a instalação exigem autorização separada e não
-  acompanham merge.
+  linhas de cron. Os wrappers vivos em `/root/hermes-work/` são links simbólicos para
+  `/projetos/dramaMuse-prod/scripts/` e acompanham o deploy; merge não instala nada, e
+  deploy, cron ou troca dos links exigem autorização separada.
 - Qualidade: `dramamuse --verificar` (skill `verificar-episodio`); validação sem gasto:
   skill `validar-sem-gastar`; mudança com PR: skill `fazer-pr-dramamuse`.
 - Lane local no desktop: `docs/LANE_LOCAL.md` e `dramamuse-lane`. É outro estado, no PC.
@@ -107,7 +108,7 @@ como não medidos, sem substituir as checagens de ASS/SRT, áudio e integridade.
 
 Pesquisa de títulos e juízes visuais de imagens/capas saem do caminho diário.
 As ferramentas de análise separada permanecem. A retirada vale para o pipeline e
-para o wrapper versionado. Ela não instala alterações no wrapper vivo nem em produção.
+para o wrapper versionado. Ela só chega à produção pelo deploy.
 
 O pedido pede o callback depois da primeira frase. A medida de `checar_coesao` continua
 na primeira cena inteira, para o corpus já escrito não reprovar. Roteiro aprovado
