@@ -699,6 +699,18 @@ def _promover(staging: str, destino: str, pronto: str) -> str:
     return anterior
 
 
+def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
+                                 staging: str, *, pronto: bool) -> dict | None:
+    """Decide de onde carregar o checkpoint ao abrir um staging (destino ou órfão)."""
+    if pronto:
+        return None
+    from . import recuperacao as rec
+    estado = rec.retomar(destino, staging)
+    if estado is None:
+        estado = rec.adotar_orfao(out_dir, slug, staging)
+    return estado
+
+
 def _trazer_do_pronto(destino: str, staging: str) -> None:
     """Copia para o staging o que o `--reaproveitar` reusa do episodio pronto."""
     for nome in ("roteiro.json", "manifesto.json"):
@@ -749,9 +761,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
-        estado_anterior = rec.retomar(destino, staging) if not pronto else None
-        if estado_anterior is None and not pronto:
-            estado_anterior = rec.adotar_orfao(out_dir, slug, staging)
+        estado_anterior = _carregar_checkpoint_staging(
+            out_dir, slug, destino, staging, pronto=bool(pronto))
     custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}

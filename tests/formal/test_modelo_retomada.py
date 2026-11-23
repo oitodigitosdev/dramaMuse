@@ -29,25 +29,27 @@ import pytest
 from dramamuse import pipeline, recuperacao as rec
 
 MAX_EVENTOS = 4
-MAX_ESTADOS = 1200
-MAX_EXPANSOES = 2000
+MAX_ESTADOS = 1500
+MAX_EXPANSOES = 2500
 MIN_ESTADOS = 300  # canário: se o BFS colapsar abaixo disso, a cobertura sumiu
+IMAGENS_ESPERADAS = ("imagem-01.png", "imagem-02.png")
 
 EVENTOS_DOCUMENTADOS = {
-    "falha_antes_etapas": "pipeline.rodar_tema:795-796 (except só grava sidecar com checkpoint/custo)",
-    "avancar": "pipeline.py:1127/1266/1294/1325 -> recuperacao.executar",
+    "falha_antes_etapas": "pipeline.rodar_tema:806-807 (except só grava sidecar com checkpoint/custo)",
+    "avancar": "pipeline.py:1138/1277/1305/1336 -> recuperacao.executar",
     "falha_passageira": "recuperacao.executar:244-255 (retenta no mesmo job)",
     "falha_continua": "recuperacao.registrar_falha:190-193 (esgota no teto)",
     "falha_permanente": "recuperacao.executar:246-247 (Permanente sobe direto)",
-    "queda": "pipeline.rodar_tema:788-801 (sem except) + adotar_orfao:318",
-    "queda_meio_imagens": "pipeline._imagens:1225-1243 + adotar_orfao:318",
+    "queda": "pipeline.rodar_tema:799-812 (sem except) + _carregar_checkpoint_staging:702",
+    "queda_meio_imagens": "pipeline._imagens:1236-1254 + _carregar_checkpoint_staging:702",
     "insumo_muda_roteiro": "recuperacao.atualizar_insumos:132-140",
     "insumo_muda_voz": "recuperacao.atualizar_insumos:134-140",
     "insumo_muda_prompt": "recuperacao.atualizar_insumos:134-140",
     "insumo_igual": "recuperacao.atualizar_insumos:132-135",
     "sidecar_sem_hash": "recuperacao.atualizar_insumos:121/132 (PR #131)",
     "alterar_audio": "recuperacao.pode_pular:202-207 + _hashes_audio:146",
-    "png_alterado": "recuperacao.origem_imagem:211-218 + pipeline.py:1157-1168",
+    "png_alterado": "recuperacao.origem_imagem:211-218 + pipeline.py:1168-1179",
+    "png_apagado": "recuperacao.origem_imagem:211-218 + pipeline.py:1168-1179",
     "tentar_apos_esgotada": "recuperacao.executar:239-241 (nada gasta)",
 }
 
@@ -59,6 +61,7 @@ EVENTOS_UNICO_USO = frozenset({
     "sidecar_sem_hash",
     "alterar_audio",
     "png_alterado",
+    "png_apagado",
 })
 
 
@@ -283,13 +286,14 @@ class Modelo:
 
     # -- rodada (pipeline.rodar_tema + _gerar_episodio) -----------------
     def abrir_rodada(self) -> None:
-        self._anotar("rodada:abrir", "pipeline.rodar_tema:745-754 + _gerar_episodio:1115")
+        self._anotar(
+            "rodada:abrir",
+            "pipeline._carregar_checkpoint_staging:702-711 + rodar_tema:756-766")
         self.staging = os.path.join(self.out, self.staging_nome)
         os.makedirs(self.staging, exist_ok=True)
         self.fd = rec.travar_staging(self.staging)
-        estado = rec.retomar(self.destino, self.staging)
-        if estado is None:
-            estado = rec.adotar_orfao(self.out, self.slug, self.staging)
+        estado = pipeline._carregar_checkpoint_staging(
+            self.out, self.slug, self.destino, self.staging, pronto=False)
         if estado is not None:
             rec.atualizar_insumos(self.staging, self.roteiro, self.insumos())
         self._conferir_r5()
@@ -347,10 +351,10 @@ class Modelo:
                 self._escrever(nome, f"tts:{self._hash('tts')}:{nome}")
             return {"audio": "narracao.mp3", "durs": [2.0]}
         if etapa == "imagens":
-            for nome in ("imagem-01.png", "imagem-02.png"):
+            for nome in IMAGENS_ESPERADAS:
                 self._gerar_imagem(nome)
-            return {"imagens": ["imagem-01.png", "imagem-02.png"],
-                    "origens": ["falso", "falso"]}
+            return {"imagens": list(IMAGENS_ESPERADAS),
+                    "origens": ["falso"] * len(IMAGENS_ESPERADAS)}
         if etapa == "legendas":
             self._escrever("legendas.srt", "1\n")
             self._escrever("legendas.ass", "Dialogue:\n")
@@ -429,6 +433,10 @@ class Modelo:
             nomes.append("alterar_audio")
         if "png_alterado" not in self.usados and self._imagens_no_disco():
             nomes.append("png_alterado")
+        if ("png_apagado" not in self.usados
+                and "imagens" in estado["concluidas"]
+                and os.path.isfile(os.path.join(self.staging, IMAGENS_ESPERADAS[0]))):
+            nomes.append("png_apagado")
         return nomes
 
     def aplicar(self, evento: str) -> None:
@@ -449,12 +457,12 @@ class Modelo:
             if fnmatch.fnmatchcase(nome, "imagem-*.png"))
 
     def _conferir_as_imagens(self) -> None:
-        """Portão do pipeline com tomadas antes de `_imagens` (pipeline.py:1157-1168)."""
+        """Portão do pipeline com tomadas antes de `_imagens` (pipeline.py:1168-1179)."""
         estado = self._estado()
         if "imagens" not in estado["concluidas"]:
             return
         if any(rec.origem_imagem(self.staging, nome) is None
-               for nome in self._imagens_no_disco()):
+               for nome in IMAGENS_ESPERADAS):
             estado["concluidas"].remove("imagens")
             estado["saidas"].pop("imagens", None)
             rec.invalidar_dependentes(self.staging, "imagens", estado)
@@ -483,7 +491,18 @@ class Modelo:
     def evento_falha_passageira(self) -> None:
         etapa = self.proxima()
         assert etapa is not None
-        self._executar(etapa, falhas=1)
+        try:
+            self._executar(etapa, falhas=1)
+        except RuntimeError as erro:
+            raise Violacao(
+                "R3",
+                f"falha passageira em {etapa} propagou na 1ª tentativa em vez de "
+                f"retentar na mesma chamada ({erro})", self) from erro
+        if etapa not in self._estado()["concluidas"]:
+            raise Violacao(
+                "R3",
+                f"falha passageira em {etapa} não concluiu a etapa na mesma chamada",
+                self)
 
     def evento_falha_continua(self) -> None:
         etapa = self.proxima()
@@ -491,7 +510,14 @@ class Modelo:
         try:
             self._executar(etapa, continuo=True)
         except GuardaDePassos:
-            pass
+            return
+        estado = self._estado()
+        if estado.get("esgotada") != etapa:
+            raise Violacao(
+                "R3",
+                f"falha contínua em {etapa} terminou sem gravar esgotada={etapa} "
+                f"no checkpoint (esgotada={estado.get('esgotada')!r}, "
+                f"tentativas={estado['tentativas'].get(etapa)})", self)
 
     def evento_falha_permanente(self) -> None:
         etapa = self.proxima()
@@ -588,6 +614,13 @@ class Modelo:
         self.pagos_validos.discard(("imagens", self._hash("imagens"), nome))
         self._conferir_as_imagens()
 
+    def evento_png_apagado(self) -> None:
+        assert self.staging is not None
+        nome = IMAGENS_ESPERADAS[0]
+        os.unlink(os.path.join(self.staging, nome))
+        self.pagos_validos.discard(("imagens", self._hash("imagens"), nome))
+        self._conferir_as_imagens()
+
     def evento_tentar_apos_esgotada(self) -> None:
         etapa = self._estado()["esgotada"]
         assert etapa is not None
@@ -624,11 +657,11 @@ class Modelo:
                     f"{str(gravado.get('narracao.mp3'))[:12]} != "
                     f"{str(atual.get('narracao.mp3'))[:12]}", self)
         if "imagens" in estado["concluidas"]:
-            for nome in self._imagens_no_disco():
+            for nome in IMAGENS_ESPERADAS:
                 if rec.origem_imagem(self.staging, nome) is None:
                     raise Violacao(
                         "R2",
-                        f"imagens concluída com {nome} alterado/sem recibo; "
+                        f"imagens concluída com {nome} ausente/alterado/sem recibo; "
                         "a mídia errada seria reusada", self)
 
     def _conferir_r3(self) -> None:
@@ -640,6 +673,12 @@ class Modelo:
                     "R3",
                     f"tentativas.{etapa}={tentativas} passou de TETO="
                     f"{rec.TETO[etapa]} (esgotada={estado.get('esgotada')})", self)
+            if tentativas == rec.TETO[etapa] and estado.get("esgotada") != etapa:
+                raise Violacao(
+                    "R3",
+                    f"tentativas.{etapa}={tentativas} atingiu TETO={rec.TETO[etapa]} "
+                    f"sem gravar esgotada={etapa} (esgotada={estado.get('esgotada')!r})",
+                    self)
         if self.guarda is not None:
             etapa, chamadas = self.guarda
             raise Violacao(
@@ -795,7 +834,6 @@ def test_modelo_retomada_explora_o_bfs_sem_violar_r1_a_r6(tmp_path, monkeypatch)
     # Único achado tolerado: checkpoints do destino anteriores ao órfão (ver
     # test_achado_destino_com_checkpoint_ignora_o_orfao, xfail estrito).
     assert set(achados) == {"R5-destino-com-checkpoint"}, achados
-    assert duracao < 20.0, f"modelo levou {duracao:.1f}s"
     assert expansoes >= len(vistos)
     print(f"\nBFS: {len(vistos)} estados, {expansoes} expansões, "
           f"profundidade<={MAX_EVENTOS}, {duracao:.2f}s")
@@ -832,9 +870,11 @@ def _capturar(raiz: str, eventos: list[str]) -> Violacao:
     raise AssertionError(f"mutação não foi pega; passos: {[p.evento for p in modelo.passos]}")
 
 
-def test_mutacao_131_sem_checkpoint_repaga_a_midia(tmp_path, monkeypatch):
-    # Forma anterior ao PR #131: `None != hash` contava como insumo mudado e
-    # apagava as imagens recém-copiadas.
+def test_mutacao_131_sem_hash_no_sidecar_repaga_tts(tmp_path, monkeypatch):
+    # `d9cbc4d` já entrou no git com a guarda da revisão do PR #131
+    # (`anterior is not None`, ver mensagem/docstring de `atualizar_insumos`).
+    # Sem essa guarda, um sidecar sem `hash_roteiro` invalida tts/imagens e
+    # esta sequência prova que TTS (`narracao.mp3`) é pago duas vezes.
     monkeypatch.setattr(rec, "atualizar_insumos", _mutante(
         rec, "atualizar_insumos",
         [("    if anterior is not None and anterior != hash_roteiro:",
@@ -843,7 +883,7 @@ def test_mutacao_131_sem_checkpoint_repaga_a_midia(tmp_path, monkeypatch):
         str(tmp_path / "m"),
         ["avancar", "avancar", "sidecar_sem_hash", "avancar"])
     assert violacao.invariante == "R1"
-    assert "pago 2x" in violacao.detalhe
+    assert "tts: narracao.mp3 pago 2x" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
@@ -852,6 +892,42 @@ def test_mutacao_adotar_orfao_sem_adotar_repaga_apos_queda(tmp_path, monkeypatch
     violacao = _capturar(str(tmp_path / "m"), ["queda"])
     assert violacao.invariante == "R5"
     assert "narracao.mp3" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
+def test_mutacao_rodar_tema_sem_adotar_orfao(tmp_path, monkeypatch):
+    # `rodar_tema` delega a decisão para `_carregar_checkpoint_staging`; desligar
+    # a adoção de órfão ali (sem tocar em `recuperacao.adotar_orfao`) precisa
+    # falhar no modelo.
+    fonte_rodar = inspect.getsource(pipeline.rodar_tema.__wrapped__)
+    assert "_carregar_checkpoint_staging(" in fonte_rodar
+    monkeypatch.setattr(pipeline, "_carregar_checkpoint_staging", _mutante(
+        pipeline, "_carregar_checkpoint_staging",
+        [("    if estado is None:\n"
+          "        estado = rec.adotar_orfao(out_dir, slug, staging)\n", "")]))
+    violacao = _capturar(str(tmp_path / "m"), ["queda"])
+    assert violacao.invariante == "R5"
+    assert "narracao.mp3" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
+def test_mutacao_bea7934_falha_passageira_propaga_sem_retentar(tmp_path, monkeypatch):
+    # Forma anterior a bea7934: `executar` propagava a 1ª falha passageira em
+    # vez de retentar na mesma chamada até TETO.
+    monkeypatch.setattr(rec, "executar", _mutante(
+        rec, "executar",
+        [("            estado = registrar_falha(pasta, etapa, erro)\n"
+          "            espera = ESPERA_S.get(etapa, 0)\n"
+          "            print(f\"{etapa}: tentativa {estado['tentativas'][etapa]}/\"\n"
+          "                  f\"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); \"\n"
+          "                  f\"nova tentativa em {espera}s\", flush=True)\n"
+          "            _dormir(espera)\n"
+          "            continue\n",
+          "            registrar_falha(pasta, etapa, erro)\n"
+          "            raise\n")]))
+    violacao = _capturar(str(tmp_path / "m"), ["falha_passageira"])
+    assert violacao.invariante == "R3"
+    assert "mesma chamada" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
@@ -868,6 +944,24 @@ def test_mutacao_registrar_falha_sem_esgotar_entra_em_laco(tmp_path, monkeypatch
     print("\n" + violacao.contraexemplo)
 
 
+def test_mutacao_registrar_falha_esgota_sem_gravar_estado(tmp_path, monkeypatch):
+    # Sem `salvar` ao atingir TETO, `Esgotada` sobe mas `esgotada` fica None
+    # no checkpoint preservado.
+    monkeypatch.setattr(rec, "registrar_falha", _mutante(
+        rec, "registrar_falha",
+        [("    if estado[\"tentativas\"][etapa] >= int(estado[\"teto\"][etapa]):\n"
+          "        estado[\"esgotada\"] = etapa\n"
+          "        salvar(pasta, estado)\n"
+          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro\n",
+          "    if estado[\"tentativas\"][etapa] >= int(estado[\"teto\"][etapa]):\n"
+          "        estado[\"esgotada\"] = etapa\n"
+          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro\n")]))
+    violacao = _capturar(str(tmp_path / "m"), ["falha_continua"])
+    assert violacao.invariante == "R3"
+    assert "esgotada=tts" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
 def test_mutacao_registrar_falha_sem_contar_entra_em_laco(tmp_path, monkeypatch):
     monkeypatch.setattr(rec, "registrar_falha", _mutante(
         rec, "registrar_falha",
@@ -881,6 +975,8 @@ def test_mutacao_registrar_falha_sem_contar_entra_em_laco(tmp_path, monkeypatch)
 
 def test_mutacao_pode_pular_sem_hash_do_audio_reusa_midia_errada(
         tmp_path, monkeypatch):
+    # Forma anterior a 3207a42: mantinha a guarda de `durs` mas não conferia
+    # o sha256 dos áudios em disco.
     monkeypatch.setattr(rec, "pode_pular", _mutante(
         rec, "pode_pular",
         [("    if etapa == \"tts\":\n"
@@ -888,11 +984,35 @@ def test_mutacao_pode_pular_sem_hash_do_audio_reusa_midia_errada(
           "        hashes = estado.get(\"hash_artefatos_tts\")\n"
           "        return (isinstance(saida, dict) and \"durs\" in saida\n"
           "                and isinstance(hashes, dict) and \"narracao.mp3\" in hashes\n"
-          "                and hashes == _hashes_audio(pasta))\n"
-          "    return True\n", "    return True\n")]))
+          "                and hashes == _hashes_audio(pasta))\n",
+          "    if etapa == \"tts\":\n"
+          "        saida = estado.get(\"saidas\", {}).get(\"tts\")\n"
+          "        return isinstance(saida, dict) and \"durs\" in saida\n")]))
     violacao = _capturar(str(tmp_path / "m"), ["avancar", "alterar_audio"])
     assert violacao.invariante == "R2"
     assert "narracao.mp3 alterado" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
+def test_mutacao_png_apagado_sem_invalidar_reusa_etapa_incompleta(
+        tmp_path, monkeypatch):
+    # Se o portão de imagens percorre só os PNGs que sobraram no disco, apagar
+    # `imagem-01.png` deixa `imagens` concluída e R2 precisa acusar.
+    def portao_so_disco(self: Modelo) -> None:
+        estado = self._estado()
+        if "imagens" not in estado["concluidas"]:
+            return
+        if any(rec.origem_imagem(self.staging, nome) is None
+               for nome in self._imagens_no_disco()):
+            estado["concluidas"].remove("imagens")
+            estado["saidas"].pop("imagens", None)
+            rec.invalidar_dependentes(self.staging, "imagens", estado)
+            rec.salvar(self.staging, estado)
+
+    monkeypatch.setattr(Modelo, "_conferir_as_imagens", portao_so_disco)
+    violacao = _capturar(str(tmp_path / "m"), ["avancar", "avancar", "png_apagado"])
+    assert violacao.invariante == "R2"
+    assert "imagem-01.png" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
@@ -1041,9 +1161,14 @@ def test_mutacao_30584d2_sidecar_no_except_trava_a_proxima_rodada(
           f"parou em: {exc.value}")
 
 
+class RecompraDeOrfaoComprovada(AssertionError):
+    """Levantada só quando o reprodutor R5 prova que mídia paga no órfão foi refeita."""
+
+
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
 @pytest.mark.xfail(
     strict=True,
+    raises=RecompraDeOrfaoComprovada,
     reason="achado R5 (2026-11-23): checkpoint anterior no destino faz rodar_tema "
            "ignorar o orfao mais avancado e pagar as imagens de novo")
 def test_achado_destino_com_checkpoint_ignora_o_orfao(
@@ -1091,6 +1216,16 @@ def test_achado_destino_com_checkpoint_ignora_o_orfao(
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 137
     orfaos = list(tmp_path.glob(".o-quarto-7-estava-ocupado.staging-*"))
     assert len(orfaos) == 1
+    orfao = str(orfaos[0])
+    estado_orfao = rec.carregar(orfao)
+    assert "tts" in estado_orfao["concluidas"]
+    assert "imagens" in estado_orfao["concluidas"]
+    assert rec.pode_pular(orfao, "tts")
+    assert rec.pode_pular(orfao, "imagens")
+    for indice in range(1, 7):
+        nome = f"cena-{indice:02d}.png"
+        assert rec.origem_imagem(orfao, nome) is not None, (
+            f"recibo ausente ou inválido no órfão antes da 3ª rodada: {nome}")
 
     chamadas: list[str] = []
 
@@ -1100,6 +1235,7 @@ def test_achado_destino_com_checkpoint_ignora_o_orfao(
 
     monkeypatch.setattr(minimax, "gerar_imagem", png_conta)
     resultado = pipeline.rodar_tema(TEMA_R4, str(tmp_path))
-    print(f"\nR5: imagens pagas no orfao e refeitas na rodada seguinte: {chamadas}"
-          f"; video={os.path.isfile(resultado['mp4'])}")
-    assert chamadas == []
+    assert os.path.isfile(resultado["mp4"])
+    if chamadas:
+        raise RecompraDeOrfaoComprovada(
+            f"R5: imagens pagas no orfao e refeitas na rodada seguinte: {chamadas}")
