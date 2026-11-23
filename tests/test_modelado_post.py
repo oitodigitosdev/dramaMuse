@@ -86,11 +86,11 @@ def test_charro_negro_publica_titulo_descricao_e_hashtags_proprios(tmp_path, mon
     meta = roteiro["metadados"]
 
     assert roteiro["titulo"] == "The Rider Who Pays in Gold"
-    assert meta["titulo_post"] == "The Rider Who Pays in Gold | The Night Road Tapes"
+    assert meta["titulo_post"] == "The Rider Who Pays in Gold | Legends in Ink"
     assert meta["descricao"].startswith("El Charro Negro rides the road at night.")
     assert "new narrated version" not in meta["descricao"].casefold()
     assert meta["folklore_note"] == meta["descricao"]
-    assert meta["hashtags"] == ["#TheNightRoadTapes", "#FolkloreHorror",
+    assert meta["hashtags"] == ["#LegendsInInk", "#FolkloreHorror",
                                 "#ScaryStories", "#CharroNegro"]
     assert not HASHTAGS_DO_VIRAL & {tag.casefold() for tag in meta["hashtags"]}
     assert roteiro["referencia"]["descricao"] == DESCRICAO_CHARRO
@@ -102,7 +102,7 @@ def test_charro_negro_publica_titulo_descricao_e_hashtags_proprios(tmp_path, mon
     episodio.mkdir()
     pipeline.escrever_post(str(episodio), meta, 60.0)
     post = (episodio / "post.md").read_text(encoding="utf-8")
-    assert post.startswith("# The Rider Who Pays in Gold | The Night Road Tapes\n")
+    assert post.startswith("# The Rider Who Pays in Gold | Legends in Ink\n")
     assert "new narrated version" not in post.casefold()
     assert "#fyp" not in post
 
@@ -116,10 +116,10 @@ def test_lenda_de_myanmar_nao_herda_o_titulo_nem_as_hashtags_do_viral(tmp_path, 
     meta = roteiro["metadados"]
 
     assert roteiro["titulo"] == "The Bride Under the River"
-    assert meta["titulo_post"] == "The Bride Under the River | The Night Road Tapes"
+    assert meta["titulo_post"] == "The Bride Under the River | Legends in Ink"
     assert meta["descricao"].startswith("A bride drowned in the river")
     assert "mayanmar" not in meta["descricao"].casefold()
-    assert meta["hashtags"] == ["#TheNightRoadTapes", "#FolkloreHorror",
+    assert meta["hashtags"] == ["#LegendsInInk", "#FolkloreHorror",
                                 "#ScaryStories"]
     assert not HASHTAGS_DO_VIRAL & {tag.casefold() for tag in meta["hashtags"]}
 
@@ -136,7 +136,7 @@ def test_trocas_json_antigo_sem_titulo_usa_a_primeira_frase_da_cena(tmp_path):
 
     assert roteiro["titulo"] == FALLBACK_CHARRO
     assert roteiro["metadados"]["titulo_post"] == (
-        f"{FALLBACK_CHARRO} | The Night Road Tapes")
+        f"{FALLBACK_CHARRO} | Legends in Ink")
 
 
 @pytest.mark.parametrize("titulo", [
@@ -153,7 +153,7 @@ def test_titulo_invalido_do_llm_cai_no_fallback(tmp_path, monkeypatch, titulo):
     assert roteiro["titulo"] == FALLBACK_CHARRO
     assert len(roteiro["titulo"]) <= 60
     assert roteiro["metadados"]["titulo_post"].endswith(
-        " | The Night Road Tapes")
+        " | Legends in Ink")
 
 
 def test_trocas_json_com_titulo_e_reusado_na_retomada(tmp_path):
@@ -171,7 +171,7 @@ def test_trocas_json_com_titulo_e_reusado_na_retomada(tmp_path):
     assert salvas["titulo"] == "The Rider Who Pays in Gold"
     assert roteiro["titulo"] == "The Rider Who Pays in Gold"
     assert roteiro["metadados"]["titulo_post"] == (
-        "The Rider Who Pays in Gold | The Night Road Tapes")
+        "The Rider Who Pays in Gold | Legends in Ink")
 
 
 def test_fallback_corta_a_primeira_frase_no_limite_de_palavra(tmp_path):
@@ -215,5 +215,5 @@ def test_post_proprio_do_roteiro_gerado_aprova_e_reprova_a_copia(tmp_path, monke
     assert verificar._checar_post_proprio(roteiro).ok
     copiado = json.loads(json.dumps(roteiro))
     copiado["metadados"]["titulo_post"] = (
-        'El Charro Negro "New narrated version" | The Night Road Tapes')
+        'El Charro Negro "New narrated version" | Legends in Ink')
     assert not verificar._checar_post_proprio(copiado).ok

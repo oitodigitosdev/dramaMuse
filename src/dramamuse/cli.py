@@ -289,8 +289,9 @@ def _calibrar_juizes(args) -> None:
 
 def main() -> None:
     carregar_dotenv()
+    from . import capa
     ap = argparse.ArgumentParser(
-        description="Gera o proximo capitulo da serie The Night Road Tapes "
+        description=f"Gera vídeos avulsos de terror folclórico do canal {capa.SERIE_PADRAO} "
                     "(perfil via DRAMAMUSE_PERFIL; na geracao o padrao e en_folclore)")
     ap.add_argument("--temas", default="temas.txt",
                     help="legado: a geracao diaria ignora a fila e usa a temporada")

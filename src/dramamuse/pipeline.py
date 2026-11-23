@@ -611,7 +611,7 @@ def _capa_do_frame0(pasta: str, roteiro: dict, prep=None) -> str:
     gancho = roteiro.get("gancho_tela")
     texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
              else str(gancho or "")).strip()
-    texto = texto or str(roteiro.get("titulo") or "THE NIGHT ROAD TAPES")
+    texto = texto or str(roteiro.get("titulo") or capa.SERIE_PADRAO.upper())
     # A 1a imagem da cena 1 mostra a ameaca (regra de abertura); o frame 0 a usa
     # de fundo para o gancho em tela nao abrir sobre um quadro sem o episodio.
     primeira = os.path.join(pasta, "imagem-01.png")

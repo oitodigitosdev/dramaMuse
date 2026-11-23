@@ -382,7 +382,7 @@ def _roteiro_longo():
               [0.0, 0.3, 0.65], personagens="a 9-year-old boy"),
     ]
     return _modelado(cenas, metadados={
-        "titulo_post": "The Ticking Door | The Night Road Tapes",
+        "titulo_post": "The Ticking Door | Legends in Ink",
         "descricao": "A door that ticks.",
         "hashtags": ["#horror"], "comentario_fixado": "Would you open it?"})
 

@@ -13,6 +13,8 @@ def test_prompt_padrao_e_independente_e_xilogravura():
     assert estilo_xilogravura.ESTILO in pedido
     assert 'abre_do_anterior' not in pedido
     assert 'S01ENN' not in pedido
+    assert '"<Title> | Legends in Ink"' in pedido
+    assert 'The Night Road Tapes' not in pedido
     assert 'standalone' in pedido.lower()
 
 

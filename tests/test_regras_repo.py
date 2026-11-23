@@ -22,21 +22,38 @@ def test_credito_da_biblioteca_no_formato_validado(sidecar):
                     "'Licensed under Creative Commons: By Attribution 4.0 License'.")
 
 
-NOME_ANTIGO = re.compile(r"brazilian\s+night", re.I)
+NOME_ANTIGO = re.compile(r"brazilian\s+night|night\s*road\s*tapes", re.I)
+NOME_ANTIGO_SCRIPTS = re.compile(r"brazilian\s+night", re.I)
+FERRAMENTAS_HISTORICAS_S01 = frozenset({
+    "src/dramamuse/seriado.py",
+    "src/dramamuse/fabrica.py",
+    "src/dramamuse/fabrica_roteiros.py",
+    "src/dramamuse/juizes_llm.py",
+    "src/dramamuse/temporada.py",
+    "src/dramamuse/busca_titulos.py",
+})
 
 
 def test_codigo_nao_usa_nome_antigo_do_canal():
-    # E12 foi ao ar como "The Brazilian Night"; o prompt manteve o nome ate o PR #82.
+    # S01 usou "The Brazilian Night" (E12) e "The Night Road Tapes" (S01); ferramentas
+    # historicas da serie seguem como registro e ficam na lista nomeada acima.
     achados = []
-    arquivos = glob.glob(os.path.join(RAIZ, "src", "**", "*.py"), recursive=True)
-    arquivos += glob.glob(os.path.join(RAIZ, "scripts", "*"))
-    for caminho in arquivos:
+    for caminho in glob.glob(os.path.join(RAIZ, "src", "**", "*.py"), recursive=True):
+        if not os.path.isfile(caminho):
+            continue
+        rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
+        if rel in FERRAMENTAS_HISTORICAS_S01:
+            continue
+        with open(caminho, encoding="utf-8", errors="ignore") as f:
+            if NOME_ANTIGO.search(f.read()):
+                achados.append(rel)
+    for caminho in glob.glob(os.path.join(RAIZ, "scripts", "*")):
         if os.path.isfile(caminho):
             with open(caminho, encoding="utf-8", errors="ignore") as f:
-                if NOME_ANTIGO.search(f.read()):
-                    achados.append(os.path.relpath(caminho, RAIZ))
+                if NOME_ANTIGO_SCRIPTS.search(f.read()):
+                    achados.append(os.path.relpath(caminho, RAIZ).replace(os.sep, "/"))
     assert not achados, (f"nome antigo do canal em {achados}: use capa.SERIE_PADRAO "
-                         "('The Night Road Tapes')")
+                         "('Legends in Ink')")
 
 
 ESCRITA_MANIFESTO = re.compile(r"open\(.*manifest.*[\"']w[\"']")
