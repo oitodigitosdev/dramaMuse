@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from . import tts_gemini
+from . import alinhamento, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
 from .utils import redigir, validar_audio
@@ -750,16 +750,28 @@ def narrar_cena(c: Cena, destino_mp3: str, max_tentativas: int = 3) -> list[dict
     return [p for s in sentencas for p in s["palavras"]]
 
 
-def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
-                 primeira: bool = True, *,
-                 contabilidade: dict | None = None) -> list[dict]:
-    """Sintetiza uma cena no Gemini, corta as bordas, comprime as pausas
-    internas e so entao alinha as palavras pelas ilhas de fala medidas no audio
-    final. `voz` (OIT-67) e a voz Gemini do personagem; sem ela a chamada
-    continua identica a de antes. `primeira` liga o corte da borda inicial: so
-    a fala que abre o episodio perde o silencio da frente; as outras mantem no
-    maximo `PAUSA_ENTRE_CENAS_MAX_S` de respiro (OIT-69). `contabilidade`
-    recebe o total de pausas cortadas."""
+def _alinhar_whisper_ligado() -> bool:
+    valor = (os.environ.get("DRAMAMUSE_ALINHAR_WHISPER") or "1").strip().lower()
+    return valor not in ("0", "false", "nao", "no", "off")
+
+
+def _marcas_cena_gemini(fala: str, caminho_audio: str) -> tuple[list[dict], str]:
+    if _alinhar_whisper_ligado():
+        marcas = alinhamento.alinhar_palavras(fala, caminho_audio)
+        if marcas is not None:
+            return marcas, "whisper_word_alignment"
+    dur = duracao_s(caminho_audio)
+    return (
+        distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
+                                     caminho_audio=caminho_audio),
+        "estimated_acoustic_distribution",
+    )
+
+
+def _gemini_preparar_audio(c: Cena, destino_mp3: str, voz: str | None = None,
+                           primeira: bool = True, *,
+                           contabilidade: dict | None = None) -> str:
+    """Sintetiza uma cena no Gemini e aplica todos os cortes no audio final."""
     fala = str(_campo(c, "fala", "") or "")
     estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
     if voz:
@@ -770,13 +782,22 @@ def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
         destino_mp3, inicio=primeira,
         respiro_max_s=None if primeira else PAUSA_ENTRE_CENAS_MAX_S)
     removidos = comprimir_pausas(destino_mp3)
-    dur = duracao_s(destino_mp3)
-    marcas = distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
-                                          caminho_audio=destino_mp3)
+    if primeira:
+        cortar_silencio_inicial(destino_mp3)  # 1a fala no frame 0 (<= 0,3 s)
     if contabilidade is not None and removidos:
         contabilidade["pausas_cortadas_s"] = (
             float(contabilidade.get("pausas_cortadas_s", 0.0))
             + sum(fim - ini for ini, fim in removidos))
+    return fala
+
+
+def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
+                 primeira: bool = True, *,
+                 contabilidade: dict | None = None) -> list[dict]:
+    """Sintetiza uma cena no Gemini, aplica os cortes finais e alinha as palavras."""
+    fala = _gemini_preparar_audio(c, destino_mp3, voz=voz, primeira=primeira,
+                                  contabilidade=contabilidade)
+    marcas, _ = _marcas_cena_gemini(fala, destino_mp3)
     return marcas
 
 
@@ -797,8 +818,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         voz_cena = voz_de_personagem(vozes[i - 1]) if vozes and i - 1 < len(vozes) else None
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
         try:
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1,
-                                  contabilidade=conta)
+            _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
+                                   contabilidade=conta)
         except OrcamentoEsgotado:
             raise
         except Exception as e:
@@ -808,13 +829,12 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
             print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1,
-                                  contabilidade=conta)
-        if i == 1:
-            cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
+            _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
+                                   contabilidade=conta)
+        marcas, origem = _marcas_cena_gemini(fala, dest)
         dur = duracao_audio(dest)
         return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
-                 "origem_tempos": "estimated_acoustic_distribution"}], dur
+                 "origem_tempos": origem}], dur
 
     partes, marcas, sentencas, durs = _coletar(
         falas, pasta,

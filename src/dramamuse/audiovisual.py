@@ -225,11 +225,38 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
             obrigatoria=politica.movimento_obrigatorio))
     narracao = roteiro.get("narracao")
     sentencas = narracao.get("sentencas") or [] if isinstance(narracao, dict) else []
-    origens = sorted({str(s.get("origem_tempos", "unknown")) for s in sentencas})
+    if not isinstance(sentencas, list):
+        sentencas = []
+    origens = sorted({
+        str(s.get("origem_tempos", "unknown")) if isinstance(s, dict) else "unknown"
+        for s in sentencas
+    })
     detalhes["origens_tempos"] = origens or ["unknown"]
-    detalhes["alinhamento"] = "timings do provedor ou estimativas nao medem alinhamento no MP4"
+    todas_whisper = bool(sentencas) and all(
+        isinstance(s, dict) and s.get("origem_tempos") == "whisper_word_alignment"
+        for s in sentencas
+    )
+    if todas_whisper:
+        detalhes["alinhamento"] = "tempos medidos por whisper_word_alignment"
+        checagens.append(Checagem(
+            "alinhamento_audio_legenda",
+            True,
+            f"origem_tempos: whisper_word_alignment ({len(sentencas)} sentencas)",
+            "whisper_word_alignment em todas as sentencas",
+            estado="PASS",
+            obrigatoria=politica.alinhamento_obrigatorio,
+        ))
+    else:
+        detalhes["alinhamento"] = "timings do provedor ou estimativas nao medem alinhamento no MP4"
+        checagens.append(Checagem(
+            "alinhamento_audio_legenda",
+            False,
+            "nenhum avaliador medido e calibrado disponivel",
+            "evidencia automatica vinculada ao MP4 e politica",
+            estado="NOT_MEASURED",
+            obrigatoria=politica.alinhamento_obrigatorio,
+        ))
     for nome, obrigatoria in (
-            ("alinhamento_audio_legenda", politica.alinhamento_obrigatorio),
             ("relacao_imagem_fala", politica.semantica_obrigatoria),
             ("revisao_audiovisual_integral", politica.revisao_integral_obrigatoria)):
         checagens.append(Checagem(nome, False, "nenhum avaliador medido e calibrado disponivel",
