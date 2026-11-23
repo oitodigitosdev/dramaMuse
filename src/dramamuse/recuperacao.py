@@ -31,7 +31,7 @@ DEPENDENTES = {
 ARTEFATOS = {
     "tts": ("narracao.mp3", "fala-*.mp3", "fala-*.wav"),
     "imagens": ("cena-*.png", "imagem-*.png"),
-    "legendas": ("legendas.srt", "legendas.ass"),
+    "legendas": ("legendas.srt", "legendas.ass", "alinhamento.json"),
     "render": ("short.mp4",),
     "verificar": ("verificacao.json",),
 }
@@ -272,7 +272,7 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
-             "legendas.srt", "legendas.ass", "narracao.mp3", "temporada.json"]
+             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):

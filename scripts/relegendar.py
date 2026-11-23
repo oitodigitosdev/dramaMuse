@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Refaz legendas de um episodio pronto usando alinhar_palavras sem gastar nem re-renderizar."""
+"""Refaz legendas de um episodio pronto usando alinhar_varias sem gastar nem re-renderizar."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -38,21 +39,27 @@ def relegendar_episodio(pasta_episodio: Path, pasta_saida: Path | None = None) -
 
     falas = [str((c.get("fala") if isinstance(c, dict) else "") or "") for c in cenas]
     audios = [_caminho_fala(pasta, i) for i in range(1, len(falas) + 1)]
+    audios_abs = [os.path.abspath(str(audio)) for audio in audios]
+
+    alinhados = alinhamento.alinhar_varias(list(zip(falas, audios_abs, strict=True)))
+    fracoes = alinhamento.ultimas_fracoes(alinhados)
 
     t_acum = 0.0
     marcas: list[dict] = []
     sentencas: list[dict] = []
     durs: list[float] = []
+    cenas_alinhamento: list[dict] = []
 
-    for fala, audio in zip(falas, audios, strict=True):
-        dur = tts.duracao_audio(str(audio))
-        locais = alinhamento.alinhar_palavras(fala, str(audio))
-        if locais is not None:
-            origem = "whisper_word_alignment"
+    for idx, (fala, audio, audio_abs, locais, fracao) in enumerate(
+        zip(falas, audios, audios_abs, alinhados, fracoes, strict=True), 1
+    ):
+        dur = tts.duracao_audio(audio_abs)
+        if locais is not None and tts.validar_marcas_subs(fala, locais, dur):
+            origem = alinhamento.ORIGEM_WHISPER
         else:
-            origem = "estimated_acoustic_distribution"
+            origem = alinhamento.ORIGEM_ESTIMADO
             locais = tts.distribuir_palavras_acustico(
-                fala, 0, int(round(dur * 1000)), caminho_audio=str(audio)
+                fala, 0, int(round(dur * 1000)), caminho_audio=audio_abs
             )
         offset_ms = int(t_acum * 1000)
         globais = [
@@ -69,6 +76,12 @@ def relegendar_episodio(pasta_episodio: Path, pasta_saida: Path | None = None) -
             "origem_tempos": origem,
             "palavras": globais,
         })
+        cenas_alinhamento.append({
+            "cena": idx,
+            "arquivo_audio": audio.name,
+            "origem_tempos": origem,
+            "fracao_casamento": fracao,
+        })
         marcas.extend(globais)
         durs.append(dur)
         t_acum += dur
@@ -77,6 +90,10 @@ def relegendar_episodio(pasta_episodio: Path, pasta_saida: Path | None = None) -
     destino.mkdir(parents=True, exist_ok=True)
     frases = subs.eventos_de_frases(sentencas) if sentencas else subs.agrupar_frases(marcas)
     srt_path = subs.escrever_srt(frases, str(destino / "legendas.srt"))
+    ass_path = subs.escrever_ass(frases, str(destino / "legendas.ass"))
+    alinhamento_path = alinhamento.gravar_alinhamento(
+        destino, cenas_alinhamento, pasta_audios=pasta
+    )
     marcas_path = destino / "marcas.json"
     dados = {
         "pasta": str(pasta),
@@ -91,6 +108,8 @@ def relegendar_episodio(pasta_episodio: Path, pasta_saida: Path | None = None) -
     return {
         "saida": str(destino),
         "srt": srt_path,
+        "ass": ass_path,
+        "alinhamento": alinhamento_path,
         "marcas": str(marcas_path),
         "origens_tempos": dados["origens_tempos"],
     }
@@ -98,7 +117,7 @@ def relegendar_episodio(pasta_episodio: Path, pasta_saida: Path | None = None) -
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Refaz legendas (SRT + marcas.json) de um episodio pronto via Whisper."
+        description="Refaz legendas (SRT + ASS + alinhamento.json + marcas.json) de um episodio pronto via Whisper."
     )
     parser.add_argument("pasta", help="Pasta do episodio pronto (com roteiro.json e fala-NN.wav)")
     parser.add_argument("--saida", default=None, help="Diretorio de saida (padrao: <pasta>/relegendado)")
@@ -107,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         resultado = relegendar_episodio(
             Path(args.pasta), Path(args.saida) if args.saida else None
         )
-    except (OSError, ValueError, json.JSONDecodeError) as erro:
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as erro:
         print(f"Erro ao relegendar: {erro}", file=sys.stderr)
         return 1
     print(json.dumps(resultado, ensure_ascii=False))
