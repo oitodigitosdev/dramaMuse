@@ -1,4 +1,4 @@
-> **Substituido:** o canal se chama **The Night Road Tapes** (`capa.SERIE_PADRAO`). "The Brazilian Night" e historico; nao use.
+> **Substituido:** o canal se chama **Legends in Ink** (`capa.SERIE_PADRAO`). "The Brazilian Night" e "The Night Road Tapes" sao historicos; nao use.
 
 # Identidade EN do canal
 

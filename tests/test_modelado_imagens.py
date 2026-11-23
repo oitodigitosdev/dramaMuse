@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import cli, llm, modelado, pipeline, referencias, temas, verificar
+from dramamuse import capa, cli, llm, modelado, pipeline, referencias, temas, verificar
 
 
 def _criar_referencia(raiz: Path, identificador: str = "viral-1",
@@ -1052,7 +1052,7 @@ def test_verificar_integracao_descricoes_obrigatoria_no_modelado_e_ausente_fora(
                 {"ancora": 0.5, "descricao": "An old photograph on a wooden table"},
             ],
         }],
-        "metadados": {"titulo_post": "Museum Night | The Night Road Tapes"},
+        "metadados": {"titulo_post": f"Museum Night | {capa.SERIE_PADRAO}"},
     }
     pasta_avulso = tmp_path / "ep_avulso"
     pasta_avulso.mkdir()

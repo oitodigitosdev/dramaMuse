@@ -22,8 +22,7 @@ def test_credito_da_biblioteca_no_formato_validado(sidecar):
                     "'Licensed under Creative Commons: By Attribution 4.0 License'.")
 
 
-NOME_ANTIGO = re.compile(r"brazilian\s+night|night\s*road\s*tapes", re.I)
-NOME_ANTIGO_SCRIPTS = re.compile(r"brazilian\s+night", re.I)
+NOME_ANTIGO = re.compile(r"brazilian[\s_-]*night|night[\s_-]*road[\s_-]*tapes", re.I)
 FERRAMENTAS_HISTORICAS_S01 = frozenset({
     "src/dramamuse/seriado.py",
     "src/dramamuse/fabrica.py",
@@ -32,11 +31,36 @@ FERRAMENTAS_HISTORICAS_S01 = frozenset({
     "src/dramamuse/temporada.py",
     "src/dramamuse/busca_titulos.py",
 })
+SCRIPTS_LEGADOS = frozenset({
+    "scripts/job_diario.sh",
+})
+
+
+def test_regex_nome_antigo_cobre_separadores_sem_falso_positivo():
+    for texto in (
+        "The Night Road Tapes",
+        "#TheNightRoadTapes",
+        "night_road_tapes",
+        "night-road-tapes",
+        "The Brazilian Night",
+        "@thebraziliannight",
+        "brazilian_night",
+        "brazilian-night",
+    ):
+        assert NOME_ANTIGO.search(texto), f"esperava casar {texto!r}"
+    for texto in (
+        "Legends in Ink",
+        "night road",
+        "old tapes",
+        "tapes",
+        "brazilian folklore",
+    ):
+        assert not NOME_ANTIGO.search(texto), f"falso positivo em {texto!r}"
 
 
 def test_codigo_nao_usa_nome_antigo_do_canal():
     # S01 usou "The Brazilian Night" (E12) e "The Night Road Tapes" (S01); ferramentas
-    # historicas da serie seguem como registro e ficam na lista nomeada acima.
+    # historicas da serie e o script legado seguem como registro nas listas acima.
     achados = []
     for caminho in glob.glob(os.path.join(RAIZ, "src", "**", "*.py"), recursive=True):
         if not os.path.isfile(caminho):
@@ -48,10 +72,14 @@ def test_codigo_nao_usa_nome_antigo_do_canal():
             if NOME_ANTIGO.search(f.read()):
                 achados.append(rel)
     for caminho in glob.glob(os.path.join(RAIZ, "scripts", "*")):
-        if os.path.isfile(caminho):
-            with open(caminho, encoding="utf-8", errors="ignore") as f:
-                if NOME_ANTIGO_SCRIPTS.search(f.read()):
-                    achados.append(os.path.relpath(caminho, RAIZ).replace(os.sep, "/"))
+        if not os.path.isfile(caminho):
+            continue
+        rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
+        if rel in SCRIPTS_LEGADOS:
+            continue
+        with open(caminho, encoding="utf-8", errors="ignore") as f:
+            if NOME_ANTIGO.search(f.read()):
+                achados.append(rel)
     assert not achados, (f"nome antigo do canal em {achados}: use capa.SERIE_PADRAO "
                          "('Legends in Ink')")
 
