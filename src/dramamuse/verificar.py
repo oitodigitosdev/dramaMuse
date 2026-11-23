@@ -614,8 +614,20 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
         f"post proprio do canal (titulo terminando em {marca!r})")
 
 
+def _politica_imagens_ativa(roteiro: dict) -> bool:
+    if not isinstance(roteiro, dict):
+        return False
+    versao = roteiro.get("politica_imagens")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
 def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
-    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao."""
+    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`politica_imagens`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
     from . import modelado
 
     esperado = "descricoes nao-cartela ilustrativas, sem foto/tela/texto/vazio/repeticao"
@@ -636,9 +648,15 @@ def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
             anterior = descricao
             if problemas:
                 achados.append(f"imagem {numero}: {', '.join(problemas)}")
+    detalhe = "; ".join(achados) or "todas as descricoes validas"
+    if not _politica_imagens_ativa(roteiro):
+        return Checagem(
+            "descricoes_de_imagem", True,
+            f"aviso (roteiro anterior a politica_imagens): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
     return Checagem(
         "descricoes_de_imagem", not achados,
-        "; ".join(achados) or "todas as descricoes validas",
+        detalhe,
         esperado)
 
 
