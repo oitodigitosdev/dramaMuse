@@ -8,6 +8,7 @@ texto da historia mudou.
 """
 from __future__ import annotations
 
+import copy
 import difflib
 import functools
 import hashlib
@@ -18,10 +19,11 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
-from . import llm, referencias
+from . import artifacts, estilo_xilogravura, llm, referencias
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
 RECUSA_JSON = "recusa.json"
+IMAGENS_JSON = "imagens.json"
 SUFIXO_IMAGEM = ", fully clothed, no nudity, no text, no letters"
 # Celular/tela vao no negativePrompt: cita-los no prompt positivo puxa o objeto.
 NEGATIVO_IMAGEM = ("phone, smartphone, cellphone, screen, user interface, app, "
@@ -83,11 +85,17 @@ PALAVRA_DO_NOME = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
 TERMOS_MARCA_CARTELA = re.compile(
     r"\b(?:remastered|edition|threat level|part ?\d+|pt\.? ?\d+|follow (?:me|us|for)"
     r"|subscribe|youtube|tiktok|www)\b|@|#|\.com\b", re.I)
-# "folding screen", "shoji screen" e "screen door" sao cenario, nao celular.
+_PADRAO_SCREEN = (
+    r"(?<!folding[\s-])(?<!shoji[\s-])(?<!paper[\s-])"
+    r"\bscreens?(?![\s-]doors?\b)\b"
+)
+# "folding screen", "shoji screen", "paper screen" e "screen door" (espaco ou hifen) sao cenario, nao celular.
 TERMOS_TELA = re.compile(
-    r"\b(?:(?:cell|smart|mobile |i)?phones?|cellphones?|(?<!folding )(?<!shoji )"
-    r"(?<!paper )screens?(?! doors?)|apps?|notifications?|texting|text messages?"
-    r"|laptops?|tablets?|selfies?)\b", re.I)
+    r"\b(?:(?:cell[\s-]?|smart[\s-]?|mobile[\s-]|i)?phones?|cellphones?"
+    r"|apps?|notifications?|texting|text\s+messages?"
+    r"|laptops?|tablets?|selfies?)\b|" + _PADRAO_SCREEN,
+    re.I,
+)
 HASHTAGS_CANAL = ("#FolkloreHorror", "#ScaryStories")
 TITULO_MAX = 60
 DESCRICAO_MAX = 300
@@ -112,6 +120,102 @@ JANELA_LENDA = 6
 _HASHTAG = re.compile(r"#\w+")
 _JSON = re.compile(r"\{.*\}", re.S)
 _ID_TEMPORADA = re.compile(r"\bs\d{1,2}e\d{1,3}\b", re.I)
+
+MIN_PALAVRAS_ASSUNTO = 3
+MAX_PALAVRAS_RESUMO_FALLBACK = 10
+
+TERMOS_DOCUMENTARIO: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("vintage photo", re.compile(r"\bvintage\s+photos?\b", re.I)),
+    ("photograph", re.compile(r"\bphotograph(?:s|y|ic)?\b", re.I)),
+    ("photo", re.compile(r"\bphotos?\b", re.I)),
+    ("sepia", re.compile(r"\bsepia\b", re.I)),
+    ("museum", re.compile(r"\bmuseums?\b", re.I)),
+    ("display case", re.compile(r"\bdisplay\s+cases?\b", re.I)),
+    ("exhibit", re.compile(r"\bexhibits?\b|\bexhibition\b", re.I)),
+    ("screenshot", re.compile(r"\bscreenshots?\b", re.I)),
+    ("screen", re.compile(_PADRAO_SCREEN, re.I)),
+    ("poster", re.compile(r"(?<!four[\s-])\bposters?\b", re.I)),
+    ("map", re.compile(r"\bmaps?\b", re.I)),
+    ("diagram", re.compile(r"\bdiagrams?\b", re.I)),
+    ("infographic", re.compile(r"\binfographics?\b", re.I)),
+    ("dark background", re.compile(r"\bdark\s+background\b", re.I)),
+    ("black background", re.compile(r"\bblack\s+background\b", re.I)),
+    ("blank", re.compile(
+        r"\bblank\b(?![\s-]+(?:eyes?|eyed|stares?|expressions?|faces?|faced)\b)", re.I)),
+)
+
+TERMOS_ESCRITA: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("chalk writing", re.compile(r"\bchalk\s+writing\b", re.I)),
+    ("book cover title", re.compile(r"\bbook\s+cover\s+title\b", re.I)),
+    ("handwritten", re.compile(r"\bhand-?written\b", re.I)),
+    ("handwriting", re.compile(r"\bhand-?writing\b", re.I)),
+    ("manuscript", re.compile(r"\bmanuscripts?\b", re.I)),
+    ("text", re.compile(r"\btexts?\b", re.I)),
+    ("writing", re.compile(r"\bwriting\b", re.I)),
+    ("written", re.compile(r"\bwritten\b", re.I)),
+    ("letters", re.compile(r"\bletters?\b", re.I)),
+    ("words", re.compile(r"\bwords?\b", re.I)),
+    ("script", re.compile(r"\bscripts?\b", re.I)),
+    ("inscription", re.compile(r"\binscriptions?\b", re.I)),
+    ("signage", re.compile(r"\bsignage\b", re.I)),
+    ("sign", re.compile(r"\bsigns?\b(?!\s+of\s+(?:life|the\s+cross)\b)", re.I)),
+    ("calligraphy", re.compile(r"\bcalligraphy\b", re.I)),
+    ("newspaper", re.compile(r"\bnewspapers?\b", re.I)),
+    ("label", re.compile(r"\blabels?\b", re.I)),
+)
+
+PALAVRAS_ESTILO = frozenset((
+    "woodcut", "linocut", "engraving", "xilogravura", "style", "art",
+    "artwork", "illustration", "illustrated", "print", "drawing", "sketch",
+    "rendered", "render", "palette", "accents", "accent", "contrast",
+    "texture", "textured", "striking", "monochrome", "vertical", "cinematic",
+))
+
+PALAVRAS_FUNCIONAIS = frozenset((
+    "a", "an", "the", "in", "on", "at", "of", "with", "and", "or", "by",
+    "for", "to", "from", "into", "onto", "over", "under", "near", "is",
+    "are", "was", "were", "be", "it", "its", "this", "that", "these",
+    "those", "as",
+))
+
+_FRASES_ESTILO: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?:Style:\s*)?" + re.escape(estilo_xilogravura.ESTILO), re.I),
+    re.compile(
+        r"\b(?:rendered\s+)?in\s+(?:a\s+)?(?:striking\s+)?"
+        r"(?:black[,\s]+off[- ]white[,\s]+(?:and\s+)?red\s+)?"
+        r"(?:woodcut|linocut|engraving)\s+(?:style|art|print|illustration)"
+        r"(?:\s+with\s+red\s+accents?)?\b",
+        re.I,
+    ),
+    re.compile(
+        r"\bblack[,\s]+off[- ]white[,\s]+(?:and\s+)?red"
+        r"(?:\s+(?:woodcut|linocut)(?:\s+(?:style|art|print|illustration))?)?\b",
+        re.I,
+    ),
+    re.compile(r"\bwith\s+red\s+accents?\b", re.I),
+)
+
+PROMPT_REESCREVER_IMAGENS = """You are writing illustration descriptions for a vertical folklore horror short.
+For each numbered image below, write ONE concrete, illustratable visual scene in English (at most 40 words) that directly depicts what the narrator is saying during that moment.
+
+EPISODE CULTURE: {cultura}
+REPLACED CHARACTER NAMES: {trocas}
+
+RULES:
+- Keep character appearance consistent across all images (describe the same character the same way throughout).
+- Keep the original framing (wide, medium, close) whenever it fits the spoken action.
+- Use the storyboard reference only for composition/framing ideas, NEVER when it conflicts with the spoken segment.
+- NEVER request photographs, photos, sepia, vintage photos, museums, display cases, exhibits, screens, screenshots, posters, maps, diagrams, infographics, or empty dark/black/blank backgrounds.
+- NEVER request phones, smartphones, cellphones, mobile phones, laptops, tablets, screens, apps, notifications, texting, text messages, or selfies.
+- NEVER request text, writing, written words, handwritten notes, handwriting, manuscripts, letters, scripts, inscriptions, signs, signage, chalk writing, calligraphy, newspapers, book cover titles, or labels.
+- Consecutive images must NEVER be identical; if an action continues, change the angle, framing, or visual focus.
+- Do NOT include style tags (no "woodcut", no "no text", no cultural suffix) — those are added automatically.
+- Reply with ONLY a valid JSON object in this exact shape:
+{{"imagens": [{{"n": 1, "descricao": "..."}}]}}
+
+IMAGES:
+{itens}
+"""
 
 PROMPT_TROCAS = """You are preparing a folklore short story for a retelling.
 The text below is the transcript of the story. Identify ONLY proper names of people
@@ -828,6 +932,101 @@ def _sem_tela(texto: str) -> str:
     return _normalizar_espacos(limpo).rstrip(",;")
 
 
+_SUFIXO_SEM_VIRGULA = SUFIXO_IMAGEM.lstrip(", ")
+_PADRAO_SUFIXO = re.compile(
+    r"(?:,\s*)?" + re.escape(_SUFIXO_SEM_VIRGULA) + r"\.?",
+    re.I,
+)
+_PADROES_CULTURA = tuple(
+    re.compile(rf"(?:,\s*)?\b{re.escape(adjetivo)}\s+people\s+and\s+setting\b\.?", re.I)
+    for adjetivo in ADJETIVOS_CULTURA.values() if adjetivo
+)
+_VARIACOES_ENQUADRAMENTO = (
+    "wide angle view",
+    "low angle view",
+    "close perspective",
+    "high angle view",
+    "side profile view",
+    "over-the-shoulder view",
+)
+_FALLBACK_CENA = "a shadowy figure in a misty night setting"
+
+
+def _remover_sufixo_e_cultura(descricao: str) -> str:
+    texto = _normalizar_espacos(descricao)
+    texto = _PADRAO_SUFIXO.sub("", texto)
+    for padrao in _PADROES_CULTURA:
+        texto = padrao.sub("", texto)
+    return _normalizar_espacos(texto).strip(" ,;")
+
+
+def _normalizar_para_comparacao(descricao: str) -> str:
+    corpo = _remover_sufixo_e_cultura(descricao)
+    return " ".join(re.findall(r"[a-z0-9]+", _sem_acento(corpo)))
+
+
+def _termos_encontrados(
+    texto: str,
+    padroes: tuple[tuple[str, re.Pattern[str]], ...],
+) -> list[str]:
+    achados: list[str] = []
+    for nome, padrao in padroes:
+        if padrao.search(texto) and not any(nome in existente for existente in achados):
+            achados.append(nome)
+    return achados
+
+
+def _palavras_de_conteudo(corpo: str) -> list[str]:
+    sem_estilo = corpo
+    for padrao in _FRASES_ESTILO:
+        sem_estilo = padrao.sub(" ", sem_estilo)
+    return [
+        palavra
+        for palavra in re.findall(r"[a-z0-9]+", _sem_acento(sem_estilo))
+        if palavra not in PALAVRAS_FUNCIONAIS and palavra not in PALAVRAS_ESTILO
+    ]
+
+
+def problemas_da_descricao(descricao: str, anterior: str | None = None) -> list[str]:
+    """Travas deterministicas da descricao de imagem (sem LLM).
+
+    Verifica:
+    - sem assunto (< 3 palavras de conteudo apos tirar SUFIXO_IMAGEM, cultura e estilo);
+    - termos de documentario / fora da historia / fundo vazio;
+    - termos de celular / tela (`TERMOS_TELA`);
+    - termos que pedem texto/escrita na imagem;
+    - descricao repetida (normalizada) em relacao a imagem anterior.
+    """
+    problemas: list[str] = []
+    corpo = _remover_sufixo_e_cultura(str(descricao or "")).rstrip(".")
+    conteudo = _palavras_de_conteudo(corpo)
+    if len(conteudo) < MIN_PALAVRAS_ASSUNTO:
+        problemas.append(f"sem assunto ({len(conteudo)} palavras de conteudo)")
+    documentario = _termos_encontrados(corpo, TERMOS_DOCUMENTARIO)
+    if documentario:
+        problemas.append(f"pede documentario/fora da historia: {', '.join(documentario)}")
+    tela = list(dict.fromkeys(m.group(0).casefold() for m in TERMOS_TELA.finditer(corpo)))
+    if tela:
+        problemas.append(f"pede celular/tela: {', '.join(tela)}")
+    escrita = _termos_encontrados(corpo, TERMOS_ESCRITA)
+    if escrita:
+        problemas.append(f"pede escrita: {', '.join(escrita)}")
+    if anterior is not None:
+        atual_norm = _normalizar_para_comparacao(str(descricao or ""))
+        anterior_norm = _normalizar_para_comparacao(anterior)
+        if atual_norm and atual_norm == anterior_norm:
+            problemas.append("repetida: descricao igual a imagem anterior")
+    return problemas
+
+
+def _pos_processar_descricao(base: str, cultura: str | None = None) -> str:
+    limpa = _remover_sufixo_e_cultura(base).rstrip(" .,;")
+    contexto = _contexto_cultural(cultura)
+    if limpa:
+        return f"{limpa}{contexto}{SUFIXO_IMAGEM}"
+    return f"{contexto.lstrip(', ')}{SUFIXO_IMAGEM}" if contexto else SUFIXO_IMAGEM.lstrip(", ")
+
+
 def _descricao_da_tomada(tomada: dict, cultura: str | None = None) -> str:
     prompt = _normalizar_espacos(str(tomada.get("prompt_imagem") or ""))
     assunto = _normalizar_espacos(str(tomada.get("assunto") or ""))
@@ -836,10 +1035,7 @@ def _descricao_da_tomada(tomada: dict, cultura: str | None = None) -> str:
         if not prompt:
             assunto = _sem_tela(assunto)
     base = (prompt or assunto).rstrip(".")
-    contexto = _contexto_cultural(cultura)
-    if base:
-        return f"{base}{contexto}{SUFIXO_IMAGEM}"
-    return f"{contexto.lstrip(', ')}{SUFIXO_IMAGEM}" if contexto else SUFIXO_IMAGEM.lstrip(", ")
+    return _pos_processar_descricao(base, cultura)
 
 
 def _descricao_frame0(imagem: dict) -> str:
@@ -849,6 +1045,324 @@ def _descricao_frame0(imagem: dict) -> str:
     if descricao.endswith(SUFIXO_IMAGEM):
         return descricao[:-len(SUFIXO_IMAGEM)].rstrip(" ,")
     return descricao
+
+
+def trechos_das_imagens(roteiro: dict) -> list[dict]:
+    """Para cada imagem do roteiro, extrai o trecho proporcional da fala pela ancora."""
+    itens: list[dict] = []
+    nao_cartela = 0
+    global_idx = 0
+    for cena_idx, cena in enumerate(roteiro.get("cenas") or []):
+        if not isinstance(cena, dict):
+            continue
+        fala = _normalizar_espacos(str(cena.get("fala") or ""))
+        palavras = fala.split()
+        total_palavras = len(palavras)
+        imagens = cena.get("imagens") or []
+        for img_idx, imagem in enumerate(imagens):
+            if not isinstance(imagem, dict):
+                continue
+            global_idx += 1
+            ancora_ini = float(imagem.get("ancora") or 0.0)
+            ancora_fim = (float(imagens[img_idx + 1].get("ancora") or 1.0)
+                          if img_idx + 1 < len(imagens) and isinstance(imagens[img_idx + 1], dict)
+                          else 1.0)
+            ancora_ini = max(0.0, min(1.0, ancora_ini))
+            ancora_fim = max(ancora_ini, min(1.0, ancora_fim))
+            if total_palavras == 0:
+                trecho = ""
+            else:
+                i_ini = min(total_palavras - 1, max(0, int(round(ancora_ini * total_palavras))))
+                i_fim = min(total_palavras, max(i_ini + 1, int(round(ancora_fim * total_palavras))))
+                trecho = " ".join(palavras[i_ini:i_fim])
+            eh_cartela = imagem.get("tipo") == "cartela"
+            if not eh_cartela:
+                nao_cartela += 1
+            itens.append({
+                "cena_idx": cena_idx,
+                "img_idx": img_idx,
+                "global_idx": global_idx,
+                "n": None if eh_cartela else nao_cartela,
+                "cartela": eh_cartela,
+                "fala_cena": fala,
+                "trecho": trecho,
+                "enquadramento": str(imagem.get("enquadramento") or "medium"),
+                "descricao_atual": str(imagem.get("descricao") or ""),
+            })
+    return itens
+
+
+def _limpar_trecho_para_fallback(trecho: str) -> str:
+    limpo = _normalizar_espacos(trecho)
+    limpo = TERMOS_TELA.sub(" ", limpo)
+    for _, padrao in (*TERMOS_DOCUMENTARIO, *TERMOS_ESCRITA):
+        limpo = padrao.sub(" ", limpo)
+    limpo = _normalizar_espacos(limpo).strip(" ,.;:!?\"'()[]-")
+    if not limpo:
+        return ""
+    palavras = limpo.split()[:MAX_PALAVRAS_RESUMO_FALLBACK]
+    return " ".join(palavras).rstrip(" ,.;:!?\"'()[]-")
+
+
+def _descricao_segura(trecho: str, cultura: str | None = None,
+                      enquadramento: str = "medium",
+                      anterior: str | None = None) -> str:
+    """Fallback seguro derivado do trecho da fala quando LLM e original falham."""
+    resumo = _limpar_trecho_para_fallback(trecho)
+    if (resumo
+            and len(_palavras_de_conteudo(resumo)) >= MIN_PALAVRAS_ASSUNTO
+            and not problemas_da_descricao(_pos_processar_descricao(resumo, cultura))):
+        nucleo = resumo
+    else:
+        nucleo = _FALLBACK_CENA
+    candidata = _pos_processar_descricao(f"{nucleo}, dramatic scene", cultura)
+    if not problemas_da_descricao(candidata, anterior=anterior):
+        return candidata
+    variacoes = ((f"{enquadramento} view",) if enquadramento else ()) + _VARIACOES_ENQUADRAMENTO
+    for variacao in variacoes:
+        alt = _pos_processar_descricao(f"{nucleo}, {variacao}, dramatic scene", cultura)
+        if not problemas_da_descricao(alt, anterior=anterior):
+            return alt
+    return candidata
+
+
+def _pasta_referencia_do_roteiro(roteiro: dict,
+                                 referencia: dict | None = None) -> str | None:
+    if isinstance(referencia, dict) and referencia.get("pasta"):
+        return str(referencia["pasta"])
+    ref_roteiro = roteiro.get("referencia")
+    if not isinstance(ref_roteiro, dict):
+        return None
+    bruto = ref_roteiro.get("id")
+    if not isinstance(bruto, str):
+        return None
+    identificador = bruto.strip()
+    if (not identificador or identificador == "." or ".." in identificador
+            or os.path.isabs(identificador)
+            or "/" in identificador or "\\" in identificador
+            or "\x00" in identificador
+            or os.sep in identificador
+            or (os.altsep and os.altsep in identificador)):
+        return None
+    base = os.path.realpath(referencias.pasta_referencias())
+    candidata = os.path.join(base, identificador)
+    if os.path.islink(candidata):
+        return None
+    resolvida = os.path.realpath(candidata)
+    if os.path.dirname(resolvida) != base:
+        return None
+    return resolvida if os.path.isdir(resolvida) else None
+
+
+def _sha256_entrada_imagens(roteiro: dict) -> str:
+    cenas_entrada = []
+    for cena in roteiro.get("cenas") or []:
+        if not isinstance(cena, dict):
+            continue
+        imagens_entrada = [
+            {
+                "tipo": img.get("tipo"),
+                "ancora": img.get("ancora"),
+                "enquadramento": img.get("enquadramento"),
+                "descricao": str(img.get("descricao") or ""),
+            }
+            for img in cena.get("imagens") or []
+            if isinstance(img, dict)
+        ]
+        cenas_entrada.append({
+            "fala": str(cena.get("fala") or ""),
+            "imagens": imagens_entrada,
+        })
+    carga = {
+        "cultura": roteiro.get("cultura"),
+        "trocas_de_nome": list(roteiro.get("trocas_de_nome") or []),
+        "cenas": cenas_entrada,
+    }
+    return hashlib.sha256(json.dumps(
+        carga, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def _formatar_prompt_imagens(roteiro: dict, alvos: list[dict]) -> str:
+    cultura = str(roteiro.get("cultura") or "generica")
+    trocas = [
+        f"{t.get('de')} -> {t.get('para')}"
+        for t in (roteiro.get("trocas_de_nome") or [])
+        if isinstance(t, dict) and t.get("de") and t.get("para")
+    ]
+    trocas_txt = ", ".join(trocas) if trocas else "none"
+    linhas: list[str] = []
+    for item in alvos:
+        ref_storyboard = _remover_sufixo_e_cultura(item["descricao_atual"])
+        bloco = [
+            f"{item['n']}. [scene {item['cena_idx'] + 1} | framing: {item['enquadramento']}]",
+            f"   Spoken segment: {item['trecho'] or item['fala_cena']}",
+        ]
+        if item["fala_cena"] and item["trecho"] != item["fala_cena"]:
+            bloco.append(f"   Full scene speech: {item['fala_cena']}")
+        bloco.append(f"   Storyboard reference: {ref_storyboard}")
+        linhas.append("\n".join(bloco))
+    return PROMPT_REESCREVER_IMAGENS.format(
+        cultura=cultura,
+        trocas=trocas_txt,
+        itens="\n".join(linhas),
+    )
+
+
+def _mapa_imagens_por_n(lista: list) -> dict[int, str]:
+    por_n: dict[int, str] = {}
+    for item in lista:
+        if not isinstance(item, dict):
+            continue
+        bruto_n = item.get("n")
+        if isinstance(bruto_n, bool):
+            continue
+        if isinstance(bruto_n, int):
+            n = bruto_n
+        elif isinstance(bruto_n, float):
+            if not math.isfinite(bruto_n) or not bruto_n.is_integer():
+                continue
+            try:
+                n = int(bruto_n)
+            except (OverflowError, ValueError):
+                continue
+        elif isinstance(bruto_n, str):
+            try:
+                n = int(bruto_n.strip())
+            except (OverflowError, ValueError):
+                continue
+        else:
+            continue
+        bruto_desc = item.get("descricao")
+        if not isinstance(bruto_desc, str):
+            continue
+        desc = _normalizar_espacos(bruto_desc)
+        if desc and n not in por_n:
+            por_n[n] = desc
+    return por_n
+
+
+def _atualizar_frame0(roteiro: dict) -> None:
+    if isinstance(roteiro.get("gancho_tela"), dict):
+        cenas = roteiro.get("cenas") or []
+        if cenas and isinstance(cenas[0], dict) and cenas[0].get("imagens"):
+            roteiro["gancho_tela"]["imagem_frame0"] = _descricao_frame0(
+                cenas[0]["imagens"][0])
+
+
+def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
+                        por_n: dict[int, str]) -> tuple[dict, list[dict], int]:
+    cultura_bruta = roteiro.get("cultura")
+    cultura = str(cultura_bruta) if cultura_bruta else None
+    anterior: str | None = None
+    gravadas: list[dict] = []
+    usadas_do_llm = 0
+    for item in alvos:
+        img = roteiro["cenas"][item["cena_idx"]]["imagens"][item["img_idx"]]
+        original = str(img.get("descricao") or "")
+        bruta = _normalizar_espacos(por_n.get(item["n"], ""))
+        escolhida: str | None = None
+        if _remover_sufixo_e_cultura(bruta):
+            candidata = _pos_processar_descricao(bruta, cultura)
+            if not problemas_da_descricao(candidata, anterior=anterior):
+                escolhida = candidata
+                usadas_do_llm += 1
+        if escolhida is None and not problemas_da_descricao(original, anterior=anterior):
+            escolhida = original
+        if escolhida is None:
+            escolhida = _descricao_segura(
+                item["trecho"],
+                cultura=cultura,
+                enquadramento=item["enquadramento"],
+                anterior=anterior,
+            )
+        img["descricao"] = escolhida
+        anterior = escolhida
+        gravadas.append({"n": item["n"], "descricao": escolhida})
+    _atualizar_frame0(roteiro)
+    return roteiro, gravadas, usadas_do_llm
+
+
+def _ler_cache_imagens(pasta_ref: str | None, entrada_sha: str,
+                       alvos: list[dict]) -> dict[int, str] | None:
+    if not pasta_ref:
+        return None
+    caminho = os.path.join(pasta_ref, IMAGENS_JSON)
+    if not os.path.isfile(caminho):
+        return None
+    try:
+        dados = _ler_json(caminho)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(dados, dict) or dados.get("sha256") != entrada_sha:
+        return None
+    lista = dados.get("imagens")
+    if not isinstance(lista, list):
+        return None
+    por_n = _mapa_imagens_por_n(lista)
+    esperados = {item["n"] for item in alvos}
+    if not esperados.issubset(por_n):
+        return None
+    anterior: str | None = None
+    for item in alvos:
+        desc = por_n[item["n"]]
+        if problemas_da_descricao(desc, anterior=anterior):
+            return None
+        anterior = desc
+    return por_n
+
+
+def reescrever_imagens(roteiro: dict, dry_run: bool = False,
+                       referencia: dict | None = None,
+                       usar_cache: bool = True) -> dict:
+    """Reescreve as descricoes nao-cartela a partir da fala em uma chamada LLM.
+
+    Devolve um roteiro novo sem mutar o recebido. Valida cada imagem pelas
+    travas deterministicas; fallback na original (se valida) ou descricao segura
+    derivada da fala. Usa cache `imagens.json` na pasta da referencia indexado
+    pelo sha256 da entrada (so grava quando ao menos uma descricao do LLM e
+    aproveitada; desligavel com `usar_cache=False`).
+    """
+    novo = copy.deepcopy(roteiro)
+    if dry_run:
+        return novo
+    alvos = [item for item in trechos_das_imagens(novo) if not item["cartela"]]
+    if not alvos:
+        return novo
+    pasta_ref = _pasta_referencia_do_roteiro(novo, referencia) if usar_cache else None
+    entrada_sha = _sha256_entrada_imagens(novo) if usar_cache else ""
+    cache = _ler_cache_imagens(pasta_ref, entrada_sha, alvos) if usar_cache else None
+    if cache is not None:
+        for item in alvos:
+            novo["cenas"][item["cena_idx"]]["imagens"][item["img_idx"]]["descricao"] = cache[item["n"]]
+        _atualizar_frame0(novo)
+        return novo
+    prompt = _formatar_prompt_imagens(novo, alvos)
+    resposta = llm.completar([{"role": "user", "content": prompt}])
+    por_n: dict[int, str] = {}
+    aviso_emitido = False
+    try:
+        dados = _json_da_resposta(resposta)
+        lista = dados.get("imagens")
+        if not isinstance(lista, list):
+            raise ValueError("campo imagens ausente ou invalido")
+    except (ValueError, TypeError) as erro:
+        _aviso(f"reescrita de imagens ignorada: {erro}")
+        aviso_emitido = True
+    else:
+        por_n = _mapa_imagens_por_n(lista)
+    novo, gravadas, usadas_do_llm = _aplicar_descricoes(novo, alvos, por_n)
+    if usadas_do_llm == 0:
+        if not aviso_emitido:
+            _aviso("reescrita de imagens sem descricoes aproveitaveis do LLM; "
+                   "usando fallback sem gravar cache")
+        return novo
+    if usar_cache and pasta_ref and os.path.isdir(pasta_ref):
+        artifacts.atomic_json(
+            os.path.join(pasta_ref, IMAGENS_JSON),
+            {"sha256": entrada_sha, "imagens": gravadas},
+        )
+    return novo
 
 
 def _grupos_de_frases(frases: list[dict], minimo_s: float = MIN_CENA_S,

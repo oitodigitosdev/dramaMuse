@@ -207,12 +207,16 @@ def _modelar(args) -> None:
     turno tenta a proxima, ate `MAX_REFERENCIAS_POR_TURNO`; sem nenhuma, cai no
     avulso inventado. A recusa acontece antes de TTS/imagem.
     """
-    from . import avulsos, modelado, referencias
+    from . import avulsos, modelado, pipeline, referencias
     from .pipeline import ReferenciaRecusada, rodar_tema
 
     raiz = referencias.raiz_padrao()
     preferida = args.referencia
     tema_busca = args.tema
+    if preferida is None and tema_busca:
+        salvo_inicial = pipeline.roteiro_salvo_na_retomada(tema_busca, args.out)
+        if salvo_inicial is not None:
+            preferida = pipeline._id_da_referencia(salvo_inicial) or None
     for _ in range(MAX_REFERENCIAS_POR_TURNO):
         ref = modelado.escolher_referencia(raiz, args.out, preferida=preferida,
                                            tema=tema_busca)
@@ -226,21 +230,28 @@ def _modelar(args) -> None:
         if ref is None:
             break
         tema = args.tema or str(ref.get("id") or "")
-        texto = modelado.texto_da_referencia(ref)
-        salvas = modelado.trocas_salvas(
-            ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
-                texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
-                evidencia=modelado.evidencia_da_referencia(ref),
-                descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
-        trocas = salvas["trocas"]
-        roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
-                                          titulo=salvas.get("titulo"))
+        salvo = pipeline.roteiro_salvo_na_retomada(
+            tema, args.out, referencia_id=str(ref.get("id") or ""))
+        if salvo is not None:
+            roteiro = salvo
+        else:
+            texto = modelado.texto_da_referencia(ref)
+            salvas = modelado.trocas_salvas(
+                ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
+                    texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
+                    evidencia=modelado.evidencia_da_referencia(ref),
+                    descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
+            trocas = salvas["trocas"]
+            roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
+                                              titulo=salvas.get("titulo"))
+            roteiro = modelado.reescrever_imagens(
+                roteiro, dry_run=args.dry_run, referencia=ref)
         try:
             modelado.conferir_literal(ref, roteiro)
         except ValueError as erro:
             raise SystemExit(f"FALHA modelado: {erro}") from None
         print(f"referencia: {ref.get('id')} ({ref.get('autor') or 'autor desconhecido'})")
-        for troca in roteiro["trocas_de_nome"]:
+        for troca in roteiro.get("trocas_de_nome") or []:
             print(f"nome trocado: {troca['de']} -> {troca['para']}")
         try:
             rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,

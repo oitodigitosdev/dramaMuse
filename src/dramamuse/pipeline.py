@@ -224,6 +224,37 @@ def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
                 and identificador == _id_da_referencia(salvo))
 
 
+def roteiro_salvo_na_retomada(tema: str, out_dir: str,
+                              referencia_id: str | None = None) -> dict | None:
+    """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
+    slug = slugify(tema)
+    destino = os.path.join(out_dir, slug)
+    if _episodio_pronto(destino):
+        return None
+    from . import recuperacao as rec
+    pasta = rec.pasta_retomada(out_dir, slug)
+    if not pasta:
+        return None
+    roteiro_path = os.path.join(pasta, "roteiro.json")
+    if not os.path.isfile(roteiro_path):
+        return None
+    try:
+        with open(roteiro_path, encoding="utf-8") as arquivo:
+            salvo = json.load(arquivo)
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(salvo, dict) or not eh_modelado(salvo)
+            or not isinstance(salvo.get("cenas"), list) or not salvo["cenas"]):
+        return None
+    if referencia_id is not None:
+        alvo = {"modo": "modelado", "referencia": {"id": referencia_id}}
+        if not _mesma_referencia_modelada(alvo, salvo):
+            return None
+    elif not _id_da_referencia(salvo):
+        return None
+    return salvo
+
+
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
                                  *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
