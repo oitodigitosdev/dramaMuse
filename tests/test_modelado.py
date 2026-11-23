@@ -269,7 +269,10 @@ def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
     assert all(cena["estilo_voz"] == modelado.ESTILO_VOZ
                for cena in roteiro["cenas"][:-1])
 
-    assert roteiro["gancho_tela"]["texto"] == "In Ecuador, if your mother calls you from deep inside"
+    assert roteiro["gancho_tela"]["texto"] == "In Ecuador, if your mother calls you"
+    assert len(roteiro["gancho_tela"]["texto"]) <= modelado.CAPA_MAX_CARACTERES
+    assert roteiro["gancho_tela"]["politica_capa"] == modelado.POLITICA_CAPA
+    capa.layout_titulo(roteiro["gancho_tela"]["texto"])
     assert not modelado.termina_em_palavra_funcional(roteiro["gancho_tela"]["texto"])
     assert roteiro["gancho_tela"]["imagem_frame0"]
     assert 3 <= len(roteiro["metadados"]["hashtags"]) <= 5
@@ -1520,14 +1523,14 @@ def test_capa_e_titulo_nos_quatro_casos_reais(tmp_path):
         "IF YOU HEAR WHISTLING", fala_assobio, "The Night Whistle"
     ) == "IF YOU HEAR WHISTLING"
 
-    # 1b. Sem capa valida do LLM, usa 1a oracao pontuada de 2-7 palavras sem funcional no fim.
+    # 1b. Sem capa valida do LLM, usa 1a oracao pontuada de 3-7 palavras (ORACAO_MIN_PALAVRAS=3).
     assert modelado.texto_da_capa(
-        "THE CURSE OF", fala_assobio, "A Very Long Episode Title That Exceeds Limit"
+        "THE CURSE OF", fala_assobio, "A Very Long Episode Title That Exceeds Cover Limit"
     ) == "If you hear whistling at night"
     assert modelado.texto_da_capa(
         "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE",
         fala_assobio,
-        "A Very Long Episode Title That Exceeds Limit",
+        "A Very Long Episode Title That Exceeds Cover Limit",
     ) == "If you hear whistling at night"
 
     # 2. Myanmar: nunca termina em "the" (nem com fallback de corte nem com titulo).
@@ -1540,25 +1543,29 @@ def test_capa_e_titulo_nos_quatro_casos_reais(tmp_path):
     )
     assert not modelado.termina_em_palavra_funcional(capa_myanmar)
     assert capa_myanmar.split()[-1].casefold() != "the"
+    assert len(capa_myanmar) <= modelado.CAPA_MAX_CARACTERES
+    capa.layout_titulo(capa_myanmar)
     # Mesmo sem palavras alem de "the", remove funcionais do fim.
     capa_so_the = modelado.texto_da_capa(
-        None, "Did you know that in the", "A Title With More Than Seven Words Here And Even More Than Ten Words"
+        None, "Did you know that in the",
+        "A Title With More Than Ten Words Here And Even More Words Beyond Limit"
     )
     assert capa_so_the == "Did you know"
 
-    # 3. Rejected by heaven and hell: nunca termina em "by".
+    # 3. Rejected by heaven and hell: poda de corte longo nunca termina em "by".
     fala_rejected = (
         "Imagine dying and being rejected by both heaven and hell. "
         "That is the curse of the wandering soul."
     )
     capa_rejected = modelado.texto_da_capa(
-        None, fala_rejected, "A Long Title With More Than Seven Words Now And Even More Than Ten Words"
+        None, fala_rejected,
+        "A Long Title With More Than Ten Words Now And Even More Words Beyond Limit"
     )
     assert not modelado.termina_em_palavra_funcional(capa_rejected)
     assert capa_rejected.split()[-1].casefold() != "by"
     assert capa_rejected == "Imagine dying and being rejected"
 
-    # 3b. Se houver titulo <= 7 palavras e nao houver oracao 2-7, usa o titulo (regra 2c).
+    # 3b. Sem oracao de 3-7 palavras, usa o titulo se tiver 2-10 palavras (CAPA_TITULO_MAX_PALAVRAS=10) e couber na capa.
     assert modelado.texto_da_capa(
         None, fala_rejected, "Rejected by Heaven and Hell"
     ) == "Rejected by Heaven and Hell"
@@ -1577,6 +1584,8 @@ def test_capa_e_titulo_nos_quatro_casos_reais(tmp_path):
     titulo_india = roteiro["titulo"]
     assert not modelado.termina_em_palavra_funcional(capa_india)
     assert capa_india.split()[-1].casefold() not in {"on", "calls", "your"}
+    assert len(capa_india) <= modelado.CAPA_MAX_CARACTERES
+    capa.layout_titulo(capa_india)
     assert len(titulo_india) <= modelado.TITULO_MAX
     assert not modelado.termina_em_palavra_funcional(titulo_india)
     assert titulo_india.split()[-1].casefold() != "calls"
@@ -1585,13 +1594,13 @@ def test_capa_e_titulo_nos_quatro_casos_reais(tmp_path):
     capa_india_sem_virgula = modelado.texto_da_capa(
         None,
         "In India if someone knocks on your door at night and calls your name.",
-        "A Very Long Episode Title That Has More Than Seven Words",
+        "A Very Long Episode Title That Has More Than Ten Words Beyond The Limit",
     )
     assert capa_india_sem_virgula == "In India if someone knocks"
 
 
 def test_titulo_reserva_corta_em_pontuacao_de_oracao_e_tira_funcionais():
-    # Corte em ponto e virgula / travessao dentro dos 60 chars.
+    # Corte em ponto e virgula / travessao / dois pontos dentro dos 60 chars.
     fala_ponto_virgula = (
         "She opened the wooden door at midnight; nobody was standing in the dark hall."
     )
@@ -1602,6 +1611,11 @@ def test_titulo_reserva_corta_em_pontuacao_de_oracao_e_tira_funcionais():
     )
     assert modelado._titulo_da_fala(fala_travessao) == "She heard three knocks on the glass"
 
+    fala_dois_pontos = (
+        "Rule number one at midnight: never answer the wooden door when it knocks."
+    )
+    assert modelado._titulo_da_fala(fala_dois_pontos) == "Rule number one at midnight"
+
     # Sem pontuacao de oracao, corta em palavra e remove funcionais do fim.
     fala_sem_virgula = (
         "The black horseman waited beside the dark river in the midnight fog."
@@ -1610,6 +1624,184 @@ def test_titulo_reserva_corta_em_pontuacao_de_oracao_e_tira_funcionais():
     assert len(titulo) <= modelado.TITULO_MAX
     assert not modelado.termina_em_palavra_funcional(titulo)
     assert titulo == "The black horseman waited beside the dark river"
+
+
+def test_gate_reduzido_aceita_fechamentos_naturais_e_titulo_inteiro():
+    for frase in (
+        "NEVER LET IT IN",
+        "KEEP THE LIGHTS ON",
+        "DID YOU HEAR THAT",
+        "IT KNOWS WHERE YOU ARE",
+        "RUN WHILE YOU CAN",
+        "THE EVIL WITHIN",
+        "NOT DEAD YET",
+    ):
+        assert not modelado.termina_em_palavra_funcional(frase), frase
+        assert modelado.problema_capa_frase_inteira(frase) is None, frase
+        assert modelado._capa_valida(frase) == frase, frase
+
+    # Frase que coube inteira em TITULO_MAX com pontuacao final nao e podada.
+    assert modelado._titulo_da_fala("Never let it in.") == "Never let it in."
+    assert modelado._titulo_da_fala("Where did it come from?") == "Where did it come from?"
+    assert modelado._titulo_da_fala("Run while you can!") == "Run while you can!"
+    assert modelado._titulo_da_fala("Never look behind you…") == "Never look behind you…"
+    # Texto curto inteiro (sem truncamento) com particula valida nao e podado na capa.
+    assert modelado.texto_da_capa(None, "Never let it in", "") == "Never let it in"
+    assert modelado.texto_da_capa(None, "Keep the lights on", "") == "Keep the lights on"
+
+
+def test_texto_da_capa_respeita_largura_e_layout_titulo_em_todos_os_ramos():
+    # 1a oracao de 89 chars (7 palavras longas): nao estoura CAPA_MAX_CARACTERES nem layout_titulo.
+    fala_89 = (
+        "Extraordinary subterranean manifestations instantaneously overwhelmed "
+        "bewildered villager, screaming loudly."
+    )
+    assert len(fala_89.split(",")[0]) == 89
+    assert modelado._primeira_oracao_capa(fala_89) is None
+    res_89 = modelado.texto_da_capa(None, fala_89, fala_89)
+    assert len(res_89) <= modelado.CAPA_MAX_CARACTERES
+    assert modelado.problema_capa_frase_inteira(res_89) is None
+    capa.layout_titulo(res_89)
+
+    # Palavra larga sem quebra (em fala e titulo): reduz tokens ou usa fallback sem ValueError.
+    larga = "W" * 50
+    for fala, titulo in (
+        (larga, larga),
+        ("W" * 25 + " shadow", ""),
+        ("Run " + larga, ""),
+        ("The " + larga, "The " + larga),
+    ):
+        res = modelado.texto_da_capa(None, fala, titulo)
+        assert len(res) <= modelado.CAPA_MAX_CARACTERES
+        assert modelado.problema_capa_frase_inteira(res) is None
+        capa.layout_titulo(res)
+
+    # Capa do LLM larga demais para BebasNeue tambem e recusada por _capa_valida.
+    assert modelado._capa_valida("W" * 25 + " NOW") is None
+
+
+def test_abreviacoes_siglas_horarios_e_reticencias_nao_quebram_frase_nem_capa():
+    fala_mr = "Mr. Silva never came home from the night road."
+    assert modelado._frases_da_fala(fala_mr, 1) == fala_mr
+    assert modelado._titulo_da_fala(fala_mr) == fala_mr
+    capa_mr = modelado.texto_da_capa(None, fala_mr, "Mr.")
+    assert capa_mr != "Mr" and capa_mr.startswith("Mr. Silva")
+    capa.layout_titulo(capa_mr)
+
+    fala_wait = "Wait... did you just hear whistling"
+    assert modelado._frases_da_fala(fala_wait, 1) == fala_wait
+    assert modelado._titulo_da_fala(fala_wait) == fala_wait
+    capa_wait = modelado.texto_da_capa(None, fala_wait, "Wait...")
+    assert capa_wait == fala_wait
+    assert capa_wait != "Wait"
+
+    fala_retic = "Wait… did you just hear whistling"
+    assert modelado._frases_da_fala(fala_retic, 1) == fala_retic
+    assert modelado.texto_da_capa(None, fala_retic, "Wait…") == fala_retic
+
+    fala_siglas = "Dr. Morales met Mrs. Gomez at St. Jude at 3:00 a.m. in the U.S. forest. They vanished."
+    assert modelado._frases_da_fala(fala_siglas, 1) == (
+        "Dr. Morales met Mrs. Gomez at St. Jude at 3:00 a.m. in the U.S. forest."
+    )
+    assert modelado._frases_da_fala("At 3:00 p.m. the bell rang. Everyone froze.", 1) == (
+        "At 3:00 p.m. the bell rang."
+    )
+    # Ramo do titulo exige CAPA_MIN_PALAVRAS: titulo de 1 palavra e ignorado.
+    assert modelado._titulo_para_capa("Wait") is None
+    assert modelado._titulo_para_capa("Mr.") is None
+
+
+def test_aspas_balanceadas_e_orfas_na_capa():
+    # Aspa aberta no corte da 1a oracao sai sem estragar apostrofo interno.
+    assert modelado.texto_da_capa(
+        None, '"Don\'t open the door," she warned.', ""
+    ) == "Don't open the door"
+
+    # Aspa aberta orfa no meio ao truncar e removida.
+    assert modelado.texto_da_capa(
+        None, 'He whispered, "It is already inside the walls of the house.', ""
+    ) == "He whispered, It is already inside"
+
+    # Par balanceado interno permanece inteiro (nunca remove so a abertura).
+    assert modelado.texto_da_capa(
+        None, "“Hello?” a voice called from under the bed.", ""
+    ) == "“Hello?” a voice called"
+    assert modelado._frases_da_fala(
+        "“Hello?” a voice called from under the bed. She froze.", 1
+    ) == "“Hello?” a voice called from under the bed."
+
+    # Dois pares separados nas pontas nao sao tratados como par externo unico.
+    assert modelado._limpar_aspas('"Never" means "never"') == '"Never" means "never"'
+    # Par externo unico cercando toda a string e removido.
+    assert modelado._limpar_aspas('"Don\'t open the door"') == "Don't open the door"
+    # Aspa aberta orfa em frase curta que cabe em TITULO_MAX tambem e removida.
+    assert modelado._titulo_da_fala('He whispered, "Never let it in.') == "He whispered, Never let it in."
+
+
+def test_titulo_llm_valido_tem_prioridade_sobre_primeira_virgula(tmp_path):
+    fala = "If you hear whistling at night, don't move or answer."
+    # Titulo do LLM que cabe na capa vence a 1a oracao na virgula.
+    assert modelado.texto_da_capa(
+        None, fala, "The Night Whistle", titulo_llm="The Night Whistle"
+    ) == "The Night Whistle"
+
+    # Titulo do LLM longo demais (> CAPA_MAX_CARACTERES) cai para a 1a oracao.
+    titulo_longo = "The Endless Whispering From Beneath The Old Bridge"
+    assert modelado.texto_da_capa(
+        None, fala, titulo_longo, titulo_llm=titulo_longo
+    ) == "If you hear whistling at night"
+
+    # Integrado no montar_roteiro: sem capa LLM, titulo valido do LLM vence a virgula.
+    ref = _referencia_com_frases(tmp_path, [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": fala},
+        {"inicio_s": 5.0, "fim_s": 9.0, "texto": "Nobody survived."},
+    ], identificador="prioridade-titulo-llm")
+    roteiro = modelado.montar_roteiro(ref, [], titulo="The Night Whistle", capa=None)
+    assert roteiro["gancho_tela"]["texto"] == "The Night Whistle"
+
+
+def test_numeros_pontuacao_e_pares_coordenados_no_titulo_e_capa():
+    # Numeros com :, , e . contam como 1 token.
+    assert modelado._palavras_da_frase("At 3:00 a.m., 1,000 shadows moved 3.5 miles.") == [
+        "At", "3:00", "a.m.", "1,000", "shadows", "moved", "3.5", "miles"
+    ]
+    assert modelado._capa_valida("3:00") is None
+    assert modelado._capa_valida("1,000") is None
+    assert modelado._capa_valida("AT 3:00") == "AT 3:00"
+
+    # : e … consistentes no strip da capa.
+    assert modelado._capa_valida("NEVER LOOK BACK…") == "NEVER LOOK BACK"
+    assert modelado._capa_valida("RULE ONE:") == "RULE ONE"
+
+    # Corte antes da ultima conjuncao nao quebra par coordenado curto ("men and women").
+    for fala in (
+        "The ancient spirit of the woods hunted young men and women in the valley.",
+        "The village warned men and women about the whispering shadow in the dark forest.",
+        "The cursed well swallowed innocent men and women before sunrise came.",
+        "At midnight the shadow stalked the terrified men and women hiding in the cellar.",
+        "The strange folklore story about old men and women vanished quickly from town.",
+    ):
+        tit = modelado._titulo_da_fala(fala)
+        assert "men and women" in tit, (fala, tit)
+        assert len(tit) <= modelado.TITULO_MAX
+
+
+def test_montar_roteiro_repassa_nomes_trocados_e_evita_fallback_invalido(tmp_path):
+    ref = _referencia_com_frases(tmp_path, [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": "My friend Mateo heard whistling at night."},
+        {"inicio_s": 5.0, "fim_s": 9.0, "texto": "Mateo never came back."},
+    ], identificador="nome-na-capa")
+    roteiro = modelado.montar_roteiro(
+        ref, [{"de": "Mateo", "para": "Diego"}], capa="NEVER TRUST MATEO"
+    )
+    assert "mateo" not in roteiro["gancho_tela"]["texto"].casefold()
+    assert roteiro["gancho_tela"]["politica_capa"] == modelado.POLITICA_CAPA
+
+    # Sem fallback invalido quando todos os tokens sao funcionais.
+    res = modelado.texto_da_capa(None, "And if the of with from into", "The of and")
+    assert modelado.problema_capa_frase_inteira(res) is None
+    assert len(res) <= modelado.CAPA_MAX_CARACTERES
+    capa.layout_titulo(res)
 
 
 def test_cli_modelar_repassa_capa_salva_para_o_roteiro(tmp_path, monkeypatch):
@@ -1641,13 +1833,17 @@ def test_cli_modelar_repassa_capa_salva_para_o_roteiro(tmp_path, monkeypatch):
 
 
 def test_retomada_modelado_nao_reescreve_gancho_tela_salvo(tmp_path, monkeypatch):
-    """Roteiro ja salvo e aprovado pelo Jev mantem seu gancho_tela na retomada."""
+    """Roteiro antigo sem politica_capa mantem seu gancho_tela e passa no verificar como aviso."""
+    from PIL import Image
+    from dramamuse import audiovisual, verificar
+
     raiz = tmp_path / "dados"
     _criar_referencia(raiz, ID_TUNDA)
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
     ref = _referencia(raiz, ID_TUNDA)
     roteiro_antigo = modelado.montar_roteiro(ref, [])
     roteiro_antigo["gancho_tela"]["texto"] = "DID YOU KNOW THAT IN THE"
+    roteiro_antigo["gancho_tela"].pop("politica_capa", None)
     tts_chamadas = []
 
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_grava_e_conta(tts_chamadas))
@@ -1666,9 +1862,10 @@ def test_retomada_modelado_nao_reescreve_gancho_tela_salvo(tmp_path, monkeypatch
         pipeline.rodar_tema("ep-retomada", str(out), dry_run=True, roteiro_avulso=roteiro_antigo)
     assert len(tts_chamadas) == 1
 
-    # Na retomada, a regra nova produz outro gancho_tela, mas o salvo permanece.
+    # Na retomada, a regra nova produz outro gancho_tela (com politica_capa=1), mas o salvo permanece.
     roteiro_novo = modelado.montar_roteiro(ref, [], capa="NOT YOUR MOTHER")
     assert roteiro_novo["gancho_tela"]["texto"] == "NOT YOUR MOTHER"
+    assert roteiro_novo["gancho_tela"]["politica_capa"] == modelado.POLITICA_CAPA
 
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
                         lambda *a, **k: pytest.fail("nao deve rejulgar na retomada"))
@@ -1677,7 +1874,37 @@ def test_retomada_modelado_nao_reescreve_gancho_tela_salvo(tmp_path, monkeypatch
 
     resultado = pipeline.rodar_tema("ep-retomada", str(out), dry_run=True,
                                     roteiro_avulso=roteiro_novo)
-    final = json.loads((Path(resultado["pasta"]) / "roteiro.json").read_text(encoding="utf-8"))
+    pasta = Path(resultado["pasta"])
+    final = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
     assert len(tts_chamadas) == 1
     assert final["gancho_tela"]["texto"] == "DID YOU KNOW THAT IN THE"
+    assert "politica_capa" not in final["gancho_tela"]
     assert temas.recibo_jev_valido(final["jev"], final, dry_run=True)
+
+    # Verificar no episodio retomado antigo: capa_frase_inteira aprova como aviso (obrigatoria=False).
+    monkeypatch.setattr(verificar, "_ffprobe", lambda _: {
+        "streams": [{"codec_type": "video", "codec_name": "h264", "width": 1080,
+                     "height": 1920, "r_frame_rate": "30/1"},
+                    {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000"}],
+        "format": {"duration": "30.0"}})
+    monkeypatch.setattr(verificar, "_moov_antes_de_mdat", lambda _: True)
+    monkeypatch.setattr(verificar, "_lufs", lambda _: -14.0)
+    monkeypatch.setattr(verificar, "_pausas_mudas", lambda *_: 0)
+    monkeypatch.setattr(verificar, "_inicio_da_fala", lambda _: 0.0)
+    monkeypatch.setattr(verificar, "_quadro", lambda *_: Image.new("RGB", (64, 64), "yellow"))
+    monkeypatch.setattr(audiovisual, "medir", lambda *_: ([], {"fixture": "retomada"}))
+
+    rel_antigo = verificar.verificar(str(pasta))
+    chk_antigo = next(c for c in rel_antigo["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert chk_antigo["ok"] is True
+    assert chk_antigo["obrigatoria"] is False
+    assert chk_antigo["estado"] == "NOT_MEASURED"
+
+    # Roteiro novo (com politica_capa=1) e capa cortada reprova em capa_frase_inteira.
+    final["gancho_tela"]["politica_capa"] = modelado.POLITICA_CAPA
+    (pasta / "roteiro.json").write_text(json.dumps(final), encoding="utf-8")
+    rel_novo = verificar.verificar(str(pasta))
+    chk_novo = next(c for c in rel_novo["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert chk_novo["ok"] is False
+    assert chk_novo["obrigatoria"] is True
+    assert chk_novo["estado"] == "FAIL"

@@ -310,43 +310,89 @@ def test_analise_de_audio_nao_processa_video(monkeypatch):
 
 
 def test_capa_frase_inteira_reprova_palavra_funcional_e_aprova_inteira(episodio):
-    # Checagem direta reprova gancho_tela terminado em "BY" e aprova frase inteira.
+    # Checagem direta com politica_capa=1 reprova palavra funcional do gate e so pontuacao.
     ruim = verificar._checar_capa_frase_inteira({
         "modo": "modelado",
-        "gancho_tela": {"texto": "IMAGINE DYING AND BEING REJECTED BY"},
+        "gancho_tela": {"texto": "DID YOU KNOW THAT IN THE", "politica_capa": 1},
     })
     assert ruim.nome == "capa_frase_inteira"
     assert ruim.obrigatoria is True
     assert ruim.ok is False and ruim.estado == "FAIL"
-    assert "'by'" in ruim.valor
+    assert "'the'" in ruim.valor
 
-    ruim_titulo = verificar._checar_capa_frase_inteira({
+    ruim_of = verificar._checar_capa_frase_inteira({
         "avulso": True,
-        "titulo": "In India, if someone knocks on",
+        "gancho_tela": {"texto": "", "politica_capa": 1},
+        "titulo": "The Curse of",
     })
-    assert ruim_titulo.ok is False and "'on'" in ruim_titulo.valor
+    assert ruim_of.ok is False and "'of'" in ruim_of.valor
 
-    bom = verificar._checar_capa_frase_inteira({
+    ruim_pont = verificar._checar_capa_frase_inteira({
         "modo": "modelado",
-        "gancho_tela": {"texto": "REJECTED BY HEAVEN AND HELL"},
+        "gancho_tela": {"texto": "...", "politica_capa": 1},
     })
-    assert bom.ok is True and bom.estado == "PASS"
+    assert ruim_pont.ok is False and ruim_pont.estado == "FAIL"
+    assert "sem palavras" in ruim_pont.valor
 
-    # Integrado no verificar(): avulso EN com gancho cortado reprova capa_frase_inteira.
+    # Frases inteiras e terminacoes validas (particulas/auxiliares/pronomes) aprovam no gate.
+    for valida in (
+        "REJECTED BY HEAVEN AND HELL",
+        "NEVER LET IT IN",
+        "KEEP THE LIGHTS ON",
+        "DID YOU HEAR THAT",
+        "IT KNOWS WHERE YOU ARE",
+        "RUN WHILE YOU CAN",
+        "THE EVIL WITHIN",
+        "NOT DEAD YET",
+    ):
+        bom = verificar._checar_capa_frase_inteira({
+            "modo": "modelado",
+            "gancho_tela": {"texto": valida, "politica_capa": 1},
+        })
+        assert bom.ok is True and bom.estado == "PASS", valida
+        assert bom.obrigatoria is True
+
+    # Roteiro anterior a politica (sem politica_capa) vira aviso e nunca reprova.
+    antigo = verificar._checar_capa_frase_inteira({
+        "modo": "modelado",
+        "gancho_tela": {"texto": "DID YOU KNOW THAT IN THE"},
+    })
+    assert antigo.ok is True
+    assert antigo.obrigatoria is False
+    assert antigo.estado == "NOT_MEASURED"
+    assert "politica_capa" in antigo.valor and "'the'" in antigo.valor
+
+    # Integrado no verificar(): roteiro antigo sem marcador nao reprova (evita travar PREPARADO).
     arquivo = episodio / "roteiro.json"
     roteiro = json.loads(arquivo.read_text(encoding="utf-8"))
     roteiro.pop("id")
     roteiro["avulso"] = True
-    roteiro["gancho_tela"] = {"texto": "IMAGINE DYING AND BEING REJECTED BY"}
+    roteiro["gancho_tela"] = {"texto": "DID YOU KNOW THAT IN THE"}
+    arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
+    rel_antigo = verificar.verificar(str(episodio))
+    check_antigo = next(c for c in rel_antigo["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert check_antigo["ok"] is True and check_antigo["obrigatoria"] is False
+    assert check_antigo["estado"] == "NOT_MEASURED"
+
+    # Integrado no verificar(): roteiro novo (politica_capa=1) com gancho cortado reprova.
+    roteiro["gancho_tela"] = {"texto": "DID YOU KNOW THAT IN THE", "politica_capa": 1}
     arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
     rel = verificar.verificar(str(episodio))
     check = next(c for c in rel["checagens"] if c["nome"] == "capa_frase_inteira")
     assert check["ok"] is False and check["estado"] == "FAIL"
+    assert check["obrigatoria"] is True
     assert rel["ok"] is False
 
-    # Com frase inteira na capa, capa_frase_inteira aprova.
-    roteiro["gancho_tela"] = {"texto": "REJECTED BY HEAVEN AND HELL"}
+    # Com frase inteira na capa sob a politica nova, capa_frase_inteira aprova.
+    roteiro["gancho_tela"] = {"texto": "NEVER LET IT IN", "politica_capa": 1}
     arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
     rel_ok = verificar.verificar(str(episodio))
     check_ok = next(c for c in rel_ok["checagens"] if c["nome"] == "capa_frase_inteira")
     assert check_ok["ok"] is True and check_ok["estado"] == "PASS"
+
+
+def test_modelado_entra_na_politica_do_verificador():
+    from dramamuse.artifacts import verifier_policy
+    policy = verifier_policy()
+    assert "modelado.py" in policy["source"]
+    assert policy["source"]["modelado.py"]

@@ -17,7 +17,8 @@ REGRAS_GANCHO = (
     "anomaly as the main subject, in close or medium shot, with the red accent "
     "on the wrong detail; no scenery-only image.\n"
     "- Name the creature or the concrete threat in both image descriptions.\n"
-    "- The frame 0 text supports the hook without revealing the twist."
+    "- The frame 0 text is a complete, self-contained phrase (up to 6 words) "
+    "supporting the hook without revealing the twist, never ending on a function word."
 )
 
 MAX_PALAVRAS_FRASE = 10  # ~2 s de fala

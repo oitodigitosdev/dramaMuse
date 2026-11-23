@@ -80,6 +80,7 @@ CAPA_MIN_PALAVRAS = 2
 ORACAO_MIN_PALAVRAS = 3
 TITULO_ORACAO_MIN_PALAVRAS = 4
 CAPA_TITULO_MAX_PALAVRAS = 10
+POLITICA_CAPA = 1
 CONJUNCOES_DE_CORTE = frozenset(("and", "or", "but", "so", "then", "while", "when"))
 CAPA_MAX_PALAVRAS = 7
 CAPA_MAX_CARACTERES = 40
@@ -87,38 +88,75 @@ MAX_PALAVRAS_GANCHO = CAPA_MAX_PALAVRAS
 MAX_PALAVRAS_CARTELA = 8
 # Palavra do nome com apostrofo/hifen interno: "O'Brien", "Kuchisake-onna".
 PALAVRA_DO_NOME = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
-# Fonte unica das palavras funcionais que nao fecham capa nem titulo reserva.
+# Tokens de frase/capa: numeros com , . : (3:00, 1,000, 3.14) e siglas (a.m., U.S.) contam como 1 token.
+_PALAVRA_DA_FRASE = re.compile(
+    r"\d+(?:[.,:]\d+)+(?:[A-Za-z]+)?"
+    r"|(?:[A-Za-z]\.){2,}"
+    r"|[^\W_]+(?:['’-][^\W_]+)*",
+    re.UNICODE,
+)
+# Gate estrito: palavras funcionais que nunca fecham frase em ingles.
 PALAVRAS_QUE_NAO_FECHAM = frozenset((
     # artigos
     "a", "an", "the",
-    # preposicoes
-    "about", "across", "after", "against", "along", "amid", "among", "as", "at",
-    "before", "beside", "between", "by", "concerning", "despite", "during",
-    "except", "for", "from", "in", "into", "of", "on", "onto", "per",
-    "regarding", "since", "through", "throughout", "till", "to", "toward",
-    "towards", "under", "underneath", "until", "unto", "upon", "via", "with",
-    "within", "without",
-    # conjuncoes e pronomes relativos
-    "although", "and", "because", "but", "if", "nor", "or", "so", "than",
-    "that", "though", "unless", "when", "whereas", "whether", "which", "while",
-    "who", "whom", "whose", "where", "yet",
-    # determinantes possessivos e indefinidos que exigem complemento
-    "any", "both", "each", "either", "every", "its", "my", "neither", "our",
-    "some", "their", "your",
-    # verbos auxiliares, modais e contracoes abertas
-    "am", "are", "be", "been", "being", "can", "could", "did", "do", "does",
-    "doing", "had", "has", "have", "having", "is", "may", "might", "must",
-    "shall", "should", "was", "were", "will", "would",
+    # determinantes dependentes
+    "my", "your", "our", "their", "its", "every",
+    # preposicoes nao-particula
+    "of", "from", "into", "onto", "with", "without", "against", "between",
+    "among", "during", "despite", "until", "toward", "towards", "upon",
+    "via", "per", "beneath", "underneath", "concerning", "regarding",
+    # conjuncoes puras
+    "and", "or", "but", "nor", "if", "because", "although", "though",
+    "unless", "while", "whereas", "whether", "than",
+    # contracoes abertas
     "he'd", "he'll", "he's", "i'd", "i'll", "i'm", "i've", "it'll", "it's",
     "she'd", "she'll", "she's", "that's", "there's", "they'd", "they'll",
     "they're", "they've", "we'd", "we'll", "we're", "we've", "what's",
     "who's", "you'd", "you'll", "you're", "you've",
 ))
+# Lista mais larga usada apenas na poda do fim de cortes mecanicos de texto longo.
+PALAVRAS_DE_PODA = PALAVRAS_QUE_NAO_FECHAM | frozenset((
+    "about", "across", "after", "along", "amid", "as", "at", "before",
+    "beside", "by", "except", "for", "in", "on", "since", "through",
+    "throughout", "till", "to", "under", "unto", "within",
+    "so", "that", "when", "where", "which", "who", "whom", "whose", "yet",
+    "any", "both", "each", "either", "neither", "some",
+    "am", "are", "be", "been", "being", "can", "could", "did", "do", "does",
+    "doing", "had", "has", "have", "having", "is", "may", "might", "must",
+    "shall", "should", "was", "were", "will", "would",
+))
 _ABREVIACOES_PONTO = frozenset((
     "mr", "mrs", "ms", "dr", "sr", "jr", "st", "prof", "vs", "etc",
+    "rev", "sgt", "capt", "lt", "col", "mt",
 ))
-_PONTUACAO_CAPA = re.compile(r"(?<!\.)(\.{3}|[.,!?…;])[\"”’')\]]*(?=\s|$)")
-_PONTUACAO_ORACAO = re.compile(r"(?<!\d)[,;—–](?!\d)")
+_SIGLA_PONTO = re.compile(r"(?:^|[^A-Za-z])((?:[A-Za-z]\.)+[A-Za-z])$")
+_PALAVRA_ANTES_PONTO = re.compile(r"(?:^|[^A-Za-z.])([A-Za-z]+)$")
+_FIM_SENTENCA = re.compile(r"(?<!\.)(\.{3}|[.!?…])[\"”’')\]]*(?=\s+|$)")
+_PONTUACAO_CAPA = re.compile(r"(?<!\.)(\.{3}|[.,!?…;:])[\"”’')\]]*(?=\s|$)")
+_PONTUACAO_ORACAO = re.compile(r"[;—–]|[,:](?!\d)")
+_PONTUACAO_STRIP_FINAL = ".,;:…-—– "
+_PONTUACAO_STRIP_ORACAO = ".,!?…;:-—– "
+_LIMITES_DE_PAR = frozenset((
+    "about", "across", "after", "against", "along", "amid", "among", "around",
+    "as", "at", "before", "behind", "beneath", "beside", "between", "beyond",
+    "by", "during", "for", "from", "in", "inside", "into", "near", "of", "off",
+    "on", "onto", "outside", "over", "since", "through", "throughout", "to",
+    "toward", "towards", "under", "underneath", "until", "upon", "with",
+    "within", "without",
+    "who", "whom", "whose", "that", "which", "where", "when", "while",
+    "because", "if", "unless", "though", "although", "and", "or", "but", "nor",
+    "not", "never", "still", "always", "tonight", "forever", "alone", "again",
+    "here", "there", "now", "then",
+))
+_INICIOS_DE_OBJETO = frozenset((
+    "a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
+    "this", "these", "those", "some", "any", "every", "each", "no",
+    "another", "other", "one", "two", "three", "four", "five", "six",
+    "seven", "eight", "nine", "ten", "me", "you", "him", "it", "us", "them",
+    "someone", "somebody", "something", "anyone", "anybody", "anything",
+    "everyone", "everybody", "everything", "nobody", "nothing", "to",
+))
+_PREFIXOS_PAR = frozenset(("both", "either", "neither", "between"))
 # Palavra inteira: "expedition", "it followed her" e "apart" sao texto de historia.
 TERMOS_MARCA_CARTELA = re.compile(
     r"\b(?:remastered|edition|threat level|part ?\d+|pt\.? ?\d+|follow (?:me|us|for)"
@@ -803,21 +841,190 @@ def entidades_recentes(out_dir: str, exceto: str | None = None,
     return encontradas
 
 
+def _eh_ponto_abreviacao(texto: str, pos: int) -> bool:
+    if pos <= 0 or pos >= len(texto) or texto[pos] != ".":
+        return False
+    if texto[pos - 1] == "." or (pos + 1 < len(texto) and texto[pos + 1] == "."):
+        return False
+    if texto[pos - 1].isdigit() and pos + 1 < len(texto) and texto[pos + 1].isdigit():
+        return True
+    antes = texto[:pos]
+    if _SIGLA_PONTO.search(antes):
+        return True
+    achado = _PALAVRA_ANTES_PONTO.search(antes)
+    return bool(achado and achado.group(1).casefold() in _ABREVIACOES_PONTO)
+
+
+def _rstrip_pontuacao(texto: str, caracteres: str) -> str:
+    limpo = str(texto or "").rstrip()
+    while limpo and limpo[-1] in caracteres:
+        if limpo[-1] == "." and _eh_ponto_abreviacao(limpo, len(limpo) - 1):
+            break
+        limpo = limpo[:-1].rstrip()
+    return limpo
+
+
+def _eh_apostrofo_interno(texto: str, pos: int) -> bool:
+    return (0 < pos < len(texto) - 1
+            and texto[pos - 1].isalnum() and texto[pos + 1].isalnum())
+
+
+def _remover_aspas_externas_balanceadas(texto: str) -> str:
+    atual = texto.strip()
+    while len(atual) >= 2:
+        inicio, fim = atual[0], atual[-1]
+        if (inicio, fim) in (("“", "”"), ("‘", "’")):
+            profundidade = 0
+            cerca_tudo = True
+            for i, ch in enumerate(atual):
+                if ch == inicio:
+                    profundidade += 1
+                elif ch == fim:
+                    if fim == "’" and _eh_apostrofo_interno(atual, i):
+                        continue
+                    profundidade -= 1
+                    if profundidade < 0 or (profundidade == 0 and i != len(atual) - 1):
+                        cerca_tudo = False
+                        break
+            if cerca_tudo and profundidade == 0:
+                atual = atual[1:-1].strip()
+                continue
+        elif inicio == '"' and fim == '"' and '"' not in atual[1:-1]:
+            atual = atual[1:-1].strip()
+            continue
+        elif inicio == "'" and fim == "'":
+            miolo = atual[1:-1]
+            if all(_eh_apostrofo_interno(miolo, i)
+                   for i, ch in enumerate(miolo) if ch == "'"):
+                atual = miolo.strip()
+                continue
+        break
+    return atual
+
+
+def _remover_aspas_orfas(texto: str) -> str:
+    remover: set[int] = set()
+    pilha_curva_dupla: list[int] = []
+    pilha_dupla: list[int] = []
+    pilha_curva_simples: list[int] = []
+    pilha_simples: list[int] = []
+    for i, ch in enumerate(texto):
+        if ch == "“":
+            pilha_curva_dupla.append(i)
+        elif ch == "”":
+            if pilha_curva_dupla:
+                pilha_curva_dupla.pop()
+            else:
+                remover.add(i)
+        elif ch == '"':
+            if pilha_dupla:
+                pilha_dupla.pop()
+            elif i == 0 or texto[i - 1].isspace() or texto[i - 1] in "([{—–-:":
+                pilha_dupla.append(i)
+            elif (i + 1 == len(texto) or texto[i + 1].isspace()
+                  or texto[i + 1] in ".,!?;:…)]}"):
+                remover.add(i)
+            else:
+                pilha_dupla.append(i)
+        elif ch == "‘":
+            pilha_curva_simples.append(i)
+        elif ch == "’":
+            if _eh_apostrofo_interno(texto, i):
+                continue
+            if pilha_curva_simples:
+                pilha_curva_simples.pop()
+            elif i == 0 or not texto[i - 1].isalnum():
+                remover.add(i)
+        elif ch == "'":
+            if _eh_apostrofo_interno(texto, i):
+                continue
+            if pilha_simples:
+                pilha_simples.pop()
+            elif (i > 0 and texto[i - 1].lower() == "s"
+                  and (i + 1 == len(texto) or not texto[i + 1].isalnum())):
+                continue
+            elif i == 0 or texto[i - 1].isspace() or texto[i - 1] in "([{—–-:":
+                pilha_simples.append(i)
+            elif (i + 1 == len(texto) or texto[i + 1].isspace()
+                  or texto[i + 1] in ".,!?;:…)]}"):
+                remover.add(i)
+            else:
+                pilha_simples.append(i)
+    remover.update(pilha_curva_dupla)
+    remover.update(pilha_dupla)
+    remover.update(pilha_curva_simples)
+    remover.update(pilha_simples)
+    if not remover:
+        return texto
+    return _normalizar_espacos(
+        "".join(ch for i, ch in enumerate(texto) if i not in remover))
+
+
+def _limpar_aspas(texto: str) -> str:
+    atual = _normalizar_espacos(texto)
+    for _ in range(3):
+        novo = _remover_aspas_externas_balanceadas(_remover_aspas_orfas(atual))
+        if novo == atual:
+            break
+        atual = novo
+    return atual
+
+
+def _limpar_pontuacao_e_aspas(texto: str, pontuacao_final: str) -> str:
+    atual = _normalizar_espacos(texto)
+    for _ in range(3):
+        novo = _limpar_aspas(_rstrip_pontuacao(_limpar_aspas(atual), pontuacao_final))
+        if novo == atual:
+            break
+        atual = novo
+    return atual
+
+
 def _cortar_em_palavra(texto: str, limite: int) -> str:
     texto = _normalizar_espacos(texto)
     if len(texto) <= limite:
         return texto
-    corte = texto[:limite].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    corte = _rstrip_pontuacao(texto[:limite].rsplit(" ", 1)[0], " ,;:-—–…")
     return corte or texto[:limite]
 
 
 def _frases_da_fala(fala: str, quantidade: int) -> str:
-    partes = re.split(r"(?<=[.!?…])\s+", _normalizar_espacos(fala))
-    return " ".join(partes[:quantidade]).strip()
+    texto = _normalizar_espacos(fala)
+    if not texto or quantidade <= 0:
+        return ""
+    frases: list[str] = []
+    inicio = 0
+    for match in _FIM_SENTENCA.finditer(texto):
+        pont = match.group(1)
+        if pont == "." and _eh_ponto_abreviacao(texto, match.start()):
+            continue
+        resto = texto[match.end():].lstrip()
+        if resto:
+            if (pont in ("?", "!") and match.group(0)[-1] in "\"”'’"
+                    and resto[:1].islower()):
+                continue
+            if pont in ("...", "…"):
+                trecho = texto[inicio:match.start()].strip()
+                if (not resto[:1].isupper()
+                        or len(_palavras_da_frase(trecho)) < ORACAO_MIN_PALAVRAS):
+                    continue
+        parte = texto[inicio:match.end()].strip()
+        if parte:
+            frases.append(parte)
+            if len(frases) >= quantidade:
+                return " ".join(frases)
+        inicio = match.end()
+        while inicio < len(texto) and texto[inicio].isspace():
+            inicio += 1
+    if inicio < len(texto) and len(frases) < quantidade:
+        resto = texto[inicio:].strip()
+        if resto:
+            frases.append(resto)
+    return " ".join(frases)
 
 
 def _palavras_da_frase(texto: object) -> list[str]:
-    return PALAVRA_DO_NOME.findall(str(texto or ""))
+    return _PALAVRA_DA_FRASE.findall(str(texto or ""))
 
 
 def _ultima_palavra(texto: object) -> str:
@@ -829,6 +1036,19 @@ def termina_em_palavra_funcional(texto: object) -> bool:
     return _ultima_palavra(texto) in PALAVRAS_QUE_NAO_FECHAM
 
 
+def problema_capa_frase_inteira(texto: object) -> str | None:
+    """Gate unico da capa: None se fecha bem; motivo caso contrario."""
+    limpo = _normalizar_espacos(str(texto or ""))
+    if not limpo:
+        return "texto da capa ausente"
+    ultima = _ultima_palavra(limpo)
+    if not ultima:
+        return f"capa sem palavras: {limpo!r}"
+    if ultima in PALAVRAS_QUE_NAO_FECHAM:
+        return f"capa termina em palavra funcional ({ultima!r}): {limpo!r}"
+    return None
+
+
 def _tem_emoji(texto: str) -> bool:
     return any(
         unicodedata.category(ch) == "So" or ord(ch) in (0x200D, 0xFE0F, 0x20E3)
@@ -836,21 +1056,39 @@ def _tem_emoji(texto: str) -> bool:
     )
 
 
-def _remover_funcionais_do_fim(texto: str, pontuacao_final: str = ",;:-—– ") -> str:
+@functools.lru_cache(maxsize=512)
+def _cabe_na_capa(texto: str) -> bool:
+    """True se respeita CAPA_MAX_CARACTERES e cabe em capa.layout_titulo."""
+    if not texto or len(texto) > CAPA_MAX_CARACTERES:
+        return False
+    from . import capa
+    try:
+        capa.layout_titulo(texto)
+    except ValueError:
+        return False
+    return True
+
+
+def _remover_funcionais_do_fim(
+    texto: str,
+    pontuacao_final: str = ",;:…-—– ",
+    *,
+    palavras: frozenset[str] = PALAVRAS_DE_PODA,
+) -> str:
     tokens = _normalizar_espacos(texto).split()
     while tokens:
         palavra = _ultima_palavra(tokens[-1])
-        if not palavra or palavra in PALAVRAS_QUE_NAO_FECHAM:
+        if not palavra or palavra in palavras:
             tokens.pop()
             continue
         break
-    return " ".join(tokens).rstrip(pontuacao_final)
+    return _rstrip_pontuacao(" ".join(tokens), pontuacao_final)
 
 
 def _capa_valida(capa: object, nomes_inventados: Iterable[str] = ()) -> str | None:
     if not isinstance(capa, str):
         return None
-    limpo = _normalizar_espacos(capa).strip(" \"'“”").rstrip(".,;")
+    limpo = _limpar_pontuacao_e_aspas(capa, _PONTUACAO_STRIP_FINAL)
     if not limpo or len(limpo) > CAPA_MAX_CARACTERES:
         return None
     if "#" in limpo or _tem_emoji(limpo):
@@ -858,7 +1096,9 @@ def _capa_valida(capa: object, nomes_inventados: Iterable[str] = ()) -> str | No
     palavras = _palavras_da_frase(limpo)
     if not (CAPA_MIN_PALAVRAS <= len(palavras) <= CAPA_MAX_PALAVRAS):
         return None
-    if termina_em_palavra_funcional(limpo):
+    if problema_capa_frase_inteira(limpo) is not None:
+        return None
+    if not _cabe_na_capa(limpo):
         return None
     for nome in nomes_inventados or ():
         alvo = _normalizar_espacos(str(nome or "")).strip(" .,;:!?\"'()[]")
@@ -867,46 +1107,99 @@ def _capa_valida(capa: object, nomes_inventados: Iterable[str] = ()) -> str | No
     return limpo
 
 
+def _titulo_para_capa(titulo: object) -> str | None:
+    if not isinstance(titulo, str):
+        return None
+    limpo = _limpar_pontuacao_e_aspas(titulo, _PONTUACAO_STRIP_FINAL)
+    if not limpo or "#" in limpo or _tem_emoji(limpo):
+        return None
+    palavras = _palavras_da_frase(limpo)
+    if not (CAPA_MIN_PALAVRAS <= len(palavras) <= CAPA_TITULO_MAX_PALAVRAS):
+        return None
+    if problema_capa_frase_inteira(limpo) is not None:
+        return None
+    if not _cabe_na_capa(limpo):
+        return None
+    return limpo
+
+
 def _primeira_oracao_capa(fala: str) -> str | None:
     texto = _normalizar_espacos(fala)
     for match in _PONTUACAO_CAPA.finditer(texto):
-        prefixo = texto[:match.start()].strip(" \"'“”‘’")
+        pont = match.group(1)
+        if pont == "." and _eh_ponto_abreviacao(texto, match.start()):
+            continue
+        resto = texto[match.end():].lstrip()
+        prefixo = _limpar_aspas(texto[:match.start()])
         palavras = _palavras_da_frase(prefixo)
         if not palavras:
             continue
-        if match.group(1) == "." and palavras[-1].casefold() in _ABREVIACOES_PONTO:
-            continue
+        if pont in ("...", "…") and resto:
+            if resto[:1].islower() or len(palavras) < ORACAO_MIN_PALAVRAS:
+                continue
         if len(palavras) > CAPA_MAX_PALAVRAS:
             break
-        limpo = prefixo.rstrip(".,!?…;:-—– ")
+        limpo = _limpar_pontuacao_e_aspas(prefixo, _PONTUACAO_STRIP_ORACAO)
         palavras_limpas = _palavras_da_frase(limpo)
+        if len(limpo) > CAPA_MAX_CARACTERES:
+            break
         if (ORACAO_MIN_PALAVRAS <= len(palavras_limpas) <= CAPA_MAX_PALAVRAS
-                and not termina_em_palavra_funcional(limpo)):
+                and problema_capa_frase_inteira(limpo) is None
+                and _cabe_na_capa(limpo)):
             return limpo
     return None
 
 
-def texto_da_capa(capa_llm: object, fala1: str, titulo: str) -> str:
-    """Frase da capa em ordem: capa LLM valida -> 1a oracao -> titulo -> corte sem funcional."""
-    capa = _capa_valida(capa_llm)
+def _cortar_para_capa(texto: str) -> str:
+    todos = _normalizar_espacos(texto).split()
+    if todos and len(todos) <= CAPA_MAX_PALAVRAS:
+        inteiro = _limpar_pontuacao_e_aspas(" ".join(todos), _PONTUACAO_STRIP_ORACAO)
+        if _cabe_na_capa(inteiro) and problema_capa_frase_inteira(inteiro) is None:
+            return inteiro
+    tokens = todos[:CAPA_MAX_PALAVRAS]
+    for lista_poda in (PALAVRAS_DE_PODA, PALAVRAS_QUE_NAO_FECHAM):
+        atual = list(tokens)
+        while atual:
+            bruto = _limpar_pontuacao_e_aspas(
+                " ".join(atual), _PONTUACAO_STRIP_ORACAO)
+            cortado = _remover_funcionais_do_fim(
+                bruto, _PONTUACAO_STRIP_ORACAO, palavras=lista_poda)
+            cortado = _limpar_pontuacao_e_aspas(cortado, _PONTUACAO_STRIP_ORACAO)
+            if not cortado:
+                break
+            if _cabe_na_capa(cortado) and problema_capa_frase_inteira(cortado) is None:
+                return cortado
+            restantes = cortado.split()
+            if len(restantes) < len(atual):
+                atual = restantes[:-1]
+            else:
+                atual.pop()
+    return ""
+
+
+def texto_da_capa(capa_llm: object, fala1: str, titulo: str, *,
+                  titulo_llm: object = None,
+                  nomes_inventados: Iterable[str] = ()) -> str:
+    """Frase da capa em ordem: capa LLM -> titulo LLM -> 1a oracao -> titulo -> corte."""
+    from . import capa as capa_mod
+
+    capa = _capa_valida(capa_llm, nomes_inventados)
     if capa:
         return capa
+    titulo_do_llm = _titulo_para_capa(titulo_llm)
+    if titulo_do_llm:
+        return titulo_do_llm
     oracao = _primeira_oracao_capa(fala1)
     if oracao:
         return oracao
-    titulo_limpo = _normalizar_espacos(titulo).strip(" \"'“”").rstrip(".,;:-—– ")
-    palavras_titulo = _palavras_da_frase(titulo_limpo)
-    if (titulo_limpo and len(palavras_titulo) <= CAPA_TITULO_MAX_PALAVRAS
-            and not termina_em_palavra_funcional(titulo_limpo)):
+    titulo_limpo = _titulo_para_capa(titulo)
+    if titulo_limpo:
         return titulo_limpo
-    tokens = _normalizar_espacos(fala1).split()[:CAPA_MAX_PALAVRAS]
-    bruto = " ".join(tokens).rstrip(".,!?…;:-—– ")
-    cortado = _remover_funcionais_do_fim(bruto, ".,!?…;:-—– ")
-    return cortado or bruto
+    return _cortar_para_capa(fala1) or _cortar_para_capa(titulo) or capa_mod.SERIE_PADRAO
 
 
 def _titulo_valido(titulo: object, descricao: object) -> str | None:
-    limpo = _normalizar_espacos(str(titulo or "")).strip(" \"'“”")
+    limpo = _limpar_aspas(_normalizar_espacos(str(titulo or "")))
     if not limpo or len(limpo) > TITULO_MAX:
         return None
     if _repete_descricao(limpo, descricao):
@@ -914,29 +1207,75 @@ def _titulo_valido(titulo: object, descricao: object) -> str | None:
     return limpo
 
 
+def _termina_em_pontuacao_final(texto: str) -> bool:
+    limpo = str(texto or "").rstrip(" \"”'’)]")
+    return limpo.endswith((".", "!", "?", "…"))
+
+
+def _preservar_par_coordenado(tokens: list[str], i: int,
+                              frase_tokens: list[str]) -> bool:
+    """Nao quebra par coordenado curto ('men and women') ao cortar antes de and/or."""
+    restantes = len(tokens) - 1 - i
+    if restantes >= 3:
+        return True
+    if i >= 2 and _ultima_palavra(tokens[i - 2]) in _PREFIXOS_PAR:
+        return True
+    if restantes <= 0:
+        return False
+    n = len(tokens)
+    if n >= len(frase_tokens):
+        return True
+    if frase_tokens[n - 1].rstrip(" \"”'’)]").endswith(
+            (",", ";", ":", "—", "–", ".", "!", "?", "…")):
+        return True
+    seguinte = _ultima_palavra(frase_tokens[n])
+    if restantes >= 2:
+        return seguinte not in _INICIOS_DE_OBJETO
+    return (seguinte in _LIMITES_DE_PAR
+            or (len(seguinte) > 4 and seguinte.endswith(("ing", "ly", "ed"))))
+
+
 def _titulo_da_fala(fala: str) -> str:
     frase = _frases_da_fala(fala, 1)
     if len(frase) <= TITULO_MAX:
-        if termina_em_palavra_funcional(frase):
-            limpo = _remover_funcionais_do_fim(frase, ".,;:-—– ")
-            return limpo or frase
-        return frase
+        limpa = _limpar_aspas(frase) or frase
+        if _termina_em_pontuacao_final(limpa):
+            return limpa
+        if termina_em_palavra_funcional(limpa):
+            limpo = _remover_funcionais_do_fim(limpa, _PONTUACAO_STRIP_FINAL)
+            if not limpo:
+                limpo = _remover_funcionais_do_fim(
+                    limpa, _PONTUACAO_STRIP_FINAL, palavras=PALAVRAS_QUE_NAO_FECHAM)
+            return _limpar_aspas(limpo) or limpa
+        return limpa
     for match in reversed(list(_PONTUACAO_ORACAO.finditer(frase))):
         if match.start() > TITULO_MAX:
             continue
-        trecho = frase[:match.start()].strip(" ,;—–:-")
-        limpo = _remover_funcionais_do_fim(trecho, ".,;:-—– ")
+        trecho = _limpar_aspas(frase[:match.start()].strip(" ,;—–:-…"))
+        limpo = _limpar_aspas(
+            _remover_funcionais_do_fim(trecho, _PONTUACAO_STRIP_FINAL))
         if (len(_palavras_da_frase(limpo)) >= TITULO_ORACAO_MIN_PALAVRAS
                 and len(limpo) <= TITULO_MAX):
             return limpo
     corte = _cortar_em_palavra(frase, TITULO_MAX)
+    limpo = _remover_funcionais_do_fim(corte, _PONTUACAO_STRIP_FINAL)
+    if limpo:
+        corte = limpo
+    frase_tokens = _normalizar_espacos(frase).split()
     tokens = corte.split()
     for i in range(len(tokens) - 1, TITULO_ORACAO_MIN_PALAVRAS - 1, -1):
-        if _ultima_palavra(tokens[i]) in CONJUNCOES_DE_CORTE:
-            corte = " ".join(tokens[:i])
-            break
-    limpo = _remover_funcionais_do_fim(corte, ".,;:-—– ")
-    return limpo or corte
+        conj = _ultima_palavra(tokens[i])
+        if conj not in CONJUNCOES_DE_CORTE:
+            continue
+        if conj in ("and", "or") and _preservar_par_coordenado(tokens, i, frase_tokens):
+            continue
+        corte = " ".join(tokens[:i])
+        break
+    limpo = _remover_funcionais_do_fim(corte, _PONTUACAO_STRIP_FINAL)
+    if not limpo:
+        limpo = _remover_funcionais_do_fim(
+            corte, _PONTUACAO_STRIP_FINAL, palavras=PALAVRAS_QUE_NAO_FECHAM)
+    return _limpar_aspas(limpo or corte)
 
 
 def _descricao_da_fala(fala: str) -> str:
@@ -1123,9 +1462,13 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     if not cenas:
         raise ValueError("referencia sem cenas")
     descricao_viral = str(ref.get("descricao") or "")
-    titulo_proprio = (_titulo_valido(titulo, descricao_viral)
-                      or _titulo_da_fala(cenas[0]["fala"]))
-    texto_capa = texto_da_capa(capa, cenas[0]["fala"], titulo_proprio)
+    titulo_llm = _titulo_valido(titulo, descricao_viral)
+    titulo_proprio = titulo_llm or _titulo_da_fala(cenas[0]["fala"])
+    nomes_trocados = [troca["de"] for troca in trocas]
+    texto_capa = texto_da_capa(
+        capa, cenas[0]["fala"], titulo_proprio,
+        titulo_llm=titulo_llm, nomes_inventados=nomes_trocados,
+    )
     descricao = _descricao_da_fala(cenas[0]["fala"])
     primeira = cenas[0]["imagens"][0]
     roteiro: dict[str, object] = {
@@ -1142,6 +1485,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         "gancho_tela": {
             "texto": texto_capa,
             "imagem_frame0": _descricao_frame0(primeira),
+            "politica_capa": POLITICA_CAPA,
         },
         "humor_bgm": HUMOR_PADRAO,
         "metadados": {
