@@ -116,7 +116,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Avulsos e xilogravura como padrão, sem consulta à temporada ou elenco canônico | `avulsos`, `llm.gerar_roteiro`, `pipeline`, job versionado + `tests/test_padrao_avulso.py`/`tests/test_wrapper_2030.py` |
 | Autora EN recebe a rubrica do contrato sem estrutura mecânica paralela | llm_prompt usa ct.regras.rubrica; test_autora_en_usa_a_rubrica_sem_estrutura_mecanica_paralela detecta as instruções históricas conflitantes |
 | Gancho do Jev só aceita score na escala declarada 0–9 | temas._escala_nota na fronteira + tests/test_qualidade_brief9.py (noul e escala 0–100 não aprovam) |
-| Jev só grava o recibo em roteiro.json; post.md preserva direitos e metadados | Dono único pipeline.escrever_post + tests/test_post_preservado.py e test_post_tem_um_dono_para_preservar_creditos; regra detecta a gravação histórica de _registrar_jev |
+| Cada artefato do episódio tem um dono (`artifacts.DONOS`) | `artifacts.DONOS` + `tests/test_regras_repo.py::test_cada_artefato_tem_um_dono` (pega `a8fd7e2^`/`post.md` e `3c2f2a5^`/`manifesto.json`) + `tests/test_post_preservado.py` na CI |
 | pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR; relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |
 | Crédito da trilha completo antes de gastar (11) | `musica.credito_para_uso` no pipeline, que também recusa faixa ausente/ilegível; `render._exigir_bgm` recusa a faixa apagada depois da escolha + `tests/test_credito_trilha.py`/`tests/test_render.py` na CI |
@@ -145,7 +145,6 @@ doc) e atualize esta tabela no mesmo PR.
 | Suíte do deploy roda fora dos caminhos protegidos, sem relaxar o harness | `scripts/deploy.sh` clona o mesmo HEAD em `/tmp`, instala venv isolada, testa sem rede e limpa em falha; `test_healthcheck_valida_clone_temporario_sem_relaxar_guarda` |
 | Tarefa interrompida: antes de continuar, confira branch, PR, prod e saídas | revisão (sem automação); `recuperacao.json` por etapa no pipeline |
 | Falha passageira de etapa retenta no mesmo job até o teto (`recuperacao.TETO`); etapa esgotada para e diz como destravar, sem repetir gasto | `recuperacao.executar` + `tests/test_recuperacao.py` na CI |
-| `manifesto.json` só muda por `dramamuse.manifesto` (`criar` no render, `atualizar` depois) | `tests/test_regras_repo.py::test_so_o_modulo_manifesto_grava_manifesto_json` na CI (OIT-37) |
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
 | Juízes visuais e pesquisa de títulos ficam fora do caminho diário; análise separada não altera o episódio | Pipeline e wrapper versionado não chamam `juiz_visual`, `gate_capa` ou `busca_titulos`; testes dessas ferramentas preservam seu uso separado |
 | Coleta de referências virais pelo treg + storyboard Gemini é idempotente, sem publicar e com teto de custo; só pasta com os 4 JSON/VTT conta como completa | `referencias.coletar`/`referencias.listar` + `dramamuse --coletar-virais` + `tests/test_referencias.py` na CI |

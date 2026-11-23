@@ -21,6 +21,49 @@ FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade
          "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
 
+# Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
+# O lint AST em tests/test_regras_repo.py bloqueia qualquer gravacao fora desta
+# tabela; chave com `*` casa por sufixo (o relatorio de custo leva o nome do
+# staging) e tupla vazia significa artefato legado que ninguem pode gravar.
+DONOS: dict[str, tuple[str, ...]] = {
+    # O relatorio de custo do staging e criado por quem gera e copiado por quem
+    # adota um staging orfao; sao o mesmo papel em momentos distintos.
+    "*.custo-runware.json": ("pipeline.rodar_tema", "recuperacao.adotar_orfao"),
+    ".verificacao-attempt.json": ("artifacts.invalidate",),
+    "capa.jpg": ("capa._salvar_capa",),
+    "capa.json": ("capa.gravar_capa_json",),
+    "continuidade.txt": ("temporada.gravar_continuidade",),
+    "credito.txt": ("artifacts.gravar_credito",),
+    "direitos.json": ("artifacts.record_render_rights",),
+    "legendas.ass": ("subs.escrever_ass",),
+    "legendas.srt": ("subs.escrever_srt",),
+    "manifesto.json": ("manifesto._gravar",),
+    "narracao.mp3": ("tts._concatenar",),
+    "plano-imagens.json": ("fabrica.buscar_e_planejar",),
+    "post.md": ("pipeline.escrever_post",),
+    "prova.jpg": ("verificar._gravar_prova",),
+    "publicacao.json": ("journal_publicacao.Journal.save",),
+    "publicacao.legacy-*.json": ("journal_publicacao.Journal.migrate",),
+    "recuperacao.json": ("recuperacao.salvar",),
+    "recusa.json": ("modelado.recusar_referencia",),
+    "roteiro.json": ("pipeline.gravar_roteiro",),
+    "run.json": ("custo.Orcamento.gravar",),
+    # O render grava, a capa do frame 0 cobre os primeiros 0,5 s e a cartela
+    # final emenda o fim: etapas distintas que reescrevem o mesmo video final.
+    "short.mp4": (
+        "render.montar",
+        "render.montar_tomadas",
+        "pipeline._queimar_capa_no_frame0",
+        "capa._cartela_final",
+    ),
+    "temporada.json": ("temporada.gravar_recibo",),
+    "trocas.json": ("modelado.trocas_salvas",),
+    "verificacao.json": ("artifacts.gravar_verificacao",),
+    # Legado: so sao lidos (e o marcador apagado); ninguem pode gravar de novo.
+    "alinhamento.json": (),
+    "publicacao-tentativa.json": (),
+}
+
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
@@ -105,13 +148,18 @@ def contract(pasta):
     return json.loads(json.dumps(asdict(ct)))
 
 
+def gravar_verificacao(pasta, dados) -> None:
+    """Grava `verificacao.json` na pasta do episodio (dono unico)."""
+    atomic_json(Path(pasta) / "verificacao.json", dados)
+
+
 def invalidate(pasta, state="rejected"):
     path = Path(pasta)
     attempt = uuid.uuid4().hex
     if path.is_dir():
         atomic_json(path / ".verificacao-attempt.json", {"attempt": attempt})
-        atomic_json(path / "verificacao.json", {"ok": False, "schema": 2, "state": state,
-                    "policy": POLICY, "attempt": attempt})
+        gravar_verificacao(path, {"ok": False, "schema": 2, "state": state,
+                                  "policy": POLICY, "attempt": attempt})
     return attempt
 
 
@@ -260,6 +308,13 @@ def record_render_rights(pasta, track):
                     "producer": "dramamuse-render-v1"})
 
 
+def gravar_credito(pasta: str | os.PathLike[str], credit: str) -> Path:
+    """Grava `credito.txt` na pasta do episodio (dono unico)."""
+    destino = Path(pasta) / "credito.txt"
+    destino.write_text(credit, encoding="utf-8")
+    return destino
+
+
 def materialize_rights(pasta):
     pasta = Path(pasta)
     manifest = json.loads((pasta / "manifesto.json").read_text())
@@ -271,4 +326,4 @@ def materialize_rights(pasta):
     credit = musica.credito(str(source)) or manifest.get("credito")
     if not isinstance(credit, str) or not any(v in credit.lower() for v in ("license", "licen", "cc-by")):
         return
-    (pasta / "credito.txt").write_text(credit, encoding="utf-8")
+    gravar_credito(pasta, credit)

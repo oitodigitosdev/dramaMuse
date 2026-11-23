@@ -646,6 +646,14 @@ def _checar_brilho_frame0(mp4: str) -> Checagem:
                     obrigatoria=False)
 
 
+def _gravar_prova(pasta: str, conteudo: bytes) -> str:
+    """Grava `prova.jpg` (dono unico) e devolve o caminho."""
+    destino = os.path.join(pasta, "prova.jpg")
+    with open(destino, "wb") as arquivo:
+        arquivo.write(conteudo)
+    return destino
+
+
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
            motivos: list[str], manifesto: dict) -> str:
     durs = _duracoes_falas(pasta, manifesto)
@@ -670,9 +678,9 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
         d.multiline_text((i * tw + 8, topo + th + 6), "\n".join(linhas),
                          fill=(230, 230, 230), font=fonte, spacing=4)
         t0 += du
-    destino = os.path.join(pasta, "prova.jpg")
-    folha.save(destino, quality=85)
-    return destino
+    buffer = io.BytesIO()
+    folha.save(buffer, "JPEG", quality=85)
+    return _gravar_prova(pasta, buffer.getvalue())
 
 
 def _medir(pasta: str) -> dict:
@@ -857,7 +865,7 @@ def verificar(pasta: str) -> dict:
         if artifacts.inventory(pasta) != identity["inventory"]:
             raise RuntimeError("artifact changed during verification")
         if report.get("prova"):
-            import shutil
-            shutil.copyfile(report["prova"], os.path.join(pasta, "prova.jpg"))
-        artifacts.atomic_json(os.path.join(pasta, "verificacao.json"), report)
+            with open(report["prova"], "rb") as arquivo:
+                _gravar_prova(pasta, arquivo.read())
+        artifacts.gravar_verificacao(pasta, report)
         return report

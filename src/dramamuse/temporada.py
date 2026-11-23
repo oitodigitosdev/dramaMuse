@@ -14,6 +14,7 @@ fila `temas.txt` nao escolhe episodio.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
@@ -600,6 +601,14 @@ def gravar_continuidade(pasta: str, contexto: str) -> str:
     destino = os.path.join(pasta, "continuidade.txt")
     with open(destino, "w", encoding="utf-8") as f:
         f.write(contexto)
+    return destino
+
+
+def gravar_recibo(pasta: str, recibo: dict) -> str:
+    """Grava `temporada.json` na pasta do episodio (dono unico)."""
+    destino = os.path.join(pasta, "temporada.json")
+    with open(destino, "w", encoding="utf-8") as f:
+        json.dump(recibo, f, ensure_ascii=False, indent=2)
     return destino
 
 
