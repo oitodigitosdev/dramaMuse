@@ -210,6 +210,8 @@ def _modelar(args) -> None:
         trocas = salvas["trocas"]
         roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
                                           titulo=salvas.get("titulo"))
+        roteiro = modelado.reescrever_imagens(
+            roteiro, dry_run=args.dry_run, referencia=ref)
         try:
             modelado.conferir_literal(ref, roteiro)
         except ValueError as erro:
