@@ -322,8 +322,8 @@ def _ass_evento(f: dict) -> str:
     return f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}" + r"\N".join(linhas)
 
 
-def escrever_ass(frases: list[dict], destino: str) -> str:
-    """Karaoke por frase, so com a legenda falada (nenhum titulo/gancho no ASS)."""
+def formatar_ass(frases: list[dict]) -> str:
+    """Formata o conteudo completo do ASS karaoke em memoria."""
     # NOTA libass: timestamps ASS tem precisao de centesimos (10ms);
     # 3 decimais (ex. ...4.515) sao TRUNCADOS p/ ...4.51, e eventos
     # colados (fim==inicio) viram sobreposicao de 1 frame com 2
@@ -337,12 +337,24 @@ def escrever_ass(frases: list[dict], destino: str) -> str:
            f"Style: TikTok,{FONTE_LEGENDA[0]},{FONTE_LEGENDA[2]},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
            f"-1,0,1,5,1,2,60,60,{MARGIN_V}\n"
            "[Events]\nFormat: Layer, Start, End, Style, Text\n")
+    linhas = [cab]
+    for fr in frases:
+        linhas.append(_ass_evento(fr) + "\n")
+    return "".join(linhas)
 
+
+def escrever_ass(frases: list[dict], destino: str) -> str:
+    """Karaoke por frase, so com a legenda falada (nenhum titulo/gancho no ASS)."""
+    conteudo = formatar_ass(frases)
     with open(destino, "w", encoding="utf-8") as f:
-        f.write(cab)
-        for fr in frases:
-            f.write(_ass_evento(fr) + "\n")
+        f.write(conteudo)
     return destino
+
+
+def validar_sentencas(sentencas: list[dict]) -> None:
+    """Valida que as sentencas planejam eventos e ASS karaoke sem erro."""
+    frases = eventos_de_frases(sentencas)
+    formatar_ass(frases)
 
 
 def _ts_ass(seg: float) -> str:

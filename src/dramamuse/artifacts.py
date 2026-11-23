@@ -167,7 +167,8 @@ def verifier_policy():
     root = Path(__file__).parent
     names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py",
              "audiovisual.py", "temas.py", "estilo_xilogravura.py",
-             "imagens.py", "elenco.py", "temporada.py", "abertura.py", "seriado.py")
+             "imagens.py", "elenco.py", "temporada.py", "abertura.py",
+             "seriado.py", "modelado.py")
     from .audiovisual import PoliticaAV
     from . import temas
     base_jev = os.getenv("TYPESAFE_BASE", temas.BASE_JEV_PADRAO).rstrip("/")
