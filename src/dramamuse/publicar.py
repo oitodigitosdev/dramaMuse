@@ -18,7 +18,7 @@ import hashlib
 import json
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -41,6 +41,26 @@ class BufferRecusou(RuntimeError):
     """O Buffer recusou o createPost (MutationError): nenhum post foi criado."""
 
 
+class BufferPostNaoEncontrado(RuntimeError):
+    """O Buffer informou conclusivamente que o post nao existe."""
+
+
+def _erro_graphql_nao_encontrado(errors: object) -> bool:
+    if not isinstance(errors, list) or not errors:
+        return False
+    for err in errors:
+        if not isinstance(err, dict):
+            return False
+        msg = str(err.get("message") or "").lower()
+        code = str((err.get("extensions") or {}).get("code") or "").upper()
+        if any(auth in msg for auth in ("unauthorized", "forbidden", "unauthenticated")) or code in {
+                "UNAUTHENTICATED", "FORBIDDEN"}:
+            return False
+        if code != "NOT_FOUND" and "not found" not in msg:
+            return False
+    return True
+
+
 def proximo_horario_padrao(agora: datetime | None = None) -> str:
     """Proximo 18:00 de Sao Paulo com pelo menos 30 min de folga (hoje ou amanha), em ISO 8601."""
     agora = (agora or datetime.now(FUSO_PADRAO)).astimezone(FUSO_PADRAO)
@@ -59,7 +79,10 @@ def _graphql(token: str, query: str, variaveis: dict | None = None) -> dict:
     verificar_http(r)
     dados = r.json()
     if dados.get("errors"):
-        raise RuntimeError(redigir(f"Buffer GraphQL: {dados['errors']}"))
+        msg = redigir(f"Buffer GraphQL: {dados['errors']}")
+        if _erro_graphql_nao_encontrado(dados["errors"]):
+            raise BufferPostNaoEncontrado(msg)
+        raise RuntimeError(msg)
     return dados.get("data") or {}
 
 
@@ -87,9 +110,9 @@ def listar_canais(token: str, org: str) -> list[dict]:
     )["channels"]
 
 
-def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[str, dict]:
-    """servico -> canal do Buffer, so pelo ID em BUFFER_CHANNEL_<SERVICO>.
-    Nunca escolhe canal pelo tipo; junta todos os problemas num erro so."""
+def _canais_da_conta(token: str, servicos: tuple[str, ...] | list[str],
+                     *, exigir_conectado: bool = True) -> dict[str, dict]:
+    """Resolve servico -> canal do Buffer pelo ID exato e org unica."""
     orgs = _graphql(token, "query { account { organizations { id } } }")["account"]["organizations"]
     configured = os.environ.get("BUFFER_ORG")
     exact_ids = {os.environ.get(f"BUFFER_CHANNEL_{service.upper()}") for service in servicos}
@@ -113,13 +136,19 @@ def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[
             erros.append(f"{var}={os.environ[var]} nao esta na org do Buffer")
         elif canal["service"] != servico:
             erros.append(f"{var}={canal['id']} e um canal {canal['service']}, nao {servico}")
-        elif canal.get("isDisconnected") or canal.get("isLocked"):
+        elif exigir_conectado and (canal.get("isDisconnected") or canal.get("isLocked")):
             erros.append(f"{var}={canal['id']} ({canal.get('name')}) desconectado ou bloqueado")
         else:
             alvos[servico] = canal
     if erros:
         raise RuntimeError(redigir("canais do Buffer: " + "; ".join(erros)))
     return alvos
+
+
+def canais_do_perfil(token: str, servicos: tuple[str, ...] | list[str]) -> dict[str, dict]:
+    """servico -> canal do Buffer, so pelo ID em BUFFER_CHANNEL_<SERVICO>.
+    Nunca escolhe canal pelo tipo; junta todos os problemas num erro so."""
+    return _canais_da_conta(token, servicos, exigir_conectado=True)
 
 
 def texto_do_post(meta: dict) -> str:
@@ -315,6 +344,37 @@ def _post_result(post, channel):
             "estado_editorial": editorial}
 
 
+def _destination_binding(journal, services):
+    """Token, perfil e canais do ambiente batem com o journal (sem ler verificacao.json)."""
+    from .contrato import canal_do_contrato, perfil
+    intention = journal.operation["intencao"]
+    if intention.get("legacy"):
+        raise RuntimeError("publicacao legada exige reconciliacao causal antes de retirar")
+    journal_profile = intention.get("perfil")
+    active_profile = os.environ.get("DRAMAMUSE_PERFIL")
+    try:
+        contrato = perfil(active_profile) if active_profile else None
+    except ValueError:
+        contrato = None
+    if (not active_profile or contrato is None or not isinstance(journal_profile, str) or
+            not journal_profile or contrato.nome != canal_do_contrato(journal_profile) or
+            any(s not in contrato.servicos for s in services)):
+        raise RuntimeError("perfil ativo diverge da intencao do journal")
+    token = os.environ.get("BUFFER_API_KEY")
+    ids = {s: os.environ.get("BUFFER_CHANNEL_" + s.upper()) for s in services}
+    if not token or not all(ids.values()):
+        raise RuntimeError("explicit Buffer token and exact destination IDs required")
+    if (any(intention["destinations"].get(s) != ids[s] for s in services) or
+            (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"])):
+        raise RuntimeError("destino de publicacao mudou; historico preservado")
+    for s in services:
+        dest = journal.operation["destinos"][s]
+        post = dest["estado"].get("post")
+        if isinstance(post, dict) and "canal" in post and post["canal"] is not None and post["canal"] != dest["canal"]:
+            raise RuntimeError("destino de publicacao diverge do canal gravado no post")
+    return token, ids
+
+
 def _validate_active_binding(pasta, journal, services, receipt):
     from . import artifacts
     _perfil_da_publicacao(pasta, services)
@@ -414,6 +474,8 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
         token, ids = _validate_active_binding(pasta, journal, servicos, receipt)
         if journal.data:
             intention = journal.operation["intencao"]
+            if any(d["estado"]["tipo"] == "retirado" for d in journal.operation["destinos"].values()):
+                raise RuntimeError("publicacao retirada; episodio retirado nao pode ser republicado")
             preparado = journal.data.get("resumo") == "preparado"
             muda_horario = bool(agendar and not _same_schedule(intention["schedule"], agendar))
             if preparado and muda_horario:
@@ -493,6 +555,223 @@ def editar_post(token, entrada):
     return result["post"]
 
 
+MUTACAO_RETIRAR_POST = """mutation RetirarPost($input: DeletePostInput!) {
+  deletePost(input: $input) {
+    ... on DeletePostSuccess { id }
+    ... on VoidMutationError { message }
+  }
+}"""
+
+
+def _validar_horario_futuro(valor: object, agora: datetime) -> None:
+    try:
+        if not isinstance(valor, str) or not valor.strip():
+            raise ValueError()
+        quando = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+        if quando.tzinfo is None:
+            raise ValueError()
+    except (AttributeError, TypeError, ValueError):
+        raise RuntimeError(f"horario agendado ilegivel ({valor}); retirada bloqueada") from None
+    if quando <= agora:
+        raise RuntimeError(f"horario agendado {valor} ja passou; o episodio pode estar "
+                           "no ar e nada foi apagado")
+
+
+def _post_gravado_do_destino(dest: dict) -> dict | None:
+    estado = dest["estado"]
+    post = estado.get("post")
+    if isinstance(post, dict):
+        return post
+    if _incerto_de_retirada(dest):
+        for tent in reversed(dest.get("tentativas") or []):
+            anterior = tent.get("anterior")
+            if isinstance(anterior, dict) and isinstance(anterior.get("post"), dict):
+                return anterior["post"]
+    return None
+
+
+def _recusar_retirada_depois_do_horario(operation):
+    """Passou do horario, ja esta no ar ou nao tem horario verificavel: nao apaga nada."""
+    agora = datetime.now(timezone.utc)
+    intencao = operation["intencao"]
+    is_draft = bool(intencao.get("draft"))
+    schedule = intencao.get("schedule")
+    if isinstance(schedule, str) and schedule.strip():
+        _validar_horario_futuro(schedule, agora)
+    for service, dest in operation["destinos"].items():
+        estado = dest["estado"]
+        if estado["tipo"] == "retirado":
+            continue
+        post = _post_gravado_do_destino(dest)
+        if post and post.get("estado_editorial") == "no_ar":
+            raise RuntimeError(f"publicacao em {service} ja esta no ar; retirada bloqueada")
+        horarios = []
+        if post and isinstance(post.get("dueAt"), str) and post["dueAt"].strip():
+            horarios.append(post["dueAt"])
+        agendamento = dest.get("agendamento")
+        if isinstance(agendamento, dict) and isinstance(agendamento.get("dueAt"), str) and agendamento["dueAt"].strip():
+            horarios.append(agendamento["dueAt"])
+        if not horarios and isinstance(schedule, str) and schedule.strip():
+            horarios.append(schedule)
+        for valor in horarios:
+            _validar_horario_futuro(valor, agora)
+        precisa_horario = (
+            (not is_draft) or
+            bool(agendamento) or
+            bool(post and post.get("estado_editorial") == "agendado")
+        )
+        if estado["tipo"] in {"confirmado", "incerto"} and precisa_horario and not horarios:
+            raise RuntimeError(f"horario agendado ausente ou nao verificavel em {service}; "
+                               "retirada bloqueada")
+
+
+def _incerto_de_retirada(dest: dict) -> bool:
+    estado = dest["estado"]
+    if estado["tipo"] not in {"incerto", "tentando"}:
+        return False
+    post_id = estado.get("post_id")
+    if not isinstance(post_id, str) or not post_id:
+        return False
+    tentativas = dest.get("tentativas") or []
+    if tentativas and tentativas[-1].get("acao") == "delete":
+        return True
+    if estado["tipo"] == "tentando":
+        return False
+    motivo = str(estado.get("motivo") or "")
+    return motivo.startswith("deletePost")
+
+
+def _erro_post_nao_encontrado(erro: BaseException) -> bool:
+    if isinstance(erro, (requests.RequestException, OSError)):
+        return False
+    if isinstance(erro, BufferPostNaoEncontrado):
+        return True
+    if isinstance(erro, RuntimeError):
+        texto = str(erro).lower()
+        return texto.startswith("buffer graphql:") and "not found" in texto and not any(
+            auth in texto for auth in ("unauthorized", "forbidden", "unauthenticated", "401", "403")
+        )
+    return False
+
+
+def _consultar_ausencia_ou_post(token: str, post_id: str) -> dict | None:
+    try:
+        return consultar_post(token, post_id)
+    except Exception as erro:
+        if _erro_post_nao_encontrado(erro):
+            return None
+        raise
+
+
+def retirar_publicacao(pasta: str, motivo: str) -> list[dict]:
+    """Tira do Buffer os posts agendados e grava `retirado` no journal.
+
+    Idempotente: destino ja retirado e pulado. Destino incerto de criacao/edicao
+    ou preparado exige reconciliacao; incerto gerado pela propria retirada e
+    reconciliado consultando o post antes de apagar. Horario passado ou no_ar
+    recusa. Canal desconectado nao impede retirar. Falha de rede no deletePost
+    vira `incerto` e sobe.
+    """
+    from . import artifacts, auto_agendar
+    from .journal_publicacao import Journal
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise RuntimeError("retirar exige motivo (--motivo)")
+    out = str(Path(pasta).resolve().parent)
+    with auto_agendar._trava_agenda(out):
+        with artifacts.slot(pasta):
+            journal = Journal(pasta)
+            if not journal.data or journal.legacy or journal.legacy_marker is not None:
+                raise RuntimeError("journal de publicacao ausente ou legado; reconciliacao necessaria")
+            destinos = journal.operation["destinos"]
+            pendentes = []
+            for service, dest in destinos.items():
+                tipo = dest["estado"]["tipo"]
+                if tipo == "retirado":
+                    continue
+                if tipo == "confirmado" or _incerto_de_retirada(dest):
+                    pendentes.append(service)
+                    continue
+                raise RuntimeError(f"publicacao {tipo} em {service}: reconciliacao "
+                                   "necessaria antes de retirar")
+            if not pendentes:
+                if journal.operation["intencao"].get("legacy"):
+                    raise RuntimeError("journal de publicacao legado; reconciliacao necessaria")
+                return []
+            _recusar_retirada_depois_do_horario(journal.operation)
+            # Retirar apaga pelo ID gravado: nao exige o recibo vigente (a politica do
+            # verificador pode ter mudado justamente pelo defeito que motiva a retirada).
+            token, ids = _destination_binding(journal, pendentes)
+            try:
+                canais = _canais_da_conta(token, pendentes, exigir_conectado=False)
+            except RuntimeError:
+                raise
+            except Exception as erro:
+                raise RuntimeError(redigir(f"validacao remota do Buffer falhou antes de retirar: {erro}")) from None
+            expected_org = journal.operation["intencao"]["organization"]
+            if any(canais[s]["id"] != ids[s] or canais[s]["organizationId"] != expected_org for s in pendentes):
+                raise RuntimeError("organizacao remota diverge da intencao do journal")
+            retirados = []
+            for service in pendentes:
+                estado = destinos[service]["estado"]
+                post_id = estado["post"]["id"] if estado["tipo"] == "confirmado" else estado["post_id"]
+                try:
+                    observed = _consultar_ausencia_ou_post(token, post_id)
+                except RuntimeError:
+                    raise
+                except Exception as erro:
+                    motivo_erro = redigir(str(erro))[:300]
+                    raise RuntimeError(f"retirada interrompida ao consultar {service}: {motivo_erro}") from None
+                if observed is None:
+                    journal.retired(service, post_id, motivo)
+                    retirados.append({"servico": service, "post_id": post_id})
+                    continue
+                if not isinstance(observed, dict) or observed.get("id") != post_id:
+                    raise RuntimeError(f"retirada bloqueada: resposta inesperada ao consultar {service}")
+                if observed.get("channelId") != destinos[service]["canal"]:
+                    raise RuntimeError(f"retirada bloqueada: canal remoto de {service} diverge do journal")
+                if observed.get("channelService") and observed.get("channelService") != service:
+                    raise RuntimeError(f"retirada bloqueada: servico remoto de {service} diverge do journal")
+                if observed.get("status") in {"sent", "sending"}:
+                    raise RuntimeError(f"retirada bloqueada: post em {service} ja foi enviado "
+                                       f"({observed.get('status')})")
+                due_remoto = observed.get("dueAt")
+                if isinstance(due_remoto, str) and due_remoto.strip() and observed.get("status") != "draft":
+                    _validar_horario_futuro(due_remoto, datetime.now(timezone.utc))
+                journal.attempting(service, {"id": post_id}, action="delete", post_id=post_id)
+                try:
+                    resposta = _graphql(token, MUTACAO_RETIRAR_POST,
+                                        {"input": {"id": post_id}})["deletePost"]
+                except Exception as erro:
+                    motivo_erro = redigir(str(erro))[:300]
+                    journal.uncertain(service, "deletePost sem conclusao", post_id=post_id)
+                    raise RuntimeError(f"retirada incompleta: deletePost sem conclusao "
+                                       f"({motivo_erro}); estado incerto preservado") from None
+                if not isinstance(resposta, dict):
+                    journal.uncertain(service, "deletePost sem conclusao", post_id=post_id)
+                    raise RuntimeError("retirada incompleta: resposta inesperada do deletePost; "
+                                       "estado incerto preservado")
+                if "message" in resposta:
+                    msg = str(resposta["message"])
+                    if "not found" in msg.lower():
+                        try:
+                            if _consultar_ausencia_ou_post(token, post_id) is None:
+                                journal.retired(service, post_id, motivo)
+                                retirados.append({"servico": service, "post_id": post_id})
+                                continue
+                        except Exception:
+                            pass
+                    journal.delete_refused(service, redigir(msg)[:300])
+                    raise RuntimeError(redigir(f"Buffer deletePost: {msg}"))
+                if resposta.get("id") != post_id:
+                    journal.uncertain(service, "deletePost sem conclusao", post_id=post_id)
+                    raise RuntimeError("retirada incompleta: deletePost nao confirmou o mesmo "
+                                       "post; estado incerto preservado")
+                journal.retired(service, post_id, motivo)
+                retirados.append({"servico": service, "post_id": post_id})
+            return retirados
+
+
 def reconciliar_publicacao(pasta, servico, evidencia=None):
     """Observe known IDs. Caller-supplied searches never prove causal noncreation."""
     from . import artifacts
@@ -538,6 +817,8 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
     op = journal.operation
     intention = op["intencao"]
     token, _ = _validate_active_binding(pasta, journal, servicos, receipt)
+    if any(d["estado"]["tipo"] == "retirado" for d in op["destinos"].values()):
+        raise RuntimeError("publicacao retirada; rascunho retirado nao pode ser agendado")
     if not intention["draft"]:
         raise RuntimeError("intencao de rascunho diverge do artefato aprovado")
     for service in servicos:
@@ -549,6 +830,8 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
         transition = dest.get("agendamento")
         if transition and not _same_schedule(transition["dueAt"], agendar):
             raise RuntimeError("intencao de agendamento mudou")
+        if state["tipo"] == "retirado":
+            raise RuntimeError("publicacao retirada; rascunho retirado nao pode ser agendado")
         if state["tipo"] != "confirmado":
             raise RuntimeError("incerto exige reconciliacao antes de editar")
         post_id = state["post"]["id"]

@@ -614,6 +614,34 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
         f"post proprio do canal (titulo terminando em {marca!r})")
 
 
+def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
+    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao."""
+    from . import modelado
+
+    esperado = "descricoes nao-cartela ilustrativas, sem foto/tela/texto/vazio/repeticao"
+    achados: list[str] = []
+    anterior: str | None = None
+    numero = 0
+    for cena in roteiro.get("cenas") or []:
+        if not isinstance(cena, dict):
+            continue
+        for imagem in cena.get("imagens") or []:
+            if not isinstance(imagem, dict):
+                continue
+            numero += 1
+            if imagem.get("tipo") == "cartela":
+                continue
+            descricao = str(imagem.get("descricao") or "")
+            problemas = modelado.problemas_da_descricao(descricao, anterior=anterior)
+            anterior = descricao
+            if problemas:
+                achados.append(f"imagem {numero}: {', '.join(problemas)}")
+    return Checagem(
+        "descricoes_de_imagem", not achados,
+        "; ".join(achados) or "todas as descricoes validas",
+        esperado)
+
+
 def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checagem:
     problemas = checar_abertura(roteiro, exigir_gancho_tela=exigir_gancho_tela)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
@@ -725,6 +753,7 @@ def _medir(pasta: str) -> dict:
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if eh_modelado(roteiro):
         checagens.append(_checar_post_proprio(roteiro))
+        checagens.append(_checar_descricoes_de_imagem(roteiro))
     if contrato.nome in ("en_folclore", "en_modelado"):
         checagens.append(_checar_fala_sem_chamada(roteiro))
     if contrato.nome == "en_folclore":

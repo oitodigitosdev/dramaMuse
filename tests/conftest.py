@@ -125,6 +125,12 @@ def sem_juiz_visual_por_env(monkeypatch):
     """
     monkeypatch.setenv("DRAMAMUSE_JUIZ_VISUAL", "0")
 
+
+@pytest.fixture(autouse=True)
+def sem_whisper_por_env(monkeypatch):
+    """A suite existente nao dispara whisper real em audios sinteticos."""
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+
 def _token_codex_fixture() -> str:
     import base64
     import json

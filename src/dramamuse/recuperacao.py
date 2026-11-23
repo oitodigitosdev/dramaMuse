@@ -31,7 +31,7 @@ DEPENDENTES = {
 ARTEFATOS = {
     "tts": ("narracao.mp3", "fala-*.mp3", "fala-*.wav"),
     "imagens": ("cena-*.png", "imagem-*.png"),
-    "legendas": ("legendas.srt", "legendas.ass"),
+    "legendas": ("legendas.srt", "legendas.ass", "alinhamento.json"),
     "render": ("short.mp4",),
     "verificar": ("verificacao.json",),
 }
@@ -272,7 +272,7 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
-             "legendas.srt", "legendas.ass", "narracao.mp3", "temporada.json"]
+             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):
@@ -315,19 +315,14 @@ def _staging_vivo(pasta: str) -> bool:
         os.close(fd)
 
 
-def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
-    """Sem sidecar no destino, retoma o staging orfao mais avancado de um crash.
-
-    Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
-    midia paga ficam no staging temporario. Adota o orfao com mais etapas
-    concluidas (empate: o mais recente), copia os mesmos artefatos de `retomar`
-    e so depois apaga os orfaos (com o relatorio de custo correspondente).
-    Staging travado por outro processo (geracao viva) nao e orfao. Sem
-    `recuperacao.json` no orfao nao ha retomada."""
-    atual = os.path.abspath(staging)
-    candidatos = []
+def _candidatos_orfaos(out_dir: str, slug: str,
+                       excluir: str | None = None) -> list[tuple[int, float, str]]:
+    """Stagings orfaos (nao travados por processo vivo) com sidecar valido, do mais avancado ao menos."""
+    atual = os.path.abspath(excluir) if excluir else None
+    candidatos: list[tuple[int, float, str]] = []
     for pasta in glob.glob(os.path.join(out_dir, f".{slug}.staging-*")):
-        if (not os.path.isdir(pasta) or os.path.abspath(pasta) == atual
+        if (not os.path.isdir(pasta)
+                or (atual is not None and os.path.abspath(pasta) == atual)
                 or _staging_vivo(pasta)):
             continue
         if not os.path.isfile(caminho(pasta)):
@@ -341,9 +336,35 @@ def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
         if not isinstance(concluidas, list):
             continue
         candidatos.append((len(concluidas), recente, pasta))
+    candidatos.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return candidatos
+
+
+def pasta_retomada(out_dir: str, slug: str) -> str | None:
+    """Pasta de onde a retomada leria sidecar/artefatos (destino ou melhor orfao), sem alterar o disco."""
+    destino = os.path.join(out_dir, slug)
+    if os.path.isfile(caminho(destino)):
+        try:
+            carregar(destino)
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return destino
+    candidatos = _candidatos_orfaos(out_dir, slug)
+    return candidatos[0][2] if candidatos else None
+
+
+def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
+    """Sem sidecar no destino, retoma o staging orfao mais avancado de um crash.
+
+    Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
+    midia paga ficam no staging temporario. Adota o orfao com mais etapas
+    concluidas (empate: o mais recente), copia os mesmos artefatos de `retomar`
+    e so depois apaga os orfaos (com o relatorio de custo correspondente).
+    Staging travado por outro processo (geracao viva) nao e orfao. Sem
+    `recuperacao.json` no orfao nao ha retomada."""
+    candidatos = _candidatos_orfaos(out_dir, slug, excluir=staging)
     if not candidatos:
         return None
-    candidatos.sort(key=lambda item: (item[0], item[1]), reverse=True)
     _, _, origem = candidatos[0]
     adotado = retomar(origem, staging)
     if adotado is None:

@@ -110,6 +110,31 @@ def _amostra_frame0(destino: str) -> None:
     print(frame)
 
 
+def _retirar_agendado(args) -> None:
+    """Tira do Buffer um episodio ja agendado; o journal fica `retirado`."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso retirar sem --episodio. O comando age num episodio ja agendado."
+        )
+    motivo = (args.motivo or "").strip()
+    if not motivo:
+        raise SystemExit(
+            "recuso retirar sem --motivo: o journal guarda por que o episodio saiu."
+        )
+    from .publicar import retirar_publicacao
+
+    slug = os.path.basename(os.path.normpath(pasta))
+    try:
+        retirados = retirar_publicacao(pasta, motivo)
+    except RuntimeError as e:
+        print(f"FALHA retirar: {e}")
+        raise SystemExit(1) from None
+    for resultado in retirados:
+        print(f"RETIRADO {slug} {resultado['servico']} {resultado['post_id']}")
+    print("Concluido.")
+
+
 def _publicar_ja_verificado(args) -> None:
     """Publica um episodio pronto. Nao chama rodar_lote."""
     pasta = args.episodio
@@ -182,12 +207,16 @@ def _modelar(args) -> None:
     turno tenta a proxima, ate `MAX_REFERENCIAS_POR_TURNO`; sem nenhuma, cai no
     avulso inventado. A recusa acontece antes de TTS/imagem.
     """
-    from . import avulsos, modelado, referencias
+    from . import avulsos, modelado, pipeline, referencias
     from .pipeline import ReferenciaRecusada, rodar_tema
 
     raiz = referencias.raiz_padrao()
     preferida = args.referencia
     tema_busca = args.tema
+    if preferida is None and tema_busca:
+        salvo_inicial = pipeline.roteiro_salvo_na_retomada(tema_busca, args.out)
+        if salvo_inicial is not None:
+            preferida = pipeline._id_da_referencia(salvo_inicial) or None
     for _ in range(MAX_REFERENCIAS_POR_TURNO):
         ref = modelado.escolher_referencia(raiz, args.out, preferida=preferida,
                                            tema=tema_busca)
@@ -201,22 +230,29 @@ def _modelar(args) -> None:
         if ref is None:
             break
         tema = args.tema or str(ref.get("id") or "")
-        texto = modelado.texto_da_referencia(ref)
-        salvas = modelado.trocas_salvas(
-            ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
-                texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
-                evidencia=modelado.evidencia_da_referencia(ref),
-                descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
-        trocas = salvas["trocas"]
-        roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
-                                          titulo=salvas.get("titulo"),
-                                          capa=salvas.get("capa"))
+        salvo = pipeline.roteiro_salvo_na_retomada(
+            tema, args.out, referencia_id=str(ref.get("id") or ""))
+        if salvo is not None:
+            roteiro = salvo
+        else:
+            texto = modelado.texto_da_referencia(ref)
+            salvas = modelado.trocas_salvas(
+                ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
+                    texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
+                    evidencia=modelado.evidencia_da_referencia(ref),
+                    descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
+            trocas = salvas["trocas"]
+            roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
+                                              titulo=salvas.get("titulo"),
+                                              capa=salvas.get("capa"))
+            roteiro = modelado.reescrever_imagens(
+                roteiro, dry_run=args.dry_run, referencia=ref)
         try:
             modelado.conferir_literal(ref, roteiro)
         except ValueError as erro:
             raise SystemExit(f"FALHA modelado: {erro}") from None
         print(f"referencia: {ref.get('id')} ({ref.get('autor') or 'autor desconhecido'})")
-        for troca in roteiro["trocas_de_nome"]:
+        for troca in roteiro.get("trocas_de_nome") or []:
             print(f"nome trocado: {troca['de']} -> {troca['para']}")
         try:
             rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
@@ -312,6 +348,11 @@ def main() -> None:
                     help="sem rede: LLM modelo + PNG placeholder + audio estimado")
     ap.add_argument("--reaproveitar", action="store_true",
                     help="reusa roteiro.json e cena-*.png existentes (sem gastar LLM/MiniMax)")
+    ap.add_argument("--retirar", action="store_true",
+                    help="tira do Buffer os posts agendados de --episodio e grava o motivo "
+                         "no journal; nao apaga depois do horario agendado")
+    ap.add_argument("--motivo", default=None,
+                    help="com --retirar, motivo da retirada (obrigatorio)")
     ap.add_argument("--publicar", action="store_true",
                     help="publica a pasta --episodio ja gerada e verificada; nao gera")
     ap.add_argument("--episodio", default=None,
@@ -415,6 +456,9 @@ def main() -> None:
             except OSError as e:
                 print(f"Aviso: alerta local nao gravado ({type(e).__name__})")
         raise SystemExit(0 if rel["ok"] else 1)
+    if args.retirar:
+        _retirar_agendado(args)
+        return
     if args.publicar:
         _publicar_ja_verificado(args)
         print("Concluido.")
