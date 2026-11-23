@@ -15,7 +15,6 @@ import collections
 import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime
-import fcntl
 import hashlib
 import inspect
 import json
@@ -23,6 +22,7 @@ import os
 from pathlib import Path
 import tempfile
 import textwrap
+import threading
 from typing import Any
 
 from dramamuse import artifacts, auto_agendar, publicar
@@ -165,7 +165,7 @@ class BufferNaoDeterministico:
                     alvo = p
                     break
         if alvo is None or not alvo.ativo:
-            raise TimeoutError(f"post {post_id} nao encontrado")
+            raise publicar.BufferPostNaoEncontrado(f"post {post_id} nao encontrado")
         modo = self.plano_reconciliar.get(alvo.service, "ok")
         if modo == "erro":
             raise TimeoutError("consulta remota falhou")
@@ -231,6 +231,8 @@ class BufferNaoDeterministico:
                         modo = self.plano_retirar.get(s, "ok")
                         if modo == "erro":
                             raise TimeoutError("falha de rede em deletePost")
+                        if modo == "recusado":
+                            return {"deletePost": {"message": "delete recusado pelo Buffer"}}
                         ps[i] = PostBuffer(
                             p.post_id,
                             s,
@@ -276,9 +278,9 @@ class ResultadoModelo1:
         return not self.violacoes
 
 
-def _preparar_pasta_verificada(pasta: Path) -> None:
+def _preparar_pasta_verificada(pasta: Path, ep_id: str = "s01e21") -> None:
     pasta.mkdir(parents=True, exist_ok=True)
-    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}), encoding="utf-8")
+    (pasta / "temporada.json").write_text(json.dumps({"id": ep_id}), encoding="utf-8")
     (pasta / "short.mp4").write_bytes(b"video-modelo")
     (pasta / "roteiro.json").write_text(json.dumps({"metadados": META_FIXTURE}), encoding="utf-8")
     (pasta / "manifesto.json").write_text(
@@ -558,11 +560,15 @@ def _instalar_ambiente_modelo(ep_dir: Path, buf: BufferNaoDeterministico) -> con
         AssertionError("rede real proibida no modelo formal")
     )
 
-    attrs = [
-        (publicar, "canais_do_perfil", lambda token, svcs: {
+    def _canais_falso(token: str, svcs: Any, exigir_conectado: bool = True) -> dict[str, dict[str, Any]]:
+        return {
             s: {"id": {"youtube": "yt1", "instagram": "ig1", "tiktok": "tt1"}[s], "organizationId": "org1"}
             for s in svcs
-        }),
+        }
+
+    attrs = [
+        (publicar, "_canais_da_conta", _canais_falso),
+        (publicar, "canais_do_perfil", lambda token, svcs: _canais_falso(token, svcs)),
         (publicar, "_host_verified", buf.host_verified),
         (publicar, "criar_post", buf.criar_post),
         (publicar, "consultar_post", buf.consultar_post),
@@ -622,6 +628,17 @@ def _recuperar_cooperativo(
 
             incertos = [s for s, d in destinos.items() if d["estado"]["tipo"] == "incerto"]
             if incertos:
+                incertos_retirada = [s for s in incertos if publicar._incerto_de_retirada(destinos[s])]
+                if incertos_retirada and all(
+                    d["estado"]["tipo"] in {"confirmado", "retirado"}
+                    or publicar._incerto_de_retirada(d)
+                    for d in destinos.values()
+                ):
+                    try:
+                        publicar.retirar_publicacao(str(ep_dir), "retirada cooperativa")
+                    except Exception as exc:
+                        return False, f"retirar_publicacao (retomada) falhou: {exc}"
+                    continue
                 for s in incertos:
                     try:
                         publicar.reconciliar_publicacao(str(ep_dir), s)
@@ -1059,36 +1076,92 @@ def verificar_modelo_journal(
                             trava_edit_extra=frozenset({s_ed}) if modo == "crash_antes" else frozenset(),
                         )
 
-            # 6. Retirar (retirar_publicacao)
-            if all(t in {"confirmado", "retirado"} for t in estados_tipo.values()) and any(
-                t == "confirmado" for t in estados_tipo.values()
-            ):
-                def _retire_ok(buf: BufferNaoDeterministico) -> None:
-                    publicar.retirar_publicacao(str(ep_dir), "retirada modelo")
+            # 6. Retirar (retirar_publicacao) — inicio a partir de confirmado e retomada de incerto de retirada
+            pode_retirar = all(
+                estados_tipo[s] in {"confirmado", "retirado"}
+                or publicar._incerto_de_retirada(destinos[s])
+                for s in servicos
+            ) and any(
+                estados_tipo[s] == "confirmado" or publicar._incerto_de_retirada(destinos[s])
+                for s in servicos
+            )
+            if pode_retirar:
+                erro_retirada: list[Exception] = []
 
-                _executar(
+                def _retire_ok(buf: BufferNaoDeterministico, err_box: list[Exception] = erro_retirada) -> None:
+                    try:
+                        publicar.retirar_publicacao(str(ep_dir), "retirada modelo")
+                    except Exception as exc:
+                        err_box.append(exc)
+                        raise
+
+                filho_ret = _executar(
                     atual,
                     atual_chave,
                     "retirar_publicacao [ok]",
                     cooperativo=True,
                     fn=_retire_ok,
                 )
-                confirmados = [s for s, t in estados_tipo.items() if t == "confirmado"]
-                c0 = confirmados[0]
+                # Retirada cooperativa bem-sucedida deve marcar retirado, remover do Buffer e liberar horario.
+                falha_pos: str | None = None
+                if erro_retirada:
+                    falha_pos = f"retirar_publicacao cooperativa falhou: {erro_retirada[0]}"
+                elif filho_ret.journal_json is None:
+                    falha_pos = "retirar_publicacao cooperativa deixou journal ausente"
+                else:
+                    dado_ret = json.loads(filho_ret.journal_json)
+                    dests_ret = dado_ret["operacoes"][0]["destinos"]
+                    nao_retirados = [
+                        s for s in servicos if dests_ret[s]["estado"]["tipo"] != "retirado"
+                    ]
+                    ainda_ativos = [s for s in servicos if filho_ret.buffer.ativos_de(s)]
+                    ocupados_ret = auto_agendar.horarios_ocupados(str(out_dir))
+                    if nao_retirados:
+                        falha_pos = (
+                            f"retirar_publicacao cooperativa nao marcou retirado em {nao_retirados}"
+                        )
+                    elif ainda_ativos:
+                        falha_pos = (
+                            f"retirar_publicacao cooperativa deixou post ativo no Buffer em {ainda_ativos}"
+                        )
+                    elif ocupados_ret:
+                        falha_pos = (
+                            f"retirar_publicacao cooperativa nao liberou horario em auto_agendar: {ocupados_ret}"
+                        )
+                if falha_pos is not None:
+                    violacoes.setdefault(
+                        "I5",
+                        Violacao("I5", falha_pos, filho_ret.rastro),
+                    )
 
-                def _retire_err(buf: BufferNaoDeterministico, srv: str = c0) -> None:
-                    buf.plano_retirar[srv] = "erro"
-                    publicar.retirar_publicacao(str(ep_dir), "retirada modelo")
+                alvos_ret = [
+                    s
+                    for s in servicos
+                    if estados_tipo[s] == "confirmado" or publicar._incerto_de_retirada(destinos[s])
+                ]
+                c0 = alvos_ret[0]
 
-                _executar(
-                    atual,
-                    atual_chave,
-                    f"retirar_publicacao [{c0}:erro_deletePost]",
-                    cooperativo=False,
-                    fn=_retire_err,
-                )
-                if len(confirmados) > 1:
-                    c_ultimo = confirmados[-1]
+                for modo_ret, desc_ret in (
+                    ("erro", "erro_deletePost"),
+                    ("recusado", "delete_refused"),
+                ):
+                    def _retire_fail(
+                        buf: BufferNaoDeterministico,
+                        srv: str = c0,
+                        m: str = modo_ret,
+                    ) -> None:
+                        buf.plano_retirar[srv] = m
+                        publicar.retirar_publicacao(str(ep_dir), "retirada modelo")
+
+                    _executar(
+                        atual,
+                        atual_chave,
+                        f"retirar_publicacao [{c0}:{desc_ret}]",
+                        cooperativo=False,
+                        fn=_retire_fail,
+                    )
+                if len(alvos_ret) > 1:
+                    c_ultimo = alvos_ret[-1]
 
                     def _retire_err_ultimo(
                         buf: BufferNaoDeterministico, srv: str = c_ultimo
@@ -1237,50 +1310,143 @@ def _linha_de(obj: Any, *, modulo: Any = None, nome: str | None = None) -> int:
         return 0
 
 
-def detectar_trava_agendar() -> tuple[bool, str]:
-    """Verifica no código real se `auto_agendar.agendar` usa `_trava_agenda` com `flock`."""
-    fonte = textwrap.dedent(inspect.getsource(auto_agendar.agendar))
-    arvore = ast.parse(fonte)
-    func = next(
-        (n for n in ast.walk(arvore) if isinstance(n, ast.FunctionDef) and n.name == "agendar"),
-        None,
-    )
-    if func is None:
-        return False, "auto_agendar.agendar ausente na AST"
+def provar_trava_agendar_real() -> tuple[bool, str]:
+    """Exercita duas chamadas reais concorrentes de `auto_agendar.agendar` no mesmo `out`.
 
-    protege_escolha_e_prepare = False
-    for no in ast.walk(func):
-        if not isinstance(no, ast.With):
-            continue
-        usa_trava = any(
-            isinstance(item.context_expr, ast.Call)
-            and "_trava_agenda" in _nomes_na_expressao(item.context_expr.func)
-            for item in no.items
-        )
-        if not usa_trava:
-            continue
-        chamados: set[str] = set()
-        for sub in ast.walk(no):
-            if isinstance(sub, ast.Call):
-                chamados |= _nomes_na_expressao(sub.func)
-        if "_quando_agendar" in chamados and (
-            "publicar_episodio" in chamados or "publicar_fn" in chamados
-        ):
-            protege_escolha_e_prepare = True
-            break
-
-    if not protege_escolha_e_prepare:
-        return False, "auto_agendar.agendar nao envolve _quando_agendar + publicar em _trava_agenda"
-
+    Sincroniza as duas threads logo antes da trava (`_verificar_episodio`) e
+    tenta sincroniza-las no inicio da publicacao falsa (antes de `Journal.prepare`):
+    - com trava compartilhada em `out`, a 2a thread espera no flock e a barreira da
+      publicacao expira sem deadlock; a 1a grava o slot 1 e a 2a escolhe o slot 2;
+    - sem trava ou com trava por episodio (`_trava_agenda(pasta)`), as duas entram
+      juntas na publicacao falsa com o mesmo horario escolhido e a checagem falha.
+    """
     with tempfile.TemporaryDirectory() as tmp:
-        lock_file = Path(tmp) / ".agenda.lock"
-        with auto_agendar._trava_agenda(tmp):
-            with open(lock_file, "a", encoding="utf-8") as probe:
+        out_dir = Path(tmp) / "out"
+        ep_dirs = [out_dir / "s01e21-gerado", out_dir / "s01e22-gerado"]
+        for idx, ep in enumerate(ep_dirs, start=21):
+            _preparar_pasta_verificada(ep, ep_id=f"s01e{idx}")
+
+        barreira_entrada = threading.Barrier(2, timeout=2.0)
+        barreira_pub = threading.Barrier(2, timeout=0.15)
+        resultados: list[dict[str, Any] | None] = [None, None]
+        erros: list[BaseException | None] = [None, None]
+
+        def _verificar_sincronizado(pasta: str) -> dict[str, Any]:
+            barreira_entrada.wait()
+            return {"ok": True, "motivos": []}
+
+        def _pub_falsa(pasta: str, servicos: Any = None, agendar: str | None = None) -> list[dict[str, Any]]:
+            try:
+                barreira_pub.wait()
+            except threading.BrokenBarrierError:
+                pass
+            assert agendar is not None
+            Journal(pasta).prepare(
+                {
+                    "organization": "org1",
+                    "bundle_id": f"b-{Path(pasta).name}",
+                    "short_sha256": hashlib.sha256(b"video-modelo").hexdigest(),
+                    "perfil": "en_folclore",
+                    "receipt_sha256": "b" * 64,
+                    "destinations": {"youtube": "yt1"},
+                    "schedule": agendar,
+                    "draft": False,
+                    "templates": {"youtube": {"channelId": "yt1", "text": "x"}},
+                }
+            )
+            return [{"servico": "youtube", "estado_editorial": "agendado", "dueAt": agendar}]
+
+        env_orig = os.environ.get("DRAMAMUSE_AUTO_AGENDAR")
+        orig_verif = auto_agendar._verificar_episodio
+        try:
+            os.environ["DRAMAMUSE_AUTO_AGENDAR"] = "1"
+            auto_agendar._verificar_episodio = _verificar_sincronizado
+
+            def _worker(idx: int) -> None:
                 try:
-                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return True, "_trava_agenda ativa (flock exclusivo em torno de escolher+prepare)"
-    return False, "_trava_agenda nao bloqueou descritor concorrente"
+                    resultados[idx] = auto_agendar.agendar(
+                        str(ep_dirs[idx]),
+                        agora=AGORA_MODELO,
+                        canais=["youtube"],
+                        publicar_fn=_pub_falsa,
+                        out=str(out_dir),
+                    )
+                except BaseException as exc:
+                    erros[idx] = exc
+
+            threads = [threading.Thread(target=_worker, args=(i,)) for i in (0, 1)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5.0)
+        finally:
+            auto_agendar._verificar_episodio = orig_verif
+            if env_orig is None:
+                os.environ.pop("DRAMAMUSE_AUTO_AGENDAR", None)
+            else:
+                os.environ["DRAMAMUSE_AUTO_AGENDAR"] = env_orig
+
+        for idx, exc in enumerate(erros):
+            if exc is not None:
+                return False, f"chamada concorrente {idx} de auto_agendar.agendar falhou: {exc}"
+        if resultados[0] is None or resultados[1] is None:
+            return False, "chamada concorrente de auto_agendar.agendar nao terminou"
+        h0 = resultados[0].get("agendar")
+        h1 = resultados[1].get("agendar")
+        if not h0 or not h1:
+            return False, f"chamadas concorrentes nao retornaram horario ({h0!r}, {h1!r})"
+        if h0 == h1:
+            return (
+                False,
+                f"duas chamadas concorrentes de auto_agendar.agendar escolheram o mesmo horario ({h0})",
+            )
+        return (
+            True,
+            f"_trava_agenda compartilhada em out ativa (agendar concorrente: {h0} != {h1})",
+        )
+
+
+def detectar_trava_agendar() -> tuple[bool, str]:
+    """Verifica no código real se `auto_agendar.agendar` serializa dois agendadores no mesmo `out`."""
+    try:
+        fonte = textwrap.dedent(inspect.getsource(auto_agendar.agendar))
+    except (OSError, TypeError):
+        fonte = ""
+
+    if fonte:
+        arvore = ast.parse(fonte)
+        func = next(
+            (n for n in ast.walk(arvore) if isinstance(n, ast.FunctionDef) and n.name == "agendar"),
+            None,
+        )
+        if func is None:
+            return False, "auto_agendar.agendar ausente na AST"
+
+        protege_escolha_e_prepare = False
+        for no in ast.walk(func):
+            if not isinstance(no, ast.With):
+                continue
+            usa_trava = any(
+                isinstance(item.context_expr, ast.Call)
+                and "_trava_agenda" in _nomes_na_expressao(item.context_expr.func)
+                for item in no.items
+            )
+            if not usa_trava:
+                continue
+            chamados: set[str] = set()
+            for sub in ast.walk(no):
+                if isinstance(sub, ast.Call):
+                    chamados |= _nomes_na_expressao(sub.func)
+            if "_quando_agendar" in chamados and (
+                "publicar_episodio" in chamados or "publicar_fn" in chamados
+            ):
+                protege_escolha_e_prepare = True
+                break
+
+        if not protege_escolha_e_prepare:
+            return False, "auto_agendar.agendar nao envolve _quando_agendar + publicar em _trava_agenda"
+
+    return provar_trava_agendar_real()
 
 
 @dataclass(frozen=True)

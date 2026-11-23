@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
+import textwrap
 
 import pytest
 
@@ -61,12 +63,39 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
     j.attempting("youtube", {"id": "p1", "dueAt": "2099-01-01T21:00:00-03:00"}, action="edit", post_id="p1")
     with pytest.raises(RuntimeError, match=r"tentando --refused_edit--> preparado"):
         j.refused("youtube", "recusa durante edit")
+    with pytest.raises(RuntimeError, match=r"tentando --delete_refused_nao_delete--> confirmado"):
+        j.delete_refused("youtube", "delete_refused durante edit")
     j.confirmed("youtube", {"id": "p1", "canal": "yt1", "estado_editorial": "agendado"})
 
+    # Inicio de delete e recusa explicita restaura confirmado
+    j.attempting("youtube", {"id": "p1"}, action="delete", post_id="p1")
+    with pytest.raises(RuntimeError, match=r"tentando --refused_delete--> preparado"):
+        j.refused("youtube", "refused durante delete")
+    j.delete_refused("youtube", "recusa temporaria do delete")
+    assert j.operation["destinos"]["youtube"]["estado"]["tipo"] == "confirmado"
+
+    # Retomada de delete a partir de incerto: recusa restaura incerto, depois retired conclui
+    j.attempting("youtube", {"id": "p1"}, action="delete", post_id="p1")
+    j.uncertain("youtube", "deletePost sem conclusao", post_id="p1")
+    j.attempting("youtube", {"id": "p1"}, action="delete", post_id="p1")
+    j.delete_refused("youtube", "recusa na retomada")
+    assert j.operation["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+    j.attempting("youtube", {"id": "p1"}, action="delete", post_id="p1")
     j.retired("youtube", "p1", "retirado no teste")
     with pytest.raises(RuntimeError, match="retirado --confirmed--> confirmado") as exc3:
         j.confirmed("youtube", {"id": "p1", "canal": "yt1", "estado_editorial": "agendado"})
     assert "journal_publicacao.TRANSICOES" in str(exc3.value)
+
+    # Confirmacao de ausencia na retomada (incerto --retired--> retirado)
+    j2 = Journal(str(tmp_path / "ep2"))
+    (tmp_path / "ep2").mkdir()
+    j2.prepare(intencao)
+    j2.attempting("youtube", {"channelId": "yt1", "text": "x"}, action="create")
+    j2.confirmed("youtube", {"id": "p2", "canal": "yt1", "estado_editorial": "agendado"})
+    j2.attempting("youtube", {"id": "p2"}, action="delete", post_id="p2")
+    j2.uncertain("youtube", "deletePost sem conclusao", post_id="p2")
+    j2.retired("youtube", "p2", "post ja ausente")
+    assert j2.operation["destinos"]["youtube"]["estado"]["tipo"] == "retirado"
 
 
 def test_modelo_1_journal_1_destino(tmp_path):
@@ -143,6 +172,35 @@ def test_mutacao_create_sem_observar_status_e_horario_falha_i2(tmp_path, monkeyp
     ce = _formatar_violacao(res.violacoes["I2"])
     assert "estado_editorial='aceito'" in ce
     assert "status=error" in ce
+
+
+def test_mutacao_trava_por_episodio_falha_modelo_2(monkeypatch):
+    fonte = textwrap.dedent(inspect.getsource(auto_agendar.agendar))
+    assert "with _trava_agenda(out):" in fonte
+    mutada = fonte.replace("with _trava_agenda(out):", "with _trava_agenda(pasta):", 1)
+    local_ns: dict = {}
+    exec(compile(mutada, "<mutacao_trava_por_episodio>", "exec"), auto_agendar.__dict__, local_ns)
+    monkeypatch.setattr(auto_agendar, "agendar", local_ns["agendar"])
+
+    res = verificar_modelo_concorrencia()
+    assert res.trava_ativa is False
+    assert "mesmo horario" in res.motivo_trava
+    assert res.violacao is not None
+    assert res.violacao.invariante == "M2_COLISAO_SLOT"
+
+
+def test_mutacao_retirar_sempre_lanca_falha_i5(tmp_path, monkeypatch):
+    def _retirar_quebrado(*args, **kwargs):
+        raise RuntimeError("retirar quebrado na mutacao")
+
+    monkeypatch.setattr(publicar, "retirar_publicacao", _retirar_quebrado)
+    res = verificar_modelo_journal(
+        servicos=("youtube",), max_profundidade=3, base_dir=tmp_path, parar_no_primeiro=True
+    )
+    assert "I5" in res.violacoes, f"esperava violacao I5, obtive {list(res.violacoes)}"
+    ce = _formatar_violacao(res.violacoes["I5"])
+    assert "retirar quebrado na mutacao" in ce
+    assert res.violacoes["I5"].contraexemplo
 
 
 def test_trava_conhecida_do_edit_antes_do_remoto_aparece_quando_nao_excluida(tmp_path):

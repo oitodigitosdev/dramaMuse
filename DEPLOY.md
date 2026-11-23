@@ -66,6 +66,8 @@ flock -n /tmp/dramamuse.lock sh -eu -c '
 
 Essa troca restaura código e venv juntos. Não altera dados externos, cron, serviços ou configuração. Releases já instaladas também dependem de configuração existente. Não apague a pasta anterior como parte do rollback.
 
+**Atenção ao journal de publicação:** uma release anterior ao suporte a `dramamuse --retirar` (PR #222) não reconhece o estado `retirado` em `publicacao.json` e o recusa como `journal de publicacao invalido`. Antes de restaurar uma release mais antiga, confira se há episódios retirados nos dados ativos.
+
 ## Configurar fixtures
 
 | Variável | Padrão | Contrato |

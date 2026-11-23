@@ -13,7 +13,11 @@ TRANSICOES: dict[tuple[str, str], str] = {
     ('preparado', 'prepare'): 'preparado',
     ('preparado', 'create'): 'tentando',
     ('confirmado', 'edit'): 'tentando',
+    ('confirmado', 'delete'): 'tentando',
+    ('incerto', 'delete'): 'tentando',
     ('tentando', 'refused'): 'preparado',
+    ('tentando', 'delete_refused'): 'confirmado',
+    ('tentando', 'delete_refused_incerto'): 'incerto',
     ('tentando', 'uncertain'): 'incerto',
     ('confirmado', 'uncertain'): 'incerto',
     ('incerto', 'uncertain'): 'incerto',
@@ -21,6 +25,8 @@ TRANSICOES: dict[tuple[str, str], str] = {
     ('incerto', 'confirmed'): 'confirmado',
     ('confirmado', 'confirmed'): 'confirmado',
     ('confirmado', 'retired'): 'retirado',
+    ('tentando', 'retired'): 'retirado',
+    ('incerto', 'retired'): 'retirado',
     ('tentando', 'reload'): 'incerto',
 }
 
@@ -77,12 +83,15 @@ def _validate(data):
 
 def _summary(op):
     states = [d['estado'] for d in op['destinos'].values()]
-    if any(s['tipo'] in {'incerto', 'tentando'} for s in states):
+    tipos = {s['tipo'] for s in states}
+    if any(t in {'incerto', 'tentando'} for t in tipos):
         return 'incerto'
-    if all(s['tipo'] == 'retirado' for s in states):
+    if tipos == {'retirado'}:
         return 'retirado'
-    if any(s['tipo'] != 'confirmado' for s in states):
-        return 'parcial' if any(s['tipo'] == 'confirmado' for s in states) else 'preparado'
+    if tipos == {'preparado'}:
+        return 'preparado'
+    if tipos != {'confirmado'}:
+        return 'parcial'
     editorial = {s['post'].get('estado_editorial', 'aceito') for s in states}
     return next(iter(editorial)) if len(editorial) == 1 else 'parcial'
 
@@ -296,14 +305,39 @@ class Journal:
         """O Buffer recusou a criacao: nenhum post existe; volta a preparado."""
         destinos = self.operation['destinos'] if self.data and not self.legacy else {}
         tentativas = (destinos.get(service) or {}).get('tentativas') or []
-        # Recusa de edit nao prova ausencia de post; evento fora da tabela de proposito.
-        evento = 'refused' if not tentativas or tentativas[-1].get('acao') == 'create' else 'refused_edit'
+        # Recusa de edit/delete nao prova ausencia de post; evento fora da tabela de proposito.
+        ultima_acao = tentativas[-1].get('acao') if tentativas else None
+        evento = 'refused' if not tentativas or ultima_acao == 'create' else f'refused_{ultima_acao}'
 
         def _aplicar(dest):
             if dest['tentativas']:
                 dest['tentativas'][-1]['recusa'] = reason
 
         self._transitar(service, evento, {'tipo': 'preparado'}, preparar=_aplicar)
+
+    def delete_refused(self, service, reason):
+        """O Buffer recusou o deletePost sem apagar; restaura estado anterior."""
+        destinos = self.operation['destinos'] if self.data and not self.legacy else {}
+        dest = destinos.get(service) or {}
+        tentativas = dest.get('tentativas') or []
+        ultima = tentativas[-1] if tentativas else None
+        anterior = (
+            ultima.get('anterior')
+            if isinstance(ultima, dict) and isinstance(ultima.get('anterior'), dict)
+            else dest.get('estado', {'tipo': None})
+        )
+        if not isinstance(ultima, dict) or ultima.get('acao') != 'delete':
+            evento = 'delete_refused_nao_delete'
+        elif anterior.get('tipo') == 'incerto':
+            evento = 'delete_refused_incerto'
+        else:
+            evento = 'delete_refused'
+
+        def _aplicar(d):
+            if d['tentativas']:
+                d['tentativas'][-1]['recusa'] = reason
+
+        self._transitar(service, evento, anterior, preparar=_aplicar)
 
     def uncertain(self, service, reason, post_id=None):
         conhecido = post_id
@@ -326,6 +360,9 @@ class Journal:
         )
 
     def pending(self):
-        return self.legacy or self.legacy_marker is not None or bool(self.data and any(
-            d['estado']['tipo'] not in {'confirmado', 'retirado'}
-            for d in self.operation['destinos'].values()))
+        if self.legacy or self.legacy_marker is not None:
+            return True
+        if not self.data:
+            return False
+        tipos = {d['estado']['tipo'] for d in self.operation['destinos'].values()}
+        return tipos not in ({'confirmado'}, {'retirado'})

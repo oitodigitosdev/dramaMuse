@@ -22,7 +22,7 @@ metadata:
 ## Limites (bounds) e o que não cobre
 
 - **Modelo 1 (`verificar_modelo_journal`)**: BFS limitada a `max_profundidade=6` eventos, com 1 destino (`youtube`) e 2 destinos (`youtube`, `instagram`), 1 episódio por execução, dois horários (`S1`, `S2`) e modos `agendar` e `rascunho`; inclui retirada total e falha do `deletePost` depois de retirar o primeiro destino (estado parcial `retirado`/`incerto`).
-- **Modelo 2 (`verificar_modelo_concorrencia`)**: exatamente 2 processos concorrentes de `auto_agendar` (`P1`, `P2`), 5 passos atômicos (`pegar_trava`, `ler_ocupados`, `escolher_slot`, `gravar_intencao`, `soltar_trava`), com detecção real de `_trava_agenda` via AST + probe `flock`.
+- **Modelo 2 (`verificar_modelo_concorrencia`)**: exatamente 2 processos concorrentes de `auto_agendar` (`P1`, `P2`), 5 passos atômicos (`pegar_trava`, `ler_ocupados`, `escolher_slot`, `gravar_intencao`, `soltar_trava`), com detecção real de `_trava_agenda` via AST + duas chamadas concorrentes reais de `auto_agendar.agendar` sobre o mesmo `out` sincronizadas antes da publicação falsa.
 - **Não cobre**:
   - 3 destinos simultâneos (`tiktok` junto) ou sequências acima de 6 passos;
   - API GraphQL real do Buffer, Cloudinary ou corrupção parcial de filesystem antes de `os.replace`;
@@ -38,10 +38,10 @@ metadata:
 
 ## Registro de cobertura
 
-- `src/dramamuse/journal_publicacao.py`: `TRANSICOES`, `STATES`, `Journal.__init__` (`reload`), `Journal._transitar`, `Journal.prepare`, `Journal.attempting`, `Journal.refused`, `Journal.uncertain`, `Journal.confirmed`, `Journal.retired`, `Journal.observation`, `_validate`, `_summary`
-- `src/dramamuse/publicar.py`: `publicar_episodio`, `_agendar_rascunho_locked`, `reconciliar_publicacao`, `retirar_publicacao`, `_observed_intention`, `BufferRecusou`
+- `src/dramamuse/journal_publicacao.py`: `TRANSICOES`, `STATES`, `Journal.__init__` (`reload`), `Journal._transitar`, `Journal.prepare`, `Journal.attempting`, `Journal.refused`, `Journal.delete_refused`, `Journal.uncertain`, `Journal.confirmed`, `Journal.retired`, `Journal.observation`, `_validate`, `_summary`
+- `src/dramamuse/publicar.py`: `publicar_episodio`, `_agendar_rascunho_locked`, `reconciliar_publicacao`, `retirar_publicacao`, `_observed_intention`, `BufferRecusou`, `BufferPostNaoEncontrado`
 - `src/dramamuse/auto_agendar.py`: `agendar`, `_trava_agenda`, `_quando_agendar`, `horarios_ocupados`, `proximo_horario`, `_agendas_do_journal`, `_conferir_sem_historico`
 
-sincronizado em: 8e51c3a4d9a9f6382930d3c5e71287987bd8b3f2
+sincronizado em: 513086ee3c02c9bad69e871b3c9ce6226447c387
 
 > Só avance o SHA acima depois de revisar as mudanças nos módulos listados e confirmar que `tests/formal/modelo_publicacao.py` continua descrevendo fielmente o código real.
