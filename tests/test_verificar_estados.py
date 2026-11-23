@@ -307,3 +307,46 @@ def test_analise_de_audio_nao_processa_video(monkeypatch):
     assert verificar._lufs("short.mp4") == -14.1
     assert verificar._pausas_mudas("short.mp4", 104.467) == 0
     assert all("-vn" in argv for argv in chamadas)
+
+
+def test_capa_frase_inteira_reprova_palavra_funcional_e_aprova_inteira(episodio):
+    # Checagem direta reprova gancho_tela terminado em "BY" e aprova frase inteira.
+    ruim = verificar._checar_capa_frase_inteira({
+        "modo": "modelado",
+        "gancho_tela": {"texto": "IMAGINE DYING AND BEING REJECTED BY"},
+    })
+    assert ruim.nome == "capa_frase_inteira"
+    assert ruim.obrigatoria is True
+    assert ruim.ok is False and ruim.estado == "FAIL"
+    assert "'by'" in ruim.valor
+
+    ruim_titulo = verificar._checar_capa_frase_inteira({
+        "avulso": True,
+        "titulo": "In India, if someone knocks on",
+    })
+    assert ruim_titulo.ok is False and "'on'" in ruim_titulo.valor
+
+    bom = verificar._checar_capa_frase_inteira({
+        "modo": "modelado",
+        "gancho_tela": {"texto": "REJECTED BY HEAVEN AND HELL"},
+    })
+    assert bom.ok is True and bom.estado == "PASS"
+
+    # Integrado no verificar(): avulso EN com gancho cortado reprova capa_frase_inteira.
+    arquivo = episodio / "roteiro.json"
+    roteiro = json.loads(arquivo.read_text(encoding="utf-8"))
+    roteiro.pop("id")
+    roteiro["avulso"] = True
+    roteiro["gancho_tela"] = {"texto": "IMAGINE DYING AND BEING REJECTED BY"}
+    arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+
+    # Com frase inteira na capa, capa_frase_inteira aprova.
+    roteiro["gancho_tela"] = {"texto": "REJECTED BY HEAVEN AND HELL"}
+    arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
+    rel_ok = verificar.verificar(str(episodio))
+    check_ok = next(c for c in rel_ok["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert check_ok["ok"] is True and check_ok["estado"] == "PASS"

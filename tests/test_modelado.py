@@ -269,8 +269,8 @@ def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
     assert all(cena["estilo_voz"] == modelado.ESTILO_VOZ
                for cena in roteiro["cenas"][:-1])
 
-    juntas = " ".join(frase["texto"] for frase in frases)
-    assert roteiro["gancho_tela"]["texto"] == " ".join(juntas.split()[:6])
+    assert roteiro["gancho_tela"]["texto"] == "In Ecuador, if your mother calls you from deep inside"
+    assert not modelado.termina_em_palavra_funcional(roteiro["gancho_tela"]["texto"])
     assert roteiro["gancho_tela"]["imagem_frame0"]
     assert 3 <= len(roteiro["metadados"]["hashtags"]) <= 5
     assert len(roteiro["metadados"]["titulo_post"]) <= 100
@@ -1465,3 +1465,219 @@ def test_cartela_recebe_as_trocas_de_nome():
               "enquadramento": "wide", "prompt_imagem": "x", "assunto": "y"}
     imagens = modelado._imagens_da_cena([tomada], 0, 3, None, [{"de": "Lalo", "para": "Andres"}])
     assert imagens[0]["texto"] == "Andres knew"
+
+
+# --- capa e titulo em frase inteira ------------------------------------------
+
+def test_cultura_e_trocas_aceita_capa_do_llm_e_recusa_invalidas(monkeypatch):
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return json.dumps({
+            "cultura": "equatoriana",
+            "nomes_inventados": ["Mateo"],
+            "titulo": "The Voice in the Woods",
+            "capa": "NEVER ANSWER THE WHISTLE",
+            "grafias": [],
+        })
+
+    monkeypatch.setattr(llm, "completar", completar)
+    res = modelado.cultura_e_trocas(
+        "My friend Mateo heard whistling in the woods.", False, referencia_id="v1")
+    assert len(chamadas) == 1  # mesma chamada unica de LLM
+    assert res["capa"] == "NEVER ANSWER THE WHISTLE"
+    assert "capa" in chamadas[0][0]["content"]
+
+    def _recusa(capa_ruim):
+        monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+            "cultura": "equatoriana",
+            "nomes_inventados": ["Mateo"],
+            "titulo": "The Voice in the Woods",
+            "capa": capa_ruim,
+            "grafias": [],
+        }))
+        out = modelado.cultura_e_trocas(
+            "My friend Mateo heard whistling in the woods.", False, referencia_id="v1")
+        assert out["capa"] is None
+
+    for caso in [
+        "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE",  # 9 palavras
+        "THE CURSE OF",                                  # termina em "of"
+        "A TERRIFYINGLY LONG SENTENCE WITH OVER FORTY CHARS",  # > 40 chars
+        "NEVER OPEN THE DOOR 💀",                        # emoji
+        "NEVER OPEN #HORROR",                            # hashtag
+        "NEVER TRUST MATEO",                             # nome inventado
+        "WHISTLING",                                     # 1 palavra
+    ]:
+        _recusa(caso)
+
+
+def test_capa_e_titulo_nos_quatro_casos_reais(tmp_path):
+    # 1. Capa valida do LLM prevalece sobre fala e titulo.
+    fala_assobio = "If you hear whistling at night, don't move or answer."
+    assert modelado.texto_da_capa(
+        "IF YOU HEAR WHISTLING", fala_assobio, "The Night Whistle"
+    ) == "IF YOU HEAR WHISTLING"
+
+    # 1b. Sem capa valida do LLM, usa 1a oracao pontuada de 2-7 palavras sem funcional no fim.
+    assert modelado.texto_da_capa(
+        "THE CURSE OF", fala_assobio, "A Very Long Episode Title That Exceeds Limit"
+    ) == "If you hear whistling at night"
+    assert modelado.texto_da_capa(
+        "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE",
+        fala_assobio,
+        "A Very Long Episode Title That Exceeds Limit",
+    ) == "If you hear whistling at night"
+
+    # 2. Myanmar: nunca termina em "the" (nem com fallback de corte nem com titulo).
+    fala_myanmar = (
+        "Did you know that in the small villages of Myanmar, people whisper "
+        "about a bride beneath the water."
+    )
+    capa_myanmar = modelado.texto_da_capa(
+        None, fala_myanmar, "Did you know that in the small villages of Myanmar"
+    )
+    assert not modelado.termina_em_palavra_funcional(capa_myanmar)
+    assert capa_myanmar.split()[-1].casefold() != "the"
+    # Mesmo sem palavras alem de "the", remove funcionais do fim.
+    capa_so_the = modelado.texto_da_capa(
+        None, "Did you know that in the", "A Title With More Than Seven Words Here And Even More Than Ten Words"
+    )
+    assert capa_so_the == "Did you know"
+
+    # 3. Rejected by heaven and hell: nunca termina em "by".
+    fala_rejected = (
+        "Imagine dying and being rejected by both heaven and hell. "
+        "That is the curse of the wandering soul."
+    )
+    capa_rejected = modelado.texto_da_capa(
+        None, fala_rejected, "A Long Title With More Than Seven Words Now And Even More Than Ten Words"
+    )
+    assert not modelado.termina_em_palavra_funcional(capa_rejected)
+    assert capa_rejected.split()[-1].casefold() != "by"
+    assert capa_rejected == "Imagine dying and being rejected"
+
+    # 3b. Se houver titulo <= 7 palavras e nao houver oracao 2-7, usa o titulo (regra 2c).
+    assert modelado.texto_da_capa(
+        None, fala_rejected, "Rejected by Heaven and Hell"
+    ) == "Rejected by Heaven and Hell"
+
+    # 4. In India: nunca termina em "on" nem "calls" cortado; titulo reserva <= 60 e inteiro.
+    fala_india = (
+        "In India, if someone knocks on your door at night and calls your name. "
+        "Never open it."
+    )
+    ref = _referencia_com_frases(tmp_path, [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": fala_india},
+        {"inicio_s": 5.0, "fim_s": 9.0, "texto": "Never open it."},
+    ], identificador="india-knocks")
+    roteiro = modelado.montar_roteiro(ref, [])
+    capa_india = roteiro["gancho_tela"]["texto"]
+    titulo_india = roteiro["titulo"]
+    assert not modelado.termina_em_palavra_funcional(capa_india)
+    assert capa_india.split()[-1].casefold() not in {"on", "calls", "your"}
+    assert len(titulo_india) <= modelado.TITULO_MAX
+    assert not modelado.termina_em_palavra_funcional(titulo_india)
+    assert titulo_india.split()[-1].casefold() != "calls"
+
+    # Sem virgula apos India, ainda nao termina em "on", "your" ou "calls".
+    capa_india_sem_virgula = modelado.texto_da_capa(
+        None,
+        "In India if someone knocks on your door at night and calls your name.",
+        "A Very Long Episode Title That Has More Than Seven Words",
+    )
+    assert capa_india_sem_virgula == "In India if someone knocks"
+
+
+def test_titulo_reserva_corta_em_pontuacao_de_oracao_e_tira_funcionais():
+    # Corte em ponto e virgula / travessao dentro dos 60 chars.
+    fala_ponto_virgula = (
+        "She opened the wooden door at midnight; nobody was standing in the dark hall."
+    )
+    assert modelado._titulo_da_fala(fala_ponto_virgula) == "She opened the wooden door at midnight"
+
+    fala_travessao = (
+        "She heard three knocks on the glass — a cold shadow waited outside the house."
+    )
+    assert modelado._titulo_da_fala(fala_travessao) == "She heard three knocks on the glass"
+
+    # Sem pontuacao de oracao, corta em palavra e remove funcionais do fim.
+    fala_sem_virgula = (
+        "The black horseman waited beside the dark river in the midnight fog."
+    )
+    titulo = modelado._titulo_da_fala(fala_sem_virgula)
+    assert len(titulo) <= modelado.TITULO_MAX
+    assert not modelado.termina_em_palavra_funcional(titulo)
+    assert titulo == "The black horseman waited beside the dark river"
+
+
+def test_cli_modelar_repassa_capa_salva_para_o_roteiro(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        "cultura": "equatoriana",
+        "nomes_inventados": [],
+        "titulo": "Not Your Mother",
+        "capa": "LOOK AT HER FEET",
+        "grafias": [],
+    }))
+    capturado = {}
+
+    def fake_rodar(tema, out_dir, **kwargs):
+        capturado["roteiro"] = kwargs["roteiro_avulso"]
+        return {"pasta": str(tmp_path / "out" / tema), "mp4": "x.mp4", "srt": "x.srt", "post": "x.md"}
+
+    monkeypatch.setattr(pipeline, "rodar_tema", fake_rodar)
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--modelar", "--out", str(tmp_path / "out")])
+    cli.main()
+
+    assert capturado["roteiro"]["gancho_tela"]["texto"] == "LOOK AT HER FEET"
+    salvo = json.loads((raiz / "referencias" / ID_TUNDA / "trocas.json").read_text(encoding="utf-8"))
+    assert salvo["capa"] == "LOOK AT HER FEET"
+
+
+def test_retomada_modelado_nao_reescreve_gancho_tela_salvo(tmp_path, monkeypatch):
+    """Roteiro ja salvo e aprovado pelo Jev mantem seu gancho_tela na retomada."""
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    ref = _referencia(raiz, ID_TUNDA)
+    roteiro_antigo = modelado.montar_roteiro(ref, [])
+    roteiro_antigo["gancho_tela"]["texto"] = "DID YOU KNOW THAT IN THE"
+    tts_chamadas = []
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_grava_e_conta(tts_chamadas))
+    monkeypatch.setattr(render, "planejar_tomadas", lambda *a, **k: [])
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+
+    def interrompe(*a, **k):
+        raise recuperacao.Permanente("imagem interrompida")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", interrompe)
+    out = tmp_path / "out"
+    with pytest.raises(recuperacao.Permanente, match="imagem interrompida"):
+        pipeline.rodar_tema("ep-retomada", str(out), dry_run=True, roteiro_avulso=roteiro_antigo)
+    assert len(tts_chamadas) == 1
+
+    # Na retomada, a regra nova produz outro gancho_tela, mas o salvo permanece.
+    roteiro_novo = modelado.montar_roteiro(ref, [], capa="NOT YOUR MOTHER")
+    assert roteiro_novo["gancho_tela"]["texto"] == "NOT YOUR MOTHER"
+
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
+                        lambda *a, **k: pytest.fail("nao deve rejulgar na retomada"))
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, **k: _imagem_falsa(prompt, destino))
+
+    resultado = pipeline.rodar_tema("ep-retomada", str(out), dry_run=True,
+                                    roteiro_avulso=roteiro_novo)
+    final = json.loads((Path(resultado["pasta"]) / "roteiro.json").read_text(encoding="utf-8"))
+    assert len(tts_chamadas) == 1
+    assert final["gancho_tela"]["texto"] == "DID YOU KNOW THAT IN THE"
+    assert temas.recibo_jev_valido(final["jev"], final, dry_run=True)

@@ -620,6 +620,24 @@ def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checage
                     "abertura com fala e sem moldura")
 
 
+def _checar_capa_frase_inteira(roteiro: dict) -> Checagem:
+    """EN avulso/modelado: texto da capa nao pode terminar em palavra funcional."""
+    from . import modelado
+    esperado = "capa com frase inteira, sem terminar em palavra funcional"
+    gancho = roteiro.get("gancho_tela")
+    texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
+             else str(gancho or "")).strip()
+    texto = texto or str(roteiro.get("titulo") or "").strip()
+    if not texto:
+        return Checagem("capa_frase_inteira", False, "texto da capa ausente", esperado)
+    ultima = modelado._ultima_palavra(texto)
+    if ultima in modelado.PALAVRAS_QUE_NAO_FECHAM:
+        return Checagem(
+            "capa_frase_inteira", False,
+            f"capa termina em palavra funcional ({ultima!r}): {texto!r}", esperado)
+    return Checagem("capa_frase_inteira", True, f"capa ok: {texto!r}", esperado)
+
+
 def _checar_fala_sem_chamada(roteiro: dict) -> Checagem:
     """A fala e a historia do viral; pedir comment, follow ou part 2 fica fora."""
     esperado = "fala so com a historia, sem chamada do criador"
@@ -698,6 +716,8 @@ def _medir(pasta: str) -> dict:
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):
         checagens.append(_checar_abertura(roteiro, exigir_gancho_tela=True))
+    if contrato.tomadas and (roteiro.get("avulso") is True or eh_modelado(roteiro)):
+        checagens.append(_checar_capa_frase_inteira(roteiro))
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))

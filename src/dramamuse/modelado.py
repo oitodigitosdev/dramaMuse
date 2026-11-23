@@ -8,6 +8,7 @@ texto da historia mudou.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 import difflib
 import functools
 import hashlib
@@ -75,10 +76,49 @@ ADJETIVOS_CULTURA = {
 ANCORA_MAX = 0.98
 LIMIAR_VARIANTE = 0.70
 LIMIAR_VARIANTE_UMA_PALAVRA = 0.85
-MAX_PALAVRAS_GANCHO = 6
+CAPA_MIN_PALAVRAS = 2
+ORACAO_MIN_PALAVRAS = 3
+TITULO_ORACAO_MIN_PALAVRAS = 4
+CAPA_TITULO_MAX_PALAVRAS = 10
+CONJUNCOES_DE_CORTE = frozenset(("and", "or", "but", "so", "then", "while", "when"))
+CAPA_MAX_PALAVRAS = 7
+CAPA_MAX_CARACTERES = 40
+MAX_PALAVRAS_GANCHO = CAPA_MAX_PALAVRAS
 MAX_PALAVRAS_CARTELA = 8
 # Palavra do nome com apostrofo/hifen interno: "O'Brien", "Kuchisake-onna".
 PALAVRA_DO_NOME = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
+# Fonte unica das palavras funcionais que nao fecham capa nem titulo reserva.
+PALAVRAS_QUE_NAO_FECHAM = frozenset((
+    # artigos
+    "a", "an", "the",
+    # preposicoes
+    "about", "across", "after", "against", "along", "amid", "among", "as", "at",
+    "before", "beside", "between", "by", "concerning", "despite", "during",
+    "except", "for", "from", "in", "into", "of", "on", "onto", "per",
+    "regarding", "since", "through", "throughout", "till", "to", "toward",
+    "towards", "under", "underneath", "until", "unto", "upon", "via", "with",
+    "within", "without",
+    # conjuncoes e pronomes relativos
+    "although", "and", "because", "but", "if", "nor", "or", "so", "than",
+    "that", "though", "unless", "when", "whereas", "whether", "which", "while",
+    "who", "whom", "whose", "where", "yet",
+    # determinantes possessivos e indefinidos que exigem complemento
+    "any", "both", "each", "either", "every", "its", "my", "neither", "our",
+    "some", "their", "your",
+    # verbos auxiliares, modais e contracoes abertas
+    "am", "are", "be", "been", "being", "can", "could", "did", "do", "does",
+    "doing", "had", "has", "have", "having", "is", "may", "might", "must",
+    "shall", "should", "was", "were", "will", "would",
+    "he'd", "he'll", "he's", "i'd", "i'll", "i'm", "i've", "it'll", "it's",
+    "she'd", "she'll", "she's", "that's", "there's", "they'd", "they'll",
+    "they're", "they've", "we'd", "we'll", "we're", "we've", "what's",
+    "who's", "you'd", "you'll", "you're", "you've",
+))
+_ABREVIACOES_PONTO = frozenset((
+    "mr", "mrs", "ms", "dr", "sr", "jr", "st", "prof", "vs", "etc",
+))
+_PONTUACAO_CAPA = re.compile(r"(?<!\.)(\.{3}|[.,!?…;])[\"”’')\]]*(?=\s|$)")
+_PONTUACAO_ORACAO = re.compile(r"(?<!\d)[,;—–](?!\d)")
 # Palavra inteira: "expedition", "it followed her" e "apart" sao texto de historia.
 TERMOS_MARCA_CARTELA = re.compile(
     r"\b(?:remastered|edition|threat level|part ?\d+|pt\.? ?\d+|follow (?:me|us|for)"
@@ -127,9 +167,16 @@ correct spelling taken from the REFERENCE text.
 Also write "titulo": an original English title for our retelling, at most 60
 characters, curious and specific. Never copy the creator's caption, description,
 hashtags or wording.
+Also write "capa": a short, complete, self-contained English hook phrase for
+the cover, 2 to 7 words and at most 40 characters, naming the episode's threat
+or hook (e.g. "REJECTED BY HEAVEN AND HELL", "NEVER OPEN THE DOOR",
+"IF YOU HEAR WHISTLING"). No invented person names, no emojis, no hashtags, and
+never end on a function word (article, preposition, conjunction, relative
+pronoun or auxiliary verb).
 Reply with ONLY a JSON object in this shape:
 {{"cultura": "<one of the cultures>", "nomes_inventados": ["<name>"],
  "titulo": "<original title>",
+ "capa": "<short cover hook>",
  "grafias": [{{"errado": "<as in text>", "certo": "<as in reference>"}}]}}
 If there is no invented person name, return an empty list.
 
@@ -242,6 +289,9 @@ def _normalizar_trocas(dados) -> dict:
         titulo = _normalizar_espacos(str(dados.get("titulo") or ""))
         if titulo:
             normalizado["titulo"] = titulo
+        capa = _normalizar_espacos(str(dados.get("capa") or ""))
+        if capa:
+            normalizado["capa"] = capa
         return normalizado
     return {"cultura": None, "trocas": []}
 
@@ -498,9 +548,9 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
 
     Uma chamada ao LLM da cadeia do repositorio; a escolha do substituto e
     deterministica pelo id da referencia. A mesma chamada devolve o titulo
-    proprio do episodio. Resposta invalida nao troca nada.
+    proprio e a frase curta de capa do episodio. Resposta invalida nao troca nada.
     """
-    vazio: dict = {"cultura": None, "trocas": [], "titulo": None}
+    vazio: dict = {"cultura": None, "trocas": [], "titulo": None, "capa": None}
     if dry_run or not str(texto or "").strip():
         return vazio
     culturas = ", ".join(sorted(base_de_nomes()))
@@ -524,6 +574,7 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     if dados.get("titulo") and titulo is None:
         _aviso(f"titulo do LLM recusado: {str(dados.get('titulo'))!r}")
     trocas: list[dict] = _grafias(dados, texto, evidencia)
+    nomes_inventados: list[str] = []
     usados: set[str] = set()
     vistos: set[str] = set()
     for bruto in nomes:
@@ -534,19 +585,23 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
         if not _pessoa_plausivel(nome, texto):
             _aviso(f"nome recusado na troca: {nome!r}")
             continue
+        nomes_inventados.append(nome)
         substituto = _escolher_substituto(nome, cultura, texto, usados, referencia_id)
         if substituto is None:
             _aviso(f"sem substituto para o nome {nome!r}")
             continue
         usados.add(substituto.casefold())
         trocas.append({"de": nome, "para": substituto})
+    capa = _capa_valida(dados.get("capa"), nomes_inventados)
+    if dados.get("capa") and capa is None:
+        _aviso(f"capa do LLM recusada: {str(dados.get('capa'))!r}")
     # Grafia corrigida para um nome que tambem e trocado vai direto ao nome final:
     # a troca e simultanea e "Lallo"->"Lalo"->"Andres" deixaria o personagem com dois nomes.
     finais = {troca["de"]: troca["para"] for troca in trocas}
     for troca in trocas:
         troca["para"] = finais.get(troca["para"], troca["para"])
     trocas.sort(key=lambda troca: texto.find(troca["de"]))
-    return {"cultura": cultura, "trocas": trocas, "titulo": titulo}
+    return {"cultura": cultura, "trocas": trocas, "titulo": titulo, "capa": capa}
 
 
 def trocas_de_nome(texto: str, dry_run: bool = False,
@@ -761,6 +816,95 @@ def _frases_da_fala(fala: str, quantidade: int) -> str:
     return " ".join(partes[:quantidade]).strip()
 
 
+def _palavras_da_frase(texto: object) -> list[str]:
+    return PALAVRA_DO_NOME.findall(str(texto or ""))
+
+
+def _ultima_palavra(texto: object) -> str:
+    palavras = _palavras_da_frase(texto)
+    return palavras[-1].replace("’", "'").casefold() if palavras else ""
+
+
+def termina_em_palavra_funcional(texto: object) -> bool:
+    return _ultima_palavra(texto) in PALAVRAS_QUE_NAO_FECHAM
+
+
+def _tem_emoji(texto: str) -> bool:
+    return any(
+        unicodedata.category(ch) == "So" or ord(ch) in (0x200D, 0xFE0F, 0x20E3)
+        for ch in texto
+    )
+
+
+def _remover_funcionais_do_fim(texto: str, pontuacao_final: str = ",;:-—– ") -> str:
+    tokens = _normalizar_espacos(texto).split()
+    while tokens:
+        palavra = _ultima_palavra(tokens[-1])
+        if not palavra or palavra in PALAVRAS_QUE_NAO_FECHAM:
+            tokens.pop()
+            continue
+        break
+    return " ".join(tokens).rstrip(pontuacao_final)
+
+
+def _capa_valida(capa: object, nomes_inventados: Iterable[str] = ()) -> str | None:
+    if not isinstance(capa, str):
+        return None
+    limpo = _normalizar_espacos(capa).strip(" \"'“”").rstrip(".,;")
+    if not limpo or len(limpo) > CAPA_MAX_CARACTERES:
+        return None
+    if "#" in limpo or _tem_emoji(limpo):
+        return None
+    palavras = _palavras_da_frase(limpo)
+    if not (CAPA_MIN_PALAVRAS <= len(palavras) <= CAPA_MAX_PALAVRAS):
+        return None
+    if termina_em_palavra_funcional(limpo):
+        return None
+    for nome in nomes_inventados or ():
+        alvo = _normalizar_espacos(str(nome or "")).strip(" .,;:!?\"'()[]")
+        if alvo and re.search(rf"(?<!\w){re.escape(alvo)}(?!\w)", limpo, re.I):
+            return None
+    return limpo
+
+
+def _primeira_oracao_capa(fala: str) -> str | None:
+    texto = _normalizar_espacos(fala)
+    for match in _PONTUACAO_CAPA.finditer(texto):
+        prefixo = texto[:match.start()].strip(" \"'“”‘’")
+        palavras = _palavras_da_frase(prefixo)
+        if not palavras:
+            continue
+        if match.group(1) == "." and palavras[-1].casefold() in _ABREVIACOES_PONTO:
+            continue
+        if len(palavras) > CAPA_MAX_PALAVRAS:
+            break
+        limpo = prefixo.rstrip(".,!?…;:-—– ")
+        palavras_limpas = _palavras_da_frase(limpo)
+        if (ORACAO_MIN_PALAVRAS <= len(palavras_limpas) <= CAPA_MAX_PALAVRAS
+                and not termina_em_palavra_funcional(limpo)):
+            return limpo
+    return None
+
+
+def texto_da_capa(capa_llm: object, fala1: str, titulo: str) -> str:
+    """Frase da capa em ordem: capa LLM valida -> 1a oracao -> titulo -> corte sem funcional."""
+    capa = _capa_valida(capa_llm)
+    if capa:
+        return capa
+    oracao = _primeira_oracao_capa(fala1)
+    if oracao:
+        return oracao
+    titulo_limpo = _normalizar_espacos(titulo).strip(" \"'“”").rstrip(".,;:-—– ")
+    palavras_titulo = _palavras_da_frase(titulo_limpo)
+    if (titulo_limpo and len(palavras_titulo) <= CAPA_TITULO_MAX_PALAVRAS
+            and not termina_em_palavra_funcional(titulo_limpo)):
+        return titulo_limpo
+    tokens = _normalizar_espacos(fala1).split()[:CAPA_MAX_PALAVRAS]
+    bruto = " ".join(tokens).rstrip(".,!?…;:-—– ")
+    cortado = _remover_funcionais_do_fim(bruto, ".,!?…;:-—– ")
+    return cortado or bruto
+
+
 def _titulo_valido(titulo: object, descricao: object) -> str | None:
     limpo = _normalizar_espacos(str(titulo or "")).strip(" \"'“”")
     if not limpo or len(limpo) > TITULO_MAX:
@@ -771,7 +915,28 @@ def _titulo_valido(titulo: object, descricao: object) -> str | None:
 
 
 def _titulo_da_fala(fala: str) -> str:
-    return _cortar_em_palavra(_frases_da_fala(fala, 1), TITULO_MAX)
+    frase = _frases_da_fala(fala, 1)
+    if len(frase) <= TITULO_MAX:
+        if termina_em_palavra_funcional(frase):
+            limpo = _remover_funcionais_do_fim(frase, ".,;:-—– ")
+            return limpo or frase
+        return frase
+    for match in reversed(list(_PONTUACAO_ORACAO.finditer(frase))):
+        if match.start() > TITULO_MAX:
+            continue
+        trecho = frase[:match.start()].strip(" ,;—–:-")
+        limpo = _remover_funcionais_do_fim(trecho, ".,;:-—– ")
+        if (len(_palavras_da_frase(limpo)) >= TITULO_ORACAO_MIN_PALAVRAS
+                and len(limpo) <= TITULO_MAX):
+            return limpo
+    corte = _cortar_em_palavra(frase, TITULO_MAX)
+    tokens = corte.split()
+    for i in range(len(tokens) - 1, TITULO_ORACAO_MIN_PALAVRAS - 1, -1):
+        if _ultima_palavra(tokens[i]) in CONJUNCOES_DE_CORTE:
+            corte = " ".join(tokens[:i])
+            break
+    limpo = _remover_funcionais_do_fim(corte, ".,;:-—– ")
+    return limpo or corte
 
 
 def _descricao_da_fala(fala: str) -> str:
@@ -931,7 +1096,8 @@ def _cena_virada(grupos: list[list[dict]]) -> int | None:
 
 
 def montar_roteiro(ref: dict, trocas: list[dict],
-                   cultura: str | None = None, titulo: str | None = None) -> dict:
+                   cultura: str | None = None, titulo: str | None = None,
+                   capa: str | None = None) -> dict:
     """Roteiro modelado puro a partir da referencia e das trocas de nome.
 
     O titulo, a descricao e as hashtags do post sao nossos; a descricao e as
@@ -959,6 +1125,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     descricao_viral = str(ref.get("descricao") or "")
     titulo_proprio = (_titulo_valido(titulo, descricao_viral)
                       or _titulo_da_fala(cenas[0]["fala"]))
+    texto_capa = texto_da_capa(capa, cenas[0]["fala"], titulo_proprio)
     descricao = _descricao_da_fala(cenas[0]["fala"])
     primeira = cenas[0]["imagens"][0]
     roteiro: dict[str, object] = {
@@ -973,7 +1140,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         },
         "titulo": titulo_proprio,
         "gancho_tela": {
-            "texto": " ".join(cenas[0]["fala"].split()[:MAX_PALAVRAS_GANCHO]),
+            "texto": texto_capa,
             "imagem_frame0": _descricao_frame0(primeira),
         },
         "humor_bgm": HUMOR_PADRAO,
