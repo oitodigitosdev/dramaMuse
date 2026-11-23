@@ -43,7 +43,7 @@ DRAMAMUSE_UV=/caminho/para/uv scripts/deploy.sh
 
 O script clona `origin/main` em uma pasta nova de `/projetos/dramaMuse-prod.releases`, instala uma venv própria e confere `dramamuse --help`. A suíte inteira roda sem rede em um clone descartável do mesmo commit em `/tmp`, com outra venv, antes da ativação. O harness continua recusando caminhos de produção e de releases. O clone de testes é removido também em falha ou sinal; sua configuração Python herdada não pode redirecionar a validação à produção. Falha de instalação ou healthcheck remove somente a candidata e mantém código, venv, configuração e link ativo anteriores. O healthcheck roda antes de conectar configuração operacional à candidata.
 
-Na primeira atualização de um checkout limpo, o script retém a pasta original em `previous-*` e substitui o caminho ativo por um link. Em atualizações seguintes, troca o link com `mv -T`. `.env` e `chaves` continuam na release anterior e a nova release recebe links para esses caminhos, sem ler seus valores. Não descarte releases anteriores enquanto contiverem configuração ou forem destino desses links. Dados, cron e wrapper vivo não são migrados pelo script.
+Na primeira atualização de um checkout limpo, o script retém a pasta original em `previous-*` e substitui o caminho ativo por um link. Em atualizações seguintes, troca o link com `mv -T`. `.env` e `chaves` continuam na release anterior e a nova release recebe links para esses caminhos, sem ler seus valores. Não descarte releases anteriores enquanto contiverem configuração ou forem destino desses links. Dados e cron não são migrados pelo script; o wrapper vivo é link para a release ativa e muda com ela.
 
 HUP, INT e TERM antes da troca final mantêm ou restauram a release anterior; depois da troca retêm a candidata instalada, inclusive se o sinal chega antes de qualquer próximo comando. O exit 130 indica interrupção, não que a release anterior ainda esteja ativa: confira o destino do link e a CLI antes de decidir outro passo.
 
@@ -64,7 +64,7 @@ flock -n /tmp/dramamuse.lock sh -eu -c '
 ' sh /caminho/da/release/anterior /projetos/dramaMuse-prod
 ```
 
-Essa troca restaura código e venv juntos. Não altera dados externos, cron, serviços ou configuração. Releases já instaladas também dependem de configuração existente. Não apague a pasta anterior como parte do rollback.
+Essa troca restaura código e venv juntos, e os wrappers linkados em `/root/hermes-work/` acompanham a troca do link `/projetos/dramaMuse-prod`. Voltar a uma release antiga que não contenha esses arquivos em `scripts/` deixa os links dos wrappers quebrados (confira antes da troca). Não altera dados externos, cron, serviços ou configuração. Releases já instaladas também dependem de configuração existente. Não apague a pasta anterior como parte do rollback.
 
 **Atenção ao journal de publicação:** uma release anterior ao suporte a `dramamuse --retirar` (PR #222) não reconhece o estado `retirado` em `publicacao.json` e o recusa como `journal de publicacao invalido`. Antes de restaurar uma release mais antiga, confira se há episódios retirados nos dados ativos.
 
@@ -75,6 +75,7 @@ Essa troca restaura código e venv juntos. Não altera dados externos, cron, ser
 | `DRAMAMUSE_PROD` | `/projetos/dramaMuse-prod` | Caminho absoluto ativo |
 | `DRAMAMUSE_REPO` | URL GitHub do repo | Remoto com branch `main` |
 | `DRAMAMUSE_DEPLOY_LOCK` | `/tmp/dramamuse.lock` | Arquivo de lock próprio em fixtures |
+| `DRAMAMUSE_WRAPPERS` | `/root/hermes-work/dramamuse-job-en.sh:/root/hermes-work/dramamuse-job-2030-en.sh:/root/hermes-work/dramamuse-coleta.sh` | Lista de wrappers vivos separada por `:`; exige link para `$DRAMAMUSE_PROD/scripts/<nome>` (ausente ignora; vazio `""` desliga, usado nas fixtures) |
 | `DRAMAMUSE_UV` | `uv` | Executável para instalação congelada |
 | `DRAMAMUSE_INSTALLER` | não definido | Executável recebe a pasta candidata como primeiro argumento |
 | `DRAMAMUSE_HEALTHCHECK` | não definido | Executável recebe a pasta candidata como primeiro argumento |
@@ -93,15 +94,20 @@ próximo horário livre (08:30 ou 21:00 BRT). A coleta diária fica em
 `scripts/dramamuse-coleta.sh` (cron `40 7 * * *` UTC = 04:40 BRT). As linhas
 documentadas estão em `scripts/cron-dramamuse.txt`; o arquivo não instala nada.
 
-A referência versionada deve ser instalada separadamente após conferir o diff; o
-deploy do código não substitui o wrapper vivo. `scripts/job_diario.sh` é a fila
+Os caminhos vivos `/root/hermes-work/dramamuse-job-en.sh`,
+`/root/hermes-work/dramamuse-job-2030-en.sh` e
+`/root/hermes-work/dramamuse-coleta.sh` são links simbólicos para
+`/projetos/dramaMuse-prod/scripts/<nome>` (desde 21/11/2026; antes eram cópias e
+ficavam atrás do código a cada deploy). Assim o deploy troca a release e o
+wrapper juntos. `scripts/deploy.sh` recusa seguir, antes de clonar, se um caminho
+de `DRAMAMUSE_WRAPPERS` existe e não é esse link, e a mensagem traz o `ln -sfn`
+que corrige. Nunca instale cópia. `scripts/job_diario.sh` é a fila
 PT antiga e não deve substituir esse slot.
 
 `tests/test_wrapper_2030.py`, `tests/test_auto_agendar.py` e
 `tests/test_cron_2030.py` verificam os wrappers e a agenda em fixtures. A
-comparação da referência com a cópia viva exige leitura autorizada. A instalação
-manual da referência exige autorização separada, backup e rollback para o mesmo
-caminho, com modo 755. Não altere o crontab nem execute o wrapper para testar em
+troca do link e o rollback (voltar o link ou restaurar o backup
+`*.antes-link-*`) exigem autorização. Não altere o crontab nem execute o wrapper para testar em
 dados reais.
 
 ## Hospedagem do vídeo na publicação
