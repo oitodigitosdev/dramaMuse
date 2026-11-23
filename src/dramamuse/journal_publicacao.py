@@ -62,12 +62,15 @@ def _validate(data):
 
 def _summary(op):
     states = [d['estado'] for d in op['destinos'].values()]
-    if any(s['tipo'] in {'incerto', 'tentando'} for s in states):
+    tipos = {s['tipo'] for s in states}
+    if any(t in {'incerto', 'tentando'} for t in tipos):
         return 'incerto'
-    if all(s['tipo'] == 'retirado' for s in states):
+    if tipos == {'retirado'}:
         return 'retirado'
-    if any(s['tipo'] != 'confirmado' for s in states):
-        return 'parcial' if any(s['tipo'] == 'confirmado' for s in states) else 'preparado'
+    if tipos == {'preparado'}:
+        return 'preparado'
+    if tipos != {'confirmado'}:
+        return 'parcial'
     editorial = {s['post'].get('estado_editorial', 'aceito') for s in states}
     return next(iter(editorial)) if len(editorial) == 1 else 'parcial'
 
@@ -239,6 +242,16 @@ class Journal:
         dest['estado'] = {'tipo': 'preparado'}
         self.save()
 
+    def delete_refused(self, service, reason):
+        """O Buffer recusou o deletePost sem apagar; restaura estado anterior."""
+        dest = self.operation['destinos'][service]
+        anterior = dest['estado']
+        if dest['tentativas']:
+            dest['tentativas'][-1]['recusa'] = reason
+            anterior = dest['tentativas'][-1].get('anterior', anterior)
+        dest['estado'] = anterior
+        self.save()
+
     def uncertain(self, service, reason, post_id=None):
         dest = self.operation['destinos'][service]
         dest['estado'] = {'tipo': 'incerto', 'motivo': reason,
@@ -256,6 +269,9 @@ class Journal:
         self.save()
 
     def pending(self):
-        return self.legacy or self.legacy_marker is not None or bool(self.data and any(
-            d['estado']['tipo'] not in {'confirmado', 'retirado'}
-            for d in self.operation['destinos'].values()))
+        if self.legacy or self.legacy_marker is not None:
+            return True
+        if not self.data:
+            return False
+        tipos = {d['estado']['tipo'] for d in self.operation['destinos'].values()}
+        return tipos not in ({'confirmado'}, {'retirado'})

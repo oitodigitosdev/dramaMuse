@@ -208,8 +208,6 @@ def horarios_ocupados(out: str | None = None,
                                f"{type(exc).__name__}") from exc
         if not isinstance(dado, dict):
             raise RecusaAgenda(f"journal de publicacao invalido em {pasta}")
-        if dado.get("resumo") == "retirado":
-            continue
         ident = _id_da_pasta(pasta) or nome
         for valor in _agendas_do_journal(dado):
             horario = _horario_de(valor)
