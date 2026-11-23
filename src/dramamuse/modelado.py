@@ -83,6 +83,7 @@ ORACAO_MIN_PALAVRAS = 3
 TITULO_ORACAO_MIN_PALAVRAS = 4
 CAPA_TITULO_MAX_PALAVRAS = 10
 POLITICA_CAPA = 1
+POLITICA_IMAGENS = 1
 CONJUNCOES_DE_CORTE = frozenset(("and", "or", "but", "so", "then", "while", "when"))
 CAPA_MAX_PALAVRAS = 7
 CAPA_MAX_CARACTERES = 40
@@ -1828,6 +1829,7 @@ def reescrever_imagens(roteiro: dict, dry_run: bool = False,
     aproveitada; desligavel com `usar_cache=False`).
     """
     novo = copy.deepcopy(roteiro)
+    novo["politica_imagens"] = POLITICA_IMAGENS
     if dry_run:
         return novo
     alvos = [item for item in trechos_das_imagens(novo) if not item["cartela"]]
