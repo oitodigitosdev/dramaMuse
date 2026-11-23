@@ -6,8 +6,9 @@ Uso (o codigo e o DESTE checkout):
     PYTHONPATH=src .venv/bin/python scripts/reescrever_imagens.py caminho/para/roteiro.json --saida relatorio.md
 
 Carrega o `roteiro.json` pronto, roda `modelado.reescrever_imagens` (chama o
-LLM real quando sem `--dry-run`) e grava o relatorio antes/depois por imagem
-com o trecho proporcional da fala. Nunca altera o `roteiro.json` de entrada.
+LLM real quando sem `--dry-run`, sem ler/gravar cache `imagens.json` salvo com
+`--usar-cache`) e grava o relatorio antes/depois por imagem com o trecho
+proporcional da fala. Nunca altera o `roteiro.json` de entrada.
 """
 from __future__ import annotations
 
@@ -111,12 +112,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--saida", required=True, help="arquivo de saida (.md ou .json)")
     ap.add_argument("--dry-run", action="store_true",
                     help="nao chama LLM; grava comparacao sem reescrever")
+    ap.add_argument("--usar-cache", action="store_true",
+                    help="le e grava o cache imagens.json na pasta da referencia (padrao: desligado)")
     args = ap.parse_args(argv)
 
     cli.carregar_dotenv()
     with open(args.roteiro, encoding="utf-8") as arquivo:
         antes = json.load(arquivo)
-    depois = modelado.reescrever_imagens(antes, dry_run=args.dry_run)
+    depois = modelado.reescrever_imagens(
+        antes, dry_run=args.dry_run, usar_cache=args.usar_cache)
     relatorio = gerar_relatorio(antes, depois)
 
     pasta_saida = os.path.dirname(os.path.abspath(args.saida))

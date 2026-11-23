@@ -615,10 +615,10 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
 
 
 def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
-    """Modelado: nenhuma descricao nao-cartela tem foto, texto, vazio ou repeticao."""
+    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao."""
     from . import modelado
 
-    esperado = "descricoes nao-cartela ilustrativas, sem foto/texto/vazio/repeticao"
+    esperado = "descricoes nao-cartela ilustrativas, sem foto/tela/texto/vazio/repeticao"
     achados: list[str] = []
     anterior: str | None = None
     numero = 0

@@ -85,11 +85,17 @@ PALAVRA_DO_NOME = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
 TERMOS_MARCA_CARTELA = re.compile(
     r"\b(?:remastered|edition|threat level|part ?\d+|pt\.? ?\d+|follow (?:me|us|for)"
     r"|subscribe|youtube|tiktok|www)\b|@|#|\.com\b", re.I)
-# "folding screen", "shoji screen" e "screen door" sao cenario, nao celular.
+_PADRAO_SCREEN = (
+    r"(?<!folding[\s-])(?<!shoji[\s-])(?<!paper[\s-])"
+    r"\bscreens?(?![\s-]doors?\b)\b"
+)
+# "folding screen", "shoji screen", "paper screen" e "screen door" (espaco ou hifen) sao cenario, nao celular.
 TERMOS_TELA = re.compile(
-    r"\b(?:(?:cell|smart|mobile |i)?phones?|cellphones?|(?<!folding )(?<!shoji )"
-    r"(?<!paper )screens?(?! doors?)|apps?|notifications?|texting|text messages?"
-    r"|laptops?|tablets?|selfies?)\b", re.I)
+    r"\b(?:(?:cell[\s-]?|smart[\s-]?|mobile[\s-]|i)?phones?|cellphones?"
+    r"|apps?|notifications?|texting|text\s+messages?"
+    r"|laptops?|tablets?|selfies?)\b|" + _PADRAO_SCREEN,
+    re.I,
+)
 HASHTAGS_CANAL = ("#FolkloreHorror", "#ScaryStories")
 TITULO_MAX = 60
 DESCRICAO_MAX = 300
@@ -127,20 +133,23 @@ TERMOS_DOCUMENTARIO: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("display case", re.compile(r"\bdisplay\s+cases?\b", re.I)),
     ("exhibit", re.compile(r"\bexhibits?\b|\bexhibition\b", re.I)),
     ("screenshot", re.compile(r"\bscreenshots?\b", re.I)),
-    ("screen", re.compile(
-        r"(?<!folding )(?<!shoji )(?<!paper )\bscreens?(?!\s+doors?)\b", re.I)),
-    ("poster", re.compile(r"\bposters?\b", re.I)),
+    ("screen", re.compile(_PADRAO_SCREEN, re.I)),
+    ("poster", re.compile(r"(?<!four[\s-])\bposters?\b", re.I)),
     ("map", re.compile(r"\bmaps?\b", re.I)),
     ("diagram", re.compile(r"\bdiagrams?\b", re.I)),
     ("infographic", re.compile(r"\binfographics?\b", re.I)),
     ("dark background", re.compile(r"\bdark\s+background\b", re.I)),
     ("black background", re.compile(r"\bblack\s+background\b", re.I)),
-    ("blank", re.compile(r"\bblank\b", re.I)),
+    ("blank", re.compile(
+        r"\bblank\b(?![\s-]+(?:eyes?|eyed|stares?|expressions?|faces?|faced)\b)", re.I)),
 )
 
 TERMOS_ESCRITA: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("chalk writing", re.compile(r"\bchalk\s+writing\b", re.I)),
     ("book cover title", re.compile(r"\bbook\s+cover\s+title\b", re.I)),
+    ("handwritten", re.compile(r"\bhand-?written\b", re.I)),
+    ("handwriting", re.compile(r"\bhand-?writing\b", re.I)),
+    ("manuscript", re.compile(r"\bmanuscripts?\b", re.I)),
     ("text", re.compile(r"\btexts?\b", re.I)),
     ("writing", re.compile(r"\bwriting\b", re.I)),
     ("written", re.compile(r"\bwritten\b", re.I)),
@@ -149,7 +158,7 @@ TERMOS_ESCRITA: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("script", re.compile(r"\bscripts?\b", re.I)),
     ("inscription", re.compile(r"\binscriptions?\b", re.I)),
     ("signage", re.compile(r"\bsignage\b", re.I)),
-    ("sign", re.compile(r"\bsigns?\b", re.I)),
+    ("sign", re.compile(r"\bsigns?\b(?!\s+of\s+(?:life|the\s+cross)\b)", re.I)),
     ("calligraphy", re.compile(r"\bcalligraphy\b", re.I)),
     ("newspaper", re.compile(r"\bnewspapers?\b", re.I)),
     ("label", re.compile(r"\blabels?\b", re.I)),
@@ -197,7 +206,8 @@ RULES:
 - Keep the original framing (wide, medium, close) whenever it fits the spoken action.
 - Use the storyboard reference only for composition/framing ideas, NEVER when it conflicts with the spoken segment.
 - NEVER request photographs, photos, sepia, vintage photos, museums, display cases, exhibits, screens, screenshots, posters, maps, diagrams, infographics, or empty dark/black/blank backgrounds.
-- NEVER request text, writing, written words, letters, scripts, inscriptions, signs, signage, chalk writing, calligraphy, newspapers, book cover titles, or labels.
+- NEVER request phones, smartphones, cellphones, mobile phones, laptops, tablets, screens, apps, notifications, texting, text messages, or selfies.
+- NEVER request text, writing, written words, handwritten notes, handwriting, manuscripts, letters, scripts, inscriptions, signs, signage, chalk writing, calligraphy, newspapers, book cover titles, or labels.
 - Consecutive images must NEVER be identical; if an action continues, change the angle, framing, or visual focus.
 - Do NOT include style tags (no "woodcut", no "no text", no cultural suffix) — those are added automatically.
 - Reply with ONLY a valid JSON object in this exact shape:
@@ -983,6 +993,7 @@ def problemas_da_descricao(descricao: str, anterior: str | None = None) -> list[
     Verifica:
     - sem assunto (< 3 palavras de conteudo apos tirar SUFIXO_IMAGEM, cultura e estilo);
     - termos de documentario / fora da historia / fundo vazio;
+    - termos de celular / tela (`TERMOS_TELA`);
     - termos que pedem texto/escrita na imagem;
     - descricao repetida (normalizada) em relacao a imagem anterior.
     """
@@ -994,6 +1005,9 @@ def problemas_da_descricao(descricao: str, anterior: str | None = None) -> list[
     documentario = _termos_encontrados(corpo, TERMOS_DOCUMENTARIO)
     if documentario:
         problemas.append(f"pede documentario/fora da historia: {', '.join(documentario)}")
+    tela = list(dict.fromkeys(m.group(0).casefold() for m in TERMOS_TELA.finditer(corpo)))
+    if tela:
+        problemas.append(f"pede celular/tela: {', '.join(tela)}")
     escrita = _termos_encontrados(corpo, TERMOS_ESCRITA)
     if escrita:
         problemas.append(f"pede escrita: {', '.join(escrita)}")
@@ -1080,6 +1094,7 @@ def trechos_das_imagens(roteiro: dict) -> list[dict]:
 
 def _limpar_trecho_para_fallback(trecho: str) -> str:
     limpo = _normalizar_espacos(trecho)
+    limpo = TERMOS_TELA.sub(" ", limpo)
     for _, padrao in (*TERMOS_DOCUMENTARIO, *TERMOS_ESCRITA):
         limpo = padrao.sub(" ", limpo)
     limpo = _normalizar_espacos(limpo).strip(" ,.;:!?\"'()[]-")
@@ -1094,15 +1109,16 @@ def _descricao_segura(trecho: str, cultura: str | None = None,
                       anterior: str | None = None) -> str:
     """Fallback seguro derivado do trecho da fala quando LLM e original falham."""
     resumo = _limpar_trecho_para_fallback(trecho)
-    base_resumo = f"{resumo}, dramatic scene" if resumo else ""
-    if base_resumo and not problemas_da_descricao(_pos_processar_descricao(base_resumo, cultura)):
+    if (resumo
+            and len(_palavras_de_conteudo(resumo)) >= MIN_PALAVRAS_ASSUNTO
+            and not problemas_da_descricao(_pos_processar_descricao(resumo, cultura))):
         nucleo = resumo
     else:
         nucleo = _FALLBACK_CENA
     candidata = _pos_processar_descricao(f"{nucleo}, dramatic scene", cultura)
     if not problemas_da_descricao(candidata, anterior=anterior):
         return candidata
-    variacoes = (f"{enquadramento} view", *_VARIACOES_ENQUADRAMENTO)
+    variacoes = ((f"{enquadramento} view",) if enquadramento else ()) + _VARIACOES_ENQUADRAMENTO
     for variacao in variacoes:
         alt = _pos_processar_descricao(f"{nucleo}, {variacao}, dramatic scene", cultura)
         if not problemas_da_descricao(alt, anterior=anterior):
@@ -1115,15 +1131,27 @@ def _pasta_referencia_do_roteiro(roteiro: dict,
     if isinstance(referencia, dict) and referencia.get("pasta"):
         return str(referencia["pasta"])
     ref_roteiro = roteiro.get("referencia")
-    if isinstance(ref_roteiro, dict):
-        if ref_roteiro.get("pasta"):
-            return str(ref_roteiro["pasta"])
-        identificador = str(ref_roteiro.get("id") or "").strip()
-        if identificador:
-            pasta = os.path.join(referencias.pasta_referencias(), identificador)
-            if os.path.isdir(pasta):
-                return pasta
-    return None
+    if not isinstance(ref_roteiro, dict):
+        return None
+    bruto = ref_roteiro.get("id")
+    if not isinstance(bruto, str):
+        return None
+    identificador = bruto.strip()
+    if (not identificador or identificador == "." or ".." in identificador
+            or os.path.isabs(identificador)
+            or "/" in identificador or "\\" in identificador
+            or "\x00" in identificador
+            or os.sep in identificador
+            or (os.altsep and os.altsep in identificador)):
+        return None
+    base = os.path.realpath(referencias.pasta_referencias())
+    candidata = os.path.join(base, identificador)
+    if os.path.islink(candidata):
+        return None
+    resolvida = os.path.realpath(candidata)
+    if os.path.dirname(resolvida) != base:
+        return None
+    return resolvida if os.path.isdir(resolvida) else None
 
 
 def _sha256_entrada_imagens(roteiro: dict) -> str:
@@ -1187,24 +1215,48 @@ def _mapa_imagens_por_n(lista: list) -> dict[int, str]:
         if not isinstance(item, dict):
             continue
         bruto_n = item.get("n")
-        if isinstance(bruto_n, bool) or not isinstance(bruto_n, (int, float, str)):
+        if isinstance(bruto_n, bool):
             continue
-        try:
-            n = int(bruto_n)
-        except (TypeError, ValueError):
+        if isinstance(bruto_n, int):
+            n = bruto_n
+        elif isinstance(bruto_n, float):
+            if not math.isfinite(bruto_n) or not bruto_n.is_integer():
+                continue
+            try:
+                n = int(bruto_n)
+            except (OverflowError, ValueError):
+                continue
+        elif isinstance(bruto_n, str):
+            try:
+                n = int(bruto_n.strip())
+            except (OverflowError, ValueError):
+                continue
+        else:
             continue
-        desc = _normalizar_espacos(str(item.get("descricao") or ""))
+        bruto_desc = item.get("descricao")
+        if not isinstance(bruto_desc, str):
+            continue
+        desc = _normalizar_espacos(bruto_desc)
         if desc and n not in por_n:
             por_n[n] = desc
     return por_n
 
 
+def _atualizar_frame0(roteiro: dict) -> None:
+    if isinstance(roteiro.get("gancho_tela"), dict):
+        cenas = roteiro.get("cenas") or []
+        if cenas and isinstance(cenas[0], dict) and cenas[0].get("imagens"):
+            roteiro["gancho_tela"]["imagem_frame0"] = _descricao_frame0(
+                cenas[0]["imagens"][0])
+
+
 def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
-                        por_n: dict[int, str]) -> tuple[dict, list[dict]]:
+                        por_n: dict[int, str]) -> tuple[dict, list[dict], int]:
     cultura_bruta = roteiro.get("cultura")
     cultura = str(cultura_bruta) if cultura_bruta else None
     anterior: str | None = None
     gravadas: list[dict] = []
+    usadas_do_llm = 0
     for item in alvos:
         img = roteiro["cenas"][item["cena_idx"]]["imagens"][item["img_idx"]]
         original = str(img.get("descricao") or "")
@@ -1214,6 +1266,7 @@ def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
             candidata = _pos_processar_descricao(bruta, cultura)
             if not problemas_da_descricao(candidata, anterior=anterior):
                 escolhida = candidata
+                usadas_do_llm += 1
         if escolhida is None and not problemas_da_descricao(original, anterior=anterior):
             escolhida = original
         if escolhida is None:
@@ -1226,12 +1279,8 @@ def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
         img["descricao"] = escolhida
         anterior = escolhida
         gravadas.append({"n": item["n"], "descricao": escolhida})
-    if isinstance(roteiro.get("gancho_tela"), dict):
-        cenas = roteiro.get("cenas") or []
-        if cenas and isinstance(cenas[0], dict) and cenas[0].get("imagens"):
-            roteiro["gancho_tela"]["imagem_frame0"] = _descricao_frame0(
-                cenas[0]["imagens"][0])
-    return roteiro, gravadas
+    _atualizar_frame0(roteiro)
+    return roteiro, gravadas, usadas_do_llm
 
 
 def _ler_cache_imagens(pasta_ref: str | None, entrada_sha: str,
@@ -1264,13 +1313,15 @@ def _ler_cache_imagens(pasta_ref: str | None, entrada_sha: str,
 
 
 def reescrever_imagens(roteiro: dict, dry_run: bool = False,
-                       referencia: dict | None = None) -> dict:
+                       referencia: dict | None = None,
+                       usar_cache: bool = True) -> dict:
     """Reescreve as descricoes nao-cartela a partir da fala em uma chamada LLM.
 
     Devolve um roteiro novo sem mutar o recebido. Valida cada imagem pelas
     travas deterministicas; fallback na original (se valida) ou descricao segura
     derivada da fala. Usa cache `imagens.json` na pasta da referencia indexado
-    pelo sha256 da entrada.
+    pelo sha256 da entrada (so grava quando ao menos uma descricao do LLM e
+    aproveitada; desligavel com `usar_cache=False`).
     """
     novo = copy.deepcopy(roteiro)
     if dry_run:
@@ -1278,20 +1329,18 @@ def reescrever_imagens(roteiro: dict, dry_run: bool = False,
     alvos = [item for item in trechos_das_imagens(novo) if not item["cartela"]]
     if not alvos:
         return novo
-    pasta_ref = _pasta_referencia_do_roteiro(novo, referencia)
-    entrada_sha = _sha256_entrada_imagens(novo)
-    cache = _ler_cache_imagens(pasta_ref, entrada_sha, alvos)
+    pasta_ref = _pasta_referencia_do_roteiro(novo, referencia) if usar_cache else None
+    entrada_sha = _sha256_entrada_imagens(novo) if usar_cache else ""
+    cache = _ler_cache_imagens(pasta_ref, entrada_sha, alvos) if usar_cache else None
     if cache is not None:
         for item in alvos:
             novo["cenas"][item["cena_idx"]]["imagens"][item["img_idx"]]["descricao"] = cache[item["n"]]
-        if isinstance(novo.get("gancho_tela"), dict):
-            cenas = novo.get("cenas") or []
-            if cenas and isinstance(cenas[0], dict) and cenas[0].get("imagens"):
-                novo["gancho_tela"]["imagem_frame0"] = _descricao_frame0(
-                    cenas[0]["imagens"][0])
+        _atualizar_frame0(novo)
         return novo
     prompt = _formatar_prompt_imagens(novo, alvos)
     resposta = llm.completar([{"role": "user", "content": prompt}])
+    por_n: dict[int, str] = {}
+    aviso_emitido = False
     try:
         dados = _json_da_resposta(resposta)
         lista = dados.get("imagens")
@@ -1299,10 +1348,16 @@ def reescrever_imagens(roteiro: dict, dry_run: bool = False,
             raise ValueError("campo imagens ausente ou invalido")
     except (ValueError, TypeError) as erro:
         _aviso(f"reescrita de imagens ignorada: {erro}")
-        return copy.deepcopy(roteiro)
-    por_n = _mapa_imagens_por_n(lista)
-    novo, gravadas = _aplicar_descricoes(novo, alvos, por_n)
-    if pasta_ref and os.path.isdir(pasta_ref):
+        aviso_emitido = True
+    else:
+        por_n = _mapa_imagens_por_n(lista)
+    novo, gravadas, usadas_do_llm = _aplicar_descricoes(novo, alvos, por_n)
+    if usadas_do_llm == 0:
+        if not aviso_emitido:
+            _aviso("reescrita de imagens sem descricoes aproveitaveis do LLM; "
+                   "usando fallback sem gravar cache")
+        return novo
+    if usar_cache and pasta_ref and os.path.isdir(pasta_ref):
         artifacts.atomic_json(
             os.path.join(pasta_ref, IMAGENS_JSON),
             {"sha256": entrada_sha, "imagens": gravadas},
