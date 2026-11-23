@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from . import abertura
+from . import alinhamento
 from . import custo
 from . import elenco
 from . import imagens as imagens_mod
@@ -326,11 +327,17 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
         ritmo = tts.ritmo_para(base, ct)
         audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
         info = resto[0] if resto else info
+    ext_padrao = "wav" if info.get("provedor_tts") == "gemini" else "mp3"
+    alinhamento_cenas = (
+        info.get("alinhamento_cenas")
+        or tts.resumo_alinhamento_cenas(falas, sentencas, ext_padrao)
+    )
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
             "ritmo": ritmo, "duracao_base": base,
             "provedor_tts": info.get("provedor_tts"),
             "sinteses_tts": info.get("sinteses_tts", 0),
-            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0)}
+            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0),
+            "alinhamento_cenas": alinhamento_cenas}
 
 
 def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
@@ -1294,6 +1301,28 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     rec.executar(pasta, "legendas", _legendas)
     srt = os.path.join(pasta, "legendas.srt")
     ass = os.path.join(pasta, "legendas.ass")
+    cenas_alinhamento = narracao.get("alinhamento_cenas")
+    if not isinstance(cenas_alinhamento, list) or len(cenas_alinhamento) != len(roteiro["cenas"]):
+        cenas_alinhamento = []
+        for idx in range(1, len(roteiro["cenas"]) + 1):
+            wav_nome = f"fala-{idx:02d}.wav"
+            mp3_nome = f"fala-{idx:02d}.mp3"
+            if os.path.isfile(os.path.join(pasta, wav_nome)):
+                arq_nome: str | None = wav_nome
+            elif os.path.isfile(os.path.join(pasta, mp3_nome)):
+                arq_nome = mp3_nome
+            else:
+                arq_nome = None
+            origem = "unknown"
+            if idx - 1 < len(sentencas) and isinstance(sentencas[idx - 1], dict):
+                origem = str(sentencas[idx - 1].get("origem_tempos") or "unknown")
+            cenas_alinhamento.append({
+                "cena": idx,
+                "arquivo_audio": arq_nome,
+                "origem_tempos": origem,
+                "fracao_casamento": None,
+            })
+    alinhamento.gravar_alinhamento(pasta, cenas_alinhamento)
 
     def _render():
         if ct.tomadas:
