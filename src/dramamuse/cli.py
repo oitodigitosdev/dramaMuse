@@ -110,6 +110,31 @@ def _amostra_frame0(destino: str) -> None:
     print(frame)
 
 
+def _retirar_agendado(args) -> None:
+    """Tira do Buffer um episodio ja agendado; o journal fica `retirado`."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso retirar sem --episodio. O comando age num episodio ja agendado."
+        )
+    motivo = (args.motivo or "").strip()
+    if not motivo:
+        raise SystemExit(
+            "recuso retirar sem --motivo: o journal guarda por que o episodio saiu."
+        )
+    from .publicar import retirar_publicacao
+
+    slug = os.path.basename(os.path.normpath(pasta))
+    try:
+        retirados = retirar_publicacao(pasta, motivo)
+    except RuntimeError as e:
+        print(f"FALHA retirar: {e}")
+        raise SystemExit(1) from None
+    for resultado in retirados:
+        print(f"RETIRADO {slug} {resultado['servico']} {resultado['post_id']}")
+    print("Concluido.")
+
+
 def _publicar_ja_verificado(args) -> None:
     """Publica um episodio pronto. Nao chama rodar_lote."""
     pasta = args.episodio
@@ -311,6 +336,11 @@ def main() -> None:
                     help="sem rede: LLM modelo + PNG placeholder + audio estimado")
     ap.add_argument("--reaproveitar", action="store_true",
                     help="reusa roteiro.json e cena-*.png existentes (sem gastar LLM/MiniMax)")
+    ap.add_argument("--retirar", action="store_true",
+                    help="tira do Buffer os posts agendados de --episodio e grava o motivo "
+                         "no journal; nao apaga depois do horario agendado")
+    ap.add_argument("--motivo", default=None,
+                    help="com --retirar, motivo da retirada (obrigatorio)")
     ap.add_argument("--publicar", action="store_true",
                     help="publica a pasta --episodio ja gerada e verificada; nao gera")
     ap.add_argument("--episodio", default=None,
@@ -414,6 +444,9 @@ def main() -> None:
             except OSError as e:
                 print(f"Aviso: alerta local nao gravado ({type(e).__name__})")
         raise SystemExit(0 if rel["ok"] else 1)
+    if args.retirar:
+        _retirar_agendado(args)
+        return
     if args.publicar:
         _publicar_ja_verificado(args)
         print("Concluido.")
