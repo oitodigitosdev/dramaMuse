@@ -1,5 +1,7 @@
 """Recibo editorial não pode apagar direitos ou metadados do episódio pronto."""
 import json
+import os
+import stat
 
 import pytest
 
@@ -32,3 +34,12 @@ def test_post_reconstruido_usa_direitos_do_episodio(tmp_path, monkeypatch):
     assert CREDITO in (tmp_path / "post.md").read_text()
     assert "Jev: 8.7/10" in (tmp_path / "post.md").read_text()
     assert (tmp_path / "credito.txt").read_text() == CREDITO
+
+
+def test_gravar_roteiro_preserva_modo_0644_e_modo_existente(tmp_path):
+    destino = pipeline.gravar_roteiro(str(tmp_path), {"cenas": []})
+    assert stat.S_IMODE(os.stat(destino).st_mode) == 0o644
+
+    os.chmod(destino, 0o640)
+    pipeline.gravar_roteiro(str(tmp_path), {"cenas": [{"fala": "ok"}]})
+    assert stat.S_IMODE(os.stat(destino).st_mode) == 0o640

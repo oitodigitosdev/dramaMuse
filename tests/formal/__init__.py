@@ -1,1 +1,1 @@
-"""Modelo formal (BFS limitada) para o journal de publicacao e auto_agendar."""
+"""Modelos formais que rodam no pytest (sem rede, sem provedor pago)."""

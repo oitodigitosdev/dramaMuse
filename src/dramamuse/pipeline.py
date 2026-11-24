@@ -14,10 +14,12 @@ import math
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 
 from . import abertura
+from . import alinhamento
 from . import custo
 from . import elenco
 from . import imagens as imagens_mod
@@ -44,6 +46,32 @@ class ReferenciaRecusada(RuntimeError):
             f"{float(nota):.1f}/10 — {motivo}")
 
 
+def gravar_roteiro(pasta: str, dados: dict) -> str:
+    """Grava `roteiro.json` na pasta do episodio (dono unico)."""
+    os.makedirs(pasta, exist_ok=True)
+    destino = os.path.join(pasta, "roteiro.json")
+    try:
+        modo = stat.S_IMODE(os.stat(destino).st_mode)
+    except FileNotFoundError:
+        modo = 0o644
+    tmp: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=pasta, prefix=".roteiro-", suffix=".tmp",
+            delete=False, encoding="utf-8",
+        ) as f:
+            tmp = f.name
+            json.dump(dados, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, modo)
+        os.replace(tmp, destino)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    return destino
+
+
 def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
                   ct=None, jev: dict | None = None) -> str:
     ct = ct or perfil_ativo()
@@ -51,14 +79,13 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     tags = " ".join(meta.get("hashtags", []))
     cred = None
     if trilha:
-        from .artifacts import rights
+        from .artifacts import gravar_credito, rights
         evidencia = os.path.join(pasta, "credito.txt")
         if not os.path.isfile(evidencia):
             cred = musica.credito(trilha)
             if not cred:
                 raise RuntimeError("credito da trilha ausente para escrever o post")
-            with open(evidencia, "w", encoding="utf-8") as arquivo:
-                arquivo.write(cred)
+            gravar_credito(pasta, cred)
         cred = rights(pasta, {"trilha": os.path.basename(trilha)})
     linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:
@@ -108,9 +135,7 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
     else:
         linha = f"Jev roteiro: {float(nota):.1f}/10 (tentativa {tentativa}) — {motivo}"
     print(linha, flush=True)
-    os.makedirs(pasta, exist_ok=True)
-    with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
-        json.dump(roteiro, f, ensure_ascii=False, indent=2)
+    gravar_roteiro(pasta, roteiro)
 
 
 
@@ -223,6 +248,37 @@ def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
                 and identificador == _id_da_referencia(salvo))
 
 
+def roteiro_salvo_na_retomada(tema: str, out_dir: str,
+                              referencia_id: str | None = None) -> dict | None:
+    """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
+    slug = slugify(tema)
+    destino = os.path.join(out_dir, slug)
+    if _episodio_pronto(destino):
+        return None
+    from . import recuperacao as rec
+    pasta = rec.pasta_retomada(out_dir, slug)
+    if not pasta:
+        return None
+    roteiro_path = os.path.join(pasta, "roteiro.json")
+    if not os.path.isfile(roteiro_path):
+        return None
+    try:
+        with open(roteiro_path, encoding="utf-8") as arquivo:
+            salvo = json.load(arquivo)
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(salvo, dict) or not eh_modelado(salvo)
+            or not isinstance(salvo.get("cenas"), list) or not salvo["cenas"]):
+        return None
+    if referencia_id is not None:
+        alvo = {"modo": "modelado", "referencia": {"id": referencia_id}}
+        if not _mesma_referencia_modelada(alvo, salvo):
+            return None
+    elif not _id_da_referencia(salvo):
+        return None
+    return salvo
+
+
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
                                  *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
@@ -326,11 +382,17 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
         ritmo = tts.ritmo_para(base, ct)
         audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
         info = resto[0] if resto else info
+    ext_padrao = "wav" if info.get("provedor_tts") == "gemini" else "mp3"
+    alinhamento_cenas = (
+        info.get("alinhamento_cenas")
+        or tts.resumo_alinhamento_cenas(falas, sentencas, ext_padrao)
+    )
     return {"audio": audio, "marcas": marcas, "sentencas": sentencas, "durs": durs,
             "ritmo": ritmo, "duracao_base": base,
             "provedor_tts": info.get("provedor_tts"),
             "sinteses_tts": info.get("sinteses_tts", 0),
-            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0)}
+            "pausas_cortadas_s": info.get("pausas_cortadas_s", 0.0),
+            "alinhamento_cenas": alinhamento_cenas}
 
 
 def _prompt_com_ficha_elenco(prompt: str, personagens: str = "") -> str:
@@ -699,6 +761,18 @@ def _promover(staging: str, destino: str, pronto: str) -> str:
     return anterior
 
 
+def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
+                                 staging: str, *, pronto: bool) -> dict | None:
+    """Decide de onde carregar o checkpoint ao abrir um staging (destino ou órfão)."""
+    if pronto:
+        return None
+    from . import recuperacao as rec
+    estado = rec.retomar(destino, staging)
+    if estado is None:
+        estado = rec.adotar_orfao(out_dir, slug, staging)
+    return estado
+
+
 def _trazer_do_pronto(destino: str, staging: str) -> None:
     """Copia para o staging o que o `--reaproveitar` reusa do episodio pronto."""
     for nome in ("roteiro.json", "manifesto.json"):
@@ -749,9 +823,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
-        estado_anterior = rec.retomar(destino, staging) if not pronto else None
-        if estado_anterior is None and not pronto:
-            estado_anterior = rec.adotar_orfao(out_dir, slug, staging)
+        estado_anterior = _carregar_checkpoint_staging(
+            out_dir, slug, destino, staging, pronto=bool(pronto))
     custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
@@ -869,8 +942,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     narracao: dict = {}
 
     def gravar(dados: dict) -> None:
-        with open(roteiro_path, "w", encoding="utf-8") as f:
-            json.dump(dados, f, ensure_ascii=False, indent=2)
+        gravar_roteiro(pasta, dados)
 
     correcoes = {"n": 0}
     # Abertura e coesao: roteiro novo do en_folclore. O aprovado literal e
@@ -934,6 +1006,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             problemas += abertura.checar_gancho_forte(dados)
+            gancho = dados.get("gancho_tela")
+            texto_gancho = (str(gancho.get("texto") or "").strip()
+                            if isinstance(gancho, dict)
+                            else str(gancho or "").strip())
+            if texto_gancho:
+                from . import modelado as modelado_mod
+                erro_capa = modelado_mod.problema_capa_frase_inteira(texto_gancho)
+                if erro_capa:
+                    problemas.append(f"gancho_tela: {erro_capa}")
             anterior = getattr(getattr(prep, "anterior", None), "texto", "")
             if not avulso:
                 problemas += seriado.checar_coesao(dados, anterior)
@@ -946,6 +1027,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             marcar(dados, tema)
         legenda.limpar_metadados(dados.get("metadados") or {})
         _normalizar_gancho_tela(dados)
+        if avulso and roteiro_avulso is None and isinstance(dados.get("gancho_tela"), dict):
+            from . import modelado as modelado_mod
+            dados["gancho_tela"]["politica_capa"] = modelado_mod.POLITICA_CAPA
         modelado = eh_modelado(dados)
         if not dry_run:
             if modelado:
@@ -1294,6 +1378,28 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     rec.executar(pasta, "legendas", _legendas)
     srt = os.path.join(pasta, "legendas.srt")
     ass = os.path.join(pasta, "legendas.ass")
+    cenas_alinhamento = narracao.get("alinhamento_cenas")
+    if not isinstance(cenas_alinhamento, list) or len(cenas_alinhamento) != len(roteiro["cenas"]):
+        cenas_alinhamento = []
+        for idx in range(1, len(roteiro["cenas"]) + 1):
+            wav_nome = f"fala-{idx:02d}.wav"
+            mp3_nome = f"fala-{idx:02d}.mp3"
+            if os.path.isfile(os.path.join(pasta, wav_nome)):
+                arq_nome: str | None = wav_nome
+            elif os.path.isfile(os.path.join(pasta, mp3_nome)):
+                arq_nome = mp3_nome
+            else:
+                arq_nome = None
+            origem = "unknown"
+            if idx - 1 < len(sentencas) and isinstance(sentencas[idx - 1], dict):
+                origem = str(sentencas[idx - 1].get("origem_tempos") or "unknown")
+            cenas_alinhamento.append({
+                "cena": idx,
+                "arquivo_audio": arq_nome,
+                "origem_tempos": origem,
+                "fracao_casamento": None,
+            })
+    alinhamento.gravar_alinhamento(pasta, cenas_alinhamento)
 
     def _render():
         if ct.tomadas:
@@ -1348,8 +1454,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     from . import manifesto as manifesto_mod
     manifesto_mod.criar(pasta, manifesto)
     if prep is not None:
-        with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
-            json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
+        temporada_mod.gravar_recibo(pasta, prep.recibo())
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 

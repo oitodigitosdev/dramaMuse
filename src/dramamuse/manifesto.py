@@ -3,8 +3,8 @@
 Todo modulo que grava no manifesto passa por aqui. Escrever o arquivo direto
 com uma copia em memoria apagou `cartela_final_s` no S01E16; `atualizar` rele
 do disco e troca o arquivo de forma atomica, entao um campo gravado por outra
-etapa nunca some. `tests/test_regras_repo.py` recusa `open(..manifesto.., "w")`
-fora deste arquivo.
+etapa nunca some. `tests/test_regras_repo.py` recusa qualquer gravacao de
+`manifesto.json` fora de `manifesto._gravar`.
 """
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ def ler(pasta: str) -> dict:
 
 
 def _gravar(pasta: str, manifesto: dict) -> None:
-    p = caminho(pasta)
+    # `caminho(pasta)` esconderia o nome do artefato do lint de dono unico.
+    p = os.path.join(pasta, NOME)
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(manifesto, f, ensure_ascii=False, indent=2)
