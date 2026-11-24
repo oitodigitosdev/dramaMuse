@@ -767,9 +767,13 @@ def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
     if pronto:
         return None
     from . import recuperacao as rec
+    orfao, candidatos = rec._escolher_orfao_para_retomada(
+        out_dir, slug, destino, excluir=staging)
+    if orfao is not None:
+        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)
     estado = rec.retomar(destino, staging)
-    if estado is None:
-        estado = rec.adotar_orfao(out_dir, slug, staging)
+    if estado is not None and candidatos:
+        rec._limpar_orfaos(candidatos, vencedor=staging)
     return estado
 
 
@@ -832,16 +836,21 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                                    "estimado_usd": 0.0, "imagens": {}}
         if estado_anterior:
             anterior = estado_anterior.get("custo_runware")
-            if anterior is None and roteiro_avulso is not None:
-                relatorios = glob.glob(os.path.join(out_dir, f".{slug}.staging-*.custo-runware.json"))
-                if len(relatorios) > 1:
-                    raise RuntimeError("multiplos relatorios de custo; recusando retomada ambigua")
-                if relatorios:
-                    with open(relatorios[0], encoding="utf-8") as f:
+            if anterior is None:
+                relatorio_staging = staging + ".custo-runware.json"
+                if os.path.isfile(relatorio_staging):
+                    with open(relatorio_staging, encoding="utf-8") as f:
                         anterior = json.load(f)
-                elif teto_usd is not None and (glob.glob(os.path.join(staging, "imagem-*.png"))
-                                                or estado_anterior["tentativas"].get("imagens", 0)):
-                    raise RuntimeError("custo anterior ausente; recusando retomada")
+                elif roteiro_avulso is not None:
+                    relatorios = glob.glob(os.path.join(out_dir, f".{slug}.staging-*.custo-runware.json"))
+                    if len(relatorios) > 1:
+                        raise RuntimeError("multiplos relatorios de custo; recusando retomada ambigua")
+                    if relatorios:
+                        with open(relatorios[0], encoding="utf-8") as f:
+                            anterior = json.load(f)
+                    elif teto_usd is not None and (glob.glob(os.path.join(staging, "imagem-*.png"))
+                                                    or estado_anterior["tentativas"].get("imagens", 0)):
+                        raise RuntimeError("custo anterior ausente; recusando retomada")
             if anterior is not None:
                 anterior_teto = anterior.get("teto_usd")
                 extras["custo_runware"]["teto_usd"] = (
@@ -897,6 +906,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                 anterior = _promover(staging, destino, pronto or "incomplete")
             else:
                 os.rename(staging, destino)
+            rec.limpar_orfaos_pos_promocao(out_dir, slug)
     finally:
         os.close(trava_staging)
     return {**resultado, "pasta": destino,
@@ -1323,7 +1333,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     prompt, dest, dry_run=dry_run,
                     **({"custo": custo_runware} if custo_runware is not None else {}),
                     **kwargs)
-                rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=custo_runware)
                 imagens_desta_execucao.add(os.path.basename(dest))
         else:
             erro = None
@@ -1337,7 +1347,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     i, dest = futuros[futuro]
                     try:
                         orig[i] = futuro.result()
-                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i])
+                        # Ramo sem Runware (dry_run ou sem RUNWARE_API_KEY): não há cobrança
+                        # nem leitura concorrente de `custo_runware` com workers em andamento.
+                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=None)
                         imagens_desta_execucao.add(os.path.basename(dest))
                     except Exception as falha:
                         if erro is None:

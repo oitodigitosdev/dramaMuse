@@ -35,13 +35,14 @@ MIN_ESTADOS = 300  # canário: se o BFS colapsar abaixo disso, a cobertura sumiu
 IMAGENS_ESPERADAS = ("imagem-01.png", "imagem-02.png")
 
 EVENTOS_DOCUMENTADOS = {
-    "falha_antes_etapas": "pipeline.rodar_tema:806-807 (except só grava sidecar com checkpoint/custo)",
-    "avancar": "pipeline.py:1138/1277/1305/1336 -> recuperacao.executar",
+    "falha_antes_etapas": "pipeline.rodar_tema:869-870 (except só grava sidecar com checkpoint/custo)",
+    "avancar": "pipeline.py:1203/1344/1372/1403 -> recuperacao.executar",
     "falha_passageira": "recuperacao.executar:244-255 (retenta no mesmo job)",
     "falha_continua": "recuperacao.registrar_falha:190-193 (esgota no teto)",
     "falha_permanente": "recuperacao.executar:246-247 (Permanente sobe direto)",
-    "queda": "pipeline.rodar_tema:799-812 (sem except) + _carregar_checkpoint_staging:702",
-    "queda_meio_imagens": "pipeline._imagens:1236-1254 + _carregar_checkpoint_staging:702",
+    "queda": "pipeline.rodar_tema:862-875 (sem except) + _carregar_checkpoint_staging:764",
+    "queda_meio_imagens": "pipeline._imagens:1321-1341 + _carregar_checkpoint_staging:764",
+    "dois_orfaos_insumos_diferentes": "recuperacao._selecionar_checkpoint + _carregar_checkpoint_staging:764",
     "insumo_muda_roteiro": "recuperacao.atualizar_insumos:132-140",
     "insumo_muda_voz": "recuperacao.atualizar_insumos:134-140",
     "insumo_muda_prompt": "recuperacao.atualizar_insumos:134-140",
@@ -55,6 +56,7 @@ EVENTOS_DOCUMENTADOS = {
 
 EVENTOS_UNICO_USO = frozenset({
     "queda_meio_imagens",
+    "dois_orfaos_insumos_diferentes",
     "insumo_muda_roteiro",
     "insumo_muda_voz",
     "insumo_muda_prompt",
@@ -118,14 +120,6 @@ class GuardaDePassos(rec.Permanente):
     """O produtor do modelo recusou ir além do teto (mutação em laço)."""
 
 
-class AchadoConhecido(Violacao):
-    """Violação reproduzível do código atual, fora do escopo deste PR."""
-
-    def __init__(self, achado: str, detalhe: str, modelo: "Modelo"):
-        self.achado = achado
-        super().__init__("R5", detalhe, modelo)
-
-
 class Modelo:
     def __init__(self, raiz: str, *, iniciar: bool = True):
         self.raiz = raiz
@@ -150,6 +144,7 @@ class Modelo:
         self.esgotada_ativa: str | None = None
         self.queda_paga: list[tuple[str, str, str]] = []
         self.queda_orfao: str | None = None
+        self.casos_abertura: set[str] = set()
         if iniciar:
             self.abrir_rodada()
 
@@ -288,12 +283,17 @@ class Modelo:
     def abrir_rodada(self) -> None:
         self._anotar(
             "rodada:abrir",
-            "pipeline._carregar_checkpoint_staging:702-711 + rodar_tema:756-766")
+            "pipeline._carregar_checkpoint_staging:764-776 + rodar_tema:820-830")
         self.staging = os.path.join(self.out, self.staging_nome)
         os.makedirs(self.staging, exist_ok=True)
         self.fd = rec.travar_staging(self.staging)
+        destino_tem_checkpoint = os.path.isfile(rec.caminho(self.destino))
+        orfao_escolhido, _ = rec._escolher_orfao_para_retomada(
+            self.out, self.slug, self.destino, excluir=self.staging)
         estado = pipeline._carregar_checkpoint_staging(
             self.out, self.slug, self.destino, self.staging, pronto=False)
+        if destino_tem_checkpoint and orfao_escolhido is not None:
+            self.casos_abertura.add("destino_com_orfao_mais_avancado")
         if estado is not None:
             rec.atualizar_insumos(self.staging, self.roteiro, self.insumos())
         self._conferir_r5()
@@ -420,6 +420,12 @@ class Modelo:
                 and "tts" in estado["concluidas"]
                 and "imagens" in estado["concluidas"]):
             nomes.append("insumo_muda_roteiro")
+        if ("dois_orfaos_insumos_diferentes" not in self.usados
+                and not estado.get("esgotada")
+                and self.roteiro == ["fala-v1"]
+                and "tts" in estado["concluidas"]
+                and "imagens" in estado["concluidas"]):
+            nomes.append("dois_orfaos_insumos_diferentes")
         if "insumo_muda_voz" not in self.usados and "tts" in estado["concluidas"]:
             nomes.append("insumo_muda_voz")
         if "insumo_muda_prompt" not in self.usados and "imagens" in estado["concluidas"]:
@@ -562,6 +568,39 @@ class Modelo:
         self.queda_orfao = self._proximo_orfao()
         os.replace(self.staging, self.queda_orfao)
         self.staging = None
+        self.abrir_rodada()
+
+    def evento_dois_orfaos_insumos_diferentes(self) -> None:
+        assert self.staging is not None
+        # 1) Órfão velho (fala-v1, tts+imagens concluídas, mtime antigo).
+        self._fechar_fd()
+        orf_velho = self._proximo_orfao()
+        os.replace(self.staging, orf_velho)
+        os.utime(rec.caminho(orf_velho), (100.0, 100.0))
+
+        # 2) Destino com roteiro novo (fala-v2, 0 etapas, mtime intermediário).
+        self.roteiro = ["fala-v2"]
+        self.pagos_validos = set()
+        os.makedirs(self.destino, exist_ok=True)
+        rec.salvar(self.destino, rec.novo())
+        rec.atualizar_insumos(self.destino, self.roteiro, self.insumos())
+        os.utime(rec.caminho(self.destino), (200.0, 200.0))
+
+        # 3) Órfão novo (fala-v2, tts pago, mtime mais recente) após queda sem except.
+        self.staging = os.path.join(self.out, self.staging_nome)
+        os.makedirs(self.staging, exist_ok=True)
+        self.fd = rec.travar_staging(self.staging)
+        rec.atualizar_insumos(self.staging, self.roteiro, self.insumos())
+        self._executar("tts")
+        self.queda_paga = self._pagos_no_staging(self.staging)
+        self._fechar_fd()
+        orf_novo = self._proximo_orfao()
+        os.replace(self.staging, orf_novo)
+        os.utime(rec.caminho(orf_novo), (300.0, 300.0))
+        self.queda_orfao = orf_novo
+        self.staging = None
+
+        # 4) Nova rodada deve escolher `orf_novo` e preservar o TTS pago de fala-v2 (R5).
         self.abrir_rodada()
 
     def _mudar_insumo(self, alterar, removidos: set[str]) -> None:
@@ -727,15 +766,6 @@ class Modelo:
                 raise Violacao(
                     "R5", f"{detalhe}; {sorted(nao_copiado)} já existia no destino e "
                     "retomar não copiou", self)
-            no_orfao = bool(self.queda_orfao) and all(
-                os.path.isfile(os.path.join(self.queda_orfao, item)) for _, item in perdidos)
-            if no_orfao and os.path.isfile(rec.caminho(self.destino)):
-                # Achado 2026-11-23: `rodar_tema` só chama `adotar_orfao` quando
-                # `retomar` devolve None; um checkpoint anterior no destino
-                # (qualquer falha preserva um) faz o órfão mais avançado ser
-                # ignorado. Reprodução real em
-                # test_achado_destino_com_checkpoint_ignora_o_orfao (xfail estrito).
-                raise AchadoConhecido("R5-destino-com-checkpoint", detalhe, self)
             raise Violacao("R5", detalhe, self)
         self.queda_paga = []
         self.queda_orfao = None
@@ -771,21 +801,21 @@ class Modelo:
                 f"{sorted(removidos)})", self)
 
 
-def explorar(raiz: str) -> tuple[set[tuple], set[str], int, dict[str, str]]:
-    """BFS limitado: devolve assinaturas, eventos vistos, expansões e achados."""
+def explorar(raiz: str) -> tuple[set[tuple], set[str], int, set[str]]:
+    """BFS limitado: devolve assinaturas, eventos vistos, expansões e casos de abertura."""
     workdir = os.path.join(raiz, "work")
     inicial = Modelo(workdir)
     try:
         snap0 = inicial.snapshot()
         sig0 = inicial.assinatura(snap0.disco)
         eventos0 = inicial.eventos_disponiveis()
+        casos_vistos: set[str] = set(inicial.casos_abertura)
     finally:
         inicial.fechar()
 
     vistos: set[tuple] = {sig0}
     fila = deque([(snap0, eventos0, ())])
     eventos_vistos: set[str] = set()
-    achados: dict[str, str] = {}
     expansoes = 0
 
     while fila:
@@ -800,6 +830,7 @@ def explorar(raiz: str) -> tuple[set[tuple], set[str], int, dict[str, str]]:
             try:
                 filho.aplicar(evento)
                 eventos_vistos.add(evento)
+                casos_vistos.update(filho.casos_abertura)
                 snap_filho = filho.snapshot()
                 sig = filho.assinatura(snap_filho.disco)
                 if sig not in vistos:
@@ -810,12 +841,9 @@ def explorar(raiz: str) -> tuple[set[tuple], set[str], int, dict[str, str]]:
                             "ajuste os bounds ou a assinatura")
                     fila.append((snap_filho, filho.eventos_disponiveis(),
                                  caminho + (evento,)))
-            except AchadoConhecido as achado:
-                eventos_vistos.add(evento)
-                achados.setdefault(achado.achado, achado.contraexemplo)
             finally:
                 filho.fechar()
-    return vistos, eventos_vistos, expansoes, achados
+    return vistos, eventos_vistos, expansoes, casos_vistos
 
 
 def test_modelo_retomada_explora_o_bfs_sem_violar_r1_a_r6(tmp_path, monkeypatch):
@@ -826,18 +854,16 @@ def test_modelo_retomada_explora_o_bfs_sem_violar_r1_a_r6(tmp_path, monkeypatch)
     base_shm = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
     inicio = time.monotonic()
     with tempfile.TemporaryDirectory(dir=base_shm or str(tmp_path)) as raiz:
-        vistos, eventos, expansoes, achados = explorar(raiz)
+        vistos, eventos, expansoes, casos = explorar(raiz)
     duracao = time.monotonic() - inicio
     assert len(vistos) >= MIN_ESTADOS, len(vistos)
     faltando = set(EVENTOS_DOCUMENTADOS) - eventos
     assert not faltando, f"evento sem sequência explorada: {sorted(faltando)}"
-    # Único achado tolerado: checkpoints do destino anteriores ao órfão (ver
-    # test_achado_destino_com_checkpoint_ignora_o_orfao, xfail estrito).
-    assert set(achados) == {"R5-destino-com-checkpoint"}, achados
+    assert "destino_com_orfao_mais_avancado" in casos, (
+        f"BFS não explorou destino-com-checkpoint + órfão mais avançado; casos={sorted(casos)}")
     assert expansoes >= len(vistos)
     print(f"\nBFS: {len(vistos)} estados, {expansoes} expansões, "
-          f"profundidade<={MAX_EVENTOS}, {duracao:.2f}s")
-    print(achados["R5-destino-com-checkpoint"])
+          f"profundidade<={MAX_EVENTOS}, {duracao:.2f}s, casos={sorted(casos)}")
 
 
 # -- mutações ------------------------------------------------------------
@@ -903,9 +929,54 @@ def test_mutacao_rodar_tema_sem_adotar_orfao(tmp_path, monkeypatch):
     assert "_carregar_checkpoint_staging(" in fonte_rodar
     monkeypatch.setattr(pipeline, "_carregar_checkpoint_staging", _mutante(
         pipeline, "_carregar_checkpoint_staging",
-        [("    if estado is None:\n"
-          "        estado = rec.adotar_orfao(out_dir, slug, staging)\n", "")]))
+        [("    if orfao is not None:\n"
+          "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n", "")]))
     violacao = _capturar(str(tmp_path / "m"), ["queda"])
+    assert violacao.invariante == "R5"
+    assert "narracao.mp3" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
+def test_mutacao_carregar_checkpoint_retoma_destino_sem_olhar_orfao(tmp_path, monkeypatch):
+    # Forma anterior a este fix: `_carregar_checkpoint_staging` retomava do
+    # destino e só chamava `adotar_orfao` se `retomar` devolvesse None; quando o
+    # destino já tinha checkpoint (tts), um órfão mais avançado (imagens) era
+    # ignorado e R5 acusa a perda.
+    monkeypatch.setattr(pipeline, "_carregar_checkpoint_staging", _mutante(
+        pipeline, "_carregar_checkpoint_staging",
+        [("    orfao, candidatos = rec._escolher_orfao_para_retomada(\n"
+          "        out_dir, slug, destino, excluir=staging)\n"
+          "    if orfao is not None:\n"
+          "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n"
+          "    estado = rec.retomar(destino, staging)\n"
+          "    if estado is not None and candidatos:\n"
+          "        rec._limpar_orfaos(candidatos, vencedor=staging)\n"
+          "    return estado\n",
+          "    estado = rec.retomar(destino, staging)\n"
+          "    if estado is None:\n"
+          "        estado = rec.adotar_orfao(out_dir, slug, staging)\n"
+          "    return estado\n")]))
+    violacao = _capturar(
+        str(tmp_path / "m"),
+        ["avancar", "falha_permanente", "queda"])
+    assert violacao.invariante == "R5"
+    assert "imagem-01.png" in violacao.detalhe
+    assert "imagem-02.png" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
+def test_mutacao_escolher_orfao_so_compara_candidatos_0(tmp_path, monkeypatch):
+    # Forma de 8e2271b: `_escolher_orfao_para_retomada` só comparava
+    # `candidatos[0]` com o destino; com `orf_velho` (fala-v1, 2 etapas, mtime 100),
+    # `destino` (fala-v2, 0 etapas, mtime 200) e `orf_novo` (fala-v2, tts, mtime 300),
+    # o destino vence `orf_velho` e `orf_novo` é descartado, violando R5.
+    monkeypatch.setattr(rec, "_escolher_orfao_para_retomada", _mutante(
+        rec, "_escolher_orfao_para_retomada",
+        [("    entradas = _carregar_entradas_orfaos(candidatos)\n",
+          "    entradas = _carregar_entradas_orfaos(candidatos[:1])\n")]))
+    violacao = _capturar(
+        str(tmp_path / "m"),
+        ["avancar", "avancar", "dois_orfaos_insumos_diferentes"])
     assert violacao.invariante == "R5"
     assert "narracao.mp3" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
@@ -1166,15 +1237,10 @@ class RecompraDeOrfaoComprovada(AssertionError):
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
-@pytest.mark.xfail(
-    strict=True,
-    raises=RecompraDeOrfaoComprovada,
-    reason="achado R5 (2026-11-23): checkpoint anterior no destino faz rodar_tema "
-           "ignorar o orfao mais avancado e pagar as imagens de novo")
-def test_achado_destino_com_checkpoint_ignora_o_orfao(
+def test_destino_com_checkpoint_adota_o_orfao_mais_avancado(
         etapa_paga_falsa, tmp_path, monkeypatch):
-    """Reprodução real: falha nas imagens preserva checkpoint; a rodada seguinte
-    paga imagens, cai sem except; a terceira retoma o checkpoint e repaga tudo."""
+    """Com checkpoint no destino, falha sem except (SIGKILL) deixa órfão mais
+    avançado; a rodada 3 adota o órfão e paga zero imagens de novo."""
     from dramamuse import minimax
 
     destino = tmp_path / "o-quarto-7-estava-ocupado"
@@ -1239,3 +1305,5 @@ def test_achado_destino_com_checkpoint_ignora_o_orfao(
     if chamadas:
         raise RecompraDeOrfaoComprovada(
             f"R5: imagens pagas no orfao e refeitas na rodada seguinte: {chamadas}")
+    assert chamadas == []
+    assert list(tmp_path.glob(".o-quarto-7-estava-ocupado.staging-*")) == []
