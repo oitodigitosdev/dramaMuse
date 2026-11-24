@@ -106,6 +106,16 @@ def tentativa(monkeypatch):
         assert depois == antes
 
 @pytest.fixture(autouse=True)
+def dados_em_tmp_por_padrao(monkeypatch, tmp_path):
+    """Nenhum teste escreve em `$DRAMAMUSE_DADOS` real (nem `gasto-gemini.jsonl`).
+
+    O teste que precisa de outro destino define a env no proprio corpo, e o que
+    exercita o padrao `out/` do cwd a apaga (o monkeypatch do teste roda depois).
+    """
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "dados"))
+
+
+@pytest.fixture(autouse=True)
 def sem_juizes_llm_por_env(monkeypatch):
     """A suite existente nao liga os juizes LLM por env acidental.
 

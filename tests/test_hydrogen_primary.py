@@ -32,6 +32,8 @@ def ambiente(monkeypatch, tmp_path):
     for name in ("GEMINI_API_KEY", "DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL",
                  "DRAMAMUSE_LLM_EFFORT", "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(name, raising=False)
+    # `DRAMAMUSE_DADOS` vem da fixture autouse de conftest (tmp_path): o uso do
+    # Gemini vai para `$DRAMAMUSE_DADOS/out` e o teste nao escreve no repo.
     monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
     monkeypatch.setattr(llm, "_dormir", lambda _: None)
 
@@ -61,7 +63,7 @@ def test_hydrogen_e_o_primario_quando_as_credenciais_coexistem(monkeypatch, tmp_
     monkeypatch.setattr(llm, "HERMES_AUTH_PATH", _auth(tmp_path)[0])
     cfg = llm._config_llm()
     assert (cfg.nome, cfg.model, cfg.base, cfg.chave, cfg.effort) == (
-        "gemini", MODEL, BASE, "gemini-fixture", "high")
+        "gemini", MODEL, BASE, "gemini-fixture", "medium")
     assert llm.tem_chave_roteiro()
 
 
@@ -95,7 +97,8 @@ def test_base_de_outro_provedor_nao_recebe_chave_google(monkeypatch):
 
 
 @pytest.mark.parametrize("effort,thinking", [
-    ("off", "LOW"), ("low", "LOW"), ("high", "HIGH"), ("max", "XHIGH"),
+    ("off", "LOW"), ("low", "LOW"), ("medium", "MEDIUM"), ("high", "HIGH"),
+    ("max", "XHIGH"),
 ])
 def test_envia_api_nativa_json_e_contexto_das_correcoes(monkeypatch, effort, thinking):
     calls = []
@@ -206,7 +209,7 @@ def test_gerar_roteiro_en_passa_pelo_hydrogen_e_normaliza_o_json(monkeypatch):
     assert len(calls) == 1
     assert calls[0][0] == BASE + "/models/" + MODEL + ":generateContent"
     assert calls[0][1]["json"]["generationConfig"]["thinkingConfig"] == {
-        "thinkingLevel": "HIGH"}
+        "thinkingLevel": "MEDIUM"}
 
 
 def test_preflight_aceita_gemini_sem_assinaturas_alternativas(monkeypatch):
