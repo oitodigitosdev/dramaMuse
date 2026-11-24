@@ -187,15 +187,14 @@ def test_conta_do_arquivo_cobre_jwt_sem_account_id(monkeypatch, tmp_path):
     enviados = {}
 
     def post(url, **kwargs):
-        enviados.update(kwargs)
+        enviados.update(url=url, **kwargs)
         return _resposta(200, _sse("texto do codex"))
 
     monkeypatch.setattr(requests, "post", post)
 
-    assert llm._chamar_llm(BASE_CODEX, llm.CODEX_MODEL, token,
-                           [{"role": "user", "content": "oi"}],
-                           effort="medium", provedor=llm.PROVEDOR_CODEX) == "texto do codex"
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
     assert enviados["headers"]["chatgpt-account-id"] == "conta-do-arquivo"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
 
 
 def test_account_id_do_jwt_tem_prioridade_sobre_o_arquivo(monkeypatch, tmp_path):
@@ -206,15 +205,14 @@ def test_account_id_do_jwt_tem_prioridade_sobre_o_arquivo(monkeypatch, tmp_path)
     enviados = {}
 
     def post(url, **kwargs):
-        enviados.update(kwargs)
+        enviados.update(url=url, **kwargs)
         return _resposta(200, _sse("texto do codex"))
 
     monkeypatch.setattr(requests, "post", post)
 
-    llm._chamar_llm(BASE_CODEX, llm.CODEX_MODEL, token,
-                    [{"role": "user", "content": "oi"}],
-                    effort="medium", provedor=llm.PROVEDOR_CODEX)
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
     assert enviados["headers"]["chatgpt-account-id"] == "conta-jwt"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
 
 
 def test_nao_renova_token_nem_altera_o_arquivo(monkeypatch, tmp_path):

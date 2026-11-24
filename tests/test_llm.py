@@ -2,6 +2,7 @@ import base64
 import json
 
 import pytest
+import requests
 
 from dramamuse import llm
 
@@ -167,6 +168,21 @@ def _auth_codex(tmp_path):
     return caminho, token
 
 
+def _resposta_codex(texto: str):
+    """SSE de `response.completed` como o backend Codex devolve."""
+    evento = {"type": "response.completed", "response": {"output": [
+        {"type": "message", "content": [{"type": "output_text", "text": texto}]}]}}
+    resposta = requests.Response()
+    resposta.status_code = 200
+    resposta._content = b"\n".join([
+        b"event: response.completed",
+        b"data: " + json.dumps(evento).encode(),
+        b"",
+    ])
+    resposta._content_consumed = True
+    return resposta
+
+
 @pytest.mark.parametrize("com_gemini, com_codex", [(True, True), (True, False),
                                                    (False, True), (False, False)])
 @pytest.mark.parametrize("effort", [None, "off", "low", "medium", "high", "max"])
@@ -247,7 +263,53 @@ def test_credencial_codex_usa_codex_home_quando_definido(monkeypatch, tmp_path):
     (museu / "auth.json").write_bytes(caminho.read_bytes())
     monkeypatch.setenv("CODEX_HOME", str(museu))
     monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "nao-usado.json")
-    assert llm._credencial_codex() == (token, llm.CODEX_BASE)
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta_codex("texto do codex")
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
+    assert enviados["url"] == llm.CODEX_BASE + "/responses"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+    assert enviados["headers"]["chatgpt-account-id"] == "conta"
+
+
+def test_codex_home_so_com_espacos_cai_no_caminho_padrao(monkeypatch, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", "   ")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta_codex("ok")
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "ok"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+
+
+def test_codex_home_com_til_resolve_no_home_do_ambiente(monkeypatch, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", "~/alt")
+    (tmp_path / "alt").mkdir()
+    (tmp_path / "alt" / "auth.json").write_bytes(caminho.read_bytes())
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "nao-usado.json")
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta_codex("ok")
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "ok"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
 
 
 def test_credencial_codex_nao_modifica_o_arquivo(tmp_path):

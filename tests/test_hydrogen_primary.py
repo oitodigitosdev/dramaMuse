@@ -220,3 +220,19 @@ def test_preflight_aceita_gemini_sem_assinaturas_alternativas(monkeypatch):
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
     custo.preflight()
+
+
+def test_preflight_sem_credencial_de_roteiro_cita_o_login_do_codex_cli(
+        monkeypatch, tmp_path):
+    from dramamuse import custo
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
+
+    with pytest.raises(RuntimeError) as erro:
+        custo.preflight()
+
+    mensagem = str(erro.value)
+    assert "~/.codex/auth.json" in mensagem
+    assert "Hermes" not in mensagem

@@ -556,8 +556,10 @@ def _caminho_auth_codex(caminho: Path | None = None) -> Path:
     """`auth.json` informado, `CODEX_HOME/auth.json` ou o padrao do Codex CLI."""
     if caminho is not None:
         return Path(caminho)
-    casa = os.getenv("CODEX_HOME")
-    return Path(casa) / "auth.json" if casa else CODEX_AUTH_PATH
+    casa = (os.getenv("CODEX_HOME") or "").strip()
+    if casa:
+        return Path(casa).expanduser() / "auth.json"
+    return CODEX_AUTH_PATH
 
 
 def _tokens_codex(caminho: Path | None = None) -> dict:
