@@ -13,6 +13,7 @@ TRANSICOES: dict[tuple[str, str], str] = {
     ('preparado', 'prepare'): 'preparado',
     ('preparado', 'create'): 'tentando',
     ('confirmado', 'edit'): 'tentando',
+    ('incerto', 'edit'): 'tentando',
     ('confirmado', 'delete'): 'tentando',
     ('incerto', 'delete'): 'tentando',
     ('tentando', 'refused'): 'preparado',
@@ -94,6 +95,26 @@ def _summary(op):
         return 'parcial'
     editorial = {s['post'].get('estado_editorial', 'aceito') for s in states}
     return next(iter(editorial)) if len(editorial) == 1 else 'parcial'
+
+
+def edit_tem_origem_confirmada(tentativas: list, post_id: str, wire_sha256: str) -> bool:
+    """Confere cadeia continua de tentativas `edit` identicas ate um `confirmado` do mesmo post_id."""
+    if not isinstance(tentativas, list) or not tentativas:
+        return False
+    for tent in reversed(tentativas):
+        if not isinstance(tent, dict) or tent.get('acao') != 'edit':
+            return False
+        if tent.get('post_id') != post_id or tent.get('wire_sha256') != wire_sha256:
+            return False
+        anterior = tent.get('anterior')
+        if not isinstance(anterior, dict):
+            return False
+        if anterior.get('tipo') == 'confirmado':
+            post = anterior.get('post')
+            return isinstance(post, dict) and post.get('id') == post_id
+        if anterior.get('tipo') != 'incerto' or anterior.get('post_id') != post_id:
+            return False
+    return False
 
 
 @dataclass(frozen=True)
@@ -190,8 +211,7 @@ class Journal:
                             'saveToDraft': False, 'schedulingType': 'automatic'}
                 if (wire != expected or attempt['post_id'] != post_id or schedule['post_id'] != post_id or
                         schedule['wire_sha256'] != artifacts.digest(wire) or
-                        attempt['anterior']['tipo'] != 'confirmado' or
-                        attempt['anterior']['post']['id'] != post_id):
+                        not edit_tem_origem_confirmada(dest['tentativas'], post_id, schedule['wire_sha256'])):
                     raise ValueError()
             else:
                 raise ValueError()

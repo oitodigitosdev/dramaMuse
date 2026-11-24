@@ -255,7 +255,6 @@ class NoModelo1:
     draft: bool
     schedule: str | None
     perda_sem_id: frozenset[str]
-    trava_edit_conhecida: frozenset[str]
     profundidade: int
     rastro: tuple[str, ...] = ()
 
@@ -310,7 +309,6 @@ def _chave_canonica(
     buffer: EstadoBuffer,
     servicos: tuple[str, ...],
     perda_sem_id: frozenset[str],
-    trava_edit_conhecida: frozenset[str],
     draft: bool,
 ) -> tuple[Any, ...]:
     if journal_json is None:
@@ -355,7 +353,6 @@ def _chave_canonica(
         tuple(destinos_key),
         buf_key,
         tuple(sorted(perda_sem_id)),
-        tuple(sorted(trava_edit_conhecida)),
     )
 
 
@@ -639,6 +636,20 @@ def _recuperar_cooperativo(
                     except Exception as exc:
                         return False, f"retirar_publicacao (retomada) falhou: {exc}"
                     continue
+                incertos_edicao = [
+                    s for s in incertos if publicar._incerto_de_edicao_agendamento(destinos[s])
+                ]
+                if incertos_edicao and all(
+                    d["estado"]["tipo"] == "confirmado"
+                    or publicar._incerto_de_edicao_agendamento(d)
+                    for d in destinos.values()
+                ):
+                    due_at = (destinos[incertos_edicao[0]].get("agendamento") or {}).get("dueAt")
+                    try:
+                        publicar.agendar_rascunho(str(ep_dir), list(servicos), due_at)
+                    except Exception as exc:
+                        return False, f"agendar_rascunho (retomada) falhou: {exc}"
+                    continue
                 for s in incertos:
                     try:
                         publicar.reconciliar_publicacao(str(ep_dir), s)
@@ -678,7 +689,6 @@ def verificar_modelo_journal(
     max_profundidade: int = 6,
     base_dir: Path | None = None,
     parar_no_primeiro: bool = False,
-    excluir_trava_edit: bool = True,
 ) -> ResultadoModelo1:
     """Explora em BFS sequencias ate `max_profundidade` dirigindo `Journal` + `publicar.py` reais."""
     with contextlib.ExitStack() as tmp_stack:
@@ -697,14 +707,13 @@ def verificar_modelo_journal(
             draft=False,
             schedule=S1,
             perda_sem_id=frozenset(),
-            trava_edit_conhecida=frozenset(),
             profundidade=0,
             rastro=(),
         )
 
         fila: collections.deque[NoModelo1] = collections.deque([inicial])
         visitados: dict[tuple[Any, ...], NoModelo1] = {
-            _chave_canonica(None, inicial.buffer, servicos, frozenset(), frozenset(), False): inicial
+            _chave_canonica(None, inicial.buffer, servicos, frozenset(), False): inicial
         }
         arestas_coop: dict[tuple[Any, ...], list[tuple[Any, ...]]] = collections.defaultdict(list)
         nos_por_chave: dict[tuple[Any, ...], NoModelo1] = dict(visitados)
@@ -721,7 +730,6 @@ def verificar_modelo_journal(
                 filho.buffer,
                 servicos,
                 filho.perda_sem_id,
-                filho.trava_edit_conhecida,
                 filho.draft,
             )
             if cooperativo:
@@ -741,7 +749,6 @@ def verificar_modelo_journal(
             fn: Any,
             *,
             perda_extra: frozenset[str] = frozenset(),
-            trava_edit_extra: frozenset[str] = frozenset(),
             draft_override: bool | None = None,
             schedule_override: str | None = None,
         ) -> NoModelo1:
@@ -772,7 +779,6 @@ def verificar_modelo_journal(
                 draft=draft_val,
                 schedule=sched_val,
                 perda_sem_id=pai.perda_sem_id | perda_extra,
-                trava_edit_conhecida=pai.trava_edit_conhecida | trava_edit_extra,
                 profundidade=pai.profundidade + 1,
                 rastro=(*pai.rastro, rotulo),
             )
@@ -788,7 +794,6 @@ def verificar_modelo_journal(
                 atual.buffer,
                 servicos,
                 atual.perda_sem_id,
-                atual.trava_edit_conhecida,
                 atual.draft,
             )
 
@@ -1018,9 +1023,7 @@ def verificar_modelo_journal(
                         atual,
                         atual_chave,
                         f"reconciliar_publicacao({s}) [ok]",
-                        cooperativo=(
-                            s not in atual.perda_sem_id and s not in atual.trava_edit_conhecida
-                        ),
+                        cooperativo=(s not in atual.perda_sem_id),
                         fn=_rec_ok,
                     )
 
@@ -1036,13 +1039,20 @@ def verificar_modelo_journal(
                         fn=_rec_err,
                     )
 
-            # 5. Edicao de rascunho -> agendar (publicar_episodio(..., agendar=S1))
-            if atual.draft and all(t == "confirmado" for t in estados_tipo.values()):
-                tem_draft_nao_agendado = any(
-                    (destinos[s]["estado"].get("post") or {}).get("estado_editorial") == "rascunho"
+            # 5. Edicao de rascunho -> agendar (e retomada de edit incerto com mesma intencao)
+            if atual.draft and all(
+                t == "confirmado" or publicar._incerto_de_edicao_agendamento(destinos[s], S1)
+                for s, t in estados_tipo.items()
+            ):
+                pendentes_edicao = [
+                    s
                     for s in servicos
-                )
-                if tem_draft_nao_agendado:
+                    if (
+                        (destinos[s]["estado"].get("post") or {}).get("estado_editorial") == "rascunho"
+                        or publicar._incerto_de_edicao_agendamento(destinos[s], S1)
+                    )
+                ]
+                if pendentes_edicao:
                     def _edit_ok(buf: BufferNaoDeterministico) -> None:
                         publicar.publicar_episodio(str(ep_dir), list(servicos), agendar=S1)
 
@@ -1053,28 +1063,25 @@ def verificar_modelo_journal(
                         cooperativo=True,
                         fn=_edit_ok,
                     )
-                    s_ed = next(
-                        s
-                        for s in servicos
-                        if (destinos[s]["estado"].get("post") or {}).get("estado_editorial") == "rascunho"
-                    )
-                    for modo, desc in (
-                        ("erro_rede", "TimeoutError(edit)"),
-                        ("crash_depois", "crash_depois_edit"),
-                        ("crash_antes", "crash_antes_edit"),
-                    ):
-                        def _edit_fail(buf: BufferNaoDeterministico, srv: str = s_ed, m: str = modo) -> None:
-                            buf.plano_edit[srv] = m
-                            publicar.publicar_episodio(str(ep_dir), list(servicos), agendar=S1)
+                    for s_ed in pendentes_edicao:
+                        for modo, desc in (
+                            ("erro_rede", "TimeoutError(edit)"),
+                            ("crash_depois", "crash_depois_edit"),
+                            ("crash_antes", "crash_antes_edit"),
+                        ):
+                            def _edit_fail(
+                                buf: BufferNaoDeterministico, srv: str = s_ed, m: str = modo
+                            ) -> None:
+                                buf.plano_edit[srv] = m
+                                publicar.publicar_episodio(str(ep_dir), list(servicos), agendar=S1)
 
-                        _executar(
-                            atual,
-                            atual_chave,
-                            f"publicar_episodio(agendar=S1) [{s_ed}:{desc}]",
-                            cooperativo=False,
-                            fn=_edit_fail,
-                            trava_edit_extra=frozenset({s_ed}) if modo == "crash_antes" else frozenset(),
-                        )
+                            _executar(
+                                atual,
+                                atual_chave,
+                                f"publicar_episodio(agendar=S1) [{s_ed}:{desc}]",
+                                cooperativo=False,
+                                fn=_edit_fail,
+                            )
 
             # 6. Retirar (retirar_publicacao) — inicio a partir de confirmado e retomada de incerto de retirada
             pode_retirar = all(
@@ -1253,10 +1260,6 @@ def verificar_modelo_journal(
             for chave, no in nos_por_chave.items():
                 if no.perda_sem_id:
                     # Create sem ID observavel exige reconciliacao humana causal.
-                    continue
-                if excluir_trava_edit and no.trava_edit_conhecida:
-                    # Trava conhecida do codigo atual: queda antes do editPost deixa o post em draft
-                    # e reconciliar_publicacao nao volta de incerto para confirmed(rascunho).
                     continue
                 if chave in alcancaveis_terminais:
                     continue
