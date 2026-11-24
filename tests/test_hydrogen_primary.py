@@ -30,11 +30,10 @@ def _auth(tmp_path):
 @pytest.fixture(autouse=True)
 def ambiente(monkeypatch, tmp_path):
     for name in ("GEMINI_API_KEY", "DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL",
-                 "DRAMAMUSE_LLM_EFFORT", "DRAMAMUSE_LLM_MAX_TOKENS",
-                 "DRAMAMUSE_DADOS"):
+                 "DRAMAMUSE_LLM_EFFORT", "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(name, raising=False)
-    # o uso do Gemini vai para $DRAMAMUSE_DADOS/out; teste nao escreve no repo
-    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "dados"))
+    # `DRAMAMUSE_DADOS` vem da fixture autouse de conftest (tmp_path): o uso do
+    # Gemini vai para `$DRAMAMUSE_DADOS/out` e o teste nao escreve no repo.
     monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
     monkeypatch.setattr(llm, "_dormir", lambda _: None)
 

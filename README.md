@@ -39,7 +39,7 @@ dramamuse --publicar --episodio out/<slug>
 Variáveis: `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
 `RUNWARE_BASE`, `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `GEMINI_API_KEY` para o roteirista principal **Gemini 4 Hydrogen**, com raciocínio
-**high** e saída JSON pela API nativa Google. A chave é a mesma variável já usada
+**medium** e saída JSON pela API nativa Google. A chave é a mesma variável já usada
 pelo TTS Gemini. Se o Hydrogen falhar por crédito ou esgotar as tentativas
 transitórias, a cadeia usa o fallback **GPT-6.2-Sol** (`gpt-6.2-sol`, raciocínio
 **medium**) pelo backend Codex do ChatGPT, com o token OAuth que o Hermes mantém no
@@ -48,9 +48,9 @@ recusado com 401, o elo falha com "token do Codex expirado; o Hermes renova", e 
 renovação é do Hermes.
 `DRAMAMUSE_LLM_BASE` e `DRAMAMUSE_LLM_MODEL` selecionam um único provedor/modelo,
 sem a cadeia automática. Os padrões são a base nativa Google e `gemini-4-hydrogen`.
-`DRAMAMUSE_LLM_EFFORT` aceita off/low/high/max e sobrescreve o padrão dos dois
-elos (high no Hydrogen, medium no Codex); no Gemini esses valores correspondem a
-LOW/LOW/HIGH/XHIGH, pois o modelo não desliga o raciocínio.
+`DRAMAMUSE_LLM_EFFORT` aceita off/low/medium/high/max e sobrescreve o padrão dos
+dois elos (medium no Hydrogen, medium no Codex); no Gemini esses valores
+correspondem a LOW/LOW/MEDIUM/HIGH/XHIGH, pois o modelo não desliga o raciocínio.
 `DRAMAMUSE_LLM_MAX_TOKENS` mantém o padrão 32000, incluindo raciocínio e resposta.
 Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e placeholders
 (bom para testar o pipeline antes de gastar, mas nunca publicável).

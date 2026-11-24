@@ -7,7 +7,7 @@ Nenhuma dessas entradas consulta a temporada. O perfil técnico é `en_folclore`
 | Etapa | Dono | Artefato / prova |
 |---|---|---|
 | Identidade independente | `avulsos.py`, `cli.py` | `avulso-AAAA-MM-DD`, sem campos de temporada |
-| Autoria Hydrogen medium | `llm.py`, `llm_prompt.py`, `contrato.py` | `roteiro.json`; template de beats, prosa e anti-IA |
+| Autoria Hydrogen medium | `llm.py`, `gasto_gemini.py`, `llm_prompt.py`, `contrato.py` | `roteiro.json`; template de beats, prosa e anti-IA; uso de tokens em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl` |
 | Regras locais e Jev, até duas correções | `pipeline.py`, `temas.py` | recibo vinculado ao roteiro, regras e design |
 | Crédito antes de gastar mídia | `musica.py` | crédito completo e prova de direitos |
 | Voz medida antes das imagens | `tts.py`, `tts_gemini.py` | áudio, marcas e duração flexível |
@@ -42,7 +42,7 @@ avulsa nao existe mais) e roda em ordem:
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
-| Roteiro (Gemini 4 Hydrogen medium; fallback GPT-6.2-Sol medium via Codex OAuth do Hermes) | `llm.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
+| Roteiro (Gemini 4 Hydrogen medium; fallback GPT-6.2-Sol medium via Codex OAuth do Hermes) | `llm.py`, `gasto_gemini.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json`; uso do Gemini em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
 | Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |

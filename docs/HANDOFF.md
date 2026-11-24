@@ -48,7 +48,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   Procedimento e diagnóstico em [CI no Instabox](../DEPLOY.md#ci-no-instabox).
 - Pipeline, etapas e artefatos: `FEATURE_MAP.md`; visão geral: `README.md`; limites de
   contrato: `src/dramamuse/contrato.py` (tabela única).
-- Roteirista padrão: Gemini 4 Hydrogen `high`, API nativa e `GEMINI_API_KEY`.
+- Roteirista padrão: Gemini 4 Hydrogen `medium`, API nativa e `GEMINI_API_KEY`.
   Fallback GPT-6.2-Sol `medium` pelo backend Codex do ChatGPT, com o token
   `openai-codex` do Hermes (`~/.hermes/auth.json`); o app não renova esse token.
   `llm.py` mantém os overrides explícitos. Os prompts, o Jev e o teto de correções

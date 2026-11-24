@@ -27,6 +27,7 @@ A implantação vigente não é inferida do estado deste checkout.
 | `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
 | `src/dramamuse/pipeline.py`, `llm.py`, `temporada.py`, `seriado.py`, `abertura.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline; temporada/seriado são ferramentas históricas |
+| `src/dramamuse/gasto_gemini.py` | uso de tokens de cada resposta válida do Gemini em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl`; falha ao registrar vira aviso e nunca derruba a geração |
 | `scripts/job_diario.sh` | forma legada: sai com `exit 1` e "forma legada removida"; o job vivo é `dramamuse-job-en.sh <turno>` (`dramamuse-job-2030-en.sh` é o alias do turno `noite`) |
 | `scripts/dramamuse-coleta.sh` | coleta diária dos virais (`--coletar-virais`), lock próprio; ocupado sai 0 |
 | `scripts/cron-dramamuse.txt` | documentação versionada do cron de produção (coleta + dois turnos); não instala nada |
