@@ -30,7 +30,7 @@ dramamuse = ["fontes/*.ttf", "fontes/*.txt", "nomes.json"]
 [tool.pytest.ini_options]
 # o repo e src-layout: o teste importa o codigo DESTE checkout, mesmo quando o
 # venv tem outra instalacao editable (a CI usa o mesmo caminho via PYTHONPATH).
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 # padrao rapido: renders reais (ffmpeg 1080p ponta a ponta) ficam fora; rode
 # `pytest -m slow` a parte, uma vez por PR. timeout por teste evita travar o worker.
 markers = ["slow: render real/pesado; fora do pytest padrao, rodar com -m slow"]
