@@ -4,7 +4,7 @@ Por decisão do Jarvis, novos vídeos são **avulsos e independentes**, em
 **xilogravura sombria preto/off-white/vermelho**. O nome técnico do perfil ainda
 é `en_folclore`; ele não seleciona mais capítulo de temporada. Não gerar uma
 variante S01 para validar o fluxo atual. Use `--tema "premissa"` ou a seleção
-diária avulsa, com Hydrogen high como roteirista principal. Série, cânone e
+diária avulsa, com Hydrogen medium como roteirista principal. Série, cânone e
 roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
 
 O job versionado roda em dois turnos (`manha`/`noite`): gera, verifica e agenda o
@@ -48,7 +48,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   Procedimento e diagnóstico em [CI no Instabox](../DEPLOY.md#ci-no-instabox).
 - Pipeline, etapas e artefatos: `FEATURE_MAP.md`; visão geral: `README.md`; limites de
   contrato: `src/dramamuse/contrato.py` (tabela única).
-- Roteirista padrão: Gemini 4 Hydrogen `high`, API nativa e `GEMINI_API_KEY`.
+- Roteirista padrão: Gemini 4 Hydrogen `medium`, API nativa e `GEMINI_API_KEY`.
   Fallback GPT-6.2-Sol `medium` pelo backend Codex do ChatGPT, com o token
   `openai-codex` do Hermes (`~/.hermes/auth.json`); o app não renova esse token.
   `llm.py` mantém os overrides explícitos. Os prompts, o Jev e o teto de correções

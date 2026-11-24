@@ -1,6 +1,6 @@
 """Roteiro e cenas via Gemini Hydrogen, com fallback GPT-6.2-Sol no Codex.
 
-A cadeia comeca com Hydrogen (Gemini, effort high) e cai no GPT-6.2-Sol (backend
+A cadeia comeca com Hydrogen (Gemini, effort medium) e cai no GPT-6.2-Sol (backend
 Codex do ChatGPT, effort medium) pelo token OAuth que o Hermes mantem em
 ~/.hermes/auth.json. O token nao e renovado aqui: expirado, o elo falha com erro
 claro e o Hermes e quem renova. DRAMAMUSE_LLM_EFFORT sobrescreve o effort padrao
@@ -8,7 +8,8 @@ em toda a cadeia; DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona uma
 configuracao unica, com credencial escolhida pela URL do provider.
 
 Erros 401/402 e 400/403 de credito ou plano passam ao proximo modelo. Timeout,
-429 e 5xx esgotam tres tentativas antes do fallback.
+429 e 5xx esgotam tres tentativas antes do fallback. Cada resposta valida do
+Gemini soma uma linha de tokens em `gasto-gemini.jsonl` (sem prompt nem chave).
 
 Prompts e roteiros deterministas de dry-run ficam em llm_prompt.py. A validacao
 do contrato usa o perfil ativo; sem dry-run, a falta de credenciais aborta.
@@ -29,6 +30,7 @@ from urllib.parse import urlsplit
 import requests
 
 from .contrato import perfil_ativo
+from . import gasto_gemini
 
 # Prompts, PROIBIDOS e os roteiros do --dry-run moram em `llm_prompt.py`; aqui ficam
 # cadeia de providers, retry, config e a validacao de contrato. O `nome as nome` marca
@@ -56,8 +58,8 @@ from .llm_prompt import (
     _modelo_local_en as _modelo_local_en,
 )
 
-EFFORTS_VALIDOS = ("off", "low", "high", "max")
-PADRAO_EFFORT = "high"
+EFFORTS_VALIDOS = ("off", "low", "medium", "high", "max")
+PADRAO_EFFORT = "medium"
 PROVEDOR_GEMINI = "gemini"
 PROVEDOR_CODEX = "openai-codex"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -70,7 +72,7 @@ PADRAO_BASE = GEMINI_BASE
 PADRAO_MODEL = GEMINI_MODEL
 PROVEDOR_OVERRIDE = "override"
 CADEIA_ASSINATURAS = (
-    (PROVEDOR_GEMINI, GEMINI_BASE, GEMINI_MODEL, "high"),
+    (PROVEDOR_GEMINI, GEMINI_BASE, GEMINI_MODEL, "medium"),
     (PROVEDOR_CODEX, CODEX_BASE, CODEX_MODEL, CODEX_EFFORT),
 )
 USER_AGENT_LLM = "dramamuse/1.0"
@@ -657,7 +659,8 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
             "responseMimeType": "application/json",
             "maxOutputTokens": max_tokens,
             "thinkingConfig": {"thinkingLevel": {
-                "off": "LOW", "low": "LOW", "high": "HIGH", "max": "XHIGH",
+                "off": "LOW", "low": "LOW", "medium": "MEDIUM",
+                "high": "HIGH", "max": "XHIGH",
             }[effort]},
         },
     }
@@ -668,13 +671,15 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
         headers={"x-goog-api-key": chave, "User-Agent": USER_AGENT_LLM},
         json=corpo, timeout=TIMEOUT_LLM_S, _servico="llm")
     verificar_http(resposta)
-    candidatos = resposta.json().get("candidates") or []
+    devolvido = resposta.json()
+    candidatos = devolvido.get("candidates") or []
     candidato = candidatos[0] if candidatos else {}
     partes = (candidato.get("content") or {}).get("parts") or []
     texto = "".join(p.get("text", "") for p in partes
                     if not p.get("thought"))
     if not texto.strip():
         raise RuntimeError(f"Gemini sem conteudo (finish={candidato.get('finishReason')})")
+    gasto_gemini.registrar(model, effort, devolvido.get("usageMetadata"))
     return texto
 
 
@@ -752,6 +757,8 @@ def _chamar_codex(base: str, model: str, chave: str, mensagens: list[dict],
         "model": model,
         "instructions": sistema,
         "input": entrada,
+        # `medium` e effort valido do Codex (o mesmo do elo padrao), entao o
+        # DRAMAMUSE_LLM_EFFORT=medium atravessa o fallback sem traducao.
         "reasoning": {"effort": effort},
         "stream": True,
         "store": False,
