@@ -727,6 +727,7 @@ def test_repeticao_consecutiva_atravessando_cartela(tmp_path, monkeypatch):
 
     # Verificador reprova repeticao consecutiva entre imagem 1 e imagem 3 separadas por cartela
     repetido = copy.deepcopy(roteiro)
+    repetido["politica_imagens"] = modelado.POLITICA_IMAGENS
     mesma = "A tall cloaked figure standing outside a wooden door" + modelado.SUFIXO_IMAGEM
     repetido["cenas"][0]["imagens"][0]["descricao"] = mesma
     repetido["cenas"][0]["imagens"][2]["descricao"] = mesma
@@ -793,8 +794,10 @@ def test_reescrever_imagens_dry_run_nao_chama_llm_nem_grava_cache(tmp_path, monk
 
     novo = modelado.reescrever_imagens(original, dry_run=True, referencia=ref)
 
-    assert novo == original
     assert novo is not original
+    assert "politica_imagens" not in original
+    assert novo["politica_imagens"] == modelado.POLITICA_IMAGENS
+    assert {k: v for k, v in novo.items() if k != "politica_imagens"} == original
     assert not (Path(ref["pasta"]) / modelado.IMAGENS_JSON).exists()
 
 
@@ -842,8 +845,15 @@ def test_cli_modelar_reescreve_imagens_antes_do_conferir_literal(tmp_path, monke
 
     assert etapas == ["trocas", "reescrever_llm", "conferir_literal"]
     roteiro = chamadas_pipeline[0]
+    assert roteiro["politica_imagens"] == modelado.POLITICA_IMAGENS
     assert roteiro["cenas"][0]["imagens"][0]["descricao"].startswith(
         "Stingy Jack trudging along a muddy night road")
+    # Recibo Jev vinculado ao roteiro com politica_imagens continua valido.
+    jev = {
+        "nota": 8.6, "motivo": "forte", "tentativa": 1, "corte": 8,
+        "aprovado": True, "vinculo": temas.vinculo_jev(roteiro, False),
+    }
+    assert temas.recibo_jev_valido(jev, roteiro, False) is True
 
 
 def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
@@ -1000,8 +1010,9 @@ def test_verificar_integracao_descricoes_obrigatoria_no_modelado_e_ausente_fora(
         tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
 
-    # 1. Modelado com descricao proibida (museum) -> checagem obrigatoria reprova
+    # 1. Modelado com politica_imagens e descricao proibida (museum) -> checagem obrigatoria reprova
     _, roteiro_ruim = _roteiro_exemplo(tmp_path / "m_ruim")
+    roteiro_ruim["politica_imagens"] = modelado.POLITICA_IMAGENS
     pasta_ruim = tmp_path / "ep_modelado_ruim"
     pasta_ruim.mkdir()
     (pasta_ruim / "roteiro.json").write_text(json.dumps(roteiro_ruim), encoding="utf-8")
@@ -1018,6 +1029,27 @@ def test_verificar_integracao_descricoes_obrigatoria_no_modelado_e_ausente_fora(
     assert check_ruim["estado"] == "FAIL"
     assert "museum" in check_ruim["valor"]
     assert rel_ruim["ok"] is False
+
+    # 1b. Modelado antigo (sem politica_imagens) com "museum" -> aviso NOT_MEASURED, nao reprova
+    _, roteiro_antigo = _roteiro_exemplo(tmp_path / "m_antigo")
+    assert "politica_imagens" not in roteiro_antigo
+    pasta_antiga = tmp_path / "ep_modelado_antigo"
+    pasta_antiga.mkdir()
+    (pasta_antiga / "roteiro.json").write_text(json.dumps(roteiro_antigo), encoding="utf-8")
+    (pasta_antiga / "manifesto.json").write_text(
+        json.dumps({"perfil": "en_modelado", "imagens": ["runware"] * 3}),
+        encoding="utf-8")
+    (pasta_antiga / "post.md").write_text("# titulo\n", encoding="utf-8")
+    rel_antigo = verificar.verificar(str(pasta_antiga))
+    check_antigo = next(
+        (c for c in rel_antigo["checagens"] if c["nome"] == "descricoes_de_imagem"), None)
+    assert check_antigo is not None
+    assert check_antigo["obrigatoria"] is False
+    assert check_antigo["ok"] is True
+    assert check_antigo["estado"] == "NOT_MEASURED"
+    assert "politica_imagens" in check_antigo["valor"]
+    assert "museum" in check_antigo["valor"]
+    assert "descricoes_de_imagem" not in rel_antigo["motivos"]
 
     # 2. Modelado com descricoes limpas -> checagem obrigatoria aprova
     roteiro_limpo = copy.deepcopy(roteiro_ruim)
@@ -1067,12 +1099,32 @@ def test_verificar_integracao_descricoes_obrigatoria_no_modelado_e_ausente_fora(
 
 def test_verificar_descricoes_de_imagem_reprova_museum_e_aprova_limpa(tmp_path):
     _, roteiro = _roteiro_exemplo(tmp_path)
-    reprovado = verificar._checar_descricoes_de_imagem(roteiro)
+
+    # Sem marcador de politica_imagens (roteiro anterior): vira aviso NOT_MEASURED e nao reprova
+    antigo = verificar._checar_descricoes_de_imagem(roteiro)
+    assert antigo.nome == "descricoes_de_imagem"
+    assert antigo.ok is True
+    assert antigo.obrigatoria is False
+    assert antigo.estado == "NOT_MEASURED"
+    assert "politica_imagens" in antigo.valor and "museum" in antigo.valor
+
+    # Valores invalidos de politica_imagens (bool, 0, str) nao ativam a politica
+    for invalido in (False, True, 0, "1", None):
+        r = copy.deepcopy(roteiro)
+        r["politica_imagens"] = invalido
+        c = verificar._checar_descricoes_de_imagem(r)
+        assert c.ok is True and c.obrigatoria is False and c.estado == "NOT_MEASURED"
+
+    # Com marcador de politica_imagens: reprova descricao com museum
+    com_politica = copy.deepcopy(roteiro)
+    com_politica["politica_imagens"] = modelado.POLITICA_IMAGENS
+    reprovado = verificar._checar_descricoes_de_imagem(com_politica)
     assert reprovado.nome == "descricoes_de_imagem"
     assert reprovado.ok is False
+    assert reprovado.obrigatoria is True
     assert "museum" in reprovado.valor
 
-    limpo = copy.deepcopy(roteiro)
+    limpo = copy.deepcopy(com_politica)
     limpo["cenas"][0]["imagens"][0]["descricao"] = (
         "Stingy Jack walking through dark fields" + modelado.SUFIXO_IMAGEM)
     limpo["cenas"][0]["imagens"][1]["descricao"] = (
@@ -1083,6 +1135,35 @@ def test_verificar_descricoes_de_imagem_reprova_museum_e_aprova_limpa(tmp_path):
     })
     aprovado = verificar._checar_descricoes_de_imagem(limpo)
     assert aprovado.ok is True
+    assert aprovado.obrigatoria is True
+
+
+def test_reescrever_imagens_grava_politica_no_fallback_seguro_e_no_cache(tmp_path, monkeypatch):
+    ref, original = _roteiro_exemplo(tmp_path)
+    assert "politica_imagens" not in original
+
+    # Fallback seguro (resposta invalida do LLM): ainda grava politica_imagens
+    monkeypatch.setattr(llm, "completar", lambda m: "nao e json")
+    fallback = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
+    assert fallback["politica_imagens"] == modelado.POLITICA_IMAGENS
+    assert "politica_imagens" not in original
+    check_fb = verificar._checar_descricoes_de_imagem(fallback)
+    assert check_fb.ok is True and check_fb.obrigatoria is True
+
+    # Caminho normal e cache hit tambem gravam politica_imagens
+    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        "imagens": [
+            {"n": 1, "descricao": "Stingy Jack trudging along a muddy road"},
+            {"n": 2, "descricao": "A glowing hollowed turnip resting on wet stone"},
+            {"n": 3, "descricao": "Andres running down a narrow foggy alley"},
+        ]
+    }))
+    primeiro = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
+    assert primeiro["politica_imagens"] == modelado.POLITICA_IMAGENS
+    monkeypatch.setattr(llm, "completar",
+                        lambda m: pytest.fail("cache deveria atender sem LLM"))
+    do_cache = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
+    assert do_cache["politica_imagens"] == modelado.POLITICA_IMAGENS
 
 
 def test_script_reescrever_imagens_gera_relatorio_offline(tmp_path, monkeypatch):

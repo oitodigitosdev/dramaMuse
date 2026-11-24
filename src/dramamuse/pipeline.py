@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 
@@ -45,6 +46,32 @@ class ReferenciaRecusada(RuntimeError):
             f"{float(nota):.1f}/10 — {motivo}")
 
 
+def gravar_roteiro(pasta: str, dados: dict) -> str:
+    """Grava `roteiro.json` na pasta do episodio (dono unico)."""
+    os.makedirs(pasta, exist_ok=True)
+    destino = os.path.join(pasta, "roteiro.json")
+    try:
+        modo = stat.S_IMODE(os.stat(destino).st_mode)
+    except FileNotFoundError:
+        modo = 0o644
+    tmp: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=pasta, prefix=".roteiro-", suffix=".tmp",
+            delete=False, encoding="utf-8",
+        ) as f:
+            tmp = f.name
+            json.dump(dados, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, modo)
+        os.replace(tmp, destino)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    return destino
+
+
 def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
                   ct=None, jev: dict | None = None) -> str:
     ct = ct or perfil_ativo()
@@ -52,14 +79,13 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     tags = " ".join(meta.get("hashtags", []))
     cred = None
     if trilha:
-        from .artifacts import rights
+        from .artifacts import gravar_credito, rights
         evidencia = os.path.join(pasta, "credito.txt")
         if not os.path.isfile(evidencia):
             cred = musica.credito(trilha)
             if not cred:
                 raise RuntimeError("credito da trilha ausente para escrever o post")
-            with open(evidencia, "w", encoding="utf-8") as arquivo:
-                arquivo.write(cred)
+            gravar_credito(pasta, cred)
         cred = rights(pasta, {"trilha": os.path.basename(trilha)})
     linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:
@@ -109,9 +135,7 @@ def _registrar_jev(pasta: str, roteiro: dict, nota, motivo: str, tentativa: int,
     else:
         linha = f"Jev roteiro: {float(nota):.1f}/10 (tentativa {tentativa}) — {motivo}"
     print(linha, flush=True)
-    os.makedirs(pasta, exist_ok=True)
-    with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
-        json.dump(roteiro, f, ensure_ascii=False, indent=2)
+    gravar_roteiro(pasta, roteiro)
 
 
 
@@ -737,6 +761,18 @@ def _promover(staging: str, destino: str, pronto: str) -> str:
     return anterior
 
 
+def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
+                                 staging: str, *, pronto: bool) -> dict | None:
+    """Decide de onde carregar o checkpoint ao abrir um staging (destino ou órfão)."""
+    if pronto:
+        return None
+    from . import recuperacao as rec
+    estado = rec.retomar(destino, staging)
+    if estado is None:
+        estado = rec.adotar_orfao(out_dir, slug, staging)
+    return estado
+
+
 def _trazer_do_pronto(destino: str, staging: str) -> None:
     """Copia para o staging o que o `--reaproveitar` reusa do episodio pronto."""
     for nome in ("roteiro.json", "manifesto.json"):
@@ -787,9 +823,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         pronto = _episodio_pronto(destino)
         if reaproveitar:
             _trazer_do_pronto(destino, staging)
-        estado_anterior = rec.retomar(destino, staging) if not pronto else None
-        if estado_anterior is None and not pronto:
-            estado_anterior = rec.adotar_orfao(out_dir, slug, staging)
+        estado_anterior = _carregar_checkpoint_staging(
+            out_dir, slug, destino, staging, pronto=bool(pronto))
     custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
@@ -907,8 +942,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     narracao: dict = {}
 
     def gravar(dados: dict) -> None:
-        with open(roteiro_path, "w", encoding="utf-8") as f:
-            json.dump(dados, f, ensure_ascii=False, indent=2)
+        gravar_roteiro(pasta, dados)
 
     correcoes = {"n": 0}
     # Abertura e coesao: roteiro novo do en_folclore. O aprovado literal e
@@ -1420,8 +1454,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     from . import manifesto as manifesto_mod
     manifesto_mod.criar(pasta, manifesto)
     if prep is not None:
-        with open(os.path.join(pasta, "temporada.json"), "w", encoding="utf-8") as f:
-            json.dump(prep.recibo(), f, ensure_ascii=False, indent=2)
+        temporada_mod.gravar_recibo(pasta, prep.recibo())
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 

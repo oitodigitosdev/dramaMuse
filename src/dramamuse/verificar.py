@@ -614,8 +614,20 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
         f"post proprio do canal (titulo terminando em {marca!r})")
 
 
+def _politica_imagens_ativa(roteiro: dict) -> bool:
+    if not isinstance(roteiro, dict):
+        return False
+    versao = roteiro.get("politica_imagens")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
 def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
-    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao."""
+    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`politica_imagens`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
     from . import modelado
 
     esperado = "descricoes nao-cartela ilustrativas, sem foto/tela/texto/vazio/repeticao"
@@ -636,9 +648,15 @@ def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
             anterior = descricao
             if problemas:
                 achados.append(f"imagem {numero}: {', '.join(problemas)}")
+    detalhe = "; ".join(achados) or "todas as descricoes validas"
+    if not _politica_imagens_ativa(roteiro):
+        return Checagem(
+            "descricoes_de_imagem", True,
+            f"aviso (roteiro anterior a politica_imagens): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
     return Checagem(
         "descricoes_de_imagem", not achados,
-        "; ".join(achados) or "todas as descricoes validas",
+        detalhe,
         esperado)
 
 
@@ -707,6 +725,14 @@ def _checar_brilho_frame0(mp4: str) -> Checagem:
                     obrigatoria=False)
 
 
+def _gravar_prova(pasta: str, conteudo: bytes) -> str:
+    """Grava `prova.jpg` (dono unico) e devolve o caminho."""
+    destino = os.path.join(pasta, "prova.jpg")
+    with open(destino, "wb") as arquivo:
+        arquivo.write(conteudo)
+    return destino
+
+
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
            motivos: list[str], manifesto: dict) -> str:
     durs = _duracoes_falas(pasta, manifesto)
@@ -731,9 +757,9 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
         d.multiline_text((i * tw + 8, topo + th + 6), "\n".join(linhas),
                          fill=(230, 230, 230), font=fonte, spacing=4)
         t0 += du
-    destino = os.path.join(pasta, "prova.jpg")
-    folha.save(destino, quality=85)
-    return destino
+    buffer = io.BytesIO()
+    folha.save(buffer, "JPEG", quality=85)
+    return _gravar_prova(pasta, buffer.getvalue())
 
 
 def _medir(pasta: str) -> dict:
@@ -921,7 +947,7 @@ def verificar(pasta: str) -> dict:
         if artifacts.inventory(pasta) != identity["inventory"]:
             raise RuntimeError("artifact changed during verification")
         if report.get("prova"):
-            import shutil
-            shutil.copyfile(report["prova"], os.path.join(pasta, "prova.jpg"))
-        artifacts.atomic_json(os.path.join(pasta, "verificacao.json"), report)
+            with open(report["prova"], "rb") as arquivo:
+                _gravar_prova(pasta, arquivo.read())
+        artifacts.gravar_verificacao(pasta, report)
         return report

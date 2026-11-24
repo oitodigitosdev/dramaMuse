@@ -86,7 +86,8 @@ def carregar(pasta: str) -> dict:
 
 def salvar(pasta: str, estado: dict) -> None:
     os.makedirs(pasta, exist_ok=True)
-    dest = caminho(pasta)
+    # `caminho(pasta)` esconderia o nome do artefato do lint de dono unico.
+    dest = os.path.join(pasta, ARQUIVO)
     tmp = dest + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(estado, f, ensure_ascii=False, indent=2, sort_keys=True)

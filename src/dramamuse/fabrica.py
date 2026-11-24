@@ -639,9 +639,9 @@ def buscar_e_planejar(pasta_temporada: str, destino: str,
                   "id": alvo.id, "episodio": numero,
                   "fonte_arquivo": os.path.basename(alvo.caminho)})
     dados.setdefault("metadados", {})
-    caminho_roteiro = os.path.join(destino, "roteiro.json")
-    with open(caminho_roteiro, "w", encoding="utf-8") as f:
-        json.dump(dados, f, ensure_ascii=False, indent=2)
+    from . import pipeline
+
+    caminho_roteiro = pipeline.gravar_roteiro(destino, dados)
 
     plano = {"id": alvo.id, "episodio": numero, "fonte": "roteiro_dos_gates",
              "gerador": None, "total_cenas": len(dados.get("cenas") or []),
