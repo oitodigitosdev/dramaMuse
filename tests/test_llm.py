@@ -574,8 +574,9 @@ def test_feedback_duracao_pt_continua_em_portugues():
     assert pedido.startswith("A narracao de 120 palavras durou 30,0s; precisa de 38-42s")
 
 
-def test_system_en_e_independente_no_canal_night_road_tapes():
-    assert "The Night Road Tapes" in llm.SYSTEM_EN
+def test_system_en_e_independente_no_canal_legends_in_ink():
+    assert "Legends in Ink" in llm.SYSTEM_EN
+    assert "The Night Road Tapes" not in llm.SYSTEM_EN
     assert "Brazilian Night" not in llm.SYSTEM_EN
     assert "one complete account" not in llm.SYSTEM_EN
     assert "standalone" in llm.SYSTEM_EN.lower()
@@ -584,7 +585,7 @@ def test_system_en_e_independente_no_canal_night_road_tapes():
 def test_en_prompt_pede_o_titulo_com_a_temporada():
     from dramamuse.contrato import EN_FOLCLORE
     pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE, "historical continuity")
-    assert "<Title> | The Night Road Tapes S01ENN" in pedido
+    assert "<Title> | Legends in Ink S01ENN" in pedido
 
 
 def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():

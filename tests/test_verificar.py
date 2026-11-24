@@ -611,9 +611,9 @@ def _roteiro_modelado(titulo_post, descricao, hashtags):
 
 def test_post_proprio_reprova_modelado_com_titulo_copiado():
     check = _checar_post_proprio(_roteiro_modelado(
-        'El Charro Negro "New narrated version" | The Night Road Tapes',
+        'El Charro Negro "New narrated version" | Legends in Ink',
         "He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories"]))
+        ["#LegendsInInk", "#FolkloreHorror", "#ScaryStories"]))
     assert check.nome == "post_proprio"
     assert check.estado == "FAIL"
     assert "titulo_post repete a descricao do viral" in check.valor
@@ -621,9 +621,9 @@ def test_post_proprio_reprova_modelado_com_titulo_copiado():
 
 def test_post_proprio_reprova_modelado_com_hashtag_do_viral():
     check = _checar_post_proprio(_roteiro_modelado(
-        "The Rider Who Pays in Gold | The Night Road Tapes",
+        "The Rider Who Pays in Gold | Legends in Ink",
         "He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#fyp"]))
+        ["#LegendsInInk", "#fyp"]))
     assert check.estado == "FAIL"
     assert "#fyp" in check.valor
 
@@ -632,15 +632,15 @@ def test_post_proprio_reprova_modelado_sem_a_marca_do_canal():
     check = _checar_post_proprio(_roteiro_modelado(
         "The Rider Who Pays in Gold",
         "He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories"]))
+        ["#LegendsInInk", "#FolkloreHorror", "#ScaryStories"]))
     assert check.estado == "FAIL"
     assert "sem a marca do canal" in check.valor
 
 
 def test_post_proprio_aprova_o_post_corrigido():
     check = _checar_post_proprio(_roteiro_modelado(
-        "The Rider Who Pays in Gold | The Night Road Tapes",
+        "The Rider Who Pays in Gold | Legends in Ink",
         "El Charro Negro rides the road at night. He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories", "#CharroNegro"]))
+        ["#LegendsInInk", "#FolkloreHorror", "#ScaryStories", "#CharroNegro"]))
     assert check.nome == "post_proprio"
     assert check.ok is True and check.estado == "PASS"

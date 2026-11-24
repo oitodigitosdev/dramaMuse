@@ -259,6 +259,11 @@ def test_summary_retirado_mais_preparado_e_parcial_e_nao_reagenda(tmp_path, buff
         "templates": {s: {"text": "x"} for s in ("youtube", "instagram", "tiktok")},
     }
     journal.prepare(intention)
+    journal.attempting("instagram", {"text": "x"}, action="create")
+    journal.confirmed(
+        "instagram",
+        {"id": "p-instagram", "canal": "ig1", "estado_editorial": "agendado", "dueAt": FUTURO},
+    )
     journal.retired("instagram", "p-instagram", MOTIVO)
 
     gravado = _journal(pasta)

@@ -254,7 +254,9 @@ def test_lost_edit_response_retains_id_and_recovers_by_exact_query(ready, monkey
         publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
     assert journal(ready)['posts']['youtube']['id'] == 'draft'
     with pytest.raises(RuntimeError, match='incerto'):
-        publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    with pytest.raises(RuntimeError, match='intencao de agendamento mudou'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar='2026-10-10T18:00:00-03:00')
     assert publicar.reconciliar_publicacao(ready, 'youtube')['estado_editorial'] == 'agendado'
     monkeypatch.setattr(publicar, 'editar_post', lambda *a: pytest.fail('repeated edit'))
     publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
