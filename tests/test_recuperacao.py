@@ -876,21 +876,26 @@ def test_carregar_checkpoint_desempata_etapas_iguais_pelo_mais_recente(tmp_path)
     assert estado_a["concluidas"] == ["tts"]
     assert not orfao.exists()
 
-    # Empate em `concluidas`, destino mais recente: vence o destino.
+    # Empate em `concluidas` e `imagens_parciais`, destino mais recente: vence o destino
+    # e o órfão cuja mídia já está coberta pelo vencedor é limpo.
     caso2 = tmp_path / "caso2"
     destino2 = caso2 / "ep"
     orfao_velho = caso2 / ".ep.staging-velho"
     staging_b = caso2 / ".ep.staging-b"
     staging_b.mkdir(parents=True)
     _semear_checkpoint(str(destino2), "fala-1", concluidas=("tts",), mtime=300.0,
-                       imagens=("cena-02.png",))
+                       imagens=("cena-01.png",))
+    est_dest2 = recuperacao.carregar(str(destino2))
+    est_dest2["ultimo_erro"] = "origem-destino"
+    recuperacao.salvar(str(destino2), est_dest2)
+    os.utime(recuperacao.caminho(str(destino2)), (300.0, 300.0))
     _semear_checkpoint(str(orfao_velho), "fala-1", concluidas=("tts",), mtime=150.0,
                        imagens=("cena-01.png",))
     assert recuperacao.pasta_retomada(str(caso2), "ep") == str(destino2)
-    pipeline._carregar_checkpoint_staging(
+    estado_b = pipeline._carregar_checkpoint_staging(
         str(caso2), "ep", str(destino2), str(staging_b), pronto=False)
-    assert recuperacao.origem_imagem(str(staging_b), "cena-02.png") == "runware"
-    assert recuperacao.origem_imagem(str(staging_b), "cena-01.png") is None
+    assert estado_b["ultimo_erro"] == "origem-destino"
+    assert recuperacao.origem_imagem(str(staging_b), "cena-01.png") == "runware"
     assert not orfao_velho.exists()
 
 
@@ -1142,3 +1147,92 @@ def test_orfaos_nao_sao_apagados_se_copia_do_destino_falhar(tmp_path, monkeypatc
             str(tmp_path), "ep", str(destino), str(staging), pronto=False)
     assert orfao.is_dir()
     assert (orfao / "recuperacao.json").is_file()
+
+
+def test_seletor_com_dois_orfaos_de_insumos_diferentes_adota_orfao_novo_compativel(tmp_path):
+    """Com orf_velho (roteiro-v1, 2 etapas, mtime 100), destino (roteiro-v2, 0 etapas, mtime 200)
+    e orf_novo (roteiro-v2, 1 etapa, mtime 300), o seletor único escolhe orf_novo e preserva o TTS pago."""
+    orf_velho = tmp_path / ".ep.staging-velho"
+    destino = tmp_path / "ep"
+    orf_novo = tmp_path / ".ep.staging-novo"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(orf_velho), "roteiro-v1", concluidas=("tts", "imagens"), mtime=100.0)
+    _semear_checkpoint(str(destino), "roteiro-v2", concluidas=(), mtime=200.0)
+    _semear_checkpoint(str(orf_novo), "roteiro-v2", concluidas=("tts",), mtime=300.0)
+
+    assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(orf_novo)
+    estado = pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    assert estado["concluidas"] == ["tts"]
+    assert (staging / "narracao.mp3").read_bytes() == b"audio:roteiro-v2"
+    assert recuperacao.pode_pular(str(staging), "tts")
+    assert not orf_velho.exists()
+    assert not orf_novo.exists()
+
+
+def test_limpar_orfaos_preserva_orfao_compativel_com_midia_paga_que_vencedor_nao_tem(tmp_path):
+    """Órfão compatível com mídia paga válida (sha confere) que o vencedor não tem
+    nunca pode ser apagado pela limpeza de órfãos."""
+    destino = tmp_path / "ep"
+    orfao = tmp_path / ".ep.staging-orfao"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(destino), "fala-1", concluidas=("tts",), mtime=300.0,
+                       imagens=("cena-02.png",))
+    _semear_checkpoint(str(orfao), "fala-1", concluidas=("tts",), mtime=150.0,
+                       imagens=("cena-01.png",))
+    (tmp_path / ".ep.staging-orfao.custo-runware.json").write_text(
+        json.dumps({"real_usd": 0.001, "estimado_usd": 0.0, "teto_usd": 0.05, "imagens": {}}),
+        encoding="utf-8")
+
+    assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(destino)
+    pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    assert recuperacao.origem_imagem(str(staging), "cena-02.png") == "runware"
+    assert orfao.is_dir()
+    assert recuperacao.origem_imagem(str(orfao), "cena-01.png") == "runware"
+    assert (tmp_path / ".ep.staging-orfao.custo-runware.json").is_file()
+
+
+def test_empate_concluidas_prefere_mais_imagens_parciais_antes_do_mtime(tmp_path):
+    """No empate em `concluidas` com insumos compatíveis, 5 imagens parciais (mtime 100)
+    vencem 0 imagens parciais (mtime 110), tanto com destino quanto entre dois órfãos."""
+    caso1 = tmp_path / "com_destino"
+    destino = caso1 / "ep"
+    orfao = caso1 / ".ep.staging-parcial"
+    staging = caso1 / ".ep.staging-atual"
+    staging.mkdir(parents=True)
+
+    imgs5 = tuple(f"cena-0{i}.png" for i in range(1, 6))
+    _semear_checkpoint(str(orfao), "fala-1", concluidas=("tts",), mtime=100.0, imagens=imgs5)
+    relatorio = {"real_usd": 0.005, "estimado_usd": 0.0, "teto_usd": 0.05, "imagens": {}}
+    (caso1 / ".ep.staging-parcial.custo-runware.json").write_text(
+        json.dumps(relatorio), encoding="utf-8")
+    _semear_checkpoint(str(destino), "fala-1", concluidas=("tts",), mtime=110.0)
+
+    assert recuperacao.pasta_retomada(str(caso1), "ep") == str(orfao)
+    pipeline._carregar_checkpoint_staging(
+        str(caso1), "ep", str(destino), str(staging), pronto=False)
+    for nome in imgs5:
+        assert recuperacao.origem_imagem(str(staging), nome) == "runware"
+    assert json.loads((caso1 / (staging.name + ".custo-runware.json")).read_text(encoding="utf-8")) == relatorio
+    assert not orfao.exists()
+
+    # Sem destino: `adotar_orfao` também prefere o órfão com 5 imagens parciais ao mais novo com 0.
+    caso2 = tmp_path / "sem_destino"
+    orf_5 = caso2 / ".ep.staging-5"
+    orf_0 = caso2 / ".ep.staging-0"
+    staging2 = caso2 / ".ep.staging-atual"
+    staging2.mkdir(parents=True)
+    _semear_checkpoint(str(orf_5), "fala-1", concluidas=("tts",), mtime=100.0, imagens=imgs5)
+    _semear_checkpoint(str(orf_0), "fala-1", concluidas=("tts",), mtime=110.0)
+
+    estado2 = recuperacao.adotar_orfao(str(caso2), "ep", str(staging2))
+    assert estado2 is not None
+    for nome in imgs5:
+        assert recuperacao.origem_imagem(str(staging2), nome) == "runware"
+    assert not orf_5.exists()
+    assert not orf_0.exists()

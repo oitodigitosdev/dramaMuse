@@ -42,6 +42,7 @@ EVENTOS_DOCUMENTADOS = {
     "falha_permanente": "recuperacao.executar:246-247 (Permanente sobe direto)",
     "queda": "pipeline.rodar_tema:862-875 (sem except) + _carregar_checkpoint_staging:764",
     "queda_meio_imagens": "pipeline._imagens:1321-1341 + _carregar_checkpoint_staging:764",
+    "dois_orfaos_insumos_diferentes": "recuperacao._selecionar_checkpoint + _carregar_checkpoint_staging:764",
     "insumo_muda_roteiro": "recuperacao.atualizar_insumos:132-140",
     "insumo_muda_voz": "recuperacao.atualizar_insumos:134-140",
     "insumo_muda_prompt": "recuperacao.atualizar_insumos:134-140",
@@ -55,6 +56,7 @@ EVENTOS_DOCUMENTADOS = {
 
 EVENTOS_UNICO_USO = frozenset({
     "queda_meio_imagens",
+    "dois_orfaos_insumos_diferentes",
     "insumo_muda_roteiro",
     "insumo_muda_voz",
     "insumo_muda_prompt",
@@ -418,6 +420,12 @@ class Modelo:
                 and "tts" in estado["concluidas"]
                 and "imagens" in estado["concluidas"]):
             nomes.append("insumo_muda_roteiro")
+        if ("dois_orfaos_insumos_diferentes" not in self.usados
+                and not estado.get("esgotada")
+                and self.roteiro == ["fala-v1"]
+                and "tts" in estado["concluidas"]
+                and "imagens" in estado["concluidas"]):
+            nomes.append("dois_orfaos_insumos_diferentes")
         if "insumo_muda_voz" not in self.usados and "tts" in estado["concluidas"]:
             nomes.append("insumo_muda_voz")
         if "insumo_muda_prompt" not in self.usados and "imagens" in estado["concluidas"]:
@@ -560,6 +568,39 @@ class Modelo:
         self.queda_orfao = self._proximo_orfao()
         os.replace(self.staging, self.queda_orfao)
         self.staging = None
+        self.abrir_rodada()
+
+    def evento_dois_orfaos_insumos_diferentes(self) -> None:
+        assert self.staging is not None
+        # 1) Órfão velho (fala-v1, tts+imagens concluídas, mtime antigo).
+        self._fechar_fd()
+        orf_velho = self._proximo_orfao()
+        os.replace(self.staging, orf_velho)
+        os.utime(rec.caminho(orf_velho), (100.0, 100.0))
+
+        # 2) Destino com roteiro novo (fala-v2, 0 etapas, mtime intermediário).
+        self.roteiro = ["fala-v2"]
+        self.pagos_validos = set()
+        os.makedirs(self.destino, exist_ok=True)
+        rec.salvar(self.destino, rec.novo())
+        rec.atualizar_insumos(self.destino, self.roteiro, self.insumos())
+        os.utime(rec.caminho(self.destino), (200.0, 200.0))
+
+        # 3) Órfão novo (fala-v2, tts pago, mtime mais recente) após queda sem except.
+        self.staging = os.path.join(self.out, self.staging_nome)
+        os.makedirs(self.staging, exist_ok=True)
+        self.fd = rec.travar_staging(self.staging)
+        rec.atualizar_insumos(self.staging, self.roteiro, self.insumos())
+        self._executar("tts")
+        self.queda_paga = self._pagos_no_staging(self.staging)
+        self._fechar_fd()
+        orf_novo = self._proximo_orfao()
+        os.replace(self.staging, orf_novo)
+        os.utime(rec.caminho(orf_novo), (300.0, 300.0))
+        self.queda_orfao = orf_novo
+        self.staging = None
+
+        # 4) Nova rodada deve escolher `orf_novo` e preservar o TTS pago de fala-v2 (R5).
         self.abrir_rodada()
 
     def _mudar_insumo(self, alterar, removidos: set[str]) -> None:
@@ -889,7 +930,7 @@ def test_mutacao_rodar_tema_sem_adotar_orfao(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "_carregar_checkpoint_staging", _mutante(
         pipeline, "_carregar_checkpoint_staging",
         [("    if orfao is not None:\n"
-          "        return rec.adotar_orfao(out_dir, slug, staging)\n", "")]))
+          "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n", "")]))
     violacao = _capturar(str(tmp_path / "m"), ["queda"])
     assert violacao.invariante == "R5"
     assert "narracao.mp3" in violacao.detalhe
@@ -906,10 +947,10 @@ def test_mutacao_carregar_checkpoint_retoma_destino_sem_olhar_orfao(tmp_path, mo
         [("    orfao, candidatos = rec._escolher_orfao_para_retomada(\n"
           "        out_dir, slug, destino, excluir=staging)\n"
           "    if orfao is not None:\n"
-          "        return rec.adotar_orfao(out_dir, slug, staging)\n"
+          "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n"
           "    estado = rec.retomar(destino, staging)\n"
           "    if estado is not None and candidatos:\n"
-          "        rec._limpar_orfaos(candidatos)\n"
+          "        rec._limpar_orfaos(candidatos, vencedor=staging)\n"
           "    return estado\n",
           "    estado = rec.retomar(destino, staging)\n"
           "    if estado is None:\n"
@@ -921,6 +962,23 @@ def test_mutacao_carregar_checkpoint_retoma_destino_sem_olhar_orfao(tmp_path, mo
     assert violacao.invariante == "R5"
     assert "imagem-01.png" in violacao.detalhe
     assert "imagem-02.png" in violacao.detalhe
+    print("\n" + violacao.contraexemplo)
+
+
+def test_mutacao_escolher_orfao_so_compara_candidatos_0(tmp_path, monkeypatch):
+    # Forma de 8e2271b: `_escolher_orfao_para_retomada` só comparava
+    # `candidatos[0]` com o destino; com `orf_velho` (fala-v1, 2 etapas, mtime 100),
+    # `destino` (fala-v2, 0 etapas, mtime 200) e `orf_novo` (fala-v2, tts, mtime 300),
+    # o destino vence `orf_velho` e `orf_novo` é descartado, violando R5.
+    monkeypatch.setattr(rec, "_escolher_orfao_para_retomada", _mutante(
+        rec, "_escolher_orfao_para_retomada",
+        [("    entradas = _carregar_entradas_orfaos(candidatos)\n",
+          "    entradas = _carregar_entradas_orfaos(candidatos[:1])\n")]))
+    violacao = _capturar(
+        str(tmp_path / "m"),
+        ["avancar", "avancar", "dois_orfaos_insumos_diferentes"])
+    assert violacao.invariante == "R5"
+    assert "narracao.mp3" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 

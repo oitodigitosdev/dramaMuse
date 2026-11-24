@@ -320,11 +320,20 @@ def _staging_vivo(pasta: str) -> bool:
         os.close(fd)
 
 
+def _progresso_checkpoint(estado: dict, recente: float) -> tuple[int, int, float]:
+    """Chave de progresso para checkpoints compatíveis: (etapas, imagens parciais, mtime)."""
+    concluidas = estado.get("concluidas")
+    qtd = len(concluidas) if isinstance(concluidas, list) else -1
+    parciais = estado.get("imagens_parciais")
+    n_parciais = len(parciais) if isinstance(parciais, dict) else 0
+    return (qtd, n_parciais, recente)
+
+
 def _candidatos_orfaos(out_dir: str, slug: str,
-                       excluir: str | None = None) -> list[tuple[int, float, str]]:
+                       excluir: str | None = None) -> list[tuple[int, int, float, str]]:
     """Stagings orfaos (nao travados por processo vivo) com sidecar valido, do mais avancado ao menos."""
     atual = os.path.abspath(excluir) if excluir else None
-    candidatos: list[tuple[int, float, str]] = []
+    candidatos: list[tuple[int, int, float, str]] = []
     for pasta in glob.glob(os.path.join(out_dir, f".{slug}.staging-*")):
         if (not os.path.isdir(pasta)
                 or (atual is not None and os.path.abspath(pasta) == atual)
@@ -340,8 +349,9 @@ def _candidatos_orfaos(out_dir: str, slug: str,
         concluidas = estado.get("concluidas")
         if not isinstance(concluidas, list):
             continue
-        candidatos.append((len(concluidas), recente, pasta))
-    candidatos.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        qtd, n_parciais, _ = _progresso_checkpoint(estado, recente)
+        candidatos.append((qtd, n_parciais, recente, pasta))
+    candidatos.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
     return candidatos
 
 
@@ -358,9 +368,83 @@ def _insumos_compativeis(estado_a: dict, estado_b: dict) -> bool:
     return True
 
 
-def _limpar_orfaos(candidatos: list[tuple[int, float, str]]) -> None:
-    """Remove os stagings órfãos já superados e seus relatórios de custo."""
-    for _, _, pasta in candidatos:
+def _selecionar_checkpoint(
+    entradas: list[tuple[str, dict, float, bool]],
+) -> str | None:
+    """Seletor único sobre `{destino} ∪ candidatos`:
+    usa os insumos do checkpoint mais recente e, entre os compatíveis com ele,
+    escolhe o maior progresso `(len(concluidas), len(imagens_parciais), mtime)`."""
+    if not entradas:
+        return None
+    ref = max(
+        entradas,
+        key=lambda item: (item[2], _progresso_checkpoint(item[1], item[2]), not item[3]),
+    )
+    compativeis = [item for item in entradas if _insumos_compativeis(item[1], ref[1])]
+    vencedor = max(
+        compativeis,
+        key=lambda item: (_progresso_checkpoint(item[1], item[2]), item[3]),
+    )
+    return vencedor[0]
+
+
+def _carregar_entradas_orfaos(
+    candidatos: list[tuple[int, int, float, str]],
+) -> list[tuple[str, dict, float, bool]]:
+    entradas: list[tuple[str, dict, float, bool]] = []
+    for _, _, recente, pasta in candidatos:
+        try:
+            estado = carregar(pasta)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        entradas.append((pasta, estado, recente, False))
+    return entradas
+
+
+def _orfao_tem_midia_exclusiva(pasta: str, vencedor: str, estado_vencedor: dict) -> bool:
+    """True se o órfão é compatível com `vencedor` e guarda mídia paga válida
+    (sha confere) ausente em `vencedor`, ou se não der para decidir com segurança."""
+    try:
+        estado_orfao = carregar(pasta)
+        if not _insumos_compativeis(estado_orfao, estado_vencedor):
+            return False
+        if pode_pular(pasta, "tts") and not pode_pular(vencedor, "tts"):
+            return True
+        if pode_pular(pasta, "imagens") and not pode_pular(vencedor, "imagens"):
+            return True
+        parciais = estado_orfao.get("imagens_parciais") or {}
+        if not isinstance(parciais, dict):
+            return True
+        for nome in parciais:
+            if origem_imagem(pasta, nome) is not None and origem_imagem(vencedor, nome) is None:
+                return True
+        return False
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError):
+        return True
+
+
+def _limpar_orfaos(
+    candidatos: list[tuple[int, int, float, str]],
+    *,
+    vencedor: str | None = None,
+    origem_adotada: str | None = None,
+) -> None:
+    """Remove os stagings órfãos já superados e seus relatórios de custo.
+
+    Preserva qualquer órfão compatível com `vencedor` que tenha mídia paga
+    válida (sha confere) ausente em `vencedor`, e preserva na dúvida."""
+    estado_vencedor: dict | None = None
+    if vencedor is not None:
+        try:
+            estado_vencedor = carregar(vencedor)
+        except (OSError, ValueError, RuntimeError):
+            return
+    adotada_abs = os.path.abspath(origem_adotada) if origem_adotada else None
+    for _, _, _, pasta in candidatos:
+        if (vencedor is not None and estado_vencedor is not None
+                and (adotada_abs is None or os.path.abspath(pasta) != adotada_abs)
+                and _orfao_tem_midia_exclusiva(pasta, vencedor, estado_vencedor)):
+            continue
         shutil.rmtree(pasta, ignore_errors=True)
         sobra = pasta + ".custo-runware.json"
         if os.path.isfile(sobra):
@@ -372,28 +456,20 @@ def _escolher_orfao_para_retomada(
     slug: str,
     destino: str,
     excluir: str | None = None,
-) -> tuple[str | None, list[tuple[int, float, str]]]:
-    """Devolve `(melhor_orfao, candidatos)` se um órfão supera o checkpoint do destino."""
+) -> tuple[str | None, list[tuple[int, int, float, str]]]:
+    """Avalia `{destino} ∪ candidatos` no seletor único; devolve `(melhor_orfao, candidatos)`."""
     candidatos = _candidatos_orfaos(out_dir, slug, excluir=excluir)
     if not candidatos:
         return None, []
-    qtd_orfao, recente_orfao, pasta_orfao = candidatos[0]
-    if not os.path.isfile(caminho(destino)):
-        return pasta_orfao, candidatos
-    estado_dest = carregar(destino)
-    recente_dest = os.path.getmtime(caminho(destino))
-    concluidas_dest = estado_dest.get("concluidas")
-    qtd_dest = len(concluidas_dest) if isinstance(concluidas_dest, list) else -1
-    estado_orfao = carregar(pasta_orfao)
-    if _insumos_compativeis(estado_dest, estado_orfao):
-        # Mesmo tick de clock (~4 ms no Linux) desempata pelas imagens parciais já gravadas.
-        parciais_orfao = len(estado_orfao.get("imagens_parciais") or {})
-        parciais_dest = len(estado_dest.get("imagens_parciais") or {})
-        chave_orfao = (qtd_orfao, recente_orfao, parciais_orfao)
-        chave_dest = (qtd_dest, recente_dest, parciais_dest)
-        return (pasta_orfao if chave_orfao > chave_dest else None), candidatos
-    # Checkpoints de insumos diferentes: progresso de um roteiro antigo não vence trabalho mais recente.
-    return (pasta_orfao if recente_orfao >= recente_dest else None), candidatos
+    entradas = _carregar_entradas_orfaos(candidatos)
+    if os.path.isfile(caminho(destino)):
+        estado_dest = carregar(destino)
+        recente_dest = os.path.getmtime(caminho(destino))
+        entradas.append((destino, estado_dest, recente_dest, True))
+    vencedor = _selecionar_checkpoint(entradas)
+    if vencedor is None or os.path.abspath(vencedor) == os.path.abspath(destino):
+        return None, candidatos
+    return vencedor, candidatos
 
 
 def pasta_retomada(out_dir: str, slug: str) -> str | None:
@@ -414,26 +490,31 @@ def pasta_retomada(out_dir: str, slug: str) -> str | None:
     return None
 
 
-def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
+def adotar_orfao(out_dir: str, slug: str, staging: str,
+                 origem: str | None = None) -> dict | None:
     """Retoma o staging orfao mais avancado de um crash.
 
     Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
-    midia paga ficam no staging temporario. Adota o orfao com mais etapas
-    concluidas (empate: o mais recente), copia os mesmos artefatos de `retomar`
-    e so depois apaga os orfaos (com o relatorio de custo correspondente).
-    Staging travado por outro processo (geracao viva) nao e orfao. Sem
-    `recuperacao.json` no orfao nao ha retomada."""
+    midia paga ficam no staging temporario. Adota a `origem` escolhida (ou o
+    melhor orfao pelo seletor unico), copia os mesmos artefatos de `retomar` e
+    so depois apaga os orfaos superados (com o relatorio de custo
+    correspondente), preservando qualquer orfao compativel com midia paga
+    ausente no vencedor. Staging travado por outro processo (geracao viva) nao
+    e orfao. Sem `recuperacao.json` no orfao nao ha retomada."""
     candidatos = _candidatos_orfaos(out_dir, slug, excluir=staging)
-    if not candidatos:
-        return None
-    _, _, origem = candidatos[0]
+    if origem is None:
+        if not candidatos:
+            return None
+        origem = _selecionar_checkpoint(_carregar_entradas_orfaos(candidatos))
+        if origem is None:
+            return None
     adotado = retomar(origem, staging)
     if adotado is None:
         return None
     relatorio = origem + ".custo-runware.json"
     if os.path.isfile(relatorio):
         shutil.copy2(relatorio, staging + ".custo-runware.json")
-    _limpar_orfaos(candidatos)
+    _limpar_orfaos(candidatos, vencedor=staging, origem_adotada=origem)
     return adotado
 
 

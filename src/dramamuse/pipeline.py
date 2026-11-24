@@ -770,10 +770,10 @@ def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
     orfao, candidatos = rec._escolher_orfao_para_retomada(
         out_dir, slug, destino, excluir=staging)
     if orfao is not None:
-        return rec.adotar_orfao(out_dir, slug, staging)
+        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)
     estado = rec.retomar(destino, staging)
     if estado is not None and candidatos:
-        rec._limpar_orfaos(candidatos)
+        rec._limpar_orfaos(candidatos, vencedor=staging)
     return estado
 
 
@@ -1346,7 +1346,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     i, dest = futuros[futuro]
                     try:
                         orig[i] = futuro.result()
-                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=custo_runware)
+                        # Ramo sem Runware (dry_run ou sem RUNWARE_API_KEY): não há cobrança
+                        # nem leitura concorrente de `custo_runware` com workers em andamento.
+                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=None)
                         imagens_desta_execucao.add(os.path.basename(dest))
                     except Exception as falha:
                         if erro is None:
