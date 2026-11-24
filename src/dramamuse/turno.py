@@ -56,7 +56,7 @@ def decidir(pasta: Path) -> Decisao:
         pronto = False
     if pronto:
         return Decisao(Acao.AGENDAR, "JA_GERADO: nada a gerar")
-    if (pasta / "short.mp4").exists():
+    if (pasta / "short.mp4").is_file():
         return Decisao(Acao.REVERIFICAR, "REVERIFICAR: short.mp4 sem recibo vigente")
     return Decisao(Acao.GERAR, "GERAR: episodio ainda nao existe")
 
