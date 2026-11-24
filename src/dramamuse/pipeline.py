@@ -906,6 +906,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                 anterior = _promover(staging, destino, pronto or "incomplete")
             else:
                 os.rename(staging, destino)
+            rec.limpar_orfaos_pos_promocao(out_dir, slug)
     finally:
         os.close(trava_staging)
     return {**resultado, "pasta": destino,

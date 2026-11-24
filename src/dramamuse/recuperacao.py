@@ -356,16 +356,36 @@ def _candidatos_orfaos(out_dir: str, slug: str,
 
 
 def _insumos_compativeis(estado_a: dict, estado_b: dict) -> bool:
-    """True se dois checkpoints compartilham os mesmos insumos para comparar progresso."""
-    ha, hb = estado_a.get("hash_roteiro"), estado_b.get("hash_roteiro")
-    if ha is not None and hb is not None and ha != hb:
+    """True se dois checkpoints compartilham os mesmos insumos para comparar progresso.
+
+    `None` (sidecar legado/sem `atualizar_insumos`) não é coringa: só é compatível
+    com outro lado também sem hash, preservando transitividade no seletor."""
+    if estado_a.get("hash_roteiro") != estado_b.get("hash_roteiro"):
         return False
-    ia = estado_a.get("hash_insumos") or {}
-    ib = estado_b.get("hash_insumos") or {}
-    for etapa in set(ia) & set(ib):
-        if ia[etapa] is not None and ib[etapa] is not None and ia[etapa] != ib[etapa]:
+    ia = estado_a.get("hash_insumos")
+    ib = estado_b.get("hash_insumos")
+    if not isinstance(ia, dict):
+        ia = {}
+    if not isinstance(ib, dict):
+        ib = {}
+    for etapa in set(ia) | set(ib):
+        if ia.get(etapa) != ib.get(etapa):
             return False
     return True
+
+
+def _insumos_divergentes(estado_a: dict, estado_b: dict) -> bool:
+    """True só quando ambos os lados têm hash conhecido e eles divergem."""
+    ha, hb = estado_a.get("hash_roteiro"), estado_b.get("hash_roteiro")
+    if ha is not None and hb is not None and ha != hb:
+        return True
+    ia = estado_a.get("hash_insumos")
+    ib = estado_b.get("hash_insumos")
+    if isinstance(ia, dict) and isinstance(ib, dict):
+        for etapa in set(ia) & set(ib):
+            if ia[etapa] is not None and ib[etapa] is not None and ia[etapa] != ib[etapa]:
+                return True
+    return False
 
 
 def _selecionar_checkpoint(
@@ -402,11 +422,12 @@ def _carregar_entradas_orfaos(
 
 
 def _orfao_tem_midia_exclusiva(pasta: str, vencedor: str, estado_vencedor: dict) -> bool:
-    """True se o órfão é compatível com `vencedor` e guarda mídia paga válida
-    (sha confere) ausente em `vencedor`, ou se não der para decidir com segurança."""
+    """True se o órfão não tem divergência comprovada com `vencedor` e guarda
+    mídia paga válida (sha confere) ausente em `vencedor`, ou se não der para
+    decidir com segurança."""
     try:
         estado_orfao = carregar(pasta)
-        if not _insumos_compativeis(estado_orfao, estado_vencedor):
+        if _insumos_divergentes(estado_orfao, estado_vencedor):
             return False
         if pode_pular(pasta, "tts") and not pode_pular(vencedor, "tts"):
             return True
@@ -421,6 +442,32 @@ def _orfao_tem_midia_exclusiva(pasta: str, vencedor: str, estado_vencedor: dict)
         return False
     except (OSError, ValueError, RuntimeError, TypeError, KeyError):
         return True
+
+
+def limpar_orfaos_pos_promocao(out_dir: str, slug: str) -> None:
+    """Remove stagings órfãos restantes (não travados por processo vivo) e seus
+    relatórios de custo depois que a promoção do episódio concluiu."""
+    sufixo = ".custo-runware.json"
+    prefixo = os.path.join(out_dir, f".{slug}.staging-")
+    for entrada in glob.glob(prefixo + "*"):
+        if entrada.endswith(sufixo):
+            pasta = entrada[:-len(sufixo)]
+            if os.path.isdir(pasta) and _staging_vivo(pasta):
+                continue
+            try:
+                os.remove(entrada)
+            except OSError:
+                pass
+        elif os.path.isdir(entrada):
+            if _staging_vivo(entrada):
+                continue
+            shutil.rmtree(entrada, ignore_errors=True)
+            relatorio = entrada + sufixo
+            if os.path.isfile(relatorio):
+                try:
+                    os.remove(relatorio)
+                except OSError:
+                    pass
 
 
 def _limpar_orfaos(

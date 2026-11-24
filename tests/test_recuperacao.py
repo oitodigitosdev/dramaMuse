@@ -1236,3 +1236,153 @@ def test_empate_concluidas_prefere_mais_imagens_parciais_antes_do_mtime(tmp_path
         assert recuperacao.origem_imagem(str(staging2), nome) == "runware"
     assert not orf_5.exists()
     assert not orf_0.exists()
+
+
+def _semear_checkpoint_sem_hash(pasta, *, concluidas, audio=b"audio:legado", mtime=None):
+    os.makedirs(pasta, exist_ok=True)
+    recuperacao.salvar(pasta, recuperacao.novo())
+    if "tts" in concluidas:
+        with open(os.path.join(pasta, "narracao.mp3"), "wb") as f:
+            f.write(audio)
+        recuperacao.marcar_ok(
+            pasta, "tts", {"audio": "narracao.mp3", "durs": [6.8] * 6})
+    if "imagens" in concluidas:
+        for i in range(1, 7):
+            nome = f"cena-{i:02d}.png"
+            _png("", os.path.join(pasta, nome))
+            recuperacao.registrar_imagem(pasta, nome, "runware")
+        recuperacao.marcar_ok(
+            pasta, "imagens",
+            {"imagens": [f"cena-{i:02d}.png" for i in range(1, 7)],
+             "origens": ["runware"] * 6})
+    if mtime is not None:
+        sidecar = recuperacao.caminho(pasta)
+        os.utime(sidecar, (mtime, mtime))
+
+
+def test_seletor_nao_trata_destino_legado_sem_hash_como_coringa_sobre_orfao_novo(tmp_path):
+    """Achado 1A: destino legado sem hash (2 etapas, mtime 100) não pode vencer
+    órfão roteiro-v2 (1 etapa, mtime 300) nem reusar áudio velho como v2."""
+    destino = tmp_path / "ep"
+    orfao = tmp_path / ".ep.staging-v2"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint_sem_hash(
+        str(destino), concluidas=("tts", "imagens"), audio=b"audio:legado", mtime=100.0)
+    _semear_checkpoint(str(orfao), "roteiro-v2", concluidas=("tts",), mtime=300.0)
+
+    assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(orfao)
+    pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    recuperacao.atualizar_insumos(
+        str(staging), "roteiro-v2",
+        {"tts": ["roteiro-v2", "voz-a"], "imagens": ["roteiro-v2"]})
+
+    assert recuperacao.pode_pular(str(staging), "tts")
+    assert (staging / "narracao.mp3").read_bytes() == b"audio:roteiro-v2"
+    assert not orfao.exists()
+
+    # Assimetria em hash_insumos[etapa]: None não é coringa.
+    assert not recuperacao._insumos_compativeis(
+        {"hash_roteiro": "h1", "hash_insumos": {"tts": "a"}},
+        {"hash_roteiro": "h1", "hash_insumos": {}},
+    )
+    assert recuperacao._insumos_compativeis(
+        {"hash_roteiro": None, "hash_insumos": {}},
+        {"hash_roteiro": None, "hash_insumos": {}},
+    )
+
+
+def test_seletor_destino_sem_hash_nao_vira_coringa_que_promove_orfao_v1_sobre_v2(tmp_path):
+    """Achado 1B: orf_v1 (2 etapas, mtime 100), orf_v2 (1 etapa, mtime 200) e
+    destino sem hash (0 etapas, mtime 300): destino não vira coringa, orf_v1
+    não vence e o TTS pago de orf_v2 é preservado."""
+    orf_v1 = tmp_path / ".ep.staging-v1"
+    orf_v2 = tmp_path / ".ep.staging-v2"
+    destino = tmp_path / "ep"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(orf_v1), "roteiro-v1", concluidas=("tts", "imagens"), mtime=100.0)
+    _semear_checkpoint(str(orf_v2), "roteiro-v2", concluidas=("tts",), mtime=200.0)
+    _semear_checkpoint_sem_hash(str(destino), concluidas=(), mtime=300.0)
+
+    assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(destino)
+    estado = pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    assert estado["concluidas"] == []
+    assert orf_v2.is_dir()
+    assert recuperacao.pode_pular(str(orf_v2), "tts")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
+def test_promocao_em_rodar_tema_limpa_orfaos_preservados_e_relatorios_sem_tocar_vivo(
+        geracao, monkeypatch):
+    """Achado 2: após promoção bem-sucedida em rodar_tema, órfãos preservados
+    (e seus .custo-runware.json) são limpos sem tocar em staging travado por processo vivo."""
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    roteiro = {**json.loads(_roteiro()), "avulso": True, "id": "ep01"}
+    destino = geracao / "ep01"
+    orf1 = geracao / ".ep01.staging-orf1"
+    orf2 = geracao / ".ep01.staging-orf2"
+    vivo = geracao / ".ep01.staging-vivo"
+
+    # Destino tem custo_runware embutido; orf1 e orf2 têm mídia exclusiva compatível
+    # e relatórios próprios, então são preservados por _limpar_orfaos na abertura.
+    _semear_checkpoint(str(destino), "fala-1", concluidas=("tts",), mtime=300.0,
+                       imagens=("cena-02.png",))
+    est_dest = recuperacao.carregar(str(destino))
+    est_dest["custo_runware"] = {
+        "real_usd": 0.001, "estimado_usd": 0.0, "teto_usd": 0.05, "imagens": {},
+    }
+    recuperacao.salvar(str(destino), est_dest)
+    os.utime(recuperacao.caminho(str(destino)), (300.0, 300.0))
+
+    for orf, img, mt in ((orf1, "cena-01.png", 150.0), (orf2, "cena-03.png", 160.0)):
+        _semear_checkpoint(str(orf), "fala-1", concluidas=("tts",), mtime=mt, imagens=(img,))
+        (geracao / (orf.name + ".custo-runware.json")).write_text(
+            json.dumps({"real_usd": 0.001, "estimado_usd": 0.0, "teto_usd": 0.05, "imagens": {}}),
+            encoding="utf-8")
+
+    _semear_checkpoint(str(vivo), "fala-1", concluidas=("tts",), mtime=170.0,
+                       imagens=("cena-04.png",))
+    vivo_rel = geracao / (vivo.name + ".custo-runware.json")
+    vivo_rel.write_text(
+        json.dumps({"real_usd": 0.001, "estimado_usd": 0.0, "teto_usd": 0.05, "imagens": {}}),
+        encoding="utf-8")
+
+    pronto_r, pronto_w = os.pipe()
+    sair_r, sair_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover
+        os.close(pronto_r)
+        os.close(sair_w)
+        try:
+            recuperacao.travar_staging(str(vivo))
+            os.write(pronto_w, b"1")
+            os.read(sair_r, 1)
+        finally:
+            os._exit(0)
+    os.close(pronto_w)
+    os.close(sair_r)
+    try:
+        assert os.read(pronto_r, 1) == b"1"
+        res = pipeline.rodar_tema("ep01", str(geracao), roteiro_avulso=copy.deepcopy(roteiro),
+                                  teto_usd=0.05)
+        assert os.path.isfile(res["mp4"])
+        assert not orf1.exists()
+        assert not (geracao / (orf1.name + ".custo-runware.json")).exists()
+        assert not orf2.exists()
+        assert not (geracao / (orf2.name + ".custo-runware.json")).exists()
+        assert vivo.is_dir()
+        assert vivo_rel.is_file()
+    finally:
+        try:
+            os.write(sair_w, b"1")
+        except OSError:
+            pass
+        os.close(sair_w)
+        os.close(pronto_r)
+        _, status = os.waitpid(pid, 0)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
