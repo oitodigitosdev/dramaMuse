@@ -4,7 +4,7 @@ O padrão é um vídeo avulso por dia: cada história tem começo, desenvolvimen
 fecho próprios, sem temporada, narrador recorrente ou callback. O visual padrão é
 **xilogravura sombria, preto e off-white com acento vermelho**.
 
-Hydrogen high escreve; regras locais e Jev avaliam; até duas correções; crédito
+Hydrogen medium escreve; regras locais e Jev avaliam; até duas correções; crédito
 da trilha; voz medida; imagens Runware; render; verificação. Publicação é manual.
 O perfil técnico mantém o nome `en_folclore`: 6–8 cenas, duas imagens por cena,
 270–290 palavras e cerca de 60 segundos como referências flexíveis. Não acelerar

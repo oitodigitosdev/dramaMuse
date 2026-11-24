@@ -168,7 +168,7 @@ def _auth_codex(tmp_path):
 
 @pytest.mark.parametrize("com_gemini, com_codex", [(True, True), (True, False),
                                                    (False, True), (False, False)])
-@pytest.mark.parametrize("effort", [None, "off", "low", "high", "max"])
+@pytest.mark.parametrize("effort", [None, "off", "low", "medium", "high", "max"])
 def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(
         ambiente_cadeia, tmp_path, com_gemini, com_codex, effort):
     if com_gemini:
@@ -183,7 +183,7 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(
     esperado = []
     if com_gemini:
         esperado.append(llm.ConfigLLM(llm.GEMINI_BASE, llm.GEMINI_MODEL, "gemini-fake",
-                                      effort or "high", 1234, "gemini"))
+                                      effort or "medium", 1234, "gemini"))
     if com_codex:
         esperado.append(llm.ConfigLLM(llm.CODEX_BASE, llm.CODEX_MODEL, token,
                                       effort or "medium", 1234, "openai-codex"))
@@ -196,7 +196,7 @@ def test_cadeia_llm_override_codex_usa_o_token_do_hermes(ambiente_cadeia, tmp_pa
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_BASE", llm.CODEX_BASE + "/")
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_MODEL", "gpt-6.2-sol")
     assert llm._cadeia_llm() == [
-        llm.ConfigLLM(llm.CODEX_BASE, "gpt-6.2-sol", token, "high", 32000, "override")]
+        llm.ConfigLLM(llm.CODEX_BASE, "gpt-6.2-sol", token, "medium", 32000, "override")]
 
 
 def test_config_llm_le_o_ambiente(monkeypatch, tmp_path):
@@ -215,13 +215,13 @@ def test_config_llm_le_o_ambiente(monkeypatch, tmp_path):
     assert cfg.nome == "override"
 
 
-@pytest.mark.parametrize("valor", ["off", "low", "high", "max"])
+@pytest.mark.parametrize("valor", ["off", "low", "medium", "high", "max"])
 def test_config_llm_aceita_o_registro_de_effort(monkeypatch, valor):
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", valor)
     assert llm._config_llm().effort == valor
 
 
-@pytest.mark.parametrize("valor", ["medium", "minimal", "alta", ""])
+@pytest.mark.parametrize("valor", ["minimal", "alta", ""])
 def test_config_llm_recusa_effort_fora_do_registro(monkeypatch, valor):
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", valor)
     with pytest.raises(RuntimeError, match="DRAMAMUSE_LLM_EFFORT"):

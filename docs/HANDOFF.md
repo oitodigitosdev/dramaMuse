@@ -4,7 +4,7 @@ Por decisão do Jarvis, novos vídeos são **avulsos e independentes**, em
 **xilogravura sombria preto/off-white/vermelho**. O nome técnico do perfil ainda
 é `en_folclore`; ele não seleciona mais capítulo de temporada. Não gerar uma
 variante S01 para validar o fluxo atual. Use `--tema "premissa"` ou a seleção
-diária avulsa, com Hydrogen high como roteirista principal. Série, cânone e
+diária avulsa, com Hydrogen medium como roteirista principal. Série, cânone e
 roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
 
 O job versionado roda em dois turnos (`manha`/`noite`): gera, verifica e agenda o

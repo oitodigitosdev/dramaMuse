@@ -64,7 +64,7 @@ def test_cadeia_com_gemini_e_codex_na_ordem(monkeypatch, tmp_path):
     cadeia = llm._cadeia_llm()
 
     assert [(c.nome, c.model, c.effort, c.chave) for c in cadeia] == [
-        ("gemini", "gemini-4-hydrogen", "high", "gemini-fixture"),
+        ("gemini", "gemini-4-hydrogen", "medium", "gemini-fixture"),
         ("openai-codex", "gpt-6.2-sol", "medium", token),
     ]
     assert cadeia[1].base == BASE_CODEX
