@@ -162,7 +162,7 @@ def test_allowlist_recusa_publicacao_e_desconhecido_sem_valor(tmp_path):
     assert SEGREDO not in repr(leitura)
 
 
-def test_argv_do_job_nao_carrega_segredo_nem_hermes(tmp_path):
+def test_argv_do_job_nao_carrega_segredo_nem_hermes_nem_codex(tmp_path):
     auth = tmp_path / "auth.json"
     auth.write_text("{nao-lido}", encoding="utf-8")
     os.chmod(auth, 0o600)
@@ -201,6 +201,8 @@ def test_argv_do_job_nao_carrega_segredo_nem_hermes(tmp_path):
     assert str(auth.parent) not in origens
     assert not any(destino.endswith("/.hermes") or "/.hermes/" in destino for destino in destinos)
     assert str(Path.home() / ".hermes") not in texto
+    assert not any(destino.endswith("/.codex") or "/.codex/" in destino for destino in destinos)
+    assert str(Path.home() / ".codex") not in texto
     seco = lane.argv_sandbox(cfg, ["/bin/sh", lane.WRAPPER_CANON], dry=False)
     assert "DRAMAMUSE_EN_DRY" not in dict(lane.pares_setenv(seco))
     assert "/usr/bin/uv" not in "\n".join(seco)

@@ -160,12 +160,14 @@ def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
-    # Credencial Codex de fixture: da um provider ao roteiro sem tocar no Hermes real.
-    auth = tmp_path_factory.mktemp("hermes-auth") / "auth.json"
-    auth.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": _token_codex_fixture(), "base_url": llm.CODEX_BASE}]}}),
+    # Credencial Codex de fixture: da um provider ao roteiro sem tocar no login real.
+    auth = tmp_path_factory.mktemp("codex-auth") / "auth.json"
+    auth.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": _token_codex_fixture(), "account_id": "conta-fixture",
+        "refresh_token": "refresh-fixture"}}),
         encoding="utf-8")
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", auth)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", auth)
     if not request.node.name.startswith("test_offline_"):
         monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
