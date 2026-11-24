@@ -34,22 +34,129 @@ def test_referencia_executavel_e_sintaxe_sh():
         assert resultado.returncode == 0, resultado.stderr
 
 
-def test_job_gera_verifica_e_so_entao_agenda():
-    texto = JOB.read_text(encoding="utf-8")
-    assert '"$DRAMAMUSE" --modelar --tema "$EP" --out out' in texto
-    assert '"$DRAMAMUSE" --verificar "$PASTA"' in texto
-    assert texto.rindex('agendar "$EP"') > texto.index('"$DRAMAMUSE" --verificar "$PASTA"')
-    assert '"$PY" -m dramamuse.auto_agendar "out/$1"' in texto
-    assert 'export DRAMAMUSE_AUTO_AGENDAR="${DRAMAMUSE_AUTO_AGENDAR:-1}"' in texto
-    assert 'preparar_geracao' not in texto
-    assert 'DRAMAMUSE_TEMPORADA' not in texto
-    assert '--publicar' not in texto
+def _chamadas(dados: Path) -> list[dict]:
+    """Uma linha por binario falso chamado, na ordem em que o job chamou."""
+    caminho = dados / "chamadas.jsonl"
+    if not caminho.exists():
+        return []
+    return [json.loads(linha) for linha in caminho.read_text(encoding="utf-8").splitlines()]
 
 
-def test_lock_compartilhado_e_exportacao_capa():
-    texto = JOB.read_text(encoding="utf-8")
-    assert "exec 9>/tmp/dramamuse.lock\nif ! flock -w 900 9; then" in texto
-    assert 'export DRAMAMUSE_CAPA="${DRAMAMUSE_CAPA:-1}"' in texto
+def _tipos(dados: Path) -> list[str]:
+    tipos = []
+    for chamada in _chamadas(dados):
+        argv = chamada["argv"]
+        if "--modelar" in argv:
+            tipos.append("gerar")
+        elif "--verificar" in argv:
+            tipos.append("verificar")
+        elif "dramamuse.auto_agendar" in argv:
+            tipos.append("agendar")
+        else:
+            tipos.append("outro")
+    return tipos
+
+
+def test_job_gera_verifica_e_so_entao_agenda(job_isolado):
+    dados, _, rodar = job_isolado
+    resultado = rodar()
+    assert resultado.returncode == 0, resultado.stderr + resultado.stdout
+    ep = json.loads((dados / "chamada-gerar.json").read_text())["argv"][2]
+    assert _tipos(dados) == ["outro", "gerar", "verificar", "agendar"]
+    gerar, verificar, agenda = _chamadas(dados)[-3:]
+    assert gerar["argv"] == ["--modelar", "--tema", ep, "--out", "out"]
+    assert verificar["argv"] == ["--verificar", f"out/{ep}"]
+    assert agenda["argv"] == ["-m", "dramamuse.auto_agendar", f"out/{ep}"]
+
+
+def test_verificar_reprovado_para_a_fila_antes_da_agenda(job_isolado):
+    dados, _, rodar = job_isolado
+    resultado = rodar(VERIFICAR_RC="1")
+    assert resultado.returncode == 1, resultado.stderr + resultado.stdout
+    assert _tipos(dados)[:3] == ["outro", "gerar", "verificar"]
+    assert "agendar" not in _tipos(dados)
+
+
+@pytest.mark.parametrize("estado", ["gerar", "reverificar", "agendar", "nada", "falha"])
+def test_job_nunca_publica_direto(job_isolado, estado):
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / id_do_dia("noite")
+    pasta.mkdir(parents=True)
+    if estado == "reverificar":
+        (pasta / "short.mp4").write_bytes(b"video")
+    elif estado in ("agendar", "nada", "falha"):
+        resumo = {"agendar": "preparado", "nada": "agendado", "falha": "incerto"}[estado]
+        (pasta / "publicacao.json").write_text(json.dumps(_journal_publicado(resumo)),
+                                               encoding="utf-8")
+    resultado = rodar()
+    assert not [c for c in _chamadas(dados) if "--publicar" in c["argv"]]
+    assert resultado.returncode == (1 if estado == "falha" else 0), (
+        resultado.stderr + resultado.stdout)
+
+
+@pytest.mark.parametrize("valor, esperado", [(None, "1"), ("0", "0")])
+def test_agenda_ligada_por_padrao(job_isolado, valor, esperado):
+    dados, _, rodar = job_isolado
+    resultado = rodar(**({} if valor is None else {"DRAMAMUSE_AUTO_AGENDAR": valor}))
+    assert resultado.returncode == 0, resultado.stderr + resultado.stdout
+    agenda = json.loads((dados / "chamada-agenda.json").read_text())
+    assert agenda["ligado"] == esperado
+
+
+def test_capa_ligada_por_padrao(job_isolado):
+    dados, _, rodar = job_isolado
+    assert rodar().returncode == 0
+    assert json.loads((dados / "chamada-gerar.json").read_text())["capa"] == "1"
+
+
+def test_lock_do_job_compartilhado_com_o_deploy(job_isolado):
+    dados, _, rodar = job_isolado
+    with open(rodar.lock, "w", encoding="utf-8") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        resultado = rodar()
+    assert resultado.returncode == 1, resultado.stderr + resultado.stdout
+    assert "lock de job/deploy ocupado" in resultado.stdout
+    assert not (dados / "chamada-gerar.json").exists()
+    assert not (dados / "chamada-cli.json").exists()
+
+
+def test_deploy_trava_o_mesmo_lock_do_job(tmp_path):
+    """Com /tmp/dramamuse.lock preso, o deploy recusa antes de clonar: mesmo arquivo do job."""
+    try:
+        trava = open("/tmp/dramamuse.lock", "a", encoding="utf-8")
+    except PermissionError:
+        pytest.skip("/tmp/dramamuse.lock pertence a outro usuario nesta maquina")
+    with trava:
+        try:
+            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pytest.skip("lock do job em uso nesta maquina")
+        resultado = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "deploy.sh")], cwd=tmp_path,
+            env={"PATH": os.defpath, "HOME": str(tmp_path),
+                 "DRAMAMUSE_PROD": str(tmp_path / "prod"), "DRAMAMUSE_WRAPPERS": ""},
+            capture_output=True, text=True, timeout=10,
+        )
+    assert resultado.returncode == 1, resultado.stdout
+    assert "job/deploy lock busy" in resultado.stderr
+
+
+def _arvore(pasta: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(pasta)): p.read_bytes()
+            for p in pasta.rglob("*") if p.is_file()}
+
+
+def test_job_completo_nao_toca_na_temporada(job_isolado):
+    dados, temporada, rodar = job_isolado
+    antes = _arvore(temporada)
+    resultado = rodar()
+    assert resultado.returncode == 0, resultado.stderr + resultado.stdout
+    assert _arvore(temporada) == antes
+    # Nada da temporada e necessario: com a pasta ausente o turno da manha roda igual.
+    segunda = rodar("manha", DRAMAMUSE_TEMPORADA=str(temporada.parent / "sem-temporada"))
+    assert segunda.returncode == 0, segunda.stderr + segunda.stdout
+    gerar = json.loads((dados / "chamada-gerar.json").read_text())
+    assert gerar["argv"][2] == id_do_dia("manha")
 
 
 def test_2030_delega_para_o_turno_da_noite():

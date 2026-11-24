@@ -209,6 +209,8 @@ def job_isolado(tmp_path):
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
         "from pathlib import Path\n"
+        "with open('chamadas.jsonl', 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps({'argv': sys.argv[1:]}) + '\\n')\n"
         "from dramamuse import utils\n"
         "def sem_rede(evento, args):\n"
         "    if evento.startswith('socket.'):\n"
@@ -250,6 +252,8 @@ def job_isolado(tmp_path):
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "argv = sys.argv[1:]\n"
+        "with open('chamadas.jsonl', 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps({'argv': argv}) + '\\n')\n"
         "marca = 'chamada-gerar.json' if '--modelar' in argv else 'chamada-cli.json'\n"
         "Path(marca).write_text(json.dumps({\n"
         "    'argv': argv, 'capa': os.environ.get('DRAMAMUSE_CAPA'),\n"
@@ -314,14 +318,17 @@ def job_isolado(tmp_path):
         encoding="utf-8",
     )
     texto = JOB.read_text(encoding="utf-8")
+    trava = tmp_path / "job.lock"
     assert texto.count("APP=/projetos/dramaMuse-prod\n") == 1
     assert texto.count("exec 9>/tmp/dramamuse.lock\n") == 1
+    # O lock de producao espera ate 15 min; no teste o mesmo comando espera 1 s.
+    assert texto.count("flock -w 900 9") == 1, "o job precisa travar o lock com flock -w"
 
     def isolar(script: str) -> str:
         script = script.replace("APP=/projetos/dramaMuse-prod\n",
                                 f'APP="{binario.parents[1]}"\n')
-        return script.replace("exec 9>/tmp/dramamuse.lock\n",
-                              f'exec 9>"{tmp_path / "job.lock"}"\n')
+        script = script.replace("flock -w 900 9", "flock -w 1 9")
+        return script.replace("exec 9>/tmp/dramamuse.lock\n", f'exec 9>"{trava}"\n')
     ambiente = {
         "PATH": os.defpath,
         "PYTHONPATH": str(ROOT / "src"),
@@ -348,4 +355,5 @@ def job_isolado(tmp_path):
             env={**ambiente, **variaveis}, capture_output=True, text=True, timeout=10,
         )
 
+    rodar.lock = trava
     return dados, temporada, rodar
