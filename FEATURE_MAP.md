@@ -42,7 +42,7 @@ avulsa nao existe mais) e roda em ordem:
 
 | Etapa | Arquivos | Artefatos | Fallback | Como conferir |
 |---|---|---|---|---|
-| Roteiro (Gemini 4 Hydrogen medium; fallback GPT-6.2-Sol medium via Codex OAuth do Hermes) | `llm.py`, `gasto_gemini.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json`; uso do Gemini em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
+| Roteiro (Gemini 4 Hydrogen medium; fallback GPT-6.2-Sol medium via login do Codex CLI) | `llm.py`, `gasto_gemini.py`, `llm_prompt.py`, `contrato.py`, `temporada.py`, `seriado.py` | `roteiro.json`; uso do Gemini em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, palavras, `titulo_post`; coesao do seriado no pipeline |
 | Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
@@ -214,8 +214,8 @@ com o teste que a cobria; não há mais comando de CLI para tema avulso.
 
 ## Variáveis de ambiente
 
-`GEMINI_API_KEY` (Hydrogen medium) e o pool `openai-codex` de
-`~/.hermes/auth.json` (GPT-6.2-Sol medium, sem renovar o token),
+`GEMINI_API_KEY` (Hydrogen medium) e o login do Codex CLI em
+`~/.codex/auth.json` (ou `CODEX_HOME/auth.json`; GPT-6.2-Sol medium, só leitura),
 `DRAMAMUSE_LLM_BASE`, `DRAMAMUSE_LLM_MODEL`,
 `DRAMAMUSE_LLM_EFFORT` (off/low/medium/high/max, padrão medium) e `DRAMAMUSE_LLM_MAX_TOKENS`
 para o roteiro; `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,

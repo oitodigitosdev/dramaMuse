@@ -26,7 +26,7 @@ O arquivo `~/.local/share/dramamuse-lane/env` nasce vazio de valores, modo `0600
 
 Nomes de Buffer, Cloudinary, S3, Slack, Telegram, META e qualquer nome desconhecido recusam o comando antes do sandbox. As flags `DRAMAMUSE_AUTO_AGENDAR`, `DRAMAMUSE_AVISO` e `DRAMAMUSE_AUTO_PROXIMO` ficam em `0`. O perfil é `en_folclore`. O teto é `DRAMAMUSE_MAX_REQUESTS=100`.
 
-Se `~/.commandcode/auth.json` existir, o run monta só esse arquivo, só leitura, em `/root/.commandcode/auth.json`. O doctor não abre o JSON. A existência no host não zera pendência. Quem zera a pendência de roteiro é o booleano `tem_chave_roteiro` impresso de dentro do sandbox. `~/.hermes` não é montado.
+Se `~/.commandcode/auth.json` existir, o run monta só esse arquivo, só leitura, em `/root/.commandcode/auth.json`. O doctor não abre o JSON. A existência no host não zera pendência. Quem zera a pendência de roteiro é o booleano `tem_chave_roteiro` impresso de dentro do sandbox. `~/.hermes` e `~/.codex` não são montados; dentro do sandbox o `HOME` é a home falsa da lane.
 
 ## Doctor, run, status, abrir
 
