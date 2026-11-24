@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .utils import executar_http, redigir, verificar_http
+from .journal_publicacao import Resumo
 
 API_BUFFER = "https://api.buffer.com"
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
@@ -299,7 +300,7 @@ def exigir_sem_publicacao_pendente(pasta: str) -> None:
         raise RuntimeError("publicacao incerto ou pendente exige reconciliacao antes de alterar episodio")
 
 
-def estado_publicacao(pasta: str) -> str | None:
+def estado_publicacao(pasta: str) -> Resumo | None:
     from . import artifacts
     from .journal_publicacao import Journal
     with artifacts.slot(pasta):
@@ -339,9 +340,9 @@ def _post_result(post, channel):
         raise RuntimeError("provider response does not prove post identity")
     if post.get("channelId", channel) != channel:
         raise RuntimeError("provider returned different exact destination")
-    editorial = {"draft": "rascunho", "scheduled": "agendado", "sent": "no_ar"}.get(post.get("status"), "aceito")
+    editorial: dict[str, Resumo] = {"draft": "rascunho", "scheduled": "agendado", "sent": "no_ar"}
     return {"id": post["id"], "canal": channel, "dueAt": post.get("dueAt"),
-            "estado_editorial": editorial}
+            "estado_editorial": editorial.get(post.get("status"), "aceito")}
 
 
 def _destination_binding(journal, services):

@@ -11,6 +11,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from dramamuse import turno
+from dramamuse.journal_publicacao import RESUMOS
+
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
 WRAPPER = ROOT / "scripts" / "dramamuse-job-2030-en.sh"
@@ -73,158 +76,6 @@ def test_cron_documenta_coleta_e_dois_turnos():
     assert "/projetos/dramaMuse-dados/out/coleta.log" in texto
 
 
-@pytest.fixture
-def job_isolado(tmp_path):
-    dados = tmp_path / "dados"
-    temporada = tmp_path / "temporada"
-    binario = tmp_path / "app" / ".venv" / "bin"
-    for pasta in (dados, temporada, binario):
-        pasta.mkdir(parents=True)
-    (temporada / "s01e20.md").write_text("Status: feito\n", encoding="utf-8")
-    (temporada / "s01e21.md").write_text("Status: proximo\n", encoding="utf-8")
-    log_aviso = tmp_path / "aviso.log"
-    avisar = tmp_path / "avisar.sh"
-    avisar.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log_aviso}"\n',
-                      encoding="utf-8")
-    avisar.chmod(0o755)
-    python = binario / "python"
-    python.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "from pathlib import Path\n"
-        "from dramamuse import utils\n"
-        "def sem_rede(evento, args):\n"
-        "    if evento.startswith('socket.'):\n"
-        "        raise AssertionError('rede proibida no teste do wrapper')\n"
-        "sys.addaudithook(sem_rede)\n"
-        "utils.carregar_dotenv = lambda: None\n"
-        "if sys.argv[1:3] == ['-m', 'dramamuse.auto_agendar']:\n"
-        "    Path('chamada-agenda.json').write_text(json.dumps({\n"
-        "        'argv': sys.argv[3:],\n"
-        "        'ligado': os.environ.get('DRAMAMUSE_AUTO_AGENDAR'),\n"
-        "    }))\n"
-        "    if os.environ.get('AGENDA_REAL') == '1':\n"
-        "        import importlib.util\n"
-        "        spec = importlib.util.spec_from_file_location(\n"
-        "            'fakes_agenda', os.environ['AGENDA_FAKES'])\n"
-        "        fakes = importlib.util.module_from_spec(spec)\n"
-        "        spec.loader.exec_module(fakes)\n"
-        "        fakes.instalar()\n"
-        "        from dramamuse import auto_agendar\n"
-        "        sys.exit(auto_agendar.main(sys.argv[3:]))\n"
-        "    sys.exit(0)\n"
-        "if sys.argv[1:2] == ['-c']:\n"
-        "    codigo = sys.argv[2]\n"
-        "    sys.argv = ['-c'] + sys.argv[3:]\n"
-        "    exec(compile(codigo, '<aviso-wrapper>', 'exec'))\n"
-        "    sys.exit(int(os.environ.get('AVISO_PY_RC', '0')))\n"
-        "sys.argv = ['-'] + sys.argv[2:]\n"
-        "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
-        encoding="utf-8",
-    )
-    python.chmod(0o755)
-    cli = binario / "dramamuse"
-    cli.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "from pathlib import Path\n"
-        "argv = sys.argv[1:]\n"
-        "marca = 'chamada-gerar.json' if '--modelar' in argv else 'chamada-cli.json'\n"
-        "Path(marca).write_text(json.dumps({\n"
-        "    'argv': argv, 'capa': os.environ.get('DRAMAMUSE_CAPA'),\n"
-        "}))\n"
-        "if '--verificar' in argv:\n"
-        "    sys.exit(int(os.environ.get('VERIFICAR_RC', '0')))\n"
-        "ep = argv[argv.index('--tema') + 1]\n"
-        "pasta = Path('out') / ep\n"
-        "pasta.mkdir(parents=True, exist_ok=True)\n"
-        "(pasta / 'temporada.json').write_text(json.dumps({'id': ep}))\n"
-        "(pasta / 'short.mp4').write_bytes(b'video')\n"
-        "sys.exit(int(os.environ.get('GERAR_RC', '0')))\n",
-        encoding="utf-8",
-    )
-    cli.chmod(0o755)
-    fakes = tmp_path / "fakes_agenda.py"
-    fakes.write_text(
-        "import json, os\n"
-        "from pathlib import Path\n"
-        "from dramamuse import publicar\n"
-        "\n"
-        "def instalar():\n"
-        "    posts = Path(os.environ['FAKES_POSTS'])\n"
-        "    falhas = Path(os.environ['FAKES_FALHAS'])\n"
-        "    uploads = Path(os.environ['FAKES_UPLOADS'])\n"
-        "    canais = [\n"
-        "        {'id': 'yt1', 'service': 'youtube', 'name': 'YT', 'isDisconnected': False, 'isLocked': False},\n"
-        "        {'id': 'ig1', 'service': 'instagram', 'name': 'IG', 'isDisconnected': False, 'isLocked': False},\n"
-        "        {'id': 'tt1', 'service': 'tiktok', 'name': 'TT', 'isDisconnected': False, 'isLocked': False},\n"
-        "    ]\n"
-        "    def anotar(caminho, dado):\n"
-        "        with caminho.open('a', encoding='utf-8') as f:\n"
-        "            f.write(json.dumps(dado) + '\\n')\n"
-        "    def graphql(token, query, variaveis=None):\n"
-        "        if 'organizations' in query:\n"
-        "            return {'account': {'organizations': [{'id': 'org1'}]}}\n"
-        "        if 'channels' in query:\n"
-        "            return {'channels': canais}\n"
-        "        entrada = variaveis['input']\n"
-        "        servico = next(iter(entrada['metadata']))\n"
-        "        anotar(falhas, {'evento': 'create', 'servico': servico})\n"
-        "        marca = falhas.parent / ('recusou-' + servico)\n"
-        "        if os.environ.get('FAKES_RECUSAR') == servico and not marca.exists():\n"
-        "            marca.write_text('1', encoding='utf-8')\n"
-        "            return {'createPost': {'message': servico + ' recusou o video'}}\n"
-        "        anotar(posts, {'servico': servico, 'channelId': entrada['channelId'],\n"
-        "                       'dueAt': entrada.get('dueAt')})\n"
-        "        return {'createPost': {'post': {'id': 'p-' + servico, 'text': '',\n"
-        "                'channelId': entrada['channelId'], 'status': 'scheduled',\n"
-        "                'dueAt': entrada.get('dueAt')}}}\n"
-        "    def host(path, sha):\n"
-        "        marca = falhas.parent / 'host-falhou'\n"
-        "        if os.environ.get('FAKES_HOST') == 'falha-uma-vez' and not marca.exists():\n"
-        "            marca.write_text('1', encoding='utf-8')\n"
-        "            raise RuntimeError('Cloudinary indisponivel (fake)')\n"
-        "        anotar(uploads, {'sha': sha})\n"
-        "        return publicar.HostedMedia(sha, 'version-1', 'https://cdn.fake/x.mp4')\n"
-        "    publicar._graphql = graphql\n"
-        "    publicar._host_verified = host\n"
-        "    from dramamuse import auto_agendar\n"
-        "    auto_agendar._verificar_episodio = lambda pasta: {'ok': True, 'motivos': []}\n",
-        encoding="utf-8",
-    )
-    texto = JOB.read_text(encoding="utf-8")
-    assert texto.count("APP=/projetos/dramaMuse-prod\n") == 1
-    assert texto.count("exec 9>/tmp/dramamuse.lock\n") == 1
-    texto = texto.replace("APP=/projetos/dramaMuse-prod\n", f'APP="{binario.parents[1]}"\n')
-    texto = texto.replace("exec 9>/tmp/dramamuse.lock\n", f'exec 9>"{tmp_path / "job.lock"}"\n')
-    ambiente = {
-        "PATH": os.defpath,
-        "PYTHONPATH": str(ROOT / "src"),
-        "DRAMAMUSE_DADOS": str(dados),
-        "DRAMAMUSE_TEMPORADA": str(temporada),
-        "DRAMAMUSE_PERFIL": "en_folclore",
-        # o aviso externo (avisar.sh real) tem teste proprio em test_auto_agendar
-        "DRAMAMUSE_AVISO": "0",
-        "DRAMAMUSE_AVISAR": str(avisar),
-        "AGENDA_FAKES": str(fakes),
-        "FAKES_POSTS": str(dados / "posts.jsonl"),
-        "FAKES_FALHAS": str(dados / "falhas.jsonl"),
-        "FAKES_UPLOADS": str(dados / "uploads.jsonl"),
-        "BUFFER_API_KEY": "fake",
-        "BUFFER_CHANNEL_YOUTUBE": "yt1",
-        "BUFFER_CHANNEL_INSTAGRAM": "ig1",
-        "BUFFER_CHANNEL_TIKTOK": "tt1",
-    }
-
-    def rodar(turno="noite", **variaveis):
-        return subprocess.run(
-            ["sh", "-c", texto, "job", turno], cwd=tmp_path,
-            env={**ambiente, **variaveis}, capture_output=True, text=True, timeout=10,
-        )
-
-    return dados, temporada, rodar
-
-
 @pytest.mark.parametrize("turno", ["", "tarde", "MANHA", "noite ", "manha,noite"])
 def test_turno_invalido_sai_1(job_isolado, turno):
     dados, _, rodar = job_isolado
@@ -250,8 +101,8 @@ def test_dry_run_mostra_o_id_com_o_sufixo_do_turno(job_isolado, turno):
     shutil.rmtree(temporada)
     resultado = rodar(turno, DRAMAMUSE_EN_DRY="1")
     assert resultado.returncode == 0, resultado.stderr
-    assert re.search(rf"^SELECIONADO avulso-\d{{4}}-\d{{2}}-\d{{2}}-{turno}$",
-                     resultado.stdout, re.MULTILINE)
+    assert re.search(rf"^GERAR avulso-\d{{4}}-\d{{2}}-\d{{2}}-{turno}\t", resultado.stdout,
+                     re.MULTILINE)
     assert "dry-run: sem geracao" in resultado.stdout
     assert not (dados / "chamada-cli.json").exists()
     assert not (dados / "chamada-gerar.json").exists()
@@ -347,7 +198,8 @@ def _journal_publicado(resumo: str) -> dict:
                                "tentativas": []}}}]}
 
 
-@pytest.mark.parametrize("resumo", ["agendado", "no_ar", "publicado"])
+@pytest.mark.parametrize("resumo", sorted(
+    r for r in RESUMOS if turno.por_resumo(r).acao is turno.Acao.NADA))
 def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
     dados, _, rodar = job_isolado
     pasta = dados / "out" / id_do_dia("noite")
@@ -356,7 +208,7 @@ def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
                                            encoding="utf-8")
     result = rodar()
     assert result.returncode == 0, result.stderr
-    assert "JA_AGENDADO" in result.stdout
+    assert turno.por_resumo(resumo).motivo in result.stdout
     assert not (dados / "chamada-cli.json").exists()
     assert not (dados / "chamada-gerar.json").exists()
     assert not (dados / "chamada-agenda.json").exists()

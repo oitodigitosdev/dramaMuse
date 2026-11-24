@@ -378,6 +378,10 @@ def job_dry(tmp_path, temporada_vazia, saida):
         "        raise AssertionError('rede proibida no teste do job')\n"
         "sys.addaudithook(sem_rede)\n"
         "utils.carregar_dotenv = lambda: None\n"
+        "if sys.argv[1:3] == ['-m', 'dramamuse.turno']:\n"
+        "    import runpy\n"
+        "    sys.argv = ['dramamuse.turno'] + sys.argv[3:]\n"
+        "    runpy.run_module('dramamuse.turno', run_name='__main__')\n"
         "sys.argv = ['-'] + sys.argv[2:]\n"
         "exec(compile(sys.stdin.read(), '<seletor-wrapper>', 'exec'))\n",
         encoding="utf-8")
@@ -412,7 +416,7 @@ def job_dry(tmp_path, temporada_vazia, saida):
 def test_job_nao_consulta_auto_proximo_no_padrao_avulso(job_dry, tmp_path):
     resultado, dados, ambiente, _ = job_dry
     assert resultado.returncode == 0, resultado.stderr
-    assert "SELECIONADO avulso-" in resultado.stdout
+    assert "GERAR avulso-" in resultado.stdout
     assert "AUTO_PROXIMO_DRY" not in resultado.stdout
     assert "dry-run: sem geracao" in resultado.stdout
     assert not (dados / "chamada-cli.json").exists()
