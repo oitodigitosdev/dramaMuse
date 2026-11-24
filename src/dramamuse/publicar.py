@@ -821,7 +821,7 @@ def _incerto_de_edicao_agendamento(dest: dict, agendar: str | None = None) -> bo
     due_at = transition.get("dueAt")
     if not isinstance(due_at, str) or not due_at:
         return False
-    if agendar is not None and due_at != agendar:
+    if agendar is not None and not _same_schedule(due_at, agendar):
         return False
     wire = _wire_edicao_agendamento(post_id, due_at)
     wire_sha = artifacts.digest(wire)
@@ -882,8 +882,9 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
             continue
         if observed.get("status") != "draft":
             raise RuntimeError("intencao: post existente nao e rascunho")
-        wire = _wire_edicao_agendamento(post_id, agendar)
-        dest["agendamento"] = {"dueAt": agendar, "post_id": post_id,
+        due_at_wire = transition["dueAt"] if transition else agendar
+        wire = _wire_edicao_agendamento(post_id, due_at_wire)
+        dest["agendamento"] = {"dueAt": due_at_wire, "post_id": post_id,
                                "wire_sha256": artifacts.digest(wire)}
         journal.attempting(service, wire, action="edit", post_id=post_id)
         try:

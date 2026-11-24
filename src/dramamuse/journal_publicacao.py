@@ -110,7 +110,8 @@ def edit_tem_origem_confirmada(tentativas: list, post_id: str, wire_sha256: str)
         if not isinstance(anterior, dict):
             return False
         if anterior.get('tipo') == 'confirmado':
-            return (anterior.get('post') or {}).get('id') == post_id
+            post = anterior.get('post')
+            return isinstance(post, dict) and post.get('id') == post_id
         if anterior.get('tipo') != 'incerto' or anterior.get('post_id') != post_id:
             return False
     return False

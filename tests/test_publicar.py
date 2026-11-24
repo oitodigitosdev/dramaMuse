@@ -563,6 +563,36 @@ def test_queda_apos_edit_remoto_antes_de_confirmar_retoma_scheduled_sem_reeditar
     assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
 
 
+def test_queda_entre_attempting_edit_e_edit_post_retoma_mesmo_instante_em_utc(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario_brt = "2026-10-10T18:00:00-03:00"
+    horario_utc = "2026-10-10T21:00:00Z"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: (_ for _ in ()).throw(SystemExit(9)))
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario_brt)
+
+    from dramamuse.journal_publicacao import Journal
+    assert Journal(pasta).operation["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+    editados = []
+
+    def edit_ok(token, wire):
+        editados.append(wire)
+        remote.update(status="scheduled", dueAt=horario_utc)
+        return dict(remote)
+
+    monkeypatch.setattr(publicar, "editar_post", edit_ok)
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario_utc)
+    assert res[0]["id"] == "p-youtube"
+    assert res[0]["estado_editorial"] == "agendado"
+    assert len(editados) == 1
+    assert editados[0]["dueAt"] == horario_brt
+    assert len(buffer.posts) == 1
+    assert Journal(pasta).observation("youtube").post_id == "p-youtube"
+    assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
+
+
 def test_incerto_de_edit_com_outro_horario_ou_falha_remota_continua_recusado(tmp_path, buffer, monkeypatch):
     pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
     horario = "2026-10-10T18:00:00-03:00"
@@ -575,8 +605,6 @@ def test_incerto_de_edit_com_outro_horario_ou_falha_remota_continua_recusado(tmp
     monkeypatch.setattr(publicar, "editar_post", lambda *a: pytest.fail("edit nao deve ser chamado"))
     with pytest.raises(RuntimeError, match="intencao de agendamento mudou"):
         publicar.agendar_rascunho(pasta, ["youtube"], outro)
-    with pytest.raises(RuntimeError, match="incerto exige reconciliacao"):
-        publicar.agendar_rascunho(pasta, ["youtube"], "2026-10-10T21:00:00Z")
 
     remote["status"] = "sent"
     with pytest.raises(RuntimeError, match="nao e rascunho"):
@@ -591,6 +619,25 @@ def test_incerto_de_edit_com_outro_horario_ou_falha_remota_continua_recusado(tmp
 
     salvo = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
     assert salvo["operacoes"][0]["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+
+def test_journal_adulterado_com_post_nao_dict_em_edit_recusa_com_runtime_error(tmp_path, buffer, monkeypatch):
+    pasta, _ = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: (_ for _ in ()).throw(SystemExit(9)))
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    from dramamuse.journal_publicacao import Journal
+    Journal(pasta)  # transita tentando -> incerto no disco
+    arq = Path(pasta) / "publicacao.json"
+    dados = json.loads(arq.read_text(encoding="utf-8"))
+    dados["operacoes"][0]["destinos"]["youtube"]["tentativas"][-1]["anterior"]["post"] = ["p-youtube"]
+    arq.write_text(json.dumps(dados), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="vinculacao historica causal completa"):
+        Journal(pasta).observation("youtube")
 
 
 def test_incerto_de_create_ou_delete_continua_recusado_em_agendar_rascunho(tmp_path, buffer, monkeypatch):
