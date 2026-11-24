@@ -117,6 +117,48 @@ def test_agentes_documentam_staging_e_main():
     assert "lane-e21-candidate" in agents
 
 
+# --- Lint do turno diario: a decisao mora em dramamuse.turno ----------------
+#
+# Erros que este lint trava: `85685c4` (no_ar caia em FALHA), `4c897b1`
+# (preparado caia em FALHA), `8e51c3a` (retirado caia em FALHA), `eab4f72`
+# (short.mp4 com verificacao vencida regerava) e o fantasma `PUBLICACAO_PUBLICADO`.
+
+def _case_do_turno(texto: str) -> set[str]:
+    """Rotulos do unico `case` de nivel superior cujo padrao e uma acao do turno."""
+    bloco = re.search(r'^case "\$ACAO" in\n(.*?)^esac$', texto, re.S | re.M)
+    assert bloco, ('scripts/dramamuse-job-en.sh: case "$ACAO" não encontrado; '
+                   'a decisão mora em dramamuse.turno.decidir')
+    rotulos: set[str] = set()
+    for linha in bloco.group(1).splitlines():
+        achado = re.match(r"    ([A-Z_]+(?:\|[A-Z_]+)*)\)", linha)
+        if achado:
+            rotulos.update(achado.group(1).split("|"))
+    return rotulos
+
+
+def test_case_do_turno_cobre_exatamente_turno_acao():
+    from dramamuse import turno
+
+    texto = open(os.path.join(RAIZ, "scripts", "dramamuse-job-en.sh"),
+                 encoding="utf-8").read()
+    rotulos = _case_do_turno(texto)
+    esperado = {acao.value for acao in turno.Acao}
+    assert rotulos == esperado, (
+        "scripts/dramamuse-job-en.sh: o case do turno deve ter um ramo por "
+        f"turno.Acao (falta {sorted(esperado - rotulos)} / "
+        f"sobra {sorted(rotulos - esperado)}); a decisão mora em "
+        "dramamuse.turno.decidir")
+
+
+def test_job_nao_decide_resumo_no_shell():
+    texto = open(os.path.join(RAIZ, "scripts", "dramamuse-job-en.sh"),
+                 encoding="utf-8").read()
+    for proibido in ("PUBLICACAO_", "publicacao.json", "estado_publicacao"):
+        assert proibido not in texto, (
+            f"scripts/dramamuse-job-en.sh não decide resumo de publicação no shell "
+            f"(achado {proibido!r}); a tabela mora em dramamuse.turno.por_resumo")
+
+
 # --- Lint AST de dono unico dos artefatos (artifacts.DONOS) -------------------
 #
 # Erros que este lint trava: a8fd7e2 (`_registrar_jev` regravou `post.md` e

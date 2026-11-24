@@ -21,9 +21,10 @@ def _jwt(payload: dict) -> str:
 def _auth(tmp_path):
     token = _jwt({"exp": 9999999999,
                   "https://api.openai.com/auth": {"chatgpt_account_id": "conta-fixture"}})
-    caminho = tmp_path / "hermes-auth.json"
-    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": token, "base_url": CODEX_BASE}]}}), encoding="utf-8")
+    caminho = tmp_path / "codex-auth.json"
+    caminho.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": token, "account_id": "conta-fixture",
+        "refresh_token": "refresh-fixture"}}), encoding="utf-8")
     return caminho, token
 
 
@@ -34,7 +35,7 @@ def ambiente(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     # `DRAMAMUSE_DADOS` vem da fixture autouse de conftest (tmp_path): o uso do
     # Gemini vai para `$DRAMAMUSE_DADOS/out` e o teste nao escreve no repo.
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
     monkeypatch.setattr(llm, "_dormir", lambda _: None)
 
 
@@ -60,7 +61,7 @@ def response_sse(texto, status=200):
 
 def test_hydrogen_e_o_primario_quando_as_credenciais_coexistem(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "Bearer gemini-fixture")
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", _auth(tmp_path)[0])
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", _auth(tmp_path)[0])
     cfg = llm._config_llm()
     assert (cfg.nome, cfg.model, cfg.base, cfg.chave, cfg.effort) == (
         "gemini", MODEL, BASE, "gemini-fixture", "medium")
@@ -75,7 +76,7 @@ def test_apenas_gemini_basta_para_roteiro(monkeypatch):
 
 def test_sem_chave_gemini_conserva_o_fallback(monkeypatch, tmp_path):
     caminho, token = _auth(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     cfg = llm._config_llm()
     assert (cfg.nome, cfg.model, cfg.base, cfg.chave, cfg.effort) == (
         "openai-codex", "gpt-6.2-sol", CODEX_BASE, token, "medium")
@@ -83,7 +84,7 @@ def test_sem_chave_gemini_conserva_o_fallback(monkeypatch, tmp_path):
 
 def test_override_google_usa_somente_a_chave_google(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", _auth(tmp_path)[0])
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", _auth(tmp_path)[0])
     monkeypatch.setenv("DRAMAMUSE_LLM_BASE", BASE)
     cfg = llm._config_llm()
     assert cfg.chave == "gemini-fixture"
@@ -156,7 +157,7 @@ def test_quota_e_chave_invalida_usam_fallback_sem_vazar_credencial(
         monkeypatch, tmp_path, capsys, status, payload, expected_calls):
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
     caminho, token = _auth(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     calls = []
 
     def post(url, **kwargs):
@@ -178,7 +179,7 @@ def test_quota_e_chave_invalida_usam_fallback_sem_vazar_credencial(
 
 def test_erro_de_payload_google_nao_e_escondido_por_fallback(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", _auth(tmp_path)[0])
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", _auth(tmp_path)[0])
     calls = []
 
     def post(url, **kwargs):
@@ -219,3 +220,19 @@ def test_preflight_aceita_gemini_sem_assinaturas_alternativas(monkeypatch):
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
     custo.preflight()
+
+
+def test_preflight_sem_credencial_de_roteiro_cita_o_login_do_codex_cli(
+        monkeypatch, tmp_path):
+    from dramamuse import custo
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
+
+    with pytest.raises(RuntimeError) as erro:
+        custo.preflight()
+
+    mensagem = str(erro.value)
+    assert "~/.codex/auth.json" in mensagem
+    assert "Hermes" not in mensagem

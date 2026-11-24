@@ -42,10 +42,10 @@ Variáveis: `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
 **medium** e saída JSON pela API nativa Google. A chave é a mesma variável já usada
 pelo TTS Gemini. Se o Hydrogen falhar por crédito ou esgotar as tentativas
 transitórias, a cadeia usa o fallback **GPT-6.2-Sol** (`gpt-6.2-sol`, raciocínio
-**medium**) pelo backend Codex do ChatGPT, com o token OAuth que o Hermes mantém no
-pool `openai-codex` de `~/.hermes/auth.json`. O app só lê esse token: expirado ou
-recusado com 401, o elo falha com "token do Codex expirado; o Hermes renova", e a
-renovação é do Hermes.
+**medium**) pelo backend Codex do ChatGPT, com o login que o Codex CLI guarda em
+`~/.codex/auth.json` (ou `CODEX_HOME/auth.json`). O app só lê esse token: expirado ou
+recusado com 401, o elo falha com "token do Codex expirado; quem renova e o Codex
+CLI", e a renovação é do `codex login`.
 `DRAMAMUSE_LLM_BASE` e `DRAMAMUSE_LLM_MODEL` selecionam um único provedor/modelo,
 sem a cadeia automática. Os padrões são a base nativa Google e `gemini-4-hydrogen`.
 `DRAMAMUSE_LLM_EFFORT` aceita off/low/medium/high/max e sobrescreve o padrão dos

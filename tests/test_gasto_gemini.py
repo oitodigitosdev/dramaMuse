@@ -24,7 +24,7 @@ def ambiente(monkeypatch, tmp_path):
     for nome in ("GEMINI_API_KEY", "DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL",
                  "DRAMAMUSE_LLM_EFFORT", "DRAMAMUSE_LLM_MAX_TOKENS"):
         monkeypatch.delenv(nome, raising=False)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
     monkeypatch.setattr(llm, "_dormir", lambda _: None)
 
 
@@ -117,10 +117,10 @@ def test_http_de_erro_sem_texto_e_fallback_codex_nao_gravam_linha(
 
     # Fallback Codex: o uso nao tem usageMetadata do Gemini e nao vira linha.
     auth = tmp_path / "auth.json"
-    auth.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": _token_codex(), "base_url": CODEX_BASE}]}}),
+    auth.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": _token_codex(), "account_id": "conta-fixture"}}),
         encoding="utf-8")
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", auth)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", auth)
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
 
     def post_cadeia(url, **kwargs):
