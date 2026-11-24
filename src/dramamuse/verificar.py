@@ -614,10 +614,89 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
         f"post proprio do canal (titulo terminando em {marca!r})")
 
 
+def _politica_imagens_ativa(roteiro: dict) -> bool:
+    if not isinstance(roteiro, dict):
+        return False
+    versao = roteiro.get("politica_imagens")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
+def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
+    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`politica_imagens`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
+    from . import modelado
+
+    esperado = "descricoes nao-cartela ilustrativas, sem foto/tela/texto/vazio/repeticao"
+    achados: list[str] = []
+    anterior: str | None = None
+    numero = 0
+    for cena in roteiro.get("cenas") or []:
+        if not isinstance(cena, dict):
+            continue
+        for imagem in cena.get("imagens") or []:
+            if not isinstance(imagem, dict):
+                continue
+            numero += 1
+            if imagem.get("tipo") == "cartela":
+                continue
+            descricao = str(imagem.get("descricao") or "")
+            problemas = modelado.problemas_da_descricao(descricao, anterior=anterior)
+            anterior = descricao
+            if problemas:
+                achados.append(f"imagem {numero}: {', '.join(problemas)}")
+    detalhe = "; ".join(achados) or "todas as descricoes validas"
+    if not _politica_imagens_ativa(roteiro):
+        return Checagem(
+            "descricoes_de_imagem", True,
+            f"aviso (roteiro anterior a politica_imagens): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    return Checagem(
+        "descricoes_de_imagem", not achados,
+        detalhe,
+        esperado)
+
+
 def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checagem:
     problemas = checar_abertura(roteiro, exigir_gancho_tela=exigir_gancho_tela)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
                     "abertura com fala e sem moldura")
+
+
+def _politica_capa_ativa(roteiro: dict) -> bool:
+    gancho = roteiro.get("gancho_tela") if isinstance(roteiro, dict) else None
+    if not isinstance(gancho, dict):
+        return False
+    versao = gancho.get("politica_capa")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
+def _checar_capa_frase_inteira(roteiro: dict) -> Checagem:
+    """EN avulso/modelado: texto da capa nao pode terminar em palavra funcional.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`gancho_tela.politica_capa`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
+    from . import modelado
+    esperado = "capa com frase inteira, sem terminar em palavra funcional"
+    gancho = roteiro.get("gancho_tela")
+    texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
+             else str(gancho or "")).strip()
+    texto = texto or str(roteiro.get("titulo") or "").strip()
+    problema = modelado.problema_capa_frase_inteira(texto)
+    if not _politica_capa_ativa(roteiro):
+        detalhe = problema or f"capa ok: {texto!r}"
+        return Checagem(
+            "capa_frase_inteira", True,
+            f"aviso (roteiro anterior a politica_capa): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    if problema is not None:
+        return Checagem("capa_frase_inteira", False, problema, esperado)
+    return Checagem("capa_frase_inteira", True, f"capa ok: {texto!r}", esperado)
 
 
 def _checar_fala_sem_chamada(roteiro: dict) -> Checagem:
@@ -646,6 +725,14 @@ def _checar_brilho_frame0(mp4: str) -> Checagem:
                     obrigatoria=False)
 
 
+def _gravar_prova(pasta: str, conteudo: bytes) -> str:
+    """Grava `prova.jpg` (dono unico) e devolve o caminho."""
+    destino = os.path.join(pasta, "prova.jpg")
+    with open(destino, "wb") as arquivo:
+        arquivo.write(conteudo)
+    return destino
+
+
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
            motivos: list[str], manifesto: dict) -> str:
     durs = _duracoes_falas(pasta, manifesto)
@@ -670,9 +757,9 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
         d.multiline_text((i * tw + 8, topo + th + 6), "\n".join(linhas),
                          fill=(230, 230, 230), font=fonte, spacing=4)
         t0 += du
-    destino = os.path.join(pasta, "prova.jpg")
-    folha.save(destino, quality=85)
-    return destino
+    buffer = io.BytesIO()
+    folha.save(buffer, "JPEG", quality=85)
+    return _gravar_prova(pasta, buffer.getvalue())
 
 
 def _medir(pasta: str) -> dict:
@@ -692,12 +779,15 @@ def _medir(pasta: str) -> dict:
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if eh_modelado(roteiro):
         checagens.append(_checar_post_proprio(roteiro))
+        checagens.append(_checar_descricoes_de_imagem(roteiro))
     if contrato.nome in ("en_folclore", "en_modelado"):
         checagens.append(_checar_fala_sem_chamada(roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):
         checagens.append(_checar_abertura(roteiro, exigir_gancho_tela=True))
+    if contrato.tomadas and (roteiro.get("avulso") is True or eh_modelado(roteiro)):
+        checagens.append(_checar_capa_frase_inteira(roteiro))
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))
@@ -857,7 +947,7 @@ def verificar(pasta: str) -> dict:
         if artifacts.inventory(pasta) != identity["inventory"]:
             raise RuntimeError("artifact changed during verification")
         if report.get("prova"):
-            import shutil
-            shutil.copyfile(report["prova"], os.path.join(pasta, "prova.jpg"))
-        artifacts.atomic_json(os.path.join(pasta, "verificacao.json"), report)
+            with open(report["prova"], "rb") as arquivo:
+                _gravar_prova(pasta, arquivo.read())
+        artifacts.gravar_verificacao(pasta, report)
         return report

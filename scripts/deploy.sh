@@ -11,6 +11,33 @@ PROD=${PROD%/}
 [ -n "$PROD" ] || fail 'root cannot be a deployment directory'
 exec 9>"$LOCK"
 flock -n 9 || fail 'job/deploy lock busy; retry after it finishes'
+# O wrapper vivo do cron nunca pode ficar atras do codigo implantado: uma copia
+# congela e perde os ramos novos quando o deploy troca o symlink de $PROD.
+# Lista separada por ':'; caminho inexistente e ignorado (CI e maquinas sem cron);
+# valor vazio desliga.
+WRAPPERS=${DRAMAMUSE_WRAPPERS-/root/hermes-work/dramamuse-job-en.sh:/root/hermes-work/dramamuse-job-2030-en.sh:/root/hermes-work/dramamuse-coleta.sh}
+rest=$WRAPPERS
+while [ -n "$rest" ]; do
+    case "$rest" in
+        *:*)
+            wrapper=${rest%%:*}
+            rest=${rest#*:}
+            ;;
+        *)
+            wrapper=$rest
+            rest=''
+            ;;
+    esac
+    [ -n "$wrapper" ] || continue
+    if [ ! -e "$wrapper" ] && [ ! -L "$wrapper" ]; then
+        continue
+    fi
+    name=${wrapper##*/}
+    if [ -L "$wrapper" ] && [ "$(readlink -- "$wrapper")" = "$PROD/scripts/$name" ]; then
+        continue
+    fi
+    fail "wrapper vivo $wrapper nao e link para $PROD/scripts/$name; troque por: ln -sfn \"$PROD/scripts/$name\" \"$wrapper\""
+done
 if [ -e "$PROD" ] || [ -L "$PROD" ]; then
     git -C "$PROD" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail 'active path is not a git checkout'
     [ -z "$(git -C "$PROD" status --porcelain)" ] || fail 'dirty active checkout; preserve and reconcile operational edits before deploy'
