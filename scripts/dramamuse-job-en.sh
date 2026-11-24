@@ -30,48 +30,34 @@ if ! flock -w 900 9; then
     echo "FALHA: lock de job/deploy ocupado"
     exit 1
 fi
-SEL=$("$PY" - "$EP" <<'PY'
-import sys
-from pathlib import Path
-from dramamuse import artifacts
-from dramamuse.publicar import estado_publicacao
-ident = sys.argv[1]
-pasta = Path('out') / ident
-estado = estado_publicacao(str(pasta))
-if estado is not None:
-    print('PUBLICACAO_' + estado.upper(), ident)
-else:
-    try:
-        pronto = artifacts.verified(str(pasta)) is not None
-    except RuntimeError:
-        pronto = False
-    print('JA_GERADO' if pronto else 'SELECIONADO', ident)
-PY
-)
+SEL=$("$PY" -m dramamuse.turno "$EP")
 echo "$SEL"
+ACAO=$(printf '%s' "$SEL" | cut -d' ' -f1)
 agendar() {
     "$PY" -m dramamuse.auto_agendar "out/$1"
 }
-case "$SEL" in
-    JA_GERADO\ *) agendar "$(printf '%s' "$SEL" | cut -d' ' -f2)"; exit 0 ;;
-    PUBLICACAO_PREPARADO\ *) agendar "$(printf '%s' "$SEL" | cut -d' ' -f2)"; exit $? ;;
-    PUBLICACAO_AGENDADO\ *|PUBLICACAO_NO_AR\ *|PUBLICACAO_PUBLICADO\ *) echo "JA_AGENDADO: nada a fazer"; exit 0 ;;
-    PUBLICACAO_RETIRADO\ *) echo "JA_RETIRADO: nada a fazer"; exit 0 ;;
-    PUBLICACAO_*) echo "FALHA: histórico de publicação; não regero"; exit 1 ;;
-    SELECIONADO\ *) ;;
+se_dry() {
+    if [ "${DRAMAMUSE_EN_DRY:-0}" = "1" ]; then
+        echo "dry-run: sem geracao, temporada ou publicação"
+        exit 0
+    fi
+}
+case "$ACAO" in
+    AGENDAR)
+        agendar "$EP" || exit $?
+        exit 0 ;;
+    NADA) exit 0 ;;
+    FALHA) exit 1 ;;
+    REVERIFICAR)
+        se_dry
+        if "$DRAMAMUSE" --verificar "out/$EP"; then
+            echo "REVERIFICADO: $DADOS/out/$EP/short.mp4"
+            agendar "$EP"
+            exit 0
+        fi ;;
+    GERAR) se_dry ;;
     *) echo "FALHA: seleção inválida"; exit 1 ;;
 esac
-EP=$(printf '%s' "$SEL" | cut -d' ' -f2)
-if [ "${DRAMAMUSE_EN_DRY:-0}" = "1" ]; then
-    echo "dry-run: sem geracao, temporada ou publicação"
-    exit 0
-fi
-# Video ja renderizado com verificacao vencida (deploy muda a politica): reverifica, nao regera.
-if [ -f "out/$EP/short.mp4" ] && "$DRAMAMUSE" --verificar "out/$EP"; then
-    echo "REVERIFICADO: $DADOS/out/$EP/short.mp4"
-    agendar "$EP"
-    exit 0
-fi
 set +e
 "$DRAMAMUSE" --modelar --tema "$EP" --out out
 rc=$?

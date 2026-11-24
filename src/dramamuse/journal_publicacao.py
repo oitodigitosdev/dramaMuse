@@ -6,8 +6,12 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime, timezone
+from typing import Literal, cast, get_args
 
 from . import artifacts
+
+Resumo = Literal["preparado", "incerto", "retirado", "parcial", "rascunho", "agendado", "no_ar", "aceito"]
+RESUMOS: frozenset[str] = frozenset(get_args(Resumo))
 
 TRANSICOES: dict[tuple[str, str], str] = {
     ('preparado', 'prepare'): 'preparado',
@@ -82,7 +86,7 @@ def _validate(data):
         raise RuntimeError('journal de publicacao invalido; nenhuma mutacao autorizada') from None
 
 
-def _summary(op):
+def _summary(op) -> Resumo:
     states = [d['estado'] for d in op['destinos'].values()]
     tipos = {s['tipo'] for s in states}
     if any(t in {'incerto', 'tentando'} for t in tipos):
@@ -94,7 +98,7 @@ def _summary(op):
     if tipos != {'confirmado'}:
         return 'parcial'
     editorial = {s['post'].get('estado_editorial', 'aceito') for s in states}
-    return next(iter(editorial)) if len(editorial) == 1 else 'parcial'
+    return cast(Resumo, editorial.pop()) if len(editorial) == 1 else 'parcial'
 
 
 def edit_tem_origem_confirmada(tentativas: list, post_id: str, wire_sha256: str) -> bool:
