@@ -11,8 +11,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from dramamuse import turno
-from dramamuse.journal_publicacao import RESUMOS
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
@@ -305,9 +303,9 @@ def _journal_publicado(resumo: str) -> dict:
                                "tentativas": []}}}]}
 
 
-@pytest.mark.parametrize("resumo", sorted(
-    r for r in RESUMOS if turno.por_resumo(r).acao is turno.Acao.NADA))
-def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
+@pytest.mark.parametrize(("resumo", "saida"), [
+    ("agendado", "JA_AGENDADO"), ("no_ar", "JA_AGENDADO"), ("retirado", "JA_RETIRADO")])
+def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo, saida):
     dados, _, rodar = job_isolado
     pasta = dados / "out" / id_do_dia("noite")
     pasta.mkdir(parents=True)
@@ -315,7 +313,7 @@ def test_job_nao_refaz_nada_com_publicacao_ja_agendada(job_isolado, resumo):
                                            encoding="utf-8")
     result = rodar()
     assert result.returncode == 0, result.stderr
-    assert turno.por_resumo(resumo).motivo in result.stdout
+    assert saida in result.stdout
     assert not (dados / "chamada-cli.json").exists()
     assert not (dados / "chamada-gerar.json").exists()
     assert not (dados / "chamada-agenda.json").exists()
