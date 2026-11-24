@@ -136,7 +136,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Chaves nunca no git nem na conversa | `tests/test_redacao_segredos.py` na CI + revisão; não há scanner de segredo na CI |
 | Estado do projeto não se duplica no repo | `docs/HANDOFF.md` aponta a fonte única; sem estado volátil versionado |
 | Crédito de toda trilha em `musica/` no formato validado (CC-BY completo) | `tests/test_regras_repo.py::test_credito_da_biblioteca_no_formato_validado` na CI (erro aponta `musica.CRED_PADRAO`) |
-| Nome do canal só via `capa.SERIE_PADRAO` ("The Night Road Tapes") | `tests/test_regras_repo.py::test_codigo_nao_usa_nome_antigo_do_canal` na CI |
+| Nome do canal só via `capa.SERIE_PADRAO` ("Legends in Ink") | `tests/test_regras_repo.py::test_codigo_nao_usa_nome_antigo_do_canal` na CI |
 | Post nunca sem horário explícito (nada cai na fila do Buffer) | `publicar.montar_input` levanta em `addToQueue` fora de rascunho + `tests/test_publicar.py` (c8b9f1f, #81) |
 | Duração diária é meta orientativa; história coerente e aprovada não reprova só por tempo | `Contrato.checar_duracao` usado no pipeline e no verificador; `tests/test_contrato.py` e `tests/test_fluxo_editorial.py` cobrem 55–130 s sem bloqueio temporal |
 | OCR removido por decisão explícita do Jarvis; texto e legibilidade nos pixels não são medidos | `audiovisual` registra `NOT_MEASURED`, sem exigir OCR; `verificar` confere arquivos de legenda e agenda do título no ASS; regressões de execução sem Tesseract na CI |

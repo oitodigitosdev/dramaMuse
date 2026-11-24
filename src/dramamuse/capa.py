@@ -55,7 +55,7 @@ from .render import ARGS_COR_BT709
 LARGURA, ALTURA = 1080, 1920
 QUADRADO = (420, 1500)          # recorte 1:1 central (grid do Instagram)
 TEXTO_X = (130, 950)            # fora da coluna de botoes a direita
-SERIE_PADRAO = "The Night Road Tapes"
+SERIE_PADRAO = "Legends in Ink"
 NOME_ARQUIVO = "capa.jpg"
 FONTES = os.path.join(os.path.dirname(__file__), "fontes")
 CARTELA_S = 0.4

@@ -17,6 +17,7 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING
 
+from . import capa
 from .contrato import perfil_ativo
 from .temporada import PALETA_TEMPORADA_PADRAO
 from .validacao import FRASES_PROIBIDAS_SLOP
@@ -46,7 +47,7 @@ SYSTEM = (
 # perfil en_folclore (M3): a voz do canal em ingles. A biblia/universo (M2) entra
 # no contexto via temporada.contexto (biblia + plano + o que ja saiu).
 SYSTEM_SERIADO = (
-    "You are the writer for \"The Night Road Tapes\", an English-language horror shorts "
+    f'You are the writer for "{capa.SERIE_PADRAO}", an English-language horror shorts '
     "channel told as one continuous series. The narrator is the same truck driver in the "
     "same night cab, with the same recorder, collecting testimonies (tapes, radio logs, "
     "diaries) from people across Brazil. Every episode is the next chapter of that one "
@@ -68,7 +69,7 @@ SYSTEM_SERIADO = (
 )
 
 SYSTEM_EN = (
-    'You write standalone English-language folklore horror shorts for "The Night Road Tapes". '
+    f'You write standalone English-language folklore horror shorts for "{capa.SERIE_PADRAO}". '
     "Each story is complete and understandable on its own, with its own named adult protagonist. "
     "No shared narrator, truck driver, season, canon, callback, previous chapter or sequel hook. "
     "Choose a culturally grounded folklore creature and setting appropriate to the brief. "
@@ -123,7 +124,8 @@ def _prompt_avulso(tema: str, ct) -> str:
         "rehook (actual spoken line), loop_fim_inicio, loop_bridge, humor_bgm (one of "
         "relato_sobrenatural, caso_estranho, terror_psicologico, noturno_neutro), "
         "gancho_tela (object with texto and imagem_frame0 in the same woodcut style). "
-        "metadados: titulo_post (up to 100 characters, title plus channel, no season numbering), "
+        f'metadados: titulo_post (up to 100 characters, format "<Title> | {capa.SERIE_PADRAO}", '
+        "no season numbering), "
         "descricao (story caption and optional question), hashtags (3-5), comentario_fixado, "
         "formato_titulo and folklore_note. No image-prompt words in viewer captions. "
         "Do not return serial continuity fields. Retention, narrative, natural prose, anti-AI "
@@ -254,8 +256,8 @@ def _prompt_usuario_en(tema: str, ct, continuidade: str | None = None,
         "and imagens: EXACTLY 2 items, each with ancora (number from 0 to 1: where in the "
         "scene this image first shows up), descricao (image prompt), personagens and "
         "enquadramento (shot type);\n"
-        "metadados: titulo_post (max 100 chars, format \"<Title> | The Night Road Tapes "
-        "S01ENN\" with this episode's number), descricao (2-3 lines + question CTA), "
+        f'metadados: titulo_post (max 100 chars, format "<Title> | {capa.SERIE_PADRAO} '
+        'S01ENN" with this episode\'s number), descricao (2-3 lines + question CTA), '
         "hashtags (3-5), comentario_fixado (question that splits opinions), "
         "formato_titulo (one of: question, impossible claim, quote, place + creature, "
         "numbered rule), folklore_note (2-3 sentences about the real legend behind the "
