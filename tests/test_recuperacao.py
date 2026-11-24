@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import shutil
 
 import pytest
 
@@ -804,3 +805,340 @@ def test_jev_reprovado_nao_trava_a_proxima_tentativa(geracao, monkeypatch):
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
     assert os.path.isfile(os.path.join(res["pasta"], "short.mp4"))
+
+
+def _semear_checkpoint(pasta, roteiro, *, concluidas, voz="voz-a", mtime=None,
+                       imagens=()):
+    os.makedirs(pasta, exist_ok=True)
+    recuperacao.salvar(pasta, recuperacao.novo())
+    recuperacao.atualizar_insumos(
+        pasta, roteiro, {"tts": [roteiro, voz], "imagens": [roteiro]})
+    if "tts" in concluidas:
+        with open(os.path.join(pasta, "narracao.mp3"), "wb") as f:
+            f.write(b"audio:" + roteiro.encode("utf-8"))
+        recuperacao.marcar_ok(
+            pasta, "tts", {"audio": "narracao.mp3", "durs": [6.8] * 6})
+    for nome in imagens:
+        _png("", os.path.join(pasta, nome))
+        recuperacao.registrar_imagem(pasta, nome, "runware")
+    if "imagens" in concluidas:
+        for i in range(1, 7):
+            nome = f"cena-{i:02d}.png"
+            if not os.path.isfile(os.path.join(pasta, nome)):
+                _png("", os.path.join(pasta, nome))
+                recuperacao.registrar_imagem(pasta, nome, "runware")
+        recuperacao.marcar_ok(
+            pasta, "imagens",
+            {"imagens": [f"cena-{i:02d}.png" for i in range(1, 7)],
+             "origens": ["runware"] * 6})
+    if mtime is not None:
+        sidecar = recuperacao.caminho(pasta)
+        os.utime(sidecar, (mtime, mtime))
+
+
+def test_carregar_checkpoint_prefere_destino_quando_mais_avancado(tmp_path):
+    destino = tmp_path / "ep"
+    orfao = tmp_path / ".ep.staging-orfao"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(destino), "fala-1", concluidas=("tts", "imagens"), mtime=100.0)
+    _semear_checkpoint(str(orfao), "fala-1", concluidas=("tts",), mtime=200.0)
+    (tmp_path / ".ep.staging-orfao.custo-runware.json").write_text(
+        json.dumps({"real_usd": 0.01, "estimado_usd": 0.0, "teto_usd": 0.05, "imagens": {}}),
+        encoding="utf-8")
+
+    assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(destino)
+    estado = pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+
+    assert estado["concluidas"] == ["tts", "imagens"]
+    assert not orfao.exists()
+    assert not (tmp_path / ".ep.staging-orfao.custo-runware.json").exists()
+    assert not (staging.parent / (staging.name + ".custo-runware.json")).exists()
+
+
+def test_carregar_checkpoint_desempata_etapas_iguais_pelo_mais_recente(tmp_path):
+    # Empate em `concluidas`, órfão mais recente: vence o órfão (ex.: queda com imagem parcial).
+    caso1 = tmp_path / "caso1"
+    destino1 = caso1 / "ep"
+    orfao = caso1 / ".ep.staging-orfao"
+    staging_a = caso1 / ".ep.staging-a"
+    staging_a.mkdir(parents=True)
+
+    _semear_checkpoint(str(destino1), "fala-1", concluidas=("tts",), mtime=100.0)
+    _semear_checkpoint(str(orfao), "fala-1", concluidas=("tts",), mtime=200.0,
+                       imagens=("cena-01.png",))
+    assert recuperacao.pasta_retomada(str(caso1), "ep") == str(orfao)
+    estado_a = pipeline._carregar_checkpoint_staging(
+        str(caso1), "ep", str(destino1), str(staging_a), pronto=False)
+    assert recuperacao.origem_imagem(str(staging_a), "cena-01.png") == "runware"
+    assert estado_a["concluidas"] == ["tts"]
+    assert not orfao.exists()
+
+    # Empate em `concluidas`, destino mais recente: vence o destino.
+    caso2 = tmp_path / "caso2"
+    destino2 = caso2 / "ep"
+    orfao_velho = caso2 / ".ep.staging-velho"
+    staging_b = caso2 / ".ep.staging-b"
+    staging_b.mkdir(parents=True)
+    _semear_checkpoint(str(destino2), "fala-1", concluidas=("tts",), mtime=300.0,
+                       imagens=("cena-02.png",))
+    _semear_checkpoint(str(orfao_velho), "fala-1", concluidas=("tts",), mtime=150.0,
+                       imagens=("cena-01.png",))
+    assert recuperacao.pasta_retomada(str(caso2), "ep") == str(destino2)
+    pipeline._carregar_checkpoint_staging(
+        str(caso2), "ep", str(destino2), str(staging_b), pronto=False)
+    assert recuperacao.origem_imagem(str(staging_b), "cena-02.png") == "runware"
+    assert recuperacao.origem_imagem(str(staging_b), "cena-01.png") is None
+    assert not orfao_velho.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
+def test_destino_com_checkpoint_adota_orfao_preservando_custo_e_teto_sem_dobrar(
+        geracao, monkeypatch):
+    """Rodada 1 falha apos 2 imagens (destino com checkpoint e custo); rodada 2
+    paga mais 3 imagens e morre com SIGKILL; rodada 3 adota o orfao, paga so
+    a 6a imagem e fecha custo/teto sem perda nem dupla contagem."""
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    roteiro = {**json.loads(_roteiro()), "avulso": True, "id": "ep01"}
+    chamadas = []
+
+    def img_rodada1(prompt, destino, dry_run=False, **kwargs):
+        nome = os.path.basename(destino)
+        chamadas.append(("r1", nome))
+        if nome == "cena-03.png":
+            raise recuperacao.Permanente("falha na 3a imagem")
+        conta = kwargs["custo"]
+        conta["real_usd"] += 0.001
+        conta["imagens"][nome] = {"real_usd": 0.001, "estimado_usd": 0.0}
+        return _png(prompt, destino, dry_run=dry_run)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img_rodada1)
+    with pytest.raises(recuperacao.Permanente):
+        pipeline.rodar_tema("ep01", str(geracao), roteiro_avulso=copy.deepcopy(roteiro),
+                            teto_usd=0.01)
+
+    destino = geracao / "ep01"
+    estado1 = recuperacao.carregar(str(destino))
+    assert estado1["custo_runware"]["real_usd"] == pytest.approx(0.002)
+    assert estado1["custo_runware"]["teto_usd"] == pytest.approx(0.01)
+
+    def img_rodada2(prompt, destino_png, dry_run=False, **kwargs):
+        nome = os.path.basename(destino_png)
+        if nome == "cena-06.png":
+            os._exit(137)
+        conta = kwargs["custo"]
+        conta["real_usd"] += 0.001
+        conta["imagens"][nome] = {"real_usd": 0.001, "estimado_usd": 0.0}
+        return _png(prompt, destino_png, dry_run=dry_run)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img_rodada2)
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - filho morre com os._exit(137)
+        try:
+            pipeline.rodar_tema("ep01", str(geracao), roteiro_avulso=copy.deepcopy(roteiro),
+                                teto_usd=0.05)
+        except BaseException:
+            os._exit(139)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 137
+
+    orfaos = [p for p in geracao.glob(".ep01.staging-*") if p.is_dir()]
+    assert len(orfaos) == 1
+    assert recuperacao.carregar(str(orfaos[0]))["custo_runware"]["real_usd"] == pytest.approx(0.005)
+
+    pagas_r3 = []
+
+    def img_rodada3(prompt, destino_png, dry_run=False, **kwargs):
+        nome = os.path.basename(destino_png)
+        conta = kwargs["custo"]
+        pagas_r3.append((nome, conta["real_usd"], conta["teto_usd"]))
+        conta["real_usd"] += 0.001
+        conta["imagens"][nome] = {"real_usd": 0.001, "estimado_usd": 0.0}
+        return _png(prompt, destino_png, dry_run=dry_run)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img_rodada3)
+    res = pipeline.rodar_tema("ep01", str(geracao), roteiro_avulso=copy.deepcopy(roteiro),
+                              teto_usd=0.05)
+
+    assert os.path.isfile(res["mp4"])
+    assert len(pagas_r3) == 1
+    assert pagas_r3[0][0] == "cena-06.png"
+    assert pagas_r3[0][1] == pytest.approx(0.005)
+    assert pagas_r3[0][2] == pytest.approx(0.01)
+    manifesto = json.loads((destino / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["custo_runware"]["real_usd"] == pytest.approx(0.006)
+    assert manifesto["custo_runware"]["teto_usd"] == pytest.approx(0.01)
+    assert [p for p in geracao.glob(".ep01.staging-*") if p.is_dir()] == []
+
+
+def test_adotar_orfao_com_destino_traz_relatorio_de_custo_sem_ambiguidade(
+        geracao, monkeypatch):
+    """Mesmo com relatorio antigo de outro staging em out_dir, o relatorio do
+    orfao escolhido e copiado e lido sem erro nem dupla contagem."""
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    roteiro = {**json.loads(_roteiro()), "avulso": True, "id": "ep01"}
+
+    destino = geracao / "ep01"
+    _semear_checkpoint(str(destino), "fala-dest", concluidas=("tts",), mtime=100.0)
+    (geracao / ".ep01.staging-antigo.custo-runware.json").write_text(
+        json.dumps({"real_usd": 0.002, "estimado_usd": 0.0, "teto_usd": 0.01, "imagens": {}}),
+        encoding="utf-8")
+
+    orfao = geracao / ".ep01.staging-orfao"
+    _semear_checkpoint(str(orfao), "fala-orfao", concluidas=("tts", "imagens"), mtime=200.0)
+    relatorio = {
+        "real_usd": 0.006, "estimado_usd": 0.0, "teto_usd": 0.02,
+        "imagens": {f"cena-{i:02d}.png": {"real_usd": 0.001, "estimado_usd": 0.0}
+                    for i in range(1, 7)},
+    }
+    (geracao / ".ep01.staging-orfao.custo-runware.json").write_text(
+        json.dumps(relatorio), encoding="utf-8")
+
+    # Sem roteiro.json no órfão e com `custo_runware` só no arquivo irmão:
+    # ainda assim adota e restaura o relatório do órfão sem somar o antigo.
+    staging = geracao / ".ep01.staging-novo"
+    staging.mkdir()
+    estado = pipeline._carregar_checkpoint_staging(
+        str(geracao), "ep01", str(destino), str(staging), pronto=False)
+    assert estado["concluidas"] == ["tts", "imagens"]
+    assert not orfao.exists()
+    assert not (geracao / ".ep01.staging-orfao.custo-runware.json").exists()
+    copiado = geracao / (staging.name + ".custo-runware.json")
+    assert json.loads(copiado.read_text(encoding="utf-8")) == relatorio
+
+    shutil.rmtree(staging)
+    copiado.unlink()
+    _semear_checkpoint(str(orfao), "fala-orfao", concluidas=("tts", "imagens"), mtime=250.0)
+    (geracao / ".ep01.staging-orfao.custo-runware.json").write_text(
+        json.dumps(relatorio), encoding="utf-8")
+    iniciais = []
+
+    def img_espia(prompt, destino_png, dry_run=False, **kwargs):
+        conta = kwargs["custo"]
+        iniciais.append((conta["real_usd"], conta["teto_usd"]))
+        return _png(prompt, destino_png, dry_run=dry_run)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img_espia)
+    res = pipeline.rodar_tema("ep01", str(geracao), roteiro_avulso=copy.deepcopy(roteiro),
+                              teto_usd=0.05)
+    assert os.path.isfile(res["mp4"])
+    # O roteiro_avulso tem fala diferente de "fala-orfao", então as 6 imagens foram
+    # invalidadas/refeitas sobre o custo restaurado do órfão (0.006, não 0.002 nem 0.008)
+    # e o teto ficou em min(0.02, 0.05) = 0.02.
+    assert iniciais and iniciais[0] == pytest.approx((0.006, 0.02))
+    manifesto = json.loads((destino / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["custo_runware"]["teto_usd"] == pytest.approx(0.02)
+    assert manifesto["custo_runware"]["real_usd"] == pytest.approx(0.006)
+
+
+def test_orfao_de_roteiro_diferente_invalida_e_nao_reusa_midia(tmp_path):
+    """Órfão de outro roteiro não pode ser adotado reusando mídia errada."""
+    destino = tmp_path / "ep"
+    orfao = tmp_path / ".ep.staging-orfao"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(destino), "roteiro-atual", concluidas=("tts",), mtime=100.0)
+    _semear_checkpoint(str(orfao), "roteiro-outro", concluidas=("tts", "imagens"), mtime=200.0)
+
+    pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    # A adoção trouxe o hash do órfão; ao validar com `roteiro-atual`, `atualizar_insumos`
+    # invalida tudo e impede reuso da mídia de `roteiro-outro`.
+    recuperacao.atualizar_insumos(
+        str(staging), "roteiro-atual",
+        {"tts": ["roteiro-atual", "voz-a"], "imagens": ["roteiro-atual"]})
+
+    assert not recuperacao.pode_pular(str(staging), "tts")
+    assert not recuperacao.pode_pular(str(staging), "imagens")
+    assert recuperacao.origem_imagem(str(staging), "cena-01.png") is None
+    assert not (staging / "narracao.mp3").exists()
+    assert not (staging / "cena-01.png").exists()
+
+
+def test_orfao_mais_recente_de_roteiro_novo_vence_destino_antigo_com_mais_etapas(tmp_path):
+    """Se a rodada anterior mudou o roteiro (invalidou) e caiu após TTS, o órfão
+    mais recente do roteiro novo vence o destino antigo de outro roteiro."""
+    destino = tmp_path / "ep"
+    orfao = tmp_path / ".ep.staging-orfao"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(destino), "roteiro-v1", concluidas=("tts", "imagens"), mtime=100.0)
+    _semear_checkpoint(str(orfao), "roteiro-v2", concluidas=("tts",), mtime=200.0)
+
+    assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(orfao)
+    pipeline._carregar_checkpoint_staging(
+        str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    recuperacao.atualizar_insumos(
+        str(staging), "roteiro-v2",
+        {"tts": ["roteiro-v2", "voz-a"], "imagens": ["roteiro-v2"]})
+
+    assert recuperacao.pode_pular(str(staging), "tts")
+    assert (staging / "narracao.mp3").read_bytes() == b"audio:roteiro-v2"
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="teste usa os.fork")
+def test_destino_com_checkpoint_nao_adota_orfao_travado_por_geracao_viva(tmp_path):
+    destino = tmp_path / "ep"
+    vivo = tmp_path / ".ep.staging-vivo"
+    staging = tmp_path / ".ep.staging-novo"
+    staging.mkdir()
+
+    _semear_checkpoint(str(destino), "fala-1", concluidas=("tts",), mtime=100.0)
+    _semear_checkpoint(str(vivo), "fala-1", concluidas=("tts", "imagens"), mtime=200.0)
+
+    pronto_r, pronto_w = os.pipe()
+    sair_r, sair_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover
+        os.close(pronto_r)
+        os.close(sair_w)
+        try:
+            recuperacao.travar_staging(str(vivo))
+            os.write(pronto_w, b"1")
+            os.read(sair_r, 1)
+        finally:
+            os._exit(0)
+    os.close(pronto_w)
+    os.close(sair_r)
+    try:
+        assert os.read(pronto_r, 1) == b"1"
+        assert recuperacao.pasta_retomada(str(tmp_path), "ep") == str(destino)
+        estado = pipeline._carregar_checkpoint_staging(
+            str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+        assert estado["concluidas"] == ["tts"]
+        assert vivo.is_dir()
+        assert (vivo / "recuperacao.json").is_file()
+    finally:
+        try:
+            os.write(sair_w, b"1")
+        except OSError:
+            pass
+        os.close(sair_w)
+        os.close(pronto_r)
+        _, status = os.waitpid(pid, 0)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
+def test_orfaos_nao_sao_apagados_se_copia_do_destino_falhar(tmp_path, monkeypatch):
+    destino = tmp_path / "ep"
+    orfao = tmp_path / ".ep.staging-orfao"
+    staging = tmp_path / ".ep.staging-atual"
+    staging.mkdir()
+
+    _semear_checkpoint(str(destino), "fala-1", concluidas=("tts", "imagens"), mtime=200.0)
+    _semear_checkpoint(str(orfao), "fala-1", concluidas=("tts",), mtime=100.0)
+
+    def retomar_falha(*a, **k):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(recuperacao, "retomar", retomar_falha)
+    with pytest.raises(OSError, match="disco cheio"):
+        pipeline._carregar_checkpoint_staging(
+            str(tmp_path), "ep", str(destino), str(staging), pronto=False)
+    assert orfao.is_dir()
+    assert (orfao / "recuperacao.json").is_file()

@@ -7,6 +7,7 @@ publica. Este módulo não fala com Buffer, S3 ou APIs pagas.
 """
 from __future__ import annotations
 
+import copy
 import fcntl
 import glob
 import hashlib
@@ -219,11 +220,14 @@ def origem_imagem(pasta: str, nome: str) -> str | None:
     return recibo["origem"] if digest == recibo["sha256"] else None
 
 
-def registrar_imagem(pasta: str, nome: str, origem: str) -> None:
+def registrar_imagem(pasta: str, nome: str, origem: str,
+                     custo: dict | None = None) -> None:
     with open(os.path.join(pasta, nome), "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     estado = carregar(pasta)
     estado.setdefault("imagens_parciais", {})[nome] = {"origem": origem, "sha256": digest}
+    if custo is not None:
+        estado["custo_runware"] = copy.deepcopy(custo)
     salvar(pasta, estado)
 
 
@@ -341,21 +345,77 @@ def _candidatos_orfaos(out_dir: str, slug: str,
     return candidatos
 
 
+def _insumos_compativeis(estado_a: dict, estado_b: dict) -> bool:
+    """True se dois checkpoints compartilham os mesmos insumos para comparar progresso."""
+    ha, hb = estado_a.get("hash_roteiro"), estado_b.get("hash_roteiro")
+    if ha is not None and hb is not None and ha != hb:
+        return False
+    ia = estado_a.get("hash_insumos") or {}
+    ib = estado_b.get("hash_insumos") or {}
+    for etapa in set(ia) & set(ib):
+        if ia[etapa] is not None and ib[etapa] is not None and ia[etapa] != ib[etapa]:
+            return False
+    return True
+
+
+def _limpar_orfaos(candidatos: list[tuple[int, float, str]]) -> None:
+    """Remove os stagings órfãos já superados e seus relatórios de custo."""
+    for _, _, pasta in candidatos:
+        shutil.rmtree(pasta, ignore_errors=True)
+        sobra = pasta + ".custo-runware.json"
+        if os.path.isfile(sobra):
+            os.remove(sobra)
+
+
+def _escolher_orfao_para_retomada(
+    out_dir: str,
+    slug: str,
+    destino: str,
+    excluir: str | None = None,
+) -> tuple[str | None, list[tuple[int, float, str]]]:
+    """Devolve `(melhor_orfao, candidatos)` se um órfão supera o checkpoint do destino."""
+    candidatos = _candidatos_orfaos(out_dir, slug, excluir=excluir)
+    if not candidatos:
+        return None, []
+    qtd_orfao, recente_orfao, pasta_orfao = candidatos[0]
+    if not os.path.isfile(caminho(destino)):
+        return pasta_orfao, candidatos
+    estado_dest = carregar(destino)
+    recente_dest = os.path.getmtime(caminho(destino))
+    concluidas_dest = estado_dest.get("concluidas")
+    qtd_dest = len(concluidas_dest) if isinstance(concluidas_dest, list) else -1
+    estado_orfao = carregar(pasta_orfao)
+    if _insumos_compativeis(estado_dest, estado_orfao):
+        # Mesmo tick de clock (~4 ms no Linux) desempata pelas imagens parciais já gravadas.
+        parciais_orfao = len(estado_orfao.get("imagens_parciais") or {})
+        parciais_dest = len(estado_dest.get("imagens_parciais") or {})
+        chave_orfao = (qtd_orfao, recente_orfao, parciais_orfao)
+        chave_dest = (qtd_dest, recente_dest, parciais_dest)
+        return (pasta_orfao if chave_orfao > chave_dest else None), candidatos
+    # Checkpoints de insumos diferentes: progresso de um roteiro antigo não vence trabalho mais recente.
+    return (pasta_orfao if recente_orfao >= recente_dest else None), candidatos
+
+
 def pasta_retomada(out_dir: str, slug: str) -> str | None:
     """Pasta de onde a retomada leria sidecar/artefatos (destino ou melhor orfao), sem alterar o disco."""
     destino = os.path.join(out_dir, slug)
+    try:
+        orfao, _ = _escolher_orfao_para_retomada(out_dir, slug, destino)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if orfao is not None:
+        return orfao
     if os.path.isfile(caminho(destino)):
         try:
             carregar(destino)
         except (OSError, ValueError, RuntimeError):
             return None
         return destino
-    candidatos = _candidatos_orfaos(out_dir, slug)
-    return candidatos[0][2] if candidatos else None
+    return None
 
 
 def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
-    """Sem sidecar no destino, retoma o staging orfao mais avancado de um crash.
+    """Retoma o staging orfao mais avancado de um crash.
 
     Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
     midia paga ficam no staging temporario. Adota o orfao com mais etapas
@@ -373,11 +433,7 @@ def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
     relatorio = origem + ".custo-runware.json"
     if os.path.isfile(relatorio):
         shutil.copy2(relatorio, staging + ".custo-runware.json")
-    for _, _, pasta in candidatos:
-        shutil.rmtree(pasta, ignore_errors=True)
-        sobra = pasta + ".custo-runware.json"
-        if os.path.isfile(sobra):
-            os.remove(sobra)
+    _limpar_orfaos(candidatos)
     return adotado
 
 
