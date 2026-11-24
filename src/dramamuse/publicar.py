@@ -798,6 +798,40 @@ def reconciliar_publicacao(pasta, servico, evidencia=None):
         return result
 
 
+def _wire_edicao_agendamento(post_id: str, agendar: str) -> dict:
+    return {
+        "id": post_id,
+        "mode": "customScheduled",
+        "dueAt": agendar,
+        "saveToDraft": False,
+        "schedulingType": "automatic",
+    }
+
+
+def _incerto_de_edicao_agendamento(dest: dict, agendar: str | None = None) -> bool:
+    from . import artifacts
+    from .journal_publicacao import edit_tem_origem_confirmada
+    state = dest.get("estado")
+    if not isinstance(state, dict) or state.get("tipo") != "incerto":
+        return False
+    post_id = state.get("post_id")
+    transition = dest.get("agendamento")
+    if not isinstance(post_id, str) or not post_id or not isinstance(transition, dict):
+        return False
+    due_at = transition.get("dueAt")
+    if not isinstance(due_at, str) or not due_at:
+        return False
+    if agendar is not None and due_at != agendar:
+        return False
+    wire = _wire_edicao_agendamento(post_id, due_at)
+    wire_sha = artifacts.digest(wire)
+    if transition.get("post_id") != post_id or transition.get("wire_sha256") != wire_sha:
+        return False
+    if dest.get("wire") != wire or dest.get("wire_sha256") != wire_sha:
+        return False
+    return edit_tem_origem_confirmada(dest.get("tentativas") or [], post_id, wire_sha)
+
+
 def agendar_rascunho(pasta, servicos, agendar):
     """Explicit transition edits each existing draft ID, never creates another post."""
     from . import artifacts
@@ -832,11 +866,15 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
             raise RuntimeError("intencao de agendamento mudou")
         if state["tipo"] == "retirado":
             raise RuntimeError("publicacao retirada; rascunho retirado nao pode ser agendado")
-        if state["tipo"] != "confirmado":
+        if state["tipo"] == "confirmado":
+            post_id = state["post"]["id"]
+        elif _incerto_de_edicao_agendamento(dest, agendar):
+            post_id = state["post_id"]
+        else:
             raise RuntimeError("incerto exige reconciliacao antes de editar")
-        post_id = state["post"]["id"]
         observed = consultar_post(token, post_id)
-        if (observed.get("id") != post_id or observed.get("channelId") != dest["canal"] or
+        if (not isinstance(observed, dict) or observed.get("id") != post_id or
+                observed.get("channelId") != dest["canal"] or
                 observed.get("channelService") != service or not _matches_observed_content(observed, op, service)):
             raise RuntimeError("intencao: destino remoto divergente")
         if transition and observed.get("status") == "scheduled" and _same_schedule(observed.get("dueAt"), agendar):
@@ -844,8 +882,7 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
             continue
         if observed.get("status") != "draft":
             raise RuntimeError("intencao: post existente nao e rascunho")
-        wire = {"id": post_id, "mode": "customScheduled", "dueAt": agendar,
-                "saveToDraft": False, "schedulingType": "automatic"}
+        wire = _wire_edicao_agendamento(post_id, agendar)
         dest["agendamento"] = {"dueAt": agendar, "post_id": post_id,
                                "wire_sha256": artifacts.digest(wire)}
         journal.attempting(service, wire, action="edit", post_id=post_id)

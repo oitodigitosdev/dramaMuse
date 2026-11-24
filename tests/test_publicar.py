@@ -485,3 +485,144 @@ def test_publicar_sem_escopo_de_custo_continua_fechado(tmp_path, monkeypatch):
 def test_modelado_verificado_publica_pelo_perfil_do_canal(tmp_path, buffer):
     res = publicar_episodio(_pasta_verificada(tmp_path, perfil="en_modelado"), rascunho=True)
     assert [r["id"] for r in res] == ["p-youtube", "p-instagram", "p-tiktok"]
+
+
+def _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch):
+    pasta = _pasta_verificada(tmp_path)
+    publicar_episodio(pasta, servicos=["youtube"], rascunho=True)
+    journal_data = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    op = journal_data["operacoes"][0]
+    remote = {
+        "id": "p-youtube",
+        "channelId": "yt1",
+        "channelService": "youtube",
+        "status": "draft",
+        "text": op["intencao"]["templates"]["youtube"]["text"],
+        "assets": [{"source": op["hosted"]["url"], "type": "video"}],
+    }
+    monkeypatch.setattr(publicar, "consultar_post", lambda *a: dict(remote))
+    return pasta, remote
+
+
+def test_queda_entre_attempting_edit_e_edit_post_retoma_draft_com_um_unico_post(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+
+    def queda_antes_edit(token, wire):
+        salvo = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+        assert salvo["operacoes"][0]["destinos"]["youtube"]["estado"]["tipo"] == "tentando"
+        raise SystemExit(9)
+
+    monkeypatch.setattr(publicar, "editar_post", queda_antes_edit)
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    from dramamuse.journal_publicacao import Journal
+    recarregado = Journal(pasta)
+    dest = recarregado.operation["destinos"]["youtube"]
+    assert dest["estado"]["tipo"] == "incerto"
+    assert dest["estado"]["post_id"] == "p-youtube"
+    assert dest["agendamento"]["dueAt"] == horario
+
+    editados = []
+
+    def edit_ok(token, wire):
+        editados.append(wire)
+        remote.update(status="scheduled", dueAt=wire["dueAt"])
+        return dict(remote)
+
+    monkeypatch.setattr(publicar, "editar_post", edit_ok)
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario)
+    assert res[0]["id"] == "p-youtube"
+    assert res[0]["estado_editorial"] == "agendado"
+    assert len(editados) == 1
+    assert len(buffer.posts) == 1
+    assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
+
+
+def test_queda_apos_edit_remoto_antes_de_confirmar_retoma_scheduled_sem_reeditar(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+
+    def queda_apos_edit(token, wire):
+        remote.update(status="scheduled", dueAt=wire["dueAt"])
+        raise SystemExit(9)
+
+    monkeypatch.setattr(publicar, "editar_post", queda_apos_edit)
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    from dramamuse.journal_publicacao import Journal
+    assert Journal(pasta).operation["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: pytest.fail("nao deve reeditar post ja agendado"))
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario)
+    assert res[0]["id"] == "p-youtube"
+    assert res[0]["estado_editorial"] == "agendado"
+    assert len(buffer.posts) == 1
+    assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
+
+
+def test_incerto_de_edit_com_outro_horario_ou_falha_remota_continua_recusado(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+    outro = "2026-10-11T18:00:00-03:00"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: (_ for _ in ()).throw(SystemExit(9)))
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: pytest.fail("edit nao deve ser chamado"))
+    with pytest.raises(RuntimeError, match="intencao de agendamento mudou"):
+        publicar.agendar_rascunho(pasta, ["youtube"], outro)
+    with pytest.raises(RuntimeError, match="incerto exige reconciliacao"):
+        publicar.agendar_rascunho(pasta, ["youtube"], "2026-10-10T21:00:00Z")
+
+    remote["status"] = "sent"
+    with pytest.raises(RuntimeError, match="nao e rascunho"):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    def consulta_falha(*a):
+        raise TimeoutError("consulta falhou")
+
+    monkeypatch.setattr(publicar, "consultar_post", consulta_falha)
+    with pytest.raises(TimeoutError):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    salvo = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    assert salvo["operacoes"][0]["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+
+def test_incerto_de_create_ou_delete_continua_recusado_em_agendar_rascunho(tmp_path, buffer, monkeypatch):
+    (tmp_path / "c").mkdir()
+    pasta_create = _pasta_verificada(tmp_path / "c")
+    orig_graphql = buffer.graphql
+
+    def graphql_create_incerto(token, query, variaveis=None):
+        res = orig_graphql(token, query, variaveis)
+        if "createPost" in query:
+            res["createPost"]["post"]["status"] = "error"
+        return res
+
+    monkeypatch.setattr(publicar, "_graphql", graphql_create_incerto)
+    with pytest.raises(RuntimeError, match="incerto"):
+        publicar_episodio(pasta_create, servicos=["youtube"], rascunho=True)
+    with pytest.raises(RuntimeError, match="incerto exige reconciliacao"):
+        publicar.agendar_rascunho(pasta_create, ["youtube"], "2026-10-10T18:00:00-03:00")
+
+    monkeypatch.setattr(publicar, "_graphql", orig_graphql)
+    (tmp_path / "d").mkdir()
+    pasta_del, remote = _preparar_edicao_rascunho_falsa(tmp_path / "d", buffer, monkeypatch)
+    monkeypatch.setattr(publicar, "editar_post", lambda token, wire: {**remote, "status": "scheduled", "dueAt": wire["dueAt"]})
+    publicar.agendar_rascunho(pasta_del, ["youtube"], "2099-01-01T18:00:00-03:00")
+
+    def graphql_delete_erro(token, query, variaveis=None):
+        if "deletePost" in query:
+            raise TimeoutError("delete perdeu resposta")
+        return orig_graphql(token, query, variaveis)
+
+    monkeypatch.setattr(publicar, "_graphql", graphql_delete_erro)
+    with pytest.raises(RuntimeError, match="deletePost sem conclusao"):
+        publicar.retirar_publicacao(pasta_del, "teste")
+    with pytest.raises(RuntimeError, match="incerto exige reconciliacao"):
+        publicar.agendar_rascunho(pasta_del, ["youtube"], "2099-01-01T18:00:00-03:00")

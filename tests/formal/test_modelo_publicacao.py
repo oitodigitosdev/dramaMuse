@@ -67,6 +67,16 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
         j.delete_refused("youtube", "delete_refused durante edit")
     j.confirmed("youtube", {"id": "p1", "canal": "yt1", "estado_editorial": "agendado"})
 
+    # Retomada de edit a partir de incerto: edit permitido sem liberar create nem refused_edit
+    j.attempting("youtube", {"id": "p1", "dueAt": "2099-01-01T21:00:00-03:00"}, action="edit", post_id="p1")
+    j.uncertain("youtube", "processo interrompido durante mutacao", post_id="p1")
+    with pytest.raises(RuntimeError, match=r"incerto --create--> tentando"):
+        j.attempting("youtube", {"channelId": "yt1", "text": "x"}, action="create")
+    j.attempting("youtube", {"id": "p1", "dueAt": "2099-01-01T21:00:00-03:00"}, action="edit", post_id="p1")
+    with pytest.raises(RuntimeError, match=r"tentando --refused_edit--> preparado"):
+        j.refused("youtube", "recusa durante retomada do edit")
+    j.confirmed("youtube", {"id": "p1", "canal": "yt1", "estado_editorial": "agendado"})
+
     # Inicio de delete e recusa explicita restaura confirmado
     j.attempting("youtube", {"id": "p1"}, action="delete", post_id="p1")
     with pytest.raises(RuntimeError, match=r"tentando --refused_delete--> preparado"):
@@ -203,13 +213,25 @@ def test_mutacao_retirar_sempre_lanca_falha_i5(tmp_path, monkeypatch):
     assert res.violacoes["I5"].contraexemplo
 
 
-def test_trava_conhecida_do_edit_antes_do_remoto_aparece_quando_nao_excluida(tmp_path):
+def test_mutacao_recusa_incerto_antes_de_editar_falha_i4(tmp_path, monkeypatch):
+    fonte = textwrap.dedent(inspect.getsource(publicar._agendar_rascunho_locked))
+    assert "elif _incerto_de_edicao_agendamento(dest, agendar):" in fonte
+    mutada = fonte.replace(
+        "elif _incerto_de_edicao_agendamento(dest, agendar):",
+        "elif False:",
+        1,
+    )
+    local_ns: dict = {}
+    exec(compile(mutada, "<mutacao_recusa_incerto_edit>", "exec"), publicar.__dict__, local_ns)
+    monkeypatch.setattr(publicar, "_agendar_rascunho_locked", local_ns["_agendar_rascunho_locked"])
+
     res = verificar_modelo_journal(
         servicos=("youtube",),
         max_profundidade=3,
         base_dir=tmp_path,
-        excluir_trava_edit=False,
     )
     violacao = res.violacoes.get("I4")
     assert violacao is not None, f"esperava I4, obtive {list(res.violacoes)}"
-    assert "crash_antes_edit" in _formatar_violacao(violacao)
+    ce = _formatar_violacao(violacao)
+    assert "crash_antes_edit" in ce
+    assert "incerto exige reconciliacao antes de editar" in ce
