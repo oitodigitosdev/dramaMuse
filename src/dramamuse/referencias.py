@@ -636,6 +636,8 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         except Exception as exc:
             avisos.append(f"duracao {aweme_id} falhou ({type(exc).__name__})")
             return None, "duracao", custo, avisos
+        if not math.isfinite(duracao) or not DURACAO_MIN_S <= duracao <= DURACAO_MAX_S:
+            return None, "duracao", custo, avisos
         try:
             bruto = executor.storyboard(video, duracao, frases)
         except Exception as exc:

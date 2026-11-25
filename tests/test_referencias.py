@@ -445,6 +445,29 @@ def test_mesmo_aweme_id_descartado_e_avaliado_uma_vez_por_execucao(tmp_path):
     assert len(captions) == 1
 
 
+@pytest.mark.parametrize("duracao_real", [30.0, 146.0])
+def test_duracao_real_fora_da_faixa_descarta_antes_do_gemini(tmp_path, duracao_real):
+    storyboards = 0
+    base_exec = _executor_falso([], busca=_busca_uma(), duracao=duracao_real)
+
+    def storyboard_proibido(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg,
+        baixar=base_exec.baixar,
+        storyboard=storyboard_proibido,
+        duracao=base_exec.duracao,
+    )
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"], executor=executor)
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["duracao"] == 1
+    assert storyboards == 0
+
+
 def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
     base = tmp_path / "referencias"
     for nome in ("novo", "velho"):
