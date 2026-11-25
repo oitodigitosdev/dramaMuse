@@ -213,6 +213,27 @@ def test_dry_run_mostra_o_id_com_o_sufixo_do_turno(job_isolado, turno):
     assert not (dados / "chamada-gerar.json").exists()
 
 
+@pytest.mark.parametrize("origem", ["ja_gerado", "preparado"])
+def test_dry_run_nao_agenda_no_ramo_agendar(job_isolado, origem):
+    from test_publicar import _pasta_verificada
+
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / id_do_dia("noite")
+    pasta.mkdir(parents=True)
+    if origem == "ja_gerado":
+        _pasta_verificada(pasta)
+    else:
+        (pasta / "publicacao.json").write_text(
+            json.dumps(_journal_publicado("preparado")), encoding="utf-8")
+    resultado = rodar(DRAMAMUSE_EN_DRY="1")
+    assert resultado.returncode == 0, resultado.stderr + resultado.stdout
+    assert "dry-run: sem geracao" in resultado.stdout
+    assert "agendar" not in _tipos(dados)
+    assert not (dados / "chamada-agenda.json").exists()
+    assert not (dados / "chamada-gerar.json").exists()
+    assert not (dados / "chamada-cli.json").exists()
+
+
 @pytest.mark.parametrize("capa", [None, "0"])
 def test_geracao_usa_modelar_e_o_id_do_turno(job_isolado, capa):
     dados, _, rodar = job_isolado
