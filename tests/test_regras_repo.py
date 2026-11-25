@@ -108,7 +108,7 @@ def test_trava_dos_juizes_nao_tem_desligamento_por_env():
 
 
 def test_agentes_documentam_staging_e_main():
-    # 07/11: varias branches feat/fix/arquivo-vps e worktrees; Jarvis pediu so staging+main.
+    # 07/11: varias branches feat/fix/arquivo-vps e worktrees; Marcos pediu so staging+main.
     agents = open(os.path.join(RAIZ, "AGENTS.md"), encoding="utf-8").read()
     handoff = open(os.path.join(RAIZ, "docs", "HANDOFF.md"), encoding="utf-8").read()
     assert "Branches permanentes" in agents

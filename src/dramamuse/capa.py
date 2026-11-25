@@ -35,7 +35,7 @@ fica limpa. `extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` n
 Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
 
     python -m dramamuse.capa PASTA [--saida ARQ] [--imagem PNG] [--id s01e13] [--titulo T] [--recortes]
-    python -m dramamuse.capa PASTA --cartela      # emenda no short.mp4 (so com o sim do Jarvis)
+    python -m dramamuse.capa PASTA --cartela      # emenda no short.mp4 (so com o sim do Marcos)
 """
 from __future__ import annotations
 
@@ -423,7 +423,7 @@ def offset_da_capa(pasta: str, sha_video: str) -> int | None:
 # poe o still 1080x1920 sobre esses quadros, mantendo a duracao e o audio. O nome
 # da funcao fica por compatibilidade com os chamadores. Nada muda no caminho
 # padrao de `montar`/`cartela`: quem chama e o job das 18:00 e a prova, com funcao
-# explicita, ate o Jarvis autorizar o wrapper vivo.
+# explicita, ate o Marcos autorizar o wrapper vivo.
 
 def _fundo_sintetico(semente: int = 7) -> Image.Image:
     """Fundo noturno 1080x1920 sem quadro do episodio: gradiente, grao e vinheta."""

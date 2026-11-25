@@ -1,6 +1,6 @@
 # Padrão vigente para vídeos novos
 
-Por decisão do Jarvis, novos vídeos são **avulsos e independentes**, em
+Por decisão do Marcos, novos vídeos são **avulsos e independentes**, em
 **xilogravura sombria preto/off-white/vermelho**. O nome técnico do perfil ainda
 é `en_folclore`; ele não seleciona mais capítulo de temporada. Não gerar uma
 variante S01 para validar o fluxo atual. Use `--tema "premissa"` ou a seleção
@@ -22,7 +22,7 @@ As seções abaixo descrevem versões anteriores; não substituem o padrão acim
 # HANDOFF — dramaMuse
 
 Como retomar o trabalho neste repo. O **estado vigente** (episódio atual, decisões do
-Jarvis, bloqueios, próximos passos, números de produção) tem **fonte única** no
+Marcos, bloqueios, próximos passos, números de produção) tem **fonte única** no
 segundo-cérebro: `projetos/dramamuse.md` e `projetos/dramamuse-pendencias.md`; o canal
 EN fica em `projetos/canais/arquivo-sombrio/s01` (qual episódio é `proximo`) e
 `projetos/dramamuse-s01.md`. Este arquivo não duplica esse estado: quando o estado
@@ -37,7 +37,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
    permanentes: só essas duas. Use Cloud Agent do Cursor; não abra worktree local nem
    deixe branch `feat/`/`fix/` remota depois do merge em `staging`. Nunca em `/projetos/*`.
    Uma coisa por PR, com teste; sem promover `staging`→`main`, deploy, cron, publicação,
-   serviço ou chamada paga sem ok explícito do Jarvis (lista completa em `AGENTS.md`).
+   serviço ou chamada paga sem ok explícito do Marcos (lista completa em `AGENTS.md`).
 4. Ao terminar: registre via `scripts/log.py` em `log.md` do segundo-cérebro e atualize
    a página do projeto. Se o processo do repo mudou, atualize este arquivo e
    `AGENTS.md` no mesmo PR para `staging`.
@@ -103,7 +103,7 @@ duração. O recibo Jev amarra o roteiro cru, essa versão, o design e a continu
 O painel de três juízes não escolhe o capítulo e não substitui o recibo. `auto_proximo.rodar`
 marca somente `proximo`, sem juízes nem reescrita. Um `--verificar` repetido com o mesmo inventário,
 contrato e política devolve o recibo sem repetir a verificação. O OCR foi retirado
-por decisão explícita do Jarvis: texto e legibilidade nos pixels ficam registrados
+por decisão explícita do Marcos: texto e legibilidade nos pixels ficam registrados
 como não medidos, sem substituir as checagens de ASS/SRT, áudio e integridade. Detalhe em
 `docs/fluxo-editorial.md`.
 
@@ -142,7 +142,7 @@ republica); o lote padrão e o job das 18:00 continuam a partir do E17; classe
 `no_ar`/`agendado` é recusada. O
 roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e é
 **ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
-aprovação do Jarvis, e publicar continua manual (`--publicar` +
+aprovação do Marcos, e publicar continua manual (`--publicar` +
 `verificacao.json`), exceto o agendamento do episódio do dia que o próprio job
 gerou e verificou. A capa com o texto do gancho é queimada **nos primeiros 0,5 s** (`capa.CAPA_INICIO_S`) do
 `short.mp4` (`pipeline._queimar_capa_no_frame0` → `capa.queimar_no_frame0`); nenhuma

@@ -90,7 +90,7 @@ que passou (sha256 no `verificacao.json`).
 
 O episódio EN exige recibo Jev vigente para o roteiro, contrato, design e contexto.
 O painel de três juízes fica para calibração. Título/capa só no frame 0 é conferido
-nos eventos do ASS. Por decisão do Jarvis, não há leitura OCR no fluxo. Os arquivos
+nos eventos do ASS. Por decisão do Marcos, não há leitura OCR no fluxo. Os arquivos
 de legenda e seus tempos continuam verificados; texto e legibilidade nos pixels
 ficam registrados como não medidos. O
 molde dos concorrentes usado para escrever a temporada é conferido por

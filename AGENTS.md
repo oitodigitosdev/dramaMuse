@@ -13,7 +13,7 @@ ou narrador recorrente. Hydrogen medium → regras locais + Jev → até duas co
 → crédito da trilha → voz medida → imagens Runware → legenda → render → verificar
 → agendar no próximo horário livre (08:30 ou 21:00 BRT, Buffer). O nome técnico `en_folclore` não implica série.
 O job versionado roda em dois turnos por dia (`manha` e `noite`), exporta
-`DRAMAMUSE_AUTO_AGENDAR=1` por padrão (decisão do Jarvis em 19/11/2026: o avulso aprovado
+`DRAMAMUSE_AUTO_AGENDAR=1` por padrão (decisão do Marcos em 19/11/2026: o avulso aprovado
 no `--verificar` publica sozinho); `DRAMAMUSE_AUTO_AGENDAR=0` no ambiente volta a só gerar
 e verificar.
 A implantação vigente não é inferida do estado deste checkout.
@@ -72,7 +72,7 @@ só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de prop�
 
 Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`main`** (produção).
 Desenvolvimento e PRs entram em `staging`. Promoção `staging` → `main` + deploy exige ok
-explícito do Jarvis. Cloud Agents do Cursor fazem o trabalho; não criar worktrees locais
+explícito do Marcos. Cloud Agents do Cursor fazem o trabalho; não criar worktrees locais
 nem branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
 E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 
@@ -85,7 +85,7 @@ E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 3. **Antes de dizer "pronto"**: `pytest -q` verde **e** `dramamuse --verificar` no que a mudança afeta.
    Diga quantos testes passaram (número medido, não "deve passar").
 4. **Validação com APIs reais** só num snapshot temporário em `/tmp` na VPS, e **sem MiniMax, Cloudinary
-   nem Buffer** salvo ok explícito do Jarvis naquela conversa (ver skill `validar-sem-gastar`).
+   nem Buffer** salvo ok explícito do Marcos naquela conversa (ver skill `validar-sem-gastar`).
 5. **Relate o que foi medido vs estimado.** Número medido vem com o comando que o mediu. Estimativa é
    marcada como estimativa.
 6. **Não invente dados nem fontes.** Sem fonte, diga "não confirmei".
@@ -93,7 +93,7 @@ E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 8. **Chaves**: nunca leia, imprima, copie nem comite valores de chave (`.env`, `chaves`, tokens).
    Pode citar o **nome** da variável.
 9. **Não edite** a branch de um PR aberto que outro trabalho está tocando, nem a spec original fora do repo.
-10. Fale com o Jarvis em **pt-BR casual, direto, frases completas**. Sem enrolação, sem elogio.
+10. Fale com o Marcos em **pt-BR casual, direto, frases completas**. Sem enrolação, sem elogio.
 11. **Trilha só entra com crédito completo** (autor + fonte + licença) e a checagem roda
     **antes** de TTS/imagem (`musica.credito_para_uso`); a biblioteca `musica/` é coberta
     por teste na CI.
@@ -140,7 +140,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Nome do canal só via `capa.SERIE_PADRAO` ("Legends in Ink") | `tests/test_regras_repo.py::test_codigo_nao_usa_nome_antigo_do_canal` na CI |
 | Post nunca sem horário explícito (nada cai na fila do Buffer) | `publicar.montar_input` levanta em `addToQueue` fora de rascunho + `tests/test_publicar.py` (c8b9f1f, #81) |
 | Duração diária é meta orientativa; história coerente e aprovada não reprova só por tempo | `Contrato.checar_duracao` usado no pipeline e no verificador; `tests/test_contrato.py` e `tests/test_fluxo_editorial.py` cobrem 55–130 s sem bloqueio temporal |
-| OCR removido por decisão explícita do Jarvis; texto e legibilidade nos pixels não são medidos | `audiovisual` registra `NOT_MEASURED`, sem exigir OCR; `verificar` confere arquivos de legenda e agenda do título no ASS; regressões de execução sem Tesseract na CI |
+| OCR removido por decisão explícita do Marcos; texto e legibilidade nos pixels não são medidos | `audiovisual` registra `NOT_MEASURED`, sem exigir OCR; `verificar` confere arquivos de legenda e agenda do título no ASS; regressões de execução sem Tesseract na CI |
 | Checagem diária olha o cérebro/fixture, nunca a fila viva | `scripts/checar_s01.py --verificacao` + fixture `tests/fixtures/s01-teste` (#78) |
 | NOT_MEASURED é aviso registrado (`obrigatoria=false`), nunca PASS silencioso | `verificar.py` grava o estado por checagem em `verificacao.json` |
 | Wrapper vivo nunca fica atrás da release: `/root/hermes-work/dramamuse-job-en.sh`, `dramamuse-job-2030-en.sh` e `dramamuse-coleta.sh` são links para `/projetos/dramaMuse-prod/scripts/`; cópia ou link para outro alvo faz o deploy recusar antes de clonar | `scripts/deploy.sh` (`DRAMAMUSE_WRAPPERS`, separador `:`) + `tests/test_deploy.py` na CI |
@@ -159,7 +159,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Episódio agendado sai do Buffer só por `dramamuse --retirar` (journal `retirado`, horário liberado, nunca depois de ir ao ar nem republicável) | `journal_publicacao.TRANSICOES`/`Journal.retired`/`delete_refused`/`_summary`/`pending` (mistura terminal pendente; só `preparado` se todos forem `preparado`) + `publicar.publicar_episodio`/`_agendar_rascunho_locked` (recusa `retirado`) + `publicar.retirar_publicacao` (`auto_agendar._trava_agenda` por fora de `artifacts.slot`, `_destination_binding` sem `verificacao.json` conferindo perfil/legacy/`post.canal`, valida org/canais por `_canais_da_conta(exigir_conectado=False)`, `consultar_post` pré-delete recusa `sent`/canal divergente e reconcilia ausência ou `incerto` da retirada, grava `tentando` antes do `deletePost`, `_recusar_retirada_depois_do_horario` bloqueia `no_ar`/sem horário/passado e falha fechado) + `auto_agendar.horarios_ocupados` + `scripts/dramamuse-job-en.sh` (`PUBLICACAO_RETIRADO`) + `tests/formal` + `tests/test_retirar.py` na CI |
 | Dois turnos por dia: `dramamuse-job-en.sh` recebe `manha` ou `noite` e fixa `avulso-AAAA-MM-DD-<turno>`; turno fora da lista sai 1; `dramamuse-job-2030-en.sh` é o alias do turno `noite` | `scripts/dramamuse-job-en.sh` + `tests/test_wrapper_2030.py` na CI |
 | Coleta diária dos virais com lock próprio; coleta já em andamento sai 0 com aviso | `scripts/dramamuse-coleta.sh` (flock `-n`) + `tests/test_wrapper_2030.py` na CI |
-| Gates do roteiro não exigem o Jarvis; fora o avulso do dia que o job gerou e verificou, publicar é manual; E11–E16 não se regera; capa com título nos primeiros 0,5 s (`capa.CAPA_INICIO_S`); a legenda/ASS não emite título | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py`/`tests/test_capa.py::test_queimar_no_frame0_cobre_os_primeiros_meio_segundo` na CI |
+| Gates do roteiro não exigem o Marcos; fora o avulso do dia que o job gerou e verificou, publicar é manual; E11–E16 não se regera; capa com título nos primeiros 0,5 s (`capa.CAPA_INICIO_S`); a legenda/ASS não emite título | `juizes`/`originalidade`/`fabrica._motivo_recusa`/`congelados.eh_congelado` (E11–E16 congelados) + `pipeline._queimar_capa_no_frame0` chama `capa.queimar_no_frame0` no render final e `subs.escrever_ass` não emite `Gancho` + `tests/test_congelados.py`/`tests/test_gancho_tela.py`/`tests/test_canal_en.py`/`tests/test_capa.py::test_queimar_no_frame0_cobre_os_primeiros_meio_segundo` na CI |
 | Frame 0 mostra o episódio: a capa queimada usa `imagem-01.png` de fundo e o selo cabe na faixa | `pipeline._capa_do_frame0` passa `imagem` a `capa.capa_do_gancho` + `tests/test_avulso_pipeline.py::test_capa_avulsa_usa_a_imagem_do_episodio_no_fundo` e `tests/test_capa.py::test_selo_de_cultura_cabe_na_faixa` |
 | Capa do post = frame 0 com título (thumbnailOffset 0 no Instagram/TikTok); selo nunca mostra id interno | `pipeline._queimar_capa_no_frame0` grava `capa.json` offset 0 + `capa.texto_do_selo` sem id avulso + `verificar._checar_capa_no_post` + `tests/test_capa.py`/`tests/test_publicar.py`/`tests/test_verificar.py` na CI |
 | Post do modelado é próprio do canal: título da chamada LLM (ou 1ª frase da cena 1), descrição da fala e hashtags do canal/entidade; descrição e hashtags do criador nunca vão ao post | `modelado.cultura_e_trocas`/`_titulo_valido`/`_hashtags`/`entidade` + `verificar._checar_post_proprio` + `tests/test_modelado_post.py`/`tests/test_verificar.py` na CI |
@@ -181,7 +181,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Hook forte no texto e na imagem: 1a frase com a coisa errada (sem aviso generico), frame 0 e 1a imagem com a ameaca; Jev julga as quatro pecas juntas | `abertura` (regra local) + pergunta `gancho` do Jev em `temas` + testes na CI |
 | Legenda do caminho Gemini usa tempos medidos pelo Whisper em lote único após os cortes finais de todas as cenas (incluindo `cortar_silencio_inicial` da cena 1), com duração mínima de 40 ms por palavra, validação ASS e cache em `$XDG_CACHE_HOME/whisper`/`~/.cache/whisper` (`--model_dir`, sem rede; `_binario_whisper` resolve `DRAMAMUSE_WHISPER` → PATH → `/usr/local/bin/whisper` → `~/.local/bin/whisper`); sem binário/modelo, com falha ou casamento < 60% cai no estimado acústico sem crash (`DRAMAMUSE_ALINHAR_WHISPER=0` desliga); `pipeline` e `relegendar.py` gravam `alinhamento.json` com origem/fração por cena e SHA-256 dos `fala-NN.wav` e legendas, e `audiovisual.medir` só marca `PASS` em `alinhamento_audio_legenda` quando o recibo confere | `alinhamento.alinhar_varias`/`alinhar_palavras`/`gravar_alinhamento`, `tts._sintetizar_gemini`/`_marcas_cena_gemini`, `subs.validar_sentencas`, `pipeline`, `audiovisual.medir`, `scripts/relegendar.py` + `tests/test_alinhamento.py` na CI |
 
-## Proibido sem ok explícito do Jarvis
+## Proibido sem ok explícito do Marcos
 
 - merge de PR (em qualquer branch base);
 - deploy (`scripts/deploy.sh`), migração para `/projetos/dramaMuse-prod`, qualquer mudança na VPS de produção;
@@ -189,9 +189,9 @@ doc) e atualize esta tabela no mesmo PR.
 - publicação (Buffer, `--publicar`, rascunho incluso) e upload ao Cloudinary;
 - chamadas pagas: MiniMax, Gemini, Muse Spark em lote, GPT-6.2-Sol do roteiro (backend Codex do ChatGPT), Jev além do teste;
 - mensagem externa (e-mail, Telegram para terceiros, post, comentário em rede social);
-- mexer no Hermes do PC do Jarvis.
+- mexer no Hermes do PC do Marcos.
 
-Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** (job das 18h00; ele gera, verifica e agenda, e publicar um episódio novo exige o sim do Jarvis).
+Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** (job das 18h00; ele gera, verifica e agenda, e publicar um episódio novo exige o sim do Marcos).
 
 ## VPS (só leitura sem ok)
 

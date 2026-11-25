@@ -306,7 +306,7 @@ def test_cli_en_gera_no_dry_run_e_sem_guard_na_geracao_real(monkeypatch):
     assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is False
 
 
-# --- horario padrao 18:00 Sao Paulo (Jarvis, 2026-10-08) ---
+# --- horario padrao 18:00 Sao Paulo (Marcos, 2026-10-08) ---
 
 @pytest.mark.parametrize("agora, esperado", [
     ("2026-10-08T13:15:00-03:00", "2026-10-08T18:00:00-03:00"),  # antes das 18h: hoje

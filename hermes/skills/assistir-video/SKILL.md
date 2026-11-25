@@ -11,7 +11,7 @@ metadata:
 # Assistir vídeo
 
 ## When to Use
-O Jarvis mandou um link de vídeo e a resposta depende do que o vídeo mostra e fala (não do título).
+O Marcos mandou um link de vídeo e a resposta depende do que o vídeo mostra e fala (não do título).
 
 ## Procedure
 1. Pasta de trabalho e metadados:

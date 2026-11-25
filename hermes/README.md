@@ -1,6 +1,6 @@
-# Bots do Jarvis no Hermes Agent
+# Bots do Marcos no Hermes Agent
 
-Versões Hermes dos bots que o Jarvis usa no Grok Bot, com a mesma persona e as mesmas regras de trabalho,
+Versões Hermes dos bots que o Marcos usa no Grok Bot, com a mesma persona e as mesmas regras de trabalho,
 ligados pela mesma continuidade (segundo-cerebro + `docs/HANDOFF.md`).
 
 | Bot | Profile | Único trabalho |
@@ -40,15 +40,15 @@ ligados pela mesma continuidade (segundo-cerebro + `docs/HANDOFF.md`).
 - Veredito e vídeo: `video_analyze` deu `400 Invalid input` (o provider `commandcode` do modelo auxiliar `google/gemini-3.8-flash` não aceita vídeo) e
   `vision_analyze` deu `429` (limite semanal do mesmo provider, o mesmo que trava a extração do supermemory). Hoje o Veredito **não vê imagem nem vídeo** na VPS:
   assiste só pela transcrição (yt-dlp) e mede áudio/quadros com ffmpeg. Para voltar a ver: apontar `auxiliary.vision` do profile `veredito` para um provider que aceite
-  vídeo (ex.: Gemini direto com chave própria) — decisão e chave do Jarvis.
+  vídeo (ex.: Gemini direto com chave própria) — decisão e chave do Marcos.
 
 ## Como chamar
 
 - VPS, terminal: `hermes -p veredito chat` (ou o alias `veredito chat`). Uma pergunta só: `hermes -p veredito chat -Q --oneshot -q "..."`.
 - Hermes Desktop conectado à VPS: aba **Bots** (cada profile aparece como Bot).
-- Telegram: cada bot precisa do **próprio** bot do BotFather (um token só pode ter um dono). Passo do Jarvis, abaixo.
+- Telegram: cada bot precisa do **próprio** bot do BotFather (um token só pode ter um dono). Passo do Marcos, abaixo.
 
-## Telegram (passo do Jarvis)
+## Telegram (passo do Marcos)
 
 Opção A, um bot de Telegram por persona (mais simples de usar):
 1. No BotFather: `/newbot` três vezes (ex.: `jarvis_veredito_bot`), guardar os tokens.
