@@ -37,7 +37,7 @@ Qualquer mudança no repo `marcoscoelhov/dramaMuse`: feature, correção, docs. 
 5. Rode de novo `.venv/bin/pytest -q` e, se a mudança afeta mídia, `.venv/bin/dramamuse --verificar out/<slug>` num episódio de teste (skill `verificar-episodio`).
 6. Atualize `FEATURE_MAP.md`/`README.md`/`DEPLOY.md` se o comportamento visível mudou.
 7. Commit em português, curto, no imperativo: `feat(verificar): ...`, `fix(publicar): ...`, `docs: ...`.
-8. Push e PR **para `staging`** (sem promover a `main` sem ok do Jarvis):
+8. Push e PR **para `staging`** (sem promover a `main` sem ok do Marcos):
    ```sh
    git push -u origin HEAD
    gh pr create --base staging --title "<tipo>(<área>): <resumo>" --body-file /tmp/pr-body.md
@@ -48,7 +48,7 @@ Qualquer mudança no repo `marcoscoelhov/dramaMuse`: feature, correção, docs. 
 
 ## Pitfalls
 - Force-push ou rebase de branch já publicada: proibido. Correção é commit novo.
-- `gh pr merge`: proibido sem ok explícito do Jarvis.
+- `gh pr merge`: proibido sem ok explícito do Marcos.
 - `.env`/`chaves` nunca entram no git nem na conversa; cite só o nome da variável.
 - Pytest leva ~70s (os testes do verificar geram vídeo com ffmpeg). Não corte a saída; reporte o resumo final.
 

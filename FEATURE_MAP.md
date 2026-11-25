@@ -90,7 +90,7 @@ partir do E17; qualquer id com classe `no_ar` ou `agendado` também é recusado.
 
 A seção `## Roteiro dos gates` é lida por `fabrica.roteiro_dos_gates` e **ignorada**
 por `temporada.roteiro_aprovado` (o título não começa com "roteiro en"): roteiro
-aprovado pelos gates não é aprovação do Jarvis. Publicação continua no caminho de
+aprovado pelos gates não é aprovação do Marcos. Publicação continua no caminho de
 sempre (`publicar.py`, `--publicar`, `verificacao.json`).
 
 Cada episódio tem falas autoradas em `fabrica_roteiros.py` (nada de molde com o nome
@@ -240,7 +240,7 @@ verifica; desde a OIT-64 também **agenda** o episódio aprovado: depois do
 `publicar_episodio(pasta, agendar=<ISO>)` para o próximo horário livre da agenda
 (padrão 08:30/21:00 BRT, um episódio por horário). Qualquer outra publicação
 (outro episódio, rascunho, `--publicar` à mão) continua sendo passo separado com
-o "pode ir para o ar" do Jarvis.
+o "pode ir para o ar" do Marcos.
 
 `scripts/job_diario.sh` não é esse slot e não roda mais: ele sai no início com
 `exit 1` e "forma legada removida", apontando para

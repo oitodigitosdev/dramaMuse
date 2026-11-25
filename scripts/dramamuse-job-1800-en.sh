@@ -2,7 +2,7 @@
 # Job das 18:00 BRT — PROPOSTA NO REPO, NAO INSTALADO.
 #
 # NAO e cron: nenhum agendador e tocado por este arquivo, e ele nao deve ser
-# instalado sem autorizacao separada do Jarvis. Nao publica (sem Cloudinary,
+# instalado sem autorizacao separada do Marcos. Nao publica (sem Cloudinary,
 # sem Buffer), nao chama MiniMax, Gemini nem LLM de roteiro, e nao escreve em
 # /projetos nem em /root/dramaMuse.
 #

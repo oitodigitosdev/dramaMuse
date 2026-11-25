@@ -1,6 +1,6 @@
 # Cron de producao do dramaMuse (America/Sao_Paulo, UTC-3).
 # Documentacao versionada: este arquivo nao instala nada; alterar o crontab
-# exige ok explicito do Jarvis.
+# exige ok explicito do Marcos.
 #
 # 04:40 BRT  coleta diaria dos virais
 # 05:30 BRT  turno manha (agenda 08:30 BRT)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Instala ou atualiza os bots do Jarvis (dr eggbot, Veredito, Product Idea Stress Test) no Hermes
+# Instala ou atualiza os bots do Marcos (dr eggbot, Veredito, Product Idea Stress Test) no Hermes
 # desta máquina, de forma aditiva: cria o profile se faltar (clone do default, sem tokens de
 # mensageria), grava o SOUL.md versionado, instala as skills e liga o cwd ao clone do dramaMuse.
 # Não apaga nada, não reinicia o gateway, não mexe no profile default.

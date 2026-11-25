@@ -3,7 +3,7 @@
 Recusa da temporada, contrato do roteiro, `--verificar` reprovado e retentativa
 transitoria esgotada viram `alertas/{iso}-{tipo}.json` no diretorio indicado.
 Nada aqui abre socket, chama Buffer/Cloudinary ou publica: o alerta e para o
-Jarvis ver depois, e a mensagem passa por `utils.redigir` antes de ir ao disco.
+Marcos ver depois, e a mensagem passa por `utils.redigir` antes de ir ao disco.
 """
 from __future__ import annotations
 

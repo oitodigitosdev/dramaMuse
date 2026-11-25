@@ -466,7 +466,7 @@ def test_checar_s01_cli_literal_sem_geracao(tmp_path, status, positivo):
 # Frase real de s01e13.md em 2026-10-08 (agendado no Buffer para as 18:00 BRT).
 _STATUS_E13_AGENDADO = (
     'agendado. Gerado e verificado em 2026-10-06 20:41 BRT (job 20:30); '
-    '"pode ir para o ar" do Jarvis em 2026-10-08 12:55 BRT; agendado no Buffer '
+    '"pode ir para o ar" do Marcos em 2026-10-08 12:55 BRT; agendado no Buffer '
     'para 2026-10-08 18:00 BRT nas 3 redes (ver Agendamento).'
 )
 

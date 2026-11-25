@@ -1,7 +1,7 @@
 """Alerta de falha dura da fabrica de roteiro: JSON local por padrao; Slack so por env.
 
 `registrar` SEMPRE grava `{diretorio}/alertas/slack-{id}.json` com a mencao
-literal `<@Jarvis>`, `enviado: false` em dry-run e a mensagem passada por
+literal `<@Marcos>`, `enviado: false` em dry-run e a mensagem passada por
 `utils.redigir`. Em dry-run o modulo nao importa urllib, requests nem socket: o
 teste monkeypatcha `socket.socket` e prova que nao foi chamado.
 
@@ -10,7 +10,7 @@ teste monkeypatcha `socket.socket` e prova que nao foi chamado.
 `DRAMAMUSE_SLACK_WEBHOOK` existe. O default e `permitir_envio=False`, para uma
 falha de gate nunca disparar mensagem externa por acidente. A URL do webhook nao
 mora no codigo e o id real do Slack nao foi confirmado (a mencao e o literal
-`<@Jarvis>`).
+`<@Marcos>`).
 """
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from datetime import datetime, timezone
 
 from .utils import redigir
 
-MENCAO = "@Jarvis"
-MENCAO_STR = "<@Jarvis>"
+MENCAO = "@Marcos"
+MENCAO_STR = "<@Marcos>"
 VARIAVEL_WEBHOOK = "DRAMAMUSE_SLACK_WEBHOOK"
 
 

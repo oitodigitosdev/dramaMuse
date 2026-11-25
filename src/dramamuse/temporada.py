@@ -96,7 +96,7 @@ _NO_AR_AFIRMATIVO = re.compile(
 )
 
 
-# Agendado no Buffer (pode ir do Jarvis dado, post criado): terminal como no ar,
+# Agendado no Buffer (pode ir do Marcos dado, post criado): terminal como no ar,
 # com detalhes livres depois do delimitador ou de para/no/na/em/desde.
 _AGENDADO_AFIRMATIVO = re.compile(
     r"^(?:agendado|ja agendado|esta agendado|ja esta agendado)"
@@ -614,7 +614,7 @@ def gravar_recibo(pasta: str, recibo: dict) -> str:
 
 @dataclass(frozen=True)
 class RoteiroAprovado:
-    """Narracao EN que o Jarvis aprovou no arquivo do episodio. O job usa como esta."""
+    """Narracao EN que o Marcos aprovou no arquivo do episodio. O job usa como esta."""
     falas: tuple[str, ...]
     narracao: str
     titulo_post: str | None
