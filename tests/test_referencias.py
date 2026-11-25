@@ -417,6 +417,34 @@ def test_oserror_apos_captions_soma_custo_e_respeita_teto(tmp_path, monkeypatch)
     assert len(captions) == 1
 
 
+def test_mesmo_aweme_id_descartado_e_avaliado_uma_vez_por_execucao(tmp_path):
+    chamadas: list = []
+    storyboards = 0
+    bruto = {"tomadas": [_tomada(0, 10), _tomada(10, 20), _tomada(20, 30)],
+             "estilo": "xilogravura", "narrador_em_camera": True}
+    base_exec = _executor_falso(chamadas, busca=_busca_uma(), storyboard=bruto)
+
+    def storyboard_contado(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg,
+        baixar=base_exec.baixar,
+        storyboard=storyboard_contado,
+        duracao=base_exec.duracao,
+    )
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["um", "dois"], executor=executor)
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["narrador"] == 1
+    assert resumo["descartados"]["duplicado"] == 1
+    assert storyboards == 1
+    captions = [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert len(captions) == 1
+
+
 def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
     base = tmp_path / "referencias"
     for nome in ("novo", "velho"):

@@ -680,6 +680,7 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
     descartados: dict[str, int] = {}
     avisos: list[str] = []
     ids_novos: list[str] = []
+    vistos: set[str] = set()
     custo = 0.0
     buscas = 0
     candidatos_total = 0
@@ -715,7 +716,12 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
             if motivo:
                 descartar(motivo)
                 continue
-            pasta = os.path.join(base, str(candidato["id"]))
+            aweme_id = str(candidato["id"])
+            if aweme_id in vistos:
+                descartar("duplicado")
+                continue
+            vistos.add(aweme_id)
+            pasta = os.path.join(base, aweme_id)
             try:
                 if os.path.isdir(pasta):
                     shutil.rmtree(pasta)
