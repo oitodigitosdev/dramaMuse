@@ -7,7 +7,7 @@ definido; senao o diretorio atual.
 
 A coleta e idempotente: pasta completa e pulada, pasta incompleta e refeita. O
 custo somado do treg (linhas `charged $X` do stderr) interrompe a busca quando
-passa de `teto_usd`; o Gemini do storyboard fica fora dessa soma. Nao publica nada.
+atinge `teto_usd`; o Gemini do storyboard fica fora dessa soma. Nao publica nada.
 
 As funcoes puras (parse da busca, parse do VTT, normalizacao do storyboard,
 filtros e idioma) ficam separadas das chamadas externas, que chegam por um
@@ -619,9 +619,10 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
     if not candidato.get("video_url"):
         return None, "download", custo, avisos
 
-    staging = tempfile.mkdtemp(prefix=f".{aweme_id}.", dir=base)
+    staging: str | None = None
     promovido = False
     try:
+        staging = tempfile.mkdtemp(prefix=f".{aweme_id}.", dir=base)
         video = os.path.join(staging, "video.mp4")
         try:
             executor.baixar(candidato["video_url"], video)
@@ -653,9 +654,16 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         os.replace(staging, destino)
         promovido = True
         return aweme_id, None, custo, avisos
+    except OSError as exc:
+        avisos.append(f"referencia {aweme_id} falhou ({type(exc).__name__})")
+        return None, "erro", custo, avisos
     finally:
-        if not promovido:
+        if staging is not None and not promovido:
             shutil.rmtree(staging, ignore_errors=True)
+
+
+def _teto_atingido(custo: float, teto_usd: float) -> bool:
+    return custo >= teto_usd or math.isclose(custo, teto_usd, rel_tol=0.0, abs_tol=1e-9)
 
 
 def coletar(raiz: str | None = None, termos: list[str] | None = None,
@@ -681,7 +689,7 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
         descartados[motivo] = descartados.get(motivo, 0) + 1
 
     for termo in lista_termos:
-        if len(ids_novos) >= limite or custo > teto_usd:
+        if len(ids_novos) >= limite or _teto_atingido(custo, teto_usd):
             break
         buscas += 1
         try:
@@ -701,7 +709,7 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
             continue
         candidatos_total += len(candidatos)
         for candidato in candidatos:
-            if len(ids_novos) >= limite or custo > teto_usd:
+            if len(ids_novos) >= limite or _teto_atingido(custo, teto_usd):
                 break
             motivo = motivo_descarte(candidato, base, min_views=min_views)
             if motivo:

@@ -377,6 +377,46 @@ def test_teto_de_custo_interrompe_a_busca(tmp_path):
     assert chamadas == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]
 
 
+def test_teto_zero_e_teto_exato_nao_iniciam_chamada_paga(tmp_path):
+    chamadas_zero: list = []
+    resumo_zero = referencias.coletar(
+        raiz=str(tmp_path), termos=["um"], teto_usd=0.0,
+        executor=_executor_falso(chamadas_zero, busca=_busca_uma()))
+    assert resumo_zero["buscas"] == 0
+    assert resumo_zero["custo_usd"] == 0.0
+    assert chamadas_zero == []
+
+    chamadas_exato: list = []
+    executor_exato = _executor_falso(
+        chamadas_exato, busca=_busca_uma(),
+        stderr_busca="treg: charged $0.10 · busca",
+        stderr_captions="treg: charged $0.10 · captions")
+    resumo_exato = referencias.coletar(
+        raiz=str(tmp_path), termos=["um", "dois"], teto_usd=0.10,
+        executor=executor_exato)
+    assert resumo_exato["buscas"] == 1
+    assert resumo_exato["custo_usd"] == pytest.approx(0.10)
+    assert chamadas_exato == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]
+
+
+def test_oserror_apos_captions_soma_custo_e_respeita_teto(tmp_path, monkeypatch):
+    chamadas: list = []
+    executor = _executor_falso(
+        chamadas,
+        stderr_busca="treg: charged $0.05 · busca",
+        stderr_captions="treg: charged $0.15 · captions")
+    monkeypatch.setattr(referencias, "DURACAO_MAX_S", 240.0)
+    monkeypatch.setattr(
+        referencias.tempfile, "mkdtemp",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disco cheio")))
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["um"], teto_usd=0.20, executor=executor)
+    assert resumo["descartados"]["erro"] == 1
+    assert resumo["custo_usd"] == pytest.approx(0.20)
+    captions = [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert len(captions) == 1
+
+
 def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
     base = tmp_path / "referencias"
     for nome in ("novo", "velho"):
