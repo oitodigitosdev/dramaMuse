@@ -20,7 +20,8 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
-from . import artifacts, estilo_xilogravura, llm, referencias
+from . import artifacts, estilo_xilogravura, llm, recuperacao, referencias
+from .utils import slugify
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
 RECUSA_JSON = "recusa.json"
@@ -517,26 +518,80 @@ def _views(ref: dict) -> int:
     return int(valor)
 
 
-def _ids_usados(out_dir: str, exceto: str | None = None) -> dict[str, str]:
-    """{episodio: id da referencia} de cada `out_dir/*/roteiro.json` modelado."""
-    usados: dict[str, str] = {}
+_STAGING_EPISODIO = re.compile(r"^\.(.+)\.staging-.+$")
+
+
+def _slug_tema(tema: str | None) -> str | None:
+    return slugify(tema) if tema else None
+
+
+def _dono_da_pasta(nome: str) -> str | None:
+    if not nome.startswith("."):
+        return nome
+    achado = _STAGING_EPISODIO.match(nome)
+    return achado.group(1) if achado else None
+
+
+def _eh_dry_run(roteiro: object) -> bool:
+    if not isinstance(roteiro, dict):
+        return False
+    jev = roteiro.get("jev")
+    vinculo = jev.get("vinculo") if isinstance(jev, dict) else None
+    return isinstance(vinculo, dict) and vinculo.get("origem") == "dry-run"
+
+
+def _roteiros_por_episodio(out_dir: str,
+                           exceto: str | None = None) -> list[tuple[str, float, dict]]:
+    """Roteiros reais (nao dry-run) de `out_dir`, incluindo stagings de episodio."""
+    slug_exceto = _slug_tema(exceto)
     try:
         nomes = os.listdir(out_dir)
     except OSError:
-        return usados
+        return []
+    por_dono: dict[str, list[tuple[bool, float, str, dict]]] = {}
     for nome in nomes:
-        if nome.startswith(".") or nome == exceto:
+        dono = _dono_da_pasta(nome)
+        if not dono or dono == slug_exceto:
             continue
-        caminho = os.path.join(out_dir, nome, "roteiro.json")
+        pasta = os.path.join(out_dir, nome)
+        caminho = os.path.join(pasta, "roteiro.json")
         if not os.path.isfile(caminho):
             continue
         try:
+            mtime = os.path.getmtime(caminho)
             dados = _ler_json(caminho)
         except (OSError, ValueError):
             continue
-        referencia = dados.get("referencia") if isinstance(dados, dict) else None
+        if not isinstance(dados, dict) or _eh_dry_run(dados):
+            continue
+        por_dono.setdefault(dono, []).append((nome.startswith("."), mtime, pasta, dados))
+    resultado: list[tuple[str, float, dict]] = []
+    for dono, entradas in por_dono.items():
+        if len(entradas) == 1:
+            _, mtime, _, dados = entradas[0]
+            resultado.append((dono, mtime, dados))
+            continue
+        retomada = recuperacao.pasta_retomada(out_dir, dono)
+        retomada_abs = os.path.abspath(retomada) if retomada else None
+
+        def prioridade(item: tuple[bool, float, str, dict]) -> tuple[bool, bool, float, bool]:
+            eh_staging, mtime, pasta, _ = item
+            pronto = (not eh_staging) and os.path.isfile(os.path.join(pasta, "short.mp4"))
+            da_retomada = retomada_abs is not None and os.path.abspath(pasta) == retomada_abs
+            return (pronto, da_retomada, mtime, not eh_staging)
+
+        _, mtime, _, dados = max(entradas, key=prioridade)
+        resultado.append((dono, mtime, dados))
+    return resultado
+
+
+def _ids_usados(out_dir: str, exceto: str | None = None) -> dict[str, str]:
+    """{episodio: id da referencia} de cada episodio real (destino ou staging)."""
+    usados: dict[str, str] = {}
+    for dono, _, dados in _roteiros_por_episodio(out_dir, exceto=exceto):
+        referencia = dados.get("referencia")
         if isinstance(referencia, dict):
-            usados[nome] = str(referencia.get("id") or "")
+            usados[dono] = str(referencia.get("id") or "")
     return usados
 
 
@@ -562,9 +617,10 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     para tras; sem alternativa, escolhe a melhor e avisa. O episodio `tema`
     ja gravado mantem a sua: a retomada nao troca de viral.
     """
-    if tema and preferida is None:
-        preferida = _ids_usados(out_dir).get(tema) or None
-    usados = set(_ids_usados(out_dir, exceto=tema).values())
+    slug_tema = _slug_tema(tema)
+    if slug_tema and preferida is None:
+        preferida = _ids_usados(out_dir).get(slug_tema) or None
+    usados = set(_ids_usados(out_dir, exceto=slug_tema).values())
     candidatas: list[dict] = []
     for ref in referencias.listar(raiz):
         identificador = str(ref.get("id") or "")
@@ -591,7 +647,7 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     candidatas.sort(key=_views, reverse=True)
     if not candidatas:
         return None
-    recentes = entidades_recentes(out_dir, exceto=tema)
+    recentes = entidades_recentes(out_dir, exceto=slug_tema)
     repetidas: list[tuple[dict, str]] = []
     for ref in candidatas:
         achada = _entidade_da_referencia(ref) if recentes else None
@@ -911,32 +967,16 @@ def entidades_recentes(out_dir: str, exceto: str | None = None,
                        limite: int = JANELA_LENDA) -> set[str]:
     """Lendas dos episodios mais recentes: o turno nao repete a anterior.
 
-    Olha o titulo e as falas de cada `out_dir/*/roteiro.json`, de qualquer
-    modo, ordenados pelo mtime do roteiro.
+    Olha o titulo e as falas de cada episodio real (destino ou staging),
+    de qualquer modo, ordenados pelo mtime do roteiro.
     """
-    roteiros: list[tuple[float, str]] = []
-    try:
-        nomes = os.listdir(out_dir)
-    except OSError:
-        return set()
-    for nome in nomes:
-        if nome.startswith(".") or nome == exceto:
-            continue
-        caminho = os.path.join(out_dir, nome, "roteiro.json")
-        if not os.path.isfile(caminho):
-            continue
-        try:
-            roteiros.append((os.path.getmtime(caminho), caminho))
-        except OSError:
-            continue
+    roteiros = sorted(
+        ((mtime, roteiro) for _, mtime, roteiro in _roteiros_por_episodio(out_dir, exceto=exceto)),
+        key=lambda item: item[0],
+        reverse=True,
+    )
     encontradas: set[str] = set()
-    for _, caminho in sorted(roteiros, reverse=True)[:limite]:
-        try:
-            roteiro = _ler_json(caminho)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(roteiro, dict):
-            continue
+    for _, roteiro in roteiros[:limite]:
         cenas = roteiro.get("cenas")
         falas = ([str(cena.get("fala") or "") for cena in cenas
                   if isinstance(cena, dict)] if isinstance(cenas, list) else [])

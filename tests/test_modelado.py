@@ -244,6 +244,56 @@ def test_escolher_referencia_trata_recusa_ilegivel_como_recusa(tmp_path):
     assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "seguinte"
 
 
+def test_escolher_referencia_considera_staging_orfao_como_usado_e_retoma_dono(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-1", views=900)
+    _criar_referencia(raiz, "viral-2", views=100)
+    out = tmp_path / "out"
+    staging = out / ".avulso-2026-09-25-manha.staging-abc123"
+    staging.mkdir(parents=True)
+    (staging / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "viral-1"}}), encoding="utf-8")
+
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="avulso-2026-09-25-noite")["id"]
+            == "viral-2")
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="avulso-2026-09-25-manha")["id"]
+            == "viral-1")
+
+
+def test_escolher_referencia_e_entidades_recentes_usam_slug_do_tema(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "the-night-whistle", "The Night Whistle",
+                    ["El Silbón whistled in the dark."], referencia="silbon", mtime=1000)
+
+    assert modelado.entidades_recentes(str(out), exceto="The Night Whistle") == set()
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="The Night Whistle")["id"]
+            == "silbon")
+
+
+def test_episodio_dry_run_nao_consome_referencia(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "popular", views=900)
+    _criar_referencia(raiz, "outra", views=100)
+    out = tmp_path / "out"
+    pasta = out / "ep-dry"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({
+            "referencia": {"id": "popular"},
+            "jev": {"vinculo": {"origem": "dry-run"}},
+        }),
+        encoding="utf-8",
+    )
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "popular"
+
+
 # --- montagem do roteiro -----------------------------------------------------
 
 def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
