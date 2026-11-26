@@ -93,8 +93,10 @@ def test_filtros_descartam_por_duracao_views_e_pasta_completa(tmp_path):
         {"id": "333", "duracao_s": 100.0, "views": 99_999}, str(base)) == "views"
     completa = base / "444"
     completa.mkdir(parents=True)
-    for nome in referencias.ARQUIVOS_COMPLETOS:
-        (completa / nome).write_text("{}", encoding="utf-8")
+    (completa / "meta.json").write_text("{}", encoding="utf-8")
+    (completa / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (completa / "frases.json").write_text("[]", encoding="utf-8")
+    (completa / "storyboard.json").write_text("{}", encoding="utf-8")
     assert referencias.motivo_descarte(
         {"id": "444", "duracao_s": 100.0, "views": 500_000}, str(base)) == "ja_coletado"
     assert referencias.motivo_descarte(
@@ -392,6 +394,32 @@ def test_coleta_refaz_pasta_incompleta(tmp_path):
                                  executor=_executor_falso([], busca=_busca_uma()))
     assert resumo["novas"] == 1
     assert referencias.pasta_completa(str(pasta))
+
+
+@pytest.mark.parametrize("arquivo_corrompido", [
+    "meta.json", "frases.json", "storyboard.json",
+])
+def test_pasta_corrompida_nao_e_listada_nem_ja_coletada_e_e_refeita(
+        tmp_path, arquivo_corrompido):
+    pasta = tmp_path / "referencias" / "7708465641283456269"
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text('{"id": "7708465641283456269"}', encoding="utf-8")
+    (pasta / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (pasta / "frases.json").write_text("[]", encoding="utf-8")
+    (pasta / "storyboard.json").write_text("{}", encoding="utf-8")
+    (pasta / arquivo_corrompido).write_text("{corrompido", encoding="utf-8")
+
+    assert not referencias.pasta_completa(str(pasta))
+    assert referencias.listar(str(tmp_path)) == []
+    assert referencias.motivo_descarte(
+        {"id": "7708465641283456269", "duracao_s": 72.5, "views": 500_000},
+        str(tmp_path / "referencias")) is None
+
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 1
+    assert referencias.pasta_completa(str(pasta))
+    assert len(referencias.listar(str(tmp_path))) == 1
 
 
 def test_coleta_sem_raiz_usa_dramamuse_dados(monkeypatch, tmp_path):

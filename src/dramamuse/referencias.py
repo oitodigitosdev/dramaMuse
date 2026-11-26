@@ -111,8 +111,33 @@ def pasta_referencias(raiz: str | None = None) -> str:
     return os.path.join(raiz if raiz is not None else raiz_padrao(), "referencias")
 
 
+def _ler_meta_se_completa(pasta: str) -> dict | None:
+    """Devolve o dict de `meta.json` se os 4 arquivos existem e sao legiveis."""
+    if not all(os.path.isfile(os.path.join(pasta, nome)) for nome in ARQUIVOS_COMPLETOS):
+        return None
+    try:
+        with open(os.path.join(pasta, "meta.json"), encoding="utf-8") as arquivo:
+            meta = json.load(arquivo)
+        if not isinstance(meta, dict):
+            return None
+        with open(os.path.join(pasta, "transcricao.vtt"), encoding="utf-8") as arquivo:
+            if not arquivo.read().strip():
+                return None
+        with open(os.path.join(pasta, "frases.json"), encoding="utf-8") as arquivo:
+            frases = json.load(arquivo)
+        if not isinstance(frases, list):
+            return None
+        with open(os.path.join(pasta, "storyboard.json"), encoding="utf-8") as arquivo:
+            storyboard = json.load(arquivo)
+        if not isinstance(storyboard, (dict, list)):
+            return None
+    except (OSError, ValueError):
+        return None
+    return meta
+
+
 def pasta_completa(pasta: str) -> bool:
-    return all(os.path.isfile(os.path.join(pasta, nome)) for nome in ARQUIVOS_COMPLETOS)
+    return _ler_meta_se_completa(pasta) is not None
 
 
 def listar(raiz: str | None = None) -> list[dict]:
@@ -123,14 +148,10 @@ def listar(raiz: str | None = None) -> list[dict]:
     referencias: list[dict] = []
     for nome in sorted(os.listdir(base)):
         pasta = os.path.join(base, nome)
-        if not os.path.isdir(pasta) or not pasta_completa(pasta):
+        if not os.path.isdir(pasta):
             continue
-        try:
-            with open(os.path.join(pasta, "meta.json"), encoding="utf-8") as arquivo:
-                meta = json.load(arquivo)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(meta, dict):
+        meta = _ler_meta_se_completa(pasta)
+        if meta is None:
             continue
         entrada = dict(meta)
         video = os.path.join(pasta, "video.mp4")
