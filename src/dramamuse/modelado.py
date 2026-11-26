@@ -808,22 +808,80 @@ def trocas_de_nome(texto: str, dry_run: bool = False,
     return cultura_e_trocas(texto, dry_run, referencia_id, evidencia)["trocas"]
 
 
-def aplicar_trocas(texto: str, trocas: list[dict]) -> str:
-    """Troca por palavra inteira, preservando o tratamento ao redor do nome."""
+def _compilar_trocas(trocas: list[dict]) -> tuple[dict[str, str], re.Pattern[str] | None]:
     mapa: dict[str, str] = {}
     for troca in trocas or []:
         if not isinstance(troca, dict):
             continue
-        de = " ".join(str(troca.get("de") or "").split())
-        para = " ".join(str(troca.get("para") or "").split())
+        de = _normalizar_espacos(str(troca.get("de") or ""))
+        para = _normalizar_espacos(str(troca.get("para") or ""))
         if de and para and de != para:
             mapa[de] = para
     if not mapa:
-        return texto
+        return {}, None
     chaves = sorted(mapa, key=len, reverse=True)
     padrao = re.compile(
         r"(?<!\w)(?:" + "|".join(re.escape(chave) for chave in chaves) + r")(?!\w)")
+    return mapa, padrao
+
+
+def aplicar_trocas(texto: str, trocas: list[dict]) -> str:
+    """Troca por palavra inteira, preservando o tratamento ao redor do nome."""
+    mapa, padrao = _compilar_trocas(trocas)
+    if padrao is None:
+        return texto
     return padrao.sub(lambda achado: mapa[achado.group(0)], texto)
+
+
+def _aplicar_trocas_grupos(textos: list[str], trocas: list[dict]) -> list[str]:
+    """Aplica trocas no texto inteiro dos grupos, mantendo a divisao em cenas.
+
+    Usa o mesmo padrao de `aplicar_trocas` sobre a juncao dos grupos: um nome
+    multipalavra partido entre dois cues ou entre duas cenas e trocado de forma
+    identica ao que `conferir_literal` verifica.
+    """
+    normalizados = [_normalizar_espacos(texto) for texto in textos]
+    mapa, padrao = _compilar_trocas(trocas)
+    if padrao is None or not normalizados:
+        return normalizados
+    completo = " ".join(normalizados)
+    limites: list[tuple[int, int]] = []
+    pos = 0
+    for texto in normalizados:
+        limites.append((pos, pos + len(texto)))
+        pos += len(texto) + 1
+    partes: list[list[str]] = [[] for _ in normalizados]
+    cursores = [inicio for inicio, _ in limites]
+    for achado in padrao.finditer(completo):
+        inicio_m, fim_m = achado.start(), achado.end()
+        para = mapa[achado.group(0)]
+        g_ini = next(i for i, (_, fim_g) in enumerate(limites) if inicio_m < fim_g)
+        g_fim = next(i for i, (_, fim_g) in enumerate(limites) if fim_m <= fim_g)
+        if g_ini == g_fim:
+            partes[g_ini].append(completo[cursores[g_ini]:inicio_m])
+            partes[g_ini].append(para)
+            cursores[g_ini] = fim_m
+            continue
+        destino_vazio = (
+            fim_m == limites[g_fim][1]
+            and cursores[g_fim] == limites[g_fim][0]
+            and not partes[g_fim]
+            and (inicio_m > limites[g_ini][0] or bool(partes[g_ini]))
+        )
+        partes[g_ini].append(completo[cursores[g_ini]:inicio_m])
+        if not destino_vazio:
+            partes[g_ini].append(para)
+        cursores[g_ini] = limites[g_ini][1]
+        for g_meio in range(g_ini + 1, g_fim):
+            cursores[g_meio] = limites[g_meio][1]
+        if destino_vazio:
+            partes[g_fim].append(para)
+        cursores[g_fim] = fim_m
+    resultado: list[str] = []
+    for i, (_, fim_g) in enumerate(limites):
+        partes[i].append(completo[cursores[i]:fim_g])
+        resultado.append(_normalizar_espacos("".join(partes[i])))
+    return resultado
 
 
 def _caixa_do_nome(nome: str) -> str:
@@ -2079,13 +2137,16 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     tomadas = sorted(storyboard["tomadas"], key=lambda tomada: tomada["inicio_s"])
     grupos = _grupos_de_frases(frases)
     trocas = trocas_efetivas(trocas, " ".join(frase["texto"] for frase in frases))
+    falas_grupos = _aplicar_trocas_grupos(
+        [" ".join(frase["texto"] for frase in grupo) for grupo in grupos],
+        trocas,
+    )
     cenas: list[dict] = []
-    for indice, grupo in enumerate(grupos):
-        fala = " ".join(aplicar_trocas(frase["texto"], trocas) for frase in grupo)
+    for indice, (grupo, fala) in enumerate(zip(grupos, falas_grupos, strict=True)):
         inicio = grupo[0]["inicio_s"]
-        fim = grupo[-1]["fim_s"]
+        fim = max(frase["fim_s"] for frase in grupo)
         cenas.append({
-            "fala": _normalizar_espacos(fala),
+            "fala": fala,
             "estilo_voz": (ESTILO_VOZ_FINAL if indice == len(grupos) - 1 else ESTILO_VOZ),
             "imagens": _imagens_da_cena(tomadas, inicio, fim, cultura, trocas),
         })
@@ -2136,11 +2197,66 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     return roteiro
 
 
+def _forma_nome_curto(valor: str) -> bool:
+    """Nome curto plausivel: 1-3 palavras, sem digito, pontuacao de frase nem tratamento."""
+    limpo = _normalizar_espacos(valor)
+    if not limpo or len(limpo) > MAX_CARACTERES_NOME:
+        return False
+    palavras = limpo.split()
+    if not (1 <= len(palavras) <= MAX_PALAVRAS_NOME):
+        return False
+    if not re.search(r"[A-Za-z]", _sem_acento(limpo)):
+        return False
+    if any(caractere.isdigit() for caractere in limpo):
+        return False
+    if not all(PALAVRA_DO_NOME.fullmatch(palavra) for palavra in palavras):
+        return False
+    if not any(palavra[:1].isupper() for palavra in palavras):
+        return False
+    tokens = _tokens_nome(limpo)
+    if not tokens or any(token in TRATAMENTOS for token in tokens):
+        return False
+    if len(palavras) == 1 and tokens[0] in _PALAVRAS_COMUNS_VARIANTE:
+        return False
+    return True
+
+
+def _troca_plausivel(troca: object, texto_original: str, evidencia: str) -> bool:
+    if not isinstance(troca, dict):
+        return False
+    de = _normalizar_espacos(str(troca.get("de") or ""))
+    para = _normalizar_espacos(str(troca.get("para") or ""))
+    if not de or not para or de == para:
+        return False
+    if not (_forma_nome_curto(de) and _forma_nome_curto(para)):
+        return False
+    if _pessoa_plausivel(de, texto_original):
+        return True
+    if _nome_no_texto(de, texto_original) and (
+        _nome_no_texto(para, evidencia)
+        or _eh_correcao_de_grafia(de, para)
+    ):
+        return True
+    return False
+
+
 def conferir_literal(ref: dict, roteiro: dict) -> None:
     """A fala do roteiro e a historia do viral com as trocas aplicadas, nada mais."""
-    esperado = _normalizar_espacos(aplicar_trocas(
-        " ".join(frase["texto"] for frase in frases_da_historia(ref)),
-        roteiro.get("trocas_de_nome") or []))
+    texto_original = _normalizar_espacos(
+        " ".join(frase["texto"] for frase in frases_da_historia(ref)))
+    trocas = roteiro.get("trocas_de_nome") or []
+    if not isinstance(trocas, list):
+        raise ValueError("roteiro modelado com trocas_de_nome invalido")
+    if trocas:
+        try:
+            evidencia = evidencia_da_referencia(ref)
+        except (OSError, ValueError, TypeError):
+            evidencia = str(ref.get("descricao") or "")
+        for troca in trocas:
+            if not _troca_plausivel(troca, texto_original, evidencia):
+                raise ValueError(
+                    f"roteiro modelado declara troca de nome invalida: {troca!r}")
+    esperado = _normalizar_espacos(aplicar_trocas(texto_original, trocas))
     recebido = _normalizar_espacos(" ".join(
         str(cena.get("fala") or "") for cena in roteiro.get("cenas") or []
         if isinstance(cena, dict)))
