@@ -222,6 +222,15 @@ def test_storyboard_normaliza_objeto_em_portugues():
     assert [tomada["texto_tela"] for tomada in storyboard["tomadas"]] == ["", "", ""]
 
 
+def test_storyboard_aceita_narrador_em_camera_como_inteiro_um():
+    bruto_um = {"tomadas": [_tomada(0, 4), _tomada(4, 8), _tomada(8, 12)],
+                "narrador_em_camera": 1}
+    bruto_zero = {"tomadas": [_tomada(0, 4), _tomada(4, 8), _tomada(8, 12)],
+                  "narrador_em_camera": 0}
+    assert referencias.normalizar_storyboard(bruto_um, 12.0)["narrador_em_camera"] is True
+    assert referencias.normalizar_storyboard(bruto_zero, 12.0)["narrador_em_camera"] is False
+
+
 def test_storyboard_aceita_o_limite_de_duracao_com_margem():
     storyboard = referencias.normalizar_storyboard(
         {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 10.5)]}, 10.0)
@@ -306,6 +315,16 @@ def test_pedir_storyboard_envia_o_video_inline_e_le_o_json(monkeypatch, tmp_path
     assert "hello" in partes[1]["text"]
     assert chamada["corpo"]["generationConfig"] == {
         "responseMimeType": "application/json", "temperature": 0.2}
+
+
+def test_storyboard_da_resposta_ignora_partes_thought():
+    esperado = {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 3)],
+                "estilo": "xilogravura", "narrador_em_camera": False}
+    corpo = {"candidates": [{"content": {"parts": [
+        {"thought": True, "text": "Vou analisar cada corte antes de responder."},
+        {"text": json.dumps(esperado)},
+    ]}}]}
+    assert referencias._storyboard_da_resposta(corpo) == esperado
 
 
 # --- coleta ponta a ponta -----------------------------------------------------

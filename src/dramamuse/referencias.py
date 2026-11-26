@@ -350,6 +350,8 @@ def _primeiro(dados: dict, chaves: tuple[str, ...]):
 def _booleano(valor) -> bool:
     if isinstance(valor, bool):
         return valor
+    if isinstance(valor, (int, float)):
+        return valor == 1
     if isinstance(valor, str):
         return valor.strip().lower() in {"true", "sim", "yes", "1"}
     return False
@@ -540,7 +542,10 @@ def _storyboard_da_resposta(corpo: dict):
     for candidato in candidatos or []:
         conteudo = _dicionario(_dicionario(candidato).get("content"))
         for parte in conteudo.get("parts") or []:
-            texto = _dicionario(parte).get("text")
+            parte_dict = _dicionario(parte)
+            if parte_dict.get("thought"):
+                continue
+            texto = parte_dict.get("text")
             if isinstance(texto, str):
                 textos.append(texto)
     if not textos:
