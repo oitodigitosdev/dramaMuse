@@ -495,14 +495,23 @@ def evidencia_da_referencia(ref: dict) -> str:
     return "\n".join([str(ref.get("descricao") or ""), *textos]).strip()
 
 
-def storyboard_da_referencia(ref: dict) -> dict:
-    bruto = _ler_json(_caminho_da_referencia(ref, "storyboard", "storyboard.json"))
-    try:
-        duracao = float(ref.get("duracao_s") or 0)
-    except (TypeError, ValueError):
+def _duracao_efetiva(ref: dict) -> float:
+    bruto = ref.get("duracao_s")
+    if isinstance(bruto, bool):
         duracao = 0.0
+    else:
+        try:
+            duracao = float(bruto or 0)
+        except (TypeError, ValueError):
+            duracao = 0.0
     if not math.isfinite(duracao) or duracao <= 0:
         duracao = frases_da_referencia(ref)[-1]["fim_s"] + 1.0
+    return duracao
+
+
+def storyboard_da_referencia(ref: dict) -> dict:
+    bruto = _ler_json(_caminho_da_referencia(ref, "storyboard", "storyboard.json"))
+    duracao = _duracao_efetiva(ref)
     storyboard = referencias.normalizar_storyboard(bruto, duracao)
     if storyboard is None:
         raise ValueError("referencia com storyboard invalido")
@@ -628,12 +637,12 @@ def escolher_referencia(raiz: str | None, out_dir: str,
             continue
         if recusa_salva(ref) is not None:
             continue
-        duracao = ref.get("duracao_s")
-        if (isinstance(duracao, (int, float)) and duracao > referencias.DURACAO_MAX_S
-                and identificador != str(preferida)):
-            continue
         try:
-            frases_da_referencia(ref)
+            if not frases_da_historia(ref):
+                continue
+            duracao = _duracao_efetiva(ref)
+            if duracao > referencias.DURACAO_MAX_S and identificador != str(preferida):
+                continue
             storyboard = storyboard_da_referencia(ref)
         except (OSError, ValueError, TypeError):
             continue
@@ -963,12 +972,34 @@ def entidade(texto: str) -> str | None:
     return min(achados)[2] if achados else None
 
 
+def _texto_hashtag(tag: object) -> str:
+    limpa = str(tag or "").lstrip("#")
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", limpa)
+
+
+def _entidade_do_roteiro(roteiro: dict) -> str | None:
+    partes = [str(roteiro.get("titulo") or "")]
+    cenas = roteiro.get("cenas")
+    if isinstance(cenas, list):
+        partes.extend(str(cena.get("fala") or "") for cena in cenas
+                      if isinstance(cena, dict))
+    referencia = roteiro.get("referencia")
+    if isinstance(referencia, dict):
+        partes.append(str(referencia.get("descricao") or ""))
+    metadados = roteiro.get("metadados")
+    if isinstance(metadados, dict):
+        hashtags = metadados.get("hashtags")
+        if isinstance(hashtags, list):
+            partes.extend(_texto_hashtag(tag) for tag in hashtags)
+    return entidade("\n".join(partes))
+
+
 def entidades_recentes(out_dir: str, exceto: str | None = None,
                        limite: int = JANELA_LENDA) -> set[str]:
     """Lendas dos episodios mais recentes: o turno nao repete a anterior.
 
-    Olha o titulo e as falas de cada episodio real (destino ou staging),
-    de qualquer modo, ordenados pelo mtime do roteiro.
+    Olha titulo, falas, descricao da referencia e hashtags gravadas de cada
+    episodio real (destino ou staging), ordenados pelo mtime do roteiro.
     """
     roteiros = sorted(
         ((mtime, roteiro) for _, mtime, roteiro in _roteiros_por_episodio(out_dir, exceto=exceto)),
@@ -977,10 +1008,7 @@ def entidades_recentes(out_dir: str, exceto: str | None = None,
     )
     encontradas: set[str] = set()
     for _, roteiro in roteiros[:limite]:
-        cenas = roteiro.get("cenas")
-        falas = ([str(cena.get("fala") or "") for cena in cenas
-                  if isinstance(cena, dict)] if isinstance(cenas, list) else [])
-        achada = entidade("\n".join([str(roteiro.get("titulo") or ""), *falas]))
+        achada = _entidade_do_roteiro(roteiro)
         if achada:
             encontradas.add(achada)
     return encontradas

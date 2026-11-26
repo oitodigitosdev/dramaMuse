@@ -294,6 +294,84 @@ def test_episodio_dry_run_nao_consome_referencia(tmp_path):
     assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "popular"
 
 
+def test_escolher_referencia_pula_viral_so_com_chamada_do_criador(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(
+        raiz, "so-cta", views=900,
+        frases=[{"inicio_s": 0.0, "fim_s": 5.0,
+                 "texto": "Comment your country name and follow me for part 2!"}],
+    )
+    _criar_referencia(raiz, "com-historia", views=100)
+    out = tmp_path / "out"
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "com-historia"
+    assert modelado.escolher_referencia(str(raiz), str(out), preferida="so-cta") is None
+
+
+def test_entidades_recentes_inclui_descricao_da_referencia_e_hashtags(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    pasta = out / "ep-desc"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({
+            "titulo": "The Midnight Whistle",
+            "cenas": [{"fala": "He heard a distant whistle in the dark."}],
+            "referencia": {"id": "outra-antiga",
+                           "descricao": "The legend of El Silbón on the plains"},
+        }),
+        encoding="utf-8",
+    )
+
+    assert "silbon" in modelado.entidades_recentes(str(out))
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "llorona"
+
+    out_tags = tmp_path / "out-tags"
+    pasta_tag = out_tags / "ep-tag"
+    pasta_tag.mkdir(parents=True)
+    (pasta_tag / "roteiro.json").write_text(
+        json.dumps({
+            "titulo": "The Black Rider",
+            "cenas": [{"fala": "A rider waited at the crossroads."}],
+            "metadados": {"hashtags": ["#LegendsInInk", "#CharroNegro"]},
+        }),
+        encoding="utf-8",
+    )
+    assert "charro negro" in modelado.entidades_recentes(str(out_tags))
+
+
+def test_escolher_referencia_filtra_duracao_efetiva_string_e_none(tmp_path):
+    raiz = tmp_path / "dados"
+    pasta_str = _criar_referencia(raiz, "longo-str", views=900, duracao_s=180.0)
+    meta_str = json.loads((pasta_str / "meta.json").read_text(encoding="utf-8"))
+    meta_str["duracao_s"] = "180"
+    (pasta_str / "meta.json").write_text(json.dumps(meta_str), encoding="utf-8")
+    pasta_none = _criar_referencia(
+        raiz, "longo-none", views=800, duracao_s=160.0,
+        frases=[{"inicio_s": 0.0, "fim_s": 80.0, "texto": "He walked into the dark woods."},
+                {"inicio_s": 80.0, "fim_s": 160.0, "texto": "The shadows closed behind him."}],
+        storyboard={"tomadas": [
+            {"inicio_s": 0.0, "fim_s": 50.0, "tipo": "ilustracao",
+             "assunto": "woods", "enquadramento": "wide", "texto_tela": "",
+             "prompt_imagem": "dark woods"},
+            {"inicio_s": 50.0, "fim_s": 100.0, "tipo": "ilustracao",
+             "assunto": "path", "enquadramento": "medium", "texto_tela": "",
+             "prompt_imagem": "misty path"},
+            {"inicio_s": 100.0, "fim_s": 150.0, "tipo": "ilustracao",
+             "assunto": "shadow", "enquadramento": "close", "texto_tela": "",
+             "prompt_imagem": "dark shadow"},
+        ], "estilo": "", "narrador_em_camera": False},
+    )
+    meta_none = json.loads((pasta_none / "meta.json").read_text(encoding="utf-8"))
+    meta_none["duracao_s"] = None
+    (pasta_none / "meta.json").write_text(json.dumps(meta_none), encoding="utf-8")
+    _criar_referencia(raiz, "curto", views=100)
+
+    assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "curto"
+
+
 # --- montagem do roteiro -----------------------------------------------------
 
 def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
