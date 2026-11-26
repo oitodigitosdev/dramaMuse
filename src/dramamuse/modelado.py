@@ -78,6 +78,8 @@ ADJETIVOS_CULTURA = {
 ANCORA_MAX = 0.98
 LIMIAR_VARIANTE = 0.70
 LIMIAR_VARIANTE_UMA_PALAVRA = 0.85
+MAX_PALAVRAS_NOME = 3
+MAX_CARACTERES_NOME = 40
 CAPA_MIN_PALAVRAS = 2
 ORACAO_MIN_PALAVRAS = 3
 TITULO_ORACAO_MIN_PALAVRAS = 4
@@ -439,15 +441,20 @@ def _normalizar_trocas(dados) -> dict:
     return {"cultura": None, "trocas": []}
 
 
+def _cache_trocas_valido(dados: dict) -> bool:
+    return dados.get("cultura") is not None or bool(dados.get("trocas"))
+
+
 def trocas_salvas(ref: dict, calcular, dry_run: bool = False) -> dict:
     """A retomada reusa as trocas gravadas: outra resposta do LLM invalidaria a voz paga."""
     caminho = os.path.join(str(ref.get("pasta") or ""), "trocas.json")
     if not dry_run and ref.get("pasta") and os.path.isfile(caminho):
-        return _normalizar_trocas(_ler_json(caminho))
+        salvo = _normalizar_trocas(_ler_json(caminho))
+        if _cache_trocas_valido(salvo):
+            return salvo
     trocas = _normalizar_trocas(calcular())
-    if not dry_run and ref.get("pasta"):
-        with open(caminho, "w", encoding="utf-8") as arquivo:
-            json.dump(trocas, arquivo, ensure_ascii=False, indent=2)
+    if not dry_run and ref.get("pasta") and _cache_trocas_valido(trocas):
+        artifacts.atomic_json(caminho, trocas)
     return trocas
 
 
@@ -604,34 +611,50 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     return ref
 
 
+def _tokens_nome(texto: object) -> list[str]:
+    """Tokens alfanumericos de um nome sem acento, caixa, hifen nem ponto."""
+    return re.findall(r"[a-z0-9]+", _sem_acento(texto))
+
+
 def _genero_do_nome(nome: str) -> str | None:
-    baixo = nome.casefold()
+    tokens = _tokens_nome(nome)
+    if not tokens:
+        return None
+    primeiro = tokens[0]
     achados: set[str] = set()
     for cultura in base_de_nomes().values():
         for genero in ("masculino", "feminino"):
-            if any(nome_base.casefold() == baixo for nome_base in cultura[genero]):
+            if any(_sem_acento(nome_base).strip() == primeiro
+                   for nome_base in cultura[genero]):
                 achados.add(genero)
     return achados.pop() if len(achados) == 1 else None
 
 
 def _nome_no_texto(nome: str, texto: str) -> bool:
-    return bool(re.search(rf"(?<!\w){re.escape(nome)}(?!\w)", texto))
+    alvo = _sem_acento(nome).strip()
+    if not alvo:
+        return False
+    return bool(re.search(rf"(?<!\w){re.escape(alvo)}(?!\w)", _sem_acento(texto)))
 
 
 def _pessoa_plausivel(nome: str, texto: str) -> bool:
-    nome = " ".join(str(nome).split()).strip(" .,;:!?\"'()[]")
-    if not nome or not nome[0].isupper() or not re.search(r"[A-Za-z]", nome):
+    nome = _normalizar_espacos(str(nome or "")).strip(" .,;:!?\"'()[]")
+    if not nome or not nome[0].isupper() or not re.search(r"[A-Za-z]", _sem_acento(nome)):
         return False
     if any(caractere.isdigit() for caractere in nome):
         return False
+    if len(nome) > MAX_CARACTERES_NOME or len(nome.split()) > MAX_PALAVRAS_NOME:
+        return False
     if not _nome_no_texto(nome, texto):
         return False
-    tokens = nome.split()
-    if any(token.casefold() in TRATAMENTOS for token in tokens):
+    tokens = _tokens_nome(nome)
+    if not tokens:
         return False
-    if tokens[0].casefold() in ARTIGOS_ENTIDADE:
+    if any(token in TRATAMENTOS for token in tokens):
         return False
-    if any(token.casefold() in ENTIDADES for token in tokens):
+    if tokens[0] in ARTIGOS_ENTIDADE:
+        return False
+    if entidade(nome) is not None:
         return False
     return True
 
@@ -643,13 +666,18 @@ def _escolher_substituto(nome: str, cultura: str, texto: str,
     opcoes = (base[genero] if genero else base["masculino"] + base["feminino"])
     if not opcoes:
         return None
+    chave_nome = _chave_de_nome(nome)
+    tokens_nome = _tokens_nome(nome)
+    primeiro_nome = tokens_nome[0] if tokens_nome else ""
+    usados_norm = {_chave_de_nome(item) for item in usados}
     semente = hashlib.sha256(f"{referencia_id}:{nome}".encode("utf-8")).digest()
     inicio = int.from_bytes(semente[:8], "big") % len(opcoes)
     for deslocamento in range(len(opcoes)):
         candidato = opcoes[(inicio + deslocamento) % len(opcoes)]
-        if candidato.casefold() == nome.casefold():
+        chave_cand = _chave_de_nome(candidato)
+        if chave_cand == chave_nome or (primeiro_nome and chave_cand == primeiro_nome):
             continue
-        if candidato.casefold() in usados:
+        if chave_cand in usados_norm:
             continue
         if _nome_no_texto(candidato, texto):
             continue
@@ -713,18 +741,17 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     except (ValueError, TypeError) as erro:
         _aviso(f"trocas de nome ignoradas: {erro}")
         return vazio
-    titulo = _titulo_valido(dados.get("titulo"), descricao)
-    if dados.get("titulo") and titulo is None:
-        _aviso(f"titulo do LLM recusado: {str(dados.get('titulo'))!r}")
-    trocas: list[dict] = _grafias(dados, texto, evidencia)
+    grafias = _grafias(dados, texto, evidencia)
     nomes_inventados: list[str] = []
+    substituicoes: list[dict] = []
     usados: set[str] = set()
     vistos: set[str] = set()
     for bruto in nomes:
-        nome = " ".join(str(bruto or "").split()).strip(" .,;:!?\"'()[]")
-        if not nome or nome.casefold() in vistos:
+        nome = _normalizar_espacos(str(bruto or "")).strip(" .,;:!?\"'()[]")
+        chave = _chave_de_nome(nome)
+        if not nome or chave in vistos:
             continue
-        vistos.add(nome.casefold())
+        vistos.add(chave)
         if not _pessoa_plausivel(nome, texto):
             _aviso(f"nome recusado na troca: {nome!r}")
             continue
@@ -733,17 +760,46 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
         if substituto is None:
             _aviso(f"sem substituto para o nome {nome!r}")
             continue
-        usados.add(substituto.casefold())
-        trocas.append({"de": nome, "para": substituto})
+        usados.add(_chave_de_nome(substituto))
+        substituicoes.append({"de": nome, "para": substituto})
+    # Grafia corrigida para um nome que tambem e trocado vai direto ao nome final,
+    # sem sensibilidade a caixa/acento: evita dois nomes ou cancelamento da troca.
+    subst_por_chave = {_chave_de_nome(t["de"]): t["para"] for t in substituicoes}
+    trocas: list[dict] = list(substituicoes)
+    chaves_trocas = set(subst_por_chave)
+    for grafia in grafias:
+        errado, certo = grafia["de"], grafia["para"]
+        chave_errado = _chave_de_nome(errado)
+        chave_certo = _chave_de_nome(certo)
+        if chave_certo in subst_por_chave:
+            destino = subst_por_chave[chave_certo]
+            if chave_errado not in chaves_trocas:
+                trocas.append({"de": errado, "para": destino})
+                chaves_trocas.add(chave_errado)
+            continue
+        if chave_errado in subst_por_chave:
+            destino = subst_por_chave[chave_errado]
+            nomes_inventados.append(certo)
+            if chave_certo not in chaves_trocas and _nome_no_texto(certo, texto):
+                trocas.append({"de": certo, "para": destino})
+                chaves_trocas.add(chave_certo)
+            continue
+        if chave_errado not in chaves_trocas:
+            trocas.append({"de": errado, "para": certo})
+            chaves_trocas.add(chave_errado)
+    finais = {_chave_de_nome(troca["de"]): troca["para"] for troca in trocas}
+    for troca in trocas:
+        chave_para = _chave_de_nome(troca["para"])
+        if chave_para in finais and chave_para != _chave_de_nome(troca["de"]):
+            troca["para"] = finais[chave_para]
+    titulo = _titulo_valido(dados.get("titulo"), descricao)
+    if dados.get("titulo") and titulo is None:
+        _aviso(f"titulo do LLM recusado: {str(dados.get('titulo'))!r}")
     capa = _capa_valida(dados.get("capa"), nomes_inventados)
     if dados.get("capa") and capa is None:
         _aviso(f"capa do LLM recusada: {str(dados.get('capa'))!r}")
-    # Grafia corrigida para um nome que tambem e trocado vai direto ao nome final:
-    # a troca e simultanea e "Lallo"->"Lalo"->"Andres" deixaria o personagem com dois nomes.
-    finais = {troca["de"]: troca["para"] for troca in trocas}
-    for troca in trocas:
-        troca["para"] = finais.get(troca["para"], troca["para"])
-    trocas.sort(key=lambda troca: texto.find(troca["de"]))
+    texto_norm = _sem_acento(texto)
+    trocas.sort(key=lambda troca: texto_norm.find(_sem_acento(troca["de"])))
     return {"cultura": cultura, "trocas": trocas, "titulo": titulo, "capa": capa}
 
 
@@ -777,10 +833,8 @@ def _caixa_do_nome(nome: str) -> str:
     return " ".join(parte[:1].upper() + parte[1:].lower() for parte in nome.split())
 
 
-def _chave_de_nome(texto: str) -> str:
-    decomposto = unicodedata.normalize("NFD", texto)
-    sem_acento = "".join(c for c in decomposto if not unicodedata.combining(c))
-    return re.sub(r"\s+", "", sem_acento).casefold()
+def _chave_de_nome(texto: object) -> str:
+    return re.sub(r"\s+", "", _sem_acento(texto))
 
 
 def _similaridade_de_nomes(a: str, b: str) -> float:
