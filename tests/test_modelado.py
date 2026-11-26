@@ -1148,9 +1148,10 @@ def test_cli_modelar_sem_referencia_cai_no_avulso(tmp_path, monkeypatch, capsys)
     assert "roteiro_avulso" not in chamadas[0][1]
 
 
-def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
+def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch):
     raiz = tmp_path / "dados"
-    _criar_referencia(raiz, ID_TUNDA)
+    _criar_referencia(raiz, ID_TUNDA, views=900)
+    _criar_referencia(raiz, "outra-disponivel", views=100)
     out = tmp_path / "out"
     (out / "ep-antigo").mkdir(parents=True)
     (out / "ep-antigo" / "roteiro.json").write_text(
@@ -1160,11 +1161,45 @@ def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pipeline, "rodar_tema",
                         lambda *args, **kwargs: chamadas.append((args, kwargs)))
 
-    _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
-                       "--out", str(out), "--dry-run"])
+    with pytest.raises(SystemExit) as erro:
+        _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
+                           "--out", str(out), "--dry-run"])
 
-    assert "SEM_REFERENCIA: gerando avulso inventado" in capsys.readouterr().out
-    assert "roteiro_avulso" not in chamadas[0][1]
+    assert erro.value.code not in (0, None)
+    assert ID_TUNDA in str(erro.value)
+    assert chamadas == []
+
+
+def test_cli_modelar_referencia_explicita_inexistente_ou_recusada_sai_com_erro(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-ok", views=100)
+    _criar_referencia(raiz, "viral-recusada", views=900)
+    modelado.recusar_referencia(_referencia(raiz, "viral-recusada"), 7.0, "fraco")
+    out = tmp_path / "out"
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    for pedido in ("nao-existe", "viral-recusada"):
+        with pytest.raises(SystemExit) as erro:
+            _cli(monkeypatch, ["--modelar", "--referencia", pedido, "--tema", "ep-novo",
+                               "--out", str(out), "--dry-run"])
+        assert erro.value.code not in (0, None)
+        assert pedido in str(erro.value)
+    assert chamadas == []
+
+    # Retomada (sem --referencia) cuja preferida foi recusada ainda cai no fallback.
+    pasta = out / "ep-retoma"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "referencia": {"id": "viral-recusada"}}),
+        encoding="utf-8",
+    )
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-retoma", "--out", str(out), "--dry-run"])
+    assert len(chamadas) == 1
+    assert chamadas[0][1]["roteiro_avulso"]["referencia"]["id"] == "viral-ok"
 
 
 def _storyboard_com_marcador(marcador: str) -> dict:
