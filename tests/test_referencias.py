@@ -163,6 +163,71 @@ def test_texto_em_ingles_exige_letras_ascii():
         "Em uma floresta no interior do Brasil uma mulher chama pelo seu nome no meio da noite")
 
 
+@pytest.mark.parametrize("texto", [
+    "In Barrio de la Cruz, people pray to La Santa Muerte. They built an altar to "
+    "La Santa Muerte near Calle de la Noche. Never break a promise to La Santa Muerte "
+    "or La Santa Muerte will collect.",
+    "Top five scary Latin folklore legends. Number one: La Llorona. La Llorona cries "
+    "near rivers at night. Number two: El Silbon. El Silbon whistles on dark roads. "
+    "Number three: La Lechuza. La Lechuza watches from rooftops. Number four: El Cucuy. "
+    "El Cucuy hides under beds. Number five: La Santa Muerte. La Santa Muerte stands at "
+    "Barrio de la Cruz. Never mock La Llorona, El Silbon, La Lechuza, El Cucuy, or "
+    "La Santa Muerte.",
+    "Tonight I saw El Silbon. He stood outside. Don't look. Don't breathe. Run away now.",
+    "Um, so last night I saw El Silbon, um, right outside my window, um, whistling.",
+])
+def test_texto_em_ingles_aceita_ingles_com_nomes_latinos_e_interjeicoes(texto):
+    assert referencias.texto_em_ingles(texto)
+
+
+def test_coleta_language_en_dispensa_heuristica_de_palavras_mas_mantem_ascii(tmp_path):
+    vtt_nomes = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000\n"
+        "La Llorona. El Silbon. La Santa Muerte. Calle de la Noche.\n"
+    )
+    resp_en = json.dumps({
+        "output": {
+            "found": True,
+            "data": {"language": "en", "transcript": vtt_nomes},
+        }
+    })
+    resumo_en = referencias.coletar(
+        raiz=str(tmp_path / "en"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_en))
+    assert resumo_en["novas"] == 1
+
+    vtt_jp = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000\n"
+        "<c.colorFFFFFF>怖い話、森の中の女</c>\n"
+    )
+    resp_en_jp = json.dumps({
+        "output": {
+            "found": True,
+            "data": {"language": "en", "transcript": vtt_jp},
+        }
+    })
+    resumo_en_jp = referencias.coletar(
+        raiz=str(tmp_path / "en_jp"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_en_jp))
+    assert resumo_en_jp["novas"] == 0
+    assert resumo_en_jp["descartados"]["idioma"] == 1
+
+
+def test_coleta_sem_language_aceita_ingles_com_nomes_latinos(tmp_path):
+    vtt = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000\n"
+        "Tonight I saw El Silbon. He stood outside. Don't look. Don't breathe. Run away now.\n"
+    )
+    resp = json.dumps({"output": {"found": True, "data": {"transcript": vtt}}})
+    resumo = referencias.coletar(
+        raiz=str(tmp_path / "sem_lang"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp))
+    assert resumo["novas"] == 1
+
+
 def test_coleta_rejeita_vtt_japones_com_tags_e_idioma_nao_ingles(tmp_path):
     vtt_japones = (
         "WEBVTT\n\n"

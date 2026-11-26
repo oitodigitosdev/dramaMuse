@@ -288,25 +288,30 @@ _PALAVRAS_EN = frozenset({
     "under", "again", "very", "just", "only", "still", "even", "here",
     "these", "those", "some", "any", "every", "someone", "something",
     "nothing", "didn", "wasn", "couldn", "wouldn", "isn", "aren", "won",
+    "i", "he", "on", "up", "us", "has", "now", "away", "saw", "so", "off",
+    "over", "down", "back", "night", "tonight", "outside",
 })
 _PALAVRAS_NAO_EN = frozenset({
-    "el", "la", "los", "las", "del", "al", "un", "una", "unos", "unas", "de",
-    "en", "que", "por", "para", "con", "sin", "sobre", "entre", "desde",
+    "el", "la", "los", "las", "del", "un", "una", "unos", "unas", "de",
+    "en", "que", "por", "para", "sobre", "entre", "desde",
     "hasta", "pero", "porque", "cuando", "donde", "como", "muy", "mas", "más",
     "tambien", "también", "entonces", "siempre", "nunca", "todo", "toda",
     "todos", "todas", "este", "esta", "estos", "estas", "ese", "esa", "eso",
     "aqui", "aquí", "ella", "ellos", "ellas", "usted", "ustedes", "nosotros",
-    "quien", "quién", "cual", "cuál", "fue", "fueron", "era", "eran",
-    "estaba", "está", "están", "tiene", "tienen", "hay", "hace", "puede",
-    "dice", "nadie", "nada", "algo", "alguien", "noche", "historia", "leyenda",
-    "um", "uma", "uns", "umas", "em", "da", "na", "ao", "os", "dos", "das",
+    "quien", "quién", "cual", "cuál", "fue", "fueron", "eran",
+    "estaba", "está", "están", "tiene", "tienen", "hace", "puede",
+    "nadie", "nada", "algo", "alguien", "noche", "historia", "leyenda",
+    "uma", "uns", "umas", "em", "da", "na", "ao", "os", "dos", "das",
     "nos", "nas", "aos", "pelo", "pela", "pelos", "pelas", "com", "sem",
-    "ate", "até", "quando", "onde", "muito", "mais", "entao", "então",
+    "até", "quando", "onde", "muito", "mais", "entao", "então",
     "sempre", "esse", "essa", "isso", "ela", "eles", "elas", "voce", "você",
     "voces", "vocês", "nós", "quem", "qual", "foi", "foram", "estava",
     "estao", "estão", "tem", "têm", "há", "faz", "pode", "diz", "ninguem",
     "ninguém", "noite", "lenda", "nao", "não", "seu", "sua", "seus", "suas",
     "meu", "minha",
+})
+_PARTICULAS_NOME = frozenset({
+    "el", "la", "los", "las", "del", "al", "de", "da", "do", "dos", "das",
 })
 
 
@@ -345,17 +350,39 @@ def parse_vtt(conteudo: str) -> list[dict]:
     return frases
 
 
-def texto_em_ingles(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
-    """Confere se o texto limpo tem letras ASCII suficientes e perfil de ingles."""
+def _letras_ascii_suficientes(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
     letras = [caractere for caractere in (texto or "") if caractere.isalpha()]
     if not letras:
         return False
     ascii_letras = sum(1 for caractere in letras if caractere.isascii())
-    if ascii_letras / len(letras) < minimo:
+    return ascii_letras / len(letras) >= minimo
+
+
+def _eh_particula_de_nome(tokens: list[str], indice: int) -> bool:
+    if tokens[indice].lower() not in _PARTICULAS_NOME:
         return False
-    palavras = re.findall(r"[A-Za-zÀ-ÿ]+", (texto or "").lower())
-    pontos_en = sum(1 for palavra in palavras if palavra in _PALAVRAS_EN)
-    pontos_nao_en = sum(1 for palavra in palavras if palavra in _PALAVRAS_NAO_EN)
+    proximo = indice + 1
+    while proximo < len(tokens) and tokens[proximo].lower() in _PARTICULAS_NOME:
+        proximo += 1
+    if proximo >= len(tokens):
+        return False
+    alvo = tokens[proximo]
+    return alvo[0].isupper() and not alvo.isupper()
+
+
+def texto_em_ingles(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
+    """Confere se o texto limpo tem letras ASCII suficientes e perfil de ingles."""
+    if not _letras_ascii_suficientes(texto, minimo):
+        return False
+    tokens = re.findall(r"[A-Za-zÀ-ÿ]+", texto or "")
+    pontos_en = 0
+    pontos_nao_en = 0
+    for indice, token in enumerate(tokens):
+        palavra = token.lower()
+        if palavra in _PALAVRAS_EN:
+            pontos_en += 1
+        elif palavra in _PALAVRAS_NAO_EN and not _eh_particula_de_nome(tokens, indice):
+            pontos_nao_en += 1
     return pontos_en > 0 and pontos_en > pontos_nao_en
 
 
@@ -696,7 +723,10 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
     if not frases:
         return None, "transcricao", custo, avisos
     texto_falado = " ".join(frase["texto"] for frase in frases)
-    if not texto_em_ingles(texto_falado):
+    if idioma:
+        if not _letras_ascii_suficientes(texto_falado):
+            return None, "idioma", custo, avisos
+    elif not texto_em_ingles(texto_falado):
         return None, "idioma", custo, avisos
     if not candidato.get("video_url"):
         return None, "download", custo, avisos
@@ -813,14 +843,8 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
                 avisos.append(f"pasta incompleta {candidato['id']} nao pode ser refeita")
                 descartar("erro")
                 continue
-            try:
-                novo_id, motivo, custo_candidato, avisos_candidato = _processar_candidato(
-                    candidato, termo, base, executor)
-            except OSError as exc:
-                avisos.append(f"referencia {candidato['id']} falhou "
-                              f"({type(exc).__name__})")
-                descartar("erro")
-                continue
+            novo_id, motivo, custo_candidato, avisos_candidato = _processar_candidato(
+                candidato, termo, base, executor)
             custo += custo_candidato
             avisos.extend(avisos_candidato)
             if novo_id is not None:
