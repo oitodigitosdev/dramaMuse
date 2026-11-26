@@ -236,11 +236,57 @@ def parse_transcricao(stdout: str) -> str:
     return transcript.strip() if isinstance(transcript, str) else ""
 
 
+def parse_idioma_transcricao(stdout: str) -> str:
+    """Codigo de idioma de `output.data.language` em captions; vazio se ausente."""
+    dados = _dicionario(json.loads(stdout))
+    saida = _dicionario(dados.get("output"))
+    if not saida.get("found"):
+        return ""
+    idioma = _dicionario(saida.get("data")).get("language")
+    return idioma.strip().lower() if isinstance(idioma, str) else ""
+
+
+def _idioma_eh_ingles(codigo: str) -> bool:
+    base = re.split(r"[-_]", codigo.strip().lower(), maxsplit=1)[0]
+    return base in {"en", "eng"}
+
+
 # --- funcoes puras: VTT e idioma ---------------------------------------------
 
 _TEMPO = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})"
 _CUE = re.compile(rf"^{_TEMPO}\s*-->\s*{_TEMPO}(?:\s+.*)?$")
 _TAG = re.compile(r"<[^>]*>")
+_PALAVRAS_EN = frozenset({
+    "the", "and", "of", "to", "in", "is", "it", "that", "was", "for", "with",
+    "they", "this", "from", "have", "not", "but", "what", "were", "when",
+    "there", "your", "their", "would", "she", "her", "his", "him", "who",
+    "into", "about", "because", "until", "where", "while", "then", "them",
+    "been", "had", "did", "does", "you", "are", "will", "can", "all", "out",
+    "if", "an", "by", "or", "at", "be", "we", "my", "our", "its", "could",
+    "should", "which", "never", "before", "after", "through", "between",
+    "under", "again", "very", "just", "only", "still", "even", "here",
+    "these", "those", "some", "any", "every", "someone", "something",
+    "nothing", "didn", "wasn", "couldn", "wouldn", "isn", "aren", "won",
+})
+_PALAVRAS_NAO_EN = frozenset({
+    "el", "la", "los", "las", "del", "al", "un", "una", "unos", "unas", "de",
+    "en", "que", "por", "para", "con", "sin", "sobre", "entre", "desde",
+    "hasta", "pero", "porque", "cuando", "donde", "como", "muy", "mas", "más",
+    "tambien", "también", "entonces", "siempre", "nunca", "todo", "toda",
+    "todos", "todas", "este", "esta", "estos", "estas", "ese", "esa", "eso",
+    "aqui", "aquí", "ella", "ellos", "ellas", "usted", "ustedes", "nosotros",
+    "quien", "quién", "cual", "cuál", "fue", "fueron", "era", "eran",
+    "estaba", "está", "están", "tiene", "tienen", "hay", "hace", "puede",
+    "dice", "nadie", "nada", "algo", "alguien", "noche", "historia", "leyenda",
+    "um", "uma", "uns", "umas", "em", "da", "na", "ao", "os", "dos", "das",
+    "nos", "nas", "aos", "pelo", "pela", "pelos", "pelas", "com", "sem",
+    "ate", "até", "quando", "onde", "muito", "mais", "entao", "então",
+    "sempre", "esse", "essa", "isso", "ela", "eles", "elas", "voce", "você",
+    "voces", "vocês", "nós", "quem", "qual", "foi", "foram", "estava",
+    "estao", "estão", "tem", "têm", "há", "faz", "pode", "diz", "ninguem",
+    "ninguém", "noite", "lenda", "nao", "não", "seu", "sua", "seus", "suas",
+    "meu", "minha",
+})
 
 
 def _segundos(horas, minutos, segundos, milesimos) -> float:
@@ -249,8 +295,8 @@ def _segundos(horas, minutos, segundos, milesimos) -> float:
 
 
 def _texto_limpo(linhas: list[str]) -> str:
-    return " ".join(" ".join(_TAG.sub("", html.unescape(linha)).split())
-                    for linha in linhas).strip()
+    partes = [html.unescape(_TAG.sub("", linha)) for linha in linhas]
+    return " ".join(" ".join(partes).split())
 
 
 def parse_vtt(conteudo: str) -> list[dict]:
@@ -279,12 +325,17 @@ def parse_vtt(conteudo: str) -> list[dict]:
 
 
 def texto_em_ingles(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
-    """Ao menos `minimo` das letras do texto sao ASCII (ingles na pratica)."""
+    """Confere se o texto limpo tem letras ASCII suficientes e perfil de ingles."""
     letras = [caractere for caractere in (texto or "") if caractere.isalpha()]
     if not letras:
         return False
     ascii_letras = sum(1 for caractere in letras if caractere.isascii())
-    return ascii_letras / len(letras) >= minimo
+    if ascii_letras / len(letras) < minimo:
+        return False
+    palavras = re.findall(r"[A-Za-zÀ-ÿ]+", (texto or "").lower())
+    pontos_en = sum(1 for palavra in palavras if palavra in _PALAVRAS_EN)
+    pontos_nao_en = sum(1 for palavra in palavras if palavra in _PALAVRAS_NAO_EN)
+    return pontos_en > 0 and pontos_en > pontos_nao_en
 
 
 # --- funcoes puras: storyboard -----------------------------------------------
@@ -607,15 +658,20 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         return None, "transcricao", custo, avisos
     try:
         transcricao = parse_transcricao(saida)
+        idioma = parse_idioma_transcricao(saida)
     except (ValueError, TypeError, AttributeError):
         transcricao = ""
+        idioma = ""
     if not transcricao:
         return None, "transcricao", custo, avisos
-    if not texto_em_ingles(transcricao):
+    if idioma and not _idioma_eh_ingles(idioma):
         return None, "idioma", custo, avisos
     frases = parse_vtt(transcricao)
     if not frases:
         return None, "transcricao", custo, avisos
+    texto_falado = " ".join(frase["texto"] for frase in frases)
+    if not texto_em_ingles(texto_falado):
+        return None, "idioma", custo, avisos
     if not candidato.get("video_url"):
         return None, "download", custo, avisos
 

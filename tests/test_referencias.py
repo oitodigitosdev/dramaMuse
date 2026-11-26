@@ -142,11 +142,54 @@ def test_parse_vtt_ignora_cabecalho_note_e_cue_invalido():
     assert frases == [{"inicio_s": 1.0, "fim_s": 2.5, "texto": "Hello world"}]
 
 
+def test_parse_vtt_preserva_entidades_escapadas_e_normaliza_espacos():
+    frases = referencias.parse_vtt(
+        "WEBVTT\n\n"
+        "00:00:01.000 --> 00:00:03.000\n"
+        "Keep &lt;tag&gt;\n<i></i>\nhere\n")
+    assert frases == [{"inicio_s": 1.0, "fim_s": 3.0, "texto": "Keep <tag> here"}]
+
+
 def test_texto_em_ingles_exige_letras_ascii():
     assert referencias.texto_em_ingles("A scary story about the forest")
     assert not referencias.texto_em_ingles("")
     assert not referencias.texto_em_ingles("怖い話、森の中の女")
     assert not referencias.texto_em_ingles("não há mãe, irmã, avó, órfã, a lenda é má")
+    assert not referencias.texto_em_ingles(
+        "En un pueblo de Mexico la gente escucha un silbido en la noche y nunca regresa a su casa")
+    assert not referencias.texto_em_ingles(
+        "Em uma floresta no interior do Brasil uma mulher chama pelo seu nome no meio da noite")
+
+
+def test_coleta_rejeita_vtt_japones_com_tags_e_idioma_nao_ingles(tmp_path):
+    vtt_japones = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000 align:start position:0% line:85% size:100%\n"
+        "<c.colorFFFFFF>怖い話</c>\n"
+        "00:00:05.000 --> 00:00:10.000 align:start position:0% line:85% size:100%\n"
+        "<c.colorFFFFFF>森の中の女</c>\n"
+    )
+    resp_jp = json.dumps({"output": {"found": True, "data": {"transcript": vtt_japones}}})
+    resumo_jp = referencias.coletar(
+        raiz=str(tmp_path / "jp"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_jp))
+    assert resumo_jp["novas"] == 0
+    assert resumo_jp["descartados"]["idioma"] == 1
+
+    resp_es = json.dumps({
+        "output": {
+            "found": True,
+            "data": {
+                "language": "es",
+                "transcript": "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nThe forest story\n",
+            },
+        }
+    })
+    resumo_es = referencias.coletar(
+        raiz=str(tmp_path / "es"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_es))
+    assert resumo_es["novas"] == 0
+    assert resumo_es["descartados"]["idioma"] == 1
 
 
 # --- storyboard ---------------------------------------------------------------
