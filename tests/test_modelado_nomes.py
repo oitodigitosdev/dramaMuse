@@ -318,3 +318,212 @@ def test_montar_roteiro_usa_maior_fim_s_em_cues_sobrepostos(tmp_path):
     roteiro = modelado.montar_roteiro(ref, [])
     assert len(roteiro["cenas"]) == 1
     assert len(roteiro["cenas"][0]["imagens"]) == 3
+
+
+# 13. Achado 1: regra unica de troca plausivel entre geracao e conferir_literal
+@pytest.mark.parametrize("caso,texto,evidencia,resposta_llm,esperado_na_fala", [
+    (
+        "el-silbon-minusculo",
+        "Everyone feared el silbon along the dark road.",
+        "The legend of El Silbón",
+        {
+            "cultura": "mexicana",
+            "nomes_inventados": [],
+            "grafias": [{"errado": "el silbon", "certo": "El Silbón"}],
+        },
+        "Everyone feared El Silbón along the dark road.",
+    ),
+    (
+        "saint-jude",
+        "She prayed to Saint Jude before midnight.",
+        "Miracle of St. Jude",
+        {
+            "cultura": "americana",
+            "nomes_inventados": [],
+            "grafias": [{"errado": "Saint Jude", "certo": "St. Jude"}],
+        },
+        "She prayed to St. Jude before midnight.",
+    ),
+    (
+        "lady-of-the-lake",
+        "He saw Lady of the Lake by the dark shore.",
+        "The tale of Lady of the Lakes",
+        {
+            "cultura": "britanica",
+            "nomes_inventados": [],
+            "grafias": [{"errado": "Lady of the Lake", "certo": "Lady of the Lakes"}],
+        },
+        "He saw Lady of the Lakes by the dark shore.",
+    ),
+])
+def test_cultura_montar_conferir_aceita_grafias_plausiveis(
+        tmp_path, monkeypatch, caso, texto, evidencia, resposta_llm, esperado_na_fala):
+    ref = _criar_ref(tmp_path, caso, [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ], descricao=evidencia)
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps(resposta_llm))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id=caso, evidencia=evidencia)
+    roteiro = modelado.montar_roteiro(
+        ref, resultado["trocas"], cultura=resultado["cultura"])
+    assert _fala(roteiro) == esperado_na_fala
+    assert all(t["de"] != "saw Lady of the" for t in roteiro["trocas_de_nome"])
+    modelado.conferir_literal(ref, roteiro)
+
+
+def test_cultura_montar_conferir_aceita_grafia_minuscula_de_nome_inventado(
+        tmp_path, monkeypatch):
+    texto = "lallo walked down the road. Lalo never returned."
+    evidencia = "Story about Lalo"
+    ref = _criar_ref(tmp_path, "lalo-minusculo", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ], descricao=evidencia)
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "mexicana",
+        "nomes_inventados": ["Lalo"],
+        "grafias": [{"errado": "lallo", "certo": "Lalo"}],
+    }))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id="lalo-min", evidencia=evidencia)
+    roteiro = modelado.montar_roteiro(
+        ref, resultado["trocas"], cultura=resultado["cultura"])
+    destinos = {t["para"] for t in roteiro["trocas_de_nome"]}
+    assert len(destinos) == 1
+    substituto = next(iter(destinos))
+    assert _fala(roteiro) == f"{substituto} walked down the road. {substituto} never returned."
+    modelado.conferir_literal(ref, roteiro)
+
+
+def test_grafias_recusa_troca_inplausivel_antes_de_chegar_ao_roteiro(
+        tmp_path, monkeypatch):
+    texto = "One night Mr. Smith walked down the road by the river."
+    evidencia = "Mr. Smyth day The A B C D E"
+    ref = _criar_ref(tmp_path, "grafias-ruins", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ], descricao=evidencia)
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "americana",
+        "nomes_inventados": [],
+        "grafias": [
+            {"errado": "Mr. Smith", "certo": "Mr. Smyth"},
+            {"errado": "night", "certo": "day"},
+            {"errado": "the", "certo": "The"},
+            {"errado": "walked down the road by", "certo": "A B C D E"},
+        ],
+    }))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id="grafias-ruins", evidencia=evidencia)
+    assert resultado["trocas"] == []
+    roteiro = modelado.montar_roteiro(ref, resultado["trocas"])
+    modelado.conferir_literal(ref, roteiro)
+
+
+@pytest.mark.parametrize("texto,descricao,troca,fala_salva", [
+    (
+        "Everyone feared el silbon in the dark.",
+        "El Silbón folklore",
+        {"de": "el silbon", "para": "El Silbón"},
+        "Everyone feared El Silbón in the dark.",
+    ),
+    (
+        "He saw Lady of the Lake by the shore.",
+        "Lady of the Lakes folklore",
+        {"de": "Lady of the Lake", "para": "Lady of the Lakes"},
+        "He saw Lady of the Lakes by the shore.",
+    ),
+])
+def test_conferir_literal_aceita_roteiro_salvo_do_staging_na_retomada(
+        tmp_path, texto, descricao, troca, fala_salva):
+    ref = _criar_ref(tmp_path, "retomada-staging", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ], descricao=descricao)
+    roteiro = modelado.montar_roteiro(ref, [])
+    roteiro["trocas_de_nome"] = [troca]
+    roteiro["cenas"][0]["fala"] = fala_salva
+    modelado.conferir_literal(ref, roteiro)
+
+
+# 14. Achado 2: nome multipalavra partido entre cenas com pontuacao ou possessivo
+@pytest.mark.parametrize("cena1,cena2,esperado_junto,inicio_cena2", [
+    (
+        "Long into the freezing midnight they called John",
+        "miller. Nobody answered.",
+        "Long into the freezing midnight they called David. Nobody answered.",
+        "Nobody",
+    ),
+    (
+        "Long into the freezing midnight they found John",
+        "miller's coat on the floor.",
+        "Long into the freezing midnight they found David's coat on the floor.",
+        "coat",
+    ),
+    (
+        "Long into the freezing midnight they warned John",
+        "miller, who never spoke again.",
+        "Long into the freezing midnight they warned David, who never spoke again.",
+        "who",
+    ),
+    (
+        "Long into the freezing midnight they called John",
+        "miller.",
+        "Long into the freezing midnight they called David.",
+        "David.",
+    ),
+])
+def test_nome_multipalavra_partido_entre_cenas_com_pontuacao_ou_possessivo(
+        tmp_path, cena1, cena2, esperado_junto, inicio_cena2):
+    ref = _criar_ref(tmp_path, "split-pontuacao", [
+        {"inicio_s": 0.0, "fim_s": 16.0, "texto": cena1},
+        {"inicio_s": 16.0, "fim_s": 22.0, "texto": cena2},
+    ])
+    roteiro = modelado.montar_roteiro(
+        ref, [{"de": "John Miller", "para": "David"}])
+    assert len(roteiro["cenas"]) == 2
+    assert _fala(roteiro) == esperado_junto
+    fala2 = roteiro["cenas"][1]["fala"]
+    assert fala2.startswith(inicio_cena2)
+    assert not fala2[0] in ".,;:!?'’\""
+    modelado.conferir_literal(ref, roteiro)
+
+
+# 15. Achado 3: _pessoa_plausivel exige ao menos uma ocorrencia capitalizada no texto
+@pytest.mark.parametrize("nome,texto", [
+    ("Grace", "She lost all grace before midnight."),
+    ("Mark", "There was a dark mark on the door."),
+    ("Rose", "The cold mist rose from the lake."),
+    ("Will", "The shadow broke his will at dawn."),
+    ("Hope", "There was no hope left in the village."),
+    ("May", "It may return before sunrise."),
+    ("Joy", "No joy remained inside the house."),
+    ("Faith", "He lost all faith after that night."),
+    ("Dawn", "Wait until dawn arrives."),
+])
+def test_pessoa_plausivel_recusa_palavra_comum_apenas_em_minuscula(nome, texto):
+    assert not modelado._pessoa_plausivel(nome, texto)
+
+
+@pytest.mark.parametrize("nome,texto", [
+    ("Grace", "Grace lost all hope before midnight."),
+    ("Maria", "MARIA ran down the street."),
+    ("Maria", "Then María opened the door."),
+    ("John Miller", "One night John miller heard a whisper."),
+])
+def test_pessoa_plausivel_aceita_ocorrencia_capitalizada_sem_acento(nome, texto):
+    assert modelado._pessoa_plausivel(nome, texto)
+
+
+# 16. Suspeita: titulo e capa recusam grafia errada de nome inventado trocado
+def test_cultura_e_trocas_recusa_titulo_e_capa_com_grafia_errada_de_nome_trocado(
+        monkeypatch):
+    texto = "Lallo walked down the road. Lalo never returned."
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "mexicana",
+        "nomes_inventados": ["Lalo"],
+        "grafias": [{"errado": "Lallo", "certo": "Lalo"}],
+        "titulo": "Lallo in the Woods",
+        "capa": "LALLO HEARD THE WHISTLE",
+    }))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id="lalo-titulo", evidencia="Lalo")
+    assert resultado["titulo"] is None
+    assert resultado["capa"] is None

@@ -79,6 +79,7 @@ ANCORA_MAX = 0.98
 LIMIAR_VARIANTE = 0.70
 LIMIAR_VARIANTE_UMA_PALAVRA = 0.85
 MAX_PALAVRAS_NOME = 3
+MAX_PALAVRAS_GRAFIA = 4
 MAX_CARACTERES_NOME = 40
 CAPA_MIN_PALAVRAS = 2
 ORACAO_MIN_PALAVRAS = 3
@@ -630,11 +631,30 @@ def _genero_do_nome(nome: str) -> str | None:
     return achados.pop() if len(achados) == 1 else None
 
 
+def _sem_acento_com_caixa(texto: object) -> str:
+    base = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(caractere for caractere in base
+                   if not unicodedata.combining(caractere))
+
+
 def _nome_no_texto(nome: str, texto: str) -> bool:
     alvo = _sem_acento(nome).strip()
     if not alvo:
         return False
     return bool(re.search(rf"(?<!\w){re.escape(alvo)}(?!\w)", _sem_acento(texto)))
+
+
+def _nome_capitalizado_no_texto(nome: str, texto: str) -> bool:
+    alvo = _sem_acento(nome).strip()
+    if not alvo:
+        return False
+    texto_norm = _sem_acento_com_caixa(_normalizar_espacos(str(texto or "")))
+    for achado in re.finditer(
+        rf"(?<!\w){re.escape(alvo)}(?!\w)", texto_norm, flags=re.IGNORECASE,
+    ):
+        if any(palavra[:1].isupper() for palavra in achado.group(0).split()):
+            return True
+    return False
 
 
 def _pessoa_plausivel(nome: str, texto: str) -> bool:
@@ -645,7 +665,7 @@ def _pessoa_plausivel(nome: str, texto: str) -> bool:
         return False
     if len(nome) > MAX_CARACTERES_NOME or len(nome.split()) > MAX_PALAVRAS_NOME:
         return False
-    if not _nome_no_texto(nome, texto):
+    if not _nome_capitalizado_no_texto(nome, texto):
         return False
     tokens = _tokens_nome(nome)
     if not tokens:
@@ -699,13 +719,15 @@ def _json_da_resposta(texto: str) -> dict:
 def _grafias(dados: dict, texto: str, evidencia: str) -> list[dict]:
     """Correcao de legenda automatica so vale com a grafia certa no proprio viral."""
     corrigidas = []
+    texto_norm = _normalizar_espacos(texto)
     for item in dados.get("grafias") or []:
         if not isinstance(item, dict):
             continue
-        errado = " ".join(str(item.get("errado") or "").split())
-        certo = " ".join(str(item.get("certo") or "").split())
-        if (errado and certo and errado != certo and errado in texto
-                and certo.casefold() in evidencia.casefold()):
+        errado = _normalizar_espacos(str(item.get("errado") or ""))
+        certo = _normalizar_espacos(str(item.get("certo") or ""))
+        if (errado and certo and errado != certo and errado in texto_norm
+                and _nome_no_texto(certo, evidencia)
+                and _troca_plausivel_direta(errado, certo, texto_norm, evidencia)):
             corrigidas.append({"de": errado, "para": certo})
         elif errado or certo:
             _aviso(f"grafia recusada: {errado!r} -> {certo!r}")
@@ -767,22 +789,32 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     subst_por_chave = {_chave_de_nome(t["de"]): t["para"] for t in substituicoes}
     trocas: list[dict] = list(substituicoes)
     chaves_trocas = set(subst_por_chave)
+    ancoras_subst = [(t["de"], t["para"]) for t in substituicoes]
     for grafia in grafias:
         errado, certo = grafia["de"], grafia["para"]
         chave_errado = _chave_de_nome(errado)
         chave_certo = _chave_de_nome(certo)
         if chave_certo in subst_por_chave:
             destino = subst_por_chave[chave_certo]
+            nomes_inventados.append(errado)
+            candidata = {"de": errado, "para": destino}
             if chave_errado not in chaves_trocas:
-                trocas.append({"de": errado, "para": destino})
-                chaves_trocas.add(chave_errado)
+                if _troca_plausivel(candidata, texto, evidencia, ancoras_subst):
+                    trocas.append(candidata)
+                    chaves_trocas.add(chave_errado)
+                else:
+                    _aviso(f"grafia recusada na unificacao: {errado!r} -> {destino!r}")
             continue
         if chave_errado in subst_por_chave:
             destino = subst_por_chave[chave_errado]
             nomes_inventados.append(certo)
+            candidata = {"de": certo, "para": destino}
             if chave_certo not in chaves_trocas and _nome_no_texto(certo, texto):
-                trocas.append({"de": certo, "para": destino})
-                chaves_trocas.add(chave_certo)
+                if _troca_plausivel(candidata, texto, evidencia, ancoras_subst):
+                    trocas.append(candidata)
+                    chaves_trocas.add(chave_certo)
+                else:
+                    _aviso(f"grafia recusada na unificacao: {certo!r} -> {destino!r}")
             continue
         if chave_errado not in chaves_trocas:
             trocas.append({"de": errado, "para": certo})
@@ -792,6 +824,11 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
         chave_para = _chave_de_nome(troca["para"])
         if chave_para in finais and chave_para != _chave_de_nome(troca["de"]):
             troca["para"] = finais[chave_para]
+    ancoras = _ancoras_plausiveis(trocas, texto, evidencia)
+    trocas = [
+        troca for troca in trocas
+        if _troca_plausivel(troca, texto, evidencia, ancoras)
+    ]
     titulo = _titulo_valido(dados.get("titulo"), descricao, nomes_inventados)
     if dados.get("titulo") and titulo is None:
         _aviso(f"titulo do LLM recusado: {str(dados.get('titulo'))!r}")
@@ -852,7 +889,8 @@ def _aplicar_trocas_grupos(textos: list[str], trocas: list[dict]) -> list[str]:
         pos += len(texto) + 1
     partes: list[list[str]] = [[] for _ in normalizados]
     cursores = [inicio for inicio, _ in limites]
-    for achado in padrao.finditer(completo):
+    achados = list(padrao.finditer(completo))
+    for idx, achado in enumerate(achados):
         inicio_m, fim_m = achado.start(), achado.end()
         para = mapa[achado.group(0)]
         g_ini = next(i for i, (_, fim_g) in enumerate(limites) if inicio_m < fim_g)
@@ -862,21 +900,39 @@ def _aplicar_trocas_grupos(textos: list[str], trocas: list[dict]) -> list[str]:
             partes[g_ini].append(para)
             cursores[g_ini] = fim_m
             continue
+        fim_sufixo = fim_m
+        while fim_sufixo < limites[g_fim][1] and not completo[fim_sufixo].isspace():
+            fim_sufixo += 1
+        prox_inicio = achados[idx + 1].start() if idx + 1 < len(achados) else None
+        sufixo_bate_prox = prox_inicio is not None and prox_inicio < fim_sufixo
+        prefixo_colado = (
+            inicio_m > limites[g_ini][0]
+            and not completo[inicio_m - 1].isspace()
+        )
+        origem_fica_com_texto = (
+            (inicio_m > limites[g_ini][0] or bool(partes[g_ini]))
+            and not prefixo_colado
+        )
         destino_vazio = (
-            fim_m == limites[g_fim][1]
+            fim_sufixo == limites[g_fim][1]
             and cursores[g_fim] == limites[g_fim][0]
             and not partes[g_fim]
-            and (inicio_m > limites[g_ini][0] or bool(partes[g_ini]))
+            and origem_fica_com_texto
         )
+        colocar_no_destino = destino_vazio or (sufixo_bate_prox and origem_fica_com_texto)
         partes[g_ini].append(completo[cursores[g_ini]:inicio_m])
-        if not destino_vazio:
+        if not colocar_no_destino:
             partes[g_ini].append(para)
+            if fim_sufixo > fim_m and not sufixo_bate_prox:
+                partes[g_ini].append(completo[fim_m:fim_sufixo])
         cursores[g_ini] = limites[g_ini][1]
         for g_meio in range(g_ini + 1, g_fim):
             cursores[g_meio] = limites[g_meio][1]
-        if destino_vazio:
+        if colocar_no_destino:
             partes[g_fim].append(para)
-        cursores[g_fim] = fim_m
+            cursores[g_fim] = fim_m
+        else:
+            cursores[g_fim] = fim_sufixo if not sufixo_bate_prox else fim_m
     resultado: list[str] = []
     for i, (_, fim_g) in enumerate(limites):
         partes[i].append(completo[cursores[i]:fim_g])
@@ -932,6 +988,21 @@ def _eh_correcao_de_grafia(de: str, para: str) -> bool:
             and _similaridade_de_nomes(de, para) >= LIMIAR_VARIANTE)
 
 
+def _segmentos_fora_das_originais(texto: str, originais: list[dict]) -> list[str]:
+    """Separa o texto fora das ocorrencias exatas ja cobertas por originais."""
+    termos = sorted(
+        {termo for troca in originais
+         for termo in (troca["de"], troca["para"]) if termo},
+        key=len, reverse=True,
+    )
+    if not termos:
+        return [texto]
+    padrao = re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(termo) for termo in termos) + r")(?!\w)"
+    )
+    return padrao.split(texto)
+
+
 def trocas_efetivas(trocas: list[dict], texto: str) -> list[dict]:
     """Trocas que a fala aplica: caixa do nome e variantes da legenda automatica.
 
@@ -955,6 +1026,7 @@ def trocas_efetivas(trocas: list[dict], texto: str) -> list[dict]:
         vistos.add(de)
         efetivas.append({"de": de, "para": para})
     originais = list(efetivas)
+    segmentos = _segmentos_fora_das_originais(texto, originais)
     protegidos = _nomes_protegidos()
     for troca in originais:
         de, para = troca["de"], troca["para"]
@@ -969,12 +1041,18 @@ def trocas_efetivas(trocas: list[dict], texto: str) -> list[dict]:
         palavras_referencia = set(_tokens_nome(de))
         if grafia:
             palavras_referencia |= set(_tokens_nome(para))
-        for sequencia in _sequencias_de_palavras(texto, len(de.split())):
+        candidatos = [
+            sequencia
+            for segmento in segmentos
+            for sequencia in _sequencias_de_palavras(segmento, len(de.split()))
+        ]
+        for sequencia in candidatos:
             palavras = sequencia.split()
             chave_seq = _chave_de_nome(sequencia)
             if (sequencia == para or sequencia in vistos
                     or chave_seq in reservados
-                    or not any(palavra[:1].isupper() for palavra in palavras)):
+                    or not any(palavra[:1].isupper() for palavra in palavras)
+                    or not _forma_termo_troca(sequencia, exigir_maiuscula=True)):
                 continue
             if chave_seq == chave_de:
                 vistos.add(sequencia)
@@ -2197,40 +2275,64 @@ def montar_roteiro(ref: dict, trocas: list[dict],
     return roteiro
 
 
-def _forma_nome_curto(valor: str) -> bool:
-    """Nome curto plausivel: 1-3 palavras, sem digito, pontuacao de frase nem tratamento."""
+def _palavra_de_nome_valida(palavra: str) -> bool:
+    if PALAVRA_DO_NOME.fullmatch(palavra):
+        return True
+    if palavra.endswith(".") and len(palavra) >= 2:
+        raiz = palavra[:-1]
+        if PALAVRA_DO_NOME.fullmatch(raiz) and (
+            _sem_acento(raiz) in _ABREVIACOES_PONTO
+            or (len(raiz) == 1 and raiz.isupper())
+        ):
+            return True
+    return False
+
+
+def _forma_termo_troca(valor: str, *, exigir_maiuscula: bool,
+                       max_palavras: int = MAX_PALAVRAS_GRAFIA) -> bool:
+    """Forma plausivel de nome/termo em trocas: 1-N palavras, sem digito nem tratamento."""
     limpo = _normalizar_espacos(valor)
     if not limpo or len(limpo) > MAX_CARACTERES_NOME:
         return False
     palavras = limpo.split()
-    if not (1 <= len(palavras) <= MAX_PALAVRAS_NOME):
+    if not (1 <= len(palavras) <= max_palavras):
         return False
     if not re.search(r"[A-Za-z]", _sem_acento(limpo)):
         return False
     if any(caractere.isdigit() for caractere in limpo):
         return False
-    if not all(PALAVRA_DO_NOME.fullmatch(palavra) for palavra in palavras):
+    if not all(_palavra_de_nome_valida(palavra) for palavra in palavras):
         return False
-    if not any(palavra[:1].isupper() for palavra in palavras):
+    if exigir_maiuscula and not any(palavra[:1].isupper() for palavra in palavras):
         return False
     tokens = _tokens_nome(limpo)
     if not tokens or any(token in TRATAMENTOS for token in tokens):
         return False
     if len(palavras) == 1 and tokens[0] in _PALAVRAS_COMUNS_VARIANTE:
         return False
+    if len(palavras) > 1:
+        if tokens[-1] in PALAVRAS_QUE_NAO_FECHAM:
+            return False
+        if all(token in _PALAVRAS_COMUNS_VARIANTE for token in tokens):
+            return False
     return True
 
 
-def _troca_plausivel(troca: object, texto_original: str, evidencia: str) -> bool:
-    if not isinstance(troca, dict):
-        return False
-    de = _normalizar_espacos(str(troca.get("de") or ""))
-    para = _normalizar_espacos(str(troca.get("para") or ""))
+def _eh_variante_de_ancora(de: str, de_ancora: str) -> bool:
+    return (
+        _chave_de_nome(de) == _chave_de_nome(de_ancora)
+        or _eh_correcao_de_grafia(de, de_ancora)
+    )
+
+
+def _troca_plausivel_direta(de: str, para: str,
+                            texto_original: str, evidencia: str) -> bool:
     if not de or not para or de == para:
         return False
-    if not (_forma_nome_curto(de) and _forma_nome_curto(para)):
+    if not (_forma_termo_troca(de, exigir_maiuscula=False)
+            and _forma_termo_troca(para, exigir_maiuscula=True)):
         return False
-    if _pessoa_plausivel(de, texto_original):
+    if _pessoa_plausivel(de, texto_original) and len(para.split()) <= MAX_PALAVRAS_NOME:
         return True
     if _nome_no_texto(de, texto_original) and (
         _nome_no_texto(para, evidencia)
@@ -2238,6 +2340,42 @@ def _troca_plausivel(troca: object, texto_original: str, evidencia: str) -> bool
     ):
         return True
     return False
+
+
+def _ancoras_plausiveis(trocas: Iterable[object],
+                        texto_original: str, evidencia: str) -> list[tuple[str, str]]:
+    ancoras: list[tuple[str, str]] = []
+    for troca in trocas:
+        if not isinstance(troca, dict):
+            continue
+        de = _normalizar_espacos(str(troca.get("de") or ""))
+        para = _normalizar_espacos(str(troca.get("para") or ""))
+        if _troca_plausivel_direta(de, para, texto_original, evidencia):
+            ancoras.append((de, para))
+    return ancoras
+
+
+def _troca_plausivel(troca: object, texto_original: str, evidencia: str,
+                     ancoras: Iterable[tuple[str, str]] = ()) -> bool:
+    if not isinstance(troca, dict):
+        return False
+    de = _normalizar_espacos(str(troca.get("de") or ""))
+    para = _normalizar_espacos(str(troca.get("para") or ""))
+    if _troca_plausivel_direta(de, para, texto_original, evidencia):
+        return True
+    if not de or not para or de == para:
+        return False
+    if not (_forma_termo_troca(de, exigir_maiuscula=False)
+            and _forma_termo_troca(para, exigir_maiuscula=True)):
+        return False
+    if not _nome_no_texto(de, texto_original):
+        return False
+    chave_para = _chave_de_nome(para)
+    return any(
+        _chave_de_nome(para_anc) == chave_para
+        and _eh_variante_de_ancora(de, de_anc)
+        for de_anc, para_anc in ancoras
+    )
 
 
 def conferir_literal(ref: dict, roteiro: dict) -> None:
@@ -2252,8 +2390,9 @@ def conferir_literal(ref: dict, roteiro: dict) -> None:
             evidencia = evidencia_da_referencia(ref)
         except (OSError, ValueError, TypeError):
             evidencia = str(ref.get("descricao") or "")
+        ancoras = _ancoras_plausiveis(trocas, texto_original, evidencia)
         for troca in trocas:
-            if not _troca_plausivel(troca, texto_original, evidencia):
+            if not _troca_plausivel(troca, texto_original, evidencia, ancoras):
                 raise ValueError(
                     f"roteiro modelado declara troca de nome invalida: {troca!r}")
     esperado = _normalizar_espacos(aplicar_trocas(texto_original, trocas))
