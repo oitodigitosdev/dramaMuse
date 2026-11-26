@@ -44,6 +44,7 @@ se_dry() {
 }
 case "$ACAO" in
     AGENDAR)
+        se_dry
         agendar "$EP" || exit $?
         exit 0 ;;
     NADA) exit 0 ;;
