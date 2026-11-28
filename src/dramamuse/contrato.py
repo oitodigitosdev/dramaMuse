@@ -143,6 +143,10 @@ class Contrato:
     fps: int = 30
     codecs: str = "h264+aac"
     folga_fim_legenda_s: float = 0.5
+    # Com recibo Whisper valido (`alinhamento.json`), a ultima legenda termina na
+    # ultima palavra e a voz deixa cauda silenciosa natural antes do fim do video;
+    # exceder o video ou operar sem recibo valido continua limitado a `folga_fim_legenda_s`.
+    folga_fim_legenda_whisper_s: float = 1.0
     servicos: tuple[str, ...] = ("youtube", "instagram", "tiktok")
     # sem tomadas: uma imagem por cena (cena-NN.png). Com tomadas: imagem-NN.png e,
     # no manifesto, as tomadas; uma imagem pode voltar em outra tomada com outro movimento
