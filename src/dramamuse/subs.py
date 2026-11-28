@@ -147,11 +147,104 @@ def _fonte():
         raise ValueError(f"Fonte {FONTE_LEGENDA[1]} indisponivel para medir legenda") from erro
 
 
+def _cabe_texto(texto: str, fonte) -> bool:
+    if not texto:
+        return True
+    bbox = fonte.getbbox(texto)
+    esquerda, direita = (bbox[0], bbox[2]) if bbox else (0, 0)
+    return max(direita, fonte.getlength(texto)) - min(0, esquerda) <= LARGURA_TEXTO
+
+
+def _partes_hifen(texto: str) -> list[str]:
+    """Divide nos hifens mantendo cada hifen no fim do seu pedaco."""
+    partes: list[str] = []
+    inicio = 0
+    for i, ch in enumerate(texto):
+        if ch == "-":
+            partes.append(texto[inicio:i + 1])
+            inicio = i + 1
+    if inicio < len(texto):
+        partes.append(texto[inicio:])
+    return partes
+
+
+def _partes_caracteres(texto: str, fonte) -> list[str]:
+    """Divide por caracteres em pedacos que cabem em LARGURA_TEXTO."""
+    pedacos: list[str] = []
+    atual = ""
+    for ch in texto:
+        candidato = atual + ch
+        if atual and not _cabe_texto(candidato, fonte):
+            pedacos.append(atual)
+            atual = ch
+        else:
+            atual = candidato
+    if atual:
+        pedacos.append(atual)
+    return pedacos
+
+
+def _quebrar_texto(texto: str, fonte) -> list[str]:
+    """Quebra um token maior que LARGURA_TEXTO: primeiro nos hifens, depois por caracteres."""
+    if _cabe_texto(texto, fonte):
+        return [texto]
+    unidades: list[str] = []
+    for parte in _partes_hifen(texto):
+        if _cabe_texto(parte, fonte):
+            unidades.append(parte)
+        else:
+            unidades.extend(_partes_caracteres(parte, fonte))
+    pedacos: list[str] = []
+    atual = ""
+    for unidade in unidades:
+        candidato = atual + unidade
+        if atual and not _cabe_texto(candidato, fonte):
+            pedacos.append(atual)
+            atual = unidade
+        else:
+            atual = candidato
+    if atual:
+        pedacos.append(atual)
+    return pedacos
+
+
+def _quebrar_palavra(palavra: dict, fonte) -> list[dict]:
+    """Quebra uma palavra que nao cabe na linha e divide seu tempo proporcional ao tamanho."""
+    texto = str(palavra["word"])
+    pedacos = _quebrar_texto(texto, fonte)
+    if len(pedacos) == 1:
+        return [palavra]
+    inicio = int(palavra["start_ms"])
+    fim = int(palavra["end_ms"])
+    dur = max(0, fim - inicio)
+    total = sum(len(p) for p in pedacos)
+    saida: list[dict] = []
+    acumulado = 0
+    anterior = inicio
+    for idx, pedaco in enumerate(pedacos):
+        acumulado += len(pedaco)
+        if idx == len(pedacos) - 1:
+            proximo = fim
+        else:
+            proximo = inicio + round(dur * acumulado / total)
+        proximo = max(anterior, min(fim, proximo))
+        saida.append({**palavra, "word": pedaco, "start_ms": anterior, "end_ms": proximo})
+        anterior = proximo
+    return saida
+
+
+def _expandir_palavras_longas(palavras: list[dict], fonte) -> list[dict]:
+    if all(_cabe_texto(str(p["word"]), fonte) for p in palavras):
+        return palavras
+    saida: list[dict] = []
+    for palavra in palavras:
+        saida.extend(_quebrar_palavra(palavra, fonte))
+    return saida
+
+
 def _quebras(palavras: list[dict], fonte) -> list[list[dict]] | None:
     def cabe(linha):
-        texto = " ".join(p["word"] for p in linha)
-        esquerda, _, direita, _ = fonte.getbbox(texto)
-        return max(direita, fonte.getlength(texto)) - min(0, esquerda) <= LARGURA_TEXTO
+        return _cabe_texto(" ".join(p["word"] for p in linha), fonte)
 
     n = len(palavras)
     if n <= PALAVRAS_POR_LINHA and cabe(palavras):
@@ -178,7 +271,7 @@ def _planejar(frases: list[dict]) -> list[dict]:
                 raise ValueError("Plano de linhas inconsistente com palavras ou largura da legenda")
             eventos.append(frase)
             continue
-        palavras = frase["palavras"]
+        palavras = _expandir_palavras_longas(frase["palavras"], fonte)
         inicio = 0
         while inicio < len(palavras):
             fim = min(inicio + PALAVRAS_POR_FRASE, len(palavras))

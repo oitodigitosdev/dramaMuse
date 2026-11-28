@@ -28,9 +28,10 @@ def test_real_long_caption_has_measured_lines_and_keeps_marks(tmp_path):
     assert recusa.ok is False and "override" in recusa.valor
 
 
-def test_unrenderable_token_is_rejected_before_subtitles_are_written(tmp_path):
+def test_unrenderable_token_is_rejected_before_subtitles_are_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(subs, "LARGURA_TEXTO", 10)
     with pytest.raises(ValueError, match="largura"):
-        subs.escrever_srt([{"inicio": 0, "fim": 1, "palavras": marks("W" * 80)}], str(tmp_path / "bad.srt"))
+        subs.escrever_srt([{"inicio": 0, "fim": 1, "palavras": marks("W")}], str(tmp_path / "bad.srt"))
     assert not (tmp_path / "bad.srt").exists()
 
 
