@@ -1314,15 +1314,19 @@ def test_cli_modelar_recusa_referencia_abaixo_do_corte_e_tenta_a_proxima(
         prompts.append(prompt)
         return _imagem_falsa(prompt, destino)
 
+    monkeypatch.setattr("dramamuse.custo.preflight", lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas",
+                        lambda *a, **k: {"cultura": "generica", "trocas": [],
+                                         "titulo": None, "capa": None})
+    monkeypatch.setattr(modelado, "reescrever_imagens",
+                        lambda roteiro, **k: roteiro)
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", gera)
     monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
-    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
     out = tmp_path / "out"
 
-    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out),
-                       "--dry-run"])
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out)])
 
     assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in capsys.readouterr().out
     pasta_fraco = raiz / "referencias" / "viral-fraco"
@@ -1417,10 +1421,16 @@ def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
             raise pipeline.ReferenciaRecusada(7.1, "fraco", identificador)
         chamadas.append(("avulso", tema))
 
+    monkeypatch.setattr("dramamuse.custo.preflight", lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas",
+                        lambda *a, **k: {"cultura": "generica", "trocas": [],
+                                         "titulo": None, "capa": None})
+    monkeypatch.setattr(modelado, "reescrever_imagens",
+                        lambda roteiro, **k: roteiro)
     monkeypatch.setattr(pipeline, "rodar_tema", rodar)
 
     _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
-                       str(tmp_path / "out"), "--dry-run"])
+                       str(tmp_path / "out")])
 
     assert chamadas[:3] == ["viral-0", "viral-1", "viral-2"]
     assert chamadas[3] == ("avulso", "ep-viral")
@@ -1430,6 +1440,34 @@ def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
     for indice in range(3):
         assert (raiz / "referencias" / f"viral-{indice}" / "recusa.json").is_file()
     assert not (raiz / "referencias" / "viral-3" / "recusa.json").exists()
+
+
+def test_cli_modelar_dry_run_nao_grava_recusa_persistente(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-fraco", views=9000)
+    _criar_referencia(raiz, "viral-forte", views=100)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+
+    def rodar(tema, out, **kwargs):
+        roteiro = kwargs.get("roteiro_avulso")
+        identificador = roteiro["referencia"]["id"]
+        chamadas.append(identificador)
+        if identificador == "viral-fraco":
+            raise pipeline.ReferenciaRecusada(7.2, "gancho fraco", identificador)
+
+    monkeypatch.setattr(pipeline, "rodar_tema", rodar)
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    saida = capsys.readouterr().out
+    assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in saida
+    assert "dry-run" in saida
+    assert chamadas == ["viral-fraco", "viral-forte"]
+    assert not (raiz / "referencias" / "viral-fraco" / "recusa.json").exists()
+    assert not (raiz / "referencias" / "viral-forte" / "recusa.json").exists()
 
 
 def test_cli_avulso_modelado_com_nota_baixa_recusa_antes_da_midia(
