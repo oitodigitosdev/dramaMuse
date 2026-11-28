@@ -93,8 +93,10 @@ def test_filtros_descartam_por_duracao_views_e_pasta_completa(tmp_path):
         {"id": "333", "duracao_s": 100.0, "views": 99_999}, str(base)) == "views"
     completa = base / "444"
     completa.mkdir(parents=True)
-    for nome in referencias.ARQUIVOS_COMPLETOS:
-        (completa / nome).write_text("{}", encoding="utf-8")
+    (completa / "meta.json").write_text("{}", encoding="utf-8")
+    (completa / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (completa / "frases.json").write_text("[]", encoding="utf-8")
+    (completa / "storyboard.json").write_text("{}", encoding="utf-8")
     assert referencias.motivo_descarte(
         {"id": "444", "duracao_s": 100.0, "views": 500_000}, str(base)) == "ja_coletado"
     assert referencias.motivo_descarte(
@@ -142,11 +144,119 @@ def test_parse_vtt_ignora_cabecalho_note_e_cue_invalido():
     assert frases == [{"inicio_s": 1.0, "fim_s": 2.5, "texto": "Hello world"}]
 
 
+def test_parse_vtt_preserva_entidades_escapadas_e_normaliza_espacos():
+    frases = referencias.parse_vtt(
+        "WEBVTT\n\n"
+        "00:00:01.000 --> 00:00:03.000\n"
+        "Keep &lt;tag&gt;\n<i></i>\nhere\n")
+    assert frases == [{"inicio_s": 1.0, "fim_s": 3.0, "texto": "Keep <tag> here"}]
+
+
 def test_texto_em_ingles_exige_letras_ascii():
     assert referencias.texto_em_ingles("A scary story about the forest")
     assert not referencias.texto_em_ingles("")
     assert not referencias.texto_em_ingles("怖い話、森の中の女")
     assert not referencias.texto_em_ingles("não há mãe, irmã, avó, órfã, a lenda é má")
+    assert not referencias.texto_em_ingles(
+        "En un pueblo de Mexico la gente escucha un silbido en la noche y nunca regresa a su casa")
+    assert not referencias.texto_em_ingles(
+        "Em uma floresta no interior do Brasil uma mulher chama pelo seu nome no meio da noite")
+
+
+@pytest.mark.parametrize("texto", [
+    "In Barrio de la Cruz, people pray to La Santa Muerte. They built an altar to "
+    "La Santa Muerte near Calle de la Noche. Never break a promise to La Santa Muerte "
+    "or La Santa Muerte will collect.",
+    "Top five scary Latin folklore legends. Number one: La Llorona. La Llorona cries "
+    "near rivers at night. Number two: El Silbon. El Silbon whistles on dark roads. "
+    "Number three: La Lechuza. La Lechuza watches from rooftops. Number four: El Cucuy. "
+    "El Cucuy hides under beds. Number five: La Santa Muerte. La Santa Muerte stands at "
+    "Barrio de la Cruz. Never mock La Llorona, El Silbon, La Lechuza, El Cucuy, or "
+    "La Santa Muerte.",
+    "Tonight I saw El Silbon. He stood outside. Don't look. Don't breathe. Run away now.",
+    "Um, so last night I saw El Silbon, um, right outside my window, um, whistling.",
+])
+def test_texto_em_ingles_aceita_ingles_com_nomes_latinos_e_interjeicoes(texto):
+    assert referencias.texto_em_ingles(texto)
+
+
+def test_coleta_language_en_dispensa_heuristica_de_palavras_mas_mantem_ascii(tmp_path):
+    vtt_nomes = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000\n"
+        "La Llorona. El Silbon. La Santa Muerte. Calle de la Noche.\n"
+    )
+    resp_en = json.dumps({
+        "output": {
+            "found": True,
+            "data": {"language": "en", "transcript": vtt_nomes},
+        }
+    })
+    resumo_en = referencias.coletar(
+        raiz=str(tmp_path / "en"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_en))
+    assert resumo_en["novas"] == 1
+
+    vtt_jp = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000\n"
+        "<c.colorFFFFFF>怖い話、森の中の女</c>\n"
+    )
+    resp_en_jp = json.dumps({
+        "output": {
+            "found": True,
+            "data": {"language": "en", "transcript": vtt_jp},
+        }
+    })
+    resumo_en_jp = referencias.coletar(
+        raiz=str(tmp_path / "en_jp"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_en_jp))
+    assert resumo_en_jp["novas"] == 0
+    assert resumo_en_jp["descartados"]["idioma"] == 1
+
+
+def test_coleta_sem_language_aceita_ingles_com_nomes_latinos(tmp_path):
+    vtt = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000\n"
+        "Tonight I saw El Silbon. He stood outside. Don't look. Don't breathe. Run away now.\n"
+    )
+    resp = json.dumps({"output": {"found": True, "data": {"transcript": vtt}}})
+    resumo = referencias.coletar(
+        raiz=str(tmp_path / "sem_lang"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp))
+    assert resumo["novas"] == 1
+
+
+def test_coleta_rejeita_vtt_japones_com_tags_e_idioma_nao_ingles(tmp_path):
+    vtt_japones = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:05.000 align:start position:0% line:85% size:100%\n"
+        "<c.colorFFFFFF>怖い話</c>\n"
+        "00:00:05.000 --> 00:00:10.000 align:start position:0% line:85% size:100%\n"
+        "<c.colorFFFFFF>森の中の女</c>\n"
+    )
+    resp_jp = json.dumps({"output": {"found": True, "data": {"transcript": vtt_japones}}})
+    resumo_jp = referencias.coletar(
+        raiz=str(tmp_path / "jp"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_jp))
+    assert resumo_jp["novas"] == 0
+    assert resumo_jp["descartados"]["idioma"] == 1
+
+    resp_es = json.dumps({
+        "output": {
+            "found": True,
+            "data": {
+                "language": "es",
+                "transcript": "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nThe forest story\n",
+            },
+        }
+    })
+    resumo_es = referencias.coletar(
+        raiz=str(tmp_path / "es"), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma(), transcricao=resp_es))
+    assert resumo_es["novas"] == 0
+    assert resumo_es["descartados"]["idioma"] == 1
 
 
 # --- storyboard ---------------------------------------------------------------
@@ -177,6 +287,15 @@ def test_storyboard_normaliza_objeto_em_portugues():
     assert storyboard["estilo"] == "xilogravura preto e off-white"
     assert storyboard["narrador_em_camera"] is True
     assert [tomada["texto_tela"] for tomada in storyboard["tomadas"]] == ["", "", ""]
+
+
+def test_storyboard_aceita_narrador_em_camera_como_inteiro_um():
+    bruto_um = {"tomadas": [_tomada(0, 4), _tomada(4, 8), _tomada(8, 12)],
+                "narrador_em_camera": 1}
+    bruto_zero = {"tomadas": [_tomada(0, 4), _tomada(4, 8), _tomada(8, 12)],
+                  "narrador_em_camera": 0}
+    assert referencias.normalizar_storyboard(bruto_um, 12.0)["narrador_em_camera"] is True
+    assert referencias.normalizar_storyboard(bruto_zero, 12.0)["narrador_em_camera"] is False
 
 
 def test_storyboard_aceita_o_limite_de_duracao_com_margem():
@@ -263,6 +382,16 @@ def test_pedir_storyboard_envia_o_video_inline_e_le_o_json(monkeypatch, tmp_path
     assert "hello" in partes[1]["text"]
     assert chamada["corpo"]["generationConfig"] == {
         "responseMimeType": "application/json", "temperature": 0.2}
+
+
+def test_storyboard_da_resposta_ignora_partes_thought():
+    esperado = {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 3)],
+                "estilo": "xilogravura", "narrador_em_camera": False}
+    corpo = {"candidates": [{"content": {"parts": [
+        {"thought": True, "text": "Vou analisar cada corte antes de responder."},
+        {"text": json.dumps(esperado)},
+    ]}}]}
+    assert referencias._storyboard_da_resposta(corpo) == esperado
 
 
 # --- coleta ponta a ponta -----------------------------------------------------
@@ -352,6 +481,32 @@ def test_listar_ignora_staging_com_ponto_e_evita_duplicata(tmp_path):
     assert listadas[0]["pasta"] == str(base / "7708465641283456269")
 
 
+@pytest.mark.parametrize("arquivo_corrompido", [
+    "meta.json", "frases.json", "storyboard.json",
+])
+def test_pasta_corrompida_nao_e_listada_nem_ja_coletada_e_e_refeita(
+        tmp_path, arquivo_corrompido):
+    pasta = tmp_path / "referencias" / "7708465641283456269"
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text('{"id": "7708465641283456269"}', encoding="utf-8")
+    (pasta / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (pasta / "frases.json").write_text("[]", encoding="utf-8")
+    (pasta / "storyboard.json").write_text("{}", encoding="utf-8")
+    (pasta / arquivo_corrompido).write_text("{corrompido", encoding="utf-8")
+
+    assert not referencias.pasta_completa(str(pasta))
+    assert referencias.listar(str(tmp_path)) == []
+    assert referencias.motivo_descarte(
+        {"id": "7708465641283456269", "duracao_s": 72.5, "views": 500_000},
+        str(tmp_path / "referencias")) is None
+
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 1
+    assert referencias.pasta_completa(str(pasta))
+    assert len(referencias.listar(str(tmp_path))) == 1
+
+
 def test_coleta_sem_raiz_usa_dramamuse_dados(monkeypatch, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
     resumo = referencias.coletar(termos=["x"],
@@ -395,6 +550,97 @@ def test_teto_de_custo_interrompe_a_busca(tmp_path):
     assert resumo["buscas"] == 1
     assert resumo["custo_usd"] == pytest.approx(0.4)
     assert chamadas == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]
+
+
+def test_teto_zero_e_teto_exato_nao_iniciam_chamada_paga(tmp_path):
+    chamadas_zero: list = []
+    resumo_zero = referencias.coletar(
+        raiz=str(tmp_path), termos=["um"], teto_usd=0.0,
+        executor=_executor_falso(chamadas_zero, busca=_busca_uma()))
+    assert resumo_zero["buscas"] == 0
+    assert resumo_zero["custo_usd"] == 0.0
+    assert chamadas_zero == []
+
+    chamadas_exato: list = []
+    executor_exato = _executor_falso(
+        chamadas_exato, busca=_busca_uma(),
+        stderr_busca="treg: charged $0.10 · busca",
+        stderr_captions="treg: charged $0.10 · captions")
+    resumo_exato = referencias.coletar(
+        raiz=str(tmp_path), termos=["um", "dois"], teto_usd=0.10,
+        executor=executor_exato)
+    assert resumo_exato["buscas"] == 1
+    assert resumo_exato["custo_usd"] == pytest.approx(0.10)
+    assert chamadas_exato == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]
+
+
+def test_oserror_apos_captions_soma_custo_e_respeita_teto(tmp_path, monkeypatch):
+    chamadas: list = []
+    executor = _executor_falso(
+        chamadas,
+        stderr_busca="treg: charged $0.05 · busca",
+        stderr_captions="treg: charged $0.15 · captions")
+    monkeypatch.setattr(referencias, "DURACAO_MAX_S", 240.0)
+    monkeypatch.setattr(
+        referencias.tempfile, "mkdtemp",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disco cheio")))
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["um"], teto_usd=0.20, executor=executor)
+    assert resumo["descartados"]["erro"] == 1
+    assert resumo["custo_usd"] == pytest.approx(0.20)
+    captions = [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert len(captions) == 1
+
+
+def test_mesmo_aweme_id_descartado_e_avaliado_uma_vez_por_execucao(tmp_path):
+    chamadas: list = []
+    storyboards = 0
+    bruto = {"tomadas": [_tomada(0, 10), _tomada(10, 20), _tomada(20, 30)],
+             "estilo": "xilogravura", "narrador_em_camera": True}
+    base_exec = _executor_falso(chamadas, busca=_busca_uma(), storyboard=bruto)
+
+    def storyboard_contado(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg,
+        baixar=base_exec.baixar,
+        storyboard=storyboard_contado,
+        duracao=base_exec.duracao,
+    )
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["um", "dois"], executor=executor)
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["narrador"] == 1
+    assert resumo["descartados"]["duplicado"] == 1
+    assert storyboards == 1
+    captions = [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert len(captions) == 1
+
+
+@pytest.mark.parametrize("duracao_real", [30.0, 146.0])
+def test_duracao_real_fora_da_faixa_descarta_antes_do_gemini(tmp_path, duracao_real):
+    storyboards = 0
+    base_exec = _executor_falso([], busca=_busca_uma(), duracao=duracao_real)
+
+    def storyboard_proibido(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg,
+        baixar=base_exec.baixar,
+        storyboard=storyboard_proibido,
+        duracao=base_exec.duracao,
+    )
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"], executor=executor)
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["duracao"] == 1
+    assert storyboards == 0
 
 
 def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
