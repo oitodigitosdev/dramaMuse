@@ -22,8 +22,10 @@ LONGAS = [
 
 
 def _aspas_balanceadas(texto: str) -> bool:
-    pares = (('"', '"'), ("“", "”"), ("‘", "’"))
-    return all(texto.count(abre) == texto.count(fecha) for abre, fecha in pares)
+    if texto.count('"') % 2 != 0:
+        return False
+    pares_curvos = (("“", "”"), ("‘", "’"))
+    return all(texto.count(abre) == texto.count(fecha) for abre, fecha in pares_curvos)
 
 
 @given(abreviacao=st.sampled_from(ABREVIACOES),

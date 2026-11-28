@@ -20,19 +20,20 @@ def _respostas(gancho: dict) -> dict:
 @given(tipo=st.sampled_from(["score", "noul", "SCORE", "", "score "]),
        topo=st.one_of(st.none(), st.sampled_from([4, 9, 10, 100])),
        nota=st.one_of(st.none(), st.integers(-2, 12)))
-def test_gancho_fora_da_escala_0_9_nunca_aprova(monkeypatch, tipo, topo, nota):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
-    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+def test_gancho_fora_da_escala_0_9_nunca_aprova(tipo, topo, nota):
     gancho: dict = {"type": tipo, "score": nota}
     if topo is not None:
         gancho["legend"] = {str(indice): "criterio" for indice in range(topo + 1)}
-    monkeypatch.setattr(temas, "consultar_jev",
-                        lambda *args, **kwargs: _respostas(gancho))
     roteiro = {"cenas": [{"fala": "A shadow moved behind the door."}]}
     valido = (tipo.lower() == "score" and (topo is None or topo == 9)
               and nota is not None and 0 <= nota <= 9)
-    if valido:
-        assert temas.julgar_roteiro(roteiro)[0] >= 0
-    else:
-        with pytest.raises(RuntimeError, match="resposta Jev invalida"):
-            temas.julgar_roteiro(roteiro)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TYPESAFE_API_KEY", "fixture")
+        mp.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+        mp.setattr(temas, "consultar_jev",
+                   lambda *args, **kwargs: _respostas(gancho))
+        if valido:
+            assert temas.julgar_roteiro(roteiro)[0] >= 0
+        else:
+            with pytest.raises(RuntimeError, match="resposta Jev invalida"):
+                temas.julgar_roteiro(roteiro)

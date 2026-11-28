@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 
+import pytest
 from hypothesis import given, strategies as st
 
 from dramamuse import contrato
@@ -32,8 +33,18 @@ def test_modelado_respeita_o_teto_de_tres_minutos(segundos):
     assert checagem.ok == (segundos <= 179.0)
 
 
-@given(segundos=st.one_of(st.just(0.0), st.just(-1.0),
-                          st.just(math.inf), st.just(math.nan)))
+@given(segundos=st.one_of(
+    st.floats(max_value=0.0, allow_nan=False, allow_infinity=True),
+    st.just(math.nan),
+    st.just(math.inf),
+    st.none(),
+    st.text(max_size=8),
+))
 def test_duracao_invalida_nunca_aprova(segundos):
+    assert EN_MODELADO is not None, "perfil modelado ainda nao existia antes do conserto"
     for perfil in (EN_FOLCLORE, EN_MODELADO):
-        assert not perfil.checar_duracao(segundos).ok
+        if isinstance(segundos, (int, float)):
+            assert not perfil.checar_duracao(segundos).ok
+        else:
+            with pytest.raises(TypeError):
+                perfil.checar_duracao(segundos)

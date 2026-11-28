@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from hypothesis import given, strategies as st
 
 from dramamuse import modelado
@@ -57,7 +58,7 @@ def _frases(textos: list[str]) -> list[dict]:
             for i, texto in enumerate(textos)]
 
 
-def _montar(monkeypatch, textos: list[str]) -> dict:
+def _montar(mp, textos: list[str]) -> dict:
     frases = _frases(textos)
     referencia = {"id": "propriedade", "url": "https://exemplo.invalid/video",
                   "autor": "criador", "views": 1000, "descricao": "",
@@ -66,20 +67,21 @@ def _montar(monkeypatch, textos: list[str]) -> dict:
         "inicio_s": 0.0, "fim_s": frases[-1]["fim_s"], "tipo": "ilustracao",
         "assunto": "a door", "enquadramento": "wide", "texto_tela": "",
         "prompt_imagem": "a door in the dark in woodcut"}]}
-    monkeypatch.setattr(modelado, "frases_da_referencia",
-                        lambda ref, _f=frases: [dict(frase) for frase in _f])
-    monkeypatch.setattr(modelado, "storyboard_da_referencia", lambda ref, _s=storyboard: _s)
+    mp.setattr(modelado, "frases_da_referencia",
+               lambda ref, _f=frases: [dict(frase) for frase in _f])
+    mp.setattr(modelado, "storyboard_da_referencia", lambda ref, _s=storyboard: _s)
     return modelado.montar_roteiro(referencia, [])
 
 
 @given(historia=st.lists(st.sampled_from(HISTORIA), min_size=2, max_size=5),
        chamadas=st.lists(st.sampled_from(CHAMADAS), min_size=1, max_size=3),
        posicao=st.integers(0, 10))
-def test_fala_nunca_mantem_chamada_do_criador(monkeypatch, historia, chamadas, posicao):
+def test_fala_nunca_mantem_chamada_do_criador(historia, chamadas, posicao):
     """Qualquer sentenca com chamada sai inteira e nenhuma sobra na fala."""
     textos = historia[:posicao % (len(historia) + 1)] \
         + chamadas + historia[posicao % (len(historia) + 1):]
-    roteiro = _montar(monkeypatch, textos)
+    with pytest.MonkeyPatch.context() as mp:
+        roteiro = _montar(mp, textos)
     fala = " ".join(cena["fala"] for cena in roteiro["cenas"])
     assert CHAMADA.search(fala) is None
     for texto in historia:
@@ -87,8 +89,9 @@ def test_fala_nunca_mantem_chamada_do_criador(monkeypatch, historia, chamadas, p
 
 
 @given(historia=st.lists(st.sampled_from(HISTORIA), min_size=2, max_size=6))
-def test_frases_sem_chamada_saem_intactas_e_na_ordem(monkeypatch, historia):
+def test_frases_sem_chamada_saem_intactas_e_na_ordem(historia):
     """Sem CTA na entrada, a fala e exatamente a transcricao, na ordem original."""
-    roteiro = _montar(monkeypatch, historia)
+    with pytest.MonkeyPatch.context() as mp:
+        roteiro = _montar(mp, historia)
     fala = " ".join(cena["fala"] for cena in roteiro["cenas"])
     assert fala == " ".join(historia)

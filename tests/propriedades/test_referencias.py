@@ -25,20 +25,44 @@ def test_tag_e_removida_antes_do_unescape(tag, primeiro, segundo):
     assert segundo.strip() in limpo
 
 
-@given(valor=st.one_of(st.booleans(), st.just(1), st.just(1.0), st.just(0),
-                       st.just(0.0), st.integers(min_value=-5, max_value=5),
-                       st.floats(min_value=-5, max_value=5, allow_nan=False),
-                       st.text(max_size=8), st.none()))
-def test_booleano_aceita_so_1_e_true(valor):
-    if isinstance(valor, bool):
-        esperado = valor
-    elif isinstance(valor, (int, float)):
-        esperado = valor == 1
-    elif isinstance(valor, str):
-        esperado = valor.strip().lower() in ACEITOS
-    else:
-        esperado = False
-    assert referencias._booleano(valor) is esperado
+ESPACOS = st.sampled_from(["", " ", "  ", "\t", "\n"])
+
+
+def _variar_caixa(palavra: str, mascara: list[bool]) -> str:
+    return "".join(
+        letra.upper() if maiuscula else letra.lower()
+        for letra, maiuscula in zip(palavra, mascara, strict=False)
+    ) + palavra[len(mascara):]
+
+
+@given(valor=st.booleans())
+def test_booleano_preserva_bool(valor):
+    assert referencias._booleano(valor) is valor
+
+
+@given(valor=st.one_of(
+    st.just(1),
+    st.just(1.0),
+    st.builds(
+        lambda pre, palavra, mascara, pos: f"{pre}{_variar_caixa(palavra, mascara)}{pos}",
+        ESPACOS,
+        st.sampled_from(sorted(ACEITOS)),
+        st.lists(st.booleans(), min_size=4, max_size=4),
+        ESPACOS,
+    ),
+))
+def test_booleano_aceita_um_e_strings_afirmativas(valor):
+    assert referencias._booleano(valor) is True
+
+
+@given(valor=st.one_of(
+    st.none(),
+    st.integers().filter(lambda numero: numero != 1),
+    st.floats(allow_nan=True, allow_infinity=True).filter(lambda numero: numero != 1.0),
+    st.text(max_size=12).filter(lambda texto: texto.strip().lower() not in ACEITOS),
+))
+def test_booleano_rejeita_outros_numeros_none_e_strings_desconhecidas(valor):
+    assert referencias._booleano(valor) is False
 
 
 @given(idioma=st.sampled_from(["EN-us", " en ", "es", "Pt-BR", "eng", ""]),

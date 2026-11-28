@@ -47,14 +47,14 @@ def test_ancora_divide_a_cena_sem_ignorar_o_corte(duracoes, ancora):
         assert abs(corte - round(ancora * frames)) <= 1
 
 
-@given(duracoes=st.lists(st.floats(min_value=12.0, max_value=14.0),
+@given(duracoes=st.lists(st.floats(min_value=7.5, max_value=16.0),
                          min_size=CENAS, max_size=CENAS),
-       ainda=st.floats(min_value=0.5, max_value=0.55))
-def test_tomadas_cobrem_o_video_dentro_da_faixa(duracoes, ainda):
+       ancora=st.floats(min_value=0.5, max_value=0.75))
+def test_tomadas_cobrem_o_video_dentro_da_faixa(duracoes, ancora):
     """Nenhuma tomada fica fora de 1,8-6 s; a soma bate com a duracao do video."""
     plano = render.planejar_tomadas(
-        duracoes, _imagens(), ancoras=[[0.0, ainda] for _ in duracoes])
-    assert 12 <= len(plano) <= 22
+        duracoes, _imagens(), ancoras=[[0.0, ancora] for _ in duracoes])
+    assert plano
     for tomada in plano:
         assert MIN_S <= tomada["duracao_s"] <= MAX_S
     assert sum(_frames(tomada) for tomada in plano) == round(sum(duracoes) * render.FPS)
