@@ -197,6 +197,7 @@ ENTIDADES = frozenset((
 ))
 JANELA_LENDA = 6
 _HASHTAG = re.compile(r"#\w+")
+_HANDLE = re.compile(r"@\w+")
 _JSON = re.compile(r"\{.*\}", re.S)
 _ID_TEMPORADA = re.compile(r"\bs\d{1,2}e\d{1,3}\b", re.I)
 
@@ -312,7 +313,8 @@ characters, curious and specific. Never copy the creator's caption, description,
 hashtags or wording.
 Also write "descricao": an original 1 to 2 sentence English caption for the post,
 at most 300 characters, teasing the story without copying 3+ consecutive words
-from the creator's caption or description, and with no hashtags or emojis.
+from the creator's caption or description, and with no invented person names,
+no hashtags, no @mentions or emojis.
 Also write "capa": a short, complete, self-contained English hook phrase for
 the cover, 2 to 7 words and at most 40 characters, naming the episode's threat
 or hook (e.g. "REJECTED BY HEAVEN AND HELL", "NEVER OPEN THE DOOR",
@@ -439,7 +441,9 @@ def _normalizar_trocas(dados) -> dict:
         capa = _normalizar_espacos(str(dados.get("capa") or ""))
         if capa:
             normalizado["capa"] = capa
-        descricao = _normalizar_espacos(str(dados.get("descricao") or ""))
+        bruto_descricao = dados.get("descricao")
+        descricao = (_normalizar_espacos(bruto_descricao)
+                     if isinstance(bruto_descricao, str) else "")
         if descricao:
             normalizado["descricao"] = descricao
         return normalizado
@@ -727,9 +731,6 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     titulo = _titulo_valido(dados.get("titulo"), descricao)
     if dados.get("titulo") and titulo is None:
         _aviso(f"titulo do LLM recusado: {str(dados.get('titulo'))!r}")
-    descricao_post = _descricao_valida(dados.get("descricao"), descricao)
-    if dados.get("descricao") and descricao_post is None:
-        _aviso(f"descricao do LLM recusada: {str(dados.get('descricao'))!r}")
     trocas: list[dict] = _grafias(dados, texto, evidencia)
     nomes_inventados: list[str] = []
     usados: set[str] = set()
@@ -758,6 +759,14 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     for troca in trocas:
         troca["para"] = finais.get(troca["para"], troca["para"])
     trocas.sort(key=lambda troca: texto.find(troca["de"]))
+    nomes_bloqueados = list(dict.fromkeys([
+        *nomes_inventados,
+        *(troca["de"] for troca in trocas),
+    ]))
+    descricao_post = _descricao_valida(
+        dados.get("descricao"), descricao, nomes_bloqueados)
+    if dados.get("descricao") and descricao_post is None:
+        _aviso(f"descricao do LLM recusada: {str(dados.get('descricao'))!r}")
     return {"cultura": cultura, "trocas": trocas, "titulo": titulo, "capa": capa,
             "descricao": descricao_post}
 
@@ -1402,11 +1411,26 @@ def _titulo_da_fala(fala: str) -> str:
     return _limpar_aspas(limpo or corte)
 
 
-def _descricao_valida(descricao: object, descricao_viral: object) -> str | None:
-    limpo = _limpar_aspas(_normalizar_espacos(str(descricao or "")))
-    if not limpo or len(limpo) > DESCRICAO_MAX or _HASHTAG.search(limpo):
+def _contem_nome(texto: str, nomes: Iterable[str] = ()) -> bool:
+    for nome in nomes or ():
+        alvo = _normalizar_espacos(str(nome or "")).strip(" .,;:!?\"'()[]")
+        if alvo and re.search(rf"(?<!\w){re.escape(alvo)}(?!\w)", texto, re.I):
+            return True
+    return False
+
+
+def _descricao_valida(descricao: object, descricao_viral: object,
+                      nomes_inventados: Iterable[str] = ()) -> str | None:
+    if not isinstance(descricao, str):
+        return None
+    limpo = _limpar_aspas(_normalizar_espacos(descricao))
+    if (not limpo or len(limpo) > DESCRICAO_MAX
+            or _HASHTAG.search(limpo) or _HANDLE.search(limpo)
+            or _tem_emoji(limpo)):
         return None
     if _repete_descricao(limpo, descricao_viral):
+        return None
+    if _contem_nome(limpo, nomes_inventados):
         return None
     return limpo
 
@@ -1417,19 +1441,22 @@ def _descricao_da_fala(fala: str) -> str:
 
 def descricao_propria(cenas: list[dict], descricao_viral: object, *,
                       descricao: object = None, titulo: str = "",
-                      entidade_nome: str | None = None) -> str:
+                      entidade_nome: str | None = None,
+                      nomes_inventados: Iterable[str] = ()) -> str:
     """Descricao propria do post: LLM validada ou fallback sem repetir o viral."""
-    valida = _descricao_valida(descricao, descricao_viral)
+    valida = _descricao_valida(descricao, descricao_viral, nomes_inventados)
     if valida:
         return valida
     primeira = str(cenas[0].get("fala") or "") if cenas else ""
     da_fala1 = _descricao_da_fala(primeira)
-    if da_fala1 and not _repete_descricao(da_fala1, descricao_viral):
+    if (da_fala1 and not _repete_descricao(da_fala1, descricao_viral)
+            and not _contem_nome(da_fala1, nomes_inventados)):
         return da_fala1
     limpas: list[str] = []
     for cena in cenas:
         for sentenca in _sentencas_da_fala(str(cena.get("fala") or "")):
-            if _repete_descricao(sentenca, descricao_viral):
+            if (_repete_descricao(sentenca, descricao_viral)
+                    or _contem_nome(sentenca, nomes_inventados)):
                 continue
             junta = _cortar_em_palavra(" ".join([*limpas, sentenca]), DESCRICAO_MAX)
             if junta and not _repete_descricao(junta, descricao_viral):
@@ -1441,7 +1468,7 @@ def descricao_propria(cenas: list[dict], descricao_viral: object, *,
     titulo_limpo = _limpar_aspas(_normalizar_espacos(titulo))
     entidade_txt = " ".join(p.capitalize() for p in str(entidade_nome or "").split())
     candidatas: list[str] = []
-    if titulo_limpo:
+    if titulo_limpo and not _contem_nome(titulo_limpo, nomes_inventados):
         if entidade_txt:
             candidatas.append(f"{titulo_limpo} — a {entidade_txt} folklore retelling.")
         candidatas.append(f"{titulo_limpo} — a dark folklore retelling.")
@@ -2061,6 +2088,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         cenas, descricao_viral,
         descricao=descricao, titulo=titulo_proprio,
         entidade_nome=entidade(f"{fala_total}\n{evidencia}"),
+        nomes_inventados=nomes_trocados,
     )
     primeira = cenas[0]["imagens"][0]
     roteiro: dict[str, object] = {
