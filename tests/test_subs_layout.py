@@ -104,3 +104,77 @@ def test_writers_reject_invalid_stored_lines_before_opening(tmp_path, writer, ca
     with pytest.raises(ValueError, match="linhas"):
         writer([{"inicio": 0, "fim": 1, "palavras": words, "linhas": lines}], str(destination))
     assert not destination.exists()
+
+
+def _largura_real(texto: str) -> float:
+    from PIL import ImageFont
+
+    fonte = ImageFont.truetype(subs.FONTE_LEGENDA[1], subs.FONTE_LEGENDA[2])
+    esquerda, _, direita, _ = fonte.getbbox(texto)
+    return max(direita, fonte.getlength(texto)) - min(0, esquerda)
+
+
+def test_palavra_hifenizada_maior_que_a_largura_quebra_nos_hifens_com_tempo_proporcional(tmp_path):
+    palavras = [
+        {"word": "the", "start_ms": 6845, "end_ms": 7068},
+        {"word": "thirty-two-year-old", "start_ms": 7068, "end_ms": 8485},
+        {"word": "nurse", "start_ms": 8485, "end_ms": 8859},
+    ]
+    assert _largura_real("thirty-two-year-old") > subs.LARGURA_TEXTO
+    sentencas = [{"inicio": 6.845, "fim": 8.859, "palavras": palavras}]
+
+    eventos = subs.eventos_de_frases(sentencas)
+    subs.validar_sentencas(sentencas)
+
+    tokens = [p for evento in eventos for p in evento["palavras"]]
+    assert [p["word"] for p in tokens] == ["the", "thirty-two-year-", "old", "nurse"]
+    p1, p2 = tokens[1], tokens[2]
+    assert p1["start_ms"] == 7068
+    assert p1["end_ms"] == p2["start_ms"]
+    assert p2["end_ms"] == 8485
+    dur_total = 8485 - 7068
+    esperado_p1 = round(dur_total * len("thirty-two-year-") / len("thirty-two-year-old"))
+    assert abs((p1["end_ms"] - p1["start_ms"]) - esperado_p1) <= 1
+
+    for evento in eventos:
+        assert 1 <= len(evento["linhas"]) <= subs.LINHAS_POR_EVENTO
+        for linha in evento["linhas"]:
+            assert _largura_real(" ".join(p["word"] for p in linha)) <= subs.LARGURA_TEXTO
+
+    ass = subs.escrever_ass(eventos, str(tmp_path / "legendas.ass"))
+    texto_ass = open(ass, encoding="utf-8").read()
+    assert r"\kf" in texto_ass
+    from dramamuse.verificar import _checar_ass
+
+    assert _checar_ass(str(tmp_path)).ok
+
+
+def test_palavra_sem_hifen_maior_que_a_largura_quebra_por_caracteres(tmp_path):
+    token = "supercalifragilisticexpialidocious"
+    assert _largura_real(token) > subs.LARGURA_TEXTO
+    palavras = [{"word": token, "start_ms": 1000, "end_ms": 2700}]
+    sentencas = [{"inicio": 1.0, "fim": 2.7, "palavras": palavras}]
+
+    eventos = subs.eventos_de_frases(sentencas)
+    subs.validar_sentencas(sentencas)
+
+    pedacos = [p for evento in eventos for p in evento["palavras"]]
+    assert len(pedacos) >= 2
+    assert "".join(p["word"] for p in pedacos) == token
+    assert pedacos[0]["start_ms"] == 1000
+    assert pedacos[-1]["end_ms"] == 2700
+    for anterior, proximo in zip(pedacos, pedacos[1:]):
+        assert anterior["end_ms"] == proximo["start_ms"]
+        assert anterior["end_ms"] > anterior["start_ms"]
+
+    for evento in eventos:
+        assert 1 <= len(evento["linhas"]) <= subs.LINHAS_POR_EVENTO
+        for linha in evento["linhas"]:
+            assert _largura_real(" ".join(p["word"] for p in linha)) <= subs.LARGURA_TEXTO
+
+    ass = subs.escrever_ass(eventos, str(tmp_path / "legendas.ass"))
+    texto_ass = open(ass, encoding="utf-8").read()
+    assert r"\kf" in texto_ass
+    from dramamuse.verificar import _checar_ass
+
+    assert _checar_ass(str(tmp_path)).ok
