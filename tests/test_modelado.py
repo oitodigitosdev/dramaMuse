@@ -262,6 +262,84 @@ def test_escolher_referencia_considera_staging_orfao_como_usado_e_retoma_dono(tm
             == "viral-1")
 
 
+def test_escolher_referencia_alinha_retomada_com_pipeline_e_nao_colapsa_usados(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=800)
+    _criar_referencia(raiz, "ref-c", views=100)
+    out = tmp_path / "out"
+    destino = out / "ep-1"
+    destino.mkdir(parents=True)
+    (destino / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "titulo": "A", "cenas": [{"fala": "x"}],
+                    "referencia": {"id": "ref-a"}}),
+        encoding="utf-8",
+    )
+    (destino / "short.mp4").write_bytes(b"nao-verificado")
+    staging = out / ".ep-1.staging-1"
+    staging.mkdir(parents=True)
+    (staging / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "titulo": "B", "cenas": [{"fala": "y"}],
+                    "referencia": {"id": "ref-b"}}),
+        encoding="utf-8",
+    )
+    recuperacao.salvar(str(staging), recuperacao.novo())
+
+    assert pipeline.roteiro_salvo_na_retomada("ep-1", str(out))["referencia"]["id"] == "ref-b"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-1")["id"] == "ref-b"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+
+    # Quando o destino esta realmente pronto (publicado), o proprio episodio fica com ref-a,
+    # mas outro episodio ainda considera ambas as referencias como usadas.
+    (destino / "publicacao.json").write_text("{}", encoding="utf-8")
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-1")["id"] == "ref-a"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+
+
+def test_escolher_referencia_conta_staging_vivo_travado_como_usado(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=800)
+    _criar_referencia(raiz, "ref-c", views=100)
+    out = tmp_path / "out"
+    destino = out / "ep-1"
+    destino.mkdir(parents=True)
+    (destino / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "ref-a"}}), encoding="utf-8")
+    recuperacao.salvar(str(destino), recuperacao.novo())
+    staging_vivo = out / ".ep-1.staging-vivo"
+    staging_vivo.mkdir(parents=True)
+    (staging_vivo / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "ref-b"}}), encoding="utf-8")
+
+    fd = recuperacao.travar_staging(str(staging_vivo))
+    try:
+        assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+    finally:
+        os.close(fd)
+
+
+def test_escolher_referencia_varre_out_uma_unica_vez(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "ep-1", "A", ["He heard a whistle."], referencia="ref-a")
+
+    listdir_real = os.listdir
+    varreduras = 0
+
+    def contar_listdir(caminho="."):
+        nonlocal varreduras
+        if os.path.abspath(str(caminho)) == os.path.abspath(str(out)):
+            varreduras += 1
+        return listdir_real(caminho)
+
+    monkeypatch.setattr(os, "listdir", contar_listdir)
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-b"
+    assert varreduras == 1
+
+
 def test_escolher_referencia_e_entidades_recentes_usam_slug_do_tema(tmp_path):
     raiz = tmp_path / "dados"
     _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)

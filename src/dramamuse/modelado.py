@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+from typing import NamedTuple
 import unicodedata
 from datetime import datetime, timezone
 
@@ -549,18 +550,29 @@ def _eh_dry_run(roteiro: object) -> bool:
     return isinstance(vinculo, dict) and vinculo.get("origem") == "dry-run"
 
 
-def _roteiros_por_episodio(out_dir: str,
-                           exceto: str | None = None) -> list[tuple[str, float, dict]]:
-    """Roteiros reais (nao dry-run) de `out_dir`, incluindo stagings de episodio."""
-    slug_exceto = _slug_tema(exceto)
+class _EntradaOut(NamedTuple):
+    dono: str
+    eh_staging: bool
+    mtime: float
+    pasta: str
+    dados: dict
+
+
+def _id_referencia_do_roteiro(roteiro: dict) -> str:
+    referencia = roteiro.get("referencia")
+    return str(referencia.get("id") or "") if isinstance(referencia, dict) else ""
+
+
+def _varrer_out(out_dir: str) -> list[_EntradaOut]:
+    """Roteiros reais (nao dry-run) de toda pasta em `out_dir`, incluindo stagings."""
     try:
         nomes = os.listdir(out_dir)
     except OSError:
         return []
-    por_dono: dict[str, list[tuple[bool, float, str, dict]]] = {}
+    entradas: list[_EntradaOut] = []
     for nome in nomes:
         dono = _dono_da_pasta(nome)
-        if not dono or dono == slug_exceto:
+        if not dono:
             continue
         pasta = os.path.join(out_dir, nome)
         caminho = os.path.join(pasta, "roteiro.json")
@@ -573,34 +585,72 @@ def _roteiros_por_episodio(out_dir: str,
             continue
         if not isinstance(dados, dict) or _eh_dry_run(dados):
             continue
-        por_dono.setdefault(dono, []).append((nome.startswith("."), mtime, pasta, dados))
-    resultado: list[tuple[str, float, dict]] = []
-    for dono, entradas in por_dono.items():
-        if len(entradas) == 1:
-            _, mtime, _, dados = entradas[0]
-            resultado.append((dono, mtime, dados))
+        entradas.append(_EntradaOut(dono, nome.startswith("."), mtime, pasta, dados))
+    return entradas
+
+
+def _escolher_entrada_do_episodio(out_dir: str, dono: str,
+                                  entradas: list[_EntradaOut]) -> _EntradaOut:
+    """Pasta ativa do episodio segundo o mesmo criterio do pipeline."""
+    if len(entradas) == 1:
+        return entradas[0]
+    from . import pipeline
+
+    destino = os.path.join(out_dir, dono)
+    if pipeline._episodio_pronto(destino):
+        for entrada in entradas:
+            if not entrada.eh_staging:
+                return entrada
+    retomada = recuperacao.pasta_retomada(out_dir, dono)
+    if retomada is not None:
+        retomada_abs = os.path.abspath(retomada)
+        for entrada in entradas:
+            if os.path.abspath(entrada.pasta) == retomada_abs:
+                return entrada
+    return max(entradas, key=lambda item: (item.mtime, not item.eh_staging))
+
+
+def _roteiros_por_episodio(
+    out_dir: str,
+    exceto: str | None = None,
+    entradas: list[_EntradaOut] | None = None,
+) -> list[tuple[str, float, dict]]:
+    """Um roteiro real por episodio em `out_dir`, respeitando o criterio do pipeline."""
+    slug_exceto = _slug_tema(exceto)
+    lista = _varrer_out(out_dir) if entradas is None else entradas
+    por_dono: dict[str, list[_EntradaOut]] = {}
+    for entrada in lista:
+        if entrada.dono == slug_exceto:
             continue
-        retomada = recuperacao.pasta_retomada(out_dir, dono)
-        retomada_abs = os.path.abspath(retomada) if retomada else None
-
-        def prioridade(item: tuple[bool, float, str, dict]) -> tuple[bool, bool, float, bool]:
-            eh_staging, mtime, pasta, _ = item
-            pronto = (not eh_staging) and os.path.isfile(os.path.join(pasta, "short.mp4"))
-            da_retomada = retomada_abs is not None and os.path.abspath(pasta) == retomada_abs
-            return (pronto, da_retomada, mtime, not eh_staging)
-
-        _, mtime, _, dados = max(entradas, key=prioridade)
-        resultado.append((dono, mtime, dados))
+        por_dono.setdefault(entrada.dono, []).append(entrada)
+    resultado: list[tuple[str, float, dict]] = []
+    for dono, grupo in por_dono.items():
+        escolhida = _escolher_entrada_do_episodio(out_dir, dono, grupo)
+        resultado.append((dono, escolhida.mtime, escolhida.dados))
     return resultado
 
 
-def _ids_usados(out_dir: str, exceto: str | None = None) -> dict[str, str]:
-    """{episodio: id da referencia} de cada episodio real (destino ou staging)."""
-    usados: dict[str, str] = {}
-    for dono, _, dados in _roteiros_por_episodio(out_dir, exceto=exceto):
-        referencia = dados.get("referencia")
-        if isinstance(referencia, dict):
-            usados[dono] = str(referencia.get("id") or "")
+def _referencia_do_proprio_episodio(out_dir: str, slug_tema: str,
+                                    entradas: list[_EntradaOut]) -> str | None:
+    """Referencia do proprio episodio na retomada (mesma fonte de verdade do pipeline)."""
+    proprias = [entrada for entrada in entradas if entrada.dono == slug_tema]
+    if not proprias:
+        return None
+    escolhida = _escolher_entrada_do_episodio(out_dir, slug_tema, proprias)
+    return _id_referencia_do_roteiro(escolhida.dados) or None
+
+
+def _ids_usados_de_outros(entradas: list[_EntradaOut],
+                          exceto: str | None = None) -> set[str]:
+    """Todo id de referencia de qualquer pasta real de outros episodios (sem colapsar)."""
+    slug_exceto = _slug_tema(exceto)
+    usados: set[str] = set()
+    for entrada in entradas:
+        if entrada.dono == slug_exceto:
+            continue
+        identificador = _id_referencia_do_roteiro(entrada.dados)
+        if identificador:
+            usados.add(identificador)
     return usados
 
 
@@ -627,9 +677,10 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     ja gravado mantem a sua: a retomada nao troca de viral.
     """
     slug_tema = _slug_tema(tema)
+    entradas_out = _varrer_out(out_dir)
     if slug_tema and preferida is None:
-        preferida = _ids_usados(out_dir).get(slug_tema) or None
-    usados = set(_ids_usados(out_dir, exceto=slug_tema).values())
+        preferida = _referencia_do_proprio_episodio(out_dir, slug_tema, entradas_out)
+    usados = _ids_usados_de_outros(entradas_out, exceto=slug_tema)
     candidatas: list[dict] = []
     for ref in referencias.listar(raiz):
         identificador = str(ref.get("id") or "")
@@ -656,7 +707,7 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     candidatas.sort(key=_views, reverse=True)
     if not candidatas:
         return None
-    recentes = entidades_recentes(out_dir, exceto=slug_tema)
+    recentes = _entidades_recentes(out_dir, entradas_out, exceto=slug_tema)
     repetidas: list[tuple[dict, str]] = []
     for ref in candidatas:
         achada = _entidade_da_referencia(ref) if recentes else None
@@ -994,15 +1045,13 @@ def _entidade_do_roteiro(roteiro: dict) -> str | None:
     return entidade("\n".join(partes))
 
 
-def entidades_recentes(out_dir: str, exceto: str | None = None,
-                       limite: int = JANELA_LENDA) -> set[str]:
-    """Lendas dos episodios mais recentes: o turno nao repete a anterior.
-
-    Olha titulo, falas, descricao da referencia e hashtags gravadas de cada
-    episodio real (destino ou staging), ordenados pelo mtime do roteiro.
-    """
+def _entidades_recentes(out_dir: str, entradas: list[_EntradaOut],
+                        exceto: str | None = None,
+                        limite: int = JANELA_LENDA) -> set[str]:
     roteiros = sorted(
-        ((mtime, roteiro) for _, mtime, roteiro in _roteiros_por_episodio(out_dir, exceto=exceto)),
+        ((mtime, roteiro)
+         for _, mtime, roteiro in _roteiros_por_episodio(
+             out_dir, exceto=exceto, entradas=entradas)),
         key=lambda item: item[0],
         reverse=True,
     )
@@ -1012,6 +1061,17 @@ def entidades_recentes(out_dir: str, exceto: str | None = None,
         if achada:
             encontradas.add(achada)
     return encontradas
+
+
+def entidades_recentes(out_dir: str, exceto: str | None = None,
+                       limite: int = JANELA_LENDA) -> set[str]:
+    """Lendas dos episodios mais recentes: o turno nao repete a anterior.
+
+    Olha titulo, falas, descricao da referencia e hashtags gravadas de cada
+    episodio real (destino ou staging), ordenados pelo mtime do roteiro.
+    """
+    return _entidades_recentes(out_dir, _varrer_out(out_dir),
+                               exceto=exceto, limite=limite)
 
 
 def _eh_ponto_abreviacao(texto: str, pos: int) -> bool:
