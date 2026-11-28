@@ -884,10 +884,11 @@ def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
                         eventos: list[tuple[float, float, str]]) -> Checagem:
     """Compara o fim da ultima legenda com o fim do video (sem a cartela final).
 
-    Com recibo Whisper valido (`alinhamento.json`), a ultima legenda termina na
-    ultima palavra e a voz deixa cauda silenciosa natural; aceita-se folga maior
-    antes do fim (`contrato.folga_fim_legenda_whisper_s`). Exceder o video ou
-    operar sem recibo Whisper valido mantem `contrato.folga_fim_legenda_s`.
+    Com recibo `alinhamento.json` integro e a ultima cena alinhada por Whisper
+    (fracao de casamento >= minimo), a ultima legenda termina na ultima palavra
+    e a voz deixa cauda silenciosa natural; aceita-se folga maior antes do fim
+    (`contrato.folga_fim_legenda_whisper_s`). Exceder o video ou operar sem a
+    ultima cena alinhada por Whisper mantem `contrato.folga_fim_legenda_s`.
     """
     if not eventos:
         return Checagem("fim_legenda", False, "sem eventos de legenda",
@@ -896,7 +897,7 @@ def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
     fim = eventos[-1][1]
     folga = dur - cartela - fim
     limite_alem = contrato.folga_fim_legenda_s
-    com_whisper = audiovisual.recibo_alinhamento_whisper_valido(pasta, roteiro)
+    com_whisper = audiovisual.ultima_cena_alinhada_whisper(pasta, roteiro)
     limite_antes = contrato.folga_fim_legenda_whisper_s if com_whisper else limite_alem
     ok = -limite_alem <= folga <= limite_antes
     valor = (f"{folga:.2f}s antes do fim" if folga >= 0
