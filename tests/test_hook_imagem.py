@@ -112,9 +112,6 @@ def test_pedido_do_roteiro_tem_as_regras_de_hook_de_texto_e_imagem():
     avulso = llm_prompt._prompt_avulso("A ferry at midnight", EN_FOLCLORE)
     for regra in regras:
         assert regra in avulso, regra
-    serie = llm_prompt._prompt_usuario_en("s01e14", EN_FOLCLORE, "continuity")
-    for regra in regras:
-        assert regra in serie, regra
 
 
 def test_payload_do_gancho_leva_frame0_e_primeira_imagem(monkeypatch):

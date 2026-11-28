@@ -11,8 +11,6 @@ ARQUIVOS = (
     "FEATURE_MAP.md",
     "AGENTS.md",
     "docs/HANDOFF.md",
-    "scripts/job_diario.sh",
-    "scripts/job_s01_cerebro.sh",
 )
 SLOT = re.compile(r"18:00|18h00|0 21")
 VIVO = "dramamuse-job-2030-en.sh"

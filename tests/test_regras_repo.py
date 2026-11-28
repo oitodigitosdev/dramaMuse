@@ -29,17 +29,6 @@ def test_credito_da_biblioteca_no_formato_validado(sidecar):
 
 
 NOME_ANTIGO = re.compile(r"brazilian[\s_-]*night|night[\s_-]*road[\s_-]*tapes", re.I)
-FERRAMENTAS_HISTORICAS_S01 = frozenset({
-    "src/dramamuse/seriado.py",
-    "src/dramamuse/fabrica.py",
-    "src/dramamuse/fabrica_roteiros.py",
-    "src/dramamuse/juizes_llm.py",
-    "src/dramamuse/temporada.py",
-    "src/dramamuse/busca_titulos.py",
-})
-SCRIPTS_LEGADOS = frozenset({
-    "scripts/job_diario.sh",
-})
 
 
 def test_regex_nome_antigo_cobre_separadores_sem_falso_positivo():
@@ -65,15 +54,13 @@ def test_regex_nome_antigo_cobre_separadores_sem_falso_positivo():
 
 
 def test_codigo_nao_usa_nome_antigo_do_canal():
-    # S01 usou "The Brazilian Night" (E12) e "The Night Road Tapes" (S01); ferramentas
-    # historicas da serie e o script legado seguem como registro nas listas acima.
+    # S01 usou "The Brazilian Night" (E12) e "The Night Road Tapes" (S01); o codigo
+    # vivo usa so capa.SERIE_PADRAO.
     achados = []
     for caminho in glob.glob(os.path.join(RAIZ, "src", "**", "*.py"), recursive=True):
         if not os.path.isfile(caminho):
             continue
         rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
-        if rel in FERRAMENTAS_HISTORICAS_S01:
-            continue
         with open(caminho, encoding="utf-8", errors="ignore") as f:
             if NOME_ANTIGO.search(f.read()):
                 achados.append(rel)
@@ -81,30 +68,11 @@ def test_codigo_nao_usa_nome_antigo_do_canal():
         if not os.path.isfile(caminho):
             continue
         rel = os.path.relpath(caminho, RAIZ).replace(os.sep, "/")
-        if rel in SCRIPTS_LEGADOS:
-            continue
         with open(caminho, encoding="utf-8", errors="ignore") as f:
             if NOME_ANTIGO.search(f.read()):
                 achados.append(rel)
     assert not achados, (f"nome antigo do canal em {achados}: use capa.SERIE_PADRAO "
                          "('Legends in Ink')")
-
-
-SEM_TRAVA_JUIZES = "SEM_TRAVA_JUIZES"
-
-
-def test_trava_dos_juizes_nao_tem_desligamento_por_env():
-    achados = []
-    # scripts/dramamuse_lane.py cita o nome so na lista de envs proibidas da lane.
-    arquivos = glob.glob(os.path.join(RAIZ, "src", "dramamuse", "**", "*.py"),
-                         recursive=True)
-    for caminho in arquivos:
-        with open(caminho, encoding="utf-8") as f:
-            if SEM_TRAVA_JUIZES in f.read():
-                achados.append(os.path.relpath(caminho, RAIZ))
-    assert not achados, (
-        "trava dos juizes nao tem desligamento por env; veja "
-        f"juizo_roteiro.aprovacao_juizes; achado em {achados}")
 
 
 def test_agentes_documentam_staging_e_main():
@@ -695,9 +663,9 @@ def test_lint_enxerga_as_gravacoes_que_hoje_tem_dono(monkeypatch):
     esperados = {
         "post.md", "manifesto.json", "roteiro.json", "verificacao.json",
         ".verificacao-attempt.json", "alinhamento.json", "capa.json",
-        "temporada.json", "credito.txt", "prova.jpg", "direitos.json",
-        "continuidade.txt", "narracao.mp3", "trocas.json", "recusa.json",
-        "plano-imagens.json", "short.mp4", "*.custo-runware.json",
+        "credito.txt", "prova.jpg", "direitos.json",
+        "narracao.mp3", "trocas.json", "recusa.json",
+        "short.mp4", "*.custo-runware.json",
         "publicacao.legacy-*.json", "publicacao.json", "recuperacao.json",
         "run.json",
     }
@@ -879,7 +847,8 @@ def test_lint_pega_o_codigo_real_anterior_a_cada_bug(
         (
             "src/dramamuse",
             'import os\ndef bar(tmp, pasta):\n    os.rename(tmp, os.path.join(pasta, "temporada.json"))\n',
-            "temporada.json gravado em src/dramamuse/invasor.py:3 (funcao bar); use temporada.gravar_recibo (artifacts.DONOS)",
+            "temporada.json gravado em src/dramamuse/invasor.py:3 (funcao bar); "
+            "artefato legado sem gravador autorizado (artifacts.DONOS)",
         ),
         (
             "src/dramamuse",

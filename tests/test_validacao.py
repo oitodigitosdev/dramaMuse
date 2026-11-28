@@ -1,24 +1,8 @@
 """OIT-75: filtro anti-slop, rehook de meio e loop invisivel, medidos sem rede."""
-import json
-from pathlib import Path
-
 import pytest
 
-from dramamuse import fabrica_roteiros, juizes, juizes_llm, llm_prompt, validacao
+from dramamuse import llm_prompt, validacao
 from dramamuse.contrato import EN_FOLCLORE, PT_40S
-from dramamuse.fabrica_roteiros import CONTRATO_DO_CORPUS
-from dramamuse.temporada import PALETA_TEMPORADA_PADRAO
-
-PLANO = Path(__file__).resolve().parents[1] / "docs" / "canal-en" / "S01.json"
-
-FICHA_17 = {
-    "n": 17, "id": "S01E17", "criatura": "iara", "estrutura": "found_diary",
-    "local": "Rio Negro, near Novo Airão, Amazonas",
-}
-
-
-def _roteiro_17() -> dict:
-    return fabrica_roteiros.roteiro(17, FICHA_17)
 
 
 def _com_falas(*falas: str) -> dict:
@@ -58,7 +42,10 @@ def test_achar_frases_slop_nao_repete_a_mesma_frase():
 
 
 def test_achar_frases_slop_roteiro_limpo_devolve_vazio():
-    assert validacao.achar_frases_slop(_roteiro_17()) == []
+    roteiro = _com_falas("The cab went quiet on the river road.",
+                         "The recorder kept running.")
+
+    assert validacao.achar_frases_slop(roteiro) == []
 
 
 def test_achar_frases_slop_aceita_roteiro_vazio():
@@ -174,50 +161,10 @@ def test_loop_sem_fala_reprova():
     assert not ok and "sem fala" in detalhe
 
 
-# --- juiz de estrutura -------------------------------------------------------
-
-def test_juiz_reprova_slop_no_titulo_nomeando_a_frase():
-    roteiro = _roteiro_17()
-    roteiro["titulo"] = "Blood Ran Cold"
-
-    rel = juizes.julgar_episodio(roteiro)
-
-    assert not rel["ok"]
-    assert any("blood ran cold" in p for p in rel["problemas"])
-    nota = next(n for n in rel["notas"] if n["nome"] == "anti_slop")
-    assert nota["ok"] is False and "blood ran cold" in nota["detalhe"]
-
-
-def test_juiz_aprova_o_roteiro_autorado_com_as_notas_novas():
-    rel = juizes.julgar_episodio(_roteiro_17(), ct=CONTRATO_DO_CORPUS)
-
-    assert rel["ok"], rel["problemas"]
-    nomes = {n["nome"] for n in rel["notas"]}
-    assert "anti_slop" in nomes
-
-
-def test_avaliar_estrutura_exige_rehook_fora_da_fabrica():
-    roteiro = _com_falas("The light was on the water.", "The fisherman looked away.",
-                         "The light crossed the mangrove.", "He drew it in the sand.",
-                         "It came down to the sand.", "The night ended.")
-
-    rel = juizes.avaliar_estrutura(roteiro, EN_FOLCLORE)
-
-    assert not rel["ok"]
-    assert rel["perfil"] == "en_folclore"
-    assert not any("rehook de meio" in p for p in rel["problemas"])
-
-
-def test_avaliar_estrutura_aceita_o_roteiro_autorado():
-    rel = juizes.avaliar_estrutura(_roteiro_17(), CONTRATO_DO_CORPUS)
-
-    assert rel["ok"], rel["problemas"]
-
-
 # --- prompts -----------------------------------------------------------------
 
 def test_prompt_en_pede_rubrica_compartilhada_e_anti_slop():
-    pedido = llm_prompt._prompt_usuario_en("s01e17 season outline", EN_FOLCLORE)
+    pedido = llm_prompt._prompt_usuario_en("A ferry at midnight", EN_FOLCLORE)
 
     assert EN_FOLCLORE.regras.rubrica in pedido
     assert "NO AI CLICHES" in pedido
@@ -236,34 +183,3 @@ def test_system_en_mantem_anti_slop_sem_estrutura_mecanica():
     assert "MID-VIDEO REHOOK" not in llm_prompt.SYSTEM_EN
     assert "SEAMLESS LOOP" not in llm_prompt.SYSTEM_EN
     assert "NO AI CLICHES" in llm_prompt.SYSTEM_EN
-
-
-def test_rubrica_do_juiz_llm_avalia_beats_e_slop():
-    prompt = juizes_llm._prompt_episodio(_roteiro_17(), "", None, None)
-
-    assert "failed attempt" in prompt
-    assert "new present threat" in prompt
-    assert "slop" in prompt
-    assert "blood ran cold" in prompt
-
-
-def test_juiz_llm_reprova_slop_da_lista_compartilhada_no_texto_falado():
-    assert "blood ran cold" in juizes_llm._clichas_literais("My blood ran cold.")
-
-
-# --- fabrica autorada --------------------------------------------------------
-
-def test_todo_episodio_autorado_cumpre_o_padrao_oit_75():
-    plano = json.loads(PLANO.read_text(encoding="utf-8"))
-    fichas = {item["n"]: item for item in plano["episodios"]}
-    for numero in range(16, 31):
-        roteiro = fabrica_roteiros.roteiro(numero, fichas[numero])
-        assert validacao.achar_frases_slop(roteiro) == [], numero
-        assert validacao.validar_rehook_meio(roteiro)[0], numero
-        assert validacao.validar_loop_invisivel(roteiro)[0], numero
-        assert roteiro["rehook"].strip(), numero
-        assert roteiro["loop_fim_inicio"].strip(), numero
-        assert roteiro["loop_bridge"].strip(), numero
-        assert roteiro["paleta_temporada"] == PALETA_TEMPORADA_PADRAO, numero
-        assert juizes.julgar_episodio(roteiro, "", fichas[numero],
-                                      ct=CONTRATO_DO_CORPUS)["ok"], numero

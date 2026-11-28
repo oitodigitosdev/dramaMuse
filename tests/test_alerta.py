@@ -32,30 +32,6 @@ def test_tipo_desconhecido_recusa(tmp_path):
         alerta.gravar(str(tmp_path), "s01e16", "outro", "x")
 
 
-def test_cli_recusa_grava_alerta_e_nao_publica(tmp_path, monkeypatch):
-    monkeypatch.setenv("META_API_KEY", SEGREDO)
-    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setenv("DRAMAMUSE_TEMPORADA", str(tmp_path / SEGREDO))
-    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
-    from dramamuse.temporada import Recusa
-    def recusar(*a, **k):
-        raise Recusa(f"fixture de recusa com {SEGREDO}")
-    monkeypatch.setattr(cli, "rodar_lote", recusar)
-    out = tmp_path / "out"
-    monkeypatch.setattr(sys, "argv",
-                        ["dramamuse", "--out", str(out), "--limite", "1"])
-
-    with pytest.raises(SystemExit) as erro:
-        cli.main()
-
-    assert str(erro.value).startswith("FALHA recusa:")
-    alertas = list((out / "alertas").glob("*-recusa.json"))
-    assert len(alertas) == 1
-    texto = alertas[0].read_text(encoding="utf-8")
-    assert SEGREDO not in texto
-    assert not list(out.rglob("publicacao*.json"))
-
-
 def test_cli_verificar_reprovado_grava_alerta_na_pasta(tmp_path, monkeypatch):
     from dramamuse import verificar
     pasta = tmp_path / "ep"

@@ -1,15 +1,25 @@
-"""Congelados E11-E16: uma fonte so para fabrica, seletor e agendador.
+"""Congelados E11-E16: uma fonte so para o agendador.
 
-E11-E16 estao no ar: nenhum deles e escrito, escolhido para gerar ou agendado de
-novo. E16 fica explicito na faixa (o bug era a fabrica parar no E15).
+E11-E16 estao no ar: nenhum deles e agendado de novo. E16 fica explicito na
+faixa.
 """
 import json
 
 import pytest
 
-from dramamuse import auto_agendar, auto_proximo, fabrica, temporada
+from dramamuse import auto_agendar
 from dramamuse.congelados import CONGELADOS, eh_congelado
-from dramamuse.temporada import Episodio, Recusa, pode_gerar
+
+
+class _Episodio:
+    """Recorte duck-typed do antigo Episodio da temporada (id e numero)."""
+
+    id = "s01e16"
+    numero = 16
+
+    def __init__(self, numero: int) -> None:
+        self.id = f"s01e{numero:02d}"
+        self.numero = numero
 
 
 def test_congelados_sao_e11_a_e16():
@@ -30,49 +40,7 @@ def test_e16_esta_explicito():
     assert "s01e16" in CONGELADOS
     assert eh_congelado("s01e16")
     assert eh_congelado(16)
-    assert eh_congelado(Episodio(1, 16, "s01e16", "proximo", "proximo", "",
-                                 "s01e16.md"))
-
-
-def test_fabrica_recusa_e16():
-    motivo = fabrica._motivo_recusa("s01e16")
-    assert motivo is not None
-    assert "congelado" in motivo
-
-
-def test_fabrica_pula_e16_no_lote(tmp_path):
-    rel = fabrica.escrever_lote(de=16, ate=16, dry_run=True,
-                                semente_anterior=fabrica.SEMENTE_E16,
-                                diretorio_alertas=str(tmp_path))
-    assert not rel["ok"]
-    episodio = rel["episodios"][0]
-    assert episodio["id"] == "s01e16"
-    assert "congelado" in episodio["pulado"]
-    assert episodio["roteiro"] is None
-
-
-def test_seletor_recusa_e16():
-    episodio = Episodio(1, 16, "s01e16", "proximo", temporada.PROXIMO, "",
-                        "s01e16.md")
-    with pytest.raises(Recusa, match="congelado"):
-        pode_gerar(episodio)
-
-
-def test_seletor_nao_escolhe_e16(tmp_path, monkeypatch):
-    e16 = Episodio(1, 16, "s01e16", "nao-produzido", temporada.NAO_PRODUZIDO,
-                   "", "s01e16.md")
-    e17 = Episodio(1, 17, "s01e17", "nao-produzido", temporada.NAO_PRODUZIDO,
-                   "", "s01e17.md")
-    monkeypatch.setattr(auto_proximo.temporada, "ler_temporada",
-                        lambda pasta: [e16, e17])
-    monkeypatch.setattr(auto_proximo, "produzidos", lambda out: {})
-    monkeypatch.setattr(auto_proximo, "_recibos", lambda out: [])
-    monkeypatch.setattr(auto_proximo, "pastas_roteiros", lambda: [])
-    monkeypatch.setattr(
-        auto_proximo, "_roteiro_do_candidato",
-        lambda episodio, pastas: ({"id": episodio.id}, episodio.caminho, "teste"))
-    candidato = auto_proximo.escolher(str(tmp_path), out=str(tmp_path / "out"))
-    assert candidato is not None and candidato.id == "s01e17"
+    assert eh_congelado(_Episodio(16))
 
 
 def test_agendador_recusa_e16(tmp_path, monkeypatch):

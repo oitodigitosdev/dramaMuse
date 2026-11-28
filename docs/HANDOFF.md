@@ -63,24 +63,21 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   deploy, cron ou troca dos links exigem autorização separada.
 - Qualidade: `dramamuse --verificar` (skill `verificar-episodio`); validação sem gasto:
   skill `validar-sem-gastar`; mudança com PR: skill `fazer-pr-dramamuse`.
-- Lane local no desktop: `docs/LANE_LOCAL.md` e `dramamuse-lane`. É outro estado, no PC.
-  Não substitui o cron nem o checkout de produção.
 - Spec do canal EN: `docs/spec-ingles-folclore.md` (cópia versionada; planejamento
   histórico, não autorização de execução).
 
 ## Geração diária EN (processo desde 2026-10-20)
 
-O próximo capítulo sai da **pasta da temporada**
-(`segundo-cerebro/projetos/canais/arquivo-sombrio/s01`): `README.md` (bíblia),
-`canon.md` (personagens, arcos, estado, gancho final) e o `sNNeNN.md` do episódio
-(status + esboço/roteiro aprovado). `temas.txt` não escolhe episódio; `--abastecer-temas`
-e `DRAMAMUSE_PERFIL=pt_40s` na geração são forma legada e saem na hora com
-`forma legada removida`. Sem `DRAMAMUSE_PERFIL`, a geração usa `en_folclore`. O texto
-exato do contexto enviado ao LLM fica em `continuidade.txt` na pasta do episódio.
+Cada execução cria um **vídeo independente** (`avulso-AAAA-MM-DD[-turno]`) com
+`--modelar` (a partir de um viral coletado) ou no avulso inventado, sem temporada,
+cânone ou callback. `temas.txt` não escolhe episódio; `--abastecer-temas` e
+`DRAMAMUSE_PERFIL=pt_40s` na geração são forma legada e saem na hora com
+`forma legada removida`. Sem `DRAMAMUSE_PERFIL`, a geração usa `en_folclore`; o
+modelado usa `en_modelado` e publica pelo canal EN.
 
 Falha de rede do roteiro só retenta se for transitória (timeout, 5xx ou 429), com
-backoff 1s/2s. Contrato fora da faixa, `--verificar` reprovado e recusa da temporada não
-retentam nem publicam: viram alerta JSON local em `alertas/` (`alerta.py`, sem rede).
+backoff 1s/2s. Contrato e `--verificar` reprovado não retentam nem publicam: viram
+alerta JSON local em `alertas/` (`alerta.py`, sem rede).
 
 Depois do `--verificar` aprovado, o job agenda o episódio por
 `dramamuse.auto_agendar`: próximo horário livre da agenda (lista
@@ -90,64 +87,27 @@ com histórico de publicação. `DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e
 verificar; gate/verificação/journal/Buffer falhando não agenda, avisa em
 `dramamuse-avisos` e sai com FALHA.
 
-O capítulo diário pede uma autora, regras locais e um Jev. Abertura, coesão e nota compartilham no máximo duas correções.
-Palavras e duração são referências editoriais; a aprovação julga a qualidade dos beats. A voz é medida logo depois
-do TTS. A duração é orientativa e não para uma história aprovada. O áudio não é
-acelerado para caber numa margem estreita. O alvo prático
-pedido ao TTS é 63 s. Cerca de 60 s e 4,5–4,8 palavras/s são referência de pesquisa,
-não taxa medida. Não houve teste de voz autorizado, então naturalidade nessa faixa
-não está provada.
+O episódio pede uma autora, regras locais e um Jev. Abertura e nota compartilham no
+máximo duas correções. Palavras e duração são referências editoriais; a aprovação
+julga a qualidade dos beats. A voz é medida logo depois do TTS. A duração é
+orientativa e não para uma história aprovada. O áudio não é acelerado para caber
+numa margem estreita. O alvo prático pedido ao TTS é 63 s. Cerca de 60 s e 4,5–4,8
+palavras/s são referência de pesquisa, não taxa medida. Não houve teste de voz
+autorizado, então naturalidade nessa faixa não está provada.
 
-`RegrasRoteiro` (`en-folclore-2026-11-15`) é a única cópia de palavras (270–290) e
+`RegrasRoteiro` (`en-avulso-2026-11-17`) é a única cópia de palavras (270–290) e
 duração. O recibo Jev amarra o roteiro cru, essa versão, o design e a continuidade.
-O painel de três juízes não escolhe o capítulo e não substitui o recibo. `auto_proximo.rodar`
-marca somente `proximo`, sem juízes nem reescrita. Um `--verificar` repetido com o mesmo inventário,
-contrato e política devolve o recibo sem repetir a verificação. O OCR foi retirado
-por decisão explícita do Marcos: texto e legibilidade nos pixels ficam registrados
-como não medidos, sem substituir as checagens de ASS/SRT, áudio e integridade. Detalhe em
+Um `--verificar` repetido com o mesmo inventário, contrato e política devolve o
+recibo sem repetir a verificação. O OCR foi retirado por decisão explícita do
+Marcos: texto e legibilidade nos pixels ficam registrados como não medidos, sem
+substituir as checagens de ASS/SRT, áudio e integridade. Detalhe em
 `docs/fluxo-editorial.md`.
 
-Pesquisa de títulos e juízes visuais de imagens/capas saem do caminho diário.
-As ferramentas de análise separada permanecem. A retirada vale para o pipeline e
-para o wrapper versionado. Ela só chega à produção pelo deploy.
-
-O pedido pede o callback depois da primeira frase. A medida de `checar_coesao` continua
-na primeira cena inteira, para o corpus já escrito não reprovar. Roteiro aprovado
-literal preserva suas falas; palavras e duração não bloqueiam a avaliação de qualidade.
-
-### Fábrica e corpus históricos (fora do job diário)
-
-O roteiro passou a ser o **passo 1** da fábrica, com o render como passo 2. A
-temporada inteira (o tamanho vem da config; S01 = 30) é escrita e aprovada por
-gates determinísticos **antes** de qualquer TTS, imagem ou render:
-
-- `juizes.py`: juiz por episódio (gancho 3 s via `abertura.checar_abertura`,
-  reviravolta, open loop, 106–157 palavras, 6–8 cenas, loop fim→início,
-  frases-robô proibidas, desvio de tamanho de frase, PROIBIDOS EN), ligação entre
-  episódios (`julgar_ligacao`) e arco contra `docs/canal-en/S01.json`
-  (`julgar_arco`, com `RevisorLocal`; `RevisorLLM` só levanta `RecusaRede`).
-- `originalidade.py`: 8-gramas com conteúdo repetidos entre episódios e QA de
-  imagem mensurável (mãos/rostos ficam `NOT_MEASURED` sem modelo de visão).
-- `fabrica_roteiros.py`: falas autoradas episódio por episódio (E17–E30), sem molde;
-  `fabrica.py` empacota, roda os juízes de lote (`desfecho_repetido`/`esqueleto_repetido`),
-  faz a reescrita limitada (3 tentativas), grava o alerta Slack em dry-run
-  (`alerta_slack.py`, `enviar` só com `permitir_envio=True`) e tem `buscar_e_planejar`
-  (job das 18:00).
-- CLI: `--escrever-temporada --dry-run --de N --ate N --saida DIR` grava
-  `roteiros/`, `notas-gates.md` e `arco.md`; `--amostra-frame0 DIR` gera um clip de
-  ~1 s com a capa queimada no frame 0 e extrai `frame0.png`.
-
-Decisões travadas: E11–E16 são conjunto congelado (não se escreve, regera nem
-republica); o lote padrão e o job das 18:00 continuam a partir do E17; classe
-`no_ar`/`agendado` é recusada. O
-roteiro dos gates mora na seção `## Roteiro dos gates` da pasta da temporada e é
-**ignorado** por `temporada.roteiro_aprovado`: aprovação pelos gates não é
-aprovação do Marcos, e publicar continua manual (`--publicar` +
-`verificacao.json`), exceto o agendamento do episódio do dia que o próprio job
-gerou e verificou. A capa com o texto do gancho é queimada **nos primeiros 0,5 s** (`capa.CAPA_INICIO_S`) do
-`short.mp4` (`pipeline._queimar_capa_no_frame0` → `capa.queimar_no_frame0`); nenhuma
-cena recebe o Dialogue `Gancho` e a cartela final saiu do fluxo do pipeline. O job
-das 18:00 está no repo e **não** está instalado.
+A capa com o texto do gancho é queimada **nos primeiros 0,5 s**
+(`capa.CAPA_INICIO_S`) do `short.mp4` (`pipeline._queimar_capa_no_frame0` →
+`capa.queimar_no_frame0`); nenhuma cena recebe o Dialogue `Gancho` e a cartela final
+saiu do fluxo do pipeline. Os episódios E11–E16 (e o E20) estão no ar: nenhum é
+agendado de novo (`congelados.eh_congelado` + `auto_agendar._conferir_congelado`).
 
 ## Histórico
 

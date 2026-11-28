@@ -19,70 +19,7 @@ FILA_REMOVIDA = (
     "forma legada removida: a fila temas.txt acabou; use --tema para uma premissa "
     "avulsa (en_folclore, um video por dia)."
 )
-FABRICA_SEM_REDE = (
-    "a fabrica de roteiro em rede nao esta liberada: use --escrever-temporada "
-    "com --dry-run (escritor local + gates, sem LLM e sem imagem)."
-)
 MAX_REFERENCIAS_POR_TURNO = 3
-
-
-def _escrever_temporada(args) -> None:
-    """Escreve o lote da temporada em dry-run e grava os artefatos do passo 1."""
-    import json
-
-    from . import fabrica
-
-    if not args.dry_run:
-        raise SystemExit(FABRICA_SEM_REDE)
-    destino = args.saida or os.path.join(args.out, "temporada")
-    rel = fabrica.escrever_lote(plano=None, de=args.de, ate=args.ate, dry_run=True,
-                                diretorio_alertas=destino)
-    pasta_roteiros = os.path.join(destino, "roteiros")
-    os.makedirs(pasta_roteiros, exist_ok=True)
-    linhas = ["| episodio | gancho | reviravolta | loop | ligacao | originalidade "
-              "| desfecho | esqueleto | ok |",
-              "|---|---|---|---|---|---|---|---|---|"]
-    for episodio in rel["episodios"]:
-        roteiro = episodio.get("roteiro")
-        if roteiro:
-            base = os.path.join(pasta_roteiros, episodio["id"])
-            with open(base + ".json", "w", encoding="utf-8") as f:
-                json.dump(roteiro, f, ensure_ascii=False, indent=2)
-            with open(base + ".md", "w", encoding="utf-8") as f:
-                f.write(f"# {roteiro['id'].upper()} — {roteiro.get('titulo', '')}\n\n")
-                f.write(fabrica.anexar_secao_gates("", roteiro))
-        colunas = episodio.get("colunas") or {}
-        marca = lambda ok: "PASS" if ok else "FALHA"
-        linhas.append(
-            f"| {episodio['id']} | {marca(colunas.get('gancho'))} | "
-            f"{marca(colunas.get('reviravolta'))} | {marca(colunas.get('loop'))} | "
-            f"{marca(colunas.get('ligacao'))} | {marca(colunas.get('originalidade'))} | "
-            f"{marca(colunas.get('desfecho'))} | {marca(colunas.get('esqueleto'))} | "
-            f"{marca(episodio.get('ok'))} |")
-    linhas += ["", f"Revisor: {rel['revisor']} (deterministico, sem LLM).",
-               f"Continuidade do E16: {rel['continuidade_e16']} "
-               f"({rel['continuidade_detalhe']}).",
-               "Publicacao: nao. Este passo so escreve roteiro.",
-               f"Alertas: {len(rel['alertas'])}."]
-    with open(os.path.join(destino, "notas-gates.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(linhas) + "\n")
-    arco = rel["arco"]
-    with open(os.path.join(destino, "arco.md"), "w", encoding="utf-8") as f:
-        f.write(f"# Arco S01 (revisor local)\n\n{arco['resumo']}\n\n")
-        for nota in arco.get("notas") or []:
-            f.write(f"- {nota['nome']}: {'ok' if nota['ok'] else 'FALHA'} — {nota['detalhe']}\n")
-        if arco.get("problemas"):
-            f.write("\n## Problemas\n\n" + "\n".join(f"- {p}" for p in arco["problemas"]) + "\n")
-    print(f"roteiros: {pasta_roteiros}")
-    print(f"notas: {os.path.join(destino, 'notas-gates.md')}")
-    print(f"arco: {os.path.join(destino, 'arco.md')} (revisor {rel['revisor']})")
-    print(f"episodios ok: {sum(1 for e in rel['episodios'] if e['ok'])}"
-          f"/{len(rel['episodios'])}")
-    if not rel["ok"]:
-        for episodio in rel["episodios"]:
-            for problema in episodio["problemas"]:
-                print(f"FALHA {episodio['id']}: {problema}")
-        raise SystemExit(1)
 
 
 def _amostra_frame0(destino: str) -> None:
@@ -314,29 +251,6 @@ def _coletar_virais(args) -> None:
         print(f"referencia nova: {aweme_id}")
 
 
-def _calibrar_juizes(args) -> None:
-    """Relatorio shadow juiz x metrica real. Nunca derruba o processo.
-
-    Analitico, sem publicar e sem pipeline: falta de token, de video_id ou de
-    nota vira aviso no proprio relatorio. Erro inesperado imprime o tipo e sai
-    com 0 (a flag e de diagnostico, nao um portao).
-    """
-    from .calibracao_juizes import gerar_relatorio
-
-    try:
-        saida = gerar_relatorio(args.out, notas=args.calibracao_notas,
-                                metricas=args.calibracao_metricas,
-                                saida=args.calibracao_saida)
-    except Exception as exc:  # noqa: BLE001 - shadow: nunca falha o job
-        print(f"calibracao indisponivel: {type(exc).__name__}: {exc}")
-        return
-    print(f"calibracao: {saida['markdown']}")
-    print(f"calibracao: {saida['json']}")
-    for aviso in saida["avisos"]:
-        print(f"aviso: {aviso}")
-    print(saida["resumo"])
-
-
 def main() -> None:
     carregar_dotenv()
     from . import capa
@@ -344,7 +258,7 @@ def main() -> None:
         description=f"Gera vídeos avulsos de terror folclórico do canal {capa.SERIE_PADRAO} "
                     "(perfil via DRAMAMUSE_PERFIL; na geracao o padrao e en_folclore)")
     ap.add_argument("--temas", default="temas.txt",
-                    help="legado: a geracao diaria ignora a fila e usa a temporada")
+                    help="legado: a geracao diaria ignora a fila e cria um avulso por dia")
     ap.add_argument("--out", default="out")
     ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD; com --coletar-virais, teto do custo treg (padrao 0.30)")
     ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
@@ -398,40 +312,13 @@ def main() -> None:
                          "(padrao: os termos do modulo referencias)")
     ap.add_argument("--min-views", type=int, default=None,
                     help="com --coletar-virais, corte de views (padrao 100000)")
-    ap.add_argument("--escrever-temporada", action="store_true",
-                    help="passo 1 da fabrica: escreve o lote de roteiros e roda os gates "
-                         "(exige --dry-run; sem LLM, sem imagem, sem publicar)")
-    ap.add_argument("--de", type=int, default=17, metavar="N",
-                    help="com --escrever-temporada, primeiro episodio (padrao 17; "
-                         "E11-E16 sao congelados)")
-    ap.add_argument("--ate", type=int, default=30, metavar="N",
-                    help="com --escrever-temporada, ultimo episodio (padrao 30)")
     ap.add_argument("--saida", default=None, metavar="DIR",
-                    help="com --escrever-temporada, diretorio dos roteiros; "
-                         "com --conferir-molde, arquivo de saida validado")
+                    help="com --conferir-molde, arquivo de saida validado")
     ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
                     help="gera um clip de ~1 s com a capa queimada no frame 0 e extrai frame0.png")
-    ap.add_argument("--calibrar-juizes", action="store_true",
-                    help="relatorio shadow: notas dos juizes x views/retencao reais do "
-                         "YouTube (nao muda o pipeline; escreve em OUT/calibracao-juizes)")
-    ap.add_argument("--calibracao-notas", default=None, metavar="ARQ",
-                    help="com --calibrar-juizes, notas.md do julgar_temporada ou JSON "
-                         "com as notas por episodio (padrao: procura em OUT)")
-    ap.add_argument("--calibracao-metricas", default=None, metavar="ARQ",
-                    help="com --calibrar-juizes, JSON de metricas por episodio "
-                         "(sem ele, consulta o YouTube Analytics)")
-    ap.add_argument("--calibracao-saida", default=None, metavar="DIR",
-                    help="com --calibrar-juizes, diretorio do relatorio "
-                         "(padrao: OUT/calibracao-juizes)")
     args = ap.parse_args()
-    if args.calibrar_juizes:
-        _calibrar_juizes(args)
-        return
     if args.amostra_frame0:
         _amostra_frame0(args.amostra_frame0)
-        return
-    if args.escrever_temporada:
-        _escrever_temporada(args)
         return
     if args.coletar_virais:
         _coletar_virais(args)
@@ -488,7 +375,6 @@ def main() -> None:
     alerta_anterior = os.environ.get("DRAMAMUSE_ALERTA")
     os.environ["DRAMAMUSE_ALERTA"] = args.out
     from .pipeline import ReferenciaRecusada
-    from .temporada import Recusa
     try:
         try:
             if args.tema and args.avulso:
@@ -512,15 +398,6 @@ def main() -> None:
                 rodar_lote(args.temas, args.out, voz=args.voz, bgm=args.musica,
                            dry_run=args.dry_run, limite=args.limite,
                            reaproveitar=args.reaproveitar, teto_usd=args.teto_usd)
-        except Recusa as e:
-            # EN: recusa da temporada (ex.: roteiro aprovado que nao cabe) e falha
-            # limpa, antes de LLM/TTS/imagem; sem traceback no job.log.
-            from . import alerta
-            try:
-                alerta.gravar(args.out, "temporada", "recusa", str(e))
-            except OSError as exc:
-                print(f"Aviso: alerta local nao gravado ({type(exc).__name__})")
-            raise SystemExit(f"FALHA recusa: {e}") from None
         except ReferenciaRecusada as e:
             # Fora do --modelar (ex.: --avulso modelado) nao ha proxima
             # referencia; a falha e limpa e nao gasta midia.

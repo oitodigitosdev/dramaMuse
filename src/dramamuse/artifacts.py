@@ -37,14 +37,14 @@ DONOS: dict[str, tuple[str, ...]] = {
     "alinhamento.json": ("alinhamento.gravar_alinhamento",),
     "capa.jpg": ("capa._salvar_capa",),
     "capa.json": ("capa.gravar_capa_json",),
-    "continuidade.txt": ("temporada.gravar_continuidade",),
+    "continuidade.txt": (),  # legado da serie: so leitura
     "credito.txt": ("artifacts.gravar_credito",),
     "direitos.json": ("artifacts.record_render_rights",),
     "legendas.ass": ("subs.escrever_ass",),
     "legendas.srt": ("subs.escrever_srt",),
     "manifesto.json": ("manifesto._gravar",),
     "narracao.mp3": ("tts._concatenar",),
-    "plano-imagens.json": ("fabrica.buscar_e_planejar",),
+    "plano-imagens.json": (),  # legado da fabrica: so leitura
     "post.md": ("pipeline.escrever_post",),
     "prova.jpg": ("verificar._gravar_prova",),
     "publicacao.json": ("journal_publicacao.Journal.save",),
@@ -61,7 +61,7 @@ DONOS: dict[str, tuple[str, ...]] = {
         "pipeline._queimar_capa_no_frame0",
         "capa._cartela_final",
     ),
-    "temporada.json": ("temporada.gravar_recibo",),
+    "temporada.json": (),  # legado da serie: so leitura
     "trocas.json": ("modelado.trocas_salvas",),
     "verificacao.json": ("artifacts.gravar_verificacao",),
     # Legado: so e lido (e o marcador apagado); ninguem pode gravar de novo.
@@ -171,8 +171,7 @@ def verifier_policy():
     root = Path(__file__).parent
     names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py",
              "audiovisual.py", "temas.py", "estilo_xilogravura.py",
-             "imagens.py", "elenco.py", "temporada.py", "abertura.py",
-             "seriado.py", "modelado.py")
+             "abertura.py", "modelado.py")
     from .audiovisual import PoliticaAV
     from . import temas
     base_jev = os.getenv("TYPESAFE_BASE", temas.BASE_JEV_PADRAO).rstrip("/")

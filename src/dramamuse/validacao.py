@@ -13,8 +13,8 @@ render:
   pelo campo `loop_fim_inicio` ou por uma ponte lexical com a cena 1 / o
   `gancho_proximo` (`validar_loop_invisivel`).
 
-O módulo é folha: não importa `juizes`, `temporada` nem `fabrica_roteiros`, para
-poder ser usado pelos três sem ciclo.
+O módulo é folha: não importa os módulos do pipeline, para poder ser usado por
+eles sem ciclo.
 """
 from __future__ import annotations
 

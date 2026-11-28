@@ -660,22 +660,6 @@ def test_system_en_e_independente_no_canal_legends_in_ink():
     assert "standalone" in llm.SYSTEM_EN.lower()
 
 
-def test_en_prompt_pede_o_titulo_com_a_temporada():
-    from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE, "historical continuity")
-    assert "<Title> | Legends in Ink S01ENN" in pedido
-
-
-def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():
-    from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE, "historical continuity")
-    assert "abre_do_anterior" in pedido
-    assert "fio_que_avanca" in pedido
-    assert "gancho_proximo" in pedido
-    assert "last sentence of the narration must be gancho_proximo" in pedido
-    assert "first sentence is a standalone hook" in pedido
-
-
 def test_en_campos_do_seriado_sao_preservados_e_precisam_ser_texto(monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     r = _bom_roteiro_en()

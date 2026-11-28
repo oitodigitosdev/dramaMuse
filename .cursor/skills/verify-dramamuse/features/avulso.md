@@ -17,7 +17,7 @@
 
 Preconditions:
 
-- Doctor passes before each drive. Use the SKILL.md clean-snapshot launch rules: empty environment, scratch season paths, no `.env`, `unshare -n`.
+- Doctor passes before each drive. Use the SKILL.md clean-snapshot launch rules: empty environment, no `.env`, `unshare -n`.
 - Write `ep01.md` in scratch, without sibling judge records:
 
   ````markdown
