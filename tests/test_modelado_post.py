@@ -317,6 +317,10 @@ def test_cultura_e_trocas_usa_descricao_propria_do_llm_e_reusa_na_retomada(
     "D" * 301,
     "In the mountains of Honduras babies vanished from their hammocks.",
     "A chilling tale from the mountains #folklore",
+    ["A ghost story."],
+    True,
+    "A chilling tale from the mountains 👻",
+    "A chilling tale told by @creator on a dark road.",
 ])
 def test_descricao_invalida_do_llm_cai_no_fallback_sem_repetir_viral(
         tmp_path, monkeypatch, descricao_ruim):
@@ -358,4 +362,84 @@ def test_fallback_descricao_quando_todas_as_frases_repetem_o_viral(tmp_path):
     assert descricao
     assert len(descricao) <= modelado.DESCRICAO_MAX
     assert not modelado._repete_descricao(descricao, fala)
+    assert verificar._checar_post_proprio(roteiro).ok
+
+
+@pytest.mark.parametrize("invalida", [
+    ["A ghost story."],
+    True,
+    123,
+    {"texto": "A ghost story."},
+    "A chilling tale in the fog 👻",
+    "In the hills of Honduras 🇭🇳 a shadow waits.",
+    "A chilling tale told by @creator on the road.",
+])
+def test_descricao_valida_recusa_nao_string_emoji_e_handle(invalida):
+    assert modelado._descricao_valida(invalida, DESCRICAO_SISIMITE) is None
+
+
+def test_descricao_do_llm_com_nome_trocado_nao_vaza_no_turno_novo(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Lalo walked alone down the dusty road at midnight. "
+        "He heard a sharp whistle behind the dry trees. "
+        "Nobody in the village ever saw Lalo again."
+    )
+    descricao_viral = "Scary Mexican legend from the hills #folklore #horrortok"
+    _criar_referencia(raiz, "lalo-turno-novo", descricao_viral, fala)
+    ref = _referencia(raiz, "lalo-turno-novo")
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "mexicana",
+        "nomes_inventados": ["Lalo"],
+        "titulo": "The Whistle on the Midnight Road",
+        "descricao": "Lalo hears a strange whistle on the midnight road.",
+    }))
+
+    salvas = modelado.trocas_salvas(ref, lambda: modelado.cultura_e_trocas(
+        modelado.texto_da_referencia(ref), False, referencia_id=ref["id"],
+        evidencia=modelado.evidencia_da_referencia(ref),
+        descricao=ref["descricao"]))
+    assert any(t["de"] == "Lalo" for t in salvas["trocas"])
+    assert "descricao" not in salvas
+
+    roteiro = modelado.montar_roteiro(
+        ref, salvas["trocas"], cultura=salvas["cultura"],
+        titulo=salvas.get("titulo"), descricao=salvas.get("descricao"))
+    substituto = next(t["para"] for t in salvas["trocas"] if t["de"] == "Lalo")
+
+    assert substituto in roteiro["cenas"][0]["fala"]
+    assert "lalo" not in roteiro["metadados"]["descricao"].casefold()
+    assert "lalo" not in roteiro["metadados"]["folklore_note"].casefold()
+    assert verificar._checar_post_proprio(roteiro).ok
+
+
+def test_retomada_com_trocas_json_contendo_nome_trocado_na_descricao_nao_vaza(
+        tmp_path):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Lalo walked alone down the dusty road at midnight. "
+        "He heard a sharp whistle behind the dry trees. "
+        "Nobody in the village ever saw Lalo again."
+    )
+    descricao_viral = "Scary Mexican legend from the hills #folklore #horrortok"
+    pasta = _criar_referencia(raiz, "lalo-retomada", descricao_viral, fala)
+    (pasta / "trocas.json").write_text(json.dumps({
+        "cultura": "mexicana",
+        "trocas": [{"de": "Lalo", "para": "Juan"}],
+        "titulo": "The Whistle on the Midnight Road",
+        "descricao": "Lalo hears a strange whistle on the midnight road.",
+    }), encoding="utf-8")
+    ref = _referencia(raiz, "lalo-retomada")
+
+    salvas = modelado.trocas_salvas(
+        ref, lambda: pytest.fail("chamou o LLM na retomada"))
+    roteiro = modelado.montar_roteiro(
+        ref, salvas["trocas"], cultura=salvas["cultura"],
+        titulo=salvas.get("titulo"), descricao=salvas.get("descricao"))
+
+    assert "Juan" in roteiro["cenas"][0]["fala"]
+    assert "lalo" not in roteiro["metadados"]["descricao"].casefold()
+    assert "Juan" in roteiro["metadados"]["descricao"]
+    assert roteiro["metadados"]["folklore_note"] == roteiro["metadados"]["descricao"]
     assert verificar._checar_post_proprio(roteiro).ok
