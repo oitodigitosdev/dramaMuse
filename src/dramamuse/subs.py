@@ -4,6 +4,9 @@ from __future__ import annotations
 import functools
 import math
 import re
+import unicodedata
+
+from .alinhamento import DURACAO_MINIMA_PALAVRA_MS
 
 PALAVRAS_POR_LINHA = 4
 LINHAS_POR_EVENTO = 2
@@ -168,20 +171,61 @@ def _partes_hifen(texto: str) -> list[str]:
     return partes
 
 
+def _grafemas(texto: str) -> list[str]:
+    """Agrupa cada caractere base com suas marcas combinantes."""
+    grupos: list[str] = []
+    for ch in texto:
+        if grupos and unicodedata.combining(ch):
+            grupos[-1] += ch
+        else:
+            grupos.append(ch)
+    return grupos
+
+
+def _so_pontuacao(texto: str) -> bool:
+    return bool(texto) and all(unicodedata.category(ch).startswith("P") for ch in texto)
+
+
+def _intervalo_ass_representavel(inicio_ms: int, fim_ms: int) -> bool:
+    return math.ceil((inicio_ms / 1000.0) * 100) < math.floor((fim_ms / 1000.0) * 100)
+
+
 def _partes_caracteres(texto: str, fonte) -> list[str]:
-    """Divide por caracteres em pedacos que cabem em LARGURA_TEXTO."""
+    """Divide por grafemas em pedacos que cabem em LARGURA_TEXTO."""
     pedacos: list[str] = []
     atual = ""
-    for ch in texto:
-        candidato = atual + ch
+    for grafema in _grafemas(texto):
+        candidato = atual + grafema
         if atual and not _cabe_texto(candidato, fonte):
             pedacos.append(atual)
-            atual = ch
+            atual = grafema
         else:
             atual = candidato
     if atual:
         pedacos.append(atual)
     return pedacos
+
+
+def _evitar_pedaco_so_pontuacao(pedacos: list[str], fonte) -> list[str]:
+    """Gruda pontuacao isolada no pedaco anterior ou puxa grafemas para nao ficar sozinha."""
+    saida = list(pedacos)
+    for i in range(len(saida) - 1, 0, -1):
+        if not _so_pontuacao(saida[i]):
+            continue
+        if _cabe_texto(saida[i - 1] + saida[i], fonte):
+            saida[i - 1] += saida.pop(i)
+            continue
+        prev_g = _grafemas(saida[i - 1])
+        atual = saida[i]
+        while len(prev_g) > 1 and _so_pontuacao(atual):
+            candidato = prev_g[-1] + atual
+            if not _cabe_texto(candidato, fonte):
+                break
+            prev_g.pop()
+            atual = candidato
+        saida[i - 1] = "".join(prev_g)
+        saida[i] = atual
+    return saida
 
 
 def _quebrar_texto(texto: str, fonte) -> list[str]:
@@ -205,11 +249,79 @@ def _quebrar_texto(texto: str, fonte) -> list[str]:
             atual = candidato
     if atual:
         pedacos.append(atual)
-    return pedacos
+    return _evitar_pedaco_so_pontuacao(pedacos, fonte)
+
+
+def _ajustar_cortes_ass(inicio: int, fim: int, n: int) -> list[tuple[int, int]] | None:
+    if n <= 1:
+        return [(inicio, fim)]
+    cortes: list[int] = [inicio]
+    atual = inicio
+    for _ in range(n - 1):
+        c = math.ceil((atual / 1000.0) * 100)
+        prox = (c + 1) * 10
+        while prox < fim and not _intervalo_ass_representavel(atual, prox):
+            prox += 1
+        if prox >= fim:
+            return None
+        cortes.append(prox)
+        atual = prox
+    if not _intervalo_ass_representavel(atual, fim):
+        return None
+    cortes.append(fim)
+    return list(zip(cortes, cortes[1:]))
+
+
+def _repartir_tempos(pedacos: list[str], inicio: int, fim: int) -> list[tuple[int, int]]:
+    """Reparte [inicio, fim] com piso minimo e intervalos representaveis em ASS."""
+    n = len(pedacos)
+    if n == 1:
+        return [(inicio, fim)]
+    dur = max(0, fim - inicio)
+    total = sum(max(1, len(p)) for p in pedacos)
+    durs: list[int] = []
+    acumulado = 0
+    anterior = inicio
+    for idx, pedaco in enumerate(pedacos):
+        acumulado += max(1, len(pedaco))
+        if idx == n - 1:
+            proximo = fim
+        else:
+            proximo = inicio + round(dur * acumulado / total)
+        proximo = max(anterior, min(fim, proximo))
+        durs.append(proximo - anterior)
+        anterior = proximo
+
+    piso = min(DURACAO_MINIMA_PALAVRA_MS, dur // n)
+    if piso > 0:
+        for i in range(n):
+            falta = piso - durs[i]
+            while falta > 0:
+                doador = max(range(n), key=lambda j: durs[j])
+                folga = durs[doador] - piso
+                if folga <= 0:
+                    break
+                passo = min(falta, folga)
+                durs[doador] -= passo
+                durs[i] += passo
+                falta -= passo
+
+    intervalos: list[tuple[int, int]] = []
+    t = inicio
+    for idx, d in enumerate(durs):
+        prox = fim if idx == n - 1 else t + d
+        intervalos.append((t, prox))
+        t = prox
+
+    if not all(_intervalo_ass_representavel(a, b) for a, b in intervalos):
+        ajustados = _ajustar_cortes_ass(inicio, fim, n)
+        if ajustados is not None:
+            return ajustados
+    return intervalos
 
 
 def _quebrar_palavra(palavra: dict, fonte) -> list[dict]:
-    """Quebra uma palavra que nao cabe na linha e divide seu tempo proporcional ao tamanho."""
+    """Quebra uma palavra que nao cabe na linha e divide seu tempo com piso representavel."""
     texto = str(palavra["word"])
     pedacos = _quebrar_texto(texto, fonte)
     if len(pedacos) == 1:
@@ -217,20 +329,23 @@ def _quebrar_palavra(palavra: dict, fonte) -> list[dict]:
     inicio = int(palavra["start_ms"])
     fim = int(palavra["end_ms"])
     dur = max(0, fim - inicio)
-    total = sum(len(p) for p in pedacos)
-    saida: list[dict] = []
-    acumulado = 0
-    anterior = inicio
-    for idx, pedaco in enumerate(pedacos):
-        acumulado += len(pedaco)
-        if idx == len(pedacos) - 1:
-            proximo = fim
-        else:
-            proximo = inicio + round(dur * acumulado / total)
-        proximo = max(anterior, min(fim, proximo))
-        saida.append({**palavra, "word": pedaco, "start_ms": anterior, "end_ms": proximo})
-        anterior = proximo
-    return saida
+    intervalos = _repartir_tempos(pedacos, inicio, fim)
+    if len(pedacos) > 2 and (
+        dur < len(pedacos) * DURACAO_MINIMA_PALAVRA_MS
+        or not all(_intervalo_ass_representavel(a, b) for a, b in intervalos)
+    ):
+        alt = _evitar_pedaco_so_pontuacao(_partes_caracteres(texto, fonte), fonte)
+        if len(alt) < len(pedacos):
+            alt_intervalos = _repartir_tempos(alt, inicio, fim)
+            if (
+                all(_intervalo_ass_representavel(a, b) for a, b in alt_intervalos)
+                or not all(_intervalo_ass_representavel(a, b) for a, b in intervalos)
+            ):
+                pedacos, intervalos = alt, alt_intervalos
+    return [
+        {**palavra, "word": pedaco, "start_ms": ini_p, "end_ms": fim_p}
+        for pedaco, (ini_p, fim_p) in zip(pedacos, intervalos)
+    ]
 
 
 def _expandir_palavras_longas(palavras: list[dict], fonte) -> list[dict]:
