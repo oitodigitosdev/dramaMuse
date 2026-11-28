@@ -147,6 +147,8 @@ def listar(raiz: str | None = None) -> list[dict]:
         return []
     referencias: list[dict] = []
     for nome in sorted(os.listdir(base)):
+        if nome.startswith("."):
+            continue
         pasta = os.path.join(base, nome)
         if not os.path.isdir(pasta):
             continue

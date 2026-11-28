@@ -461,6 +461,26 @@ def test_coleta_refaz_pasta_incompleta(tmp_path):
     assert referencias.pasta_completa(str(pasta))
 
 
+def test_listar_ignora_staging_com_ponto_e_evita_duplicata(tmp_path):
+    base = tmp_path / "referencias"
+    orfao = base / ".7708465641283456269.abc123"
+    orfao.mkdir(parents=True)
+    (orfao / "meta.json").write_text(
+        json.dumps({"id": "7708465641283456269", "views": 500_000}), encoding="utf-8")
+    (orfao / "transcricao.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (orfao / "frases.json").write_text("[]", encoding="utf-8")
+    (orfao / "storyboard.json").write_text("{}", encoding="utf-8")
+
+    assert referencias.listar(str(tmp_path)) == []
+
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 1
+    listadas = referencias.listar(str(tmp_path))
+    assert [item["id"] for item in listadas] == ["7708465641283456269"]
+    assert listadas[0]["pasta"] == str(base / "7708465641283456269")
+
+
 @pytest.mark.parametrize("arquivo_corrompido", [
     "meta.json", "frases.json", "storyboard.json",
 ])
