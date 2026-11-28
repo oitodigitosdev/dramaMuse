@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 from dramamuse import subs
 
@@ -164,7 +166,7 @@ def test_palavra_sem_hifen_maior_que_a_largura_quebra_por_caracteres(tmp_path):
     assert "".join(p["word"] for p in pedacos) == token
     assert pedacos[0]["start_ms"] == 1000
     assert pedacos[-1]["end_ms"] == 2700
-    for anterior, proximo in zip(pedacos, pedacos[1:]):
+    for anterior, proximo in itertools.pairwise(pedacos):
         assert anterior["end_ms"] == proximo["start_ms"]
         assert anterior["end_ms"] > anterior["start_ms"]
 
@@ -229,7 +231,7 @@ def test_palavra_longa_curta_mantem_intervalos_ass_representaveis(tmp_path):
     assert "".join(p["word"] for p in pedacos) == "thirty-two-year-old"
     assert pedacos[0]["start_ms"] == 1005
     assert pedacos[-1]["end_ms"] == 1045
-    for anterior, proximo in zip(pedacos, pedacos[1:]):
+    for anterior, proximo in itertools.pairwise(pedacos):
         assert anterior["end_ms"] == proximo["start_ms"]
         assert anterior["end_ms"] > anterior["start_ms"]
     for evento in eventos:
@@ -251,3 +253,14 @@ def test_quebrar_texto_nao_separa_marca_combinante_da_letra_base():
     assert any("e\u0312" in pedaco for pedaco in pedacos)
     assert all(unicodedata.combining(pedaco[0]) == 0 for pedaco in pedacos)
     assert all(_largura_real(pedaco) <= subs.LARGURA_TEXTO for pedaco in pedacos)
+
+
+def test_partes_hifen_mantem_marca_combinante_junto_do_hifen():
+    import unicodedata
+
+    texto = "a" * 17 + "-\u0301" + "b" * 5
+    partes = subs._partes_hifen(texto)
+
+    assert "".join(partes) == texto
+    assert partes == ["a" * 17 + "-\u0301", "b" * 5]
+    assert all(unicodedata.combining(parte[0]) == 0 for parte in partes)

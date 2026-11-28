@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 import re
 import unicodedata
@@ -159,15 +160,17 @@ def _cabe_texto(texto: str, fonte) -> bool:
 
 
 def _partes_hifen(texto: str) -> list[str]:
-    """Divide nos hifens mantendo cada hifen no fim do seu pedaco."""
+    """Divide nos hifens mantendo cada hifen (e a marca combinante que o segue)
+    no fim do seu pedaco."""
     partes: list[str] = []
-    inicio = 0
-    for i, ch in enumerate(texto):
-        if ch == "-":
-            partes.append(texto[inicio:i + 1])
-            inicio = i + 1
-    if inicio < len(texto):
-        partes.append(texto[inicio:])
+    atual = ""
+    for grafema in _grafemas(texto):
+        atual += grafema
+        if grafema.startswith("-"):
+            partes.append(atual)
+            atual = ""
+    if atual:
+        partes.append(atual)
     return partes
 
 
@@ -269,7 +272,7 @@ def _ajustar_cortes_ass(inicio: int, fim: int, n: int) -> list[tuple[int, int]] 
     if not _intervalo_ass_representavel(atual, fim):
         return None
     cortes.append(fim)
-    return list(zip(cortes, cortes[1:]))
+    return list(itertools.pairwise(cortes))
 
 
 def _repartir_tempos(pedacos: list[str], inicio: int, fim: int) -> list[tuple[int, int]]:
@@ -344,7 +347,7 @@ def _quebrar_palavra(palavra: dict, fonte) -> list[dict]:
                 pedacos, intervalos = alt, alt_intervalos
     return [
         {**palavra, "word": pedaco, "start_ms": ini_p, "end_ms": fim_p}
-        for pedaco, (ini_p, fim_p) in zip(pedacos, intervalos)
+        for pedaco, (ini_p, fim_p) in zip(pedacos, intervalos, strict=True)
     ]
 
 
