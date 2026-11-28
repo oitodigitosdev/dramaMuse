@@ -560,7 +560,8 @@ def _entidade_da_referencia(ref: dict) -> str | None:
 
 def escolher_referencia(raiz: str | None, out_dir: str,
                         preferida: str | None = None,
-                        tema: str | None = None) -> dict | None:
+                        tema: str | None = None,
+                        ignorar: Iterable[str] | None = None) -> dict | None:
     """Melhor referencia completa ainda nao usada, sem narrador em camera.
 
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
@@ -573,6 +574,8 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     if tema and preferida is None:
         preferida = _ids_usados(out_dir).get(tema) or None
     usados = set(_ids_usados(out_dir, exceto=tema).values())
+    if ignorar:
+        usados.update(str(item) for item in ignorar if item)
     candidatas: list[dict] = []
     for ref in referencias.listar(raiz):
         identificador = str(ref.get("id") or "")

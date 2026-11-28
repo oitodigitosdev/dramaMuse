@@ -217,14 +217,15 @@ def _modelar(args) -> None:
         salvo_inicial = pipeline.roteiro_salvo_na_retomada(tema_busca, args.out)
         if salvo_inicial is not None:
             preferida = pipeline._id_da_referencia(salvo_inicial) or None
+    recusadas: set[str] = set()
     for _ in range(MAX_REFERENCIAS_POR_TURNO):
         ref = modelado.escolher_referencia(raiz, args.out, preferida=preferida,
-                                           tema=tema_busca)
+                                           tema=tema_busca, ignorar=recusadas)
         if ref is None and (preferida is not None or tema_busca is not None):
             # A preferida (do --referencia ou da retomada) foi recusada/usada:
             # o turno segue para a proxima referencia em vez de desistir. Sem
             # `tema`, a retomada nao reescolhe a mesma preferida.
-            ref = modelado.escolher_referencia(raiz, args.out)
+            ref = modelado.escolher_referencia(raiz, args.out, ignorar=recusadas)
         preferida = None
         tema_busca = None
         if ref is None:
@@ -261,7 +262,11 @@ def _modelar(args) -> None:
         except ReferenciaRecusada as erro:
             identificador = str(ref.get("id") or erro.referencia_id)
             print(f"REFERENCIA_RECUSADA {identificador} {erro.nota:.1f}/10 — {erro.motivo}")
-            modelado.recusar_referencia(ref, erro.nota, erro.motivo, tema=tema)
+            recusadas.add(identificador)
+            if args.dry_run:
+                print(f"aviso: dry-run nao grava recusa persistente para {identificador}")
+            else:
+                modelado.recusar_referencia(ref, erro.nota, erro.motivo, tema=tema)
             _limpar_recusada(args.out, tema, identificador)
             continue
         return
