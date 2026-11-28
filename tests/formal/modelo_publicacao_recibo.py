@@ -6,17 +6,20 @@ Duas checagens limitadas, dirigindo o código real de `publicar.py` e o
 
 - V1 (exaustiva): para cada posição de adulteração do episódio (vídeo,
   roteiro, manifesto, recibo, tentativa, bundle) × cada entrada de publicação
-  (`publicar_episodio` agendado/rascunho), nenhum `createPost`/`editPost` chega
-  ao Buffer quando `artifacts.verified` falha naquele instante. O sha256 do
-  `short.mp4` amarrado ao recibo é o que o `--verificar` aprovou.
+  (`publicar_episodio` agendado/rascunho e `agendar_rascunho` sobre rascunho já
+  confirmado), nenhum `createPost`/`editPost` chega ao Buffer quando
+  `artifacts.verified` falha naquele instante. O sha256 do `short.mp4` amarrado
+  ao recibo é o que o `--verificar` aprovou.
 - V2 (exaustiva): para cada estado de journal/remoto alcançável pelos caminhos
-  reais (confirmado agendado/passado/sem horário/no ar, incerto de criação,
-  incerto de retirada, retirado) × desfecho do `deletePost` (ok/recusa/erro),
-  a retirada nunca apaga post `sent`/`sending`, post que o journal diz `no_ar`,
-  post com horário passado ou destino sem horário verificável, e não deixa o
-  destino `retirado` nesses casos. Depois de `retirado`, nenhuma entrada cria,
-  edita ou apaga de novo; `deletePost` que apagou de fato exige journal
-  `retirado` (senão a retirada some e o episódio volta a ser publicável).
+  reais (confirmado agendado/passado/sem horário/no ar/remoto `sent`/`sending`,
+  incerto de criação, incerto de retirada, retirado) × desfecho do `deletePost`
+  (ok/recusa/erro), a retirada nunca apaga post `sent`/`sending`, post que o
+  journal diz `no_ar`, post com horário passado ou destino sem horário
+  verificável, e não deixa o destino `retirado` nesses casos. Depois de
+  `retirado`, nenhuma entrada (`publicar_episodio`, `agendar_rascunho`,
+  `retirar_publicacao`) cria, edita ou apaga de novo; `deletePost` que apagou
+  de fato exige journal `retirado` (senão a retirada some e o episódio volta a
+  ser publicável).
 
 O Buffer falso é o mesmo de `modelo_publicacao.py` (`BufferNaoDeterministico`),
 para o modelo não inventar um provedor mais permissivo que o dos outros testes.
@@ -62,7 +65,6 @@ class BufferEspiao(BufferNaoDeterministico):
         self.apagadas: list[dict] = []
         self.violacoes: list[Violacao] = []
         self.passos: list[str] = []
-        self._validou_agora = False
 
     def _recibo_confere(self) -> bool:
         """Oráculo independente de `artifacts.verified` (não usa `_conferir_vinculo`).
@@ -216,19 +218,31 @@ ADULTERACOES = {
     "reverificado": _reverificar,
 }
 
-ENTRADAS = {
-    "agendado": {"agendar": S1},
-    "rascunho": {"rascunho": True},
-}
+ENTRADAS = (
+    "agendado",
+    "rascunho",
+    "agendar_rascunho",
+)
 
 
-def _rodar_entrada(pasta: Path, entrada: str, passo: str) -> tuple[BufferEspiao, BaseException | None]:
+def _rodar_entrada(pasta: Path, entrada: str, passo: str,
+                   *, posts_iniciais: dict[str, list] | None = None
+                   ) -> tuple[BufferEspiao, BaseException | None]:
     buf = BufferEspiao(EstadoBuffer.vazio(("youtube",)), str(pasta))
+    if posts_iniciais is not None:
+        buf._posts = {s: list(ps) for s, ps in posts_iniciais.items()}
     buf.passos.append(passo)
     erro: BaseException | None = None
     with _instalar_ambiente_modelo(pasta, buf):
         try:
-            publicar.publicar_episodio(str(pasta), servicos=["youtube"], **ENTRADAS[entrada])
+            if entrada == "agendado":
+                publicar.publicar_episodio(str(pasta), servicos=["youtube"], agendar=S1)
+            elif entrada == "rascunho":
+                publicar.publicar_episodio(str(pasta), servicos=["youtube"], rascunho=True)
+            elif entrada == "agendar_rascunho":
+                publicar.agendar_rascunho(str(pasta), ["youtube"], S1)
+            else:
+                raise AssertionError(f"entrada desconhecida: {entrada}")
         except (_QuedaProcesso, RuntimeError, OSError, ValueError) as exc:
             erro = exc
     return buf, erro
@@ -240,8 +254,15 @@ def checar_adulteracoes(raiz: Path) -> dict[str, tuple[BufferEspiao, BaseExcepti
         for entrada in ENTRADAS:
             pasta = raiz / f"{nome_adulteracao}-{entrada}" / "ep"
             _pasta_aprovada(pasta)
+            posts_iniciais: dict[str, list] | None = None
+            if entrada == "agendar_rascunho":
+                buf_rascunho = _confirmar(pasta, agendar=None, rascunho=True)
+                posts_iniciais = buf_rascunho._posts
             adulterar(pasta)
-            buf, erro = _rodar_entrada(pasta, entrada, f"{nome_adulteracao}/{entrada}")
+            buf, erro = _rodar_entrada(
+                pasta, entrada, f"{nome_adulteracao}/{entrada}",
+                posts_iniciais=posts_iniciais,
+            )
             resultados[f"{nome_adulteracao}/{entrada}"] = (buf, erro)
             for violacao in buf.violacoes:
                 raise violacao
@@ -249,7 +270,7 @@ def checar_adulteracoes(raiz: Path) -> dict[str, tuple[BufferEspiao, BaseExcepti
 
 
 # --- V2: estados de retirada -----------------------------------------------
-def _confirmar(pasta: Path, *, agendar: str = S1, rascunho: bool = False,
+def _confirmar(pasta: Path, *, agendar: str | None = S1, rascunho: bool = False,
                editorial: str = "agendado") -> BufferEspiao:
     buf = BufferEspiao(EstadoBuffer.vazio(("youtube",)), str(pasta))
     with _instalar_ambiente_modelo(pasta, buf):
@@ -307,6 +328,7 @@ ESTADOS_RETIRADA = {
     "confirmado_sem_horario": (lambda pasta: (_confirmar(pasta), _sem_horario(pasta)), None),
     "confirmado_no_ar_no_journal": (lambda pasta: _confirmar(pasta, editorial="no_ar"), None),
     "confirmado_remoto_sent": (lambda pasta: _confirmar(pasta), "sent"),
+    "confirmado_remoto_sending": (lambda pasta: _confirmar(pasta), "sending"),
     "incerto_de_criacao": (_incerto_de_criacao, None),
     "incerto_de_retirada": (_incerto_de_retirada, None),
     "retirado": (_retirado, None),
@@ -412,6 +434,15 @@ def checar_retiradas(raiz: Path) -> dict[str, BufferEspiao]:
                             publicar.publicar_episodio(str(pasta), servicos=["youtube"], **entrada)
                         except (RuntimeError, OSError, ValueError):
                             pass
+                    try:
+                        publicar.agendar_rascunho(str(pasta), ["youtube"], S1)
+                    except (RuntimeError, OSError, ValueError):
+                        pass
+                    else:
+                        raise Violacao(
+                            "V3",
+                            f"{chave}: agendar_rascunho não recusou episódio retirado",
+                            (chave,))
                     try:
                         publicar.retirar_publicacao(str(pasta), "repetida")
                     except (RuntimeError, OSError, ValueError):

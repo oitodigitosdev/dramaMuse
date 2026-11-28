@@ -25,10 +25,14 @@ def _mutante(modulo, nome: str, trocas: list[tuple[str, str]]):
     return namespace[nome]
 
 
+def _normalizar_espacos(texto: str) -> str:
+    return " ".join(texto.split())
+
+
 def test_modelo_espelha_o_restauro_do_ledger_no_rodar_tema():
-    fonte = textwrap.dedent(inspect.getsource(pipeline.rodar_tema.__wrapped__))
+    fonte = _normalizar_espacos(inspect.getsource(pipeline.rodar_tema.__wrapped__))
     for citacao in modelo.RESTAURO_CITACOES:
-        assert citacao in fonte, (
+        assert _normalizar_espacos(citacao) in fonte, (
             "rodar_tema mudou; sincronize tests/formal/modelo_dinheiro.py:\n" + citacao)
 
 

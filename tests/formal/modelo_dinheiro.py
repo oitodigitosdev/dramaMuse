@@ -1,12 +1,20 @@
 """Modelo do dinheiro: o gasto pago sobrevive a queda, adoção e insumo novo.
 
-Dirige as funções reais de `dramamuse.recuperacao` (`registrar_imagem`,
+O BFS cobre sidecar, adoção de staging órfão e invalidação de imagens,
+dirigindo as funções reais de `dramamuse.recuperacao` (`registrar_imagem`,
 `origem_imagem`, `atualizar_insumos`, `preservar`, `travar_staging`,
 `carregar/salvar`) e a decisão real de retomada de
-`pipeline._carregar_checkpoint_staging`. O que é espelhado — e conferido contra
-o fonte — é só a restauração do ledger em `pipeline.rodar_tema` (linhas
-indicadas em `RESTAURO_CITACOES`): o dict que `_imagens` passa a
-`minimax.gerar_imagem` e a `rec.registrar_imagem(custo=...)`.
+`pipeline._carregar_checkpoint_staging`, sem `recuperacao.executar` (que só
+aparece no teste xfail do TTS em `test_modelo_dinheiro.py`).
+
+O que é espelhado — e conferido contra o fonte — é a restauração do ledger em
+`pipeline.rodar_tema` (linhas indicadas em `RESTAURO_CITACOES`): o dict que
+`_imagens` passa a `minimax.gerar_imagem` e a `rec.registrar_imagem(custo=...)`.
+
+Fora do escopo deste BFS:
+- o ramo `roteiro_avulso` da leitura do ledger (`pipeline.py:847-856`);
+- o campo `estimado_usd` (o passo pago do modelo só acumula `real_usd`);
+- a janela de queda entre `gerar_imagem` e `registrar_imagem`.
 
 Invariantes (o que o BFS procura em todo estado alcançável):
 
@@ -24,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -40,17 +49,20 @@ MIN_ESTADOS = 40
 IMAGENS = ("imagem-01.png", "imagem-02.png")
 CUSTO_POR_IMAGEM = 0.01
 
-# Trechos de `pipeline.rodar_tema` que o modelo espelha. Se mudarem, o teste
-# falha e manda sincronizar o modelo em vez de verificar uma forma antiga.
+# Trechos de `pipeline.rodar_tema` que o modelo espelha (comparados com espaços
+# em branco normalizados). Se mudarem, o teste falha e manda sincronizar o
+# modelo em vez de verificar uma forma antiga.
 RESTAURO_CITACOES = (
-    "            anterior = estado_anterior.get(\"custo_runware\")\n"
-    "            if anterior is None:\n"
-    "                relatorio_staging = staging + \".custo-runware.json\"\n",
-    "                extras[\"custo_runware\"][\"teto_usd\"] = (\n"
-    "                    min(anterior_teto, teto_usd) if anterior_teto is not None and teto_usd is not None\n"
-    "                    else anterior_teto if anterior_teto is not None else teto_usd)\n",
-    "                for campo in (\"real_usd\", \"estimado_usd\", \"maior_custo_usd\"):\n",
-    "                extras[\"custo_runware\"][\"imagens\"] = anterior[\"imagens\"]\n",
+    "anterior = estado_anterior.get(\"custo_runware\")\n"
+    "if anterior is None:\n"
+    "    relatorio_staging = staging + \".custo-runware.json\"",
+    "extras[\"custo_runware\"][\"teto_usd\"] = (\n"
+    "    min(anterior_teto, teto_usd) if anterior_teto is not None and teto_usd is not None\n"
+    "    else anterior_teto if anterior_teto is not None else teto_usd)",
+    "for campo in (\"real_usd\", \"estimado_usd\", \"maior_custo_usd\"):\n"
+    "    valor = anterior.get(campo, 0.0)\n"
+    "    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0:",
+    "extras[\"custo_runware\"][\"imagens\"] = anterior[\"imagens\"]",
 )
 
 
@@ -66,6 +78,7 @@ class Violacao(AssertionError):
 @dataclass(frozen=True)
 class Snapshot:
     disco: tuple[tuple[str, bytes], ...]
+    mtimes: tuple[tuple[str, int], ...]
     staging_nome: str | None
     roteiro: tuple[str, ...]
     custo: tuple[tuple[str, object], ...]
@@ -80,7 +93,7 @@ def _custo_novo(teto: float | None) -> dict:
 
 def restaurar_custo(estado_anterior: dict | None, staging: str,
                     teto: float | None) -> tuple[dict, str]:
-    """Espelha `pipeline.rodar_tema` na leitura do ledger (rodar_tema:838-868)."""
+    """Espelha `pipeline.rodar_tema` na leitura do ledger (sem o ramo `roteiro_avulso`)."""
     custo = _custo_novo(teto)
     if not estado_anterior:
         return custo, "novo"
@@ -100,7 +113,7 @@ def restaurar_custo(estado_anterior: dict | None, staging: str,
         else anterior_teto if anterior_teto is not None else teto)
     for campo in ("real_usd", "estimado_usd", "maior_custo_usd"):
         valor = anterior.get(campo, 0.0)
-        if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0:
             raise RuntimeError("relatorio de custo invalido")
         custo[campo] = valor
     custo["imagens"] = copy.deepcopy(anterior["imagens"])
@@ -128,14 +141,19 @@ class Modelo:
     # -- snapshots ------------------------------------------------------
     def snapshot(self) -> Snapshot:
         disco = []
+        mtimes = []
         for dirpath, _dirs, files in os.walk(self.out):
             for nome in files:
                 caminho = os.path.join(dirpath, nome)
+                rel = os.path.relpath(caminho, self.out)
                 with open(caminho, "rb") as f:
-                    disco.append((os.path.relpath(caminho, self.out), f.read()))
+                    disco.append((rel, f.read()))
+                mtimes.append((rel, os.stat(caminho).st_mtime_ns))
         disco.sort(key=lambda par: par[0])
+        mtimes.sort(key=lambda par: par[0])
         return Snapshot(
             disco=tuple(disco),
+            mtimes=tuple(mtimes),
             staging_nome=os.path.basename(self.staging) if self.staging else None,
             roteiro=tuple(self.roteiro),
             custo=tuple(sorted(copy.deepcopy(self.custo).items())),
@@ -153,11 +171,15 @@ class Modelo:
                 shutil.rmtree(caminho)
             else:
                 os.unlink(caminho)
+        mtimes = dict(snap.mtimes)
         for rel, dados in snap.disco:
             destino = os.path.join(modelo.out, rel)
             os.makedirs(os.path.dirname(destino), exist_ok=True)
             with open(destino, "wb") as f:
                 f.write(dados)
+            ns = mtimes.get(rel)
+            if ns is not None:
+                os.utime(destino, ns=(ns, ns))
         modelo.roteiro = list(snap.roteiro)
         modelo.custo = copy.deepcopy(dict(snap.custo))
         modelo.hash_por_nome = dict(snap.hash_por_nome)

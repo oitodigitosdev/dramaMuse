@@ -41,26 +41,42 @@ def _mutante(modulo, nome: str, trocas: list[tuple[str, str]]):
 
 def test_v1_nenhuma_mutacao_remota_sem_recibo_aprovado(tmp_path):
     resultados = checar_adulteracoes(tmp_path)
-    assert len(resultados) == 11 * 2
-    # Controle positivo: pasta intacta publica; re-verificada (mesmo inventário)
-    # também publica — então o caminho do create é alcançável no modelo.
+    assert len(resultados) == 11 * 3
+    # Controle positivo: pasta intacta publica (`createPost`) e agenda rascunho
+    # (`editPost` com horário); pasta re-verificada sem journal também publica.
     for chave in ("intacta/agendado", "intacta/rascunho",
                   "reverificado/agendado", "reverificado/rascunho"):
         buf, erro = resultados[chave]
         assert erro is None, (chave, erro)
         assert len(buf.criacoes) == 1, chave
-    for chave, (buf, _erro) in resultados.items():
-        if chave.startswith(("intacta/", "reverificado/")):
-            continue
-        assert buf.criacoes == [], f"{chave}: mutou o Buffer com recibo inválido"
         assert buf.edicoes == [], chave
-    print(f"\nV1: {len(resultados)} (adulteração × entrada) sem create com recibo inválido")
+    buf_edit, erro_edit = resultados["intacta/agendar_rascunho"]
+    assert erro_edit is None, ("intacta/agendar_rascunho", erro_edit)
+    assert buf_edit.criacoes == []
+    assert len(buf_edit.edicoes) == 1
+    assert buf_edit.edicoes[0]["wire"]["dueAt"] == S1
+    assert buf_edit.edicoes[0]["wire"]["saveToDraft"] is False
+    permitidas = {
+        "intacta/agendado",
+        "intacta/rascunho",
+        "intacta/agendar_rascunho",
+        "reverificado/agendado",
+        "reverificado/rascunho",
+    }
+    for chave, (buf, erro) in resultados.items():
+        if chave in permitidas:
+            continue
+        assert erro is not None, f"{chave}: deveria ter sido bloqueada"
+        assert buf.criacoes == [], f"{chave}: mutou o Buffer com recibo inválido"
+        assert buf.edicoes == [], f"{chave}: editPost rodou com recibo inválido"
+    print(f"\nV1: {len(resultados)} (adulteração × entrada) sem create/edit com recibo inválido")
 
 
 def test_v2_v3_retirada_nunca_apaga_fora_do_horario_e_e_terminal(tmp_path):
     vistos = checar_retiradas(tmp_path)
-    assert len(vistos) == 8 * 3
-    apagou_sent = [chave for chave in vistos if "remoto_sent" in chave
+    assert len(vistos) == 9 * 3
+    apagou_sent = [chave for chave in vistos
+                   if ("remoto_sent" in chave or "remoto_sending" in chave)
                    and any(a["apagou"] for a in vistos[chave].apagadas)]
     assert apagou_sent == []
     passado = [chave for chave in vistos if "passado" in chave

@@ -15,6 +15,7 @@ import collections
 import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime
+import fcntl
 import hashlib
 import inspect
 import json
@@ -1313,6 +1314,22 @@ def _linha_de(obj: Any, *, modulo: Any = None, nome: str | None = None) -> int:
         return 0
 
 
+def _trava_out_ocupada(out_dir: Path) -> bool:
+    """Informa se `<out>/.agenda.lock` está travado por um `flock` ativo."""
+    lock_path = out_dir / ".agenda.lock"
+    if not lock_path.exists():
+        return False
+    fd = os.open(str(lock_path), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
 def provar_trava_agendar_real() -> tuple[bool, str]:
     """Exercita duas chamadas reais concorrentes de `auto_agendar.agendar` no mesmo `out`.
 
@@ -1320,8 +1337,9 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
     tenta sincroniza-las no inicio da publicacao falsa (antes de `Journal.prepare`):
     - com trava compartilhada em `out`, a 2a thread espera no flock e a barreira da
       publicacao expira sem deadlock; a 1a grava o slot 1 e a 2a escolhe o slot 2;
-    - sem trava ou com trava por episodio (`_trava_agenda(pasta)`), as duas entram
-      juntas na publicacao falsa com o mesmo horario escolhido e a checagem falha.
+    - sem trava ou com trava por episodio (`_trava_agenda(pasta)`), `<out>/.agenda.lock`
+      nao esta travado, a barreira espera com folga maior (5 s) e as duas entram juntas
+      na publicacao falsa com o mesmo horario escolhido, fazendo a checagem falhar.
     """
     with tempfile.TemporaryDirectory() as tmp:
         out_dir = Path(tmp) / "out"
@@ -1329,8 +1347,8 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
         for idx, ep in enumerate(ep_dirs, start=21):
             _preparar_pasta_verificada(ep, ep_id=f"s01e{idx}")
 
-        barreira_entrada = threading.Barrier(2, timeout=2.0)
-        barreira_pub = threading.Barrier(2, timeout=0.15)
+        barreira_entrada = threading.Barrier(2, timeout=10.0)
+        barreira_pub = threading.Barrier(2)
         resultados: list[dict[str, Any] | None] = [None, None]
         erros: list[BaseException | None] = [None, None]
 
@@ -1339,8 +1357,9 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
             return {"ok": True, "motivos": []}
 
         def _pub_falsa(pasta: str, servicos: Any = None, agendar: str | None = None) -> list[dict[str, Any]]:
+            timeout_pub = 0.15 if _trava_out_ocupada(out_dir) else 5.0
             try:
-                barreira_pub.wait()
+                barreira_pub.wait(timeout=timeout_pub)
             except threading.BrokenBarrierError:
                 pass
             assert agendar is not None
@@ -1381,7 +1400,7 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
             for t in threads:
                 t.start()
             for t in threads:
-                t.join(timeout=5.0)
+                t.join(timeout=10.0)
         finally:
             auto_agendar._verificar_episodio = orig_verif
             if env_orig is None:
