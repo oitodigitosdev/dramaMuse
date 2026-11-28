@@ -532,19 +532,18 @@ def _normalizar_gancho_tela(dados: dict) -> None:
     dados["gancho_tela"] = {"texto": gancho.strip(), "imagem_frame0": frame0}
 
 
-HUMOR_PADRAO_LITERAL = "noturno_neutro"
 MAX_CORRECOES = 2
 
 
-def humor_explicito(dados: dict, *, literal: bool = False, exigir: bool = False) -> str:
-    """Humor do autor, sem modelo. Literal antigo sem o campo usa o padrao fixo."""
+def humor_explicito(dados: dict, *, exigir: bool = False) -> str:
+    """Humor do autor, sem modelo. Sem o campo e com exigir=False usa o padrao fixo."""
     bruto = str(dados.get("humor_bgm") or dados.get("humor") or "").strip().lower()
     if bruto in musica.HUMORES:
         return bruto
     if bruto:
         raise RuntimeError(f"humor_bgm {bruto!r} fora de {', '.join(musica.HUMORES)}")
-    if literal or not exigir:
-        return HUMOR_PADRAO_LITERAL
+    if not exigir:
+        return "noturno_neutro"
     raise RuntimeError(
         "humor_bgm ausente: use um de " + ", ".join(musica.HUMORES))
 

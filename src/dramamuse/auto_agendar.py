@@ -331,7 +331,7 @@ def agendar(pasta: str, *, agora: datetime | None = None,
 
     O `--verificar` roda AQUI, no processo, antes de gastar Buffer: reprovou,
     loga o motivo, avisa no canal de avisos e nao publica. Todas as checagens
-    obrigatorias precisam passar, incluindo a aprovacao dos juizes.
+    obrigatorias precisam passar.
     """
     ident, avulso = _identidade(pasta)
     if not ident:

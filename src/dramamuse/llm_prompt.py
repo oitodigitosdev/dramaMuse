@@ -141,17 +141,10 @@ PERSONAGENS_FIXOS = (
     "Recorrencia visual: descreva o mesmo ambiente/personagem com as mesmas palavras "
     "em todas as cenas (ex: mesma enfermeira, mesmo corredor, mesma paleta) para continuidade."
 )
-ESTRUTURAS_EN = ("first_person_confession", "found_diary", "rule_list", "interview",
-                 "radio_transcript")
-PERSONAGENS_FIXOS_EN = (
-    "Visual consistency: describe the same setting and characters with the same words "
-    "across scenes (same room, same palette, same look) so the shots feel continuous."
-)
-
 # O perfil PT histórico conserva a estrutura OIT-75. O EN usa ct.regras.rubrica.
 _LISTA_SLOP = ", ".join(f'"{frase}"' for frase in FRASES_PROIBIDAS_SLOP)
 REGRAS_ESTRUTURA = (
-    "Regras de estrutura (medidas pelos juizes, nao sao opcionais): "
+    "Regras de estrutura (obrigatorias, nao sao opcionais): "
     "REHOOK DE MEIO (cena 3 ou 4, por volta de 15-20 s): uma frase afiada que "
     "contradiz a primeira suspeita do espectador e reabre a tensao antes do "
     "climax; LOOP INVISIVEL (ultima cena -> cena 1): a ultima frase precisa "

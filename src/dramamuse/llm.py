@@ -46,8 +46,6 @@ from .llm_prompt import (
     PROIBIDOS_EN as PROIBIDOS_EN,
     ESTILO_FIXO as ESTILO_FIXO,
     PERSONAGENS_FIXOS as PERSONAGENS_FIXOS,
-    ESTRUTURAS_EN as ESTRUTURAS_EN,
-    PERSONAGENS_FIXOS_EN as PERSONAGENS_FIXOS_EN,
     _alvos as _alvos,
     _prompt_usuario as _prompt_usuario,
     _prompt_usuario_en as _prompt_usuario_en,
