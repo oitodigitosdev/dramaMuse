@@ -399,7 +399,9 @@ def test_modelado_entra_na_politica_do_verificador():
 
 
 def _ajustar_fim_legenda(episodio, fim_s: float, *, com_recibo_whisper: bool = False,
-                         origem: str = "whisper_word_alignment") -> None:
+                         origem: str = "whisper_word_alignment",
+                         origens_por_cena: dict[int, str] | None = None,
+                         fracoes_por_cena: dict[int, float | None] | None = None) -> None:
     from dramamuse import alinhamento
 
     m = int(fim_s // 60)
@@ -426,8 +428,8 @@ def _ajustar_fim_legenda(episodio, fim_s: float, *, com_recibo_whisper: bool = F
             cenas.append({
                 "cena": idx,
                 "arquivo_audio": wav.name,
-                "origem_tempos": origem,
-                "fracao_casamento": 0.95,
+                "origem_tempos": (origens_por_cena or {}).get(idx, origem),
+                "fracao_casamento": (fracoes_por_cena or {}).get(idx, 0.95),
             })
         alinhamento.gravar_alinhamento(episodio, cenas)
 
@@ -474,4 +476,45 @@ def test_fim_legenda_cauda_sem_recibo_whisper_valido_reprova(episodio):
     rel_longa = verificar.verificar(str(episodio))
     check_longa = next(c for c in rel_longa["checagens"] if c["nome"] == "fim_legenda")
     assert check_longa["ok"] is False and check_longa["estado"] == "FAIL"
+
+
+def test_fim_legenda_cena_do_meio_estimada_e_ultima_whisper_passa(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        origens_por_cena={3: "estimated_acoustic_distribution"},
+        fracoes_por_cena={3: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert rel["ok"] is True
+
+
+def test_fim_legenda_ultima_cena_estimada_reprova(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        origens_por_cena={7: "estimated_acoustic_distribution"},
+        fracoes_por_cena={7: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+
+
+def test_fim_legenda_ultima_cena_whisper_com_fracao_null_reprova(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        fracoes_por_cena={7: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
 
