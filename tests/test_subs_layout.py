@@ -179,3 +179,75 @@ def test_palavra_sem_hifen_maior_que_a_largura_quebra_por_caracteres(tmp_path):
     from dramamuse.verificar import _checar_ass
 
     assert _checar_ass(str(tmp_path)).ok
+
+
+def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_path):
+    from dramamuse import alinhamento
+    from dramamuse.verificar import _checar_ass
+
+    palavras = [
+        {"word": "a", "start_ms": 0, "end_ms": 150},
+        {"word": "disproportionately,", "start_ms": 155, "end_ms": 405},
+    ]
+    sentencas = [{"palavras": palavras}]
+
+    eventos = subs.eventos_de_frases(sentencas)
+    subs.validar_sentencas(sentencas)
+
+    tokens = [p for evento in eventos for p in evento["palavras"]]
+    assert tokens[0]["word"] == "a"
+    pedacos = tokens[1:]
+    assert len(pedacos) == 2
+    assert "".join(p["word"] for p in pedacos) == "disproportionately,"
+    assert all(p["word"] != "," for p in pedacos)
+    assert pedacos[0]["start_ms"] == 155
+    assert pedacos[0]["end_ms"] == pedacos[1]["start_ms"]
+    assert pedacos[1]["end_ms"] == 405
+    assert all(p["end_ms"] - p["start_ms"] >= alinhamento.DURACAO_MINIMA_PALAVRA_MS for p in pedacos)
+    for evento in eventos:
+        for linha in evento["linhas"]:
+            assert _largura_real(" ".join(p["word"] for p in linha)) <= subs.LARGURA_TEXTO
+
+    subs.escrever_ass(eventos, str(tmp_path / "legendas.ass"))
+    assert _checar_ass(str(tmp_path)).ok
+
+
+def test_palavra_longa_curta_mantem_intervalos_ass_representaveis(tmp_path):
+    from dramamuse.verificar import _checar_ass
+
+    palavras = [
+        {"word": "a" * 18, "start_ms": 0, "end_ms": 500},
+        {"word": "thirty-two-year-old", "start_ms": 1005, "end_ms": 1045},
+    ]
+    sentencas = [{"palavras": palavras}]
+
+    eventos = subs.eventos_de_frases(sentencas)
+    subs.validar_sentencas(sentencas)
+
+    tokens = [p for evento in eventos for p in evento["palavras"]]
+    pedacos = tokens[1:]
+    assert "".join(p["word"] for p in pedacos) == "thirty-two-year-old"
+    assert pedacos[0]["start_ms"] == 1005
+    assert pedacos[-1]["end_ms"] == 1045
+    for anterior, proximo in zip(pedacos, pedacos[1:]):
+        assert anterior["end_ms"] == proximo["start_ms"]
+        assert anterior["end_ms"] > anterior["start_ms"]
+    for evento in eventos:
+        for linha in evento["linhas"]:
+            assert _largura_real(" ".join(p["word"] for p in linha)) <= subs.LARGURA_TEXTO
+
+    subs.escrever_ass(eventos, str(tmp_path / "legendas.ass"))
+    assert _checar_ass(str(tmp_path)).ok
+
+
+def test_quebrar_texto_nao_separa_marca_combinante_da_letra_base():
+    import unicodedata
+
+    fonte = subs._fonte()
+    texto = "W" * 17 + "e\u0312" + "x" * 5
+    pedacos = subs._quebrar_texto(texto, fonte)
+
+    assert "".join(pedacos) == texto
+    assert any("e\u0312" in pedaco for pedaco in pedacos)
+    assert all(unicodedata.combining(pedaco[0]) == 0 for pedaco in pedacos)
+    assert all(_largura_real(pedaco) <= subs.LARGURA_TEXTO for pedaco in pedacos)
