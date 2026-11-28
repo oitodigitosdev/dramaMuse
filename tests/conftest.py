@@ -6,6 +6,17 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import settings as _hypothesis_settings
+
+_hypothesis_settings.register_profile(
+    "ci",
+    max_examples=100,
+    derandomize=True,
+    deadline=None,
+    database=None,
+    print_blob=True,
+)
+_hypothesis_settings.load_profile("ci")
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
