@@ -825,7 +825,6 @@ def _medir(pasta: str) -> dict:
             hz = 0
         rapido = _moov_antes_de_mdat(mp4)
         trilha = _checar_trilha(mp4, dur, manifesto)
-        fim = eventos[-1][1] if eventos else 0.0
         total_tomadas = sum(float(t.get("duracao_s") or 0)
                             for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
         # cartela final da capa (capa.cartela_final): video mais longo, sem fala nem tomada
@@ -852,9 +851,7 @@ def _medir(pasta: str) -> dict:
             _checar_capa_no_post(pasta, short_sha),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
-            faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2)
-            if eventos else Checagem("fim_legenda", False, "sem eventos de legenda",
-                                     "fim da legenda medido", estado="NOT_MEASURED"),
+            _checar_fim_legenda(pasta, roteiro, contrato, dur, cartela, eventos),
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
@@ -880,6 +877,36 @@ def _medir(pasta: str) -> dict:
         relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
     relatorio["motivos"] = motivos
     return relatorio
+
+
+def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
+                        cartela: float,
+                        eventos: list[tuple[float, float, str]]) -> Checagem:
+    """Compara o fim da ultima legenda com o fim do video (sem a cartela final).
+
+    Com recibo Whisper valido (`alinhamento.json`), a ultima legenda termina na
+    ultima palavra e a voz deixa cauda silenciosa natural; aceita-se folga maior
+    antes do fim (`contrato.folga_fim_legenda_whisper_s`). Exceder o video ou
+    operar sem recibo Whisper valido mantem `contrato.folga_fim_legenda_s`.
+    """
+    if not eventos:
+        return Checagem("fim_legenda", False, "sem eventos de legenda",
+                        "fim da legenda medido", estado="NOT_MEASURED")
+    from . import audiovisual
+    fim = eventos[-1][1]
+    folga = dur - cartela - fim
+    limite_alem = contrato.folga_fim_legenda_s
+    com_whisper = audiovisual.recibo_alinhamento_whisper_valido(pasta, roteiro)
+    limite_antes = contrato.folga_fim_legenda_whisper_s if com_whisper else limite_alem
+    ok = -limite_alem <= folga <= limite_antes
+    valor = (f"{folga:.2f}s antes do fim" if folga >= 0
+             else f"{-folga:.2f}s alem do fim")
+    esperado = (
+        f"ate {limite_antes:g}s antes do fim (Whisper) ou {limite_alem:g}s alem"
+        if com_whisper
+        else f"ate {limite_alem:g}s antes ou alem do fim"
+    )
+    return Checagem("fim_legenda", ok, valor, esperado)
 
 
 def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:

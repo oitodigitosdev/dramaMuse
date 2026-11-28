@@ -162,6 +162,12 @@ def _validar_recibo_alinhamento(pasta: str, roteiro: dict) -> tuple[bool, list[s
     return todas_whisper, origens_unicas, num_cenas
 
 
+def recibo_alinhamento_whisper_valido(pasta: str, roteiro: dict) -> bool:
+    """True quando `alinhamento.json` e recibo Whisper valido para todas as cenas."""
+    todas_whisper, _, _ = _validar_recibo_alinhamento(pasta, roteiro)
+    return todas_whisper
+
+
 def _checagens_texto_removido() -> list[Checagem]:
     return [Checagem(nome, False, MOTIVO_OCR_REMOVIDO,
                      "glifos no MP4; leitura removida",
