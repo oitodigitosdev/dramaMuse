@@ -893,7 +893,9 @@ def _aplicar_trocas_grupos(textos: list[str], trocas: list[dict]) -> list[str]:
     partes: list[list[str]] = [[] for _ in normalizados]
     cursores = [inicio for inicio, _ in limites]
     achados = list(padrao.finditer(completo))
-    for idx, achado in enumerate(achados):
+    idx = 0
+    while idx < len(achados):
+        achado = achados[idx]
         inicio_m, fim_m = achado.start(), achado.end()
         para = mapa[achado.group(0)]
         g_ini = next(i for i, (_, fim_g) in enumerate(limites) if inicio_m < fim_g)
@@ -902,20 +904,26 @@ def _aplicar_trocas_grupos(textos: list[str], trocas: list[dict]) -> list[str]:
             partes[g_ini].append(completo[cursores[g_ini]:inicio_m])
             partes[g_ini].append(para)
             cursores[g_ini] = fim_m
+            idx += 1
             continue
+        inicio_prefixo = inicio_m
+        while inicio_prefixo > cursores[g_ini] and not completo[inicio_prefixo - 1].isspace():
+            inicio_prefixo -= 1
+        ja_na_origem = "".join(partes[g_ini])
+        prefixo_colado_em_anterior = (
+            inicio_prefixo == cursores[g_ini]
+            and bool(ja_na_origem)
+            and not ja_na_origem[-1].isspace()
+        )
+        origem_fica_com_texto = (
+            bool((ja_na_origem + completo[cursores[g_ini]:inicio_prefixo]).strip())
+            and not prefixo_colado_em_anterior
+        )
         fim_sufixo = fim_m
         while fim_sufixo < limites[g_fim][1] and not completo[fim_sufixo].isspace():
             fim_sufixo += 1
         prox_inicio = achados[idx + 1].start() if idx + 1 < len(achados) else None
         sufixo_bate_prox = prox_inicio is not None and prox_inicio < fim_sufixo
-        prefixo_colado = (
-            inicio_m > limites[g_ini][0]
-            and not completo[inicio_m - 1].isspace()
-        )
-        origem_fica_com_texto = (
-            (inicio_m > limites[g_ini][0] or bool(partes[g_ini]))
-            and not prefixo_colado
-        )
         destino_vazio = (
             fim_sufixo == limites[g_fim][1]
             and cursores[g_fim] == limites[g_fim][0]
@@ -923,19 +931,35 @@ def _aplicar_trocas_grupos(textos: list[str], trocas: list[dict]) -> list[str]:
             and origem_fica_com_texto
         )
         colocar_no_destino = destino_vazio or (sufixo_bate_prox and origem_fica_com_texto)
+        if colocar_no_destino:
+            partes[g_ini].append(completo[cursores[g_ini]:inicio_prefixo])
+            cursores[g_ini] = limites[g_ini][1]
+            for g_meio in range(g_ini + 1, g_fim):
+                cursores[g_meio] = limites[g_meio][1]
+            partes[g_fim].append(completo[inicio_prefixo:inicio_m])
+            partes[g_fim].append(para)
+            cursores[g_fim] = fim_m
+            idx += 1
+            continue
         partes[g_ini].append(completo[cursores[g_ini]:inicio_m])
-        if not colocar_no_destino:
-            partes[g_ini].append(para)
-            if fim_sufixo > fim_m and not sufixo_bate_prox:
-                partes[g_ini].append(completo[fim_m:fim_sufixo])
+        partes[g_ini].append(para)
+        pos_sufixo = fim_m
+        while idx + 1 < len(achados) and achados[idx + 1].start() < fim_sufixo:
+            idx += 1
+            prox = achados[idx]
+            partes[g_ini].append(completo[pos_sufixo:prox.start()])
+            partes[g_ini].append(mapa[prox.group(0)])
+            pos_sufixo = prox.end()
+            g_fim = next(i for i, (_, fim_g) in enumerate(limites) if pos_sufixo <= fim_g)
+            fim_sufixo = max(fim_sufixo, pos_sufixo)
+            while fim_sufixo < limites[g_fim][1] and not completo[fim_sufixo].isspace():
+                fim_sufixo += 1
+        partes[g_ini].append(completo[pos_sufixo:fim_sufixo])
         cursores[g_ini] = limites[g_ini][1]
         for g_meio in range(g_ini + 1, g_fim):
             cursores[g_meio] = limites[g_meio][1]
-        if colocar_no_destino:
-            partes[g_fim].append(para)
-            cursores[g_fim] = fim_m
-        else:
-            cursores[g_fim] = fim_sufixo if not sufixo_bate_prox else fim_m
+        cursores[g_fim] = fim_sufixo
+        idx += 1
     resultado: list[str] = []
     for i, (_, fim_g) in enumerate(limites):
         partes[i].append(completo[cursores[i]:fim_g])
@@ -1054,12 +1078,16 @@ def trocas_efetivas(trocas: list[dict], texto: str) -> list[dict]:
             chave_seq = _chave_de_nome(sequencia)
             if (sequencia == para or sequencia in vistos
                     or chave_seq in reservados
-                    or not any(palavra[:1].isupper() for palavra in palavras)
-                    or not _forma_termo_troca(sequencia, exigir_maiuscula=True)):
+                    or not any(palavra[:1].isupper() for palavra in palavras)):
                 continue
             if chave_seq == chave_de:
+                if not _forma_termo_troca(sequencia, exigir_maiuscula=True,
+                                          permitir_comuns=True):
+                    continue
                 vistos.add(sequencia)
                 efetivas.append({"de": sequencia, "para": para})
+                continue
+            if not _forma_termo_troca(sequencia, exigir_maiuscula=True):
                 continue
             tokens_seq = _tokens_nome(sequencia)
             if any(tok in _PALAVRAS_COMUNS_VARIANTE and tok not in palavras_referencia
@@ -2292,7 +2320,9 @@ def _palavra_de_nome_valida(palavra: str) -> bool:
 
 
 def _forma_termo_troca(valor: str, *, exigir_maiuscula: bool,
-                       max_palavras: int = MAX_PALAVRAS_GRAFIA) -> bool:
+                       max_palavras: int = MAX_PALAVRAS_GRAFIA,
+                       permitir_comuns: bool = False,
+                       permitir_tratamento_composto: bool = False) -> bool:
     """Forma plausivel de nome/termo em trocas: 1-N palavras, sem digito nem tratamento."""
     limpo = _normalizar_espacos(valor)
     if not limpo or len(limpo) > MAX_CARACTERES_NOME:
@@ -2309,16 +2339,33 @@ def _forma_termo_troca(valor: str, *, exigir_maiuscula: bool,
     if exigir_maiuscula and not any(palavra[:1].isupper() for palavra in palavras):
         return False
     tokens = _tokens_nome(limpo)
-    if not tokens or any(token in TRATAMENTOS for token in tokens):
+    if not tokens:
         return False
-    if len(palavras) == 1 and tokens[0] in _PALAVRAS_COMUNS_VARIANTE:
-        return False
-    if len(palavras) > 1:
-        if tokens[-1] in PALAVRAS_QUE_NAO_FECHAM:
+    if any(token in TRATAMENTOS for token in tokens):
+        if not (permitir_tratamento_composto and len(tokens) > 1
+                and any(token not in TRATAMENTOS
+                        and token not in _PALAVRAS_COMUNS_VARIANTE
+                        for token in tokens)):
             return False
-        if all(token in _PALAVRAS_COMUNS_VARIANTE for token in tokens):
+    if not permitir_comuns:
+        if len(palavras) == 1 and tokens[0] in _PALAVRAS_COMUNS_VARIANTE:
             return False
+        if len(palavras) > 1:
+            if tokens[-1] in PALAVRAS_QUE_NAO_FECHAM:
+                return False
+            if all(token in _PALAVRAS_COMUNS_VARIANTE for token in tokens):
+                return False
     return True
+
+
+def _nome_unico_comum_permitido(valor: str) -> bool:
+    """Permite nome proprio capitalizado de 1 palavra (Will, May), mas bloqueia artigos/conjuncoes."""
+    tokens = _tokens_nome(valor)
+    return (
+        len(valor.split()) == 1
+        and len(tokens) == 1
+        and tokens[0] not in (PALAVRAS_QUE_NAO_FECHAM | ARTIGOS_ENTIDADE)
+    )
 
 
 def _eh_variante_de_ancora(de: str, de_ancora: str) -> bool:
@@ -2332,16 +2379,34 @@ def _troca_plausivel_direta(de: str, para: str,
                             texto_original: str, evidencia: str) -> bool:
     if not de or not para or de == para:
         return False
-    if not (_forma_termo_troca(de, exigir_maiuscula=False)
-            and _forma_termo_troca(para, exigir_maiuscula=True)):
-        return False
-    if _pessoa_plausivel(de, texto_original) and len(para.split()) <= MAX_PALAVRAS_NOME:
-        return True
-    if _nome_no_texto(de, texto_original) and (
-        _nome_no_texto(para, evidencia)
-        or _eh_correcao_de_grafia(de, para)
+    if (
+        _pessoa_plausivel(de, texto_original)
+        and _forma_termo_troca(
+            de, exigir_maiuscula=True, max_palavras=MAX_PALAVRAS_NOME,
+            permitir_comuns=True,
+        )
+        and _forma_termo_troca(
+            para, exigir_maiuscula=True, max_palavras=MAX_PALAVRAS_NOME,
+            permitir_comuns=_nome_unico_comum_permitido(para),
+        )
     ):
         return True
+    if not _nome_no_texto(de, texto_original):
+        return False
+    if _nome_no_texto(para, evidencia):
+        return (
+            _forma_termo_troca(de, exigir_maiuscula=False, permitir_comuns=True)
+            and _forma_termo_troca(
+                para, exigir_maiuscula=True,
+                permitir_comuns=_nome_unico_comum_permitido(para),
+                permitir_tratamento_composto=True,
+            )
+        )
+    if _eh_correcao_de_grafia(de, para):
+        return (
+            _forma_termo_troca(de, exigir_maiuscula=False)
+            and _forma_termo_troca(para, exigir_maiuscula=True)
+        )
     return False
 
 
@@ -2369,7 +2434,11 @@ def _troca_plausivel(troca: object, texto_original: str, evidencia: str,
     if not de or not para or de == para:
         return False
     if not (_forma_termo_troca(de, exigir_maiuscula=False)
-            and _forma_termo_troca(para, exigir_maiuscula=True)):
+            and _forma_termo_troca(
+                para, exigir_maiuscula=True,
+                permitir_comuns=_nome_unico_comum_permitido(para),
+                permitir_tratamento_composto=True,
+            )):
         return False
     if not _nome_no_texto(de, texto_original):
         return False

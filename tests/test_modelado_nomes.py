@@ -527,3 +527,140 @@ def test_cultura_e_trocas_recusa_titulo_e_capa_com_grafia_errada_de_nome_trocado
         texto, False, referencia_id="lalo-titulo", evidencia="Lalo")
     assert resultado["titulo"] is None
     assert resultado["capa"] is None
+
+
+# 17. Re-revisao achado 1: nomes reais em PALAVRAS_DE_PODA (Will, May) sao trocaveis
+@pytest.mark.parametrize("nome,substituto_staging,frase_minuscula", [
+    ("Will", "Daniel", "His will never broke."),
+    ("May", "Sarah", "It may happen again."),
+])
+def test_nome_real_em_palavras_de_poda_e_trocado_e_aceito_na_retomada(
+        tmp_path, monkeypatch, nome, substituto_staging, frase_minuscula):
+    texto = f"One night {nome} walked home alone. {nome.upper()} heard steps. {frase_minuscula}"
+    ref = _criar_ref(tmp_path, f"nome-poda-{nome.lower()}", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ])
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "americana",
+        "nomes_inventados": [nome],
+        "grafias": [],
+    }))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id=f"poda-{nome.lower()}")
+    assert len(resultado["trocas"]) == 1
+    assert resultado["trocas"][0]["de"] == nome
+    roteiro = modelado.montar_roteiro(
+        ref, resultado["trocas"], cultura=resultado["cultura"])
+    fala = _fala(roteiro)
+    assert nome not in fala and nome.upper() not in fala
+    assert frase_minuscula in fala
+    modelado.conferir_literal(ref, roteiro)
+
+    # Retomada de roteiro ja salvo no staging
+    roteiro_staging = modelado.montar_roteiro(ref, [])
+    roteiro_staging["trocas_de_nome"] = [{"de": nome, "para": substituto_staging}]
+    roteiro_staging["cenas"][0]["fala"] = modelado.aplicar_trocas(
+        texto, [{"de": nome, "para": substituto_staging}])
+    modelado.conferir_literal(ref, roteiro_staging)
+
+
+# 18. Re-revisao achado 2: invariante de _aplicar_trocas_grupos com prefixo/sufixo colado
+@pytest.mark.parametrize("textos,trocas", [
+    (
+        ['Long into the night he yelled "John', 'miller"-Lalo ran away.'],
+        [{"de": "John miller", "para": "David"}, {"de": "Lalo", "para": "Andres"}],
+    ),
+    (
+        ['Long into the night he yelled "John', 'miller"!'],
+        [{"de": "John miller", "para": "David"}],
+    ),
+    (
+        ['Long into the night he yelled (John', 'miller)-Lalo ran away.'],
+        [{"de": "John miller", "para": "David"}, {"de": "Lalo", "para": "Andres"}],
+    ),
+    (
+        ['Long into the night he yelled (John', 'miller)!'],
+        [{"de": "John miller", "para": "David"}],
+    ),
+    (
+        ['"John', 'miller"-Lalo ran away.'],
+        [{"de": "John miller", "para": "David"}, {"de": "Lalo", "para": "Andres"}],
+    ),
+    (
+        ["Long into the freezing midnight they called John", "miller. Nobody answered."],
+        [{"de": "John miller", "para": "David"}],
+    ),
+    (
+        ["Long into the freezing midnight they found John", "miller's coat on the floor."],
+        [{"de": "John miller", "para": "David"}],
+    ),
+    (
+        ["Long into the freezing midnight they warned John", "miller, who never spoke again."],
+        [{"de": "John miller", "para": "David"}],
+    ),
+    (
+        ["Long into the freezing midnight they called John", "miller."],
+        [{"de": "John miller", "para": "David"}],
+    ),
+])
+def test_aplicar_trocas_grupos_preserva_invariante_com_aplicar_trocas_e_sem_cena_vazia(
+        textos, trocas):
+    grupos = modelado._aplicar_trocas_grupos(textos, trocas)
+    assert len(grupos) == len(textos)
+    assert all(grupos), f"cena vazia em {grupos!r}"
+    assert (
+        modelado._normalizar_espacos(" ".join(grupos))
+        == modelado._normalizar_espacos(
+            modelado.aplicar_trocas(" ".join(textos), trocas))
+    )
+
+
+# 19. Re-revisao achado 3: grafias respaldadas por evidencia com palavras comuns ou tratamento
+@pytest.mark.parametrize("caso,de,para,texto,evidencia", [
+    (
+        "aswang",
+        "as one",
+        "Aswang",
+        "One night as one flew over the roof.",
+        "Aswang",
+    ),
+    (
+        "la-llorona",
+        "la your",
+        "La Llorona",
+        "One night la your cried by the river.",
+        "La Llorona",
+    ),
+    (
+        "pak-budi",
+        "pack boody",
+        "Pak Budi",
+        "One night pack boody walked down the lane.",
+        "Pak Budi",
+    ),
+    (
+        "pak-budi-cap",
+        "Pack Boody",
+        "Pak Budi",
+        "Pack Boody walked down the lane.",
+        "Pak Budi",
+    ),
+])
+def test_grafias_respaldadas_por_evidencia_aceitam_palavras_comuns_e_tratamento(
+        tmp_path, monkeypatch, caso, de, para, texto, evidencia):
+    assert modelado._troca_plausivel({"de": de, "para": para}, texto, evidencia)
+    ref = _criar_ref(tmp_path, f"evid-{caso}", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ], descricao=evidencia)
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "filipina",
+        "nomes_inventados": [],
+        "grafias": [{"errado": de, "certo": para}],
+    }))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id=f"evid-{caso}", evidencia=evidencia)
+    assert resultado["trocas"] == [{"de": de, "para": para}]
+    roteiro = modelado.montar_roteiro(
+        ref, resultado["trocas"], cultura=resultado["cultura"])
+    assert para in _fala(roteiro)
+    modelado.conferir_literal(ref, roteiro)
