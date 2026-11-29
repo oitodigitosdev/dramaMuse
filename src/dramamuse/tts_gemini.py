@@ -13,6 +13,7 @@ import base64
 import os
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
@@ -28,6 +29,24 @@ TIMEOUT_S = 180
 
 def _ambiente(nome: str, padrao: str) -> str:
     return (os.getenv(nome) or padrao).strip()
+
+
+def _normalizar_base(base: str) -> str:
+    """Base do endpoint sem barra final e com o host em minúsculas.
+
+    A base entra no hash do insumo da cena: trocar de endpoint refaz a fala em
+    vez de reaproveitar um wav que veio de outro serviço."""
+    base = (base or "").strip().rstrip("/")
+    partes = urlsplit(base)
+    if not partes.scheme or not partes.netloc:
+        return base.lower()
+    return urlunsplit((partes.scheme.lower(), partes.netloc.lower(),
+                       partes.path, "", ""))
+
+
+def base_ativa() -> str:
+    """Base efetiva (normalizada) do endpoint TTS, a mesma que entra no recibo."""
+    return _normalizar_base(_ambiente("GEMINI_TTS_BASE", BASE_PADRAO))
 
 
 def modelo_ativo() -> str:
@@ -71,7 +90,7 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None,
             {"voice": voz or voz_ativa()}]},
     }
     r = executar_http(requests.post,
-        f"{_ambiente('GEMINI_TTS_BASE', BASE_PADRAO).rstrip('/')}/v1beta/interactions",
+        f"{base_ativa()}/v1beta/interactions",
         headers={"x-goog-api-key": chave(), "Content-Type": "application/json"},
         json=corpo,
         timeout=TIMEOUT_S,

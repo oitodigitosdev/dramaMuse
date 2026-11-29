@@ -1048,6 +1048,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         from . import tts_gemini
         config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
                       "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+                      "base": tts_gemini.base_ativa(),
                       "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
         return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
                                ct.nome, dry_run, asdict(ct.regras), config_voz],

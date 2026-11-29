@@ -183,6 +183,20 @@ def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
     return estado
 
 
+def esquecer_falas(pasta: str) -> None:
+    """Apaga os recibos de fala quando o áudio pago saiu do disco (fallback edge).
+
+    Sem o wav, o recibo não vale nada; mantê-lo no sidecar só confunde a
+    retomada. Não cria sidecar onde ainda não há checkpoint."""
+    if not os.path.isfile(caminho(pasta)):
+        return
+    estado = carregar(pasta)
+    if not estado.get("falas_parciais"):
+        return
+    estado["falas_parciais"] = {}
+    salvar(pasta, estado)
+
+
 def mensagem_esgotada(pasta: str, estado: dict) -> str:
     etapa = estado["esgotada"]
     tentativas = estado["tentativas"].get(etapa, 0)
@@ -372,20 +386,30 @@ def _staging_vivo(pasta: str) -> bool:
         os.close(fd)
 
 
-def _progresso_checkpoint(estado: dict, recente: float) -> tuple[int, int, float]:
-    """Chave de progresso para checkpoints compatíveis: (etapas, imagens parciais, mtime)."""
+def _progresso_checkpoint(pasta: str, estado: dict,
+                          recente: float) -> tuple[int, int, int, float]:
+    """Chave de progresso para checkpoints compatíveis:
+    (etapas, imagens parciais, falas pagas válidas, mtime).
+
+    O recibo de fala só conta com o wav no disco e o sha256 igual: um órfão que
+    pagou duas cenas vence o mais recente que não pagou nenhuma — a retomada não
+    paga de novo o que já está no disco.
+    """
     concluidas = estado.get("concluidas")
     qtd = len(concluidas) if isinstance(concluidas, list) else -1
     parciais = estado.get("imagens_parciais")
     n_parciais = len(parciais) if isinstance(parciais, dict) else 0
-    return (qtd, n_parciais, recente)
+    falas = estado.get("falas_parciais")
+    n_falas = sum(1 for nome in (falas if isinstance(falas, dict) else {})
+                  if recibo_fala(pasta, nome) is not None)
+    return (qtd, n_parciais, n_falas, recente)
 
 
 def _candidatos_orfaos(out_dir: str, slug: str,
-                       excluir: str | None = None) -> list[tuple[int, int, float, str]]:
+                       excluir: str | None = None) -> list[tuple[int, int, int, float, str]]:
     """Stagings orfaos (nao travados por processo vivo) com sidecar valido, do mais avancado ao menos."""
     atual = os.path.abspath(excluir) if excluir else None
-    candidatos: list[tuple[int, int, float, str]] = []
+    candidatos: list[tuple[int, int, int, float, str]] = []
     for pasta in glob.glob(os.path.join(out_dir, f".{slug}.staging-*")):
         if (not os.path.isdir(pasta)
                 or (atual is not None and os.path.abspath(pasta) == atual)
@@ -401,9 +425,9 @@ def _candidatos_orfaos(out_dir: str, slug: str,
         concluidas = estado.get("concluidas")
         if not isinstance(concluidas, list):
             continue
-        qtd, n_parciais, _ = _progresso_checkpoint(estado, recente)
-        candidatos.append((qtd, n_parciais, recente, pasta))
-    candidatos.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        qtd, n_parciais, n_falas, _ = _progresso_checkpoint(pasta, estado, recente)
+        candidatos.append((qtd, n_parciais, n_falas, recente, pasta))
+    candidatos.sort(key=lambda item: item[:4], reverse=True)
     return candidatos
 
 
@@ -445,26 +469,28 @@ def _selecionar_checkpoint(
 ) -> str | None:
     """Seletor único sobre `{destino} ∪ candidatos`:
     usa os insumos do checkpoint mais recente e, entre os compatíveis com ele,
-    escolhe o maior progresso `(len(concluidas), len(imagens_parciais), mtime)`."""
+    escolhe o maior progresso `(len(concluidas), len(imagens_parciais),
+    falas pagas válidas, mtime)`."""
     if not entradas:
         return None
     ref = max(
         entradas,
-        key=lambda item: (item[2], _progresso_checkpoint(item[1], item[2]), not item[3]),
+        key=lambda item: (item[2], _progresso_checkpoint(item[0], item[1], item[2]),
+                          not item[3]),
     )
     compativeis = [item for item in entradas if _insumos_compativeis(item[1], ref[1])]
     vencedor = max(
         compativeis,
-        key=lambda item: (_progresso_checkpoint(item[1], item[2]), item[3]),
+        key=lambda item: (_progresso_checkpoint(item[0], item[1], item[2]), item[3]),
     )
     return vencedor[0]
 
 
 def _carregar_entradas_orfaos(
-    candidatos: list[tuple[int, int, float, str]],
+    candidatos: list[tuple[int, int, int, float, str]],
 ) -> list[tuple[str, dict, float, bool]]:
     entradas: list[tuple[str, dict, float, bool]] = []
-    for _, _, recente, pasta in candidatos:
+    for _, _, _, recente, pasta in candidatos:
         try:
             estado = carregar(pasta)
         except (OSError, ValueError, RuntimeError):
@@ -532,16 +558,49 @@ def limpar_orfaos_pos_promocao(out_dir: str, slug: str) -> None:
                     pass
 
 
+def _herdar_falas(origem: str, destino: str) -> None:
+    """Copia para `destino` as falas pagas de um órfão que vai ser apagado.
+
+    O wav viaja junto com o recibo (insumo + sha256), então quem decide o reuso
+    continua sendo `fala_reaproveitavel`: fala de insumo diferente nunca entra
+    na narração, só é refeita. Só herda a cena que `destino` ainda não tem
+    válida; um recibo sem wav no órfão também não vale.
+    """
+    try:
+        estado = carregar(origem)
+    except (OSError, ValueError, RuntimeError):
+        return
+    falas = estado.get("falas_parciais")
+    if not isinstance(falas, dict):
+        return
+    for nome in sorted(falas):
+        recibo = recibo_fala(origem, nome)
+        if recibo is None or not isinstance(recibo.get("insumo"), str):
+            continue
+        if recibo_fala(destino, nome) is not None:
+            continue
+        try:
+            os.makedirs(destino, exist_ok=True)
+            shutil.copy2(os.path.join(origem, nome), os.path.join(destino, nome))
+            registrar_fala(destino, nome, recibo["insumo"],
+                           pausas_cortadas_s=float(recibo.get("pausas_cortadas_s") or 0.0))
+        except OSError:
+            continue
+
+
 def _limpar_orfaos(
-    candidatos: list[tuple[int, int, float, str]],
+    candidatos: list[tuple[int, int, int, float, str]],
     *,
     vencedor: str | None = None,
     origem_adotada: str | None = None,
 ) -> None:
     """Remove os stagings órfãos já superados e seus relatórios de custo.
 
-    Preserva qualquer órfão compatível com `vencedor` que tenha mídia paga
-    válida (sha confere) ausente em `vencedor`, e preserva na dúvida."""
+    Antes de apagar, herda para `vencedor` as falas pagas do órfão (wav + recibo)
+    que ele ainda não tem válidas: a limpeza não pode levar embora uma cena paga
+    cujo insumo continua o mesmo. Preserva qualquer órfão compatível com
+    `vencedor` que tenha outra mídia paga (sha confere) ausente nele, e preserva
+    na dúvida."""
     estado_vencedor: dict | None = None
     if vencedor is not None:
         try:
@@ -549,11 +608,12 @@ def _limpar_orfaos(
         except (OSError, ValueError, RuntimeError):
             return
     adotada_abs = os.path.abspath(origem_adotada) if origem_adotada else None
-    for _, _, _, pasta in candidatos:
+    for _, _, _, _, pasta in candidatos:
         if (vencedor is not None and estado_vencedor is not None
-                and (adotada_abs is None or os.path.abspath(pasta) != adotada_abs)
-                and _orfao_tem_midia_exclusiva(pasta, vencedor, estado_vencedor)):
-            continue
+                and (adotada_abs is None or os.path.abspath(pasta) != adotada_abs)):
+            _herdar_falas(pasta, vencedor)
+            if _orfao_tem_midia_exclusiva(pasta, vencedor, estado_vencedor):
+                continue
         shutil.rmtree(pasta, ignore_errors=True)
         sobra = pasta + ".custo-runware.json"
         if os.path.isfile(sobra):
@@ -565,7 +625,7 @@ def _escolher_orfao_para_retomada(
     slug: str,
     destino: str,
     excluir: str | None = None,
-) -> tuple[str | None, list[tuple[int, int, float, str]]]:
+) -> tuple[str | None, list[tuple[int, int, int, float, str]]]:
     """Avalia `{destino} ∪ candidatos` no seletor único; devolve `(melhor_orfao, candidatos)`."""
     candidatos = _candidatos_orfaos(out_dir, slug, excluir=excluir)
     if not candidatos:

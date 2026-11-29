@@ -523,6 +523,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
                 pipeline.vozes_personagem(roteiro, ct), None, ct.nome, False,
                 __import__('dataclasses').asdict(ct.regras),
                 {"modelo": "gemini-3.8-flash-tts", "voz": "Kore",
+                 "base": tts.tts_gemini.base_ativa(),
                  "vozes_personagem": pipeline.tts.VOZES_PERSONAGEM, "ritmo": pipeline.tts.RITMO_PCT}],
         "imagens": [[c["imagens"] for c in cenas], ct.nome, False, ct.regras.versao],
         "legendas": [[], []],
@@ -1458,7 +1459,7 @@ def test_texto_novo_na_cena_2_refaz_so_a_cena_2(tmp_path, monkeypatch):
     atual = recuperacao.impressao({
         "politica": "tts-gemini-cena-v1", "texto": mudadas[1], "estilo": None,
         "voz": tts.tts_gemini.voz_ativa(), "modelo": tts.tts_gemini.modelo_ativo(),
-        "primeira": False})
+        "base": tts.tts_gemini.base_ativa(), "primeira": False})
     assert recebido["insumo"] == atual
 
 
@@ -1557,3 +1558,188 @@ def test_roteiro_novo_invalida_tts_sem_apagar_fala_paga(tmp_path):
     assert recuperacao.fala_reaproveitavel(pasta, "fala-01.wav", insumo) is not None
     novo = recuperacao.impressao(["um dois", "voz-v2"])
     assert recuperacao.fala_reaproveitavel(pasta, "fala-01.wav", novo) is None
+
+
+def _wav_falso(destino: str) -> None:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "sine=f=220:d=1.2", destino], check=True)
+
+
+def _insumos_da_serie(roteiro) -> dict:
+    return {"tts": [roteiro, "voz-a"], "imagens": [roteiro]}
+
+
+def test_orfaos_com_falas_pagas_vencem_o_mais_recente_sem_wav(tmp_path, monkeypatch):
+    """Dois checkpoints compatíveis: o que pagou duas cenas vence o mais recente
+    que não pagou nenhuma, e a retomada não repaga as falas."""
+    out = tmp_path / "out"
+    antigo = out / ".ep.staging-antigo"
+    novo = out / ".ep.staging-novo"
+    os.makedirs(antigo)
+
+    chamadas: list[str] = []
+    queda = {"apos": 2}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(antigo), dry_run=False)
+    assert chamadas == FALAS_TTS[:2]
+
+    os.makedirs(novo)
+    for pasta in (antigo, novo):
+        recuperacao.atualizar_insumos(str(pasta), "roteiro-fixo", _insumos_da_serie("roteiro-fixo"))
+    os.utime(recuperacao.caminho(str(antigo)), (100.0, 100.0))
+    os.utime(recuperacao.caminho(str(novo)), (200.0, 200.0))
+
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(antigo), (
+        "o órfão com duas falas pagas tem que vencer o mais recente sem wav")
+
+    staging = out / ".ep.staging-atual"
+    staging.mkdir()
+    queda["apos"] = None
+    estado = pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(out / "ep"), str(staging), pronto=False)
+    assert estado is not None
+    assert not antigo.exists() and not novo.exists()
+
+    chamadas.clear()
+    tts.sintetizar_cenas(FALAS_TTS, str(staging), dry_run=False)
+    assert chamadas == FALAS_TTS[2:], f"repagou fala já paga no órfão: {chamadas}"
+
+
+def test_orfao_apagado_herda_a_fala_paga_da_cena_que_nao_mudou(tmp_path, monkeypatch):
+    """Só a cena 2 mudou: a limpeza do órfão antigo não pode levar a fala paga da cena 1."""
+    out = tmp_path / "out"
+    orfao = out / ".ep.staging-queda"
+    os.makedirs(orfao)
+    # Forma real do crash: o sidecar do órfão já tem o hash do roteiro v1
+    # (atualizar_insumos roda antes do TTS), que difere do roteiro v2 do destino.
+    recuperacao.atualizar_insumos(str(orfao), FALAS_TTS, _insumos_da_serie(FALAS_TTS))
+
+    chamadas: list[str] = []
+    queda = {"apos": 1}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(orfao), dry_run=False)
+    assert chamadas == FALAS_TTS[:1]
+    paga = (orfao / "fala-01.wav").read_bytes()
+
+    destino = out / "ep"
+    _semear_checkpoint(str(destino), "roteiro-v2", concluidas=(), mtime=300.0)
+    os.utime(recuperacao.caminho(str(orfao)), (100.0, 100.0))
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(destino)
+
+    staging = out / ".ep.staging-atual"
+    staging.mkdir()
+    assert pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(destino), str(staging), pronto=False) is not None
+    assert not orfao.exists()
+    assert (staging / "fala-01.wav").read_bytes() == paga, (
+        "a limpeza do órfão levou a fala paga da cena que não mudou")
+    assert recuperacao.recibo_fala(str(staging), "fala-01.wav") is not None
+
+    mudadas = list(FALAS_TTS)
+    mudadas[1] = "tres quatro mudou"
+    recuperacao.atualizar_insumos(str(staging), mudadas, _insumos_da_serie(mudadas))
+    chamadas.clear()
+    queda["apos"] = None
+    tts.sintetizar_cenas(mudadas, str(staging), dry_run=False)
+
+    assert chamadas == mudadas[1:], f"repagou a cena 1 herdada do órfão: {chamadas}"
+
+
+def test_estilo_novo_em_uma_cena_refaz_so_ela(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    estilos = ["neutro"] * len(FALAS_TTS)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False, estilos=estilos)
+    assert chamadas == FALAS_TTS
+
+    chamadas.clear()
+    estilos[2] = "urgente"
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False, estilos=estilos)
+
+    assert chamadas == [FALAS_TTS[2]], (
+        f"estilo_voz novo não pode reaproveitar a fala paga: {chamadas}")
+
+
+def test_roteiro_encurtado_remove_recibo_e_wav_da_cena_que_saiu(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    recuperacao.marcar_ok(pasta, "tts", {"audio": "narracao.mp3", "durs": [1.2] * 4})
+    assert "fala-04.wav" in recuperacao.carregar(pasta)["falas_parciais"]
+
+    chamadas.clear()
+    tts.sintetizar_cenas(FALAS_TTS[:3], pasta, dry_run=False)
+    recuperacao.marcar_ok(pasta, "tts", {"audio": "narracao.mp3", "durs": [1.2] * 3})
+
+    assert chamadas == [], f"as cenas 1..3 continuam pagas: {chamadas}"
+    assert not os.path.exists(os.path.join(pasta, "fala-04.wav"))
+    assert "fala-04.wav" not in recuperacao.carregar(pasta)["falas_parciais"], (
+        "recibo de wav ausente ficou no sidecar")
+
+
+def test_base_do_endpoint_refaz_as_cenas(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+
+    monkeypatch.setenv("GEMINI_TTS_BASE", "https://TTS.Exemplo.Test/")
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    assert chamadas == FALAS_TTS
+
+    # Mesma base normalizada (host minúsculo, sem barra final): nada é pago de novo.
+    chamadas.clear()
+    monkeypatch.setenv("GEMINI_TTS_BASE", "https://tts.exemplo.test")
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    assert chamadas == []
+
+    # Base nova: o wav veio de outro endpoint, então todas as cenas são refeitas.
+    monkeypatch.setenv("GEMINI_TTS_BASE", "https://outro.exemplo.test")
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    assert chamadas == FALAS_TTS, f"base do endpoint fora do insumo: {chamadas}"
+
+
+def test_edge_que_falha_preserva_o_wav_pago_do_gemini(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    monkeypatch.setattr(tts.time, "sleep", lambda _s: None)
+    pagas: list[str] = []
+    gemini = {"falhar": True}
+
+    def sintetizar(texto, destino, estilo=None, voz=None):
+        pagas.append(texto)
+        if gemini["falhar"] and len(pagas) > 1:
+            raise RuntimeError("gemini 503")
+        _wav_falso(destino)
+
+    def edge_falho(texto, *a, **k):
+        raise RuntimeError("edge fora do ar")
+
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+    monkeypatch.setattr(tts, "_sintetizar_um", edge_falho)
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    falas = FALAS_TTS[:2]
+
+    with pytest.raises(RuntimeError, match="edge"):
+        tts.sintetizar_cenas(falas, pasta, dry_run=False)
+
+    assert pagas == [falas[0], falas[1], falas[1]]  # cena 1 paga; cena 2 + retry
+    assert os.path.isfile(os.path.join(pasta, "fala-01.wav")), (
+        "o edge falho apagou o wav pago do Gemini")
+    assert recuperacao.recibo_fala(pasta, "fala-01.wav") is not None
+    assert not glob.glob(os.path.join(pasta, "fala-*.mp3"))
+
+    gemini["falhar"] = False
+    pagas.clear()
+    tts.sintetizar_cenas(falas, pasta, dry_run=False)
+
+    assert pagas == [falas[1]], f"repagou a cena 1 que o Gemini já tinha pago: {pagas}"
