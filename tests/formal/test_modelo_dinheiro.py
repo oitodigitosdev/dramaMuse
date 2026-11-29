@@ -100,7 +100,7 @@ def test_mutacao_origem_imagem_sem_recibo_repaga_a_imagem(tmp_path, monkeypatch)
 def test_mutacao_atualizar_insumos_nao_apaga_midia_de_insumo_antigo(tmp_path, monkeypatch):
     monkeypatch.setattr(rec, "atualizar_insumos", _mutante(rec, "atualizar_insumos", [(
         "    for etapa in alteradas:\n"
-        "        _apagar_padroes(pasta, ARTEFATOS[etapa])\n",
+        "        _apagar_padroes(pasta, APAGAR_AO_INVALIDAR.get(etapa, ARTEFATOS[etapa]))\n",
         "    for etapa in alteradas:\n"
         "        pass\n")]))
     violacao = _capturar(str(tmp_path / "m"), ["pagar", "mudar_roteiro"])
@@ -110,39 +110,36 @@ def test_mutacao_atualizar_insumos_nao_apaga_midia_de_insumo_antigo(tmp_path, mo
 
 
 # --- CONTRAEXEMPLO (dinheiro): queda entre a síntese paga e `marcar_ok` ------
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "contraexemplo: queda (SystemExit/SIGKILL) depois de o TTS pago gravar "
-        "narracao.mp3/fala-01.wav e antes de recuperacao.marcar_ok('tts') deixa "
-        "concluidas=[] e hash_artefatos_tts ausente; a rodada seguinte chama o "
-        "produtor pago outra vez. Causa: recuperacao.executar (l. 243-262) só "
-        "protege a etapa depois do marcar_ok; tts._sintetizar_gemini (l. 849-868) "
-        "paga cena a cena e não grava recibo por cena como registrar_imagem faz."),
-)
 def test_queda_antes_do_marcar_ok_nao_repaga_o_tts(tmp_path):
+    """Queda depois da cena 1 paga (recibo já gravado) não paga a cena 1 de novo.
+
+    Antes do recibo por cena, `marcar_ok('tts')` era o único registro: uma queda
+    no meio deixava `concluidas=[]` e a rodada seguinte pagava todas as cenas.
+    O produtor pago aqui espelha `tts._sintetizar_gemini`: consulta
+    `fala_reaproveitavel` antes de cada chamada e grava `registrar_fala` na hora."""
     pasta = str(tmp_path / "ep")
     os.makedirs(pasta)
     rec.atualizar_insumos(pasta, ["fala-v1"], {"tts": ["voz-v1"]})
-    chamadas: list[str] = []
+    falas = ("cena um", "cena dois")
+    pagas: list[str] = []
 
-    def pago_que_cai():
-        chamadas.append("tts-1")
-        for nome in ("narracao.mp3", "fala-01.wav"):
+    def narrar(queda: bool) -> dict:
+        for i, fala in enumerate(falas, 1):
+            nome = f"fala-{i:02d}.wav"
+            insumo = rec.impressao([fala, "voz-v1"])
+            if rec.fala_reaproveitavel(pasta, nome, insumo) is not None:
+                continue
+            pagas.append(nome)  # chamada paga ao provedor de TTS
             with open(os.path.join(pasta, nome), "wb") as f:
-                f.write(b"RIFF")
-        raise SystemExit(137)
-
-    def pago_2():
-        chamadas.append("tts-2")
-        for nome in ("narracao.mp3", "fala-01.wav"):
-            with open(os.path.join(pasta, nome), "wb") as f:
-                f.write(b"RIFF")
-        return {"audio": "narracao.mp3", "durs": [2.0]}
+                f.write(f"RIFF-{fala}".encode())
+            rec.registrar_fala(pasta, nome, insumo)
+            if queda and i == 1:
+                raise SystemExit(137)
+        return {"audio": "narracao.mp3", "durs": [2.0, 2.0]}
 
     with pytest.raises(SystemExit):
-        rec.executar(pasta, "tts", pago_que_cai)
+        rec.executar(pasta, "tts", lambda: narrar(queda=True))
     assert rec.artefatos_presentes(pasta, "tts")
-    rec.executar(pasta, "tts", pago_2)
-    assert chamadas == ["tts-1"], (
-        f"TTS pago 2x na mesma pasta e insumos: {chamadas}")
+    rec.executar(pasta, "tts", lambda: narrar(queda=False))
+    assert pagas == ["fala-01.wav", "fala-02.wav"], (
+        f"TTS pago 2x na mesma pasta e insumos: {pagas}")
