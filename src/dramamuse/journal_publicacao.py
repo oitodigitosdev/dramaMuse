@@ -305,8 +305,9 @@ class Journal:
 
         So destino `preparado` re-vincula (`('preparado', 'rebind')` em
         TRANSICOES); a intencao anterior fica em `intencoes_anteriores` com o
-        motivo. A midia (`short_sha256`), os destinos e os canais da intencao
-        congelada nao mudam: recibo novo com outro video e outra publicacao.
+        motivo. A midia (`short_sha256`), o perfil, a organizacao, os destinos
+        e os canais da intencao congelada nao mudam: recibo novo com outro
+        video ou destino e outra publicacao.
         """
         if not self.data or self.legacy or self.legacy_marker is not None:
             raise RuntimeError(
@@ -317,6 +318,10 @@ class Journal:
         anterior = op['intencao']
         if anterior.get('legacy') or anterior['short_sha256'] != intention['short_sha256']:
             raise RuntimeError('re-vinculo exige o mesmo short.mp4 da intencao congelada')
+        if not anterior.get('perfil') or anterior.get('perfil') != intention.get('perfil'):
+            raise RuntimeError('re-vinculo exige o mesmo perfil da intencao congelada')
+        if not anterior.get('organization') or anterior.get('organization') != intention.get('organization'):
+            raise RuntimeError('re-vinculo exige a mesma organizacao da intencao congelada')
         if set(op['destinos']) != set(intention['destinations']):
             raise RuntimeError('re-vinculo exige os mesmos destinos da intencao congelada')
         for service, dest in op['destinos'].items():

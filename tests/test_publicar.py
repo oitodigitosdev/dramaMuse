@@ -346,6 +346,74 @@ def test_turno_preparado_agenda_depois_de_deploy_com_politica_nova(tmp_path, buf
     assert operacao["intencao"]["bundle_id"] != operacao["intencoes_anteriores"][0]["intencao"]["bundle_id"]
 
 
+def test_preparado_recusa_recibo_novo_quando_roteiro_muda(tmp_path, buffer, monkeypatch):
+    """Mesmo short.mp4 mas roteiro.json alterado (titulo/descricao): recusa sem upload nem post."""
+    pasta = _pasta_verificada(tmp_path)
+    _preparado(pasta, buffer, monkeypatch)
+    roteiro_path = tmp_path / "roteiro.json"
+    roteiro = json.loads(roteiro_path.read_text(encoding="utf-8"))
+    roteiro["metadados"]["titulo_post"] = "Outro titulo alterado"
+    roteiro["metadados"]["descricao"] = "Outra descricao alterada."
+    roteiro_path.write_text(json.dumps(roteiro), encoding="utf-8")
+    _refresh_receipt(tmp_path)
+
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(pasta, servicos=["youtube"])
+
+    assert buffer.posts == [] and buffer.uploads == 0
+    journal = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal["resumo"] == "preparado"
+    assert "intencoes_anteriores" not in journal["operacoes"][0]
+
+
+def test_preparado_sem_inventory_sha256_usa_fallback_bundle_id(tmp_path, buffer, monkeypatch):
+    """Journal antigo sem `inventory_sha256`: bundle_id diferente recusa; igual re-vincula."""
+    from dramamuse import artifacts
+
+    def _remover_inventory_sha(caminho: Path) -> None:
+        jpath = caminho / "publicacao.json"
+        dados = json.loads(jpath.read_text(encoding="utf-8"))
+        op = dados["operacoes"][0]
+        op["intencao"].pop("inventory_sha256", None)
+        op["intencao_sha256"] = artifacts.digest(op["intencao"])
+        artifacts.atomic_json(jpath, dados)
+
+    # (a) Pos-deploy com bundle_id diferente: recusa sem upload nem post.
+    dir_deploy = tmp_path / "pos_deploy"
+    dir_deploy.mkdir()
+    pasta_deploy = _pasta_verificada(dir_deploy)
+    _preparado(pasta_deploy, buffer, monkeypatch)
+    _remover_inventory_sha(dir_deploy)
+
+    politica_orig = artifacts.verifier_policy()
+    politica_nova = {**politica_orig, "source": {**politica_orig["source"], "verificar.py": "0" * 64}}
+    monkeypatch.setattr(artifacts, "verifier_policy", lambda: politica_nova)
+    _refresh_receipt(dir_deploy)
+
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(pasta_deploy, servicos=["youtube"])
+    assert buffer.posts == [] and buffer.uploads == 0
+    journal_deploy = json.loads((dir_deploy / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal_deploy["resumo"] == "preparado"
+    assert "intencoes_anteriores" not in journal_deploy["operacoes"][0]
+
+    # (b) Mesmo bundle_id (re-verificacao sem mudar politica): re-vincula e agenda.
+    monkeypatch.setattr(artifacts, "verifier_policy", lambda: politica_orig)
+    dir_mesmo = tmp_path / "mesmo_bundle"
+    dir_mesmo.mkdir()
+    pasta_mesmo = _pasta_verificada(dir_mesmo)
+    _preparado(pasta_mesmo, buffer, monkeypatch)
+    _remover_inventory_sha(dir_mesmo)
+    _refresh_receipt(dir_mesmo)
+
+    publicar_episodio(pasta_mesmo, servicos=["youtube"])
+    assert [p["dueAt"] for p in buffer.posts] == [S_CONGELADO]
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+    journal_mesmo = json.loads((dir_mesmo / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal_mesmo["resumo"] == "agendado"
+    assert len(journal_mesmo["operacoes"][0]["intencoes_anteriores"]) == 1
+
+
 def test_recusa_explicita_do_buffer_volta_a_preparado_e_retoma(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     buffer.falhar = {"instagram"}
