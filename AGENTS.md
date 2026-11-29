@@ -153,7 +153,7 @@ doc) e atualize esta tabela no mesmo PR.
 | Falha passageira de etapa retenta no mesmo job até o teto (`recuperacao.TETO`); etapa esgotada para e diz como destravar, sem repetir gasto | `recuperacao.executar` + `tests/test_recuperacao.py` + `tests/formal/test_modelo_retomada.py` na CI |
 | Deploy acha o `uv` sozinho (PATH do cron não tem `~/.local/bin`) | `scripts/deploy.sh` resolve `DRAMAMUSE_UV` → PATH → `~/.local/bin/uv` + `tests/test_deploy.py::test_sem_uv_no_path_usa_o_de_home_local_bin` |
 | Coleta de referências virais pelo treg + storyboard Gemini é idempotente, sem publicar e com teto de custo (`custo >= teto`, inclusive após `OSError` pós-captions); cada `aweme_id` é avaliado uma vez por execução, duração real é conferida em `DURACAO_MIN_S..DURACAO_MAX_S` antes do Gemini, idioma usa `output.data.language` (quando presente, decide mantendo razão ASCII no texto limpo; heurística de palavras só roda sem `language` e ignora artigos/partículas de nomes próprios) e texto limpo do VTT (tags antes do unescape), storyboard ignora `thought: true` e aceita booleano `1`, e só pasta com os 4 JSON/VTT legíveis conta como completa em `pasta_completa` e `listar`, que ignora pastas iniciadas por `.` (staging) | `referencias.coletar`/`_processar_candidato`/`_teto_atingido`/`parse_idioma_transcricao`/`_letras_ascii_suficientes`/`texto_em_ingles`/`_texto_limpo`/`_storyboard_da_resposta`/`_booleano`/`_ler_meta_se_completa`/`pasta_completa`/`listar` + `dramamuse --coletar-virais` + `tests/test_referencias.py::test_listar_ignora_staging_com_ponto_e_evita_duplicata`/`tests/propriedades/test_referencias.py` na CI |
-| Merge e deploy só com Neon `veredito=ok` no head e CI verde; cron, troca do link do wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
+| Merge em `staging`, promoção `staging` → `main` e deploy (`scripts/deploy.sh`, fora de 17h50–18h40 BRT) só com Neon `veredito=ok` no head, nenhum achado aberto e CI verde; cron, troca do link do wrapper vivo e rollback com ok explícito | revisão do PR; `scripts/deploy.sh` recusa checkout sujo |
 | O turno diário decide em Python, nunca no shell: cada `Resumo` do journal tem um ramo; publicação conhecida não vira falha, `preparado` agenda, `short.mp4` sem recibo é reverificado (não regerado) e `DRAMAMUSE_EN_DRY=1` não agenda em nenhum ramo | `turno.por_resumo` (`assert_never`, mypy do `check_static.sh`), `scripts/dramamuse-job-en.sh` (`se_dry` em `AGENDAR`/`REVERIFICAR`/`GERAR`) + `tests/test_regras_repo.py::test_case_do_turno_cobre_exatamente_turno_acao`/`test_job_nao_decide_resumo_no_shell` + `tests/test_wrapper_2030.py::test_dry_run_nao_agenda_no_ramo_agendar`/`test_dry_run_nao_verifica_nem_agenda_no_ramo_reverificar` + `tests/formal/test_modelo_turno.py` (pega `85685c4^`, `4c897b1^`, `8e51c3a^`, `eab4f72^`) na CI; skill `verificar-turno` |
 | Agenda automática só com `DRAMAMUSE_AUTO_AGENDAR=1` explícito; ausente ou outro valor não agenda | `auto_agendar.ligado` + `tests/test_auto_agendar.py`/`tests/propriedades/test_auto_agendar.py` na CI |
 | Agenda no próximo horário livre da lista `DRAMAMUSE_AUTO_AGENDAR_SLOTS` (padrão `08:30,21:00`), nunca dois no mesmo horário; valor inválido recusa | `auto_agendar.slots`/`proximo_slot_livre`/`horarios_ocupados` + `tests/test_auto_agendar.py`/`tests/propriedades/test_auto_agendar.py` na CI |
@@ -183,8 +183,8 @@ doc) e atualize esta tabela no mesmo PR.
 
 ## Proibido sem ok explícito do Marcos
 
-- merge de PR sem revisão do Neon `veredito=ok` no head e CI verde (com isso, `staging` e a promoção para `main` dispensam ok);
-- deploy (`scripts/deploy.sh`) fora do caminho acima, migração para `/projetos/dramaMuse-prod`, qualquer outra mudança na VPS de produção;
+- merge de PR sem revisão do Neon `veredito=ok` no head, nenhum achado aberto e CI verde (com isso, `staging` e a promoção para `main` dispensam ok);
+- deploy (`scripts/deploy.sh`) fora do caminho acima ou na janela 17h50–18h40 BRT, rollback, troca do link do wrapper vivo, migração para `/projetos/dramaMuse-prod` e qualquer outra mudança na VPS de produção;
 - mudança de cron (`crontab`), ligar/desligar serviços (shortsflow incluído);
 - publicação (Buffer, `--publicar`, rascunho incluso) e upload ao Cloudinary;
 - chamadas pagas: MiniMax, Gemini, Muse Spark em lote, GPT-6.2-Sol do roteiro (backend Codex do ChatGPT), Jev além do teste;
@@ -193,7 +193,7 @@ doc) e atualize esta tabela no mesmo PR.
 
 Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** (job das 18h00; ele gera, verifica e agenda, e publicar um episódio novo exige o sim do Marcos).
 
-## VPS (só leitura sem ok)
+## VPS (só leitura sem ok, exceto `scripts/deploy.sh` pelo caminho aprovado)
 
 - Host `69.62.93.146` (root). Produção **hoje** (migração feita em 25/09/2026 ~21h30 BRT):
   código em `/projetos/dramaMuse-prod` (checkout de `origin/main`) + dados e fila em
@@ -214,7 +214,7 @@ Início: `git pull` no `segundo-cerebro` e leia `README.md`, `perfil/` e `projet
 (se existir); depois `git fetch` aqui e leia `docs/HANDOFF.md`.
 Fim: registre em `segundo-cerebro/log.md` com `scripts/log.py` e atualize o projeto/decisões lá (commit
 `[hermes] ...`, nunca segredo, nunca force-push). Se o processo do repo mudou, atualize
-`docs/HANDOFF.md` e `AGENTS.md` em `staging` (PR para `staging`, sem promover a `main` sem ok).
+`docs/HANDOFF.md` e `AGENTS.md` em `staging` (PR para `staging`; promoção a `main` segue a regra de **Branches permanentes**).
 
 ## Instalação e regressões offline
 
