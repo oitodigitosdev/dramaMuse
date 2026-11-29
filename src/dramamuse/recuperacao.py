@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 
 SCHEMA = 1
@@ -191,11 +192,6 @@ def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
     return estado
 
 
-def _podar_candidatas(pasta: str, estado: dict) -> None:
-    shutil.rmtree(os.path.join(pasta, CANDIDATAS), ignore_errors=True)
-    estado.pop("falas_candidatas", None)
-
-
 def podar_candidatas(pasta: str) -> None:
     """Descarta as falas candidatas depois que o TTS concluiu (pulado ou pago)."""
     if not os.path.isfile(caminho(pasta)):
@@ -205,7 +201,8 @@ def podar_candidatas(pasta: str) -> None:
     if "falas_candidatas" not in estado and not os.path.isdir(
             os.path.join(pasta, CANDIDATAS)):
         return
-    _podar_candidatas(pasta, estado)
+    shutil.rmtree(os.path.join(pasta, CANDIDATAS), ignore_errors=True)
+    estado.pop("falas_candidatas", None)
     salvar(pasta, estado)
 
 
@@ -341,51 +338,93 @@ def _instalar_candidata(pasta: str, nome: str, insumo: str) -> dict | None:
     return recibo_fala(pasta, nome)
 
 
-def guardar_candidatas(origem: str, destino: str, *, mover: bool = False) -> None:
+def _copiar_candidata(origem: str, alvo: str) -> None:
+    """Copia para um temporário na pasta da candidata e troca com `os.replace`:
+    uma queda no meio da cópia não deixa meia fala no lugar da versão boa."""
+    fd, temporario = tempfile.mkstemp(dir=os.path.dirname(alvo),
+                                      prefix=".tmp-", suffix=".wav")
+    os.close(fd)
+    try:
+        shutil.copy2(origem, temporario)
+        os.replace(temporario, alvo)
+    except OSError:
+        try:
+            os.remove(temporario)
+        except OSError:
+            pass
+        raise
+
+
+def guardar_candidatas(origem: str, destino: str, *, estrito: bool = False) -> bool:
     """Guarda as falas pagas de `origem` na área de candidatas de `destino`.
 
     O índice é o insumo da cena, não o nome do arquivo: dois órfãos com versões
     diferentes da mesma cena não se bloqueiam, e a retomada instala só a versão
-    cujo insumo é o atual (`fala_reaproveitavel`). O wav só entra se o sha256
-    do recibo confere. `mover=True` sai do lugar com `os.replace` atômico, uma
-    fala por vez — o fallback edge move as falas pagas antes de instalar as
-    dele, e uma instalação interrompida não leva junto o que já foi pago.
+    cujo insumo é o atual (`fala_reaproveitavel`). A fala é copiada (temporária
+    + `os.replace`) e o índice só é salvo depois: uma queda deixa o `fala-NN.wav`
+    com recibo ou a candidata indexada, nunca nenhum dos dois. Lê as falas do
+    órfão tanto de `falas_parciais` quanto de `falas_candidatas`, e o wav só
+    entra se o sha256 conferir.
+
+    Devolve True só quando todas as falas válidas da origem estão confirmadas no
+    destino com o mesmo sha256. `estrito=True` (fallback edge) propaga `OSError`
+    em vez de engolir, para a instalação abortar antes de apagar as falas pagas.
     """
     try:
-        falas = carregar(origem).get("falas_parciais")
+        estado_origem = carregar(origem)
     except (OSError, ValueError, RuntimeError):
-        return
-    if not isinstance(falas, dict):
-        return
-    pasta_cand = os.path.join(destino, CANDIDATAS)
-    for nome in sorted(falas):
-        recibo = recibo_fala(origem, nome)
-        if not isinstance(recibo, dict):
-            continue
-        insumo = recibo.get("insumo")
-        if not isinstance(insumo, str):
-            continue
-        alvo = os.path.join(pasta_cand, f"{insumo}.wav")
-        if mover:
-            # Sem rede de segurança: quem instala o edge precisa abortar se um
-            # wav não puder sair do lugar (o recibo e os demais ficam intactos).
-            os.makedirs(pasta_cand, exist_ok=True)
-            os.replace(os.path.join(origem, nome), alvo)
-        else:
-            try:
-                os.makedirs(pasta_cand, exist_ok=True)
-                if _digest_arquivo(alvo) != recibo.get("sha256"):
-                    shutil.copy2(os.path.join(origem, nome), alvo)
-            except OSError:
+        if estrito:
+            raise
+        return False
+    itens: dict[str, tuple[str, float, str]] = {}
+    candidatas = estado_origem.get("falas_candidatas")
+    if isinstance(candidatas, dict):
+        for insumo, info in candidatas.items():
+            if not isinstance(insumo, str) or not isinstance(info, dict):
                 continue
-        if _digest_arquivo(alvo) != recibo.get("sha256"):
-            continue
-        estado = carregar(destino)
-        estado.setdefault("falas_candidatas", {})[insumo] = {
-            "sha256": recibo["sha256"],
-            "pausas_cortadas_s": round(float(recibo.get("pausas_cortadas_s") or 0.0), 3),
-        }
-        salvar(destino, estado)
+            sha = info.get("sha256")
+            caminho_origem = os.path.join(origem, CANDIDATAS, f"{insumo}.wav")
+            if not isinstance(sha, str) or _digest_arquivo(caminho_origem) != sha:
+                continue
+            itens[insumo] = (sha,
+                             float(info.get("pausas_cortadas_s") or 0.0),
+                             caminho_origem)
+    falas = estado_origem.get("falas_parciais")
+    if isinstance(falas, dict):
+        for nome in sorted(falas):
+            recibo = recibo_fala(origem, nome)
+            if not isinstance(recibo, dict):
+                continue
+            insumo, sha = recibo.get("insumo"), recibo.get("sha256")
+            if not isinstance(insumo, str) or not isinstance(sha, str):
+                continue
+            itens[insumo] = (sha,
+                             float(recibo.get("pausas_cortadas_s") or 0.0),
+                             os.path.join(origem, nome))
+    if not itens:
+        return True
+    pasta_cand = os.path.join(destino, CANDIDATAS)
+    ok = True
+    for insumo in sorted(itens):
+        sha, pausas, caminho_origem = itens[insumo]
+        alvo = os.path.join(pasta_cand, f"{insumo}.wav")
+        try:
+            if _digest_arquivo(alvo) != sha:
+                os.makedirs(pasta_cand, exist_ok=True)
+                _copiar_candidata(caminho_origem, alvo)
+            if _digest_arquivo(alvo) != sha:
+                raise OSError(f"{alvo}: sha256 da fala paga nao confere")
+            estado = carregar(destino)
+            estado.setdefault("falas_candidatas", {})[insumo] = {
+                "sha256": sha,
+                "pausas_cortadas_s": round(pausas, 3),
+            }
+            salvar(destino, estado)
+        except OSError:
+            ok = False
+            if estrito:
+                raise
+    return ok
 
 
 def registrar_fala(pasta: str, nome: str, insumo: str,
@@ -689,7 +728,10 @@ def _limpar_orfaos(
     for _, _, _, _, pasta in candidatos:
         if vencedor is not None and estado_vencedor is not None:
             if adotada_abs is None or os.path.abspath(pasta) != adotada_abs:
-                guardar_candidatas(pasta, vencedor)
+                if not guardar_candidatas(pasta, vencedor):
+                    # Cópia incompleta: apagar o órfão levaria embora a fala
+                    # paga que não chegou ao vencedor.
+                    continue
                 if _orfao_tem_midia_exclusiva(pasta, vencedor, estado_vencedor):
                     continue
         shutil.rmtree(pasta, ignore_errors=True)

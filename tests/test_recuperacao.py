@@ -1936,3 +1936,168 @@ def test_instalar_edge_que_falha_no_meio_nao_perde_o_wav_pago(tmp_path, monkeypa
 
     assert pagas == [], f"repagou cena que já estava paga: {pagas}"
     assert os.path.isfile(os.path.join(pasta, "fala-01.wav"))
+
+
+def _candidata_falsa(pasta, insumo, sha256="a" * 64):
+    os.makedirs(os.path.join(pasta, recuperacao.CANDIDATAS), exist_ok=True)
+    with open(os.path.join(pasta, recuperacao.CANDIDATAS, f"{insumo}.wav"), "wb") as f:
+        f.write(b"wav")
+    estado = recuperacao.carregar(pasta)
+    estado.setdefault("falas_candidatas", {})[insumo] = {
+        "sha256": sha256, "pausas_cortadas_s": 0.0}
+    recuperacao.salvar(pasta, estado)
+
+
+def test_queda_no_salvar_do_edge_nao_perde_a_fala_paga(tmp_path, monkeypatch):
+    """SystemExit(137) entre a cópia da candidata e o índice: o `fala-01.wav`
+    com recibo continua no disco e a rodada seguinte não paga a cena 1."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    falas = FALAS_TTS[:2]
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    _wav_falso(os.path.join(pasta, "fala-01.wav"))
+    recuperacao.registrar_fala(
+        pasta, "fala-01.wav", tts._insumo_fala(falas[0], None, None, True))
+
+    temporaria = os.path.join(pasta, ".edge-tts-teste")
+    os.makedirs(temporaria)
+    for i in range(1, 3):
+        with open(os.path.join(temporaria, f"fala-{i:02d}.mp3"), "wb") as f:
+            f.write(b"MP3")
+
+    real_salvar = recuperacao.salvar
+
+    def salvar_que_cai(*_a, **_k):
+        raise SystemExit(137)  # queda entre a copia da candidata e o indice
+
+    monkeypatch.setattr(recuperacao, "salvar", salvar_que_cai)
+    with pytest.raises(SystemExit):
+        tts._instalar_edge(temporaria, pasta)
+    assert os.path.isfile(os.path.join(pasta, "fala-01.wav")), (
+        "o wav pago sumiu antes de o índice da candidata ser gravado")
+    assert recuperacao.recibo_fala(pasta, "fala-01.wav") is not None
+    monkeypatch.setattr(recuperacao, "salvar", real_salvar)
+
+    chamadas: list[str] = []
+
+    def sintetizar(texto, destino, estilo=None, voz=None):
+        chamadas.append(texto)
+        _wav_falso(destino)
+
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+    tts.sintetizar_cenas(falas, pasta, dry_run=False)
+
+    assert chamadas == falas[1:], f"repagou a cena 1 depois da queda no edge: {chamadas}"
+
+
+def test_limpeza_resgata_candidata_do_orfao_sem_wav(tmp_path, monkeypatch):
+    """O órfão 1 passou pelo edge e caiu antes do `marcar_ok`: a cena 1 só existe
+    em `falas_candidatas`. O órfão 2 vence a retomada e a cena 1 não é repaga."""
+    out = tmp_path / "out"
+    orfao_edge = out / ".ep.staging-edge"
+    vencedor = out / ".ep.staging-vencedor"
+    staging = out / ".ep.staging-atual"
+    destino = out / "ep"
+    os.makedirs(orfao_edge)
+
+    _semear_checkpoint(str(orfao_edge), "roteiro-a", concluidas=(), mtime=100.0)
+    _wav_falso(os.path.join(str(orfao_edge), "fala-01.wav"))
+    recuperacao.registrar_fala(
+        str(orfao_edge), "fala-01.wav",
+        tts._insumo_fala(FALAS_TTS[0], None, None, True))
+    temporaria = os.path.join(str(orfao_edge), ".edge-tts-teste")
+    os.makedirs(temporaria)
+    with open(os.path.join(temporaria, "fala-01.mp3"), "wb") as f:
+        f.write(b"MP3")
+    tts._instalar_edge(temporaria, str(orfao_edge))
+    shutil.rmtree(temporaria)
+    assert not os.path.isfile(os.path.join(str(orfao_edge), "fala-01.wav"))
+    assert os.path.isfile(os.path.join(
+        str(orfao_edge), recuperacao.CANDIDATAS,
+        f"{tts._insumo_fala(FALAS_TTS[0], None, None, True)}.wav"))
+    os.utime(recuperacao.caminho(str(orfao_edge)), (100.0, 100.0))
+
+    _semear_checkpoint(str(vencedor), "roteiro-a", concluidas=(), mtime=200.0,
+                       imagens=("cena-01.png",))
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(vencedor)
+    assert pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(destino), str(staging), pronto=False) is not None
+    assert not orfao_edge.exists()
+    resgatadas = recuperacao.carregar(str(staging)).get("falas_candidatas") or {}
+    assert resgatadas, "a candidata do órfão do edge não foi resgatada"
+
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    tts.sintetizar_cenas(FALAS_TTS, str(staging), dry_run=False)
+
+    assert chamadas == FALAS_TTS[1:], (
+        f"a cena que só existia em falas_candidatas foi paga de novo: {chamadas}")
+
+
+def test_falha_de_copia_preserva_o_orfao_com_a_fala_paga(tmp_path, monkeypatch):
+    """ENOSPC na cópia para as candidatas: o órfão fica no disco e a cena paga
+    continua aproveitável em vez de ser apagada com a limpeza."""
+    out = tmp_path / "out"
+    orfao = out / ".ep.staging-queda"
+    destino = out / "ep"
+    staging = out / ".ep.staging-atual"
+    staging.mkdir(parents=True)
+
+    _semear_checkpoint(str(destino), "roteiro-a", concluidas=("tts", "imagens"),
+                       mtime=300.0)
+    os.makedirs(orfao)
+    _semear_checkpoint(str(orfao), "roteiro-a", concluidas=(), mtime=100.0)
+    chamadas: list[str] = []
+    queda = {"apos": 1}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(orfao), dry_run=False)
+    os.utime(recuperacao.caminho(str(orfao)), (100.0, 100.0))
+
+    real_copy2 = shutil.copy2
+
+    def copy_sem_espaco(src, dst, *a, **k):
+        if recuperacao.CANDIDATAS in str(dst):
+            raise OSError(28, "No space left on device")
+        return real_copy2(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copy2", copy_sem_espaco)
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(destino)
+    assert pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(destino), str(staging), pronto=False) is not None
+
+    assert orfao.is_dir(), "a limpeza apagou o órfão que guardava a fala paga"
+    insumo = tts._insumo_fala(FALAS_TTS[0], None, None, True)
+    assert recuperacao.fala_reaproveitavel(str(orfao), "fala-01.wav", insumo) is not None
+
+
+def test_marcar_ok_poda_falas_candidatas(tmp_path):
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    recuperacao.salvar(pasta, recuperacao.novo())
+    _candidata_falsa(pasta, "cena-1")
+    with open(os.path.join(pasta, "narracao.mp3"), "wb") as f:
+        f.write(b"RIFF")
+
+    recuperacao.marcar_ok(pasta, "tts", {"audio": "narracao.mp3", "durs": [1.2]})
+
+    assert not os.path.isdir(os.path.join(pasta, recuperacao.CANDIDATAS))
+    assert "falas_candidatas" not in recuperacao.carregar(pasta)
+
+
+def test_executar_que_pula_tts_poda_falas_candidatas(tmp_path):
+    pasta = str(tmp_path / "ep")
+    _semear_checkpoint(pasta, "roteiro-a", concluidas=("tts",))
+    _candidata_falsa(pasta, "cena-1")
+    assert recuperacao.pode_pular(pasta, "tts")
+
+    def produzir():
+        raise AssertionError("o TTS já concluído foi sintetizado de novo")
+
+    saida = recuperacao.executar(pasta, "tts", produzir)
+
+    assert saida["durs"] == [6.8] * 6
+    assert not os.path.isdir(os.path.join(pasta, recuperacao.CANDIDATAS))
+    assert "falas_candidatas" not in recuperacao.carregar(pasta)
