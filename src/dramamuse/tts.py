@@ -13,6 +13,7 @@ import asyncio
 import glob
 import os
 import re
+import shutil
 import subprocess
 import time
 import tempfile
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from . import alinhamento, subs, tts_gemini
+from . import alinhamento, recuperacao, subs, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
 from .utils import redigir, validar_audio
@@ -696,6 +697,30 @@ def _concatenar(partes: list[str], pasta: str) -> str:
                 os.unlink(caminho)
 
 
+def _instalar_edge(temporaria: str, pasta: str) -> None:
+    """Troca os artefatos da pasta pelos do edge, só depois da síntese completa.
+
+    O fallback não pode apagar o wav pago do Gemini antes de o edge terminar: se
+    o edge falhar, a tentativa seguinte ainda reaproveita o que já foi pago.
+    Aqui a síntese inteira já está em `temporaria`: as falas pagas do Gemini
+    primeiro viram candidatas por insumo (cópia atômica, uma a uma, com o índice
+    já gravado); depois os mp3 novos entram; os artefatos velhos e os recibos
+    saem por último. Uma instalação interrompida não leva junto o que foi pago:
+    o `fala-NN.wav` com recibo ou a candidata indexada continuam no disco, e
+    `fala_reaproveitavel` devolve a fala quando o Gemini tentar de novo.
+    """
+    novos = {os.path.basename(p)
+             for p in glob.glob(os.path.join(temporaria, "fala-*.mp3"))}
+    recuperacao.guardar_candidatas(pasta, pasta, estrito=True)
+    for nome in sorted(novos):
+        os.replace(os.path.join(temporaria, nome), os.path.join(pasta, nome))
+    for padrao in ("fala-*.mp3", "fala-*.wav"):
+        for velho in glob.glob(os.path.join(pasta, padrao)):
+            if os.path.basename(velho) not in novos:
+                os.unlink(velho)
+    recuperacao.esquecer_falas(pasta)
+
+
 def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
                      ritmo: int = RITMO_PCT,
                      boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None,
@@ -703,17 +728,26 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
                      ) -> tuple[str, list[dict], list[dict], list[float], float]:
     conta: dict = {"pausas_cortadas_s": 0.0}
 
-    def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
-        estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
-        ritmo_cena = _ritmo_de_estilo(estilo, ritmo) if estilo else ritmo
-        return _sintetizar_um(fala, dest, voz, dry_run, ritmo_cena, boundary,
-                              contabilidade=conta)
+    # O edge re-sintetiza o episódio inteiro (é grátis), mas só substitui o que
+    # está em `pasta` depois de terminar: falha no meio não leva junto o wav
+    # pago do Gemini nem o recibo dele.
+    temporaria = tempfile.mkdtemp(dir=pasta, prefix=".edge-tts-")
+    try:
+        def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
+            estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
+            ritmo_cena = _ritmo_de_estilo(estilo, ritmo) if estilo else ritmo
+            return _sintetizar_um(fala, dest, voz, dry_run, ritmo_cena, boundary,
+                                  contabilidade=conta)
 
-    partes, marcas, sentencas, durs = _coletar(
-        falas, pasta,
-        lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.mp3"),
-        _um)
-    return (_concatenar(partes, pasta), marcas, sentencas, durs,
+        partes, marcas, sentencas, durs = _coletar(
+            falas, temporaria,
+            lambda i, _f: os.path.join(temporaria, f"fala-{i:02d}.mp3"),
+            _um)
+        audio = _concatenar(partes, pasta)
+        _instalar_edge(temporaria, pasta)
+    finally:
+        shutil.rmtree(temporaria, ignore_errors=True)
+    return (audio, marcas, sentencas, durs,
             round(float(conta["pausas_cortadas_s"]), 3))
 
 
@@ -834,6 +868,21 @@ def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
     return marcas
 
 
+def _insumo_fala(fala: str, estilo: str | None, voz: str | None,
+                 primeira: bool) -> str:
+    """Impressão do que entra na chamada paga da cena. Texto, voz, estilo,
+    modelo ou base do endpoint diferentes nunca reaproveitam o wav antigo."""
+    return recuperacao.impressao({
+        "politica": "tts-gemini-cena-v1",
+        "texto": fala,
+        "estilo": estilo or None,
+        "voz": voz or tts_gemini.voz_ativa(),
+        "modelo": tts_gemini.modelo_ativo(),
+        "base": tts_gemini.base_ativa(),
+        "primeira": primeira,
+    })
+
+
 def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
                        vozes: list[str | None] | None = None
                        ) -> tuple[str, list[dict], list[dict], list[float], float]:
@@ -841,19 +890,46 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
     novas tentativas no episodio (teto P16). Erro persistente propaga e o
     episodio inteiro cai no fallback edge. `vozes` = `voz_personagem` por cena:
     resolve para a voz Gemini do personagem (ou a padrao, quando ausente).
-    Devolve tambem o total de pausas internas cortadas."""
+    Devolve tambem o total de pausas internas cortadas.
+
+    Cada `fala-NN.wav` pago grava recibo em `recuperacao.registrar_fala` na
+    hora; a retomada refaz so as cenas cujo insumo (texto, voz, estilo, modelo
+    e base do endpoint) ou cujo wav mudou — queda antes de `marcar_ok('tts')`
+    nao repaga o resto. O alinhamento e a concatenacao continuam rodando sobre
+    o conjunto final."""
     retries = 0
     conta: dict = {"pausas_cortadas_s": 0.0}
     preparadas: list[tuple[int, str, str, float]] = []
 
+    # mp3 é do edge: o Gemini grava wav. Fala de cena que não existe mais
+    # (roteiro encurtou) também sai; as que sobraram passam pelo recibo abaixo.
+    nomes = {f"fala-{i:02d}.wav" for i in range(1, len(falas) + 1)}
+    for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
+        os.remove(velho)
+    for velho in glob.glob(os.path.join(pasta, "fala-*.wav")):
+        if os.path.basename(velho) not in nomes:
+            os.remove(velho)
+
     for i, fala in enumerate(falas, 1):
         dest = os.path.join(pasta, f"fala-{i:02d}.wav")
+        nome = os.path.basename(dest)
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
         voz_cena = voz_de_personagem(vozes[i - 1]) if vozes and i - 1 < len(vozes) else None
+        insumo = _insumo_fala(fala, estilo, voz_cena, i == 1)
+        recibo = recuperacao.fala_reaproveitavel(pasta, nome, insumo)
+        if recibo is not None:
+            conta["pausas_cortadas_s"] = (
+                float(conta["pausas_cortadas_s"])
+                + float(recibo.get("pausas_cortadas_s") or 0.0))
+            print(f"TTS: {nome} reaproveitado (cena ja paga com os mesmos insumos)",
+                  flush=True)
+            preparadas.append((i, fala, dest, duracao_audio(dest)))
+            continue
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
+        cena_conta: dict = {"pausas_cortadas_s": 0.0}
         try:
             _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
-                                   contabilidade=conta)
+                                   contabilidade=cena_conta)
         except OrcamentoEsgotado:
             raise
         except Exception as e:
@@ -864,7 +940,13 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
             _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
-                                   contabilidade=conta)
+                                   contabilidade=cena_conta)
+        conta["pausas_cortadas_s"] = (
+            float(conta["pausas_cortadas_s"])
+            + float(cena_conta["pausas_cortadas_s"]))
+        # Recibo na hora: queda depois daqui nao paga esta cena de novo.
+        recuperacao.registrar_fala(pasta, nome, insumo,
+                                   pausas_cortadas_s=cena_conta["pausas_cortadas_s"])
         preparadas.append((i, fala, dest, duracao_audio(dest)))
 
     if _alinhar_whisper_ligado() and preparadas:
@@ -950,8 +1032,8 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
         except Exception as e:
             print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {redigir(str(e))[:120]}); "
                   "episodio inteiro no fallback edge", flush=True)
-            for velho in glob.glob(os.path.join(pasta, "fala-*.wav")):
-                os.remove(velho)
+            # Os wav/recibos já pagos do Gemini ficam onde estão: o edge só os
+            # troca depois de concluir (`_sintetizar_edge`).
             sinteses = 1  # tentativa completa que caiu no meio conta para o teto
     else:
         print(f"Aviso: GEMINI_API_KEY ausente; narracao EN no fallback edge ({voz_fallback})",

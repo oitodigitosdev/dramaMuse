@@ -5,7 +5,7 @@ dirigindo as funções reais de `dramamuse.recuperacao` (`registrar_imagem`,
 `origem_imagem`, `atualizar_insumos`, `preservar`, `travar_staging`,
 `carregar/salvar`) e a decisão real de retomada de
 `pipeline._carregar_checkpoint_staging`, sem `recuperacao.executar` (que só
-aparece no teste xfail do TTS em `test_modelo_dinheiro.py`).
+aparece no contraexemplo do TTS em `test_modelo_dinheiro.py`).
 
 O que é espelhado — e conferido contra o fonte — é a restauração do ledger em
 `pipeline.rodar_tema` (linhas indicadas em `RESTAURO_CITACOES`): o dict que
