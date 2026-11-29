@@ -498,6 +498,11 @@ def _limpar_orfaos(
             os.remove(sobra)
 
 
+def _destino_concluido(destino: str) -> bool:
+    """True quando o destino já tem `short.mp4` promovido (não é crash incompleto)."""
+    return os.path.isfile(os.path.join(destino, "short.mp4"))
+
+
 def _escolher_orfao_para_retomada(
     out_dir: str,
     slug: str,
@@ -509,7 +514,7 @@ def _escolher_orfao_para_retomada(
     if not candidatos:
         return None, []
     entradas = _carregar_entradas_orfaos(candidatos)
-    if os.path.isfile(caminho(destino)):
+    if os.path.isfile(caminho(destino)) and not _destino_concluido(destino):
         estado_dest = carregar(destino)
         recente_dest = os.path.getmtime(caminho(destino))
         entradas.append((destino, estado_dest, recente_dest, True))
@@ -528,7 +533,7 @@ def pasta_retomada(out_dir: str, slug: str) -> str | None:
         return None
     if orfao is not None:
         return orfao
-    if os.path.isfile(caminho(destino)):
+    if os.path.isfile(caminho(destino)) and not _destino_concluido(destino):
         try:
             carregar(destino)
         except (OSError, ValueError, RuntimeError):
@@ -567,8 +572,9 @@ def adotar_orfao(out_dir: str, slug: str, staging: str,
 
 def preservar(staging: str, destino: str, pronto: str | None) -> None:
     """Guarda o incompleto no destino. Não substitui episódio pronto, publicação,
-    nem um canônico que já existia sem sidecar de recuperação."""
-    if pronto or os.path.isfile(os.path.join(destino, "publicacao.json")):
+    episódio já promovido (`short.mp4`), nem um canônico sem sidecar de recuperação."""
+    if (pronto or _destino_concluido(destino)
+            or os.path.isfile(os.path.join(destino, "publicacao.json"))):
         return
     if not os.path.isfile(caminho(staging)):
         return

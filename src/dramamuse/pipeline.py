@@ -245,6 +245,13 @@ def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
                 and identificador == _id_da_referencia(salvo))
 
 
+def _mudou_modo_ou_referencia(novo: dict, salvo: dict) -> bool:
+    """True quando a retomada troca modo (inventado <-> modelado) ou referencia modelada."""
+    if eh_modelado(novo) != eh_modelado(salvo):
+        return True
+    return eh_modelado(novo) and _id_da_referencia(novo) != _id_da_referencia(salvo)
+
+
 def roteiro_salvo_na_retomada(tema: str, out_dir: str,
                               referencia_id: str | None = None) -> dict | None:
     """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
@@ -683,7 +690,7 @@ def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
         out_dir, slug, destino, excluir=staging)
     if orfao is not None:
         return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)
-    estado = rec.retomar(destino, staging)
+    estado = None if rec._destino_concluido(destino) else rec.retomar(destino, staging)
     if estado is not None and candidatos:
         rec._limpar_orfaos(candidatos, vencedor=staging)
     return estado
@@ -780,17 +787,28 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             estado["custo_runware"] = custos
             rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
-        shutil.rmtree(staging, ignore_errors=True)
+        # Se o destino já tinha um short.mp4 promovido (ex.: reprovado no --verificar),
+        # `preservar` não mistura a regeneração parcial nele; manter o staging como órfão
+        # quando já houve etapa paga preserva a mídia desta nova tentativa para a próxima rodada.
+        manter_staging = False
+        if (not dry_run and not pronto and rec._destino_concluido(destino)
+                and os.path.isfile(rec.caminho(staging))):
+            try:
+                est_stg = rec.carregar(staging)
+                manter_staging = bool(est_stg.get("concluidas") or est_stg.get("imagens_parciais"))
+            except RuntimeError:
+                manter_staging = False
+        if not manter_staging:
+            shutil.rmtree(staging, ignore_errors=True)
         os.close(trava_staging)
         if isinstance(erro, rec.Esgotada):
-            # A mensagem nasce no staging, que acaba de ser apagado; o sidecar
-            # preservado no destino é o caminho que a pessoa precisa editar.
+            pasta_esgotada = staging if manter_staging else destino
             try:
-                estado = rec.carregar(destino)
+                estado = rec.carregar(pasta_esgotada)
             except RuntimeError:
                 estado = {}
             if estado.get("esgotada"):
-                raise rec.Esgotada(rec.mensagem_esgotada(destino, estado)) from erro
+                raise rec.Esgotada(rec.mensagem_esgotada(pasta_esgotada, estado)) from erro
         raise
     try:
         with artifacts.slot(destino):
@@ -977,17 +995,33 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     from . import modelado
                     modelado.conferir_literal(referencia, salvo)
                 roteiro = salvo
+                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+                if not temas.recibo_jev_valido(
+                        roteiro.get("jev"), roteiro, dry_run,
+                        continuidade=_continuidade_da_pasta(pasta)):
+                    raise RuntimeError(
+                        "recibo Jev ausente, invalido ou obsoleto: "
+                        "--reaproveitar nao narra nem publica")
+            elif _mudou_modo_ou_referencia(roteiro, salvo):
+                # Troca de modo (inventado <-> modelado) ou de referencia modelada:
+                # julga o roteiro novo do zero sem copiar o recibo antigo; `atualizar_insumos`
+                # invalida e apaga a midia dos insumos anteriores preservando o custo gasto.
+                try:
+                    _julgar_script(roteiro, False)
+                except BaseException:
+                    gravar(salvo)
+                    raise
             else:
                 legenda.limpar_metadados(roteiro.get("metadados") or {})
                 _normalizar_gancho_tela(roteiro)
                 roteiro["jev"] = salvo.get("jev")
-            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-            if not temas.recibo_jev_valido(
-                    roteiro.get("jev"), roteiro, dry_run,
-                    continuidade=_continuidade_da_pasta(pasta)):
-                raise RuntimeError(
-                    "recibo Jev ausente, invalido ou obsoleto: "
-                    "--reaproveitar nao narra nem publica")
+                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+                if not temas.recibo_jev_valido(
+                        roteiro.get("jev"), roteiro, dry_run,
+                        continuidade=_continuidade_da_pasta(pasta)):
+                    raise RuntimeError(
+                        "recibo Jev ausente, invalido ou obsoleto: "
+                        "--reaproveitar nao narra nem publica")
         else:
             _julgar_script(roteiro, False)
         gravar(roteiro)

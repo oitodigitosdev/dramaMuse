@@ -948,7 +948,7 @@ def test_mutacao_carregar_checkpoint_retoma_destino_sem_olhar_orfao(tmp_path, mo
           "        out_dir, slug, destino, excluir=staging)\n"
           "    if orfao is not None:\n"
           "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n"
-          "    estado = rec.retomar(destino, staging)\n"
+          "    estado = None if rec._destino_concluido(destino) else rec.retomar(destino, staging)\n"
           "    if estado is not None and candidatos:\n"
           "        rec._limpar_orfaos(candidatos, vencedor=staging)\n"
           "    return estado\n",
