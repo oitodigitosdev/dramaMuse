@@ -724,13 +724,25 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         exigir_sem_publicacao_pendente(destino)
         staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
         from . import recuperacao as rec
-        trava_staging = rec.travar_staging(staging)
-        expected = artifacts.inventory(destino)
-        pronto = _episodio_pronto(destino)
-        if reaproveitar:
-            _trazer_do_pronto(destino, staging)
-        estado_anterior = _carregar_checkpoint_staging(
-            out_dir, slug, destino, staging, pronto=bool(pronto))
+        trava_staging: int | None = None
+        try:
+            trava_staging = rec.travar_staging(staging)
+            expected = artifacts.inventory(destino)
+            pronto = _episodio_pronto(destino)
+            if reaproveitar:
+                _trazer_do_pronto(destino, staging)
+            estado_anterior = _carregar_checkpoint_staging(
+                out_dir, slug, destino, staging, pronto=bool(pronto))
+        except BaseException:
+            if trava_staging is not None:
+                os.close(trava_staging)
+            shutil.rmtree(staging, ignore_errors=True)
+            relatorio_staging = staging + ".custo-runware.json"
+            try:
+                os.remove(relatorio_staging)
+            except OSError:
+                pass
+            raise
     custo_restaurado = False
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}

@@ -2186,3 +2186,149 @@ def test_executar_que_pula_tts_poda_falas_candidatas(tmp_path):
     assert saida["durs"] == [6.8] * 6
     assert not os.path.isdir(os.path.join(pasta, recuperacao.CANDIDATAS))
     assert "falas_candidatas" not in recuperacao.carregar(pasta)
+
+
+def test_falha_na_adocao_do_orfao_em_rodar_tema_limpa_staging_e_fecha_trava(
+        tmp_path, monkeypatch):
+    """ENOSPC em `guardar_candidatas` durante `rodar_tema`: o erro propaga,
+    o staging novo (e seu relatório de custo, se criado) é apagado, o fd da
+    trava é fechado, e destino/órfão permanecem intactos. Na rodada seguinte
+    com o disco livre, a retomada adota o órfão original com custo preservado
+    e paga só as cenas que faltam."""
+    import errno
+    from dramamuse.contrato import EN_FOLCLORE as ct
+
+    out = tmp_path / "out"
+    destino = out / "ep01"
+    orfao = out / ".ep01.staging-orfao"
+    os.makedirs(destino)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-offline")
+
+    chamadas_tts: list[str] = []
+    queda: dict[str, int | None] = {"apos": 1}
+    _tts_en_pago(monkeypatch, chamadas_tts, queda)
+
+    roteiro = {**_roteiro_retomada(6, 180), "avulso": True, "id": "ep01",
+               "humor_bgm": "noturno_neutro"}
+    for i, cena in enumerate(roteiro["cenas"]):
+        cena["fala"] = f"scene {i + 1} " + cena["fala"]
+    roteiro["narracao"] = " ".join(c["fala"] for c in roteiro["cenas"])
+    roteiro["jev"] = _recibo(roteiro)
+
+    falas = [c["fala"] for c in roteiro["cenas"]]
+    estilos = [c["estilo_voz"] for c in roteiro["cenas"]]
+    _, insumos = pipeline._insumos_roteiro(
+        roteiro, estilos, ct=ct, voz=None, dry_run=False)
+
+    # Destino tem a 1a fala paga (caiu antes da 2a).
+    with pytest.raises(SystemExit):
+        pipeline.narrar(falas, str(destino), dry_run=False, ct=ct, estilos=estilos)
+    assert chamadas_tts == falas[:1]
+    recuperacao.atualizar_insumos(str(destino), falas, insumos)
+    antes_destino = recuperacao.carregar(str(destino))
+
+    # Órfão avançou nas imagens com o custo só no arquivo irmão `.custo-runware.json`.
+    os.makedirs(orfao)
+    pipeline.gravar_roteiro(str(orfao), roteiro)
+    recuperacao.atualizar_insumos(str(orfao), falas, insumos)
+    nomes_img = []
+    for i in range(12):
+        nome = f"imagem-{i + 1:02d}.png"
+        _png("", str(orfao / nome))
+        recuperacao.registrar_imagem(str(orfao), nome, "minimax")
+        nomes_img.append(nome)
+    recuperacao.marcar_ok(str(orfao), "imagens", {
+        "imagens": nomes_img, "origens": ["minimax"] * 12,
+    })
+    relatorio = {
+        "real_usd": 0.012,
+        "estimado_usd": 0.0,
+        "teto_usd": 0.5,
+        "imagens": {n: {"real_usd": 0.001, "estimado_usd": 0.0} for n in nomes_img},
+    }
+    relatorio_orfao = out / (orfao.name + ".custo-runware.json")
+    relatorio_orfao.write_text(json.dumps(relatorio), encoding="utf-8")
+
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
+    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: None)
+    monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+
+    def _montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+        with open(saida, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return saida
+
+    monkeypatch.setattr(render, "planejar_tomadas",
+                        lambda durs, imgs, *a, **k: [
+                            {"imagem": imgs[0], "duracao_s": sum(durs),
+                             "movimento": "zoom_in", "cena": 0}])
+    monkeypatch.setattr(render, "montar_tomadas", _montar_tomadas)
+    monkeypatch.setattr("dramamuse.subs.escrever_srt",
+                        lambda frases, dest: (open(dest, "w", encoding="utf-8").write("1\n"), dest)[1])
+    monkeypatch.setattr("dramamuse.subs.escrever_ass",
+                        lambda frases, dest, gancho=None: (open(dest, "w", encoding="utf-8").write("Dialogue:"), dest)[1])
+
+    imagens_pagas: list[str] = []
+
+    def img_espia(prompt, destino_png, dry_run=False, **kwargs):
+        imagens_pagas.append(os.path.basename(destino_png))
+        return _png(prompt, destino_png, dry_run=dry_run)
+
+    monkeypatch.setattr(minimax, "gerar_imagem", img_espia)
+
+    fds: list[int] = []
+    real_travar = recuperacao.travar_staging
+
+    def travar_espia(pasta: str) -> int:
+        fd = real_travar(pasta)
+        fds.append(fd)
+        return fd
+
+    monkeypatch.setattr(recuperacao, "travar_staging", travar_espia)
+
+    # Rodada 1: ENOSPC ao copiar as falas candidatas do destino para o staging.
+    real_copy2 = shutil.copy2
+
+    def copy_sem_espaco(src, dst, *a, **k):
+        if recuperacao.CANDIDATAS in str(dst):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_copy2(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copy2", copy_sem_espaco)
+    with pytest.raises(OSError) as exc_info:
+        pipeline.rodar_tema("ep01", str(out), roteiro_avulso=copy.deepcopy(roteiro),
+                            teto_usd=1.0)
+    assert exc_info.value.errno == errno.ENOSPC
+
+    # Nenhum staging novo sobrou e a trava foi fechada.
+    assert [p for p in out.glob(".ep01.staging-*") if p.is_dir()] == [orfao]
+    assert list(out.glob(".ep01.staging-*.custo-runware.json")) == [relatorio_orfao]
+    assert len(fds) == 1
+    with pytest.raises(OSError) as fd_exc:
+        os.fstat(fds[0])
+    assert fd_exc.value.errno == errno.EBADF
+    assert recuperacao.carregar(str(destino)) == antes_destino
+    assert (destino / "fala-01.wav").is_file()
+    assert orfao.is_dir() and relatorio_orfao.is_file()
+
+    # Rodada 2: disco livre — adota o órfão original, preserva custo e paga só o que falta.
+    monkeypatch.setattr(shutil, "copy2", real_copy2)
+    queda["apos"] = None
+    chamadas_tts.clear()
+
+    res = pipeline.rodar_tema("ep01", str(out), roteiro_avulso=copy.deepcopy(roteiro),
+                              teto_usd=1.0)
+
+    assert os.path.isfile(res["mp4"])
+    assert chamadas_tts == falas[1:], f"repagou cena já paga: {chamadas_tts}"
+    assert imagens_pagas == [], f"repagou imagens do órfão: {imagens_pagas}"
+    manifesto = json.loads((destino / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["custo_runware"]["real_usd"] == pytest.approx(0.012)
+    assert manifesto["custo_runware"]["teto_usd"] == pytest.approx(0.5)
+    assert [p for p in out.glob(".ep01.staging-*") if p.is_dir()] == []
