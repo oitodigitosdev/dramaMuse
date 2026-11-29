@@ -38,7 +38,7 @@ agendar() {
 }
 se_dry() {
     if [ "${DRAMAMUSE_EN_DRY:-0}" = "1" ]; then
-        echo "dry-run: sem geracao, temporada ou publicação"
+        echo "dry-run: sem geracao nem publicação"
         exit 0
     fi
 }

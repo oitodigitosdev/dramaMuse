@@ -7,7 +7,7 @@ definido; senao o diretorio atual.
 
 A coleta e idempotente: pasta completa e pulada, pasta incompleta e refeita. O
 custo somado do treg (linhas `charged $X` do stderr) interrompe a busca quando
-passa de `teto_usd`; o Gemini do storyboard fica fora dessa soma. Nao publica nada.
+atinge `teto_usd`; o Gemini do storyboard fica fora dessa soma. Nao publica nada.
 
 As funcoes puras (parse da busca, parse do VTT, normalizacao do storyboard,
 filtros e idioma) ficam separadas das chamadas externas, que chegam por um
@@ -111,8 +111,33 @@ def pasta_referencias(raiz: str | None = None) -> str:
     return os.path.join(raiz if raiz is not None else raiz_padrao(), "referencias")
 
 
+def _ler_meta_se_completa(pasta: str) -> dict | None:
+    """Devolve o dict de `meta.json` se os 4 arquivos existem e sao legiveis."""
+    if not all(os.path.isfile(os.path.join(pasta, nome)) for nome in ARQUIVOS_COMPLETOS):
+        return None
+    try:
+        with open(os.path.join(pasta, "meta.json"), encoding="utf-8") as arquivo:
+            meta = json.load(arquivo)
+        if not isinstance(meta, dict):
+            return None
+        with open(os.path.join(pasta, "transcricao.vtt"), encoding="utf-8") as arquivo:
+            if not arquivo.read().strip():
+                return None
+        with open(os.path.join(pasta, "frases.json"), encoding="utf-8") as arquivo:
+            frases = json.load(arquivo)
+        if not isinstance(frases, list):
+            return None
+        with open(os.path.join(pasta, "storyboard.json"), encoding="utf-8") as arquivo:
+            storyboard = json.load(arquivo)
+        if not isinstance(storyboard, (dict, list)):
+            return None
+    except (OSError, ValueError):
+        return None
+    return meta
+
+
 def pasta_completa(pasta: str) -> bool:
-    return all(os.path.isfile(os.path.join(pasta, nome)) for nome in ARQUIVOS_COMPLETOS)
+    return _ler_meta_se_completa(pasta) is not None
 
 
 def listar(raiz: str | None = None) -> list[dict]:
@@ -122,15 +147,13 @@ def listar(raiz: str | None = None) -> list[dict]:
         return []
     referencias: list[dict] = []
     for nome in sorted(os.listdir(base)):
+        if nome.startswith("."):
+            continue
         pasta = os.path.join(base, nome)
-        if not os.path.isdir(pasta) or not pasta_completa(pasta):
+        if not os.path.isdir(pasta):
             continue
-        try:
-            with open(os.path.join(pasta, "meta.json"), encoding="utf-8") as arquivo:
-                meta = json.load(arquivo)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(meta, dict):
+        meta = _ler_meta_se_completa(pasta)
+        if meta is None:
             continue
         entrada = dict(meta)
         video = os.path.join(pasta, "video.mp4")
@@ -236,11 +259,62 @@ def parse_transcricao(stdout: str) -> str:
     return transcript.strip() if isinstance(transcript, str) else ""
 
 
+def parse_idioma_transcricao(stdout: str) -> str:
+    """Codigo de idioma de `output.data.language` em captions; vazio se ausente."""
+    dados = _dicionario(json.loads(stdout))
+    saida = _dicionario(dados.get("output"))
+    if not saida.get("found"):
+        return ""
+    idioma = _dicionario(saida.get("data")).get("language")
+    return idioma.strip().lower() if isinstance(idioma, str) else ""
+
+
+def _idioma_eh_ingles(codigo: str) -> bool:
+    base = re.split(r"[-_]", codigo.strip().lower(), maxsplit=1)[0]
+    return base in {"en", "eng"}
+
+
 # --- funcoes puras: VTT e idioma ---------------------------------------------
 
 _TEMPO = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})"
 _CUE = re.compile(rf"^{_TEMPO}\s*-->\s*{_TEMPO}(?:\s+.*)?$")
 _TAG = re.compile(r"<[^>]*>")
+_PALAVRAS_EN = frozenset({
+    "the", "and", "of", "to", "in", "is", "it", "that", "was", "for", "with",
+    "they", "this", "from", "have", "not", "but", "what", "were", "when",
+    "there", "your", "their", "would", "she", "her", "his", "him", "who",
+    "into", "about", "because", "until", "where", "while", "then", "them",
+    "been", "had", "did", "does", "you", "are", "will", "can", "all", "out",
+    "if", "an", "by", "or", "at", "be", "we", "my", "our", "its", "could",
+    "should", "which", "never", "before", "after", "through", "between",
+    "under", "again", "very", "just", "only", "still", "even", "here",
+    "these", "those", "some", "any", "every", "someone", "something",
+    "nothing", "didn", "wasn", "couldn", "wouldn", "isn", "aren", "won",
+    "i", "he", "on", "up", "us", "has", "now", "away", "saw", "so", "off",
+    "over", "down", "back", "night", "tonight", "outside",
+})
+_PALAVRAS_NAO_EN = frozenset({
+    "el", "la", "los", "las", "del", "un", "una", "unos", "unas", "de",
+    "en", "que", "por", "para", "sobre", "entre", "desde",
+    "hasta", "pero", "porque", "cuando", "donde", "como", "muy", "mas", "más",
+    "tambien", "también", "entonces", "siempre", "nunca", "todo", "toda",
+    "todos", "todas", "este", "esta", "estos", "estas", "ese", "esa", "eso",
+    "aqui", "aquí", "ella", "ellos", "ellas", "usted", "ustedes", "nosotros",
+    "quien", "quién", "cual", "cuál", "fue", "fueron", "eran",
+    "estaba", "está", "están", "tiene", "tienen", "hace", "puede",
+    "nadie", "nada", "algo", "alguien", "noche", "historia", "leyenda",
+    "uma", "uns", "umas", "em", "da", "na", "ao", "os", "dos", "das",
+    "nos", "nas", "aos", "pelo", "pela", "pelos", "pelas", "com", "sem",
+    "até", "quando", "onde", "muito", "mais", "entao", "então",
+    "sempre", "esse", "essa", "isso", "ela", "eles", "elas", "voce", "você",
+    "voces", "vocês", "nós", "quem", "qual", "foi", "foram", "estava",
+    "estao", "estão", "tem", "têm", "há", "faz", "pode", "diz", "ninguem",
+    "ninguém", "noite", "lenda", "nao", "não", "seu", "sua", "seus", "suas",
+    "meu", "minha",
+})
+_PARTICULAS_NOME = frozenset({
+    "el", "la", "los", "las", "del", "al", "de", "da", "do", "dos", "das",
+})
 
 
 def _segundos(horas, minutos, segundos, milesimos) -> float:
@@ -249,8 +323,8 @@ def _segundos(horas, minutos, segundos, milesimos) -> float:
 
 
 def _texto_limpo(linhas: list[str]) -> str:
-    return " ".join(" ".join(_TAG.sub("", html.unescape(linha)).split())
-                    for linha in linhas).strip()
+    partes = [html.unescape(_TAG.sub("", linha)) for linha in linhas]
+    return " ".join(" ".join(partes).split())
 
 
 def parse_vtt(conteudo: str) -> list[dict]:
@@ -278,13 +352,40 @@ def parse_vtt(conteudo: str) -> list[dict]:
     return frases
 
 
-def texto_em_ingles(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
-    """Ao menos `minimo` das letras do texto sao ASCII (ingles na pratica)."""
+def _letras_ascii_suficientes(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
     letras = [caractere for caractere in (texto or "") if caractere.isalpha()]
     if not letras:
         return False
     ascii_letras = sum(1 for caractere in letras if caractere.isascii())
     return ascii_letras / len(letras) >= minimo
+
+
+def _eh_particula_de_nome(tokens: list[str], indice: int) -> bool:
+    if tokens[indice].lower() not in _PARTICULAS_NOME:
+        return False
+    proximo = indice + 1
+    while proximo < len(tokens) and tokens[proximo].lower() in _PARTICULAS_NOME:
+        proximo += 1
+    if proximo >= len(tokens):
+        return False
+    alvo = tokens[proximo]
+    return alvo[0].isupper() and not alvo.isupper()
+
+
+def texto_em_ingles(texto: str, minimo: float = MIN_LETRAS_ASCII) -> bool:
+    """Confere se o texto limpo tem letras ASCII suficientes e perfil de ingles."""
+    if not _letras_ascii_suficientes(texto, minimo):
+        return False
+    tokens = re.findall(r"[A-Za-zÀ-ÿ]+", texto or "")
+    pontos_en = 0
+    pontos_nao_en = 0
+    for indice, token in enumerate(tokens):
+        palavra = token.lower()
+        if palavra in _PALAVRAS_EN:
+            pontos_en += 1
+        elif palavra in _PALAVRAS_NAO_EN and not _eh_particula_de_nome(tokens, indice):
+            pontos_nao_en += 1
+    return pontos_en > 0 and pontos_en > pontos_nao_en
 
 
 # --- funcoes puras: storyboard -----------------------------------------------
@@ -299,6 +400,8 @@ def _primeiro(dados: dict, chaves: tuple[str, ...]):
 def _booleano(valor) -> bool:
     if isinstance(valor, bool):
         return valor
+    if isinstance(valor, (int, float)):
+        return valor == 1
     if isinstance(valor, str):
         return valor.strip().lower() in {"true", "sim", "yes", "1"}
     return False
@@ -489,7 +592,10 @@ def _storyboard_da_resposta(corpo: dict):
     for candidato in candidatos or []:
         conteudo = _dicionario(_dicionario(candidato).get("content"))
         for parte in conteudo.get("parts") or []:
-            texto = _dicionario(parte).get("text")
+            parte_dict = _dicionario(parte)
+            if parte_dict.get("thought"):
+                continue
+            texto = parte_dict.get("text")
             if isinstance(texto, str):
                 textos.append(texto)
     if not textos:
@@ -607,21 +713,30 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         return None, "transcricao", custo, avisos
     try:
         transcricao = parse_transcricao(saida)
+        idioma = parse_idioma_transcricao(saida)
     except (ValueError, TypeError, AttributeError):
         transcricao = ""
+        idioma = ""
     if not transcricao:
         return None, "transcricao", custo, avisos
-    if not texto_em_ingles(transcricao):
+    if idioma and not _idioma_eh_ingles(idioma):
         return None, "idioma", custo, avisos
     frases = parse_vtt(transcricao)
     if not frases:
         return None, "transcricao", custo, avisos
+    texto_falado = " ".join(frase["texto"] for frase in frases)
+    if idioma:
+        if not _letras_ascii_suficientes(texto_falado):
+            return None, "idioma", custo, avisos
+    elif not texto_em_ingles(texto_falado):
+        return None, "idioma", custo, avisos
     if not candidato.get("video_url"):
         return None, "download", custo, avisos
 
-    staging = tempfile.mkdtemp(prefix=f".{aweme_id}.", dir=base)
+    staging: str | None = None
     promovido = False
     try:
+        staging = tempfile.mkdtemp(prefix=f".{aweme_id}.", dir=base)
         video = os.path.join(staging, "video.mp4")
         try:
             executor.baixar(candidato["video_url"], video)
@@ -634,6 +749,8 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
             duracao = float(executor.duracao(video))
         except Exception as exc:
             avisos.append(f"duracao {aweme_id} falhou ({type(exc).__name__})")
+            return None, "duracao", custo, avisos
+        if not math.isfinite(duracao) or not DURACAO_MIN_S <= duracao <= DURACAO_MAX_S:
             return None, "duracao", custo, avisos
         try:
             bruto = executor.storyboard(video, duracao, frases)
@@ -653,9 +770,16 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         os.replace(staging, destino)
         promovido = True
         return aweme_id, None, custo, avisos
+    except OSError as exc:
+        avisos.append(f"referencia {aweme_id} falhou ({type(exc).__name__})")
+        return None, "erro", custo, avisos
     finally:
-        if not promovido:
+        if staging is not None and not promovido:
             shutil.rmtree(staging, ignore_errors=True)
+
+
+def _teto_atingido(custo: float, teto_usd: float) -> bool:
+    return custo >= teto_usd or math.isclose(custo, teto_usd, rel_tol=0.0, abs_tol=1e-9)
 
 
 def coletar(raiz: str | None = None, termos: list[str] | None = None,
@@ -672,6 +796,7 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
     descartados: dict[str, int] = {}
     avisos: list[str] = []
     ids_novos: list[str] = []
+    vistos: set[str] = set()
     custo = 0.0
     buscas = 0
     candidatos_total = 0
@@ -681,7 +806,7 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
         descartados[motivo] = descartados.get(motivo, 0) + 1
 
     for termo in lista_termos:
-        if len(ids_novos) >= limite or custo > teto_usd:
+        if len(ids_novos) >= limite or _teto_atingido(custo, teto_usd):
             break
         buscas += 1
         try:
@@ -701,13 +826,18 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
             continue
         candidatos_total += len(candidatos)
         for candidato in candidatos:
-            if len(ids_novos) >= limite or custo > teto_usd:
+            if len(ids_novos) >= limite or _teto_atingido(custo, teto_usd):
                 break
             motivo = motivo_descarte(candidato, base, min_views=min_views)
             if motivo:
                 descartar(motivo)
                 continue
-            pasta = os.path.join(base, str(candidato["id"]))
+            aweme_id = str(candidato["id"])
+            if aweme_id in vistos:
+                descartar("duplicado")
+                continue
+            vistos.add(aweme_id)
+            pasta = os.path.join(base, aweme_id)
             try:
                 if os.path.isdir(pasta):
                     shutil.rmtree(pasta)
@@ -715,14 +845,8 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
                 avisos.append(f"pasta incompleta {candidato['id']} nao pode ser refeita")
                 descartar("erro")
                 continue
-            try:
-                novo_id, motivo, custo_candidato, avisos_candidato = _processar_candidato(
-                    candidato, termo, base, executor)
-            except OSError as exc:
-                avisos.append(f"referencia {candidato['id']} falhou "
-                              f"({type(exc).__name__})")
-                descartar("erro")
-                continue
+            novo_id, motivo, custo_candidato, avisos_candidato = _processar_candidato(
+                candidato, termo, base, executor)
             custo += custo_candidato
             avisos.extend(avisos_candidato)
             if novo_id is not None:

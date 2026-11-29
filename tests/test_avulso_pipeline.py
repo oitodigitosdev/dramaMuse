@@ -17,12 +17,10 @@ def test_le_roteiro_avulso_e_usa_estilo_atual(tmp_path):
     assert '#D9822B' not in prompt
 
 
-def test_fluxo_avulso_nao_carrega_temporada(tmp_path, monkeypatch):
-    from dramamuse import temporada
+def test_fluxo_avulso_encaminha_o_roteiro_sem_serie(tmp_path, monkeypatch):
     caminho = tmp_path / 'ep01.md'
     roteiro = {'titulo': 'A casa', 'cenas': [{'fala': 'A door opened.', 'imagens': [{'descricao': 'A door'}, {'descricao': 'A room'}]}]}
     caminho.write_text('```json\n' + json.dumps(roteiro) + '\n```', encoding='utf-8')
-    monkeypatch.setattr(temporada, 'preparar_geracao', lambda: (_ for _ in ()).throw(AssertionError('temporada consultada')))
     capturados = []
     def gerar(pasta, tema, **kwargs):
         capturados.append(kwargs['roteiro_avulso'])
@@ -229,7 +227,6 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
     from PIL import Image
     from dramamuse import minimax, recuperacao
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
-    monkeypatch.setattr('dramamuse.juizo_roteiro.aprovacao_avulso', lambda *a: (True, 'ok'))
     monkeypatch.setattr('dramamuse.temas.julgar_roteiro', lambda *a, **k: (9, 'ok'))
     monkeypatch.setattr('dramamuse.musica.escolher', lambda *a, **k: None)
     monkeypatch.setattr('dramamuse.musica.classificar_humor', lambda *a, **k: '')

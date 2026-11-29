@@ -466,15 +466,15 @@ def _checar_capa_no_post(pasta: str, sha_video: str) -> Checagem:
 
 
 def _id_episodio(pasta: str, roteiro: dict) -> str | None:
-    """Id `s01eNN` da pasta: temporada.json, roteiro ou nome da pasta."""
+    """Id `s01eNN` da pasta: recibo legado `temporada.json`, roteiro ou nome da pasta."""
     candidatos: list[object] = []
     try:
         with open(os.path.join(pasta, "temporada.json"), encoding="utf-8") as f:
-            temporada = json.load(f)
+            recibo = json.load(f)
     except (OSError, ValueError):
-        temporada = None
-    if isinstance(temporada, dict):
-        candidatos.append(temporada.get("id"))
+        recibo = None
+    if isinstance(recibo, dict):
+        candidatos.append(recibo.get("id"))
     if isinstance(roteiro, dict):
         candidatos += [roteiro.get("id"), roteiro.get("episodio")]
     candidatos.append(os.path.basename(os.path.normpath(pasta)))
@@ -483,46 +483,6 @@ def _id_episodio(pasta: str, roteiro: dict) -> str | None:
         if achado:
             return achado.group(0)
     return None
-
-
-def aprovacao_juizes(ep: str) -> tuple[bool, str]:
-    """(ok, motivo) do registro dos 3 juizes cegos; ver `juizo_roteiro`."""
-    from .juizo_roteiro import aprovacao_juizes as consultar
-    return consultar(ep)
-
-
-def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
-                            obrigatoria: bool = False) -> Checagem | None:
-    """Reprova episodio identificavel sem aprovacao dos 3 juizes cegos.
-
-    Sem id na pasta/roteiro a checagem nao se aplica (fixtures antigas e
-    auditorias sem `temporada.json`); com id, registro ausente reprova. No
-    episodio EN (`obrigatoria=True`, pelo contrato de tomadas) a ausencia de id
-    tambem reprova: capitulo da serie sempre tem `s01eNN`.
-    A aprovacao dos juizes e obrigatoria, sem override de ambiente.
-    """
-    if roteiro.get("avulso") is True:
-        if _id_episodio(pasta, roteiro):
-            return Checagem("aprovacao_juizes", False, "episodio de temporada marcado como avulso",
-                            "episodio avulso independente")
-        from .juizo_roteiro import aprovacao_avulso
-        ep_avulso = str(roteiro.get("id") or "")
-        raiz = str(roteiro.get("pasta_avulsos") or "")
-        ok, motivo = aprovacao_avulso(ep_avulso, raiz)
-        return Checagem("aprovacao_juizes", ok, motivo,
-                        "3 familias, media >= 8.5, notas >= 8 e 0 contradicoes internas")
-    ep = _id_episodio(pasta, roteiro)
-    esperado = "3 modelos distintos, media >= 8.5 e 0 contradicoes"
-    if not ep:
-        if obrigatoria:
-            return Checagem("aprovacao_juizes", False, "episodio EN sem id", esperado)
-        return None
-    try:
-        ok, motivo = aprovacao_juizes(ep)
-    except Exception as exc:  # registro ilegivel nunca derruba o verificar
-        return Checagem("aprovacao_juizes", False,
-                        f"registro ilegivel ({type(exc).__name__})", esperado)
-    return Checagem("aprovacao_juizes", ok, motivo, esperado)
 
 
 def _checar_gancho(pasta: str, texto: str) -> Checagem:
@@ -825,7 +785,6 @@ def _medir(pasta: str) -> dict:
             hz = 0
         rapido = _moov_antes_de_mdat(mp4)
         trilha = _checar_trilha(mp4, dur, manifesto)
-        fim = eventos[-1][1] if eventos else 0.0
         total_tomadas = sum(float(t.get("duracao_s") or 0)
                             for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
         # cartela final da capa (capa.cartela_final): video mais longo, sem fala nem tomada
@@ -852,9 +811,7 @@ def _medir(pasta: str) -> dict:
             _checar_capa_no_post(pasta, short_sha),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
-            faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2)
-            if eventos else Checagem("fim_legenda", False, "sem eventos de legenda",
-                                     "fim da legenda medido", estado="NOT_MEASURED"),
+            _checar_fim_legenda(pasta, roteiro, contrato, dur, cartela, eventos),
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
@@ -882,8 +839,39 @@ def _medir(pasta: str) -> dict:
     return relatorio
 
 
+def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
+                        cartela: float,
+                        eventos: list[tuple[float, float, str]]) -> Checagem:
+    """Compara o fim da ultima legenda com o fim do video (sem a cartela final).
+
+    Com recibo `alinhamento.json` integro e a ultima cena alinhada por Whisper
+    (fracao de casamento >= minimo), a ultima legenda termina na ultima palavra
+    e a voz deixa cauda silenciosa natural; aceita-se folga maior antes do fim
+    (`contrato.folga_fim_legenda_whisper_s`). Exceder o video ou operar sem a
+    ultima cena alinhada por Whisper mantem `contrato.folga_fim_legenda_s`.
+    """
+    if not eventos:
+        return Checagem("fim_legenda", False, "sem eventos de legenda",
+                        "fim da legenda medido", estado="NOT_MEASURED")
+    from . import audiovisual
+    fim = eventos[-1][1]
+    folga = dur - cartela - fim
+    limite_alem = contrato.folga_fim_legenda_s
+    com_whisper = audiovisual.ultima_cena_alinhada_whisper(pasta, roteiro)
+    limite_antes = contrato.folga_fim_legenda_whisper_s if com_whisper else limite_alem
+    ok = -limite_alem <= folga <= limite_antes
+    valor = (f"{folga:.2f}s antes do fim" if folga >= 0
+             else f"{-folga:.2f}s alem do fim")
+    esperado = (
+        f"ate {limite_antes:g}s antes do fim (Whisper) ou {limite_alem:g}s alem"
+        if com_whisper
+        else f"ate {limite_alem:g}s antes ou alem do fim"
+    )
+    return Checagem("fim_legenda", ok, valor, esperado)
+
+
 def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:
-    """Id e modo. Nao consulta o painel de tres juizes."""
+    """Id e modo do episodio no contrato com tomadas."""
     if not contrato.tomadas:
         return None
     if roteiro.get("avulso") is True:

@@ -234,6 +234,25 @@ def test_dry_run_nao_agenda_no_ramo_agendar(job_isolado, origem):
     assert not (dados / "chamada-cli.json").exists()
 
 
+def test_dry_run_nao_verifica_nem_agenda_no_ramo_reverificar(job_isolado):
+    """DRAMAMUSE_EN_DRY=1 no REVERIFICAR: nem --verificar, nem agendar.
+
+    O ramo AGENDAR já tem teste (`test_dry_run_nao_agenda_no_ramo_agendar`); este
+    cobre o único ramo em que o turno chamaria o `--verificar` e, aprovado,
+    `agendar` no mesmo processo.
+    """
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / id_do_dia("noite")
+    pasta.mkdir(parents=True)
+    (pasta / "short.mp4").write_bytes(b"video")
+    resultado = rodar(DRAMAMUSE_EN_DRY="1")
+    assert resultado.returncode == 0, resultado.stderr + resultado.stdout
+    assert "REVERIFICAR" in resultado.stdout
+    assert "dry-run: sem geracao" in resultado.stdout
+    assert not (dados / "chamada-cli.json").exists()
+    assert not (dados / "chamada-agenda.json").exists()
+
+
 @pytest.mark.parametrize("capa", [None, "0"])
 def test_geracao_usa_modelar_e_o_id_do_turno(job_isolado, capa):
     dados, _, rodar = job_isolado
