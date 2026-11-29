@@ -376,8 +376,14 @@ def _destination_binding(journal, services):
     return token, ids
 
 
-def _validate_active_binding(pasta, journal, services, receipt):
+def _recibo_mudou(pasta, intention, receipt) -> bool:
+    """O recibo aprovado no disco nao e o que a intencao congelada registrou."""
     from . import artifacts
+    return (intention["bundle_id"] != receipt["bundle_id"] or
+            intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json")))
+
+
+def _validate_active_binding(pasta, journal, services, receipt):
     _perfil_da_publicacao(pasta, services)
     token = os.environ.get("BUFFER_API_KEY")
     ids = {s: os.environ.get("BUFFER_CHANNEL_" + s.upper()) for s in services}
@@ -387,14 +393,43 @@ def _validate_active_binding(pasta, journal, services, receipt):
         intention = journal.operation["intencao"]
         if intention.get("legacy"):
             raise RuntimeError("publicacao incerto: legacy exige prova causal")
-        if (intention["bundle_id"] != receipt["bundle_id"] or
-                intention["receipt_sha256"] != artifacts.sha(os.path.join(pasta, "verificacao.json")) or
-                intention["short_sha256"] != receipt["short_sha256"] or
+        if (intention["short_sha256"] != receipt["short_sha256"] or
                 intention["perfil"] != receipt["perfil"] or
                 any(intention["destinations"].get(s) != ids[s] for s in services) or
-                (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"])):
+                (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"]) or
+                (_recibo_mudou(pasta, intention, receipt) and
+                 not _recibo_renovavel(journal, intention, receipt))):
             raise RuntimeError("intencao de publicacao mudou; historico preservado")
     return token, ids
+
+
+def _nada_enviado(journal) -> bool:
+    """Todos os destinos em `preparado`: nenhum createPost/editPost foi tentado."""
+    if not journal.data or journal.legacy or journal.legacy_marker is not None:
+        return False
+    destinos = journal.operation["destinos"]
+    return bool(destinos) and all(d["estado"]["tipo"] == "preparado" for d in destinos.values())
+
+
+def _recibo_renovavel(journal, intention, receipt) -> bool:
+    """Recibo aprovado novo (re-verificacao/deploy) descreve a mesma midia e o mesmo inventario.
+
+    So vale para journal sem envio: `bundle_id`/`receipt_sha256` novos com o
+    mesmo `short.mp4` e o mesmo inventario da intencao congelada. Qualquer
+    destino ja enviado (`tentando`/`incerto`/`confirmado`/`retirado`) recusa:
+    aquele envio aconteceu sob o recibo antigo.
+    """
+    from . import artifacts
+    if not _nada_enviado(journal) or intention.get("legacy"):
+        return False
+    if intention["short_sha256"] != receipt["short_sha256"]:
+        return False
+    inventario = intention.get("inventory_sha256")
+    if isinstance(inventario, str) and inventario:
+        return artifacts.digest(receipt["inventory"]) == inventario
+    # Journal gravado antes do campo: so o bundle_id (inventario + contrato +
+    # politica) prova o mesmo inventario; politica trocada por deploy nao prova.
+    return intention["bundle_id"] == receipt["bundle_id"]
 
 
 def _historical_observation_token(proof):
@@ -454,6 +489,7 @@ def _montar_intencao(pasta, bundle, receipt, servicos, ids, token, agendar, rasc
     return {"organization": orgs.pop(), "bundle_id": receipt["bundle_id"],
             "short_sha256": receipt["short_sha256"], "perfil": receipt["perfil"],
             "receipt_sha256": artifacts.sha(os.path.join(pasta, "verificacao.json")),
+            "inventory_sha256": artifacts.digest(receipt["inventory"]),
             "destinations": ids, "schedule": schedule, "draft": rascunho,
             "templates": templates}
 
@@ -477,18 +513,20 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
             intention = journal.operation["intencao"]
             if any(d["estado"]["tipo"] == "retirado" for d in journal.operation["destinos"].values()):
                 raise RuntimeError("publicacao retirada; episodio retirado nao pode ser republicado")
-            preparado = journal.data.get("resumo") == "preparado"
+            preparado = _nada_enviado(journal)
             muda_horario = bool(agendar and not _same_schedule(intention["schedule"], agendar))
-            if preparado and muda_horario:
+            recibo_novo = _recibo_mudou(pasta, intention, receipt)
+            if preparado and (muda_horario or recibo_novo):
                 # Nada saiu: a intencao congelada pode ser trocada sem editar post remoto.
-                hosted = journal.operation.get("hosted")
-                intention = _montar_intencao(pasta, bundle, receipt, servicos, ids, token,
-                                             agendar, rascunho)
-                journal.prepare(intention)
-                if hosted and hosted.get("video_sha256") == receipt["short_sha256"]:
-                    journal.operation["hosted"] = hosted
-                    journal.operation["hosted_sha256"] = artifacts.digest(hosted)
-                    journal.save()
+                if not muda_horario and rascunho != bool(intention["draft"]):
+                    raise RuntimeError("intencao mudou; horario explicito necessario para editar rascunho")
+                journal.rebind(_montar_intencao(
+                    pasta, bundle, receipt, servicos, ids, token,
+                    agendar if muda_horario else intention["schedule"],
+                    rascunho if muda_horario else bool(intention["draft"])),
+                    "re-vinculo ao recibo aprovado novo" if recibo_novo
+                    else "horario novo antes de qualquer envio")
+                intention = journal.operation["intencao"]
             elif intention["draft"] != rascunho or muda_horario:
                 if intention["draft"] and not rascunho and agendar:
                     return _agendar_rascunho_locked(pasta, journal, servicos, agendar)
