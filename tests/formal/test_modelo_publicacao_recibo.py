@@ -1,9 +1,10 @@
 """Testes do modelo da publicação: recibo vigente, retirada segura e terminal.
 
-Inclui o CONTRAEXEMPLO do journal `preparado` + recibo re-verificado (deploy):
-a retomada documentada ("journal preparado sem envio retoma") fica travada para
-sempre porque `publicar.py` amarra a intenção ao sha256 do arquivo
-`verificacao.json`, e toda re-verificação grava outro arquivo.
+Inclui a retomada do journal `preparado` + recibo re-verificado (deploy): a
+intenção congelada é re-vinculada ao recibo aprovado novo quando a midia e o
+inventário são os mesmos, e a publicação retoma no horário congelado. Era o
+contraexemplo de antes (retomada travada para sempre porque a intenção estava
+amarrada ao sha256 do arquivo `verificacao.json`).
 """
 from __future__ import annotations
 
@@ -180,18 +181,7 @@ def test_mutacao_wire_agendado_sem_dueat_vira_addtoqueue(tmp_path, monkeypatch):
     print("\n" + str(erro.value))
 
 
-# --- CONTRAEXEMPLO (publicação): preparado + re-verificação ------------------
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "contraexemplo: publicar_episodio(preparado) -> host falha -> journal fica "
-        "preparado (nada foi enviado); uma re-verificação legítima (mesmo inventário, "
-        "mesmo short.mp4, tentativa nova, ex. deploy que muda a política) grava outro "
-        "verificacao.json; a retomada morre em 'intencao de publicacao mudou' para "
-        "sempre. Causa: publicar._montar_intencao (l. 456) amarra "
-        "receipt_sha256 = sha do arquivo e _validate_active_binding (l. 390-396, "
-        "chamada em l. 475) recusa antes do ramo que re-prepara `preparado` (l. 482)."),
-)
+# --- preparado + re-verificação (recibo novo) --------------------------------
 def test_preparado_retoma_depois_de_reverificacao_sem_mudar_o_video(tmp_path):
     pasta = tmp_path / "ep"
     _pasta_aprovada(pasta)

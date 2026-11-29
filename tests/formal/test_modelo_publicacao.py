@@ -34,6 +34,7 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
         "incerto",
         "retirado",
     }
+    assert {est for (est, ev) in journal_publicacao.TRANSICOES if ev == "rebind"} == {"preparado"}
 
     j = Journal(str(tmp_path))
     intencao = {
@@ -47,6 +48,7 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
         "draft": False,
         "templates": {"youtube": {"channelId": "yt1", "text": "x"}},
     }
+    intencao_rebind = {**intencao, "receipt_sha256": "c" * 64}
     j.prepare(intencao)
 
     with pytest.raises(RuntimeError, match="preparado --confirmed--> confirmado") as exc:
@@ -54,7 +56,14 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
     assert "journal_publicacao.TRANSICOES" in str(exc.value)
 
     j.attempting("youtube", {"channelId": "yt1", "text": "x"}, action="create")
+    with pytest.raises(RuntimeError, match=r"tentando --rebind--> preparado") as exc_rebind_t:
+        j.rebind(intencao_rebind, "rebind em tentando")
+    assert "journal_publicacao.TRANSICOES" in str(exc_rebind_t.value)
     j.confirmed("youtube", {"id": "p1", "canal": "yt1", "estado_editorial": "agendado"})
+
+    with pytest.raises(RuntimeError, match=r"confirmado --rebind--> preparado") as exc_rebind_c:
+        j.rebind(intencao_rebind, "rebind em confirmado")
+    assert "journal_publicacao.TRANSICOES" in str(exc_rebind_c.value)
 
     with pytest.raises(RuntimeError, match="confirmado --refused--> preparado") as exc2:
         j.refused("youtube", "recusa tardia")
@@ -70,6 +79,9 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
     # Retomada de edit a partir de incerto: edit permitido sem liberar create nem refused_edit
     j.attempting("youtube", {"id": "p1", "dueAt": "2099-01-01T21:00:00-03:00"}, action="edit", post_id="p1")
     j.uncertain("youtube", "processo interrompido durante mutacao", post_id="p1")
+    with pytest.raises(RuntimeError, match=r"incerto --rebind--> preparado") as exc_rebind_i:
+        j.rebind(intencao_rebind, "rebind em incerto")
+    assert "journal_publicacao.TRANSICOES" in str(exc_rebind_i.value)
     with pytest.raises(RuntimeError, match=r"incerto --create--> tentando"):
         j.attempting("youtube", {"channelId": "yt1", "text": "x"}, action="create")
     j.attempting("youtube", {"id": "p1", "dueAt": "2099-01-01T21:00:00-03:00"}, action="edit", post_id="p1")
@@ -92,6 +104,9 @@ def test_tabela_transicoes_e_states_derivado(tmp_path):
     assert j.operation["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
     j.attempting("youtube", {"id": "p1"}, action="delete", post_id="p1")
     j.retired("youtube", "p1", "retirado no teste")
+    with pytest.raises(RuntimeError, match=r"retirado --rebind--> preparado") as exc_rebind_r:
+        j.rebind(intencao_rebind, "rebind em retirado")
+    assert "journal_publicacao.TRANSICOES" in str(exc_rebind_r.value)
     with pytest.raises(RuntimeError, match="retirado --confirmed--> confirmado") as exc3:
         j.confirmed("youtube", {"id": "p1", "canal": "yt1", "estado_editorial": "agendado"})
     assert "journal_publicacao.TRANSICOES" in str(exc3.value)

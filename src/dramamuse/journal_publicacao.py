@@ -15,6 +15,10 @@ RESUMOS: frozenset[str] = frozenset(get_args(Resumo))
 
 TRANSICOES: dict[tuple[str, str], str] = {
     ('preparado', 'prepare'): 'preparado',
+    # Recibo aprovado novo (re-verificacao/deploy) sobre intencao congelada sem
+    # envio: nada saiu, entao o destino continua preparado e a intencao anterior
+    # fica no historico da operacao (Journal.rebind).
+    ('preparado', 'rebind'): 'preparado',
     ('preparado', 'create'): 'tentando',
     ('confirmado', 'edit'): 'tentando',
     ('incerto', 'edit'): 'tentando',
@@ -294,6 +298,46 @@ class Journal:
                          'intencao_sha256': artifacts.digest(intention),
                          'destinos': {s: {'canal': channel, 'estado': {'tipo': 'preparado'}, 'tentativas': []}
                                       for s, channel in intention['destinations'].items()}}]}
+        self.save()
+
+    def rebind(self, intention, motivo: str) -> None:
+        """Troca o recibo de um journal `preparado` (nada enviado) sem perder o historico.
+
+        So destino `preparado` re-vincula (`('preparado', 'rebind')` em
+        TRANSICOES); a intencao anterior fica em `intencoes_anteriores` com o
+        motivo. A midia (`short_sha256`), o perfil, a organizacao, os destinos
+        e os canais da intencao congelada nao mudam: recibo novo com outro
+        video ou destino e outra publicacao.
+        """
+        if not self.data or self.legacy or self.legacy_marker is not None:
+            raise RuntimeError(
+                'journal legado/sem operacao exige migracao antes de rebind; '
+                'ver journal_publicacao.TRANSICOES'
+            )
+        op = self.operation
+        anterior = op['intencao']
+        if anterior.get('legacy') or anterior['short_sha256'] != intention['short_sha256']:
+            raise RuntimeError('re-vinculo exige o mesmo short.mp4 da intencao congelada')
+        if not anterior.get('perfil') or anterior.get('perfil') != intention.get('perfil'):
+            raise RuntimeError('re-vinculo exige o mesmo perfil da intencao congelada')
+        if not anterior.get('organization') or anterior.get('organization') != intention.get('organization'):
+            raise RuntimeError('re-vinculo exige a mesma organizacao da intencao congelada')
+        if set(op['destinos']) != set(intention['destinations']):
+            raise RuntimeError('re-vinculo exige os mesmos destinos da intencao congelada')
+        for service, dest in op['destinos'].items():
+            if dest['canal'] != intention['destinations'][service]:
+                raise RuntimeError('re-vinculo exige os mesmos canais da intencao congelada')
+        for service in list(op['destinos']):
+            self._transitar(service, 'rebind', {'tipo': 'preparado'}, salvar=False)
+        op.setdefault('intencoes_anteriores', []).append({
+            'intencao': anterior, 'intencao_sha256': op['intencao_sha256'],
+            'substituida_em': now(), 'motivo': motivo,
+            'receipt_sha256_novo': intention.get('receipt_sha256'),
+        })
+        op['intencao'] = intention
+        op['intencao_sha256'] = artifacts.digest(intention)
+        self.data['short_sha256'] = intention['short_sha256']
+        self.data['bundle_id'] = intention['bundle_id']
         self.save()
 
     def save(self):

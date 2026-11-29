@@ -1235,6 +1235,39 @@ def verificar_modelo_journal(
                         fn=_probe_create,
                     )
 
+            if not tem_tentando and any(t in {"confirmado", "incerto", "retirado"} for t in estados_tipo.values()):
+                def _probe_rebind(buf: BufferNaoDeterministico) -> None:
+                    j = Journal(str(ep_dir))
+                    nova = {**j.operation["intencao"], "receipt_sha256": "f" * 64}
+                    j.rebind(nova, "sonda de guarda")
+
+                filho_rebind = _executar(
+                    atual,
+                    atual_chave,
+                    f"Journal.rebind [sonda de guarda em {sorted(set(estados_tipo.values()))}]",
+                    cooperativo=False,
+                    fn=_probe_rebind,
+                )
+                if filho_rebind.journal_json:
+                    novos_tipos = {
+                        s: d["estado"]["tipo"]
+                        for s, d in json.loads(filho_rebind.journal_json)["operacoes"][0]["destinos"].items()
+                    }
+                    violados = [
+                        s for s, t_ant in estados_tipo.items()
+                        if t_ant in {"confirmado", "incerto", "retirado"} and novos_tipos.get(s) == "preparado"
+                    ]
+                    if violados:
+                        inv = "I5" if any(estados_tipo[s] == "retirado" for s in violados) else "I1"
+                        violacoes.setdefault(
+                            inv,
+                            Violacao(
+                                inv,
+                                f"Journal.rebind aceitou voltar {violados} de {estados_tipo} para 'preparado'",
+                                filho_rebind.rastro,
+                            ),
+                        )
+
         # Verificacao de I4 (alcancabilidade com Buffer cooperativo) sobre TODO o grafo alcancavel.
         if not (parar_no_primeiro and "I4" in violacoes):
             alcancaveis_terminais: set[tuple[Any, ...]] = set()
