@@ -22,6 +22,13 @@ from .contrato import Contrato, perfil_ativo
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
 MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
 
+# Paleta visual fixa do canal: o mesmo trio de cores e a mesma textura nos
+# prompts de imagem. O texto entra no design do roteiro (parte do recibo Jev).
+PALETA_PADRAO = (
+    "sodium-vapor amber (#D9822B), damp asphalt slate (#1A2228), "
+    "cassette-LED crimson (#B8292F), 35mm grain, heavy chiaroscuro"
+)
+
 
 def jev_offline(dry_run: bool = False) -> bool:
     """Simula so com dry_run explicito; flag conflitante ou invalida recusa."""
@@ -164,8 +171,7 @@ def design_do_roteiro(roteiro: dict, ct=None) -> dict:
         from .estilo_xilogravura import ESTILO, MODELO
         return {"modo": "avulso", "estilo": ESTILO, "modelo": MODELO, "prompts": prompts}
     if ct.tomadas:
-        from .temporada import PALETA_TEMPORADA_PADRAO
-        return {"modo": "seriado", "paleta": PALETA_TEMPORADA_PADRAO, "prompts": prompts}
+        return {"modo": "seriado", "paleta": PALETA_PADRAO, "prompts": prompts}
     return {"modo": "pt", "prompts": prompts}
 
 

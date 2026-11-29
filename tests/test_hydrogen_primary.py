@@ -204,7 +204,7 @@ def test_gerar_roteiro_en_passa_pelo_hydrogen_e_normaliza_o_json(monkeypatch):
             "parts": [{"text": json.dumps(model_script)}]}}]})
 
     monkeypatch.setattr(requests, "post", post)
-    script = llm.gerar_roteiro("s01e21", continuidade="standalone test context")
+    script = llm.gerar_roteiro("s01e21")
     assert script["narracao"] == " ".join(c["fala"] for c in script["cenas"])
     assert script["metadados"]["titulo_post"]
     assert len(calls) == 1

@@ -11,13 +11,6 @@ from dramamuse.contrato import Checagem, EN_FOLCLORE
 
 @pytest.fixture
 def episodio(tmp_path, monkeypatch):
-    s01 = tmp_path / "cerebro" / "s01"
-    (s01 / "juizes").mkdir(parents=True)
-    monkeypatch.setenv("RV_CEREBRO", str(s01))
-    (s01 / "juizes" / "s01e02.json").write_text(json.dumps({
-        "modelos": ["fixture-a", "fixture-b", "fixture-c"],
-        "notas": [9, 9, 9], "contradicoes_canone": 0,
-    }), encoding="utf-8")
     # Contrato vigente: 63 s, 280 palavras, 15 tomadas.
     abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 37)
     roteiro = {"id": "s01e02",

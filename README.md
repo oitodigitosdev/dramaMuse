@@ -56,13 +56,13 @@ Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e pl
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
 A imagem padrão usa Runware `runware:400@2`, 768×1344, estilo e seed definidos
-em `estilo_xilogravura.py`. A geração normal não busca fichas ou referências do
-elenco da temporada. MiniMax e Pixabay permanecem em ferramentas históricas,
-sem fallback automático neste caminho de xilogravura.
+em `estilo_xilogravura.py`. A geração normal não busca fichas ou referências de
+elenco. MiniMax e Pixabay continuam disponíveis como fallback de imagem,
+sem entrar no caminho de xilogravura.
 
 Sem `--tema`, o identificador diário é `avulso-AAAA-MM-DD` no fuso de Brasília,
 e o modelo inventa uma premissa original. O job versionado não lê temporada nem
-fila de temas, não chama o painel de três juízes e não agenda publicação.
+fila de temas e não agenda publicação fora do avulso do turno.
 `--avulso caminho/ep01.md` importa um roteiro já escrito. `--teto-usd 0.02`
 limita o custo estimado das imagens, não os custos de roteiro, Jev ou voz.
 
@@ -89,11 +89,10 @@ do vídeo. Grava `verificacao.json` e `prova.jpg` (1 quadro por cena com a fala)
 que passou (sha256 no `verificacao.json`).
 
 O episódio EN exige recibo Jev vigente para o roteiro, contrato, design e contexto.
-O painel de três juízes fica para calibração. Título/capa só no frame 0 é conferido
-nos eventos do ASS. Por decisão do Marcos, não há leitura OCR no fluxo. Os arquivos
+Título/capa só no frame 0 é conferido nos eventos do ASS. Por decisão do Marcos, não há leitura OCR no fluxo. Os arquivos
 de legenda e seus tempos continuam verificados; texto e legibilidade nos pixels
 ficam registrados como não medidos. O
-molde dos concorrentes usado para escrever a temporada é conferido por
+molde dos concorrentes usado como referência é conferido por
 `dramamuse --conferir-molde <arquivo>`: sem a transcrição de cada vídeo baixado,
 recusa. Para gerar o arquivo validado, acrescente `--saida <destino.md>`;
 a recusa preserva qualquer molde anterior. Os links precisam resolver no destino
@@ -166,33 +165,25 @@ baixa a mídia de uma URL pública e estável no momento de publicar (por isso o
 upload ao Cloudinary) — `--video-url` pula o upload quando o mp4 já está
 hospedado.
 
-## Seriado: o proximo capitulo
+## Geracao diaria: avulso independente
 
-A geracao diaria le a pasta da temporada no segundo cerebro e escreve **so o
-proximo capitulo** (`Status: proximo`), com o anterior como fato de continuidade.
-Nao existe mais fila avulsa: `--abastecer-temas` e `temas.txt` foram removidos da
+A geracao diaria escreve **um video independente** por execucao
+(`avulso-AAAA-MM-DD[-turno]`), sem capitulo anterior, canon ou callback. Nao
+existe mais fila avulsa: `--abastecer-temas` e `temas.txt` foram removidos da
 porta de entrada e saem com "forma legada removida". A geracao de tema solto
-(`temas.abastecer`, candidatos do Muse Spark) tambem foi apagada; o contrato
-`pt_40s` continua no codigo para os testes, mas nao ha comando de CLI para gerar
-tema solto.
+(`temas.abastecer`, candidatos do Muse Spark) tambem foi apagada.
 
-O capitulo novo passa por dois portoes antes do Jev: abertura (primeiros 5s) e
-coesao do seriado (`seriado.checar_coesao`: `abre_do_anterior` com tokens da
-cauda do anterior, `fio_que_avanca` e `gancho_proximo` com tokens da ultima
-fala). Cada portao tem ate 3 tentativas; roteiro aprovado no arquivo do episodio
-e `--dry-run` nao passam por eles.
+O roteiro novo do EN passa pela abertura (primeiros 5s) e pelo Jev antes da midia;
+o recibo vincula roteiro, regras e design. `DRAMAMUSE_PERFIL=pt_40s` explicito na
+geracao e forma legada e sai na hora; o contrato `pt_40s` continua no codigo para
+o `--verificar`/`--publicar` de episodios antigos.
 
-O `scripts/job_diario.sh` antigo nao roda mais: ele sai com `exit 1` e aponta
-para o job vivo `/root/hermes-work/dramamuse-job-2030-en.sh` (cron `0 21 * * *`,
-18:00 BRT), alias do turno `noite` de `/root/hermes-work/dramamuse-job-en.sh`.
 Os dois turnos (`manha` as 05:30 BRT e `noite` as 18:00 BRT) geram, verificam e
 agendam o episodio no proximo horario livre (`dramamuse.auto_agendar`, padrao
 08:30/21:00 BRT; `DRAMAMUSE_AUTO_AGENDAR=0` desliga). A coleta diaria roda as
-04:40 BRT; as linhas do cron estao em `scripts/cron-dramamuse.txt`.
-
-## Lane local no desktop
-
-`dramamuse-lane` prepara um sandbox Ubuntu no PC e roda o job EN do pin da VPS, com dados e temporada privados. Não publica e não mexe na VPS. O uso, os exits e as credenciais que ainda faltam estão em `docs/LANE_LOCAL.md`.
+04:40 BRT; as linhas do cron estao em `scripts/cron-dramamuse.txt`. O job vivo e
+`/root/hermes-work/dramamuse-job-en.sh <turno>`; `/root/hermes-work/dramamuse-job-2030-en.sh`
+e o alias do turno `noite` (cron `0 21 * * *`, 18:00 BRT).
 
 ## Testes
 

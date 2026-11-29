@@ -1,7 +1,7 @@
 """Fonte unica dos episodios congelados: E11-E16 estao no ar.
 
-Fabrica, seletor da temporada e auto agendamento importam daqui; nenhum deles
-mantem a propria lista. E16 entra explicito: a faixa fecha em 16 (inclusive).
+O auto agendamento importa daqui; ele nao mantem a propria lista. E16 entra
+explicito: a faixa fecha em 16 (inclusive).
 """
 from __future__ import annotations
 

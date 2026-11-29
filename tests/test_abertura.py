@@ -1,7 +1,6 @@
 from dramamuse.abertura import (
     MAX_PALAVRAS_FRASE,
     MAX_PALAVRAS_GANCHO_TELA,
-    REGRAS_GANCHO,
     checar_abertura,
 )
 
@@ -103,19 +102,6 @@ def test_verificar_mede_abertura():
     assert ok.nome == "abertura" and ok.ok is True
     ruim = _checar_abertura(_e14())
     assert ruim.ok is False and "Power cut" in ruim.valor
-
-
-def test_contexto_leva_o_bloco_hook_rules(temporada_en):
-    from dramamuse.temporada import preparar_geracao
-    contexto = preparar_geracao().contexto
-    assert "HOOK RULES (first 5 seconds):" in contexto
-    assert REGRAS_GANCHO in contexto
-
-
-def test_contexto_pede_o_campo_gancho_tela(temporada_en):
-    from dramamuse.temporada import preparar_geracao
-    contexto = preparar_geracao().contexto
-    assert '"gancho_tela": "<on-screen hook text, max 6 words, uppercase>"' in contexto
 
 
 def test_exigir_gancho_tela_nao_muda_o_padrao_do_verificar():

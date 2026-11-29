@@ -188,7 +188,7 @@ def geracao(funcao):
         teto_usd = valores.arguments.get("teto_usd")
         from .contrato import perfil_ativo
         ct = perfil_ativo()
-        avulso = roteiro_avulso is not None or (bool(ct.tomadas) and valores.arguments.get("prep") is None)
+        avulso = roteiro_avulso is not None or bool(ct.tomadas)
         if teto_usd is not None:
             from .estilo_xilogravura import CUSTO_ESTIMADO_USD
             if not avulso or not math.isfinite(teto_usd) or teto_usd < 0:

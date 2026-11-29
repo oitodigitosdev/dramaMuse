@@ -136,16 +136,6 @@ def dados_em_tmp_por_padrao(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def sem_juizes_llm_por_env(monkeypatch):
-    """A suite existente nao liga os juizes LLM por env acidental.
-
-    Quem precisa do flag chama `escrever_lote(com_juizes_llm=True)` ou seta a
-    env no proprio teste (o monkeypatch do teste roda depois deste autouse).
-    """
-    monkeypatch.delenv("DRAMAMUSE_JUIZES_LLM", raising=False)
-
-
-@pytest.fixture(autouse=True)
 def sem_juiz_visual_por_env(monkeypatch):
     """A suite nao chama o juiz visual (TypeSafe) por acidente.
 

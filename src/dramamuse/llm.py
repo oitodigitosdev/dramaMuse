@@ -46,8 +46,6 @@ from .llm_prompt import (
     PROIBIDOS_EN as PROIBIDOS_EN,
     ESTILO_FIXO as ESTILO_FIXO,
     PERSONAGENS_FIXOS as PERSONAGENS_FIXOS,
-    ESTRUTURAS_EN as ESTRUTURAS_EN,
-    PERSONAGENS_FIXOS_EN as PERSONAGENS_FIXOS_EN,
     _alvos as _alvos,
     _prompt_usuario as _prompt_usuario,
     _prompt_usuario_en as _prompt_usuario_en,
@@ -410,21 +408,18 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  continuidade: str | None = None,
-                  antes_de_medir: Callable[[dict], str | None] | None = None,
-                  aprovado=None) -> dict:
+                  antes_de_medir: Callable[[dict], str | None] | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
-    O callback valida cada roteiro antes do TTS. EN sem contexto lê a temporada.
-    Roteiro literal aprovado preserva suas falas; dry-run não chama modelos.
+    O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
     """
     ct = perfil_ativo()
     if dry_run:
-        # Com roteiro aprovado, o modelo do --dry-run usa as falas aprovadas: a
-        # previa sem gasto tem a mesma narracao e o mesmo numero de cenas.
-        dados = (_modelo_local_en(tema, aprovado=aprovado) if ct.tomadas
+        # O modelo local acompanha o contrato: a previa sem gasto tem a mesma
+        # forma (e o mesmo numero de cenas) do episodio real.
+        dados = (_modelo_local_en(tema) if ct.tomadas
                  else _modelo_local(tema))
-        if ct.tomadas and not continuidade and aprovado is None:
+        if ct.tomadas:
             from .avulsos import marcar
             marcar(dados, tema)
         if antes_de_medir is not None:
@@ -438,10 +433,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        from .llm_prompt import SYSTEM_SERIADO
-        sistema, usuario = (SYSTEM_SERIADO if continuidade else SYSTEM_EN), _prompt_usuario_en(
-            tema, ct, continuidade,
-            vozes_personagem=bool(os.getenv("DRAMAMUSE_VOZES_PERSONAGEM")))
+        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
@@ -494,7 +486,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             erro = rec.Permanente(redigir(str(e)))
             _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
             raise erro from e
-        if ct.tomadas and not continuidade and aprovado is None:
+        if ct.tomadas:
             from .avulsos import marcar
             marcar(dados, tema)
         pedido = antes_de_medir(dados) if antes_de_medir else None

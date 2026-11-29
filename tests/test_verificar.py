@@ -26,22 +26,6 @@ CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Cre
 MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def cerebro_dos_juizes(tmp_path_factory):
-    """Isola o cerebro da maquina durante a verificacao offline."""
-    s01 = (tmp_path_factory.mktemp("cerebro") / "projetos" / "canais"
-           / "arquivo-sombrio" / "s01")
-    (s01 / "juizes").mkdir(parents=True)
-    (s01 / "juizes" / f"{ID_EN}.json").write_text(json.dumps({
-        "modelos": ["fixture-a", "fixture-b", "fixture-c"],
-        "notas": [9, 9, 9], "contradicoes_canone": 0, "veredito": "aprovado",
-    }), encoding="utf-8")
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setenv("RV_CEREBRO", str(s01))
-    yield s01
-    monkeypatch.undo()
-
-
 def _tomadas(n, imagens, dur):
     """Tomada i usa a imagem i % imagens e o movimento i % 5: imagem repetida volta
     com outro movimento e nenhum movimento se repete em seguida."""

@@ -22,7 +22,7 @@ class ProductionVenv(unittest.TestCase):
                            '/projetos/dramaMuse'):
                 venv = root / '.venv'
                 venv.symlink_to(prefix + '/.venv', target_is_directory=True)
-                for command in ('launch', 'doctor', 'season', 'verificar', 'publish-plan', 'cleanup'):
+                for command in ('launch', 'doctor', 'verificar', 'publish-plan', 'cleanup'):
                     with self.subTest(prefix=prefix, command=command):
                         result = subprocess.run(
                             [sys.executable, str(target), command], capture_output=True,
@@ -59,7 +59,7 @@ class ProductionVenv(unittest.TestCase):
             interpreter.chmod(0o755)
             link = root / ".venv"
             link.symlink_to(external, target_is_directory=True)
-            for command in ("launch", "doctor", "season", "verificar", "publish-plan", "cleanup"):
+            for command in ("launch", "doctor", "verificar", "publish-plan", "cleanup"):
                 with self.subTest(command=command):
                     result = subprocess.run([sys.executable, str(target), command],
                                             capture_output=True, text=True,

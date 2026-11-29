@@ -474,7 +474,7 @@ def test_falha_de_imagem_invalida_render(tmp_path):
     assert "render" not in estado["concluidas"]
 
 
-def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, temporada_en):
+def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
     """Roteiro EN na forma que o app grava (imagens/estilo_voz por cena) e recibo
     Jev valido: retomar nao pode invalidar o recibo so por normalizar.
 
@@ -484,6 +484,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     from dramamuse import temas
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
     cenas = [
         {"fala": " ".join(["night"] * 47),
          "prompt_imagem": f"scene {i}",
@@ -502,8 +503,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
         "cenas": cenas,
         "humor_bgm": "noturno_neutro",
     }
-    from dramamuse.temporada import preparar_geracao
-    contexto = preparar_geracao().contexto
+    contexto = ""
     roteiro["jev"] = {"nota": 9.0, "motivo": "ok", "tentativa": 1,
                       "corte": temas.CORTE_QUALIDADE_ROTEIRO, "aprovado": True,
                       "vinculo": temas.vinculo_jev(roteiro, False, continuidade=contexto)}
@@ -569,7 +569,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, tem
     monkeypatch.setattr("dramamuse.render.montar_tomadas", montar_tomadas)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
-    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path), prep=preparar_geracao())
+    res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
     assert os.path.isfile(res["mp4"])
     assert upstream == {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}, upstream
 
@@ -742,7 +742,6 @@ def test_entrada_diaria_refaz_png_alterado_antes_do_render(geracao, monkeypatch)
 def test_avulso_retomado_usa_recibo_jev_sem_nova_chamada(geracao, monkeypatch):
     monkeypatch.setenv('RUNWARE_API_KEY', 'fixture-offline')
     chamadas = []
-    monkeypatch.setattr('dramamuse.juizo_roteiro.aprovacao_avulso', lambda *a: (True, 'ok'))
     monkeypatch.setattr('dramamuse.temas.julgar_roteiro',
                         lambda *a, **k: (chamadas.append('jev') or 9.0, 'ok'))
     def img(prompt, destino, **kwargs):
