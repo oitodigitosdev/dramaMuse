@@ -36,6 +36,10 @@ ARTEFATOS = {
     "render": ("short.mp4",),
     "verificar": ("verificacao.json",),
 }
+# O TTS paga cena a cena e guarda recibo por `fala-NN`; a invalidação pelo
+# insumo do roteiro apaga só a concatenação derivada. Cada cena é reavaliada
+# pelo próprio recibo (`fala_reaproveitavel`) na hora de sintetizar.
+APAGAR_AO_INVALIDAR = {"tts": ("narracao.mp3",)}
 
 
 class Esgotada(RuntimeError):
@@ -119,15 +123,17 @@ def invalidar_dependentes(pasta: str, etapa: str, estado: dict) -> None:
         estado.get("saidas", {}).pop(dep, None)
 
 
+def impressao(valor) -> str:
+    """Fingerprint estável de um insumo (JSON canônico → sha256)."""
+    dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(dados.encode("utf-8")).hexdigest()
+
+
 def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     """Só invalida com checkpoint anterior; sem hash, semeia e preserva."""
-    def fingerprint(valor):
-        dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(dados.encode("utf-8")).hexdigest()
-
     estado = carregar(pasta)
-    hash_roteiro = fingerprint(roteiro)
-    hashes = {etapa: fingerprint(valor) for etapa, valor in insumos.items()}
+    hash_roteiro = impressao(roteiro)
+    hashes = {etapa: impressao(valor) for etapa, valor in insumos.items()}
     antigos = estado.get("hash_insumos", {})
     anterior = estado.get("hash_roteiro")
     alteradas: set[str] = set()
@@ -136,7 +142,7 @@ def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     alteradas.update(etapa for etapa, valor in hashes.items()
                      if antigos.get(etapa) is not None and antigos.get(etapa) != valor)
     for etapa in alteradas:
-        _apagar_padroes(pasta, ARTEFATOS[etapa])
+        _apagar_padroes(pasta, APAGAR_AO_INVALIDAR.get(etapa, ARTEFATOS[etapa]))
         estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]
         estado.get("saidas", {}).pop(etapa, None)
         invalidar_dependentes(pasta, etapa, estado)
@@ -165,6 +171,13 @@ def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
         estado.setdefault("saidas", {})[etapa] = saida
     if etapa == "tts":
         estado["hash_artefatos_tts"] = _hashes_audio(pasta)
+        # Recibo sem wav no disco não vale nada (o fallback edge, por exemplo,
+        # apaga os wav do Gemini): não deixa lixo no sidecar.
+        estado["falas_parciais"] = {
+            nome: recibo
+            for nome, recibo in (estado.get("falas_parciais") or {}).items()
+            if os.path.isfile(os.path.join(pasta, nome))
+        }
     estado["ultimo_erro"] = None
     salvar(pasta, estado)
     return estado
@@ -228,6 +241,45 @@ def registrar_imagem(pasta: str, nome: str, origem: str,
     estado.setdefault("imagens_parciais", {})[nome] = {"origem": origem, "sha256": digest}
     if custo is not None:
         estado["custo_runware"] = copy.deepcopy(custo)
+    salvar(pasta, estado)
+
+
+def recibo_fala(pasta: str, nome: str) -> dict | None:
+    """Recibo da cena paga, só quando o wav no disco ainda é o que foi pago."""
+    recibo = carregar(pasta).get("falas_parciais", {}).get(nome)
+    if not isinstance(recibo, dict):
+        return None
+    path = os.path.join(pasta, nome)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    return recibo if digest == recibo.get("sha256") else None
+
+
+def fala_reaproveitavel(pasta: str, nome: str, insumo: str) -> dict | None:
+    """Recibo da cena quando o insumo atual (texto/voz/estilo/modelo) é o mesmo
+    que foi pago e o wav no disco bate com o sha256 gravado. Insumo diferente,
+    arquivo ausente ou alterado devolvem None e a cena é sintetizada de novo."""
+    recibo = recibo_fala(pasta, nome)
+    return recibo if recibo is not None and recibo.get("insumo") == insumo else None
+
+
+def registrar_fala(pasta: str, nome: str, insumo: str,
+                   pausas_cortadas_s: float = 0.0) -> None:
+    """Grava o recibo da cena paga logo depois do wav final no disco.
+
+    `insumo` é a impressão do que entra na chamada paga (texto, voz, estilo,
+    modelo) e `sha256` é do wav que ficou; os cortes de silêncio acontecem
+    antes, então a mídia reaproveitada é exatamente a que se pagou."""
+    with open(os.path.join(pasta, nome), "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    estado = carregar(pasta)
+    estado.setdefault("falas_parciais", {})[nome] = {
+        "insumo": insumo,
+        "sha256": digest,
+        "pausas_cortadas_s": round(float(pausas_cortadas_s), 3),
+    }
     salvar(pasta, estado)
 
 
@@ -438,6 +490,16 @@ def _orfao_tem_midia_exclusiva(pasta: str, vencedor: str, estado_vencedor: dict)
             return True
         for nome in parciais:
             if origem_imagem(pasta, nome) is not None and origem_imagem(vencedor, nome) is None:
+                return True
+        falas = estado_orfao.get("falas_parciais") or {}
+        if not isinstance(falas, dict):
+            return True
+        for nome in falas:
+            recibo = recibo_fala(pasta, nome)
+            if recibo is None:
+                continue
+            do_vencedor = recibo_fala(vencedor, nome)
+            if do_vencedor is None or do_vencedor.get("sha256") != recibo.get("sha256"):
                 return True
         return False
     except (OSError, ValueError, RuntimeError, TypeError, KeyError):

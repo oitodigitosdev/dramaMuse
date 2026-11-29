@@ -1,8 +1,10 @@
 """Recuperação por etapa pelo pipeline público, sem rede."""
 import copy
+import glob
 import json
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -1385,3 +1387,173 @@ def test_promocao_em_rodar_tema_limpa_orfaos_preservados_e_relatorios_sem_tocar_
         os.close(pronto_r)
         _, status = os.waitpid(pid, 0)
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
+# --- TTS pago cena a cena: recibo por fala na retomada ----------------------
+FALAS_TTS = ["um dois", "tres quatro", "cinco seis", "sete oito"]
+
+
+def _tts_en_pago(monkeypatch, chamadas, queda):
+    """Pergunta ao provedor só o que falta; `queda["apos"]` derruba a rodada."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+
+    def sintetizar(texto, destino, estilo=None, voz=None):
+        if queda["apos"] is not None and len(chamadas) >= queda["apos"]:
+            raise SystemExit(137)  # SIGKILL/OOM entre a cena paga e a proxima
+        chamadas.append(texto)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "sine=f=220:d=1.2", destino], check=True)
+
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+
+
+def _falas_no_disco(pasta):
+    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(pasta, "fala-*.wav")))
+
+
+def test_queda_no_meio_do_tts_retoma_so_as_cenas_pagas_que_faltam(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    queda = {"apos": 2}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    assert chamadas == FALAS_TTS[:2]
+    assert _falas_no_disco(pasta) == ["fala-01.wav", "fala-02.wav"]
+    estado = recuperacao.carregar(pasta)
+    assert sorted(estado["falas_parciais"]) == ["fala-01.wav", "fala-02.wav"]
+    for recibo in estado["falas_parciais"].values():
+        assert recibo["insumo"] and recibo["sha256"] and "pausas_cortadas_s" in recibo
+
+    queda["apos"] = None
+    _, _, _, durs, info = tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    assert chamadas == FALAS_TTS, f"repagou cena ja paga: {chamadas}"
+    assert len(durs) == len(FALAS_TTS)
+    assert info["provedor_tts"] == "gemini"
+    assert _falas_no_disco(pasta) == [f"fala-{i:02d}.wav" for i in range(1, 5)]
+    assert os.path.isfile(os.path.join(pasta, "narracao.mp3"))
+
+
+def test_texto_novo_na_cena_2_refaz_so_a_cena_2(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    assert chamadas == FALAS_TTS
+
+    chamadas.clear()
+    mudadas = list(FALAS_TTS)
+    mudadas[1] = "tres quatro cinco"
+    tts.sintetizar_cenas(mudadas, pasta, dry_run=False)
+
+    assert chamadas == [mudadas[1]], "insumo diferente nao pode reaproveitar midia"
+    recebido = recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]
+    atual = recuperacao.impressao({
+        "politica": "tts-gemini-cena-v1", "texto": mudadas[1], "estilo": None,
+        "voz": tts.tts_gemini.voz_ativa(), "modelo": tts.tts_gemini.modelo_ativo(),
+        "primeira": False})
+    assert recebido["insumo"] == atual
+
+
+def test_wav_alterado_no_disco_e_refeito(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    chamadas.clear()
+    with open(os.path.join(pasta, "fala-02.wav"), "wb") as f:
+        f.write(b"wav corrompido")
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    assert chamadas == [FALAS_TTS[1]]
+    assert recuperacao.fala_reaproveitavel(
+        pasta, "fala-02.wav",
+        recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]["insumo"]) is not None
+
+
+def test_tts_com_tudo_pronto_nao_chama_o_provedor(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    chamadas.clear()
+
+    _, _, _, durs, _ = tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    assert chamadas == []
+    assert len(durs) == len(FALAS_TTS)
+
+
+def test_staging_orfao_adotado_reaproveita_as_falas_pagas(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    queda = {"apos": 2}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    out = tmp_path / "out"
+    orfao = out / ".ep.staging-queda"
+    novo = out / ".ep.staging-novo"
+    os.makedirs(orfao)
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(orfao), dry_run=False)
+    assert chamadas == FALAS_TTS[:2]
+
+    queda["apos"] = None
+    assert recuperacao.adotar_orfao(str(out), "ep", str(novo)) is not None
+    assert not orfao.exists()
+
+    tts.sintetizar_cenas(FALAS_TTS, str(novo), dry_run=False)
+
+    assert chamadas == FALAS_TTS, f"adocao perdeu fala paga: {chamadas}"
+    assert os.path.isfile(novo / "narracao.mp3")
+
+
+def test_narrar_nao_apaga_o_wav_pago_na_retomada(tmp_path, monkeypatch):
+    from dramamuse.contrato import EN_FOLCLORE
+
+    chamadas: list[str] = []
+    queda = {"apos": 2}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+
+    with pytest.raises(SystemExit):
+        pipeline.narrar(FALAS_TTS, pasta, ct=EN_FOLCLORE)
+
+    queda["apos"] = None
+    narracao = pipeline.narrar(FALAS_TTS, pasta, ct=EN_FOLCLORE)
+
+    assert chamadas == FALAS_TTS, f"narrar apagou/repagou fala paga: {chamadas}"
+    assert narracao["provedor_tts"] == "gemini"
+    assert len(narracao["durs"]) == len(FALAS_TTS)
+
+
+def test_roteiro_novo_invalida_tts_sem_apagar_fala_paga(tmp_path):
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    with open(os.path.join(pasta, "fala-01.wav"), "wb") as f:
+        f.write(b"RIFF-paga")
+    with open(os.path.join(pasta, "narracao.mp3"), "wb") as f:
+        f.write(b"RIFF-paga")
+    insumo = recuperacao.impressao(["um dois", "voz-v1"])
+    recuperacao.registrar_fala(pasta, "fala-01.wav", insumo)
+    recuperacao.atualizar_insumos(pasta, ["fala-v1"], {"tts": ["voz-v1"]})
+
+    recuperacao.atualizar_insumos(pasta, ["fala-v2"], {"tts": ["voz-v2"]})
+
+    estado = recuperacao.carregar(pasta)
+    assert "tts" not in estado["concluidas"]
+    assert not os.path.isfile(os.path.join(pasta, "narracao.mp3"))
+    assert os.path.isfile(os.path.join(pasta, "fala-01.wav"))
+    # insumo novo: a fala antiga fica no disco, mas não é reaproveitada
+    assert recuperacao.fala_reaproveitavel(pasta, "fala-01.wav", insumo) is not None
+    novo = recuperacao.impressao(["um dois", "voz-v2"])
+    assert recuperacao.fala_reaproveitavel(pasta, "fala-01.wav", novo) is None

@@ -30,6 +30,16 @@ def _ambiente(nome: str, padrao: str) -> str:
     return (os.getenv(nome) or padrao).strip()
 
 
+def modelo_ativo() -> str:
+    """Modelo TTS da chamada (o mesmo que o recibo por cena registra)."""
+    return _ambiente("GEMINI_TTS_MODELO", MODELO_PADRAO)
+
+
+def voz_ativa() -> str:
+    """Voz padrao do servico quando a cena nao escolhe `voz_personagem`."""
+    return _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)
+
+
 def chave() -> str:
     from .utils import sem_bearer
 
@@ -54,11 +64,11 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None,
     if estilo:
         conteudo["annotations"] = [{"type": "speech_metadata", "style": estilo}]
     corpo = {
-        "model": _ambiente("GEMINI_TTS_MODELO", MODELO_PADRAO),
+        "model": modelo_ativo(),
         "input": [{"type": "user_input", "content": [conteudo]}],
         "response_format": {"type": "audio"},
         "generation_config": {"speech_config": [
-            {"voice": voz or _ambiente("GEMINI_TTS_VOZ", VOZ_PADRAO)}]},
+            {"voice": voz or voz_ativa()}]},
     }
     r = executar_http(requests.post,
         f"{_ambiente('GEMINI_TTS_BASE', BASE_PADRAO).rstrip('/')}/v1beta/interactions",

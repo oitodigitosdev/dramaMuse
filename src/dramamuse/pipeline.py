@@ -363,9 +363,10 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
             f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
             for fala, item in zip(falas, estilos, strict=True)
         ]
-    for padrao in ("fala-*.mp3", "fala-*.wav"):
-        for velho in glob.glob(os.path.join(pasta, padrao)):
-            os.remove(velho)
+    # O TTS EN guarda recibo por cena e reaproveita o wav pago; aqui só sai o
+    # mp3 do edge de uma rodada anterior (quem re-sintetiza no edge apaga o resto).
+    for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
+        os.remove(velho)
     ritmo = tts.RITMO_PCT
 
     def _sintetizar(ritmo: int):

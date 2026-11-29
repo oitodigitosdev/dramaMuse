@@ -111,6 +111,9 @@ def test_sintetizar_gemini_sem_vozes_mantem_chamada_antiga(monkeypatch, tmp_path
 
     def sintetizar(*args, **kwargs):
         chamadas.append((args, kwargs))
+        # o adaptador real grava o wav da cena; o recibo por cena exige o arquivo
+        with open(args[1], "wb") as f:
+            f.write(b"RIFF")
 
     monkeypatch.setattr(tts_gemini, "sintetizar", sintetizar)
     monkeypatch.setattr(tts, "duracao_audio", lambda c: 1.0)
@@ -133,6 +136,9 @@ def test_sintetizar_gemini_com_vozes_mapeia_personagem_e_faz_fallback(monkeypatc
 
     def sintetizar(*args, **kwargs):
         chamadas.append((args, kwargs))
+        # o adaptador real grava o wav da cena; o recibo por cena exige o arquivo
+        with open(args[1], "wb") as f:
+            f.write(b"RIFF")
 
     monkeypatch.setattr(tts_gemini, "sintetizar", sintetizar)
     monkeypatch.setattr(tts, "duracao_audio", lambda c: 1.0)

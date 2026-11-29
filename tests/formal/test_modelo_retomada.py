@@ -344,11 +344,27 @@ class Modelo:
         self._escrever(nome, f"imagens:{self._hash('imagens')}:{nome}")
         rec.registrar_imagem(self.staging, nome, "falso")
 
+    def _insumo_fala(self, indice: int) -> str:
+        """Insumo da cena como `tts._insumo_fala`: texto e voz que vão na chamada."""
+        return rec.impressao([self.roteiro[indice - 1], self.voz])
+
+    def _gerar_fala(self, indice: int) -> None:
+        """Cena paga: recibo gravado na hora, como `tts._sintetizar_gemini`."""
+        assert self.staging is not None
+        nome = f"fala-{indice:02d}.mp3"
+        insumo = self._insumo_fala(indice)
+        if rec.fala_reaproveitavel(self.staging, nome, insumo) is not None:
+            return
+        self._gastar("tts", nome)
+        self._escrever(nome, f"tts:{insumo}:{nome}")
+        rec.registrar_fala(self.staging, nome, insumo)
+
     def _gerar(self, etapa: str) -> dict:
         if etapa == "tts":
-            self._gastar("tts", "narracao.mp3")
-            for nome in ("narracao.mp3", "fala-01.mp3"):
-                self._escrever(nome, f"tts:{self._hash('tts')}:{nome}")
+            for indice in range(1, len(self.roteiro) + 1):
+                self._gerar_fala(indice)
+            self._escrever(
+                "narracao.mp3", f"tts:{self._hash('tts')}:narracao.mp3")
             return {"audio": "narracao.mp3", "durs": [2.0]}
         if etapa == "imagens":
             for nome in IMAGENS_ESPERADAS:
@@ -644,8 +660,8 @@ class Modelo:
         rec.atualizar_insumos(self.staging, self.roteiro, self.insumos())
 
     def evento_alterar_audio(self) -> None:
+        # narracao.mp3 é derivada; as falas pagas continuam com recibo válido.
         self._escrever("narracao.mp3", "audio trocado no disco")
-        self.pagos_validos.discard(("tts", self._hash("tts"), "narracao.mp3"))
 
     def evento_png_alterado(self) -> None:
         nome = self._imagens_no_disco()[0]
@@ -778,16 +794,27 @@ class Modelo:
                 "R6",
                 f"concluidas={estado['concluidas']} != {esperadas} (esperado remover "
                 f"{sorted(removidos)})", self)
+        preservadas: set[str] = set()
         for nome, digest in antes_arquivos.items():
             destino = os.path.join(self.staging, nome)
             dono = _etapa_do_arquivo(nome)
             if dono in removidos:
-                if os.path.exists(destino):
-                    raise Violacao("R6", f"{nome} de {dono} invalida deveria sumir", self)
+                if not os.path.exists(destino):
+                    continue
+                # TTS pago cena a cena: o wav fica no disco com recibo e só é
+                # reaproveitado se o insumo da cena bater (tts._insumo_fala);
+                # a concatenação derivada é que sempre sai.
+                if (dono == "tts" and fnmatch.fnmatchcase(nome, "fala-*")
+                        and rec.recibo_fala(self.staging, nome) is not None
+                        and _sha(destino) == digest):
+                    preservadas.add(nome)
+                    continue
+                raise Violacao("R6", f"{nome} de {dono} invalida deveria sumir", self)
             elif not os.path.isfile(destino) or _sha(destino) != digest:
                 raise Violacao("R6", f"{nome} preservado mudou ao invalidar", self)
         restantes = {nome for nome in os.listdir(self.staging) if nome != rec.ARQUIVO}
-        esperados = {nome for nome in antes_arquivos if _etapa_do_arquivo(nome) not in removidos}
+        esperados = ({nome for nome in antes_arquivos
+                      if _etapa_do_arquivo(nome) not in removidos} | preservadas)
         if restantes != esperados:
             raise Violacao(
                 "R6", f"arquivos inesperados após invalidar: {sorted(restantes - esperados)}"
@@ -899,17 +926,18 @@ def _capturar(raiz: str, eventos: list[str]) -> Violacao:
 def test_mutacao_131_sem_hash_no_sidecar_repaga_tts(tmp_path, monkeypatch):
     # `d9cbc4d` já entrou no git com a guarda da revisão do PR #131
     # (`anterior is not None`, ver mensagem/docstring de `atualizar_insumos`).
-    # Sem essa guarda, um sidecar sem `hash_roteiro` invalida tts/imagens e
-    # esta sequência prova que TTS (`narracao.mp3`) é pago duas vezes.
+    # Sem essa guarda, um sidecar sem `hash_roteiro` invalida tts/imagens; a
+    # fala paga sobrevive pelo recibo por cena, mas o PNG pago é apagado e
+    # esta sequência prova que a imagem é paga duas vezes.
     monkeypatch.setattr(rec, "atualizar_insumos", _mutante(
         rec, "atualizar_insumos",
         [("    if anterior is not None and anterior != hash_roteiro:",
           "    if anterior != hash_roteiro:")]))
     violacao = _capturar(
         str(tmp_path / "m"),
-        ["avancar", "avancar", "sidecar_sem_hash", "avancar"])
+        ["avancar", "avancar", "sidecar_sem_hash", "avancar", "avancar"])
     assert violacao.invariante == "R1"
-    assert "tts: narracao.mp3 pago 2x" in violacao.detalhe
+    assert "imagens: imagem-01.png pago 2x" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
@@ -917,7 +945,7 @@ def test_mutacao_adotar_orfao_sem_adotar_repaga_apos_queda(tmp_path, monkeypatch
     monkeypatch.setattr(rec, "adotar_orfao", lambda *a, **k: None)
     violacao = _capturar(str(tmp_path / "m"), ["queda"])
     assert violacao.invariante == "R5"
-    assert "narracao.mp3" in violacao.detalhe
+    assert "fala-01.mp3" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
@@ -933,7 +961,7 @@ def test_mutacao_rodar_tema_sem_adotar_orfao(tmp_path, monkeypatch):
           "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n", "")]))
     violacao = _capturar(str(tmp_path / "m"), ["queda"])
     assert violacao.invariante == "R5"
-    assert "narracao.mp3" in violacao.detalhe
+    assert "fala-01.mp3" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
@@ -978,7 +1006,7 @@ def test_mutacao_escolher_orfao_so_compara_candidatos_0(tmp_path, monkeypatch):
         str(tmp_path / "m"),
         ["avancar", "avancar", "dois_orfaos_insumos_diferentes"])
     assert violacao.invariante == "R5"
-    assert "narracao.mp3" in violacao.detalhe
+    assert "fala-01.mp3" in violacao.detalhe
     print("\n" + violacao.contraexemplo)
 
 
