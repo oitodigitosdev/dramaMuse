@@ -70,5 +70,24 @@ class ProductionVenv(unittest.TestCase):
                     self.assertEqual(link.readlink(), external)
 
 
+class InheritedPythonPath(unittest.TestCase):
+    def test_doctor_ignores_pythonpath_pointing_at_another_interpreter(self):
+        helper = Path(__file__).with_name("control-dramamuse")
+        with tempfile.TemporaryDirectory(prefix="dramamuse-control-path-") as temp:
+            poison = Path(temp)
+            # Um PIL de outro interpretador na frente do venv quebra o import
+            # do app; o harness nao pode herdar esse PYTHONPATH.
+            (poison / "PIL.py").write_text(
+                "raise ImportError('poisoned PYTHONPATH')\n", encoding="utf-8")
+            env = {**os.environ, "PYTHONPATH": str(poison)}
+            result = subprocess.run(
+                [sys.executable, str(helper), "doctor"],
+                capture_output=True, text=True, env=env, check=False,
+            )
+            report = json.loads(result.stdout)
+            self.assertTrue(report["importable"], report.get("error"))
+            self.assertNotIn("poisoned PYTHONPATH", result.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

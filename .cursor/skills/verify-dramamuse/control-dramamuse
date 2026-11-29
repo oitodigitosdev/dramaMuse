@@ -725,6 +725,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
+        # Um PYTHONPATH herdado pode por outro PIL/dramamuse na frente do venv
+        # e fazer o doctor/launch falharem por um pacote que nao e deste checkout.
+        os.environ.pop("PYTHONPATH", None)
         # Containment before following interpreter links or installing.
         refuse_venv_outside_checkout()
         refuse_prod(ROOT / ".venv" / "bin" / "python")
