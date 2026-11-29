@@ -132,7 +132,7 @@ def _criar_referencia(raiz: Path, ref_id: str, views: int = 500,
 
 def _instalar_dubles_pipeline(monkeypatch, tmp_path: Path, *, tts_log=None, img_log=None,
                               jev_log=None, jev_nota=9.0, llm_roteiros=None,
-                              falhar_imagem=None):
+                              falhar_imagem=None, falhar_tts=None):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("RUNWARE_API_KEY", "fake-runware")
     monkeypatch.setenv("TYPESAFE_API_KEY", "fake-jev")
@@ -172,6 +172,8 @@ def _instalar_dubles_pipeline(monkeypatch, tmp_path: Path, *, tts_log=None, img_
     def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=0, estilos=None, vozes=None):
         if tts_log is not None:
             tts_log.append(list(falas))
+        if falhar_tts and falhar_tts(falas):
+            raise RuntimeError("tts indisponivel")
         audio = os.path.join(pasta, "narracao.mp3")
         with open(audio, "wb") as f:
             f.write(f"audio:{'|'.join(falas)}".encode("utf-8"))
@@ -420,6 +422,74 @@ def test_regeracao_apos_reverificar_falhar_preserva_staging_orfao_em_queda(tmp_p
     res2 = pipeline.rodar_tema("ep-queda-regen", str(out))
     assert len(tts_log) == 2
     assert json.loads((Path(res2["pasta"]) / "roteiro.json").read_text(encoding="utf-8"))["titulo"] == "Roteiro 2"
+
+
+def test_regeracao_apos_reverificar_esgotada_em_tts_preserva_staging_sem_repetir_gasto(tmp_path, monkeypatch):
+    tts_log: list = []
+    jev_log: list = []
+    falhar_tts = {"ativo": False}
+    _instalar_dubles_pipeline(
+        monkeypatch, tmp_path,
+        tts_log=tts_log, jev_log=jev_log,
+        llm_roteiros=[
+            _roteiro_inventado(titulo="Roteiro 1", fala="A dark iron door shook first."),
+            _roteiro_inventado(titulo="Roteiro 2", fala="A dark iron door shook second."),
+            _roteiro_inventado(titulo="Roteiro 3", fala="A dark iron door shook third."),
+        ],
+        falhar_tts=lambda _falas: falhar_tts["ativo"],
+    )
+    out = tmp_path / "out"
+    # Rodada 1: promove short.mp4 que depois reprova no --verificar.
+    res1 = pipeline.rodar_tema("ep-esgotada", str(out), teto_usd=1.0)
+    pasta = Path(res1["pasta"])
+    (pasta / "verificacao.json").write_text(
+        json.dumps({"schema": 2, "state": "rejected", "ok": False}), encoding="utf-8"
+    )
+    assert turno.decidir(pasta).acao is turno.Acao.REVERIFICAR
+    assert len(jev_log) == 1
+    assert len(tts_log) == 1
+
+    # Rodada 2: regeneracao esgota TTS (TETO["tts"] = 2 -> 3 chamadas TTS no total).
+    falhar_tts["ativo"] = True
+    with pytest.raises(recuperacao.Esgotada, match="recuperacao esgotada na etapa tts") as exc2:
+        pipeline.rodar_tema("ep-esgotada", str(out), teto_usd=1.0)
+    assert len(jev_log) == 2
+    assert len(tts_log) == 3
+    stagings = list(out.glob(".ep-esgotada.staging-*"))
+    assert len(stagings) == 1
+    rec_path = stagings[0] / "recuperacao.json"
+    assert rec_path.is_file()
+    assert str(rec_path) in str(exc2.value)
+
+    # Rodada 3: para com mensagem de esgotada e NAO faz novas chamadas a Jev nem TTS.
+    falhar_tts["ativo"] = False
+    with pytest.raises(recuperacao.Esgotada, match="recuperacao esgotada na etapa tts"):
+        pipeline.rodar_tema("ep-esgotada", str(out), teto_usd=1.0)
+    assert len(jev_log) == 2
+    assert len(tts_log) == 3
+
+
+def test_regeracao_apos_reverificar_herda_custo_runware_no_teto(tmp_path, monkeypatch):
+    _instalar_dubles_pipeline(
+        monkeypatch, tmp_path,
+        llm_roteiros=[
+            _roteiro_inventado(titulo="Roteiro 1", fala="A dark iron door shook first."),
+            _roteiro_inventado(titulo="Roteiro 2", fala="A dark iron door shook second."),
+        ],
+    )
+    out = tmp_path / "out"
+    res1 = pipeline.rodar_tema("ep-teto-regen", str(out), teto_usd=0.50)
+    pasta = Path(res1["pasta"])
+    (pasta / "verificacao.json").write_text(
+        json.dumps({"schema": 2, "state": "rejected", "ok": False}), encoding="utf-8"
+    )
+    manifesto1 = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto1["custo_runware"]["real_usd"] == pytest.approx(0.16)
+
+    res2 = pipeline.rodar_tema("ep-teto-regen", str(out), teto_usd=0.50)
+    manifesto2 = json.loads((Path(res2["pasta"]) / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto2["custo_runware"]["real_usd"] == pytest.approx(0.32)
+    assert manifesto2["custo_runware"]["teto_usd"] == pytest.approx(0.50)
 
 
 # --- Bug 3: verificar ordena imagens numericamente acima de 99 --------------

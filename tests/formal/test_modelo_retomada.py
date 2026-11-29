@@ -1206,9 +1206,7 @@ def test_r4_falha_antes_das_etapas_pagas_nao_deixa_sidecar(
 def _rodar_tema_antes_do_30584d2(monkeypatch) -> None:
     """Reencena a forma anterior: `except` grava o sidecar sem a condição."""
     fonte = textwrap.dedent(inspect.getsource(pipeline.rodar_tema.__wrapped__))
-    antigo = (
-        "        if custo_restaurado and (os.path.isfile(rec.caminho(staging))\n"
-        "                                 or custos[\"real_usd\"] or custos[\"estimado_usd\"]):\n")
+    antigo = "        if custo_restaurado and (os.path.isfile(rec.caminho(staging)) or houve_custo):\n"
     novo = "        if custo_restaurado:\n"
     assert fonte.count(antigo) == 1, "forma do 30584d2 mudou; sincronize a mutação"
     namespace = dict(pipeline.__dict__)
