@@ -523,7 +523,6 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
                 pipeline.vozes_personagem(roteiro, ct), None, ct.nome, False,
                 __import__('dataclasses').asdict(ct.regras),
                 {"modelo": "gemini-3.8-flash-tts", "voz": "Kore",
-                 "base": tts.tts_gemini.base_ativa(),
                  "vozes_personagem": pipeline.tts.VOZES_PERSONAGEM, "ritmo": pipeline.tts.RITMO_PCT}],
         "imagens": [[c["imagens"] for c in cenas], ct.nome, False, ct.regras.versao],
         "legendas": [[], []],
@@ -1633,9 +1632,11 @@ def test_orfao_apagado_herda_a_fala_paga_da_cena_que_nao_mudou(tmp_path, monkeyp
     assert pipeline._carregar_checkpoint_staging(
         str(out), "ep", str(destino), str(staging), pronto=False) is not None
     assert not orfao.exists()
-    assert (staging / "fala-01.wav").read_bytes() == paga, (
-        "a limpeza do órfão levou a fala paga da cena que não mudou")
-    assert recuperacao.recibo_fala(str(staging), "fala-01.wav") is not None
+    candidatas = recuperacao.carregar(str(staging))["falas_candidatas"]
+    assert candidatas, "a limpeza do órfão levou a fala paga da cena que não mudou"
+    assert any(
+        (staging / recuperacao.CANDIDATAS / f"{insumo}.wav").read_bytes() == paga
+        for insumo in candidatas), "a fala paga da cena 1 não está nas candidatas"
 
     mudadas = list(FALAS_TTS)
     mudadas[1] = "tres quatro mudou"
@@ -1743,3 +1744,195 @@ def test_edge_que_falha_preserva_o_wav_pago_do_gemini(tmp_path, monkeypatch):
     tts.sintetizar_cenas(falas, pasta, dry_run=False)
 
     assert pagas == [falas[1]], f"repagou a cena 1 que o Gemini já tinha pago: {pagas}"
+
+
+def test_orfao_com_a_versao_atual_da_cena_nao_e_descartado_na_limpeza(tmp_path, monkeypatch):
+    """Dois órfãos com versões diferentes da mesma cena: a limpeza não pode
+    descartar a versão que casa com o insumo atual só porque o vencedor tem
+    outra versão com o mesmo nome de arquivo."""
+    out = tmp_path / "out"
+    atual = out / ".ep.staging-atual"
+    vencedor = out / ".ep.staging-vencedor"
+    os.makedirs(atual)
+    os.makedirs(vencedor)
+
+    chamadas: list[str] = []
+    queda = {"apos": 1}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    # A versão atual da cena 1 (sem estilo) só existe em `atual`.
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(atual), dry_run=False)
+    assert chamadas == FALAS_TTS[:1]
+
+    chamadas.clear()
+    queda["apos"] = 2
+    # O vencedor paga duas cenas, mas a cena 1 com outro estilo (outro insumo).
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(vencedor), dry_run=False,
+                             estilos=["urgente"] + [None] * 3)
+    assert chamadas == FALAS_TTS[:2]
+
+    for pasta in (atual, vencedor):
+        recuperacao.atualizar_insumos(
+            str(pasta), FALAS_TTS, _insumos_da_serie(FALAS_TTS))
+    os.utime(recuperacao.caminho(str(atual)), (100.0, 100.0))
+    os.utime(recuperacao.caminho(str(vencedor)), (200.0, 200.0))
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(vencedor)
+
+    staging = out / ".ep.staging-novo"
+    staging.mkdir()
+    queda["apos"] = None
+    assert pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(out / "ep"), str(staging), pronto=False) is not None
+    assert not atual.exists() and not vencedor.exists()
+
+    chamadas.clear()
+    tts.sintetizar_cenas(FALAS_TTS, str(staging), dry_run=False)
+
+    assert chamadas == FALAS_TTS[2:], (
+        f"a limpeza descartou a versão correta da cena 1: {chamadas}")
+
+
+def test_orfao_vencedor_nao_deixa_de_fora_a_cena_paga_do_destino(tmp_path, monkeypatch):
+    """Órfão vence o seletor e é adotado: a cena paga que só existe no destino
+    canônico entra como candidata e não é paga de novo."""
+    out = tmp_path / "out"
+    destino = out / "ep"
+    orfao = out / ".ep.staging-orfao"
+    os.makedirs(destino)
+    os.makedirs(orfao)
+
+    chamadas: list[str] = []
+    queda = {"apos": 2}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    # O destino já pagou as cenas 1 e 2.
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(destino), dry_run=False)
+    assert chamadas == FALAS_TTS[:2]
+
+    chamadas.clear()
+    queda["apos"] = 1
+    # O órfão pagou só a cena 1, mas avançou em imagens e vence o seletor.
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(orfao), dry_run=False)
+    assert chamadas == FALAS_TTS[:1]
+    for i in (1, 2):
+        _png("", str(orfao / f"cena-{i:02d}.png"))
+        recuperacao.registrar_imagem(str(orfao), f"cena-{i:02d}.png", "runware")
+
+    for pasta in (destino, orfao):
+        recuperacao.atualizar_insumos(
+            str(pasta), FALAS_TTS, _insumos_da_serie(FALAS_TTS))
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(orfao)
+
+    staging = out / ".ep.staging-novo"
+    staging.mkdir()
+    queda["apos"] = None
+    assert pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(destino), str(staging), pronto=False) is not None
+    assert not orfao.exists() and destino.is_dir()
+
+    chamadas.clear()
+    tts.sintetizar_cenas(FALAS_TTS, str(staging), dry_run=False)
+
+    assert chamadas == FALAS_TTS[2:], (
+        f"a cena paga que só existia no destino foi refeita: {chamadas}")
+
+
+def test_checkpoint_legado_sem_base_no_hash_da_etapa_continua_pulando_o_tts(
+        tmp_path, monkeypatch):
+    """O hash da etapa TTS volta a ser o de antes do recibo por cena quando a
+    base é a padrão: checkpoint legado com narração íntegra não paga o TTS de
+    novo. Base nova continua entrando no hash da etapa."""
+    monkeypatch.delenv("GEMINI_TTS_BASE", raising=False)
+    from dramamuse.contrato import EN_FOLCLORE as ct
+
+    roteiro = {"cenas": [{"fala": "um dois", "prompt_imagem": "a"},
+                         {"fala": "tres quatro", "prompt_imagem": "b"}]}
+    falas, insumos = pipeline._insumos_roteiro(
+        roteiro, None, ct=ct, voz=None, dry_run=False)
+    assert "base" not in insumos["tts"][-1], (
+        "a base padrão não pode entrar no hash da etapa e invalidar o TTS legado")
+    legado = copy.deepcopy(insumos)
+    # Forma do checkpoint gravado por origin/staging (sem base no config_voz).
+    legado["tts"][-1] = {
+        "modelo": os.getenv("GEMINI_TTS_MODELO", tts.tts_gemini.MODELO_PADRAO),
+        "voz": os.getenv("GEMINI_TTS_VOZ", tts.tts_gemini.VOZ_PADRAO),
+        "vozes_personagem": tts.VOZES_PERSONAGEM,
+        "ritmo": tts.RITMO_PCT,
+    }
+
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    recuperacao.atualizar_insumos(pasta, falas, legado)
+    for i in range(1, len(falas) + 1):
+        _wav_falso(os.path.join(pasta, f"fala-{i:02d}.wav"))
+    with open(os.path.join(pasta, "narracao.mp3"), "wb") as f:
+        f.write(b"RIFF")
+    recuperacao.marcar_ok(pasta, "tts", {"audio": "narracao.mp3",
+                                         "durs": [1.2] * len(falas)})
+    assert recuperacao.pode_pular(pasta, "tts")
+
+    recuperacao.atualizar_insumos(pasta, falas, insumos)  # a rodada de hoje
+
+    assert "tts" in recuperacao.carregar(pasta)["concluidas"]
+    assert os.path.isfile(os.path.join(pasta, "narracao.mp3"))
+
+    def produzir():
+        raise AssertionError("o TTS legado íntegro foi sintetizado de novo")
+
+    saida = recuperacao.executar(pasta, "tts", produzir)
+    assert saida["durs"] == [1.2] * len(falas)
+
+    monkeypatch.setenv("GEMINI_TTS_BASE", "https://outro.exemplo.test")
+    _, outro = pipeline._insumos_roteiro(roteiro, None, ct=ct, voz=None, dry_run=False)
+    assert outro["tts"][-1]["base"] == "https://outro.exemplo.test"
+
+
+def test_instalar_edge_que_falha_no_meio_nao_perde_o_wav_pago(tmp_path, monkeypatch):
+    """Falha na segunda transferência das falas pagas: a cena 1 já está na área
+    de candidatas e a rodada seguinte a reaproveita sem chamar o Gemini."""
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    falas = FALAS_TTS[:2]
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    for i, fala in enumerate(falas, 1):
+        _wav_falso(os.path.join(pasta, f"fala-{i:02d}.wav"))
+        recuperacao.registrar_fala(
+            pasta, f"fala-{i:02d}.wav", tts._insumo_fala(fala, None, None, i == 1))
+
+    temporaria = os.path.join(pasta, ".edge-tts-teste")
+    os.makedirs(temporaria)
+    for i in range(1, 3):
+        with open(os.path.join(temporaria, f"fala-{i:02d}.mp3"), "wb") as f:
+            f.write(b"MP3")
+
+    real_replace = os.replace
+    movidas = {"n": 0}
+
+    def replace_que_falha(src, dst, *a, **k):
+        if recuperacao.CANDIDATAS in str(dst):
+            movidas["n"] += 1
+            if movidas["n"] == 2:
+                raise OSError("disco cheio")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(tts.os, "replace", replace_que_falha)
+    with pytest.raises(OSError):
+        tts._instalar_edge(temporaria, pasta)
+    assert movidas["n"] == 2
+    monkeypatch.setattr(tts.os, "replace", real_replace)
+
+    pagas: list[str] = []
+
+    def sintetizar(texto, destino, estilo=None, voz=None):
+        pagas.append(texto)
+        _wav_falso(destino)
+
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+    tts.sintetizar_cenas(falas, pasta, dry_run=False)
+
+    assert pagas == [], f"repagou cena que já estava paga: {pagas}"
+    assert os.path.isfile(os.path.join(pasta, "fala-01.wav"))

@@ -836,6 +836,32 @@ def _etapa_tts(pasta: str, roteiro: dict, estilos: list | None, *,
     return _saida_tts(n), roteiro, estilos
 
 
+def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None,
+                     dry_run: bool) -> tuple[list[str], dict]:
+    """Insumos das etapas pagas (hash que invalida a etapa quando muda).
+
+    A base do endpoint TTS só entra no hash da etapa quando difere da padrão:
+    com a base padrão o hash volta a ser o mesmo de antes do recibo por cena, e
+    um checkpoint legado com TTS íntegro continua pulando a síntese. A base
+    continua no insumo POR CENA (`tts._insumo_fala`), que é novo e não tem
+    legado para preservar."""
+    falas = [c["fala"] for c in roteiro["cenas"]]
+    imagens = [c.get("imagens") if ct.tomadas else
+               (c.get("prompt_imagem"), c.get("personagens"))
+               for c in roteiro["cenas"]]
+    from dataclasses import asdict
+    from . import tts_gemini
+    config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
+                  "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+                  "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
+    base = tts_gemini.base_ativa()
+    if base != tts_gemini.BASE_PADRAO:
+        config_voz["base"] = base
+    return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
+                           ct.nome, dry_run, asdict(ct.regras), config_voz],
+                   "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
+
+
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
@@ -1039,22 +1065,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     _escolher_trilha(roteiro)
 
-    def _insumos_roteiro(roteiro, estilos):
-        falas = [c["fala"] for c in roteiro["cenas"]]
-        imagens = [c.get("imagens") if ct.tomadas else
-                   (c.get("prompt_imagem"), c.get("personagens"))
-                   for c in roteiro["cenas"]]
-        from dataclasses import asdict
-        from . import tts_gemini
-        config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
-                      "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
-                      "base": tts_gemini.base_ativa(),
-                      "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
-        return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
-                               ct.nome, dry_run, asdict(ct.regras), config_voz],
-                       "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
-
-    falas, insumos = _insumos_roteiro(roteiro, estilos)
+    falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
     rec.atualizar_insumos(pasta, falas, insumos)
     imagens_compativeis = bool(hash_imagens_anterior and hash_imagens_anterior ==

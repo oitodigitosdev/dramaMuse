@@ -702,11 +702,15 @@ def _instalar_edge(temporaria: str, pasta: str) -> None:
 
     O fallback não pode apagar o wav pago do Gemini antes de o edge terminar: se
     o edge falhar, a tentativa seguinte ainda reaproveita o que já foi pago.
-    Aqui a síntese inteira já está em `temporaria`: os arquivos novos entram
-    primeiro, os artefatos velhos (inclusive os wav do Gemini) saem depois e os
-    recibos de fala são esquecidos por último."""
+    Aqui a síntese inteira já está em `temporaria`: as falas pagas do Gemini
+    primeiro viram candidatas por insumo (`os.replace`, uma a uma, com o recibo
+    já gravado); depois os mp3 novos entram; os artefatos velhos e os recibos
+    saem por último. Uma instalação interrompida não leva junto o que foi pago:
+    `fala_reaproveitavel` devolve a candidata quando o Gemini tentar de novo.
+    """
     novos = {os.path.basename(p)
              for p in glob.glob(os.path.join(temporaria, "fala-*.mp3"))}
+    recuperacao.guardar_candidatas(pasta, pasta, mover=True)
     for nome in sorted(novos):
         os.replace(os.path.join(temporaria, nome), os.path.join(pasta, nome))
     for padrao in ("fala-*.mp3", "fala-*.wav"):
