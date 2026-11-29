@@ -802,7 +802,9 @@ def _pessoa_plausivel(nome: str, texto: str) -> bool:
         return False
     if any(token in TRATAMENTOS for token in tokens):
         return False
-    if tokens[0] in ARTIGOS_ENTIDADE:
+    if tokens[0] in _PALAVRAS_COMUNS_VARIANTE and tokens[0] not in _NOMES_COMUNS_PERMITIDOS:
+        return False
+    if len(tokens) > 1 and tokens[-1] in PALAVRAS_QUE_NAO_FECHAM:
         return False
     if entidade(nome) is not None:
         return False
@@ -1136,6 +1138,7 @@ _PALAVRAS_COMUNS_VARIANTE = (
     PALAVRAS_DE_PODA | PALAVRAS_FUNCIONAIS | _INICIOS_DE_OBJETO
     | _LIMITES_DE_PAR | ARTIGOS_ENTIDADE
 )
+_NOMES_COMUNS_PERMITIDOS = frozenset(("will", "may"))
 
 
 def _sequencias_de_palavras(texto: str, palavras: int) -> list[str]:
@@ -2581,18 +2584,23 @@ def _forma_termo_troca(valor: str, *, exigir_maiuscula: bool,
         if len(palavras) > 1:
             if tokens[-1] in PALAVRAS_QUE_NAO_FECHAM:
                 return False
+            if (tokens[0] in _PALAVRAS_COMUNS_VARIANTE
+                    and tokens[0] not in ARTIGOS_ENTIDADE
+                    and tokens[0] not in _NOMES_COMUNS_PERMITIDOS):
+                return False
             if all(token in _PALAVRAS_COMUNS_VARIANTE for token in tokens):
                 return False
     return True
 
 
 def _nome_unico_comum_permitido(valor: str) -> bool:
-    """Permite nome proprio capitalizado de 1 palavra (Will, May), mas bloqueia artigos/conjuncoes."""
-    tokens = _tokens_nome(valor)
+    """Permite nome proprio de 1 palavra que tambem e palavra comum (Will, May)."""
+    limpo = _normalizar_espacos(valor)
+    tokens = _tokens_nome(limpo)
     return (
-        len(valor.split()) == 1
+        len(limpo.split()) == 1
         and len(tokens) == 1
-        and tokens[0] not in (PALAVRAS_QUE_NAO_FECHAM | ARTIGOS_ENTIDADE)
+        and tokens[0] in _NOMES_COMUNS_PERMITIDOS
     )
 
 
@@ -2611,7 +2619,7 @@ def _troca_plausivel_direta(de: str, para: str,
         _pessoa_plausivel(de, texto_original)
         and _forma_termo_troca(
             de, exigir_maiuscula=True, max_palavras=MAX_PALAVRAS_NOME,
-            permitir_comuns=True,
+            permitir_comuns=_nome_unico_comum_permitido(de),
         )
         and _forma_termo_troca(
             para, exigir_maiuscula=True, max_palavras=MAX_PALAVRAS_NOME,

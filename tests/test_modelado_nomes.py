@@ -664,3 +664,63 @@ def test_grafias_respaldadas_por_evidencia_aceitam_palavras_comuns_e_tratamento(
         ref, resultado["trocas"], cultura=resultado["cultura"])
     assert para in _fala(roteiro)
     modelado.conferir_literal(ref, roteiro)
+
+
+# 20. Re-revisao final achado 1: palavras e frases comuns capitalizadas sem evidencia sao recusadas
+@pytest.mark.parametrize("de,texto", [
+    ("And", "And then the door closed."),
+    ("From", "From the shadows it watched."),
+    ("With", "With a lantern he walked."),
+    ("Because", "Because the road was dark."),
+    ("After the", "After the storm he left."),
+    ("In the dark", "In the dark he heard steps."),
+    ("Saw the", "Saw the shadow outside."),
+])
+def test_palavras_e_frases_comuns_capitalizadas_sao_recusadas_sem_evidencia(
+        tmp_path, monkeypatch, de, texto):
+    assert not modelado._pessoa_plausivel(de, texto)
+    assert not modelado._troca_plausivel_direta(de, "Daniel", texto, "")
+
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "americana",
+        "nomes_inventados": [de],
+        "grafias": [],
+    }))
+    resultado = modelado.cultura_e_trocas(
+        texto, False, referencia_id="comum-sem-evidencia")
+    assert resultado["trocas"] == []
+
+    ref = _criar_ref(tmp_path, "comum-de", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ])
+    roteiro = modelado.montar_roteiro(ref, [])
+    troca = {"de": de, "para": "Daniel"}
+    roteiro["trocas_de_nome"] = [troca]
+    roteiro["cenas"][0]["fala"] = modelado.aplicar_trocas(texto, [troca])
+    with pytest.raises(ValueError):
+        modelado.conferir_literal(ref, roteiro)
+
+
+# 21. Re-revisao final achado 2: palavras funcionais comuns sao recusadas como destino `para`
+@pytest.mark.parametrize("para", [
+    "When",
+    "In",
+    "Never",
+    "Nobody",
+    "Nothing",
+    "After",
+    "Could",
+])
+def test_palavras_funcionais_comuns_sao_recusadas_como_destino_para(tmp_path, para):
+    texto = "Carlos walked home."
+    assert not modelado._troca_plausivel_direta("Carlos", para, texto, "")
+
+    ref = _criar_ref(tmp_path, f"comum-para-{para.lower()}", [
+        {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
+    ])
+    roteiro = modelado.montar_roteiro(ref, [])
+    troca = {"de": "Carlos", "para": para}
+    roteiro["trocas_de_nome"] = [troca]
+    roteiro["cenas"][0]["fala"] = modelado.aplicar_trocas(texto, [troca])
+    with pytest.raises(ValueError):
+        modelado.conferir_literal(ref, roteiro)
