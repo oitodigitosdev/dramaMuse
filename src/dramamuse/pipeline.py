@@ -334,7 +334,10 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
         raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
     aprovado = temas.passa_corte(nota_j)
     _registrar_jev(pasta, roteiro, nota_j, motivo, tentativa, aprovado, vinculo=vinculo)
-    if not aprovado and not modelado:
+    if not aprovado:
+        if modelado:
+            raise ReferenciaRecusada(
+                temas.nota_julgada(nota_j), motivo, _id_da_referencia(roteiro))
         raise RuntimeError(
             f"roteiro reprovado pelo Jev: {nota_j:.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado — "

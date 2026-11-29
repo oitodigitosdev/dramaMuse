@@ -31,7 +31,7 @@ from .journal_publicacao import Resumo
 API_BUFFER = "https://api.buffer.com"
 CATEGORIA_PADRAO = "24"  # Entertainment (YouTube)
 THUMBNAIL_OFFSET_MS = 1500
-# Horario padrao de publicacao: 18:00 de Sao Paulo em todas as redes (Jarvis, 2026-10-08).
+# Horario padrao de publicacao: 18:00 de Sao Paulo em todas as redes (Marcos, 2026-10-08).
 # Vale quando --publicar vem sem --agendar (e sem --rascunho): todas as plataformas no mesmo horario.
 FUSO_PADRAO = ZoneInfo("America/Sao_Paulo")
 HORARIO_PADRAO = (18, 0)

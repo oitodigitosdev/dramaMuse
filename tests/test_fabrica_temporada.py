@@ -215,7 +215,7 @@ def test_anexar_secao_nao_altera_a_linha_status():
     assert novo.count("Status:") == base.count("Status:")
     lido = fabrica.roteiro_dos_gates(novo)
     assert lido is not None and len(lido["cenas"]) == 7
-    # Decisao do Jarvis (04/11/2026): o roteiro aprovado pelos gates E o que o app
+    # Decisao do Marcos (04/11/2026): o roteiro aprovado pelos gates E o que o app
     # narra, entao `## Roteiro dos gates` tambem e fonte do `roteiro_aprovado`; a
     # linha de Status continua sendo a unica que muda a classe do episodio.
     aprovado = temporada_mod.roteiro_aprovado(novo)
@@ -363,8 +363,8 @@ def test_reescrita_estoura_em_tres_e_alerta_sem_socket(tmp_path, monkeypatch):
     assert len(rel["alertas"]) == 1
     assert chamadas == []
     alerta = json.loads(open(rel["alertas"][0], encoding="utf-8").read())
-    assert alerta["mencao"] == "@Jarvis"
-    assert alerta["texto"].startswith("<@Jarvis>")
+    assert alerta["mencao"] == "@Marcos"
+    assert alerta["texto"].startswith("<@Marcos>")
     assert alerta["enviado"] is False and alerta["dry_run"] is True
     assert "falha forcada" in alerta["texto"]
 
@@ -378,7 +378,7 @@ def test_alerta_slack_dry_run_prova_que_nao_usa_socket(tmp_path, monkeypatch):
                                      diretorio=str(tmp_path))
     assert os.path.basename(caminho) == "slack-s01e30.json"
     dado = json.loads(open(caminho, encoding="utf-8").read())
-    assert dado["texto"].startswith("<@Jarvis>") and dado["enviado"] is False
+    assert dado["texto"].startswith("<@Marcos>") and dado["enviado"] is False
 
 
 def test_alerta_slack_enviar_nao_e_chamado_no_dry_run(tmp_path, monkeypatch):

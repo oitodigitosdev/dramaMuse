@@ -10,7 +10,7 @@ metadata:
 # Checar políticas de plataforma
 
 ## When to Use
-Antes de mudar duração, formato visual, música, metadados, rótulo de IA ou cadência do canal EN, e quando o Jarvis perguntar "isso pode?".
+Antes de mudar duração, formato visual, música, metadados, rótulo de IA ou cadência do canal EN, e quando o Marcos perguntar "isso pode?".
 
 ## Procedure
 1. Leia a seção relevante da spec versionada `docs/spec-ingles-folclore.md`:
@@ -19,14 +19,14 @@ Antes de mudar duração, formato visual, música, metadados, rótulo de IA ou c
 2. Confira na **fonte oficial** se a regra ainda vale (as URLs estão na spec §13). Use busca/fetch da web; datas importam (ex.: YPP mensal a partir de 01/02/2027, preço do Gemini TTS em 01/01/2027).
 3. Classifique cada afirmação como [REGRA] (texto oficial, com URL) ou [INTERP] (sua leitura). Nunca apresente [INTERP] como regra.
 4. Cruze com o que o código faz hoje (`contrato.py`, `verificar.py`, `publicar.py`) e diga se algum P-requisito fica verde, vermelho ou sem cobertura.
-5. Responda ao Jarvis: regra (com link), impacto no dramaMuse, o que mudar, o que não dá para saber.
+5. Responda ao Marcos: regra (com link), impacto no dramaMuse, o que mudar, o que não dá para saber.
 
 ## Pitfalls
 - Não invente números de alcance, taxas de retenção ou "o algoritmo prefere X": a spec §3.6 lista mitos de criador. Sem fonte oficial, diga que não há.
 - Views de IG e TikTok não contam para os 10 M do YouTube.
-- Piso de 61s vem da regra "over 1 minute" do TikTok Creator Rewards; não reduza sem o Jarvis.
+- Piso de 61s vem da regra "over 1 minute" do TikTok Creator Rewards; não reduza sem o Marcos.
 - Música: só Pixabay sem escudo de Content ID, com prova de licença por faixa; incompetech fora da rotação EN.
 
 ## Verification
 - Toda regra citada tem URL oficial conferida hoje.
-- Se a regra mudou em relação à spec, anote no `docs/HANDOFF.md` (riscos) e avise o Jarvis; a spec original é do Jarvis, não edite.
+- Se a regra mudou em relação à spec, anote no `docs/HANDOFF.md` (riscos) e avise o Marcos; a spec original é do Marcos, não edite.

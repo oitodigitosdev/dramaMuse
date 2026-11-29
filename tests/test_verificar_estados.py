@@ -396,3 +396,125 @@ def test_modelado_entra_na_politica_do_verificador():
     policy = verifier_policy()
     assert "modelado.py" in policy["source"]
     assert policy["source"]["modelado.py"]
+
+
+def _ajustar_fim_legenda(episodio, fim_s: float, *, com_recibo_whisper: bool = False,
+                         origem: str = "whisper_word_alignment",
+                         origens_por_cena: dict[int, str] | None = None,
+                         fracoes_por_cena: dict[int, float | None] | None = None) -> None:
+    from dramamuse import alinhamento
+
+    m = int(fim_s // 60)
+    s = int(fim_s % 60)
+    ms = int(round((fim_s - int(fim_s)) * 1000))
+    (episodio / "legendas.srt").write_text(
+        f"1\n00:00:00,000 --> 00:{m:02d}:{s:02d},{ms:03d}\nword\n",
+        encoding="utf-8",
+    )
+    subs.escrever_ass(
+        [{"inicio": 0.0, "fim": fim_s,
+          "palavras": [{"word": "word", "start_ms": 0, "end_ms": int(round(fim_s * 1000))}]}],
+        str(episodio / "legendas.ass"),
+    )
+    recibo = episodio / "alinhamento.json"
+    if recibo.exists():
+        recibo.unlink()
+    if com_recibo_whisper:
+        roteiro = json.loads((episodio / "roteiro.json").read_text(encoding="utf-8"))
+        cenas = []
+        for idx in range(1, len(roteiro["cenas"]) + 1):
+            wav = episodio / f"fala-{idx:02d}.wav"
+            wav.write_bytes(f"wav-{idx}".encode("utf-8"))
+            cenas.append({
+                "cena": idx,
+                "arquivo_audio": wav.name,
+                "origem_tempos": (origens_por_cena or {}).get(idx, origem),
+                "fracao_casamento": (fracoes_por_cena or {}).get(idx, 0.95),
+            })
+        alinhamento.gravar_alinhamento(episodio, cenas)
+
+
+def test_fim_legenda_cauda_whisper_passa(episodio):
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=True)
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert rel["ok"] is True
+
+
+def test_fim_legenda_alem_do_video_reprova_mesmo_com_whisper(episodio):
+    _ajustar_fim_legenda(episodio, 63.6, com_recibo_whisper=True)
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+
+
+def test_fim_legenda_cauda_sem_recibo_whisper_valido_reprova(episodio):
+    # Sem alinhamento.json: limite permanece 0,5 s.
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=False)
+    rel_sem = verificar.verificar(str(episodio))
+    check_sem = next(c for c in rel_sem["checagens"] if c["nome"] == "fim_legenda")
+    assert check_sem["ok"] is False and check_sem["estado"] == "FAIL"
+
+    # Recibo com origem estimada (nao Whisper): limite permanece 0,5 s.
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=True,
+                         origem="estimated_acoustic_distribution")
+    rel_est = verificar.verificar(str(episodio))
+    check_est = next(c for c in rel_est["checagens"] if c["nome"] == "fim_legenda")
+    assert check_est["ok"] is False and check_est["estado"] == "FAIL"
+
+    # Recibo Whisper adulterado (audio alterado depois de gravar): limite permanece 0,5 s.
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=True)
+    (episodio / "fala-01.wav").write_bytes(b"wav-adulterado")
+    rel_tamper = verificar.verificar(str(episodio))
+    check_tamper = next(c for c in rel_tamper["checagens"] if c["nome"] == "fim_legenda")
+    assert check_tamper["ok"] is False and check_tamper["estado"] == "FAIL"
+
+    # Mesmo com recibo Whisper valido, cauda acima de 1,0 s reprova.
+    _ajustar_fim_legenda(episodio, 61.9, com_recibo_whisper=True)
+    rel_longa = verificar.verificar(str(episodio))
+    check_longa = next(c for c in rel_longa["checagens"] if c["nome"] == "fim_legenda")
+    assert check_longa["ok"] is False and check_longa["estado"] == "FAIL"
+
+
+def test_fim_legenda_cena_do_meio_estimada_e_ultima_whisper_passa(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        origens_por_cena={3: "estimated_acoustic_distribution"},
+        fracoes_por_cena={3: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert rel["ok"] is True
+
+
+def test_fim_legenda_ultima_cena_estimada_reprova(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        origens_por_cena={7: "estimated_acoustic_distribution"},
+        fracoes_por_cena={7: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+
+
+def test_fim_legenda_ultima_cena_whisper_com_fracao_null_reprova(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        fracoes_por_cena={7: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+

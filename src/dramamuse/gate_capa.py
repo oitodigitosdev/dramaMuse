@@ -1,4 +1,4 @@
-"""Gate da capa/frame0 em SHADOW (OIT-28, aprovado pelo Jarvis 2026-10-22).
+"""Gate da capa/frame0 em SHADOW (OIT-28, aprovado pelo Marcos 2026-10-22).
 
 So mede e registra: nunca reprova, nunca levanta, nunca muda o exit do job.
 Julga ate duas imagens de uma pasta de episodio: o frame 0 do `short.mp4`

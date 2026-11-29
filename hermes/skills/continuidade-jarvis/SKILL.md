@@ -1,6 +1,6 @@
 ---
 name: continuidade-jarvis
-description: Use no começo e no fim de toda tarefa do Jarvis para ler e registrar o estado no segundo-cerebro (e no HANDOFF do dramaMuse).
+description: Use no começo e no fim de toda tarefa do Marcos para ler e registrar o estado no segundo-cerebro (e no HANDOFF do dramaMuse).
 version: 1.0.0
 metadata:
   hermes:
@@ -8,7 +8,7 @@ metadata:
     requires_toolsets: [terminal]
 ---
 
-# Continuidade do Jarvis
+# Continuidade do Marcos
 
 ## When to Use
 Sempre: antes de começar qualquer tarefa e antes de dar a resposta final. É o que liga os bots entre si e com o
@@ -35,7 +35,7 @@ Fim:
    ```markdown
    - HH:MM BRT · [hermes] · <bot>: o que fez; medido vs estimado; pendente · links (PR, commit, arquivo)
    ```
-5. Atualize "Estado atual"/"Próximos passos" em `projetos/<projeto>.md`. Decisão do Jarvis vai em `decisoes.md` (data, decisão, contexto curto) e na página do projeto.
+5. Atualize "Estado atual"/"Próximos passos" em `projetos/<projeto>.md`. Decisão do Marcos vai em `decisoes.md` (data, decisão, contexto curto) e na página do projeto.
 6. Checagem anti-segredo, commit pequeno e push:
    ```sh
    cd /root/hermes-work/segundo-cerebro && bash scripts/checar-segredos.sh && git add -A && git commit -q -m "[hermes] <bot>: <assunto>" && git push -q
@@ -52,4 +52,4 @@ Fim:
 
 ## Verification
 - `git -C /root/hermes-work/segundo-cerebro log -1 --format='%h %s'` mostra o seu commit `[hermes] ...`.
-- A resposta final ao Jarvis diz onde registrou.
+- A resposta final ao Marcos diz onde registrou.

@@ -6,7 +6,7 @@ qualquer TTS, imagem ou render. O roteiro aprovado mora na pasta da temporada do
 segundo cerebro (biblia, canon, status e roteiro no mesmo lugar;
 `DRAMAMUSE_TEMPORADA`, padrao em `temporada.CAMINHO_PADRAO`), na secao
 `## Roteiro dos gates` — titulo que `temporada.roteiro_aprovado` IGNORA de
-proposito, para o roteiro dos gates nunca virar "aprovado pelo Jarvis".
+proposito, para o roteiro dos gates nunca virar "aprovado pelo Marcos".
 
 O job das 18:00 (`scripts/dramamuse-job-1800-en.sh`, nao instalado) so BUSCA esse
 roteiro ja aprovado e gera plano de imagens + capa local: `buscar_e_planejar`.
@@ -113,7 +113,7 @@ def roteiro_dos_gates(texto: str) -> dict | None:
 
     A secao nao comeca com "roteiro en": `temporada.roteiro_aprovado` a ignora de
     proposito, entao o roteiro dos gates nunca e confundido com aprovacao do
-    Jarvis. O bloco JSON e o roteiro completo; as cercas `### Cena N` sao leitura
+    Marcos. O bloco JSON e o roteiro completo; as cercas `### Cena N` sao leitura
     humana. Secao ausente, JSON ilegivel ou cenas vazias devolvem None.
     """
     corpo = _secao(texto, TITULO_SECAO)
@@ -376,7 +376,7 @@ def _motivo_recusa(episodio_id: str, classes: dict[str, str] | None = None) -> s
         return (f"{episodio_id} esta congelado (E11-E16 no ar): a fabrica nao "
                 "escreve, nao regera e nao republica")
     if episodio_id in CONGELADO_DECIDIR:
-        return (f"{episodio_id} esta congelado_decidir: o Jarvis marcou decidir; "
+        return (f"{episodio_id} esta congelado_decidir: o Marcos marcou decidir; "
                 "a fabrica nao inventa roteiro por cima dessa decisao")
     classe = (classes or {}).get(episodio_id)
     if classe in CLASSES_TERMINAIS:

@@ -244,6 +244,212 @@ def test_escolher_referencia_trata_recusa_ilegivel_como_recusa(tmp_path):
     assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "seguinte"
 
 
+def test_escolher_referencia_considera_staging_orfao_como_usado_e_retoma_dono(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-1", views=900)
+    _criar_referencia(raiz, "viral-2", views=100)
+    out = tmp_path / "out"
+    staging = out / ".avulso-2026-09-25-manha.staging-abc123"
+    staging.mkdir(parents=True)
+    (staging / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "viral-1"}}), encoding="utf-8")
+
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="avulso-2026-09-25-noite")["id"]
+            == "viral-2")
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="avulso-2026-09-25-manha")["id"]
+            == "viral-1")
+
+
+def test_escolher_referencia_alinha_retomada_com_pipeline_e_nao_colapsa_usados(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=800)
+    _criar_referencia(raiz, "ref-c", views=100)
+    out = tmp_path / "out"
+    destino = out / "ep-1"
+    destino.mkdir(parents=True)
+    (destino / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "titulo": "A", "cenas": [{"fala": "x"}],
+                    "referencia": {"id": "ref-a"}}),
+        encoding="utf-8",
+    )
+    (destino / "short.mp4").write_bytes(b"nao-verificado")
+    staging = out / ".ep-1.staging-1"
+    staging.mkdir(parents=True)
+    (staging / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "titulo": "B", "cenas": [{"fala": "y"}],
+                    "referencia": {"id": "ref-b"}}),
+        encoding="utf-8",
+    )
+    recuperacao.salvar(str(staging), recuperacao.novo())
+
+    assert pipeline.roteiro_salvo_na_retomada("ep-1", str(out))["referencia"]["id"] == "ref-b"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-1")["id"] == "ref-b"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+
+    # Quando o destino esta realmente pronto (publicado), o proprio episodio fica com ref-a,
+    # mas outro episodio ainda considera ambas as referencias como usadas.
+    (destino / "publicacao.json").write_text("{}", encoding="utf-8")
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-1")["id"] == "ref-a"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+
+
+def test_escolher_referencia_conta_staging_vivo_travado_como_usado(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=800)
+    _criar_referencia(raiz, "ref-c", views=100)
+    out = tmp_path / "out"
+    destino = out / "ep-1"
+    destino.mkdir(parents=True)
+    (destino / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "ref-a"}}), encoding="utf-8")
+    recuperacao.salvar(str(destino), recuperacao.novo())
+    staging_vivo = out / ".ep-1.staging-vivo"
+    staging_vivo.mkdir(parents=True)
+    (staging_vivo / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "ref-b"}}), encoding="utf-8")
+
+    fd = recuperacao.travar_staging(str(staging_vivo))
+    try:
+        assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+    finally:
+        os.close(fd)
+
+
+def test_escolher_referencia_varre_out_uma_unica_vez(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "ep-1", "A", ["He heard a whistle."], referencia="ref-a")
+
+    listdir_real = os.listdir
+    varreduras = 0
+
+    def contar_listdir(caminho="."):
+        nonlocal varreduras
+        if os.path.abspath(str(caminho)) == os.path.abspath(str(out)):
+            varreduras += 1
+        return listdir_real(caminho)
+
+    monkeypatch.setattr(os, "listdir", contar_listdir)
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-b"
+    assert varreduras == 1
+
+
+def test_escolher_referencia_e_entidades_recentes_usam_slug_do_tema(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "the-night-whistle", "The Night Whistle",
+                    ["El Silbón whistled in the dark."], referencia="silbon", mtime=1000)
+
+    assert modelado.entidades_recentes(str(out), exceto="The Night Whistle") == set()
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="The Night Whistle")["id"]
+            == "silbon")
+
+
+def test_episodio_dry_run_nao_consome_referencia(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "popular", views=900)
+    _criar_referencia(raiz, "outra", views=100)
+    out = tmp_path / "out"
+    pasta = out / "ep-dry"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({
+            "referencia": {"id": "popular"},
+            "jev": {"vinculo": {"origem": "dry-run"}},
+        }),
+        encoding="utf-8",
+    )
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "popular"
+
+
+def test_escolher_referencia_pula_viral_so_com_chamada_do_criador(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(
+        raiz, "so-cta", views=900,
+        frases=[{"inicio_s": 0.0, "fim_s": 5.0,
+                 "texto": "Comment your country name and follow me for part 2!"}],
+    )
+    _criar_referencia(raiz, "com-historia", views=100)
+    out = tmp_path / "out"
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "com-historia"
+    assert modelado.escolher_referencia(str(raiz), str(out), preferida="so-cta") is None
+
+
+def test_entidades_recentes_inclui_descricao_da_referencia_e_hashtags(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    pasta = out / "ep-desc"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({
+            "titulo": "The Midnight Whistle",
+            "cenas": [{"fala": "He heard a distant whistle in the dark."}],
+            "referencia": {"id": "outra-antiga",
+                           "descricao": "The legend of El Silbón on the plains"},
+        }),
+        encoding="utf-8",
+    )
+
+    assert "silbon" in modelado.entidades_recentes(str(out))
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "llorona"
+
+    out_tags = tmp_path / "out-tags"
+    pasta_tag = out_tags / "ep-tag"
+    pasta_tag.mkdir(parents=True)
+    (pasta_tag / "roteiro.json").write_text(
+        json.dumps({
+            "titulo": "The Black Rider",
+            "cenas": [{"fala": "A rider waited at the crossroads."}],
+            "metadados": {"hashtags": ["#LegendsInInk", "#CharroNegro"]},
+        }),
+        encoding="utf-8",
+    )
+    assert "charro negro" in modelado.entidades_recentes(str(out_tags))
+
+
+def test_escolher_referencia_filtra_duracao_efetiva_string_e_none(tmp_path):
+    raiz = tmp_path / "dados"
+    pasta_str = _criar_referencia(raiz, "longo-str", views=900, duracao_s=180.0)
+    meta_str = json.loads((pasta_str / "meta.json").read_text(encoding="utf-8"))
+    meta_str["duracao_s"] = "180"
+    (pasta_str / "meta.json").write_text(json.dumps(meta_str), encoding="utf-8")
+    pasta_none = _criar_referencia(
+        raiz, "longo-none", views=800, duracao_s=160.0,
+        frases=[{"inicio_s": 0.0, "fim_s": 80.0, "texto": "He walked into the dark woods."},
+                {"inicio_s": 80.0, "fim_s": 160.0, "texto": "The shadows closed behind him."}],
+        storyboard={"tomadas": [
+            {"inicio_s": 0.0, "fim_s": 50.0, "tipo": "ilustracao",
+             "assunto": "woods", "enquadramento": "wide", "texto_tela": "",
+             "prompt_imagem": "dark woods"},
+            {"inicio_s": 50.0, "fim_s": 100.0, "tipo": "ilustracao",
+             "assunto": "path", "enquadramento": "medium", "texto_tela": "",
+             "prompt_imagem": "misty path"},
+            {"inicio_s": 100.0, "fim_s": 150.0, "tipo": "ilustracao",
+             "assunto": "shadow", "enquadramento": "close", "texto_tela": "",
+             "prompt_imagem": "dark shadow"},
+        ], "estilo": "", "narrador_em_camera": False},
+    )
+    meta_none = json.loads((pasta_none / "meta.json").read_text(encoding="utf-8"))
+    meta_none["duracao_s"] = None
+    (pasta_none / "meta.json").write_text(json.dumps(meta_none), encoding="utf-8")
+    _criar_referencia(raiz, "curto", views=100)
+
+    assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "curto"
+
+
 # --- montagem do roteiro -----------------------------------------------------
 
 def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
@@ -1020,9 +1226,10 @@ def test_cli_modelar_sem_referencia_cai_no_avulso(tmp_path, monkeypatch, capsys)
     assert "roteiro_avulso" not in chamadas[0][1]
 
 
-def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
+def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch):
     raiz = tmp_path / "dados"
-    _criar_referencia(raiz, ID_TUNDA)
+    _criar_referencia(raiz, ID_TUNDA, views=900)
+    _criar_referencia(raiz, "outra-disponivel", views=100)
     out = tmp_path / "out"
     (out / "ep-antigo").mkdir(parents=True)
     (out / "ep-antigo" / "roteiro.json").write_text(
@@ -1032,11 +1239,45 @@ def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pipeline, "rodar_tema",
                         lambda *args, **kwargs: chamadas.append((args, kwargs)))
 
-    _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
-                       "--out", str(out), "--dry-run"])
+    with pytest.raises(SystemExit) as erro:
+        _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
+                           "--out", str(out), "--dry-run"])
 
-    assert "SEM_REFERENCIA: gerando avulso inventado" in capsys.readouterr().out
-    assert "roteiro_avulso" not in chamadas[0][1]
+    assert erro.value.code not in (0, None)
+    assert ID_TUNDA in str(erro.value)
+    assert chamadas == []
+
+
+def test_cli_modelar_referencia_explicita_inexistente_ou_recusada_sai_com_erro(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-ok", views=100)
+    _criar_referencia(raiz, "viral-recusada", views=900)
+    modelado.recusar_referencia(_referencia(raiz, "viral-recusada"), 7.0, "fraco")
+    out = tmp_path / "out"
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    for pedido in ("nao-existe", "viral-recusada"):
+        with pytest.raises(SystemExit) as erro:
+            _cli(monkeypatch, ["--modelar", "--referencia", pedido, "--tema", "ep-novo",
+                               "--out", str(out), "--dry-run"])
+        assert erro.value.code not in (0, None)
+        assert pedido in str(erro.value)
+    assert chamadas == []
+
+    # Retomada (sem --referencia) cuja preferida foi recusada ainda cai no fallback.
+    pasta = out / "ep-retoma"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "referencia": {"id": "viral-recusada"}}),
+        encoding="utf-8",
+    )
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-retoma", "--out", str(out), "--dry-run"])
+    assert len(chamadas) == 1
+    assert chamadas[0][1]["roteiro_avulso"]["referencia"]["id"] == "viral-ok"
 
 
 def _storyboard_com_marcador(marcador: str) -> dict:
@@ -1073,15 +1314,19 @@ def test_cli_modelar_recusa_referencia_abaixo_do_corte_e_tenta_a_proxima(
         prompts.append(prompt)
         return _imagem_falsa(prompt, destino)
 
+    monkeypatch.setattr("dramamuse.custo.preflight", lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas",
+                        lambda *a, **k: {"cultura": "generica", "trocas": [],
+                                         "titulo": None, "capa": None})
+    monkeypatch.setattr(modelado, "reescrever_imagens",
+                        lambda roteiro, **k: roteiro)
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", gera)
     monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
-    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
     out = tmp_path / "out"
 
-    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out),
-                       "--dry-run"])
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out)])
 
     assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in capsys.readouterr().out
     pasta_fraco = raiz / "referencias" / "viral-fraco"
@@ -1176,10 +1421,16 @@ def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
             raise pipeline.ReferenciaRecusada(7.1, "fraco", identificador)
         chamadas.append(("avulso", tema))
 
+    monkeypatch.setattr("dramamuse.custo.preflight", lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas",
+                        lambda *a, **k: {"cultura": "generica", "trocas": [],
+                                         "titulo": None, "capa": None})
+    monkeypatch.setattr(modelado, "reescrever_imagens",
+                        lambda roteiro, **k: roteiro)
     monkeypatch.setattr(pipeline, "rodar_tema", rodar)
 
     _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
-                       str(tmp_path / "out"), "--dry-run"])
+                       str(tmp_path / "out")])
 
     assert chamadas[:3] == ["viral-0", "viral-1", "viral-2"]
     assert chamadas[3] == ("avulso", "ep-viral")
@@ -1189,6 +1440,34 @@ def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
     for indice in range(3):
         assert (raiz / "referencias" / f"viral-{indice}" / "recusa.json").is_file()
     assert not (raiz / "referencias" / "viral-3" / "recusa.json").exists()
+
+
+def test_cli_modelar_dry_run_nao_grava_recusa_persistente(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-fraco", views=9000)
+    _criar_referencia(raiz, "viral-forte", views=100)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+
+    def rodar(tema, out, **kwargs):
+        roteiro = kwargs.get("roteiro_avulso")
+        identificador = roteiro["referencia"]["id"]
+        chamadas.append(identificador)
+        if identificador == "viral-fraco":
+            raise pipeline.ReferenciaRecusada(7.2, "gancho fraco", identificador)
+
+    monkeypatch.setattr(pipeline, "rodar_tema", rodar)
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    saida = capsys.readouterr().out
+    assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in saida
+    assert "dry-run" in saida
+    assert chamadas == ["viral-fraco", "viral-forte"]
+    assert not (raiz / "referencias" / "viral-fraco" / "recusa.json").exists()
+    assert not (raiz / "referencias" / "viral-forte" / "recusa.json").exists()
 
 
 def test_cli_avulso_modelado_com_nota_baixa_recusa_antes_da_midia(

@@ -17,10 +17,12 @@ import json
 import math
 import os
 import re
+from typing import NamedTuple
 import unicodedata
 from datetime import datetime, timezone
 
-from . import artifacts, estilo_xilogravura, llm, referencias
+from . import artifacts, estilo_xilogravura, llm, recuperacao, referencias
+from .utils import slugify
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
 RECUSA_JSON = "recusa.json"
@@ -197,6 +199,7 @@ ENTIDADES = frozenset((
 ))
 JANELA_LENDA = 6
 _HASHTAG = re.compile(r"#\w+")
+_HANDLE = re.compile(r"@\w+")
 _JSON = re.compile(r"\{.*\}", re.S)
 _ID_TEMPORADA = re.compile(r"\bs\d{1,2}e\d{1,3}\b", re.I)
 
@@ -310,6 +313,10 @@ correct spelling taken from the REFERENCE text.
 Also write "titulo": an original English title for our retelling, at most 60
 characters, curious and specific. Never copy the creator's caption, description,
 hashtags or wording.
+Also write "descricao": an original 1 to 2 sentence English caption for the post,
+at most 300 characters, teasing the story without copying 3+ consecutive words
+from the creator's caption or description, and with no invented person names,
+no hashtags, no @mentions or emojis.
 Also write "capa": a short, complete, self-contained English hook phrase for
 the cover, 2 to 7 words and at most 40 characters, naming the episode's threat
 or hook (e.g. "REJECTED BY HEAVEN AND HELL", "NEVER OPEN THE DOOR",
@@ -319,6 +326,7 @@ pronoun or auxiliary verb).
 Reply with ONLY a JSON object in this shape:
 {{"cultura": "<one of the cultures>", "nomes_inventados": ["<name>"],
  "titulo": "<original title>",
+ "descricao": "<original 1-2 sentence post description>",
  "capa": "<short cover hook>",
  "grafias": [{{"errado": "<as in text>", "certo": "<as in reference>"}}]}}
 If there is no invented person name, return an empty list.
@@ -435,6 +443,11 @@ def _normalizar_trocas(dados) -> dict:
         capa = _normalizar_espacos(str(dados.get("capa") or ""))
         if capa:
             normalizado["capa"] = capa
+        bruto_descricao = dados.get("descricao")
+        descricao = (_normalizar_espacos(bruto_descricao)
+                     if isinstance(bruto_descricao, str) else "")
+        if descricao:
+            normalizado["descricao"] = descricao
         return normalizado
     return {"cultura": None, "trocas": []}
 
@@ -494,14 +507,23 @@ def evidencia_da_referencia(ref: dict) -> str:
     return "\n".join([str(ref.get("descricao") or ""), *textos]).strip()
 
 
-def storyboard_da_referencia(ref: dict) -> dict:
-    bruto = _ler_json(_caminho_da_referencia(ref, "storyboard", "storyboard.json"))
-    try:
-        duracao = float(ref.get("duracao_s") or 0)
-    except (TypeError, ValueError):
+def _duracao_efetiva(ref: dict) -> float:
+    bruto = ref.get("duracao_s")
+    if isinstance(bruto, bool):
         duracao = 0.0
+    else:
+        try:
+            duracao = float(bruto or 0)
+        except (TypeError, ValueError):
+            duracao = 0.0
     if not math.isfinite(duracao) or duracao <= 0:
         duracao = frases_da_referencia(ref)[-1]["fim_s"] + 1.0
+    return duracao
+
+
+def storyboard_da_referencia(ref: dict) -> dict:
+    bruto = _ler_json(_caminho_da_referencia(ref, "storyboard", "storyboard.json"))
+    duracao = _duracao_efetiva(ref)
     storyboard = referencias.normalizar_storyboard(bruto, duracao)
     if storyboard is None:
         raise ValueError("referencia com storyboard invalido")
@@ -517,26 +539,129 @@ def _views(ref: dict) -> int:
     return int(valor)
 
 
-def _ids_usados(out_dir: str, exceto: str | None = None) -> dict[str, str]:
-    """{episodio: id da referencia} de cada `out_dir/*/roteiro.json` modelado."""
-    usados: dict[str, str] = {}
+_STAGING_EPISODIO = re.compile(r"^\.(.+)\.staging-.+$")
+
+
+def _slug_tema(tema: str | None) -> str | None:
+    return slugify(tema) if tema else None
+
+
+def _dono_da_pasta(nome: str) -> str | None:
+    if not nome.startswith("."):
+        return nome
+    achado = _STAGING_EPISODIO.match(nome)
+    return achado.group(1) if achado else None
+
+
+def _eh_dry_run(roteiro: object) -> bool:
+    if not isinstance(roteiro, dict):
+        return False
+    jev = roteiro.get("jev")
+    vinculo = jev.get("vinculo") if isinstance(jev, dict) else None
+    return isinstance(vinculo, dict) and vinculo.get("origem") == "dry-run"
+
+
+class _EntradaOut(NamedTuple):
+    dono: str
+    eh_staging: bool
+    mtime: float
+    pasta: str
+    dados: dict
+
+
+def _id_referencia_do_roteiro(roteiro: dict) -> str:
+    referencia = roteiro.get("referencia")
+    return str(referencia.get("id") or "") if isinstance(referencia, dict) else ""
+
+
+def _varrer_out(out_dir: str) -> list[_EntradaOut]:
+    """Roteiros reais (nao dry-run) de toda pasta em `out_dir`, incluindo stagings."""
     try:
         nomes = os.listdir(out_dir)
     except OSError:
-        return usados
+        return []
+    entradas: list[_EntradaOut] = []
     for nome in nomes:
-        if nome.startswith(".") or nome == exceto:
+        dono = _dono_da_pasta(nome)
+        if not dono:
             continue
-        caminho = os.path.join(out_dir, nome, "roteiro.json")
+        pasta = os.path.join(out_dir, nome)
+        caminho = os.path.join(pasta, "roteiro.json")
         if not os.path.isfile(caminho):
             continue
         try:
+            mtime = os.path.getmtime(caminho)
             dados = _ler_json(caminho)
         except (OSError, ValueError):
             continue
-        referencia = dados.get("referencia") if isinstance(dados, dict) else None
-        if isinstance(referencia, dict):
-            usados[nome] = str(referencia.get("id") or "")
+        if not isinstance(dados, dict) or _eh_dry_run(dados):
+            continue
+        entradas.append(_EntradaOut(dono, nome.startswith("."), mtime, pasta, dados))
+    return entradas
+
+
+def _escolher_entrada_do_episodio(out_dir: str, dono: str,
+                                  entradas: list[_EntradaOut]) -> _EntradaOut:
+    """Pasta ativa do episodio segundo o mesmo criterio do pipeline."""
+    if len(entradas) == 1:
+        return entradas[0]
+    from . import pipeline
+
+    destino = os.path.join(out_dir, dono)
+    if pipeline._episodio_pronto(destino):
+        for entrada in entradas:
+            if not entrada.eh_staging:
+                return entrada
+    retomada = recuperacao.pasta_retomada(out_dir, dono)
+    if retomada is not None:
+        retomada_abs = os.path.abspath(retomada)
+        for entrada in entradas:
+            if os.path.abspath(entrada.pasta) == retomada_abs:
+                return entrada
+    return max(entradas, key=lambda item: (item.mtime, not item.eh_staging))
+
+
+def _roteiros_por_episodio(
+    out_dir: str,
+    exceto: str | None = None,
+    entradas: list[_EntradaOut] | None = None,
+) -> list[tuple[str, float, dict]]:
+    """Um roteiro real por episodio em `out_dir`, respeitando o criterio do pipeline."""
+    slug_exceto = _slug_tema(exceto)
+    lista = _varrer_out(out_dir) if entradas is None else entradas
+    por_dono: dict[str, list[_EntradaOut]] = {}
+    for entrada in lista:
+        if entrada.dono == slug_exceto:
+            continue
+        por_dono.setdefault(entrada.dono, []).append(entrada)
+    resultado: list[tuple[str, float, dict]] = []
+    for dono, grupo in por_dono.items():
+        escolhida = _escolher_entrada_do_episodio(out_dir, dono, grupo)
+        resultado.append((dono, escolhida.mtime, escolhida.dados))
+    return resultado
+
+
+def _referencia_do_proprio_episodio(out_dir: str, slug_tema: str,
+                                    entradas: list[_EntradaOut]) -> str | None:
+    """Referencia do proprio episodio na retomada (mesma fonte de verdade do pipeline)."""
+    proprias = [entrada for entrada in entradas if entrada.dono == slug_tema]
+    if not proprias:
+        return None
+    escolhida = _escolher_entrada_do_episodio(out_dir, slug_tema, proprias)
+    return _id_referencia_do_roteiro(escolhida.dados) or None
+
+
+def _ids_usados_de_outros(entradas: list[_EntradaOut],
+                          exceto: str | None = None) -> set[str]:
+    """Todo id de referencia de qualquer pasta real de outros episodios (sem colapsar)."""
+    slug_exceto = _slug_tema(exceto)
+    usados: set[str] = set()
+    for entrada in entradas:
+        if entrada.dono == slug_exceto:
+            continue
+        identificador = _id_referencia_do_roteiro(entrada.dados)
+        if identificador:
+            usados.add(identificador)
     return usados
 
 
@@ -552,7 +677,8 @@ def _entidade_da_referencia(ref: dict) -> str | None:
 
 def escolher_referencia(raiz: str | None, out_dir: str,
                         preferida: str | None = None,
-                        tema: str | None = None) -> dict | None:
+                        tema: str | None = None,
+                        ignorar: Iterable[str] | None = None) -> dict | None:
     """Melhor referencia completa ainda nao usada, sem narrador em camera.
 
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
@@ -562,9 +688,13 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     para tras; sem alternativa, escolhe a melhor e avisa. O episodio `tema`
     ja gravado mantem a sua: a retomada nao troca de viral.
     """
-    if tema and preferida is None:
-        preferida = _ids_usados(out_dir).get(tema) or None
-    usados = set(_ids_usados(out_dir, exceto=tema).values())
+    slug_tema = _slug_tema(tema)
+    entradas_out = _varrer_out(out_dir)
+    if slug_tema and preferida is None:
+        preferida = _referencia_do_proprio_episodio(out_dir, slug_tema, entradas_out)
+    usados = _ids_usados_de_outros(entradas_out, exceto=slug_tema)
+    if ignorar:
+        usados.update(str(item) for item in ignorar if item)
     candidatas: list[dict] = []
     for ref in referencias.listar(raiz):
         identificador = str(ref.get("id") or "")
@@ -572,12 +702,12 @@ def escolher_referencia(raiz: str | None, out_dir: str,
             continue
         if recusa_salva(ref) is not None:
             continue
-        duracao = ref.get("duracao_s")
-        if (isinstance(duracao, (int, float)) and duracao > referencias.DURACAO_MAX_S
-                and identificador != str(preferida)):
-            continue
         try:
-            frases_da_referencia(ref)
+            if not frases_da_historia(ref):
+                continue
+            duracao = _duracao_efetiva(ref)
+            if duracao > referencias.DURACAO_MAX_S and identificador != str(preferida):
+                continue
             storyboard = storyboard_da_referencia(ref)
         except (OSError, ValueError, TypeError):
             continue
@@ -591,7 +721,7 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     candidatas.sort(key=_views, reverse=True)
     if not candidatas:
         return None
-    recentes = entidades_recentes(out_dir, exceto=tema)
+    recentes = _entidades_recentes(out_dir, entradas_out, exceto=slug_tema)
     repetidas: list[tuple[dict, str]] = []
     for ref in candidatas:
         achada = _entidade_da_referencia(ref) if recentes else None
@@ -693,7 +823,8 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     deterministica pelo id da referencia. A mesma chamada devolve o titulo
     proprio e a frase curta de capa do episodio. Resposta invalida nao troca nada.
     """
-    vazio: dict = {"cultura": None, "trocas": [], "titulo": None, "capa": None}
+    vazio: dict = {"cultura": None, "trocas": [], "titulo": None, "capa": None,
+                   "descricao": None}
     if dry_run or not str(texto or "").strip():
         return vazio
     culturas = ", ".join(sorted(base_de_nomes()))
@@ -744,7 +875,16 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
     for troca in trocas:
         troca["para"] = finais.get(troca["para"], troca["para"])
     trocas.sort(key=lambda troca: texto.find(troca["de"]))
-    return {"cultura": cultura, "trocas": trocas, "titulo": titulo, "capa": capa}
+    nomes_bloqueados = list(dict.fromkeys([
+        *nomes_inventados,
+        *(troca["de"] for troca in trocas),
+    ]))
+    descricao_post = _descricao_valida(
+        dados.get("descricao"), descricao, nomes_bloqueados)
+    if dados.get("descricao") and descricao_post is None:
+        _aviso(f"descricao do LLM recusada: {str(dados.get('descricao'))!r}")
+    return {"cultura": cultura, "trocas": trocas, "titulo": titulo, "capa": capa,
+            "descricao": descricao_post}
 
 
 def trocas_de_nome(texto: str, dry_run: bool = False,
@@ -907,43 +1047,55 @@ def entidade(texto: str) -> str | None:
     return min(achados)[2] if achados else None
 
 
+def _texto_hashtag(tag: object) -> str:
+    limpa = str(tag or "").lstrip("#")
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", limpa)
+
+
+def _entidade_do_roteiro(roteiro: dict) -> str | None:
+    partes = [str(roteiro.get("titulo") or "")]
+    cenas = roteiro.get("cenas")
+    if isinstance(cenas, list):
+        partes.extend(str(cena.get("fala") or "") for cena in cenas
+                      if isinstance(cena, dict))
+    referencia = roteiro.get("referencia")
+    if isinstance(referencia, dict):
+        partes.append(str(referencia.get("descricao") or ""))
+    metadados = roteiro.get("metadados")
+    if isinstance(metadados, dict):
+        hashtags = metadados.get("hashtags")
+        if isinstance(hashtags, list):
+            partes.extend(_texto_hashtag(tag) for tag in hashtags)
+    return entidade("\n".join(partes))
+
+
+def _entidades_recentes(out_dir: str, entradas: list[_EntradaOut],
+                        exceto: str | None = None,
+                        limite: int = JANELA_LENDA) -> set[str]:
+    roteiros = sorted(
+        ((mtime, roteiro)
+         for _, mtime, roteiro in _roteiros_por_episodio(
+             out_dir, exceto=exceto, entradas=entradas)),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    encontradas: set[str] = set()
+    for _, roteiro in roteiros[:limite]:
+        achada = _entidade_do_roteiro(roteiro)
+        if achada:
+            encontradas.add(achada)
+    return encontradas
+
+
 def entidades_recentes(out_dir: str, exceto: str | None = None,
                        limite: int = JANELA_LENDA) -> set[str]:
     """Lendas dos episodios mais recentes: o turno nao repete a anterior.
 
-    Olha o titulo e as falas de cada `out_dir/*/roteiro.json`, de qualquer
-    modo, ordenados pelo mtime do roteiro.
+    Olha titulo, falas, descricao da referencia e hashtags gravadas de cada
+    episodio real (destino ou staging), ordenados pelo mtime do roteiro.
     """
-    roteiros: list[tuple[float, str]] = []
-    try:
-        nomes = os.listdir(out_dir)
-    except OSError:
-        return set()
-    for nome in nomes:
-        if nome.startswith(".") or nome == exceto:
-            continue
-        caminho = os.path.join(out_dir, nome, "roteiro.json")
-        if not os.path.isfile(caminho):
-            continue
-        try:
-            roteiros.append((os.path.getmtime(caminho), caminho))
-        except OSError:
-            continue
-    encontradas: set[str] = set()
-    for _, caminho in sorted(roteiros, reverse=True)[:limite]:
-        try:
-            roteiro = _ler_json(caminho)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(roteiro, dict):
-            continue
-        cenas = roteiro.get("cenas")
-        falas = ([str(cena.get("fala") or "") for cena in cenas
-                  if isinstance(cena, dict)] if isinstance(cenas, list) else [])
-        achada = entidade("\n".join([str(roteiro.get("titulo") or ""), *falas]))
-        if achada:
-            encontradas.add(achada)
-    return encontradas
+    return _entidades_recentes(out_dir, _varrer_out(out_dir),
+                               exceto=exceto, limite=limite)
 
 
 def _eh_ponto_abreviacao(texto: str, pos: int) -> bool:
@@ -1093,10 +1245,10 @@ def _cortar_em_palavra(texto: str, limite: int) -> str:
     return corte or texto[:limite]
 
 
-def _frases_da_fala(fala: str, quantidade: int) -> str:
+def _sentencas_da_fala(fala: str) -> list[str]:
     texto = _normalizar_espacos(fala)
-    if not texto or quantidade <= 0:
-        return ""
+    if not texto:
+        return []
     frases: list[str] = []
     inicio = 0
     for match in _FIM_SENTENCA.finditer(texto):
@@ -1116,16 +1268,20 @@ def _frases_da_fala(fala: str, quantidade: int) -> str:
         parte = texto[inicio:match.end()].strip()
         if parte:
             frases.append(parte)
-            if len(frases) >= quantidade:
-                return " ".join(frases)
         inicio = match.end()
         while inicio < len(texto) and texto[inicio].isspace():
             inicio += 1
-    if inicio < len(texto) and len(frases) < quantidade:
+    if inicio < len(texto):
         resto = texto[inicio:].strip()
         if resto:
             frases.append(resto)
-    return " ".join(frases)
+    return frases
+
+
+def _frases_da_fala(fala: str, quantidade: int) -> str:
+    if quantidade <= 0:
+        return ""
+    return " ".join(_sentencas_da_fala(fala)[:quantidade])
 
 
 def _palavras_da_frase(texto: object) -> list[str]:
@@ -1383,8 +1539,76 @@ def _titulo_da_fala(fala: str) -> str:
     return _limpar_aspas(limpo or corte)
 
 
+def _contem_nome(texto: str, nomes: Iterable[str] = ()) -> bool:
+    for nome in nomes or ():
+        alvo = _normalizar_espacos(str(nome or "")).strip(" .,;:!?\"'()[]")
+        if alvo and re.search(rf"(?<!\w){re.escape(alvo)}(?!\w)", texto, re.I):
+            return True
+    return False
+
+
+def _descricao_valida(descricao: object, descricao_viral: object,
+                      nomes_inventados: Iterable[str] = ()) -> str | None:
+    if not isinstance(descricao, str):
+        return None
+    limpo = _limpar_aspas(_normalizar_espacos(descricao))
+    if (not limpo or len(limpo) > DESCRICAO_MAX
+            or _HASHTAG.search(limpo) or _HANDLE.search(limpo)
+            or _tem_emoji(limpo)):
+        return None
+    if _repete_descricao(limpo, descricao_viral):
+        return None
+    if _contem_nome(limpo, nomes_inventados):
+        return None
+    return limpo
+
+
 def _descricao_da_fala(fala: str) -> str:
     return _cortar_em_palavra(_frases_da_fala(fala, 2), DESCRICAO_MAX)
+
+
+def descricao_propria(cenas: list[dict], descricao_viral: object, *,
+                      descricao: object = None, titulo: str = "",
+                      entidade_nome: str | None = None,
+                      nomes_inventados: Iterable[str] = ()) -> str:
+    """Descricao propria do post: LLM validada ou fallback sem repetir o viral."""
+    valida = _descricao_valida(descricao, descricao_viral, nomes_inventados)
+    if valida:
+        return valida
+    primeira = str(cenas[0].get("fala") or "") if cenas else ""
+    da_fala1 = _descricao_da_fala(primeira)
+    if (da_fala1 and not _repete_descricao(da_fala1, descricao_viral)
+            and not _contem_nome(da_fala1, nomes_inventados)):
+        return da_fala1
+    limpas: list[str] = []
+    for cena in cenas:
+        for sentenca in _sentencas_da_fala(str(cena.get("fala") or "")):
+            if (_repete_descricao(sentenca, descricao_viral)
+                    or _contem_nome(sentenca, nomes_inventados)):
+                continue
+            junta = _cortar_em_palavra(" ".join([*limpas, sentenca]), DESCRICAO_MAX)
+            if junta and not _repete_descricao(junta, descricao_viral):
+                limpas.append(sentenca)
+                if len(limpas) >= 2:
+                    return junta
+    if limpas:
+        return _cortar_em_palavra(" ".join(limpas), DESCRICAO_MAX)
+    titulo_limpo = _limpar_aspas(_normalizar_espacos(titulo))
+    entidade_txt = " ".join(p.capitalize() for p in str(entidade_nome or "").split())
+    candidatas: list[str] = []
+    if titulo_limpo and not _contem_nome(titulo_limpo, nomes_inventados):
+        if entidade_txt:
+            candidatas.append(f"{titulo_limpo} — a {entidade_txt} folklore retelling.")
+        candidatas.append(f"{titulo_limpo} — a dark folklore retelling.")
+        candidatas.append(titulo_limpo)
+    if entidade_txt:
+        candidatas.append(f"A dark folklore retelling of {entidade_txt}.")
+    candidatas.append("A dark folklore retelling from Legends in Ink.")
+    for candidata in candidatas:
+        cortada = _cortar_em_palavra(candidata, DESCRICAO_MAX)
+        if cortada and not _repete_descricao(cortada, descricao_viral):
+            return cortada
+    return "Folklore retelling."
 
 
 def _titulo_post(titulo: str) -> str:
@@ -1952,7 +2176,8 @@ def _cena_virada(grupos: list[list[dict]]) -> int | None:
 
 def montar_roteiro(ref: dict, trocas: list[dict],
                    cultura: str | None = None, titulo: str | None = None,
-                   capa: str | None = None) -> dict:
+                   capa: str | None = None,
+                   descricao: str | None = None) -> dict:
     """Roteiro modelado puro a partir da referencia e das trocas de nome.
 
     O titulo, a descricao e as hashtags do post sao nossos; a descricao e as
@@ -1985,7 +2210,14 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         capa, cenas[0]["fala"], titulo_proprio,
         titulo_llm=titulo_llm, nomes_inventados=nomes_trocados,
     )
-    descricao = _descricao_da_fala(cenas[0]["fala"])
+    fala_total = " ".join(cena["fala"] for cena in cenas)
+    evidencia = evidencia_da_referencia(ref)
+    descricao_post = descricao_propria(
+        cenas, descricao_viral,
+        descricao=descricao, titulo=titulo_proprio,
+        entidade_nome=entidade(f"{fala_total}\n{evidencia}"),
+        nomes_inventados=nomes_trocados,
+    )
     primeira = cenas[0]["imagens"][0]
     roteiro: dict[str, object] = {
         "modo": "modelado",
@@ -2006,12 +2238,11 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         "humor_bgm": HUMOR_PADRAO,
         "metadados": {
             "titulo_post": _titulo_post(titulo_proprio),
-            "descricao": descricao,
-            "hashtags": _hashtags(" ".join(cena["fala"] for cena in cenas),
-                                  evidencia_da_referencia(ref)),
+            "descricao": descricao_post,
+            "hashtags": _hashtags(fala_total, evidencia),
             "comentario_fixado": "Would you have followed?",
             "formato_titulo": _formato_titulo(titulo_proprio),
-            "folklore_note": descricao,
+            "folklore_note": descricao_post,
         },
         "trocas_de_nome": trocas,
         "cenas": cenas,

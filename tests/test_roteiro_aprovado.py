@@ -114,7 +114,7 @@ def test_sem_roteiro_aprovado_devolve_none():
 
 
 def test_proposta_enxuta_nao_e_lida_como_aprovada():
-    extra = ("## Narração EN enxuta (proposta, aguardando ok do Jarvis)\n\n"
+    extra = ("## Narração EN enxuta (proposta, aguardando ok do Marcos)\n\n"
              + "".join(f"### Cena {i}\n\n{_tabela(f)}\n" for i, f in enumerate(CABE, 1))
              + "### Narração EN contínua enxuta\n\n```\n" + " ".join(CABE) + "\n```\n")
     a = roteiro_aprovado(_md(E13_APROVADO, extra=extra), "s01e13")
@@ -492,7 +492,7 @@ def test_sem_linhas_de_gancho_campos_ficam_none():
 
 
 def test_texto_na_tela_de_secao_de_registro_nao_conta():
-    extra = ("## Opções de gancho (proposta, aguardando ok do Jarvis)\n\n### Cena 1\n\n"
+    extra = ("## Opções de gancho (proposta, aguardando ok do Marcos)\n\n### Cena 1\n\n"
              "Texto na tela: `OUTRO`\n\nImagem do frame 0: `outro prompt`\n")
     a = roteiro_aprovado(_md(CABE, extra=extra), "s01e13")
     assert a.texto_tela is None and a.imagem_frame0 is None

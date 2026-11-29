@@ -4,7 +4,7 @@ Codigo compartilhado entre dois consumidores que fazem a mesma pergunta ("este
 roteiro do episodio passa?"):
 
 - `scripts/julgar_temporada.py`, que julga o lote E16-E30 de uma vez e escreve a
-  tabela para o Jarvis revisar;
+  tabela para o Marcos revisar;
 - `dramamuse.auto_proximo`, que no job escolhe um episodio nao-produzido e so o
   marca `proximo` quando ele passa.
 
