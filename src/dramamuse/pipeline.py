@@ -370,9 +370,10 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
             f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
             for fala, item in zip(falas, estilos, strict=True)
         ]
-    for padrao in ("fala-*.mp3", "fala-*.wav"):
-        for velho in glob.glob(os.path.join(pasta, padrao)):
-            os.remove(velho)
+    # O TTS EN guarda recibo por cena e reaproveita o wav pago; aqui só sai o
+    # mp3 do edge de uma rodada anterior (quem re-sintetiza no edge apaga o resto).
+    for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
+        os.remove(velho)
     ritmo = tts.RITMO_PCT
 
     def _sintetizar(ritmo: int):
@@ -730,13 +731,25 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         exigir_sem_publicacao_pendente(destino)
         staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
         from . import recuperacao as rec
-        trava_staging = rec.travar_staging(staging)
-        expected = artifacts.inventory(destino)
-        pronto = _episodio_pronto(destino)
-        if reaproveitar:
-            _trazer_do_pronto(destino, staging)
-        estado_anterior = _carregar_checkpoint_staging(
-            out_dir, slug, destino, staging, pronto=bool(pronto))
+        trava_staging: int | None = None
+        try:
+            trava_staging = rec.travar_staging(staging)
+            expected = artifacts.inventory(destino)
+            pronto = _episodio_pronto(destino)
+            if reaproveitar:
+                _trazer_do_pronto(destino, staging)
+            estado_anterior = _carregar_checkpoint_staging(
+                out_dir, slug, destino, staging, pronto=bool(pronto))
+        except BaseException:
+            if trava_staging is not None:
+                os.close(trava_staging)
+            shutil.rmtree(staging, ignore_errors=True)
+            relatorio_staging = staging + ".custo-runware.json"
+            try:
+                os.remove(relatorio_staging)
+            except OSError:
+                pass
+            raise
     custo_restaurado = False
     custo_herdado_destino = (0.0, 0.0)
     try:
@@ -818,6 +831,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                 manter_staging = bool(
                     est_stg.get("concluidas")
                     or est_stg.get("imagens_parciais")
+                    or est_stg.get("falas_parciais")
+                    or est_stg.get("falas_candidatas")
                     or est_stg.get("esgotada")
                     or houve_custo
                 )
@@ -876,6 +891,32 @@ def _etapa_tts(pasta: str, roteiro: dict, estilos: list | None, *,
     vozes = vozes_personagem(roteiro, ct)
     n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
     return _saida_tts(n), roteiro, estilos
+
+
+def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None,
+                     dry_run: bool) -> tuple[list[str], dict]:
+    """Insumos das etapas pagas (hash que invalida a etapa quando muda).
+
+    A base do endpoint TTS só entra no hash da etapa quando difere da padrão:
+    com a base padrão o hash volta a ser o mesmo de antes do recibo por cena, e
+    um checkpoint legado com TTS íntegro continua pulando a síntese. A base
+    continua no insumo POR CENA (`tts._insumo_fala`), que é novo e não tem
+    legado para preservar."""
+    falas = [c["fala"] for c in roteiro["cenas"]]
+    imagens = [c.get("imagens") if ct.tomadas else
+               (c.get("prompt_imagem"), c.get("personagens"))
+               for c in roteiro["cenas"]]
+    from dataclasses import asdict
+    from . import tts_gemini
+    config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
+                  "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+                  "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
+    base = tts_gemini.base_ativa()
+    if base != tts_gemini.BASE_PADRAO:
+        config_voz["base"] = base
+    return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
+                           ct.nome, dry_run, asdict(ct.regras), config_voz],
+                   "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
 
 
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
@@ -1097,21 +1138,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     _escolher_trilha(roteiro)
 
-    def _insumos_roteiro(roteiro, estilos):
-        falas = [c["fala"] for c in roteiro["cenas"]]
-        imagens = [c.get("imagens") if ct.tomadas else
-                   (c.get("prompt_imagem"), c.get("personagens"))
-                   for c in roteiro["cenas"]]
-        from dataclasses import asdict
-        from . import tts_gemini
-        config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
-                      "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
-                      "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
-        return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
-                               ct.nome, dry_run, asdict(ct.regras), config_voz],
-                       "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
-
-    falas, insumos = _insumos_roteiro(roteiro, estilos)
+    falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
     rec.atualizar_insumos(pasta, falas, insumos)
     imagens_compativeis = bool(hash_imagens_anterior and hash_imagens_anterior ==
