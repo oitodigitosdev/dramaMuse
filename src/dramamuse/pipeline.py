@@ -775,8 +775,9 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                     elif teto_usd is not None and (glob.glob(os.path.join(staging, "imagem-*.png"))
                                                     or estado_anterior["tentativas"].get("imagens", 0)):
                         raise RuntimeError("custo anterior ausente; recusando retomada")
-        elif (not dry_run and not pronto and rec._destino_concluido(destino)
-              and os.path.isfile(rec.caminho(destino))):
+        if (anterior is None and not dry_run and not pronto
+                and rec._destino_concluido(destino)
+                and os.path.isfile(rec.caminho(destino))):
             # Regeneracao apos episodio promovido reprovar no --verificar:
             # o teto do episodio continua contando o gasto Runware ja feito.
             try:

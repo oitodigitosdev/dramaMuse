@@ -492,6 +492,122 @@ def test_regeracao_apos_reverificar_herda_custo_runware_no_teto(tmp_path, monkey
     assert manifesto2["custo_runware"]["teto_usd"] == pytest.approx(0.50)
 
 
+def test_regeracao_apos_reverificar_queda_abrupta_pos_tts_preserva_custo_herdado(tmp_path, monkeypatch):
+    """Rodada 1 promove com real_usd=0.40 e reprova no --verificar; rodada 2 conclui TTS
+    e morre com os._exit(137) antes da primeira imagem (staging/recuperacao.json sem
+    custo_runware); rodada 3 adota o staging orfao e ainda conta os 0.40 no teto de 0.50."""
+    out = tmp_path / "out"
+    tts_log_path = tmp_path / "tts.log"
+    custo_img = 0.025
+    _instalar_dubles_pipeline(
+        monkeypatch, tmp_path,
+        llm_roteiros=[
+            _roteiro_inventado(titulo="Roteiro 1", fala="A dark iron door shook first."),
+            _roteiro_inventado(titulo="Roteiro 2", fala="A dark iron door shook second."),
+        ],
+    )
+    tts_original = tts.sintetizar_cenas
+
+    def tts_com_log(*a, **k):
+        with open(tts_log_path, "a", encoding="utf-8") as f:
+            f.write("tts\n")
+        return tts_original(*a, **k)
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", tts_com_log)
+
+    def gerar_img_com_teto(prompt, destino, dry_run=False, **kwargs):
+        custo = kwargs.get("custo")
+        if custo is not None:
+            teto = custo.get("teto_usd")
+            if teto is not None and custo["real_usd"] + custo_img > teto + 1e-12:
+                raise recuperacao.Permanente("teto runware excedido")
+        Image.new("RGB", (8, 8), (40, 40, 40)).save(destino, "PNG")
+        if custo is not None:
+            custo["real_usd"] += custo_img
+        return "runware"
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar_img_com_teto)
+
+    # Rodada 1: 16 imagens * 0.025 = 0.40 <= 0.50; promove short.mp4 e reprova no --verificar.
+    res1 = pipeline.rodar_tema("ep-teto-sigkill", str(out), teto_usd=0.50)
+    pasta = Path(res1["pasta"])
+    (pasta / "verificacao.json").write_text(
+        json.dumps({"schema": 2, "state": "rejected", "ok": False}), encoding="utf-8"
+    )
+    assert recuperacao.carregar(str(pasta))["custo_runware"]["real_usd"] == pytest.approx(0.40)
+    assert len(tts_log_path.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Rodada 2: regeneracao conclui TTS e morre sem except (os._exit) antes da 1a imagem.
+    marcar_ok_original = recuperacao.marcar_ok
+
+    def marcar_ok_mata_no_tts(pasta_stg, etapa, saida=None):
+        estado = marcar_ok_original(pasta_stg, etapa, saida)
+        if etapa == "tts":
+            os._exit(137)
+        return estado
+
+    monkeypatch.setattr(recuperacao, "marcar_ok", marcar_ok_mata_no_tts)
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - filho morre com os._exit(137)
+        try:
+            pipeline.rodar_tema("ep-teto-sigkill", str(out), teto_usd=0.50)
+        except BaseException:
+            os._exit(139)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    monkeypatch.setattr(recuperacao, "marcar_ok", marcar_ok_original)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 137
+
+    orfaos = [p for p in out.glob(".ep-teto-sigkill.staging-*") if p.is_dir()]
+    assert len(orfaos) == 1
+    est_orfao = recuperacao.carregar(str(orfaos[0]))
+    assert "tts" in est_orfao["concluidas"]
+    assert "custo_runware" not in est_orfao
+    assert len(tts_log_path.read_text(encoding="utf-8").splitlines()) == 2
+
+    # Rodada 3: adota o staging orfao (sem repetir TTS), herda 0.40 do destino e
+    # trava no teto de 0.50 apos 4 imagens (nao reseta para 0.0 nem gasta 0.90).
+    with pytest.raises(recuperacao.Permanente, match="teto runware excedido"):
+        pipeline.rodar_tema("ep-teto-sigkill", str(out), teto_usd=0.50)
+    assert len(tts_log_path.read_text(encoding="utf-8").splitlines()) == 2
+    orfaos_pos = [p for p in out.glob(".ep-teto-sigkill.staging-*") if p.is_dir()]
+    assert len(orfaos_pos) == 1
+    custo_pos = recuperacao.carregar(str(orfaos_pos[0]))["custo_runware"]
+    assert custo_pos["real_usd"] == pytest.approx(0.50)
+    assert custo_pos["teto_usd"] == pytest.approx(0.50)
+
+
+def test_regeracao_apos_reverificar_nao_dobra_custo_quando_staging_ja_persistiu(tmp_path, monkeypatch):
+    """Se a rodada 2 ja persistiu custo_runware no staging (ex.: apos registrar_imagem),
+    a rodada 3 nao soma o custo do destino promovido uma segunda vez."""
+    falhar = {"ativo": False}
+    _instalar_dubles_pipeline(
+        monkeypatch, tmp_path,
+        llm_roteiros=[
+            _roteiro_inventado(titulo="Roteiro 1", fala="A dark iron door shook first."),
+            _roteiro_inventado(titulo="Roteiro 2", fala="A dark iron door shook second."),
+        ],
+        falhar_imagem=lambda nome, _: falhar["ativo"] and nome == "imagem-02.png",
+    )
+    out = tmp_path / "out"
+    res1 = pipeline.rodar_tema("ep-sem-dupla", str(out), teto_usd=0.50)
+    pasta = Path(res1["pasta"])
+    (pasta / "verificacao.json").write_text(
+        json.dumps({"schema": 2, "state": "rejected", "ok": False}), encoding="utf-8"
+    )
+    assert recuperacao.carregar(str(pasta))["custo_runware"]["real_usd"] == pytest.approx(0.16)
+
+    falhar["ativo"] = True
+    with pytest.raises(recuperacao.Permanente, match="imagem interrompida"):
+        pipeline.rodar_tema("ep-sem-dupla", str(out), teto_usd=0.50)
+
+    falhar["ativo"] = False
+    res3 = pipeline.rodar_tema("ep-sem-dupla", str(out), teto_usd=0.50)
+    manifesto3 = json.loads((Path(res3["pasta"]) / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto3["custo_runware"]["real_usd"] == pytest.approx(0.32)
+    assert manifesto3["custo_runware"]["teto_usd"] == pytest.approx(0.50)
+
+
 # --- Bug 3: verificar ordena imagens numericamente acima de 99 --------------
 
 def test_verificar_ordena_imagens_numericamente_acima_de_99(tmp_path, monkeypatch):
