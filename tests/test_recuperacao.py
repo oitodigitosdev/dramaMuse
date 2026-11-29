@@ -1839,6 +1839,73 @@ def test_orfao_vencedor_nao_deixa_de_fora_a_cena_paga_do_destino(tmp_path, monke
         f"a cena paga que só existia no destino foi refeita: {chamadas}")
 
 
+def test_falha_ao_guardar_a_fala_do_destino_aborta_a_adocao_sem_perder_o_recibo(
+        tmp_path, monkeypatch):
+    """ENOSPC ao copiar a fala paga do destino para as candidatas do staging:
+    `adotar_orfao` propaga antes de `preservar`/limpeza, o destino mantém o
+    recibo de `fala-01.wav` e a rodada seguinte paga só a cena 2."""
+    out = tmp_path / "out"
+    destino = out / "ep"
+    orfao = out / ".ep.staging-orfao"
+    os.makedirs(destino)
+
+    chamadas: list[str] = []
+    queda = {"apos": 1}
+    _tts_en_pago(monkeypatch, chamadas, queda)
+    with pytest.raises(SystemExit):
+        tts.sintetizar_cenas(FALAS_TTS, str(destino), dry_run=False)
+    assert chamadas == FALAS_TTS[:1]
+
+    # O órfão avançou em imagens e vence o seletor sem ter pago fala nenhuma.
+    _semear_checkpoint(str(orfao), "roteiro-a", concluidas=("imagens",), mtime=300.0)
+    recuperacao.atualizar_insumos(
+        str(destino), "roteiro-a", _insumos_da_serie("roteiro-a"))
+    assert recuperacao.pasta_retomada(str(out), "ep") == str(orfao)
+
+    antes = recuperacao.carregar(str(destino))
+    assert "fala-01.wav" in antes["falas_parciais"]
+    real_copy2 = shutil.copy2
+
+    def copy_sem_espaco(src, dst, *a, **k):
+        if recuperacao.CANDIDATAS in str(dst):
+            raise OSError(28, "No space left on device")
+        return real_copy2(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copy2", copy_sem_espaco)
+    staging = out / ".ep.staging-atual"
+    staging.mkdir()
+    erro = None
+    try:
+        pipeline._carregar_checkpoint_staging(
+            str(out), "ep", str(destino), str(staging), pronto=False)
+    except OSError as exc:
+        erro = exc
+    else:
+        # Sem o estrito a rodada seguia, caía depois e `preservar` sobrescrevia
+        # o destino com o sidecar do staging, sem o recibo da fala paga.
+        recuperacao.preservar(str(staging), str(destino), None)
+
+    assert erro is not None, "a falha de cópia não abortou a adoção do órfão"
+    assert recuperacao.carregar(str(destino)) == antes, (
+        "a adoção que falhou mexeu no destino")
+    assert (destino / "fala-01.wav").is_file()
+    assert orfao.is_dir(), "a adoção que falhou apagou o órfão"
+
+    # Disco livre de novo: a rodada seguinte reaproveita a fala paga.
+    monkeypatch.setattr(shutil, "copy2", real_copy2)
+    staging2 = out / ".ep.staging-retomada"
+    staging2.mkdir()
+    queda["apos"] = None
+    assert pipeline._carregar_checkpoint_staging(
+        str(out), "ep", str(destino), str(staging2), pronto=False) is not None
+
+    chamadas.clear()
+    tts.sintetizar_cenas(FALAS_TTS, str(staging2), dry_run=False)
+
+    assert chamadas == FALAS_TTS[1:], (
+        f"a fala paga do destino foi cobrada de novo: {chamadas}")
+
+
 def test_checkpoint_legado_sem_base_no_hash_da_etapa_continua_pulando_o_tts(
         tmp_path, monkeypatch):
     """O hash da etapa TTS volta a ser o de antes do recibo por cena quando a
@@ -2071,6 +2138,24 @@ def test_falha_de_copia_preserva_o_orfao_com_a_fala_paga(tmp_path, monkeypatch):
     assert orfao.is_dir(), "a limpeza apagou o órfão que guardava a fala paga"
     insumo = tts._insumo_fala(FALAS_TTS[0], None, None, True)
     assert recuperacao.fala_reaproveitavel(str(orfao), "fala-01.wav", insumo) is not None
+
+
+def test_copia_de_candidata_interrompida_nao_deixa_temporario(tmp_path, monkeypatch):
+    """`KeyboardInterrupt`/`SystemExit` no meio da cópia também apaga o
+    `.tmp-*.wav`, não só `OSError`."""
+    origem = tmp_path / "fala.wav"
+    origem.write_bytes(b"RIFF")
+    alvo = tmp_path / "cand" / "insumo.wav"
+    alvo.parent.mkdir()
+
+    def copia_interrompida(src, dst, *a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(shutil, "copy2", copia_interrompida)
+    with pytest.raises(KeyboardInterrupt):
+        recuperacao._copiar_candidata(str(origem), str(alvo))
+
+    assert list(alvo.parent.iterdir()) == []
 
 
 def test_marcar_ok_poda_falas_candidatas(tmp_path):

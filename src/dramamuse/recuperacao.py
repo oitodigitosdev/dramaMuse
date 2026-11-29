@@ -347,7 +347,9 @@ def _copiar_candidata(origem: str, alvo: str) -> None:
     try:
         shutil.copy2(origem, temporario)
         os.replace(temporario, alvo)
-    except OSError:
+    except BaseException:
+        # Queda no meio da cópia (inclusive KeyboardInterrupt/SystemExit) não
+        # deixa o `.tmp-*.wav` no disco ao lado da candidata boa.
         try:
             os.remove(temporario)
         except OSError:
@@ -789,7 +791,9 @@ def adotar_orfao(out_dir: str, slug: str, staging: str,
     so depois apaga os orfaos superados (com o relatorio de custo
     correspondente), preservando qualquer orfao compativel com midia paga
     ausente no vencedor. Staging travado por outro processo (geracao viva) nao
-    e orfao. Sem `recuperacao.json` no orfao nao ha retomada."""
+    e orfao. Sem `recuperacao.json` no orfao nao ha retomada. Falha ao copiar
+    a fala paga do destino propaga antes de escrever no destino ou apagar
+    orfao: nada e perdido e a rodada seguinte reaproveita o recibo."""
     candidatos = _candidatos_orfaos(out_dir, slug, excluir=staging)
     if origem is None:
         if not candidatos:
@@ -804,8 +808,10 @@ def adotar_orfao(out_dir: str, slug: str, staging: str,
     if os.path.abspath(origem) != os.path.abspath(destino):
         # O vencedor veio de outro staging: a cena paga que só existe no
         # destino canônico entra como candidata por insumo, senão a retomada
-        # paga de novo o que já estava no disco.
-        guardar_candidatas(destino, staging)
+        # paga de novo o que já estava no disco. `estrito`: se a cópia falhar
+        # (ENOSPC), aborta antes de `preservar`/`_limpar_orfaos` — o destino
+        # fica com o recibo da fala paga e os órfãos no disco.
+        guardar_candidatas(destino, staging, estrito=True)
     relatorio = origem + ".custo-runware.json"
     if os.path.isfile(relatorio):
         shutil.copy2(relatorio, staging + ".custo-runware.json")
