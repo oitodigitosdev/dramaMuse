@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Evidencia pos-merge de um PR do dramaMuse: extrai um frame do short.mp4
-# (sem OCR) e roda os controles do harness (doctor, season em dry-run e
-# verificar), guardando tudo em <saida_dir>/pr-<PR>/. Nunca publica e
+# (sem OCR) e roda os controles do harness (doctor e verificar), guardando
+# tudo em <saida_dir>/pr-<PR>/. Nunca publica e
 # nunca chama Buffer, Cloudinary, OpenAI, Gemini ou TypeSafe; o mp4 padrao sai
 # de /projetos/dramaMuse-dados (somente leitura). Idempotente: reexecutar
 # sobrescreve as pecas e substitui a linha do mesmo PR em <saida_dir>/index.md.
@@ -10,7 +10,7 @@
 #   [mp4] opcional; padrao: short.mp4 mais novo em $DRAMAMUSE_DADOS/out
 #
 # Saida em <saida_dir>/pr-<PR>/: frame.png, control-doctor.json,
-# control-season.json, control-verificar.json e resumo.txt; mais uma linha em
+# control-verificar.json e resumo.txt; mais uma linha em
 # <saida_dir>/index.md. Exit != 0 se qualquer peca faltar. OCR nao entra.
 set -euo pipefail
 
@@ -61,7 +61,7 @@ fi
 mkdir -p -- "$OUT"
 # Pecas antigas saem antes: o pacote e sempre o desta execucao.
 rm -f -- "$OUT/frame.png" "$OUT/frame-ocr.txt" "$OUT/control-doctor.json" \
-        "$OUT/control-season.json" "$OUT/control-verificar.json" "$OUT/resumo.txt"
+        "$OUT/control-verificar.json" "$OUT/resumo.txt"
 
 TMP=$(mktemp -d /tmp/evidencia-pr-XXXXXX)
 trap 'rm -rf -- "$TMP"' EXIT
@@ -105,13 +105,7 @@ fi
 
 "$HARNESS" doctor > "$TMP/control-doctor.json" 2> "$TMP/control-doctor.err"
 EC_DOCTOR=$?
-# Idempotencia: scratch de execucao anterior do mesmo run-id quebraria o season.
 "$HARNESS" cleanup --run-id "$RUN_ID" > /dev/null 2>&1
-"$HARNESS" season --dry-run --scaffold minimal --run-id "$RUN_ID" \
-    > "$TMP/control-season.json" 2> "$TMP/control-season.err"
-EC_SEASON=$?
-"$HARNESS" cleanup --run-id "$RUN_ID" \
-    > "$TMP/control-cleanup.json" 2> "$TMP/control-cleanup.err"
 EC_CLEANUP=$?
 "$HARNESS" verificar --mp4 "$TMP/short.mp4" \
     > "$TMP/control-verificar.json" 2> "$TMP/control-verificar.err"
@@ -130,7 +124,6 @@ copia_control() {
     fi
 }
 copia_control control-doctor.json
-copia_control control-season.json
 copia_control control-verificar.json
 [ -s "$OUT/frame.png" ] || anota_falta frame.png
 
@@ -156,14 +149,12 @@ ok_de() {
     else
         printf 'resultado: INCOMPLETO (faltando: %s)\n' "$FALTANDO"
     fi
-    printf 'harness ok: doctor=%s season=%s verificar=%s\n' \
-        "$(ok_de control-doctor.json)" "$(ok_de control-season.json)" \
-        "$(ok_de control-verificar.json)"
+    printf 'harness ok: doctor=%s verificar=%s\n' \
+        "$(ok_de control-doctor.json)" "$(ok_de control-verificar.json)"
     printf 'exit codes:\n'
     printf '  ffmpeg frame (t=%ss): %s\n' "$FF_T" "$EC_FF"
     printf '  OCR removido por decisão do usuário\n'
     printf '  control-dramamuse doctor: %s\n' "$EC_DOCTOR"
-    printf '  control-dramamuse season (run-id %s): %s\n' "$RUN_ID" "$EC_SEASON"
     printf '  control-dramamuse cleanup: %s\n' "$EC_CLEANUP"
     printf '  control-dramamuse verificar: %s\n' "$EC_VERIFICAR"
 } > "$TMP/resumo.txt"

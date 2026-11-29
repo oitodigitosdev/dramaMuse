@@ -27,7 +27,7 @@ from .utils import redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
-# Vozes Gemini por personagem da temporada (OIT-67). Opcional: um `voz_personagem`
+# Vozes Gemini por personagem (OIT-67). Opcional: um `voz_personagem`
 # por cena escolhe a voz; ausente/desconhecida cai na voz padrao (narracao). Trocar
 # a voz nao muda o texto enviado ao TTS — o custo e por caractere total, entao o
 # mapeamento nunca pode acrescentar caractere as falas.

@@ -466,15 +466,15 @@ def _checar_capa_no_post(pasta: str, sha_video: str) -> Checagem:
 
 
 def _id_episodio(pasta: str, roteiro: dict) -> str | None:
-    """Id `s01eNN` da pasta: temporada.json, roteiro ou nome da pasta."""
+    """Id `s01eNN` da pasta: recibo legado `temporada.json`, roteiro ou nome da pasta."""
     candidatos: list[object] = []
     try:
         with open(os.path.join(pasta, "temporada.json"), encoding="utf-8") as f:
-            temporada = json.load(f)
+            recibo = json.load(f)
     except (OSError, ValueError):
-        temporada = None
-    if isinstance(temporada, dict):
-        candidatos.append(temporada.get("id"))
+        recibo = None
+    if isinstance(recibo, dict):
+        candidatos.append(recibo.get("id"))
     if isinstance(roteiro, dict):
         candidatos += [roteiro.get("id"), roteiro.get("episodio")]
     candidatos.append(os.path.basename(os.path.normpath(pasta)))
@@ -483,46 +483,6 @@ def _id_episodio(pasta: str, roteiro: dict) -> str | None:
         if achado:
             return achado.group(0)
     return None
-
-
-def aprovacao_juizes(ep: str) -> tuple[bool, str]:
-    """(ok, motivo) do registro dos 3 juizes cegos; ver `juizo_roteiro`."""
-    from .juizo_roteiro import aprovacao_juizes as consultar
-    return consultar(ep)
-
-
-def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
-                            obrigatoria: bool = False) -> Checagem | None:
-    """Reprova episodio identificavel sem aprovacao dos 3 juizes cegos.
-
-    Sem id na pasta/roteiro a checagem nao se aplica (fixtures antigas e
-    auditorias sem `temporada.json`); com id, registro ausente reprova. No
-    episodio EN (`obrigatoria=True`, pelo contrato de tomadas) a ausencia de id
-    tambem reprova: capitulo da serie sempre tem `s01eNN`.
-    A aprovacao dos juizes e obrigatoria, sem override de ambiente.
-    """
-    if roteiro.get("avulso") is True:
-        if _id_episodio(pasta, roteiro):
-            return Checagem("aprovacao_juizes", False, "episodio de temporada marcado como avulso",
-                            "episodio avulso independente")
-        from .juizo_roteiro import aprovacao_avulso
-        ep_avulso = str(roteiro.get("id") or "")
-        raiz = str(roteiro.get("pasta_avulsos") or "")
-        ok, motivo = aprovacao_avulso(ep_avulso, raiz)
-        return Checagem("aprovacao_juizes", ok, motivo,
-                        "3 familias, media >= 8.5, notas >= 8 e 0 contradicoes internas")
-    ep = _id_episodio(pasta, roteiro)
-    esperado = "3 modelos distintos, media >= 8.5 e 0 contradicoes"
-    if not ep:
-        if obrigatoria:
-            return Checagem("aprovacao_juizes", False, "episodio EN sem id", esperado)
-        return None
-    try:
-        ok, motivo = aprovacao_juizes(ep)
-    except Exception as exc:  # registro ilegivel nunca derruba o verificar
-        return Checagem("aprovacao_juizes", False,
-                        f"registro ilegivel ({type(exc).__name__})", esperado)
-    return Checagem("aprovacao_juizes", ok, motivo, esperado)
 
 
 def _checar_gancho(pasta: str, texto: str) -> Checagem:
@@ -911,7 +871,7 @@ def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
 
 
 def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:
-    """Id e modo. Nao consulta o painel de tres juizes."""
+    """Id e modo do episodio no contrato com tomadas."""
     if not contrato.tomadas:
         return None
     if roteiro.get("avulso") is True:

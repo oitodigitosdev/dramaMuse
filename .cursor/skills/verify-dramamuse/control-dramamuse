@@ -2,7 +2,7 @@
 """control-dramamuse: drive the dramaMuse CLI for verification.
 
 The harness never publishes and never calls OpenAI, Gemini, TypeSafe, Command
-Code, Buffer, or Cloudinary. Season selection is a dry-run read of a temporada fixture.
+Code, Buffer, or Cloudinary.
 `publish-plan` only reports what a real publish would skip and, offline, the
 schedule it would use (same 18:00 BRT instant on youtube, tiktok, instagram).
 """
@@ -26,7 +26,6 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[3]
 EVIDENCE_DIR = ROOT / ".cursor" / "skills" / "verify-dramamuse" / "evidence"
-CHECHAR = ROOT / "scripts" / "checar_s01.py"
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 FORBIDDEN_PREFIXES = (
     "/projetos/dramaMuse-prod",
@@ -236,7 +235,6 @@ def import_tree() -> dict:
     modules = [
         "dramamuse",
         "dramamuse.cli",
-        "dramamuse.temporada",
         "dramamuse.verificar",
         "dramamuse.publicar",
         "dramamuse.contrato",
@@ -355,185 +353,6 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         payload["error"] = "ferramentas ausentes: " + ", ".join(missing)
         return emit(payload, 1)
     return emit(payload, 0)
-
-
-def scaffold_temporada(dest: Path) -> None:
-    """Verification scaffolding: two episode files, not the segundo cerebro."""
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "s01e11.md").write_text(
-        "---\ntipo: episodio\n---\n# S01E11\n\n"
-        "Status: em andamento. Na fila. Nao gerar de novo.\n\n"
-        "Fecho: Don't come looking for me.\n",
-        encoding="utf-8",
-    )
-    (dest / "s01e12.md").write_text(
-        "---\ntipo: episodio\n---\n# S01E12\n\n"
-        "Status: proximo. Rascunho.\n\n"
-        "## Esboço\n\nGancho: o gravador liga sozinho.\n",
-        encoding="utf-8",
-    )
-    (dest / "README.md").write_text(
-        "fixture de verificacao. nao e a temporada de producao.\n",
-        encoding="utf-8",
-    )
-
-
-def fixture_inputs(pasta: Path) -> dict[str, str]:
-    return {
-        file.name: file.read_text(encoding="utf-8")
-        for file in sorted(pasta.iterdir())
-        if file.is_file() and (
-            re.fullmatch(r"s\d+e\d+\.md", file.name, re.IGNORECASE)
-            or file.name == "README.md"
-        )
-    }
-
-
-def conferir_fixture(pasta: Path, rel: dict) -> tuple[list[dict], dict, str | None]:
-    """Relatorio completo e, apenas no sucesso, preparo read-only do candidato."""
-    ensure_src_path()
-    from dramamuse.temporada import Recusa, preparar_geracao, relatorio
-    from dramamuse.contrato import perfil_ativo
-
-    linhas = []
-    for nome, texto in fixture_inputs(pasta).items():
-        if nome == "README.md":
-            continue
-        statuses = re.findall(r"^Status:[ \t]*(.*)$", texto, re.MULTILINE)
-        item = {"id": Path(nome).stem.lower(),
-                "status": statuses[0].strip() if len(statuses) == 1 else None}
-        if len(statuses) != 1:
-            item["status_lines"] = statuses
-        linhas.append(item)
-    preparation = {"checked": False, "ok": None}
-    esperado = relatorio(str(pasta))
-    if json.dumps(rel, sort_keys=True) != json.dumps(esperado, sort_keys=True):
-        return linhas, preparation, "selector diverge do relatorio completo da fixture"
-    if esperado["pode_gerar"]:
-        preparation = {"checked": True, "ok": False, "perfil": perfil_ativo().nome}
-        try:
-            preparo = preparar_geracao(str(pasta))
-        except Recusa as exc:
-            preparation["error"] = str(exc)
-            return linhas, preparation, f"preparar_geracao recusou candidato: {exc}"
-        recibo = preparo.recibo()
-        preparation.update({
-            "ok": True, "id": recibo["id"], "anterior": recibo["anterior"],
-            "roteiro_aprovado": recibo["roteiro_aprovado"],
-        })
-        if any(recibo[key] != esperado[key] for key in ("id", "classe", "anterior", "mapa")):
-            preparation["ok"] = False
-            return linhas, preparation, "preparar_geracao diverge do selector"
-    return linhas, preparation, None
-
-
-def cmd_season(args: argparse.Namespace) -> int:
-    if not args.dry_run:
-        raise HarnessError(
-            "season recusa sem --dry-run. O harness nao gera episodio "
-            "(nao passa --gerar) e nao publica."
-        )
-    if args.gerar:
-        raise HarnessError(
-            "season nao aceita --gerar. Isso dispararia o pipeline, mesmo em "
-            "dry-run do app. O seletor so le a temporada."
-        )
-    run = scratch_dir(args.run_id)
-    if run.exists():
-        raise HarnessError(
-            f"scratch {run} ja existe. Rode cleanup --run-id {args.run_id} "
-            "ou escolha outro --run-id."
-        )
-    run.mkdir(parents=True)
-    try:
-        if args.scaffold:
-            pasta = run / "temporada"
-            scaffold_temporada(pasta)
-            origem = "scaffold-minimal"
-        elif args.pasta:
-            origem_path = refuse_prod(Path(args.pasta))
-            if not origem_path.is_dir():
-                raise HarnessError(f"pasta da temporada nao existe: {origem_path}")
-            pasta = run / "temporada"
-            shutil.copytree(origem_path, pasta)
-            origem = str(origem_path)
-        else:
-            raise HarnessError(
-                "season precisa de --pasta <fixture> ou --scaffold minimal"
-            )
-        before = tree_digest(pasta)
-        removed = strip_paid_env()
-        argv = ["--pasta", str(pasta)]
-        spec_path = CHECHAR
-        if not spec_path.is_file():
-            raise HarnessError(f"script ausente: {spec_path}")
-        import importlib.util
-        loaded = importlib.util.spec_from_file_location("checar_s01_harness", spec_path)
-        if loaded is None or loaded.loader is None:
-            raise HarnessError(f"nao consegui carregar {spec_path}")
-        module = importlib.util.module_from_spec(loaded)
-        ensure_src_path()
-        buf = io.StringIO()
-        with block_network():
-            loaded.loader.exec_module(module)
-            with contextlib.redirect_stdout(buf):
-                code = module.main(argv)
-        raw = buf.getvalue()
-        try:
-            rel = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise HarnessError(
-                f"checar_s01.py nao devolveu JSON ({exc}). stdout={raw[:500]!r}"
-            ) from exc
-        with block_network():
-            linhas, preparation, error = conferir_fixture(pasta, rel)
-        after = tree_digest(pasta)
-        consistent = error is None or preparation.get("checked") is True
-        if code != (0 if rel.get("ok") is True else 1):
-            error = "exit_code do selector diverge do relatorio"
-            consistent = False
-        if before != after:
-            error = "fixture mudou durante o selector"
-        payload = {
-            "command": "season",
-            "feature": "selecionar-episodio",
-            "dry_run": True,
-            "published": False,
-            "generated": False,
-            "network": False,
-            "paid_env_stripped_count": removed,
-            "origem": origem,
-            "fixture_scope": "synthetic-scaffold" if args.scaffold else "copied-fixture",
-            "limitations": "Read-only selector/preparo; nao prova estado real, qualidade editorial ou autorizacao de gerar/publicar.",
-            "pasta": str(pasta),
-            "app_command": [sys.executable, str(spec_path), *argv],
-            "exit_code": code,
-            "fixture_unchanged": before == after,
-            "fixture_sha256": after,
-            "fixture_status": linhas,
-            "fixture_inputs": fixture_inputs(pasta),
-            "fixture_consistent": consistent,
-            "preparation": preparation,
-            "selector": rel,
-            "run_id": args.run_id,
-            "scratch": str(run),
-        }
-        payload["ok"] = error is None and code == 0 and rel.get("pode_gerar") is True
-        harness_code = 2 if error else (0 if payload["ok"] else 1)
-        payload["harness_exit_code"] = harness_code
-        if error:
-            payload["error"] = error
-            print(error, file=sys.stderr)
-        evidence = write_evidence(Path(args.evidence) if args.evidence else None, payload)
-        payload["evidence"] = evidence
-        # rewrite so the evidence file includes its own path
-        if evidence:
-            write_evidence(Path(evidence), payload)
-        return emit(payload, harness_code)
-    except Exception:
-        if run.exists() and not args.keep_scratch_on_error:
-            shutil.rmtree(run, ignore_errors=True)
-        raise
 
 
 def ffprobe_mp4(mp4: Path) -> dict:
@@ -832,8 +651,7 @@ def build_parser() -> argparse.ArgumentParser:
             Verification harness for the dramaMuse CLI (shorts 9:16).
 
             There is no server. launch installs the checkout; every other
-            command is a short process. doctor is read-only. season --dry-run
-            only reads a temporada fixture (no --gerar, no network). verificar
+            command is a short process. doctor is read-only. verificar
             ffprobes an mp4 and, when the episode folder is complete, runs
             dramamuse --verificar. publish-plan --dry-run lists the Buffer and
             Cloudinary calls it refuses to make and builds the offline schedule
@@ -846,12 +664,11 @@ def build_parser() -> argparse.ArgumentParser:
             examples:
               control-dramamuse launch
               control-dramamuse doctor
-              control-dramamuse season --dry-run --scaffold minimal --run-id prove1
               control-dramamuse verificar --mp4 /tmp/ep/short.mp4 \\
                   --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json
               control-dramamuse publish-plan --dry-run --pasta /tmp/ep
               control-dramamuse cleanup --run-id prove1 \\
-                  --evidence .cursor/skills/verify-dramamuse/evidence/selecionar-episodio.json
+                  --evidence .cursor/skills/verify-dramamuse/evidence/verificar-mp4.json
         """),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -861,28 +678,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("doctor", help="leitura: import do pacote, ffprobe/ffmpeg, sha do git")
     p.set_defaults(func=cmd_doctor)
-
-    p = sub.add_parser(
-        "season",
-        help="seletor da temporada em dry-run, sem gerar e sem rede",
-        description=textwrap.dedent("""\
-            Le uma temporada (fixture ou --scaffold minimal) pelo
-            scripts/checar_s01.py, sem --gerar. Copia o fixture para
-            /tmp/dramamuse-verify-<run-id>/temporada e confere que a arvore
-            nao mudou. Nao chama o pipeline.
-        """),
-    )
-    p.add_argument("--dry-run", action="store_true",
-                   help="obrigatorio. Sem isto o comando recusa.")
-    p.add_argument("--pasta", help="pasta sNNeNN.md existente (sera copiada para o scratch)")
-    p.add_argument("--scaffold", choices=("minimal",),
-                   help="cria s01e11 em andamento + s01e12 proximo dentro do scratch")
-    p.add_argument("--run-id", required=True, help="id do scratch em /tmp/dramamuse-verify-<id>")
-    p.add_argument("--evidence",
-                   help="JSON de prova dentro de .cursor/skills/verify-dramamuse/evidence/")
-    p.add_argument("--gerar", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("--keep-scratch-on-error", action="store_true", help=argparse.SUPPRESS)
-    p.set_defaults(func=cmd_season)
 
     p = sub.add_parser(
         "verificar",

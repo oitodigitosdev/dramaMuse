@@ -101,8 +101,7 @@ Os caminhos vivos `/root/hermes-work/dramamuse-job-en.sh`,
 ficavam atrás do código a cada deploy). Assim o deploy troca a release e o
 wrapper juntos. `scripts/deploy.sh` recusa seguir, antes de clonar, se um caminho
 de `DRAMAMUSE_WRAPPERS` existe e não é esse link, e a mensagem traz o `ln -sfn`
-que corrige. Nunca instale cópia. `scripts/job_diario.sh` é a fila
-PT antiga e não deve substituir esse slot.
+que corrige. Nunca instale cópia.
 
 `tests/test_wrapper_2030.py`, `tests/test_auto_agendar.py` e
 `tests/test_cron_2030.py` verificam os wrappers e a agenda em fixtures. A

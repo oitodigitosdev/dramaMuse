@@ -6,6 +6,17 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import settings as _hypothesis_settings
+
+_hypothesis_settings.register_profile(
+    "ci",
+    max_examples=100,
+    derandomize=True,
+    deadline=None,
+    database=None,
+    print_blob=True,
+)
+_hypothesis_settings.load_profile("ci")
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
@@ -122,16 +133,6 @@ def dados_em_tmp_por_padrao(monkeypatch, tmp_path):
     exercita o padrao `out/` do cwd a apaga (o monkeypatch do teste roda depois).
     """
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "dados"))
-
-
-@pytest.fixture(autouse=True)
-def sem_juizes_llm_por_env(monkeypatch):
-    """A suite existente nao liga os juizes LLM por env acidental.
-
-    Quem precisa do flag chama `escrever_lote(com_juizes_llm=True)` ou seta a
-    env no proprio teste (o monkeypatch do teste roda depois deste autouse).
-    """
-    monkeypatch.delenv("DRAMAMUSE_JUIZES_LLM", raising=False)
 
 
 @pytest.fixture(autouse=True)
