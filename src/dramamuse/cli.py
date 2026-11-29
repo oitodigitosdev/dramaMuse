@@ -144,18 +144,39 @@ def _modelar(args) -> None:
     turno tenta a proxima, ate `MAX_REFERENCIAS_POR_TURNO`; sem nenhuma, cai no
     avulso inventado. A recusa acontece antes de TTS/imagem.
     """
-    from . import avulsos, modelado, pipeline, referencias
+    from . import avulsos, modelado, pipeline, recuperacao, referencias
     from .pipeline import ReferenciaRecusada, rodar_tema
+    from .utils import slugify
 
     raiz = referencias.raiz_padrao()
     referencia_explicita = args.referencia
     preferida = referencia_explicita
     tema_busca = args.tema
+    recusadas: set[str] = set()
     if preferida is None and tema_busca:
         salvo_inicial = pipeline.roteiro_salvo_na_retomada(tema_busca, args.out)
         if salvo_inicial is not None:
             preferida = pipeline._id_da_referencia(salvo_inicial) or None
-    recusadas: set[str] = set()
+        else:
+            destino_anterior = os.path.join(args.out, slugify(tema_busca))
+            if (recuperacao._destino_concluido(destino_anterior)
+                    and not pipeline._episodio_pronto(destino_anterior)):
+                # Episodio ja promovido que falhou no --verificar: descarta a referencia
+                # anterior para o turno avancar em vez de repetir o mesmo roteiro.
+                roteiro_anterior = os.path.join(destino_anterior, "roteiro.json")
+                ref_anterior = ""
+                if os.path.isfile(roteiro_anterior):
+                    try:
+                        import json
+                        with open(roteiro_anterior, encoding="utf-8") as arquivo:
+                            ref_anterior = pipeline._id_da_referencia(json.load(arquivo))
+                    except (OSError, ValueError):
+                        ref_anterior = ""
+                if ref_anterior:
+                    recusadas.add(ref_anterior)
+                tema_busca = None
+                print(f"REGERACAO: episodio anterior {slugify(args.tema)} reprovado no "
+                      "--verificar; gerando nova tentativa")
     for _ in range(MAX_REFERENCIAS_POR_TURNO):
         ref = modelado.escolher_referencia(raiz, args.out, preferida=preferida,
                                            tema=tema_busca, ignorar=recusadas)
