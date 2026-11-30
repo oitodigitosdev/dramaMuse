@@ -1306,7 +1306,7 @@ def test_consultar_jev_json_invalido_falha_na_primeira_e_redige_segredo(monkeypa
         lambda *a, **k: chamadas.append(a) or _RespJev(200, json_erro=erro_json),
     )
 
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(ValueError) as exc:
         temas.consultar_jev({"hook": "x"}, {"qualidade": {}})
 
     assert len(chamadas) == 1

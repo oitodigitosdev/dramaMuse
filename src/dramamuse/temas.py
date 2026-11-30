@@ -75,8 +75,10 @@ def consultar_jev(estado, perguntas: dict) -> dict:
                               json=corpo, timeout=30, _servico="jev")
             verificar_http(r)
             return r.json().get("answers", {})
-        except (requests.RequestException, ValueError) as e:
-            if not (isinstance(e, requests.RequestException) and _jev_transitorio(e)):
+        except ValueError as e:
+            raise ValueError(redigir(str(e))) from None
+        except requests.RequestException as e:
+            if not _jev_transitorio(e):
                 raise RuntimeError(f"Jev falhou: {redigir(str(e))}") from None
             ultimo_erro = e
             if tentativa < 2:
