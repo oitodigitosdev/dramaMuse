@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `modelar-reference` needs a complete reference folder (`meta.json`, `transcricao.vtt`, `frases.json`, `storyboard.json`) under `DRAMAMUSE_DADOS/referencias/<id>/`; an incomplete folder is ignored without an error.
+- `modelar-reference` needs a complete reference folder (`meta.json`, `transcricao.vtt`, `frases.json`, `storyboard.json`) under `DRAMAMUSE_DADOS/referencias/<id>/`; incomplete folders are ignored without an error only during automatic selection (an explicit `--referencia` to an incomplete, missing, used, or refused id exits 1 without fallback).
 - `modelar-literal` keeps the transcript sentences as the speech and drops the creator's call to action.
 - `modelar-storyboard` groups phrases into scenes, each scene carrying one or more images taken from the reference shots.
 - `modelar-post` writes a channel-owned title, description and hashtags; the creator's description and hashtags never reach the post.
@@ -26,7 +26,6 @@ Preconditions:
 - `control-dramamuse doctor` reports `ok` for a checkout whose `.venv` resolves inside it. The SKILL.md isolation rules apply: empty environment, scratch cwd, no `.env`, `unshare -n`.
 - Build `<scratch>/dados/referencias/synthetic-ref-001/` with the four files. `meta.json` carries `id`, `url`, `autor`, `views`, `publicado_em`, `duracao_s`, `descricao`. `frases.json` is a list of `{inicio_s, fim_s, texto}` and is the speech source. `transcricao.vtt` is the same text as WebVTT. `storyboard.json` is `{"estilo", "narrador_em_camera": false, "tomadas": [{inicio_s, fim_s, tipo: "ilustracao", assunto, enquadramento: "wide"|"medium"|"close"}]}` with at least three ordered shots inside `duracao_s`.
 - Supply a credited bed (for example the checkout's `musica/bump-in-the-night.mp3`) through `--musica`; without audio the render fails before `short.mp4`.
-- `DRAMAMUSE_TEMPORADA` and `RV_CEREBRO` may point at an empty scratch directory; the modeled path does not read a season.
 
 - **Render.** From a scratch cwd run `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 DRAMAMUSE_DADOS=<scratch>/dados unshare -n <checkout>/.venv/bin/dramamuse --modelar --referencia synthetic-ref-001 --dry-run --musica <checkout>/musica/bump-in-the-night.mp3 --out <dir>`. Exit `0`, stdout first names the reference, then `Jev roteiro: 9.0/10 ... dry-run: Jev skipped`, `Tomadas: N em M imagens`, and `Concluido.`.
 - **Read the script.** `<dir>/synthetic-ref-001/roteiro.json` has `modo` `modelado`, `avulso` true, `referencia.id` `synthetic-ref-001`, and every scene's `fala` is transcript text. No `temporada.json` and no `publicacao.json`.
@@ -36,7 +35,7 @@ Preconditions:
 
 ## Gotchas
 
-- `--dry-run` skips the name swap entirely: `trocas_de_nome` is empty, `cultura` is null, and the Jev receipt is `origem=dry-run`. Do not read the 9.0 score as a real judgment.
+- `--dry-run` skips the name swap entirely and never writes `trocas.json`: `trocas_de_nome` is empty, `cultura` is null, and the Jev receipt is `origem=dry-run`. A real run spends the LLM call and writes `trocas.json` inside the reference folder. Do not read the 9.0 score as a real judgment.
 - `conferir_literal` compares the speech with the transcript's story sentences; editing the reference text or inventing scenes fails before TTS.
 - A reference with `narrador_em_camera` true, fewer than three shots, non-increasing shot times, or a shot past `duracao_s` is invalid and is skipped by the picker.
 - A reference with `recusa.json` (Jev below the cut) never returns, even as an explicit `--referencia`.
