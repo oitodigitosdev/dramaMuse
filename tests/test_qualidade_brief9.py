@@ -62,6 +62,33 @@ def test_jev_recusa_tipo_ou_escala_incompativel_no_gancho(monkeypatch, gancho):
     assert 'gancho' in str(falha.value.__cause__)
 
 
+@pytest.mark.parametrize('qualidade', [
+    {'score': 85},
+    {'type': 'score', 'score': 85, 'legend': {'0': 'bad', '100': 'excellent'}},
+    {'type': 'noul', 'noul': 0.85},
+    8.5,
+])
+def test_jev_recusa_tipo_ou_escala_incompativel_na_qualidade(monkeypatch, qualidade):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *args: {
+        'qualidade': qualidade, 'gancho': {'type': 'score', 'score': 9}})
+    with pytest.raises(RuntimeError, match='resposta Jev invalida') as falha:
+        temas.julgar_roteiro({'cenas': [{'fala': 'A shadow moved.'}]})
+    assert 'qualidade' in str(falha.value.__cause__)
+
+
+def test_jev_aprova_qualidade_score_valido_na_escala(monkeypatch):
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *args: {
+        'qualidade': {'type': 'score', 'score': 8},
+        'gancho': {'type': 'score', 'score': 8},
+    })
+    nota, _ = temas.julgar_roteiro({'cenas': [{'fala': 'A shadow moved.'}]})
+    assert temas.passa_corte(nota)
+
+
 def test_autora_en_usa_a_rubrica_sem_estrutura_mecanica_paralela():
     from dataclasses import replace
     from dramamuse import llm_prompt

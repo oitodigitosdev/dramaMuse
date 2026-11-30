@@ -116,7 +116,7 @@ doc) e atualize esta tabela no mesmo PR.
 |---|---|
 | Avulsos e xilogravura como padrão, sem consulta à temporada ou elenco canônico | `avulsos`, `llm.gerar_roteiro`, `pipeline`, job versionado + `tests/test_padrao_avulso.py`/`tests/test_wrapper_2030.py` |
 | Autora EN recebe a rubrica do contrato sem estrutura mecânica paralela | llm_prompt usa ct.regras.rubrica; test_autora_en_usa_a_rubrica_sem_estrutura_mecanica_paralela detecta as instruções históricas conflitantes |
-| Gancho do Jev só aceita score na escala declarada 0–9 | temas._escala_nota na fronteira + tests/test_qualidade_brief9.py (noul e escala 0–100 não aprovam)/`tests/propriedades/test_temas_jev.py` |
+| Qualidade e gancho do Jev só aceitam score na escala declarada 0–9 | temas._escala_nota na fronteira + tests/test_qualidade_brief9.py (noul, número solto, sem tipo e escala 0–100 não aprovam)/`tests/propriedades/test_temas_jev.py` |
 | Cada artefato do episódio tem um dono (`artifacts.DONOS`) | `artifacts.DONOS` + `tests/test_regras_repo.py::test_cada_artefato_tem_um_dono` (pega `a8fd7e2^`/`post.md` e `3c2f2a5^`/`manifesto.json`) + `tests/test_post_preservado.py` na CI |
 | pytest verde + `--verificar` no afetado antes de dizer "pronto" | CI `offline.yml` no Instabox (`instabox-medium`) roda a suíte inteira (ffmpeg, `unshare --net`) em todo PR, inclusive `tests/propriedades` (hypothesis com o perfil `ci` determinístico, sem rede); relate o `N passed` medido |
 | Nada de API paga, publicação, cron ou serviço sem ok; validação real só em `/tmp` | CI sem rede durante os testes; skill `validar-sem-gastar` (procedimento) |

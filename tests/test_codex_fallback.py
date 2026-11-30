@@ -234,3 +234,70 @@ def test_nao_renova_token_nem_altera_o_arquivo(monkeypatch, tmp_path):
     assert not any("auth.openai.com" in url for url in chamadas)
     assert caminho.read_bytes() == antes
     assert caminho.stat().st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("erro_transporte", [
+    requests.ConnectionError("falha DNS"),
+    requests.exceptions.SSLError("handshake reset"),
+    requests.exceptions.ChunkedEncodingError("stream interrompido"),
+])
+def test_gemini_erro_de_transporte_esgota_retries_e_cai_no_codex(
+        monkeypatch, tmp_path, erro_transporte):
+    caminho, _ = _auth(tmp_path)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(url)
+        if "generativelanguage.googleapis.com" in url:
+            raise erro_transporte
+        return _resposta(200, _sse("roteiro via codex"))
+
+    monkeypatch.setattr(requests, "post", post)
+
+    texto = llm.completar([{"role": "user", "content": "escreva"}])
+
+    assert texto == "roteiro via codex"
+    assert chamadas == [
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        BASE_CODEX + "/responses",
+    ]
+
+
+def test_gemini_connection_error_uma_vez_recupera_sem_chamar_codex(monkeypatch, tmp_path):
+    caminho, _ = _auth(tmp_path)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(url)
+        if len(chamadas) == 1:
+            raise requests.ConnectionError("connection reset by peer")
+        return _resposta(200, payload={
+            "candidates": [{"content": {"parts": [{"text": "roteiro do gemini"}]}}],
+        })
+
+    monkeypatch.setattr(requests, "post", post)
+
+    texto = llm.completar([{"role": "user", "content": "escreva"}])
+
+    assert texto == "roteiro do gemini"
+    assert chamadas == [
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+    ]
+
+
+@pytest.mark.parametrize("erro", [
+    requests.exceptions.InvalidURL("url invalida"),
+    ValueError("valor invalido"),
+    json.JSONDecodeError("json invalido", "{", 0),
+    requests.HTTPError("400", response=_resposta(400)),
+    requests.HTTPError("404", response=_resposta(404)),
+])
+def test_transitorio_recusa_erros_permanentes(erro):
+    assert llm._transitorio(erro) is False

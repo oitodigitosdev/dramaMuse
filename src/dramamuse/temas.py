@@ -484,19 +484,17 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
         if not isinstance(respostas, dict) or "qualidade" not in respostas:
             raise ValueError("campo qualidade ausente")
         qualidade = respostas["qualidade"]
-        if isinstance(qualidade, dict):
-            valores = (qualidade.get(chave) for chave in ("score", "nota", "noul", "value", "rating"))
-        else:
-            valores = (qualidade,)
-        numero = next((n for valor in valores if (n := _como_float(valor)) is not None), None)
-        if numero is None or not math.isfinite(numero):
-            raise ValueError("qualidade sem nota numerica finita")
-        tipo, topo = (_escala_nota(qualidade, len(CRITERIOS_QUALIDADE_ROTEIRO))
-                      if isinstance(qualidade, dict) else ("", None))
-        limite = 1 if tipo == "noul" else topo if topo is not None else 100
-        if not math.isfinite(limite) or not 0 <= numero <= limite:
+        niveis_qualidade = len(CRITERIOS_QUALIDADE_ROTEIRO)
+        topo_qualidade = niveis_qualidade - 1
+        if not isinstance(qualidade, dict):
+            raise ValueError("qualidade sem nota")
+        tipo, topo = _escala_nota(qualidade, niveis_qualidade)
+        if tipo != "score" or topo != topo_qualidade:
+            raise ValueError(f"qualidade exige score na escala 0-{topo_qualidade}")
+        numero = _como_float(qualidade.get("score"))
+        if numero is None or not math.isfinite(numero) or not 0 <= numero <= topo_qualidade:
             raise ValueError("qualidade fora da escala")
-        nota, motivo = mapear_nota_0_a_10(qualidade, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+        nota, motivo = mapear_nota_0_a_10(qualidade, niveis=niveis_qualidade)
         if _ct.nome == "en_folclore":
             gancho = respostas.get("gancho")
             if not isinstance(gancho, dict):
