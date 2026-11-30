@@ -113,8 +113,10 @@ def _status_http(erro: BaseException) -> int | None:
 
 
 def _transitorio(erro: BaseException) -> bool:
-    """Timeout, erro sem status, 5xx e 429. O resto (4xx, ValueError, JSON) nao."""
-    if isinstance(erro, (requests.Timeout, TimeoutError)):
+    """Timeout, conexao/chunked, erro sem status, 5xx e 429. O resto (4xx, InvalidURL, ValueError, JSON) nao."""
+    if isinstance(erro, (requests.Timeout, TimeoutError,
+                         requests.ConnectionError,
+                         requests.exceptions.ChunkedEncodingError)):
         return True
     if isinstance(erro, requests.HTTPError):
         status = _status_http(erro)
@@ -408,7 +410,7 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  antes_de_medir: Callable[[dict], str | None] | None = None) -> dict:
+                  antes_de_medir: Callable[[dict, int], str | None] | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
     O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
@@ -423,8 +425,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             from .avulsos import marcar
             marcar(dados, tema)
         if antes_de_medir is not None:
-            for _ in range(3):
-                pedido = antes_de_medir(dados)
+            for tentativa in range(3):
+                pedido = antes_de_medir(dados, tentativa)
                 if not pedido:
                     return dados
             raise RuntimeError(pedido)
@@ -489,16 +491,17 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         if ct.tomadas:
             from .avulsos import marcar
             marcar(dados, tema)
-        pedido = antes_de_medir(dados) if antes_de_medir else None
+        pedido = (antes_de_medir(dados, tentativa)
+                  if antes_de_medir else None)
         if pedido is None:
             pedido = medir(dados) if medir else None
             if pedido is None:
                 return dados
         ultimo_erro = RuntimeError(pedido)
-        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
-              "pedindo reescrita...", flush=True)
         if tentativa == 2:  # a terceira ja foi julgada: nao pede uma quarta
             break
+        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
+              "pedindo reescrita...", flush=True)
         mensagens = mensagens + [{"role": "assistant", "content": texto},
                                  {"role": "user", "content": pedido}]
         texto = _pedir(mensagens)
