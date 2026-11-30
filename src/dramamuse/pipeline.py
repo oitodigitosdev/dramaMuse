@@ -396,12 +396,19 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     aceita_estilos_edge = "estilos_edge" in inspect.signature(tts.sintetizar_cenas).parameters
 
     def _sintetizar(ritmo: int):
-        kw = ({"estilos_edge": estilos_originais}
-              if aceita_estilos_edge and estilos_originais is not None and ct.regras.entrega_voz
-              else {})
+        passar_edge = (aceita_estilos_edge and estilos_originais is not None
+                       and bool(ct.regras.entrega_voz))
         if vozes is not None:
-            return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes, **kw)
-        return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, **kw)
+            if passar_edge:
+                return tts.sintetizar_cenas(
+                    falas, pasta, voz, dry_run, ritmo, estilos, vozes,
+                    estilos_edge=estilos_originais)
+            return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes)
+        if passar_edge:
+            return tts.sintetizar_cenas(
+                falas, pasta, voz, dry_run, ritmo, estilos,
+                estilos_edge=estilos_originais)
+        return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos)
 
     audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
     info = resto[0] if resto else {}
