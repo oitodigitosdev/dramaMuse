@@ -276,22 +276,47 @@ def rights(pasta, manifest):
     return validar_credito_texto(evidence.read_text())
 
 
+_LICENCA_RESTRITIVA = re.compile(
+    r"(?:/by-(?:nc|nd|sa)\b"
+    r"|\bby-(?:nc|nd|sa)\b"
+    r"|\b(?:nc|nd|sa)\b"
+    r"|\bnon[\s-]?commercial\b"
+    r"|\bno[\s-]?deriv(?:ative)?s?\b"
+    r"|\bshare[\s-]?alike\b)",
+    re.I,
+)
+_AUTOR_LICENCA = re.compile(
+    r"(?:^attribution\b|\blicen[cs]e\b|\blicen[cç]a\b|\bcreative\s+commons\b|\bcc[\s-]?by\b)",
+    re.I,
+)
+
+
 def validar_credito_texto(texto: str) -> str:
     """Normaliza e valida a evidencia CC-BY: autor, fonte com URL propria e licenca
-    suportada. A mesma funcao serve o `--verificar` (via `rights`) e a geracao
-    (via `musica.credito_para_uso`), que recusa antes de TTS/imagem quando falta
-    qualquer uma; o texto devolvido e o que o post.md precisa conter."""
+    suportada (sem clausulas restritivas NC/ND/SA). A mesma funcao serve o `--verificar`
+    (via `rights`) e a geracao (via `musica.credito_para_uso`), que recusa antes de
+    TTS/imagem quando falta qualquer uma; o texto devolvido e o que o post.md precisa
+    conter."""
     text = texto.strip()
+    if _LICENCA_RESTRITIVA.search(text):
+        raise RuntimeError("unsupported restricted license (NC/ND/SA not allowed)")
     if "Kevin MacLeod (incompetech.com)" in text and "By Attribution 4.0 License" in text:
         for uri in ("https://incompetech.com/", "https://creativecommons.org/licenses/by/4.0/"):
             if uri not in text:
                 text += "\n" + uri
     attribution = text.splitlines()[0] if text else ""
-    named = re.search(r"(?<![\w-])by\s+(.+)$", attribution, re.I)
     separated = re.fullmatch(r".+ [—–] (.+)", attribution)
-    author_name = named.group(1) if named else separated.group(1) if separated else ""
-    author = ("Kevin MacLeod (incompetech.com)" in attribution or
-              (bool(re.search(r"[^\W\d_]", author_name)) and "://" not in author_name))
+    named = re.search(r"(?<![\w-])by\s+(.+)$", attribution)
+    author_name = (separated.group(1) if separated
+                   else named.group(1) if named else "").strip()
+    author = (
+        "Kevin MacLeod (incompetech.com)" in attribution
+        or (
+            bool(re.search(r"[^\W\d_]", author_name))
+            and "://" not in author_name
+            and not _AUTOR_LICENCA.search(author_name)
+        )
+    )
     uris = [urlsplit(uri.rstrip(".,)")) for uri in re.findall(r"https?://[^\s]+", text)]
     source = [uri for uri in uris if uri.scheme in ("http", "https") and uri.hostname
               and not uri.username and not uri.password

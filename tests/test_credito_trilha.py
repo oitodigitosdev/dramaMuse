@@ -139,3 +139,49 @@ def test_biblioteca_do_repo_tem_credito_completo():
         texto = musica.credito_para_uso(faixa)
         assert "https://incompetech.com/" in texto, faixa
         assert "creativecommons.org/licenses/by/4.0/" in texto, faixa
+
+
+@pytest.mark.parametrize("licenca_restritiva", [
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 NC",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 NonCommercial",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 Non-Commercial",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 ND",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 NoDerivs",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 SA",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 ShareAlike",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nc/4.0/",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nd/4.0/",
+    "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-sa/4.0/",
+    "Track — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License NC",
+])
+def test_validar_credito_recusa_marcadores_nc_nd_sa(licenca_restritiva):
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="NC/ND/SA"):
+        validar_credito_texto(licenca_restritiva)
+
+
+@pytest.mark.parametrize("sem_autor", [
+    "Licensed under Creative Commons: By Attribution 4.0 License\nhttps://source.test/song",
+    "By Attribution 4.0 License\nhttps://source.test/song\nCC-BY 4.0",
+    "Stand By Me\nhttps://source.test/song\nCC-BY 4.0",
+    "Dark Track — Attribution 4.0 License\nhttps://source.test/song\nCC-BY 4.0",
+    "Dark Track by Attribution 4.0\nhttps://source.test/song\nCC-BY 4.0",
+    "Dark Track by Creative Commons\nhttps://source.test/song\nCC-BY 4.0",
+    "Dark Track by License Holder\nhttps://source.test/song\nCC-BY 4.0",
+])
+def test_validar_credito_recusa_autor_falso_positivo(sem_autor):
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="author"):
+        validar_credito_texto(sem_autor)
+
+
+def test_validar_credito_aceita_titulo_com_by_quando_ha_autor_separado():
+    from dramamuse.artifacts import validar_credito_texto
+
+    texto = validar_credito_texto(
+        "Stand By Me — Jane Doe\nhttps://source.test/song\nCC-BY 4.0"
+    )
+    assert "Jane Doe" in texto
+    assert "https://creativecommons.org/licenses/by/4.0/" in texto
