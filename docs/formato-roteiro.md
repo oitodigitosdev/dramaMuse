@@ -4,7 +4,7 @@
 
 # Formato editorial do roteiro
 
-Referência aprovada pelo Jarvis em 14/11/2026: usar o tamanho da pesquisa mais
+Referência aprovada pelo Marcos em 14/11/2026: usar o tamanho da pesquisa mais
 recente do nicho, de 10/11/2026. Esta página registra a referência editorial. O fluxo implementado está em
 [fluxo-editorial.md](fluxo-editorial.md); a regra executada é `contrato.REGRAS_EN`.
 
@@ -21,7 +21,7 @@ A pesquisa anterior de 31/10 usava 55–65 segundos e 220–270 palavras. Esses
 valores ficam como histórico, sem substituir a referência mais recente.
 A quantidade de palavras não garante duração: o piloto ep01 tem 253 palavras e
 104,467 segundos. Não acelerar esse áudio automaticamente para forçar aprovação.
-Por correção explícita do Jarvis, a duração é uma meta orientativa. Uma história
+Por correção explícita do Marcos, a duração é uma meta orientativa. Uma história
 coerente e aprovada não reprova só por sair da meta de segundos. A meta editorial não é uma garantia de monetização nas plataformas.
 
 ## História e abertura
@@ -69,5 +69,5 @@ Ela não altera a regra diária nem exige os três juízes no lugar do Jev.
 - [Medições dos concorrentes em 31/10](https://github.com/marcoscoelhov/segundo-cerebro/blob/main/projetos/canais/arquivo-sombrio/estrutura-concorrentes.md).
 - [Rubrica da série](https://github.com/marcoscoelhov/segundo-cerebro/blob/main/projetos/canais/arquivo-sombrio/rubrica-roteiro.md) e
   [rubrica de avulsos](https://github.com/marcoscoelhov/segundo-cerebro/blob/main/projetos/canais/arquivo-sombrio/avulsos/rubrica-avulsos.md).
-- Decisão do Jarvis nesta conversa em 14/11/2026: “Aquele é o tamanho correto”,
+- Decisão do Marcos nesta conversa em 14/11/2026: “Aquele é o tamanho correto”,
   referindo-se à pesquisa mais recente, seguida do pedido de unificar a documentação.

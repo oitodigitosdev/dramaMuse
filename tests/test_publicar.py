@@ -206,6 +206,214 @@ def test_servico_fora_do_perfil_falha(tmp_path, buffer):
         publicar_episodio(_pasta_verificada(tmp_path), servicos=["youtube", "facebook"])
 
 
+# --- journal preparado + recibo novo (re-verificacao/deploy) ------------------
+S_CONGELADO = "2099-01-01T21:00:00-03:00"
+
+
+def _preparado(pasta, buffer, monkeypatch):
+    """Host falhou depois do prepare: journal `preparado`, nada enviado ao Buffer."""
+
+    def host_fora(caminho, sha):
+        raise RuntimeError("host fora do ar (offline)")
+
+    monkeypatch.setattr(publicar, "_host_verified", host_fora)
+    with pytest.raises(RuntimeError, match="host fora do ar"):
+        publicar_episodio(pasta, servicos=["youtube"], agendar=S_CONGELADO)
+    assert json.loads((Path(pasta) / "publicacao.json").read_text())["resumo"] == "preparado"
+    assert buffer.posts == [] and buffer.uploads == 0
+    monkeypatch.setattr(publicar, "_host_verified",
+                        lambda caminho, sha: publicar.HostedMedia(sha, "version-1",
+                                                                  buffer.subir(caminho)))
+
+
+def test_preparado_retoma_recibo_novo_no_horario_congelado(tmp_path, buffer, monkeypatch):
+    """Re-verificacao legitima (tentativa nova) re-vincula e agenda uma vez."""
+    pasta = _pasta_verificada(tmp_path)
+    _preparado(pasta, buffer, monkeypatch)
+    _refresh_receipt(tmp_path)
+
+    publicar_episodio(pasta, servicos=["youtube"])  # sem horario: mantem o congelado
+    publicar_episodio(pasta, servicos=["youtube"])  # retomada: nao cria de novo
+
+    assert [p["dueAt"] for p in buffer.posts] == [S_CONGELADO]
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+    journal = json.loads((Path(pasta) / "publicacao.json").read_text())
+    assert journal["resumo"] == "agendado"
+    operacao = journal["operacoes"][0]
+    assert operacao["intencao"]["schedule"] == S_CONGELADO
+    anterior = operacao["intencoes_anteriores"][0]
+    assert anterior["intencao"]["receipt_sha256"] != operacao["intencao"]["receipt_sha256"]
+    assert anterior["intencao"]["short_sha256"] == operacao["intencao"]["short_sha256"]
+    assert anterior["motivo"]
+
+
+def test_preparado_recusa_recibo_novo_com_outro_short_mp4(tmp_path, buffer, monkeypatch):
+    """Video diferente nunca publica sob a intencao antiga (nem com recibo aprovado)."""
+    pasta = _pasta_verificada(tmp_path)
+    _preparado(pasta, buffer, monkeypatch)
+    (tmp_path / "short.mp4").write_bytes(b"outro render")
+    _refresh_receipt(tmp_path)  # recibo novo aprova o video novo
+
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(pasta, servicos=["youtube"])
+
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert json.loads((Path(pasta) / "publicacao.json").read_text())["resumo"] == "preparado"
+
+
+def test_preparado_recusa_recibo_novo_reprovado(tmp_path, buffer, monkeypatch):
+    from dramamuse import artifacts
+
+    pasta = _pasta_verificada(tmp_path)
+    _preparado(pasta, buffer, monkeypatch)
+    _refresh_receipt(tmp_path)
+    recibo = json.loads((tmp_path / "verificacao.json").read_text())
+    artifacts.atomic_json(tmp_path / "verificacao.json", {**recibo, "state": "rejected", "ok": False})
+
+    with pytest.raises(RuntimeError, match="verification required"):
+        publicar_episodio(pasta, servicos=["youtube"])
+
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert json.loads((Path(pasta) / "publicacao.json").read_text())["resumo"] == "preparado"
+
+
+def test_preparado_nao_revincula_destino_ja_enviado(tmp_path, buffer, monkeypatch):
+    """`confirmado`, `incerto` ou misto (enviado + preparado) recusam o recibo novo."""
+    pastas = {}
+    for nome in ("confirmado", "incerto", "misto"):
+        (tmp_path / nome).mkdir()
+        pastas[nome] = _pasta_verificada(tmp_path / nome)
+    confirmada, incerta, misto = (pastas["confirmado"], pastas["incerto"], pastas["misto"])
+    publicar_episodio(confirmada, servicos=["youtube"], agendar=S_CONGELADO)
+    original = publicar.criar_post
+    monkeypatch.setattr(publicar, "criar_post",
+                        lambda *a: (_ for _ in ()).throw(TimeoutError("resposta perdida")))
+    with pytest.raises(RuntimeError, match="incerto"):
+        publicar_episodio(incerta, servicos=["youtube"], agendar=S_CONGELADO)
+    monkeypatch.setattr(publicar, "criar_post", original)
+    buffer.falhar = {"instagram"}
+    with pytest.raises(RuntimeError, match="Buffer recusou"):
+        publicar_episodio(misto, servicos=["youtube", "instagram"], agendar=S_CONGELADO)
+    buffer.falhar = set()
+    for caminho in (tmp_path / "confirmado", tmp_path / "incerto", tmp_path / "misto"):
+        _refresh_receipt(caminho)
+
+    antes = [next(iter(p["metadata"])) for p in buffer.posts]
+    assert antes == ["youtube", "youtube"]  # um post da pasta confirmada, um do misto
+    for pasta in (confirmada, incerta, misto):
+        servicos = ["youtube", "instagram"] if pasta == misto else ["youtube"]
+        with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+            publicar_episodio(pasta, servicos=servicos)
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == antes
+    assert not any("instagram" in p["metadata"] for p in buffer.posts)
+    journal = json.loads((Path(misto) / "publicacao.json").read_text())
+    assert journal["resumo"] == "parcial"
+    assert "intencoes_anteriores" not in journal["operacoes"][0]
+
+
+def test_turno_preparado_agenda_depois_de_deploy_com_politica_nova(tmp_path, buffer, monkeypatch):
+    """Simula o deploy: `verifier_policy` nova, re-verificacao e o turno agenda."""
+    from datetime import datetime
+
+    from dramamuse import artifacts, auto_agendar, turno
+
+    out = tmp_path / "out"
+    pasta = out / "s01e21-gerado"
+    pasta.mkdir(parents=True)
+    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}), encoding="utf-8")
+    _pasta_verificada(pasta)
+    _preparado(str(pasta), buffer, monkeypatch)
+    assert publicar.estado_publicacao(str(pasta)) == "preparado"
+    assert turno.por_resumo("preparado").acao is turno.Acao.AGENDAR
+
+    politica = artifacts.verifier_policy()
+    nova = {**politica, "source": {**politica["source"], "verificar.py": "0" * 64}}
+    monkeypatch.setattr(artifacts, "verifier_policy", lambda: nova)
+    _refresh_receipt(pasta)
+    monkeypatch.setattr(auto_agendar, "_verificar_episodio",
+                        lambda caminho: {"ok": True, "motivos": []})
+    monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
+
+    rel = auto_agendar.agendar(
+        str(pasta), agora=datetime(2098, 12, 31, 10, 0, tzinfo=publicar.FUSO_PADRAO),
+        canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is True and rel["agendar"] == S_CONGELADO
+    assert [p["dueAt"] for p in buffer.posts] == [S_CONGELADO]
+    journal = json.loads((pasta / "publicacao.json").read_text())
+    assert journal["resumo"] == "agendado"
+    operacao = journal["operacoes"][0]
+    assert operacao["intencao"]["bundle_id"] != operacao["intencoes_anteriores"][0]["intencao"]["bundle_id"]
+
+
+def test_preparado_recusa_recibo_novo_quando_roteiro_muda(tmp_path, buffer, monkeypatch):
+    """Mesmo short.mp4 mas roteiro.json alterado (titulo/descricao): recusa sem upload nem post."""
+    pasta = _pasta_verificada(tmp_path)
+    _preparado(pasta, buffer, monkeypatch)
+    roteiro_path = tmp_path / "roteiro.json"
+    roteiro = json.loads(roteiro_path.read_text(encoding="utf-8"))
+    roteiro["metadados"]["titulo_post"] = "Outro titulo alterado"
+    roteiro["metadados"]["descricao"] = "Outra descricao alterada."
+    roteiro_path.write_text(json.dumps(roteiro), encoding="utf-8")
+    _refresh_receipt(tmp_path)
+
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(pasta, servicos=["youtube"])
+
+    assert buffer.posts == [] and buffer.uploads == 0
+    journal = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal["resumo"] == "preparado"
+    assert "intencoes_anteriores" not in journal["operacoes"][0]
+
+
+def test_preparado_sem_inventory_sha256_usa_fallback_bundle_id(tmp_path, buffer, monkeypatch):
+    """Journal antigo sem `inventory_sha256`: bundle_id diferente recusa; igual re-vincula."""
+    from dramamuse import artifacts
+
+    def _remover_inventory_sha(caminho: Path) -> None:
+        jpath = caminho / "publicacao.json"
+        dados = json.loads(jpath.read_text(encoding="utf-8"))
+        op = dados["operacoes"][0]
+        op["intencao"].pop("inventory_sha256", None)
+        op["intencao_sha256"] = artifacts.digest(op["intencao"])
+        artifacts.atomic_json(jpath, dados)
+
+    # (a) Pos-deploy com bundle_id diferente: recusa sem upload nem post.
+    dir_deploy = tmp_path / "pos_deploy"
+    dir_deploy.mkdir()
+    pasta_deploy = _pasta_verificada(dir_deploy)
+    _preparado(pasta_deploy, buffer, monkeypatch)
+    _remover_inventory_sha(dir_deploy)
+
+    politica_orig = artifacts.verifier_policy()
+    politica_nova = {**politica_orig, "source": {**politica_orig["source"], "verificar.py": "0" * 64}}
+    monkeypatch.setattr(artifacts, "verifier_policy", lambda: politica_nova)
+    _refresh_receipt(dir_deploy)
+
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(pasta_deploy, servicos=["youtube"])
+    assert buffer.posts == [] and buffer.uploads == 0
+    journal_deploy = json.loads((dir_deploy / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal_deploy["resumo"] == "preparado"
+    assert "intencoes_anteriores" not in journal_deploy["operacoes"][0]
+
+    # (b) Mesmo bundle_id (re-verificacao sem mudar politica): re-vincula e agenda.
+    monkeypatch.setattr(artifacts, "verifier_policy", lambda: politica_orig)
+    dir_mesmo = tmp_path / "mesmo_bundle"
+    dir_mesmo.mkdir()
+    pasta_mesmo = _pasta_verificada(dir_mesmo)
+    _preparado(pasta_mesmo, buffer, monkeypatch)
+    _remover_inventory_sha(dir_mesmo)
+    _refresh_receipt(dir_mesmo)
+
+    publicar_episodio(pasta_mesmo, servicos=["youtube"])
+    assert [p["dueAt"] for p in buffer.posts] == [S_CONGELADO]
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+    journal_mesmo = json.loads((dir_mesmo / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal_mesmo["resumo"] == "agendado"
+    assert len(journal_mesmo["operacoes"][0]["intencoes_anteriores"]) == 1
+
+
 def test_recusa_explicita_do_buffer_volta_a_preparado_e_retoma(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     buffer.falhar = {"instagram"}
@@ -306,7 +514,7 @@ def test_cli_en_gera_no_dry_run_e_sem_guard_na_geracao_real(monkeypatch):
     assert len(chamadas) == 1 and chamadas[0][1]["dry_run"] is False
 
 
-# --- horario padrao 18:00 Sao Paulo (Jarvis, 2026-10-08) ---
+# --- horario padrao 18:00 Sao Paulo (Marcos, 2026-10-08) ---
 
 @pytest.mark.parametrize("agora, esperado", [
     ("2026-10-08T13:15:00-03:00", "2026-10-08T18:00:00-03:00"),  # antes das 18h: hoje
@@ -430,12 +638,15 @@ def test_legacy_sidecar_fallback_does_not_prove_rights(tmp_path):
 
 
 def _refresh_receipt(tmp_path):
+    """Re-verificacao legitima: tentativa e bundle novos, com a midia do disco."""
     from dramamuse import artifacts
     old = json.loads((tmp_path / "verificacao.json").read_text())
     artifacts.record_render_rights(tmp_path, None)
     attempt = artifacts.invalidate(tmp_path, "in_progress")
     bundle, identity = artifacts.snapshot(tmp_path)
-    artifacts.atomic_json(tmp_path / "verificacao.json", {**old, **identity, "attempt": attempt})
+    artifacts.atomic_json(tmp_path / "verificacao.json", {
+        **old, **identity, "attempt": attempt,
+        "short_sha256": hashlib.sha256((tmp_path / "short.mp4").read_bytes()).hexdigest()})
 
 
 def _episodio_offline(tmp_path, monkeypatch):
@@ -485,3 +696,191 @@ def test_publicar_sem_escopo_de_custo_continua_fechado(tmp_path, monkeypatch):
 def test_modelado_verificado_publica_pelo_perfil_do_canal(tmp_path, buffer):
     res = publicar_episodio(_pasta_verificada(tmp_path, perfil="en_modelado"), rascunho=True)
     assert [r["id"] for r in res] == ["p-youtube", "p-instagram", "p-tiktok"]
+
+
+def _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch):
+    pasta = _pasta_verificada(tmp_path)
+    publicar_episodio(pasta, servicos=["youtube"], rascunho=True)
+    journal_data = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    op = journal_data["operacoes"][0]
+    remote = {
+        "id": "p-youtube",
+        "channelId": "yt1",
+        "channelService": "youtube",
+        "status": "draft",
+        "text": op["intencao"]["templates"]["youtube"]["text"],
+        "assets": [{"source": op["hosted"]["url"], "type": "video"}],
+    }
+    monkeypatch.setattr(publicar, "consultar_post", lambda *a: dict(remote))
+    return pasta, remote
+
+
+def test_queda_entre_attempting_edit_e_edit_post_retoma_draft_com_um_unico_post(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+
+    def queda_antes_edit(token, wire):
+        salvo = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+        assert salvo["operacoes"][0]["destinos"]["youtube"]["estado"]["tipo"] == "tentando"
+        raise SystemExit(9)
+
+    monkeypatch.setattr(publicar, "editar_post", queda_antes_edit)
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    from dramamuse.journal_publicacao import Journal
+    recarregado = Journal(pasta)
+    dest = recarregado.operation["destinos"]["youtube"]
+    assert dest["estado"]["tipo"] == "incerto"
+    assert dest["estado"]["post_id"] == "p-youtube"
+    assert dest["agendamento"]["dueAt"] == horario
+
+    editados = []
+
+    def edit_ok(token, wire):
+        editados.append(wire)
+        remote.update(status="scheduled", dueAt=wire["dueAt"])
+        return dict(remote)
+
+    monkeypatch.setattr(publicar, "editar_post", edit_ok)
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario)
+    assert res[0]["id"] == "p-youtube"
+    assert res[0]["estado_editorial"] == "agendado"
+    assert len(editados) == 1
+    assert len(buffer.posts) == 1
+    assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
+
+
+def test_queda_apos_edit_remoto_antes_de_confirmar_retoma_scheduled_sem_reeditar(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+
+    def queda_apos_edit(token, wire):
+        remote.update(status="scheduled", dueAt=wire["dueAt"])
+        raise SystemExit(9)
+
+    monkeypatch.setattr(publicar, "editar_post", queda_apos_edit)
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    from dramamuse.journal_publicacao import Journal
+    assert Journal(pasta).operation["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: pytest.fail("nao deve reeditar post ja agendado"))
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario)
+    assert res[0]["id"] == "p-youtube"
+    assert res[0]["estado_editorial"] == "agendado"
+    assert len(buffer.posts) == 1
+    assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
+
+
+def test_queda_entre_attempting_edit_e_edit_post_retoma_mesmo_instante_em_utc(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario_brt = "2026-10-10T18:00:00-03:00"
+    horario_utc = "2026-10-10T21:00:00Z"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: (_ for _ in ()).throw(SystemExit(9)))
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario_brt)
+
+    from dramamuse.journal_publicacao import Journal
+    assert Journal(pasta).operation["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+    editados = []
+
+    def edit_ok(token, wire):
+        editados.append(wire)
+        remote.update(status="scheduled", dueAt=horario_utc)
+        return dict(remote)
+
+    monkeypatch.setattr(publicar, "editar_post", edit_ok)
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario_utc)
+    assert res[0]["id"] == "p-youtube"
+    assert res[0]["estado_editorial"] == "agendado"
+    assert len(editados) == 1
+    assert editados[0]["dueAt"] == horario_brt
+    assert len(buffer.posts) == 1
+    assert Journal(pasta).observation("youtube").post_id == "p-youtube"
+    assert json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))["resumo"] == "agendado"
+
+
+def test_incerto_de_edit_com_outro_horario_ou_falha_remota_continua_recusado(tmp_path, buffer, monkeypatch):
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+    outro = "2026-10-11T18:00:00-03:00"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: (_ for _ in ()).throw(SystemExit(9)))
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: pytest.fail("edit nao deve ser chamado"))
+    with pytest.raises(RuntimeError, match="intencao de agendamento mudou"):
+        publicar.agendar_rascunho(pasta, ["youtube"], outro)
+
+    remote["status"] = "sent"
+    with pytest.raises(RuntimeError, match="nao e rascunho"):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    def consulta_falha(*a):
+        raise TimeoutError("consulta falhou")
+
+    monkeypatch.setattr(publicar, "consultar_post", consulta_falha)
+    with pytest.raises(TimeoutError):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    salvo = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    assert salvo["operacoes"][0]["destinos"]["youtube"]["estado"]["tipo"] == "incerto"
+
+
+def test_journal_adulterado_com_post_nao_dict_em_edit_recusa_com_runtime_error(tmp_path, buffer, monkeypatch):
+    pasta, _ = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-10-10T18:00:00-03:00"
+
+    monkeypatch.setattr(publicar, "editar_post", lambda *a: (_ for _ in ()).throw(SystemExit(9)))
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    from dramamuse.journal_publicacao import Journal
+    Journal(pasta)  # transita tentando -> incerto no disco
+    arq = Path(pasta) / "publicacao.json"
+    dados = json.loads(arq.read_text(encoding="utf-8"))
+    dados["operacoes"][0]["destinos"]["youtube"]["tentativas"][-1]["anterior"]["post"] = ["p-youtube"]
+    arq.write_text(json.dumps(dados), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="vinculacao historica causal completa"):
+        Journal(pasta).observation("youtube")
+
+
+def test_incerto_de_create_ou_delete_continua_recusado_em_agendar_rascunho(tmp_path, buffer, monkeypatch):
+    (tmp_path / "c").mkdir()
+    pasta_create = _pasta_verificada(tmp_path / "c")
+    orig_graphql = buffer.graphql
+
+    def graphql_create_incerto(token, query, variaveis=None):
+        res = orig_graphql(token, query, variaveis)
+        if "createPost" in query:
+            res["createPost"]["post"]["status"] = "error"
+        return res
+
+    monkeypatch.setattr(publicar, "_graphql", graphql_create_incerto)
+    with pytest.raises(RuntimeError, match="incerto"):
+        publicar_episodio(pasta_create, servicos=["youtube"], rascunho=True)
+    with pytest.raises(RuntimeError, match="incerto exige reconciliacao"):
+        publicar.agendar_rascunho(pasta_create, ["youtube"], "2026-10-10T18:00:00-03:00")
+
+    monkeypatch.setattr(publicar, "_graphql", orig_graphql)
+    (tmp_path / "d").mkdir()
+    pasta_del, remote = _preparar_edicao_rascunho_falsa(tmp_path / "d", buffer, monkeypatch)
+    monkeypatch.setattr(publicar, "editar_post", lambda token, wire: {**remote, "status": "scheduled", "dueAt": wire["dueAt"]})
+    publicar.agendar_rascunho(pasta_del, ["youtube"], "2099-01-01T18:00:00-03:00")
+
+    def graphql_delete_erro(token, query, variaveis=None):
+        if "deletePost" in query:
+            raise TimeoutError("delete perdeu resposta")
+        return orig_graphql(token, query, variaveis)
+
+    monkeypatch.setattr(publicar, "_graphql", graphql_delete_erro)
+    with pytest.raises(RuntimeError, match="deletePost sem conclusao"):
+        publicar.retirar_publicacao(pasta_del, "teste")
+    with pytest.raises(RuntimeError, match="incerto exige reconciliacao"):
+        publicar.agendar_rascunho(pasta_del, ["youtube"], "2099-01-01T18:00:00-03:00")

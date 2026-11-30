@@ -106,27 +106,6 @@ REGRAS_EN = RegrasRoteiro(
     duracao_flexivel=True,
 )
 
-# Temporada autorada no formato v2.4. Calibracao, nao geracao diaria.
-REGRAS_V24_HISTORICO = RegrasRoteiro(
-    versao="en-v2.4-historico",
-    palavras=(230, 260),
-    palavras_alvo=245,
-    duracao_s=(90.0, 120.0),
-    duracao_alvo_s=105.0,
-    evidencia_palavras_por_s=(2.30, 2.42),
-)
-
-# Corpus autorado E16-E20. Nao e perfil diario e nao estima a voz nova.
-REGRAS_CORPUS_HISTORICO = RegrasRoteiro(
-    versao="en-corpus-historico-v2.3",
-    palavras=(106, 157),
-    palavras_alvo=127,
-    duracao_s=(61.0, 95.0),
-    duracao_alvo_s=75.0,
-    evidencia_palavras_por_s=(2.30, 2.42),
-)
-
-
 @dataclass(frozen=True)
 class Contrato:
     nome: str = "pt_40s"
@@ -143,6 +122,10 @@ class Contrato:
     fps: int = 30
     codecs: str = "h264+aac"
     folga_fim_legenda_s: float = 0.5
+    # Com recibo Whisper valido (`alinhamento.json`), a ultima legenda termina na
+    # ultima palavra e a voz deixa cauda silenciosa natural antes do fim do video;
+    # exceder o video ou operar sem recibo valido continua limitado a `folga_fim_legenda_s`.
+    folga_fim_legenda_whisper_s: float = 1.0
     servicos: tuple[str, ...] = ("youtube", "instagram", "tiktok")
     # sem tomadas: uma imagem por cena (cena-NN.png). Com tomadas: imagem-NN.png e,
     # no manifesto, as tomadas; uma imagem pode voltar em outra tomada com outro movimento
@@ -274,7 +257,6 @@ EN_MODELADO = replace(
     tomadas=(1, 1), tomadas_teto_por_segundo=1.0, imagens=None,
     tomada_s=(1.0, 6.0), tomada_media_max_s=6.0)
 
-CONTRATO_V24 = replace(EN_FOLCLORE, regras=REGRAS_V24_HISTORICO, tomadas=(20, 44))
 PERFIS = {c.nome: c for c in (PT_40S, EN_FOLCLORE, EN_MODELADO)}
 # O modelado e um contrato de roteiro, nao um canal: publica pelo perfil do canal EN.
 CANAL_DO_CONTRATO = {EN_MODELADO.nome: EN_FOLCLORE.nome}

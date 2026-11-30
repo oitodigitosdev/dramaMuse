@@ -1,4 +1,3 @@
-import json
 import multiprocessing
 from pathlib import Path
 
@@ -16,14 +15,6 @@ def test_pending_journal_blocks_cover_before_invalidating_receipt(ready, monkeyp
     with pytest.raises(RuntimeError, match='incerto'):
         capa.gerar_capa(ready)
     assert (Path(ready) / 'verificacao.json').read_bytes() == receipt
-
-
-def test_missing_or_changed_mp4_never_finishes_season(tmp_path):
-    from dramamuse import temporada
-    (tmp_path / 'temporada.json').write_text(json.dumps({'id': 's01e13', 'publicado': False}))
-    (tmp_path / 'roteiro.json').write_text('{}')
-    (tmp_path / 'verificacao.json').write_text(json.dumps({'ok': True}))
-    assert temporada.avaliar_saida(str(tmp_path), 's01e13')['terminou'] is False
 
 
 def test_uncertain_journal_refuses_generation_before_render(ready, monkeypatch):

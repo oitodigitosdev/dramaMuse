@@ -210,7 +210,7 @@ def test_cache_aprovado_dispensa_o_roteiro_e_o_jev_mas_nao_minimax(monkeypatch, 
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture")
     for nome in ("GEMINI_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.delenv(nome, raising=False)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
     _cache_aprovado(tmp_path / "tema")
     chamadas = []
     monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: chamadas.append("roteiro"))

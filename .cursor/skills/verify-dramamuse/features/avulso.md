@@ -1,10 +1,10 @@
 # Gerar episódio avulso
 
-`--avulso ARQ` reads one independent Markdown script, derives its id from the filename, and bypasses season selection. The current runtime uses the same local editorial rules and Jev receipt as the daily flow. This maintenance recipe only proves offline refusal gates.
+`--avulso ARQ` reads one independent Markdown script, derives its id from the filename, and does not read a season. The current runtime uses the same local editorial rules and Jev receipt as the daily flow. This maintenance recipe only proves offline refusal gates.
 
 ## Sub-features
 
-- `avulso-read` requires one JSON block with `cenas`; each invented scene has exactly two `imagens` (`descricao` or `prompt`). A `modo=modelado` scene accepts one or more images and requires a reference with literal transcript validation.
+- `avulso-read` requires one JSON block with `cenas`; each invented scene has exactly two `imagens` (`descricao` or `prompt`). A `modo=modelado` script accepts one or more images per scene and must carry a reference whose transcript matches the speech.
 - `avulso-budget` validates a finite nonnegative `--teto-usd`, restricted to avulso. In real mode the initial image estimate must fit; dry-run does not enforce that estimate.
 - `avulso-editorial` validates the literal script with local rules and Jev before TTS or images. It does not rewrite approved dialogue. Dry-run simulates Jev and cannot approve publication.
 
@@ -17,7 +17,7 @@
 
 Preconditions:
 
-- Doctor passes before each drive. Use the SKILL.md clean-snapshot launch rules: empty environment, scratch season paths, no `.env`, `unshare -n`.
+- Doctor passes before each drive. Use the SKILL.md clean-snapshot launch rules: empty environment, no `.env`, `unshare -n`.
 - Write `ep01.md` in scratch, without sibling judge records:
 
   ````markdown

@@ -1,6 +1,6 @@
 # Bíblia do folclore: temporada 1
 
-**Aprovada pelo Jarvis em 25/09/2026.** As fontes marcadas ⚠️ ainda precisam ser conferidas antes de publicar o episódio que as usa (P4).
+**Aprovada pelo Marcos em 25/09/2026.** As fontes marcadas ⚠️ ainda precisam ser conferidas antes de publicar o episódio que as usa (P4).
 
 Versão 0.1, 25/09/2026. Destino: `DRAMAMUSE_DADOS/universo/biblia.md`, depois de aprovada. Requisito P4 da spec v2.3: toda criatura precisa de `fontes` (≥1 bibliográfica), e o `folklore_note` é escrito a partir desta ficha, nunca copiado de livro.
 
@@ -165,7 +165,7 @@ Versão 0.1, 25/09/2026. Destino: `DRAMAMUSE_DADOS/universo/biblia.md`, depois d
 - `motivo:sexta_feira_noite`: noites de quinta para sexta (Mula/Lobisomem).
 - `motivo:chapeu_branco`: o chapéu branco (Boto).
 
-## Checklist de aprovação (Jarvis)
+## Checklist de aprovação (Marcos)
 - [x] Resumos fiéis ok (ou correções)
 - [ ] Fontes ⚠️ conferidas (principalmente os verbetes de Cascudo e o trecho da carta de Anchieta)
 - [x] Fichas visuais de Saci e Curupira aprovadas

@@ -254,7 +254,9 @@ def test_lost_edit_response_retains_id_and_recovers_by_exact_query(ready, monkey
         publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
     assert journal(ready)['posts']['youtube']['id'] == 'draft'
     with pytest.raises(RuntimeError, match='incerto'):
-        publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
+        publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+    with pytest.raises(RuntimeError, match='intencao de agendamento mudou'):
+        publicar.publicar_episodio(ready, ['youtube'], agendar='2026-10-10T18:00:00-03:00')
     assert publicar.reconciliar_publicacao(ready, 'youtube')['estado_editorial'] == 'agendado'
     monkeypatch.setattr(publicar, 'editar_post', lambda *a: pytest.fail('repeated edit'))
     publicar.publicar_episodio(ready, ['youtube'], agendar=schedule)
@@ -300,3 +302,96 @@ def test_changed_host_binding_is_not_reused(ready, monkeypatch):
     (Path(ready) / 'publicacao.json').write_text(json.dumps(data))
     with pytest.raises(RuntimeError, match='journal'):
         publicar.publicar_episodio(ready, ['youtube'], rascunho=True)
+
+
+def _intencao_rebind(short_sha='a' * 64, receipt_sha='b' * 64, perfil='en_folclore', organization='org1'):
+    return {
+        'organization': organization,
+        'bundle_id': 'b1',
+        'short_sha256': short_sha,
+        'perfil': perfil,
+        'receipt_sha256': receipt_sha,
+        'destinations': {'youtube': 'yt1'},
+        'schedule': '2099-01-01T21:00:00-03:00',
+        'draft': False,
+        'templates': {'youtube': {'channelId': 'yt1', 'text': 'x'}},
+    }
+
+
+def test_journal_rebind_exige_mesmo_perfil_e_organizacao(tmp_path):
+    from dramamuse.journal_publicacao import Journal
+
+    j = Journal(str(tmp_path))
+    base = _intencao_rebind()
+    j.prepare(base)
+    antes = journal(tmp_path)
+
+    with pytest.raises(RuntimeError, match='perfil'):
+        j.rebind(_intencao_rebind(receipt_sha='c' * 64, perfil='pt_40s'), 'perfil diferente')
+    with pytest.raises(RuntimeError, match='organizacao'):
+        j.rebind(_intencao_rebind(receipt_sha='c' * 64, organization='org-outra'), 'org diferente')
+
+    assert journal(tmp_path) == antes
+    assert 'intencoes_anteriores' not in journal(tmp_path)['operacoes'][0]
+
+
+def test_journal_rebind_recusa_legado_e_migrado(tmp_path):
+    from dramamuse.journal_publicacao import Journal
+
+    short_sha = 'a' * 64
+    nova = _intencao_rebind(short_sha=short_sha, receipt_sha='c' * 64)
+
+    # 1. Journal legado puro (sem schema_version; j.legacy is True)
+    p_legado = tmp_path / 'legado'
+    p_legado.mkdir()
+    (p_legado / 'publicacao.json').write_text(
+        json.dumps({'short_sha256': short_sha, 'posts': {'youtube': {'id': 'old-id'}}}),
+        encoding='utf-8',
+    )
+    j_legado = Journal(str(p_legado))
+    assert j_legado.legacy is True
+    with pytest.raises(RuntimeError, match='legado'):
+        j_legado.rebind(nova, 'teste legado')
+
+    # 2. Journal migrado via migrate() (intencao.legacy=True e destino incerto)
+    with pytest.raises(RuntimeError, match='legada incerto'):
+        j_legado.migrate(['youtube'], short_sha)
+    j_migrado = Journal(str(p_legado))
+    with pytest.raises(RuntimeError):
+        j_migrado.rebind(nova, 'teste migrado')
+
+    # 3. Journal v2 preparado com intencao.legacy=True (isola a guarda anterior.get('legacy'))
+    p_intent_legacy = tmp_path / 'intent_legacy'
+    p_intent_legacy.mkdir()
+    intencao_legada = {**_intencao_rebind(short_sha=short_sha), 'legacy': True}
+    dados_legados = {
+        'schema_version': 2,
+        'revisao': 1,
+        'short_sha256': short_sha,
+        'bundle_id': 'b1',
+        'posts': {},
+        'operacoes': [{
+            'id': 'op-legacy',
+            'intencao': intencao_legada,
+            'intencao_sha256': artifacts.digest(intencao_legada),
+            'destinos': {'youtube': {'canal': 'yt1', 'estado': {'tipo': 'preparado'}, 'tentativas': []}},
+        }],
+    }
+    artifacts.atomic_json(p_intent_legacy / 'publicacao.json', dados_legados)
+    j_intent_legacy = Journal(str(p_intent_legacy))
+    with pytest.raises(RuntimeError):
+        j_intent_legacy.rebind(nova, 'teste intencao legacy')
+
+    # 4. Journal v2 preparado com legacy_marker presente (isola self.legacy_marker is not None)
+    p_marker = tmp_path / 'marker'
+    p_marker.mkdir()
+    j_marker_init = Journal(str(p_marker))
+    j_marker_init.prepare(_intencao_rebind(short_sha=short_sha))
+    dados_marker = journal(p_marker)
+    dados_marker['migracao_marker'] = {'short_sha256': short_sha}
+    artifacts.atomic_json(p_marker / 'publicacao.json', dados_marker)
+    artifacts.atomic_json(p_marker / 'publicacao-tentativa.json', {'short_sha256': short_sha})
+    j_marker = Journal(str(p_marker))
+    assert j_marker.legacy_marker is not None
+    with pytest.raises(RuntimeError, match='legado'):
+        j_marker.rebind(nova, 'teste marker')

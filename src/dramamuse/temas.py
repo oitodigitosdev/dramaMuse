@@ -22,6 +22,13 @@ from .contrato import Contrato, perfil_ativo
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
 MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
 
+# Paleta visual fixa do canal: o mesmo trio de cores e a mesma textura nos
+# prompts de imagem. O texto entra no design do roteiro (parte do recibo Jev).
+PALETA_PADRAO = (
+    "sodium-vapor amber (#D9822B), damp asphalt slate (#1A2228), "
+    "cassette-LED crimson (#B8292F), 35mm grain, heavy chiaroscuro"
+)
+
 
 def jev_offline(dry_run: bool = False) -> bool:
     """Simula so com dry_run explicito; flag conflitante ou invalida recusa."""
@@ -164,8 +171,7 @@ def design_do_roteiro(roteiro: dict, ct=None) -> dict:
         from .estilo_xilogravura import ESTILO, MODELO
         return {"modo": "avulso", "estilo": ESTILO, "modelo": MODELO, "prompts": prompts}
     if ct.tomadas:
-        from .temporada import PALETA_TEMPORADA_PADRAO
-        return {"modo": "seriado", "paleta": PALETA_TEMPORADA_PADRAO, "prompts": prompts}
+        return {"modo": "seriado", "paleta": PALETA_PADRAO, "prompts": prompts}
     return {"modo": "pt", "prompts": prompts}
 
 
@@ -478,19 +484,17 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
         if not isinstance(respostas, dict) or "qualidade" not in respostas:
             raise ValueError("campo qualidade ausente")
         qualidade = respostas["qualidade"]
-        if isinstance(qualidade, dict):
-            valores = (qualidade.get(chave) for chave in ("score", "nota", "noul", "value", "rating"))
-        else:
-            valores = (qualidade,)
-        numero = next((n for valor in valores if (n := _como_float(valor)) is not None), None)
-        if numero is None or not math.isfinite(numero):
-            raise ValueError("qualidade sem nota numerica finita")
-        tipo, topo = (_escala_nota(qualidade, len(CRITERIOS_QUALIDADE_ROTEIRO))
-                      if isinstance(qualidade, dict) else ("", None))
-        limite = 1 if tipo == "noul" else topo if topo is not None else 100
-        if not math.isfinite(limite) or not 0 <= numero <= limite:
+        niveis_qualidade = len(CRITERIOS_QUALIDADE_ROTEIRO)
+        topo_qualidade = niveis_qualidade - 1
+        if not isinstance(qualidade, dict):
+            raise ValueError("qualidade sem nota")
+        tipo, topo = _escala_nota(qualidade, niveis_qualidade)
+        if tipo != "score" or topo != topo_qualidade:
+            raise ValueError(f"qualidade exige score na escala 0-{topo_qualidade}")
+        numero = _como_float(qualidade.get("score"))
+        if numero is None or not math.isfinite(numero) or not 0 <= numero <= topo_qualidade:
             raise ValueError("qualidade fora da escala")
-        nota, motivo = mapear_nota_0_a_10(qualidade, niveis=len(CRITERIOS_QUALIDADE_ROTEIRO))
+        nota, motivo = mapear_nota_0_a_10(qualidade, niveis=niveis_qualidade)
         if _ct.nome == "en_folclore":
             gancho = respostas.get("gancho")
             if not isinstance(gancho, dict):

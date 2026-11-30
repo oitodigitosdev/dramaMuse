@@ -1,38 +1,38 @@
 # Gerar episódio em dry-run
 
-The default CLI renders one independent daily avulso with placeholders and no paid API calls. It writes `roteiro.json`, `short.mp4`, and `manifesto.json` under the output folder. It does not read the next season episode or write `temporada.json`. Verification must reject this synthetic episode.
+Gerar em dry-run builds one independent placeholder episode (`avulso-AAAA-MM-DD`, or the `--tema` slug) with no paid API calls. The operator can inspect `roteiro.json`, `short.mp4`, `manifesto.json`, and `capa.json` in `out/<slug>/`. The episode is not publishable and `--verificar` is expected to reject it. Generation no longer reads a season, a canon, or the `temas.txt` queue.
 
 ## Sub-features
 
-- `lote-avulso` uses the daily independent premise with the default `en_folclore` profile; `--temas` and `--limite` do not select it.
-- `lote-offline` simulates the script, Jev, narration, and images while rendering real media locally.
-- `lote-not-verified` produces placeholders that are not publishable.
+- `lote-avulso` renders one standalone episode through `rodar_tema`; `--temas` and `--limite` are inert because the queue was removed.
+- `lote-offline` runs that episode with placeholders (model script, dark PNG, estimated silence).
+- `lote-not-verified` leaves an episode that fails `dramamuse --verificar` on purpose.
 
 ## How to get to it (user POV)
 
-- Run `<checkout>/.venv/bin/dramamuse --dry-run --out <dir>`.
-- Explicit `DRAMAMUSE_PERFIL=pt_40s` and `--abastecer-temas` are removed legacy forms.
-- Do not add publishing flags. The historical season selector is a separate read-only feature.
+- Run `.venv/bin/dramamuse --out <dir> --dry-run` from a checkout that has no `.env`. Without `DRAMAMUSE_PERFIL` the CLI sets `en_folclore`; `DRAMAMUSE_PERFIL=pt_40s` is refused with `forma legada removida`.
+- Add `--tema "<premissa>"` to choose the premise; without it the model invents one and the slug is `avulso-AAAA-MM-DD`.
+- Do not add `--publicar`, `--rascunho`, or `--agendar`.
 
 ## Driving it with control-dramamuse
 
 Preconditions:
 
-- Doctor passes before each drive. Follow SKILL.md isolation: clean snapshot without `.env`, empty environment, scratch cwd/HOME, and `unshare -n`.
-- Set `DRAMAMUSE_TEMPORADA` and `RV_CEREBRO` to synthetic scratch paths even though default generation no longer selects a season.
-- Supply a locally synthesized audio bed via `--musica <scratch>/synthetic.mp3` and a complete `<scratch>/synthetic.credito.txt`. Generate audio with `ffmpeg -f lavfi -i sine=f=90:d=150 <scratch>/synthetic.mp3`; use a clearly labeled synthetic fixture credit satisfying `musica.credito_para_uso`, never claim a third-party recording was downloaded.
-- Use a disposable media root outside `/projetos`; a full local render is required.
+- `control-dramamuse doctor` is `ok`.
+- `<dir>` is an empty directory you created for this run, outside `/projetos` and outside the evidence folder.
+- The working directory has a `musica/` directory with at least one credited track (`<faixa>.mp3` plus `<faixa>.credito.txt`). The pipeline looks for `musica/` relative to the cwd, and dry-run narration is silence: without a bed the final `loudnorm` pass receives `-inf` and the render fails with `Numerical result out of range` before writing `short.mp4`. Supply a synthetic credited bed when the checkout has no music library.
+- You accept a full offline render (ffmpeg, no MiniMax, no Buffer). Skip this feature when the task forbids episode generation.
+- Paid keys are out of the process and the network is off, so a dry-run cannot spend even if a code path reaches a provider: run from an empty scratch `cwd` with `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse ...` (root, Linux). `unshare -n` leaves only loopback.
 
-- **Render independently.** From scratch cwd run `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 DRAMAMUSE_TEMPORADA=<scratch-season> RV_CEREBRO=<scratch-season> unshare -n <checkout>/.venv/bin/dramamuse --dry-run --musica <scratch>/synthetic.mp3 --out <dir>`. Require exit 0, `Concluido.`, and `roteiro.json`, `short.mp4`, and `manifesto.json` under `<dir>/<slug>/`. Inspect `roteiro.json` for `avulso: true`; require no `temporada.json` or `publicacao.json`.
-- **Prove rejection.** After doctor, run `control-dramamuse verificar --mp4 <dir>/<slug>/short.mp4` without `--evidence`, capturing stdout/stderr/exit externally. Require harness exit 1, `dramamuse_verificar.exit_code: 1`, and `dramamuse_verificar.ok: false`. Inspect the actual placeholder/receipt/media failures. Exit 2 or a skipped contract is not proof.
-- **Proof.** Preserve commands, logs, exits, script, manifest, verifier JSON and media hashes outside the disposable root. Keep evidence after deleting media and sibling `.bundles/`.
+- **Render the episode.** The harness has no subcommand that calls `rodar_tema`, because that is a generation. The operator command is `.venv/bin/dramamuse --out <dir> --dry-run`. Exit code `0` and stdout ends with `Concluido.` `<dir>/<slug>/` contains `roteiro.json`, `short.mp4`, `manifesto.json`, and `capa.json`. No `publicacao.json` and no `temporada.json`.
+- **Show it is not approved.** Run `.cursor/skills/verify-dramamuse/control-dramamuse verificar --mp4 <dir>/<slug>/short.mp4`. The expected rejection has harness exit `1`, `dramamuse_verificar.exit_code` equal to `1`, and `dramamuse_verificar.ok` false. Motivos include placeholder images, the Jev origin `dry-run`, the silent first line, and any sampled motion failure. A harness error (such as exit `2`), skipped contract check, or unexpected exception is not proof of rejection and is not a PASS. Do not "fix" rejection by passing `--publicar`.
+- **Proof.** Capture `<proof_prefix>.json`, `<proof_prefix>.stderr`, and `<proof_prefix>.exit`. Record the expected rejection, not an approved episode. If you did not render, report this feature as not driven.
 
 ## Gotchas
 
-- Dry-run skips Jev and returns a simulated 9.0. Its bound receipt has `origem=dry-run`; it is not a real judgment or authorization.
-- Missing music is still allowed in dry-run and may make silent narration fail loudnorm. Real generation refuses missing music before TTS/images. A supplied but invalid credit is refused even in dry-run.
-- Real generation uses Hydrogen high with Codex fallback; never drop `--dry-run` during this pass.
-- `--dry-run` does not suppress the separate `--publicar` branch. Never pass publication flags.
-- `scripts/checar_s01.py --gerar` still calls the current generator and then compares its output with the selected season id. It can produce an avulso and report `terminou: false`; do not describe it as the same season-generation path or change product code in this audit.
-- A placeholder rejection proves the local quality gate, not real provider behavior, costs, or publication readiness.
+- `--dry-run` skips the roteiro LLM, Jev (TypeSafe), Gemini TTS, and Runware. `julgar_roteiro` returns `9.0` with motivo `dry-run: Jev skipped`, and the music mood falls back to `noturno_neutro`. A dry-run score of 9.0 is not a real judgment.
+- `roteiro.json` stores the Jev receipt inline under `jev.vinculo` with schema `dramamuse.jev.v1`. Canonical SHA256 binds the entire script except its top-level `jev`, the submitted state, current questions/profile/rules, model, a provider-base hash, and origin. `origem=dry-run` means simulation; `aprovado=True` in dry-run only accepts that simulation, never a real judgment or human approval.
+- Placeholder images are not provider art, so `imagens` fails and `recibo_jev` reports the `dry-run` origin; with the credited bed supplied in the preconditions `trilha` passes. Without a bed the render fails before writing `short.mp4`, so a missing bed is not a `trilha` rejection. A rejected dry-run episode is the expected contract result, not a broken install.
+- The CLI no longer refuses `en_folclore` without `--dry-run`. Dropping `--dry-run` there is a real EN episode with the roteiro LLM (Hydrogen medium with Codex fallback), Jev, Gemini TTS, and Runware. Never drop it.
 - `DRAMAMUSE_EN_DRY` does not simulate Jev. Without `--dry-run`, the value `1` exits 1 and prints `DRAMAMUSE_EN_DRY exige dry_run=True; execucao real recusada`. Any other value exits 1 and prints `DRAMAMUSE_EN_DRY invalido; execucao recusada`, including when `--dry-run` is set. Neither call writes media.
+- `carregar_dotenv()` reads `.env` from the current directory, then from the root of the checkout that `.venv` installed (`src/dramamuse/utils.py`). Neither may have a `.env`. Never `cd` into `/projetos/dramaMuse-dados`.

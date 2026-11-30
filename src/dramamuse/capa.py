@@ -35,7 +35,7 @@ fica limpa. `extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` n
 Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
 
     python -m dramamuse.capa PASTA [--saida ARQ] [--imagem PNG] [--id s01e13] [--titulo T] [--recortes]
-    python -m dramamuse.capa PASTA --cartela      # emenda no short.mp4 (so com o sim do Jarvis)
+    python -m dramamuse.capa PASTA --cartela      # emenda no short.mp4 (so com o sim do Marcos)
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ from .render import ARGS_COR_BT709
 LARGURA, ALTURA = 1080, 1920
 QUADRADO = (420, 1500)          # recorte 1:1 central (grid do Instagram)
 TEXTO_X = (130, 950)            # fora da coluna de botoes a direita
-SERIE_PADRAO = "The Night Road Tapes"
+SERIE_PADRAO = "Legends in Ink"
 NOME_ARQUIVO = "capa.jpg"
 FONTES = os.path.join(os.path.dirname(__file__), "fontes")
 CARTELA_S = 0.4
@@ -285,17 +285,20 @@ def desenhar(dados: dict) -> Image.Image:
     return capa
 
 
-def _gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
-    """Grava a capa (JPEG 1080x1920) e devolve o caminho. Padrao: PASTA/capa.jpg."""
-    dados = dados_do_episodio(pasta, **kw)
-    destino = saida or os.path.join(pasta, NOME_ARQUIVO)
+def _salvar_capa(destino: str, img: Image.Image) -> str:
+    """Grava a imagem do episodio (troca atomica). Dono unico de `capa.jpg`."""
     os.makedirs(os.path.dirname(os.path.abspath(destino)), exist_ok=True)
-    img = desenhar(dados)
     tmp = destino + ".tmp"
     fmt = "PNG" if destino.lower().endswith(".png") else "JPEG"
     img.save(tmp, fmt, **({"quality": 92, "optimize": True} if fmt == "JPEG" else {}))
     os.replace(tmp, destino)
     return destino
+
+
+def _gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
+    """Grava a capa (JPEG 1080x1920) e devolve o caminho. Padrao: PASTA/capa.jpg."""
+    dados = dados_do_episodio(pasta, **kw)
+    return _salvar_capa(saida or os.path.join(pasta, NOME_ARQUIVO), desenhar(dados))
 
 
 def gerar_capa(pasta: str, saida: str | None = None, **kw) -> str:
@@ -366,11 +369,9 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
         record_render_rights(pasta, None)
     from . import manifesto as manifesto_mod
     manifesto = manifesto_mod.atualizar(pasta, cartela_final_s=segundos)
-    info = {"arquivo": os.path.basename(capa), "segundos": segundos,
-            "offset_ms": int(round((dur + segundos / 2) * 1000)), "short_sha256": _sha256(mp4)}
-    with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
-        json.dump(info, f, ensure_ascii=False, indent=2)
-    return info
+    return gravar_capa_json(
+        pasta, mp4, offset_ms=int(round((dur + segundos / 2) * 1000)),
+        segundos=segundos, arquivo=os.path.basename(capa))
 
 
 def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
@@ -384,9 +385,23 @@ def cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
         return _cartela_final(pasta, segundos)
 
 
-def gravar_capa_json(pasta: str, mp4: str, offset_ms: int, segundos: float) -> dict:
-    """Grava `capa.json` {offset_ms, short_sha256, segundos} do video final."""
-    info = {"offset_ms": offset_ms, "short_sha256": _sha256(mp4), "segundos": segundos}
+def gravar_capa_json(pasta: str, mp4: str, offset_ms: int, segundos: float,
+                     *, arquivo: str | None = None) -> dict:
+    """Grava `capa.json` do video final (dono unico)."""
+    sha = _sha256(mp4)
+    if arquivo is not None:
+        info: dict = {
+            "arquivo": arquivo,
+            "segundos": segundos,
+            "offset_ms": offset_ms,
+            "short_sha256": sha,
+        }
+    else:
+        info = {
+            "offset_ms": offset_ms,
+            "short_sha256": sha,
+            "segundos": segundos,
+        }
     with open(os.path.join(pasta, "capa.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
     return info
@@ -408,7 +423,7 @@ def offset_da_capa(pasta: str, sha_video: str) -> int | None:
 # poe o still 1080x1920 sobre esses quadros, mantendo a duracao e o audio. O nome
 # da funcao fica por compatibilidade com os chamadores. Nada muda no caminho
 # padrao de `montar`/`cartela`: quem chama e o job das 18:00 e a prova, com funcao
-# explicita, ate o Jarvis autorizar o wrapper vivo.
+# explicita, ate o Marcos autorizar o wrapper vivo.
 
 def _fundo_sintetico(semente: int = 7) -> Image.Image:
     """Fundo noturno 1080x1920 sem quadro do episodio: gradiente, grao e vinheta."""
@@ -514,13 +529,7 @@ def capa_do_gancho(saida: str, gancho: str, serie: str = SERIE_PADRAO,
              "episodio": f"E{episodio:02d}", "n_temporada": temporada,
              "n_episodio": episodio, "gancho": gancho,
              "selo": selo, "imagem": imagem}
-    os.makedirs(os.path.dirname(os.path.abspath(saida)) or ".", exist_ok=True)
-    img = desenhar_gancho(dados)
-    tmp = saida + ".tmp"
-    fmt = "PNG" if saida.lower().endswith(".png") else "JPEG"
-    img.save(tmp, fmt, **({"quality": 92, "optimize": True} if fmt == "JPEG" else {}))
-    os.replace(tmp, saida)
-    return saida
+    return _salvar_capa(saida, desenhar_gancho(dados))
 
 
 def _linhas_da_cartela(d: ImageDraw.ImageDraw, texto: str, fonte,

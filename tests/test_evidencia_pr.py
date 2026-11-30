@@ -76,7 +76,7 @@ def test_evidencia_pr_empacota_pecas_e_index_sem_duplicar(tmp_path):
 
     out = saida / "pr-0"
     for nome in ("frame.png", "control-doctor.json",
-                 "control-season.json", "control-verificar.json", "resumo.txt"):
+                 "control-verificar.json", "resumo.txt"):
         assert (out / nome).is_file(), nome
     assert not (out / "frame-ocr.txt").exists()
     assert (out / "frame.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
@@ -90,10 +90,6 @@ def test_evidencia_pr_empacota_pecas_e_index_sem_duplicar(tmp_path):
 
     doctor = json.loads((out / "control-doctor.json").read_text(encoding="utf-8"))
     assert doctor["command"] == "doctor" and doctor["ok"] is True
-    season = json.loads((out / "control-season.json").read_text(encoding="utf-8"))
-    assert season["command"] == "season"
-    assert season["ok"] is True and season["harness_exit_code"] == 0
-    assert season["published"] is False
     verificar = json.loads((out / "control-verificar.json").read_text(encoding="utf-8"))
     assert verificar["command"] == "verificar"
     assert verificar["ok"] is True and verificar["audio_aac_48k_faststart"] is True

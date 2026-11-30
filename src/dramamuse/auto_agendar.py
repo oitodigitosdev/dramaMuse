@@ -18,8 +18,9 @@ Regras que este modulo garante:
   intencao congelada e agenda no horario dela ou no proximo slot livre;
 - **nada sem verificacao**: o `--verificar` roda antes de gastar Buffer; reprovou,
   avisa e nao publica (o recibo atual ainda e conferido por `artifacts.verified`);
-- **avulso**: a pasta sem `temporada.json` se identifica pelo `roteiro.json`
-  (`avulso: true`, `id`); a faixa congelada E11-E16/E20 so vale para temporada;
+- **avulso**: a pasta avulsa se identifica pelo `roteiro.json` (`avulso: true`,
+  `id`); pasta antiga com `temporada.json` segue pelo id `s01eNN`; a faixa
+  congelada E11-E16/E20 vale para as duas formas;
 - **journal ilegivel bloqueia**: sem saber os horarios ocupados, nao agendo (recusa);
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
   sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
@@ -44,14 +45,29 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import auto_proximo, aviso, congelados, custo, publicar
+from . import aviso, congelados, custo, publicar
 
 VARIAVEL = "DRAMAMUSE_AUTO_AGENDAR"
 VARIAVEL_SLOTS = "DRAMAMUSE_AUTO_AGENDAR_SLOTS"
 SLOTS_PADRAO = "08:30,21:00"
 _FORMATO_SLOT = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+_NUMERO = re.compile(r"e(\d+)\s*$", re.IGNORECASE)
 LIGADOS = ("1", "true", "sim", "yes", "on")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
+
+
+def pasta_out(explicito: str | None = None) -> str:
+    """`DRAMAMUSE_DADOS/out`, ou `out/` quando a pasta de dados nao esta setada."""
+    if explicito:
+        return explicito
+    dados = os.environ.get("DRAMAMUSE_DADOS", "").strip()
+    return os.path.join(dados, "out") if dados else "out"
+
+
+def _numero_de(episodio_id: str) -> int | None:
+    """Numero do episodio de um id `s01eNN`/`eNN`; None para id avulso."""
+    m = _NUMERO.search(str(episodio_id or ""))
+    return int(m.group(1)) if m else None
 
 
 class RecusaAgenda(RuntimeError):
@@ -122,32 +138,46 @@ def _id_da_pasta(pasta: str) -> str | None:
 
 
 def _agendas_do_journal(dado: dict) -> list[str]:
-    """Todos os horarios que o journal afirma (intencao, edicao e posts)."""
+    """Todos os horarios que o journal afirma (intencao, edicao e posts).
+
+    Destino `retirado` saiu do Buffer: nem o horario dele nem o post antigo
+    ocupam a agenda.
+    """
     achados: list[object] = []
+    retirados: set[str] = set()
     operacoes = dado.get("operacoes")
     if isinstance(operacoes, list):
         for op in operacoes:
             if not isinstance(op, dict):
                 continue
             intencao = op.get("intencao")
-            if isinstance(intencao, dict):
-                achados.append(intencao.get("schedule"))
             destinos = op.get("destinos")
             if not isinstance(destinos, dict):
+                if isinstance(intencao, dict):
+                    achados.append(intencao.get("schedule"))
                 continue
-            for destino in destinos.values():
+            ativos = []
+            for service, destino in destinos.items():
                 if not isinstance(destino, dict):
                     continue
+                estado = destino.get("estado")
+                if isinstance(estado, dict) and estado.get("tipo") == "retirado":
+                    retirados.add(service)
+                    continue
+                ativos.append(service)
                 agendamento = destino.get("agendamento")
                 if isinstance(agendamento, dict):
                     achados.append(agendamento.get("dueAt"))
-                estado = destino.get("estado")
                 post = estado.get("post") if isinstance(estado, dict) else None
                 if isinstance(post, dict):
                     achados.append(post.get("dueAt"))
+            if isinstance(intencao, dict) and (ativos or not destinos):
+                achados.append(intencao.get("schedule"))
     posts = dado.get("posts")
     if isinstance(posts, dict):
-        for post in posts.values():
+        for service, post in posts.items():
+            if service in retirados:
+                continue
             if isinstance(post, dict):
                 achados.append(post.get("dueAt"))
     return [valor for valor in achados if isinstance(valor, str) and valor.strip()]
@@ -172,7 +202,7 @@ def horarios_ocupados(out: str | None = None,
     ocupa horario contra ela mesma. Journal ilegivel e recusa: sem os horarios
     ocupados o modulo nao consegue prometer "um episodio por horario".
     """
-    out = out or auto_proximo.pasta_out()
+    out = out or pasta_out()
     alvo = os.path.abspath(ignorar) if ignorar else None
     ocupados: dict[datetime, list[str]] = {}
     try:
@@ -267,7 +297,7 @@ def _trava_agenda(out: str):
 # --- agendamento --------------------------------------------------------------
 
 def _conferir_congelado(ident: str) -> int:
-    numero = auto_proximo._numero_de(ident)
+    numero = _numero_de(ident)
     if numero is None:
         raise RecusaAgenda(f"{ident}: id sem numero de episodio; nao agendo")
     # E20 ja esta no ar desde 30/10; o resto da faixa E11-E16 vem de `congelados`.
@@ -301,7 +331,7 @@ def agendar(pasta: str, *, agora: datetime | None = None,
 
     O `--verificar` roda AQUI, no processo, antes de gastar Buffer: reprovou,
     loga o motivo, avisa no canal de avisos e nao publica. Todas as checagens
-    obrigatorias precisam passar, incluindo a aprovacao dos juizes.
+    obrigatorias precisam passar.
     """
     ident, avulso = _identidade(pasta)
     if not ident:
@@ -323,7 +353,7 @@ def agendar(pasta: str, *, agora: datetime | None = None,
                                  "verificacao reprovada")
     from . import artifacts
     artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
-    out = out or auto_proximo.pasta_out()
+    out = out or pasta_out()
     with _trava_agenda(out):
         quando = _quando_agendar(pasta, out=out, agora=agora)
         with custo.execucao(Path(pasta)):
