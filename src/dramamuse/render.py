@@ -30,8 +30,10 @@ FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).
 FADEOUT_REVIRAVOLTA_S = 0.18
 # Drop da trilha imediatamente antes da virada: quase mudo e volta no boom.
+# Duracao abaixo do piso de 0,25 s do silencedetect (-45 dB) para nao reprovar
+# no --verificar quando uma pausa natural da voz cai na janela da virada.
 DROP_TRILHA_DB = -30.0
-DROP_TRILHA_S = 0.6
+DROP_TRILHA_S = 0.20
 # Tres ffmpeg de segmento ao mesmo tempo: cabe nos vCPU da VPS e corta o tempo do
 # render sem competir com o TTS (que ja terminou quando o render comeca).
 MAX_WORKERS_RENDER = 3
@@ -198,11 +200,10 @@ def calcular_eventos_sfx(cenas_duracoes: list[float],
     ultimo_whoosh: float | None = None
     for indice, dur in enumerate(duracoes):
         tempo += dur
-        if tem_imagens:
-            if indice + 1 >= len(lista):
-                continue  # o fim do video nao e corte
-            if lista[indice + 1].get("imagem") == lista[indice].get("imagem"):
-                continue  # punch-in na mesma imagem: sem whoosh
+        if indice + 1 >= len(duracoes):
+            continue  # o fim do video nao e corte
+        if tem_imagens and lista[indice + 1].get("imagem") == lista[indice].get("imagem"):
+            continue  # punch-in na mesma imagem: sem whoosh
         if len([e for e in eventos if e["tipo"] == "whoosh"]) >= SFX_WHOOSH_MAX:
             continue
         if tempo <= SFX_CORTE_MIN_S:

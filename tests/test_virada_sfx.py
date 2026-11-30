@@ -136,6 +136,14 @@ def test_whoosh_nao_aparece_em_corte_da_mesma_imagem():
     assert not set(whooshes) & {2.5, 7.5, 12.5, 17.5, 22.5}
 
 
+def test_calcular_eventos_sfx_sem_tomadas_nao_emite_whoosh_no_fim():
+    eventos = render.calcular_eventos_sfx([7.0, 7.0, 7.0], cena_virada=2)
+    whooshes = [e["tempo_s"] for e in eventos if e["tipo"] == "whoosh"]
+    assert 21.0 not in whooshes
+    assert whooshes == [14.0]
+    assert [e["tempo_s"] for e in eventos if e["tipo"] == "impact_boom"] == [7.0]
+
+
 # --- drop da trilha imediatamente antes do boom ---
 
 def test_drop_da_trilha_antes_do_boom_e_volta_depois(tmp_path, monkeypatch):
@@ -151,10 +159,46 @@ def test_drop_da_trilha_antes_do_boom_e_volta_depois(tmp_path, monkeypatch):
 
     video = _render(tmp_path, tomadas, cena_virada=3, bgm=str(trilha))
     antes = _db_medio(video, 2.4, 1.0)
-    drop = _db_medio(video, 3.5, 0.5)
+    # Miolo da janela do drop (margem de 30 ms contra frame/priming do AAC)
+    drop = _db_medio(video, 4.0 - render.DROP_TRILHA_S + 0.03,
+                     render.DROP_TRILHA_S - 0.06)
     depois = _db_medio(video, 4.0, 0.3)
     assert antes - drop >= 20, (antes, drop)
     assert depois - drop >= 15, (drop, depois)
+
+
+def test_drop_com_pausa_da_voz_e_faixa_da_biblioteca_passa_no_verificar(tmp_path, monkeypatch):
+    from dramamuse import verificar
+
+    monkeypatch.setattr(render, "W", 180)
+    monkeypatch.setattr(render, "H", 320)
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_SFX", "0")
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    trilha = os.path.join(raiz, "musica", "ghostpocalypse-4-temptress.mp3")
+    assert os.path.isfile(trilha)
+
+    imagens = _imagens(tmp_path, range(1, 5))
+    tomadas = _tomadas(imagens, duracao=2.0)  # virada na cena 3 = 4.0 s, total 8.0 s
+    voz = tmp_path / "voz.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+        "-i", "sine=f=220:d=8",
+        "-af", "volume=enable='between(t,3.50,3.95)':volume=0",
+        str(voz),
+    ], check=True)
+    ass = tmp_path / "legendas.ass"
+    ass.write_text(ASS_MINIMO, encoding="utf-8")
+    video = tmp_path / "short.mp4"
+    render.montar_tomadas(str(tmp_path), tomadas, str(voz), str(ass), str(video),
+                          bgm=trilha, cena_virada=3)
+
+    chec = verificar._checar_trilha(str(video), 8.0, {"trilha": os.path.basename(trilha)})
+    assert chec.ok, chec
+    # O drop segue presente e audivel dentro da pausa da voz (cai em relacao ao antes da janela).
+    antes_drop = _db_medio(video, 3.55, 0.20)
+    no_drop = _db_medio(video, 3.82, 0.10)
+    assert antes_drop - no_drop >= 10, (antes_drop, no_drop)
 
 
 # --- SFX ligados por padrao no en_folclore ---
