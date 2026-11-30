@@ -45,6 +45,7 @@ TRUNCAR_FRASE = 80
 
 _RE_DATA = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?")
 _RE_TURNO = re.compile(r"-(manha|noite)$", re.IGNORECASE)
+_RE_SNAPSHOT = re.compile(r"^\d{8}T\d{4}Z\.json$")
 
 
 # --------------------------------------------------------------------------- #
@@ -113,10 +114,14 @@ def _dict(valor: Any) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 def escolher_snapshot(pasta: Path) -> Path | None:
-    """O `*.json` mais recente pelo nome; `.md` e subpastas ficam de fora."""
+    """O snapshot `YYYYMMDDTHHMMZ.json` mais recente pelo nome; outros arquivos ficam de fora."""
     if not pasta.is_dir():
         return None
-    candidatos = [caminho for caminho in pasta.glob("*.json") if caminho.is_file()]
+    candidatos = [
+        caminho
+        for caminho in pasta.glob("*.json")
+        if caminho.is_file() and _RE_SNAPSHOT.match(caminho.name)
+    ]
     if not candidatos:
         return None
     return max(candidatos, key=lambda caminho: caminho.name)
@@ -172,11 +177,15 @@ def _gancho(roteiro: dict[str, Any]) -> str | None:
     return _texto(gancho)
 
 
-def _soma_imagens(cena: Any) -> int:
+def _soma_imagens(cena: Any) -> int | None:
     if not isinstance(cena, dict):
-        return 0
+        return None
     imagens = cena.get("imagens")
-    return len(imagens) if isinstance(imagens, list) else 0
+    if isinstance(imagens, list):
+        return len(imagens)
+    if _texto(cena.get("prompt_imagem")) is not None:
+        return 1
+    return None
 
 
 def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any] | None:
@@ -200,6 +209,13 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
     if duracao is None:
         duracao = _duracao_por_ffprobe(pasta / "short.mp4")
 
+    contagens_imagens = [
+        contagem
+        for cena in cenas
+        if (contagem := _soma_imagens(cena)) is not None
+    ]
+    n_imagens = sum(contagens_imagens) if contagens_imagens else None
+
     turno = _RE_TURNO.search(episodio)
     return {
         "modo": _texto(roteiro.get("modo")) or "inventado",
@@ -208,7 +224,7 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
         "primeira_frase": primeira,
         "palavras": palavras,
         "n_cenas": len(cenas),
-        "n_imagens": sum(_soma_imagens(cena) for cena in cenas),
+        "n_imagens": n_imagens,
         "turno": turno.group(1).lower() if turno is not None else None,
         "hora_publicacao": None,
         "duracao_s": duracao,

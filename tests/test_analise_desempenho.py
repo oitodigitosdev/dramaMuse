@@ -377,3 +377,95 @@ def test_cli_sem_snapshot_falha_sem_traceback(tmp_path):
     assert resultado.returncode == 1
     assert "snapshot" in resultado.stderr
     assert "Traceback" not in resultado.stderr
+
+
+def test_metrica_none_fica_fora_da_mediana_e_do_spearman(tmp_path):
+    posts = []
+    episodios = {}
+    for indice in range(6):
+        nome = f"avulso-2026-11-{10 + indice:02d}-manha"
+        # Episodio 5 sem views/watch e episodio 4 sem watch: ausente nao pode virar 0.
+        views = (indice + 1) * 100 if indice < 5 else None
+        watch = (indice + 1) * 10.0 if indice < 4 else None
+        posts.append(_post(nome, "tiktok", views=views, watch=watch))
+        episodios[nome] = (
+            _roteiro(modo="modelado"),
+            _manifesto(duracao_narracao_s=50.0 + indice * 10.0),
+        )
+
+    analise, _ = _rodar(tmp_path, posts, episodios)
+
+    # Com 6 episodios e 1 None, sobram 5 pares monotonicos (spearman=1.0, n=5).
+    assert analise["correlacoes"]["tiktok"]["views"]["duracao_s"] == {
+        "spearman": 1.0, "n": 5,
+    }
+    # Com 2 None em watch, sobram 4 pares (< 5): nao pode entrar na correlacao.
+    assert "watch_medio_s" not in analise["correlacoes"]["tiktok"]
+    assert "retencao" not in analise["correlacoes"]["tiktok"]
+
+    # Mediana de [100..500] = 300 (se None virasse 0 seria 250);
+    # mediana de [10..40] = 25 (se None virasse 0 seria 15).
+    grupo = analise["grupos"]["tiktok"]["modo"]["modelado"]
+    assert grupo["n"] == 6
+    assert grupo["mediana_views"] == pytest.approx(300.0)
+    assert grupo["mediana_watch"] == pytest.approx(25.0)
+
+
+def test_cena_sem_imagens_usa_prompt_imagem_ou_none(tmp_path):
+    posts = [
+        _post("ep-legado", "tiktok", views=10, watch=5.0),
+        _post("ep-sem-imagem", "tiktok", views=20, watch=6.0),
+        _post("ep-misto", "tiktok", views=30, watch=7.0),
+    ]
+    episodios = {
+        "ep-legado": (
+            _roteiro(cenas=[
+                {"fala": "Cena um.", "prompt_imagem": "xilogravura floresta"},
+                {"fala": "Cena dois.", "prompt_imagem": "xilogravura cabana"},
+            ]),
+            _manifesto(),
+        ),
+        "ep-sem-imagem": (
+            _roteiro(cenas=[
+                {"fala": "So texto."},
+                {"fala": "Mais texto."},
+            ]),
+            _manifesto(),
+        ),
+        "ep-misto": (
+            _roteiro(cenas=[
+                {"fala": "Com lista.", "imagens": [{}, {}]},
+                {"fala": "Com legado.", "prompt_imagem": "xilogravura porta"},
+                {"fala": "Sem campo."},
+            ]),
+            _manifesto(),
+        ),
+    }
+
+    analise, _ = _rodar(tmp_path, posts, episodios)
+    eps = _episodios(analise)
+
+    assert eps["ep-legado"]["caracteristicas"]["n_imagens"] == 2
+    assert eps["ep-sem-imagem"]["caracteristicas"]["n_imagens"] is None
+    assert eps["ep-misto"]["caracteristicas"]["n_imagens"] == 3
+
+
+def test_json_nao_snapshot_e_ignorado(tmp_path):
+    analise, _ = _rodar(
+        tmp_path / "com-snapshot",
+        [_post("ep-certo", "tiktok", views=42)],
+        nome="20261130T0900Z.json",
+        extra_snapshots={
+            "z-resumo.json": {"lido_em_brt": LIDO, "posts": [_post("ep-errado", "tiktok", views=1)]},
+            "20261130T090000Z.json": {"lido_em_brt": LIDO, "posts": []},
+            "ultimo.json": {"lido_em_brt": LIDO, "posts": []},
+        },
+    )
+
+    assert analise["snapshot"] == "20261130T0900Z.json"
+    assert list(_episodios(analise)) == ["ep-certo"]
+
+    so_outros = tmp_path / "so-outros"
+    _gravar(so_outros / "resumo.json", {"lido_em_brt": LIDO, "posts": []})
+    _gravar(so_outros / "20261130T090000Z.json", {"lido_em_brt": LIDO, "posts": []})
+    assert MODULO.escolher_snapshot(so_outros) is None
