@@ -42,13 +42,16 @@ def temporada_en(tmp_path, monkeypatch):
 @pytest.fixture
 def audio_wav():
     import io
+    import math
+    import struct
     import wave
     out = io.BytesIO()
     with wave.open(out, "wb") as f:
         f.setnchannels(1)
         f.setsampwidth(2)
         f.setframerate(24000)
-        f.writeframes(b"\0\0" * 2400)
+        amostras = [int(8000 * math.sin(2 * math.pi * 440 * i / 24000)) for i in range(2400)]
+        f.writeframes(struct.pack(f"<{len(amostras)}h", *amostras))
     return out.getvalue()
 
 

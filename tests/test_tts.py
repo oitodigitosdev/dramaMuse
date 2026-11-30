@@ -141,3 +141,49 @@ def test_gemini_cena_alinhia_pelas_ilhas_medidas(tmp_path, monkeypatch):
     # a pausa de 0,6 s foi comprimida para 0,25 s antes de distribuir as palavras
     assert any(b["start_ms"] - a["end_ms"] >= 200 for a, b in zip(marcas, marcas[1:], strict=False))
     assert abs(tts.duracao_audio(destino) - 1.25) < 0.05
+
+
+def test_cortar_silencio_inicial_nao_substitui_por_wav_de_zero_amostras(tmp_path):
+    # -55 dB fica abaixo de SILENCIO_INICIAL_DB (-50 dB): silenceremove gera WAV de 0 amostras (78 bytes)
+    wav = tmp_path / "fala-01.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "sine=f=440:r=24000:d=0.5", "-af", "volume=-55dB",
+         "-c:a", "pcm_s16le", str(wav)],
+        check=True,
+    )
+    antes = tts.duracao_audio(str(wav))
+
+    assert tts.cortar_silencio_inicial(str(wav)) is False
+    assert abs(tts.duracao_audio(str(wav)) - antes) < 0.01
+
+
+def test_sintetizar_gemini_nao_grava_recibo_para_cena_1_com_zero_amostras(tmp_path, monkeypatch):
+    import pytest
+    from dramamuse import recuperacao
+
+    vazio = tmp_path / "zero.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "sine=f=440:r=24000:d=0.2", "-t", "0",
+         "-c:a", "pcm_s16le", str(vazio)],
+        check=True,
+    )
+    assert vazio.stat().st_size > 0  # cabecalho WAV presente, 0 amostras
+
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+
+    def preparar_vazio(cena, destino, voz=None, primeira=True, *, contabilidade=None):
+        with open(destino, "wb") as f:
+            f.write(vazio.read_bytes())
+        return cena.fala
+
+    monkeypatch.setattr(tts, "_gemini_preparar_audio", preparar_vazio)
+
+    with pytest.raises((RuntimeError, ValueError)):
+        tts._sintetizar_gemini(["one two"], str(pasta), None)
+
+    estado = recuperacao.carregar(str(pasta))
+    assert not estado.get("falas_parciais")

@@ -119,7 +119,10 @@ def sem_bearer(valor: str) -> str:
     return valor[len("Bearer "):] if valor.startswith("Bearer ") else valor
 
 
-def validar_audio(caminho: str, formato: str) -> float:
+def validar_audio(caminho: str, formato: str, *,
+                  sample_rate: int | None = None,
+                  channels: int | None = None,
+                  permitir_silencio: bool = False) -> float:
     """Valida o formato contratado e decodifica todo o audio antes da promocao."""
     import json
     import math
@@ -128,7 +131,8 @@ def validar_audio(caminho: str, formato: str) -> float:
     try:
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "format=duration,format_name:stream=codec_type", "-of", "json", caminho],
+             "format=duration,format_name:stream=codec_type,sample_rate,channels",
+             "-of", "json", caminho],
             capture_output=True, text=True, check=True, timeout=30)
         dados = json.loads(probe.stdout)
         duracao = float(dados["format"]["duration"])
@@ -137,14 +141,24 @@ def validar_audio(caminho: str, formato: str) -> float:
                 or not streams or any(s.get("codec_type") != "audio" for s in streams)
                 or not math.isfinite(duracao) or duracao <= 0):
             raise ValueError("Audio invalido")
-        decode = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", caminho,
-             "-map", "0:a", "-progress", "pipe:1", "-f", "null", "-"],
-            capture_output=True, text=True, check=True, timeout=120)
+        if sample_rate is not None and any(int(s["sample_rate"]) != sample_rate for s in streams):
+            raise ValueError("Taxa de amostragem invalida")
+        if channels is not None and any(int(s["channels"]) != channels for s in streams):
+            raise ValueError("Numero de canais invalido")
+        cmd = ["ffmpeg", "-nostdin", "-v", "error" if permitir_silencio else "info",
+               "-xerror", "-i", caminho, "-map", "0:a"]
+        if not permitir_silencio:
+            cmd += ["-af", "volumedetect"]
+        cmd += ["-progress", "pipe:1", "-f", "null", "-"]
+        decode = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
         tempos = [int(linha.split("=", 1)[1]) for linha in decode.stdout.splitlines()
                   if linha.startswith("out_time_us=")]
         if not tempos or max(tempos) <= 0:
             raise ValueError("Audio sem amostras decodificadas")
+        if not permitir_silencio:
+            m_vol = re.search(r"max_volume:\s*([-+]?\d+(?:\.\d+)?)\s*dB", decode.stderr)
+            if not m_vol or float(m_vol.group(1)) <= -60.0:
+                raise ValueError("Audio silencioso")
         return duracao
     except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as erro:
         raise ValueError("Arquivo sem audio valido no formato " + formato) from erro

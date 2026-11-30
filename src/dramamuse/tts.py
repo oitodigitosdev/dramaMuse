@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import glob
+import math
 import os
 import re
 import shutil
@@ -676,7 +677,7 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
     return partes, marcas, sentencas, durs
 
 
-def _concatenar(partes: list[str], pasta: str) -> str:
+def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
     final = os.path.join(pasta, "narracao.mp3")
     lista = temporario = None
     try:
@@ -688,7 +689,7 @@ def _concatenar(partes: list[str], pasta: str) -> str:
             temporario = f.name
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-xerror", "-f", "concat", "-safe", "0",
                         "-i", lista, "-c:a", "libmp3lame", temporario], check=True, timeout=120)
-        validar_audio(temporario, "mp3")
+        validar_audio(temporario, "mp3", permitir_silencio=dry_run)
         os.replace(temporario, final)
         return final
     finally:
@@ -743,7 +744,7 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
             falas, temporaria,
             lambda i, _f: os.path.join(temporaria, f"fala-{i:02d}.mp3"),
             _um)
-        audio = _concatenar(partes, pasta)
+        audio = _concatenar(partes, pasta, dry_run=dry_run)
         _instalar_edge(temporaria, pasta)
     finally:
         shutil.rmtree(temporaria, ignore_errors=True)
@@ -768,9 +769,11 @@ def cortar_silencio_inicial(caminho: str, max_s: float = 1.5) -> bool:
                         "silenceremove=start_periods=1:start_duration=0:"
                         f"start_threshold={SILENCIO_INICIAL_DB}dB:"
                         f"start_silence={respiro:g}",
-                        tmp], check=True, capture_output=True)
+                        tmp], check=True, capture_output=True, timeout=120)
         if os.path.getsize(tmp) == 0:
             raise RuntimeError("corte vazio")
+        if duracao_s(tmp) <= 0:
+            raise RuntimeError("corte sem audio")
         os.replace(tmp, caminho)
         return True
     except Exception as e:  # noqa: BLE001 - audio original continua valido
@@ -941,13 +944,16 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
             time.sleep(PAUSA_RETRY_S)
             _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
                                    contabilidade=cena_conta)
+        dur = duracao_audio(dest)
+        if not math.isfinite(dur) or dur <= 0:
+            raise RuntimeError(f"audio invalido apos cortes: {nome} ({dur}s)")
         conta["pausas_cortadas_s"] = (
             float(conta["pausas_cortadas_s"])
             + float(cena_conta["pausas_cortadas_s"]))
         # Recibo na hora: queda depois daqui nao paga esta cena de novo.
         recuperacao.registrar_fala(pasta, nome, insumo,
                                    pausas_cortadas_s=cena_conta["pausas_cortadas_s"])
-        preparadas.append((i, fala, dest, duracao_audio(dest)))
+        preparadas.append((i, fala, dest, dur))
 
     if _alinhar_whisper_ligado() and preparadas:
         alinhados = alinhamento.alinhar_varias(

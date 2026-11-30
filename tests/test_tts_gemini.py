@@ -115,3 +115,41 @@ def test_erro_http_propaga(monkeypatch, tmp_path):
 
     with pytest.raises(requests.HTTPError):
         tts_gemini.sintetizar("x", str(tmp_path / "x.wav"))
+
+
+def test_recusa_wav_silencioso(monkeypatch, tmp_path):
+    import subprocess
+    from dramamuse import utils
+
+    silencio = tmp_path / "silencio.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "anullsrc=r=24000:cl=mono:d=2", "-c:a", "pcm_s16le", str(silencio)],
+        check=True,
+    )
+    with pytest.raises(ValueError, match="audio valido"):
+        utils.validar_audio(str(silencio), "wav")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    _capturar(monkeypatch, _Resposta(_corpo_audio(silencio.read_bytes())))
+    destino = tmp_path / "fala-01.wav"
+    with pytest.raises(ValueError, match="audio valido"):
+        tts_gemini.sintetizar("hello", str(destino))
+    assert not destino.exists()
+
+
+def test_recusa_wav_8khz_estereo(monkeypatch, tmp_path):
+    import subprocess
+
+    errado = tmp_path / "8khz-estereo.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "sine=f=440:r=8000:d=0.5", "-ac", "2", "-c:a", "pcm_s16le", str(errado)],
+        check=True,
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    _capturar(monkeypatch, _Resposta(_corpo_audio(errado.read_bytes())))
+    destino = tmp_path / "fala-01.wav"
+    with pytest.raises(ValueError, match="audio valido"):
+        tts_gemini.sintetizar("hello", str(destino))
+    assert not destino.exists()
