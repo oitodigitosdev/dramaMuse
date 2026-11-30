@@ -26,7 +26,45 @@ def test_jev_reprova_gancho_fraco_mesmo_com_nota_geral_alta(monkeypatch):
     })
     nota, motivo = temas.julgar_roteiro({'cenas': [{'fala': 'It was an ordinary day.'}]})
     assert nota < 8
-    assert 'gancho' in motivo.lower()
+    assert 'hook' in motivo.lower()
+    assert 'gancho' not in motivo.lower()
+
+
+def test_motivo_en_gancho_e_qualidade_combinados_e_feedback_qualidade(monkeypatch):
+    from dramamuse import llm
+    from dramamuse.contrato import PT_40S
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'teste')
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *args: {
+        'qualidade': {
+            'type': 'score',
+            'score': 4,
+            'legend': {'4': 'average: correct but predictable horror', '9': 'exceptional'},
+        },
+        'gancho': {
+            'type': 'score',
+            'score': 2,
+            'legend': {'2': 'generic with no tension', '9': 'exceptional hook'},
+        },
+    })
+    nota, motivo = temas.julgar_roteiro({'cenas': [{'fala': 'It was an ordinary day.'}]})
+    assert nota < 8
+    assert 'predictable horror' in motivo
+    assert 'generic with no tension' in motivo
+    assert 'hook 2.2/10' in motivo
+
+    texto_en = llm.feedback_qualidade(nota, motivo, EN_FOLCLORE)
+    assert 'predictable horror' in texto_en
+    assert 'generic with no tension' in texto_en
+    assert 'abaixo do corte' not in texto_en
+
+    vazio_en = llm.feedback_qualidade(6.5, '', EN_FOLCLORE)
+    assert 'Reason: below cut.' in vazio_en
+    assert 'abaixo do corte' not in vazio_en
+
+    vazio_pt = llm.feedback_qualidade(6.5, '', PT_40S)
+    assert 'Motivo: abaixo do corte.' in vazio_pt
 
 
 def test_ep01_fora_da_faixa_segue_ao_jev(monkeypatch):

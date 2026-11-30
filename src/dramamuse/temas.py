@@ -527,8 +527,19 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
                 raise ValueError("gancho fora da escala")
             nota_gancho = _projetar_nota(valor_gancho, topo_gancho, tipo_gancho)
             if not passa_corte(nota_gancho):
+                qualidade_reprovou = not passa_corte(nota)
                 nota = min(nota, nota_gancho)
-                motivo = f"gancho reprovado: nota {nota_gancho:.1f}/10"
+                detalhe_gancho = _motivo_curto(gancho, valor_gancho, 9)
+                motivo_gancho = (
+                    f"hook {nota_julgada(nota_gancho):.1f}/10 ({detalhe_gancho})"
+                    if detalhe_gancho
+                    else f"hook {nota_julgada(nota_gancho):.1f}/10"
+                )
+                motivo = (
+                    f"{motivo}; {motivo_gancho}"
+                    if qualidade_reprovou and motivo
+                    else motivo_gancho
+                )
         extras = []
         for campo in ("publish_ready", "needs_rewrite"):
             if campo not in respostas:
