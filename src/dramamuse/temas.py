@@ -419,7 +419,7 @@ def _projetar_nota(numero: float, topo: float | None, tipo: str) -> float:
         nota = numero / 10.0
     else:
         nota = 10.0
-    return round(min(max(nota, 0.0), 10.0), 2)
+    return min(max(nota, 0.0), 10.0)
 
 
 def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
@@ -505,7 +505,7 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
             valor_gancho = _como_float(gancho.get("score"))
             if valor_gancho is None or not math.isfinite(valor_gancho) or not 0 <= valor_gancho <= 9:
                 raise ValueError("gancho fora da escala")
-            nota_gancho = valor_gancho / 9 * 10
+            nota_gancho = _projetar_nota(valor_gancho, topo_gancho, tipo_gancho)
             if not passa_corte(nota_gancho):
                 nota = min(nota, nota_gancho)
                 motivo = f"gancho reprovado: nota {nota_gancho:.1f}/10"

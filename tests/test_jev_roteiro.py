@@ -394,17 +394,51 @@ def test_reescrita_de_duracao_aprovada_narra_e_rejeita_sem_imagem(monkeypatch, t
 def test_nota_7_96_exibida_como_8_passa_e_7_94_nao():
     """O log em 1 casa e o corte. 7.96 vira 8.0; 7.94 vira 7.9."""
     nota, motivo = mapear_nota_0_a_10(_resposta(7.16))
-    assert nota == 7.96
+    assert nota == pytest.approx(7.96, abs=0.01)
     assert nota_julgada(nota) == 8.0
     assert f"{nota:.1f}" == "8.0"
     assert passa_corte(nota)
     assert "very good" in motivo
     abaixo, _ = mapear_nota_0_a_10(_resposta(7.15))
-    assert abaixo == 7.94
+    assert abaixo == pytest.approx(7.94, abs=0.01)
     assert nota_julgada(abaixo) == 7.9
     assert not passa_corte(abaixo)
     assert nota_julgada(mapear_nota_0_a_10(_resposta(7.56))[0]) == 8.4
     assert passa_corte(mapear_nota_0_a_10(_resposta(7.2))[0])
+
+
+def test_sem_duplo_arredondamento_qualidade_e_gancho_iguais(monkeypatch):
+    """Score 7.151 (real 7.9456) reprova igual em qualidade e gancho; 7.16 (7.96) passa."""
+    from dramamuse import temas
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture")
+    roteiro = {"cenas": [{"fala": "A shadow moved behind the door."}]}
+
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a: {
+        "qualidade": {"type": "score", "score": 7.151},
+        "gancho": {"type": "score", "score": 9},
+    })
+    nota_q, _ = temas.julgar_roteiro(roteiro)
+    assert nota_julgada(nota_q) == 7.9
+    assert not passa_corte(nota_q)
+
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a: {
+        "qualidade": {"type": "score", "score": 9},
+        "gancho": {"type": "score", "score": 7.151},
+    })
+    nota_g, _ = temas.julgar_roteiro(roteiro)
+    assert nota_julgada(nota_g) == 7.9
+    assert not passa_corte(nota_g)
+    assert nota_q == nota_g
+
+    monkeypatch.setattr(temas, "consultar_jev", lambda *a: {
+        "qualidade": {"type": "score", "score": 7.16},
+        "gancho": {"type": "score", "score": 7.16},
+    })
+    nota_ok, _ = temas.julgar_roteiro(roteiro)
+    assert nota_julgada(nota_ok) == 8.0
+    assert passa_corte(nota_ok)
 
 
 def test_8_4_que_cabe_nao_e_substituido(monkeypatch, tmp_path, tentativa):
