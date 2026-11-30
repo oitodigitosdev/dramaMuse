@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import time
 
 import requests
 
@@ -40,9 +41,24 @@ def jev_offline(dry_run: bool = False) -> bool:
     return bool(dry_run)
 
 
+_dormir = time.sleep
+_BACKOFF_JEV_S = (1.0, 2.0)
+
+
+def _jev_transitorio(erro: requests.RequestException) -> bool:
+    """So timeout, conexao/chunked, 429 e 5xx justificam nova tentativa."""
+    if isinstance(erro, (requests.Timeout, requests.ConnectionError,
+                         requests.exceptions.ChunkedEncodingError)):
+        return True
+    if isinstance(erro, requests.HTTPError):
+        status = getattr(erro.response, "status_code", None)
+        return status == 429 or (isinstance(status, int) and 500 <= status < 600)
+    return False
+
+
 def consultar_jev(estado, perguntas: dict) -> dict:
     """Uma chamada ao Jev (state + questions tipadas) -> answers com probabilidades."""
-    from .utils import executar_http, verificar_http
+    from .utils import executar_http, redigir, verificar_http
     chave = os.environ["TYPESAFE_API_KEY"]
     corpo = {
         "state": estado,
@@ -59,11 +75,17 @@ def consultar_jev(estado, perguntas: dict) -> dict:
                               json=corpo, timeout=30, _servico="jev")
             verificar_http(r)
             return r.json().get("answers", {})
-        except requests.RequestException as e:  # 5xx/timeout: transitório
+        except ValueError as e:
+            raise ValueError(redigir(str(e))) from None
+        except requests.RequestException as e:
+            if not _jev_transitorio(e):
+                raise RuntimeError(f"Jev falhou: {redigir(str(e))}") from None
             ultimo_erro = e
-            print(f"Jev: tentativa {tentativa + 1} falhou "
-                  f"({type(e).__name__}), repetindo...", flush=True)
-    raise RuntimeError(f"Jev falhou 3x: {ultimo_erro}")
+            if tentativa < 2:
+                print(f"Jev: tentativa {tentativa + 1} falhou "
+                      f"({type(e).__name__}), repetindo...", flush=True)
+                _dormir(_BACKOFF_JEV_S[tentativa])
+    raise RuntimeError(f"Jev falhou 3x: {redigir(str(ultimo_erro))}") from None
 
 
 CRITERIOS_QUALIDADE_ROTEIRO = [
@@ -419,7 +441,7 @@ def _projetar_nota(numero: float, topo: float | None, tipo: str) -> float:
         nota = numero / 10.0
     else:
         nota = 10.0
-    return round(min(max(nota, 0.0), 10.0), 2)
+    return min(max(nota, 0.0), 10.0)
 
 
 def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
@@ -505,10 +527,21 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
             valor_gancho = _como_float(gancho.get("score"))
             if valor_gancho is None or not math.isfinite(valor_gancho) or not 0 <= valor_gancho <= 9:
                 raise ValueError("gancho fora da escala")
-            nota_gancho = valor_gancho / 9 * 10
+            nota_gancho = _projetar_nota(valor_gancho, topo_gancho, tipo_gancho)
             if not passa_corte(nota_gancho):
+                qualidade_reprovou = not passa_corte(nota)
                 nota = min(nota, nota_gancho)
-                motivo = f"gancho reprovado: nota {nota_gancho:.1f}/10"
+                detalhe_gancho = _motivo_curto(gancho, valor_gancho, 9)
+                motivo_gancho = (
+                    f"hook {nota_julgada(nota_gancho):.1f}/10 ({detalhe_gancho})"
+                    if detalhe_gancho
+                    else f"hook {nota_julgada(nota_gancho):.1f}/10"
+                )
+                motivo = (
+                    f"{motivo}; {motivo_gancho}"
+                    if qualidade_reprovou and motivo
+                    else motivo_gancho
+                )
         extras = []
         for campo in ("publish_ready", "needs_rewrite"):
             if campo not in respostas:
