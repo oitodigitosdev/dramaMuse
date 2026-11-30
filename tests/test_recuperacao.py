@@ -2332,3 +2332,28 @@ def test_falha_na_adocao_do_orfao_em_rodar_tema_limpa_staging_e_fecha_trava(
     assert manifesto["custo_runware"]["real_usd"] == pytest.approx(0.012)
     assert manifesto["custo_runware"]["teto_usd"] == pytest.approx(0.5)
     assert [p for p in out.glob(".ep01.staging-*") if p.is_dir()] == []
+
+
+@pytest.mark.parametrize("etapa", recuperacao.ETAPAS)
+def test_orcamento_esgotado_propaga_sem_retentar_nem_esgotar_etapa(tmp_path, monkeypatch, etapa):
+    from dramamuse.custo import OrcamentoEsgotado
+
+    dormidas: list[float] = []
+    chamadas = 0
+    monkeypatch.setattr(recuperacao, "_dormir", dormidas.append)
+
+    def produzir():
+        nonlocal chamadas
+        chamadas += 1
+        raise OrcamentoEsgotado("Orcamento esgotado: 10 requests reservados")
+
+    pasta = str(tmp_path / f"ep-{etapa}")
+    os.makedirs(pasta)
+    with pytest.raises(OrcamentoEsgotado):
+        recuperacao.executar(pasta, etapa, produzir)
+
+    assert chamadas == 1
+    assert dormidas == []
+    estado = recuperacao.carregar(pasta)
+    assert estado["esgotada"] is None
+    assert estado["tentativas"][etapa] == 0

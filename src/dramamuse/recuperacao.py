@@ -17,6 +17,8 @@ import shutil
 import tempfile
 import time
 
+from .custo import OrcamentoEsgotado
+
 SCHEMA = 1
 POLICY = "recuperacao-por-etapa-v2"
 ARQUIVO = "recuperacao.json"
@@ -466,7 +468,7 @@ def executar(pasta: str, etapa: str, produzir):
             return estado.get("saidas", {}).get(etapa)
         try:
             saida = produzir()
-        except (Esgotada, Permanente):
+        except (Esgotada, Permanente, OrcamentoEsgotado):
             raise
         except Exception as erro:
             estado = registrar_falha(pasta, etapa, erro)
