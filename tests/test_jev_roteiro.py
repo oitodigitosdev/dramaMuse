@@ -1211,3 +1211,106 @@ def test_campo_vazio_conta_no_teto_de_correcoes_e_regra_local_levanta_permanente
     assert len(chamadas_llm) == 3
     assert "LLM tentativa 3 recusada" not in saida
     assert saida.count("pedindo reescrita...") == 2
+
+
+class _RespJev:
+    def __init__(self, status_code: int, payload=None, json_erro: Exception | None = None):
+        self.status_code = status_code
+        self._payload = payload
+        self._json_erro = json_erro
+
+    def raise_for_status(self):
+        import requests
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Error", response=self)
+
+    def json(self):
+        if self._json_erro is not None:
+            raise self._json_erro
+        return self._payload
+
+
+def test_consultar_jev_401_falha_na_primeira_sem_retentar(monkeypatch, capsys):
+    import requests
+    from dramamuse import temas
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "segredo-jev-401-teste")
+    chamadas = []
+    pausas = []
+    monkeypatch.setattr(temas, "_dormir", pausas.append)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: chamadas.append(a) or _RespJev(401))
+
+    with pytest.raises(RuntimeError, match="Jev falhou"):
+        temas.consultar_jev({"hook": "x"}, {"qualidade": {}})
+
+    assert len(chamadas) == 1
+    assert pausas == []
+    assert "repetindo..." not in capsys.readouterr().out
+
+
+def test_consultar_jev_503_503_ok_aprova_com_3_chamadas(monkeypatch, capsys):
+    import requests
+    from dramamuse import temas
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "segredo-jev-503-teste")
+    respostas = iter([
+        _RespJev(503),
+        _RespJev(503),
+        _RespJev(200, {"answers": _resposta(8)}),
+    ])
+    chamadas = []
+    pausas = []
+    monkeypatch.setattr(temas, "_dormir", pausas.append)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: chamadas.append(a) or next(respostas))
+
+    resp = temas.consultar_jev({"hook": "x"}, {"qualidade": {}})
+    assert resp == _resposta(8)
+    assert len(chamadas) == 3
+    assert len(pausas) == 2
+    assert capsys.readouterr().out.count("repetindo...") == 2
+
+
+def test_consultar_jev_tres_503_nao_imprime_repetindo_na_ultima(monkeypatch, capsys):
+    import requests
+    from dramamuse import temas
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "segredo-jev-503x3-teste")
+    chamadas = []
+    pausas = []
+    monkeypatch.setattr(temas, "_dormir", pausas.append)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: chamadas.append(a) or _RespJev(503))
+
+    with pytest.raises(RuntimeError, match="Jev falhou 3x"):
+        temas.consultar_jev({"hook": "x"}, {"qualidade": {}})
+
+    assert len(chamadas) == 3
+    assert len(pausas) == 2
+    saida = capsys.readouterr().out
+    assert saida.count("repetindo...") == 2
+    assert "tentativa 3" not in saida
+
+
+def test_consultar_jev_json_invalido_falha_na_primeira_e_redige_segredo(monkeypatch, capsys):
+    import requests
+    from dramamuse import temas
+
+    segredo = "ts_super_secret_token_987654321"
+    monkeypatch.setenv("TYPESAFE_API_KEY", segredo)
+    chamadas = []
+    pausas = []
+    monkeypatch.setattr(temas, "_dormir", pausas.append)
+    erro_json = requests.exceptions.JSONDecodeError(
+        f"Invalid JSON echoing {segredo}", f"{segredo}", 0)
+    monkeypatch.setattr(
+        requests, "post",
+        lambda *a, **k: chamadas.append(a) or _RespJev(200, json_erro=erro_json),
+    )
+
+    with pytest.raises(RuntimeError) as exc:
+        temas.consultar_jev({"hook": "x"}, {"qualidade": {}})
+
+    assert len(chamadas) == 1
+    assert pausas == []
+    assert segredo not in str(exc.value)
+    assert "***" in str(exc.value)
+    assert segredo not in capsys.readouterr().out

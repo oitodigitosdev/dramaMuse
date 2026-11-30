@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import time
 
 import requests
 
@@ -40,9 +41,24 @@ def jev_offline(dry_run: bool = False) -> bool:
     return bool(dry_run)
 
 
+_dormir = time.sleep
+_BACKOFF_JEV_S = (1.0, 2.0)
+
+
+def _jev_transitorio(erro: requests.RequestException) -> bool:
+    """So timeout, conexao/chunked, 429 e 5xx justificam nova tentativa."""
+    if isinstance(erro, (requests.Timeout, requests.ConnectionError,
+                         requests.exceptions.ChunkedEncodingError)):
+        return True
+    if isinstance(erro, requests.HTTPError):
+        status = getattr(erro.response, "status_code", None)
+        return status == 429 or (isinstance(status, int) and 500 <= status < 600)
+    return False
+
+
 def consultar_jev(estado, perguntas: dict) -> dict:
     """Uma chamada ao Jev (state + questions tipadas) -> answers com probabilidades."""
-    from .utils import executar_http, verificar_http
+    from .utils import executar_http, redigir, verificar_http
     chave = os.environ["TYPESAFE_API_KEY"]
     corpo = {
         "state": estado,
@@ -59,11 +75,15 @@ def consultar_jev(estado, perguntas: dict) -> dict:
                               json=corpo, timeout=30, _servico="jev")
             verificar_http(r)
             return r.json().get("answers", {})
-        except requests.RequestException as e:  # 5xx/timeout: transitório
+        except (requests.RequestException, ValueError) as e:
+            if not (isinstance(e, requests.RequestException) and _jev_transitorio(e)):
+                raise RuntimeError(f"Jev falhou: {redigir(str(e))}") from None
             ultimo_erro = e
-            print(f"Jev: tentativa {tentativa + 1} falhou "
-                  f"({type(e).__name__}), repetindo...", flush=True)
-    raise RuntimeError(f"Jev falhou 3x: {ultimo_erro}")
+            if tentativa < 2:
+                print(f"Jev: tentativa {tentativa + 1} falhou "
+                      f"({type(e).__name__}), repetindo...", flush=True)
+                _dormir(_BACKOFF_JEV_S[tentativa])
+    raise RuntimeError(f"Jev falhou 3x: {redigir(str(ultimo_erro))}") from None
 
 
 CRITERIOS_QUALIDADE_ROTEIRO = [
