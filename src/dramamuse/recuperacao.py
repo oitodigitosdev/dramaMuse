@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from .custo import OrcamentoEsgotado
+from .utils import redigir
 
 SCHEMA = 1
 POLICY = "recuperacao-por-etapa-v2"
@@ -227,7 +228,7 @@ def esquecer_falas(pasta: str) -> None:
 def mensagem_esgotada(pasta: str, estado: dict) -> str:
     etapa = estado["esgotada"]
     tentativas = estado["tentativas"].get(etapa, 0)
-    ultimo = estado.get("ultimo_erro") or "sem erro registrado"
+    ultimo = redigir(str(estado.get("ultimo_erro") or "sem erro registrado"))
     return (
         f"recuperacao esgotada na etapa {etapa} apos {tentativas} tentativas; "
         f"ultimo erro: {ultimo}. precisa de uma pessoa: o job nao tenta de novo "
@@ -239,7 +240,7 @@ def mensagem_esgotada(pasta: str, estado: dict) -> str:
 def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
     estado = carregar(pasta)
     estado["tentativas"][etapa] = int(estado["tentativas"].get(etapa, 0)) + 1
-    estado["ultimo_erro"] = f"{etapa}: {erro}"
+    estado["ultimo_erro"] = redigir(f"{etapa}: {erro}")
     if etapa in estado["concluidas"]:
         estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]
     invalidar_dependentes(pasta, etapa, estado)
@@ -450,7 +451,7 @@ def registrar_fala(pasta: str, nome: str, insumo: str,
 
 
 def _erro_curto(erro: BaseException) -> str:
-    texto = " ".join(str(erro).split())
+    texto = " ".join(redigir(str(erro)).split())
     return texto if len(texto) <= 160 else texto[:157] + "..."
 
 

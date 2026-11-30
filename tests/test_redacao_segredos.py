@@ -389,3 +389,35 @@ def test_iterar_http_preserva_sucesso_e_erro_inesperado():
     with pytest.raises(ValueError) as erro:
         next(fluxo)
     assert erro.value is falha
+
+
+def test_recuperacao_redige_segredo_no_sidecar_stdout_e_mensagem_esgotada(
+        monkeypatch, tmp_path, capsys):
+    from dramamuse import recuperacao
+
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(recuperacao, "_dormir", lambda s: None)
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+
+    def falhar():
+        raise RuntimeError(f"falha com key={SEGREDO} e Bearer {SEGREDO}")
+
+    with pytest.raises(recuperacao.Esgotada) as exc:
+        recuperacao.executar(str(pasta), "tts", falhar)
+
+    saida = capsys.readouterr().out
+    sidecar = (pasta / "recuperacao.json").read_text(encoding="utf-8")
+    assert SEGREDO not in saida
+    assert SEGREDO not in sidecar
+    assert SEGREDO not in str(exc.value)
+    assert "***" in saida
+    assert "***" in sidecar
+    assert "***" in str(exc.value)
+
+    # Mesmo que um sidecar antigo tenha segredo em ultimo_erro, mensagem_esgotada redige.
+    estado_antigo = recuperacao.carregar(str(pasta))
+    estado_antigo["ultimo_erro"] = f"tts: vazou {SEGREDO}"
+    msg = recuperacao.mensagem_esgotada(str(pasta), estado_antigo)
+    assert SEGREDO not in msg
+    assert "***" in msg
