@@ -194,6 +194,33 @@ def tree_digest(path: Path) -> str:
     return h.hexdigest()
 
 
+def strip_inherited_pythonpath() -> None:
+    """Drop inherited PYTHONPATH from env and from sys.path in this process.
+
+    os.environ.pop alone only protects a re-exec'd child; when control-dramamuse
+    already runs under .venv/bin/python (or without a .venv), Python already
+    inserted PYTHONPATH directories into sys.path at startup.
+    """
+    raw = os.environ.pop("PYTHONPATH", None)
+    if not raw:
+        return
+    poisoned: set[str] = set()
+    for entry in raw.split(os.pathsep):
+        if not entry:
+            continue
+        poisoned.add(entry)
+        poisoned.add(os.path.abspath(entry))
+        poisoned.add(os.path.realpath(entry))
+    cleaned: list[str] = []
+    for item in sys.path:
+        if item in poisoned:
+            continue
+        if item and (os.path.abspath(item) in poisoned or os.path.realpath(item) in poisoned):
+            continue
+        cleaned.append(item)
+    sys.path[:] = cleaned
+
+
 def ensure_src_path() -> None:
     src = str(ROOT / "src")
     if src not in sys.path:
@@ -725,6 +752,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
+        # Um PYTHONPATH herdado pode por outro PIL/dramamuse na frente do venv
+        # e fazer o doctor/launch falharem por um pacote que nao e deste checkout.
+        strip_inherited_pythonpath()
         # Containment before following interpreter links or installing.
         refuse_venv_outside_checkout()
         refuse_prod(ROOT / ".venv" / "bin" / "python")
