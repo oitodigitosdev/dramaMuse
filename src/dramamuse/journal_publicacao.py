@@ -6,10 +6,40 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime, timezone
+from typing import Literal, cast, get_args
 
 from . import artifacts
 
-STATES = {'preparado', 'tentando', 'confirmado', 'incerto'}
+Resumo = Literal["preparado", "incerto", "retirado", "parcial", "rascunho", "agendado", "no_ar", "aceito"]
+RESUMOS: frozenset[str] = frozenset(get_args(Resumo))
+
+TRANSICOES: dict[tuple[str, str], str] = {
+    ('preparado', 'prepare'): 'preparado',
+    # Recibo aprovado novo (re-verificacao/deploy) sobre intencao congelada sem
+    # envio: nada saiu, entao o destino continua preparado e a intencao anterior
+    # fica no historico da operacao (Journal.rebind).
+    ('preparado', 'rebind'): 'preparado',
+    ('preparado', 'create'): 'tentando',
+    ('confirmado', 'edit'): 'tentando',
+    ('incerto', 'edit'): 'tentando',
+    ('confirmado', 'delete'): 'tentando',
+    ('incerto', 'delete'): 'tentando',
+    ('tentando', 'refused'): 'preparado',
+    ('tentando', 'delete_refused'): 'confirmado',
+    ('tentando', 'delete_refused_incerto'): 'incerto',
+    ('tentando', 'uncertain'): 'incerto',
+    ('confirmado', 'uncertain'): 'incerto',
+    ('incerto', 'uncertain'): 'incerto',
+    ('tentando', 'confirmed'): 'confirmado',
+    ('incerto', 'confirmed'): 'confirmado',
+    ('confirmado', 'confirmed'): 'confirmado',
+    ('confirmado', 'retired'): 'retirado',
+    ('tentando', 'retired'): 'retirado',
+    ('incerto', 'retired'): 'retirado',
+    ('tentando', 'reload'): 'incerto',
+}
+
+STATES = {estado for (estado, _) in TRANSICOES} | set(TRANSICOES.values())
 
 
 def now():
@@ -60,14 +90,39 @@ def _validate(data):
         raise RuntimeError('journal de publicacao invalido; nenhuma mutacao autorizada') from None
 
 
-def _summary(op):
+def _summary(op) -> Resumo:
     states = [d['estado'] for d in op['destinos'].values()]
-    if any(s['tipo'] in {'incerto', 'tentando'} for s in states):
+    tipos = {s['tipo'] for s in states}
+    if any(t in {'incerto', 'tentando'} for t in tipos):
         return 'incerto'
-    if any(s['tipo'] != 'confirmado' for s in states):
-        return 'parcial' if any(s['tipo'] == 'confirmado' for s in states) else 'preparado'
+    if tipos == {'retirado'}:
+        return 'retirado'
+    if tipos == {'preparado'}:
+        return 'preparado'
+    if tipos != {'confirmado'}:
+        return 'parcial'
     editorial = {s['post'].get('estado_editorial', 'aceito') for s in states}
-    return next(iter(editorial)) if len(editorial) == 1 else 'parcial'
+    return cast(Resumo, editorial.pop()) if len(editorial) == 1 else 'parcial'
+
+
+def edit_tem_origem_confirmada(tentativas: list, post_id: str, wire_sha256: str) -> bool:
+    """Confere cadeia continua de tentativas `edit` identicas ate um `confirmado` do mesmo post_id."""
+    if not isinstance(tentativas, list) or not tentativas:
+        return False
+    for tent in reversed(tentativas):
+        if not isinstance(tent, dict) or tent.get('acao') != 'edit':
+            return False
+        if tent.get('post_id') != post_id or tent.get('wire_sha256') != wire_sha256:
+            return False
+        anterior = tent.get('anterior')
+        if not isinstance(anterior, dict):
+            return False
+        if anterior.get('tipo') == 'confirmado':
+            post = anterior.get('post')
+            return isinstance(post, dict) and post.get('id') == post_id
+        if anterior.get('tipo') != 'incerto' or anterior.get('post_id') != post_id:
+            return False
+    return False
 
 
 @dataclass(frozen=True)
@@ -103,10 +158,18 @@ class Journal:
             self.legacy_marker = None
         if self.data and not self.legacy:
             changed = False
-            for dest in self.operation['destinos'].values():
+            for service, dest in self.operation['destinos'].items():
                 if dest['estado']['tipo'] == 'tentando':
-                    dest['estado'] = {'tipo': 'incerto', 'motivo': 'processo interrompido durante mutacao',
-                                      'post_id': dest['estado'].get('post_id')}
+                    self._transitar(
+                        service,
+                        'reload',
+                        {
+                            'tipo': 'incerto',
+                            'motivo': 'processo interrompido durante mutacao',
+                            'post_id': dest['estado'].get('post_id'),
+                        },
+                        salvar=False,
+                    )
                     changed = True
             if changed:
                 self.save()
@@ -156,8 +219,7 @@ class Journal:
                             'saveToDraft': False, 'schedulingType': 'automatic'}
                 if (wire != expected or attempt['post_id'] != post_id or schedule['post_id'] != post_id or
                         schedule['wire_sha256'] != artifacts.digest(wire) or
-                        attempt['anterior']['tipo'] != 'confirmado' or
-                        attempt['anterior']['post']['id'] != post_id):
+                        not edit_tem_origem_confirmada(dest['tentativas'], post_id, schedule['wire_sha256'])):
                     raise ValueError()
             else:
                 raise ValueError()
@@ -196,13 +258,86 @@ class Journal:
             self.marker.unlink()
         raise RuntimeError('publicacao legada incerto: IDs e SHA preservados; reconciliacao causal necessaria')
 
+    def _transitar(self, service: str, evento: str, novo_estado_dict: dict,
+                   *, preparar=None, salvar: bool = True) -> None:
+        if not self.data or self.legacy:
+            raise RuntimeError(
+                'journal sem operacao v2 para transitar; ver journal_publicacao.TRANSICOES'
+            )
+        destinos = self.operation['destinos']
+        if service not in destinos:
+            raise RuntimeError(
+                f'destino {service} ausente do journal; ver journal_publicacao.TRANSICOES'
+            )
+        dest = destinos[service]
+        atual = dest['estado']['tipo']
+        alvo = novo_estado_dict.get('tipo')
+        esperado = TRANSICOES.get((atual, evento))
+        if esperado is None or esperado != alvo:
+            raise RuntimeError(
+                f'transicao proibida {atual} --{evento}--> {alvo} em {service}; '
+                'ver journal_publicacao.TRANSICOES'
+            )
+        if preparar is not None:
+            preparar(dest)
+        dest['estado'] = novo_estado_dict
+        if salvar:
+            self.save()
+
     def prepare(self, intention):
+        if self.legacy or self.legacy_marker is not None:
+            raise RuntimeError(
+                'journal legado exige migracao antes de prepare; ver journal_publicacao.TRANSICOES'
+            )
+        if self.data is not None:
+            for service in list(self.operation['destinos']):
+                self._transitar(service, 'prepare', {'tipo': 'preparado'}, salvar=False)
         self.data = {'schema_version': 2, 'revisao': 0, 'short_sha256': intention['short_sha256'],
                      'bundle_id': intention['bundle_id'], 'posts': {},
                      'operacoes': [{'id': uuid.uuid4().hex, 'intencao': intention,
                          'intencao_sha256': artifacts.digest(intention),
                          'destinos': {s: {'canal': channel, 'estado': {'tipo': 'preparado'}, 'tentativas': []}
                                       for s, channel in intention['destinations'].items()}}]}
+        self.save()
+
+    def rebind(self, intention, motivo: str) -> None:
+        """Troca o recibo de um journal `preparado` (nada enviado) sem perder o historico.
+
+        So destino `preparado` re-vincula (`('preparado', 'rebind')` em
+        TRANSICOES); a intencao anterior fica em `intencoes_anteriores` com o
+        motivo. A midia (`short_sha256`), o perfil, a organizacao, os destinos
+        e os canais da intencao congelada nao mudam: recibo novo com outro
+        video ou destino e outra publicacao.
+        """
+        if not self.data or self.legacy or self.legacy_marker is not None:
+            raise RuntimeError(
+                'journal legado/sem operacao exige migracao antes de rebind; '
+                'ver journal_publicacao.TRANSICOES'
+            )
+        op = self.operation
+        anterior = op['intencao']
+        if anterior.get('legacy') or anterior['short_sha256'] != intention['short_sha256']:
+            raise RuntimeError('re-vinculo exige o mesmo short.mp4 da intencao congelada')
+        if not anterior.get('perfil') or anterior.get('perfil') != intention.get('perfil'):
+            raise RuntimeError('re-vinculo exige o mesmo perfil da intencao congelada')
+        if not anterior.get('organization') or anterior.get('organization') != intention.get('organization'):
+            raise RuntimeError('re-vinculo exige a mesma organizacao da intencao congelada')
+        if set(op['destinos']) != set(intention['destinations']):
+            raise RuntimeError('re-vinculo exige os mesmos destinos da intencao congelada')
+        for service, dest in op['destinos'].items():
+            if dest['canal'] != intention['destinations'][service]:
+                raise RuntimeError('re-vinculo exige os mesmos canais da intencao congelada')
+        for service in list(op['destinos']):
+            self._transitar(service, 'rebind', {'tipo': 'preparado'}, salvar=False)
+        op.setdefault('intencoes_anteriores', []).append({
+            'intencao': anterior, 'intencao_sha256': op['intencao_sha256'],
+            'substituida_em': now(), 'motivo': motivo,
+            'receipt_sha256_novo': intention.get('receipt_sha256'),
+        })
+        op['intencao'] = intention
+        op['intencao_sha256'] = artifacts.digest(intention)
+        self.data['short_sha256'] = intention['short_sha256']
+        self.data['bundle_id'] = intention['bundle_id']
         self.save()
 
     def save(self):
@@ -220,33 +355,82 @@ class Journal:
         artifacts.atomic_json(self.path, self.data)
 
     def attempting(self, service, wire, action='create', post_id=None):
-        dest = self.operation['destinos'][service]
         attempt = {'id': uuid.uuid4().hex, 'iniciada_em': now(), 'acao': action,
                    'wire_sha256': artifacts.digest(wire), 'post_id': post_id}
-        dest.update(wire=wire, wire_sha256=attempt['wire_sha256'])
-        attempt['anterior'] = dest['estado']
-        dest['tentativas'].append(attempt)
-        dest['estado'] = {'tipo': 'tentando', 'tentativa_id': attempt['id'], 'post_id': post_id}
-        self.save()
+
+        def _aplicar(dest):
+            attempt['anterior'] = dest['estado']
+            dest.update(wire=wire, wire_sha256=attempt['wire_sha256'])
+            dest['tentativas'].append(attempt)
+
+        self._transitar(
+            service, action,
+            {'tipo': 'tentando', 'tentativa_id': attempt['id'], 'post_id': post_id},
+            preparar=_aplicar,
+        )
 
     def refused(self, service, reason):
         """O Buffer recusou a criacao: nenhum post existe; volta a preparado."""
-        dest = self.operation['destinos'][service]
-        if dest['tentativas']:
-            dest['tentativas'][-1]['recusa'] = reason
-        dest['estado'] = {'tipo': 'preparado'}
-        self.save()
+        destinos = self.operation['destinos'] if self.data and not self.legacy else {}
+        tentativas = (destinos.get(service) or {}).get('tentativas') or []
+        # Recusa de edit/delete nao prova ausencia de post; evento fora da tabela de proposito.
+        ultima_acao = tentativas[-1].get('acao') if tentativas else None
+        evento = 'refused' if not tentativas or ultima_acao == 'create' else f'refused_{ultima_acao}'
+
+        def _aplicar(dest):
+            if dest['tentativas']:
+                dest['tentativas'][-1]['recusa'] = reason
+
+        self._transitar(service, evento, {'tipo': 'preparado'}, preparar=_aplicar)
+
+    def delete_refused(self, service, reason):
+        """O Buffer recusou o deletePost sem apagar; restaura estado anterior."""
+        destinos = self.operation['destinos'] if self.data and not self.legacy else {}
+        dest = destinos.get(service) or {}
+        tentativas = dest.get('tentativas') or []
+        ultima = tentativas[-1] if tentativas else None
+        anterior = (
+            ultima.get('anterior')
+            if isinstance(ultima, dict) and isinstance(ultima.get('anterior'), dict)
+            else dest.get('estado', {'tipo': None})
+        )
+        if not isinstance(ultima, dict) or ultima.get('acao') != 'delete':
+            evento = 'delete_refused_nao_delete'
+        elif anterior.get('tipo') == 'incerto':
+            evento = 'delete_refused_incerto'
+        else:
+            evento = 'delete_refused'
+
+        def _aplicar(d):
+            if d['tentativas']:
+                d['tentativas'][-1]['recusa'] = reason
+
+        self._transitar(service, evento, anterior, preparar=_aplicar)
 
     def uncertain(self, service, reason, post_id=None):
-        dest = self.operation['destinos'][service]
-        dest['estado'] = {'tipo': 'incerto', 'motivo': reason,
-                          'post_id': post_id or (dest['estado'].get('post') or {}).get('id') or dest['estado'].get('post_id')}
-        self.save()
+        conhecido = post_id
+        if self.data and not self.legacy and service in self.operation['destinos']:
+            estado = self.operation['destinos'][service]['estado']
+            conhecido = post_id or (estado.get('post') or {}).get('id') or estado.get('post_id')
+        self._transitar(
+            service, 'uncertain',
+            {'tipo': 'incerto', 'motivo': reason, 'post_id': conhecido},
+        )
 
     def confirmed(self, service, post):
-        self.operation['destinos'][service]['estado'] = {'tipo': 'confirmado', 'post': post}
-        self.save()
+        self._transitar(service, 'confirmed', {'tipo': 'confirmado', 'post': post})
+
+    def retired(self, service, post_id, reason):
+        """O post saiu do Buffer (deletePost confirmado); o destino nao conta mais."""
+        self._transitar(
+            service, 'retired',
+            {'tipo': 'retirado', 'post_id': post_id, 'retirado_em': now(), 'motivo': reason},
+        )
 
     def pending(self):
-        return self.legacy or self.legacy_marker is not None or bool(self.data and any(
-            d['estado']['tipo'] != 'confirmado' for d in self.operation['destinos'].values()))
+        if self.legacy or self.legacy_marker is not None:
+            return True
+        if not self.data:
+            return False
+        tipos = {d['estado']['tipo'] for d in self.operation['destinos'].values()}
+        return tipos not in ({'confirmado'}, {'retirado'})

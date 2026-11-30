@@ -253,6 +253,26 @@ def test_exigir_jev_para_reaproveitar_recusa_modelado_abaixo_do_corte(tmp_path):
     assert recusa.value.referencia_id == REFERENCIA["id"]
 
 
+def test_exigir_jev_para_reaproveitar_sem_cache_recusa_modelado_antes_da_midia(
+        tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    monkeypatch.setattr(temas, "julgar_roteiro",
+                        lambda *a, **k: (6.5, "gancho fraco"))
+    monkeypatch.setattr(tts, "sintetizar_cenas",
+                        lambda *a, **k: pytest.fail("TTS depois da recusa"))
+    roteiro = _modelado([_cena(FALA_VIRAL, [0.0, 0.5])])
+    pasta = tmp_path / "out" / "modelado-reaproveitar"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+
+    with pytest.raises(pipeline.ReferenciaRecusada, match="6.5/10") as recusa:
+        pipeline.rodar_tema("modelado reaproveitar", str(tmp_path / "out"),
+                            dry_run=True, reaproveitar=True)
+    assert recusa.value.referencia_id == REFERENCIA["id"]
+    assert recusa.value.motivo == "gancho fraco"
+
+
 def test_retomada_modelado_abaixo_do_corte_recusa_antes_da_midia(
         tmp_path, monkeypatch):
     from dramamuse import recuperacao, tts
@@ -382,7 +402,7 @@ def _roteiro_longo():
               [0.0, 0.3, 0.65], personagens="a 9-year-old boy"),
     ]
     return _modelado(cenas, metadados={
-        "titulo_post": "The Ticking Door | The Night Road Tapes",
+        "titulo_post": "The Ticking Door | Legends in Ink",
         "descricao": "A door that ticks.",
         "hashtags": ["#horror"], "comentario_fixado": "Would you open it?"})
 

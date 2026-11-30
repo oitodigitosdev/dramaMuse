@@ -46,7 +46,7 @@ serviços. Retirar chamadas não comprova uma redução percentual na duração 
 
 ## Verificação sem OCR
 
-Por decisão explícita do Jarvis, o fluxo não executa leitura OCR de legendas,
+Por decisão explícita do Marcos, o fluxo não executa leitura OCR de legendas,
 títulos ou imagens. A verificação confere os arquivos ASS/SRT, tempos, regras de
 título no ASS, áudio, resolução, movimento e integridade dos artefatos. Texto e
 legibilidade nos pixels do MP4 são registrados como `NOT_MEASURED`, sem

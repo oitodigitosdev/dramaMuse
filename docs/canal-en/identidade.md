@@ -1,8 +1,8 @@
-> **Substituido:** o canal se chama **The Night Road Tapes** (`capa.SERIE_PADRAO`). "The Brazilian Night" e historico; nao use.
+> **Substituido:** o canal se chama **Legends in Ink** (`capa.SERIE_PADRAO`). "The Brazilian Night" e "The Night Road Tapes" sao historicos; nao use.
 
 # Identidade EN do canal
 
-**Aprovado pelo Jarvis em 25/09/2026: nome "The Brazilian Night" (@thebraziliannight).**
+**Aprovado pelo Marcos em 25/09/2026: nome "The Brazilian Night" (@thebraziliannight).**
 
 25/09/2026. Vale para as mesmas contas atuais (YouTube, Instagram, TikTok), convertidas para inglês (spec v2.3 §3.7).
 

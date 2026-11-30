@@ -11,7 +11,7 @@ metadata:
 # Verificar um episódio
 
 ## When to Use
-Depois de gerar ou reaproveitar um episódio, antes de qualquer publicação, e quando o Jarvis perguntar "esse episódio está bom?".
+Depois de gerar ou reaproveitar um episódio, antes de qualquer publicação, e quando o Marcos perguntar "esse episódio está bom?".
 
 ## Procedure
 1. Ache a pasta do episódio (`out/<slug>/` com `short.mp4`, `roteiro.json`, `manifesto.json`). Em produção, hoje: `/projetos/dramaMuse/out/`; depois da migração: `/projetos/dramaMuse-dados/out/`. Em produção **só leia**; para rodar o verificar, copie a pasta para o seu clone ou para `/tmp`.

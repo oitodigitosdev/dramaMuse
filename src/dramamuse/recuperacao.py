@@ -7,17 +7,23 @@ publica. Este módulo não fala com Buffer, S3 ou APIs pagas.
 """
 from __future__ import annotations
 
+import copy
 import fcntl
 import glob
 import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 
 SCHEMA = 1
 POLICY = "recuperacao-por-etapa-v2"
 ARQUIVO = "recuperacao.json"
+# Falas pagas resgatadas de outros stagings/destino, indexadas pelo insumo da
+# cena (não pelo nome do arquivo): a retomada procura a versão que casa com o
+# insumo atual e só as descarta quando o TTS conclui.
+CANDIDATAS = "falas_candidatas"
 ETAPAS = ("tts", "imagens", "legendas", "render")
 TETO = {etapa: (6 if etapa == "imagens" else 2) for etapa in ETAPAS}
 ESPERA_S = {"tts": 30, "imagens": 60}
@@ -31,10 +37,14 @@ DEPENDENTES = {
 ARTEFATOS = {
     "tts": ("narracao.mp3", "fala-*.mp3", "fala-*.wav"),
     "imagens": ("cena-*.png", "imagem-*.png"),
-    "legendas": ("legendas.srt", "legendas.ass"),
+    "legendas": ("legendas.srt", "legendas.ass", "alinhamento.json"),
     "render": ("short.mp4",),
     "verificar": ("verificacao.json",),
 }
+# O TTS paga cena a cena e guarda recibo por `fala-NN`; a invalidação pelo
+# insumo do roteiro apaga só a concatenação derivada. Cada cena é reavaliada
+# pelo próprio recibo (`fala_reaproveitavel`) na hora de sintetizar.
+APAGAR_AO_INVALIDAR = {"tts": ("narracao.mp3",)}
 
 
 class Esgotada(RuntimeError):
@@ -86,7 +96,8 @@ def carregar(pasta: str) -> dict:
 
 def salvar(pasta: str, estado: dict) -> None:
     os.makedirs(pasta, exist_ok=True)
-    dest = caminho(pasta)
+    # `caminho(pasta)` esconderia o nome do artefato do lint de dono unico.
+    dest = os.path.join(pasta, ARQUIVO)
     tmp = dest + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(estado, f, ensure_ascii=False, indent=2, sort_keys=True)
@@ -117,15 +128,17 @@ def invalidar_dependentes(pasta: str, etapa: str, estado: dict) -> None:
         estado.get("saidas", {}).pop(dep, None)
 
 
+def impressao(valor) -> str:
+    """Fingerprint estável de um insumo (JSON canônico → sha256)."""
+    dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(dados.encode("utf-8")).hexdigest()
+
+
 def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     """Só invalida com checkpoint anterior; sem hash, semeia e preserva."""
-    def fingerprint(valor):
-        dados = json.dumps(valor, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(dados.encode("utf-8")).hexdigest()
-
     estado = carregar(pasta)
-    hash_roteiro = fingerprint(roteiro)
-    hashes = {etapa: fingerprint(valor) for etapa, valor in insumos.items()}
+    hash_roteiro = impressao(roteiro)
+    hashes = {etapa: impressao(valor) for etapa, valor in insumos.items()}
     antigos = estado.get("hash_insumos", {})
     anterior = estado.get("hash_roteiro")
     alteradas: set[str] = set()
@@ -134,7 +147,7 @@ def atualizar_insumos(pasta: str, roteiro, insumos: dict) -> None:
     alteradas.update(etapa for etapa, valor in hashes.items()
                      if antigos.get(etapa) is not None and antigos.get(etapa) != valor)
     for etapa in alteradas:
-        _apagar_padroes(pasta, ARTEFATOS[etapa])
+        _apagar_padroes(pasta, APAGAR_AO_INVALIDAR.get(etapa, ARTEFATOS[etapa]))
         estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]
         estado.get("saidas", {}).pop(etapa, None)
         invalidar_dependentes(pasta, etapa, estado)
@@ -163,9 +176,50 @@ def marcar_ok(pasta: str, etapa: str, saida=None) -> dict:
         estado.setdefault("saidas", {})[etapa] = saida
     if etapa == "tts":
         estado["hash_artefatos_tts"] = _hashes_audio(pasta)
+        # Recibo sem wav no disco não vale nada (o fallback edge, por exemplo,
+        # apaga os wav do Gemini): não deixa lixo no sidecar.
+        estado["falas_parciais"] = {
+            nome: recibo
+            for nome, recibo in (estado.get("falas_parciais") or {}).items()
+            if os.path.isfile(os.path.join(pasta, nome))
+        }
     estado["ultimo_erro"] = None
     salvar(pasta, estado)
+    if etapa == "tts":
+        # A poda dos candidatos vem depois do checkpoint: uma queda aqui deixa
+        # fala paga no disco (sem custo) em vez de apagá-la antes do recibo.
+        podar_candidatas(pasta)
     return estado
+
+
+def podar_candidatas(pasta: str) -> None:
+    """Descarta as falas candidatas depois que o TTS concluiu (pulado ou pago)."""
+    if not os.path.isfile(caminho(pasta)):
+        shutil.rmtree(os.path.join(pasta, CANDIDATAS), ignore_errors=True)
+        return
+    estado = carregar(pasta)
+    if "falas_candidatas" not in estado and not os.path.isdir(
+            os.path.join(pasta, CANDIDATAS)):
+        return
+    shutil.rmtree(os.path.join(pasta, CANDIDATAS), ignore_errors=True)
+    estado.pop("falas_candidatas", None)
+    salvar(pasta, estado)
+
+
+def esquecer_falas(pasta: str) -> None:
+    """Apaga os recibos de fala quando o áudio pago saiu da pasta (fallback edge).
+
+    Sem o wav, o recibo não vale nada; mantê-lo no sidecar só confunde a
+    retomada. As falas candidatas (por insumo) ficam: elas guardam o wav pago
+    até `marcar_ok('tts')` podá-las. Não cria sidecar onde ainda não há
+    checkpoint."""
+    if not os.path.isfile(caminho(pasta)):
+        return
+    estado = carregar(pasta)
+    if not estado.get("falas_parciais"):
+        return
+    estado["falas_parciais"] = {}
+    salvar(pasta, estado)
 
 
 def mensagem_esgotada(pasta: str, estado: dict) -> str:
@@ -218,11 +272,178 @@ def origem_imagem(pasta: str, nome: str) -> str | None:
     return recibo["origem"] if digest == recibo["sha256"] else None
 
 
-def registrar_imagem(pasta: str, nome: str, origem: str) -> None:
+def registrar_imagem(pasta: str, nome: str, origem: str,
+                     custo: dict | None = None) -> None:
     with open(os.path.join(pasta, nome), "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     estado = carregar(pasta)
     estado.setdefault("imagens_parciais", {})[nome] = {"origem": origem, "sha256": digest}
+    if custo is not None:
+        estado["custo_runware"] = copy.deepcopy(custo)
+    salvar(pasta, estado)
+
+
+def recibo_fala(pasta: str, nome: str) -> dict | None:
+    """Recibo da cena paga, só quando o wav no disco ainda é o que foi pago."""
+    recibo = carregar(pasta).get("falas_parciais", {}).get(nome)
+    if not isinstance(recibo, dict):
+        return None
+    path = os.path.join(pasta, nome)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    return recibo if digest == recibo.get("sha256") else None
+
+
+def fala_reaproveitavel(pasta: str, nome: str, insumo: str) -> dict | None:
+    """Recibo da cena quando o insumo atual (texto/voz/estilo/modelo/base) é o
+    mesmo que foi pago e o wav no disco bate com o sha256 gravado. Insumo
+    diferente, arquivo ausente ou alterado devolvem None e a cena é sintetizada
+    de novo.
+
+    Antes de desistir, procura a mesma cena na área de candidatas (falas pagas
+    resgatadas de outro staging ou do destino), indexada pelo insumo: a versão
+    certa é instalada como `fala-NN.wav` e o recibo é gravado na hora."""
+    recibo = recibo_fala(pasta, nome)
+    if recibo is not None and recibo.get("insumo") == insumo:
+        return recibo
+    return _instalar_candidata(pasta, nome, insumo)
+
+
+def _digest_arquivo(path: str) -> str | None:
+    try:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+def _instalar_candidata(pasta: str, nome: str, insumo: str) -> dict | None:
+    try:
+        info = (carregar(pasta).get("falas_candidatas") or {}).get(insumo)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    candidata = os.path.join(pasta, CANDIDATAS, f"{insumo}.wav")
+    if _digest_arquivo(candidata) != info.get("sha256"):
+        return None
+    try:
+        shutil.copy2(candidata, os.path.join(pasta, nome))
+    except OSError:
+        return None
+    registrar_fala(pasta, nome, insumo,
+                   pausas_cortadas_s=float(info.get("pausas_cortadas_s") or 0.0))
+    return recibo_fala(pasta, nome)
+
+
+def _copiar_candidata(origem: str, alvo: str) -> None:
+    """Copia para um temporário na pasta da candidata e troca com `os.replace`:
+    uma queda no meio da cópia não deixa meia fala no lugar da versão boa."""
+    fd, temporario = tempfile.mkstemp(dir=os.path.dirname(alvo),
+                                      prefix=".tmp-", suffix=".wav")
+    os.close(fd)
+    try:
+        shutil.copy2(origem, temporario)
+        os.replace(temporario, alvo)
+    except BaseException:
+        # Queda no meio da cópia (inclusive KeyboardInterrupt/SystemExit) não
+        # deixa o `.tmp-*.wav` no disco ao lado da candidata boa.
+        try:
+            os.remove(temporario)
+        except OSError:
+            pass
+        raise
+
+
+def guardar_candidatas(origem: str, destino: str, *, estrito: bool = False) -> bool:
+    """Guarda as falas pagas de `origem` na área de candidatas de `destino`.
+
+    O índice é o insumo da cena, não o nome do arquivo: dois órfãos com versões
+    diferentes da mesma cena não se bloqueiam, e a retomada instala só a versão
+    cujo insumo é o atual (`fala_reaproveitavel`). A fala é copiada (temporária
+    + `os.replace`) e o índice só é salvo depois: uma queda deixa o `fala-NN.wav`
+    com recibo ou a candidata indexada, nunca nenhum dos dois. Lê as falas do
+    órfão tanto de `falas_parciais` quanto de `falas_candidatas`, e o wav só
+    entra se o sha256 conferir.
+
+    Devolve True só quando todas as falas válidas da origem estão confirmadas no
+    destino com o mesmo sha256. `estrito=True` (fallback edge) propaga `OSError`
+    em vez de engolir, para a instalação abortar antes de apagar as falas pagas.
+    """
+    try:
+        estado_origem = carregar(origem)
+    except (OSError, ValueError, RuntimeError):
+        if estrito:
+            raise
+        return False
+    itens: dict[str, tuple[str, float, str]] = {}
+    candidatas = estado_origem.get("falas_candidatas")
+    if isinstance(candidatas, dict):
+        for insumo, info in candidatas.items():
+            if not isinstance(insumo, str) or not isinstance(info, dict):
+                continue
+            sha = info.get("sha256")
+            caminho_origem = os.path.join(origem, CANDIDATAS, f"{insumo}.wav")
+            if not isinstance(sha, str) or _digest_arquivo(caminho_origem) != sha:
+                continue
+            itens[insumo] = (sha,
+                             float(info.get("pausas_cortadas_s") or 0.0),
+                             caminho_origem)
+    falas = estado_origem.get("falas_parciais")
+    if isinstance(falas, dict):
+        for nome in sorted(falas):
+            recibo = recibo_fala(origem, nome)
+            if not isinstance(recibo, dict):
+                continue
+            insumo, sha = recibo.get("insumo"), recibo.get("sha256")
+            if not isinstance(insumo, str) or not isinstance(sha, str):
+                continue
+            itens[insumo] = (sha,
+                             float(recibo.get("pausas_cortadas_s") or 0.0),
+                             os.path.join(origem, nome))
+    if not itens:
+        return True
+    pasta_cand = os.path.join(destino, CANDIDATAS)
+    ok = True
+    for insumo in sorted(itens):
+        sha, pausas, caminho_origem = itens[insumo]
+        alvo = os.path.join(pasta_cand, f"{insumo}.wav")
+        try:
+            if _digest_arquivo(alvo) != sha:
+                os.makedirs(pasta_cand, exist_ok=True)
+                _copiar_candidata(caminho_origem, alvo)
+            if _digest_arquivo(alvo) != sha:
+                raise OSError(f"{alvo}: sha256 da fala paga nao confere")
+            estado = carregar(destino)
+            estado.setdefault("falas_candidatas", {})[insumo] = {
+                "sha256": sha,
+                "pausas_cortadas_s": round(pausas, 3),
+            }
+            salvar(destino, estado)
+        except OSError:
+            ok = False
+            if estrito:
+                raise
+    return ok
+
+
+def registrar_fala(pasta: str, nome: str, insumo: str,
+                   pausas_cortadas_s: float = 0.0) -> None:
+    """Grava o recibo da cena paga logo depois do wav final no disco.
+
+    `insumo` é a impressão do que entra na chamada paga (texto, voz, estilo,
+    modelo) e `sha256` é do wav que ficou; os cortes de silêncio acontecem
+    antes, então a mídia reaproveitada é exatamente a que se pagou."""
+    with open(os.path.join(pasta, nome), "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    estado = carregar(pasta)
+    estado.setdefault("falas_parciais", {})[nome] = {
+        "insumo": insumo,
+        "sha256": digest,
+        "pausas_cortadas_s": round(float(pausas_cortadas_s), 3),
+    }
     salvar(pasta, estado)
 
 
@@ -240,6 +461,8 @@ def executar(pasta: str, etapa: str, produzir):
         if estado.get("esgotada"):
             raise Esgotada(mensagem_esgotada(pasta, estado))
         if pode_pular(pasta, etapa):
+            if etapa == "tts":
+                podar_candidatas(pasta)
             return estado.get("saidas", {}).get(etapa)
         try:
             saida = produzir()
@@ -272,7 +495,7 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
-             "legendas.srt", "legendas.ass", "narracao.mp3", "temporada.json"]
+             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):
@@ -280,6 +503,9 @@ def retomar(origem: str, staging: str) -> dict | None:
     for padrao in ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png"):
         for src in glob.glob(os.path.join(origem, padrao)):
             shutil.copy2(src, os.path.join(staging, os.path.basename(src)))
+    for src in glob.glob(os.path.join(origem, CANDIDATAS, "*.wav")):
+        os.makedirs(os.path.join(staging, CANDIDATAS), exist_ok=True)
+        shutil.copy2(src, os.path.join(staging, CANDIDATAS, os.path.basename(src)))
     salvar(staging, estado)
     return estado
 
@@ -315,19 +541,33 @@ def _staging_vivo(pasta: str) -> bool:
         os.close(fd)
 
 
-def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
-    """Sem sidecar no destino, retoma o staging orfao mais avancado de um crash.
+def _progresso_checkpoint(pasta: str, estado: dict,
+                          recente: float) -> tuple[int, int, int, float]:
+    """Chave de progresso para checkpoints compatíveis:
+    (etapas, imagens parciais, falas pagas válidas, mtime).
 
-    Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
-    midia paga ficam no staging temporario. Adota o orfao com mais etapas
-    concluidas (empate: o mais recente), copia os mesmos artefatos de `retomar`
-    e so depois apaga os orfaos (com o relatorio de custo correspondente).
-    Staging travado por outro processo (geracao viva) nao e orfao. Sem
-    `recuperacao.json` no orfao nao ha retomada."""
-    atual = os.path.abspath(staging)
-    candidatos = []
+    O recibo de fala só conta com o wav no disco e o sha256 igual: um órfão que
+    pagou duas cenas vence o mais recente que não pagou nenhuma — a retomada não
+    paga de novo o que já está no disco.
+    """
+    concluidas = estado.get("concluidas")
+    qtd = len(concluidas) if isinstance(concluidas, list) else -1
+    parciais = estado.get("imagens_parciais")
+    n_parciais = len(parciais) if isinstance(parciais, dict) else 0
+    falas = estado.get("falas_parciais")
+    n_falas = sum(1 for nome in (falas if isinstance(falas, dict) else {})
+                  if recibo_fala(pasta, nome) is not None)
+    return (qtd, n_parciais, n_falas, recente)
+
+
+def _candidatos_orfaos(out_dir: str, slug: str,
+                       excluir: str | None = None) -> list[tuple[int, int, int, float, str]]:
+    """Stagings orfaos (nao travados por processo vivo) com sidecar valido, do mais avancado ao menos."""
+    atual = os.path.abspath(excluir) if excluir else None
+    candidatos: list[tuple[int, int, int, float, str]] = []
     for pasta in glob.glob(os.path.join(out_dir, f".{slug}.staging-*")):
-        if (not os.path.isdir(pasta) or os.path.abspath(pasta) == atual
+        if (not os.path.isdir(pasta)
+                or (atual is not None and os.path.abspath(pasta) == atual)
                 or _staging_vivo(pasta)):
             continue
         if not os.path.isfile(caminho(pasta)):
@@ -340,29 +580,255 @@ def adotar_orfao(out_dir: str, slug: str, staging: str) -> dict | None:
         concluidas = estado.get("concluidas")
         if not isinstance(concluidas, list):
             continue
-        candidatos.append((len(concluidas), recente, pasta))
-    if not candidatos:
+        qtd, n_parciais, n_falas, _ = _progresso_checkpoint(pasta, estado, recente)
+        candidatos.append((qtd, n_parciais, n_falas, recente, pasta))
+    candidatos.sort(key=lambda item: item[:4], reverse=True)
+    return candidatos
+
+
+def _insumos_compativeis(estado_a: dict, estado_b: dict) -> bool:
+    """True se dois checkpoints compartilham os mesmos insumos para comparar progresso.
+
+    `None` (sidecar legado/sem `atualizar_insumos`) não é coringa: só é compatível
+    com outro lado também sem hash, preservando transitividade no seletor."""
+    if estado_a.get("hash_roteiro") != estado_b.get("hash_roteiro"):
+        return False
+    ia = estado_a.get("hash_insumos")
+    ib = estado_b.get("hash_insumos")
+    if not isinstance(ia, dict):
+        ia = {}
+    if not isinstance(ib, dict):
+        ib = {}
+    for etapa in set(ia) | set(ib):
+        if ia.get(etapa) != ib.get(etapa):
+            return False
+    return True
+
+
+def _insumos_divergentes(estado_a: dict, estado_b: dict) -> bool:
+    """True só quando ambos os lados têm hash conhecido e eles divergem."""
+    ha, hb = estado_a.get("hash_roteiro"), estado_b.get("hash_roteiro")
+    if ha is not None and hb is not None and ha != hb:
+        return True
+    ia = estado_a.get("hash_insumos")
+    ib = estado_b.get("hash_insumos")
+    if isinstance(ia, dict) and isinstance(ib, dict):
+        for etapa in set(ia) & set(ib):
+            if ia[etapa] is not None and ib[etapa] is not None and ia[etapa] != ib[etapa]:
+                return True
+    return False
+
+
+def _selecionar_checkpoint(
+    entradas: list[tuple[str, dict, float, bool]],
+) -> str | None:
+    """Seletor único sobre `{destino} ∪ candidatos`:
+    usa os insumos do checkpoint mais recente e, entre os compatíveis com ele,
+    escolhe o maior progresso `(len(concluidas), len(imagens_parciais),
+    falas pagas válidas, mtime)`."""
+    if not entradas:
         return None
-    candidatos.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    _, _, origem = candidatos[0]
-    adotado = retomar(origem, staging)
-    if adotado is None:
-        return None
-    relatorio = origem + ".custo-runware.json"
-    if os.path.isfile(relatorio):
-        shutil.copy2(relatorio, staging + ".custo-runware.json")
-    for _, _, pasta in candidatos:
+    ref = max(
+        entradas,
+        key=lambda item: (item[2], _progresso_checkpoint(item[0], item[1], item[2]),
+                          not item[3]),
+    )
+    compativeis = [item for item in entradas if _insumos_compativeis(item[1], ref[1])]
+    vencedor = max(
+        compativeis,
+        key=lambda item: (_progresso_checkpoint(item[0], item[1], item[2]), item[3]),
+    )
+    return vencedor[0]
+
+
+def _carregar_entradas_orfaos(
+    candidatos: list[tuple[int, int, int, float, str]],
+) -> list[tuple[str, dict, float, bool]]:
+    entradas: list[tuple[str, dict, float, bool]] = []
+    for _, _, _, recente, pasta in candidatos:
+        try:
+            estado = carregar(pasta)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        entradas.append((pasta, estado, recente, False))
+    return entradas
+
+
+def _orfao_tem_midia_exclusiva(pasta: str, vencedor: str, estado_vencedor: dict) -> bool:
+    """True se o órfão não tem divergência comprovada com `vencedor` e guarda
+    mídia paga válida (sha confere) ausente em `vencedor`, ou se não der para
+    decidir com segurança. As falas pagas não entram nesta conta: elas já foram
+    resgatadas para a área de candidatas do vencedor por insumo."""
+    try:
+        estado_orfao = carregar(pasta)
+        if _insumos_divergentes(estado_orfao, estado_vencedor):
+            return False
+        if pode_pular(pasta, "tts") and not pode_pular(vencedor, "tts"):
+            return True
+        if pode_pular(pasta, "imagens") and not pode_pular(vencedor, "imagens"):
+            return True
+        parciais = estado_orfao.get("imagens_parciais") or {}
+        if not isinstance(parciais, dict):
+            return True
+        for nome in parciais:
+            if origem_imagem(pasta, nome) is not None and origem_imagem(vencedor, nome) is None:
+                return True
+        return False
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError):
+        return True
+
+
+def limpar_orfaos_pos_promocao(out_dir: str, slug: str) -> None:
+    """Remove stagings órfãos restantes (não travados por processo vivo) e seus
+    relatórios de custo depois que a promoção do episódio concluiu."""
+    sufixo = ".custo-runware.json"
+    prefixo = os.path.join(out_dir, f".{slug}.staging-")
+    for entrada in glob.glob(prefixo + "*"):
+        if entrada.endswith(sufixo):
+            pasta = entrada[:-len(sufixo)]
+            if os.path.isdir(pasta) and _staging_vivo(pasta):
+                continue
+            try:
+                os.remove(entrada)
+            except OSError:
+                pass
+        elif os.path.isdir(entrada):
+            if _staging_vivo(entrada):
+                continue
+            shutil.rmtree(entrada, ignore_errors=True)
+            relatorio = entrada + sufixo
+            if os.path.isfile(relatorio):
+                try:
+                    os.remove(relatorio)
+                except OSError:
+                    pass
+
+
+def _limpar_orfaos(
+    candidatos: list[tuple[int, int, int, float, str]],
+    *,
+    vencedor: str | None = None,
+    origem_adotada: str | None = None,
+) -> None:
+    """Remove os stagings órfãos já superados e seus relatórios de custo.
+
+    Antes de apagar, guarda as falas pagas do órfão (wav + recibo) na área de
+    candidatas do vencedor, indexadas pelo insumo: a limpeza não pode levar
+    embora uma cena paga cujo insumo continua o mesmo, nem descartar a versão
+    certa só porque o vencedor tem outra versão da mesma cena. Preserva
+    qualquer órfão compatível com `vencedor` que tenha outra mídia paga (sha
+    confere) ausente nele, e preserva na dúvida. As falas resgatadas só são
+    podadas quando o TTS conclui (`marcar_ok('tts')`).
+    """
+    estado_vencedor: dict | None = None
+    if vencedor is not None:
+        try:
+            estado_vencedor = carregar(vencedor)
+        except (OSError, ValueError, RuntimeError):
+            return
+    adotada_abs = os.path.abspath(origem_adotada) if origem_adotada else None
+    for _, _, _, _, pasta in candidatos:
+        if vencedor is not None and estado_vencedor is not None:
+            if adotada_abs is None or os.path.abspath(pasta) != adotada_abs:
+                if not guardar_candidatas(pasta, vencedor):
+                    # Cópia incompleta: apagar o órfão levaria embora a fala
+                    # paga que não chegou ao vencedor.
+                    continue
+                if _orfao_tem_midia_exclusiva(pasta, vencedor, estado_vencedor):
+                    continue
         shutil.rmtree(pasta, ignore_errors=True)
         sobra = pasta + ".custo-runware.json"
         if os.path.isfile(sobra):
             os.remove(sobra)
+
+
+def _destino_concluido(destino: str) -> bool:
+    """True quando o destino já tem `short.mp4` promovido (não é crash incompleto)."""
+    return os.path.isfile(os.path.join(destino, "short.mp4"))
+
+
+def _escolher_orfao_para_retomada(
+    out_dir: str,
+    slug: str,
+    destino: str,
+    excluir: str | None = None,
+) -> tuple[str | None, list[tuple[int, int, int, float, str]]]:
+    """Avalia `{destino} ∪ candidatos` no seletor único; devolve `(melhor_orfao, candidatos)`."""
+    candidatos = _candidatos_orfaos(out_dir, slug, excluir=excluir)
+    if not candidatos:
+        return None, []
+    entradas = _carregar_entradas_orfaos(candidatos)
+    if os.path.isfile(caminho(destino)) and not _destino_concluido(destino):
+        estado_dest = carregar(destino)
+        recente_dest = os.path.getmtime(caminho(destino))
+        entradas.append((destino, estado_dest, recente_dest, True))
+    vencedor = _selecionar_checkpoint(entradas)
+    if vencedor is None or os.path.abspath(vencedor) == os.path.abspath(destino):
+        return None, candidatos
+    return vencedor, candidatos
+
+
+def pasta_retomada(out_dir: str, slug: str) -> str | None:
+    """Pasta de onde a retomada leria sidecar/artefatos (destino ou melhor orfao), sem alterar o disco."""
+    destino = os.path.join(out_dir, slug)
+    try:
+        orfao, _ = _escolher_orfao_para_retomada(out_dir, slug, destino)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if orfao is not None:
+        return orfao
+    if os.path.isfile(caminho(destino)) and not _destino_concluido(destino):
+        try:
+            carregar(destino)
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return destino
+    return None
+
+
+def adotar_orfao(out_dir: str, slug: str, staging: str,
+                 origem: str | None = None) -> dict | None:
+    """Retoma o staging orfao mais avancado de um crash.
+
+    Um crash sem `except` (SIGKILL) nao passa por `preservar`: o sidecar e a
+    midia paga ficam no staging temporario. Adota a `origem` escolhida (ou o
+    melhor orfao pelo seletor unico), copia os mesmos artefatos de `retomar` e
+    so depois apaga os orfaos superados (com o relatorio de custo
+    correspondente), preservando qualquer orfao compativel com midia paga
+    ausente no vencedor. Staging travado por outro processo (geracao viva) nao
+    e orfao. Sem `recuperacao.json` no orfao nao ha retomada. Falha ao copiar
+    a fala paga do destino propaga antes de escrever no destino ou apagar
+    orfao: nada e perdido e a rodada seguinte reaproveita o recibo."""
+    candidatos = _candidatos_orfaos(out_dir, slug, excluir=staging)
+    if origem is None:
+        if not candidatos:
+            return None
+        origem = _selecionar_checkpoint(_carregar_entradas_orfaos(candidatos))
+        if origem is None:
+            return None
+    adotado = retomar(origem, staging)
+    if adotado is None:
+        return None
+    destino = os.path.join(out_dir, slug)
+    if os.path.abspath(origem) != os.path.abspath(destino):
+        # O vencedor veio de outro staging: a cena paga que só existe no
+        # destino canônico entra como candidata por insumo, senão a retomada
+        # paga de novo o que já estava no disco. `estrito`: se a cópia falhar
+        # (ENOSPC), aborta antes de `preservar`/`_limpar_orfaos` — o destino
+        # fica com o recibo da fala paga e os órfãos no disco.
+        guardar_candidatas(destino, staging, estrito=True)
+    relatorio = origem + ".custo-runware.json"
+    if os.path.isfile(relatorio):
+        shutil.copy2(relatorio, staging + ".custo-runware.json")
+    _limpar_orfaos(candidatos, vencedor=staging, origem_adotada=origem)
     return adotado
 
 
 def preservar(staging: str, destino: str, pronto: str | None) -> None:
     """Guarda o incompleto no destino. Não substitui episódio pronto, publicação,
-    nem um canônico que já existia sem sidecar de recuperação."""
-    if pronto or os.path.isfile(os.path.join(destino, "publicacao.json")):
+    episódio já promovido (`short.mp4`), nem um canônico sem sidecar de recuperação."""
+    if (pronto or _destino_concluido(destino)
+            or os.path.isfile(os.path.join(destino, "publicacao.json"))):
         return
     if not os.path.isfile(caminho(staging)):
         return

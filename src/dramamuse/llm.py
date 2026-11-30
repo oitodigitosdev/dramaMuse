@@ -1,14 +1,15 @@
 """Roteiro e cenas via Gemini Hydrogen, com fallback GPT-6.2-Sol no Codex.
 
-A cadeia comeca com Hydrogen (Gemini, effort high) e cai no GPT-6.2-Sol (backend
-Codex do ChatGPT, effort medium) pelo token OAuth que o Hermes mantem em
-~/.hermes/auth.json. O token nao e renovado aqui: expirado, o elo falha com erro
-claro e o Hermes e quem renova. DRAMAMUSE_LLM_EFFORT sobrescreve o effort padrao
-em toda a cadeia; DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL seleciona uma
-configuracao unica, com credencial escolhida pela URL do provider.
+A cadeia comeca com Hydrogen (Gemini, effort medium) e cai no GPT-6.2-Sol (backend
+Codex do ChatGPT, effort medium) pelo login que o Codex CLI guarda em
+~/.codex/auth.json. O token nao e renovado aqui: expirado, o elo falha com erro
+claro e quem renova e o Codex CLI (`codex login`). DRAMAMUSE_LLM_EFFORT sobrescreve
+o effort padrao em toda a cadeia; DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL
+seleciona uma configuracao unica, com credencial escolhida pela URL do provider.
 
 Erros 401/402 e 400/403 de credito ou plano passam ao proximo modelo. Timeout,
-429 e 5xx esgotam tres tentativas antes do fallback.
+429 e 5xx esgotam tres tentativas antes do fallback. Cada resposta valida do
+Gemini soma uma linha de tokens em `gasto-gemini.jsonl` (sem prompt nem chave).
 
 Prompts e roteiros deterministas de dry-run ficam em llm_prompt.py. A validacao
 do contrato usa o perfil ativo; sem dry-run, a falta de credenciais aborta.
@@ -29,6 +30,7 @@ from urllib.parse import urlsplit
 import requests
 
 from .contrato import perfil_ativo
+from . import gasto_gemini
 
 # Prompts, PROIBIDOS e os roteiros do --dry-run moram em `llm_prompt.py`; aqui ficam
 # cadeia de providers, retry, config e a validacao de contrato. O `nome as nome` marca
@@ -44,8 +46,6 @@ from .llm_prompt import (
     PROIBIDOS_EN as PROIBIDOS_EN,
     ESTILO_FIXO as ESTILO_FIXO,
     PERSONAGENS_FIXOS as PERSONAGENS_FIXOS,
-    ESTRUTURAS_EN as ESTRUTURAS_EN,
-    PERSONAGENS_FIXOS_EN as PERSONAGENS_FIXOS_EN,
     _alvos as _alvos,
     _prompt_usuario as _prompt_usuario,
     _prompt_usuario_en as _prompt_usuario_en,
@@ -56,8 +56,8 @@ from .llm_prompt import (
     _modelo_local_en as _modelo_local_en,
 )
 
-EFFORTS_VALIDOS = ("off", "low", "high", "max")
-PADRAO_EFFORT = "high"
+EFFORTS_VALIDOS = ("off", "low", "medium", "high", "max")
+PADRAO_EFFORT = "medium"
 PROVEDOR_GEMINI = "gemini"
 PROVEDOR_CODEX = "openai-codex"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -65,22 +65,23 @@ GEMINI_MODEL = "gemini-4-hydrogen"
 CODEX_BASE = "https://chatgpt.com/backend-api/codex"
 CODEX_MODEL = "gpt-6.2-sol"
 CODEX_EFFORT = "medium"
-HERMES_AUTH_PATH = Path.home() / ".hermes" / "auth.json"
+CODEX_AUTH_PATH = Path.home() / ".codex" / "auth.json"
 PADRAO_BASE = GEMINI_BASE
 PADRAO_MODEL = GEMINI_MODEL
 PROVEDOR_OVERRIDE = "override"
 CADEIA_ASSINATURAS = (
-    (PROVEDOR_GEMINI, GEMINI_BASE, GEMINI_MODEL, "high"),
+    (PROVEDOR_GEMINI, GEMINI_BASE, GEMINI_MODEL, "medium"),
     (PROVEDOR_CODEX, CODEX_BASE, CODEX_MODEL, CODEX_EFFORT),
 )
 USER_AGENT_LLM = "dramamuse/1.0"
 # Corpo de 400/403 que indica credito/billing/plano: troca de provider sem retentar.
 MARCADORES_BILLING = ("insufficient credit", "insufficient credits", "billing",
                       "payment", "quota", "model_not_in_plan")
-SEM_CHAVE = ("GEMINI_API_KEY ausente e sem credencial openai-codex no pool do Hermes "
-             "(~/.hermes/auth.json): sem --dry-run o roteiro exige GEMINI_API_KEY "
-             "ou o token do Codex conectado ao Hermes")
-TOKEN_CODEX_EXPIRADO = "token do Codex expirado; o Hermes renova"
+SEM_CHAVE = ("GEMINI_API_KEY ausente e sem login do Codex CLI "
+             "(~/.codex/auth.json): sem --dry-run o roteiro exige GEMINI_API_KEY "
+             "ou `codex login`")
+TOKEN_CODEX_EXPIRADO = ("token do Codex expirado; quem renova e o Codex CLI: "
+                        "rode `codex login` ou use o codex")
 MAX_TOKENS_LLM_PADRAO = 32000  # effort max gasta tokens de raciocinio alem do conteudo
 TIMEOUT_LLM_S = 600
 # Retentativa HTTP so de falha transitoria; nao consome reescrita de qualidade.
@@ -102,7 +103,7 @@ class TransitorioEsgotado(RuntimeError):
 
 
 class TokenCodexExpirado(RuntimeError):
-    """Token do pool openai-codex vencido ou recusado; o Hermes e quem renova."""
+    """Login do Codex vencido ou recusado; quem renova e o Codex CLI."""
 
 
 def _status_http(erro: BaseException) -> int | None:
@@ -112,8 +113,10 @@ def _status_http(erro: BaseException) -> int | None:
 
 
 def _transitorio(erro: BaseException) -> bool:
-    """Timeout, erro sem status, 5xx e 429. O resto (4xx, ValueError, JSON) nao."""
-    if isinstance(erro, (requests.Timeout, TimeoutError)):
+    """Timeout, conexao/chunked, erro sem status, 5xx e 429. O resto (4xx, InvalidURL, ValueError, JSON) nao."""
+    if isinstance(erro, (requests.Timeout, TimeoutError,
+                         requests.ConnectionError,
+                         requests.exceptions.ChunkedEncodingError)):
         return True
     if isinstance(erro, requests.HTTPError):
         status = _status_http(erro)
@@ -407,26 +410,23 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  continuidade: str | None = None,
-                  antes_de_medir: Callable[[dict], str | None] | None = None,
-                  aprovado=None) -> dict:
+                  antes_de_medir: Callable[[dict, int], str | None] | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
-    O callback valida cada roteiro antes do TTS. EN sem contexto lê a temporada.
-    Roteiro literal aprovado preserva suas falas; dry-run não chama modelos.
+    O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
     """
     ct = perfil_ativo()
     if dry_run:
-        # Com roteiro aprovado, o modelo do --dry-run usa as falas aprovadas: a
-        # previa sem gasto tem a mesma narracao e o mesmo numero de cenas.
-        dados = (_modelo_local_en(tema, aprovado=aprovado) if ct.tomadas
+        # O modelo local acompanha o contrato: a previa sem gasto tem a mesma
+        # forma (e o mesmo numero de cenas) do episodio real.
+        dados = (_modelo_local_en(tema) if ct.tomadas
                  else _modelo_local(tema))
-        if ct.tomadas and not continuidade and aprovado is None:
+        if ct.tomadas:
             from .avulsos import marcar
             marcar(dados, tema)
         if antes_de_medir is not None:
-            for _ in range(3):
-                pedido = antes_de_medir(dados)
+            for tentativa in range(3):
+                pedido = antes_de_medir(dados, tentativa)
                 if not pedido:
                     return dados
             raise RuntimeError(pedido)
@@ -435,10 +435,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        from .llm_prompt import SYSTEM_SERIADO
-        sistema, usuario = (SYSTEM_SERIADO if continuidade else SYSTEM_EN), _prompt_usuario_en(
-            tema, ct, continuidade,
-            vozes_personagem=bool(os.getenv("DRAMAMUSE_VOZES_PERSONAGEM")))
+        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
@@ -491,19 +488,20 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             erro = rec.Permanente(redigir(str(e)))
             _registrar_alerta(_id_episodio(tema), "contrato", str(erro))
             raise erro from e
-        if ct.tomadas and not continuidade and aprovado is None:
+        if ct.tomadas:
             from .avulsos import marcar
             marcar(dados, tema)
-        pedido = antes_de_medir(dados) if antes_de_medir else None
+        pedido = (antes_de_medir(dados, tentativa)
+                  if antes_de_medir else None)
         if pedido is None:
             pedido = medir(dados) if medir else None
             if pedido is None:
                 return dados
         ultimo_erro = RuntimeError(pedido)
-        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
-              "pedindo reescrita...", flush=True)
         if tentativa == 2:  # a terceira ja foi julgada: nao pede uma quarta
             break
+        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
+              "pedindo reescrita...", flush=True)
         mensagens = mensagens + [{"role": "assistant", "content": texto},
                                  {"role": "user", "content": pedido}]
         texto = _pedir(mensagens)
@@ -539,41 +537,52 @@ def _jwt_expira_em_breve(token: str, margem_s: int = 120) -> bool:
     return isinstance(exp, (int, float)) and exp <= time.time() + margem_s
 
 
-def _conta_codex(token: str) -> str:
-    """chatgpt_account_id do payload; o Codex recusa o request sem esse id."""
+def _conta_codex(token: str, alternativa: str = "") -> str:
+    """chatgpt_account_id do payload; `alternativa` cobre o JWT que nao traz o id."""
     payload = _payload_jwt(token) or {}
     auth = payload.get("https://api.openai.com/auth")
     conta = auth.get("chatgpt_account_id") if isinstance(auth, dict) else None
-    return conta if isinstance(conta, str) else ""
+    if isinstance(conta, str) and conta:
+        return conta
+    return alternativa
+
+
+def _caminho_auth_codex(caminho: Path | None = None) -> Path:
+    """`auth.json` informado, `CODEX_HOME/auth.json` ou o padrao do Codex CLI."""
+    if caminho is not None:
+        return Path(caminho)
+    casa = (os.getenv("CODEX_HOME") or "").strip()
+    if casa:
+        return Path(casa).expanduser() / "auth.json"
+    return CODEX_AUTH_PATH
+
+
+def _tokens_codex(caminho: Path | None = None) -> dict:
+    """Objeto `tokens` do auth.json do Codex CLI; vazio se ausente ou ilegivel."""
+    try:
+        dados = json.loads(_caminho_auth_codex(caminho).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    tokens = dados.get("tokens") if isinstance(dados, dict) else None
+    return tokens if isinstance(tokens, dict) else {}
 
 
 def _credencial_codex(caminho: Path | None = None) -> tuple[str, str] | None:
-    """(access_token, base_url) do primeiro item do pool openai-codex do Hermes.
+    """(access_token, CODEX_BASE) do login do Codex CLI (`~/.codex/auth.json`).
 
-    Le apenas; nao renova o token, porque o refresh rotaciona e derrubaria o
-    Hermes e o Codex CLI que compartilham esse arquivo.
+    Le apenas; nao renova o token, porque o refresh rotaciona o refresh_token e
+    derrubaria o login do proprio Codex CLI.
     """
-    caminho = Path(caminho) if caminho is not None else HERMES_AUTH_PATH
-    try:
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    token = _tokens_codex(caminho).get("access_token")
+    if not isinstance(token, str) or not token.strip():
         return None
-    pool = dados.get("credential_pool") if isinstance(dados, dict) else None
-    entradas = pool.get(PROVEDOR_CODEX) if isinstance(pool, dict) else None
-    if isinstance(entradas, dict):
-        entradas = list(entradas.values())
-    if not isinstance(entradas, list):
-        return None
-    for entrada in entradas:
-        if not isinstance(entrada, dict):
-            continue
-        token = entrada.get("access_token")
-        if not isinstance(token, str) or not token.strip():
-            continue
-        base = entrada.get("base_url")
-        base = base.strip() if isinstance(base, str) and base.strip() else CODEX_BASE
-        return token.strip(), base.rstrip("/")
-    return None
+    return token.strip(), CODEX_BASE
+
+
+def _conta_do_arquivo_codex(caminho: Path | None = None) -> str:
+    """chatgpt_account_id gravado em tokens.account_id; vazio quando ausente."""
+    conta = _tokens_codex(caminho).get("account_id")
+    return conta.strip() if isinstance(conta, str) and conta.strip() else ""
 
 
 def tem_chave_roteiro() -> bool:
@@ -657,7 +666,8 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
             "responseMimeType": "application/json",
             "maxOutputTokens": max_tokens,
             "thinkingConfig": {"thinkingLevel": {
-                "off": "LOW", "low": "LOW", "high": "HIGH", "max": "XHIGH",
+                "off": "LOW", "low": "LOW", "medium": "MEDIUM",
+                "high": "HIGH", "max": "XHIGH",
             }[effort]},
         },
     }
@@ -668,13 +678,15 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
         headers={"x-goog-api-key": chave, "User-Agent": USER_AGENT_LLM},
         json=corpo, timeout=TIMEOUT_LLM_S, _servico="llm")
     verificar_http(resposta)
-    candidatos = resposta.json().get("candidates") or []
+    devolvido = resposta.json()
+    candidatos = devolvido.get("candidates") or []
     candidato = candidatos[0] if candidatos else {}
     partes = (candidato.get("content") or {}).get("parts") or []
     texto = "".join(p.get("text", "") for p in partes
                     if not p.get("thought"))
     if not texto.strip():
         raise RuntimeError(f"Gemini sem conteudo (finish={candidato.get('finishReason')})")
+    gasto_gemini.registrar(model, effort, devolvido.get("usageMetadata"))
     return texto
 
 
@@ -727,14 +739,15 @@ def _texto_sse_codex(resposta) -> str:
 
 def _chamar_codex(base: str, model: str, chave: str, mensagens: list[dict],
                   effort: str) -> str:
-    """Backend Codex do ChatGPT: SSE em /responses, sem renovar o token OAuth."""
+    """Backend Codex do ChatGPT: SSE em /responses, sem renovar o login do Codex CLI."""
     from .utils import executar_http, verificar_http
 
     if _jwt_expira_em_breve(chave, margem_s=0):
         raise TokenCodexExpirado(TOKEN_CODEX_EXPIRADO)
-    conta = _conta_codex(chave)
+    conta = _conta_codex(chave, _conta_do_arquivo_codex())
     if not conta:
-        raise RuntimeError("credencial do Codex sem chatgpt_account_id no token")
+        raise RuntimeError("credencial do Codex sem chatgpt_account_id no JWT "
+                           "nem em tokens.account_id")
     sistema = "\n\n".join(str(m.get("content") or "") for m in mensagens
                           if m.get("role") == "system")
     entrada = []
@@ -752,6 +765,8 @@ def _chamar_codex(base: str, model: str, chave: str, mensagens: list[dict],
         "model": model,
         "instructions": sistema,
         "input": entrada,
+        # `medium` e effort valido do Codex (o mesmo do elo padrao), entao o
+        # DRAMAMUSE_LLM_EFFORT=medium atravessa o fallback sem traducao.
         "reasoning": {"effort": effort},
         "stream": True,
         "store": False,

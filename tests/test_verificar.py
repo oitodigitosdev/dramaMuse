@@ -26,22 +26,6 @@ CREDITO = "Inner Sanctum — Kevin MacLeod (incompetech.com)\nLicensed under Cre
 MOVIMENTOS = ["zoom_in", "pan_left", "zoom_out", "pan_up", "hold_drift"]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def cerebro_dos_juizes(tmp_path_factory):
-    """Isola o cerebro da maquina durante a verificacao offline."""
-    s01 = (tmp_path_factory.mktemp("cerebro") / "projetos" / "canais"
-           / "arquivo-sombrio" / "s01")
-    (s01 / "juizes").mkdir(parents=True)
-    (s01 / "juizes" / f"{ID_EN}.json").write_text(json.dumps({
-        "modelos": ["fixture-a", "fixture-b", "fixture-c"],
-        "notas": [9, 9, 9], "contradicoes_canone": 0, "veredito": "aprovado",
-    }), encoding="utf-8")
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setenv("RV_CEREBRO", str(s01))
-    yield s01
-    monkeypatch.undo()
-
-
 def _tomadas(n, imagens, dur):
     """Tomada i usa a imagem i % imagens e o movimento i % 5: imagem repetida volta
     com outro movimento e nenhum movimento se repete em seguida."""
@@ -611,9 +595,9 @@ def _roteiro_modelado(titulo_post, descricao, hashtags):
 
 def test_post_proprio_reprova_modelado_com_titulo_copiado():
     check = _checar_post_proprio(_roteiro_modelado(
-        'El Charro Negro "New narrated version" | The Night Road Tapes',
+        'El Charro Negro "New narrated version" | Legends in Ink',
         "He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories"]))
+        ["#LegendsInInk", "#FolkloreHorror", "#ScaryStories"]))
     assert check.nome == "post_proprio"
     assert check.estado == "FAIL"
     assert "titulo_post repete a descricao do viral" in check.valor
@@ -621,9 +605,9 @@ def test_post_proprio_reprova_modelado_com_titulo_copiado():
 
 def test_post_proprio_reprova_modelado_com_hashtag_do_viral():
     check = _checar_post_proprio(_roteiro_modelado(
-        "The Rider Who Pays in Gold | The Night Road Tapes",
+        "The Rider Who Pays in Gold | Legends in Ink",
         "He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#fyp"]))
+        ["#LegendsInInk", "#fyp"]))
     assert check.estado == "FAIL"
     assert "#fyp" in check.valor
 
@@ -632,15 +616,15 @@ def test_post_proprio_reprova_modelado_sem_a_marca_do_canal():
     check = _checar_post_proprio(_roteiro_modelado(
         "The Rider Who Pays in Gold",
         "He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories"]))
+        ["#LegendsInInk", "#FolkloreHorror", "#ScaryStories"]))
     assert check.estado == "FAIL"
     assert "sem a marca do canal" in check.valor
 
 
 def test_post_proprio_aprova_o_post_corrigido():
     check = _checar_post_proprio(_roteiro_modelado(
-        "The Rider Who Pays in Gold | The Night Road Tapes",
+        "The Rider Who Pays in Gold | Legends in Ink",
         "El Charro Negro rides the road at night. He offers gold to every traveler who passes.",
-        ["#TheNightRoadTapes", "#FolkloreHorror", "#ScaryStories", "#CharroNegro"]))
+        ["#LegendsInInk", "#FolkloreHorror", "#ScaryStories", "#CharroNegro"]))
     assert check.nome == "post_proprio"
     assert check.ok is True and check.estado == "PASS"

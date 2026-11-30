@@ -1,11 +1,7 @@
 import json
 
-from dramamuse import llm, pipeline, temporada, estilo_xilogravura
+from dramamuse import llm, pipeline, estilo_xilogravura
 from dramamuse.contrato import EN_FOLCLORE
-
-
-def sem_temporada(*args, **kwargs):
-    raise AssertionError('o padrão avulso não pode consultar temporada')
 
 
 def test_prompt_padrao_e_independente_e_xilogravura():
@@ -13,6 +9,8 @@ def test_prompt_padrao_e_independente_e_xilogravura():
     assert estilo_xilogravura.ESTILO in pedido
     assert 'abre_do_anterior' not in pedido
     assert 'S01ENN' not in pedido
+    assert '"<Title> | Legends in Ink"' in pedido
+    assert 'The Night Road Tapes' not in pedido
     assert 'standalone' in pedido.lower()
 
 
@@ -22,19 +20,17 @@ def test_imagem_padrao_nao_volta_ao_fotografico():
     assert '#D9822B' not in prompt
 
 
-def test_lote_padrao_sem_temporada_nem_fila(tmp_path, monkeypatch):
+def test_lote_padrao_sem_fila(tmp_path, monkeypatch):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
-    monkeypatch.setattr(temporada, 'preparar_geracao', sem_temporada)
     calls = []
     monkeypatch.setattr(pipeline, 'rodar_tema', lambda tema, out, **kw: calls.append((tema, kw)) or {'pasta': out})
     assert len(pipeline.rodar_lote(str(tmp_path/'ausente.txt'), str(tmp_path/'out'), dry_run=True)) == 1
     assert calls[0][0].startswith('avulso-')
-    assert calls[0][1].get('prep') is None
+    assert 'prep' not in calls[0][1]
 
 
-def test_roteirista_padrao_nao_le_temporada(monkeypatch):
+def test_roteirista_padrao_sem_contexto_de_serie(monkeypatch):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
-    monkeypatch.setattr(temporada, 'preparar_geracao', sem_temporada)
     monkeypatch.setattr(llm, '_config_llm', lambda: llm.ConfigLLM(llm.GEMINI_BASE, llm.GEMINI_MODEL, 'fixture', 'high', 32000, 'gemini'))
     script = llm._modelo_local_en('A ferry at midnight')
     monkeypatch.setattr(llm, 'completar', lambda *a, **k: json.dumps(script))
@@ -57,10 +53,10 @@ def test_entrada_cli_aceita_premissa_sem_temporada(tmp_path, monkeypatch):
 
 
 def test_avulso_nao_injeta_elenco_da_serie(monkeypatch):
-    monkeypatch.setattr(pipeline, '_prompt_com_ficha_elenco', sem_temporada)
     prompt = pipeline._prompt_da_imagem('An adult woman at the gate', 'dalva', 'en_folclore')
     assert estilo_xilogravura.ESTILO in prompt
     assert 'An adult woman' in prompt
+    assert 'Canonical appearance' not in prompt
     options = pipeline._opcoes_imagem_avulsa({'descricao': 'A gate', 'personagens': ['dalva']}, 1)
     assert 'referencia' not in options
 

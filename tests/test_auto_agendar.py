@@ -619,6 +619,10 @@ def _wrapper(tmp_path, temporada: Path):
         "    Path(os.environ['AGENDA_MARCA']).write_text(json.dumps(argv))\n"
         "    print(os.environ.get('AGENDA_SAIDA', 'AGENDADO s01e21 2026-10-25T21:00:00-03:00'))\n"
         "    sys.exit(int(os.environ.get('AGENDA_RC', '0')))\n"
+        "if argv[:2] == ['-m', 'dramamuse.turno']:\n"
+        "    import runpy\n"
+        "    sys.argv = ['dramamuse.turno'] + argv[2:]\n"
+        "    runpy.run_module('dramamuse.turno', run_name='__main__')\n"
         "if argv[:1] == ['-c']:\n"
         "    sys.argv = argv[:1] + argv[2:]\n"
         "    exec(compile(argv[1], '<aviso-wrapper>', 'exec'))\n"
@@ -716,5 +720,5 @@ def test_dry_run_avulso_nao_chama_agenda(tmp_path, temporada_proxima):
     rodar, dados, cli, agenda, dry, _ = _wrapper(tmp_path, temporada_proxima)
     resultado = rodar(DRAMAMUSE_EN_DRY="1")
     assert resultado.returncode == 0, resultado.stderr
-    assert 'SELECIONADO avulso-' in resultado.stdout
+    assert 'GERAR avulso-' in resultado.stdout
     assert not agenda.exists() and not cli.exists() and not dry.exists()

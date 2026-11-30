@@ -18,9 +18,10 @@ def _jwt(payload: dict) -> str:
 def _auth(tmp_path, exp=9999999999, conta="conta-fixture"):
     token = _jwt({"exp": exp,
                   "https://api.openai.com/auth": {"chatgpt_account_id": conta}})
-    caminho = tmp_path / "hermes-auth.json"
-    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": token, "base_url": BASE_CODEX}]}}), encoding="utf-8")
+    caminho = tmp_path / "codex-auth.json"
+    caminho.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": token, "account_id": conta,
+        "refresh_token": "refresh-fixture"}}), encoding="utf-8")
     return caminho, token
 
 
@@ -59,12 +60,12 @@ def _resposta(status=200, corpo=b"", payload=None):
 def test_cadeia_com_gemini_e_codex_na_ordem(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
     caminho, token = _auth(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
 
     cadeia = llm._cadeia_llm()
 
     assert [(c.nome, c.model, c.effort, c.chave) for c in cadeia] == [
-        ("gemini", "gemini-4-hydrogen", "high", "gemini-fixture"),
+        ("gemini", "gemini-4-hydrogen", "medium", "gemini-fixture"),
         ("openai-codex", "gpt-6.2-sol", "medium", token),
     ]
     assert cadeia[1].base == BASE_CODEX
@@ -77,7 +78,7 @@ def test_cadeia_com_gemini_e_codex_na_ordem(monkeypatch, tmp_path):
 def test_gemini_falhando_cai_no_codex_e_le_o_response_completed(
         monkeypatch, tmp_path, falha_gemini):
     caminho, _ = _auth(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
     erros = list(falha_gemini)
     chamadas = []
@@ -145,7 +146,7 @@ def test_corpo_e_headers_do_codex(monkeypatch, tmp_path):
 
 def test_token_expirado_nao_chama_a_rede(monkeypatch, tmp_path):
     caminho, _ = _auth(tmp_path, exp=1)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     chamadas = []
 
     def post(url, **kwargs):
@@ -154,7 +155,7 @@ def test_token_expirado_nao_chama_a_rede(monkeypatch, tmp_path):
 
     monkeypatch.setattr(requests, "post", post)
 
-    with pytest.raises(RuntimeError, match="token do Codex expirado; o Hermes renova"):
+    with pytest.raises(RuntimeError, match="token do Codex expirado; quem renova e o Codex CLI"):
         llm.completar([{"role": "user", "content": "oi"}])
 
     assert chamadas == []
@@ -162,7 +163,7 @@ def test_token_expirado_nao_chama_a_rede(monkeypatch, tmp_path):
 
 def test_401_do_codex_vira_token_expirado(monkeypatch, tmp_path):
     caminho, _ = _auth(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     chamadas = []
 
     def post(url, **kwargs):
@@ -171,16 +172,54 @@ def test_401_do_codex_vira_token_expirado(monkeypatch, tmp_path):
 
     monkeypatch.setattr(requests, "post", post)
 
-    with pytest.raises(RuntimeError, match="token do Codex expirado; o Hermes renova"):
+    with pytest.raises(RuntimeError, match="token do Codex expirado; quem renova e o Codex CLI"):
         llm.completar([{"role": "user", "content": "oi"}])
 
     assert chamadas == [BASE_CODEX + "/responses"]
 
 
+def test_conta_do_arquivo_cobre_jwt_sem_account_id(monkeypatch, tmp_path):
+    _, token = _auth(tmp_path, conta="")
+    caminho = tmp_path / "codex-auth.json"
+    caminho.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": token, "account_id": "conta-do-arquivo"}}), encoding="utf-8")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta(200, _sse("texto do codex"))
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
+    assert enviados["headers"]["chatgpt-account-id"] == "conta-do-arquivo"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+
+
+def test_account_id_do_jwt_tem_prioridade_sobre_o_arquivo(monkeypatch, tmp_path):
+    caminho, token = _auth(tmp_path, conta="conta-jwt")
+    caminho.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": token, "account_id": "conta-do-arquivo"}}), encoding="utf-8")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta(200, _sse("texto do codex"))
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
+    assert enviados["headers"]["chatgpt-account-id"] == "conta-jwt"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+
+
 def test_nao_renova_token_nem_altera_o_arquivo(monkeypatch, tmp_path):
     caminho, _ = _auth(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     antes = caminho.read_bytes()
+    mtime = caminho.stat().st_mtime_ns
     chamadas = []
 
     def post(url, **kwargs):
@@ -194,3 +233,71 @@ def test_nao_renova_token_nem_altera_o_arquivo(monkeypatch, tmp_path):
     assert chamadas == [BASE_CODEX + "/responses"]
     assert not any("auth.openai.com" in url for url in chamadas)
     assert caminho.read_bytes() == antes
+    assert caminho.stat().st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("erro_transporte", [
+    requests.ConnectionError("falha DNS"),
+    requests.exceptions.SSLError("handshake reset"),
+    requests.exceptions.ChunkedEncodingError("stream interrompido"),
+])
+def test_gemini_erro_de_transporte_esgota_retries_e_cai_no_codex(
+        monkeypatch, tmp_path, erro_transporte):
+    caminho, _ = _auth(tmp_path)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(url)
+        if "generativelanguage.googleapis.com" in url:
+            raise erro_transporte
+        return _resposta(200, _sse("roteiro via codex"))
+
+    monkeypatch.setattr(requests, "post", post)
+
+    texto = llm.completar([{"role": "user", "content": "escreva"}])
+
+    assert texto == "roteiro via codex"
+    assert chamadas == [
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        BASE_CODEX + "/responses",
+    ]
+
+
+def test_gemini_connection_error_uma_vez_recupera_sem_chamar_codex(monkeypatch, tmp_path):
+    caminho, _ = _auth(tmp_path)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-fixture")
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(url)
+        if len(chamadas) == 1:
+            raise requests.ConnectionError("connection reset by peer")
+        return _resposta(200, payload={
+            "candidates": [{"content": {"parts": [{"text": "roteiro do gemini"}]}}],
+        })
+
+    monkeypatch.setattr(requests, "post", post)
+
+    texto = llm.completar([{"role": "user", "content": "escreva"}])
+
+    assert texto == "roteiro do gemini"
+    assert chamadas == [
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+        llm.GEMINI_BASE + "/models/gemini-4-hydrogen:generateContent",
+    ]
+
+
+@pytest.mark.parametrize("erro", [
+    requests.exceptions.InvalidURL("url invalida"),
+    ValueError("valor invalido"),
+    json.JSONDecodeError("json invalido", "{", 0),
+    requests.HTTPError("400", response=_resposta(400)),
+    requests.HTTPError("404", response=_resposta(404)),
+])
+def test_transitorio_recusa_erros_permanentes(erro):
+    assert llm._transitorio(erro) is False

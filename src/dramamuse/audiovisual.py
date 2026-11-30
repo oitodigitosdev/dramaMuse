@@ -5,11 +5,15 @@ Movimento continua sendo mudanca de pixels no miolo de cada tomada.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import math
 import os
+import re
 import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -20,6 +24,9 @@ from .render import FPS, MOVIMENTO_ESTATICO
 
 MOTIVO_OCR_REMOVIDO = "OCR removido por decisão do usuário"
 CAMPOS_OCR_REMOVIDOS = frozenset({"texto_obrigatorio", "altura_glifo_min_relativa"})
+_RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_ORIGEM_WHISPER = "whisper_word_alignment"
+_FRACAO_WHISPER_MIN = 0.6
 # Medido com o render real (ffmpeg/libx264, 1080x1920): cartela parada fica em
 # 0,000-0,004 de mudanca media (inclusive com o fade de 0,18 s da virada numa
 # tomada de 1 s), enquanto o menor movimento real (hold_drift) fica em ~2,1.
@@ -80,6 +87,103 @@ def _quadro(mp4: str, tempo: float) -> Image.Image:
         capture_output=True, check=True, timeout=30)
     with Image.open(io.BytesIO(resultado.stdout)) as imagem:
         return imagem.convert("RGB")
+
+
+def _sha256_arquivo_local(caminho: Path) -> str | None:
+    if not caminho.is_file() or caminho.is_symlink():
+        return None
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _carregar_recibo_alinhamento_valido(pasta: str, roteiro: dict) -> list[dict] | None:
+    """Valida `alinhamento.json` contra `roteiro['cenas']` e os sha256 em disco."""
+    pasta_path = Path(pasta)
+    recibo_path = pasta_path / "alinhamento.json"
+    if not recibo_path.is_file() or recibo_path.is_symlink():
+        return None
+    try:
+        dados = json.loads(recibo_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(dados, dict) or dados.get("schema") != 1:
+        return None
+    cenas_roteiro = roteiro.get("cenas")
+    if not isinstance(cenas_roteiro, list) or not cenas_roteiro:
+        return None
+    num_cenas = dados.get("num_cenas")
+    if isinstance(num_cenas, bool) or not isinstance(num_cenas, int) or num_cenas != len(cenas_roteiro):
+        return None
+    cenas = dados.get("cenas")
+    if not isinstance(cenas, list) or len(cenas) != num_cenas:
+        return None
+
+    legendas = dados.get("legendas")
+    if not isinstance(legendas, dict):
+        return None
+    for nome_leg in ("legendas.srt", "legendas.ass"):
+        esperado = legendas.get(nome_leg)
+        if not isinstance(esperado, str) or not _RE_SHA256.fullmatch(esperado):
+            return None
+        if _sha256_arquivo_local(pasta_path / nome_leg) != esperado:
+            return None
+
+    for idx, item in enumerate(cenas, 1):
+        if not isinstance(item, dict) or item.get("cena") != idx:
+            return None
+        origem = item.get("origem_tempos")
+        if not isinstance(origem, str) or not origem:
+            return None
+        if "fracao_casamento" not in item:
+            return None
+        frac = item["fracao_casamento"]
+        if frac is not None:
+            if (isinstance(frac, bool) or not isinstance(frac, (int, float))
+                    or not math.isfinite(float(frac)) or not 0.0 <= float(frac) <= 1.0):
+                return None
+            if origem == _ORIGEM_WHISPER and float(frac) < _FRACAO_WHISPER_MIN:
+                return None
+        arquivo_audio = item.get("arquivo_audio")
+        sha_audio = item.get("sha256_audio")
+        if not isinstance(arquivo_audio, str) or not re.fullmatch(rf"fala-0*{idx}\.(wav|mp3)", arquivo_audio):
+            return None
+        if not isinstance(sha_audio, str) or not _RE_SHA256.fullmatch(sha_audio):
+            return None
+        if _sha256_arquivo_local(pasta_path / arquivo_audio) != sha_audio:
+            return None
+
+    return cenas
+
+
+def _validar_recibo_alinhamento(pasta: str, roteiro: dict) -> tuple[bool, list[str], int]:
+    """Valida `alinhamento.json` e retorna se todas as cenas usaram Whisper."""
+    cenas = _carregar_recibo_alinhamento_valido(pasta, roteiro)
+    if not cenas:
+        return False, ["unknown"], 0
+    origens = [item["origem_tempos"] for item in cenas]
+    origens_unicas = sorted(set(origens))
+    todas_whisper = all(o == _ORIGEM_WHISPER for o in origens)
+    return todas_whisper, origens_unicas, len(cenas)
+
+
+def ultima_cena_alinhada_whisper(pasta: str, roteiro: dict) -> bool:
+    """True quando `alinhamento.json` e integro e a ultima cena tem Whisper valido."""
+    cenas = _carregar_recibo_alinhamento_valido(pasta, roteiro)
+    if not cenas:
+        return False
+    ultima = cenas[-1]
+    frac = ultima.get("fracao_casamento")
+    return (
+        ultima.get("origem_tempos") == _ORIGEM_WHISPER
+        and frac is not None
+        and not isinstance(frac, bool)
+        and isinstance(frac, (int, float))
+        and math.isfinite(float(frac))
+        and float(frac) >= _FRACAO_WHISPER_MIN
+    )
 
 
 def _checagens_texto_removido() -> list[Checagem]:
@@ -223,13 +327,34 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
         checagens.append(Checagem("cartela_parada_no_mp4", paradas == len(estaticas),
             detalhe, esperado_parada,
             obrigatoria=politica.movimento_obrigatorio))
-    narracao = roteiro.get("narracao")
-    sentencas = narracao.get("sentencas") or [] if isinstance(narracao, dict) else []
-    origens = sorted({str(s.get("origem_tempos", "unknown")) for s in sentencas})
+    todas_whisper, origens, num_cenas = _validar_recibo_alinhamento(pasta, roteiro)
     detalhes["origens_tempos"] = origens or ["unknown"]
-    detalhes["alinhamento"] = "timings do provedor ou estimativas nao medem alinhamento no MP4"
+    if todas_whisper:
+        detalhes["alinhamento"] = "tempos medidos por whisper_word_alignment"
+        detalhes["limites"] = [
+            "OCR removido por decisão do usuário; texto e legibilidade nao sao lidos no MP4",
+            "mudanca de pixels nao comprova movimento estetico ou semantica",
+            "alinhamento medido na fonte (fala-NN + legendas), nao por OCR nos quadros do MP4",
+        ]
+        checagens.append(Checagem(
+            "alinhamento_audio_legenda",
+            True,
+            f"origem_tempos: whisper_word_alignment ({num_cenas} cenas)",
+            "whisper_word_alignment em todas as cenas com recibo alinhamento.json valido",
+            estado="PASS",
+            obrigatoria=politica.alinhamento_obrigatorio,
+        ))
+    else:
+        detalhes["alinhamento"] = "timings do provedor ou estimativas nao medem alinhamento no MP4"
+        checagens.append(Checagem(
+            "alinhamento_audio_legenda",
+            False,
+            "nenhum avaliador medido e calibrado disponivel",
+            "evidencia automatica vinculada ao MP4 e politica",
+            estado="NOT_MEASURED",
+            obrigatoria=politica.alinhamento_obrigatorio,
+        ))
     for nome, obrigatoria in (
-            ("alinhamento_audio_legenda", politica.alinhamento_obrigatorio),
             ("relacao_imagem_fala", politica.semantica_obrigatoria),
             ("revisao_audiovisual_integral", politica.revisao_integral_obrigatoria)):
         checagens.append(Checagem(nome, False, "nenhum avaliador medido e calibrado disponivel",

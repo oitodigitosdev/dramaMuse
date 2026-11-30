@@ -28,6 +28,6 @@ O runtime suportado e Linux. Um worker privado inclui hash, assinatura, requests
 
 ## Limite da validacao
 
-A suite usa assinatura botocore real, transporte HTTP offline, contadores fisicos e processos Linux. Nao prova configuracao, permissao, acesso publico ou retencao de uma conta AWS real. Jarvis informou que nao possui bucket. A criacao e ativacao da infraestrutura permanecem uma etapa operacional separada.
+A suite usa assinatura botocore real, transporte HTTP offline, contadores fisicos e processos Linux. Nao prova configuracao, permissao, acesso publico ou retencao de uma conta AWS real. Marcos informou que nao possui bucket. A criacao e ativacao da infraestrutura permanecem uma etapa operacional separada.
 
 Os contratos de versao e acesso publico sao descritos em [AWS GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html), [AWS PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html) e [AWS GetBucketVersioning](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketVersioning.html).

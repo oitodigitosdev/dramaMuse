@@ -86,11 +86,11 @@ def test_charro_negro_publica_titulo_descricao_e_hashtags_proprios(tmp_path, mon
     meta = roteiro["metadados"]
 
     assert roteiro["titulo"] == "The Rider Who Pays in Gold"
-    assert meta["titulo_post"] == "The Rider Who Pays in Gold | The Night Road Tapes"
+    assert meta["titulo_post"] == "The Rider Who Pays in Gold | Legends in Ink"
     assert meta["descricao"].startswith("El Charro Negro rides the road at night.")
     assert "new narrated version" not in meta["descricao"].casefold()
     assert meta["folklore_note"] == meta["descricao"]
-    assert meta["hashtags"] == ["#TheNightRoadTapes", "#FolkloreHorror",
+    assert meta["hashtags"] == ["#LegendsInInk", "#FolkloreHorror",
                                 "#ScaryStories", "#CharroNegro"]
     assert not HASHTAGS_DO_VIRAL & {tag.casefold() for tag in meta["hashtags"]}
     assert roteiro["referencia"]["descricao"] == DESCRICAO_CHARRO
@@ -102,7 +102,7 @@ def test_charro_negro_publica_titulo_descricao_e_hashtags_proprios(tmp_path, mon
     episodio.mkdir()
     pipeline.escrever_post(str(episodio), meta, 60.0)
     post = (episodio / "post.md").read_text(encoding="utf-8")
-    assert post.startswith("# The Rider Who Pays in Gold | The Night Road Tapes\n")
+    assert post.startswith("# The Rider Who Pays in Gold | Legends in Ink\n")
     assert "new narrated version" not in post.casefold()
     assert "#fyp" not in post
 
@@ -116,10 +116,10 @@ def test_lenda_de_myanmar_nao_herda_o_titulo_nem_as_hashtags_do_viral(tmp_path, 
     meta = roteiro["metadados"]
 
     assert roteiro["titulo"] == "The Bride Under the River"
-    assert meta["titulo_post"] == "The Bride Under the River | The Night Road Tapes"
+    assert meta["titulo_post"] == "The Bride Under the River | Legends in Ink"
     assert meta["descricao"].startswith("A bride drowned in the river")
     assert "mayanmar" not in meta["descricao"].casefold()
-    assert meta["hashtags"] == ["#TheNightRoadTapes", "#FolkloreHorror",
+    assert meta["hashtags"] == ["#LegendsInInk", "#FolkloreHorror",
                                 "#ScaryStories"]
     assert not HASHTAGS_DO_VIRAL & {tag.casefold() for tag in meta["hashtags"]}
 
@@ -136,7 +136,7 @@ def test_trocas_json_antigo_sem_titulo_usa_a_primeira_frase_da_cena(tmp_path):
 
     assert roteiro["titulo"] == FALLBACK_CHARRO
     assert roteiro["metadados"]["titulo_post"] == (
-        f"{FALLBACK_CHARRO} | The Night Road Tapes")
+        f"{FALLBACK_CHARRO} | Legends in Ink")
 
 
 @pytest.mark.parametrize("titulo", [
@@ -153,7 +153,7 @@ def test_titulo_invalido_do_llm_cai_no_fallback(tmp_path, monkeypatch, titulo):
     assert roteiro["titulo"] == FALLBACK_CHARRO
     assert len(roteiro["titulo"]) <= 60
     assert roteiro["metadados"]["titulo_post"].endswith(
-        " | The Night Road Tapes")
+        " | Legends in Ink")
 
 
 def test_trocas_json_com_titulo_e_reusado_na_retomada(tmp_path):
@@ -171,7 +171,7 @@ def test_trocas_json_com_titulo_e_reusado_na_retomada(tmp_path):
     assert salvas["titulo"] == "The Rider Who Pays in Gold"
     assert roteiro["titulo"] == "The Rider Who Pays in Gold"
     assert roteiro["metadados"]["titulo_post"] == (
-        "The Rider Who Pays in Gold | The Night Road Tapes")
+        "The Rider Who Pays in Gold | Legends in Ink")
 
 
 def test_fallback_corta_a_primeira_frase_no_limite_de_palavra(tmp_path):
@@ -215,5 +215,231 @@ def test_post_proprio_do_roteiro_gerado_aprova_e_reprova_a_copia(tmp_path, monke
     assert verificar._checar_post_proprio(roteiro).ok
     copiado = json.loads(json.dumps(roteiro))
     copiado["metadados"]["titulo_post"] = (
-        'El Charro Negro "New narrated version" | The Night Road Tapes')
+        'El Charro Negro "New narrated version" | Legends in Ink')
     assert not verificar._checar_post_proprio(copiado).ok
+
+
+# Casos reais de producao (26-27/11/2026): a fala 1 repete trechos da legenda
+# do criador, fazendo `post_proprio` reprovar quando `metadados["descricao"]`
+# copia a fala 1 sem validar contra `referencia.descricao`.
+DESCRICAO_SISIMITE = (
+    "SOMETHING TOOK THEM. 🇭🇳 In the mountains of Honduras, babies were "
+    "mysteriously disappearing from their hammocks. One mother set a "
+    "terrifying trap using a doll filled with ashes. The trail led the "
+    "villagers to a cave… and something monstrous hiding inside. They "
+    "called it El Sisimite. But even after discovering the creature, the "
+    "missing children were never found. Would you have followed the ash "
+    "trail?  #ElSisimite #Honduras #HorrorTok #ScaryStories #Folklore"
+)
+FALA_SISIMITE = (
+    "In the mountains of Honduras babies began disappearing from their "
+    "hammocks, one after another. No one knew what was taking them until "
+    "one mother decided to set a trap. She made a doll the size of a "
+    "sleeping baby, filled it with ashes wrapped it in blankets, and cut "
+    "a tiny hole underneath."
+)
+DESCRICAO_MAE_NAK = (
+    "If Your Wife Is Waiting With Your Baby… DON'T ASK HOW SHE SURVIVED 🇹🇭 "
+    "Mak came home from war to his wife and baby. But they had both died "
+    "in childbirth, and she would kill anyone who told him. Would you stay "
+    "if you found out? #scarystories #folklore #horrortok #maenak #thailand "
+)
+FALA_MAE_NAK = (
+    "In Thailand, if you come home after a long time away and your wife is "
+    "waiting with your baby in her arms don't ask how she survived because "
+    "some answers you can never take back. They call her Mae Nak a young "
+    "wife from Phra Khanong by a quiet canal in old Bangkok. They say her "
+    "husband, Mak was sent away to war while she was pregnant."
+)
+
+
+@pytest.mark.parametrize("identificador,descricao_viral,fala,titulo", [
+    ("7711599379756420383", DESCRICAO_SISIMITE, FALA_SISIMITE,
+     "The Ash Doll That Exposed El Sisimite"),
+    ("7709218119461473550", DESCRICAO_MAE_NAK, FALA_MAE_NAK,
+     "A Soldier's Ghostly Homecoming"),
+])
+def test_fallback_descricao_nao_repete_descricao_do_viral(
+        tmp_path, identificador, descricao_viral, fala, titulo):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, identificador, descricao_viral, fala)
+    ref = _referencia(raiz, identificador)
+
+    roteiro = modelado.montar_roteiro(ref, [], titulo=titulo)
+    descricao = roteiro["metadados"]["descricao"]
+
+    assert descricao
+    assert len(descricao) <= modelado.DESCRICAO_MAX
+    assert not modelado._repete_descricao(descricao, descricao_viral)
+    assert roteiro["metadados"]["folklore_note"] == descricao
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_cultura_e_trocas_usa_descricao_propria_do_llm_e_reusa_na_retomada(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "7711599379756420383", DESCRICAO_SISIMITE, FALA_SISIMITE)
+    ref = _referencia(raiz, "7711599379756420383")
+    descricao_llm = (
+        "A grieving mother crafts a decoy to expose what stalks the mountain "
+        "cabins at night. What waits at the end of the trail is far worse "
+        "than any bandit."
+    )
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "generica",
+        "nomes_inventados": [],
+        "titulo": "The Ash Doll That Exposed El Sisimite",
+        "descricao": descricao_llm,
+    }))
+
+    salvas = modelado.trocas_salvas(ref, lambda: modelado.cultura_e_trocas(
+        modelado.texto_da_referencia(ref), False, referencia_id=ref["id"],
+        evidencia=modelado.evidencia_da_referencia(ref),
+        descricao=ref["descricao"]))
+    assert salvas["descricao"] == descricao_llm
+
+    # Retomada le trocas.json sem chamar o LLM de novo.
+    salvas_retomada = modelado.trocas_salvas(
+        ref, lambda: pytest.fail("chamou o LLM na retomada"))
+    roteiro = modelado.montar_roteiro(
+        ref, salvas_retomada["trocas"], cultura=salvas_retomada["cultura"],
+        titulo=salvas_retomada.get("titulo"),
+        descricao=salvas_retomada.get("descricao"))
+
+    assert roteiro["metadados"]["descricao"] == descricao_llm
+    assert roteiro["metadados"]["folklore_note"] == descricao_llm
+    assert verificar._checar_post_proprio(roteiro).ok
+
+
+@pytest.mark.parametrize("descricao_ruim", [
+    "",
+    "D" * 301,
+    "In the mountains of Honduras babies vanished from their hammocks.",
+    "A chilling tale from the mountains #folklore",
+    ["A ghost story."],
+    True,
+    "A chilling tale from the mountains 👻",
+    "A chilling tale told by @creator on a dark road.",
+])
+def test_descricao_invalida_do_llm_cai_no_fallback_sem_repetir_viral(
+        tmp_path, monkeypatch, descricao_ruim):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "sisimite-ruim", DESCRICAO_SISIMITE, FALA_SISIMITE)
+    ref = _referencia(raiz, "sisimite-ruim")
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "generica",
+        "nomes_inventados": [],
+        "titulo": "The Ash Doll That Exposed El Sisimite",
+        "descricao": descricao_ruim,
+    }))
+
+    salvas = modelado.trocas_salvas(ref, lambda: modelado.cultura_e_trocas(
+        modelado.texto_da_referencia(ref), False, referencia_id=ref["id"],
+        evidencia=modelado.evidencia_da_referencia(ref),
+        descricao=ref["descricao"]))
+    assert "descricao" not in salvas
+
+    roteiro = modelado.montar_roteiro(
+        ref, salvas["trocas"], cultura=salvas["cultura"],
+        titulo=salvas.get("titulo"), descricao=salvas.get("descricao"))
+    assert verificar._checar_post_proprio(roteiro).ok
+
+
+def test_fallback_descricao_quando_todas_as_frases_repetem_o_viral(tmp_path):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Every midnight the lantern floats above the flooded bridge. "
+        "Nobody crosses the wooden planks after the bell strikes twelve. "
+        "Those who answer the whisper vanish before sunrise."
+    )
+    _criar_referencia(raiz, "tudo-repetido", fala, fala)
+    ref = _referencia(raiz, "tudo-repetido")
+
+    roteiro = modelado.montar_roteiro(ref, [], titulo="The Lantern Over the Water")
+    descricao = roteiro["metadados"]["descricao"]
+
+    assert descricao
+    assert len(descricao) <= modelado.DESCRICAO_MAX
+    assert not modelado._repete_descricao(descricao, fala)
+    assert verificar._checar_post_proprio(roteiro).ok
+
+
+@pytest.mark.parametrize("invalida", [
+    ["A ghost story."],
+    True,
+    123,
+    {"texto": "A ghost story."},
+    "A chilling tale in the fog 👻",
+    "In the hills of Honduras 🇭🇳 a shadow waits.",
+    "A chilling tale told by @creator on the road.",
+])
+def test_descricao_valida_recusa_nao_string_emoji_e_handle(invalida):
+    assert modelado._descricao_valida(invalida, DESCRICAO_SISIMITE) is None
+
+
+def test_descricao_do_llm_com_nome_trocado_nao_vaza_no_turno_novo(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Lalo walked alone down the dusty road at midnight. "
+        "He heard a sharp whistle behind the dry trees. "
+        "Nobody in the village ever saw Lalo again."
+    )
+    descricao_viral = "Scary Mexican legend from the hills #folklore #horrortok"
+    _criar_referencia(raiz, "lalo-turno-novo", descricao_viral, fala)
+    ref = _referencia(raiz, "lalo-turno-novo")
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+        "cultura": "mexicana",
+        "nomes_inventados": ["Lalo"],
+        "titulo": "The Whistle on the Midnight Road",
+        "descricao": "Lalo hears a strange whistle on the midnight road.",
+    }))
+
+    salvas = modelado.trocas_salvas(ref, lambda: modelado.cultura_e_trocas(
+        modelado.texto_da_referencia(ref), False, referencia_id=ref["id"],
+        evidencia=modelado.evidencia_da_referencia(ref),
+        descricao=ref["descricao"]))
+    assert any(t["de"] == "Lalo" for t in salvas["trocas"])
+    assert "descricao" not in salvas
+
+    roteiro = modelado.montar_roteiro(
+        ref, salvas["trocas"], cultura=salvas["cultura"],
+        titulo=salvas.get("titulo"), descricao=salvas.get("descricao"))
+    substituto = next(t["para"] for t in salvas["trocas"] if t["de"] == "Lalo")
+
+    assert substituto in roteiro["cenas"][0]["fala"]
+    assert "lalo" not in roteiro["metadados"]["descricao"].casefold()
+    assert "lalo" not in roteiro["metadados"]["folklore_note"].casefold()
+    assert verificar._checar_post_proprio(roteiro).ok
+
+
+def test_retomada_com_trocas_json_contendo_nome_trocado_na_descricao_nao_vaza(
+        tmp_path):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Lalo walked alone down the dusty road at midnight. "
+        "He heard a sharp whistle behind the dry trees. "
+        "Nobody in the village ever saw Lalo again."
+    )
+    descricao_viral = "Scary Mexican legend from the hills #folklore #horrortok"
+    pasta = _criar_referencia(raiz, "lalo-retomada", descricao_viral, fala)
+    (pasta / "trocas.json").write_text(json.dumps({
+        "cultura": "mexicana",
+        "trocas": [{"de": "Lalo", "para": "Juan"}],
+        "titulo": "The Whistle on the Midnight Road",
+        "descricao": "Lalo hears a strange whistle on the midnight road.",
+    }), encoding="utf-8")
+    ref = _referencia(raiz, "lalo-retomada")
+
+    salvas = modelado.trocas_salvas(
+        ref, lambda: pytest.fail("chamou o LLM na retomada"))
+    roteiro = modelado.montar_roteiro(
+        ref, salvas["trocas"], cultura=salvas["cultura"],
+        titulo=salvas.get("titulo"), descricao=salvas.get("descricao"))
+
+    assert "Juan" in roteiro["cenas"][0]["fala"]
+    assert "lalo" not in roteiro["metadados"]["descricao"].casefold()
+    assert "Juan" in roteiro["metadados"]["descricao"]
+    assert roteiro["metadados"]["folklore_note"] == roteiro["metadados"]["descricao"]
+    assert verificar._checar_post_proprio(roteiro).ok

@@ -209,8 +209,17 @@ def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
                         estado="NOT_MEASURED" if "missing" in str(exc) or "lacks" in str(exc) else None)
 
 
+def _chave_numerada(caminho: str) -> tuple[int, int, str]:
+    """Ordena arquivos numerados (`imagem-100.png` depois de `imagem-11.png`)."""
+    nome = os.path.basename(caminho)
+    achado = re.search(r"-(\d+)\.[^.]+$", nome)
+    if achado:
+        return (0, int(achado.group(1)), nome)
+    return (1, 0, nome)
+
+
 def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
-    mp3s = sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")))
+    mp3s = sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")), key=_chave_numerada)
     if not mp3s and manifesto:
         return list(manifesto.get("duracoes_cenas") or [])
     return [float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -466,15 +475,15 @@ def _checar_capa_no_post(pasta: str, sha_video: str) -> Checagem:
 
 
 def _id_episodio(pasta: str, roteiro: dict) -> str | None:
-    """Id `s01eNN` da pasta: temporada.json, roteiro ou nome da pasta."""
+    """Id `s01eNN` da pasta: recibo legado `temporada.json`, roteiro ou nome da pasta."""
     candidatos: list[object] = []
     try:
         with open(os.path.join(pasta, "temporada.json"), encoding="utf-8") as f:
-            temporada = json.load(f)
+            recibo = json.load(f)
     except (OSError, ValueError):
-        temporada = None
-    if isinstance(temporada, dict):
-        candidatos.append(temporada.get("id"))
+        recibo = None
+    if isinstance(recibo, dict):
+        candidatos.append(recibo.get("id"))
     if isinstance(roteiro, dict):
         candidatos += [roteiro.get("id"), roteiro.get("episodio")]
     candidatos.append(os.path.basename(os.path.normpath(pasta)))
@@ -483,46 +492,6 @@ def _id_episodio(pasta: str, roteiro: dict) -> str | None:
         if achado:
             return achado.group(0)
     return None
-
-
-def aprovacao_juizes(ep: str) -> tuple[bool, str]:
-    """(ok, motivo) do registro dos 3 juizes cegos; ver `juizo_roteiro`."""
-    from .juizo_roteiro import aprovacao_juizes as consultar
-    return consultar(ep)
-
-
-def _checar_aprovacao_juizes(pasta: str, roteiro: dict, *,
-                            obrigatoria: bool = False) -> Checagem | None:
-    """Reprova episodio identificavel sem aprovacao dos 3 juizes cegos.
-
-    Sem id na pasta/roteiro a checagem nao se aplica (fixtures antigas e
-    auditorias sem `temporada.json`); com id, registro ausente reprova. No
-    episodio EN (`obrigatoria=True`, pelo contrato de tomadas) a ausencia de id
-    tambem reprova: capitulo da serie sempre tem `s01eNN`.
-    A aprovacao dos juizes e obrigatoria, sem override de ambiente.
-    """
-    if roteiro.get("avulso") is True:
-        if _id_episodio(pasta, roteiro):
-            return Checagem("aprovacao_juizes", False, "episodio de temporada marcado como avulso",
-                            "episodio avulso independente")
-        from .juizo_roteiro import aprovacao_avulso
-        ep_avulso = str(roteiro.get("id") or "")
-        raiz = str(roteiro.get("pasta_avulsos") or "")
-        ok, motivo = aprovacao_avulso(ep_avulso, raiz)
-        return Checagem("aprovacao_juizes", ok, motivo,
-                        "3 familias, media >= 8.5, notas >= 8 e 0 contradicoes internas")
-    ep = _id_episodio(pasta, roteiro)
-    esperado = "3 modelos distintos, media >= 8.5 e 0 contradicoes"
-    if not ep:
-        if obrigatoria:
-            return Checagem("aprovacao_juizes", False, "episodio EN sem id", esperado)
-        return None
-    try:
-        ok, motivo = aprovacao_juizes(ep)
-    except Exception as exc:  # registro ilegivel nunca derruba o verificar
-        return Checagem("aprovacao_juizes", False,
-                        f"registro ilegivel ({type(exc).__name__})", esperado)
-    return Checagem("aprovacao_juizes", ok, motivo, esperado)
 
 
 def _checar_gancho(pasta: str, texto: str) -> Checagem:
@@ -614,10 +583,89 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
         f"post proprio do canal (titulo terminando em {marca!r})")
 
 
+def _politica_imagens_ativa(roteiro: dict) -> bool:
+    if not isinstance(roteiro, dict):
+        return False
+    versao = roteiro.get("politica_imagens")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
+def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
+    """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`politica_imagens`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
+    from . import modelado
+
+    esperado = "descricoes nao-cartela ilustrativas, sem foto/tela/texto/vazio/repeticao"
+    achados: list[str] = []
+    anterior: str | None = None
+    numero = 0
+    for cena in roteiro.get("cenas") or []:
+        if not isinstance(cena, dict):
+            continue
+        for imagem in cena.get("imagens") or []:
+            if not isinstance(imagem, dict):
+                continue
+            numero += 1
+            if imagem.get("tipo") == "cartela":
+                continue
+            descricao = str(imagem.get("descricao") or "")
+            problemas = modelado.problemas_da_descricao(descricao, anterior=anterior)
+            anterior = descricao
+            if problemas:
+                achados.append(f"imagem {numero}: {', '.join(problemas)}")
+    detalhe = "; ".join(achados) or "todas as descricoes validas"
+    if not _politica_imagens_ativa(roteiro):
+        return Checagem(
+            "descricoes_de_imagem", True,
+            f"aviso (roteiro anterior a politica_imagens): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    return Checagem(
+        "descricoes_de_imagem", not achados,
+        detalhe,
+        esperado)
+
+
 def _checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> Checagem:
     problemas = checar_abertura(roteiro, exigir_gancho_tela=exigir_gancho_tela)
     return Checagem("abertura", not problemas, "; ".join(problemas) or "cold open ok",
                     "abertura com fala e sem moldura")
+
+
+def _politica_capa_ativa(roteiro: dict) -> bool:
+    gancho = roteiro.get("gancho_tela") if isinstance(roteiro, dict) else None
+    if not isinstance(gancho, dict):
+        return False
+    versao = gancho.get("politica_capa")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
+
+
+def _checar_capa_frase_inteira(roteiro: dict) -> Checagem:
+    """EN avulso/modelado: texto da capa nao pode terminar em palavra funcional.
+
+    So e obrigatoria em roteiros gerados sob a politica nova (`gancho_tela.politica_capa`).
+    Roteiros anteriores a politica geram apenas aviso (`obrigatoria=False`) para
+    nao travar retomada nem episodios em PREPARADO.
+    """
+    from . import modelado
+    esperado = "capa com frase inteira, sem terminar em palavra funcional"
+    gancho = roteiro.get("gancho_tela")
+    texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
+             else str(gancho or "")).strip()
+    texto = texto or str(roteiro.get("titulo") or "").strip()
+    problema = modelado.problema_capa_frase_inteira(texto)
+    if not _politica_capa_ativa(roteiro):
+        detalhe = problema or f"capa ok: {texto!r}"
+        return Checagem(
+            "capa_frase_inteira", True,
+            f"aviso (roteiro anterior a politica_capa): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    if problema is not None:
+        return Checagem("capa_frase_inteira", False, problema, esperado)
+    return Checagem("capa_frase_inteira", True, f"capa ok: {texto!r}", esperado)
 
 
 def _checar_fala_sem_chamada(roteiro: dict) -> Checagem:
@@ -646,6 +694,14 @@ def _checar_brilho_frame0(mp4: str) -> Checagem:
                     obrigatoria=False)
 
 
+def _gravar_prova(pasta: str, conteudo: bytes) -> str:
+    """Grava `prova.jpg` (dono unico) e devolve o caminho."""
+    destino = os.path.join(pasta, "prova.jpg")
+    with open(destino, "wb") as arquivo:
+        arquivo.write(conteudo)
+    return destino
+
+
 def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
            motivos: list[str], manifesto: dict) -> str:
     durs = _duracoes_falas(pasta, manifesto)
@@ -670,9 +726,9 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
         d.multiline_text((i * tw + 8, topo + th + 6), "\n".join(linhas),
                          fill=(230, 230, 230), font=fonte, spacing=4)
         t0 += du
-    destino = os.path.join(pasta, "prova.jpg")
-    folha.save(destino, quality=85)
-    return destino
+    buffer = io.BytesIO()
+    folha.save(buffer, "JPEG", quality=85)
+    return _gravar_prova(pasta, buffer.getvalue())
 
 
 def _medir(pasta: str) -> dict:
@@ -692,14 +748,17 @@ def _medir(pasta: str) -> dict:
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if eh_modelado(roteiro):
         checagens.append(_checar_post_proprio(roteiro))
+        checagens.append(_checar_descricoes_de_imagem(roteiro))
     if contrato.nome in ("en_folclore", "en_modelado"):
         checagens.append(_checar_fala_sem_chamada(roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
     elif eh_modelado(roteiro):
         checagens.append(_checar_abertura(roteiro, exigir_gancho_tela=True))
+    if contrato.tomadas and (roteiro.get("avulso") is True or eh_modelado(roteiro)):
+        checagens.append(_checar_capa_frase_inteira(roteiro))
     if contrato.tomadas:
-        pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
+        pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")), key=_chave_numerada)
         n_durs = len(_duracoes_falas(pasta, manifesto))
         checagens += [Checagem("arquivos", bool(cenas) and n_durs == len(cenas),
                                f"{n_durs} duracoes de cena, {len(cenas)} cenas",
@@ -707,7 +766,7 @@ def _medir(pasta: str) -> dict:
                                estado="NOT_MEASURED" if not n_durs else None),
                       *_checar_tomadas(contrato, pasta, manifesto)]
     else:
-        pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
+        pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")), key=_chave_numerada)
         mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
         checagens.append(Checagem("arquivos", bool(cenas) and len(pngs) == len(mp3s) == len(cenas),
                                   f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas",
@@ -735,7 +794,6 @@ def _medir(pasta: str) -> dict:
             hz = 0
         rapido = _moov_antes_de_mdat(mp4)
         trilha = _checar_trilha(mp4, dur, manifesto)
-        fim = eventos[-1][1] if eventos else 0.0
         total_tomadas = sum(float(t.get("duracao_s") or 0)
                             for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
         # cartela final da capa (capa.cartela_final): video mais longo, sem fala nem tomada
@@ -762,9 +820,7 @@ def _medir(pasta: str) -> dict:
             _checar_capa_no_post(pasta, short_sha),
             trilha,
             _checar_credito(pasta, manifesto, trilha.ok),
-            faixa("fim_legenda", abs(dur - cartela - fim), (0.0, contrato.folga_fim_legenda_s), "s", casas=2)
-            if eventos else Checagem("fim_legenda", False, "sem eventos de legenda",
-                                     "fim da legenda medido", estado="NOT_MEASURED"),
+            _checar_fim_legenda(pasta, roteiro, contrato, dur, cartela, eventos),
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
@@ -792,8 +848,39 @@ def _medir(pasta: str) -> dict:
     return relatorio
 
 
+def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
+                        cartela: float,
+                        eventos: list[tuple[float, float, str]]) -> Checagem:
+    """Compara o fim da ultima legenda com o fim do video (sem a cartela final).
+
+    Com recibo `alinhamento.json` integro e a ultima cena alinhada por Whisper
+    (fracao de casamento >= minimo), a ultima legenda termina na ultima palavra
+    e a voz deixa cauda silenciosa natural; aceita-se folga maior antes do fim
+    (`contrato.folga_fim_legenda_whisper_s`). Exceder o video ou operar sem a
+    ultima cena alinhada por Whisper mantem `contrato.folga_fim_legenda_s`.
+    """
+    if not eventos:
+        return Checagem("fim_legenda", False, "sem eventos de legenda",
+                        "fim da legenda medido", estado="NOT_MEASURED")
+    from . import audiovisual
+    fim = eventos[-1][1]
+    folga = dur - cartela - fim
+    limite_alem = contrato.folga_fim_legenda_s
+    com_whisper = audiovisual.ultima_cena_alinhada_whisper(pasta, roteiro)
+    limite_antes = contrato.folga_fim_legenda_whisper_s if com_whisper else limite_alem
+    ok = -limite_alem <= folga <= limite_antes
+    valor = (f"{folga:.2f}s antes do fim" if folga >= 0
+             else f"{-folga:.2f}s alem do fim")
+    esperado = (
+        f"ate {limite_antes:g}s antes do fim (Whisper) ou {limite_alem:g}s alem"
+        if com_whisper
+        else f"ate {limite_alem:g}s antes ou alem do fim"
+    )
+    return Checagem("fim_legenda", ok, valor, esperado)
+
+
 def _checar_modo(pasta: str, roteiro: dict, contrato) -> Checagem | None:
-    """Id e modo. Nao consulta o painel de tres juizes."""
+    """Id e modo do episodio no contrato com tomadas."""
     if not contrato.tomadas:
         return None
     if roteiro.get("avulso") is True:
@@ -857,7 +944,7 @@ def verificar(pasta: str) -> dict:
         if artifacts.inventory(pasta) != identity["inventory"]:
             raise RuntimeError("artifact changed during verification")
         if report.get("prova"):
-            import shutil
-            shutil.copyfile(report["prova"], os.path.join(pasta, "prova.jpg"))
-        artifacts.atomic_json(os.path.join(pasta, "verificacao.json"), report)
+            with open(report["prova"], "rb") as arquivo:
+                _gravar_prova(pasta, arquivo.read())
+        artifacts.gravar_verificacao(pasta, report)
         return report

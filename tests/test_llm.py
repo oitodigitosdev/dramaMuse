@@ -2,14 +2,15 @@ import base64
 import json
 
 import pytest
+import requests
 
 from dramamuse import llm
 
 
 @pytest.fixture(autouse=True)
 def _sem_chaves_reais(monkeypatch, tmp_path):
-    """Bloqueia o auth.json real do Hermes; testes de Codex apontam o caminho."""
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    """Bloqueia o login real do Codex; testes de Codex apontam o caminho."""
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
 
 
 def test_extrair_json_com_cerca():
@@ -136,9 +137,9 @@ def test_config_llm_usa_os_padroes_do_codex(monkeypatch, tmp_path):
     token = _jwt({"exp": 9999999999,
                   "https://api.openai.com/auth": {"chatgpt_account_id": "conta"}})
     caminho = tmp_path / "auth.json"
-    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": token, "base_url": llm.CODEX_BASE}]}}), encoding="utf-8")
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    caminho.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": token, "account_id": "conta"}}), encoding="utf-8")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     cfg = llm._config_llm()
     assert cfg.base == llm.CODEX_BASE
     assert cfg.model == "gpt-6.2-sol"
@@ -153,7 +154,7 @@ def ambiente_cadeia(monkeypatch, tmp_path):
     for nome in ("DRAMAMUSE_LLM_BASE", "DRAMAMUSE_LLM_MODEL", "DRAMAMUSE_LLM_EFFORT",
                  "DRAMAMUSE_LLM_MAX_TOKENS", "GEMINI_API_KEY"):
         monkeypatch.delenv(nome, raising=False)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
     return monkeypatch
 
 
@@ -161,14 +162,30 @@ def _auth_codex(tmp_path):
     token = _jwt({"exp": 9999999999,
                   "https://api.openai.com/auth": {"chatgpt_account_id": "conta"}})
     caminho = tmp_path / "auth.json"
-    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": token, "base_url": llm.CODEX_BASE}]}}), encoding="utf-8")
+    caminho.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": token, "account_id": "conta",
+        "refresh_token": "refresh-fixture"}}), encoding="utf-8")
     return caminho, token
+
+
+def _resposta_codex(texto: str):
+    """SSE de `response.completed` como o backend Codex devolve."""
+    evento = {"type": "response.completed", "response": {"output": [
+        {"type": "message", "content": [{"type": "output_text", "text": texto}]}]}}
+    resposta = requests.Response()
+    resposta.status_code = 200
+    resposta._content = b"\n".join([
+        b"event: response.completed",
+        b"data: " + json.dumps(evento).encode(),
+        b"",
+    ])
+    resposta._content_consumed = True
+    return resposta
 
 
 @pytest.mark.parametrize("com_gemini, com_codex", [(True, True), (True, False),
                                                    (False, True), (False, False)])
-@pytest.mark.parametrize("effort", [None, "off", "low", "high", "max"])
+@pytest.mark.parametrize("effort", [None, "off", "low", "medium", "high", "max"])
 def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(
         ambiente_cadeia, tmp_path, com_gemini, com_codex, effort):
     if com_gemini:
@@ -176,32 +193,32 @@ def test_cadeia_llm_ordena_modelos_e_filtra_por_credencial(
     token = ""
     if com_codex:
         caminho, token = _auth_codex(tmp_path)
-        ambiente_cadeia.setattr(llm, "HERMES_AUTH_PATH", caminho)
+        ambiente_cadeia.setattr(llm, "CODEX_AUTH_PATH", caminho)
     if effort is not None:
         ambiente_cadeia.setenv("DRAMAMUSE_LLM_EFFORT", effort)
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_MAX_TOKENS", "1234")
     esperado = []
     if com_gemini:
         esperado.append(llm.ConfigLLM(llm.GEMINI_BASE, llm.GEMINI_MODEL, "gemini-fake",
-                                      effort or "high", 1234, "gemini"))
+                                      effort or "medium", 1234, "gemini"))
     if com_codex:
         esperado.append(llm.ConfigLLM(llm.CODEX_BASE, llm.CODEX_MODEL, token,
                                       effort or "medium", 1234, "openai-codex"))
     assert llm._cadeia_llm() == esperado
 
 
-def test_cadeia_llm_override_codex_usa_o_token_do_hermes(ambiente_cadeia, tmp_path):
+def test_cadeia_llm_override_codex_usa_o_token_do_codex_cli(ambiente_cadeia, tmp_path):
     caminho, token = _auth_codex(tmp_path)
-    ambiente_cadeia.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    ambiente_cadeia.setattr(llm, "CODEX_AUTH_PATH", caminho)
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_BASE", llm.CODEX_BASE + "/")
     ambiente_cadeia.setenv("DRAMAMUSE_LLM_MODEL", "gpt-6.2-sol")
     assert llm._cadeia_llm() == [
-        llm.ConfigLLM(llm.CODEX_BASE, "gpt-6.2-sol", token, "high", 32000, "override")]
+        llm.ConfigLLM(llm.CODEX_BASE, "gpt-6.2-sol", token, "medium", 32000, "override")]
 
 
 def test_config_llm_le_o_ambiente(monkeypatch, tmp_path):
     caminho, token = _auth_codex(tmp_path)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", caminho)
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
     monkeypatch.setenv("DRAMAMUSE_LLM_BASE", llm.CODEX_BASE + "/")
     monkeypatch.setenv("DRAMAMUSE_LLM_MODEL", "modelo-x")
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", "low")
@@ -215,13 +232,13 @@ def test_config_llm_le_o_ambiente(monkeypatch, tmp_path):
     assert cfg.nome == "override"
 
 
-@pytest.mark.parametrize("valor", ["off", "low", "high", "max"])
+@pytest.mark.parametrize("valor", ["off", "low", "medium", "high", "max"])
 def test_config_llm_aceita_o_registro_de_effort(monkeypatch, valor):
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", valor)
     assert llm._config_llm().effort == valor
 
 
-@pytest.mark.parametrize("valor", ["medium", "minimal", "alta", ""])
+@pytest.mark.parametrize("valor", ["minimal", "alta", ""])
 def test_config_llm_recusa_effort_fora_do_registro(monkeypatch, valor):
     monkeypatch.setenv("DRAMAMUSE_LLM_EFFORT", valor)
     with pytest.raises(RuntimeError, match="DRAMAMUSE_LLM_EFFORT"):
@@ -234,24 +251,84 @@ def test_config_llm_recusa_max_tokens_nao_inteiro(monkeypatch):
         llm._config_llm()
 
 
-def test_credencial_codex_usa_o_primeiro_item_do_pool(tmp_path):
+def test_credencial_codex_le_o_access_token_do_login(tmp_path):
     caminho, token = _auth_codex(tmp_path)
     assert llm._credencial_codex(caminho) == (token, llm.CODEX_BASE)
 
 
-def test_credencial_codex_usa_base_url_do_pool(tmp_path):
-    token = _jwt({"exp": 9999999999,
-                  "https://api.openai.com/auth": {"chatgpt_account_id": "conta"}})
-    caminho = tmp_path / "auth.json"
-    caminho.write_text(json.dumps({"credential_pool": {"openai-codex": [{
-        "access_token": token, "base_url": llm.CODEX_BASE + "/"}]}}),
-        encoding="utf-8")
-    assert llm._credencial_codex(caminho) == (token, llm.CODEX_BASE)
+def test_credencial_codex_usa_codex_home_quando_definido(monkeypatch, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    museu = tmp_path / "codex-home"
+    museu.mkdir()
+    (museu / "auth.json").write_bytes(caminho.read_bytes())
+    monkeypatch.setenv("CODEX_HOME", str(museu))
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "nao-usado.json")
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta_codex("texto do codex")
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
+    assert enviados["url"] == llm.CODEX_BASE + "/responses"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+    assert enviados["headers"]["chatgpt-account-id"] == "conta"
+
+
+def test_codex_home_so_com_espacos_cai_no_caminho_padrao(monkeypatch, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", "   ")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", caminho)
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta_codex("ok")
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "ok"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+
+
+def test_codex_home_com_til_resolve_no_home_do_ambiente(monkeypatch, tmp_path):
+    caminho, token = _auth_codex(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", "~/alt")
+    (tmp_path / "alt").mkdir()
+    (tmp_path / "alt" / "auth.json").write_bytes(caminho.read_bytes())
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "nao-usado.json")
+    enviados = {}
+
+    def post(url, **kwargs):
+        enviados.update(url=url, **kwargs)
+        return _resposta_codex("ok")
+
+    monkeypatch.setattr(requests, "post", post)
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "ok"
+    assert enviados["headers"]["Authorization"] == f"Bearer {token}"
+
+
+def test_credencial_codex_nao_modifica_o_arquivo(tmp_path):
+    caminho, _ = _auth_codex(tmp_path)
+    antes = caminho.read_bytes()
+    mtime = caminho.stat().st_mtime_ns
+    assert llm._credencial_codex(caminho) is not None
+    assert llm._conta_do_arquivo_codex(caminho) == "conta"
+    assert caminho.read_bytes() == antes
+    assert caminho.stat().st_mtime_ns == mtime
 
 
 @pytest.mark.parametrize("conteudo", [None, "{quebrado", "", "null", "{}",
-                                      '{"credential_pool": {"openai-codex": []}}',
-                                      '{"credential_pool": {"openai-codex": [{}]}}'])
+                                      '{"tokens": {}}', '{"tokens": []}',
+                                      '{"tokens": {"access_token": ""}}',
+                                      '{"tokens": {"access_token": "   "}}',
+                                      '{"tokens": {"access_token": 7}}',
+                                      '{"credential_pool": {"openai-codex": '
+                                      '[{"access_token": "token-legado"}]}}'])
 def test_credencial_codex_ignora_arquivo_sem_token(tmp_path, conteudo):
     caminho = tmp_path / "auth.json"
     if conteudo is not None:
@@ -392,8 +469,9 @@ def test_en_dry_run_modelo_no_contrato(monkeypatch):
 def test_en_sem_chave_aborta(monkeypatch, temporada_en, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
-    with pytest.raises(RuntimeError, match=r"GEMINI_API_KEY ausente.*openai-codex"):
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
+    with pytest.raises(RuntimeError,
+                       match=r"GEMINI_API_KEY ausente.*\.codex/auth\.json.*codex login"):
         llm.gerar_roteiro("tema", dry_run=False)
 
 
@@ -574,27 +652,12 @@ def test_feedback_duracao_pt_continua_em_portugues():
     assert pedido.startswith("A narracao de 120 palavras durou 30,0s; precisa de 38-42s")
 
 
-def test_system_en_e_independente_no_canal_night_road_tapes():
-    assert "The Night Road Tapes" in llm.SYSTEM_EN
+def test_system_en_e_independente_no_canal_legends_in_ink():
+    assert "Legends in Ink" in llm.SYSTEM_EN
+    assert "The Night Road Tapes" not in llm.SYSTEM_EN
     assert "Brazilian Night" not in llm.SYSTEM_EN
     assert "one complete account" not in llm.SYSTEM_EN
     assert "standalone" in llm.SYSTEM_EN.lower()
-
-
-def test_en_prompt_pede_o_titulo_com_a_temporada():
-    from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e14 season outline", EN_FOLCLORE, "historical continuity")
-    assert "<Title> | The Night Road Tapes S01ENN" in pedido
-
-
-def test_en_prompt_pede_os_campos_de_continuidade_do_seriado():
-    from dramamuse.contrato import EN_FOLCLORE
-    pedido = llm._prompt_usuario_en("s01e16 season outline", EN_FOLCLORE, "historical continuity")
-    assert "abre_do_anterior" in pedido
-    assert "fio_que_avanca" in pedido
-    assert "gancho_proximo" in pedido
-    assert "last sentence of the narration must be gancho_proximo" in pedido
-    assert "first sentence is a standalone hook" in pedido
 
 
 def test_en_campos_do_seriado_sao_preservados_e_precisam_ser_texto(monkeypatch):

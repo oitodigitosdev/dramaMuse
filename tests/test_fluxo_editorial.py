@@ -116,21 +116,6 @@ def test_voz_fora_da_meta_com_roteiro_aprovado_segue_para_imagens(monkeypatch, t
     assert imagens
 
 
-def test_pre_pass_diario_nao_chama_juizes(monkeypatch, tmp_path):
-    from dramamuse import auto_proximo, juizo_roteiro
-    monkeypatch.setattr(juizo_roteiro, "aprovar", lambda *a, **k: (_ for _ in ()).throw(
-        AssertionError("pre-pass nao pode julgar")))
-    caminho = tmp_path / "s01e21.md"
-    texto = "Status: nao-produzido.\n"
-    caminho.write_text(texto)
-    monkeypatch.setattr(auto_proximo, "escolher", lambda *a, **k: type(
-        "C", (), {"id": "s01e21", "numero": 21, "fonte": "fixture",
-                  "episodio": type("E", (), {"caminho": str(caminho), "texto": texto})()})())
-    rel = auto_proximo.rodar(str(tmp_path), commit=False)
-    assert rel["ok"] is True
-    assert caminho.read_text() == "Status: proximo\n"
-
-
 def test_temas_entra_na_politica_do_verificador():
     from dramamuse.artifacts import verifier_policy
     assert "temas.py" in verifier_policy()["source"]
@@ -227,10 +212,8 @@ def test_pedido_tts_distribui_tempo_por_cena_mesmo_sem_estilo(monkeypatch, tmp_p
     assert all('full episode' not in estilo for estilo in estilos_enviados)
 
 
-def test_avulso_chega_ao_jev_sem_consultar_painel(monkeypatch, tmp_path):
-    from dramamuse import juizo_roteiro
+def test_avulso_chega_ao_jev(monkeypatch, tmp_path):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
-    monkeypatch.setattr(juizo_roteiro, 'aprovacao_avulso', lambda *a: pytest.fail('painel chamado'))
     dados = _roteiro_en(42)
     dados.update(avulso=True, id='ep01')
     def julgar(*a, **k):

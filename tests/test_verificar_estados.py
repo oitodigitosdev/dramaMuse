@@ -11,13 +11,6 @@ from dramamuse.contrato import Checagem, EN_FOLCLORE
 
 @pytest.fixture
 def episodio(tmp_path, monkeypatch):
-    s01 = tmp_path / "cerebro" / "s01"
-    (s01 / "juizes").mkdir(parents=True)
-    monkeypatch.setenv("RV_CEREBRO", str(s01))
-    (s01 / "juizes" / "s01e02.json").write_text(json.dumps({
-        "modelos": ["fixture-a", "fixture-b", "fixture-c"],
-        "notas": [9, 9, 9], "contradicoes_canone": 0,
-    }), encoding="utf-8")
     # Contrato vigente: 63 s, 280 palavras, 15 tomadas.
     abertura = " ".join(["word"] * 3) + ". " + " ".join(["word"] * 37)
     roteiro = {"id": "s01e02",
@@ -307,3 +300,214 @@ def test_analise_de_audio_nao_processa_video(monkeypatch):
     assert verificar._lufs("short.mp4") == -14.1
     assert verificar._pausas_mudas("short.mp4", 104.467) == 0
     assert all("-vn" in argv for argv in chamadas)
+
+
+def test_capa_frase_inteira_reprova_palavra_funcional_e_aprova_inteira(episodio):
+    # Checagem direta com politica_capa=1 reprova palavra funcional do gate e so pontuacao.
+    ruim = verificar._checar_capa_frase_inteira({
+        "modo": "modelado",
+        "gancho_tela": {"texto": "DID YOU KNOW THAT IN THE", "politica_capa": 1},
+    })
+    assert ruim.nome == "capa_frase_inteira"
+    assert ruim.obrigatoria is True
+    assert ruim.ok is False and ruim.estado == "FAIL"
+    assert "'the'" in ruim.valor
+
+    ruim_of = verificar._checar_capa_frase_inteira({
+        "avulso": True,
+        "gancho_tela": {"texto": "", "politica_capa": 1},
+        "titulo": "The Curse of",
+    })
+    assert ruim_of.ok is False and "'of'" in ruim_of.valor
+
+    ruim_pont = verificar._checar_capa_frase_inteira({
+        "modo": "modelado",
+        "gancho_tela": {"texto": "...", "politica_capa": 1},
+    })
+    assert ruim_pont.ok is False and ruim_pont.estado == "FAIL"
+    assert "sem palavras" in ruim_pont.valor
+
+    # Frases inteiras e terminacoes validas (particulas/auxiliares/pronomes) aprovam no gate.
+    for valida in (
+        "REJECTED BY HEAVEN AND HELL",
+        "NEVER LET IT IN",
+        "KEEP THE LIGHTS ON",
+        "DID YOU HEAR THAT",
+        "IT KNOWS WHERE YOU ARE",
+        "RUN WHILE YOU CAN",
+        "THE EVIL WITHIN",
+        "NOT DEAD YET",
+    ):
+        bom = verificar._checar_capa_frase_inteira({
+            "modo": "modelado",
+            "gancho_tela": {"texto": valida, "politica_capa": 1},
+        })
+        assert bom.ok is True and bom.estado == "PASS", valida
+        assert bom.obrigatoria is True
+
+    # Roteiro anterior a politica (sem politica_capa) vira aviso e nunca reprova.
+    antigo = verificar._checar_capa_frase_inteira({
+        "modo": "modelado",
+        "gancho_tela": {"texto": "DID YOU KNOW THAT IN THE"},
+    })
+    assert antigo.ok is True
+    assert antigo.obrigatoria is False
+    assert antigo.estado == "NOT_MEASURED"
+    assert "politica_capa" in antigo.valor and "'the'" in antigo.valor
+
+    # Integrado no verificar(): roteiro antigo sem marcador nao reprova (evita travar PREPARADO).
+    arquivo = episodio / "roteiro.json"
+    roteiro = json.loads(arquivo.read_text(encoding="utf-8"))
+    roteiro.pop("id")
+    roteiro["avulso"] = True
+    roteiro["gancho_tela"] = {"texto": "DID YOU KNOW THAT IN THE"}
+    arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
+    rel_antigo = verificar.verificar(str(episodio))
+    check_antigo = next(c for c in rel_antigo["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert check_antigo["ok"] is True and check_antigo["obrigatoria"] is False
+    assert check_antigo["estado"] == "NOT_MEASURED"
+
+    # Integrado no verificar(): roteiro novo (politica_capa=1) com gancho cortado reprova.
+    roteiro["gancho_tela"] = {"texto": "DID YOU KNOW THAT IN THE", "politica_capa": 1}
+    arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert check["obrigatoria"] is True
+    assert rel["ok"] is False
+
+    # Com frase inteira na capa sob a politica nova, capa_frase_inteira aprova.
+    roteiro["gancho_tela"] = {"texto": "NEVER LET IT IN", "politica_capa": 1}
+    arquivo.write_text(json.dumps(roteiro), encoding="utf-8")
+    rel_ok = verificar.verificar(str(episodio))
+    check_ok = next(c for c in rel_ok["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert check_ok["ok"] is True and check_ok["estado"] == "PASS"
+
+
+def test_modelado_entra_na_politica_do_verificador():
+    from dramamuse.artifacts import verifier_policy
+    policy = verifier_policy()
+    assert "modelado.py" in policy["source"]
+    assert policy["source"]["modelado.py"]
+
+
+def _ajustar_fim_legenda(episodio, fim_s: float, *, com_recibo_whisper: bool = False,
+                         origem: str = "whisper_word_alignment",
+                         origens_por_cena: dict[int, str] | None = None,
+                         fracoes_por_cena: dict[int, float | None] | None = None) -> None:
+    from dramamuse import alinhamento
+
+    m = int(fim_s // 60)
+    s = int(fim_s % 60)
+    ms = int(round((fim_s - int(fim_s)) * 1000))
+    (episodio / "legendas.srt").write_text(
+        f"1\n00:00:00,000 --> 00:{m:02d}:{s:02d},{ms:03d}\nword\n",
+        encoding="utf-8",
+    )
+    subs.escrever_ass(
+        [{"inicio": 0.0, "fim": fim_s,
+          "palavras": [{"word": "word", "start_ms": 0, "end_ms": int(round(fim_s * 1000))}]}],
+        str(episodio / "legendas.ass"),
+    )
+    recibo = episodio / "alinhamento.json"
+    if recibo.exists():
+        recibo.unlink()
+    if com_recibo_whisper:
+        roteiro = json.loads((episodio / "roteiro.json").read_text(encoding="utf-8"))
+        cenas = []
+        for idx in range(1, len(roteiro["cenas"]) + 1):
+            wav = episodio / f"fala-{idx:02d}.wav"
+            wav.write_bytes(f"wav-{idx}".encode("utf-8"))
+            cenas.append({
+                "cena": idx,
+                "arquivo_audio": wav.name,
+                "origem_tempos": (origens_por_cena or {}).get(idx, origem),
+                "fracao_casamento": (fracoes_por_cena or {}).get(idx, 0.95),
+            })
+        alinhamento.gravar_alinhamento(episodio, cenas)
+
+
+def test_fim_legenda_cauda_whisper_passa(episodio):
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=True)
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert rel["ok"] is True
+
+
+def test_fim_legenda_alem_do_video_reprova_mesmo_com_whisper(episodio):
+    _ajustar_fim_legenda(episodio, 63.6, com_recibo_whisper=True)
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+
+
+def test_fim_legenda_cauda_sem_recibo_whisper_valido_reprova(episodio):
+    # Sem alinhamento.json: limite permanece 0,5 s.
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=False)
+    rel_sem = verificar.verificar(str(episodio))
+    check_sem = next(c for c in rel_sem["checagens"] if c["nome"] == "fim_legenda")
+    assert check_sem["ok"] is False and check_sem["estado"] == "FAIL"
+
+    # Recibo com origem estimada (nao Whisper): limite permanece 0,5 s.
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=True,
+                         origem="estimated_acoustic_distribution")
+    rel_est = verificar.verificar(str(episodio))
+    check_est = next(c for c in rel_est["checagens"] if c["nome"] == "fim_legenda")
+    assert check_est["ok"] is False and check_est["estado"] == "FAIL"
+
+    # Recibo Whisper adulterado (audio alterado depois de gravar): limite permanece 0,5 s.
+    _ajustar_fim_legenda(episodio, 62.4, com_recibo_whisper=True)
+    (episodio / "fala-01.wav").write_bytes(b"wav-adulterado")
+    rel_tamper = verificar.verificar(str(episodio))
+    check_tamper = next(c for c in rel_tamper["checagens"] if c["nome"] == "fim_legenda")
+    assert check_tamper["ok"] is False and check_tamper["estado"] == "FAIL"
+
+    # Mesmo com recibo Whisper valido, cauda acima de 1,0 s reprova.
+    _ajustar_fim_legenda(episodio, 61.9, com_recibo_whisper=True)
+    rel_longa = verificar.verificar(str(episodio))
+    check_longa = next(c for c in rel_longa["checagens"] if c["nome"] == "fim_legenda")
+    assert check_longa["ok"] is False and check_longa["estado"] == "FAIL"
+
+
+def test_fim_legenda_cena_do_meio_estimada_e_ultima_whisper_passa(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        origens_por_cena={3: "estimated_acoustic_distribution"},
+        fracoes_por_cena={3: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert rel["ok"] is True
+
+
+def test_fim_legenda_ultima_cena_estimada_reprova(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        origens_por_cena={7: "estimated_acoustic_distribution"},
+        fracoes_por_cena={7: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+
+
+def test_fim_legenda_ultima_cena_whisper_com_fracao_null_reprova(episodio):
+    _ajustar_fim_legenda(
+        episodio,
+        62.4,
+        com_recibo_whisper=True,
+        fracoes_por_cena={7: None},
+    )
+    rel = verificar.verificar(str(episodio))
+    check = next(c for c in rel["checagens"] if c["nome"] == "fim_legenda")
+    assert check["ok"] is False and check["estado"] == "FAIL"
+    assert rel["ok"] is False
+

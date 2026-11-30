@@ -31,5 +31,5 @@ Preconditions:
 
 - The cover is Pillow with bundled TrueType fonts. A missing or invalid font raises `OSError`; there is no default-font fallback. Diagnose it with `capa._fonte("missing-verification-font.ttf", 20)` and expect `OSError`.
 - The clip carries silence, so it fails `--verificar` by design. Do not run the mp4 contract on it and do not read that rejection as a cover bug.
-- `--amostra-frame0` exits before touching the pipeline: it does not read `DRAMAMUSE_TEMPORADA`, does not select a season episode, and does not write anything outside `<dir>`.
+- `--amostra-frame0` exits before touching the pipeline: it does not read a season, does not select an episode, and does not write anything outside `<dir>`.
 - The fixed hook text and episode number mean two different episodes produce the same cover here. Use the real render for editorial approval.

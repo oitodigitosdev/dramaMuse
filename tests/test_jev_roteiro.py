@@ -1107,3 +1107,73 @@ def test_falha_sem_nota_nao_persiste_vinculo_autorizante(monkeypatch, tmp_path, 
         assert 'vinculo' not in final['jev']
     else:
         assert caminho.read_bytes() == antes
+
+
+def test_campo_vazio_conta_no_teto_de_correcoes_e_jev_reprova_na_terceira(
+        monkeypatch, tmp_path, capsys):
+    from dramamuse import llm, temas
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    v1_vazia = json.dumps({
+        "titulo": "t",
+        "metadados": {"titulo_post": "O porteiro abriu a caixa"},
+        "cenas": [{"fala": "", "prompt_imagem": "a 40-year-old man"}]
+        + [{"fala": " ".join(["noite"] * 22), "prompt_imagem": "a 40-year-old man"}] * 5,
+    })
+    respostas_llm = [v1_vazia, _roteiro_json(), _roteiro_json()]
+    chamadas_llm = []
+    chamadas_jev = []
+
+    def llm_falso(*args, **kwargs):
+        chamadas_llm.append(len(chamadas_llm) + 1)
+        return respostas_llm[len(chamadas_llm) - 1]
+
+    def jev_falso(estado, perguntas):
+        chamadas_jev.append(estado)
+        return _resposta(4)
+
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(temas, "consultar_jev", jev_falso)
+
+    with pytest.raises(RuntimeError, match=r"roteiro reprovado pelo Jev: .*apos 2 correcoes"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+
+    saida = capsys.readouterr().out
+    assert len(chamadas_llm) == 3
+    assert len(chamadas_jev) == 2
+    assert "LLM tentativa 3 recusada" not in saida
+    assert saida.count("pedindo reescrita...") == 2
+
+
+def test_campo_vazio_conta_no_teto_de_correcoes_e_regra_local_levanta_permanente(
+        monkeypatch, tmp_path, capsys):
+    from dramamuse import llm, temas
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
+    v1_vazia = json.dumps({
+        "titulo": "t",
+        "metadados": {"titulo_post": "O porteiro abriu a caixa"},
+        "cenas": [{"fala": "", "prompt_imagem": "a 40-year-old man"}]
+        + [{"fala": " ".join(["noite"] * 22), "prompt_imagem": "a 40-year-old man"}] * 5,
+    })
+    curto = _roteiro_json(palavras_por_cena=5)
+    respostas_llm = [v1_vazia, curto, curto]
+    chamadas_llm = []
+
+    def llm_falso(*args, **kwargs):
+        chamadas_llm.append(len(chamadas_llm) + 1)
+        return respostas_llm[len(chamadas_llm) - 1]
+
+    monkeypatch.setattr(llm, "_chamar_llm", llm_falso)
+    monkeypatch.setattr(temas, "consultar_jev",
+                        lambda *a, **k: pytest.fail("nao deveria chegar ao Jev"))
+
+    with pytest.raises(recuperacao.Permanente, match=r"ROTEIRO reprovado apos 2 correcoes"):
+        pipeline.rodar_tema("tema", str(tmp_path))
+
+    saida = capsys.readouterr().out
+    assert len(chamadas_llm) == 3
+    assert "LLM tentativa 3 recusada" not in saida
+    assert saida.count("pedindo reescrita...") == 2

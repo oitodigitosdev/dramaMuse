@@ -244,6 +244,212 @@ def test_escolher_referencia_trata_recusa_ilegivel_como_recusa(tmp_path):
     assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "seguinte"
 
 
+def test_escolher_referencia_considera_staging_orfao_como_usado_e_retoma_dono(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-1", views=900)
+    _criar_referencia(raiz, "viral-2", views=100)
+    out = tmp_path / "out"
+    staging = out / ".avulso-2026-09-25-manha.staging-abc123"
+    staging.mkdir(parents=True)
+    (staging / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "viral-1"}}), encoding="utf-8")
+
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="avulso-2026-09-25-noite")["id"]
+            == "viral-2")
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="avulso-2026-09-25-manha")["id"]
+            == "viral-1")
+
+
+def test_escolher_referencia_alinha_retomada_com_pipeline_e_nao_colapsa_usados(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=800)
+    _criar_referencia(raiz, "ref-c", views=100)
+    out = tmp_path / "out"
+    destino = out / "ep-1"
+    destino.mkdir(parents=True)
+    (destino / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "titulo": "A", "cenas": [{"fala": "x"}],
+                    "referencia": {"id": "ref-a"}}),
+        encoding="utf-8",
+    )
+    (destino / "short.mp4").write_bytes(b"nao-verificado")
+    staging = out / ".ep-1.staging-1"
+    staging.mkdir(parents=True)
+    (staging / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "titulo": "B", "cenas": [{"fala": "y"}],
+                    "referencia": {"id": "ref-b"}}),
+        encoding="utf-8",
+    )
+    recuperacao.salvar(str(staging), recuperacao.novo())
+
+    assert pipeline.roteiro_salvo_na_retomada("ep-1", str(out))["referencia"]["id"] == "ref-b"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-1")["id"] == "ref-b"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+
+    # Quando o destino esta realmente pronto (publicado), o proprio episodio fica com ref-a,
+    # mas outro episodio ainda considera ambas as referencias como usadas.
+    (destino / "publicacao.json").write_text("{}", encoding="utf-8")
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-1")["id"] == "ref-a"
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+
+
+def test_escolher_referencia_conta_staging_vivo_travado_como_usado(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=800)
+    _criar_referencia(raiz, "ref-c", views=100)
+    out = tmp_path / "out"
+    destino = out / "ep-1"
+    destino.mkdir(parents=True)
+    (destino / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "ref-a"}}), encoding="utf-8")
+    recuperacao.salvar(str(destino), recuperacao.novo())
+    staging_vivo = out / ".ep-1.staging-vivo"
+    staging_vivo.mkdir(parents=True)
+    (staging_vivo / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "ref-b"}}), encoding="utf-8")
+
+    fd = recuperacao.travar_staging(str(staging_vivo))
+    try:
+        assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-c"
+    finally:
+        os.close(fd)
+
+
+def test_escolher_referencia_varre_out_uma_unica_vez(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "ref-a", views=900)
+    _criar_referencia(raiz, "ref-b", views=100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "ep-1", "A", ["He heard a whistle."], referencia="ref-a")
+
+    listdir_real = os.listdir
+    varreduras = 0
+
+    def contar_listdir(caminho="."):
+        nonlocal varreduras
+        if os.path.abspath(str(caminho)) == os.path.abspath(str(out)):
+            varreduras += 1
+        return listdir_real(caminho)
+
+    monkeypatch.setattr(os, "listdir", contar_listdir)
+    assert modelado.escolher_referencia(str(raiz), str(out), tema="ep-2")["id"] == "ref-b"
+    assert varreduras == 1
+
+
+def test_escolher_referencia_e_entidades_recentes_usam_slug_do_tema(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "the-night-whistle", "The Night Whistle",
+                    ["El Silbón whistled in the dark."], referencia="silbon", mtime=1000)
+
+    assert modelado.entidades_recentes(str(out), exceto="The Night Whistle") == set()
+    assert (modelado.escolher_referencia(str(raiz), str(out),
+                                         tema="The Night Whistle")["id"]
+            == "silbon")
+
+
+def test_episodio_dry_run_nao_consome_referencia(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "popular", views=900)
+    _criar_referencia(raiz, "outra", views=100)
+    out = tmp_path / "out"
+    pasta = out / "ep-dry"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({
+            "referencia": {"id": "popular"},
+            "jev": {"vinculo": {"origem": "dry-run"}},
+        }),
+        encoding="utf-8",
+    )
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "popular"
+
+
+def test_escolher_referencia_pula_viral_so_com_chamada_do_criador(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(
+        raiz, "so-cta", views=900,
+        frases=[{"inicio_s": 0.0, "fim_s": 5.0,
+                 "texto": "Comment your country name and follow me for part 2!"}],
+    )
+    _criar_referencia(raiz, "com-historia", views=100)
+    out = tmp_path / "out"
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "com-historia"
+    assert modelado.escolher_referencia(str(raiz), str(out), preferida="so-cta") is None
+
+
+def test_entidades_recentes_inclui_descricao_da_referencia_e_hashtags(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "silbon", "El Silbón whistles on the plains", 900)
+    _candidata_da_lenda(raiz, "llorona", "La Llorona cries by the river", 100)
+    out = tmp_path / "out"
+    pasta = out / "ep-desc"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({
+            "titulo": "The Midnight Whistle",
+            "cenas": [{"fala": "He heard a distant whistle in the dark."}],
+            "referencia": {"id": "outra-antiga",
+                           "descricao": "The legend of El Silbón on the plains"},
+        }),
+        encoding="utf-8",
+    )
+
+    assert "silbon" in modelado.entidades_recentes(str(out))
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "llorona"
+
+    out_tags = tmp_path / "out-tags"
+    pasta_tag = out_tags / "ep-tag"
+    pasta_tag.mkdir(parents=True)
+    (pasta_tag / "roteiro.json").write_text(
+        json.dumps({
+            "titulo": "The Black Rider",
+            "cenas": [{"fala": "A rider waited at the crossroads."}],
+            "metadados": {"hashtags": ["#LegendsInInk", "#CharroNegro"]},
+        }),
+        encoding="utf-8",
+    )
+    assert "charro negro" in modelado.entidades_recentes(str(out_tags))
+
+
+def test_escolher_referencia_filtra_duracao_efetiva_string_e_none(tmp_path):
+    raiz = tmp_path / "dados"
+    pasta_str = _criar_referencia(raiz, "longo-str", views=900, duracao_s=180.0)
+    meta_str = json.loads((pasta_str / "meta.json").read_text(encoding="utf-8"))
+    meta_str["duracao_s"] = "180"
+    (pasta_str / "meta.json").write_text(json.dumps(meta_str), encoding="utf-8")
+    pasta_none = _criar_referencia(
+        raiz, "longo-none", views=800, duracao_s=160.0,
+        frases=[{"inicio_s": 0.0, "fim_s": 80.0, "texto": "He walked into the dark woods."},
+                {"inicio_s": 80.0, "fim_s": 160.0, "texto": "The shadows closed behind him."}],
+        storyboard={"tomadas": [
+            {"inicio_s": 0.0, "fim_s": 50.0, "tipo": "ilustracao",
+             "assunto": "woods", "enquadramento": "wide", "texto_tela": "",
+             "prompt_imagem": "dark woods"},
+            {"inicio_s": 50.0, "fim_s": 100.0, "tipo": "ilustracao",
+             "assunto": "path", "enquadramento": "medium", "texto_tela": "",
+             "prompt_imagem": "misty path"},
+            {"inicio_s": 100.0, "fim_s": 150.0, "tipo": "ilustracao",
+             "assunto": "shadow", "enquadramento": "close", "texto_tela": "",
+             "prompt_imagem": "dark shadow"},
+        ], "estilo": "", "narrador_em_camera": False},
+    )
+    meta_none = json.loads((pasta_none / "meta.json").read_text(encoding="utf-8"))
+    meta_none["duracao_s"] = None
+    (pasta_none / "meta.json").write_text(json.dumps(meta_none), encoding="utf-8")
+    _criar_referencia(raiz, "curto", views=100)
+
+    assert modelado.escolher_referencia(str(raiz), str(tmp_path / "out"))["id"] == "curto"
+
+
 # --- montagem do roteiro -----------------------------------------------------
 
 def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
@@ -269,8 +475,11 @@ def test_montar_roteiro_do_viral_preserva_a_transcricao(tmp_path):
     assert all(cena["estilo_voz"] == modelado.ESTILO_VOZ
                for cena in roteiro["cenas"][:-1])
 
-    juntas = " ".join(frase["texto"] for frase in frases)
-    assert roteiro["gancho_tela"]["texto"] == " ".join(juntas.split()[:6])
+    assert roteiro["gancho_tela"]["texto"] == "In Ecuador, if your mother calls you"
+    assert len(roteiro["gancho_tela"]["texto"]) <= modelado.CAPA_MAX_CARACTERES
+    assert roteiro["gancho_tela"]["politica_capa"] == modelado.POLITICA_CAPA
+    capa.layout_titulo(roteiro["gancho_tela"]["texto"])
+    assert not modelado.termina_em_palavra_funcional(roteiro["gancho_tela"]["texto"])
     assert roteiro["gancho_tela"]["imagem_frame0"]
     assert 3 <= len(roteiro["metadados"]["hashtags"]) <= 5
     assert len(roteiro["metadados"]["titulo_post"]) <= 100
@@ -1017,9 +1226,10 @@ def test_cli_modelar_sem_referencia_cai_no_avulso(tmp_path, monkeypatch, capsys)
     assert "roteiro_avulso" not in chamadas[0][1]
 
 
-def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
+def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch):
     raiz = tmp_path / "dados"
-    _criar_referencia(raiz, ID_TUNDA)
+    _criar_referencia(raiz, ID_TUNDA, views=900)
+    _criar_referencia(raiz, "outra-disponivel", views=100)
     out = tmp_path / "out"
     (out / "ep-antigo").mkdir(parents=True)
     (out / "ep-antigo" / "roteiro.json").write_text(
@@ -1029,11 +1239,45 @@ def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pipeline, "rodar_tema",
                         lambda *args, **kwargs: chamadas.append((args, kwargs)))
 
-    _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
-                       "--out", str(out), "--dry-run"])
+    with pytest.raises(SystemExit) as erro:
+        _cli(monkeypatch, ["--modelar", "--referencia", ID_TUNDA, "--tema", "ep-novo",
+                           "--out", str(out), "--dry-run"])
 
-    assert "SEM_REFERENCIA: gerando avulso inventado" in capsys.readouterr().out
-    assert "roteiro_avulso" not in chamadas[0][1]
+    assert erro.value.code not in (0, None)
+    assert ID_TUNDA in str(erro.value)
+    assert chamadas == []
+
+
+def test_cli_modelar_referencia_explicita_inexistente_ou_recusada_sai_com_erro(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-ok", views=100)
+    _criar_referencia(raiz, "viral-recusada", views=900)
+    modelado.recusar_referencia(_referencia(raiz, "viral-recusada"), 7.0, "fraco")
+    out = tmp_path / "out"
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *args, **kwargs: chamadas.append((args, kwargs)))
+
+    for pedido in ("nao-existe", "viral-recusada"):
+        with pytest.raises(SystemExit) as erro:
+            _cli(monkeypatch, ["--modelar", "--referencia", pedido, "--tema", "ep-novo",
+                               "--out", str(out), "--dry-run"])
+        assert erro.value.code not in (0, None)
+        assert pedido in str(erro.value)
+    assert chamadas == []
+
+    # Retomada (sem --referencia) cuja preferida foi recusada ainda cai no fallback.
+    pasta = out / "ep-retoma"
+    pasta.mkdir(parents=True)
+    (pasta / "roteiro.json").write_text(
+        json.dumps({"modo": "modelado", "referencia": {"id": "viral-recusada"}}),
+        encoding="utf-8",
+    )
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-retoma", "--out", str(out), "--dry-run"])
+    assert len(chamadas) == 1
+    assert chamadas[0][1]["roteiro_avulso"]["referencia"]["id"] == "viral-ok"
 
 
 def _storyboard_com_marcador(marcador: str) -> dict:
@@ -1070,15 +1314,19 @@ def test_cli_modelar_recusa_referencia_abaixo_do_corte_e_tenta_a_proxima(
         prompts.append(prompt)
         return _imagem_falsa(prompt, destino)
 
+    monkeypatch.setattr("dramamuse.custo.preflight", lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas",
+                        lambda *a, **k: {"cultura": "generica", "trocas": [],
+                                         "titulo": None, "capa": None})
+    monkeypatch.setattr(modelado, "reescrever_imagens",
+                        lambda roteiro, **k: roteiro)
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", gera)
     monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
-    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
     out = tmp_path / "out"
 
-    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out),
-                       "--dry-run"])
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(out)])
 
     assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in capsys.readouterr().out
     pasta_fraco = raiz / "referencias" / "viral-fraco"
@@ -1173,10 +1421,16 @@ def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
             raise pipeline.ReferenciaRecusada(7.1, "fraco", identificador)
         chamadas.append(("avulso", tema))
 
+    monkeypatch.setattr("dramamuse.custo.preflight", lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas",
+                        lambda *a, **k: {"cultura": "generica", "trocas": [],
+                                         "titulo": None, "capa": None})
+    monkeypatch.setattr(modelado, "reescrever_imagens",
+                        lambda roteiro, **k: roteiro)
     monkeypatch.setattr(pipeline, "rodar_tema", rodar)
 
     _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
-                       str(tmp_path / "out"), "--dry-run"])
+                       str(tmp_path / "out")])
 
     assert chamadas[:3] == ["viral-0", "viral-1", "viral-2"]
     assert chamadas[3] == ("avulso", "ep-viral")
@@ -1186,6 +1440,34 @@ def test_cli_modelar_tres_recusas_caem_no_avulso_inventado(
     for indice in range(3):
         assert (raiz / "referencias" / f"viral-{indice}" / "recusa.json").is_file()
     assert not (raiz / "referencias" / "viral-3" / "recusa.json").exists()
+
+
+def test_cli_modelar_dry_run_nao_grava_recusa_persistente(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "viral-fraco", views=9000)
+    _criar_referencia(raiz, "viral-forte", views=100)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    chamadas = []
+
+    def rodar(tema, out, **kwargs):
+        roteiro = kwargs.get("roteiro_avulso")
+        identificador = roteiro["referencia"]["id"]
+        chamadas.append(identificador)
+        if identificador == "viral-fraco":
+            raise pipeline.ReferenciaRecusada(7.2, "gancho fraco", identificador)
+
+    monkeypatch.setattr(pipeline, "rodar_tema", rodar)
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    saida = capsys.readouterr().out
+    assert "REFERENCIA_RECUSADA viral-fraco 7.2/10 — gancho fraco" in saida
+    assert "dry-run" in saida
+    assert chamadas == ["viral-fraco", "viral-forte"]
+    assert not (raiz / "referencias" / "viral-fraco" / "recusa.json").exists()
+    assert not (raiz / "referencias" / "viral-forte" / "recusa.json").exists()
 
 
 def test_cli_avulso_modelado_com_nota_baixa_recusa_antes_da_midia(
@@ -1465,3 +1747,443 @@ def test_cartela_recebe_as_trocas_de_nome():
               "enquadramento": "wide", "prompt_imagem": "x", "assunto": "y"}
     imagens = modelado._imagens_da_cena([tomada], 0, 3, None, [{"de": "Lalo", "para": "Andres"}])
     assert imagens[0]["texto"] == "Andres knew"
+
+
+# --- capa e titulo em frase inteira ------------------------------------------
+
+def test_cultura_e_trocas_aceita_capa_do_llm_e_recusa_invalidas(monkeypatch):
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return json.dumps({
+            "cultura": "equatoriana",
+            "nomes_inventados": ["Mateo"],
+            "titulo": "The Voice in the Woods",
+            "capa": "NEVER ANSWER THE WHISTLE",
+            "grafias": [],
+        })
+
+    monkeypatch.setattr(llm, "completar", completar)
+    res = modelado.cultura_e_trocas(
+        "My friend Mateo heard whistling in the woods.", False, referencia_id="v1")
+    assert len(chamadas) == 1  # mesma chamada unica de LLM
+    assert res["capa"] == "NEVER ANSWER THE WHISTLE"
+    assert "capa" in chamadas[0][0]["content"]
+
+    def _recusa(capa_ruim):
+        monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+            "cultura": "equatoriana",
+            "nomes_inventados": ["Mateo"],
+            "titulo": "The Voice in the Woods",
+            "capa": capa_ruim,
+            "grafias": [],
+        }))
+        out = modelado.cultura_e_trocas(
+            "My friend Mateo heard whistling in the woods.", False, referencia_id="v1")
+        assert out["capa"] is None
+
+    for caso in [
+        "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE",  # 9 palavras
+        "THE CURSE OF",                                  # termina em "of"
+        "A TERRIFYINGLY LONG SENTENCE WITH OVER FORTY CHARS",  # > 40 chars
+        "NEVER OPEN THE DOOR 💀",                        # emoji
+        "NEVER OPEN #HORROR",                            # hashtag
+        "NEVER TRUST MATEO",                             # nome inventado
+        "WHISTLING",                                     # 1 palavra
+    ]:
+        _recusa(caso)
+
+
+def test_capa_e_titulo_nos_quatro_casos_reais(tmp_path):
+    # 1. Capa valida do LLM prevalece sobre fala e titulo.
+    fala_assobio = "If you hear whistling at night, don't move or answer."
+    assert modelado.texto_da_capa(
+        "IF YOU HEAR WHISTLING", fala_assobio, "The Night Whistle"
+    ) == "IF YOU HEAR WHISTLING"
+
+    # 1b. Sem capa valida do LLM, usa 1a oracao pontuada de 3-7 palavras (ORACAO_MIN_PALAVRAS=3).
+    assert modelado.texto_da_capa(
+        "THE CURSE OF", fala_assobio, "A Very Long Episode Title That Exceeds Cover Limit"
+    ) == "If you hear whistling at night"
+    assert modelado.texto_da_capa(
+        "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE",
+        fala_assobio,
+        "A Very Long Episode Title That Exceeds Cover Limit",
+    ) == "If you hear whistling at night"
+
+    # 2. Myanmar: nunca termina em "the" (nem com fallback de corte nem com titulo).
+    fala_myanmar = (
+        "Did you know that in the small villages of Myanmar, people whisper "
+        "about a bride beneath the water."
+    )
+    capa_myanmar = modelado.texto_da_capa(
+        None, fala_myanmar, "Did you know that in the small villages of Myanmar"
+    )
+    assert not modelado.termina_em_palavra_funcional(capa_myanmar)
+    assert capa_myanmar.split()[-1].casefold() != "the"
+    assert len(capa_myanmar) <= modelado.CAPA_MAX_CARACTERES
+    capa.layout_titulo(capa_myanmar)
+    # Mesmo sem palavras alem de "the", remove funcionais do fim.
+    capa_so_the = modelado.texto_da_capa(
+        None, "Did you know that in the",
+        "A Title With More Than Ten Words Here And Even More Words Beyond Limit"
+    )
+    assert capa_so_the == "Did you know"
+
+    # 3. Rejected by heaven and hell: poda de corte longo nunca termina em "by".
+    fala_rejected = (
+        "Imagine dying and being rejected by both heaven and hell. "
+        "That is the curse of the wandering soul."
+    )
+    capa_rejected = modelado.texto_da_capa(
+        None, fala_rejected,
+        "A Long Title With More Than Ten Words Now And Even More Words Beyond Limit"
+    )
+    assert not modelado.termina_em_palavra_funcional(capa_rejected)
+    assert capa_rejected.split()[-1].casefold() != "by"
+    assert capa_rejected == "Imagine dying and being rejected"
+
+    # 3b. Sem oracao de 3-7 palavras, usa o titulo se tiver 2-10 palavras (CAPA_TITULO_MAX_PALAVRAS=10) e couber na capa.
+    assert modelado.texto_da_capa(
+        None, fala_rejected, "Rejected by Heaven and Hell"
+    ) == "Rejected by Heaven and Hell"
+
+    # 4. In India: nunca termina em "on" nem "calls" cortado; titulo reserva <= 60 e inteiro.
+    fala_india = (
+        "In India, if someone knocks on your door at night and calls your name. "
+        "Never open it."
+    )
+    ref = _referencia_com_frases(tmp_path, [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": fala_india},
+        {"inicio_s": 5.0, "fim_s": 9.0, "texto": "Never open it."},
+    ], identificador="india-knocks")
+    roteiro = modelado.montar_roteiro(ref, [])
+    capa_india = roteiro["gancho_tela"]["texto"]
+    titulo_india = roteiro["titulo"]
+    assert not modelado.termina_em_palavra_funcional(capa_india)
+    assert capa_india.split()[-1].casefold() not in {"on", "calls", "your"}
+    assert len(capa_india) <= modelado.CAPA_MAX_CARACTERES
+    capa.layout_titulo(capa_india)
+    assert len(titulo_india) <= modelado.TITULO_MAX
+    assert not modelado.termina_em_palavra_funcional(titulo_india)
+    assert titulo_india.split()[-1].casefold() != "calls"
+
+    # Sem virgula apos India, ainda nao termina em "on", "your" ou "calls".
+    capa_india_sem_virgula = modelado.texto_da_capa(
+        None,
+        "In India if someone knocks on your door at night and calls your name.",
+        "A Very Long Episode Title That Has More Than Ten Words Beyond The Limit",
+    )
+    assert capa_india_sem_virgula == "In India if someone knocks"
+
+
+def test_titulo_reserva_corta_em_pontuacao_de_oracao_e_tira_funcionais():
+    # Corte em ponto e virgula / travessao / dois pontos dentro dos 60 chars.
+    fala_ponto_virgula = (
+        "She opened the wooden door at midnight; nobody was standing in the dark hall."
+    )
+    assert modelado._titulo_da_fala(fala_ponto_virgula) == "She opened the wooden door at midnight"
+
+    fala_travessao = (
+        "She heard three knocks on the glass — a cold shadow waited outside the house."
+    )
+    assert modelado._titulo_da_fala(fala_travessao) == "She heard three knocks on the glass"
+
+    fala_dois_pontos = (
+        "Rule number one at midnight: never answer the wooden door when it knocks."
+    )
+    assert modelado._titulo_da_fala(fala_dois_pontos) == "Rule number one at midnight"
+
+    # Sem pontuacao de oracao, corta em palavra e remove funcionais do fim.
+    fala_sem_virgula = (
+        "The black horseman waited beside the dark river in the midnight fog."
+    )
+    titulo = modelado._titulo_da_fala(fala_sem_virgula)
+    assert len(titulo) <= modelado.TITULO_MAX
+    assert not modelado.termina_em_palavra_funcional(titulo)
+    assert titulo == "The black horseman waited beside the dark river"
+
+
+def test_gate_reduzido_aceita_fechamentos_naturais_e_titulo_inteiro():
+    for frase in (
+        "NEVER LET IT IN",
+        "KEEP THE LIGHTS ON",
+        "DID YOU HEAR THAT",
+        "IT KNOWS WHERE YOU ARE",
+        "RUN WHILE YOU CAN",
+        "THE EVIL WITHIN",
+        "NOT DEAD YET",
+    ):
+        assert not modelado.termina_em_palavra_funcional(frase), frase
+        assert modelado.problema_capa_frase_inteira(frase) is None, frase
+        assert modelado._capa_valida(frase) == frase, frase
+
+    # Frase que coube inteira em TITULO_MAX com pontuacao final nao e podada.
+    assert modelado._titulo_da_fala("Never let it in.") == "Never let it in."
+    assert modelado._titulo_da_fala("Where did it come from?") == "Where did it come from?"
+    assert modelado._titulo_da_fala("Run while you can!") == "Run while you can!"
+    assert modelado._titulo_da_fala("Never look behind you…") == "Never look behind you…"
+    # Texto curto inteiro (sem truncamento) com particula valida nao e podado na capa.
+    assert modelado.texto_da_capa(None, "Never let it in", "") == "Never let it in"
+    assert modelado.texto_da_capa(None, "Keep the lights on", "") == "Keep the lights on"
+
+
+def test_texto_da_capa_respeita_largura_e_layout_titulo_em_todos_os_ramos():
+    # 1a oracao de 89 chars (7 palavras longas): nao estoura CAPA_MAX_CARACTERES nem layout_titulo.
+    fala_89 = (
+        "Extraordinary subterranean manifestations instantaneously overwhelmed "
+        "bewildered villager, screaming loudly."
+    )
+    assert len(fala_89.split(",")[0]) == 89
+    assert modelado._primeira_oracao_capa(fala_89) is None
+    res_89 = modelado.texto_da_capa(None, fala_89, fala_89)
+    assert len(res_89) <= modelado.CAPA_MAX_CARACTERES
+    assert modelado.problema_capa_frase_inteira(res_89) is None
+    capa.layout_titulo(res_89)
+
+    # Palavra larga sem quebra (em fala e titulo): reduz tokens ou usa fallback sem ValueError.
+    larga = "W" * 50
+    for fala, titulo in (
+        (larga, larga),
+        ("W" * 25 + " shadow", ""),
+        ("Run " + larga, ""),
+        ("The " + larga, "The " + larga),
+    ):
+        res = modelado.texto_da_capa(None, fala, titulo)
+        assert len(res) <= modelado.CAPA_MAX_CARACTERES
+        assert modelado.problema_capa_frase_inteira(res) is None
+        capa.layout_titulo(res)
+
+    # Capa do LLM larga demais para BebasNeue tambem e recusada por _capa_valida.
+    assert modelado._capa_valida("W" * 25 + " NOW") is None
+
+
+def test_abreviacoes_siglas_horarios_e_reticencias_nao_quebram_frase_nem_capa():
+    fala_mr = "Mr. Silva never came home from the night road."
+    assert modelado._frases_da_fala(fala_mr, 1) == fala_mr
+    assert modelado._titulo_da_fala(fala_mr) == fala_mr
+    capa_mr = modelado.texto_da_capa(None, fala_mr, "Mr.")
+    assert capa_mr != "Mr" and capa_mr.startswith("Mr. Silva")
+    capa.layout_titulo(capa_mr)
+
+    fala_wait = "Wait... did you just hear whistling"
+    assert modelado._frases_da_fala(fala_wait, 1) == fala_wait
+    assert modelado._titulo_da_fala(fala_wait) == fala_wait
+    capa_wait = modelado.texto_da_capa(None, fala_wait, "Wait...")
+    assert capa_wait == fala_wait
+    assert capa_wait != "Wait"
+
+    fala_retic = "Wait… did you just hear whistling"
+    assert modelado._frases_da_fala(fala_retic, 1) == fala_retic
+    assert modelado.texto_da_capa(None, fala_retic, "Wait…") == fala_retic
+
+    fala_siglas = "Dr. Morales met Mrs. Gomez at St. Jude at 3:00 a.m. in the U.S. forest. They vanished."
+    assert modelado._frases_da_fala(fala_siglas, 1) == (
+        "Dr. Morales met Mrs. Gomez at St. Jude at 3:00 a.m. in the U.S. forest."
+    )
+    assert modelado._frases_da_fala("At 3:00 p.m. the bell rang. Everyone froze.", 1) == (
+        "At 3:00 p.m. the bell rang."
+    )
+    # Ramo do titulo exige CAPA_MIN_PALAVRAS: titulo de 1 palavra e ignorado.
+    assert modelado._titulo_para_capa("Wait") is None
+    assert modelado._titulo_para_capa("Mr.") is None
+
+
+def test_aspas_balanceadas_e_orfas_na_capa():
+    # Aspa aberta no corte da 1a oracao sai sem estragar apostrofo interno.
+    assert modelado.texto_da_capa(
+        None, '"Don\'t open the door," she warned.', ""
+    ) == "Don't open the door"
+
+    # Aspa aberta orfa no meio ao truncar e removida.
+    assert modelado.texto_da_capa(
+        None, 'He whispered, "It is already inside the walls of the house.', ""
+    ) == "He whispered, It is already inside"
+
+    # Par balanceado interno permanece inteiro (nunca remove so a abertura).
+    assert modelado.texto_da_capa(
+        None, "“Hello?” a voice called from under the bed.", ""
+    ) == "“Hello?” a voice called"
+    assert modelado._frases_da_fala(
+        "“Hello?” a voice called from under the bed. She froze.", 1
+    ) == "“Hello?” a voice called from under the bed."
+
+    # Dois pares separados nas pontas nao sao tratados como par externo unico.
+    assert modelado._limpar_aspas('"Never" means "never"') == '"Never" means "never"'
+    # Par externo unico cercando toda a string e removido.
+    assert modelado._limpar_aspas('"Don\'t open the door"') == "Don't open the door"
+    # Aspa aberta orfa em frase curta que cabe em TITULO_MAX tambem e removida.
+    assert modelado._titulo_da_fala('He whispered, "Never let it in.') == "He whispered, Never let it in."
+
+
+def test_titulo_llm_valido_tem_prioridade_sobre_primeira_virgula(tmp_path):
+    fala = "If you hear whistling at night, don't move or answer."
+    # Titulo do LLM que cabe na capa vence a 1a oracao na virgula.
+    assert modelado.texto_da_capa(
+        None, fala, "The Night Whistle", titulo_llm="The Night Whistle"
+    ) == "The Night Whistle"
+
+    # Titulo do LLM longo demais (> CAPA_MAX_CARACTERES) cai para a 1a oracao.
+    titulo_longo = "The Endless Whispering From Beneath The Old Bridge"
+    assert modelado.texto_da_capa(
+        None, fala, titulo_longo, titulo_llm=titulo_longo
+    ) == "If you hear whistling at night"
+
+    # Integrado no montar_roteiro: sem capa LLM, titulo valido do LLM vence a virgula.
+    ref = _referencia_com_frases(tmp_path, [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": fala},
+        {"inicio_s": 5.0, "fim_s": 9.0, "texto": "Nobody survived."},
+    ], identificador="prioridade-titulo-llm")
+    roteiro = modelado.montar_roteiro(ref, [], titulo="The Night Whistle", capa=None)
+    assert roteiro["gancho_tela"]["texto"] == "The Night Whistle"
+
+
+def test_numeros_pontuacao_e_pares_coordenados_no_titulo_e_capa():
+    # Numeros com :, , e . contam como 1 token.
+    assert modelado._palavras_da_frase("At 3:00 a.m., 1,000 shadows moved 3.5 miles.") == [
+        "At", "3:00", "a.m.", "1,000", "shadows", "moved", "3.5", "miles"
+    ]
+    assert modelado._capa_valida("3:00") is None
+    assert modelado._capa_valida("1,000") is None
+    assert modelado._capa_valida("AT 3:00") == "AT 3:00"
+
+    # : e … consistentes no strip da capa.
+    assert modelado._capa_valida("NEVER LOOK BACK…") == "NEVER LOOK BACK"
+    assert modelado._capa_valida("RULE ONE:") == "RULE ONE"
+
+    # Corte antes da ultima conjuncao nao quebra par coordenado curto ("men and women").
+    for fala in (
+        "The ancient spirit of the woods hunted young men and women in the valley.",
+        "The village warned men and women about the whispering shadow in the dark forest.",
+        "The cursed well swallowed innocent men and women before sunrise came.",
+        "At midnight the shadow stalked the terrified men and women hiding in the cellar.",
+        "The strange folklore story about old men and women vanished quickly from town.",
+    ):
+        tit = modelado._titulo_da_fala(fala)
+        assert "men and women" in tit, (fala, tit)
+        assert len(tit) <= modelado.TITULO_MAX
+
+
+def test_montar_roteiro_repassa_nomes_trocados_e_evita_fallback_invalido(tmp_path):
+    ref = _referencia_com_frases(tmp_path, [
+        {"inicio_s": 0.0, "fim_s": 5.0, "texto": "My friend Mateo heard whistling at night."},
+        {"inicio_s": 5.0, "fim_s": 9.0, "texto": "Mateo never came back."},
+    ], identificador="nome-na-capa")
+    roteiro = modelado.montar_roteiro(
+        ref, [{"de": "Mateo", "para": "Diego"}], capa="NEVER TRUST MATEO"
+    )
+    assert "mateo" not in roteiro["gancho_tela"]["texto"].casefold()
+    assert roteiro["gancho_tela"]["politica_capa"] == modelado.POLITICA_CAPA
+
+    # Sem fallback invalido quando todos os tokens sao funcionais.
+    res = modelado.texto_da_capa(None, "And if the of with from into", "The of and")
+    assert modelado.problema_capa_frase_inteira(res) is None
+    assert len(res) <= modelado.CAPA_MAX_CARACTERES
+    capa.layout_titulo(res)
+
+
+def test_cli_modelar_repassa_capa_salva_para_o_roteiro(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        "cultura": "equatoriana",
+        "nomes_inventados": [],
+        "titulo": "Not Your Mother",
+        "capa": "LOOK AT HER FEET",
+        "grafias": [],
+    }))
+    capturado = {}
+
+    def fake_rodar(tema, out_dir, **kwargs):
+        capturado["roteiro"] = kwargs["roteiro_avulso"]
+        return {"pasta": str(tmp_path / "out" / tema), "mp4": "x.mp4", "srt": "x.srt", "post": "x.md"}
+
+    monkeypatch.setattr(pipeline, "rodar_tema", fake_rodar)
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--modelar", "--out", str(tmp_path / "out")])
+    cli.main()
+
+    assert capturado["roteiro"]["gancho_tela"]["texto"] == "LOOK AT HER FEET"
+    salvo = json.loads((raiz / "referencias" / ID_TUNDA / "trocas.json").read_text(encoding="utf-8"))
+    assert salvo["capa"] == "LOOK AT HER FEET"
+
+
+def test_retomada_modelado_nao_reescreve_gancho_tela_salvo(tmp_path, monkeypatch):
+    """Roteiro antigo sem politica_capa mantem seu gancho_tela e passa no verificar como aviso."""
+    from PIL import Image
+    from dramamuse import audiovisual, verificar
+
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    ref = _referencia(raiz, ID_TUNDA)
+    roteiro_antigo = modelado.montar_roteiro(ref, [])
+    roteiro_antigo["gancho_tela"]["texto"] = "DID YOU KNOW THAT IN THE"
+    roteiro_antigo["gancho_tela"].pop("politica_capa", None)
+    tts_chamadas = []
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_grava_e_conta(tts_chamadas))
+    monkeypatch.setattr(render, "planejar_tomadas", lambda *a, **k: [])
+    monkeypatch.setattr(render, "montar_tomadas", _montar_falso)
+    monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
+    monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: None)
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+
+    def interrompe(*a, **k):
+        raise recuperacao.Permanente("imagem interrompida")
+
+    monkeypatch.setattr(minimax, "gerar_imagem", interrompe)
+    out = tmp_path / "out"
+    with pytest.raises(recuperacao.Permanente, match="imagem interrompida"):
+        pipeline.rodar_tema("ep-retomada", str(out), dry_run=True, roteiro_avulso=roteiro_antigo)
+    assert len(tts_chamadas) == 1
+
+    # Na retomada, a regra nova produz outro gancho_tela (com politica_capa=1), mas o salvo permanece.
+    roteiro_novo = modelado.montar_roteiro(ref, [], capa="NOT YOUR MOTHER")
+    assert roteiro_novo["gancho_tela"]["texto"] == "NOT YOUR MOTHER"
+    assert roteiro_novo["gancho_tela"]["politica_capa"] == modelado.POLITICA_CAPA
+
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro",
+                        lambda *a, **k: pytest.fail("nao deve rejulgar na retomada"))
+    monkeypatch.setattr(minimax, "gerar_imagem",
+                        lambda prompt, destino, **k: _imagem_falsa(prompt, destino))
+
+    resultado = pipeline.rodar_tema("ep-retomada", str(out), dry_run=True,
+                                    roteiro_avulso=roteiro_novo)
+    pasta = Path(resultado["pasta"])
+    final = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    assert len(tts_chamadas) == 1
+    assert final["gancho_tela"]["texto"] == "DID YOU KNOW THAT IN THE"
+    assert "politica_capa" not in final["gancho_tela"]
+    assert temas.recibo_jev_valido(final["jev"], final, dry_run=True)
+
+    # Verificar no episodio retomado antigo: capa_frase_inteira aprova como aviso (obrigatoria=False).
+    monkeypatch.setattr(verificar, "_ffprobe", lambda _: {
+        "streams": [{"codec_type": "video", "codec_name": "h264", "width": 1080,
+                     "height": 1920, "r_frame_rate": "30/1"},
+                    {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000"}],
+        "format": {"duration": "30.0"}})
+    monkeypatch.setattr(verificar, "_moov_antes_de_mdat", lambda _: True)
+    monkeypatch.setattr(verificar, "_lufs", lambda _: -14.0)
+    monkeypatch.setattr(verificar, "_pausas_mudas", lambda *_: 0)
+    monkeypatch.setattr(verificar, "_inicio_da_fala", lambda _: 0.0)
+    monkeypatch.setattr(verificar, "_quadro", lambda *_: Image.new("RGB", (64, 64), "yellow"))
+    monkeypatch.setattr(audiovisual, "medir", lambda *_: ([], {"fixture": "retomada"}))
+
+    rel_antigo = verificar.verificar(str(pasta))
+    chk_antigo = next(c for c in rel_antigo["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert chk_antigo["ok"] is True
+    assert chk_antigo["obrigatoria"] is False
+    assert chk_antigo["estado"] == "NOT_MEASURED"
+
+    # Roteiro novo (com politica_capa=1) e capa cortada reprova em capa_frase_inteira.
+    final["gancho_tela"]["politica_capa"] = modelado.POLITICA_CAPA
+    (pasta / "roteiro.json").write_text(json.dumps(final), encoding="utf-8")
+    rel_novo = verificar.verificar(str(pasta))
+    chk_novo = next(c for c in rel_novo["checagens"] if c["nome"] == "capa_frase_inteira")
+    assert chk_novo["ok"] is False
+    assert chk_novo["obrigatoria"] is True
+    assert chk_novo["estado"] == "FAIL"

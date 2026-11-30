@@ -82,7 +82,7 @@ def test_llm_falha_transitoria_3x_erro_claro(monkeypatch):
 def test_sem_chaves_fora_do_dry_run_aborta(monkeypatch, tmp_path):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
-    monkeypatch.setattr(llm, "HERMES_AUTH_PATH", tmp_path / "sem-auth.json")
+    monkeypatch.setattr(llm, "CODEX_AUTH_PATH", tmp_path / "sem-auth.json")
     temas = tmp_path / "temas.txt"
     temas.write_text("o quarto 7\n", encoding="utf-8")
     with pytest.raises(SystemExit) as e:
