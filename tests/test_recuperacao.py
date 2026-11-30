@@ -2357,3 +2357,20 @@ def test_orcamento_esgotado_propaga_sem_retentar_nem_esgotar_etapa(tmp_path, mon
     estado = recuperacao.carregar(pasta)
     assert estado["esgotada"] is None
     assert estado["tentativas"][etapa] == 0
+
+
+def test_insumos_roteiro_usa_modelo_e_voz_ativos_sem_mudar_hash_padrao(monkeypatch):
+    from dramamuse.contrato import EN_FOLCLORE as ct
+
+    roteiro = {"cenas": [{"fala": "um dois", "prompt_imagem": "a"}]}
+    for var in ("GEMINI_TTS_MODELO", "GEMINI_TTS_VOZ", "GEMINI_TTS_BASE"):
+        monkeypatch.delenv(var, raising=False)
+    _, padrao = pipeline._insumos_roteiro(roteiro, None, ct=ct, voz=None, dry_run=False)
+    hash_padrao = recuperacao.impressao(padrao["tts"])
+
+    monkeypatch.setenv("GEMINI_TTS_MODELO", "")
+    monkeypatch.setenv("GEMINI_TTS_VOZ", f"  {tts.tts_gemini.VOZ_PADRAO}  ")
+    _, normalizado = pipeline._insumos_roteiro(roteiro, None, ct=ct, voz=None, dry_run=False)
+    assert normalizado["tts"][-1]["modelo"] == tts.tts_gemini.MODELO_PADRAO
+    assert normalizado["tts"][-1]["voz"] == tts.tts_gemini.VOZ_PADRAO
+    assert recuperacao.impressao(normalizado["tts"]) == hash_padrao

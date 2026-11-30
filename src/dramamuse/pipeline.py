@@ -931,8 +931,8 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
                for c in roteiro["cenas"]]
     from dataclasses import asdict
     from . import tts_gemini
-    config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
-                  "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+    config_voz = {"modelo": tts_gemini.modelo_ativo(),
+                  "voz": tts_gemini.voz_ativa(),
                   "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
     base = tts_gemini.base_ativa()
     if base != tts_gemini.BASE_PADRAO:
