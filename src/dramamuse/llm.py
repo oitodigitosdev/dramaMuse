@@ -113,8 +113,10 @@ def _status_http(erro: BaseException) -> int | None:
 
 
 def _transitorio(erro: BaseException) -> bool:
-    """Timeout, erro sem status, 5xx e 429. O resto (4xx, ValueError, JSON) nao."""
-    if isinstance(erro, (requests.Timeout, TimeoutError)):
+    """Timeout, conexao/chunked, erro sem status, 5xx e 429. O resto (4xx, InvalidURL, ValueError, JSON) nao."""
+    if isinstance(erro, (requests.Timeout, TimeoutError,
+                         requests.ConnectionError,
+                         requests.exceptions.ChunkedEncodingError)):
         return True
     if isinstance(erro, requests.HTTPError):
         status = _status_http(erro)
