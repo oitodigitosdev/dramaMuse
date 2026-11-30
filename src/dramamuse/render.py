@@ -321,7 +321,8 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])
         # audio: narracao + trilha com ducking suave pela voz
-        if bgm and os.path.exists(bgm):
+        if bgm is not None:
+            _exigir_bgm(bgm)
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-i", bgm, "-filter_complex",
                     filtro_audio(sum(durs), drop_s=_tempo_da_virada(list(durs), cena_virada)),
@@ -920,7 +921,8 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         video = f"{saida}.video.mp4"
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])
-        if bgm and os.path.exists(bgm):
+        if bgm is not None:
+            _exigir_bgm(bgm)
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-i", bgm, "-filter_complex",
                     filtro_audio(total, drop_s=_tempo_da_virada(duracoes_cena, cena_virada)),

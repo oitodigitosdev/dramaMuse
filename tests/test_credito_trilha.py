@@ -230,3 +230,135 @@ def test_verificar_trilha_aceita_string_nao_vazia_sem_pausas(monkeypatch):
     monkeypatch.setattr(verificar, "_pausas_mudas", lambda mp4, dur: 0)
     chec = verificar._checar_trilha("fake.mp4", 40.0, {"trilha": "faixa.mp3"})
     assert chec.ok, chec
+
+
+def test_credito_invalido_em_escolher_trilha_levanta_permanente(monkeypatch, tmp_path):
+    from dramamuse import recuperacao as rec
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_pt())
+    faixa = tmp_path / "trilha-ruim.mp3"
+    faixa.write_bytes(b"x")
+    (tmp_path / "trilha-ruim.credito.txt").write_text("Sem autor nem licenca", encoding="utf-8")
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa))
+
+    with pytest.raises(rec.Permanente, match="trilha trilha-ruim.mp3"):
+        pipeline.rodar_tema("o quarto 7 estava ocupado", str(tmp_path))
+
+
+def _setup_pipeline_retomada_trilha(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+    monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_pt())
+    monkeypatch.setattr("dramamuse.recuperacao._dormir", lambda s: None)
+
+    def _tts(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+        durs = [6.8] * len(falas)
+        sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
+        dest = os.path.join(pasta, "narracao.mp3")
+        with open(dest, "wb") as f:
+            f.write(b"RIFF")
+        return dest, [], sentencas, durs, {"provedor_tts": "edge", "sinteses_tts": 1}
+
+    def _img(prompt, destino, dry_run=False, **kwargs):
+        with open(destino, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n")
+        return "minimax"
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts)
+    monkeypatch.setattr(minimax, "gerar_imagem", _img)
+    monkeypatch.setattr(subs, "escrever_srt",
+                        lambda frases, dest: (open(dest, "w", encoding="utf-8").write("1\n"), dest)[1])
+    monkeypatch.setattr(subs, "escrever_ass",
+                        lambda frases, dest, gancho=None: (
+                            open(dest, "w", encoding="utf-8").write("Dialogue:"), dest)[1])
+    monkeypatch.setattr(pipeline, "_queimar_capa_no_frame0", lambda pasta, rot, mp: None)
+
+
+def test_retomada_preserva_trilha_gravada_mesmo_se_biblioteca_mudar(monkeypatch, tmp_path):
+    from dramamuse import recuperacao as rec
+
+    _setup_pipeline_retomada_trilha(monkeypatch, tmp_path)
+    out = tmp_path / "out"
+    faixa_a = tmp_path / "faixa-a.mp3"
+    faixa_a.write_bytes(b"audio-a")
+    (tmp_path / "faixa-a.credito.txt").write_text("Track A — " + musica.CRED_PADRAO, encoding="utf-8")
+    faixa_b = tmp_path / "faixa-b.mp3"
+    faixa_b.write_bytes(b"audio-b")
+    (tmp_path / "faixa-b.credito.txt").write_text("Track B — " + musica.CRED_PADRAO, encoding="utf-8")
+
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa_a))
+    monkeypatch.setattr(render, "montar", lambda *a, **k: (_ for _ in ()).throw(rec.Permanente("falha simulada")))
+    with pytest.raises(rec.Permanente, match="falha simulada"):
+        pipeline.rodar_tema("o corredor 7", str(out))
+
+    # Biblioteca muda: escolher agora devolveria faixa_b
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa_b))
+    bgm_usada = []
+
+    def _montar_ok(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+        bgm_usada.append(bgm)
+        with open(destino, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return destino
+
+    monkeypatch.setattr(render, "montar", _montar_ok)
+    res = pipeline.rodar_tema("o corredor 7", str(out))
+    assert bgm_usada == [str(faixa_a)]
+    assert os.path.basename(res["trilha"]) == "faixa-a.mp3"
+
+
+@pytest.mark.parametrize("modo_falha,esperado", [
+    ("sumiu", "trilha da retomada ausente"),
+    ("alterada", "trilha da retomada alterada"),
+])
+def test_retomada_recusa_trilha_sumida_ou_alterada_como_permanente(monkeypatch, tmp_path, modo_falha, esperado):
+    from dramamuse import recuperacao as rec
+
+    _setup_pipeline_retomada_trilha(monkeypatch, tmp_path)
+    out = tmp_path / "out"
+    faixa = tmp_path / "faixa-a.mp3"
+    faixa.write_bytes(b"audio-original")
+    (tmp_path / "faixa-a.credito.txt").write_text("Track A — " + musica.CRED_PADRAO, encoding="utf-8")
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa))
+    monkeypatch.setattr(render, "montar", lambda *a, **k: (_ for _ in ()).throw(rec.Permanente("falha 1")))
+    with pytest.raises(rec.Permanente, match="falha 1"):
+        pipeline.rodar_tema("o corredor 8", str(out))
+
+    if modo_falha == "sumiu":
+        faixa.unlink()
+    else:
+        faixa.write_bytes(b"audio-adulterado")
+
+    with pytest.raises(rec.Permanente, match=esperado):
+        pipeline.rodar_tema("o corredor 8", str(out))
+
+
+@pytest.mark.parametrize("usar_tomadas", [False, True])
+def test_render_falha_sem_fallback_se_bgm_sumir_no_meio(monkeypatch, tmp_path, usar_tomadas):
+    img = tmp_path / "imagem-01.png"
+    img.write_bytes(b"png")
+    audio = tmp_path / "narracao.mp3"
+    audio.write_bytes(b"mp3")
+    ass = tmp_path / "legendas.ass"
+    ass.write_text("", encoding="utf-8")
+    bgm = tmp_path / "trilha.mp3"
+    bgm.write_bytes(b"bgm")
+    saida = tmp_path / "short.mp4"
+
+    def _apagar_bgm_nos_segmentos(comandos):
+        bgm.unlink()
+
+    monkeypatch.setattr(render, "_rodar_segmentos", _apagar_bgm_nos_segmentos)
+    monkeypatch.setattr(render, "_rodar", lambda cmd: None)
+
+    with pytest.raises(RuntimeError, match="arquivo ausente no render"):
+        if usar_tomadas:
+            render.montar_tomadas(
+                str(tmp_path),
+                [{"imagem": img.name, "duracao_s": 2.0, "movimento": "zoom_in", "cena": 1}],
+                str(audio), str(ass), str(saida), bgm=str(bgm),
+            )
+        else:
+            render.montar([str(img)], str(audio), str(ass), str(saida), durs=[2.0], bgm=str(bgm))

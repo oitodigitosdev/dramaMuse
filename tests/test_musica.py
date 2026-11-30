@@ -125,6 +125,35 @@ def test_garantir_nao_rebaixa_o_que_ja_esta_na_biblioteca(tmp_path, monkeypatch)
     assert chamadas == []  # ja existente: zero downloads
 
 
+def test_garantir_noturno_neutro_baixa_faixas_do_proprio_humor(tmp_path, monkeypatch):
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    pecas = [
+        {"title": "Somber Night Drift", "filename": "Somber Night Drift.mp3",
+         "feel": "Somber, Ambient, Calm", "description": "slow night drone"},
+        {"title": "Quiet Night Air", "filename": "Quiet Night Air.mp3",
+         "feel": "Melancholic, Slow", "description": "ambient night atmosphere"},
+        {"title": "Sunny Beach", "filename": "Sunny Beach.mp3",
+         "feel": "Bright, Happy", "description": "fun in the sun"},
+    ]
+    monkeypatch.setattr(musica, "_catalogo", lambda pasta: pecas)
+    baixadas = []
+
+    def _fake_baixar(peca, pasta):
+        baixadas.append(peca["title"])
+        alvo = os.path.join(str(pasta), musica._arquivo_de(peca))
+        open(alvo, "wb").close()
+        (tmp_path / f"{os.path.splitext(os.path.basename(alvo))[0]}.humor.txt").write_text(
+            "noturno_neutro\n", encoding="utf-8"
+        )
+        return alvo
+
+    monkeypatch.setattr(musica, "_baixar_faixa", _fake_baixar)
+    n = musica.garantir(str(tmp_path), "noturno_neutro", minimo=2)
+    assert n == 2
+    assert set(baixadas) == {"Somber Night Drift", "Quiet Night Air"}
+    assert "Sunny Beach" not in baixadas
+
+
 def test_filtro_audio_tira_descanso_mudo_da_trilha(tmp_path):
     """Buraco abaixo de -45 dB na faixa nao pode furar a pausa da voz.
 

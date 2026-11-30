@@ -1121,12 +1121,31 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     def _escolher_trilha(dados: dict) -> None:
         """Escolhe a trilha e valida o credito antes de TTS/imagem: evidencia
         incompleta recusa sem gastar (o escrever_post repete a checagem final).
-        A manutenção da biblioteca acontece fora da geração."""
+        Na retomada, reutiliza e valida (existencia + sha256) a trilha gravada
+        no sidecar para nao trocar a faixa se a biblioteca mudou.
+        A manutencao da biblioteca acontece fora da geracao."""
         nonlocal humor, trilha
         humor = humor_explicito(
             dados, exigir=(bool(ct.tomadas) and not dry_run
                            and not eh_modelado(dados)))
-        trilha = bgm or musica.escolher("musica", slug, humor=humor)
+        gravada = rec.trilha_registrada(pasta)
+        if gravada is not None:
+            nome = gravada["nome"]
+            pasta_salva = gravada.get("pasta")
+            if bgm is not None and os.path.basename(bgm) == nome:
+                candidato = bgm
+            elif isinstance(pasta_salva, str) and pasta_salva:
+                candidato = os.path.join(pasta_salva, nome)
+            else:
+                candidato = os.path.join(os.path.dirname(bgm) if bgm else "musica", nome)
+            if not os.path.isfile(candidato):
+                raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+            if rec._digest_arquivo(candidato) != gravada["sha256"]:
+                raise rec.Permanente(
+                    f"trilha da retomada alterada: {nome} (sha256 divergente)")
+            trilha = candidato
+        else:
+            trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             if not dry_run:
                 raise rec.Permanente(
@@ -1134,7 +1153,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     "TTS/imagem: musica/ sem faixa (confira musica.escolher)")
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
         else:
-            musica.credito_para_uso(trilha)
+            try:
+                musica.credito_para_uso(trilha)
+            except (RuntimeError, OSError) as exc:
+                raise rec.Permanente(str(exc)) from exc
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
     _escolher_trilha(roteiro)
@@ -1142,6 +1164,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
     rec.atualizar_insumos(pasta, falas, insumos)
+    if trilha is not None and rec.trilha_registrada(pasta) is None:
+        rec.registrar_trilha(pasta, trilha)
     imagens_compativeis = bool(hash_imagens_anterior and hash_imagens_anterior ==
                                rec.carregar(pasta).get("hash_insumos", {}).get("imagens"))
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
