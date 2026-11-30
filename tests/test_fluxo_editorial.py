@@ -204,11 +204,11 @@ def test_pedido_tts_distribui_tempo_por_cena_mesmo_sem_estilo(monkeypatch, tmp_p
     estilos_enviados = []
     def sintetizar(falas, pasta, voz, dry_run, ritmo, estilos):
         estilos_enviados.extend(estilos)
-        return 'narracao.mp3', [], [], [21.0, 42.0], {}
+        return 'narracao.mp3', [], [], [0.5, 0.9], {}
     monkeypatch.setattr(tts, 'sintetizar_cenas', sintetizar)
     pipeline.narrar(['one two', 'three four five six'], str(tmp_path), ct=EN_FOLCLORE)
-    assert 'about 21.0 seconds' in estilos_enviados[0]
-    assert 'about 42.0 seconds' in estilos_enviados[1]
+    assert f'about {EN_FOLCLORE.duracao_alvo_s * 2 / EN_FOLCLORE.palavras_alvo:.1f} seconds' in estilos_enviados[0]
+    assert f'about {EN_FOLCLORE.duracao_alvo_s * 4 / EN_FOLCLORE.palavras_alvo:.1f} seconds' in estilos_enviados[1]
     assert all('full episode' not in estilo for estilo in estilos_enviados)
 
 
