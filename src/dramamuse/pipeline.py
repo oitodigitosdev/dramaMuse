@@ -353,6 +353,23 @@ def ler_manifesto(pasta: str) -> dict:
     return manifesto_mod.ler(pasta)
 
 
+def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
+    """Expande o preset de `estilo_voz` com a diretriz de entrega do contrato.
+
+    O alvo em segundos depende só desta cena e da taxa alvo do contrato
+    (`palavras_alvo / duracao_alvo_s`), nunca do total de palavras das demais
+    cenas — editar uma cena não muda o insumo nem repaga as outras.
+    """
+    prefixo = f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz}"
+    if ct.palavras_alvo > 0 and ct.duracao_alvo_s > 0:
+        alvo_s = ct.duracao_alvo_s * len(fala.split()) / ct.palavras_alvo
+        return (
+            f"{prefixo} Aim for about {alvo_s:.1f} seconds for this excerpt, "
+            "preserving natural pacing and coherence."
+        )
+    return prefixo
+
+
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
            dry_run: bool = False, ct=None, estilos: list[str] | None = None,
            vozes: list[str | None] | None = None) -> dict:
@@ -360,26 +377,31 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     ajuste de ritmo), de novo no rate calculado da medicao. Legendas e karaoke usam
     as marcas da sintese final. `estilos` = `estilo_voz` por cena (Gemini, M5);
     `vozes` = `voz_personagem` por cena (OIT-67, fallback para a narracao)."""
+    import inspect
+
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
+    estilos_originais = list(estilos) if estilos is not None else None
     if ct.regras.entrega_voz:
-        estilos = estilos or [""] * len(falas)
-        total = sum(len(fala.split()) for fala in falas)
+        base_estilos = estilos_originais if estilos_originais is not None else [""] * len(falas)
         estilos = [
-            f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz} "
-            f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
-            for fala, item in zip(falas, estilos, strict=True)
+            _estilo_entrega_voz(fala, item, ct)
+            for fala, item in zip(falas, base_estilos, strict=True)
         ]
     # O TTS EN guarda recibo por cena e reaproveita o wav pago; aqui só sai o
     # mp3 do edge de uma rodada anterior (quem re-sintetiza no edge apaga o resto).
     for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
         os.remove(velho)
     ritmo = tts.RITMO_PCT
+    aceita_estilos_edge = "estilos_edge" in inspect.signature(tts.sintetizar_cenas).parameters
 
     def _sintetizar(ritmo: int):
+        kw = ({"estilos_edge": estilos_originais}
+              if aceita_estilos_edge and estilos_originais is not None and ct.regras.entrega_voz
+              else {})
         if vozes is not None:
-            return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes)
-        return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos)
+            return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes, **kw)
+        return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, **kw)
 
     audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
     info = resto[0] if resto else {}

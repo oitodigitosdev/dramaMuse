@@ -187,3 +187,60 @@ def test_sintetizar_gemini_nao_grava_recibo_para_cena_1_com_zero_amostras(tmp_pa
 
     estado = recuperacao.carregar(str(pasta))
     assert not estado.get("falas_parciais")
+
+
+def test_narrar_mudar_cena_2_nao_muda_insumo_da_cena_1(tmp_path, monkeypatch):
+    from dramamuse import contrato, pipeline, recuperacao
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    chamadas: list[tuple[str, str | None]] = []
+
+    def sintetizar(texto, destino, estilo=None, voz=None):
+        chamadas.append((texto, estilo))
+        _tom(destino, [("tom", 0.5)], formato="wav")
+
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+    pasta = str(tmp_path / "ep")
+    (tmp_path / "ep").mkdir()
+
+    falas_v1 = ["one two three four", "five six seven eight"]
+    estilos = ["suspense", "urgente"]
+    pipeline.narrar(falas_v1, pasta, dry_run=False, ct=contrato.EN_FOLCLORE, estilos=estilos)
+    insumo_cena_1_antes = recuperacao.carregar(pasta)["falas_parciais"]["fala-01.wav"]["insumo"]
+    assert len(chamadas) == 2
+
+    chamadas.clear()
+    falas_v2 = [falas_v1[0], "five six seven eight nine ten eleven twelve thirteen fourteen"]
+    pipeline.narrar(falas_v2, pasta, dry_run=False, ct=contrato.EN_FOLCLORE, estilos=estilos)
+
+    assert [c[0] for c in chamadas] == [falas_v2[1]]
+    insumo_cena_1_depois = recuperacao.carregar(pasta)["falas_parciais"]["fala-01.wav"]["insumo"]
+    assert insumo_cena_1_depois == insumo_cena_1_antes
+
+
+def test_narrar_fallback_edge_recebe_ritmo_de_suspense(tmp_path, monkeypatch):
+    from dramamuse import contrato, pipeline
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    ritmos: list[int] = []
+
+    def sintetizar_um(texto, destino, voz, dry_run, ritmo=tts.RITMO_PCT, boundary=None, **kwargs):
+        ritmos.append(ritmo)
+        _tom(destino, [("tom", 0.5)], formato="mp3")
+        return ([{"inicio": 0.0, "fim": 0.5,
+                  "palavras": tts.distribuir_palavras(texto, 0, 500)}], 0.5)
+
+    monkeypatch.setattr(tts, "_sintetizar_um", sintetizar_um)
+    pasta = str(tmp_path / "ep")
+    (tmp_path / "ep").mkdir()
+
+    info = pipeline.narrar(
+        ["one two three", "four five six"], pasta, dry_run=False,
+        ct=contrato.EN_FOLCLORE, estilos=["suspense", "urgente"],
+    )
+
+    assert info["provedor_tts"] == "edge"
+    assert ritmos == [2, 18]

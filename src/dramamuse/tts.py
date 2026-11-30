@@ -1022,7 +1022,8 @@ def resumo_alinhamento_cenas(falas: list[str], sentencas: list[dict],
 
 def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
                    estilos: list[str] | None = None,
-                   vozes: list[str | None] | None = None
+                   vozes: list[str | None] | None = None,
+                   estilos_edge: list[str] | None = None,
                    ) -> tuple[str, list[dict], list[dict], list[float], dict]:
     """Gemini com fallback de episodio inteiro para o edge en-US (WordBoundary):
     o provedor escolhido narra todas as cenas, nunca mistura vozes."""
@@ -1047,7 +1048,7 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
         sinteses = 0
     audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
         falas, pasta, voz_fallback, False, RITMO_PCT, boundary="WordBoundary",
-        estilos=estilos)
+        estilos=estilos_edge if estilos_edge is not None else estilos)
     return audio, marcas, sentencas, durs, {
         "provedor_tts": "edge", "sinteses_tts": sinteses,
         "pausas_cortadas_s": cortadas}
@@ -1056,7 +1057,8 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
 def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
                      dry_run: bool = False, ritmo: int = RITMO_PCT,
                      estilos: list[str] | None = None,
-                     vozes: list[str | None] | None = None) -> tuple[
+                     vozes: list[str | None] | None = None,
+                     *, estilos_edge: list[str] | None = None) -> tuple[
                          str, list[dict], list[dict], list[float], dict]:
     """Sintetiza cada fala separada e concatena na fachada do perfil ativo.
     `vozes` = `voz_personagem` por cena (OIT-67): resolve para a voz Gemini do
@@ -1073,7 +1075,7 @@ def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
             "provedor_tts": "dry", "sinteses_tts": 0,
             "pausas_cortadas_s": cortadas}
     if ct.tomadas:
-        return _sintetizar_en(falas, pasta, voz, estilos, vozes)
+        return _sintetizar_en(falas, pasta, voz, estilos, vozes, estilos_edge)
     audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
         falas, pasta, voz, False, ritmo)
     return audio, marcas, sentencas, durs, {
