@@ -23,8 +23,8 @@ Preconditions:
 - `<scratch>/ep` is a local copy of an episode folder, not a folder under `/projetos`. It does not need a valid video for the refusal gates.
 - The isolated environment has no `BUFFER_API_KEY`; `env -i` plus `unshare -n` is enough. Never run a command that could reach Buffer.
 
-- **Refuse without an episode.** Run `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse --retirar --motivo "<texto>"`. Exit code `1`, stdout `recuso retirar sem --episodio. O comando age num episodio ja agendado.`
-- **Refuse without a motive.** Run the same command with `--episodio <scratch>/ep` and no `--motivo`. Exit code `1`, stdout `recuso retirar sem --motivo: o journal guarda por que o episodio saiu.`
+- **Refuse without an episode.** Run `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 unshare -n <checkout>/.venv/bin/dramamuse --retirar --motivo "<texto>"`. Exit code `1`, stderr `recuso retirar sem --episodio. O comando age num episodio ja agendado.`
+- **Refuse without a motive.** Run the same command with `--episodio <scratch>/ep` and no `--motivo`. Exit code `1`, stderr `recuso retirar sem --motivo: o journal guarda por que o episodio saiu.`
 - **Refuse without a journal.** Run it with both flags on a folder that has no `publicacao.json`. Exit code `1`, stdout `FALHA retirar: journal de publicacao ausente ou legado; reconciliacao necessaria`. The folder is unchanged.
 - **Proof.** Capture command, stdout, stderr and exit in an external audit directory. Record the Buffer delete as `verified-unreachable` with the missing precondition (scheduled post plus token), not as a pass.
 

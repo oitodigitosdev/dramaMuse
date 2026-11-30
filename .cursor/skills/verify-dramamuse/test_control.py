@@ -73,20 +73,31 @@ class ProductionVenv(unittest.TestCase):
 class InheritedPythonPath(unittest.TestCase):
     def test_doctor_ignores_pythonpath_pointing_at_another_interpreter(self):
         helper = Path(__file__).with_name("control-dramamuse")
+        root = helper.resolve().parents[3]
+        venv_py = root / ".venv" / "bin" / "python"
+        interpreters = [sys.executable]
+        if venv_py.is_file() and str(venv_py) not in interpreters:
+            interpreters.append(str(venv_py))
+        system_py = shutil.which("python3")
+        if system_py and system_py not in interpreters:
+            interpreters.append(system_py)
         with tempfile.TemporaryDirectory(prefix="dramamuse-control-path-") as temp:
             poison = Path(temp)
             # Um PIL de outro interpretador na frente do venv quebra o import
-            # do app; o harness nao pode herdar esse PYTHONPATH.
+            # do app; o harness nao pode herdar esse PYTHONPATH nem via re-exec
+            # nem rodando direto em .venv/bin/python.
             (poison / "PIL.py").write_text(
                 "raise ImportError('poisoned PYTHONPATH')\n", encoding="utf-8")
             env = {**os.environ, "PYTHONPATH": str(poison)}
-            result = subprocess.run(
-                [sys.executable, str(helper), "doctor"],
-                capture_output=True, text=True, env=env, check=False,
-            )
-            report = json.loads(result.stdout)
-            self.assertTrue(report["importable"], report.get("error"))
-            self.assertNotIn("poisoned PYTHONPATH", result.stderr)
+            for interpreter in interpreters:
+                with self.subTest(interpreter=interpreter):
+                    result = subprocess.run(
+                        [interpreter, str(helper), "doctor"],
+                        capture_output=True, text=True, env=env, check=False,
+                    )
+                    report = json.loads(result.stdout)
+                    self.assertTrue(report["importable"], report.get("error"))
+                    self.assertNotIn("poisoned PYTHONPATH", result.stderr)
 
 
 if __name__ == '__main__':
