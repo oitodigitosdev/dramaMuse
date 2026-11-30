@@ -338,9 +338,24 @@ def record_render_rights(pasta, track):
 
 
 def gravar_credito(pasta: str | os.PathLike[str], credit: str) -> Path:
-    """Grava `credito.txt` na pasta do episodio (dono unico)."""
-    destino = Path(pasta) / "credito.txt"
-    destino.write_text(credit, encoding="utf-8")
+    """Grava `credito.txt` na pasta do episodio (dono unico, escrita atomica)."""
+    raiz = Path(pasta)
+    raiz.mkdir(parents=True, exist_ok=True)
+    destino = raiz / "credito.txt"
+    tmp: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=raiz, prefix=".credito-", suffix=".tmp",
+            delete=False, encoding="utf-8",
+        ) as f:
+            tmp = f.name
+            f.write(credit)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, destino)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
     return destino
 
 

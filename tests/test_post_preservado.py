@@ -25,15 +25,24 @@ def test_registrar_jev_preserva_post_pronto(tmp_path, nota, aprovado):
     assert json.loads((tmp_path / "roteiro.json").read_text())["jev"]["aprovado"] == aprovado
 
 
-def test_post_reconstruido_usa_direitos_do_episodio(tmp_path, monkeypatch):
-    (tmp_path / "credito.txt").write_text(CREDITO)
-    monkeypatch.setattr(pipeline.musica, "credito", lambda _: pytest.fail("catálogo vivo consultado"))
+def test_escrever_post_regrava_credito_txt_da_trilha_atual(tmp_path):
+    """Com credito.txt velho de outra faixa, escrever_post regrava a partir da faixa atual."""
+    from dramamuse import musica
+
+    (tmp_path / "credito.txt").write_text(CREDITO, encoding="utf-8")
+    outra = tmp_path / "outra-faixa.mp3"
+    outra.write_bytes(b"mp3")
+    (tmp_path / "outra-faixa.credito.txt").write_text(
+        "Other Song — " + musica.CRED_PADRAO, encoding="utf-8"
+    )
     pipeline.escrever_post(str(tmp_path), {"titulo_post": "The road"}, 104.467,
-                           trilha="ghostpocalypse-4-temptress.mp3", ct=EN_FOLCLORE,
+                           trilha=str(outra), ct=EN_FOLCLORE,
                            jev={"nota": 8.7, "motivo": "ok"})
-    assert CREDITO in (tmp_path / "post.md").read_text()
-    assert "Jev: 8.7/10" in (tmp_path / "post.md").read_text()
-    assert (tmp_path / "credito.txt").read_text() == CREDITO
+    esperado = musica.credito_para_uso(str(outra))
+    assert esperado in (tmp_path / "post.md").read_text(encoding="utf-8")
+    assert "Ghostpocalypse" not in (tmp_path / "post.md").read_text(encoding="utf-8")
+    assert (tmp_path / "credito.txt").read_text(encoding="utf-8") == esperado
+    assert "Jev: 8.7/10" in (tmp_path / "post.md").read_text(encoding="utf-8")
 
 
 def test_gravar_roteiro_preserva_modo_0644_e_modo_existente(tmp_path):

@@ -77,12 +77,10 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     cred = None
     if trilha:
         from .artifacts import gravar_credito, rights
-        evidencia = os.path.join(pasta, "credito.txt")
-        if not os.path.isfile(evidencia):
-            cred = musica.credito(trilha)
-            if not cred:
-                raise RuntimeError("credito da trilha ausente para escrever o post")
-            gravar_credito(pasta, cred)
+        validado = musica.credito_para_uso(trilha)
+        if not validado:
+            raise RuntimeError("credito da trilha ausente para escrever o post")
+        gravar_credito(pasta, validado)
         cred = rights(pasta, {"trilha": os.path.basename(trilha)})
     linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:

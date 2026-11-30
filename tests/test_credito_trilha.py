@@ -185,3 +185,48 @@ def test_validar_credito_aceita_titulo_com_by_quando_ha_autor_separado():
     )
     assert "Jane Doe" in texto
     assert "https://creativecommons.org/licenses/by/4.0/" in texto
+
+
+def test_verificar_credito_cruza_com_manifesto_e_preserva_legado(tmp_path):
+    from dramamuse import artifacts, verificar
+
+    cred_a_bruto = "Track A — " + musica.CRED_PADRAO
+    cred_a_norm = artifacts.validar_credito_texto(cred_a_bruto)
+    cred_b_bruto = "Track B — " + musica.CRED_PADRAO
+
+    artifacts.gravar_credito(tmp_path, cred_a_norm)
+    (tmp_path / "post.md").write_text(f"# T\n\n🎵 {cred_a_norm}\n", encoding="utf-8")
+
+    # Mesmo credito (bruto no manifesto vs normalizado em credito.txt) -> PASS
+    chec_ok = verificar._checar_credito(
+        str(tmp_path), {"trilha": "a.mp3", "credito": cred_a_bruto}, True
+    )
+    assert chec_ok.ok, chec_ok
+
+    # Manifesto antigo sem campo "credito" -> PASS (compatibilidade legado)
+    chec_legado = verificar._checar_credito(str(tmp_path), {"trilha": "a.mp3"}, True)
+    assert chec_legado.ok, chec_legado
+
+    # Divergencia entre credito.txt e manifesto["credito"] -> FAIL
+    chec_div = verificar._checar_credito(
+        str(tmp_path), {"trilha": "b.mp3", "credito": cred_b_bruto}, True
+    )
+    assert not chec_div.ok
+    assert "diverges" in chec_div.valor
+
+
+@pytest.mark.parametrize("manifesto", [{}, {"trilha": ""}, {"trilha": "   "}, {"trilha": None}])
+def test_verificar_trilha_reprova_manifesto_ou_trilha_vazia(monkeypatch, manifesto):
+    from dramamuse import verificar
+
+    monkeypatch.setattr(verificar, "_pausas_mudas", lambda mp4, dur: 0)
+    chec = verificar._checar_trilha("fake.mp4", 40.0, manifesto)
+    assert not chec.ok, (manifesto, chec)
+
+
+def test_verificar_trilha_aceita_string_nao_vazia_sem_pausas(monkeypatch):
+    from dramamuse import verificar
+
+    monkeypatch.setattr(verificar, "_pausas_mudas", lambda mp4, dur: 0)
+    chec = verificar._checar_trilha("fake.mp4", 40.0, {"trilha": "faixa.mp3"})
+    assert chec.ok, chec
