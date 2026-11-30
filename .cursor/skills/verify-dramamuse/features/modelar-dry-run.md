@@ -15,7 +15,7 @@
 ## How to get to it (user POV)
 
 - `<checkout>/.venv/bin/dramamuse --modelar --referencia <id> --dry-run --musica <mp3> --out <dir>`.
-- Omit `--referencia` to let the CLI pick the best unused reference. An explicit `--referencia` that is missing, already used, refused or invalid exits 1 with `FALHA modelado: referencia ... indisponivel`. With no complete reference at all, the command prints `SEM_REFERENCIA: gerando avulso inventado` and generates the independent episode.
+- Omit `--referencia` to let the CLI pick the best unused reference. An explicit `--referencia` that is missing, already used, refused or invalid exits 1 with `FALHA modelado: referencia ... indisponivel` (no fallback). Only automatic selection (without `--referencia`) falls back to `SEM_REFERENCIA: gerando avulso inventado` and generates the independent episode when no complete reference is available.
 - `DRAMAMUSE_DADOS` points at the root that contains `referencias/<id>/`; the default is production data. Never point it at `/projetos/dramaMuse-dados` for this pass.
 - Without `--dry-run` the command calls the roteiro LLM, Jev, Gemini TTS and Runware. That is outside this pass.
 
@@ -26,7 +26,6 @@ Preconditions:
 - `control-dramamuse doctor` reports `ok` for a checkout whose `.venv` resolves inside it. The SKILL.md isolation rules apply: empty environment, scratch cwd, no `.env`, `unshare -n`.
 - Build `<scratch>/dados/referencias/synthetic-ref-001/` with the four files. `meta.json` carries `id`, `url`, `autor`, `views`, `publicado_em`, `duracao_s`, `descricao`. `frases.json` is a list of `{inicio_s, fim_s, texto}` and is the speech source. `transcricao.vtt` is the same text as WebVTT. `storyboard.json` is `{"estilo", "narrador_em_camera": false, "tomadas": [{inicio_s, fim_s, tipo: "ilustracao", assunto, enquadramento: "wide"|"medium"|"close"}]}` with at least three ordered shots inside `duracao_s`.
 - Supply a credited bed (for example the checkout's `musica/bump-in-the-night.mp3`) through `--musica`; without audio the render fails before `short.mp4`.
-- `DRAMAMUSE_TEMPORADA` and `RV_CEREBRO` may point at an empty scratch directory; the modeled path does not read a season.
 
 - **Render.** From a scratch cwd run `env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C.UTF-8 DRAMAMUSE_DADOS=<scratch>/dados unshare -n <checkout>/.venv/bin/dramamuse --modelar --referencia synthetic-ref-001 --dry-run --musica <checkout>/musica/bump-in-the-night.mp3 --out <dir>`. Exit `0`, stdout first names the reference, then `Jev roteiro: 9.0/10 ... dry-run: Jev skipped`, `Tomadas: N em M imagens`, and `Concluido.`.
 - **Read the script.** `<dir>/synthetic-ref-001/roteiro.json` has `modo` `modelado`, `avulso` true, `referencia.id` `synthetic-ref-001`, and every scene's `fala` is transcript text. No `temporada.json` and no `publicacao.json`.
