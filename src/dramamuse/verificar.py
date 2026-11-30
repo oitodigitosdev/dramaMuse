@@ -209,8 +209,17 @@ def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
                         estado="NOT_MEASURED" if "missing" in str(exc) or "lacks" in str(exc) else None)
 
 
+def _chave_numerada(caminho: str) -> tuple[int, int, str]:
+    """Ordena arquivos numerados (`imagem-100.png` depois de `imagem-11.png`)."""
+    nome = os.path.basename(caminho)
+    achado = re.search(r"-(\d+)\.[^.]+$", nome)
+    if achado:
+        return (0, int(achado.group(1)), nome)
+    return (1, 0, nome)
+
+
 def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
-    mp3s = sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")))
+    mp3s = sorted(glob.glob(os.path.join(pasta, "fala-*.mp3")), key=_chave_numerada)
     if not mp3s and manifesto:
         return list(manifesto.get("duracoes_cenas") or [])
     return [float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -749,7 +758,7 @@ def _medir(pasta: str) -> dict:
     if contrato.tomadas and (roteiro.get("avulso") is True or eh_modelado(roteiro)):
         checagens.append(_checar_capa_frase_inteira(roteiro))
     if contrato.tomadas:
-        pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
+        pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")), key=_chave_numerada)
         n_durs = len(_duracoes_falas(pasta, manifesto))
         checagens += [Checagem("arquivos", bool(cenas) and n_durs == len(cenas),
                                f"{n_durs} duracoes de cena, {len(cenas)} cenas",
@@ -757,7 +766,7 @@ def _medir(pasta: str) -> dict:
                                estado="NOT_MEASURED" if not n_durs else None),
                       *_checar_tomadas(contrato, pasta, manifesto)]
     else:
-        pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")))
+        pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")), key=_chave_numerada)
         mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
         checagens.append(Checagem("arquivos", bool(cenas) and len(pngs) == len(mp3s) == len(cenas),
                                   f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas",

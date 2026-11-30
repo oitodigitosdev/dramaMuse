@@ -245,6 +245,13 @@ def _mesma_referencia_modelada(novo: dict, salvo: dict) -> bool:
                 and identificador == _id_da_referencia(salvo))
 
 
+def _mudou_modo_ou_referencia(novo: dict, salvo: dict) -> bool:
+    """True quando a retomada troca modo (inventado <-> modelado) ou referencia modelada."""
+    if eh_modelado(novo) != eh_modelado(salvo):
+        return True
+    return eh_modelado(novo) and _id_da_referencia(novo) != _id_da_referencia(salvo)
+
+
 def roteiro_salvo_na_retomada(tema: str, out_dir: str,
                               referencia_id: str | None = None) -> dict | None:
     """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
@@ -684,7 +691,7 @@ def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
         out_dir, slug, destino, excluir=staging)
     if orfao is not None:
         return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)
-    estado = rec.retomar(destino, staging)
+    estado = None if rec._destino_concluido(destino) else rec.retomar(destino, staging)
     if estado is not None and candidatos:
         rec._limpar_orfaos(candidatos, vencedor=staging)
     return estado
@@ -744,10 +751,13 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                 pass
             raise
     custo_restaurado = False
+    custo_herdado_destino = (0.0, 0.0)
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
                                    "estimado_usd": 0.0, "imagens": {}}
+        anterior = None
+        herdado_de_promovido = False
         if estado_anterior:
             anterior = estado_anterior.get("custo_runware")
             if anterior is None:
@@ -765,17 +775,35 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
                     elif teto_usd is not None and (glob.glob(os.path.join(staging, "imagem-*.png"))
                                                     or estado_anterior["tentativas"].get("imagens", 0)):
                         raise RuntimeError("custo anterior ausente; recusando retomada")
-            if anterior is not None:
-                anterior_teto = anterior.get("teto_usd")
-                extras["custo_runware"]["teto_usd"] = (
-                    min(anterior_teto, teto_usd) if anterior_teto is not None and teto_usd is not None
-                    else anterior_teto if anterior_teto is not None else teto_usd)
-                for campo in ("real_usd", "estimado_usd", "maior_custo_usd"):
-                    valor = anterior.get(campo, 0.0)
-                    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0:
-                        raise RuntimeError("relatorio de custo invalido")
-                    extras["custo_runware"][campo] = valor
+        if (anterior is None and not dry_run and not pronto
+                and rec._destino_concluido(destino)
+                and os.path.isfile(rec.caminho(destino))):
+            # Regeneracao apos episodio promovido reprovar no --verificar:
+            # o teto do episodio continua contando o gasto Runware ja feito.
+            try:
+                candidato = rec.carregar(destino).get("custo_runware")
+                if isinstance(candidato, dict):
+                    anterior = candidato
+                    herdado_de_promovido = True
+            except (OSError, ValueError, RuntimeError):
+                anterior = None
+        if anterior is not None:
+            anterior_teto = anterior.get("teto_usd")
+            extras["custo_runware"]["teto_usd"] = (
+                min(anterior_teto, teto_usd) if anterior_teto is not None and teto_usd is not None
+                else anterior_teto if anterior_teto is not None else teto_usd)
+            for campo in ("real_usd", "estimado_usd", "maior_custo_usd"):
+                valor = anterior.get(campo, 0.0)
+                if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0:
+                    raise RuntimeError("relatorio de custo invalido")
+                extras["custo_runware"][campo] = valor
+            if not herdado_de_promovido:
                 extras["custo_runware"]["imagens"] = anterior["imagens"]
+            else:
+                custo_herdado_destino = (
+                    extras["custo_runware"]["real_usd"],
+                    extras["custo_runware"]["estimado_usd"],
+                )
         custo_restaurado = True
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
@@ -783,27 +811,45 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     except BaseException as erro:
         from . import recuperacao as rec
         custos = extras["custo_runware"]
-        if custo_restaurado and (custos["real_usd"] or custos["estimado_usd"]):
+        houve_custo = (custos["real_usd"], custos["estimado_usd"]) != custo_herdado_destino
+        if custo_restaurado and houve_custo:
             relatorio = os.path.join(out_dir, os.path.basename(staging) + ".custo-runware.json")
             with open(relatorio, "w", encoding="utf-8") as f:
                 json.dump(custos, f, ensure_ascii=False, indent=2)
-        if custo_restaurado and (os.path.isfile(rec.caminho(staging))
-                                 or custos["real_usd"] or custos["estimado_usd"]):
+        if custo_restaurado and (os.path.isfile(rec.caminho(staging)) or houve_custo):
             estado = rec.carregar(staging)
             estado["custo_runware"] = custos
             rec.salvar(staging, estado)
         rec.preservar(staging, destino, pronto)
-        shutil.rmtree(staging, ignore_errors=True)
+        # Se o destino já tinha um short.mp4 promovido (ex.: reprovado no --verificar),
+        # `preservar` não mistura a regeneração parcial nele; manter o staging como órfão
+        # quando já houve etapa paga, esgotamento ou custo preserva a retomada para a próxima rodada.
+        manter_staging = False
+        if (not dry_run and not pronto and rec._destino_concluido(destino)
+                and os.path.isfile(rec.caminho(staging))):
+            try:
+                est_stg = rec.carregar(staging)
+                manter_staging = bool(
+                    est_stg.get("concluidas")
+                    or est_stg.get("imagens_parciais")
+                    or est_stg.get("falas_parciais")
+                    or est_stg.get("falas_candidatas")
+                    or est_stg.get("esgotada")
+                    or houve_custo
+                )
+            except RuntimeError:
+                manter_staging = False
+        if not manter_staging:
+            shutil.rmtree(staging, ignore_errors=True)
         os.close(trava_staging)
         if isinstance(erro, rec.Esgotada):
-            # A mensagem nasce no staging, que acaba de ser apagado; o sidecar
-            # preservado no destino é o caminho que a pessoa precisa editar.
+            pasta_esgotada = staging if manter_staging else destino
             try:
-                estado = rec.carregar(destino)
+                estado = rec.carregar(pasta_esgotada)
             except RuntimeError:
                 estado = {}
             if estado.get("esgotada"):
-                raise rec.Esgotada(rec.mensagem_esgotada(destino, estado)) from erro
+                raise rec.Esgotada(rec.mensagem_esgotada(pasta_esgotada, estado)) from erro
         raise
     try:
         with artifacts.slot(destino):
@@ -1016,17 +1062,33 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     from . import modelado
                     modelado.conferir_literal(referencia, salvo)
                 roteiro = salvo
+                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+                if not temas.recibo_jev_valido(
+                        roteiro.get("jev"), roteiro, dry_run,
+                        continuidade=_continuidade_da_pasta(pasta)):
+                    raise RuntimeError(
+                        "recibo Jev ausente, invalido ou obsoleto: "
+                        "--reaproveitar nao narra nem publica")
+            elif _mudou_modo_ou_referencia(roteiro, salvo):
+                # Troca de modo (inventado <-> modelado) ou de referencia modelada:
+                # julga o roteiro novo do zero sem copiar o recibo antigo; `atualizar_insumos`
+                # invalida e apaga a midia dos insumos anteriores preservando o custo gasto.
+                try:
+                    _julgar_script(roteiro, False)
+                except BaseException:
+                    gravar(salvo)
+                    raise
             else:
                 legenda.limpar_metadados(roteiro.get("metadados") or {})
                 _normalizar_gancho_tela(roteiro)
                 roteiro["jev"] = salvo.get("jev")
-            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-            if not temas.recibo_jev_valido(
-                    roteiro.get("jev"), roteiro, dry_run,
-                    continuidade=_continuidade_da_pasta(pasta)):
-                raise RuntimeError(
-                    "recibo Jev ausente, invalido ou obsoleto: "
-                    "--reaproveitar nao narra nem publica")
+                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+                if not temas.recibo_jev_valido(
+                        roteiro.get("jev"), roteiro, dry_run,
+                        continuidade=_continuidade_da_pasta(pasta)):
+                    raise RuntimeError(
+                        "recibo Jev ausente, invalido ou obsoleto: "
+                        "--reaproveitar nao narra nem publica")
         else:
             _julgar_script(roteiro, False)
         gravar(roteiro)

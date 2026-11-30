@@ -976,7 +976,7 @@ def test_mutacao_carregar_checkpoint_retoma_destino_sem_olhar_orfao(tmp_path, mo
           "        out_dir, slug, destino, excluir=staging)\n"
           "    if orfao is not None:\n"
           "        return rec.adotar_orfao(out_dir, slug, staging, origem=orfao)\n"
-          "    estado = rec.retomar(destino, staging)\n"
+          "    estado = None if rec._destino_concluido(destino) else rec.retomar(destino, staging)\n"
           "    if estado is not None and candidatos:\n"
           "        rec._limpar_orfaos(candidatos, vencedor=staging)\n"
           "    return estado\n",
@@ -1234,9 +1234,7 @@ def test_r4_falha_antes_das_etapas_pagas_nao_deixa_sidecar(
 def _rodar_tema_antes_do_30584d2(monkeypatch) -> None:
     """Reencena a forma anterior: `except` grava o sidecar sem a condição."""
     fonte = textwrap.dedent(inspect.getsource(pipeline.rodar_tema.__wrapped__))
-    antigo = (
-        "        if custo_restaurado and (os.path.isfile(rec.caminho(staging))\n"
-        "                                 or custos[\"real_usd\"] or custos[\"estimado_usd\"]):\n")
+    antigo = "        if custo_restaurado and (os.path.isfile(rec.caminho(staging)) or houve_custo):\n"
     novo = "        if custo_restaurado:\n"
     assert fonte.count(antigo) == 1, "forma do 30584d2 mudou; sincronize a mutação"
     namespace = dict(pipeline.__dict__)
