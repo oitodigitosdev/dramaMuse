@@ -1043,7 +1043,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         return _pedir_correcao(
             "JEV", [motivo], llm.feedback_qualidade(nota, motivo, ct))
 
-    def antes_de_medir(dados: dict) -> str | None:
+    def antes_de_medir(dados: dict, tentativa: int | None = None) -> str | None:
+        if tentativa is not None and tentativa > correcoes["n"]:
+            correcoes["n"] = tentativa
         return _julgar_script(dados, True)
 
     if roteiro_avulso is not None:

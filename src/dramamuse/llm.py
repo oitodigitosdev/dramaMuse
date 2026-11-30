@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import inspect
 import json
 import os
 import re
@@ -407,10 +408,17 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
     return dados
 
 
+def _chamar_antes_de_medir(cb: Callable, dados: dict, tentativa: int) -> str | None:
+    params = list(inspect.signature(cb).parameters.values())
+    aceita_dois = len(params) >= 2 or any(
+        p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+    return cb(dados, tentativa) if aceita_dois else cb(dados)
+
+
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  antes_de_medir: Callable[[dict], str | None] | None = None) -> dict:
+                  antes_de_medir: Callable[..., str | None] | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
     O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
@@ -425,8 +433,8 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             from .avulsos import marcar
             marcar(dados, tema)
         if antes_de_medir is not None:
-            for _ in range(3):
-                pedido = antes_de_medir(dados)
+            for tentativa in range(3):
+                pedido = _chamar_antes_de_medir(antes_de_medir, dados, tentativa)
                 if not pedido:
                     return dados
             raise RuntimeError(pedido)
@@ -491,16 +499,17 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         if ct.tomadas:
             from .avulsos import marcar
             marcar(dados, tema)
-        pedido = antes_de_medir(dados) if antes_de_medir else None
+        pedido = (_chamar_antes_de_medir(antes_de_medir, dados, tentativa)
+                  if antes_de_medir else None)
         if pedido is None:
             pedido = medir(dados) if medir else None
             if pedido is None:
                 return dados
         ultimo_erro = RuntimeError(pedido)
-        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
-              "pedindo reescrita...", flush=True)
         if tentativa == 2:  # a terceira ja foi julgada: nao pede uma quarta
             break
+        print(f"LLM tentativa {tentativa + 1} recusada ({ultimo_erro}), "
+              "pedindo reescrita...", flush=True)
         mensagens = mensagens + [{"role": "assistant", "content": texto},
                                  {"role": "user", "content": pedido}]
         texto = _pedir(mensagens)
