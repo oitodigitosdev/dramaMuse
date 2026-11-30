@@ -1,0 +1,379 @@
+"""Comportamento de scripts/analise_desempenho.py (offline, fixtures em tmp_path)."""
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "analise_desempenho.py"
+LIDO = "2026-11-30 12:00 BRT"
+PUBLICADO = "2026-11-20 21:01 BRT"
+AVISO_AMOSTRA = "Amostra pequena (n<10): trate como pista, não conclusão."
+
+
+def _carregar_modulo():
+    spec = importlib.util.spec_from_file_location("analise_desempenho_teste", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+MODULO = _carregar_modulo()
+
+
+def _gravar(caminho: Path, dados) -> None:
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+
+
+def _roteiro(**mudancas):
+    roteiro = {
+        "modo": "modelado",
+        "titulo": "The Ticking Roof",
+        "gancho_tela": {"texto": "In the Philippines, if you hear"},
+        "cenas": [
+            {"fala": "First sentence here. Second one follows.", "imagens": [{}, {}]},
+            {"fala": "More words here.", "imagens": [{}]},
+        ],
+    }
+    roteiro.update(mudancas)
+    return roteiro
+
+
+def _manifesto(**mudancas):
+    dados = {
+        "duracao_narracao_s": 100.0,
+        "provedor_tts": "gemini",
+        "humor": "relato_sobrenatural",
+        "trilha": "faixa.mp3",
+    }
+    dados.update(mudancas)
+    return dados
+
+
+def _post(episodio, rede, *, publicado=PUBLICADO, views=None, watch=None,
+          reactions=None, comments=None, shares=None, saves=None, youtube=None,
+          buffer=None):
+    metricas = {"views": views, "averageTimeWatched": watch}
+    for chave, valor in (
+        ("reactions", reactions), ("comments", comments),
+        ("shares", shares), ("saves", saves),
+    ):
+        if valor is not None:
+            metricas[chave] = valor
+    if buffer is not None:
+        metricas = buffer
+    return {
+        "episodio": episodio,
+        "rede": rede,
+        "publicado_brt": publicado,
+        "buffer_metricas": metricas,
+        "youtube_api": youtube,
+    }
+
+
+def _rodar(tmp_path: Path, posts, episodios=None, *, lido=LIDO,
+           nome="20261130T1200Z.json", extra_snapshots=None, min_horas=None):
+    metricas_dir = tmp_path / "metricas"
+    out_dir = tmp_path / "out"
+    saida = tmp_path / "saida"
+    _gravar(metricas_dir / nome, {"lido_em_brt": lido, "posts": posts})
+    for outro_nome, dados in (extra_snapshots or {}).items():
+        _gravar(metricas_dir / outro_nome, dados)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for episodio, (roteiro, manifesto) in (episodios or {}).items():
+        pasta = out_dir / episodio
+        pasta.mkdir(parents=True, exist_ok=True)
+        if roteiro is not None:
+            _gravar(pasta / "roteiro.json", roteiro)
+        if manifesto is not None:
+            _gravar(pasta / "manifesto.json", manifesto)
+
+    argumentos = [
+        sys.executable, str(SCRIPT),
+        "--metricas", str(metricas_dir),
+        "--out", str(out_dir),
+        "--saida", str(saida),
+    ]
+    if min_horas is not None:
+        argumentos += ["--min-horas", str(min_horas)]
+    resultado = subprocess.run(
+        argumentos, cwd=ROOT, capture_output=True, text=True, timeout=120,
+    )
+    assert resultado.returncode == 0, resultado.stderr
+    analise = json.loads((saida / "analise.json").read_text(encoding="utf-8"))
+    md = (saida / "analise.md").read_text(encoding="utf-8")
+    return analise, md
+
+
+def _episodios(analise):
+    return {ep["episodio"]: ep for ep in analise["episodios"]}
+
+
+def _nomes_na_tabela(md: str) -> list[str]:
+    return [
+        linha.split("|")[1].strip()
+        for linha in md.splitlines()
+        if linha.startswith("| avulso-")
+    ]
+
+
+def test_snapshot_mais_recente_pelo_nome(tmp_path):
+    velho = {"lido_em_brt": "2026-11-29 23:59 BRT",
+             "posts": [_post("ep-velho", "tiktok", views=1)]}
+    analise, _ = _rodar(
+        tmp_path,
+        [_post("ep-novo", "tiktok", views=2)],
+        nome="20261130T0900Z.json",
+        extra_snapshots={
+            "20261129T2359Z.json": velho,
+            # `.md` com nome mais novo nao e snapshot e nao pode ser escolhido.
+            "20261201T0000Z.md": {"lido_em_brt": "2026-12-01 00:00 BRT", "posts": []},
+        },
+    )
+
+    assert analise["snapshot"] == "20261130T0900Z.json"
+    assert analise["lido_em"] == LIDO
+    assert list(_episodios(analise)) == ["ep-novo"]
+
+
+def test_post_mais_novo_que_min_horas_fica_fora(tmp_path):
+    posts = [
+        # Exatamente 48 h antes da leitura: entra no corte padrao.
+        _post("avulso-2026-11-28-manha", "tiktok",
+              publicado="2026-11-28 12:00 BRT", views=10),
+        _post("avulso-2026-11-30-manha", "tiktok",
+              publicado="2026-11-30 09:00 BRT", views=99),
+    ]
+    episodios = {
+        nome: (_roteiro(), _manifesto())
+        for nome in ("avulso-2026-11-28-manha", "avulso-2026-11-30-manha")
+    }
+
+    padrao, _ = _rodar(tmp_path / "padrao", posts, episodios)
+    assert list(_episodios(padrao)) == ["avulso-2026-11-28-manha"]
+    assert padrao["n_episodios"] == 1
+
+    curto, _ = _rodar(tmp_path / "curto", posts, episodios, min_horas=2)
+    assert sorted(_episodios(curto)) == [
+        "avulso-2026-11-28-manha", "avulso-2026-11-30-manha",
+    ]
+
+
+def test_metricas_por_rede_e_retencao(tmp_path):
+    posts = [
+        _post("ep", "tiktok", views=1000, watch=25.0, reactions=7,
+              comments=2, shares=1, saves=3),
+        # YouTube usa viewCount da API, nao as views do Buffer.
+        _post("ep", "youtube", views=3, youtube={"viewCount": 55, "likeCount": 9}),
+        _post("ep-sem-api", "youtube", views=9, youtube=None),
+        _post("ep", "instagram", buffer={}),
+        _post("ep-sem-manifesto", "tiktok", views=4, watch=10.0),
+    ]
+    episodios = {
+        "ep": (_roteiro(), _manifesto(duracao_narracao_s=100.0)),
+        "ep-sem-api": (_roteiro(), _manifesto(duracao_narracao_s=50.0)),
+        "ep-sem-manifesto": (_roteiro(), None),
+    }
+    analise, _ = _rodar(tmp_path, posts, episodios)
+    eps = _episodios(analise)
+
+    tiktok = eps["ep"]["redes"]["tiktok"]
+    assert tiktok["views"] == 1000
+    assert tiktok["watch_medio_s"] == pytest.approx(25.0)
+    assert tiktok["retencao"] == pytest.approx(0.25)
+    assert tiktok["likes"] == 7
+    assert tiktok["comentarios"] == 2
+    assert tiktok["shares"] == 1
+    assert tiktok["saves"] == 3
+
+    assert eps["ep"]["redes"]["youtube"]["views"] == 55
+    assert eps["ep-sem-api"]["redes"]["youtube"]["views"] == 9
+    assert eps["ep"]["redes"]["instagram"]["views"] is None
+    assert eps["ep"]["redes"]["instagram"]["watch_medio_s"] is None
+
+    # Sem duracao no manifesto nao ha retencao, mas a metrica bruta fica.
+    sem_manifesto = eps["ep-sem-manifesto"]
+    assert sem_manifesto["caracteristicas"]["duracao_s"] is None
+    assert sem_manifesto["redes"]["tiktok"]["watch_medio_s"] == pytest.approx(10.0)
+    assert sem_manifesto["redes"]["tiktok"]["retencao"] is None
+
+
+def test_episodio_sem_roteiro_entra_com_caracteristicas_null(tmp_path):
+    posts = [
+        _post("avulso-2026-11-20-noite", "tiktok", views=12, watch=5.0),
+        {"episodio": "avulso-2026-11-20-noite", "rede": "instagram",
+         "publicado_brt": PUBLICADO, "buffer_metricas": None, "youtube_api": None},
+    ]
+    analise, md = _rodar(tmp_path, posts, episodios={})
+    ep = analise["episodios"][0]
+
+    assert ep["caracteristicas"] is None
+    assert ep["redes"]["tiktok"]["views"] == 12
+    assert ep["redes"]["tiktok"]["retencao"] is None
+    assert ep["redes"]["instagram"]["views"] is None
+    assert "avulso-2026-11-20-noite" in md
+
+
+def test_caracteristicas_do_roteiro_e_do_manifesto(tmp_path):
+    roteiro = {
+        # sem `modo`: o padrao e 'inventado'; gancho como string tambem vale.
+        "gancho_tela": "A string hook",
+        "cenas": [
+            {"fala": "One two. Three four.", "imagens": [{}, {}]},
+            {"fala": "Five.", "imagens": [{}]},
+        ],
+    }
+    posts = [_post("avulso-2026-11-20-noite", "tiktok",
+                   publicado="2026-11-20 21:01 BRT", views=1, watch=10.0)]
+    analise, _ = _rodar(
+        tmp_path, posts, {"avulso-2026-11-20-noite": (roteiro, _manifesto())},
+    )
+    carac = analise["episodios"][0]["caracteristicas"]
+
+    assert carac["modo"] == "inventado"
+    assert carac["gancho_tela"] == "A string hook"
+    assert carac["primeira_frase"] == "One two."
+    assert carac["palavras"] == 5
+    assert carac["n_cenas"] == 2
+    assert carac["n_imagens"] == 3
+    assert carac["turno"] == "noite"
+    assert carac["hora_publicacao"] == "21:01"
+    assert carac["duracao_s"] == pytest.approx(100.0)
+    assert carac["provedor_tts"] == "gemini"
+    assert carac["humor"] == "relato_sobrenatural"
+    assert carac["trilha"] == "faixa.mp3"
+
+
+def test_spearman_monotonico_e_com_empates():
+    assert MODULO.spearman([1, 2, 3, 4, 5], [2, 4, 6, 8, 10]) == pytest.approx(1.0)
+    assert MODULO.spearman([1, 2, 3, 4, 5], [10, 8, 6, 4, 2]) == pytest.approx(-1.0)
+
+    # Empate nos postos de x: a nota media (1,5) e (1,5) evita o 1,0 falso.
+    assert MODULO.spearman([10, 10, 20, 30, 40], [1, 2, 3, 4, 5]) == pytest.approx(
+        0.974679, abs=1e-5,
+    )
+    # Sequencia constante deixa a correlacao indefinida.
+    assert MODULO.spearman([1, 1, 1, 1, 1], [1, 2, 3, 4, 5]) is None
+
+
+def test_correlacoes_e_grupos_com_amostra_suficiente(tmp_path):
+    posts = []
+    episodios = {}
+    for indice in range(6):
+        turno = "manha" if indice % 2 == 0 else "noite"
+        nome = f"avulso-2026-11-{10 + indice:02d}-{turno}"
+        modo = "modelado" if indice < 3 else "inventado"
+        posts.append(_post(
+            nome, "tiktok", views=(indice + 1) * 100,
+            watch=10.0 + indice, reactions=indice,
+        ))
+        episodios[nome] = (
+            _roteiro(modo=modo),
+            _manifesto(duracao_narracao_s=60.0 + indice * 10.0),
+        )
+
+    analise, md = _rodar(tmp_path, posts, episodios)
+
+    assert analise["correlacoes"]["tiktok"]["views"]["duracao_s"] == {
+        "spearman": 1.0, "n": 6,
+    }
+    assert analise["correlacoes"]["tiktok"]["views"]["duracao_s"]["n"] == 6
+
+    grupos = analise["grupos"]["tiktok"]
+    assert grupos["modo"]["modelado"] == {
+        "n": 3, "mediana_views": 200.0, "mediana_watch": 11.0,
+    }
+    assert grupos["modo"]["inventado"] == {
+        "n": 3, "mediana_views": 500.0, "mediana_watch": 14.0,
+    }
+    assert grupos["turno"]["manha"]["n"] == 3
+    assert grupos["turno"]["noite"]["n"] == 3
+    assert grupos["humor"]["relato_sobrenatural"]["n"] == 6
+
+    assert "| tiktok | modo | modelado | 3 | 200 | 11 s |" in md
+    assert "| tiktok | modo | inventado | 3 | 500 | 14 s |" in md
+
+
+def test_correlacao_so_entra_com_n_maior_ou_igual_a_5(tmp_path):
+    posts = []
+    episodios = {}
+    for indice in range(4):
+        nome = f"avulso-2026-11-{10 + indice:02d}-manha"
+        posts.append(_post(nome, "tiktok", views=100 + indice, watch=5.0))
+        episodios[nome] = (_roteiro(), _manifesto(duracao_narracao_s=50.0 + indice))
+
+    analise, md = _rodar(tmp_path, posts, episodios)
+
+    assert analise["correlacoes"] == {}
+    assert "Sem pares suficientes (n>=5)." in md
+    assert analise["n_episodios"] == 4
+    assert md.rstrip().splitlines()[-1] == AVISO_AMOSTRA
+
+
+def test_md_ordena_por_views_do_tiktok_e_trunca_a_frase(tmp_path):
+    frase_longa = " ".join(["palavra"] * 30) + "."
+    nomes = {
+        # Nome em ordem alfabetica inversa das views, de proposito.
+        "avulso-2026-11-01-manha": 50,
+        "avulso-2026-11-02-manha": 500,
+        "avulso-2026-11-03-manha": 100,
+    }
+    posts = [
+        _post(nome, "tiktok", views=views, watch=5.0)
+        for nome, views in nomes.items()
+    ]
+    episodios = {
+        nome: (_roteiro(cenas=[{"fala": frase_longa, "imagens": [{}]}]), _manifesto())
+        for nome in nomes
+    }
+    analise, md = _rodar(tmp_path, posts, episodios)
+
+    assert _nomes_na_tabela(md) == [
+        "avulso-2026-11-02-manha",
+        "avulso-2026-11-03-manha",
+        "avulso-2026-11-01-manha",
+    ]
+    linha_02 = next(
+        linha for linha in md.splitlines()
+        if linha.startswith("| avulso-2026-11-02-manha ")
+    )
+    frase_celula = linha_02.split("|")[4].strip()
+    assert frase_celula.endswith("…")
+    assert len(frase_celula) <= 80
+    assert md.rstrip().splitlines()[-1] == AVISO_AMOSTRA
+    assert "| tiktok | modo | modelado | 3 |" in md
+
+
+def test_aviso_de_amostra_pequena_nao_aparece_com_n_10(tmp_path):
+    posts = []
+    episodios = {}
+    for indice in range(10):
+        nome = f"avulso-2026-11-{10 + indice:02d}-manha"
+        posts.append(_post(nome, "tiktok", views=10 + indice, watch=4.0))
+        episodios[nome] = (_roteiro(), _manifesto())
+
+    analise, md = _rodar(tmp_path, posts, episodios)
+
+    assert analise["n_episodios"] == 10
+    assert AVISO_AMOSTRA not in md
+
+
+def test_cli_sem_snapshot_falha_sem_traceback(tmp_path):
+    metricas = tmp_path / "vazio"
+    metricas.mkdir()
+    resultado = subprocess.run(
+        [sys.executable, str(SCRIPT),
+         "--metricas", str(metricas),
+         "--out", str(tmp_path / "out"),
+         "--saida", str(tmp_path / "saida")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+
+    assert resultado.returncode == 1
+    assert "snapshot" in resultado.stderr
+    assert "Traceback" not in resultado.stderr
