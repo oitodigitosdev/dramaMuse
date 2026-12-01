@@ -1048,7 +1048,7 @@ def test_prompt_misto_remove_so_a_frase_do_celular():
     assert descricao == "a dark road at night" + modelado.SUFIXO_IMAGEM
 
 
-def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
     durs = [6.0] * len(falas)
     sentencas = [{"inicio": i * 6.0, "fim": (i + 1) * 6.0, "palavras": [], "ritmo": ritmo}
                  for i in range(len(falas))]
@@ -1306,7 +1306,7 @@ def test_cli_modelar_recusa_referencia_abaixo_do_corte_e_tenta_a_proxima(
     falas_tts: list[str] = []
     prompts: list[str] = []
 
-    def tts_conta(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def tts_conta(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         falas_tts.extend(falas)
         return _tts_falso(falas, pasta, voz, dry_run, ritmo, estilos)
 

@@ -101,7 +101,7 @@ def test_voz_fora_da_meta_com_roteiro_aprovado_segue_para_imagens(monkeypatch, t
     monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: roteiro)
     monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: (9.0, "ok"))
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=0, estilos=None, vozes=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=0, estilos=None, vozes=None, estilos_edge=None):
         durs = [duracao / len(falas)] * len(falas)
         return "narracao.mp3", [], [], durs, {"provedor_tts": "edge", "sinteses_tts": 0}
 
@@ -202,7 +202,7 @@ def test_verificador_usa_perfil_do_artefato_e_contexto_no_snapshot(monkeypatch, 
 def test_pedido_tts_distribui_tempo_por_cena_mesmo_sem_estilo(monkeypatch, tmp_path):
     from dramamuse import tts
     estilos_enviados = []
-    def sintetizar(falas, pasta, voz, dry_run, ritmo, estilos):
+    def sintetizar(falas, pasta, voz, dry_run, ritmo, estilos, *, estilos_edge=None):
         estilos_enviados.extend(estilos)
         return 'narracao.mp3', [], [], [0.5, 0.9], {}
     monkeypatch.setattr(tts, 'sintetizar_cenas', sintetizar)

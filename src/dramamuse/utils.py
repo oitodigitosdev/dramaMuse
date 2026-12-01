@@ -156,9 +156,17 @@ def validar_audio(caminho: str, formato: str, *,
         if not tempos or max(tempos) <= 0:
             raise ValueError("Audio sem amostras decodificadas")
         if not permitir_silencio:
+            # Silencio digital (PCM zerado) nao tem pico: o volumedetect imprime
+            # `-inf` (o regex nao casa) ou um valor muito baixo. Fala de verdade
+            # atenuada, mesmo a -62 dBFS, tem sinal e nao pode ser recusada: so
+            # avisa. O corte em -90 dB separa ruido de quantizacao de silencio.
             m_vol = re.search(r"max_volume:\s*([-+]?\d+(?:\.\d+)?)\s*dB", decode.stderr)
-            if not m_vol or float(m_vol.group(1)) <= -60.0:
+            if not m_vol or float(m_vol.group(1)) <= -90.0:
                 raise ValueError("Audio silencioso")
+            nivel = float(m_vol.group(1))
+            if nivel <= -60.0:
+                print(f"Aviso: audio com pico baixo ({nivel:.1f} dBFS) "
+                      "aceito como fala atenuada", flush=True)
         return duracao
     except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as erro:
         raise ValueError("Arquivo sem audio valido no formato " + formato) from erro

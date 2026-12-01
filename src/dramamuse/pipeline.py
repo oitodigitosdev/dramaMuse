@@ -377,11 +377,11 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     ajuste de ritmo), de novo no rate calculado da medicao. Legendas e karaoke usam
     as marcas da sintese final. `estilos` = `estilo_voz` por cena (Gemini, M5);
     `vozes` = `voz_personagem` por cena (OIT-67, fallback para a narracao)."""
-    import inspect
-
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
-    estilos_originais = list(estilos) if estilos is not None else None
+    # Lista vazia é ausência de presets: sem isso o `zip(strict=True)` abaixo
+    # reclamaria de tamanho e derrubaria a narração.
+    estilos_originais = list(estilos) if estilos else None
     if ct.regras.entrega_voz:
         base_estilos = estilos_originais if estilos_originais is not None else [""] * len(falas)
         estilos = [
@@ -393,11 +393,9 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
         os.remove(velho)
     ritmo = tts.RITMO_PCT
-    aceita_estilos_edge = "estilos_edge" in inspect.signature(tts.sintetizar_cenas).parameters
+    passar_edge = estilos_originais is not None and bool(ct.regras.entrega_voz)
 
     def _sintetizar(ritmo: int):
-        passar_edge = (aceita_estilos_edge and estilos_originais is not None
-                       and bool(ct.regras.entrega_voz))
         if vozes is not None:
             if passar_edge:
                 return tts.sintetizar_cenas(
@@ -781,6 +779,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             raise
     custo_restaurado = False
     custo_herdado_destino = (0.0, 0.0)
+    terminal_esgotada: Exception | None = None
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
@@ -878,8 +877,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             except RuntimeError:
                 estado = {}
             if estado.get("esgotada"):
-                raise rec.Esgotada(rec.mensagem_esgotada(pasta_esgotada, estado)) from erro
-        raise
+                terminal_esgotada = rec.Esgotada(
+                    rec.mensagem_esgotada(pasta_esgotada, estado))
+            else:
+                raise
+        else:
+            raise
+    if terminal_esgotada is not None:
+        # Fora do `except`: a exceção tratada não entra em `__context__` com a
+        # causa crua (que pode carregar segredo). A mensagem já vai redigida.
+        rec.relancar_sem_causa(terminal_esgotada)
     try:
         with artifacts.slot(destino):
             if artifacts.inventory(destino) != expected:

@@ -292,7 +292,7 @@ def _roteiro_en_json(palavras_por_cena=40, titulo="The Night Bus",
 
 def _narracao_falsa(narrativas, duracoes):
     """Duracao total configurada por chamado, com sentencas karaoke de verdade."""
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         narrativas.append(estilos)
         dur = duracoes[len(narrativas) - 1] / len(falas)
         sentencas, marcas, durs, t = [], [], [], 0.0
@@ -451,7 +451,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
         eventos["jev"].append([c["fala"] for c in dados["cenas"]])
         return (9.0, "ok")
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         eventos["ordem"].append("tts")
         eventos["tts"].append(list(falas))
         dur = duracao / len(falas)

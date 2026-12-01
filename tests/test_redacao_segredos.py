@@ -421,3 +421,30 @@ def test_recuperacao_redige_segredo_no_sidecar_stdout_e_mensagem_esgotada(
     msg = recuperacao.mensagem_esgotada(str(pasta), estado_antigo)
     assert SEGREDO not in msg
     assert "***" in msg
+
+
+def test_recuperacao_esgotada_nao_encadeia_causa_com_segredo(monkeypatch, tmp_path,
+                                                             capsys):
+    from dramamuse import recuperacao
+
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(recuperacao, "_dormir", lambda s: None)
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+
+    def falhar():
+        raise RuntimeError(f"falha com key={SEGREDO} e Bearer {SEGREDO}")
+
+    with pytest.raises(recuperacao.Esgotada) as exc:
+        recuperacao.executar(str(pasta), "tts", falhar)
+
+    erro = exc.value
+    exibido = "".join(traceback.format_exception(erro))
+    capturado = capsys.readouterr()
+    assert erro.__cause__ is None
+    assert erro.__context__ is None
+    assert SEGREDO not in str(erro)
+    assert SEGREDO not in exibido
+    assert SEGREDO not in capturado.out
+    assert SEGREDO not in capturado.err
+    assert "***" in str(erro)

@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 import time
+from typing import NoReturn
 
 from .custo import OrcamentoEsgotado
 from .utils import redigir
@@ -225,6 +226,31 @@ def esquecer_falas(pasta: str) -> None:
     salvar(pasta, estado)
 
 
+def esquecer_fala(pasta: str, nome: str) -> None:
+    """Apaga o recibo de uma cena só (wav reaproveitado que não tem áudio).
+
+    Descarta apenas aquele `fala-NN.wav` do checkpoint; as demais cenas pagas
+    continuam valendo. Não cria sidecar onde ainda não há checkpoint."""
+    if not os.path.isfile(caminho(pasta)):
+        return
+    estado = carregar(pasta)
+    falas = estado.get("falas_parciais")
+    if isinstance(falas, dict) and falas.pop(nome, None) is not None:
+        salvar(pasta, estado)
+
+
+def relancar_sem_causa(erro: BaseException) -> NoReturn:
+    """Relança a exceção terminal sem a causa crua no traceback.
+
+    Chamar de dentro de um `except` não basta: o Python recola a exceção
+    tratada em `__context__` mesmo com `from None`, e a causa crua pode
+    carregar segredo. Por isso o chamador levanta fora do bloco `except`, e
+    aqui a causa e o contexto são limpos antes do `raise`."""
+    erro.__cause__ = None
+    erro.__context__ = None
+    raise erro from None
+
+
 def mensagem_esgotada(pasta: str, estado: dict) -> str:
     etapa = estado["esgotada"]
     tentativas = estado["tentativas"].get(etapa, 0)
@@ -247,7 +273,8 @@ def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
     if estado["tentativas"][etapa] >= int(estado["teto"][etapa]):
         estado["esgotada"] = etapa
         salvar(pasta, estado)
-        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro
+        # A mensagem já vai redigida; não encadeia a causa crua (segredo).
+        raise Esgotada(mensagem_esgotada(pasta, estado)) from None
     salvar(pasta, estado)
     return estado
 
@@ -467,18 +494,27 @@ def executar(pasta: str, etapa: str, produzir):
             if etapa == "tts":
                 podar_candidatas(pasta)
             return estado.get("saidas", {}).get(etapa)
+        esgotada: Esgotada | None = None
         try:
             saida = produzir()
         except (Esgotada, Permanente, OrcamentoEsgotado):
             raise
         except Exception as erro:
-            estado = registrar_falha(pasta, etapa, erro)
-            espera = ESPERA_S.get(etapa, 0)
-            print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
-                  f"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); "
-                  f"nova tentativa em {espera}s", flush=True)
-            _dormir(espera)
-            continue
+            try:
+                estado = registrar_falha(pasta, etapa, erro)
+            except Esgotada as falha:
+                # Relançada fora do `except`: a causa crua (com segredo) não
+                # pode ficar no `__context__` da exceção terminal.
+                esgotada = falha
+            else:
+                espera = ESPERA_S.get(etapa, 0)
+                print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
+                      f"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); "
+                      f"nova tentativa em {espera}s", flush=True)
+                _dormir(espera)
+                continue
+        if esgotada is not None:
+            relancar_sem_causa(esgotada)
         marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
         return saida
 

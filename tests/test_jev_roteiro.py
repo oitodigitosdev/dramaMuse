@@ -52,7 +52,7 @@ def _roteiro_json(palavras_por_cena=22):
 
 
 def _tts_falso(chamadas):
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         chamadas.append(ritmo)
         durs = [len(f.split()) / 3.25 for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -334,7 +334,7 @@ def test_terceira_aprovacao_julga_reescrita_de_duracao_antes_da_nova_tts(monkeyp
         ordem.append("jev")
         return _resposta(notas[ordem.count("jev") - 1])
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         ordem.append("tts")
         durs = [len(f.split()) / 3.25 for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -370,7 +370,7 @@ def test_reescrita_de_duracao_aprovada_narra_e_rejeita_sem_imagem(monkeypatch, t
         ordem.append("jev")
         return _resposta(notas[ordem.count("jev") - 1])
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         ordem.append("tts")
         durs = [len(f.split()) / 3.25 for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -468,7 +468,7 @@ def test_reescrita_de_duracao_com_7_96_continua(monkeypatch, tmp_path, tentativa
         ordem.append("jev")
         return _resposta(notas[ordem.count("jev") - 1])
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         ordem.append("tts")
         durs = [len(f.split()) / 3.25 for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -1039,7 +1039,7 @@ def test_recibo_geracao_e_reescrita_vinculam_suas_versoes(monkeypatch, tmp_path,
         estados.append(estado)
         return _resposta(7.56 if len(estados) == 1 else (7.2 if reescrita_aprovada else 1))
 
-    def sintetizar(falas, pasta, *args):
+    def sintetizar(falas, pasta, *args, **kwargs):
         dados = json.loads((Path(pasta) / 'roteiro.json').read_text())
         narrados.append(dados)
         durs = [5.0 if len(narrados) <= 2 else 6.8] * 6

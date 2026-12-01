@@ -886,6 +886,20 @@ def _insumo_fala(fala: str, estilo: str | None, voz: str | None,
     })
 
 
+def _duracao_do_reaproveitado(caminho: str) -> float | None:
+    """Duração da fala paga que a retomada quer reaproveitar.
+
+    Recibo legado pode apontar para um wav sem amostras (sha256 e insumo
+    conferem, mas não há áudio): `ffprobe` devolve duração N/A/0 e a retomada
+    cairia no fallback. Devolve None nesse caso; a cena é sintetizada de novo,
+    só ela, e o recibo inválido é descartado."""
+    try:
+        dur = validar_audio(caminho, "wav")
+    except (ValueError, OSError):
+        return None
+    return dur if math.isfinite(dur) and dur > 0 else None
+
+
 def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
                        vozes: list[str | None] | None = None
                        ) -> tuple[str, list[dict], list[dict], list[float], float]:
@@ -921,13 +935,21 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         insumo = _insumo_fala(fala, estilo, voz_cena, i == 1)
         recibo = recuperacao.fala_reaproveitavel(pasta, nome, insumo)
         if recibo is not None:
-            conta["pausas_cortadas_s"] = (
-                float(conta["pausas_cortadas_s"])
-                + float(recibo.get("pausas_cortadas_s") or 0.0))
-            print(f"TTS: {nome} reaproveitado (cena ja paga com os mesmos insumos)",
-                  flush=True)
-            preparadas.append((i, fala, dest, duracao_audio(dest)))
-            continue
+            dur_reaproveitada = _duracao_do_reaproveitado(dest)
+            if dur_reaproveitada is None:
+                # Wav sem amostras com recibo válido (legado): descarta só esta
+                # cena; as outras continuam reaproveitadas.
+                recuperacao.esquecer_fala(pasta, nome)
+                print(f"TTS: {nome} reaproveitado sem audio valido; "
+                      "sintetizando a cena de novo", flush=True)
+            else:
+                conta["pausas_cortadas_s"] = (
+                    float(conta["pausas_cortadas_s"])
+                    + float(recibo.get("pausas_cortadas_s") or 0.0))
+                print(f"TTS: {nome} reaproveitado (cena ja paga com os mesmos insumos)",
+                      flush=True)
+                preparadas.append((i, fala, dest, dur_reaproveitada))
+                continue
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
         cena_conta: dict = {"pausas_cortadas_s": 0.0}
         try:

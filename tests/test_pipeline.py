@@ -57,7 +57,7 @@ PALAVRAS_POR_SEGUNDO = 3.25  # no ritmo base (+10%) do edge-tts
 
 def _tts_falso(chamadas, pps=PALAVRAS_POR_SEGUNDO):
     """Duracao proporcional as palavras e a 1/velocidade, como o edge-tts."""
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         chamadas.append(ritmo)
         durs = [len(f.split()) / pps * 1.10 / (1 + ritmo / 100) for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -129,6 +129,28 @@ def test_duracao_fora_na_reescrita_falha_antes_do_minimax(monkeypatch, tmp_path)
     assert imagens == []
     assert len(pedidos) == 1
     assert len(julgamentos) == 1
+
+
+def test_narrar_lista_de_estilos_vazia_e_ausencia_de_presets(monkeypatch, tmp_path):
+    from dramamuse import pipeline, tts
+    from dramamuse.contrato import EN_FOLCLORE
+
+    vistos = []
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10,
+                   estilos=None, *, estilos_edge=None):
+        vistos.append((list(estilos or []), estilos_edge))
+        return "narracao.mp3", [], [], [1.0] * len(falas), {"provedor_tts": "edge"}
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    n = pipeline.narrar(["one two three", "four five six"], str(tmp_path),
+                        ct=EN_FOLCLORE, estilos=[])
+
+    assert len(n["durs"]) == 2
+    assert len(vistos) == 1
+    estilos, estilos_edge = vistos[0]
+    assert len(estilos) == 2 and all(estilos)
+    assert estilos_edge is None
 
 
 def test_roteiro_de_98_palavras_que_cabe_com_rate_passa_sem_reescrita(monkeypatch, tmp_path):

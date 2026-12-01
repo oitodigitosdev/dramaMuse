@@ -138,6 +138,32 @@ def test_recusa_wav_silencioso(monkeypatch, tmp_path):
     assert not destino.exists()
 
 
+def test_aceita_fala_atenuada_a_62_dbfs_com_aviso(tmp_path, capsys):
+    import subprocess
+    from dramamuse import utils
+
+    atenuada = tmp_path / "atenuada.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "aevalsrc=0.5*sin(2*PI*440*t):s=24000:d=1",
+         "-af", "volume=-56dB", "-c:a", "pcm_s16le", str(atenuada)],
+        check=True,
+    )
+    assert utils.validar_audio(str(atenuada), "wav") == pytest.approx(1.0, abs=0.05)
+    assert "pico baixo (-62.0 dBFS)" in capsys.readouterr().out
+
+    # Abaixo de -90 dBFS já não é fala atenuada: é silêncio digital.
+    muda = tmp_path / "abaixo-de-90.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "aevalsrc=0.5*sin(2*PI*440*t):s=24000:d=1",
+         "-af", "volume=-90dB", "-c:a", "pcm_s16le", str(muda)],
+        check=True,
+    )
+    with pytest.raises(ValueError, match="audio valido"):
+        utils.validar_audio(str(muda), "wav")
+
+
 def test_recusa_wav_8khz_estereo(monkeypatch, tmp_path):
     import subprocess
 

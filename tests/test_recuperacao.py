@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import wave
 
 import pytest
 
@@ -36,7 +37,7 @@ def _roteiro():
 
 
 def _tts_ok():
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         durs = [6.8] * len(falas)
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
         dest = os.path.join(pasta, "narracao.mp3")
@@ -417,7 +418,7 @@ def test_reescrita_de_duracao_retoma_take_aceito(geracao, monkeypatch):
                        "prompt_imagem": "a 40-year-old man"}] * 6,
         })
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         tts_n["n"] += 1
         durs = [len(f.split()) / pps * 1.10 / (1 + ritmo / 100) for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -1478,6 +1479,41 @@ def test_wav_alterado_no_disco_e_refeito(tmp_path, monkeypatch):
     assert recuperacao.fala_reaproveitavel(
         pasta, "fala-02.wav",
         recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]["insumo"]) is not None
+
+
+def test_wav_reaproveitado_sem_amostras_refaz_so_a_cena(tmp_path, monkeypatch, capsys):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    recibo = recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]
+
+    # Recibo legado válido (sha e insumo batem) apontando para um wav de 0
+    # amostras: a retomada não pode aceitar nem cair no fallback por causa dele.
+    vazio = tmp_path / "zero.wav"
+    with wave.open(str(vazio), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"")
+    os.replace(vazio, os.path.join(pasta, "fala-02.wav"))
+    recuperacao.registrar_fala(
+        pasta, "fala-02.wav", recibo["insumo"],
+        pausas_cortadas_s=float(recibo.get("pausas_cortadas_s") or 0.0))
+    assert recuperacao.fala_reaproveitavel(
+        pasta, "fala-02.wav", recibo["insumo"]) is not None
+
+    chamadas.clear()
+    _, _, _, durs, info = tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    assert chamadas == [FALAS_TTS[1]], "só a cena sem áudio pode ser paga de novo"
+    assert len(durs) == len(FALAS_TTS) and all(d > 0 for d in durs)
+    assert info["provedor_tts"] == "gemini"
+    atual = recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]
+    assert recuperacao.fala_reaproveitavel(
+        pasta, "fala-02.wav", atual["insumo"]) is not None
+    assert "fala-02.wav reaproveitado sem audio valido" in capsys.readouterr().out
 
 
 def test_tts_com_tudo_pronto_nao_chama_o_provedor(tmp_path, monkeypatch):

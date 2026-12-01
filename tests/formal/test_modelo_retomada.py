@@ -1015,15 +1015,13 @@ def test_mutacao_bea7934_falha_passageira_propaga_sem_retentar(tmp_path, monkeyp
     # vez de retentar na mesma chamada até TETO.
     monkeypatch.setattr(rec, "executar", _mutante(
         rec, "executar",
-        [("            estado = registrar_falha(pasta, etapa, erro)\n"
-          "            espera = ESPERA_S.get(etapa, 0)\n"
-          "            print(f\"{etapa}: tentativa {estado['tentativas'][etapa]}/\"\n"
-          "                  f\"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); \"\n"
-          "                  f\"nova tentativa em {espera}s\", flush=True)\n"
-          "            _dormir(espera)\n"
-          "            continue\n",
-          "            registrar_falha(pasta, etapa, erro)\n"
-          "            raise\n")]))
+        [("                espera = ESPERA_S.get(etapa, 0)\n"
+          "                print(f\"{etapa}: tentativa {estado['tentativas'][etapa]}/\"\n"
+          "                      f\"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); \"\n"
+          "                      f\"nova tentativa em {espera}s\", flush=True)\n"
+          "                _dormir(espera)\n"
+          "                continue\n",
+          "                raise erro\n")]))
     violacao = _capturar(str(tmp_path / "m"), ["falha_passageira"])
     assert violacao.invariante == "R3"
     assert "mesma chamada" in violacao.detalhe
@@ -1036,7 +1034,8 @@ def test_mutacao_registrar_falha_sem_esgotar_entra_em_laco(tmp_path, monkeypatch
         [("    if estado[\"tentativas\"][etapa] >= int(estado[\"teto\"][etapa]):\n"
           "        estado[\"esgotada\"] = etapa\n"
           "        salvar(pasta, estado)\n"
-          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro\n", "")]))
+          "        # A mensagem já vai redigida; não encadeia a causa crua (segredo).\n"
+          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from None\n", "")]))
     violacao = _capturar(str(tmp_path / "m"), ["falha_continua"])
     assert violacao.invariante == "R3"
     assert "esgotada" in violacao.detalhe
@@ -1051,10 +1050,11 @@ def test_mutacao_registrar_falha_esgota_sem_gravar_estado(tmp_path, monkeypatch)
         [("    if estado[\"tentativas\"][etapa] >= int(estado[\"teto\"][etapa]):\n"
           "        estado[\"esgotada\"] = etapa\n"
           "        salvar(pasta, estado)\n"
-          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro\n",
+          "        # A mensagem já vai redigida; não encadeia a causa crua (segredo).\n"
+          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from None\n",
           "    if estado[\"tentativas\"][etapa] >= int(estado[\"teto\"][etapa]):\n"
           "        estado[\"esgotada\"] = etapa\n"
-          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro\n")]))
+          "        raise Esgotada(mensagem_esgotada(pasta, estado)) from None\n")]))
     violacao = _capturar(str(tmp_path / "m"), ["falha_continua"])
     assert violacao.invariante == "R3"
     assert "esgotada=tts" in violacao.detalhe
@@ -1159,7 +1159,7 @@ def etapa_paga_falsa(monkeypatch, tmp_path):
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
 
-    def tts_ok(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def tts_ok(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         dest = os.path.join(pasta, "narracao.mp3")
         with open(dest, "wb") as arquivo:
             arquivo.write(b"RIFF")
