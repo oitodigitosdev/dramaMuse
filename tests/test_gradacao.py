@@ -115,6 +115,28 @@ def test_graduadas_ignora_imagem_ausente(tmp_path):
     assert mapa == {} and temp == ""
 
 
+def test_graduadas_sem_extensao_e_jpg_saem_como_png_lossless(tmp_path):
+    """Entrada .jpg ou sem extensao e gravada como PNG graduado (nao pula nem recodifica em JPEG)."""
+    jpg = os.path.join(str(tmp_path), "foto.jpg")
+    Image.new("RGB", (64, 64), (38, 74, 206)).save(jpg, format="JPEG")
+    sem_ext = os.path.join(str(tmp_path), "quadro")
+    Image.new("RGB", (64, 64), (38, 74, 206)).save(sem_ext, format="PNG")
+
+    mapa, temp = gradacao.graduadas([jpg, sem_ext])
+    try:
+        assert set(mapa) == {jpg, sem_ext}
+        for origem in (jpg, sem_ext):
+            destino = mapa[origem]
+            assert destino.endswith(".png")
+            with Image.open(destino) as im:
+                assert im.format == "PNG"
+                _matiz, saturacao, _valor = _hsv(im.convert("RGB").getpixel((10, 10)))
+                assert saturacao < 0.08
+    finally:
+        gradacao.limpar(temp)
+    assert not os.path.exists(temp)
+
+
 # --- no render ---
 
 def test_render_le_a_copia_graduada_e_nao_o_png_pago(monkeypatch, tmp_path):
@@ -168,6 +190,42 @@ def test_cartela_nao_e_graduada(monkeypatch, tmp_path):
         "voz.mp3", "l.ass", str(tmp_path / "short.mp4"))
 
     assert entradas == [cartela]
+
+
+def test_cartela_estatica_usa_original_mesmo_quando_arquivo_aparece_em_tomada_movel(
+    monkeypatch, tmp_path
+):
+    """Mesma imagem em tomada movel e estatica: so a movel recebe a copia graduada."""
+    original = _pintar(tmp_path, "imagem-01.png", (38, 74, 206))
+    entradas = []
+    saturacoes = []
+
+    def falso_segmentos(comandos):
+        for cmd in comandos:
+            entrada = cmd[cmd.index("-i") + 1]
+            entradas.append(entrada)
+            saturacoes.append(_hsv(Image.open(entrada).convert("RGB")
+                                   .getpixel((10, 10)))[1])
+
+    monkeypatch.setattr(render, "_rodar_segmentos", falso_segmentos)
+    monkeypatch.setattr(render, "_rodar", lambda *a, **k: None)
+    monkeypatch.setattr(render, "_executar",
+                        lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, "", ""))
+    render.montar_tomadas(
+        str(tmp_path),
+        [
+            {"imagem": "imagem-01.png", "duracao_s": 1.0,
+             "movimento": "zoom_in", "cena": 1},
+            {"imagem": "imagem-01.png", "duracao_s": 1.0,
+             "movimento": render.MOVIMENTO_ESTATICO, "cena": 2},
+        ],
+        "voz.mp3", "l.ass", str(tmp_path / "short.mp4"))
+
+    assert len(entradas) == 2
+    assert entradas[0] != original
+    assert saturacoes[0] < 0.08
+    assert entradas[1] == original
+    assert saturacoes[1] > 0.5
 
 
 def test_capa_do_frame0_usa_a_imagem_graduada(tmp_path):

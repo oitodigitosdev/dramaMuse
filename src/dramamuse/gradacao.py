@@ -123,12 +123,13 @@ def graduadas(caminhos: Iterable[str]) -> tuple[dict[str, str], str]:
     pasta = tempfile.mkdtemp(prefix="dramamuse-gradacao-")
     try:
         for origem in dict.fromkeys(str(c) for c in caminhos):
-            destino = os.path.join(pasta, f"{len(mapa):02d}-{os.path.basename(origem)}")
+            nome = os.path.splitext(os.path.basename(origem))[0] or "imagem"
+            destino = os.path.join(pasta, f"{len(mapa):02d}-{nome}.png")
             try:
                 with Image.open(origem) as im:
                     # PNG lossless sem filtro: o ffmpeg le igual e a gravacao nao
                     # pesa no tempo do render (compress_level 6 custa ~300 ms).
-                    aplicar(im).save(destino, compress_level=0)
+                    aplicar(im).save(destino, format="PNG", compress_level=0)
             except (OSError, ValueError):
                 continue
             mapa[origem] = destino

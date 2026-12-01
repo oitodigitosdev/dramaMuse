@@ -918,7 +918,8 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         comandos: list[list[str]] = []
         for i, t in enumerate(tomadas):
             img = os.path.join(pasta, str(t["imagem"]))
-            img = graduadas.get(img) or img
+            if t.get("movimento") != MOVIMENTO_ESTATICO:
+                img = graduadas.get(img) or img
             frames = max(1, round(float(t["duracao_s"]) * FPS))
             seg = f"{saida}.seg{i}.mp4"
             # a virada entra com fade no primeiro plano da cena
