@@ -1907,9 +1907,9 @@ def _hashtag_da_entidade(nome: str) -> str:
     return "#" + "".join(parte.capitalize() for parte in nome.split())
 
 
-def _hashtags(fala: str, evidencia: str) -> list[str]:
+def _hashtags(fala: str) -> list[str]:
     vistas = [_hashtag_da_serie(), *HASHTAGS_CANAL]
-    achada = entidade(f"{fala}\n{evidencia}")
+    achada = entidade(fala)
     if achada:
         vistas.append(_hashtag_da_entidade(achada))
     return list(dict.fromkeys(vistas))
@@ -2527,7 +2527,7 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         "metadados": {
             "titulo_post": _titulo_post(titulo_proprio),
             "descricao": descricao_post,
-            "hashtags": _hashtags(fala_total, evidencia),
+            "hashtags": _hashtags(fala_total),
             "comentario_fixado": "Would you have followed?",
             "formato_titulo": _formato_titulo(titulo_proprio),
             "folklore_note": descricao_post,
