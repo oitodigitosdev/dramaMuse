@@ -25,6 +25,13 @@ FALLBACK_CHARRO = "El Charro Negro rides the road at night."
 HASHTAGS_DO_VIRAL = {"#folklore", "#horrorstory", "#scarystory", "#fyp",
                      "#shortstory", "#urbanlegend", "#animation",
                      "#unitedstates", "#horrortok"}
+# Caso real de producao (01/12/2026): o criador tambem usou #chupacabra e o
+# verificar tratava a tag da entidade do nosso roteiro como copiada do viral.
+DESCRICAO_CHUPACABRA = "Nightmare in the hills #chupacabra #nightmareroulette"
+FALA_CHUPACABRA = ("A farmer in the hills found his goats drained of blood in "
+                   "the morning. The villagers blamed the Chupacabra and "
+                   "stopped walking after dark. Nobody has ever seen it and "
+                   "lived to tell.")
 
 
 def _criar_referencia(raiz, identificador: str, descricao: str, fala: str):
@@ -217,6 +224,52 @@ def test_post_proprio_do_roteiro_gerado_aprova_e_reprova_a_copia(tmp_path, monke
     copiado["metadados"]["titulo_post"] = (
         'El Charro Negro "New narrated version" | Legends in Ink')
     assert not verificar._checar_post_proprio(copiado).ok
+
+
+def test_post_proprio_aceita_a_hashtag_da_entidade_citada_na_fala(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "chupacabra-na-fala", DESCRICAO_CHUPACABRA,
+                      FALA_CHUPACABRA)
+    _, roteiro = _montar(raiz, "chupacabra-na-fala", monkeypatch,
+                         _resposta("The Goats Drained in the Night"))
+
+    assert roteiro["metadados"]["hashtags"] == [
+        "#LegendsInInk", "#FolkloreHorror", "#ScaryStories", "#Chupacabra"]
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_post_proprio_reprova_hashtag_do_viral_mesmo_com_entidade_na_fala(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "chupacabra-e-roulette", DESCRICAO_CHUPACABRA,
+                      FALA_CHUPACABRA)
+    _, roteiro = _montar(raiz, "chupacabra-e-roulette", monkeypatch,
+                         _resposta("The Goats Drained in the Night"))
+    copiado = json.loads(json.dumps(roteiro))
+    copiado["metadados"]["hashtags"] = [
+        "#LegendsInInk", "#FolkloreHorror", "#ScaryStories", "#NightmareRoulette"]
+
+    checagem = verificar._checar_post_proprio(copiado)
+    assert not checagem.ok
+    assert "#NightmareRoulette" in checagem.valor
+
+
+def test_post_proprio_reprova_hashtag_de_entidade_fora_da_fala(tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "chupacabra-fora-da-fala", DESCRICAO_CHUPACABRA,
+                      FALA_CHARRO)
+    _, roteiro = _montar(raiz, "chupacabra-fora-da-fala", monkeypatch,
+                         _resposta("The Rider Who Pays in Gold"))
+    copiado = json.loads(json.dumps(roteiro))
+    copiado["metadados"]["hashtags"] = [
+        "#LegendsInInk", "#FolkloreHorror", "#ScaryStories", "#Chupacabra"]
+    assert "chupacabra" not in " ".join(
+        cena["fala"] for cena in copiado["cenas"]).casefold()
+
+    checagem = verificar._checar_post_proprio(copiado)
+    assert not checagem.ok
+    assert "#Chupacabra" in checagem.valor
 
 
 # Casos reais de producao (26-27/11/2026): a fala 1 repete trechos da legenda
