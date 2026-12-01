@@ -1,13 +1,22 @@
+import os
 import re
 
 from dramamuse import subs
 
 
+def test_legenda_da_fonte_display_do_pacote_chega_ao_libass():
+    """A fonte nao depende do sistema: o caminho da medicao e o fontsdir do filtro."""
+    assert subs.FONTE_LEGENDA[0] == "Montserrat ExtraBold"
+    assert os.path.isfile(subs.FONTE_LEGENDA_ARQUIVO)
+    assert os.path.dirname(subs.FONTE_LEGENDA_ARQUIVO) == subs.FONTES
+    assert f"fontsdir='{subs.FONTES}'" in subs.filtro_ass("/tmp/legendas.ass")
+
+
 def test_frases_e_arquivos(tmp_path):
     marcas = [{"word": f"w{i}", "start_ms": i * 400, "end_ms": (i + 1) * 400}
-              for i in range(7)]
+              for i in range(6)]
     frases = subs.agrupar_frases(marcas)
-    assert len(frases) == 1  # 7 palavras cabem num evento de 2 linhas x 4
+    assert len(frases) == 1  # 6 palavras cabem num evento de 2 linhas x 3
     srt = subs.escrever_srt(frases, str(tmp_path / "l.srt"))
     ass = subs.escrever_ass(frases, str(tmp_path / "l.ass"))
     txt_srt = open(srt, encoding="utf-8").read()

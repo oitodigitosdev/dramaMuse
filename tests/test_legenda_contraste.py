@@ -18,7 +18,7 @@ def _luminancia_e_caixa(ass, cor, tmp_path):
     bruto = tmp_path / f"quadro-{cor}.rgb"
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-         f"color=c=0x{cor}:s=1080x1920:d=2:r=30", "-vf", f"ass={ass}",
+         f"color=c=0x{cor}:s=1080x1920:d=2:r=30", "-vf", subs.filtro_ass(ass),
          "-ss", "1.5", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24",
          str(bruto)], check=True)
     L = Image.frombytes("RGB", (1080, 1920), bruto.read_bytes()).convert("L")

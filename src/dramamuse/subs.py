@@ -4,15 +4,23 @@ from __future__ import annotations
 import functools
 import itertools
 import math
+import os
 import re
 import unicodedata
 
 from .alinhamento import DURACAO_MINIMA_PALAVRA_MS
 
-PALAVRAS_POR_LINHA = 4
+# Fonte display do pacote (Montserrat ExtraBold, OFL). O caminho absoluto vem de
+# `__file__` para a medicao com PIL abrir o arquivo empacotado sem fc-list, e o
+# `fontsdir` do filtro `ass` (subs.filtro_ass) entrega o mesmo arquivo ao libass.
+FONTES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fontes")
+FONTE_LEGENDA_ARQUIVO = os.path.join(FONTES, "Montserrat-ExtraBold.ttf")
+# 3 palavras por linha: com a Montserrat ExtraBold em 84 px, 4 palavras so
+# cabem em 18 de 33 blocos de 4 do episodio real; 3 cabem em 42 de 44.
+PALAVRAS_POR_LINHA = 3
 LINHAS_POR_EVENTO = 2
-PALAVRAS_POR_FRASE = PALAVRAS_POR_LINHA * LINHAS_POR_EVENTO  # 8 -> nunca 3 linhas
-FONTE_LEGENDA = ("DejaVu Sans Mono", "DejaVuSansMono-Bold.ttf", 84)
+PALAVRAS_POR_FRASE = PALAVRAS_POR_LINHA * LINHAS_POR_EVENTO  # 6 -> nunca 3 linhas
+FONTE_LEGENDA = ("Montserrat ExtraBold", FONTE_LEGENDA_ARQUIVO, 84)
 LARGURA_TEXTO = 1080 - 2 * 60 - 8
 # 420 px acima da base de 1920 poe a legenda em ~0.68..0.78 da altura, dentro
 # da zona segura do celular e acima da barra do YouTube Shorts/TikTok, que com
@@ -149,6 +157,27 @@ def _fonte():
         return ImageFont.truetype(FONTE_LEGENDA[1], FONTE_LEGENDA[2])
     except OSError as erro:
         raise ValueError(f"Fonte {FONTE_LEGENDA[1]} indisponivel para medir legenda") from erro
+
+
+def _valor_filtro_ffmpeg(caminho: str) -> str:
+    """Escapa um caminho para virar valor de opcao de filtro do ffmpeg.
+
+    O valor vai entre aspas simples para o parser do grafo entregar espaco,
+    virgula e colchete intactos a opcao; o ':' e a barra invertida precisam de
+    uma barra de escape no nivel da opcao.
+    """
+    escapado = caminho.replace("\\", "\\\\").replace(":", "\\:")
+    return f"'{escapado}'"
+
+
+def filtro_ass(ass: str) -> str:
+    """Filtro `ass` do ffmpeg entregando ao libass a fonte empacotada.
+
+    `fontsdir` aponta para `fontes/` do pacote: a Montserrat nao precisa estar
+    instalada no sistema e o libass nao cai na fonte de fallback.
+    """
+    return (f"ass=filename={_valor_filtro_ffmpeg(os.path.abspath(ass))}"
+            f":fontsdir={_valor_filtro_ffmpeg(FONTES)}")
 
 
 def _cabe_texto(texto: str, fonte) -> bool:
@@ -545,8 +574,10 @@ def formatar_ass(frases: list[dict]) -> str:
            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, "
            "PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
+           # Bold=0: o arquivo ja e ExtraBold; pedir negrito faria o libass
+           # engrossar o glifo de sintese por cima do desenho.
            f"Style: TikTok,{FONTE_LEGENDA[0]},{FONTE_LEGENDA[2]},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
-           f"-1,0,1,5,1,2,60,60,{MARGIN_V}\n"
+           f"0,0,1,5,1,2,60,60,{MARGIN_V}\n"
            "[Events]\nFormat: Layer, Start, End, Style, Text\n")
     linhas = [cab]
     for fr in frases:
