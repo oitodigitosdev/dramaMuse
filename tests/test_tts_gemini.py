@@ -179,3 +179,36 @@ def test_recusa_wav_8khz_estereo(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="audio valido"):
         tts_gemini.sintetizar("hello", str(destino))
     assert not destino.exists()
+
+
+def test_validar_audio_entrega_falha_operacional_sem_mascarar(monkeypatch, tmp_path):
+    """Timeout e binário ausente não são áudio inválido: propagam como estão,
+    para a etapa retentar sem descartar o recibo de mídia já paga."""
+    import subprocess
+    from dramamuse import utils
+
+    alvo = str(tmp_path / "fala-01.wav")
+
+    def sem_binario(*args, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "ffprobe")
+
+    monkeypatch.setattr(subprocess, "run", sem_binario)
+    with pytest.raises(FileNotFoundError):
+        utils.validar_audio(alvo, "wav")
+
+    def estourou(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["ffmpeg", "-xerror"], 120)
+
+    monkeypatch.setattr(subprocess, "run", estourou)
+    with pytest.raises(subprocess.TimeoutExpired):
+        utils.validar_audio(alvo, "wav")
+
+
+def test_validar_audio_arquivo_ilegivel_e_audio_invalido(tmp_path):
+    from dramamuse import utils
+
+    assert issubclass(utils.AudioInvalido, ValueError)
+    lixo = tmp_path / "lixo.wav"
+    lixo.write_bytes(b"isto nao e audio")
+    with pytest.raises(utils.AudioInvalido, match="audio valido"):
+        utils.validar_audio(str(lixo), "wav")

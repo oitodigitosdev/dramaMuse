@@ -25,7 +25,7 @@ from typing import Literal
 from . import alinhamento, recuperacao, subs, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
-from .utils import redigir, validar_audio
+from .utils import AudioInvalido, redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -892,10 +892,14 @@ def _duracao_do_reaproveitado(caminho: str) -> float | None:
     Recibo legado pode apontar para um wav sem amostras (sha256 e insumo
     conferem, mas não há áudio): `ffprobe` devolve duração N/A/0 e a retomada
     cairia no fallback. Devolve None nesse caso; a cena é sintetizada de novo,
-    só ela, e o recibo inválido é descartado."""
+    só ela, e o recibo inválido é descartado.
+
+    Só áudio comprovadamente inválido descarta o recibo: falha operacional do
+    validador (timeout do ffprobe/ffmpeg, binário ausente, erro de execução)
+    sobe como erro da etapa, que retenta sem apagar a mídia já paga."""
     try:
         dur = validar_audio(caminho, "wav")
-    except (ValueError, OSError):
+    except AudioInvalido:
         return None
     return dur if math.isfinite(dur) and dur > 0 else None
 

@@ -1,3 +1,4 @@
+import errno
 import os
 import traceback
 from urllib.parse import quote, quote_plus
@@ -448,3 +449,51 @@ def test_recuperacao_esgotada_nao_encadeia_causa_com_segredo(monkeypatch, tmp_pa
     assert SEGREDO not in capturado.out
     assert SEGREDO not in capturado.err
     assert "***" in str(erro)
+
+
+def _cadeia_de_excecoes(erro: BaseException) -> list[BaseException]:
+    vistos: list[BaseException] = []
+    pilha = [erro]
+    while pilha:
+        atual = pilha.pop()
+        if atual is None or any(atual is v for v in vistos):
+            continue
+        vistos.append(atual)
+        pilha.extend([atual.__cause__, atual.__context__])
+    return vistos
+
+
+def test_falha_ao_registrar_a_falha_nao_leva_o_segredo_do_provedor(
+        monkeypatch, tmp_path, capsys):
+    """ENOSPC ao gravar o sidecar sobe sozinho: sem a exceção crua do provedor
+    em `__cause__`/`__context__` (nem no traceback do CLI)."""
+    from dramamuse import recuperacao
+
+    segredo_provedor = "AIzaSyFAKE1234567890"
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(recuperacao, "_dormir", lambda s: None)
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+
+    def salvar_quebrado(_pasta, _estado):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(recuperacao, "salvar", salvar_quebrado)
+
+    def falhar():
+        raise RuntimeError(f"provedor recusou key={segredo_provedor}")
+
+    with pytest.raises(OSError) as exc:
+        recuperacao.executar(str(pasta), "tts", falhar)
+
+    cadeia = _cadeia_de_excecoes(exc.value)
+    exibido = "".join(traceback.format_exception(exc.value))
+    assert [type(erro) for erro in cadeia] == [OSError]
+    assert "No space left on device" in str(exc.value)
+    assert segredo_provedor not in exibido
+    assert segredo_provedor not in str(exc.value)
+    for erro in cadeia:
+        assert segredo_provedor not in str(erro)
+    capturado = capsys.readouterr()
+    assert segredo_provedor not in capturado.out
+    assert segredo_provedor not in capturado.err

@@ -263,7 +263,12 @@ def mensagem_esgotada(pasta: str, estado: dict) -> str:
     )
 
 
-def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
+def registrar_falha(pasta: str, etapa: str, erro: str) -> dict:
+    """Conta a tentativa e grava o erro, que chega já redigido pelo chamador.
+
+    Recebe texto, nunca a exceção crua do provedor: se o próprio `salvar`
+    falhar (ex.: ENOSPC ao gravar o sidecar), o erro que sobe não carrega o
+    segredo da falha original em `__context__`."""
     estado = carregar(pasta)
     estado["tentativas"][etapa] = int(estado["tentativas"].get(etapa, 0)) + 1
     estado["ultimo_erro"] = redigir(f"{etapa}: {erro}")
@@ -477,15 +482,21 @@ def registrar_fala(pasta: str, nome: str, insumo: str,
     salvar(pasta, estado)
 
 
-def _erro_curto(erro: BaseException) -> str:
-    texto = " ".join(redigir(str(erro)).split())
+def _erro_curto(texto: str) -> str:
+    """Mensagem curta e já redigida, numa linha só, para o stdout da tentativa."""
+    texto = " ".join(redigir(str(texto)).split())
     return texto if len(texto) <= 160 else texto[:157] + "..."
 
 
 def executar(pasta: str, etapa: str, produzir):
     """Roda `produzir` e retenta falha passageira no mesmo job até o teto da
     etapa, com espera entre tentativas. Esgotamento e falha permanente não
-    retentam; a etapa invalidada por `registrar_falha` não é pulada."""
+    retentam; a etapa invalidada por `registrar_falha` não é pulada.
+
+    Nada da exceção crua do provedor (que pode carregar segredo) sai do
+    `except`: só o texto redigido. `registrar_falha` roda fora do bloco, então
+    uma falha ao gravar o sidecar (ex.: ENOSPC) sobe sozinha, sem a falha do
+    provedor em `__context__` em nenhuma profundidade da cadeia."""
     while True:
         estado = carregar(pasta)
         if estado.get("esgotada"):
@@ -494,29 +505,26 @@ def executar(pasta: str, etapa: str, produzir):
             if etapa == "tts":
                 podar_candidatas(pasta)
             return estado.get("saidas", {}).get(etapa)
-        esgotada: Esgotada | None = None
         try:
             saida = produzir()
         except (Esgotada, Permanente, OrcamentoEsgotado):
             raise
         except Exception as erro:
-            try:
-                estado = registrar_falha(pasta, etapa, erro)
-            except Esgotada as falha:
-                # Relançada fora do `except`: a causa crua (com segredo) não
-                # pode ficar no `__context__` da exceção terminal.
-                esgotada = falha
-            else:
-                espera = ESPERA_S.get(etapa, 0)
-                print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
-                      f"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); "
-                      f"nova tentativa em {espera}s", flush=True)
-                _dormir(espera)
-                continue
-        if esgotada is not None:
-            relancar_sem_causa(esgotada)
-        marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
-        return saida
+            mensagem = redigir(str(erro))
+        else:
+            marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
+            return saida
+        try:
+            estado = registrar_falha(pasta, etapa, mensagem)
+        except Esgotada as falha:
+            # Relançada fora do `except` do provedor: a causa crua (com
+            # segredo) não pode ficar no `__context__` da exceção terminal.
+            relancar_sem_causa(falha)
+        espera = ESPERA_S.get(etapa, 0)
+        print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
+              f"{estado['teto'][etapa]} falhou ({_erro_curto(mensagem)}); "
+              f"nova tentativa em {espera}s", flush=True)
+        _dormir(espera)
 
 
 def _jsonizavel(valor) -> bool:

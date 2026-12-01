@@ -1516,6 +1516,60 @@ def test_wav_reaproveitado_sem_amostras_refaz_so_a_cena(tmp_path, monkeypatch, c
     assert "fala-02.wav reaproveitado sem audio valido" in capsys.readouterr().out
 
 
+def test_timeout_na_validacao_do_wav_pago_preserva_o_recibo_e_nao_repaga(
+        tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    recibos = dict(recuperacao.carregar(pasta)["falas_parciais"])
+    chamadas.clear()
+
+    def ffprobe_sem_resposta(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["ffprobe", "fala-01.wav"], 30)
+
+    # Timeout na validação do wav pago (ffprobe/ffmpeg travado): falha
+    # operacional, não áudio inválido. O recibo fica e a cena não é repaga.
+    monkeypatch.setattr(subprocess, "run", ffprobe_sem_resposta)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        tts._sintetizar_gemini(FALAS_TTS, pasta, None)
+
+    assert chamadas == [], "timeout do validador não pode repagar cena já paga"
+    assert recuperacao.carregar(pasta)["falas_parciais"] == recibos
+    for nome, recibo in recibos.items():
+        assert recuperacao.fala_reaproveitavel(pasta, nome, recibo["insumo"]) is not None
+
+
+def test_duracao_do_reaproveitado_so_descarta_audio_invalido(tmp_path, monkeypatch):
+    alvo = tmp_path / "fala-01.wav"
+    alvo.write_bytes(b"wav qualquer")
+
+    def timeout(*a, **k):
+        raise subprocess.TimeoutExpired(["ffprobe"], 30)
+
+    monkeypatch.setattr(tts, "validar_audio", timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        tts._duracao_do_reaproveitado(str(alvo))
+
+    def erro_de_execucao(*a, **k):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(tts, "validar_audio", erro_de_execucao)
+    with pytest.raises(OSError):
+        tts._duracao_do_reaproveitado(str(alvo))
+
+    def audio_invalido(*a, **k):
+        raise tts.AudioInvalido("Arquivo sem audio valido no formato wav")
+
+    monkeypatch.setattr(tts, "validar_audio", audio_invalido)
+    assert tts._duracao_do_reaproveitado(str(alvo)) is None
+
+    monkeypatch.setattr(tts, "validar_audio", lambda *a, **k: 1.25)
+    assert tts._duracao_do_reaproveitado(str(alvo)) == 1.25
+
+
 def test_tts_com_tudo_pronto_nao_chama_o_provedor(tmp_path, monkeypatch):
     chamadas: list[str] = []
     _tts_en_pago(monkeypatch, chamadas, {"apos": None})

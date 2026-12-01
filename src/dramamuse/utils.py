@@ -119,11 +119,25 @@ def sem_bearer(valor: str) -> str:
     return valor[len("Bearer "):] if valor.startswith("Bearer ") else valor
 
 
+class AudioInvalido(ValueError):
+    """O arquivo é comprovadamente áudio inválido no formato contratado.
+
+    Cobre sem amostras decodificadas, silêncio digital, taxa/canais errados e
+    arquivo que o ffprobe/ffmpeg não consegue ler. Falha operacional do
+    validador (binário ausente, timeout ou erro de execução) não vira este
+    tipo: propaga como erro da etapa, que decide o retry sem descartar mídia
+    já paga."""
+
+
 def validar_audio(caminho: str, formato: str, *,
                   sample_rate: int | None = None,
                   channels: int | None = None,
                   permitir_silencio: bool = False) -> float:
-    """Valida o formato contratado e decodifica todo o audio antes da promocao."""
+    """Valida o formato contratado e decodifica todo o audio antes da promocao.
+
+    Áudio inválido levanta `AudioInvalido` (um `ValueError`); `TimeoutExpired`,
+    `FileNotFoundError` do binário e demais falhas de execução propagam como
+    estão, para o chamador retentar sem apagar o que já foi pago."""
     import json
     import math
     import subprocess
@@ -168,5 +182,10 @@ def validar_audio(caminho: str, formato: str, *,
                 print(f"Aviso: audio com pico baixo ({nivel:.1f} dBFS) "
                       "aceito como fala atenuada", flush=True)
         return duracao
-    except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as erro:
-        raise ValueError("Arquivo sem audio valido no formato " + formato) from erro
+    except subprocess.CalledProcessError as erro:
+        # ffprobe/ffmpeg recusou o arquivo: o conteúdo é que está inválido.
+        # TimeoutExpired não é CalledProcessError e propaga como falha
+        # operacional (assim como FileNotFoundError/OSError de execução).
+        raise AudioInvalido("Arquivo sem audio valido no formato " + formato) from erro
+    except (ValueError, KeyError, TypeError) as erro:
+        raise AudioInvalido("Arquivo sem audio valido no formato " + formato) from erro
