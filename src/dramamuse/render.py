@@ -15,6 +15,7 @@ import types
 import unicodedata
 
 from .contrato import CONTRATO, perfil_ativo
+from .subs import filtro_ass
 
 W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
 # BT.709 explicito: sem a etiqueta o YouTube/TikTok adivinham o espaco de cor e o
@@ -345,7 +346,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                    if _sfx_ligado(usar_sfx) else [])
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, "loudnorm=I=-14:TP=-1.5:LRA=11")
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
+                   *entradas_sfx, "-vf", filtro_ass(ass)]
         if grafo:
             comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
         else:
@@ -959,7 +960,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         loudnorm = _loudnorm_medido(f"{saida}.av.mp4")
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
+                   *entradas_sfx, "-vf", filtro_ass(ass)]
         if grafo:
             comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
         else:
