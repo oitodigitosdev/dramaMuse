@@ -596,6 +596,14 @@ def _checar_post_proprio(roteiro: dict) -> Checagem:
         # As tags fixas do canal sao nossas por definicao: so as do criador contam.
         proprias = {tag.casefold() for tag in modelado.HASHTAGS_CANAL}
         proprias.add(modelado._hashtag_da_serie().casefold())
+        # A tag da entidade tambem e nossa quando a lenda aparece na nossa fala.
+        cenas = roteiro.get("cenas")
+        cenas = cenas if isinstance(cenas, list) else []
+        fala = " ".join(str(cena.get("fala") or "") for cena in cenas
+                        if isinstance(cena, dict))
+        achada = modelado.entidade(fala)
+        if achada:
+            proprias.add(modelado._hashtag_da_entidade(achada).casefold())
         copiadas = [str(tag) for tag in meta.get("hashtags") or []
                     if str(tag).casefold() in do_viral
                     and str(tag).casefold() not in proprias]
