@@ -243,21 +243,68 @@ def test_planejar_tomadas_corta_pelas_ancoras_do_roteiro(tmp_path):
         por_cena.setdefault(t["cena"], []).append(t)
     assert set(por_cena) == set(range(1, 8))
     for cena, shots in por_cena.items():
-        assert len(shots) == 2, (cena, shots)
-        assert abs(shots[0]["duracao_s"] - 4.0) <= 0.05, (cena, shots)
-        assert abs(shots[1]["duracao_s"] - 4.0) <= 0.05, (cena, shots)
+        # a troca de imagem continua no corte do roteiro; o gancho so divide a
+        # 1a imagem em punch-in, nunca antecipa a troca
+        assert len(shots) >= 2, (cena, shots)
+        troca, _primeira = _troca_de_imagem(shots)
+        assert abs(troca - 4.0) <= 1 / render.FPS, (cena, shots)
         assert abs(sum(s["duracao_s"] for s in shots) - 8.0) <= 0.02
     assert abs(sum(t["duracao_s"] for t in tomadas) - 56.0) <= 0.02
-    assert all(render.TOMADA_MIN_FRAMES / render.FPS <= t["duracao_s"] <= 6.0
+    assert all(render.TOMADA_MIN_FRAMES / render.FPS
+               <= t["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
                for t in tomadas)
 
 
 def test_planejar_tomadas_sem_ancoras_mantem_o_plano_de_sempre(tmp_path):
     imagens = _imagens(tmp_path, 7)  # sem roteiro.json ao lado
     tomadas = render.planejar_tomadas([8.0] * 7, imagens)
-    assert len(tomadas) == 14
+    # 56 s no alvo de 3,5 s: 16 tomadas (as 2 primeiras cenas abrem em 3 planos
+    # de ~2,7 s; as outras ficam com 2 de 4 s)
+    assert len(tomadas) == 16
     assert abs(sum(t["duracao_s"] for t in tomadas) - 56.0) <= 0.02
     assert render.planejar_tomadas([8.0] * 7, imagens) == tomadas  # determinista
+
+
+def test_gancho_corta_a_imagem_de_abertura_sem_trocar_de_imagem(tmp_path):
+    """Do fim da capa aos ~3,5 s: dois punch-in na imagem que abre o video.
+
+    7 cenas de 9 s; na cena 1 a ancora troca de imagem em 0,7 e a 1a imagem
+    segura 6,3 s. O gancho corta em 2,0 s e 3,8 s (o piso de 1,8 s empurra o
+    segundo corte) nela mesma, entao a troca para `imagem-02.png` continua no
+    corte do roteiro.
+    """
+    imagens = _imagens(tmp_path, 7)
+    tomadas = render.planejar_tomadas(
+        [9.0] * 7, imagens, ancoras=[[0.0, 0.7]] + [[0.0, 0.5]] * 6)
+    primeiras = [t for t in tomadas if t["cena"] == 1]
+    frames = [round(t["duracao_s"] * render.FPS) for t in primeiras]
+    assert frames[0] == render.GANCHO_PRIMEIRO_CORTE_FRAMES
+    # entre os dois primeiros cortes, exatamente o piso de 1,8 s do EN: o 2o
+    # corte cai em 3,8 s
+    assert frames[1] == render.TOMADA_MIN_FRAMES
+    assert [t["imagem"] for t in primeiras[:3]] == ["imagem-01.png"] * 3
+    assert all(t["movimento"] in render.MOVIMENTOS_CONTINUACAO
+               for t in primeiras[1:3])
+    assert primeiras[3]["imagem"] == "imagem-02.png"
+
+
+@pytest.mark.parametrize("ancora", [0.2, 0.3, 0.41])
+def test_planejar_tomadas_com_ancora_curta_mantem_a_rotacao_de_movimentos(
+        tmp_path, ancora):
+    """Ancora < 0,5 em cenas de 9-12 s: a 1a imagem segura o comeco da cena e a
+    2a vira dois planos com punch. No HEAD a rotacao voltava ao inicio do
+    catalogo de punch a cada continuacao, entao o plano inteiro saia com 3
+    movimentos e o proprio planejador estourava 'menos de 4 movimentos
+    distintos'. Com o teto de 4 s o caso ja nao reproduz em toda a faixa; a
+    ancora 0,3 continua pegando o modulo antigo.
+    """
+    duracoes = [9.0, 10.0, 11.0, 9.5, 10.5, 9.0]
+    imagens = _imagens(tmp_path, len(duracoes))
+    tomadas = render.planejar_tomadas(duracoes, imagens,
+                                      ancoras=[[0.0, ancora]] * len(duracoes))
+    movs = [t["movimento"] for t in tomadas]
+    assert len(set(movs)) >= 4, movs
+    assert all(a != b for a, b in zip(movs, movs[1:], strict=False)), movs
 
 
 def test_planejar_tomadas_recusa_ancora_que_nao_cabe_em_1_8s(tmp_path):
@@ -299,9 +346,9 @@ def test_planejar_tomadas_do_e21_segura_cada_imagem_ate_a_ancora(tmp_path):
     from dramamuse.contrato import EN_FOLCLORE
 
     imagens = _imagens(tmp_path, 8)
+    limites = EN_FOLCLORE.limites_tomadas(sum(DURACOES_E21))
     tomadas = render.planejar_tomadas(
-        DURACOES_E21, imagens, ancoras=ANCORAS_E21,
-        tomadas_teto=EN_FOLCLORE.tomadas[1])
+        DURACOES_E21, imagens, ancoras=ANCORAS_E21, tomadas_teto=limites[1])
     por_cena = {}
     for tomada in tomadas:
         por_cena.setdefault(tomada["cena"], []).append(tomada)
@@ -321,23 +368,25 @@ def test_planejar_tomadas_do_e21_segura_cada_imagem_ate_a_ancora(tmp_path):
             t += shot["duracao_s"]
         assert abs(sum(s["duracao_s"] for s in shots) - duracao) <= 1 / render.FPS
     durs = [t["duracao_s"] for t in tomadas]
-    assert all(1.8 <= d <= 6.0 for d in durs), (min(durs), max(durs))
+    assert all(render.TOMADA_MIN_FRAMES / render.FPS
+               <= d <= render.TOMADA_MAX_FRAMES / render.FPS for d in durs), (
+        min(durs), max(durs))
     total_frames = round(sum(DURACOES_E21) * render.FPS)
     assert abs(sum(durs) - total_frames / render.FPS) < 0.02
-    assert sum(durs) / len(durs) <= 4.5
+    assert sum(durs) / len(durs) <= EN_FOLCLORE.tomada_media_max_s
     movs = [t["movimento"] for t in tomadas]
     assert len(set(movs)) >= 4
     assert all(a != b for a, b in zip(movs, movs[1:], strict=False))
     assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas)
-    assert EN_FOLCLORE.tomadas[0] <= len(tomadas) <= EN_FOLCLORE.tomadas[1]
+    assert limites[0] <= len(tomadas) <= limites[1]
 
 
-def test_planejar_tomadas_parte_o_intervalo_logo_acima_de_6s(tmp_path):
-    # 6 cenas de 10 s = 300 frames. A 2a imagem em 181/300 pede 181 frames
-    # (6,033 s): um frame alem do teto. As duas tomadas da 1a imagem somam
+def test_planejar_tomadas_parte_o_intervalo_logo_acima_do_teto(tmp_path):
+    # 6 cenas de 10 s = 300 frames. A 2a imagem em 121/300 pede 121 frames
+    # (4,033 s): um frame alem do teto por tomada. As tomadas da 1a imagem somam
     # esse corte; a 2a imagem so comeca ali.
     imagens = _imagens(tmp_path, 6)
-    ancora = 181 / 300
+    ancora = (render.TOMADA_MAX_FRAMES + 1) / 300
     tomadas = render.planejar_tomadas([10.0] * 6, imagens,
                                       ancoras=[[0.0, ancora]] * 6)
     por_cena = {}
@@ -346,26 +395,29 @@ def test_planejar_tomadas_parte_o_intervalo_logo_acima_de_6s(tmp_path):
     for shots in por_cena.values():
         troca, primeira = _troca_de_imagem(shots)
         assert troca is not None
-        assert abs(troca - 181 / render.FPS) <= 1 / render.FPS
+        assert abs(troca - ancora * 10.0) <= 1 / render.FPS
         da_primeira = [s for s in shots if s["imagem"] == primeira]
         assert len(da_primeira) >= 2
-        assert all(1.8 <= s["duracao_s"] <= 6.0 for s in shots)
+        assert all(render.TOMADA_MIN_FRAMES / render.FPS
+                   <= s["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
+                   for s in shots)
         assert abs(sum(s["duracao_s"] for s in da_primeira) - troca) <= 1e-6
 
 
-def test_planejar_tomadas_intervalo_de_6s_exatos_troca_no_corte(tmp_path):
-    # 180 frames = 6,0 s. A 1a imagem pode virar duas tomadas mais curtas por
-    # causa do ritmo, mas a troca de imagem continua no corte.
+def test_planejar_tomadas_intervalo_no_teto_exato_troca_no_corte(tmp_path):
+    # 120 frames = 4,0 s, o teto exato. O gancho divide a 1a imagem em dois
+    # punch-in, mas a troca de imagem continua no corte do roteiro.
     imagens = _imagens(tmp_path, 6)
+    ancora = render.TOMADA_MAX_FRAMES / 300
     tomadas = render.planejar_tomadas([10.0] * 6, imagens,
-                                      ancoras=[[0.0, 0.6]] * 6)
+                                      ancoras=[[0.0, ancora]] * 6)
     por_cena = {}
     for tomada in tomadas:
         por_cena.setdefault(tomada["cena"], []).append(tomada)
     for shots in por_cena.values():
         troca, primeira = _troca_de_imagem(shots)
         assert troca is not None
-        assert abs(troca - 6.0) <= 1 / render.FPS
+        assert abs(troca - ancora * 10.0) <= 1 / render.FPS
         t = 0.0
         for shot in shots:
             if t + 1e-6 < troca:
@@ -373,7 +425,9 @@ def test_planejar_tomadas_intervalo_de_6s_exatos_troca_no_corte(tmp_path):
             if t >= troca - 1e-6:
                 assert shot["imagem"] != primeira
             t += shot["duracao_s"]
-        assert all(1.8 <= s["duracao_s"] <= 6.0 for s in shots)
+        assert all(render.TOMADA_MIN_FRAMES / render.FPS
+                   <= s["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
+                   for s in shots)
 
 
 def test_planejar_tomadas_aceita_intervalo_de_1_8s_exatos(tmp_path):
@@ -391,7 +445,9 @@ def test_planejar_tomadas_aceita_intervalo_de_1_8s_exatos(tmp_path):
         ultima = shots[-1]
         assert ultima["imagem"] != primeira
         assert abs(ultima["duracao_s"] - 1.8) <= 1 / render.FPS
-        assert all(1.8 <= s["duracao_s"] <= 6.0 for s in shots)
+        assert all(render.TOMADA_MIN_FRAMES / render.FPS
+                   <= s["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
+                   for s in shots)
 
 
 def test_planejar_tomadas_recusa_intervalo_um_frame_abaixo_de_1_8s(tmp_path):
@@ -404,24 +460,30 @@ def test_planejar_tomadas_recusa_intervalo_um_frame_abaixo_de_1_8s(tmp_path):
 
 
 def test_planejar_tomadas_do_episodio_longo_respeita_o_contrato_v24(tmp_path):
-    """Episodio de ~1:45: 24 tomadas de ~4,4 s, dentro da faixa do contrato (20-44).
+    """Episodio de ~1:45: ~32 tomadas de ~3,3 s, dentro da faixa do contrato.
 
-    A faixa de 22 era o teto escrito para 75 s; com a media de 4,5 s do contrato,
-    105 s pedem ~24 tomadas. Aqui o plano e medido: conta, media, faixa por tomada
-    e a mesma imagem nunca repete o mesmo movimento.
+    A faixa fixa (12-30) era o teto escrito para a media de 4,5 s; com o ritmo de
+    short (alvo de 3,5 s e teto de 4 s por tomada), 105 s pedem ~30 tomadas e o
+    teto que vale vem de `limites_tomadas` (o mesmo que o pipeline passa). Aqui o
+    plano e medido: conta, media, faixa por tomada e a mesma imagem nunca repete
+    o mesmo movimento.
     """
     from dramamuse.contrato import EN_FOLCLORE
 
     imagens = _imagens(tmp_path, 8)
     duracoes = [13.125] * 8  # 8 cenas, 105 s no total
-    tomadas = render.planejar_tomadas(duracoes, imagens, tomadas_teto=EN_FOLCLORE.tomadas[1])
+    limites = EN_FOLCLORE.limites_tomadas(sum(duracoes))
+    tomadas = render.planejar_tomadas(duracoes, imagens, tomadas_teto=limites[1])
     total = sum(t["duracao_s"] for t in tomadas)
 
-    assert EN_FOLCLORE.tomadas[0] <= len(tomadas) <= EN_FOLCLORE.tomadas[1], len(tomadas)
+    assert limites[0] <= len(tomadas) <= limites[1], len(tomadas)
     assert abs(total - 105.0) <= 0.05, total
-    assert abs(total / len(tomadas) - 4.45) <= 0.3, total / len(tomadas)
-    assert all(render.TOMADA_MIN_FRAMES / render.FPS <= t["duracao_s"] <= 6.0
+    assert abs(total / len(tomadas) - render.TOMADA_ALVO_FRAMES / render.FPS) <= 0.3, (
+        total / len(tomadas))
+    assert all(render.TOMADA_MIN_FRAMES / render.FPS
+               <= t["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
                for t in tomadas)
+    assert total / len(tomadas) <= EN_FOLCLORE.tomada_media_max_s
     assert len({(t["imagem"], t["movimento"]) for t in tomadas}) == len(tomadas)
     movs = [t["movimento"] for t in tomadas]
     assert len(set(movs)) >= 4 and all(a != b for a, b in zip(movs, movs[1:], strict=False))

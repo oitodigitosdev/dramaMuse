@@ -359,7 +359,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                 os.remove(p)
 
 
-# --- perfil com tomadas (en_folclore): cortes de 1,8-6 s, media <=4,5 s ---
+# --- perfil com tomadas (en_folclore): cortes de 1,8 s ao teto, media < 4,5 s ---
 
 MOVIMENTOS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "hold_drift")
 # Tomada que repete a imagem da anterior: punch-in de 1,45 a 1,52, centrado no
@@ -371,8 +371,23 @@ MOVIMENTO_ESTATICO = "estatico"
 PUNCH_ZOOM = (1.45, 1.52)
 MIN_TOMADA_FRAMES = 54   # 1,8 s (nome do OIT-74; TOMADA_MIN_FRAMES fica como alias)
 TOMADA_MIN_FRAMES = MIN_TOMADA_FRAMES
-TOMADA_MAX_FRAMES = 180  # 6,0 s
-# Modo modelado: a ancora do viral abre planos de 1,0 s a 6,0 s.
+# Ritmo de short: nenhum plano segura a tela por 6 s. 120 quadros (4,0 s) e o
+# teto por tomada; 105 (3,5 s) e o alvo de quem divide a cena. O `--verificar`
+# continua aceitando ate 6 s (contrato.tomada_s) em episodio antigo.
+TOMADA_MAX_FRAMES = 120
+TOMADA_ALVO_FRAMES = 105
+# Gancho (do fim da capa, `capa.CAPA_INICIO_S` = 15 quadros): a imagem que abre o
+# video troca de enquadramento a cada ~1,5-1,8 s. O 1o corte cai em 2,0 s (capa
+# + 1,5 s) e o 2o no alvo de 3,5 s, empurrado para 3,8 s pelo piso de 1,8 s do
+# EN. Sao punch-in da mesma imagem: a troca de imagem continua na ancora.
+GANCHO_PRIMEIRO_CORTE_FRAMES = 60
+# Alvo do segundo corte: 3,5 s (modelado, piso de 1,0 s). No EN o piso de 1,8 s
+# empurra o mesmo corte para 3,8 s: o plano entre os dois cortes tem de caber.
+GANCHO_FIM_FRAMES = 105
+# A mesma imagem aceita 1 movimento comum + os punches de continuacao; passar
+# disso obrigaria a repetir punch (o zoom voltaria) no meio da mesma imagem.
+GANCHO_PLANOS_POR_IMAGEM = 1 + len(MOVIMENTOS_CONTINUACAO)
+# Modo modelado: a ancora do viral abre planos de 1,0 s ao teto por tomada.
 MIN_TOMADA_MODELADO_FRAMES = 30  # 1,0 s
 # O corte de ancora so desliza para uma fronteira de palavra a menos de 0,4 s.
 ANCORA_RAIO_FRAMES = 12
@@ -478,14 +493,14 @@ def _distribuir_ancoras(total_frames: int, tomadas_cena: list,
 
 
 def _n_tomadas(duracoes: list[float], total: float, teto: int = 44) -> list[int]:
-    """Tomadas por cena: ~1 a cada 4,45 s (margem sob a media de 4,5 s do contrato),
-    no minimo para nenhuma passar de 6 s e no maximo para nenhuma ficar abaixo de 1,8 s.
+    """Tomadas por cena: ~1 a cada 3,5 s, no minimo para nenhuma passar do teto
+    por tomada e no maximo para nenhuma ficar abaixo do piso de 1,8 s.
     `teto` padrao = teto do contrato v2.4 (44); perfis curtos podem passar menos."""
     import math
 
-    piso = [max(1, math.ceil(d / 6.0)) for d in duracoes]
-    teto_cena = [max(1, math.floor(d / 1.8)) for d in duracoes]
-    alvo = min(teto, max(12, math.ceil(total / 4.45)))
+    piso = [max(1, math.ceil(d * FPS / TOMADA_MAX_FRAMES)) for d in duracoes]
+    teto_cena = [max(1, math.floor(d * FPS / MIN_TOMADA_FRAMES)) for d in duracoes]
+    alvo = min(teto, max(12, math.ceil(total * FPS / TOMADA_ALVO_FRAMES)))
     alvo = max(alvo, sum(piso))
     alvo = min(alvo, sum(teto_cena))
     n = [min(teto_cena[i], max(piso[i], round(alvo * d / total)))
@@ -495,7 +510,7 @@ def _n_tomadas(duracoes: list[float], total: float, teto: int = 44) -> list[int]
               key=lambda i: duracoes[i] / (n[i] + 0.5))] += 1
     while sum(n) > alvo and any(n[i] > piso[i] for i in range(len(n))):
         n[max((i for i in range(len(n)) if n[i] > piso[i]),
-              key=lambda i: n[i] * 4.5 - duracoes[i])] -= 1
+              key=lambda i: n[i] * TOMADA_ALVO_FRAMES / FPS - duracoes[i])] -= 1
     return n
 
 
@@ -572,8 +587,8 @@ def _partes_modelado(frames: int, ancoras: list[float] | None) -> list[tuple[int
 
     Cada ancora abre o plano da sua imagem ate a proxima ancora, escalado pela
     duracao real da cena. Intervalo abaixo de 1,0 s junta com a tomada anterior
-    (o plano curto nao vira corte) e intervalo acima de 6,0 s vira mais de uma
-    tomada da mesma imagem, com punch-in na continuacao.
+    (o plano curto nao vira corte) e intervalo acima do teto por tomada vira mais
+    de uma tomada da mesma imagem, com punch-in na continuacao.
     """
     valores = _ancoras_modelado(ancoras)
     if valores is None:
@@ -707,17 +722,67 @@ def _escolher_movimento(catalogo: tuple[str, ...], rot: int, nome: str,
                         usados: set[tuple[str, str]]) -> tuple[str, int]:
     """Primeiro movimento da rotacao que nao repete o anterior nem o par imagem/movimento.
 
+    A rotacao avanca de um em um no indice global: voltar ao tamanho do catalogo
+    local (3 punches) prendia o plano inteiro nos mesmos 3 movimentos sempre que
+    uma ancora curta enchia a cena de continuacoes.
     Se o catalogo da tomada esgotar (mais tomadas seguidas da mesma imagem do que
     punches), completa com `MOVIMENTOS`, mantendo as duas proibicoes.
     """
     for k in range(len(catalogo)):
         candidato = catalogo[(rot + k) % len(catalogo)]
         if candidato != ultimo and (nome, candidato) not in usados:
-            return candidato, (rot + k + 1) % len(catalogo)
+            return candidato, rot + k + 1
     for candidato in MOVIMENTOS:
         if candidato != ultimo and (nome, candidato) not in usados:
-            return candidato, rot % len(catalogo)
-    return next(m for m in catalogo if m != ultimo), rot % len(catalogo)
+            return candidato, rot + 1
+    return next(m for m in catalogo if m != ultimo), rot + 1
+
+
+def _fatias_do_gancho(quadro: int, piso: int, teto: int) -> list[int] | None:
+    """Fatias do plano que abre o video: cortes do gancho e o resto pelo teto.
+
+    Devolve `None` quando o gancho nao cabe (plano curto demais, ou a imagem ja
+    precisa de mais planos do que os punches de continuacao permitem) e quem
+    chama mantem o plano de sempre. As fatias somam `quadro`, ficam entre `piso`
+    e `teto` e cada corte depois da primeira e punch-in da mesma imagem.
+    """
+    cortes = [c for c in (GANCHO_PRIMEIRO_CORTE_FRAMES,
+                          max(GANCHO_FIM_FRAMES,
+                              GANCHO_PRIMEIRO_CORTE_FRAMES + piso))
+              if c < quadro - piso]
+    for quantos in range(len(cortes), 0, -1):
+        posicoes = cortes[:quantos]
+        cabecas = [b - a for a, b in zip([0, *posicoes[:-1]], posicoes)]
+        if min(cabecas) < piso:
+            continue
+        resto = quadro - posicoes[-1]
+        quantas = math.ceil(resto / teto)
+        if resto < quantas * piso or quantos + quantas > GANCHO_PLANOS_POR_IMAGEM:
+            continue
+        return cabecas + _distribuir(resto, quantas)
+    return None
+
+
+def _com_gancho(partes: list[tuple[int, int]],
+                piso: int) -> list[tuple[int, int]]:
+    """Recorta o comeco do video em planos de gancho, sempre na mesma imagem.
+
+    So a imagem que abre a cena 1 ganha cortes (punch-in) antes de a ancora
+    trocar de imagem: o plano seguinte continua sendo ela, nunca outra cena.
+    """
+    if not partes:
+        return partes
+    imagem = partes[0][0]
+    consumidas = total = 0
+    for indice, (imagem_i, quadro) in enumerate(partes):
+        if imagem_i != imagem:
+            break
+        total += quadro
+        consumidas = indice + 1
+    fatias = _fatias_do_gancho(total, piso, TOMADA_MAX_FRAMES)
+    if fatias is None:
+        return partes
+    return [(imagem, fatia) for fatia in fatias] + list(partes[consumidas:])
 
 
 def planejar_tomadas(duracoes: list[float], imagens: list[str],
@@ -725,17 +790,21 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      legenda_cenas: list[list[dict]] | None = None,
                      semente: int = 0, *,
                      cenas: list[dict] | None = None,
-                     tomadas_teto: int = 22,
+                     tomadas_teto: int = 44,
                      cena_virada: int | None = None,
                      imagens_por_cena: list[int] | None = None,
                      cartelas: list[list[bool]] | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
-    roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com um
-    punch de `MOVIMENTOS_CONTINUACAO` (nunca o mesmo da tomada anterior) e nenhum
-    movimento se repete em seguida. Duracao em frames exatos
-    de 30 fps, para a soma das tomadas bater com a duracao do video (checagem
-    do `--verificar`).
+    roteiro, partido em tomadas de 1,8 s ao teto por tomada (`TOMADA_MAX_FRAMES`).
+    A mesma imagem so volta com um punch de `MOVIMENTOS_CONTINUACAO` (nunca o
+    mesmo da tomada anterior) e nenhum movimento se repete em seguida. Duracao
+    em frames exatos de 30 fps, para a soma das tomadas bater com a duracao do
+    video (checagem do `--verificar`).
+
+    O gancho (do fim da capa ate `GANCHO_FIM_FRAMES` = 3,5 s, ou 3,8 s quando o
+    piso por tomada empurra o segundo corte) corta a imagem que abre o video sem
+    trocar de imagem (`_com_gancho`): o publico ve movimento antes de decidir ficar.
 
     `imagens` em pares por cena; `ancoras` (opcional) traz, por cena, a ancora de
     cada imagem — o corte cai onde o roteiro pos o plano (OIT-74). Sem `ancoras`,
@@ -747,18 +816,19 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     `[{imagem, duracao_s, movimento, cena, camera?}]`.
 
     `imagens_por_cena` liga o modo modelado: N imagens por cena, cada ancora abre
-    um plano de 1,0 s a 6,0 s (intervalo menor junta com a tomada anterior,
-    maior vira punch-in da mesma imagem). Sem ele, o caminho do EN continua
-    exatamente o de sempre.
+    um plano de 1,0 s ao teto por tomada (intervalo menor junta com a tomada
+    anterior, maior vira punch-in da mesma imagem). Sem ele, o caminho do EN
+    continua exatamente o de sempre.
 
     `cartelas` (opcional, mesma ordem cena->imagem) marca as imagens de cartela:
     elas saem com `MOVIMENTO_ESTATICO`, sem camera e fora das regras de rotacao
     de movimento.
 
     `tomadas_teto` e o teto de tomadas do contrato (`contrato.EN_FOLCLORE.tomadas`):
-    a media de 4,5 s num episodio de ~145 s pede ~33 tomadas, entao quem chama passa
-    o teto do perfil em vez do 22 fixo que valia para 75 s. `cena_virada` vem do
-    roteiro e marca a primeira tomada da cena; sem ela, vale o padrao de 70%.
+    o ritmo de ~3,5 s num episodio de ~145 s pede ~41 tomadas, entao quem chama
+    passa `limites_tomadas(sum(duracoes))[1]`; o padrao de 44 e o teto do contrato
+    v2.4. `cena_virada` vem do roteiro e marca a primeira tomada da cena; sem ela,
+    vale o padrao de 70%.
     """
     modelado = imagens_por_cena is not None
     por_cena = imagens_por_cena if imagens_por_cena is not None else []
@@ -798,6 +868,7 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                                        pesos=[float(d) for d in duracoes])):
         marcas = legenda_cenas[i] if legenda_cenas and i < len(legenda_cenas) else None
         da_cena = ancoras[i] if ancoras is not None and i < len(ancoras) else None
+        piso = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
         try:
             if modelado:
                 p = _partes_modelado(fi, da_cena)
@@ -805,8 +876,11 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 p = _partes_da_cena(fi, n[i], da_cena, marcas, float(duracoes[i]))
         except ValueError as erro:
             raise ValueError(f"cena {i + 1}: {erro}") from erro
+        cartela_na_abertura = (i == 0 and bool(plano_cartelas)
+                               and bool(plano_cartelas[0][0]))
+        if i == 0 and not cartela_na_abertura:
+            p = _com_gancho(p, piso)
         quadros = [fatia for _imagem, fatia in p]
-        piso = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
         if quadros and (min(quadros) < piso or max(quadros) > TOMADA_MAX_FRAMES):
             if modelado:
                 raise ValueError(
@@ -1037,7 +1111,9 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
     continuacao = movimento in MOVIMENTOS_CONTINUACAO
     efeito = ""
     if camera == "gancho":
-        # Push-in em 45 frames (1,5 s); drift depois evita congelar o gancho.
+        # Push-in em 45 frames (1,5 s) dentro do primeiro plano do gancho (2 s):
+        # o olho ve o quadro fechando antes do primeiro corte, e o zoom final
+        # (1,24) fica abaixo do punch (1,45) para o corte fechar.
         if not continuacao:
             z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
     elif camera == "tensao":

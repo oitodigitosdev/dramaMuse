@@ -56,8 +56,10 @@ def test_cartela_longa_continua_estatica_em_cada_tomada(tmp_path):
     tomadas = render.planejar_tomadas(
         [9.0], imagens, ancoras=[[0.0]], imagens_por_cena=[1],
         tomadas_teto=9, cartelas=[[True]])
-    assert len(tomadas) == 2
+    # cartela na abertura nao recebe o corte do gancho: so a divisao pelo teto
+    assert len(tomadas) == 3
     assert all(t["movimento"] == render.MOVIMENTO_ESTATICO for t in tomadas)
+    assert abs(sum(t["duracao_s"] for t in tomadas) - 9.0) < 0.02
 
 
 @pytest.fixture(scope="module")
