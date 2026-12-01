@@ -1903,11 +1903,15 @@ def _hashtag_da_serie() -> str:
     return "#" + "".join(parte.capitalize() for parte in capa.SERIE_PADRAO.split())
 
 
+def _hashtag_da_entidade(nome: str) -> str:
+    return "#" + "".join(parte.capitalize() for parte in nome.split())
+
+
 def _hashtags(fala: str, evidencia: str) -> list[str]:
     vistas = [_hashtag_da_serie(), *HASHTAGS_CANAL]
     achada = entidade(f"{fala}\n{evidencia}")
     if achada:
-        vistas.append("#" + "".join(parte.capitalize() for parte in achada.split()))
+        vistas.append(_hashtag_da_entidade(achada))
     return list(dict.fromkeys(vistas))
 
 
