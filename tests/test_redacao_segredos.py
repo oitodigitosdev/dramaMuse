@@ -1,3 +1,4 @@
+import errno
 import os
 import traceback
 from urllib.parse import quote, quote_plus
@@ -389,3 +390,110 @@ def test_iterar_http_preserva_sucesso_e_erro_inesperado():
     with pytest.raises(ValueError) as erro:
         next(fluxo)
     assert erro.value is falha
+
+
+def test_recuperacao_redige_segredo_no_sidecar_stdout_e_mensagem_esgotada(
+        monkeypatch, tmp_path, capsys):
+    from dramamuse import recuperacao
+
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(recuperacao, "_dormir", lambda s: None)
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+
+    def falhar():
+        raise RuntimeError(f"falha com key={SEGREDO} e Bearer {SEGREDO}")
+
+    with pytest.raises(recuperacao.Esgotada) as exc:
+        recuperacao.executar(str(pasta), "tts", falhar)
+
+    saida = capsys.readouterr().out
+    sidecar = (pasta / "recuperacao.json").read_text(encoding="utf-8")
+    assert SEGREDO not in saida
+    assert SEGREDO not in sidecar
+    assert SEGREDO not in str(exc.value)
+    assert "***" in saida
+    assert "***" in sidecar
+    assert "***" in str(exc.value)
+
+    # Mesmo que um sidecar antigo tenha segredo em ultimo_erro, mensagem_esgotada redige.
+    estado_antigo = recuperacao.carregar(str(pasta))
+    estado_antigo["ultimo_erro"] = f"tts: vazou {SEGREDO}"
+    msg = recuperacao.mensagem_esgotada(str(pasta), estado_antigo)
+    assert SEGREDO not in msg
+    assert "***" in msg
+
+
+def test_recuperacao_esgotada_nao_encadeia_causa_com_segredo(monkeypatch, tmp_path,
+                                                             capsys):
+    from dramamuse import recuperacao
+
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(recuperacao, "_dormir", lambda s: None)
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+
+    def falhar():
+        raise RuntimeError(f"falha com key={SEGREDO} e Bearer {SEGREDO}")
+
+    with pytest.raises(recuperacao.Esgotada) as exc:
+        recuperacao.executar(str(pasta), "tts", falhar)
+
+    erro = exc.value
+    exibido = "".join(traceback.format_exception(erro))
+    capturado = capsys.readouterr()
+    assert erro.__cause__ is None
+    assert erro.__context__ is None
+    assert SEGREDO not in str(erro)
+    assert SEGREDO not in exibido
+    assert SEGREDO not in capturado.out
+    assert SEGREDO not in capturado.err
+    assert "***" in str(erro)
+
+
+def _cadeia_de_excecoes(erro: BaseException) -> list[BaseException]:
+    vistos: list[BaseException] = []
+    pilha = [erro]
+    while pilha:
+        atual = pilha.pop()
+        if atual is None or any(atual is v for v in vistos):
+            continue
+        vistos.append(atual)
+        pilha.extend([atual.__cause__, atual.__context__])
+    return vistos
+
+
+def test_falha_ao_registrar_a_falha_nao_leva_o_segredo_do_provedor(
+        monkeypatch, tmp_path, capsys):
+    """ENOSPC ao gravar o sidecar sobe sozinho: sem a exceção crua do provedor
+    em `__cause__`/`__context__` (nem no traceback do CLI)."""
+    from dramamuse import recuperacao
+
+    segredo_provedor = "AIzaSyFAKE1234567890"
+    monkeypatch.setenv("GEMINI_API_KEY", SEGREDO)
+    monkeypatch.setattr(recuperacao, "_dormir", lambda s: None)
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+
+    def salvar_quebrado(_pasta, _estado):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(recuperacao, "salvar", salvar_quebrado)
+
+    def falhar():
+        raise RuntimeError(f"provedor recusou key={segredo_provedor}")
+
+    with pytest.raises(OSError) as exc:
+        recuperacao.executar(str(pasta), "tts", falhar)
+
+    cadeia = _cadeia_de_excecoes(exc.value)
+    exibido = "".join(traceback.format_exception(exc.value))
+    assert [type(erro) for erro in cadeia] == [OSError]
+    assert "No space left on device" in str(exc.value)
+    assert segredo_provedor not in exibido
+    assert segredo_provedor not in str(exc.value)
+    for erro in cadeia:
+        assert segredo_provedor not in str(erro)
+    capturado = capsys.readouterr()
+    assert segredo_provedor not in capturado.out
+    assert segredo_provedor not in capturado.err

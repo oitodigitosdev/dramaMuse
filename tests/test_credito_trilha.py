@@ -33,7 +33,7 @@ def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
         efeitos["llm"] += 1
         return _roteiro_pt()
 
-    def tts_conta(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def tts_conta(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         efeitos["tts"] += 1
         durs = [6.8] * len(falas)
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]

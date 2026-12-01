@@ -141,3 +141,106 @@ def test_gemini_cena_alinhia_pelas_ilhas_medidas(tmp_path, monkeypatch):
     # a pausa de 0,6 s foi comprimida para 0,25 s antes de distribuir as palavras
     assert any(b["start_ms"] - a["end_ms"] >= 200 for a, b in zip(marcas, marcas[1:], strict=False))
     assert abs(tts.duracao_audio(destino) - 1.25) < 0.05
+
+
+def test_cortar_silencio_inicial_nao_substitui_por_wav_de_zero_amostras(tmp_path):
+    # -55 dB fica abaixo de SILENCIO_INICIAL_DB (-50 dB): silenceremove gera WAV de 0 amostras (78 bytes)
+    wav = tmp_path / "fala-01.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "sine=f=440:r=24000:d=0.5", "-af", "volume=-55dB",
+         "-c:a", "pcm_s16le", str(wav)],
+        check=True,
+    )
+    antes = tts.duracao_audio(str(wav))
+
+    assert tts.cortar_silencio_inicial(str(wav)) is False
+    assert abs(tts.duracao_audio(str(wav)) - antes) < 0.01
+
+
+def test_sintetizar_gemini_nao_grava_recibo_para_cena_1_com_zero_amostras(tmp_path, monkeypatch):
+    import pytest
+    from dramamuse import recuperacao
+
+    vazio = tmp_path / "zero.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "sine=f=440:r=24000:d=0.2", "-t", "0",
+         "-c:a", "pcm_s16le", str(vazio)],
+        check=True,
+    )
+    assert vazio.stat().st_size > 0  # cabecalho WAV presente, 0 amostras
+
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+
+    def preparar_vazio(cena, destino, voz=None, primeira=True, *, contabilidade=None):
+        with open(destino, "wb") as f:
+            f.write(vazio.read_bytes())
+        return cena.fala
+
+    monkeypatch.setattr(tts, "_gemini_preparar_audio", preparar_vazio)
+
+    with pytest.raises((RuntimeError, ValueError)):
+        tts._sintetizar_gemini(["one two"], str(pasta), None)
+
+    estado = recuperacao.carregar(str(pasta))
+    assert not estado.get("falas_parciais")
+
+
+def test_narrar_mudar_cena_2_nao_muda_insumo_da_cena_1(tmp_path, monkeypatch):
+    from dramamuse import contrato, pipeline, recuperacao
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    chamadas: list[tuple[str, str | None]] = []
+
+    def sintetizar(texto, destino, estilo=None, voz=None):
+        chamadas.append((texto, estilo))
+        _tom(destino, [("tom", 0.5)], formato="wav")
+
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+    pasta = str(tmp_path / "ep")
+    (tmp_path / "ep").mkdir()
+
+    falas_v1 = ["one two three four", "five six seven eight"]
+    estilos = ["suspense", "urgente"]
+    pipeline.narrar(falas_v1, pasta, dry_run=False, ct=contrato.EN_FOLCLORE, estilos=estilos)
+    insumo_cena_1_antes = recuperacao.carregar(pasta)["falas_parciais"]["fala-01.wav"]["insumo"]
+    assert len(chamadas) == 2
+
+    chamadas.clear()
+    falas_v2 = [falas_v1[0], "five six seven eight nine ten eleven twelve thirteen fourteen"]
+    pipeline.narrar(falas_v2, pasta, dry_run=False, ct=contrato.EN_FOLCLORE, estilos=estilos)
+
+    assert [c[0] for c in chamadas] == [falas_v2[1]]
+    insumo_cena_1_depois = recuperacao.carregar(pasta)["falas_parciais"]["fala-01.wav"]["insumo"]
+    assert insumo_cena_1_depois == insumo_cena_1_antes
+
+
+def test_narrar_fallback_edge_recebe_ritmo_de_suspense(tmp_path, monkeypatch):
+    from dramamuse import contrato, pipeline
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    ritmos: list[int] = []
+
+    def sintetizar_um(texto, destino, voz, dry_run, ritmo=tts.RITMO_PCT, boundary=None, **kwargs):
+        ritmos.append(ritmo)
+        _tom(destino, [("tom", 0.5)], formato="mp3")
+        return ([{"inicio": 0.0, "fim": 0.5,
+                  "palavras": tts.distribuir_palavras(texto, 0, 500)}], 0.5)
+
+    monkeypatch.setattr(tts, "_sintetizar_um", sintetizar_um)
+    pasta = str(tmp_path / "ep")
+    (tmp_path / "ep").mkdir()
+
+    info = pipeline.narrar(
+        ["one two three", "four five six"], pasta, dry_run=False,
+        ct=contrato.EN_FOLCLORE, estilos=["suspense", "urgente"],
+    )
+
+    assert info["provedor_tts"] == "edge"
+    assert ritmos == [2, 18]

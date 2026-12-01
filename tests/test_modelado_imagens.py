@@ -856,7 +856,7 @@ def test_cli_modelar_reescreve_imagens_antes_do_conferir_literal(tmp_path, monke
     assert temas.recibo_jev_valido(jev, roteiro, False) is True
 
 
-def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
     durs = [6.0] * len(falas)
     sentencas = [{"inicio": i * 6.0, "fim": (i + 1) * 6.0, "palavras": [], "ritmo": ritmo}
                  for i in range(len(falas))]

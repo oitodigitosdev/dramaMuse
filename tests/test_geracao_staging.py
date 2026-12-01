@@ -61,7 +61,7 @@ def _conteudo(pasta):
 
 
 def _tts_falso(capturadas=None, erro=None):
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         if capturadas is not None:
             capturadas.append(list(falas))
         if erro is not None:

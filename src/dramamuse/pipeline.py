@@ -353,6 +353,23 @@ def ler_manifesto(pasta: str) -> dict:
     return manifesto_mod.ler(pasta)
 
 
+def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
+    """Expande o preset de `estilo_voz` com a diretriz de entrega do contrato.
+
+    O alvo em segundos depende só desta cena e da taxa alvo do contrato
+    (`palavras_alvo / duracao_alvo_s`), nunca do total de palavras das demais
+    cenas — editar uma cena não muda o insumo nem repaga as outras.
+    """
+    prefixo = f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz}"
+    if ct.palavras_alvo > 0 and ct.duracao_alvo_s > 0:
+        alvo_s = ct.duracao_alvo_s * len(fala.split()) / ct.palavras_alvo
+        return (
+            f"{prefixo} Aim for about {alvo_s:.1f} seconds for this excerpt, "
+            "preserving natural pacing and coherence."
+        )
+    return prefixo
+
+
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
            dry_run: bool = False, ct=None, estilos: list[str] | None = None,
            vozes: list[str | None] | None = None) -> dict:
@@ -362,23 +379,33 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     `vozes` = `voz_personagem` por cena (OIT-67, fallback para a narracao)."""
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
+    # Lista vazia é ausência de presets: sem isso o `zip(strict=True)` abaixo
+    # reclamaria de tamanho e derrubaria a narração.
+    estilos_originais = list(estilos) if estilos else None
     if ct.regras.entrega_voz:
-        estilos = estilos or [""] * len(falas)
-        total = sum(len(fala.split()) for fala in falas)
+        base_estilos = estilos_originais if estilos_originais is not None else [""] * len(falas)
         estilos = [
-            f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz} "
-            f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
-            for fala, item in zip(falas, estilos, strict=True)
+            _estilo_entrega_voz(fala, item, ct)
+            for fala, item in zip(falas, base_estilos, strict=True)
         ]
     # O TTS EN guarda recibo por cena e reaproveita o wav pago; aqui só sai o
     # mp3 do edge de uma rodada anterior (quem re-sintetiza no edge apaga o resto).
     for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
         os.remove(velho)
     ritmo = tts.RITMO_PCT
+    passar_edge = estilos_originais is not None and bool(ct.regras.entrega_voz)
 
     def _sintetizar(ritmo: int):
         if vozes is not None:
+            if passar_edge:
+                return tts.sintetizar_cenas(
+                    falas, pasta, voz, dry_run, ritmo, estilos, vozes,
+                    estilos_edge=estilos_originais)
             return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes)
+        if passar_edge:
+            return tts.sintetizar_cenas(
+                falas, pasta, voz, dry_run, ritmo, estilos,
+                estilos_edge=estilos_originais)
         return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos)
 
     audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
@@ -752,6 +779,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             raise
     custo_restaurado = False
     custo_herdado_destino = (0.0, 0.0)
+    terminal_esgotada: Exception | None = None
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
@@ -849,8 +877,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             except RuntimeError:
                 estado = {}
             if estado.get("esgotada"):
-                raise rec.Esgotada(rec.mensagem_esgotada(pasta_esgotada, estado)) from erro
-        raise
+                terminal_esgotada = rec.Esgotada(
+                    rec.mensagem_esgotada(pasta_esgotada, estado))
+            else:
+                raise
+        else:
+            raise
+    if terminal_esgotada is not None:
+        # Fora do `except`: a exceção tratada não entra em `__context__` com a
+        # causa crua (que pode carregar segredo). A mensagem já vai redigida.
+        rec.relancar_sem_causa(terminal_esgotada)
     try:
         with artifacts.slot(destino):
             if artifacts.inventory(destino) != expected:
@@ -909,8 +945,8 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
                for c in roteiro["cenas"]]
     from dataclasses import asdict
     from . import tts_gemini
-    config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
-                  "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+    config_voz = {"modelo": tts_gemini.modelo_ativo(),
+                  "voz": tts_gemini.voz_ativa(),
                   "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
     base = tts_gemini.base_ativa()
     if base != tts_gemini.BASE_PADRAO:

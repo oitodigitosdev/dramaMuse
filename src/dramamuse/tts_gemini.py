@@ -25,6 +25,8 @@ MODELO_PADRAO = "gemini-3.8-flash-tts"
 # trocavel por GEMINI_TTS_VOZ sem mexer no codigo
 VOZ_PADRAO = "Kore"
 TIMEOUT_S = 180
+SAMPLE_RATE_HZ = 24000
+CHANNELS = 1
 
 
 def _ambiente(nome: str, padrao: str) -> str:
@@ -104,7 +106,7 @@ def sintetizar(texto: str, destino: str, estilo: str | None = None,
             f.write(audio)
             f.flush()
             os.fsync(f.fileno())
-        validar_audio(temporario, "wav")
+        validar_audio(temporario, "wav", sample_rate=SAMPLE_RATE_HZ, channels=CHANNELS)
         os.replace(temporario, destino)
     finally:
         if temporario and os.path.exists(temporario):
