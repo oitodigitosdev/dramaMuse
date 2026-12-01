@@ -187,6 +187,10 @@ def test_validar_credito_recusa_clausula_por_extenso_em_qualquer_linha(clausula)
     "Share\u2011Alike",
     "No\u2011Derivatives",
     "No\u00a0Derivatives",
+    "Non - Commercial",      # espaco + hifen entre as partes
+    "Share \u2013 Alike",     # espaco + meia-risca
+    "No - Derivatives",
+    "No -- Derivatives",
 ])
 def test_validar_credito_recusa_clausula_com_hifen_unicode_ou_espaco_extra(clausula):
     # Antes da normalizacao, 'Non‑Commercial' e 'Non  Commercial' escapavam da
@@ -196,6 +200,36 @@ def test_validar_credito_recusa_clausula_com_hifen_unicode_ou_espaco_extra(claus
     with pytest.raises(RuntimeError, match="NC/ND/SA"):
         validar_credito_texto(
             f"Music — John\nhttps://source.test/song\nCC-BY 4.0 {clausula}")
+
+
+@pytest.mark.parametrize("clausula", [
+    "CC-BY 4.0 (Non - Commercial)",
+    "CC-BY 4.0 Share \u2013 Alike",
+    "CC-BY 4.0 No - Derivatives",
+    "CC-BY - NC 4.0",
+])
+def test_validar_credito_recusa_clausula_com_espaco_e_hifen_na_linha_da_licenca(
+        clausula):
+    # Achado do PR #272: a regex aceitava so UM caractere entre as partes, entao
+    # 'Non - Commercial' (com espaco e hifen) passava como credit valido.
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="NC/ND/SA"):
+        validar_credito_texto(f"Track — Author\nhttps://source.test/song\n{clausula}")
+
+
+@pytest.mark.parametrize("atribuicao", [
+    "Shareable Arts — John",
+    "Noncommittal Music — John",
+    "No Derivation — John",
+])
+def test_validar_credito_nao_confunde_palavras_comuns_com_as_clausulas(atribuicao):
+    # 'Shareable' e 'Derivation' nao sao ShareAlike/NoDerivatives: o separador
+    # generoso entre as partes nao pode reprovar palavra comum.
+    from dramamuse.artifacts import validar_credito_texto
+
+    texto = validar_credito_texto(f"{atribuicao}\nhttps://source.test/song\nCC-BY 4.0")
+    assert "https://creativecommons.org/licenses/by/4.0/" in texto
 
 
 def test_validar_credito_nao_altera_o_texto_devolvido_ao_normalizar_a_busca():

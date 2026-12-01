@@ -278,23 +278,26 @@ def rights(pasta, manifest):
 
 
 _LINHA_DE_LICENCA = re.compile(
-    r"(?:\bcc[\s-]?by\b"
+    r"(?:\bcc[ \t-]*by\b"
     r"|\bcreative\s*commons\b"
     r"|creativecommons\.org"
     r"|\battribution\b"
     r"|\blicen[cs]\w*\b"
     r"|\blicen[cç]\w*\b"
-    r"|\bby-(?:nc|nd|sa)\b)",
+    r"|\bby[ \t-]*(?:nc|nd|sa)\b)",
     re.I,
 )
 # Clausula por extenso ou abreviada em URL/tag reprova em QUALQUER linha do
 # credito: nao existe titulo nem autor legitimo chamado "NonCommercial",
-# "NoDerivatives" ou "ShareAlike".
+# "NoDerivatives" ou "ShareAlike". Entre as partes vale qualquer sequencia de
+# espacos e hifens (ja normalizados): 'Non - Commercial', 'Share – Alike' e
+# 'No - Derivatives' reprovam como as formas coladas. So espaco/tab/hifen, para
+# a clausula nao casar atravessando duas linhas do credito.
 _LICENCA_RESTRITIVA_QUALQUER_LINHA = re.compile(
-    r"(?:\bby-(?:nc|nd|sa)\b"
-    r"|\bnon[\s-]?commercial\b"
-    r"|\bno[\s-]?deriv(?:ative)?s?\b"
-    r"|\bshare[\s-]?alike\b)",
+    r"(?:\bby[ \t-]*(?:nc|nd|sa)\b"
+    r"|\bnon[ \t-]*commercial\b"
+    r"|\bno[ \t-]*deriv(?:ative)?s?\b"
+    r"|\bshare[ \t-]*alike\b)",
     re.I,
 )
 # As siglas soltas NC/ND/SA so contam na linha da licenca: 'Sa' e sobrenome
