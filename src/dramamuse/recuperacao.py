@@ -318,6 +318,41 @@ def registrar_imagem(pasta: str, nome: str, origem: str,
     salvar(pasta, estado)
 
 
+def trilha_registrada(pasta: str) -> dict | None:
+    """Trilha fixada na 1a escolha do episodio (`nome`, `sha256`, `pasta`), ou None."""
+    if not os.path.isfile(caminho(pasta)):
+        return None
+    valor = carregar(pasta).get("trilha")
+    if valor is None:
+        return None
+    if not isinstance(valor, dict):
+        raise Permanente("trilha registrada na retomada invalida")
+    nome = valor.get("nome")
+    sha = valor.get("sha256")
+    if (not isinstance(nome, str) or not nome.strip()
+            or not isinstance(sha, str) or not sha.strip()):
+        raise Permanente("trilha registrada na retomada incompleta")
+    return valor
+
+
+def registrar_trilha(pasta: str, caminho_trilha: str) -> dict:
+    """Persiste basename, sha256 e pasta da trilha escolhida no sidecar."""
+    digest = _digest_arquivo(caminho_trilha)
+    if digest is None:
+        raise Permanente(
+            f"trilha {os.path.basename(caminho_trilha)}: arquivo ausente ou ilegivel"
+        )
+    registro = {
+        "nome": os.path.basename(caminho_trilha),
+        "sha256": digest,
+        "pasta": os.path.dirname(os.path.abspath(caminho_trilha)),
+    }
+    estado = carregar(pasta)
+    estado["trilha"] = registro
+    salvar(pasta, estado)
+    return registro
+
+
 def recibo_fala(pasta: str, nome: str) -> dict | None:
     """Recibo da cena paga, só quando o wav no disco ainda é o que foi pago."""
     recibo = carregar(pasta).get("falas_parciais", {}).get(nome)

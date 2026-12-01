@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import unicodedata
 import uuid
 import re
 from urllib.parse import urlsplit
@@ -276,29 +277,111 @@ def rights(pasta, manifest):
     return validar_credito_texto(evidence.read_text())
 
 
+_LINHA_DE_LICENCA = re.compile(
+    r"(?:\bcc[ \t-]*by\b"
+    r"|\bcreative\s*commons\b"
+    r"|creativecommons\.org"
+    r"|\battribution\b"
+    r"|\blicen[cs]\w*\b"
+    r"|\blicen[cç]\w*\b"
+    r"|\bby[ \t-]*(?:nc|nd|sa)\b)",
+    re.I,
+)
+# Clausula por extenso ou abreviada em URL/tag reprova em QUALQUER linha do
+# credito: nao existe titulo nem autor legitimo chamado "NonCommercial",
+# "NoDerivatives" ou "ShareAlike". Entre as partes vale qualquer sequencia de
+# espacos e hifens (ja normalizados): 'Non - Commercial', 'Share – Alike' e
+# 'No - Derivatives' reprovam como as formas coladas. So espaco/tab/hifen, para
+# a clausula nao casar atravessando duas linhas do credito.
+_LICENCA_RESTRITIVA_QUALQUER_LINHA = re.compile(
+    r"(?:\bby[ \t-]*(?:nc|nd|sa)\b"
+    r"|\bnon[ \t-]*commercial\b"
+    r"|\bno[ \t-]*deriv(?:ative)?s?\b"
+    r"|\bshare[ \t-]*alike\b)",
+    re.I,
+)
+# As siglas soltas NC/ND/SA so contam na linha da licenca: 'Sa' e sobrenome
+# ('John Sa'), nao clausula, e o titulo/autor nao declaram licenca.
+_LICENCA_RESTRITIVA_SIGLA = re.compile(r"\b(?:nc|nd|sa)\b", re.I)
+_AUTOR_LICENCA = re.compile(
+    r"(?:^attribution\b"
+    r"|\blicen[cs]\w*\b"
+    r"|\blicen[cç]\w*\b"
+    r"|\bcreative\s*commons\b"
+    r"|\bcc[\s-]?by\b)",
+    re.I,
+)
+_SEPARADOR_AUTOR = re.compile(r"^(?P<titulo>.+?)\s+[—–]\s+(?P<autor>\S.*)$")
+# Hifens e tracos Unicode que escapam de 'non-commercial'/'share-alike' sem
+# normalizacao; a copia normalizada abaixo troca todos por '-' antes da busca.
+_HIFENS_UNICODE = dict.fromkeys(
+    map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"), ord("-"))
+
+
+def _normalizar_para_busca(texto: str) -> str:
+    """Copia do credito para buscar clausula: NFKC, hifen/traco Unicode vira '-'
+    e espacos (NBSP incluso) colapsam; as quebras de linha ficam, porque as siglas
+    NC/ND/SA so valem na linha da licenca. O texto devolvido nao muda."""
+    texto = unicodedata.normalize("NFKC", texto).translate(_HIFENS_UNICODE)
+    linhas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(re.sub(r"[^\S\n]+", " ", linha).strip() for linha in linhas)
+
+
+def _autor_declarado(nome: str) -> bool:
+    """Autoria explicita em 'Titulo — Autor'; o ' by ' do titulo nunca declara autor."""
+    nome = nome.strip().strip(",;")
+    if not nome or "://" in nome:
+        return False
+    if not re.search(r"[^\W\d_]", nome):
+        return False
+    if _AUTOR_LICENCA.search(nome):
+        return False
+    return True
+
+
+def _licenca_restritiva(texto: str) -> bool:
+    """Clausula restritiva reprovando o credito.
+
+    Termo por extenso e 'by-nc'/'by-nd'/'by-sa' valem em qualquer linha; as
+    siglas soltas NC/ND/SA so na linha da licenca (para 'John Sa' e o titulo)."""
+    texto = _normalizar_para_busca(texto)
+    if _LICENCA_RESTRITIVA_QUALQUER_LINHA.search(texto):
+        return True
+    return any(_LICENCA_RESTRITIVA_SIGLA.search(linha)
+               for linha in texto.splitlines() if _LINHA_DE_LICENCA.search(linha))
+
+
 def validar_credito_texto(texto: str) -> str:
     """Normaliza e valida a evidencia CC-BY: autor, fonte com URL propria e licenca
-    suportada. A mesma funcao serve o `--verificar` (via `rights`) e a geracao
-    (via `musica.credito_para_uso`), que recusa antes de TTS/imagem quando falta
-    qualquer uma; o texto devolvido e o que o post.md precisa conter."""
+    suportada (sem clausulas restritivas NC/ND/SA). A mesma funcao serve o `--verificar`
+    (via `rights`) e a geracao (via `musica.credito_para_uso`), que recusa antes de
+    TTS/imagem quando falta qualquer uma; o texto devolvido e o que o post.md precisa
+    conter. A autoria vem so do separador explicito 'Titulo — Autor' (ou do literal
+    'Kevin MacLeod (incompetech.com)'); o ' by ' do titulo ('Stand by Me') nao declara
+    autor. Os marcadores NC/ND/SA valem so na linha da licenca, para o nome do autor
+    ('John Sa') nao ser lido como clausula."""
     text = texto.strip()
+    if _licenca_restritiva(text):
+        raise RuntimeError("unsupported restricted license (NC/ND/SA not allowed)")
     if "Kevin MacLeod (incompetech.com)" in text and "By Attribution 4.0 License" in text:
         for uri in ("https://incompetech.com/", "https://creativecommons.org/licenses/by/4.0/"):
             if uri not in text:
                 text += "\n" + uri
     attribution = text.splitlines()[0] if text else ""
-    named = re.search(r"(?<![\w-])by\s+(.+)$", attribution, re.I)
-    separated = re.fullmatch(r".+ [—–] (.+)", attribution)
-    author_name = named.group(1) if named else separated.group(1) if separated else ""
-    author = ("Kevin MacLeod (incompetech.com)" in attribution or
-              (bool(re.search(r"[^\W\d_]", author_name)) and "://" not in author_name))
+    separated = _SEPARADOR_AUTOR.match(attribution)
+    author = (
+        "Kevin MacLeod (incompetech.com)" in attribution
+        or bool(separated and _autor_declarado(separated.group("autor")))
+    )
     uris = [urlsplit(uri.rstrip(".,)")) for uri in re.findall(r"https?://[^\s]+", text)]
     source = [uri for uri in uris if uri.scheme in ("http", "https") and uri.hostname
               and not uri.username and not uri.password
               and uri.hostname.lower().rstrip(".") not in ("creativecommons.org", "www.creativecommons.org")]
     license_known = ("cc-by 4.0" in text.lower() or "By Attribution 4.0 License" in text)
     if not author or not source or not license_known:
-        raise RuntimeError("complete author/source/supported license evidence required")
+        raise RuntimeError(
+            "complete author/source/supported license evidence required "
+            "(credit the author as 'Título — Autor')")
     if "https://creativecommons.org/licenses/by/4.0/" not in text:
         text += "\nhttps://creativecommons.org/licenses/by/4.0/"
     return text
@@ -313,9 +396,24 @@ def record_render_rights(pasta, track):
 
 
 def gravar_credito(pasta: str | os.PathLike[str], credit: str) -> Path:
-    """Grava `credito.txt` na pasta do episodio (dono unico)."""
-    destino = Path(pasta) / "credito.txt"
-    destino.write_text(credit, encoding="utf-8")
+    """Grava `credito.txt` na pasta do episodio (dono unico, escrita atomica)."""
+    raiz = Path(pasta)
+    raiz.mkdir(parents=True, exist_ok=True)
+    destino = raiz / "credito.txt"
+    tmp: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=raiz, prefix=".credito-", suffix=".tmp",
+            delete=False, encoding="utf-8",
+        ) as f:
+            tmp = f.name
+            f.write(credit)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, destino)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
     return destino
 
 

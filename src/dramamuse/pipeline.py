@@ -77,12 +77,10 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     cred = None
     if trilha:
         from .artifacts import gravar_credito, rights
-        evidencia = os.path.join(pasta, "credito.txt")
-        if not os.path.isfile(evidencia):
-            cred = musica.credito(trilha)
-            if not cred:
-                raise RuntimeError("credito da trilha ausente para escrever o post")
-            gravar_credito(pasta, cred)
+        validado = musica.credito_para_uso(trilha)
+        if not validado:
+            raise RuntimeError("credito da trilha ausente para escrever o post")
+        gravar_credito(pasta, validado)
         cred = rights(pasta, {"trilha": os.path.basename(trilha)})
     linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:
@@ -956,6 +954,56 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
                    "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
 
 
+def _mesma_faixa(um: str, outro: str, sha256: str) -> bool:
+    """Mesmo arquivo pelo caminho resolvido ou pelo conteudo (o sha da epoca)."""
+    from . import recuperacao as rec
+    if os.path.realpath(um) == os.path.realpath(outro):
+        return True
+    return os.path.isfile(um) and rec._digest_arquivo(um) == sha256
+
+
+def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
+    """Resolve e valida a faixa gravada no checkpoint antes de gastar.
+
+    A pasta registrada manda: um `--musica` com outra faixa e conflito explicito
+    (nunca troca silenciosa), e o mesmo basename em outro diretorio nao pode
+    acusar a faixa original de alterada. Checkpoint legado sem `pasta` procura a
+    faixa pelo sha entre os caminhos conhecidos (diretorio do `--musica` e
+    `musica/`), entao a original intacta na biblioteca tambem vence o homonimo."""
+    from . import recuperacao as rec
+    nome = gravada["nome"]
+    sha256 = gravada["sha256"]
+    pasta_salva = gravada.get("pasta")
+    if isinstance(pasta_salva, str) and pasta_salva:
+        candidato = os.path.join(pasta_salva, nome)
+        if not os.path.isfile(candidato):
+            raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+        if rec._digest_arquivo(candidato) != sha256:
+            raise rec.Permanente(
+                f"trilha da retomada alterada: {nome} (sha256 divergente)")
+        origem = candidato
+    else:
+        conhecidos = []
+        if bgm is not None:
+            conhecidos.append(os.path.join(os.path.dirname(os.path.abspath(bgm)), nome))
+        caminho_padrao = os.path.join("musica", nome)
+        if caminho_padrao not in conhecidos:
+            conhecidos.append(caminho_padrao)
+        achada = next((c for c in conhecidos
+                       if os.path.isfile(c) and rec._digest_arquivo(c) == sha256), None)
+        if achada is None:
+            if any(os.path.isfile(c) for c in conhecidos):
+                raise rec.Permanente(
+                    f"trilha da retomada alterada: {nome} (sha256 divergente)")
+            raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+        origem = achada
+    if bgm is not None and not _mesma_faixa(bgm, origem, sha256):
+        raise rec.Permanente(
+            f"trilha da retomada diverge de --musica: registrada {nome} em {origem}; "
+            f"--musica aponta para {os.path.abspath(bgm)}")
+    return origem
+
+
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
@@ -1159,12 +1207,18 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     def _escolher_trilha(dados: dict) -> None:
         """Escolhe a trilha e valida o credito antes de TTS/imagem: evidencia
         incompleta recusa sem gastar (o escrever_post repete a checagem final).
-        A manutenção da biblioteca acontece fora da geração."""
+        Na retomada, reutiliza e valida (existencia + sha256) a trilha gravada
+        no sidecar para nao trocar a faixa se a biblioteca mudou.
+        A manutencao da biblioteca acontece fora da geracao."""
         nonlocal humor, trilha
         humor = humor_explicito(
             dados, exigir=(bool(ct.tomadas) and not dry_run
                            and not eh_modelado(dados)))
-        trilha = bgm or musica.escolher("musica", slug, humor=humor)
+        gravada = rec.trilha_registrada(pasta)
+        if gravada is not None:
+            trilha = _trilha_da_retomada(gravada, bgm)
+        else:
+            trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             if not dry_run:
                 raise rec.Permanente(
@@ -1172,7 +1226,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     "TTS/imagem: musica/ sem faixa (confira musica.escolher)")
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
         else:
-            musica.credito_para_uso(trilha)
+            try:
+                musica.credito_para_uso(trilha)
+            except (RuntimeError, OSError) as exc:
+                raise rec.Permanente(str(exc)) from exc
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
     _escolher_trilha(roteiro)
@@ -1180,6 +1237,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
     rec.atualizar_insumos(pasta, falas, insumos)
+    if trilha is not None and rec.trilha_registrada(pasta) is None:
+        rec.registrar_trilha(pasta, trilha)
     imagens_compativeis = bool(hash_imagens_anterior and hash_imagens_anterior ==
                                rec.carregar(pasta).get("hash_insumos", {}).get("imagens"))
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)
