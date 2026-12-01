@@ -161,6 +161,23 @@ def test_validar_credito_recusa_marcadores_nc_nd_sa(licenca_restritiva):
         validar_credito_texto(licenca_restritiva)
 
 
+@pytest.mark.parametrize("clausula", [
+    "NonCommercial", "Non-Commercial", "non commercial", "noncommercial",
+    "NoDerivatives", "NoDerivs", "noderiv", "No Derivatives", "no-derivatives",
+    "ShareAlike", "share alike", "share-alike",
+])
+def test_validar_credito_recusa_clausula_por_extenso_em_qualquer_linha(clausula):
+    """Termo por extenso nao escapa no titulo/autor nem em linha própria."""
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="NC/ND/SA"):
+        validar_credito_texto(
+            f"Music — John ({clausula})\nhttps://source.test/song\nCC-BY 4.0")
+    with pytest.raises(RuntimeError, match="NC/ND/SA"):
+        validar_credito_texto(
+            f"Music — John\nhttps://source.test/song\n{clausula}\nCC-BY 4.0")
+
+
 @pytest.mark.parametrize("sem_autor", [
     "Licensed under Creative Commons: By Attribution 4.0 License\nhttps://source.test/song",
     "By Attribution 4.0 License\nhttps://source.test/song\nCC-BY 4.0",
@@ -217,6 +234,36 @@ def test_validar_credito_recusa_clausula_so_na_linha_da_licenca(licenca_restriti
         validar_credito_texto(licenca_restritiva)
 
 
+@pytest.mark.parametrize("atribuicao,autor", [
+    ("Stand by Me by Ben E. King", "Ben E. King"),
+    ("Title by Them Crooked Vultures", "Them Crooked Vultures"),
+    ("Music By John", "John"),
+    ("Music by John Sa", "John Sa"),
+])
+def test_validar_credito_usa_o_ultimo_by_como_separador(atribuicao, autor):
+    # 'Stand by Me by Ben E. King': o primeiro 'by' e do titulo, o ultimo separa
+    # o autor; pronome no comeco de um nome maior nao denuncia titulo.
+    from dramamuse.artifacts import validar_credito_texto
+
+    texto = validar_credito_texto(f"{atribuicao}\nhttps://source.test/song\nCC-BY 4.0")
+    assert autor in texto
+    assert "https://creativecommons.org/licenses/by/4.0/" in texto
+
+
+@pytest.mark.parametrize("atribuicao", [
+    "Music By John",
+    "Music by John Sa",
+    "Title by Them Crooked Vultures",
+])
+def test_validar_credito_aceita_autor_com_by(atribuicao):
+    from dramamuse.artifacts import validar_credito_texto
+
+    assert validar_credito_texto(
+        f"{atribuicao}\nhttps://source.test/song\nCC-BY 4.0") == (
+        f"{atribuicao}\nhttps://source.test/song\nCC-BY 4.0\n"
+        "https://creativecommons.org/licenses/by/4.0/")
+
+
 def test_validar_credito_recusa_titulo_by_sem_autor():
     # Limite documentado: sem separador de autoria ('Titulo — Autor'), o 'by' de
     # um titulo seguido de pronome ('Stand by Me') nao declara autor e reprova.
@@ -255,9 +302,9 @@ def test_verificar_credito_cruza_com_manifesto_e_preserva_legado(tmp_path):
     assert "diverges" in chec_div.valor
 
 
-@pytest.mark.parametrize("malformado", ["", [], 42, None])
+@pytest.mark.parametrize("malformado", ["", [], 42])
 def test_verificar_credito_reprova_manifesto_com_credito_malformado(tmp_path, malformado):
-    # Com trilha, 'credito' presente e vazio/nao string nao e ausencia: reprova.
+    # Valor presente e nao-None que nao e string nao vazia nao e ausencia: reprova.
     from dramamuse import artifacts, verificar
 
     credito = artifacts.validar_credito_texto("Track A — " + musica.CRED_PADRAO)
@@ -268,6 +315,20 @@ def test_verificar_credito_reprova_manifesto_com_credito_malformado(tmp_path, ma
         str(tmp_path), {"trilha": "a.mp3", "credito": malformado}, True)
     assert not chec.ok, chec
     assert "malformado" in chec.valor
+
+
+def test_verificar_credito_none_com_trilha_vale_a_evidencia_do_arquivo(tmp_path):
+    # Manifesto legado com trilha e `credito: null` (sidecar sumia entre escrever
+    # o post e reler) e ausencia do campo: credito.txt e post.md validos passam.
+    from dramamuse import artifacts, verificar
+
+    credito = artifacts.validar_credito_texto("Track A — " + musica.CRED_PADRAO)
+    artifacts.gravar_credito(tmp_path, credito)
+    (tmp_path / "post.md").write_text(f"# T\n\n🎵 {credito}\n", encoding="utf-8")
+
+    chec = verificar._checar_credito(
+        str(tmp_path), {"trilha": "a.mp3", "credito": None}, True)
+    assert chec.ok, chec
 
 
 def test_verificar_credito_aceita_none_sem_trilha(tmp_path):
@@ -471,6 +532,35 @@ def test_retomada_com_musica_diferente_acusa_conflito(monkeypatch, tmp_path):
     # A faixa gravada manda: --musica de outra faixa nao troca em silencio.
     with pytest.raises(rec.Permanente, match="diverge de --musica"):
         pipeline.rodar_tema("o corredor 9", str(out), bgm=str(faixa_b))
+
+
+def test_trilha_da_retomada_legada_procura_a_original_por_sha(tmp_path, monkeypatch):
+    """Checkpoint sem 'pasta': a faixa e achada pelo sha entre os caminhos conhecidos."""
+    from dramamuse import recuperacao as rec
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "musica").mkdir()
+    original = tmp_path / "musica" / "faixa-a.mp3"
+    original.write_bytes(b"audio-original")
+    outra = tmp_path / "outra"
+    outra.mkdir()
+    homonima = outra / "faixa-a.mp3"
+    homonima.write_bytes(b"audio-de-outra-pasta")
+    gravada = {"nome": "faixa-a.mp3", "sha256": rec._digest_arquivo(str(original))}
+
+    # Sem --musica a original intacta na biblioteca e retomada.
+    assert pipeline._trilha_da_retomada(gravada, None) == os.path.join(
+        "musica", "faixa-a.mp3")
+    # --musica com homonimo de outro diretorio e conflito, nunca "trilha alterada".
+    with pytest.raises(rec.Permanente, match="diverge de --musica") as exc:
+        pipeline._trilha_da_retomada(gravada, str(homonima))
+    assert "alterada" not in str(exc.value)
+    # --musica apontando para a propria original continua valendo.
+    assert pipeline._trilha_da_retomada(gravada, str(original)) == str(original)
+
+    original.write_bytes(b"audio-adulterado")
+    with pytest.raises(rec.Permanente, match="trilha da retomada alterada"):
+        pipeline._trilha_da_retomada(gravada, None)
 
 
 def test_retomada_com_mesmo_nome_em_outra_pasta_acusa_conflito_nao_alteracao(

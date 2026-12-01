@@ -286,15 +286,19 @@ _LINHA_DE_LICENCA = re.compile(
     r"|\bby-(?:nc|nd|sa)\b)",
     re.I,
 )
-_LICENCA_RESTRITIVA = re.compile(
-    r"(?:/by-(?:nc|nd|sa)\b"
-    r"|\bby-(?:nc|nd|sa)\b"
-    r"|\b(?:nc|nd|sa)\b"
+# Clausula por extenso ou abreviada em URL/tag reprova em QUALQUER linha do
+# credito: nao existe titulo nem autor legitimo chamado "NonCommercial",
+# "NoDerivatives" ou "ShareAlike".
+_LICENCA_RESTRITIVA_QUALQUER_LINHA = re.compile(
+    r"(?:\bby-(?:nc|nd|sa)\b"
     r"|\bnon[\s-]?commercial\b"
     r"|\bno[\s-]?deriv(?:ative)?s?\b"
     r"|\bshare[\s-]?alike\b)",
     re.I,
 )
+# As siglas soltas NC/ND/SA so contam na linha da licenca: 'Sa' e sobrenome
+# ('John Sa'), nao clausula, e o titulo/autor nao declaram licenca.
+_LICENCA_RESTRITIVA_SIGLA = re.compile(r"\b(?:nc|nd|sa)\b", re.I)
 _AUTOR_LICENCA = re.compile(
     r"(?:^attribution\b"
     r"|\blicen[cs]\w*\b"
@@ -304,10 +308,11 @@ _AUTOR_LICENCA = re.compile(
     re.I,
 )
 _SEPARADOR_AUTOR = re.compile(r"^(?P<titulo>.+?)\s+[—–]\s+(?P<autor>\S.*)$")
-_AUTOR_DEPOIS_DE_BY = re.compile(r"^(?P<titulo>\S.*?)\s+(?i:by)\s+(?P<autor>\S.*)$")
-# "Stand by Me" nao tem autor depois do "by": o pronome denuncia o titulo.
-# O limite: um autor chamado "Me"/"You"/"Us" na forma "Titulo by Autor" reprova;
-# use "Titulo — Autor" nesse caso.
+# O ULTIMO ' by ' separa titulo e autor: 'Stand by Me by Ben E. King' e
+# 'Title by Them Crooked Vultures' declaram autor depois do by do titulo.
+_AUTOR_DEPOIS_DE_BY = re.compile(r"^(?P<titulo>\S.*)\s+(?i:by)\s+(?P<autor>\S.*)$")
+# "Stand by Me" nao tem autor depois do "by": o autor inteiro e um pronome.
+# Um pronome no comeco de um nome maior ('Them Crooked Vultures') e nome.
 _PRONOMES_DE_TITULO = frozenset({
     "me", "you", "him", "her", "us", "them", "it", "this", "that", "these", "those",
 })
@@ -322,14 +327,20 @@ def _autor_declarado(nome: str, *, depois_de_by: bool) -> bool:
         return False
     if _AUTOR_LICENCA.search(nome):
         return False
-    if depois_de_by and nome.split()[0].strip(",;").casefold() in _PRONOMES_DE_TITULO:
+    if (depois_de_by and len(nome.split()) == 1
+            and nome.rstrip(".,;:!?").casefold() in _PRONOMES_DE_TITULO):
         return False
     return True
 
 
 def _licenca_restritiva(texto: str) -> bool:
-    """NC/ND/SA so contam na linha da licenca: nunca no titulo nem no autor."""
-    return any(_LICENCA_RESTRITIVA.search(linha)
+    """Clausula restritiva reprovando o credito.
+
+    Termo por extenso e 'by-nc'/'by-nd'/'by-sa' valem em qualquer linha; as
+    siglas soltas NC/ND/SA so na linha da licenca (para 'John Sa' e o titulo)."""
+    if _LICENCA_RESTRITIVA_QUALQUER_LINHA.search(texto):
+        return True
+    return any(_LICENCA_RESTRITIVA_SIGLA.search(linha)
                for linha in texto.splitlines() if _LINHA_DE_LICENCA.search(linha))
 
 

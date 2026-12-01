@@ -931,27 +931,41 @@ def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
 
     A pasta registrada manda: um `--musica` com outra faixa e conflito explicito
     (nunca troca silenciosa), e o mesmo basename em outro diretorio nao pode
-    acusar a faixa original de alterada."""
+    acusar a faixa original de alterada. Checkpoint legado sem `pasta` procura a
+    faixa pelo sha entre os caminhos conhecidos (diretorio do `--musica` e
+    `musica/`), entao a original intacta na biblioteca tambem vence o homonimo."""
     from . import recuperacao as rec
     nome = gravada["nome"]
+    sha256 = gravada["sha256"]
     pasta_salva = gravada.get("pasta")
     if isinstance(pasta_salva, str) and pasta_salva:
         candidato = os.path.join(pasta_salva, nome)
-    elif bgm is not None:
-        # checkpoint legado sem pasta: o diretorio do --musica e a unica pista
-        candidato = os.path.join(os.path.dirname(os.path.abspath(bgm)), nome)
+        if not os.path.isfile(candidato):
+            raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+        if rec._digest_arquivo(candidato) != sha256:
+            raise rec.Permanente(
+                f"trilha da retomada alterada: {nome} (sha256 divergente)")
+        origem = candidato
     else:
-        candidato = os.path.join("musica", nome)
-    if not os.path.isfile(candidato):
-        raise rec.Permanente(f"trilha da retomada ausente: {nome}")
-    if rec._digest_arquivo(candidato) != gravada["sha256"]:
+        conhecidos = []
+        if bgm is not None:
+            conhecidos.append(os.path.join(os.path.dirname(os.path.abspath(bgm)), nome))
+        caminho_padrao = os.path.join("musica", nome)
+        if caminho_padrao not in conhecidos:
+            conhecidos.append(caminho_padrao)
+        achada = next((c for c in conhecidos
+                       if os.path.isfile(c) and rec._digest_arquivo(c) == sha256), None)
+        if achada is None:
+            if any(os.path.isfile(c) for c in conhecidos):
+                raise rec.Permanente(
+                    f"trilha da retomada alterada: {nome} (sha256 divergente)")
+            raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+        origem = achada
+    if bgm is not None and not _mesma_faixa(bgm, origem, sha256):
         raise rec.Permanente(
-            f"trilha da retomada alterada: {nome} (sha256 divergente)")
-    if bgm is not None and not _mesma_faixa(bgm, candidato, gravada["sha256"]):
-        raise rec.Permanente(
-            f"trilha da retomada diverge de --musica: registrada {nome} em {candidato}; "
+            f"trilha da retomada diverge de --musica: registrada {nome} em {origem}; "
             f"--musica aponta para {os.path.abspath(bgm)}")
-    return candidato
+    return origem
 
 
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
