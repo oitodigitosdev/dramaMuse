@@ -80,7 +80,7 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
         entradas += ["-f", "lavfi", "-i", f"anoisesrc=a=0.02:d={dur}"]
         audio = "[1:a][2:a]amix=inputs=2:normalize=0,"
     fundo = "drawbox=x=0:y=ih*0.60:w=iw:h=ih*0.40:color=0x0a0a14:t=fill," if tomadas else ""
-    video = f"[0:v]{fundo}ass={os.path.abspath(ass)}[v]" if legenda else "[0:v]null[v]"
+    video = f"[0:v]{fundo}{subs.filtro_ass(ass)}[v]" if legenda else "[0:v]null[v]"
     subprocess.run(["ffmpeg", "-y", "-v", "error", *entradas, "-filter_complex",
                     f"{video};{audio}loudnorm=I=-14:TP=-1.5:LRA=11[a]",
                     "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",

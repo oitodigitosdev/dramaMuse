@@ -1,13 +1,80 @@
+import os
 import re
+import subprocess
 
 from dramamuse import subs
 
 
+def test_legenda_da_fonte_display_do_pacote_chega_ao_libass(tmp_path):
+    """A fonte nao depende do sistema: Style usa Bold=0 e o libass seleciona Montserrat."""
+    assert subs.FONTE_LEGENDA[0] == "Montserrat ExtraBold"
+    assert os.path.isfile(subs.FONTE_LEGENDA_ARQUIVO)
+    assert os.path.dirname(subs.FONTE_LEGENDA_ARQUIVO) == subs.FONTES
+    assert f"fontsdir={subs._valor_filtro_ffmpeg(subs.FONTES)}" in subs.filtro_ass("/tmp/legendas.ass")
+
+    frases = subs.agrupar_frases(_marcas("The door opened"))
+    conteudo = subs.formatar_ass(frases)
+    linhas_ass = conteudo.splitlines()
+    idx_styles = linhas_ass.index("[V4+ Styles]")
+    campos = [c.strip() for c in linhas_ass[idx_styles + 1].split(":", 1)[1].split(",")]
+    valores = [v.strip() for v in linhas_ass[idx_styles + 2].split(":", 1)[1].split(",")]
+    estilo = dict(zip(campos, valores, strict=True))
+    assert estilo["Name"] == "TikTok"
+    assert estilo["Fontname"] == "Montserrat ExtraBold"
+    assert estilo["Bold"] == "0"
+
+    ass = tmp_path / "legendas.ass"
+    ass.write_text(conteudo, encoding="utf-8")
+    res = subprocess.run(
+        ["ffmpeg", "-y", "-v", "verbose", "-f", "lavfi", "-i", "color=c=black:s=320x320:d=0.2",
+         "-vf", subs.filtro_ass(str(ass)), "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert any("fontselect:" in l and "Montserrat-ExtraBold" in l for l in res.stderr.splitlines()), res.stderr
+
+
+def test_filtro_ass_escapa_caracteres_especiais_no_ffmpeg(tmp_path):
+    """Caminho com aspa simples, dois-pontos, virgula, espaco, colchetes e ponto-e-virgula renderiza."""
+    pasta = tmp_path / "a'b:c,d e[f];g"
+    pasta.mkdir()
+    ass = pasta / "leg'enda:1,2 [x];y.ass"
+    frases = subs.agrupar_frases(_marcas("Hello there"))
+    subs.escrever_ass(frases, str(ass))
+
+    filtro = subs.filtro_ass(str(ass))
+    for args in (
+        ["-vf", filtro],
+        ["-filter_complex", f"[0:v]{filtro}[v]", "-map", "[v]"],
+    ):
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=160x160:d=0.1",
+             *args, "-f", "null", "-"],
+            capture_output=True, text=True,
+        )
+        assert res.returncode == 0, res.stderr
+
+
+def test_cinco_palavras_ficam_em_um_evento_de_duas_linhas():
+    """Com PALAVRAS_POR_LINHA=3, 5 palavras cabem em 3+2 sem penalidade de orfa."""
+    assert subs._penalidade_tamanho(5) == 1.0
+    assert subs._penalidade_tamanho(1) > 1.0
+    eventos = subs.agrupar_frases(_marcas("one two three four five"))
+    assert len(eventos) == 1
+    assert [[p["word"] for p in linha] for linha in eventos[0]["linhas"]] == [
+        ["one", "two", "three"],
+        ["four", "five"],
+    ]
+    # 7 palavras nao deixam orfa de 1 palavra (6+1 perde para 5+2)
+    eventos_7 = subs.agrupar_frases(_marcas("a b c d e f g"))
+    assert all(len(e["palavras"]) >= 2 for e in eventos_7)
+
+
 def test_frases_e_arquivos(tmp_path):
     marcas = [{"word": f"w{i}", "start_ms": i * 400, "end_ms": (i + 1) * 400}
-              for i in range(7)]
+              for i in range(6)]
     frases = subs.agrupar_frases(marcas)
-    assert len(frases) == 1  # 7 palavras cabem num evento de 2 linhas x 4
+    assert len(frases) == 1  # 6 palavras cabem num evento de 2 linhas x 3
     srt = subs.escrever_srt(frases, str(tmp_path / "l.srt"))
     ass = subs.escrever_ass(frases, str(tmp_path / "l.ass"))
     txt_srt = open(srt, encoding="utf-8").read()
