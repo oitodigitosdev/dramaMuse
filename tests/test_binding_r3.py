@@ -127,10 +127,10 @@ def test_full_credit_preview_and_publication_are_identical(tmp_path, monkeypatch
     from dramamuse import pipeline, musica
     track = tmp_path / "music.mp3"
     track.write_bytes(b"music")
-    (tmp_path / "music.credito.txt").write_text("Track by Author\nhttps://source.test/song\nCC-BY 4.0")
+    (tmp_path / "music.credito.txt").write_text("Track — Author\nhttps://source.test/song\nCC-BY 4.0")
     pipeline.escrever_post(str(tmp_path), {"descricao": "Story"}, 40, trilha=str(track))
     (tmp_path / "manifesto.json").write_text(json.dumps({"trilha": "music.mp3"}))
-    expected = "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/"
+    expected = "Track — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/"
     assert expected in (tmp_path / "post.md").read_text()
     assert publicar.texto_do_post({"descricao": "Story", "credito": publicar.credito_do_episodio(str(tmp_path))}) == "Story\n\n🎵 " + expected
 
@@ -188,7 +188,7 @@ def test_known_credit_schema_gets_license_uri(tmp_path):
 
 def test_license_missing_refused(tmp_path):
     from dramamuse.artifacts import rights
-    (tmp_path / "credito.txt").write_text("Track by Author\nhttps://source.test")
+    (tmp_path / "credito.txt").write_text("Track — Author\nhttps://source.test")
     with pytest.raises(RuntimeError, match="license"):
         rights(tmp_path, {"trilha": "track.mp3"})
 
@@ -211,7 +211,7 @@ def test_full_credit_literal_wire_on_all_destinations(tmp_path, monkeypatch):
     from dramamuse import artifacts
     pasta = approve(tmp_path, monkeypatch)
     transport(monkeypatch)
-    credit = "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/"
+    credit = "Song — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/"
     (pasta / "credito.txt").write_text(credit)
     (pasta / "post.md").write_text("Original\n\n🎵 " + credit + "\n\n#story")
     (pasta / "manifesto.json").write_text(json.dumps({"perfil": "pt_40s", "trilha": "song.mp3"}))

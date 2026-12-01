@@ -315,7 +315,7 @@ def test_cartela_final_mantem_bt709_no_short_final(tmp_path):
     p = _episodio(tmp_path)
     _videoclip(str(p / "short.mp4"))
     (p / "credito.txt").write_text(
-        "Song by Author\nhttps://source.test/song\nCC-BY 4.0", encoding="utf-8")
+        "Song — Author\nhttps://source.test/song\nCC-BY 4.0", encoding="utf-8")
     capa.cartela_final(str(p))
     assert _cor_do_video(str(p / "short.mp4")) == {
         "color_space": "bt709", "color_primaries": "bt709", "color_transfer": "bt709"}
