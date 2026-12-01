@@ -1007,7 +1007,7 @@ def test_recibo_v1_limitrofe_nao_e_vigente_e_exige_novo_jev(monkeypatch, tmp_pat
     assert not passa_corte(nota_nova)
     # recibo v1 deixa de ser vigente: verificar nao aprova e diz por que
     assert temas.recibo_jev_valido(roteiro['jev'], roteiro) is False
-    assert temas.recibo_jev_obsoleto(roteiro['jev']) is True
+    assert temas.recibo_jev_obsoleto(roteiro['jev'], roteiro, False) is True
     checagem = verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_FOLCLORE)
     assert checagem is not None and not checagem.ok
     assert 'mapeamento antigo' in checagem.valor
@@ -1040,7 +1040,7 @@ def test_recibo_v2_valido_continua_vigente_sem_rejulgar(monkeypatch, tmp_path):
                       'vinculo': temas.vinculo_jev(roteiro, False)}
     assert roteiro['jev']['vinculo']['mapeamento'] == 'mapear_nota_0_a_10-v2'
     assert temas.recibo_jev_valido(roteiro['jev'], roteiro, False) is True
-    assert temas.recibo_jev_obsoleto(roteiro['jev']) is False
+    assert temas.recibo_jev_obsoleto(roteiro['jev'], roteiro, False) is False
     checagem = verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_FOLCLORE)
     assert checagem is not None and checagem.ok
     assert checagem.valor == 'recibo vigente'
@@ -1086,6 +1086,207 @@ def test_retomada_com_recibo_v1_rejulga_antes_do_tts_sem_refazer_midia(
     assert chamadas == ['jev']
     assert (tmp_path / 'tema' / 'fala-01.mp3').read_bytes() == b'preexistente sintetico'
     assert (tmp_path / 'tema' / 'cena-01.png').read_bytes() == b'imagem sintetica preexistente'
+
+
+@pytest.mark.parametrize('caso', [
+    'vinculo_vazio',
+    'mapeamento_desconhecido',
+    'v1_hash_divergente',
+    'v1_origem_dry_run',
+    'v1_reprovado',
+])
+def test_recibo_invalido_nao_e_tratado_como_obsoleto_e_nao_chama_jev(
+        monkeypatch, tmp_path, caso):
+    """Recibo sem forma/vinculo v1 valido e recusado sem chamar o Jev."""
+    from dramamuse import temas, verificar
+    from dramamuse.contrato import EN_FOLCLORE
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    roteiro = {'cenas': [{'fala': 'A shadow moved behind the door.'}]}
+    vinculo_v1 = _vinculo_mapeamento_v1(monkeypatch, roteiro)
+    if caso == 'vinculo_vazio':
+        jev = {'nota': 8.5, 'motivo': 'ok', 'tentativa': 1, 'corte': 8.0,
+               'aprovado': True, 'vinculo': {}}
+    elif caso == 'mapeamento_desconhecido':
+        jev = {'nota': 8.5, 'motivo': 'ok', 'tentativa': 1, 'corte': 8.0,
+               'aprovado': True,
+               'vinculo': {**vinculo_v1, 'mapeamento': 'mapear_nota_0_a_10-v99'}}
+    elif caso == 'v1_hash_divergente':
+        outro = {'cenas': [{'fala': 'Different story entirely.'}]}
+        jev = {'nota': 8.5, 'motivo': 'ok', 'tentativa': 1, 'corte': 8.0,
+               'aprovado': True,
+               'vinculo': _vinculo_mapeamento_v1(monkeypatch, outro)}
+    elif caso == 'v1_origem_dry_run':
+        atual = temas.MAPEAMENTO_NOTA_JEV
+        monkeypatch.setattr(temas, 'MAPEAMENTO_NOTA_JEV', 'mapear_nota_0_a_10-v1')
+        try:
+            v_dry = temas.vinculo_jev(roteiro, True)
+        finally:
+            monkeypatch.setattr(temas, 'MAPEAMENTO_NOTA_JEV', atual)
+        v_dry.pop('mapeamento', None)
+        jev = {'nota': 8.5, 'motivo': 'ok', 'tentativa': 1, 'corte': 8.0,
+               'aprovado': True, 'vinculo': v_dry}
+    else:
+        jev = {'nota': 7.5, 'motivo': 'fraco', 'tentativa': 1, 'corte': 8.0,
+               'aprovado': False, 'vinculo': vinculo_v1}
+
+    roteiro['jev'] = jev
+    assert temas.recibo_jev_valido(jev, roteiro, False) is False
+    assert temas.recibo_jev_obsoleto(jev, roteiro, False) is False
+    checagem = verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_FOLCLORE)
+    assert checagem is not None and not checagem.ok
+    assert 'mapeamento antigo' not in checagem.valor
+
+    monkeypatch.setattr(temas, 'consultar_jev',
+                        lambda *a: pytest.fail('recibo invalido nao pode chamar o Jev'))
+    if caso == 'v1_reprovado':
+        with pytest.raises(RuntimeError, match='reprovado pelo Jev'):
+            pipeline._exigir_jev_para_reaproveitar(str(tmp_path), roteiro)
+        with pytest.raises(RuntimeError, match='reprovado pelo Jev'):
+            pipeline._exigir_recibo_vigente(str(tmp_path), roteiro, False)
+    else:
+        with pytest.raises(RuntimeError, match='recibo Jev ausente, invalido ou obsoleto'):
+            pipeline._exigir_jev_para_reaproveitar(str(tmp_path), roteiro)
+        with pytest.raises(RuntimeError, match='recibo Jev ausente, invalido ou obsoleto'):
+            pipeline._exigir_recibo_vigente(str(tmp_path), roteiro, False)
+
+
+def _preparar_checkpoint_v1(monkeypatch, tmp_path):
+    """Monta pasta de episodio com checkpoint concluido de TTS e imagens e recibo v1."""
+    import copy
+    from PIL import Image
+    from dramamuse import capa, llm, minimax, musica, render, temas, tts
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    monkeypatch.setenv('GEMINI_API_KEY', 'fixture-offline')
+    monkeypatch.setenv('MINIMAX_API_KEY', 'fixture-offline')
+    monkeypatch.setenv('RUNWARE_API_KEY', 'fixture-offline')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture-offline')
+
+    faixa = tmp_path / 'trilha-ok.mp3'
+    faixa.write_bytes(b'x')
+    (tmp_path / 'trilha-ok.credito.txt').write_text(
+        'Trilha — ' + musica.CRED_PADRAO, encoding='utf-8')
+    monkeypatch.setattr(musica, 'escolher', lambda *a, **k: str(faixa))
+    monkeypatch.setattr(musica, 'garantir', lambda *a, **k: None)
+    monkeypatch.setattr(musica, 'classificar_humor', lambda *a, **k: 'noturno_neutro')
+    monkeypatch.setattr('dramamuse.subs.escrever_srt',
+                        lambda frases, dest: (open(dest, 'w').write('1\n'), dest)[1])
+    monkeypatch.setattr('dramamuse.subs.escrever_ass',
+                        lambda frases, dest, gancho=None: (open(dest, 'w').write('Dialogue:'), dest)[1])
+    monkeypatch.setattr(capa, 'queimar_no_frame0',
+                        lambda v_in, c_jpg, v_out: (open(v_out, 'wb').write(open(v_in, 'rb').read()), v_out)[1])
+    monkeypatch.setattr(llm, '_chamar_llm',
+                        lambda *a, **k: pytest.fail('LLM nao pode rodar na retomada'))
+
+    roteiro = {
+        'titulo': 't',
+        'metadados': {'titulo_post': 'O porteiro abriu a caixa'},
+        'cenas': [{'fala': ' '.join(['noite'] * 22),
+                   'prompt_imagem': 'a 40-year-old man'}] * 6,
+    }
+    slug = 'ep01'
+    out_dir = tmp_path / 'out'
+    pasta = out_dir / slug
+    pasta.mkdir(parents=True)
+
+    # Normaliza exatamente como o pipeline grava e assina o recibo com v1
+    roteiro_salvo = pipeline._normalizar_roteiro(copy.deepcopy(roteiro), slug)
+    roteiro_salvo['jev'] = {
+        'nota': 8.0, 'motivo': 'regra antiga', 'tentativa': 1,
+        'corte': 8.0, 'aprovado': True,
+        'vinculo': _vinculo_mapeamento_v1(monkeypatch, roteiro_salvo),
+    }
+    pipeline.gravar_roteiro(str(pasta), roteiro_salvo)
+
+    # Checkpoint concluido de TTS e imagens com insumos correspondentes
+    from dramamuse.contrato import perfil_ativo
+    ct = perfil_ativo()
+    falas, insumos = pipeline._insumos_roteiro(roteiro_salvo, None, ct=ct, voz=None, dry_run=False)
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    recuperacao.atualizar_insumos(str(pasta), falas, insumos)
+    (pasta / 'narracao.mp3').write_bytes(b'RIFF')
+    durs = [6.8] * 6
+    sentencas = [{'inicio': 0.0, 'fim': d, 'palavras': [], 'ritmo': tts.RITMO_PCT} for d in durs]
+    recuperacao.marcar_ok(str(pasta), 'tts', {
+        'audio': 'narracao.mp3', 'marcas': [], 'sentencas': sentencas, 'durs': durs,
+        'ritmo': tts.RITMO_PCT, 'meta': {'provedor_tts': 'edge', 'sinteses_tts': 1},
+    })
+    imagens = []
+    for idx in range(1, 7):
+        nome = f'cena-{idx:02d}.png'
+        caminho = pasta / nome
+        Image.new('RGB', (8, 8), (30, 30, 30)).save(caminho, 'PNG')
+        imagens.append(nome)
+    recuperacao.marcar_ok(str(pasta), 'imagens', {
+        'imagens': imagens, 'meta': {'provedor_imagem': 'minimax'},
+    })
+
+    monkeypatch.setattr(tts, 'sintetizar_cenas',
+                        lambda *a, **k: pytest.fail('TTS nao pode ser refeito na retomada'))
+    monkeypatch.setattr(minimax, 'gerar_imagem',
+                        lambda *a, **k: pytest.fail('imagem nao pode ser refeita na retomada'))
+    monkeypatch.setattr(render, 'montar',
+                        lambda imgs, audio, ass, dest, **k: (open(dest, 'wb').write(b'\x00\x00\x00\x18ftypmp42'), dest)[1])
+    return out_dir, pasta, slug, roteiro
+
+
+def test_retomada_com_checkpoint_tts_e_imagens_rejulga_v1_sem_refazer_midia(
+        monkeypatch, tmp_path, offline_sem_rede):
+    """Com checkpoint concluido de TTS e imagens, recibo v1 e rejulgado para v2
+    e o render conclui sem chamar TTS nem geracao de imagem."""
+    from dramamuse import temas
+
+    out_dir, pasta, slug, roteiro = _preparar_checkpoint_v1(monkeypatch, tmp_path)
+    chamadas = []
+
+    def jev_novo(estado, perguntas):
+        chamadas.append('jev')
+        return _resposta(9)
+
+    monkeypatch.setattr(temas, 'consultar_jev', jev_novo)
+    res = pipeline.rodar_tema(slug, str(out_dir), roteiro_avulso=roteiro)
+
+    assert chamadas == ['jev']
+    assert Path(res['mp4']).is_file()
+    salvo = json.loads((pasta / 'roteiro.json').read_text(encoding='utf-8'))
+    assert salvo['jev']['aprovado'] is True
+    assert salvo['jev']['vinculo']['mapeamento'] == temas.MAPEAMENTO_NOTA_JEV
+
+
+def test_retomada_v1_falha_transitoria_jev_preserva_recibo_e_permite_retentar(
+        monkeypatch, tmp_path, offline_sem_rede):
+    """Falha transitoria do Jev ao rejulgar v1 nao troca o recibo por registro
+    sem nota; a segunda retomada tenta o Jev de novo e conclui sem refazer midia."""
+    import copy
+    from dramamuse import temas
+
+    out_dir, pasta, slug, roteiro = _preparar_checkpoint_v1(monkeypatch, tmp_path)
+    recibo_original = json.loads((pasta / 'roteiro.json').read_text(encoding='utf-8'))['jev']
+    chamadas = []
+
+    def jev_flaky(estado, perguntas):
+        chamadas.append('jev')
+        if len(chamadas) == 1:
+            raise RuntimeError('timeout temporario no Jev')
+        return _resposta(9)
+
+    monkeypatch.setattr(temas, 'consultar_jev', jev_flaky)
+
+    # 1a retomada: erro transitorio preserva o recibo v1 intacto
+    with pytest.raises(RuntimeError, match='timeout temporario no Jev'):
+        pipeline.rodar_tema(slug, str(out_dir), roteiro_avulso=copy.deepcopy(roteiro))
+    apos_erro = json.loads((pasta / 'roteiro.json').read_text(encoding='utf-8'))['jev']
+    assert apos_erro == recibo_original
+
+    # 2a retomada: Jev volta a responder, atualiza para v2 e conclui sem refazer TTS/imagem
+    res = pipeline.rodar_tema(slug, str(out_dir), roteiro_avulso=copy.deepcopy(roteiro))
+    assert chamadas == ['jev', 'jev']
+    assert Path(res['mp4']).is_file()
+    final = json.loads((pasta / 'roteiro.json').read_text(encoding='utf-8'))['jev']
+    assert final['aprovado'] is True
+    assert final['vinculo']['mapeamento'] == temas.MAPEAMENTO_NOTA_JEV
 
 
 @pytest.mark.parametrize('contexto', ['modelo', 'base', 'perfil', 'perguntas', 'corte-regra'])

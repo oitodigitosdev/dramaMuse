@@ -316,12 +316,15 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     sem_julgamento = (jev is None or isinstance(jev, dict)
                       and nota is None and "vinculo" not in jev)
     continuidade = _continuidade_da_pasta(pasta)
+    obsoleto = False
     if not sem_julgamento:
         valido = temas.recibo_jev_valido(
             jev, roteiro, dry_run, continuidade=continuidade)
         if valido:
             return
-        if not temas.recibo_jev_obsoleto(jev):
+        obsoleto = temas.recibo_jev_obsoleto(
+            jev, roteiro, dry_run, continuidade=continuidade)
+        if not obsoleto:
             raise RuntimeError(RECIBO_INVALIDO)
         # Mapeamento antigo: o veredito nao vale, mas roteiro e midia paga sao
         # os mesmos. Cai no julgamento novo abaixo; somente_cache sai sem gastar
@@ -340,7 +343,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
         nota_j, motivo = temas.julgar_roteiro(
             roteiro, dry_run=dry_run, continuidade=continuidade)
     except RuntimeError as e:
-        _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
+        if not obsoleto:
+            _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
     if not temas._nota_jev_valida(nota_j):
         raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
@@ -370,7 +374,8 @@ def _exigir_recibo_vigente(pasta: str, roteiro: dict, dry_run: bool) -> None:
     if temas.recibo_jev_valido(roteiro.get("jev"), roteiro, dry_run,
                                continuidade=continuidade):
         return
-    if not temas.recibo_jev_obsoleto(roteiro.get("jev")):
+    if not temas.recibo_jev_obsoleto(roteiro.get("jev"), roteiro, dry_run,
+                                     continuidade=continuidade):
         raise RuntimeError(RECIBO_INVALIDO)
     _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
 

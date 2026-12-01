@@ -106,6 +106,7 @@ CORTE_QUALIDADE_ROTEIRO = 8.0
 # (projecao, arredondamento, escala) muda o veredito perto do corte, entao
 # exige bump: o recibo antigo deixa de ser vigente e o roteiro e rejulgado,
 # sem refazer a midia paga. v2 = sem duplo arredondamento (7.151/9 -> 7.9).
+MAPEAMENTO_NOTA_JEV_ANTERIOR = "mapear_nota_0_a_10-v1"
 MAPEAMENTO_NOTA_JEV = "mapear_nota_0_a_10-v2"
 
 
@@ -318,13 +319,10 @@ def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[C
     return ct, design, estado
 
 
-def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
-                continuidade: str = "", contrato=None) -> dict:
-    """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
-
-    O roteiro entra cru, menos `jev`. Regras, design e continuidade entram no
-    estado e no hash. Nao e um veredito deterministico do modelo.
-    """
+def _vinculo_jev_para(roteiro: dict, dry_run: bool = False, *,
+                      continuidade: str = "", contrato=None,
+                      mapeamento: str = MAPEAMENTO_NOTA_JEV,
+                      incluir_mapeamento: bool = True) -> dict:
     ct, design, estado = _pacote_jev(roteiro, continuidade, contrato)
     regras = {
         "versao": "dramamuse.jev.rules.v3",
@@ -332,23 +330,36 @@ def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
         "perguntas": _perguntas_qualidade_roteiro(),
         "corte": CORTE_QUALIDADE_ROTEIRO,
         "arredondamento": "nota_julgada-1-decimal-v1",
-        "mapeamento": MAPEAMENTO_NOTA_JEV,
+        "mapeamento": mapeamento,
         "design": design,
         "perfil": ct.nome,
     }
     base = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/")
-    return {
+    vinculo = {
         "schema": "dramamuse.jev.v1",
         "roteiro_sha256": _sha256_json({k: v for k, v in roteiro.items() if k != "jev"}),
         "estado_sha256": _sha256_json(estado),
         "regras_sha256": _sha256_json(regras),
-        # Repetido fora do hash para o recibo antigo se identificar sem recalcular
-        # as regras: e o que separa "mapeamento antigo" (rejulgar) de "invalido".
-        "mapeamento": MAPEAMENTO_NOTA_JEV,
         "modelo": os.getenv("TYPESAFE_MODELO", MODELO_JEV_PADRAO),
         "provedor_sha256": hashlib.sha256(base.encode("utf-8")).hexdigest(),
         "origem": "dry-run" if dry_run else "jev",
     }
+    if incluir_mapeamento:
+        # Repetido fora do hash para o recibo vigente declarar o mapeamento.
+        vinculo["mapeamento"] = mapeamento
+    return vinculo
+
+
+def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
+                continuidade: str = "", contrato=None) -> dict:
+    """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
+
+    O roteiro entra cru, menos `jev`. Regras, design e continuidade entram no
+    estado e no hash. Nao e um veredito deterministico do modelo.
+    """
+    return _vinculo_jev_para(
+        roteiro, dry_run, continuidade=continuidade, contrato=contrato,
+        mapeamento=MAPEAMENTO_NOTA_JEV, incluir_mapeamento=True)
 
 
 def _nota_jev_valida(nota: object) -> bool:
@@ -356,12 +367,25 @@ def _nota_jev_valida(nota: object) -> bool:
             and math.isfinite(nota))
 
 
+def _recibo_jev_forma_aprovada(jev: object) -> bool:
+    if not isinstance(jev, dict) or jev.get("aprovado") is not True:
+        return False
+    nota, corte = jev.get("nota"), jev.get("corte")
+    return (_nota_jev_valida(nota) and passa_corte(nota)
+            and type(corte) in (int, float) and corte == CORTE_QUALIDADE_ROTEIRO
+            and math.isfinite(corte))
+
+
 def _vinculo_confere(vinculo: object, roteiro: dict, dry_run: bool,
-                     continuidade: str, contrato) -> bool:
+                     continuidade: str, contrato, *,
+                     mapeamento: str = MAPEAMENTO_NOTA_JEV,
+                     incluir_mapeamento: bool = True) -> bool:
     if not isinstance(vinculo, dict):
         return False
     try:
-        esperado = vinculo_jev(roteiro, dry_run, continuidade=continuidade, contrato=contrato)
+        esperado = _vinculo_jev_para(
+            roteiro, dry_run, continuidade=continuidade, contrato=contrato,
+            mapeamento=mapeamento, incluir_mapeamento=incluir_mapeamento)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         return False
     return (vinculo.keys() == esperado.keys()
@@ -377,30 +401,25 @@ def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
     O vinculo carrega o mapeamento da nota: recibo de mapeamento anterior nao
     confere e exige novo julgamento (`recibo_jev_obsoleto`).
     """
-    if not isinstance(jev, dict) or jev.get("aprovado") is not True:
-        return False
-    nota, corte = jev.get("nota"), jev.get("corte")
-    if (not _nota_jev_valida(nota) or not passa_corte(nota)
-            or type(corte) not in (int, float) or corte != CORTE_QUALIDADE_ROTEIRO
-            or not math.isfinite(corte)):
+    if not _recibo_jev_forma_aprovada(jev):
         return False
     return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
 
 
-def recibo_jev_obsoleto(jev: object) -> bool:
-    """True para recibo assinado por outro mapeamento da nota (ex.: v1).
+def recibo_jev_obsoleto(jev: object, roteiro: dict, dry_run: bool = False, *,
+                        continuidade: str = "", contrato=None) -> bool:
+    """True so para recibo aprovado que o mapeamento anterior (v1) aceitaria.
 
-    Veredito assim nao vale: o mesmo roteiro rejulgado pela regra nova pode cair
-    abaixo do corte (7.151/9 virava 8.0 e agora da 7.9), entao exige novo Jev.
-    So a nota e o vinculo sao descartados; a midia paga do episodio continua.
-    Recibo ausente ou malformado nao e "obsoleto": e invalido e recusa.
+    Valida a forma aprovada e o vinculo exato do mapeamento v1 para este
+    roteiro, regras, design e contexto. Vinculo vazio, mapeamento desconhecido
+    ou hash divergente sao invalidos (nao obsoletos) e continuam recusando sem
+    chamar o Jev.
     """
-    if not isinstance(jev, dict):
+    if not _recibo_jev_forma_aprovada(jev):
         return False
-    vinculo = jev.get("vinculo")
-    if not isinstance(vinculo, dict):
-        return False
-    return vinculo.get("mapeamento") != MAPEAMENTO_NOTA_JEV
+    return _vinculo_confere(
+        jev.get("vinculo"), roteiro, dry_run, continuidade, contrato,
+        mapeamento=MAPEAMENTO_NOTA_JEV_ANTERIOR, incluir_mapeamento=False)
 
 
 def _como_float(valor):
