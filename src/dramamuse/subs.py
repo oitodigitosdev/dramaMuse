@@ -97,16 +97,20 @@ def _custo_bloco(pals: list[dict], i: int, j: int) -> float:
 
 
 def _penalidade_tamanho(tamanho: int) -> float:
-    """Custo fixo de um bloco; 1 palavra isola a linha e 5 quebra em 4+1."""
-    return {1: 40.0, 5: 20.0}.get(tamanho, 1.0)
+    """Custo fixo de um bloco; penaliza apenas blocos que deixam linha orfa de 1 palavra."""
+    if tamanho == 1:
+        return 40.0
+    if tamanho > PALAVRAS_POR_LINHA and tamanho // LINHAS_POR_EVENTO == 1:
+        return 20.0
+    return 1.0
 
 
 def _fatiar(pals: list[dict]) -> list[list[dict]]:
-    """Parte as palavras em blocos de ate 8 sem linha orfa de 1 palavra.
+    """Parte as palavras em blocos de ate PALAVRAS_POR_FRASE sem linha orfa de 1 palavra.
 
-    Programacao dinamica sobre blocos de 1..8 palavras: cada bloco paga
-    _penalidade_tamanho e o corte que deixa pontuacao forte ou pausa longa
-    entre dois eventos saiu de _custo_bloco, entao emendar as ideias custa
+    Programacao dinamica sobre blocos de 1..PALAVRAS_POR_FRASE palavras: cada bloco
+    paga _penalidade_tamanho e o corte que deixa pontuacao forte ou pausa longa
+    entre dois eventos sai de _custo_bloco, entao emendar as ideias custa
     mais que separa-las.
     """
     n = len(pals)
@@ -141,7 +145,7 @@ def _fatiar(pals: list[dict]) -> list[list[dict]]:
 
 def eventos_de_frases(sentencas: list[dict]) -> list[dict]:
     """Um evento por respiro (frase); frases longas fatiadas em blocos de
-    ate 8 palavras, sem cortar palavra e sem linha orfa."""
+    ate PALAVRAS_POR_FRASE palavras, sem cortar palavra e sem linha orfa."""
     frases = []
     for s in sentencas:
         for bloco in _fatiar(s["palavras"]):
@@ -163,10 +167,14 @@ def _valor_filtro_ffmpeg(caminho: str) -> str:
     """Escapa um caminho para virar valor de opcao de filtro do ffmpeg.
 
     O valor vai entre aspas simples para o parser do grafo entregar espaco,
-    virgula e colchete intactos a opcao; o ':' e a barra invertida precisam de
-    uma barra de escape no nivel da opcao.
+    virgula, ponto-e-virgula e colchete intactos a opcao; ':', barra invertida
+    e aspa simples recebem escape para os dois niveis do parser do ffmpeg.
     """
-    escapado = caminho.replace("\\", "\\\\").replace(":", "\\:")
+    escapado = (
+        caminho.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", r"'\\\''")
+    )
     return f"'{escapado}'"
 
 

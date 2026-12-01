@@ -16,7 +16,7 @@ def test_real_long_caption_has_measured_lines_and_keeps_marks(tmp_path):
     assert all(actual is original for actual, original in zip(
         [p for event in events for p in event["palavras"]], words))
     assert [[p["word"] for p in line] for event in events for line in event["linhas"]] == [
-        ["Whoever", "keeps"], ["the", "recording"], ["keeps", "her", "promise."]]
+        ["Whoever", "keeps", "the"], ["recording", "keeps"], ["her", "promise."]]
     subs.escrever_srt(events, str(tmp_path / "subtitle.srt"))
     subs.escrever_ass(events, str(tmp_path / "subtitle.ass"))
     text = (tmp_path / "subtitle.ass").read_text()
@@ -60,11 +60,12 @@ def test_short_and_long_events_share_srt_ass_lines(tmp_path, text, expected):
 
 def test_split_rejects_unrepresentable_ass_interval():
     words = [{"word": word, "start_ms": 0, "end_ms": 1}
-             for word in "Whoever keeps the recording keeps her promise.".split()]
-    # 7 palavras nao cabem em 2 linhas de 3: o evento vira 3+3 e o corte
-    # precisa de um intervalo representavel em centesimos.
+             for word in "extraordinary recording whispered extraordinary recording whispered".split()]
+    assert len(words) <= subs.PALAVRAS_POR_FRASE
+    # 6 palavras entram num unico bloco do _fatiar, mas estouram 2 linhas por
+    # largura e o corte no _planejar exige intervalo representavel em centesimos.
     with pytest.raises(ValueError, match="intervalo representavel"):
-        subs._planejar([{"inicio": 0.0, "fim": 0.001, "palavras": words}])
+        subs.agrupar_frases(words)
 
 
 def test_long_phrase_keeps_all_words_with_nonoverlapping_ass_times(tmp_path):
@@ -187,9 +188,12 @@ def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_p
     from dramamuse import alinhamento
     from dramamuse.verificar import _checar_ass
 
+    token = "a" * 18 + ","
+    assert _largura_real(token[:-1]) <= subs.LARGURA_TEXTO < _largura_real(token)
+    assert subs._partes_caracteres(token, subs._fonte())[-1] == ","
     palavras = [
         {"word": "a", "start_ms": 0, "end_ms": 150},
-        {"word": "incomprehensibleness,", "start_ms": 155, "end_ms": 405},
+        {"word": token, "start_ms": 155, "end_ms": 405},
     ]
     sentencas = [{"palavras": palavras}]
 
@@ -200,7 +204,7 @@ def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_p
     assert tokens[0]["word"] == "a"
     pedacos = tokens[1:]
     assert len(pedacos) == 2
-    assert "".join(p["word"] for p in pedacos) == "incomprehensibleness,"
+    assert "".join(p["word"] for p in pedacos) == token
     assert all(p["word"] != "," for p in pedacos)
     assert pedacos[0]["start_ms"] == 155
     assert pedacos[0]["end_ms"] == pedacos[1]["start_ms"]
@@ -217,9 +221,11 @@ def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_p
 def test_palavra_longa_curta_mantem_intervalos_ass_representaveis(tmp_path):
     from dramamuse.verificar import _checar_ass
 
+    token = "thirty-two-year-old-nurse"
+    assert _largura_real(token) > subs.LARGURA_TEXTO
     palavras = [
         {"word": "a" * 18, "start_ms": 0, "end_ms": 500},
-        {"word": "thirty-two-year-old", "start_ms": 1005, "end_ms": 1045},
+        {"word": token, "start_ms": 1005, "end_ms": 1045},
     ]
     sentencas = [{"palavras": palavras}]
 
@@ -228,7 +234,8 @@ def test_palavra_longa_curta_mantem_intervalos_ass_representaveis(tmp_path):
 
     tokens = [p for evento in eventos for p in evento["palavras"]]
     pedacos = tokens[1:]
-    assert "".join(p["word"] for p in pedacos) == "thirty-two-year-old"
+    assert len(pedacos) >= 2
+    assert "".join(p["word"] for p in pedacos) == token
     assert pedacos[0]["start_ms"] == 1005
     assert pedacos[-1]["end_ms"] == 1045
     for anterior, proximo in itertools.pairwise(pedacos):
