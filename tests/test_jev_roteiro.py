@@ -798,6 +798,19 @@ def _vinculo_independente(dados, dry_run=False):
     return temas.vinculo_jev(dados, dry_run)
 
 
+def _vinculo_mapeamento_v1(monkeypatch, dados):
+    """Vinculo como a release anterior gravava: mapeamento v1 e sem a chave no topo."""
+    from dramamuse import temas
+    atual = temas.MAPEAMENTO_NOTA_JEV
+    monkeypatch.setattr(temas, 'MAPEAMENTO_NOTA_JEV', 'mapear_nota_0_a_10-v1')
+    try:
+        vinculo = temas.vinculo_jev(dados, False)
+    finally:
+        monkeypatch.setattr(temas, 'MAPEAMENTO_NOTA_JEV', atual)
+    vinculo.pop('mapeamento')
+    return vinculo
+
+
 def _cache_recibo(tmp_path, dados):
     pasta = tmp_path / 'tema'
     pasta.mkdir()
@@ -955,6 +968,124 @@ def test_recibo_vinculado_ao_raw_inteiro_autoriza_reuso(monkeypatch, tmp_path, o
     calls = _upstreams_recibo(monkeypatch)
     _esperar_recibo('tema', lambda: _entrada_recibo('tema', tmp_path, fila), _TTS_RECIBO)
     assert calls == ['tts'] * recuperacao.TETO['tts']
+
+
+def test_recibo_v1_limitrofe_nao_e_vigente_e_exige_novo_jev(monkeypatch, tmp_path):
+    """Transicao do mapeamento: 7.151/9 gravava 8.0 na regra antiga e da 7.9 agora.
+
+    O recibo v1 nao pode ser vigente (o verificar reprova), nem autorizar a
+    retomada: o roteiro e rejulgado e a midia paga fica como esta."""
+    from dramamuse import temas, verificar
+    from dramamuse.contrato import EN_FOLCLORE
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    monkeypatch.delenv('DRAMAMUSE_EN_DRY', raising=False)
+    assert temas.MAPEAMENTO_NOTA_JEV == 'mapear_nota_0_a_10-v2'
+    # regra antiga: round(2) antes da casa do log exibia 8.0 e aprovava
+    assert nota_julgada(round(7.151 / 9 * 10, 2)) == 8.0
+    roteiro = {'cenas': [{'fala': 'A shadow moved behind the door.'}]}
+    roteiro['jev'] = {'nota': 8.0, 'motivo': 'very good', 'tentativa': 1,
+                      'corte': 8.0, 'aprovado': True,
+                      'vinculo': _vinculo_mapeamento_v1(monkeypatch, roteiro)}
+    # o recibo e exatamente o que o mapeamento v1 assinava: a regra antiga aceitava
+    atual = temas.MAPEAMENTO_NOTA_JEV
+    monkeypatch.setattr(temas, 'MAPEAMENTO_NOTA_JEV', 'mapear_nota_0_a_10-v1')
+    try:
+        assinado_v1 = temas.vinculo_jev(roteiro, False)
+    finally:
+        monkeypatch.setattr(temas, 'MAPEAMENTO_NOTA_JEV', atual)
+    assinado_v1.pop('mapeamento')
+    assert roteiro['jev']['vinculo'] == assinado_v1
+    monkeypatch.setattr(temas, 'consultar_jev', lambda *a: {
+        'qualidade': {'type': 'score', 'score': 7.151},
+        'gancho': {'type': 'score', 'score': 9},
+    })
+    # o mesmo insumo bruto, julgado pela regra nova, fica abaixo do corte
+    nota_nova, _ = temas.julgar_roteiro(roteiro)
+    assert nota_julgada(nota_nova) == 7.9
+    assert not passa_corte(nota_nova)
+    # recibo v1 deixa de ser vigente: verificar nao aprova e diz por que
+    assert temas.recibo_jev_valido(roteiro['jev'], roteiro) is False
+    assert temas.recibo_jev_obsoleto(roteiro['jev']) is True
+    checagem = verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_FOLCLORE)
+    assert checagem is not None and not checagem.ok
+    assert 'mapeamento antigo' in checagem.valor
+    # retomada: julga de novo em vez de aceitar o 8.0 antigo
+    pasta = tmp_path / 'avulso-2026-11-30-noite'
+    pasta.mkdir()
+    pipeline.gravar_roteiro(str(pasta), roteiro)
+    (pasta / 'fala-01.wav').write_bytes(b'voz ja paga')
+    (pasta / 'imagem-01.png').write_bytes(b'imagem ja paga')
+    with pytest.raises(RuntimeError, match=r'reprovado pelo Jev: 7\.9/10'):
+        pipeline._exigir_jev_para_reaproveitar(str(pasta), roteiro)
+    novo = json.loads((pasta / 'roteiro.json').read_text(encoding='utf-8'))['jev']
+    assert novo['nota'] == 7.9 and novo['aprovado'] is False
+    assert novo['vinculo']['mapeamento'] == temas.MAPEAMENTO_NOTA_JEV
+    # so o veredito foi refeito: a midia ja paga continua no lugar
+    assert (pasta / 'fala-01.wav').read_bytes() == b'voz ja paga'
+    assert (pasta / 'imagem-01.png').read_bytes() == b'imagem ja paga'
+
+
+def test_recibo_v2_valido_continua_vigente_sem_rejulgar(monkeypatch, tmp_path):
+    """O recibo da regra nova segue aceito: verificar aprova e a retomada nao chama o Jev."""
+    from dramamuse import temas, verificar
+    from dramamuse.contrato import EN_FOLCLORE
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    roteiro = {'cenas': [{'fala': 'A shadow moved behind the door.'}]}
+    roteiro['jev'] = {'nota': 8.0, 'motivo': 'very good', 'tentativa': 1,
+                      'corte': 8.0, 'aprovado': True,
+                      'vinculo': temas.vinculo_jev(roteiro, False)}
+    assert roteiro['jev']['vinculo']['mapeamento'] == 'mapear_nota_0_a_10-v2'
+    assert temas.recibo_jev_valido(roteiro['jev'], roteiro, False) is True
+    assert temas.recibo_jev_obsoleto(roteiro['jev']) is False
+    checagem = verificar._checar_recibo_jev(str(tmp_path), roteiro, EN_FOLCLORE)
+    assert checagem is not None and checagem.ok
+    assert checagem.valor == 'recibo vigente'
+    monkeypatch.setattr(temas, 'consultar_jev',
+                        lambda *a: pytest.fail('recibo v2 nao e rejulgado'))
+    pipeline._exigir_jev_para_reaproveitar(str(tmp_path), roteiro)
+
+
+def test_retomada_com_recibo_v1_rejulga_antes_do_tts_sem_refazer_midia(
+        monkeypatch, tmp_path, offline_sem_rede):
+    """Episodio ja pago com recibo v1: o veredito e refeito e o fluxo continua
+    ate o TTS, sem chamar LLM nem imagem (a midia paga nao e refeita)."""
+    from dramamuse import llm, minimax, musica, publicar, render, temas, tts
+
+    monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')
+    dados = _roteiro_recibo()
+    dados['jev'] = {'nota': 8.0, 'motivo': 'regra antiga', 'tentativa': 1,
+                    'corte': 8.0, 'aprovado': True,
+                    'vinculo': _vinculo_mapeamento_v1(monkeypatch, dados)}
+    fila = _cache_recibo(tmp_path, dados)
+    chamadas = []
+
+    def jev_novo(estado, perguntas):
+        chamadas.append('jev')
+        return _resposta(9)
+
+    def proibido(*args, **kwargs):
+        raise AssertionError('upstream proibido na retomada')
+    for modulo, nome in [(llm, '_chamar_llm'), (minimax, 'gerar_imagem'),
+                         (render, 'montar'), (render, 'montar_tomadas'),
+                         (musica, 'garantir'), (publicar, 'subir_video'),
+                         (publicar, 'criar_post'), (publicar, 'publicar_episodio')]:
+        monkeypatch.setattr(modulo, nome, proibido)
+    monkeypatch.setattr(temas, 'consultar_jev', jev_novo)
+    monkeypatch.setattr(tts, 'sintetizar_cenas',
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError(_TTS_RECIBO)))
+    from dramamuse import artifacts
+    with artifacts.slot(tmp_path / 'tema'):
+        pass
+    _esperar_recibo('tema', lambda: _entrada_recibo('tema', tmp_path, fila), _TTS_RECIBO)
+    # um julgamento novo, e nenhum upstream de midia: o episodio ja pago segue
+    assert chamadas == ['jev']
+    assert (tmp_path / 'tema' / 'fala-01.mp3').read_bytes() == b'preexistente sintetico'
+    assert (tmp_path / 'tema' / 'cena-01.png').read_bytes() == b'imagem sintetica preexistente'
 
 
 @pytest.mark.parametrize('contexto', ['modelo', 'base', 'perfil', 'perguntas', 'corte-regra'])
