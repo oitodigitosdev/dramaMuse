@@ -138,8 +138,14 @@ def test_planejar_tomadas_modelado_corta_nas_ancoras(tmp_path):
         por_cena.setdefault(tomada["cena"], []).append(tomada)
     for indice, shots in por_cena.items():
         esperado = [f"imagem-{3 * (indice - 1) + n:02d}.png" for n in (1, 2, 3)]
-        assert [s["imagem"] for s in shots] == esperado
-        assert [round(s["duracao_s"] * render.FPS) for s in shots] == [90, 120, 90]
+        if indice == 1:
+            # 90 quadros (3,0 s) na abertura = encaixe exato do 1o corte do gancho (60 + 30);
+            # a troca para imagem-02 continua na ancora 0,3 (90 quadros).
+            assert [s["imagem"] for s in shots] == [esperado[0], *esperado]
+            assert [round(s["duracao_s"] * render.FPS) for s in shots] == [60, 30, 120, 90]
+        else:
+            assert [s["imagem"] for s in shots] == esperado
+            assert [round(s["duracao_s"] * render.FPS) for s in shots] == [90, 120, 90]
         assert min(round(s["duracao_s"] * render.FPS) for s in shots) >= 30
     assert abs(sum(t["duracao_s"] for t in tomadas) - 30.0) < 0.02
     assert sum(round(t["duracao_s"] * render.FPS) for t in tomadas) == 900

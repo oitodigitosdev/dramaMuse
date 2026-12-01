@@ -704,3 +704,59 @@ def test_tomadas_acompanham_voz_flexivel(tmp_path, segundos):
                   {"tomadas", "tomada_media", "tomada_duracao", "imagem_movimento"}}
     assert all(c.ok for c in relevantes.values()), relevantes
     assert abs(sum(t["duracao_s"] for t in tomadas) - segundos) < 0.05
+
+
+def test_limites_tomadas_comporta_pior_caso_4s_com_ancoras(tmp_path):
+    """8 cenas de 8,125 s com ancora 0,5 exigem 4 tomadas por cena (32 no total)."""
+    from dramamuse.contrato import EN_FOLCLORE
+
+    duracoes = [8.125] * 8
+    imagens = _imagens(tmp_path, len(duracoes))
+    minimo, maximo = EN_FOLCLORE.limites_tomadas(sum(duracoes))
+    tomadas = render.planejar_tomadas(
+        duracoes, imagens, ancoras=[[0.0, 0.5]] * 8, tomadas_teto=maximo)
+    assert minimo <= len(tomadas) <= maximo
+    assert all(render.TOMADA_MIN_FRAMES / render.FPS
+               <= t["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
+               for t in tomadas)
+
+
+@pytest.mark.parametrize("duracoes,teto", [
+    ([7.8] * 6, 12),
+    ([19.5] * 8, 44),
+])
+def test_gancho_respeita_folga_ate_tomadas_teto(tmp_path, duracoes, teto):
+    """Sem folga restante ate `tomadas_teto`, o gancho nao estoura o teto."""
+    imagens = _imagens(tmp_path, len(duracoes))
+    tomadas = render.planejar_tomadas(duracoes, imagens, tomadas_teto=teto)
+    assert len(tomadas) <= teto
+    assert all(render.TOMADA_MIN_FRAMES / render.FPS
+               <= t["duracao_s"] <= render.TOMADA_MAX_FRAMES / render.FPS
+               for t in tomadas)
+
+
+def test_com_gancho_limita_acrescimo_a_folga_parcial():
+    """Com folga=1 onde 2 cortes somariam +2, `_com_gancho` fica no 1o corte."""
+    # 240 quadros = 2 tomadas de 120; sem limite de folga, o gancho faria 4 (+2):
+    # [60, 54, 63, 63]. Com folga=1, cai para 1 corte = 3 (+1): [60, 90, 90].
+    partes = [(0, 120), (0, 120), (1, 100)]
+    com_folga_livre = render._com_gancho(partes, render.TOMADA_MIN_FRAMES)
+    assert [q for _, q in com_folga_livre[:4]] == [60, 54, 63, 63]
+    com_folga_1 = render._com_gancho(partes, render.TOMADA_MIN_FRAMES, folga=1)
+    assert len(com_folga_1) == len(partes) + 1
+    assert [q for _, q in com_folga_1[:3]] == [60, 90, 90]
+    com_folga_0 = render._com_gancho(partes, render.TOMADA_MIN_FRAMES, folga=0)
+    assert com_folga_0 == partes
+
+
+@pytest.mark.parametrize("quadro,piso,esperado", [
+    # EN (piso=54): encaixe exato para 1 corte (60 + 54 = 114) e 2 cortes (114 + 54 = 168)
+    (114, render.TOMADA_MIN_FRAMES, [60, 54]),
+    (168, render.TOMADA_MIN_FRAMES, [60, 54, 54]),
+    # Modelado (piso=30): encaixe exato para 1 corte (60 + 30 = 90) e 2 cortes (105 + 30 = 135)
+    (90, render.MIN_TOMADA_MODELADO_FRAMES, [60, 30]),
+    (135, render.MIN_TOMADA_MODELADO_FRAMES, [60, 45, 30]),
+])
+def test_fatias_do_gancho_aceita_encaixe_exato(quadro, piso, esperado):
+    """`c == quadro - piso` deixa exatamente `piso` no resto e cabe no gancho."""
+    assert render._fatias_do_gancho(quadro, piso, render.TOMADA_MAX_FRAMES) == esperado

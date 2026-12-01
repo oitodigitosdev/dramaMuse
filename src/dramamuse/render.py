@@ -14,7 +14,14 @@ import time
 import types
 import unicodedata
 
-from .contrato import CONTRATO, perfil_ativo
+from .contrato import (
+    CONTRATO,
+    GANCHO_FIM_FRAMES,
+    GANCHO_PRIMEIRO_CORTE_FRAMES,
+    TOMADA_ALVO_FRAMES,
+    TOMADA_MAX_FRAMES,
+    perfil_ativo,
+)
 
 W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
 # BT.709 explicito: sem a etiqueta o YouTube/TikTok adivinham o espaco de cor e o
@@ -380,19 +387,9 @@ MOVIMENTO_ESTATICO = "estatico"
 PUNCH_ZOOM = (1.45, 1.52)
 MIN_TOMADA_FRAMES = 54   # 1,8 s (nome do OIT-74; TOMADA_MIN_FRAMES fica como alias)
 TOMADA_MIN_FRAMES = MIN_TOMADA_FRAMES
-# Ritmo de short: nenhum plano segura a tela por 6 s. 120 quadros (4,0 s) e o
-# teto por tomada; 105 (3,5 s) e o alvo de quem divide a cena. O `--verificar`
-# continua aceitando ate 6 s (contrato.tomada_s) em episodio antigo.
-TOMADA_MAX_FRAMES = 120
-TOMADA_ALVO_FRAMES = 105
-# Gancho (do fim da capa, `capa.CAPA_INICIO_S` = 15 quadros): a imagem que abre o
-# video troca de enquadramento a cada ~1,5-1,8 s. O 1o corte cai em 2,0 s (capa
-# + 1,5 s) e o 2o no alvo de 3,5 s, empurrado para 3,8 s pelo piso de 1,8 s do
-# EN. Sao punch-in da mesma imagem: a troca de imagem continua na ancora.
-GANCHO_PRIMEIRO_CORTE_FRAMES = 60
-# Alvo do segundo corte: 3,5 s (modelado, piso de 1,0 s). No EN o piso de 1,8 s
-# empurra o mesmo corte para 3,8 s: o plano entre os dois cortes tem de caber.
-GANCHO_FIM_FRAMES = 105
+# `TOMADA_MAX_FRAMES` (120 = 4,0 s), `TOMADA_ALVO_FRAMES` (105 = 3,5 s),
+# `GANCHO_PRIMEIRO_CORTE_FRAMES` (60 = 2,0 s) e `GANCHO_FIM_FRAMES` (105 = 3,5 s)
+# vem de `contrato.py`, para o planejador e `limites_tomadas` usarem a mesma fonte.
 # A mesma imagem aceita 1 movimento comum + os punches de continuacao; passar
 # disso obrigaria a repetir punch (o zoom voltaria) no meio da mesma imagem.
 GANCHO_PLANOS_POR_IMAGEM = 1 + len(MOVIMENTOS_CONTINUACAO)
@@ -646,7 +643,7 @@ def _ancoras_de_corte(ancoras: list[float] | None) -> list[float] | None:
 
 
 def _faixa_de_tomadas(quadros: int) -> tuple[int, int] | None:
-    """Minimo e maximo de tomadas de 1,8-6 s que somam `quadros`, ou None."""
+    """Minimo e maximo de tomadas de 1,8 s ao teto (`TOMADA_MAX_FRAMES`) que somam `quadros`, ou None."""
     if quadros <= 0:
         return None
     kmin = math.ceil(quadros / TOMADA_MAX_FRAMES)
@@ -747,39 +744,43 @@ def _escolher_movimento(catalogo: tuple[str, ...], rot: int, nome: str,
     return next(m for m in catalogo if m != ultimo), rot + 1
 
 
-def _fatias_do_gancho(quadro: int, piso: int, teto: int) -> list[int] | None:
+def _fatias_do_gancho(quadro: int, piso: int, teto: int,
+                      max_planos: int = GANCHO_PLANOS_POR_IMAGEM) -> list[int] | None:
     """Fatias do plano que abre o video: cortes do gancho e o resto pelo teto.
 
     Devolve `None` quando o gancho nao cabe (plano curto demais, ou a imagem ja
-    precisa de mais planos do que os punches de continuacao permitem) e quem
-    chama mantem o plano de sempre. As fatias somam `quadro`, ficam entre `piso`
-    e `teto` e cada corte depois da primeira e punch-in da mesma imagem.
+    precisa de mais planos do que os punches de continuacao ou a folga permitem)
+    e quem chama mantem o plano de sempre. As fatias somam `quadro`, ficam entre
+    `piso` e `teto` e cada corte depois da primeira e punch-in da mesma imagem.
     """
+    limite_planos = min(GANCHO_PLANOS_POR_IMAGEM, max_planos)
     cortes = [c for c in (GANCHO_PRIMEIRO_CORTE_FRAMES,
                           max(GANCHO_FIM_FRAMES,
                               GANCHO_PRIMEIRO_CORTE_FRAMES + piso))
-              if c < quadro - piso]
+              if c <= quadro - piso]
     for quantos in range(len(cortes), 0, -1):
         posicoes = cortes[:quantos]
         cabecas = [b - a for a, b in zip([0, *posicoes[:-1]], posicoes)]
-        if min(cabecas) < piso:
+        if min(cabecas) < piso or max(cabecas) > teto:
             continue
         resto = quadro - posicoes[-1]
         quantas = math.ceil(resto / teto)
-        if resto < quantas * piso or quantos + quantas > GANCHO_PLANOS_POR_IMAGEM:
+        if resto < quantas * piso or quantos + quantas > limite_planos:
             continue
         return cabecas + _distribuir(resto, quantas)
     return None
 
 
 def _com_gancho(partes: list[tuple[int, int]],
-                piso: int) -> list[tuple[int, int]]:
+                piso: int, *,
+                folga: int | None = None) -> list[tuple[int, int]]:
     """Recorta o comeco do video em planos de gancho, sempre na mesma imagem.
 
     So a imagem que abre a cena 1 ganha cortes (punch-in) antes de a ancora
     trocar de imagem: o plano seguinte continua sendo ela, nunca outra cena.
+    Quando `folga` e informada, limita o acrescimo de tomadas a essa folga.
     """
-    if not partes:
+    if not partes or (folga is not None and folga <= 0):
         return partes
     imagem = partes[0][0]
     consumidas = total = 0
@@ -788,7 +789,10 @@ def _com_gancho(partes: list[tuple[int, int]],
             break
         total += quadro
         consumidas = indice + 1
-    fatias = _fatias_do_gancho(total, piso, TOMADA_MAX_FRAMES)
+    max_planos = (GANCHO_PLANOS_POR_IMAGEM if folga is None
+                  else min(GANCHO_PLANOS_POR_IMAGEM, consumidas + folga))
+    fatias = _fatias_do_gancho(total, piso, TOMADA_MAX_FRAMES,
+                               max_planos=max_planos)
     if fatias is None:
         return partes
     return [(imagem, fatia) for fatia in fatias] + list(partes[consumidas:])
@@ -885,10 +889,6 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 p = _partes_da_cena(fi, n[i], da_cena, marcas, float(duracoes[i]))
         except ValueError as erro:
             raise ValueError(f"cena {i + 1}: {erro}") from erro
-        cartela_na_abertura = (i == 0 and bool(plano_cartelas)
-                               and bool(plano_cartelas[0][0]))
-        if i == 0 and not cartela_na_abertura:
-            p = _com_gancho(p, piso)
         quadros = [fatia for _imagem, fatia in p]
         if quadros and (min(quadros) < piso or max(quadros) > TOMADA_MAX_FRAMES):
             if modelado:
@@ -899,6 +899,16 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 f"cena {i + 1}: {duracoes[i]:.2f}s nao divide em {n[i]} tomada(s) de "
                 f"{TOMADA_MIN_FRAMES / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
         partes.append(p)
+
+    if partes and partes[0]:
+        imagem_abertura = partes[0][0][0]
+        cartela_na_abertura = (bool(plano_cartelas)
+                               and imagem_abertura < len(plano_cartelas[0])
+                               and bool(plano_cartelas[0][imagem_abertura]))
+        folga = tomadas_teto - sum(len(p) for p in partes)
+        if not cartela_na_abertura and folga > 0:
+            piso_abertura = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
+            partes[0] = _com_gancho(partes[0], piso_abertura, folga=folga)
 
     tomadas: list[dict] = []
     usados: set[tuple[str, str]] = set()

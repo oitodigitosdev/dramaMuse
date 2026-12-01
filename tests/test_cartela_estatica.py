@@ -48,7 +48,8 @@ def test_plano_le_a_cartela_do_roteiro_em_memoria(tmp_path):
     tomadas = render.planejar_tomadas(
         [10.0], imagens, cenas=cenas, ancoras=[[0.0, 0.3, 0.6]],
         imagens_por_cena=[3], tomadas_teto=10)
-    assert [t["movimento"] for t in tomadas][1] == render.MOVIMENTO_ESTATICO
+    cartela = [t["movimento"] for t in tomadas if t["imagem"] == "imagem-02.png"]
+    assert cartela == [render.MOVIMENTO_ESTATICO]
 
 
 def test_cartela_longa_continua_estatica_em_cada_tomada(tmp_path):
@@ -60,6 +61,29 @@ def test_cartela_longa_continua_estatica_em_cada_tomada(tmp_path):
     assert len(tomadas) == 3
     assert all(t["movimento"] == render.MOVIMENTO_ESTATICO for t in tomadas)
     assert abs(sum(t["duracao_s"] for t in tomadas) - 9.0) < 0.02
+
+
+def test_cartela_na_abertura_segue_imagem_que_de_fato_abre_o_plano(tmp_path):
+    """Quando a 1a ancora (< 1 s) funde na 2a imagem, a decisao do gancho olha a 2a."""
+    imagens = _imagens(tmp_path, 2)
+    # 9,0 s com ancora [0.0, 0.05]: 1a imagem (0,45 s < 1,0 s) e engolida pela 2a.
+    # Caso 1: 1a ilustracao curta, 2a cartela -> cartela abre o video, sem gancho.
+    com_cartela_efetiva = render.planejar_tomadas(
+        [9.0], imagens, ancoras=[[0.0, 0.05]], imagens_por_cena=[2],
+        tomadas_teto=9, cartelas=[[False, True]])
+    assert all(t["imagem"] == "imagem-02.png" for t in com_cartela_efetiva)
+    assert all(t["movimento"] == render.MOVIMENTO_ESTATICO for t in com_cartela_efetiva)
+    assert [round(t["duracao_s"] * render.FPS) for t in com_cartela_efetiva] == [90, 90, 90]
+
+    # Caso 2: 1a cartela curta, 2a ilustracao -> ilustracao abre o video, com gancho.
+    com_ilustracao_efetiva = render.planejar_tomadas(
+        [9.0], imagens, ancoras=[[0.0, 0.05]], imagens_por_cena=[2],
+        tomadas_teto=9, cartelas=[[True, False]])
+    assert all(t["imagem"] == "imagem-02.png" for t in com_ilustracao_efetiva)
+    assert all(t["movimento"] != render.MOVIMENTO_ESTATICO for t in com_ilustracao_efetiva)
+    frames = [round(t["duracao_s"] * render.FPS) for t in com_ilustracao_efetiva]
+    assert frames[0] == render.GANCHO_PRIMEIRO_CORTE_FRAMES
+    assert frames[0] + frames[1] == render.GANCHO_FIM_FRAMES
 
 
 @pytest.fixture(scope="module")
