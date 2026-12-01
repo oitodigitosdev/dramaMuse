@@ -272,6 +272,59 @@ def test_post_proprio_reprova_hashtag_de_entidade_fora_da_fala(tmp_path, monkeyp
     assert "#Chupacabra" in checagem.valor
 
 
+def test_montar_roteiro_nao_gera_hashtag_de_entidade_so_na_descricao_ou_tela(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    pasta = _criar_referencia(raiz, "chupacabra-so-na-tela",
+                              DESCRICAO_CHUPACABRA, FALA_MYANMAR)
+    sb_path = pasta / "storyboard.json"
+    sb = json.loads(sb_path.read_text(encoding="utf-8"))
+    sb["tomadas"][0]["texto_tela"] = "Chupacabra"
+    sb_path.write_text(json.dumps(sb), encoding="utf-8")
+
+    _, roteiro = _montar(raiz, "chupacabra-so-na-tela", monkeypatch,
+                         _resposta("The Bride Under the River"))
+
+    assert roteiro["metadados"]["hashtags"] == [
+        "#LegendsInInk", "#FolkloreHorror", "#ScaryStories"]
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_post_proprio_aceita_hashtag_de_entidade_multipalavra_na_fala(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    descricao = "Midnight rider on the road #charronegro #nightmareroulette"
+    _criar_referencia(raiz, "charro-multipalavra", descricao, FALA_CHARRO)
+    _, roteiro = _montar(raiz, "charro-multipalavra", monkeypatch,
+                         _resposta("The Rider Who Pays in Gold"))
+
+    assert roteiro["metadados"]["hashtags"] == [
+        "#LegendsInInk", "#FolkloreHorror", "#ScaryStories", "#CharroNegro"]
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+@pytest.mark.parametrize("cenas", ["__ausente__", None, "Chupacabra", {"fala": "Chupacabra"}])
+def test_post_proprio_sem_cenas_validas_nao_quebra_e_reprova_tag_do_viral(cenas):
+    roteiro = {
+        "modo": "modelado",
+        "referencia": {"descricao": DESCRICAO_CHUPACABRA},
+        "metadados": {
+            "titulo_post": "The Goats Drained in the Night | Legends in Ink",
+            "descricao": "A farmer found his goats drained before dawn.",
+            "hashtags": ["#LegendsInInk", "#FolkloreHorror",
+                         "#ScaryStories", "#Chupacabra"],
+        },
+    }
+    if cenas != "__ausente__":
+        roteiro["cenas"] = cenas
+
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert not checagem.ok
+    assert "#Chupacabra" in checagem.valor
+
+
 # Casos reais de producao (26-27/11/2026): a fala 1 repete trechos da legenda
 # do criador, fazendo `post_proprio` reprovar quando `metadados["descricao"]`
 # copia a fala 1 sem validar contra `referencia.descricao`.
