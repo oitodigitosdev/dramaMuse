@@ -142,16 +142,16 @@ def test_biblioteca_do_repo_tem_credito_completo():
 
 
 @pytest.mark.parametrize("licenca_restritiva", [
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 NC",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 NonCommercial",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 Non-Commercial",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 ND",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 NoDerivs",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 SA",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0 ShareAlike",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nc/4.0/",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nd/4.0/",
-    "Track by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-sa/4.0/",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 NC",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 NonCommercial",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 Non-Commercial",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 ND",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 NoDerivs",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 SA",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0 ShareAlike",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nc/4.0/",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nd/4.0/",
+    "Track — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-sa/4.0/",
     "Track — Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License NC",
 ])
 def test_validar_credito_recusa_marcadores_nc_nd_sa(licenca_restritiva):
@@ -176,6 +176,35 @@ def test_validar_credito_recusa_clausula_por_extenso_em_qualquer_linha(clausula)
     with pytest.raises(RuntimeError, match="NC/ND/SA"):
         validar_credito_texto(
             f"Music — John\nhttps://source.test/song\n{clausula}\nCC-BY 4.0")
+
+
+@pytest.mark.parametrize("clausula", [
+    "Non\u2011Commercial",    # hifen Unicode (U+2011)
+    "Non\u2010Commercial",    # hifen Unicode (U+2010)
+    "Non\u2013Commercial",    # meia-risca (U+2013)
+    "Non  Commercial",       # dois espacos
+    "Non\u00a0Commercial",    # NBSP
+    "Share\u2011Alike",
+    "No\u2011Derivatives",
+    "No\u00a0Derivatives",
+])
+def test_validar_credito_recusa_clausula_com_hifen_unicode_ou_espaco_extra(clausula):
+    # Antes da normalizacao, 'Non‑Commercial' e 'Non  Commercial' escapavam da
+    # busca de clausula restritiva e o credito passava.
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="NC/ND/SA"):
+        validar_credito_texto(
+            f"Music — John\nhttps://source.test/song\nCC-BY 4.0 {clausula}")
+
+
+def test_validar_credito_nao_altera_o_texto_devolvido_ao_normalizar_a_busca():
+    # A normalizacao (hifen unicode/espacos) e so a copia usada na busca.
+    from dramamuse.artifacts import validar_credito_texto
+
+    bruto = "Song\u2011Name — Ben E. King\nhttps://source.test/song\nCC-BY 4.0"
+    assert validar_credito_texto(bruto) == (
+        bruto + "\nhttps://creativecommons.org/licenses/by/4.0/")
 
 
 @pytest.mark.parametrize("sem_autor", [
@@ -204,28 +233,34 @@ def test_validar_credito_aceita_titulo_com_by_quando_ha_autor_separado():
     assert "https://creativecommons.org/licenses/by/4.0/" in texto
 
 
-def test_validar_credito_aceita_by_em_qualquer_caixa():
-    # 'Music By John' passava antes de o PR endurecer a autoria; nao pode regredir.
+@pytest.mark.parametrize("atribuicao", [
+    "Music By John",
+    "Stand by Me by Ben E. King",
+    "Title by Them Crooked Vultures",
+    "Stand by Me (Instrumental)",
+])
+def test_validar_credito_recusa_autoria_sem_separador_explicito(atribuicao):
+    # Autoria so vale como 'Titulo — Autor': o 'by' de um titulo nao declara autor
+    # (a heuristica antiga lia 'Stand by Me (Instrumental)' com autor 'Me (Instrumental)').
     from dramamuse.artifacts import validar_credito_texto
 
-    texto = validar_credito_texto("Music By John\nhttps://source.test/song\nCC-BY 4.0")
-    assert "John" in texto
-    assert "https://creativecommons.org/licenses/by/4.0/" in texto
+    with pytest.raises(RuntimeError, match="Título — Autor"):
+        validar_credito_texto(f"{atribuicao}\nhttps://source.test/song\nCC-BY 4.0")
 
 
 def test_validar_credito_nao_le_o_autor_como_clausula_de_licenca():
     # 'Sa' e sobrenome, nao ShareAlike: a clausula so vale na linha da licenca.
     from dramamuse.artifacts import validar_credito_texto
 
-    texto = validar_credito_texto("Music by John Sa\nhttps://source.test/song\nCC-BY 4.0")
+    texto = validar_credito_texto("Music — John Sa\nhttps://source.test/song\nCC-BY 4.0")
     assert "John Sa" in texto
 
 
 @pytest.mark.parametrize("licenca_restritiva", [
-    "Music By John\nhttps://source.test/song\nCC-BY-NC 4.0",
-    "Music By John\nhttps://source.test/song\nCC-BY-ND 4.0",
-    "Music By John\nhttps://source.test/song\nCC-BY-SA 4.0",
-    "Music By John\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nc/4.0/",
+    "Music — John\nhttps://source.test/song\nCC-BY-NC 4.0",
+    "Music — John\nhttps://source.test/song\nCC-BY-ND 4.0",
+    "Music — John\nhttps://source.test/song\nCC-BY-SA 4.0",
+    "Music — John\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nc/4.0/",
 ])
 def test_validar_credito_recusa_clausula_so_na_linha_da_licenca(licenca_restritiva):
     from dramamuse.artifacts import validar_credito_texto
@@ -235,14 +270,14 @@ def test_validar_credito_recusa_clausula_so_na_linha_da_licenca(licenca_restriti
 
 
 @pytest.mark.parametrize("atribuicao,autor", [
-    ("Stand by Me by Ben E. King", "Ben E. King"),
-    ("Title by Them Crooked Vultures", "Them Crooked Vultures"),
-    ("Music By John", "John"),
-    ("Music by John Sa", "John Sa"),
+    ("Stand by Me — Ben E. King", "Ben E. King"),
+    ("Title — Them Crooked Vultures", "Them Crooked Vultures"),
+    ("Music — John", "John"),
+    ("Music — John Sa", "John Sa"),
 ])
-def test_validar_credito_usa_o_ultimo_by_como_separador(atribuicao, autor):
-    # 'Stand by Me by Ben E. King': o primeiro 'by' e do titulo, o ultimo separa
-    # o autor; pronome no comeco de um nome maior nao denuncia titulo.
+def test_validar_credito_usa_o_travessao_como_separador(atribuicao, autor):
+    # 'Stand by Me — Ben E. King': o 'by' do titulo nao confunde; o travessao
+    # explicito declara o autor que vem depois dele.
     from dramamuse.artifacts import validar_credito_texto
 
     texto = validar_credito_texto(f"{atribuicao}\nhttps://source.test/song\nCC-BY 4.0")
@@ -251,11 +286,10 @@ def test_validar_credito_usa_o_ultimo_by_como_separador(atribuicao, autor):
 
 
 @pytest.mark.parametrize("atribuicao", [
-    "Music By John",
-    "Music by John Sa",
-    "Title by Them Crooked Vultures",
+    "Stand by Me — Ben E. King",
+    "Music — John Sa",
 ])
-def test_validar_credito_aceita_autor_com_by(atribuicao):
+def test_validar_credito_aceita_autor_depois_do_travessao(atribuicao):
     from dramamuse.artifacts import validar_credito_texto
 
     assert validar_credito_texto(

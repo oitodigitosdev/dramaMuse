@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import unicodedata
 import uuid
 import re
 from urllib.parse import urlsplit
@@ -308,27 +309,29 @@ _AUTOR_LICENCA = re.compile(
     re.I,
 )
 _SEPARADOR_AUTOR = re.compile(r"^(?P<titulo>.+?)\s+[—–]\s+(?P<autor>\S.*)$")
-# O ULTIMO ' by ' separa titulo e autor: 'Stand by Me by Ben E. King' e
-# 'Title by Them Crooked Vultures' declaram autor depois do by do titulo.
-_AUTOR_DEPOIS_DE_BY = re.compile(r"^(?P<titulo>\S.*)\s+(?i:by)\s+(?P<autor>\S.*)$")
-# "Stand by Me" nao tem autor depois do "by": o autor inteiro e um pronome.
-# Um pronome no comeco de um nome maior ('Them Crooked Vultures') e nome.
-_PRONOMES_DE_TITULO = frozenset({
-    "me", "you", "him", "her", "us", "them", "it", "this", "that", "these", "those",
-})
+# Hifens e tracos Unicode que escapam de 'non-commercial'/'share-alike' sem
+# normalizacao; a copia normalizada abaixo troca todos por '-' antes da busca.
+_HIFENS_UNICODE = dict.fromkeys(
+    map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"), ord("-"))
 
 
-def _autor_declarado(nome: str, *, depois_de_by: bool) -> bool:
-    """Autoria explicita em 'Titulo — Autor' ou 'Titulo by Autor'; nunca licenca."""
+def _normalizar_para_busca(texto: str) -> str:
+    """Copia do credito para buscar clausula: NFKC, hifen/traco Unicode vira '-'
+    e espacos (NBSP incluso) colapsam; as quebras de linha ficam, porque as siglas
+    NC/ND/SA so valem na linha da licenca. O texto devolvido nao muda."""
+    texto = unicodedata.normalize("NFKC", texto).translate(_HIFENS_UNICODE)
+    linhas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(re.sub(r"[^\S\n]+", " ", linha).strip() for linha in linhas)
+
+
+def _autor_declarado(nome: str) -> bool:
+    """Autoria explicita em 'Titulo — Autor'; o ' by ' do titulo nunca declara autor."""
     nome = nome.strip().strip(",;")
     if not nome or "://" in nome:
         return False
     if not re.search(r"[^\W\d_]", nome):
         return False
     if _AUTOR_LICENCA.search(nome):
-        return False
-    if (depois_de_by and len(nome.split()) == 1
-            and nome.rstrip(".,;:!?").casefold() in _PRONOMES_DE_TITULO):
         return False
     return True
 
@@ -338,6 +341,7 @@ def _licenca_restritiva(texto: str) -> bool:
 
     Termo por extenso e 'by-nc'/'by-nd'/'by-sa' valem em qualquer linha; as
     siglas soltas NC/ND/SA so na linha da licenca (para 'John Sa' e o titulo)."""
+    texto = _normalizar_para_busca(texto)
     if _LICENCA_RESTRITIVA_QUALQUER_LINHA.search(texto):
         return True
     return any(_LICENCA_RESTRITIVA_SIGLA.search(linha)
@@ -349,8 +353,10 @@ def validar_credito_texto(texto: str) -> str:
     suportada (sem clausulas restritivas NC/ND/SA). A mesma funcao serve o `--verificar`
     (via `rights`) e a geracao (via `musica.credito_para_uso`), que recusa antes de
     TTS/imagem quando falta qualquer uma; o texto devolvido e o que o post.md precisa
-    conter. Os marcadores NC/ND/SA valem so na linha da licenca, para o nome do autor
-    ('John Sa') e o titulo ('Music By John') nao serem lidos como clausula."""
+    conter. A autoria vem so do separador explicito 'Titulo — Autor' (ou do literal
+    'Kevin MacLeod (incompetech.com)'); o ' by ' do titulo ('Stand by Me') nao declara
+    autor. Os marcadores NC/ND/SA valem so na linha da licenca, para o nome do autor
+    ('John Sa') nao ser lido como clausula."""
     text = texto.strip()
     if _licenca_restritiva(text):
         raise RuntimeError("unsupported restricted license (NC/ND/SA not allowed)")
@@ -360,11 +366,9 @@ def validar_credito_texto(texto: str) -> str:
                 text += "\n" + uri
     attribution = text.splitlines()[0] if text else ""
     separated = _SEPARADOR_AUTOR.match(attribution)
-    named = None if separated else _AUTOR_DEPOIS_DE_BY.match(attribution)
     author = (
         "Kevin MacLeod (incompetech.com)" in attribution
-        or bool(separated and _autor_declarado(separated.group("autor"), depois_de_by=False))
-        or bool(named and _autor_declarado(named.group("autor"), depois_de_by=True))
+        or bool(separated and _autor_declarado(separated.group("autor")))
     )
     uris = [urlsplit(uri.rstrip(".,)")) for uri in re.findall(r"https?://[^\s]+", text)]
     source = [uri for uri in uris if uri.scheme in ("http", "https") and uri.hostname
@@ -372,7 +376,9 @@ def validar_credito_texto(texto: str) -> str:
               and uri.hostname.lower().rstrip(".") not in ("creativecommons.org", "www.creativecommons.org")]
     license_known = ("cc-by 4.0" in text.lower() or "By Attribution 4.0 License" in text)
     if not author or not source or not license_known:
-        raise RuntimeError("complete author/source/supported license evidence required")
+        raise RuntimeError(
+            "complete author/source/supported license evidence required "
+            "(credit the author as 'Título — Autor')")
     if "https://creativecommons.org/licenses/by/4.0/" not in text:
         text += "\nhttps://creativecommons.org/licenses/by/4.0/"
     return text

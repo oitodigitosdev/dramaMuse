@@ -41,14 +41,14 @@ def test_owned_manifest_dependency_copied_and_bound(tmp_path):
 
 
 def test_license_url_is_not_a_separate_source(tmp_path):
-    (tmp_path / 'credito.txt').write_text('Song by Author\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/')
+    (tmp_path / 'credito.txt').write_text('Song — Author\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/')
     with pytest.raises(RuntimeError, match='source'):
         artifacts.rights(tmp_path, {'trilha': 'song.mp3'})
 
 
 @pytest.mark.parametrize('url', ['https://', 'https:///song', 'https://creativecommons.org/licenses/by/4.0/?source=1'])
 def test_source_uri_requires_valid_nonlicense_origin(tmp_path, url):
-    (tmp_path / 'credito.txt').write_text('Song by Author\nCC-BY 4.0\n' + url)
+    (tmp_path / 'credito.txt').write_text('Song — Author\nCC-BY 4.0\n' + url)
     with pytest.raises(RuntimeError):
         artifacts.rights(tmp_path, {'trilha': 'song.mp3'})
 

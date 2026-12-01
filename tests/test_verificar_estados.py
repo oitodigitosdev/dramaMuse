@@ -23,7 +23,7 @@ def episodio(tmp_path, monkeypatch):
                       "aprovado": True, "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
     DURACAO, TOMADAS = 63.0, 15
     manifesto = {"perfil": "en_folclore", "imagens": ["minimax"] * 12,
-                 "trilha": "fixture.mp3", "credito": "Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/",
+                 "trilha": "fixture.mp3", "credito": "Song — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/",
                  "duracoes_cenas": [DURACAO / 7] * 7,
                  "tomadas": [{"imagem": f"imagem-{i % 12 + 1:02d}.png",
                               "duracao_s": DURACAO / TOMADAS,
@@ -41,8 +41,8 @@ def episodio(tmp_path, monkeypatch):
         "short_sha256": hashlib.sha256(b"fixture sem video real").hexdigest(),
         "segundos": 0}), encoding="utf-8")
     (tmp_path / "narracao.mp3").write_bytes(b"fixture sem audio real")
-    (tmp_path / "post.md").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
-    (tmp_path / "credito.txt").write_text("Song by Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
+    (tmp_path / "post.md").write_text("Song — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
+    (tmp_path / "credito.txt").write_text("Song — Author\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/", encoding="utf-8")
     (tmp_path / "legendas.srt").write_text(
         "1\n00:00:00,000 --> 00:01:03,000\nword\n", encoding="utf-8")
     subs.escrever_ass([{"inicio": 0.0, "fim": DURACAO,
