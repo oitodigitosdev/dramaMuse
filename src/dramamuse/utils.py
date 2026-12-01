@@ -183,7 +183,12 @@ def validar_audio(caminho: str, formato: str, *,
                       "aceito como fala atenuada", flush=True)
         return duracao
     except subprocess.CalledProcessError as erro:
-        # ffprobe/ffmpeg recusou o arquivo: o conteúdo é que está inválido.
+        # Processo morto por sinal (SIGKILL/SIGSEGV dão returncode < 0) não diz
+        # nada sobre o conteúdo: é falha operacional e propaga como está, para
+        # não descartar mídia paga. Só a recusa do próprio ffprobe/ffmpeg
+        # (código > 0) prova que o arquivo é inválido.
+        if erro.returncode is not None and erro.returncode < 0:
+            raise
         # TimeoutExpired não é CalledProcessError e propaga como falha
         # operacional (assim como FileNotFoundError/OSError de execução).
         raise AudioInvalido("Arquivo sem audio valido no formato " + formato) from erro

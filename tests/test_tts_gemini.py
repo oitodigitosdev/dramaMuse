@@ -204,6 +204,32 @@ def test_validar_audio_entrega_falha_operacional_sem_mascarar(monkeypatch, tmp_p
         utils.validar_audio(alvo, "wav")
 
 
+def test_validar_audio_morto_por_sinal_nao_descarta_o_recibo(monkeypatch, tmp_path):
+    """Processo morto por sinal (SIGKILL: returncode < 0) é falha operacional,
+    não áudio inválido: o recibo da mídia já paga não pode ser descartado."""
+    import subprocess
+    from dramamuse import utils
+
+    alvo = str(tmp_path / "fala-01.wav")
+
+    def morto_por_sinal(*args, **kwargs):
+        raise subprocess.CalledProcessError(-9, ["ffprobe"])
+
+    monkeypatch.setattr(subprocess, "run", morto_por_sinal)
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        utils.validar_audio(alvo, "wav")
+    assert exc.value.returncode == -9
+    assert not isinstance(exc.value, utils.AudioInvalido)
+
+    # A recusa do próprio ffmpeg (código > 0) continua sendo áudio inválido.
+    def recusou(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, ["ffprobe"])
+
+    monkeypatch.setattr(subprocess, "run", recusou)
+    with pytest.raises(utils.AudioInvalido, match="audio valido"):
+        utils.validar_audio(alvo, "wav")
+
+
 def test_validar_audio_arquivo_ilegivel_e_audio_invalido(tmp_path):
     from dramamuse import utils
 

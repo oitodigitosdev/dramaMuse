@@ -886,6 +886,16 @@ def _insumo_fala(fala: str, estilo: str | None, voz: str | None,
     })
 
 
+class ValidadorIndisponivel(RuntimeError):
+    """O validador nao conseguiu medir o wav pago (timeout do ffprobe/ffmpeg,
+    binario ausente ou processo morto por sinal).
+
+    Nao diz nada sobre o conteudo do arquivo: a fala e o recibo ja pagos ficam
+    onde estao e a etapa retenta no mesmo job. Por isso `_sintetizar_en`
+    relanca esta excecao sem cair no fallback edge, que trocaria a fala paga
+    por outra sintese."""
+
+
 def _duracao_do_reaproveitado(caminho: str) -> float | None:
     """Duração da fala paga que a retomada quer reaproveitar.
 
@@ -895,12 +905,17 @@ def _duracao_do_reaproveitado(caminho: str) -> float | None:
     só ela, e o recibo inválido é descartado.
 
     Só áudio comprovadamente inválido descarta o recibo: falha operacional do
-    validador (timeout do ffprobe/ffmpeg, binário ausente, erro de execução)
-    sobe como erro da etapa, que retenta sem apagar a mídia já paga."""
+    validador (timeout do ffprobe/ffmpeg, binário ausente, erro de execução ou
+    processo morto por sinal) sobe como `ValidadorIndisponivel`, que retenta a
+    etapa sem apagar a mídia já paga nem cair no fallback edge."""
     try:
         dur = validar_audio(caminho, "wav")
     except AudioInvalido:
         return None
+    except Exception as erro:  # noqa: BLE001 - falha do validador, nao do audio
+        raise ValidadorIndisponivel(
+            f"nao consegui validar o wav pago {os.path.basename(caminho)}: "
+            f"{type(erro).__name__}: {erro}") from erro
     return dur if math.isfinite(dur) and dur > 0 else None
 
 
@@ -1061,6 +1076,10 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
                 "provedor_tts": "gemini", "sinteses_tts": 1,
                 "pausas_cortadas_s": cortadas}
         except OrcamentoEsgotado:
+            raise
+        except ValidadorIndisponivel:
+            # O wav pago existe; so a medida falhou. Trocar para o edge aqui
+            # apagaria a fala paga: a etapa retenta com a midia intacta.
             raise
         except Exception as e:
             print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {redigir(str(e))[:120]}); "

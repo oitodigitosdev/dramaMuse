@@ -41,7 +41,7 @@ def test_legenda_alterada_preserva_voz_e_imagens(tmp_path):
 
 def test_falha_imagens_invalida_render(tmp_path):
     pasta = preparar(tmp_path)
-    rec.registrar_falha(pasta, 'imagens', RuntimeError('falha'))
+    rec.registrar_falha(pasta, 'imagens', 'falha')
     assert not rec.pode_pular(pasta, 'render')
 
 

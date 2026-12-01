@@ -470,7 +470,7 @@ def test_falha_de_imagem_invalida_render(tmp_path):
     (pasta / "verificacao.json").write_text("{}", encoding="utf-8")
     recuperacao.salvar(str(pasta), recuperacao.novo())
     recuperacao.marcar_ok(str(pasta), "render", {"mp4": "short.mp4"})
-    recuperacao.registrar_falha(str(pasta), "imagens", RuntimeError("boom"))
+    recuperacao.registrar_falha(str(pasta), "imagens", "boom")
     assert not (pasta / "short.mp4").exists()
     assert not (pasta / "verificacao.json").exists()
     estado = recuperacao.carregar(str(pasta))
@@ -781,9 +781,9 @@ def test_migra_teto_antigo_de_imagens_sem_zerar_historico(tmp_path):
 
 def test_teto_novo_esgota_na_sexta_falha_e_nao_reabre(tmp_path):
     for _ in range(5):
-        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', 'ocupada')
     with pytest.raises(recuperacao.Esgotada):
-        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', 'ocupada')
     estado = recuperacao.carregar(str(tmp_path))
     assert estado['tentativas']['imagens'] == 6
     assert estado['esgotada'] == 'imagens'
@@ -1516,7 +1516,7 @@ def test_wav_reaproveitado_sem_amostras_refaz_so_a_cena(tmp_path, monkeypatch, c
     assert "fala-02.wav reaproveitado sem audio valido" in capsys.readouterr().out
 
 
-def test_timeout_na_validacao_do_wav_pago_preserva_o_recibo_e_nao_repaga(
+def test_timeout_na_validacao_do_wav_pago_nao_cai_no_edge_e_retenta(
         tmp_path, monkeypatch):
     chamadas: list[str] = []
     _tts_en_pago(monkeypatch, chamadas, {"apos": None})
@@ -1525,21 +1525,36 @@ def test_timeout_na_validacao_do_wav_pago_preserva_o_recibo_e_nao_repaga(
     tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
     recibos = dict(recuperacao.carregar(pasta)["falas_parciais"])
     chamadas.clear()
+    edge: list[str] = []
+
+    def edge_proibido(*args, **kwargs):
+        edge.append("edge")
+        raise AssertionError("fallback edge nao pode rodar")
+
+    monkeypatch.setattr(tts, "_sintetizar_edge", edge_proibido)
 
     def ffprobe_sem_resposta(*args, **kwargs):
         raise subprocess.TimeoutExpired(["ffprobe", "fala-01.wav"], 30)
 
     # Timeout na validação do wav pago (ffprobe/ffmpeg travado): falha
-    # operacional, não áudio inválido. O recibo fica e a cena não é repaga.
+    # operacional, não áudio inválido. Não pode acionar o fallback edge, que
+    # trocaria a fala paga: a etapa retenta com a mídia intacta.
     monkeypatch.setattr(subprocess, "run", ffprobe_sem_resposta)
 
-    with pytest.raises(subprocess.TimeoutExpired):
-        tts._sintetizar_gemini(FALAS_TTS, pasta, None)
+    def produzir():
+        return tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
 
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.executar(pasta, "tts", produzir)
+
+    estado = recuperacao.carregar(pasta)
+    assert estado["tentativas"]["tts"] == recuperacao.TETO["tts"], "a etapa tem de retentar"
+    assert edge == [], "timeout do validador não pode trocar a fala paga pelo edge"
     assert chamadas == [], "timeout do validador não pode repagar cena já paga"
-    assert recuperacao.carregar(pasta)["falas_parciais"] == recibos
+    assert estado["falas_parciais"] == recibos
     for nome, recibo in recibos.items():
         assert recuperacao.fala_reaproveitavel(pasta, nome, recibo["insumo"]) is not None
+    assert _falas_no_disco(pasta) == [f"fala-{i:02d}.wav" for i in range(1, 5)]
 
 
 def test_duracao_do_reaproveitado_so_descarta_audio_invalido(tmp_path, monkeypatch):
@@ -1550,14 +1565,21 @@ def test_duracao_do_reaproveitado_so_descarta_audio_invalido(tmp_path, monkeypat
         raise subprocess.TimeoutExpired(["ffprobe"], 30)
 
     monkeypatch.setattr(tts, "validar_audio", timeout)
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(tts.ValidadorIndisponivel):
         tts._duracao_do_reaproveitado(str(alvo))
 
     def erro_de_execucao(*a, **k):
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(tts, "validar_audio", erro_de_execucao)
-    with pytest.raises(OSError):
+    with pytest.raises(tts.ValidadorIndisponivel):
+        tts._duracao_do_reaproveitado(str(alvo))
+
+    def morto_por_sinal(*a, **k):
+        raise subprocess.CalledProcessError(-9, ["ffprobe"])
+
+    monkeypatch.setattr(tts, "validar_audio", morto_por_sinal)
+    with pytest.raises(tts.ValidadorIndisponivel):
         tts._duracao_do_reaproveitado(str(alvo))
 
     def audio_invalido(*a, **k):
