@@ -287,12 +287,20 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None,
            usar_sfx: bool = False, cena_virada: int | None = None) -> str:
     _exigir_bgm(bgm)
+    # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
+    # `gradacao` importa `capa` para pousar a escala no creme do canal.
+    from . import gradacao
+
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
     cena_virada = _resolver_virada(cena_virada, len(durs))
     segs: list[str] = []
+    temp_gradacao = ""
     try:
+        # Copia graduada em /tmp: o PNG pago (sha256 no `recuperacao.json`) nao muda.
+        graduadas, temp_gradacao = gradacao.graduadas(imagens)
         comandos: list[list[str]] = []
         for i, img in enumerate(imagens):
+            img = graduadas.get(img) or img
             seg = f"{saida}.seg{i}.mp4"
             frames = max(1, int(durs[i] * FPS))
             # zoom suave: upscale 2x antes do zoompan (o tremido vinha de zoom em 720p);
@@ -357,6 +365,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
                 os.remove(p)
+        gradacao.limpar(temp_gradacao)
 
 
 # --- perfil com tomadas (en_folclore): cortes de 1,8-6 s, media <=4,5 s ---
@@ -890,6 +899,10 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao.
     `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela."""
     _exigir_bgm(bgm)
+    # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
+    # `gradacao` importa `capa` para pousar a escala no creme do canal.
+    from . import gradacao
+
     total = sum(float(t["duracao_s"]) for t in tomadas)
     duracoes_cena = _duracoes_por_cena(tomadas)
     if not _cena_virada_valida(cena_virada, len(duracoes_cena)):
@@ -897,10 +910,18 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     cena_virada = _resolver_virada(cena_virada, len(duracoes_cena))
     lim = f"{total:.3f}"
     segs: list[str] = []
+    temp_gradacao = ""
     try:
+        # Copia graduada em /tmp: o PNG pago (sha256 no `recuperacao.json`) nao muda.
+        # Cartela (`capa.desenhar_cartela`) ja nasce na paleta: fica como esta.
+        graduadas, temp_gradacao = gradacao.graduadas(
+            os.path.join(pasta, str(t["imagem"])) for t in tomadas
+            if t.get("movimento") != MOVIMENTO_ESTATICO)
         comandos: list[list[str]] = []
         for i, t in enumerate(tomadas):
             img = os.path.join(pasta, str(t["imagem"]))
+            if t.get("movimento") != MOVIMENTO_ESTATICO:
+                img = graduadas.get(img) or img
             frames = max(1, round(float(t["duracao_s"]) * FPS))
             seg = f"{saida}.seg{i}.mp4"
             # a virada entra com fade no primeiro plano da cena
@@ -958,6 +979,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
                 os.remove(p)
+        gradacao.limpar(temp_gradacao)
 
 
 def _loudnorm_medido(caminho: str) -> str:

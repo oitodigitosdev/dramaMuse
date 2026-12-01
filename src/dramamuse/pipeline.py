@@ -621,6 +621,7 @@ def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
     O selo do avulso nunca mostra o id interno (`capa.texto_do_selo`).
     """
     from . import capa
+    from . import gradacao
 
     gancho = roteiro.get("gancho_tela")
     texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
@@ -640,10 +641,15 @@ def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
             numeros[chave] = int(roteiro[chave])
         except (KeyError, TypeError, ValueError):
             pass
-    return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
-                               temporada=int(numeros.get("temporada", 1)),
-                               episodio=int(numeros.get("episodio", 17)),
-                               selo=selo, imagem=imagem)
+    # A capa e o frame 0 do video: usa a mesma imagem graduada das tomadas.
+    graduadas, temp_gradacao = gradacao.graduadas([imagem] if imagem else [])
+    try:
+        return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
+                                   temporada=int(numeros.get("temporada", 1)),
+                                   episodio=int(numeros.get("episodio", 17)),
+                                   selo=selo, imagem=graduadas.get(imagem, imagem))
+    finally:
+        gradacao.limpar(temp_gradacao)
 
 
 def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str) -> str:
