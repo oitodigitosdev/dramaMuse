@@ -761,7 +761,7 @@ def _fatias_do_gancho(quadro: int, piso: int, teto: int,
               if c <= quadro - piso]
     for quantos in range(len(cortes), 0, -1):
         posicoes = cortes[:quantos]
-        cabecas = [b - a for a, b in zip([0, *posicoes[:-1]], posicoes)]
+        cabecas = [b - a for a, b in zip([0, *posicoes[:-1]], posicoes, strict=True)]
         if min(cabecas) < piso or max(cabecas) > teto:
             continue
         resto = quadro - posicoes[-1]
