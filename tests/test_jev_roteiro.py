@@ -1370,7 +1370,6 @@ def test_recibo_sem_julgamento_julga_e_persiste_vinculo(monkeypatch, tmp_path,
 
 @pytest.mark.parametrize('nota', [float('nan'), float('inf'), -float('inf'), -1.0, 11.0, True, '9'])
 def test_registrar_jev_recusa_nota_invalida_antes_de_persistir(tmp_path, nota):
-    from dramamuse import temas
     dados = _roteiro_recibo()
     with pytest.raises(RuntimeError, match='nota Jev invalida'):
         pipeline._registrar_jev(str(tmp_path), dados, nota, 'fake', 1, True,

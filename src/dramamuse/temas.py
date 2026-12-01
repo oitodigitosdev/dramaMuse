@@ -401,7 +401,7 @@ def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
     O vinculo carrega o mapeamento da nota: recibo de mapeamento anterior nao
     confere e exige novo julgamento (`recibo_jev_obsoleto`).
     """
-    if not _recibo_jev_forma_aprovada(jev):
+    if not isinstance(jev, dict) or not _recibo_jev_forma_aprovada(jev):
         return False
     return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
 
@@ -415,7 +415,7 @@ def recibo_jev_obsoleto(jev: object, roteiro: dict, dry_run: bool = False, *,
     ou hash divergente sao invalidos (nao obsoletos) e continuam recusando sem
     chamar o Jev.
     """
-    if not _recibo_jev_forma_aprovada(jev):
+    if not isinstance(jev, dict) or not _recibo_jev_forma_aprovada(jev):
         return False
     return _vinculo_confere(
         jev.get("vinculo"), roteiro, dry_run, continuidade, contrato,
