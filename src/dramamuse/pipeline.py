@@ -918,6 +918,42 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
                    "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
 
 
+def _mesma_faixa(um: str, outro: str, sha256: str) -> bool:
+    """Mesmo arquivo pelo caminho resolvido ou pelo conteudo (o sha da epoca)."""
+    from . import recuperacao as rec
+    if os.path.realpath(um) == os.path.realpath(outro):
+        return True
+    return os.path.isfile(um) and rec._digest_arquivo(um) == sha256
+
+
+def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
+    """Resolve e valida a faixa gravada no checkpoint antes de gastar.
+
+    A pasta registrada manda: um `--musica` com outra faixa e conflito explicito
+    (nunca troca silenciosa), e o mesmo basename em outro diretorio nao pode
+    acusar a faixa original de alterada."""
+    from . import recuperacao as rec
+    nome = gravada["nome"]
+    pasta_salva = gravada.get("pasta")
+    if isinstance(pasta_salva, str) and pasta_salva:
+        candidato = os.path.join(pasta_salva, nome)
+    elif bgm is not None:
+        # checkpoint legado sem pasta: o diretorio do --musica e a unica pista
+        candidato = os.path.join(os.path.dirname(os.path.abspath(bgm)), nome)
+    else:
+        candidato = os.path.join("musica", nome)
+    if not os.path.isfile(candidato):
+        raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+    if rec._digest_arquivo(candidato) != gravada["sha256"]:
+        raise rec.Permanente(
+            f"trilha da retomada alterada: {nome} (sha256 divergente)")
+    if bgm is not None and not _mesma_faixa(bgm, candidato, gravada["sha256"]):
+        raise rec.Permanente(
+            f"trilha da retomada diverge de --musica: registrada {nome} em {candidato}; "
+            f"--musica aponta para {os.path.abspath(bgm)}")
+    return candidato
+
+
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
@@ -1130,20 +1166,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                            and not eh_modelado(dados)))
         gravada = rec.trilha_registrada(pasta)
         if gravada is not None:
-            nome = gravada["nome"]
-            pasta_salva = gravada.get("pasta")
-            if bgm is not None and os.path.basename(bgm) == nome:
-                candidato = bgm
-            elif isinstance(pasta_salva, str) and pasta_salva:
-                candidato = os.path.join(pasta_salva, nome)
-            else:
-                candidato = os.path.join(os.path.dirname(bgm) if bgm else "musica", nome)
-            if not os.path.isfile(candidato):
-                raise rec.Permanente(f"trilha da retomada ausente: {nome}")
-            if rec._digest_arquivo(candidato) != gravada["sha256"]:
-                raise rec.Permanente(
-                    f"trilha da retomada alterada: {nome} (sha256 divergente)")
-            trilha = candidato
+            trilha = _trilha_da_retomada(gravada, bgm)
         else:
             trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:

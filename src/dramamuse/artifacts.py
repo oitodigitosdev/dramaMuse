@@ -276,6 +276,16 @@ def rights(pasta, manifest):
     return validar_credito_texto(evidence.read_text())
 
 
+_LINHA_DE_LICENCA = re.compile(
+    r"(?:\bcc[\s-]?by\b"
+    r"|\bcreative\s*commons\b"
+    r"|creativecommons\.org"
+    r"|\battribution\b"
+    r"|\blicen[cs]\w*\b"
+    r"|\blicen[cç]\w*\b"
+    r"|\bby-(?:nc|nd|sa)\b)",
+    re.I,
+)
 _LICENCA_RESTRITIVA = re.compile(
     r"(?:/by-(?:nc|nd|sa)\b"
     r"|\bby-(?:nc|nd|sa)\b"
@@ -286,9 +296,41 @@ _LICENCA_RESTRITIVA = re.compile(
     re.I,
 )
 _AUTOR_LICENCA = re.compile(
-    r"(?:^attribution\b|\blicen[cs]e\b|\blicen[cç]a\b|\bcreative\s+commons\b|\bcc[\s-]?by\b)",
+    r"(?:^attribution\b"
+    r"|\blicen[cs]\w*\b"
+    r"|\blicen[cç]\w*\b"
+    r"|\bcreative\s*commons\b"
+    r"|\bcc[\s-]?by\b)",
     re.I,
 )
+_SEPARADOR_AUTOR = re.compile(r"^(?P<titulo>.+?)\s+[—–]\s+(?P<autor>\S.*)$")
+_AUTOR_DEPOIS_DE_BY = re.compile(r"^(?P<titulo>\S.*?)\s+(?i:by)\s+(?P<autor>\S.*)$")
+# "Stand by Me" nao tem autor depois do "by": o pronome denuncia o titulo.
+# O limite: um autor chamado "Me"/"You"/"Us" na forma "Titulo by Autor" reprova;
+# use "Titulo — Autor" nesse caso.
+_PRONOMES_DE_TITULO = frozenset({
+    "me", "you", "him", "her", "us", "them", "it", "this", "that", "these", "those",
+})
+
+
+def _autor_declarado(nome: str, *, depois_de_by: bool) -> bool:
+    """Autoria explicita em 'Titulo — Autor' ou 'Titulo by Autor'; nunca licenca."""
+    nome = nome.strip().strip(",;")
+    if not nome or "://" in nome:
+        return False
+    if not re.search(r"[^\W\d_]", nome):
+        return False
+    if _AUTOR_LICENCA.search(nome):
+        return False
+    if depois_de_by and nome.split()[0].strip(",;").casefold() in _PRONOMES_DE_TITULO:
+        return False
+    return True
+
+
+def _licenca_restritiva(texto: str) -> bool:
+    """NC/ND/SA so contam na linha da licenca: nunca no titulo nem no autor."""
+    return any(_LICENCA_RESTRITIVA.search(linha)
+               for linha in texto.splitlines() if _LINHA_DE_LICENCA.search(linha))
 
 
 def validar_credito_texto(texto: str) -> str:
@@ -296,26 +338,22 @@ def validar_credito_texto(texto: str) -> str:
     suportada (sem clausulas restritivas NC/ND/SA). A mesma funcao serve o `--verificar`
     (via `rights`) e a geracao (via `musica.credito_para_uso`), que recusa antes de
     TTS/imagem quando falta qualquer uma; o texto devolvido e o que o post.md precisa
-    conter."""
+    conter. Os marcadores NC/ND/SA valem so na linha da licenca, para o nome do autor
+    ('John Sa') e o titulo ('Music By John') nao serem lidos como clausula."""
     text = texto.strip()
-    if _LICENCA_RESTRITIVA.search(text):
+    if _licenca_restritiva(text):
         raise RuntimeError("unsupported restricted license (NC/ND/SA not allowed)")
     if "Kevin MacLeod (incompetech.com)" in text and "By Attribution 4.0 License" in text:
         for uri in ("https://incompetech.com/", "https://creativecommons.org/licenses/by/4.0/"):
             if uri not in text:
                 text += "\n" + uri
     attribution = text.splitlines()[0] if text else ""
-    separated = re.fullmatch(r".+ [—–] (.+)", attribution)
-    named = re.search(r"(?<![\w-])by\s+(.+)$", attribution)
-    author_name = (separated.group(1) if separated
-                   else named.group(1) if named else "").strip()
+    separated = _SEPARADOR_AUTOR.match(attribution)
+    named = None if separated else _AUTOR_DEPOIS_DE_BY.match(attribution)
     author = (
         "Kevin MacLeod (incompetech.com)" in attribution
-        or (
-            bool(re.search(r"[^\W\d_]", author_name))
-            and "://" not in author_name
-            and not _AUTOR_LICENCA.search(author_name)
-        )
+        or bool(separated and _autor_declarado(separated.group("autor"), depois_de_by=False))
+        or bool(named and _autor_declarado(named.group("autor"), depois_de_by=True))
     )
     uris = [urlsplit(uri.rstrip(".,)")) for uri in re.findall(r"https?://[^\s]+", text)]
     source = [uri for uri in uris if uri.scheme in ("http", "https") and uri.hostname

@@ -187,6 +187,46 @@ def test_validar_credito_aceita_titulo_com_by_quando_ha_autor_separado():
     assert "https://creativecommons.org/licenses/by/4.0/" in texto
 
 
+def test_validar_credito_aceita_by_em_qualquer_caixa():
+    # 'Music By John' passava antes de o PR endurecer a autoria; nao pode regredir.
+    from dramamuse.artifacts import validar_credito_texto
+
+    texto = validar_credito_texto("Music By John\nhttps://source.test/song\nCC-BY 4.0")
+    assert "John" in texto
+    assert "https://creativecommons.org/licenses/by/4.0/" in texto
+
+
+def test_validar_credito_nao_le_o_autor_como_clausula_de_licenca():
+    # 'Sa' e sobrenome, nao ShareAlike: a clausula so vale na linha da licenca.
+    from dramamuse.artifacts import validar_credito_texto
+
+    texto = validar_credito_texto("Music by John Sa\nhttps://source.test/song\nCC-BY 4.0")
+    assert "John Sa" in texto
+
+
+@pytest.mark.parametrize("licenca_restritiva", [
+    "Music By John\nhttps://source.test/song\nCC-BY-NC 4.0",
+    "Music By John\nhttps://source.test/song\nCC-BY-ND 4.0",
+    "Music By John\nhttps://source.test/song\nCC-BY-SA 4.0",
+    "Music By John\nhttps://source.test/song\nCC-BY 4.0\nhttps://creativecommons.org/licenses/by-nc/4.0/",
+])
+def test_validar_credito_recusa_clausula_so_na_linha_da_licenca(licenca_restritiva):
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="NC/ND/SA"):
+        validar_credito_texto(licenca_restritiva)
+
+
+def test_validar_credito_recusa_titulo_by_sem_autor():
+    # Limite documentado: sem separador de autoria ('Titulo — Autor'), o 'by' de
+    # um titulo seguido de pronome ('Stand by Me') nao declara autor e reprova.
+    # O preco e recusar um autor chamado 'Me' nessa forma; 'Titulo — Me' vale.
+    from dramamuse.artifacts import validar_credito_texto
+
+    with pytest.raises(RuntimeError, match="author"):
+        validar_credito_texto("Stand by Me\nhttps://source.test/song\nCC-BY 4.0")
+
+
 def test_verificar_credito_cruza_com_manifesto_e_preserva_legado(tmp_path):
     from dramamuse import artifacts, verificar
 
@@ -213,6 +253,35 @@ def test_verificar_credito_cruza_com_manifesto_e_preserva_legado(tmp_path):
     )
     assert not chec_div.ok
     assert "diverges" in chec_div.valor
+
+
+@pytest.mark.parametrize("malformado", ["", [], 42, None])
+def test_verificar_credito_reprova_manifesto_com_credito_malformado(tmp_path, malformado):
+    # Com trilha, 'credito' presente e vazio/nao string nao e ausencia: reprova.
+    from dramamuse import artifacts, verificar
+
+    credito = artifacts.validar_credito_texto("Track A — " + musica.CRED_PADRAO)
+    artifacts.gravar_credito(tmp_path, credito)
+    (tmp_path / "post.md").write_text(f"# T\n\n🎵 {credito}\n", encoding="utf-8")
+
+    chec = verificar._checar_credito(
+        str(tmp_path), {"trilha": "a.mp3", "credito": malformado}, True)
+    assert not chec.ok, chec
+    assert "malformado" in chec.valor
+
+
+def test_verificar_credito_aceita_none_sem_trilha(tmp_path):
+    # O pipeline grava `credito: None` no episodio sem trilha; ali o campo nao
+    # promete credito (com trilha, None reprova).
+    from dramamuse import artifacts, verificar
+
+    (tmp_path / "short.mp4").write_bytes(b"video")
+    artifacts.record_render_rights(tmp_path, None)
+    (tmp_path / "post.md").write_text("# T\n", encoding="utf-8")
+
+    chec = verificar._checar_credito(
+        str(tmp_path), {"trilha": None, "credito": None}, False)
+    assert chec.ok, chec
 
 
 @pytest.mark.parametrize("manifesto", [{}, {"trilha": ""}, {"trilha": "   "}, {"trilha": None}])
@@ -333,6 +402,94 @@ def test_retomada_recusa_trilha_sumida_ou_alterada_como_permanente(monkeypatch, 
 
     with pytest.raises(rec.Permanente, match=esperado):
         pipeline.rodar_tema("o corredor 8", str(out))
+
+
+def _faixa_com_credito(pasta, nome, audio):
+    from pathlib import Path
+
+    pasta = Path(pasta)
+    faixa = pasta / nome
+    faixa.write_bytes(audio)
+    (pasta / (faixa.stem + ".credito.txt")).write_text(
+        f"{faixa.stem} — " + musica.CRED_PADRAO, encoding="utf-8")
+    return faixa
+
+
+def _primeira_rodada_da_retomada(monkeypatch, tmp_path, faixa, tema="o corredor 9"):
+    from dramamuse import recuperacao as rec
+
+    _setup_pipeline_retomada_trilha(monkeypatch, tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa))
+    monkeypatch.setattr(
+        render, "montar", lambda *a, **k: (_ for _ in ()).throw(rec.Permanente("falha 1")))
+    with pytest.raises(rec.Permanente, match="falha 1"):
+        pipeline.rodar_tema(tema, str(out))
+    return out
+
+
+def _render_ok(usadas):
+    def _montar(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+        usadas.append(bgm)
+        with open(destino, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return destino
+
+    return _montar
+
+
+def test_retomada_sem_musica_reutiliza_a_registrada(monkeypatch, tmp_path):
+    faixa = _faixa_com_credito(tmp_path, "faixa-a.mp3", b"audio-a")
+    out = _primeira_rodada_da_retomada(monkeypatch, tmp_path, faixa)
+    usadas = []
+    monkeypatch.setattr(render, "montar", _render_ok(usadas))
+
+    res = pipeline.rodar_tema("o corredor 9", str(out))
+
+    assert usadas == [str(faixa)]
+    assert os.path.basename(res["trilha"]) == "faixa-a.mp3"
+
+
+def test_retomada_com_musica_igual_a_registrada_ok(monkeypatch, tmp_path):
+    faixa = _faixa_com_credito(tmp_path, "faixa-a.mp3", b"audio-a")
+    out = _primeira_rodada_da_retomada(monkeypatch, tmp_path, faixa)
+    usadas = []
+    monkeypatch.setattr(render, "montar", _render_ok(usadas))
+
+    pipeline.rodar_tema("o corredor 9", str(out), bgm=str(faixa))
+
+    assert usadas == [str(faixa)]
+
+
+def test_retomada_com_musica_diferente_acusa_conflito(monkeypatch, tmp_path):
+    from dramamuse import recuperacao as rec
+
+    faixa_a = _faixa_com_credito(tmp_path, "faixa-a.mp3", b"audio-a")
+    faixa_b = _faixa_com_credito(tmp_path, "faixa-b.mp3", b"audio-b")
+    out = _primeira_rodada_da_retomada(monkeypatch, tmp_path, faixa_a)
+
+    # A faixa gravada manda: --musica de outra faixa nao troca em silencio.
+    with pytest.raises(rec.Permanente, match="diverge de --musica"):
+        pipeline.rodar_tema("o corredor 9", str(out), bgm=str(faixa_b))
+
+
+def test_retomada_com_mesmo_nome_em_outra_pasta_acusa_conflito_nao_alteracao(
+        monkeypatch, tmp_path):
+    from dramamuse import recuperacao as rec
+
+    origem = tmp_path / "origem"
+    outra = tmp_path / "outra"
+    origem.mkdir()
+    outra.mkdir()
+    faixa_a = _faixa_com_credito(origem, "faixa-a.mp3", b"audio-a")
+    _faixa_com_credito(outra, "faixa-a.mp3", b"audio-de-outra-pasta")
+    out = _primeira_rodada_da_retomada(monkeypatch, tmp_path, faixa_a)
+
+    # Mesmo basename em outro diretorio nao e a faixa gravada: conflito claro,
+    # nunca "trilha alterada" (a original esta intacta).
+    with pytest.raises(rec.Permanente, match="diverge de --musica") as exc:
+        pipeline.rodar_tema("o corredor 9", str(out), bgm=str(outra / "faixa-a.mp3"))
+    assert "alterada" not in str(exc.value)
 
 
 @pytest.mark.parametrize("usar_tomadas", [False, True])

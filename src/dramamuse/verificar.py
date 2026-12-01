@@ -202,7 +202,18 @@ def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
     from .artifacts import rights, validar_credito_texto
     try:
         evidence = rights(pasta, manifesto)
+        tem_campo = isinstance(manifesto, dict) and "credito" in manifesto
         manifesto_cred = manifesto.get("credito") if isinstance(manifesto, dict) else None
+        # O pipeline grava `credito: None` no episodio sem trilha; ali o campo nao
+        # promete credito nenhum. Com trilha (ou com valor presente) o campo tem de
+        # ser string nao vazia: '', [], 42 e None nao passam por ausencia.
+        if tem_campo and manifesto_cred is None and evidence is None:
+            tem_campo = False
+        if tem_campo and not (isinstance(manifesto_cred, str) and manifesto_cred.strip()):
+            return Checagem("credito", False,
+                            "manifesto credito malformado: "
+                            f"{manifesto_cred!r} (esperado string nao vazia)",
+                            "complete episode-owned rights evidence")
         if evidence is not None and isinstance(manifesto_cred, str) and manifesto_cred.strip():
             try:
                 esperado = validar_credito_texto(manifesto_cred)
