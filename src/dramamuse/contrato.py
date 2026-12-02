@@ -106,6 +106,18 @@ REGRAS_EN = RegrasRoteiro(
     duracao_flexivel=True,
 )
 
+# Ritmo de short (30 fps): o render divide cada cena em tomadas de ate 4,0 s
+# (alvo ~3,5 s) e aplica ate dois cortes de gancho (2,0 s e 3,5 s, ou 3,8 s no
+# EN pelo piso de 1,8 s) na imagem de abertura. `render.py` importa daqui para
+# manter `limites_tomadas` e o planejador ligados sem numero magico.
+# O `--verificar` continua aceitando ate 6 s (`tomada_s[1]`) em episodio antigo.
+TOMADA_MAX_FRAMES = 120
+TOMADA_ALVO_FRAMES = 105
+GANCHO_PRIMEIRO_CORTE_FRAMES = 60
+GANCHO_FIM_FRAMES = 105
+GANCHO_CORTES_BASE_FRAMES = (GANCHO_PRIMEIRO_CORTE_FRAMES, GANCHO_FIM_FRAMES)
+
+
 @dataclass(frozen=True)
 class Contrato:
     nome: str = "pt_40s"
@@ -172,7 +184,7 @@ class Contrato:
         return [c.motivo for c in self.checar_roteiro(roteiro) if not c.ok]
 
     def limites_tomadas(self, segundos: float) -> tuple[int, int]:
-        """A voz flexivel amplia o plano, com folga para cortes por cena."""
+        """A voz flexivel amplia o plano, com folga para cortes por cena e gancho."""
         import math
         if self.tomadas is None:
             raise ValueError("perfil sem tomadas")
@@ -184,7 +196,17 @@ class Contrato:
         if not self.regras.duracao_flexivel:
             return self.tomadas
         minimo, teto = self.tomadas
-        necessario = math.ceil(segundos / self.tomada_media_max_s) + 2 * self.cenas[1]
+        cenas_max = self.cenas[1]
+        por_cena = (self.imagens[1] // cenas_max) if self.imagens else 1
+        cortes_gancho = len(GANCHO_CORTES_BASE_FRAMES)
+        # Pior caso por construcao:
+        # - ritmo alvo (`TOMADA_ALVO_FRAMES`) + ate 1 tomada extra por cena quando
+        #   a ancora parte a cena em dois intervalos que cruzam `TOMADA_MAX_FRAMES`;
+        # - teto por tomada (`TOMADA_MAX_FRAMES`) com `por_cena` intervalos/cena;
+        # - mais os cortes do gancho na imagem de abertura.
+        pelo_alvo = max(minimo, math.ceil(segundos * self.fps / TOMADA_ALVO_FRAMES)) + cenas_max
+        pelo_teto = math.ceil(segundos * self.fps / TOMADA_MAX_FRAMES) + por_cena * cenas_max
+        necessario = max(pelo_alvo, pelo_teto) + cortes_gancho
         return minimo, max(teto, necessario)
 
     def checar_duracao(self, segundos: float) -> Checagem:

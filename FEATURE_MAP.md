@@ -95,9 +95,11 @@ só cria o que faltou. Outras variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
 
 `contrato.py` tem `en_folclore` (duração orientativa próxima de 60s, 6-8 cenas,
 270-290 palavras, 12-16 imagens `imagem-NN.png` distintas por sha256 e 12 tomadas no
-mínimo, com teto ajustado à voz medida de 1,8-6s com média ≤4,5s e ≥4 movimentos sem
-repetir em seguida; uma imagem pode voltar em outra tomada só com outro movimento) e
-`en_modelado` (fala literal do viral, N imagens por cena, âncoras de 1-6 s).
+mínimo, com teto ajustado à voz medida de 1,8-4s (alvo ~3,5s) com média ≤4,5s e ≥4
+movimentos sem repetir em seguida; uma imagem pode voltar em outra tomada só com outro
+movimento, e o gancho corta a imagem que abre o vídeo em punch-in a 2,0s e 3,8s
+no EN (3,5s no modelado, piso de 1,0s)) e
+`en_modelado` (fala literal do viral, N imagens por cena, âncoras de 1-4s).
 `pt_40s` fica como contrato histórico de leitura: o `--verificar` e o `--publicar`
 usam o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`, padrão `pt_40s`),
 e `--reaproveitar` continua sendo o caminho interno dele.

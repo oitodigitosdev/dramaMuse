@@ -138,8 +138,14 @@ def test_planejar_tomadas_modelado_corta_nas_ancoras(tmp_path):
         por_cena.setdefault(tomada["cena"], []).append(tomada)
     for indice, shots in por_cena.items():
         esperado = [f"imagem-{3 * (indice - 1) + n:02d}.png" for n in (1, 2, 3)]
-        assert [s["imagem"] for s in shots] == esperado
-        assert [round(s["duracao_s"] * render.FPS) for s in shots] == [90, 120, 90]
+        if indice == 1:
+            # 90 quadros (3,0 s) na abertura = encaixe exato do 1o corte do gancho (60 + 30);
+            # a troca para imagem-02 continua na ancora 0,3 (90 quadros).
+            assert [s["imagem"] for s in shots] == [esperado[0], *esperado]
+            assert [round(s["duracao_s"] * render.FPS) for s in shots] == [60, 30, 120, 90]
+        else:
+            assert [s["imagem"] for s in shots] == esperado
+            assert [round(s["duracao_s"] * render.FPS) for s in shots] == [90, 120, 90]
         assert min(round(s["duracao_s"] * render.FPS) for s in shots) >= 30
     assert abs(sum(t["duracao_s"] for t in tomadas) - 30.0) < 0.02
     assert sum(round(t["duracao_s"] * render.FPS) for t in tomadas) == 900
@@ -149,10 +155,11 @@ def test_planejar_tomadas_modelado_intervalo_de_9s_vira_punch(tmp_path):
     imagens = _pngs(tmp_path, 1)
     tomadas = render.planejar_tomadas(
         [9.0], imagens, ancoras=[[0.0]], imagens_por_cena=[1], tomadas_teto=9)
-    assert len(tomadas) == 2
-    assert [t["imagem"] for t in tomadas] == ["imagem-01.png"] * 2
-    assert [round(t["duracao_s"] * render.FPS) for t in tomadas] == [135, 135]
-    assert tomadas[1]["movimento"] in render.MOVIMENTOS_CONTINUACAO
+    # 9 s numa imagem: o gancho abre em 2,0 s + 1,5 s e o resto fecha em ~2,8 s;
+    # todo corte depois do primeiro e punch-in da mesma imagem
+    assert [t["imagem"] for t in tomadas] == ["imagem-01.png"] * 4
+    assert [round(t["duracao_s"] * render.FPS) for t in tomadas] == [60, 45, 83, 82]
+    assert all(t["movimento"] in render.MOVIMENTOS_CONTINUACAO for t in tomadas[1:])
     assert abs(sum(t["duracao_s"] for t in tomadas) - 9.0) < 0.02
 
 
