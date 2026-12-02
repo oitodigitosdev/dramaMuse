@@ -626,6 +626,51 @@ def test_reserva_do_piloto_espera_e_tenta_mesmo_modelo(monkeypatch, tmp_path):
     assert conta['estimado_usd'] == pytest.approx(0.00169)
 
 
+def test_ocupada_registra_latencia_e_espera_sem_timestamp_no_job(monkeypatch, tmp_path, capsys):
+    """A espera da reserva sai medida no stdout: o job.log nao tem timestamp por linha."""
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    relogio = {"agora": 0.0}
+    monkeypatch.setattr(minimax, "_agora", lambda: relogio["agora"])
+
+    def dormir(segundos):
+        relogio["agora"] += segundos
+
+    monkeypatch.setattr(time, "sleep", dormir)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0]["taskUUID"])
+        if len(pedidos) == 1:
+            relogio["agora"] += 0.4  # latencia da resposta recusada
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.001}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    conta = {"teto_usd": 0.025, "real_usd": 0.0, "estimado_usd": 0.0,
+             "imagens": {}, "maior_custo_usd": 0.0}
+    assert minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"),
+                                model="runware:400@2", custo=conta) == "runware"
+    saida = capsys.readouterr().out
+    assert "aguardando 5s antes da tentativa 2/3" in saida
+    assert "requisicoes em 0.4s" in saida
+    assert "espera acumulada 0s" in saida
+    assert "Runware liberou na tentativa 2 apos 5.4s" in saida
+    # Medir nao mexe no recibo: uma imagem paga, sem estimativa.
+    assert conta["real_usd"] == pytest.approx(0.001)
+    assert conta["estimado_usd"] == 0.0
+    assert set(conta["imagens"]) == {"imagem-01.png"}
+
+
+def test_primeira_tentativa_sem_ocupada_nao_polui_o_log(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"data": [{"imageURL": "https://fixture.invalid/img"}]}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem("p", str(tmp_path / "a.png")) == "runware"
+    assert "Runware" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize('falhas', [5, 6])
 def test_sobrecarga_429_espera_ate_seis_vezes_sem_trocar_tarefa(monkeypatch, tmp_path, falhas):
     monkeypatch.setenv('RUNWARE_API_KEY', 'runware-fixture')
