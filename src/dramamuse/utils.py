@@ -8,7 +8,7 @@ from urllib.parse import quote, quote_plus
 import requests
 
 
-_SECRETO_NO_NOME = re.compile(r"_(?:API_KEY|TOKEN|SECRET)(?:_\d+)?$")
+_SECRETO_NO_NOME = re.compile(r"_API_KEY(?:_\d+)?$|_(?:TOKEN|SECRET)$")
 
 
 def _regra_do_nome(nome: str) -> tuple[bool, bool]:

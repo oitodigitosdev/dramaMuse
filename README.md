@@ -58,7 +58,7 @@ Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e pl
 
 A imagem padrão usa Runware `runware:400@2`, 768×1344, estilo e seed definidos
 em `estilo_xilogravura.py`. A segunda conta opcional vai em `RUNWARE_API_KEY_2`:
-quando uma recusa por saldo ou sobrecarga, a outra assume na hora e a espera só
+quando uma recusa com `concurrentRequestLimitExceeded` (saldo baixo) ou `serviceOverloaded`, a outra assume na hora (outras recusas encerram como antes; o acervo manual usa só a conta principal) e a espera só
 acontece se as duas recusarem na mesma rodada. A geração normal não busca fichas ou referências de
 elenco. MiniMax e Pixabay continuam disponíveis como fallback de imagem,
 sem entrar no caminho de xilogravura.
