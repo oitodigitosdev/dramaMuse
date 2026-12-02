@@ -290,11 +290,46 @@ def _exigir_bgm(bgm: str | None) -> None:
         raise RuntimeError(f"trilha {os.path.basename(bgm)}: arquivo ausente no render")
 
 
+def _exigir_capa(capa_jpg: str | None) -> None:
+    """Capa escolhida tem de existir no render; None e o video sem capa."""
+    if capa_jpg is not None and not os.path.isfile(capa_jpg):
+        raise RuntimeError(f"capa {os.path.basename(capa_jpg)}: arquivo ausente no render")
+
+
+def _entrada_da_capa(capa_jpg: str | None) -> list[str]:
+    """`-i` do still da capa na passada final; vazio quando o video nao tem capa."""
+    if capa_jpg is None:
+        return []
+    _exigir_capa(capa_jpg)
+    return ["-i", capa_jpg]
+
+
+def _filtro_final_com_capa(ass: str, idx_capa: int) -> str:
+    """Cadeia `[0:v]` da passada final: legenda e, por cima, a capa do frame 0.
+
+    O overlay entra DEPOIS do `ass`, igual a passada extra de
+    `capa.queimar_no_frame0` que ele substitui: nos primeiros
+    `capa.CAPA_INICIO_S` s a capa cobre a legenda e depois a cena fica limpa.
+    `lt(n, ...)` nao insere frame, entao a duracao continua a do video base.
+    """
+    from . import capa
+
+    quadros = max(1, round(capa.CAPA_INICIO_S * FPS))
+    return (
+        f"[0:v]{filtro_ass(ass)}[vleg];"
+        f"[{idx_capa}:v]scale={W}:{H}:force_original_aspect_ratio=decrease,"
+        f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[c];"
+        f"[vleg][c]overlay=enable='lt(n,{quadros})':format=auto[v]"
+    )
+
+
 @_limitar
 def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None,
-           usar_sfx: bool = False, cena_virada: int | None = None) -> str:
+           usar_sfx: bool = False, cena_virada: int | None = None,
+           capa: str | None = None) -> str:
     _exigir_bgm(bgm)
+    _exigir_capa(capa)
     # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
     # `gradacao` importa `capa` para pousar a escala no creme do canal.
     from . import gradacao
@@ -351,13 +386,23 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         # passada final: legenda + loudnorm (+ SFX opt-in, sempre antes do loudnorm)
         eventos = (calcular_eventos_sfx(list(durs), cena_virada=cena_virada)
                    if _sfx_ligado(usar_sfx) else [])
-        entradas_sfx, grafo = _grafo_sfx(eventos, 0, "loudnorm=I=-14:TP=-1.5:LRA=11")
+        loudnorm = "loudnorm=I=-14:TP=-1.5:LRA=11"
+        entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)
+        entrada_capa = _entrada_da_capa(capa)
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", filtro_ass(ass)]
-        if grafo:
-            comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+                   *entradas_sfx, *entrada_capa]
+        if entrada_capa:
+            # Legenda + capa na mesma passada final: um encode, nao dois.
+            video = _filtro_final_com_capa(ass, 1 + len(entradas_sfx) // 2)
+            audio = grafo or f"[0:a]{loudnorm}[a]"
+            comando += ["-filter_complex", f"{video};{audio}",
+                        "-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+            comando += ["-vf", filtro_ass(ass)]
+            if grafo:
+                comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+            else:
+                comando += ["-af", loudnorm]
         r = _executar([*comando, *ARGS_MP4_FINAL, saida],
                       capture_output=True, text=True)
         if r.returncode != 0:
@@ -979,11 +1024,15 @@ def _duracoes_por_cena(tomadas: list[dict]) -> list[float]:
 @_limitar
 def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida: str,
                    bgm: str | None = None, usar_sfx: bool = False,
-                   cena_virada: int | None = None) -> str:
+                   cena_virada: int | None = None,
+                   capa: str | None = None) -> str:
     """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
     O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao.
-    `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela."""
+    `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela.
+    `capa` (still 1080x1920) entra na mesma passada final do `ass`, sobre os
+    primeiros `capa.CAPA_INICIO_S` s: um encode so, sem re-encodar o video."""
     _exigir_bgm(bgm)
+    _exigir_capa(capa)
     # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
     # `gradacao` importa `capa` para pousar a escala no creme do canal.
     from . import gradacao
@@ -1043,12 +1092,21 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                    if _sfx_ligado(usar_sfx) else [])
         loudnorm = _loudnorm_medido(f"{saida}.av.mp4")
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)
+        entrada_capa = _entrada_da_capa(capa)
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", filtro_ass(ass)]
-        if grafo:
-            comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+                   *entradas_sfx, *entrada_capa]
+        if entrada_capa:
+            # Legenda + capa na mesma passada final: um encode, nao dois.
+            video = _filtro_final_com_capa(ass, 1 + len(entradas_sfx) // 2)
+            audio = grafo or f"[0:a]{loudnorm}[a]"
+            comando += ["-filter_complex", f"{video};{audio}",
+                        "-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-af", loudnorm]
+            comando += ["-vf", filtro_ass(ass)]
+            if grafo:
+                comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+            else:
+                comando += ["-af", loudnorm]
         r = _executar([*comando, "-t", lim, *ARGS_MP4_FINAL, saida],
                       capture_output=True, text=True)
         if r.returncode != 0:

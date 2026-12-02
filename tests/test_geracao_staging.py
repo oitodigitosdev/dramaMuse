@@ -82,7 +82,7 @@ def _imagem_falsa(prompt, destino, dry_run=False, **kwargs):
     return "placeholder"
 
 
-def _montar_falso(imagens, audio, ass, saida, durs=None, bgm=None, cena_virada=None):
+def _montar_falso(imagens, audio, ass, saida, durs=None, bgm=None, cena_virada=None, capa=None):
     with open(saida, "wb") as f:
         f.write(b"short novo")
     return saida

@@ -48,7 +48,7 @@ def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
             f.write(b"\x89PNG\r\n\x1a\n")
         return "minimax"
 
-    def render_conta(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+    def render_conta(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None, capa=None):
         efeitos["render"] += 1
         with open(destino, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")
@@ -471,7 +471,6 @@ def _setup_pipeline_retomada_trilha(monkeypatch, tmp_path):
     monkeypatch.setattr(subs, "escrever_ass",
                         lambda frases, dest, gancho=None: (
                             open(dest, "w", encoding="utf-8").write("Dialogue:"), dest)[1])
-    monkeypatch.setattr(pipeline, "_queimar_capa_no_frame0", lambda pasta, rot, mp: None)
 
 
 def test_retomada_preserva_trilha_gravada_mesmo_se_biblioteca_mudar(monkeypatch, tmp_path):
@@ -495,7 +494,7 @@ def test_retomada_preserva_trilha_gravada_mesmo_se_biblioteca_mudar(monkeypatch,
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa_b))
     bgm_usada = []
 
-    def _montar_ok(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+    def _montar_ok(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None, capa=None):
         bgm_usada.append(bgm)
         with open(destino, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")
@@ -558,7 +557,7 @@ def _primeira_rodada_da_retomada(monkeypatch, tmp_path, faixa, tema="o corredor 
 
 
 def _render_ok(usadas):
-    def _montar(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+    def _montar(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None, capa=None):
         usadas.append(bgm)
         with open(destino, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")

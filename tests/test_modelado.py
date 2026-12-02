@@ -1061,7 +1061,7 @@ def _imagem_falsa(prompt, destino, **kwargs):
     return "placeholder"
 
 
-def _montar_falso(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+def _montar_falso(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):
     Path(saida).write_bytes(b"short modelado")
     return saida
 

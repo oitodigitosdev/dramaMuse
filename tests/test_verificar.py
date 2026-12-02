@@ -541,7 +541,8 @@ def test_capa_no_post_reprova_sem_capa_json(copia_boa):
     rel = verificar(copia_boa)
     check = next(c for c in rel["checagens"] if c["nome"] == "capa_no_post")
     assert check["ok"] is False and check["estado"] == "FAIL"
-    assert "pipeline._queimar_capa_no_frame0" in check["valor"]
+    assert "render.montar_tomadas" in check["valor"]
+    assert "parametro capa" in check["valor"]
     assert rel["ok"] is False
 
 

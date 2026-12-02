@@ -1,5 +1,4 @@
 import glob
-import hashlib
 import json
 import os
 import subprocess
@@ -213,19 +212,6 @@ def _videoclip(caminho):
                     "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", caminho],
                    check=True, timeout=600)
     return caminho
-
-
-def test_queimar_capa_no_frame0_grava_capa_json_do_mp4_final(tmp_path):
-    from dramamuse import pipeline
-    video = _videoclip(str(tmp_path / "short.mp4"))
-    pipeline._queimar_capa_no_frame0(
-        str(tmp_path), {"avulso": True, "id": "avulso-2026-11-19-manha",
-                        "cultura": "chilena", "titulo": "The Knocks"}, video)
-    with open(video, "rb") as f:
-        sha = hashlib.sha256(f.read()).hexdigest()
-    info = json.loads((tmp_path / "capa.json").read_text())
-    assert info == {"offset_ms": 0, "short_sha256": sha, "segundos": 0}
-    assert capa.offset_da_capa(str(tmp_path), sha) == 0
 
 
 def _videoclip_de_um_segundo(caminho):

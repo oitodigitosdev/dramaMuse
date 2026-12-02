@@ -863,7 +863,7 @@ def _tts_falso(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, es
     return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "dry", "sinteses_tts": 0}
 
 
-def _montar_falso(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+def _montar_falso(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):
     Path(saida).write_bytes(b"short modelado")
     return saida
 

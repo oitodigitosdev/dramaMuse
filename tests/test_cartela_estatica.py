@@ -170,7 +170,7 @@ def _renderizar_com_capa(origem, pasta, planos):
 
     A capa e um still claro no lugar do `capa.jpg` real: o que importa e que os
     primeiros `capa.CAPA_INICIO_S` s do MP4 sejam outros pixels, como no
-    `pipeline._queimar_capa_no_frame0`.
+    overlay `capa=` da passada final do render.
     """
     segmentos = []
     for indice, (movimento, duracao) in enumerate(planos):

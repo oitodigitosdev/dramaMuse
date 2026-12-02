@@ -54,12 +54,11 @@ DONOS: dict[str, tuple[str, ...]] = {
     "recusa.json": ("modelado.recusar_referencia",),
     "roteiro.json": ("pipeline.gravar_roteiro",),
     "run.json": ("custo.Orcamento.gravar",),
-    # O render grava, a capa do frame 0 cobre os primeiros 0,5 s e a cartela
-    # final emenda o fim: etapas distintas que reescrevem o mesmo video final.
+    # O render grava, ja com a capa do frame 0 na passada final, e a cartela
+    # final (legado) emenda o fim: etapas distintas que reescrevem o mesmo video.
     "short.mp4": (
         "render.montar",
         "render.montar_tomadas",
-        "pipeline._queimar_capa_no_frame0",
         "capa._cartela_final",
     ),
     "temporada.json": (),  # legado da serie: so leitura
