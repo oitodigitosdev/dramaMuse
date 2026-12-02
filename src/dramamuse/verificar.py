@@ -366,12 +366,25 @@ def _segundos_ass(ts: str) -> float:
 # palavra falada (contorno na camada de cima, com as vizinhas invisiveis) e a
 # 3a cor de enfase com o reset para o amarelo.
 _TAG_ASS_PRODUZIDA = re.compile(
-    r"\\(?:kf?\d+|bord\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|alpha&H[0-9A-Fa-f]{1,8}&"
+    r"\\(?:kf?\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|alpha&H[0-9A-Fa-f]{2}&"
     r"|t\(\d+,\d+,(?:\\bord\d+|\\fscx\d+\\fscy\d+)\))")
-# Evento da legenda do produtor: karaoke (`\k`) ou pop da palavra falada
-# (`\bord`). A checagem de titulo usa isso para nao ler a frase da legenda como
-# se fosse a capa.
-_RE_EVENTO_LEGENDA = re.compile(r"\\[kK](?:[fo])?\d+|\\bord\d+")
+_RE_KARAOKE = re.compile(r"\\[kK](?:[fo])?\d+")
+_RE_POP_BORDA = re.compile(r"\\t\(\d+,\d+,\\bord\d+\)")
+_RE_ALPHA_ASS = re.compile(r"\\alpha&H[0-9A-Fa-f]{2}&")
+
+
+def _eh_evento_pop(cabecalho: str, estilo: str, conteudo: str) -> bool:
+    """Pop real da palavra falada: camada 1, estilo TikTok, alpha ASS e pulso \\t(\\bord)."""
+    camada = cabecalho.removeprefix("Dialogue:").strip()
+    return (estilo == "TikTok" and camada == "1"
+            and bool(_RE_POP_BORDA.search(conteudo))
+            and bool(_RE_ALPHA_ASS.search(conteudo)))
+
+
+def _eh_evento_legenda(cabecalho: str, estilo: str, conteudo: str) -> bool:
+    """Evento de legenda do produtor: karaoke (\\k) ou pop real da camada 1."""
+    return ((estilo == "TikTok" and bool(_RE_KARAOKE.search(conteudo)))
+            or _eh_evento_pop(cabecalho, estilo, conteudo))
 
 
 def _sem_override_do_produtor(texto: str) -> str:
@@ -449,7 +462,7 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
         conteudo = campos[9] if len(campos) == 10 else partes[4]
         literal = re.sub(r"\{[^}]*\}", "", conteudo)
         literal = re.sub(r"\\[Nnh]", " ", literal)
-        karaoke = estilo == "TikTok" and bool(_RE_EVENTO_LEGENDA.search(conteudo))
+        karaoke = _eh_evento_legenda(partes[0], estilo, conteudo)
         e_texto_capa = bool(norma) and " ".join(literal.split()).casefold() == norma
         if not (any(chave in estilo.casefold() for chave in ESTILOS_TITULO)
                 or (e_texto_capa and not karaoke)):
@@ -550,8 +563,8 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
             return Checagem("gancho_tela", False,
                             f"Gancho {partes[1].strip()}-{partes[2].strip()}: "
                             f"{partes[4].strip()}", esperado)
-        # A fala pode coincidir com o titulo da capa: karaoke continua permitido.
-        if estilo == "TikTok" and re.search(r"\\[kK](?:[fo])?\d+", partes[4]):
+        # A fala pode coincidir com o titulo da capa: karaoke e pop continuam permitidos.
+        if _eh_evento_legenda(partes[0], estilo, partes[4]):
             continue
         try:
             fim = _segundos_ass(partes[2])
