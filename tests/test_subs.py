@@ -221,13 +221,29 @@ def test_ass_acende_a_palavra_inteira_sem_kf_e_marca_uma_enfase(tmp_path):
     assert "\\1c&H003333FF&}Never" in linha  # "door" tambem e impacto, mas nao ganha
     assert "\\1c&H0000FFFF&}open" in linha  # volta ao amarelo do karaoke
     # O pop da palavra falada fica na camada de cima, so com ela visivel.
-    pop = _pops(texto)[0]
-    assert r"\alpha&HFF&" in pop and r"\bord12" in pop
-    assert "Never" in pop
+    pops = _pops(texto)
+    assert len(pops) == 4
+    assert r"\alpha&HFF&" in pops[0] and r"\bord12" in pops[0]
+    assert "\\1c&H003333FF&" in pops[0] and "Never" in pops[0]
+    # "door" tambem e palavra de enfase, mas so a primeira do cue fica carmim.
+    assert "\\1c&H0000FFFF&" in pops[3] and "\\1c&H003333FF&" not in pops[3]
     from dramamuse.verificar import _checar_ass
 
     (tmp_path / "legendas.ass").write_text(texto, encoding="utf-8")
     assert _checar_ass(str(tmp_path)).ok
+
+
+def test_pop_nao_invade_silencio_apos_palavra_curta(tmp_path):
+    """Palavra de 40 ms seguida de 300 ms de pausa: o pop acaba em 0,04 s."""
+    frases = [{"inicio": 0.0, "fim": 0.64, "palavras": [
+        {"word": "Run", "start_ms": 0, "end_ms": 40},
+        {"word": "now", "start_ms": 340, "end_ms": 640}]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "curta.ass"))
+    with open(ass, encoding="utf-8") as f:
+        pops = _pops(f.read())
+    assert len(pops) == 2
+    assert pops[0].startswith("Dialogue: 1,0:00:00.00,0:00:00.04,TikTok,")
+    assert pops[1].startswith("Dialogue: 1,0:00:00.34,0:00:00.44,TikTok,")
 
 
 def test_ass_marca_numero_com_a_terceira_cor(tmp_path):

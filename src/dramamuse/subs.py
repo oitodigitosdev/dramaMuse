@@ -582,8 +582,8 @@ def _janelas_pop(f: dict) -> list[tuple[int, int, int]]:
     """(indice da palavra, inicio e fim do pop) em centesimos, na linha do karaoke.
 
     O pop comeca no mesmo centesimo em que o `\\k` acende a palavra e termina
-    em POP_TOTAL_MS, sem invadir a proxima palavra (a pausa continua sendo um
-    vao sem destaque) nem o fim do cue.
+    em POP_TOTAL_MS, sem invadir o silencio depois da palavra, a proxima
+    palavra nem o fim do cue.
     """
     palavras = [p for linha in f["linhas"] for p in linha]
     if not palavras:
@@ -596,8 +596,7 @@ def _janelas_pop(f: dict) -> list[tuple[int, int, int]]:
     for i, dur in enumerate(durs):
         inicio = atual + pausas[i]
         fim_da_fala = inicio + dur
-        proxima = fim_da_fala + (pausas[i + 1] if i + 1 < len(pausas) else 0)
-        fim = min(inicio + POP_TOTAL_MS // 10, proxima, fim_cue_cs)
+        fim = min(inicio + POP_TOTAL_MS // 10, fim_da_fala, fim_cue_cs)
         if fim > inicio:
             janelas.append((i, inicio, fim))
         atual = fim_da_fala
@@ -613,6 +612,7 @@ def _ass_pop(f: dict, indice: int, inicio_cs: int, fim_cs: int) -> str:
     escondidas. O contorno continua preto e opaco: quem pulsa e a espessura.
     """
     palavras = [p for linha in f["linhas"] for p in linha]
+    enfase = next((i for i, p in enumerate(palavras) if eh_palavra_enfase(p["word"])), None)
     ms = max(1, (fim_cs - inicio_cs) * 10)
     meio = max(1, ms // 2)
     linhas, i = [], 0
@@ -620,7 +620,7 @@ def _ass_pop(f: dict, indice: int, inicio_cs: int, fim_cs: int) -> str:
         partes = []
         for p in linha:
             if i == indice:
-                cor = COR_ENFASE_ASS if eh_palavra_enfase(p["word"]) else COR_KARAOKE_ASS
+                cor = COR_ENFASE_ASS if i == enfase else COR_KARAOKE_ASS
                 tags = (r"{\alpha&H00&\1c%s\t(0,%d,\bord%d)\t(%d,%d,\bord%d)}"
                         % (cor, meio, BORDA_POP, meio, ms, BORDA_LEGENDA))
             else:

@@ -75,14 +75,18 @@ def test_soma_do_karaoke_casa_com_o_fim_da_ultima_palavra(medidas):
 @given(medidas=st.lists(st.tuples(st.integers(40, 200), st.integers(10, 400)),
                         min_size=2, max_size=8))
 def test_pop_comeca_e_termina_dentro_da_fala_de_cada_palavra(medidas):
-    """O pop da palavra falada comeca no `\\k` dela e nao invade a proxima."""
+    """O pop da palavra falada comeca no `\\k` dela, fica na fala e nao invade a proxima."""
     evento, palavras = _evento(medidas)
     janelas = subs._janelas_pop(evento)
     assert [indice for indice, _, _ in janelas] == list(range(len(palavras)))
-    for (indice, inicio_cs, fim_cs), palavra, (_, pausa_ms) in zip(
-            janelas, palavras, medidas, strict=True):
+    fim_cue_cs = round(evento["fim"] * 100)
+    for pos, (indice, inicio_cs, fim_cs) in enumerate(janelas):
+        palavra = palavras[indice]
+        fim_palavra_cs = inicio_cs + max(1, (palavra["end_ms"] - palavra["start_ms"]) // 10)
         assert inicio_cs == (palavra["start_ms"] + 5) // 10
         assert fim_cs > inicio_cs
+        assert fim_cs <= fim_palavra_cs
+        assert fim_cs <= fim_cue_cs
+        if pos + 1 < len(janelas):
+            assert fim_cs <= janelas[pos + 1][1]
         assert (fim_cs - inicio_cs) * 10 <= subs.POP_TOTAL_MS
-        if pausa_ms >= 30:
-            assert (fim_cs - inicio_cs) * 10 <= subs.POP_TOTAL_MS
