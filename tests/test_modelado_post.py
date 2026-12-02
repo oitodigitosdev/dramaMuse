@@ -497,11 +497,60 @@ def test_titulo_reserva_do_caso_real_siguanaba_nao_repete_o_viral(
         _resposta("In El Salvador, men were warned about a beautiful woman"))
 
     assert roteiro["titulo"] == "Her long black hair covered her face"
+    assert roteiro["gancho_tela"]["texto"].startswith("In El Salvador")
     assert not modelado._repete_descricao(
         roteiro["titulo"], DESCRICAO_SIGUANABA)
     checagem = verificar._checar_post_proprio(roteiro)
     assert checagem.ok, checagem.valor
     assert checagem.estado == "PASS"
+
+
+def test_titulo_reserva_considera_marca_do_canal_na_fronteira_com_descricao(
+        tmp_path):
+    raiz = tmp_path / "dados"
+    descricao = (
+        "Scary urban legends in Mexico. "
+        "In the dark woods, a shadow waited beside the bridge."
+    )
+    fala = (
+        "In the dark woods, a shadow waited beside the bridge. "
+        "The stories are urban. Nobody returned."
+    )
+    _criar_referencia(raiz, "fronteira-marca", descricao, fala)
+    ref = _referencia(raiz, "fronteira-marca")
+
+    roteiro = modelado.montar_roteiro(
+        ref, [], titulo="In the dark woods, a shadow waited")
+
+    assert roteiro["titulo"] == "Nobody returned."
+    assert roteiro["metadados"]["titulo_post"] == (
+        "Nobody returned. | Legends in Ink")
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_titulo_reserva_cai_em_frase_fixa_sem_duplicar_marca(tmp_path):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Every midnight the lantern floats above the flooded bridge. "
+        "Nobody crosses the wooden planks after the bell strikes twelve. "
+        "Those who answer the whisper vanish before sunrise."
+    )
+    # A propria descricao tambem bloqueia "A Dark Folklore Tale" para testar
+    # que o fallback avanca sem duplicar "Legends in Ink".
+    descricao = f"{fala} A Dark Folklore Tale."
+    _criar_referencia(raiz, "tudo-repetido-fixa", descricao, fala)
+    ref = _referencia(raiz, "tudo-repetido-fixa")
+
+    roteiro = modelado.montar_roteiro(
+        ref, [], titulo="Every midnight the lantern floats")
+
+    assert roteiro["titulo"] == "Folklore Retelling"
+    assert roteiro["metadados"]["titulo_post"] == (
+        "Folklore Retelling | Legends in Ink")
+    assert roteiro["metadados"]["titulo_post"].count("Legends in Ink") == 1
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
 
 
 def test_titulo_reserva_cai_no_nome_da_entidade_quando_todas_as_frases_repetem(
