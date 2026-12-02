@@ -495,7 +495,8 @@ def _checar_capa_no_post(pasta: str, sha_video: str) -> Checagem:
     valor = ("capa.json ausente ou de outro short.mp4" if offset is None
              else f"capa.json offset {offset}ms, nao o frame 0")
     return Checagem("capa_no_post", False,
-                    f"{valor}; grave no pipeline._queimar_capa_no_frame0", esperado)
+                    f"{valor}; a capa entra na passada final de render.montar/"
+                    f"render.montar_tomadas (parametro capa)", esperado)
 
 
 def _id_episodio(pasta: str, roteiro: dict) -> str | None:

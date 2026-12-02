@@ -53,7 +53,7 @@ def _png(prompt, destino, dry_run=False, **kwargs):
     return "minimax"
 
 
-def _mp4(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+def _mp4(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None, capa=None):
     with open(destino, "wb") as f:
         f.write(b"\x00\x00\x00\x18ftypmp42")
     return destino
@@ -93,6 +93,30 @@ def _esperas(monkeypatch):
     registro = []
     monkeypatch.setattr(recuperacao, "_dormir", registro.append, raising=False)
     return registro
+
+
+def test_render_recebe_a_capa_e_grava_capa_json_do_mp4_final(geracao, monkeypatch):
+    """A capa entra no render (sem segunda passada) e capa.json aponta o frame 0."""
+    recebidas = []
+
+    def montar(imagens, audio, ass, destino, durs=None, bgm=None,
+               cena_virada=None, capa=None):
+        assert capa and os.path.isfile(capa)
+        recebidas.append(capa)
+        with open(destino, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return destino
+
+    monkeypatch.setattr(render, "montar", montar)
+    res = pipeline.rodar_tema("o quarto 7 estava ocupado", str(geracao))
+
+    pasta = res["pasta"]
+    assert [os.path.basename(caminho) for caminho in recebidas] == ["capa.jpg"]
+    assert os.path.isfile(os.path.join(pasta, "capa.jpg"))
+    info = json.loads(
+        open(os.path.join(pasta, "capa.json"), encoding="utf-8").read())
+    assert info == {"offset_ms": 0, "short_sha256": capa._sha256(res["mp4"]),
+                    "segundos": 0}
 
 
 def test_falha_passageira_de_imagem_retenta_no_mesmo_job(geracao, monkeypatch, capsys):
@@ -564,7 +588,7 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
     monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
 
-    def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+    def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):
         with open(saida, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")
         return saida
@@ -2371,7 +2395,7 @@ def test_falha_na_adocao_do_orfao_em_rodar_tema_limpa_staging_e_fecha_trava(
     monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
-    def _montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+    def _montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):
         with open(saida, "wb") as f:
             f.write(b"\x00\x00\x00\x18ftypmp42")
         return saida

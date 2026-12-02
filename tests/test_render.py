@@ -554,6 +554,72 @@ def test_args_finais_carregam_bt709_alem_de_48k_e_faststart():
         assert render.ARGS_MP4_FINAL[render.ARGS_MP4_FINAL.index(chave) + 1] == valor
 
 
+def _cor_media(png):
+    from PIL import Image, ImageStat
+
+    with Image.open(png) as imagem:
+        return ImageStat.Stat(imagem.convert("RGB")).mean
+
+
+def test_montar_tomadas_com_capa_usa_um_unico_encode_e_cobre_so_o_inicio(
+        tmp_path, monkeypatch):
+    """A capa entra na passada final (com SFX e legenda): um encode, frame 0..14.
+
+    O que era uma segunda passada de `capa.queimar_no_frame0` vira overlay no
+    mesmo ffmpeg que queima o ASS: a contagem de encodes do caminho final e 1.
+    """
+    from PIL import Image
+
+    cena1 = tmp_path / "imagem-01.png"
+    cena2 = tmp_path / "imagem-02.png"
+    # A gradacao leva o episodio para a paleta do canal (vermelho preservado):
+    # a cena sai vermelha e a capa (ambar) nao passa pela gradacao.
+    Image.new("RGB", (540, 960), (200, 30, 30)).save(cena1)
+    Image.new("RGB", (540, 960), (200, 30, 30)).save(cena2)
+    capa_jpg = tmp_path / "capa.jpg"
+    Image.new("RGB", (1080, 1920), (230, 200, 40)).save(capa_jpg)
+    audio = tmp_path / "voz.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "sine=f=220:d=1.5", "-ar", "44100", str(audio)], check=True)
+    ass = tmp_path / "legendas.ass"
+    ass.write_text(ASS_MINIMO, encoding="utf-8")
+    saida = tmp_path / "short.mp4"
+    tomadas = [
+        {"imagem": "imagem-01.png", "duracao_s": 0.6, "movimento": "zoom_in", "cena": 1},
+        {"imagem": "imagem-02.png", "duracao_s": 0.6, "movimento": "pan_left", "cena": 2},
+    ]
+
+    chamadas = []
+    real = render._executar
+
+    def espiao(cmd, check=False, capture_output=False, text=False):
+        chamadas.append(list(cmd))
+        return real(cmd, check=check, capture_output=capture_output, text=text)
+
+    monkeypatch.setattr(render, "_executar", espiao)
+    render.montar_tomadas(str(tmp_path), tomadas, str(audio), str(ass), str(saida),
+                          usar_sfx=True, capa=str(capa_jpg))
+
+    finais = [c for c in chamadas if c[-1] == str(saida)]
+    assert len(finais) == 1, finais
+    assert any("overlay=enable='lt(n,15)'" in arg for arg in finais[0])
+    assert str(capa_jpg) in finais[0]
+    assert not [c for c in chamadas if c[-1].endswith((".capa.mp4", ".burn.mp4"))]
+
+    cores = {}
+    for nome, quadro in (("q0", 0), ("q14", 14), ("q15", 15), ("q25", 25)):
+        destino = tmp_path / f"{nome}.png"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(saida), "-vf",
+                        f"select=eq(n\\,{quadro})", "-vsync", "0", "-frames:v", "1",
+                        str(destino)], check=True)
+        cores[nome] = _cor_media(destino)
+    for nome in ("q0", "q14"):  # capa ambar nos quadros n < 15
+        assert cores[nome][0] > 180 and cores[nome][1] > 150, (nome, cores[nome])
+        assert cores[nome][2] < 90, (nome, cores[nome])
+    for nome in ("q15", "q25"):  # do quadro 15 em diante, a cena do episodio
+        assert cores[nome][0] > 150 and cores[nome][1] < 90, (nome, cores[nome])
+
+
 def test_render_paralelo_preserva_ordem_e_limita_a_tres_workers(monkeypatch, tmp_path):
     assert render.MAX_WORKERS_RENDER == 3
     imagens = [str(tmp_path / f"c{i}.png") for i in range(6)]

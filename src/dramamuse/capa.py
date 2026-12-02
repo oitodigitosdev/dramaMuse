@@ -27,10 +27,13 @@ Cartela de texto do roteiro modelado: `desenhar_cartela` grava um PNG 768x1344 c
 caixa alta, fundo quase preto e o acento vermelho do canal; o pipeline a usa no lugar de uma
 imagem do Runware quando a tomada do viral e uma cartela.
 
-Capa no inicio do video (fluxo do pipeline): `capa_do_gancho` desenha a capa so com Pillow
-(fundo sintetico + serie + selo + texto do gancho) e `queimar_no_frame0` cobre os primeiros
-`CAPA_INICIO_S` s do video com o still (duracao e audio preservados). Depois disso a cena
-fica limpa. `extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` nao mudaram.
+Capa no inicio do video (fluxo do pipeline): `capa_do_gancho` desenha a capa so
+com Pillow (fundo sintetico + serie + selo + texto do gancho) e o render a
+entrega como `capa=` na MESMA passada final do `ass` (`render.montar`/
+`montar_tomadas`), cobrindo os primeiros `CAPA_INICIO_S` s sem re-encodar o
+video. `queimar_no_frame0` faz a mesma cobertura numa passada separada e fica
+para `--amostra-frame0` e reparo manual. Depois da capa a cena fica limpa.
+`extrair_frame0` tira o PNG da comparacao. `desenhar`/`gerar_capa` nao mudaram.
 
 Fontes livres em `fontes/` (Bebas Neue OFL, Permanent Marker e Special Elite Apache 2.0).
 
@@ -419,11 +422,11 @@ def offset_da_capa(pasta: str, sha_video: str) -> int | None:
 #
 # O Buffer recusa `thumbnailUrl` em video e nao tem capa para YouTube Shorts
 # (`publicar._asset_video`; so `metadata.thumbnailOffset` no Instagram/TikTok).
-# Por isso a capa vai QUEIMADA nos primeiros `CAPA_INICIO_S` s: `queimar_no_frame0`
-# poe o still 1080x1920 sobre esses quadros, mantendo a duracao e o audio. O nome
-# da funcao fica por compatibilidade com os chamadores. Nada muda no caminho
-# padrao de `montar`/`cartela`: quem chama e o job das 18:00 e a prova, com funcao
-# explicita, ate o Marcos autorizar o wrapper vivo.
+# Por isso a capa vai QUEIMADA nos primeiros `CAPA_INICIO_S` s. O pipeline
+# entrega a capa ao render (`capa=` em `render.montar`/`montar_tomadas`), que a
+# sobrepoe na mesma passada final do `ass`: um encode, sem re-encodar o
+# short.mp4. `queimar_no_frame0` faz a mesma cobertura numa passada separada e
+# continua atendendo `--amostra-frame0` e reparo manual.
 
 def _fundo_sintetico(semente: int = 7) -> Image.Image:
     """Fundo noturno 1080x1920 sem quadro do episodio: gradiente, grao e vinheta."""

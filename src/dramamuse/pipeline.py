@@ -616,8 +616,9 @@ def _continuidade_da_pasta(pasta: str) -> str:
 def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
     """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o inicio do video.
 
-    O texto grande nao vai para o ASS: ele existe so na capa que
-    `queimar_no_frame0` sobrepoe aos primeiros `capa.CAPA_INICIO_S` s do short.mp4.
+    O texto grande nao vai para o ASS: ele existe so na capa, que o render
+    sobrepoe aos primeiros `capa.CAPA_INICIO_S` s do short.mp4 na mesma passada
+    final do `ass` (parametro `capa` de `render.montar`/`montar_tomadas`).
     O selo do avulso nunca mostra o id interno (`capa.texto_do_selo`).
     """
     from . import capa
@@ -650,26 +651,6 @@ def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
                                    selo=selo, imagem=graduadas.get(imagem, imagem))
     finally:
         gradacao.limpar(temp_gradacao)
-
-
-def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str) -> str:
-    """Cobre os primeiros `capa.CAPA_INICIO_S` s do video com a capa; depois a cena fica limpa.
-
-    Grava `capa.json` com offset 0 e o sha256 do mp4 final: e esse offset que o
-    publicar manda ao Instagram/TikTok como capa do post.
-    """
-    from . import capa
-
-    capa_jpg = _capa_do_frame0(pasta, roteiro)
-    tmp = mp4 + ".capa.mp4"
-    try:
-        capa.queimar_no_frame0(mp4, capa_jpg, tmp)
-        os.replace(tmp, mp4)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-    capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
-    return capa_jpg
 
 
 def _episodio_pronto(pasta: str) -> str | None:
@@ -1452,6 +1433,12 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     alinhamento.gravar_alinhamento(pasta, cenas_alinhamento)
 
     def _render():
+        # A capa e o still do frame 0: gera antes do render (so Pillow) e entrega
+        # as imagens; ela entra na MESMA passada final do `ass`, sem re-encodar
+        # o short.mp4 inteiro depois. Do frame 1 em diante a cena fica limpa.
+        from . import capa as capa_mod
+
+        capa_jpg = _capa_do_frame0(pasta, roteiro)
         if ct.tomadas:
             assert ct.tomadas is not None
             modelado = eh_modelado(roteiro)
@@ -1468,14 +1455,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
             mp = render.montar_tomadas(pasta, toms, audio, ass,
                                       os.path.join(pasta, "short.mp4"), bgm=trilha,
-                                      cena_virada=virada)
+                                      cena_virada=virada, capa=capa_jpg)
         else:
             toms = None
             mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                               durs=durs, bgm=trilha, cena_virada=virada)
-        # O Buffer nao aceita capa separada: a capa com titulo vai no frame 0 do
-        # proprio video. Do frame 1 em diante a cena 1 fica sem texto queimado.
-        _queimar_capa_no_frame0(pasta, roteiro, mp)
+                               durs=durs, bgm=trilha, cena_virada=virada,
+                               capa=capa_jpg)
+        # Offset 0 do frame 0: e esse registro que o publicar manda ao
+        # Instagram/TikTok como capa do post (Buffer nao aceita capa separada).
+        capa_mod.gravar_capa_json(pasta, mp, offset_ms=0, segundos=0)
         return {"mp4": os.path.basename(mp), "tomadas": toms}
 
     rend = rec.executar(pasta, "render", _render) or {}
