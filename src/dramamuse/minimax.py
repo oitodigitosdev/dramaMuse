@@ -16,7 +16,11 @@ from .custo import OrcamentoEsgotado
 from .utils import executar_http, redigir, verificar_http
 
 W, H = 1080, 1920
+# A Runware corta `positivePrompt` neste tamanho; o prompt final do episodio
+# (`estilo_xilogravura.prompt_final`) tem que caber inteiro.
+LIMITE_PROMPT = 2000
 _SLOT_INFERENCIA_RUNWARE = threading.Lock()
+_agora = time.monotonic
 
 
 class RunwareOcupada(requests.HTTPError):
@@ -139,7 +143,7 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                 raise OrcamentoEsgotado("teto --teto-usd atingido antes da requisicao Runware")
         payload = {
             "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
-            "positivePrompt": prompt[:2000], "model": model,
+            "positivePrompt": prompt[:LIMITE_PROMPT], "model": model,
             "width": width, "height": height, "numberResults": 1,
             "outputFormat": "JPG", "outputType": "URL", "includeCost": True,
         }
@@ -150,6 +154,8 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         if referencia:
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
+        inicio = _agora()
+        espera_acumulada = 0.0
         try:
             for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
                 resposta = executar_http(
@@ -167,6 +173,10 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                 except (ValueError, TypeError, AttributeError):
                     ocupada = False
                 if not ocupada:
+                    if tentativa > 1 and resposta.ok:
+                        # Mede a curva de liberacao da reserva (sem timestamp do job).
+                        print(f"Runware liberou na tentativa {tentativa} apos "
+                              f"{_agora() - inicio:.1f}s", flush=True)
                     break
                 limite = 3 if concorrencia else 6
                 if tentativa >= limite:
@@ -174,8 +184,11 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                         f"Runware ocupada apos {tentativa} tentativas; "
                         f"{_diagnostico_runware(resposta)}", response=resposta)
                 print(f"Runware temporariamente ocupada; aguardando {espera}s "
-                      f"antes da tentativa {tentativa + 1}/{limite}", flush=True)
+                      f"antes da tentativa {tentativa + 1}/{limite} "
+                      f"(requisicoes em {_agora() - inicio - espera_acumulada:.1f}s; "
+                      f"espera acumulada {espera_acumulada:.0f}s)", flush=True)
                 time.sleep(espera)
+                espera_acumulada += espera
             try:
                 item_custo = resposta.json()["data"][0]
                 candidato = item_custo.get("cost")
