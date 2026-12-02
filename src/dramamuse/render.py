@@ -290,12 +290,17 @@ def _exigir_bgm(bgm: str | None) -> None:
         raise RuntimeError(f"trilha {os.path.basename(bgm)}: arquivo ausente no render")
 
 
+def _exigir_capa(capa_jpg: str | None) -> None:
+    """Capa escolhida tem de existir no render; None e o video sem capa."""
+    if capa_jpg is not None and not os.path.isfile(capa_jpg):
+        raise RuntimeError(f"capa {os.path.basename(capa_jpg)}: arquivo ausente no render")
+
+
 def _entrada_da_capa(capa_jpg: str | None) -> list[str]:
     """`-i` do still da capa na passada final; vazio quando o video nao tem capa."""
     if capa_jpg is None:
         return []
-    if not os.path.isfile(capa_jpg):
-        raise RuntimeError(f"capa {os.path.basename(capa_jpg)}: arquivo ausente no render")
+    _exigir_capa(capa_jpg)
     return ["-i", capa_jpg]
 
 
@@ -324,6 +329,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
            usar_sfx: bool = False, cena_virada: int | None = None,
            capa: str | None = None) -> str:
     _exigir_bgm(bgm)
+    _exigir_capa(capa)
     # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
     # `gradacao` importa `capa` para pousar a escala no creme do canal.
     from . import gradacao
@@ -1026,6 +1032,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     `capa` (still 1080x1920) entra na mesma passada final do `ass`, sobre os
     primeiros `capa.CAPA_INICIO_S` s: um encode so, sem re-encodar o video."""
     _exigir_bgm(bgm)
+    _exigir_capa(capa)
     # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
     # `gradacao` importa `capa` para pousar a escala no creme do canal.
     from . import gradacao

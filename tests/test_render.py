@@ -698,6 +698,35 @@ def test_bgm_apagada_depois_da_escolha_faz_o_render_falhar(
                 "voz.mp3", "l.ass", saida, bgm=str(faixa))
 
 
+@pytest.mark.parametrize("funcao", ["montar", "montar_tomadas"])
+def test_capa_ausente_faz_o_render_falhar_antes_do_ffmpeg(
+        monkeypatch, tmp_path, funcao):
+    """Capa inexistente falha no topo do render, antes de qualquer ffmpeg."""
+    chamadas = []
+
+    def proibido(*args, **kwargs):
+        chamadas.append((args, kwargs))
+        raise AssertionError("ffmpeg nao deveria ser chamado sem capa")
+
+    monkeypatch.setattr(render, "_executar", proibido)
+    monkeypatch.setattr(render, "_rodar", proibido)
+    monkeypatch.setattr(render, "_rodar_segmentos", proibido)
+    capa_ausente = tmp_path / "capa.jpg"
+    saida = str(tmp_path / "short.mp4")
+
+    with pytest.raises(RuntimeError, match="capa capa.jpg: arquivo ausente no render"):
+        if funcao == "montar":
+            render.montar([str(tmp_path / "imagem-01.png")], "voz.mp3", "l.ass",
+                          saida, durs=[1.0], capa=str(capa_ausente))
+        else:
+            render.montar_tomadas(
+                str(tmp_path),
+                [{"imagem": "imagem-01.png", "duracao_s": 1.0,
+                  "movimento": "zoom_in", "cena": 1}],
+                "voz.mp3", "l.ass", saida, capa=str(capa_ausente))
+    assert not chamadas
+
+
 # --- ponta a ponta com ffmpeg de verdade ---
 
 def test_montar_com_sfx_e_bt709_gera_mp4_valido(tmp_path):
