@@ -205,20 +205,45 @@ def _dialogos(texto):
     return [l for l in texto.splitlines() if l.startswith("Dialogue: 0,")]
 
 
-def test_ass_tem_pop_scale_na_primeira_palavra_e_uma_enfase(tmp_path):
+def _pops(texto):
+    return [l for l in texto.splitlines() if l.startswith("Dialogue: 1,")]
+
+
+def test_ass_acende_a_palavra_inteira_sem_kf_e_marca_uma_enfase(tmp_path):
     frases = subs.agrupar_frases(_marcas("Never open that door"))
     subs.escrever_ass(frases, str(tmp_path / "enfase.ass"))
     texto = open(tmp_path / "enfase.ass", encoding="utf-8").read()
     linha = _dialogos(texto)[0]
-    assert subs.TAG_POP_SCALE in linha
-    assert r"\fscx108\fscy108\t(0,80,\fscx100\fscy100)" in linha
+    # `\k` acende a palavra de uma vez; `\kf` pintava da esquerda para a direita.
+    assert r"\k" in linha and r"\kf" not in texto
+    assert r"\fscx" not in linha and r"\fscy" not in linha  # escala moveria as vizinhas
     assert linha.count("\\1c&H003333FF&") == 1  # so uma enfase por evento
     assert "\\1c&H003333FF&}Never" in linha  # "door" tambem e impacto, mas nao ganha
     assert "\\1c&H0000FFFF&}open" in linha  # volta ao amarelo do karaoke
+    # O pop da palavra falada fica na camada de cima, so com ela visivel.
+    pops = _pops(texto)
+    assert len(pops) == 4
+    assert r"\alpha&HFF&" in pops[0] and r"\bord12" in pops[0]
+    assert "\\1c&H003333FF&" in pops[0] and "Never" in pops[0]
+    # "door" tambem e palavra de enfase, mas so a primeira do cue fica carmim.
+    assert "\\1c&H0000FFFF&" in pops[3] and "\\1c&H003333FF&" not in pops[3]
     from dramamuse.verificar import _checar_ass
 
     (tmp_path / "legendas.ass").write_text(texto, encoding="utf-8")
     assert _checar_ass(str(tmp_path)).ok
+
+
+def test_pop_nao_invade_silencio_apos_palavra_curta(tmp_path):
+    """Palavra de 40 ms seguida de 300 ms de pausa: o pop acaba em 0,04 s."""
+    frases = [{"inicio": 0.0, "fim": 0.64, "palavras": [
+        {"word": "Run", "start_ms": 0, "end_ms": 40},
+        {"word": "now", "start_ms": 340, "end_ms": 640}]}]
+    ass = subs.escrever_ass(frases, str(tmp_path / "curta.ass"))
+    with open(ass, encoding="utf-8") as f:
+        pops = _pops(f.read())
+    assert len(pops) == 2
+    assert pops[0].startswith("Dialogue: 1,0:00:00.00,0:00:00.04,TikTok,")
+    assert pops[1].startswith("Dialogue: 1,0:00:00.34,0:00:00.44,TikTok,")
 
 
 def test_ass_marca_numero_com_a_terceira_cor(tmp_path):
@@ -236,7 +261,7 @@ def test_ass_eventos_colados_nao_sobrepoem_no_centesimo(tmp_path):
         {"inicio": 4.515, "fim": 5.0, "palavras": [
             {"word": "b", "start_ms": 4515, "end_ms": 5000}]}]
     ass = subs.escrever_ass(frases, str(tmp_path / "cola.ass"))
-    dl = [l for l in open(ass, encoding="utf-8") if l.startswith("Dialogue")]
+    dl = [l for l in open(ass, encoding="utf-8") if l.startswith("Dialogue: 0,")]
     assert len(dl) == 2
     assert ",0:00:02.90,0:00:04.51," in dl[0]
     assert ",0:00:04.52,0:00:05.00," in dl[1]
@@ -244,7 +269,7 @@ def test_ass_eventos_colados_nao_sobrepoem_no_centesimo(tmp_path):
 
 
 def _silabas_karaoke(linha: str) -> list[tuple[str, int, int, str]]:
-    """Palavras com o instante em que o preenchimento começa, em ms no grid do ASS.
+    """Palavras com o instante em que a cor troca, em ms no grid do ASS.
 
     Uma sílaba sem letra (a pausa) avança o relógio e não entra na lista.
     """
@@ -254,7 +279,7 @@ def _silabas_karaoke(linha: str) -> list[tuple[str, int, int, str]]:
     corpo = campos[4][5:] if campos[4].startswith(r"{\q2}") else campos[4]
     saida = []
     for tags, texto in re.findall(r"\{([^{}]*)\}([^{}]*)", corpo):
-        marca = re.search(r"\\kf(\d+)", tags)
+        marca = re.search(r"\\k(\d+)", tags)
         if not marca:
             continue
         duracao = int(marca.group(1))
@@ -269,17 +294,18 @@ def _centesimo_ms(ms: int) -> int:
     return (ms + 5) // 10 * 10
 
 
-def test_karaoke_comeca_no_centesimo_da_palavra_e_nao_na_soma_da_fala(tmp_path):
-    """E21: 'blood.' comeca 836 ms antes porque o \\kf soma so a fala e come a pausa.
+def test_karaoke_acende_no_centesimo_da_palavra_e_nao_na_soma_da_fala(tmp_path):
+    """E21: 'blood.' acende 836 ms depois porque o \\k cobre so a fala e a pausa e silaba sem letra.
 
-    O inicio de cada palavra fica no centesimo mais proximo. A duracao do \\kf
-    da palavra continua sendo a fala, para o preenchimento nao atravessar a pausa.
+    O inicio de cada palavra fica no centesimo mais proximo. A duracao do \\k
+    da palavra continua sendo a fala, para a cor nao atravessar a pausa.
     """
     frases = [{"inicio": 57.716, "fim": 59.345, "palavras": [
         {"word": "the", "start_ms": 57716, "end_ms": 58153},
         {"word": "blood.", "start_ms": 58986, "end_ms": 59345}]}]
     ass = subs.escrever_ass(frases, str(tmp_path / "pausa.ass"))
-    linha = _dialogos(open(ass, encoding="utf-8").read())[0]
+    texto = open(ass, encoding="utf-8").read()
+    linha = _dialogos(texto)[0]
     the, blood = _silabas_karaoke(linha)
     assert the[0] == "the"
     assert the[1] == 57720  # 57716 ja e o centesimo 57.72, igual ao cue arredondado
@@ -287,25 +313,28 @@ def test_karaoke_comeca_no_centesimo_da_palavra_e_nao_na_soma_da_fala(tmp_path):
     assert blood[0] == "blood."
     assert blood[1] == _centesimo_ms(58986)
     assert blood[2] == (59345 - 58986) // 10
-    assert subs.TAG_POP_SCALE in the[3]
     assert r"\1c&H003333FF&" in blood[3]
     assert linha.count(r"\1c&H003333FF&") == 1
+    # O pop de "blood." cai no mesmo centesimo em que o \k acende a palavra.
+    assert any(l.startswith("Dialogue: 1,0:00:58.99,0:00:59.09,") and "blood." in l
+               for l in _pops(texto))
 
 
 def test_karaoke_espera_palavra_que_comeca_depois_do_cue(tmp_path):
-    """O cue pode abrir antes da primeira palavra. O preenchimento nao."""
+    """O cue pode abrir antes da primeira palavra. A cor nao pode acender antes."""
     frases = [{"inicio": 1.0, "fim": 2.2, "palavras": [
         {"word": "Wait", "start_ms": 1250, "end_ms": 1550},
         {"word": "there", "start_ms": 1800, "end_ms": 2100}]}]
     ass = subs.escrever_ass(frases, str(tmp_path / "depois.ass"))
-    linha = _dialogos(open(ass, encoding="utf-8").read())[0]
+    texto = open(ass, encoding="utf-8").read()
+    linha = _dialogos(texto)[0]
     wait, there = _silabas_karaoke(linha)
     assert ",0:00:01.00," in linha
     assert wait[1] == _centesimo_ms(1250)
     assert wait[2] == (1550 - 1250) // 10
     assert there[1] == _centesimo_ms(1800)
     assert there[2] == (2100 - 1800) // 10
-    assert subs.TAG_POP_SCALE in wait[3]
+    assert [l for l in _pops(texto) if "Wait" in l][0].startswith("Dialogue: 1,0:00:01.25,")
 
 
 def test_karaoke_encurta_a_fala_que_invadiria_a_palavra_seguinte(tmp_path):
@@ -335,7 +364,8 @@ def test_karaoke_pausa_antes_da_segunda_linha():
     sat, still = _silabas_karaoke(linha)
     assert sat[1] == 0 and sat[2] == 30
     assert still[1] == 900 and still[2] == 30
-    assert subs.TAG_POP_SCALE in sat[3]
+    # a pausa entre as linhas continua sendo silaba sem letra ({\k60} antes de still)
+    assert r"{\k60}" in linha
 
 
 def test_karaoke_sem_pausa_mantem_uma_silaba_por_palavra(tmp_path):
@@ -347,7 +377,7 @@ def test_karaoke_sem_pausa_mantem_uma_silaba_por_palavra(tmp_path):
     aberto, fechado = _silabas_karaoke(linha)
     assert aberto[1] == 0 and aberto[2] == 30
     assert fechado[1] == 300 and fechado[2] == 30
-    assert linha.count(r"\kf") == 2
+    assert linha.count(r"\k") == 2
 
 
 def test_cue_de_45ms_ganha_duracao_legivel_no_grid_do_ass(tmp_path):
@@ -364,7 +394,7 @@ def test_cue_de_45ms_ganha_duracao_legivel_no_grid_do_ass(tmp_path):
     ]
     ass = subs.escrever_ass(frases, str(tmp_path / "curto.ass"))
     srt = subs.escrever_srt(frases, str(tmp_path / "curto.srt"))
-    dl = [linha for linha in open(ass, encoding="utf-8") if linha.startswith("Dialogue")]
+    dl = [linha for linha in open(ass, encoding="utf-8") if linha.startswith("Dialogue: 0,")]
     assert ",0:01:42.76,0:01:42.96," in dl[0]  # 0,20 s, dentro do vao ate 1:43,17
     assert ",0:01:43.17,0:01:44.65," in dl[1]
     assert "00:01:42,760 --> 00:01:42,960" in open(srt, encoding="utf-8").read()

@@ -18,7 +18,9 @@ def _frases():
 def test_ass_nao_tem_estilo_nem_dialogue_gancho(tmp_path):
     txt = open(subs.escrever_ass(_frases(), str(tmp_path / "s.ass")), encoding="utf-8").read()
     assert "Gancho" not in txt
-    assert txt.count(",TikTok,") == 2  # so o Style e os Dialogue de legenda
+    dialogos = [l for l in txt.splitlines() if l.startswith("Dialogue:")]
+    assert sum(1 for l in dialogos if l.startswith("Dialogue: 0,")) == 2
+    assert all(l.split(",", 4)[3] == "TikTok" for l in dialogos)
     assert "Style: Gancho" not in txt
 
 

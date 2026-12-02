@@ -596,7 +596,9 @@ def test_gancho_tela_string_do_llm_vira_dict_no_roteiro(
         "politica_capa": 1}
     ass = open(os.path.join(res["pasta"], "legendas.ass"), encoding="utf-8").read()
     assert "Gancho" not in ass
-    assert "Dialogue: 1,0:00:00.00," not in ass
+    assert "NEVER TAKE A TAPE" not in ass
+    assert all(l.split(",", 4)[3] == "TikTok" for l in ass.splitlines()
+               if l.startswith("Dialogue:"))
     assert os.path.isfile(os.path.join(res["pasta"], "capa.jpg"))
 
 
