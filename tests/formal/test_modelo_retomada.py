@@ -1172,7 +1172,7 @@ def etapa_paga_falsa(monkeypatch, tmp_path):
         Image.new("RGB", (8, 8), (30, 30, 30)).save(destino, "PNG")
         return "fake"
 
-    def montar(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None):
+    def montar(imagens, audio, ass, destino, durs=None, bgm=None, cena_virada=None, capa=None):
         with open(destino, "wb") as arquivo:
             arquivo.write(b"\x00\x00\x00\x18ftypmp42")
         return destino

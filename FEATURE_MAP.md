@@ -57,8 +57,9 @@ Workflow em `.github/workflows/offline.yml`; conferência em
 ## Gancho de tela e capa (EN)
 
 O roteiro carrega `gancho_tela` (`texto` e `imagem_frame0`). O texto não vai para o
-ASS: ele existe só na capa, que `capa.queimar_no_frame0` sobrepõe aos primeiros
-`capa.CAPA_INICIO_S` s do `short.mp4`; do frame 1 em diante a cena 1 fica limpa.
+ASS: ele existe só na capa, que o render (`capa=` em `render.montar`/
+`montar_tomadas`) sobrepõe aos primeiros `capa.CAPA_INICIO_S` s do `short.mp4` na
+mesma passada final da legenda; do frame 1 em diante a cena 1 fica limpa.
 A capa usa `imagem-01.png` de fundo e o selo da cultura (`capa.texto_do_selo`), nunca
 o id interno do avulso.
 

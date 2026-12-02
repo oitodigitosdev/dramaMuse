@@ -108,9 +108,10 @@ substituir as checagens de ASS/SRT, áudio e integridade. Detalhe em
 `docs/fluxo-editorial.md`.
 
 A capa com o texto do gancho é queimada **nos primeiros 0,5 s**
-(`capa.CAPA_INICIO_S`) do `short.mp4` (`pipeline._queimar_capa_no_frame0` →
-`capa.queimar_no_frame0`); nenhuma cena recebe o Dialogue `Gancho` e a cartela final
-saiu do fluxo do pipeline. Os episódios E11–E16 (e o E20) estão no ar: nenhum é
+(`capa.CAPA_INICIO_S`) do `short.mp4`: `pipeline._capa_do_frame0` gera o still e
+`render.montar`/`montar_tomadas` recebem `capa=` para sobrepor na mesma passada final
+do ASS (um encode só; `capa.queimar_no_frame0` fica para `--amostra-frame0`). Nenhuma
+cena recebe o Dialogue `Gancho` e a cartela final saiu do fluxo do pipeline. Os episódios E11–E16 (e o E20) estão no ar: nenhum é
 agendado de novo (`congelados.eh_congelado` + `auto_agendar._conferir_congelado`).
 
 ## Histórico

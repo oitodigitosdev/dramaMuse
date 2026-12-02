@@ -345,7 +345,8 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
     monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
     monkeypatch.setattr(render, "montar_tomadas",
-                        lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None:
+                        lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None,
+                        capa=None:
                         (open(saida, "wb").close(), saida)[1])
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
@@ -483,7 +484,7 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
         eventos["render"].append(("planejar", kwargs.get("cena_virada")))
         return planejar(*args, **kwargs)
 
-    def montar_observando(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None):
+    def montar_observando(pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):
         eventos["render"].append(("montar", cena_virada))
         with open(saida, "wb"):
             pass
