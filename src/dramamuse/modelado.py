@@ -198,7 +198,7 @@ TRATAMENTOS = frozenset((
 ARTIGOS_ENTIDADE = frozenset(("la", "el", "los", "las", "the", "a", "an"))
 ENTIDADES = frozenset((
     "tunda", "llorona", "manananggal", "aswang", "pontianak", "kuntilanak",
-    "chupacabra", "kuchisake", "wendigo", "skinwalker", "dybbuk", "rusalka",
+    "chupacabra", "kuchisake onna", "kuchisake", "wendigo", "skinwalker", "dybbuk", "rusalka",
     "moroi", "strigoi", "churel", "pret", "yakshi", "nukekubi", "jorogumo",
     "tengu", "oni", "kappa", "duende", "curupira", "saci", "boitata", "iara",
     "encantado", "mapinguari", "nahual", "sayona", "silbon", "cadejo",
@@ -256,13 +256,15 @@ TERMOS_ESCRITA: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("label", re.compile(r"\blabels?\b", re.I)),
 )
 
-# Sinais de ameaca aceitos na imagem 1 quando a fala/entidade os descreve. O
-# texto e comparado normalizado (minusculo, sem acento, hifen/apostrofo viram
-# espaco), por isso os padroes usam `\s+` no lugar de hifen.
-TERMOS_AMEACA: tuple[tuple[str, re.Pattern[str]], ...] = (
+# Termos de criatura aceitos na imagem 1 quando o roteiro nao nomeia entidade de
+# `ENTIDADES`. O texto e comparado normalizado (sem acento/possessivo, hifen
+# vira espaco), e cada padrao casa singular e plural/flexao.
+TERMOS_CRIATURA: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("rider in black", re.compile(r"\brider\s+in\s+black\b", re.I)),
+    ("restless dead", re.compile(r"\brestless\s+dead\b", re.I)),
+    ("snow woman", re.compile(r"\bsnow\s+woman\b", re.I)),
     ("creature", re.compile(r"\bcreatures?\b", re.I)),
     ("monster", re.compile(r"\bmonsters?\b", re.I)),
-    ("monstrous", re.compile(r"\bmonstrous\b", re.I)),
     ("beast", re.compile(r"\bbeasts?\b", re.I)),
     ("demon", re.compile(r"\bdemons?\b", re.I)),
     ("devil", re.compile(r"\bdevils?\b", re.I)),
@@ -274,56 +276,41 @@ TERMOS_AMEACA: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("wraith", re.compile(r"\bwraiths?\b", re.I)),
     ("revenant", re.compile(r"\brevenants?\b", re.I)),
     ("vampire", re.compile(r"\bvampires?\b", re.I)),
-    ("witch", re.compile(r"\bwitches?\b|\bwitch\b", re.I)),
-    ("shadow", re.compile(r"\bshadows?\b", re.I)),
-    ("silhouette", re.compile(r"\bsilhouettes?\b", re.I)),
-    ("figure", re.compile(r"\bfigures?\b", re.I)),
-    ("presence", re.compile(r"\bpresences?\b", re.I)),
-    ("horseman", re.compile(r"\bhorsemen?\b", re.I)),
-    ("rider in black", re.compile(r"\brider\s+in\s+black\b", re.I)),
-    ("horse head", re.compile(r"\bhorse(?:\s+s)?\s+head\b", re.I)),
-    ("horse headed", re.compile(r"\bhorse(?:\s+s)?\s+headed\b", re.I)),
+    ("witch", re.compile(r"\bwitch(?:es)?\b", re.I)),
+    ("horseman", re.compile(r"\bhorsem[ae]n\b", re.I)),
+)
+_PADROES_CRIATURA: dict[str, re.Pattern[str]] = dict(TERMOS_CRIATURA)
+
+# Sinais fisicos visiveis (corpo, olhos, cabelo, roupa) usados para:
+# (a) extrair 1-2 tracos fisicos da fala para o prompt/fallback da imagem 1;
+# (b) aprovar a imagem 1 que descreve a criatura sem nomea-la quando acumula
+#     pelo menos `SINAIS_MINIMOS_NA_DESCRICAO` sinais (sem shadow/silhouette/figure).
+# Compostos vem antes dos curtos para `_termos_encontrados` deduplicar sobreposicoes.
+SINAIS_FISICOS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("long black hair", re.compile(r"\blong\s+black\s+hair\b", re.I)),
+    ("woman in white", re.compile(r"\bwoman\s+in\s+white\b", re.I)),
+    ("horse headed", re.compile(r"\bhorse\s+headed\b", re.I)),
+    ("horse head", re.compile(r"\bhorse\s+head\b", re.I)),
     ("long legs", re.compile(r"\blong\s+legs?\b", re.I)),
     ("long limbs", re.compile(r"\blong\s+limbs?\b", re.I)),
     ("twisted limbs", re.compile(r"\btwisted\s+limbs?\b", re.I)),
     ("backward feet", re.compile(r"\bbackward(?:\s+footed)?\s+feet\b", re.I)),
+    ("veiled figure", re.compile(r"\bveiled\s+figure\b", re.I)),
+    ("white kimono", re.compile(r"\bwhite\s+kimono\b", re.I)),
+    ("white dress", re.compile(r"\bwhite\s+dress\b", re.I)),
+    ("long hair", re.compile(r"\blong\s+hair\b", re.I)),
+    ("red eyes", re.compile(r"\bred\s+eyes?\b", re.I)),
+    ("glowing eyes", re.compile(r"\bglowing\s+eyes?\b", re.I)),
+    ("blank eyes", re.compile(r"\bblank\s+eyes?\b", re.I)),
+    ("pale face", re.compile(r"\bpale\s+face\b", re.I)),
     ("claws", re.compile(r"\bclaws?\b", re.I)),
     ("fangs", re.compile(r"\bfangs?\b", re.I)),
     ("talons", re.compile(r"\btalons?\b", re.I)),
     ("horns", re.compile(r"\bhorns?\b", re.I)),
     ("hooves", re.compile(r"\bhoofs?\b|\bhooves?\b", re.I)),
     ("wings", re.compile(r"\bwings?\b", re.I)),
-    ("red eyes", re.compile(r"\bred\s+eyes\b", re.I)),
-    ("glowing eyes", re.compile(r"\bglowing\s+eyes\b", re.I)),
-    ("blank eyes", re.compile(r"\bblank\s+eyes\b", re.I)),
-    ("pale face", re.compile(r"\bpale\s+face\b", re.I)),
-    ("veiled figure", re.compile(r"\bveiled\s+figure\b", re.I)),
-    ("white dress", re.compile(r"\bwhite\s+dress\b", re.I)),
-    ("white kimono", re.compile(r"\bwhite\s+kimono\b", re.I)),
-    ("woman in white", re.compile(r"\bwoman\s+in\s+white\b", re.I)),
-    ("snow woman", re.compile(r"\bsnow\s+woman\b", re.I)),
-    ("long black hair", re.compile(r"\blong\s+black\s+hair\b", re.I)),
-    ("long hair", re.compile(r"\blong\s+hair\b", re.I)),
-    ("restless dead", re.compile(r"\brestless\s+dead\b", re.I)),
-    ("burning coal", re.compile(r"\bburning\s+coal\b", re.I)),
 )
-
-# Um sinal solto do vocabulario acima nao identifica a ameaca (roupa pendurada,
-# objeto ou cenario podem citar "white dress"/"shadow"); dois sinais fisicos
-# independentes descrevem a criatura mesmo sem nomea-la (ex.: Yuki-onna como
-# "long black hair" + "white kimono").
 SINAIS_MINIMOS_NA_DESCRICAO = 2
-
-# Sinais de `TERMOS_AMEACA` que descrevem forma visivel (corpo, roupa, silhueta).
-# Rotulo de papel na historia ("restless dead", "beast") nao vira traco do
-# prompt: a imagem 1 mostra o que se ve, nao o que a criatura faz.
-SINAIS_FISICOS = frozenset((
-    "horse head", "horse headed", "long legs", "long limbs", "twisted limbs",
-    "backward feet", "claws", "fangs", "talons", "horns", "hooves", "wings",
-    "red eyes", "glowing eyes", "blank eyes", "pale face", "veiled figure",
-    "white dress", "white kimono", "woman in white", "snow woman",
-    "long black hair", "long hair", "silhouette", "shadow", "figure",
-))
 
 PALAVRAS_ESTILO = frozenset((
     "woodcut", "linocut", "engraving", "xilogravura", "style", "art",
@@ -1392,21 +1379,32 @@ def _texto_hashtag(tag: object) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", limpa)
 
 
-def _entidade_do_roteiro(roteiro: dict) -> str | None:
-    partes = [str(roteiro.get("titulo") or "")]
-    cenas = roteiro.get("cenas")
-    if isinstance(cenas, list):
-        partes.extend(str(cena.get("fala") or "") for cena in cenas
-                      if isinstance(cena, dict))
+def _texto_do_episodio(roteiro: dict) -> str:
+    """Texto do episodio (titulo, gancho, falas, referencia, metadados), sem imagens."""
+    partes: list[str] = []
+    if roteiro.get("titulo"):
+        partes.append(str(roteiro["titulo"]))
+    gancho = roteiro.get("gancho_tela")
+    if isinstance(gancho, dict) and gancho.get("texto"):
+        partes.append(str(gancho["texto"]))
+    for cena in roteiro.get("cenas") or []:
+        if isinstance(cena, dict) and cena.get("fala"):
+            partes.append(str(cena["fala"]))
     referencia = roteiro.get("referencia")
-    if isinstance(referencia, dict):
-        partes.append(str(referencia.get("descricao") or ""))
+    if isinstance(referencia, dict) and referencia.get("descricao"):
+        partes.append(str(referencia["descricao"]))
     metadados = roteiro.get("metadados")
     if isinstance(metadados, dict):
+        if metadados.get("descricao"):
+            partes.append(str(metadados["descricao"]))
         hashtags = metadados.get("hashtags")
         if isinstance(hashtags, list):
             partes.extend(_texto_hashtag(tag) for tag in hashtags)
-    return entidade("\n".join(partes))
+    return "\n".join(partes)
+
+
+def _entidade_do_roteiro(roteiro: dict) -> str | None:
+    return entidade(_texto_do_episodio(roteiro))
 
 
 def _entidades_recentes(out_dir: str, entradas: list[_EntradaOut],
@@ -2150,9 +2148,9 @@ def _palavras_de_conteudo(corpo: str) -> list[str]:
 class Ameaca(NamedTuple):
     """Entidade/ameaca da imagem 1, derivada do proprio roteiro (sem LLM).
 
-    `termos` sao as frases normalizadas que contam como a ameaca na descricao:
-    o nome da entidade/seus tokens, o traco fisico da fala e os sinais de ameaca
-    (`TERMOS_AMEACA`) realmente presentes no texto do episodio.
+    `termos` contem apenas o nome completo da entidade (`ENTIDADES`) ou, sem
+    entidade, o termo principal de criatura (`TERMOS_CRIATURA`). `traco` traz
+    1-2 sinais fisicos (`SINAIS_FISICOS`) presentes na fala.
     """
 
     nome: str | None
@@ -2162,66 +2160,35 @@ class Ameaca(NamedTuple):
 
 
 def _normalizar_termo(texto: object) -> str:
-    """Minusculo, sem acento, pontuacao/hifen/apostrofo viram espaco.
-
-    O `s` solto de possessivo ("horse's head", "Tikbalang's") sai para a mesma
-    frase casar com a forma sem apostrofo.
-    """
-    palavras = re.findall(r"[a-z0-9]+", _sem_acento(str(texto or "")))
-    limpas = [
-        palavra for indice, palavra in enumerate(palavras)
-        if not (palavra == "s" and 0 < indice < len(palavras) - 1)
-    ]
-    return " ".join(limpas)
+    """Minusculo, sem acento/possessivo, hifen e pontuacao viram espaco."""
+    sem_possessivo = re.sub(r"['’]s\b", "", str(texto or ""), flags=re.I)
+    return " ".join(_tokens_nome(sem_possessivo))
 
 
-def _texto_da_ameaca(roteiro: dict) -> str:
-    """Texto do episodio que pode nomear a ameaca (sem a descricao da imagem 1)."""
-    partes: list[str] = []
-    titulo = roteiro.get("titulo")
-    if titulo:
-        partes.append(str(titulo))
-    gancho = roteiro.get("gancho_tela")
-    if isinstance(gancho, dict) and gancho.get("texto"):
-        partes.append(str(gancho["texto"]))
-    metadados = roteiro.get("metadados")
-    if isinstance(metadados, dict):
-        if metadados.get("descricao"):
-            partes.append(str(metadados["descricao"]))
-        tags = metadados.get("hashtags")
-        if isinstance(tags, list):
-            partes.extend(_texto_hashtag(tag) for tag in tags)
-    referencia = roteiro.get("referencia")
-    if isinstance(referencia, dict) and referencia.get("descricao"):
-        partes.append(str(referencia["descricao"]))
-    for cena in roteiro.get("cenas") or []:
-        if isinstance(cena, dict) and cena.get("fala"):
-            partes.append(str(cena["fala"]))
-    return "\n".join(partes)
+def _sinais_fisicos_no_texto(texto: str) -> list[str]:
+    return _termos_encontrados(_normalizar_termo(texto), SINAIS_FISICOS)
 
 
-def _termos_de_ameaca_no_texto(texto: str) -> list[str]:
-    normalizado = _normalizar_termo(texto)
-    achados: list[str] = []
-    for rotulo, padrao in TERMOS_AMEACA:
-        if padrao.search(normalizado) and rotulo not in achados:
-            achados.append(rotulo)
-    return achados
+def _termo_na_descricao(termo: str, normalizada: str) -> bool:
+    padrao = _PADROES_CRIATURA.get(termo)
+    if padrao is not None:
+        return bool(padrao.search(normalizada))
+    return bool(re.search(rf"\b{re.escape(termo)}(?:e?s)?\b", normalizada))
 
 
 def problema_da_ameaca(descricao: str, ameaca: Ameaca) -> str | None:
     """None quando a descricao mostra a entidade/ameaca da imagem 1.
 
-    Aceita o nome/termo da ameaca (do proprio roteiro) ou a criatura descrita
-    pelos tracos, quando a descricao acumula pelo menos
-    `SINAIS_MINIMOS_NA_DESCRICAO` sinais fisicos de `TERMOS_AMEACA`.
+    Aceita o nome completo da entidade (ou termo principal de criatura, com
+    plural/flexao) ou pelo menos `SINAIS_MINIMOS_NA_DESCRICAO` sinais fisicos
+    distintos de `SINAIS_FISICOS`.
     """
     if not ameaca.termos:
         return None
-    normalizada = f" {_normalizar_termo(descricao)} "
-    if any(termo and f" {termo} " in normalizada for termo in ameaca.termos):
+    normalizada = _normalizar_termo(descricao)
+    if any(_termo_na_descricao(termo, normalizada) for termo in ameaca.termos):
         return None
-    if len(_termos_de_ameaca_no_texto(descricao)) >= SINAIS_MINIMOS_NA_DESCRICAO:
+    if len(_sinais_fisicos_no_texto(descricao)) >= SINAIS_MINIMOS_NA_DESCRICAO:
         return None
     rotulo = ameaca.grafia or ameaca.nome or ameaca.termos[0]
     return f"imagem 1 sem a ameaca ({rotulo})"
@@ -2350,159 +2317,42 @@ def _limpar_trecho_para_fallback(trecho: str) -> str:
     return " ".join(palavras).rstrip(" ,.;:!?\"'()[]-")
 
 
-def _limpar_traco(texto: str) -> str:
-    """Traco curto e ilustravel da fala; vazio quando e comando/pronome/setting."""
-    if len(_normalizar_espacos(str(texto or "")).split()) > MAX_PALAVRAS_RESUMO_FALLBACK:
-        return ""
-    limpo = _limpar_trecho_para_fallback(texto)
-    if not limpo:
-        return ""
-    limpo = re.sub(
-        r"^(?:and|but|so|because|then|when|while|as|if|that)\s+", "", limpo, flags=re.I)
-    limpo = _normalizar_espacos(limpo).strip(" ,.;:!?\"'()[]-")
-    if not limpo or termina_em_palavra_funcional(limpo):
-        return ""
-    if len(_palavras_de_conteudo(limpo)) < 1:
-        return ""
-    if limpo.split()[0].casefold() in _INICIOS_NAO_DESCRITIVOS:
-        return ""
-    return limpo
-
-
-def _clausulas_do_traco(texto: str) -> list[str]:
-    partes = re.split(
-        r"[,;:—–…]|\.\.\.|\b(?:before|after|until|while|when|by|to)\b",
-        _normalizar_espacos(texto),
-        flags=re.I,
-    )
-    candidatos: list[str] = []
-    for parte in [texto, *partes]:
-        limpo = _limpar_traco(parte)
-        if limpo and limpo not in candidatos:
-            candidatos.append(limpo)
-    return candidatos
-
-
-def _posicao_do_nome(texto: str, nome: str) -> tuple[int, int] | None:
-    alvo = _palavras_normalizadas(nome)
-    if not alvo:
-        return None
-    tokens = re.findall(r"[^\W_]+", texto)
-    normalizados = [_sem_acento(token) for token in tokens]
-    for inicio in range(len(tokens) - len(alvo) + 1):
-        if normalizados[inicio:inicio + len(alvo)] == alvo:
-            return inicio, inicio + len(alvo)
-    return None
-
-
-def _traco_da_ameaca(roteiro: dict, nome: str | None) -> str | None:
-    """Traco fisico da entidade na fala (ou na descricao propria/referencia)."""
-    if not nome:
-        return None
-    textos: list[str] = [
-        _HASHTAG.sub(" ", str(cena.get("fala") or ""))
-        for cena in roteiro.get("cenas") or []
-        if isinstance(cena, dict) and cena.get("fala")
-    ]
-    metadados = roteiro.get("metadados")
-    if isinstance(metadados, dict) and metadados.get("descricao"):
-        textos.append(_HASHTAG.sub(" ", str(metadados["descricao"])))
-    referencia = roteiro.get("referencia")
-    if isinstance(referencia, dict) and referencia.get("descricao"):
-        textos.append(_HASHTAG.sub(" ", str(referencia["descricao"])))
-    melhor: tuple[int, str] | None = None
-    for texto in textos:
-        sentencas = _sentencas_da_fala(texto) or [texto]
-        for indice, sentenca in enumerate(sentencas):
-            posicao = _posicao_do_nome(sentenca, nome)
-            if posicao is None:
-                continue
-            tokens = re.findall(r"[^\W_]+", sentenca)
-            depois = " ".join(tokens[posicao[1]:])
-            for candidato in _clausulas_do_traco(depois):
-                forte = candidato.split()[0].casefold() in _INICIOS_DE_OBJETO
-                ameaca = bool(_termos_de_ameaca_no_texto(candidato))
-                nota = 5 if ameaca else 4 if forte else 2
-                if melhor is None or nota > melhor[0]:
-                    melhor = (nota, candidato)
-            acumulado: list[str] = []
-            for anterior in reversed(sentencas[:indice]):
-                limpo = _limpar_traco(anterior)
-                if not limpo:
-                    for candidato in _clausulas_do_traco(anterior):
-                        if _termos_de_ameaca_no_texto(candidato):
-                            if melhor is None or 5 > melhor[0]:
-                                melhor = (5, candidato)
-                    break
-                tentativa = [limpo, *acumulado]
-                if len(" ".join(tentativa).split()) > MAX_PALAVRAS_RESUMO_FALLBACK:
-                    break
-                acumulado = tentativa
-            if acumulado:
-                inteiro = ", ".join(acumulado)
-                if len(inteiro.split()) <= MAX_PALAVRAS_RESUMO_FALLBACK:
-                    limpo = _limpar_traco(inteiro)
-                    if limpo:
-                        nota = 5 if _termos_de_ameaca_no_texto(limpo) else 4
-                        if melhor is None or nota > melhor[0]:
-                            melhor = (nota, limpo)
-                for candidato in _clausulas_do_traco(inteiro):
-                    forte = candidato.split()[0].casefold() in _INICIOS_DE_OBJETO
-                    ameaca = bool(_termos_de_ameaca_no_texto(candidato))
-                    nota = 5 if ameaca else 4 if forte else 1
-                    if melhor is None or nota > melhor[0]:
-                        melhor = (nota, candidato)
-    return melhor[1] if melhor else None
-
-
 def _grafia_no_texto(texto: str, nome: str) -> str | None:
-    alvo = _palavras_normalizadas(nome)
+    alvo = _tokens_nome(nome)
     if not alvo:
         return None
     for parte in str(texto or "").splitlines():
-        tokens = re.findall(r"[^\W_]+", parte)
-        normalizados = [_sem_acento(token) for token in tokens]
-        for inicio in range(len(tokens) - len(alvo) + 1):
+        matches = list(re.finditer(r"[^\W_]+", parte))
+        normalizados = [_chave_de_nome(m.group()) for m in matches]
+        for inicio in range(len(matches) - len(alvo) + 1):
             if normalizados[inicio:inicio + len(alvo)] == alvo:
-                return " ".join(tokens[inicio:inicio + len(alvo)])
+                trecho = parte[matches[inicio].start():matches[inicio + len(alvo) - 1].end()]
+                if re.fullmatch(r"[^\W_]+(?:[\s-]+[^\W_]+)*", trecho, re.UNICODE):
+                    return _normalizar_espacos(trecho)
+                return " ".join(m.group() for m in matches[inicio:inicio + len(alvo)])
     return None
-
-
-def _termos_da_ameaca(texto: str, nome: str | None,
-                      traco: str | None) -> tuple[str, ...]:
-    termos: list[str] = []
-
-    def adicionar(valor: object) -> None:
-        termo = _normalizar_termo(valor)
-        if termo and termo not in termos:
-            termos.append(termo)
-
-    if nome:
-        adicionar(nome)
-        for token in _palavras_normalizadas(nome):
-            if len(token) >= 4:
-                adicionar(token)
-    if traco:
-        adicionar(traco)
-    for termo in _termos_de_ameaca_no_texto(texto):
-        adicionar(termo)
-    return tuple(termos)
 
 
 def ameaca_da_primeira_imagem(roteiro: dict) -> Ameaca:
     """Entidade/ameaca da imagem 1 derivada do proprio roteiro, sem chamada LLM."""
-    texto = _texto_da_ameaca(roteiro)
+    texto = _texto_do_episodio(roteiro)
     nome = entidade(texto)
     grafia = _grafia_no_texto(texto, nome) if nome else ""
-    if grafia and grafia.isupper() and len(grafia) > 1:
+    if grafia and (grafia.isupper() or grafia.islower()) and len(grafia) > 1:
         grafia = grafia.title()
-    traco = _traco_da_ameaca(roteiro, nome) if nome else None
-    termos_texto = _termos_de_ameaca_no_texto(texto)
-    if not traco:
-        multi = [termo for termo in termos_texto if len(termo.split()) >= 2]
-        traco = max(multi, key=lambda termo: len(termo.split())) if multi else None
-    return Ameaca(nome=nome, grafia=grafia or "",
-                  termos=_termos_da_ameaca(texto, nome, traco), traco=traco)
+    if nome:
+        termos: tuple[str, ...] = (_normalizar_termo(nome),)
+    else:
+        criaturas = _termos_encontrados(_normalizar_termo(texto), TERMOS_CRIATURA)
+        termos = (criaturas[0],) if criaturas else ()
+    fala = "\n".join(
+        str(cena.get("fala") or "")
+        for cena in roteiro.get("cenas") or []
+        if isinstance(cena, dict) and cena.get("fala")
+    )
+    sinais = sorted(_sinais_fisicos_no_texto(fala), key=lambda s: -len(s.split()))
+    traco = ", ".join(sinais[:2]) or None
+    return Ameaca(nome=nome, grafia=grafia or "", termos=termos, traco=traco)
 
 
 def _minuscula_inicial(texto: str) -> str:
@@ -2512,53 +2362,6 @@ def _minuscula_inicial(texto: str) -> str:
             and not (len(primeira.group()) > 1 and primeira.group().isupper())):
         return texto[:1].lower() + texto[1:]
     return texto
-
-
-_PALAVRA_DO_TRACO = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
-
-
-def _fim_do_sinal_fisico(clausula: str) -> int | None:
-    """Fim (em palavras) do sinal fisico de `TERMOS_AMEACA` mais a direita.
-
-    Compara palavra a palavra em minusculo e sem acento (o possessivo `'s` cai:
-    "horse's head" casa com o rotulo `horse head`), sem perder a grafia do texto.
-    """
-    palavras = _PALAVRA_DO_TRACO.findall(clausula)
-    normalizadas = [re.sub(r"['’]s$", "", _sem_acento(p).casefold()) for p in palavras]
-    fim: int | None = None
-    for rotulo, _ in TERMOS_AMEACA:
-        if rotulo not in SINAIS_FISICOS:
-            continue
-        alvo = rotulo.split()
-        for inicio in range(len(normalizadas) - len(alvo) + 1):
-            if normalizadas[inicio:inicio + len(alvo)] == alvo:
-                candidato = inicio + len(alvo)
-                if fim is None or candidato > fim:
-                    fim = candidato
-    return fim
-
-
-def _traco_fisico(traco: str | None) -> str | None:
-    """Parte visivel do traco da fala ("a horse's head"), sem o comportamento.
-
-    A fala costuma dar papel e aparencia juntos ("a veiled figure lures solitary
-    men into the dark"); a imagem 1 so aproveita ate o fim do sinal fisico de
-    cada clausula. Sem sinal fisico ("asks for a ride"), devolve None.
-    """
-    if not traco:
-        return None
-    partes: list[str] = []
-    for clausula in re.split(r"[,;:]", _normalizar_espacos(str(traco))):
-        fim = _fim_do_sinal_fisico(clausula)
-        if not fim:
-            continue
-        palavras = _PALAVRA_DO_TRACO.findall(clausula)[:fim]
-        trecho = " ".join(palavras[:MAX_PALAVRAS_RESUMO_FALLBACK]).strip()
-        if trecho and _palavras_de_conteudo(trecho) and trecho not in partes:
-            partes.append(trecho)
-    if not partes:
-        return None
-    return ", ".join(_minuscula_inicial(parte) for parte in partes)
 
 
 def _quem_da_ameaca(ameaca: Ameaca) -> str:
@@ -2571,7 +2374,7 @@ def _quem_da_ameaca(ameaca: Ameaca) -> str:
 
 def _corpo_da_ameaca(ameaca: Ameaca) -> str:
     nome = _quem_da_ameaca(ameaca)
-    traco = _minuscula_inicial(_traco_fisico(ameaca.traco) or _FALLBACK_CENA)
+    traco = ameaca.traco or _FALLBACK_CENA
     return f"{nome}, {traco}" if nome else traco
 
 
@@ -2612,8 +2415,7 @@ def _frente_da_ameaca(ameaca: Ameaca) -> str:
     quem = _quem_da_ameaca(ameaca)
     if not quem:
         return ""
-    traco = _traco_fisico(ameaca.traco)
-    sujeito = f"{quem} ({traco})" if traco else quem
+    sujeito = f"{quem} ({ameaca.traco})" if ameaca.traco else quem
     return (f"The {sujeito} looms in the foreground, menacing and clearly visible; "
             "behind it: ")
 
@@ -2745,15 +2547,14 @@ def _sha256_entrada_imagens(roteiro: dict) -> str:
 
 def _ameaca_para_prompt(ameaca: Ameaca) -> str:
     nome = ameaca.grafia or ameaca.nome
-    traco = _traco_fisico(ameaca.traco)
     if nome:
-        if traco:
+        if ameaca.traco:
             return (f"{nome} - the narration gives this physical trait: "
-                    f"{traco}.")
+                    f"{ameaca.traco}.")
         return f"{nome}."
     if ameaca.termos:
         return ("the threat the narration warns about: "
-                + ", ".join(ameaca.termos[:3]) + ".")
+                + ", ".join(ameaca.termos) + ".")
     return "the creature or presence the narration warns about."
 
 
