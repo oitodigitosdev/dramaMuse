@@ -221,11 +221,12 @@ def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
 def feedback_qualidade(nota: float, motivo: str, ct=None) -> str:
     """Pedido de reescrita quando o Jev reprova o roteiro pronto (corte 8/10)."""
     ct = ct or perfil_ativo()
-    motivo = (motivo or "abaixo do corte").strip()
     if ct.tomadas:
+        motivo = (motivo or "below cut").strip() or "below cut"
         return (f"The quality judge scored this script {nota:.1f}/10 (minimum 8). "
                 f"Reason: {motivo}. Rewrite the story fixing that, keep every rule, "
                 "and reply with the complete JSON only.")
+    motivo = (motivo or "abaixo do corte").strip() or "abaixo do corte"
     return (f"O juiz de qualidade deu {nota:.1f}/10 a este roteiro (minimo 8). "
             f"Motivo: {motivo}. Reescreva a historia corrigindo esse ponto, "
             "mantenha todas as regras, e responda so o JSON completo.")

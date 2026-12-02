@@ -169,7 +169,7 @@ def _instalar_dubles_pipeline(monkeypatch, tmp_path: Path, *, tts_log=None, img_
     else:
         monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: pytest.fail("nao deveria chamar llm"))
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=0, estilos=None, vozes=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=0, estilos=None, vozes=None, estilos_edge=None):
         if tts_log is not None:
             tts_log.append(list(falas))
         if falhar_tts and falhar_tts(falas):

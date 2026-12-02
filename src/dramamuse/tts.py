@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import glob
+import math
 import os
 import re
 import shutil
@@ -24,7 +25,7 @@ from typing import Literal
 from . import alinhamento, recuperacao, subs, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
-from .utils import redigir, validar_audio
+from .utils import AudioInvalido, redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -676,7 +677,7 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
     return partes, marcas, sentencas, durs
 
 
-def _concatenar(partes: list[str], pasta: str) -> str:
+def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
     final = os.path.join(pasta, "narracao.mp3")
     lista = temporario = None
     try:
@@ -688,7 +689,7 @@ def _concatenar(partes: list[str], pasta: str) -> str:
             temporario = f.name
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-xerror", "-f", "concat", "-safe", "0",
                         "-i", lista, "-c:a", "libmp3lame", temporario], check=True, timeout=120)
-        validar_audio(temporario, "mp3")
+        validar_audio(temporario, "mp3", permitir_silencio=dry_run)
         os.replace(temporario, final)
         return final
     finally:
@@ -743,7 +744,7 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
             falas, temporaria,
             lambda i, _f: os.path.join(temporaria, f"fala-{i:02d}.mp3"),
             _um)
-        audio = _concatenar(partes, pasta)
+        audio = _concatenar(partes, pasta, dry_run=dry_run)
         _instalar_edge(temporaria, pasta)
     finally:
         shutil.rmtree(temporaria, ignore_errors=True)
@@ -768,9 +769,11 @@ def cortar_silencio_inicial(caminho: str, max_s: float = 1.5) -> bool:
                         "silenceremove=start_periods=1:start_duration=0:"
                         f"start_threshold={SILENCIO_INICIAL_DB}dB:"
                         f"start_silence={respiro:g}",
-                        tmp], check=True, capture_output=True)
+                        tmp], check=True, capture_output=True, timeout=120)
         if os.path.getsize(tmp) == 0:
             raise RuntimeError("corte vazio")
+        if duracao_s(tmp) <= 0:
+            raise RuntimeError("corte sem audio")
         os.replace(tmp, caminho)
         return True
     except Exception as e:  # noqa: BLE001 - audio original continua valido
@@ -883,6 +886,39 @@ def _insumo_fala(fala: str, estilo: str | None, voz: str | None,
     })
 
 
+class ValidadorIndisponivel(RuntimeError):
+    """O validador nao conseguiu medir o wav pago (timeout do ffprobe/ffmpeg,
+    binario ausente ou processo morto por sinal).
+
+    Nao diz nada sobre o conteudo do arquivo: a fala e o recibo ja pagos ficam
+    onde estao e a etapa retenta no mesmo job. Por isso `_sintetizar_en`
+    relanca esta excecao sem cair no fallback edge, que trocaria a fala paga
+    por outra sintese."""
+
+
+def _duracao_do_reaproveitado(caminho: str) -> float | None:
+    """Duração da fala paga que a retomada quer reaproveitar.
+
+    Recibo legado pode apontar para um wav sem amostras (sha256 e insumo
+    conferem, mas não há áudio): `ffprobe` devolve duração N/A/0 e a retomada
+    cairia no fallback. Devolve None nesse caso; a cena é sintetizada de novo,
+    só ela, e o recibo inválido é descartado.
+
+    Só áudio comprovadamente inválido descarta o recibo: falha operacional do
+    validador (timeout do ffprobe/ffmpeg, binário ausente, erro de execução ou
+    processo morto por sinal) sobe como `ValidadorIndisponivel`, que retenta a
+    etapa sem apagar a mídia já paga nem cair no fallback edge."""
+    try:
+        dur = validar_audio(caminho, "wav")
+    except AudioInvalido:
+        return None
+    except Exception as erro:  # noqa: BLE001 - falha do validador, nao do audio
+        raise ValidadorIndisponivel(
+            f"nao consegui validar o wav pago {os.path.basename(caminho)}: "
+            f"{type(erro).__name__}: {erro}") from erro
+    return dur if math.isfinite(dur) and dur > 0 else None
+
+
 def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
                        vozes: list[str | None] | None = None
                        ) -> tuple[str, list[dict], list[dict], list[float], float]:
@@ -918,13 +954,21 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         insumo = _insumo_fala(fala, estilo, voz_cena, i == 1)
         recibo = recuperacao.fala_reaproveitavel(pasta, nome, insumo)
         if recibo is not None:
-            conta["pausas_cortadas_s"] = (
-                float(conta["pausas_cortadas_s"])
-                + float(recibo.get("pausas_cortadas_s") or 0.0))
-            print(f"TTS: {nome} reaproveitado (cena ja paga com os mesmos insumos)",
-                  flush=True)
-            preparadas.append((i, fala, dest, duracao_audio(dest)))
-            continue
+            dur_reaproveitada = _duracao_do_reaproveitado(dest)
+            if dur_reaproveitada is None:
+                # Wav sem amostras com recibo válido (legado): descarta só esta
+                # cena; as outras continuam reaproveitadas.
+                recuperacao.esquecer_fala(pasta, nome)
+                print(f"TTS: {nome} reaproveitado sem audio valido; "
+                      "sintetizando a cena de novo", flush=True)
+            else:
+                conta["pausas_cortadas_s"] = (
+                    float(conta["pausas_cortadas_s"])
+                    + float(recibo.get("pausas_cortadas_s") or 0.0))
+                print(f"TTS: {nome} reaproveitado (cena ja paga com os mesmos insumos)",
+                      flush=True)
+                preparadas.append((i, fala, dest, dur_reaproveitada))
+                continue
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)
         cena_conta: dict = {"pausas_cortadas_s": 0.0}
         try:
@@ -941,13 +985,16 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
             time.sleep(PAUSA_RETRY_S)
             _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
                                    contabilidade=cena_conta)
+        dur = duracao_audio(dest)
+        if not math.isfinite(dur) or dur <= 0:
+            raise RuntimeError(f"audio invalido apos cortes: {nome} ({dur}s)")
         conta["pausas_cortadas_s"] = (
             float(conta["pausas_cortadas_s"])
             + float(cena_conta["pausas_cortadas_s"]))
         # Recibo na hora: queda depois daqui nao paga esta cena de novo.
         recuperacao.registrar_fala(pasta, nome, insumo,
                                    pausas_cortadas_s=cena_conta["pausas_cortadas_s"])
-        preparadas.append((i, fala, dest, duracao_audio(dest)))
+        preparadas.append((i, fala, dest, dur))
 
     if _alinhar_whisper_ligado() and preparadas:
         alinhados = alinhamento.alinhar_varias(
@@ -1016,7 +1063,8 @@ def resumo_alinhamento_cenas(falas: list[str], sentencas: list[dict],
 
 def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
                    estilos: list[str] | None = None,
-                   vozes: list[str | None] | None = None
+                   vozes: list[str | None] | None = None,
+                   estilos_edge: list[str] | None = None,
                    ) -> tuple[str, list[dict], list[dict], list[float], dict]:
     """Gemini com fallback de episodio inteiro para o edge en-US (WordBoundary):
     o provedor escolhido narra todas as cenas, nunca mistura vozes."""
@@ -1028,6 +1076,10 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
                 "provedor_tts": "gemini", "sinteses_tts": 1,
                 "pausas_cortadas_s": cortadas}
         except OrcamentoEsgotado:
+            raise
+        except ValidadorIndisponivel:
+            # O wav pago existe; so a medida falhou. Trocar para o edge aqui
+            # apagaria a fala paga: a etapa retenta com a midia intacta.
             raise
         except Exception as e:
             print(f"Aviso: Gemini TTS falhou ({type(e).__name__}: {redigir(str(e))[:120]}); "
@@ -1041,7 +1093,7 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
         sinteses = 0
     audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
         falas, pasta, voz_fallback, False, RITMO_PCT, boundary="WordBoundary",
-        estilos=estilos)
+        estilos=estilos_edge if estilos_edge is not None else estilos)
     return audio, marcas, sentencas, durs, {
         "provedor_tts": "edge", "sinteses_tts": sinteses,
         "pausas_cortadas_s": cortadas}
@@ -1050,7 +1102,8 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
 def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
                      dry_run: bool = False, ritmo: int = RITMO_PCT,
                      estilos: list[str] | None = None,
-                     vozes: list[str | None] | None = None) -> tuple[
+                     vozes: list[str | None] | None = None,
+                     *, estilos_edge: list[str] | None = None) -> tuple[
                          str, list[dict], list[dict], list[float], dict]:
     """Sintetiza cada fala separada e concatena na fachada do perfil ativo.
     `vozes` = `voz_personagem` por cena (OIT-67): resolve para a voz Gemini do
@@ -1067,7 +1120,7 @@ def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
             "provedor_tts": "dry", "sinteses_tts": 0,
             "pausas_cortadas_s": cortadas}
     if ct.tomadas:
-        return _sintetizar_en(falas, pasta, voz, estilos, vozes)
+        return _sintetizar_en(falas, pasta, voz, estilos, vozes, estilos_edge)
     audio, marcas, sentencas, durs, cortadas = _sintetizar_edge(
         falas, pasta, voz, False, ritmo)
     return audio, marcas, sentencas, durs, {

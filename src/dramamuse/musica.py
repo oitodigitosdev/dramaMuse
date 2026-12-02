@@ -267,10 +267,12 @@ def garantir(pasta: str = "musica", humor: str = "noturno_neutro",
     if faltam <= 0:
         return 0
     candidatos = [p for p in _catalogo(pasta)
-                  if _mapear_palavras(_texto_da_peca(p)) != "noturno_neutro"
+                  if (humor == "noturno_neutro"
+                      or _mapear_palavras(_texto_da_peca(p)) != "noturno_neutro")
                   and any(c in _texto_da_peca(p).lower() for c in ESCURAS)
                   and _arquivo_de(p) not in existentes]
-    candidatos.sort(key=lambda p: (-sum(1 for c in CHAVES_HUMOR[humor]
+    candidatos.sort(key=lambda p: (_mapear_palavras(_texto_da_peca(p)) != humor,
+                                   -sum(1 for c in CHAVES_HUMOR[humor]
                                         if c in _texto_da_peca(p).lower()),
                                    str(p.get("title", ""))))
 

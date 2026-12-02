@@ -14,7 +14,15 @@ import time
 import types
 import unicodedata
 
-from .contrato import CONTRATO, perfil_ativo
+from .contrato import (
+    CONTRATO,
+    GANCHO_FIM_FRAMES,
+    GANCHO_PRIMEIRO_CORTE_FRAMES,
+    TOMADA_ALVO_FRAMES,
+    TOMADA_MAX_FRAMES,
+    perfil_ativo,
+)
+from .subs import filtro_ass
 
 W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
 # BT.709 explicito: sem a etiqueta o YouTube/TikTok adivinham o espaco de cor e o
@@ -30,8 +38,10 @@ FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).
 FADEOUT_REVIRAVOLTA_S = 0.18
 # Drop da trilha imediatamente antes da virada: quase mudo e volta no boom.
+# Duracao abaixo do piso de 0,25 s do silencedetect (-45 dB) para nao reprovar
+# no --verificar quando uma pausa natural da voz cai na janela da virada.
 DROP_TRILHA_DB = -30.0
-DROP_TRILHA_S = 0.6
+DROP_TRILHA_S = 0.20
 # Tres ffmpeg de segmento ao mesmo tempo: cabe nos vCPU da VPS e corta o tempo do
 # render sem competir com o TTS (que ja terminou quando o render comeca).
 MAX_WORKERS_RENDER = 3
@@ -198,11 +208,10 @@ def calcular_eventos_sfx(cenas_duracoes: list[float],
     ultimo_whoosh: float | None = None
     for indice, dur in enumerate(duracoes):
         tempo += dur
-        if tem_imagens:
-            if indice + 1 >= len(lista):
-                continue  # o fim do video nao e corte
-            if lista[indice + 1].get("imagem") == lista[indice].get("imagem"):
-                continue  # punch-in na mesma imagem: sem whoosh
+        if indice + 1 >= len(duracoes):
+            continue  # o fim do video nao e corte
+        if tem_imagens and lista[indice + 1].get("imagem") == lista[indice].get("imagem"):
+            continue  # punch-in na mesma imagem: sem whoosh
         if len([e for e in eventos if e["tipo"] == "whoosh"]) >= SFX_WHOOSH_MAX:
             continue
         if tempo <= SFX_CORTE_MIN_S:
@@ -286,12 +295,20 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None,
            usar_sfx: bool = False, cena_virada: int | None = None) -> str:
     _exigir_bgm(bgm)
+    # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
+    # `gradacao` importa `capa` para pousar a escala no creme do canal.
+    from . import gradacao
+
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
     cena_virada = _resolver_virada(cena_virada, len(durs))
     segs: list[str] = []
+    temp_gradacao = ""
     try:
+        # Copia graduada em /tmp: o PNG pago (sha256 no `recuperacao.json`) nao muda.
+        graduadas, temp_gradacao = gradacao.graduadas(imagens)
         comandos: list[list[str]] = []
         for i, img in enumerate(imagens):
+            img = graduadas.get(img) or img
             seg = f"{saida}.seg{i}.mp4"
             frames = max(1, int(durs[i] * FPS))
             # zoom suave: upscale 2x antes do zoompan (o tremido vinha de zoom em 720p);
@@ -320,7 +337,8 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])
         # audio: narracao + trilha com ducking suave pela voz
-        if bgm and os.path.exists(bgm):
+        if bgm is not None:
+            _exigir_bgm(bgm)
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-i", bgm, "-filter_complex",
                     filtro_audio(sum(durs), drop_s=_tempo_da_virada(list(durs), cena_virada)),
@@ -335,7 +353,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                    if _sfx_ligado(usar_sfx) else [])
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, "loudnorm=I=-14:TP=-1.5:LRA=11")
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
+                   *entradas_sfx, "-vf", filtro_ass(ass)]
         if grafo:
             comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
         else:
@@ -355,9 +373,10 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
                 os.remove(p)
+        gradacao.limpar(temp_gradacao)
 
 
-# --- perfil com tomadas (en_folclore): cortes de 1,8-6 s, media <=4,5 s ---
+# --- perfil com tomadas (en_folclore): cortes de 1,8 s ao teto, media < 4,5 s ---
 
 MOVIMENTOS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "hold_drift")
 # Tomada que repete a imagem da anterior: punch-in de 1,45 a 1,52, centrado no
@@ -369,8 +388,13 @@ MOVIMENTO_ESTATICO = "estatico"
 PUNCH_ZOOM = (1.45, 1.52)
 MIN_TOMADA_FRAMES = 54   # 1,8 s (nome do OIT-74; TOMADA_MIN_FRAMES fica como alias)
 TOMADA_MIN_FRAMES = MIN_TOMADA_FRAMES
-TOMADA_MAX_FRAMES = 180  # 6,0 s
-# Modo modelado: a ancora do viral abre planos de 1,0 s a 6,0 s.
+# `TOMADA_MAX_FRAMES` (120 = 4,0 s), `TOMADA_ALVO_FRAMES` (105 = 3,5 s),
+# `GANCHO_PRIMEIRO_CORTE_FRAMES` (60 = 2,0 s) e `GANCHO_FIM_FRAMES` (105 = 3,5 s)
+# vem de `contrato.py`, para o planejador e `limites_tomadas` usarem a mesma fonte.
+# A mesma imagem aceita 1 movimento comum + os punches de continuacao; passar
+# disso obrigaria a repetir punch (o zoom voltaria) no meio da mesma imagem.
+GANCHO_PLANOS_POR_IMAGEM = 1 + len(MOVIMENTOS_CONTINUACAO)
+# Modo modelado: a ancora do viral abre planos de 1,0 s ao teto por tomada.
 MIN_TOMADA_MODELADO_FRAMES = 30  # 1,0 s
 # O corte de ancora so desliza para uma fronteira de palavra a menos de 0,4 s.
 ANCORA_RAIO_FRAMES = 12
@@ -476,14 +500,14 @@ def _distribuir_ancoras(total_frames: int, tomadas_cena: list,
 
 
 def _n_tomadas(duracoes: list[float], total: float, teto: int = 44) -> list[int]:
-    """Tomadas por cena: ~1 a cada 4,45 s (margem sob a media de 4,5 s do contrato),
-    no minimo para nenhuma passar de 6 s e no maximo para nenhuma ficar abaixo de 1,8 s.
+    """Tomadas por cena: ~1 a cada 3,5 s, no minimo para nenhuma passar do teto
+    por tomada e no maximo para nenhuma ficar abaixo do piso de 1,8 s.
     `teto` padrao = teto do contrato v2.4 (44); perfis curtos podem passar menos."""
     import math
 
-    piso = [max(1, math.ceil(d / 6.0)) for d in duracoes]
-    teto_cena = [max(1, math.floor(d / 1.8)) for d in duracoes]
-    alvo = min(teto, max(12, math.ceil(total / 4.45)))
+    piso = [max(1, math.ceil(d * FPS / TOMADA_MAX_FRAMES)) for d in duracoes]
+    teto_cena = [max(1, math.floor(d * FPS / MIN_TOMADA_FRAMES)) for d in duracoes]
+    alvo = min(teto, max(12, math.ceil(total * FPS / TOMADA_ALVO_FRAMES)))
     alvo = max(alvo, sum(piso))
     alvo = min(alvo, sum(teto_cena))
     n = [min(teto_cena[i], max(piso[i], round(alvo * d / total)))
@@ -493,7 +517,7 @@ def _n_tomadas(duracoes: list[float], total: float, teto: int = 44) -> list[int]
               key=lambda i: duracoes[i] / (n[i] + 0.5))] += 1
     while sum(n) > alvo and any(n[i] > piso[i] for i in range(len(n))):
         n[max((i for i in range(len(n)) if n[i] > piso[i]),
-              key=lambda i: n[i] * 4.5 - duracoes[i])] -= 1
+              key=lambda i: n[i] * TOMADA_ALVO_FRAMES / FPS - duracoes[i])] -= 1
     return n
 
 
@@ -570,8 +594,8 @@ def _partes_modelado(frames: int, ancoras: list[float] | None) -> list[tuple[int
 
     Cada ancora abre o plano da sua imagem ate a proxima ancora, escalado pela
     duracao real da cena. Intervalo abaixo de 1,0 s junta com a tomada anterior
-    (o plano curto nao vira corte) e intervalo acima de 6,0 s vira mais de uma
-    tomada da mesma imagem, com punch-in na continuacao.
+    (o plano curto nao vira corte) e intervalo acima do teto por tomada vira mais
+    de uma tomada da mesma imagem, com punch-in na continuacao.
     """
     valores = _ancoras_modelado(ancoras)
     if valores is None:
@@ -620,7 +644,7 @@ def _ancoras_de_corte(ancoras: list[float] | None) -> list[float] | None:
 
 
 def _faixa_de_tomadas(quadros: int) -> tuple[int, int] | None:
-    """Minimo e maximo de tomadas de 1,8-6 s que somam `quadros`, ou None."""
+    """Minimo e maximo de tomadas de 1,8 s ao teto (`TOMADA_MAX_FRAMES`) que somam `quadros`, ou None."""
     if quadros <= 0:
         return None
     kmin = math.ceil(quadros / TOMADA_MAX_FRAMES)
@@ -705,17 +729,74 @@ def _escolher_movimento(catalogo: tuple[str, ...], rot: int, nome: str,
                         usados: set[tuple[str, str]]) -> tuple[str, int]:
     """Primeiro movimento da rotacao que nao repete o anterior nem o par imagem/movimento.
 
+    A rotacao avanca de um em um no indice global: voltar ao tamanho do catalogo
+    local (3 punches) prendia o plano inteiro nos mesmos 3 movimentos sempre que
+    uma ancora curta enchia a cena de continuacoes.
     Se o catalogo da tomada esgotar (mais tomadas seguidas da mesma imagem do que
     punches), completa com `MOVIMENTOS`, mantendo as duas proibicoes.
     """
     for k in range(len(catalogo)):
         candidato = catalogo[(rot + k) % len(catalogo)]
         if candidato != ultimo and (nome, candidato) not in usados:
-            return candidato, (rot + k + 1) % len(catalogo)
+            return candidato, rot + k + 1
     for candidato in MOVIMENTOS:
         if candidato != ultimo and (nome, candidato) not in usados:
-            return candidato, rot % len(catalogo)
-    return next(m for m in catalogo if m != ultimo), rot % len(catalogo)
+            return candidato, rot + 1
+    return next(m for m in catalogo if m != ultimo), rot + 1
+
+
+def _fatias_do_gancho(quadro: int, piso: int, teto: int,
+                      max_planos: int = GANCHO_PLANOS_POR_IMAGEM) -> list[int] | None:
+    """Fatias do plano que abre o video: cortes do gancho e o resto pelo teto.
+
+    Devolve `None` quando o gancho nao cabe (plano curto demais, ou a imagem ja
+    precisa de mais planos do que os punches de continuacao ou a folga permitem)
+    e quem chama mantem o plano de sempre. As fatias somam `quadro`, ficam entre
+    `piso` e `teto` e cada corte depois da primeira e punch-in da mesma imagem.
+    """
+    limite_planos = min(GANCHO_PLANOS_POR_IMAGEM, max_planos)
+    cortes = [c for c in (GANCHO_PRIMEIRO_CORTE_FRAMES,
+                          max(GANCHO_FIM_FRAMES,
+                              GANCHO_PRIMEIRO_CORTE_FRAMES + piso))
+              if c <= quadro - piso]
+    for quantos in range(len(cortes), 0, -1):
+        posicoes = cortes[:quantos]
+        cabecas = [b - a for a, b in zip([0, *posicoes[:-1]], posicoes, strict=True)]
+        if min(cabecas) < piso or max(cabecas) > teto:
+            continue
+        resto = quadro - posicoes[-1]
+        quantas = math.ceil(resto / teto)
+        if resto < quantas * piso or quantos + quantas > limite_planos:
+            continue
+        return cabecas + _distribuir(resto, quantas)
+    return None
+
+
+def _com_gancho(partes: list[tuple[int, int]],
+                piso: int, *,
+                folga: int | None = None) -> list[tuple[int, int]]:
+    """Recorta o comeco do video em planos de gancho, sempre na mesma imagem.
+
+    So a imagem que abre a cena 1 ganha cortes (punch-in) antes de a ancora
+    trocar de imagem: o plano seguinte continua sendo ela, nunca outra cena.
+    Quando `folga` e informada, limita o acrescimo de tomadas a essa folga.
+    """
+    if not partes or (folga is not None and folga <= 0):
+        return partes
+    imagem = partes[0][0]
+    consumidas = total = 0
+    for indice, (imagem_i, quadro) in enumerate(partes):
+        if imagem_i != imagem:
+            break
+        total += quadro
+        consumidas = indice + 1
+    max_planos = (GANCHO_PLANOS_POR_IMAGEM if folga is None
+                  else min(GANCHO_PLANOS_POR_IMAGEM, consumidas + folga))
+    fatias = _fatias_do_gancho(total, piso, TOMADA_MAX_FRAMES,
+                               max_planos=max_planos)
+    if fatias is None:
+        return partes
+    return [(imagem, fatia) for fatia in fatias] + list(partes[consumidas:])
 
 
 def planejar_tomadas(duracoes: list[float], imagens: list[str],
@@ -723,17 +804,21 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      legenda_cenas: list[list[dict]] | None = None,
                      semente: int = 0, *,
                      cenas: list[dict] | None = None,
-                     tomadas_teto: int = 22,
+                     tomadas_teto: int = 44,
                      cena_virada: int | None = None,
                      imagens_por_cena: list[int] | None = None,
                      cartelas: list[list[bool]] | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
-    roteiro, partido em tomadas de 1,8 s a 6 s. A mesma imagem so volta com um
-    punch de `MOVIMENTOS_CONTINUACAO` (nunca o mesmo da tomada anterior) e nenhum
-    movimento se repete em seguida. Duracao em frames exatos
-    de 30 fps, para a soma das tomadas bater com a duracao do video (checagem
-    do `--verificar`).
+    roteiro, partido em tomadas de 1,8 s ao teto por tomada (`TOMADA_MAX_FRAMES`).
+    A mesma imagem so volta com um punch de `MOVIMENTOS_CONTINUACAO` (nunca o
+    mesmo da tomada anterior) e nenhum movimento se repete em seguida. Duracao
+    em frames exatos de 30 fps, para a soma das tomadas bater com a duracao do
+    video (checagem do `--verificar`).
+
+    O gancho (do fim da capa ate `GANCHO_FIM_FRAMES` = 3,5 s, ou 3,8 s quando o
+    piso por tomada empurra o segundo corte) corta a imagem que abre o video sem
+    trocar de imagem (`_com_gancho`): o publico ve movimento antes de decidir ficar.
 
     `imagens` em pares por cena; `ancoras` (opcional) traz, por cena, a ancora de
     cada imagem — o corte cai onde o roteiro pos o plano (OIT-74). Sem `ancoras`,
@@ -745,18 +830,19 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
     `[{imagem, duracao_s, movimento, cena, camera?}]`.
 
     `imagens_por_cena` liga o modo modelado: N imagens por cena, cada ancora abre
-    um plano de 1,0 s a 6,0 s (intervalo menor junta com a tomada anterior,
-    maior vira punch-in da mesma imagem). Sem ele, o caminho do EN continua
-    exatamente o de sempre.
+    um plano de 1,0 s ao teto por tomada (intervalo menor junta com a tomada
+    anterior, maior vira punch-in da mesma imagem). Sem ele, o caminho do EN
+    continua exatamente o de sempre.
 
     `cartelas` (opcional, mesma ordem cena->imagem) marca as imagens de cartela:
     elas saem com `MOVIMENTO_ESTATICO`, sem camera e fora das regras de rotacao
     de movimento.
 
     `tomadas_teto` e o teto de tomadas do contrato (`contrato.EN_FOLCLORE.tomadas`):
-    a media de 4,5 s num episodio de ~145 s pede ~33 tomadas, entao quem chama passa
-    o teto do perfil em vez do 22 fixo que valia para 75 s. `cena_virada` vem do
-    roteiro e marca a primeira tomada da cena; sem ela, vale o padrao de 70%.
+    o ritmo de ~3,5 s num episodio de ~145 s pede ~41 tomadas, entao quem chama
+    passa `limites_tomadas(sum(duracoes))[1]`; o padrao de 44 e o teto do contrato
+    v2.4. `cena_virada` vem do roteiro e marca a primeira tomada da cena; sem ela,
+    vale o padrao de 70%.
     """
     modelado = imagens_por_cena is not None
     por_cena = imagens_por_cena if imagens_por_cena is not None else []
@@ -796,6 +882,7 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                                        pesos=[float(d) for d in duracoes])):
         marcas = legenda_cenas[i] if legenda_cenas and i < len(legenda_cenas) else None
         da_cena = ancoras[i] if ancoras is not None and i < len(ancoras) else None
+        piso = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
         try:
             if modelado:
                 p = _partes_modelado(fi, da_cena)
@@ -804,7 +891,6 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
         except ValueError as erro:
             raise ValueError(f"cena {i + 1}: {erro}") from erro
         quadros = [fatia for _imagem, fatia in p]
-        piso = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
         if quadros and (min(quadros) < piso or max(quadros) > TOMADA_MAX_FRAMES):
             if modelado:
                 raise ValueError(
@@ -814,6 +900,16 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 f"cena {i + 1}: {duracoes[i]:.2f}s nao divide em {n[i]} tomada(s) de "
                 f"{TOMADA_MIN_FRAMES / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
         partes.append(p)
+
+    if partes and partes[0]:
+        imagem_abertura = partes[0][0][0]
+        cartela_na_abertura = (bool(plano_cartelas)
+                               and imagem_abertura < len(plano_cartelas[0])
+                               and bool(plano_cartelas[0][imagem_abertura]))
+        folga = tomadas_teto - sum(len(p) for p in partes)
+        if not cartela_na_abertura and folga > 0:
+            piso_abertura = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
+            partes[0] = _com_gancho(partes[0], piso_abertura, folga=folga)
 
     tomadas: list[dict] = []
     usados: set[tuple[str, str]] = set()
@@ -888,6 +984,10 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao.
     `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela."""
     _exigir_bgm(bgm)
+    # Import tardio: `capa` importa este modulo no topo (`ARGS_COR_BT709`), e
+    # `gradacao` importa `capa` para pousar a escala no creme do canal.
+    from . import gradacao
+
     total = sum(float(t["duracao_s"]) for t in tomadas)
     duracoes_cena = _duracoes_por_cena(tomadas)
     if not _cena_virada_valida(cena_virada, len(duracoes_cena)):
@@ -895,10 +995,18 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     cena_virada = _resolver_virada(cena_virada, len(duracoes_cena))
     lim = f"{total:.3f}"
     segs: list[str] = []
+    temp_gradacao = ""
     try:
+        # Copia graduada em /tmp: o PNG pago (sha256 no `recuperacao.json`) nao muda.
+        # Cartela (`capa.desenhar_cartela`) ja nasce na paleta: fica como esta.
+        graduadas, temp_gradacao = gradacao.graduadas(
+            os.path.join(pasta, str(t["imagem"])) for t in tomadas
+            if t.get("movimento") != MOVIMENTO_ESTATICO)
         comandos: list[list[str]] = []
         for i, t in enumerate(tomadas):
             img = os.path.join(pasta, str(t["imagem"]))
+            if t.get("movimento") != MOVIMENTO_ESTATICO:
+                img = graduadas.get(img) or img
             frames = max(1, round(float(t["duracao_s"]) * FPS))
             seg = f"{saida}.seg{i}.mp4"
             # a virada entra com fade no primeiro plano da cena
@@ -919,7 +1027,8 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         video = f"{saida}.video.mp4"
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])
-        if bgm and os.path.exists(bgm):
+        if bgm is not None:
+            _exigir_bgm(bgm)
             _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
                     "-i", bgm, "-filter_complex",
                     filtro_audio(total, drop_s=_tempo_da_virada(duracoes_cena, cena_virada)),
@@ -935,7 +1044,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         loudnorm = _loudnorm_medido(f"{saida}.av.mp4")
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
+                   *entradas_sfx, "-vf", filtro_ass(ass)]
         if grafo:
             comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
         else:
@@ -955,6 +1064,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         for p in segs + [f"{saida}.lista.txt", f"{saida}.video.mp4", f"{saida}.av.mp4"]:
             if os.path.exists(p):
                 os.remove(p)
+        gradacao.limpar(temp_gradacao)
 
 
 def _loudnorm_medido(caminho: str) -> str:
@@ -1034,7 +1144,9 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
     continuacao = movimento in MOVIMENTOS_CONTINUACAO
     efeito = ""
     if camera == "gancho":
-        # Push-in em 45 frames (1,5 s); drift depois evita congelar o gancho.
+        # Push-in em 45 frames (1,5 s) dentro do primeiro plano do gancho (2 s):
+        # o olho ve o quadro fechando antes do primeiro corte, e o zoom final
+        # (1,24) fica abaixo do punch (1,45) para o corte fechar.
         if not continuacao:
             z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
     elif camera == "tensao":

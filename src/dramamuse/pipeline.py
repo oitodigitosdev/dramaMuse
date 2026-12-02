@@ -27,6 +27,10 @@ from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .utils import slugify
 
 
+RECIBO_INVALIDO = ("recibo Jev ausente, invalido ou obsoleto: "
+                   "--reaproveitar nao narra nem publica")
+
+
 class ReferenciaRecusada(RuntimeError):
     """Modelado abaixo do corte: a referencia e recusada antes de TTS/imagem.
 
@@ -77,12 +81,10 @@ def escrever_post(pasta: str, meta: dict, dur: float, trilha: str | None = None,
     cred = None
     if trilha:
         from .artifacts import gravar_credito, rights
-        evidencia = os.path.join(pasta, "credito.txt")
-        if not os.path.isfile(evidencia):
-            cred = musica.credito(trilha)
-            if not cred:
-                raise RuntimeError("credito da trilha ausente para escrever o post")
-            gravar_credito(pasta, cred)
+        validado = musica.credito_para_uso(trilha)
+        if not validado:
+            raise RuntimeError("credito da trilha ausente para escrever o post")
+        gravar_credito(pasta, validado)
         cred = rights(pasta, {"trilha": os.path.basename(trilha)})
     linha_cred = f"\n\n🎵 {cred}" if cred else ""
     if jev and jev.get("nota") is not None:
@@ -289,8 +291,9 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
     No modelado a recusa e da referencia inteira (`ReferenciaRecusada`). Sem
-    nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa). So dry_run
-    explicito simula sem rede; a entrada recusa flag conflitante/invalida.
+    nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa). Recibo de
+    mapeamento antigo tambem e rejulgado agora, preservando a midia paga. So
+    dry_run explicito simula sem rede; a entrada recusa flag conflitante/invalida.
     """
     from . import temas
 
@@ -311,13 +314,19 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     sem_julgamento = (jev is None or isinstance(jev, dict)
                       and nota is None and "vinculo" not in jev)
     continuidade = _continuidade_da_pasta(pasta)
+    obsoleto = False
     if not sem_julgamento:
         valido = temas.recibo_jev_valido(
             jev, roteiro, dry_run, continuidade=continuidade)
-        if not valido:
-            raise RuntimeError(
-                "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
-        return
+        if valido:
+            return
+        obsoleto = temas.recibo_jev_obsoleto(
+            jev, roteiro, dry_run, continuidade=continuidade)
+        if not obsoleto:
+            raise RuntimeError(RECIBO_INVALIDO)
+        # Mapeamento antigo: o veredito nao vale, mas roteiro e midia paga sao
+        # os mesmos. Cai no julgamento novo abaixo; somente_cache sai sem gastar
+        # e quem nao julgar depois tem de recusar.
     if somente_cache:
         # Pre-checagem: recibo ruim ja levantou. Sem recibo, o chamador que
         # ainda vai julgar segue. Quem nao julga depois tem de recusar.
@@ -332,7 +341,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
         nota_j, motivo = temas.julgar_roteiro(
             roteiro, dry_run=dry_run, continuidade=continuidade)
     except RuntimeError as e:
-        _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
+        if not obsoleto:
+            _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
     if not temas._nota_jev_valida(nota_j):
         raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
@@ -348,9 +358,46 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
             f"{motivo}")
 
 
+def _exigir_recibo_vigente(pasta: str, roteiro: dict, dry_run: bool) -> None:
+    """Retomada do roteiro salvo: exige recibo, mas rejulga o de mapeamento antigo.
+
+    Recibo abaixo do corte levanta no proprio gate; sem recibo, ou com recibo
+    invalido por outro motivo, recusa sem gastar. So o mapeamento antigo vira
+    julgamento novo: roteiro e midia ja paga continuam valendo.
+    """
+    from . import temas
+
+    _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+    continuidade = _continuidade_da_pasta(pasta)
+    if temas.recibo_jev_valido(roteiro.get("jev"), roteiro, dry_run,
+                               continuidade=continuidade):
+        return
+    if not temas.recibo_jev_obsoleto(roteiro.get("jev"), roteiro, dry_run,
+                                     continuidade=continuidade):
+        raise RuntimeError(RECIBO_INVALIDO)
+    _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
+
+
 def ler_manifesto(pasta: str) -> dict:
     from . import manifesto as manifesto_mod
     return manifesto_mod.ler(pasta)
+
+
+def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
+    """Expande o preset de `estilo_voz` com a diretriz de entrega do contrato.
+
+    O alvo em segundos depende só desta cena e da taxa alvo do contrato
+    (`palavras_alvo / duracao_alvo_s`), nunca do total de palavras das demais
+    cenas — editar uma cena não muda o insumo nem repaga as outras.
+    """
+    prefixo = f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz}"
+    if ct.palavras_alvo > 0 and ct.duracao_alvo_s > 0:
+        alvo_s = ct.duracao_alvo_s * len(fala.split()) / ct.palavras_alvo
+        return (
+            f"{prefixo} Aim for about {alvo_s:.1f} seconds for this excerpt, "
+            "preserving natural pacing and coherence."
+        )
+    return prefixo
 
 
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
@@ -362,23 +409,33 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     `vozes` = `voz_personagem` por cena (OIT-67, fallback para a narracao)."""
     ct = ct or perfil_ativo()
     voz = voz or tts.voz_padrao(ct)
+    # Lista vazia é ausência de presets: sem isso o `zip(strict=True)` abaixo
+    # reclamaria de tamanho e derrubaria a narração.
+    estilos_originais = list(estilos) if estilos else None
     if ct.regras.entrega_voz:
-        estilos = estilos or [""] * len(falas)
-        total = sum(len(fala.split()) for fala in falas)
+        base_estilos = estilos_originais if estilos_originais is not None else [""] * len(falas)
         estilos = [
-            f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz} "
-            f"Aim for about {ct.duracao_alvo_s * len(fala.split()) / max(1, total):.1f} seconds for this excerpt, preserving natural pacing and coherence."
-            for fala, item in zip(falas, estilos, strict=True)
+            _estilo_entrega_voz(fala, item, ct)
+            for fala, item in zip(falas, base_estilos, strict=True)
         ]
     # O TTS EN guarda recibo por cena e reaproveita o wav pago; aqui só sai o
     # mp3 do edge de uma rodada anterior (quem re-sintetiza no edge apaga o resto).
     for velho in glob.glob(os.path.join(pasta, "fala-*.mp3")):
         os.remove(velho)
     ritmo = tts.RITMO_PCT
+    passar_edge = estilos_originais is not None and bool(ct.regras.entrega_voz)
 
     def _sintetizar(ritmo: int):
         if vozes is not None:
+            if passar_edge:
+                return tts.sintetizar_cenas(
+                    falas, pasta, voz, dry_run, ritmo, estilos, vozes,
+                    estilos_edge=estilos_originais)
             return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos, vozes)
+        if passar_edge:
+            return tts.sintetizar_cenas(
+                falas, pasta, voz, dry_run, ritmo, estilos,
+                estilos_edge=estilos_originais)
         return tts.sintetizar_cenas(falas, pasta, voz, dry_run, ritmo, estilos)
 
     audio, marcas, sentencas, durs, *resto = _sintetizar(ritmo)
@@ -596,6 +653,7 @@ def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
     O selo do avulso nunca mostra o id interno (`capa.texto_do_selo`).
     """
     from . import capa
+    from . import gradacao
 
     gancho = roteiro.get("gancho_tela")
     texto = (str(gancho.get("texto") or "") if isinstance(gancho, dict)
@@ -615,10 +673,15 @@ def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
             numeros[chave] = int(roteiro[chave])
         except (KeyError, TypeError, ValueError):
             pass
-    return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
-                               temporada=int(numeros.get("temporada", 1)),
-                               episodio=int(numeros.get("episodio", 17)),
-                               selo=selo, imagem=imagem)
+    # A capa e o frame 0 do video: usa a mesma imagem graduada das tomadas.
+    graduadas, temp_gradacao = gradacao.graduadas([imagem] if imagem else [])
+    try:
+        return capa.capa_do_gancho(os.path.join(pasta, "capa.jpg"), texto,
+                                   temporada=int(numeros.get("temporada", 1)),
+                                   episodio=int(numeros.get("episodio", 17)),
+                                   selo=selo, imagem=graduadas.get(imagem, imagem))
+    finally:
+        gradacao.limpar(temp_gradacao)
 
 
 def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str) -> str:
@@ -752,6 +815,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             raise
     custo_restaurado = False
     custo_herdado_destino = (0.0, 0.0)
+    terminal_esgotada: Exception | None = None
     try:
         extras = {"roteiro_avulso": roteiro_avulso} if roteiro_avulso is not None else {}
         extras["custo_runware"] = {"teto_usd": teto_usd, "real_usd": 0.0,
@@ -849,8 +913,16 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             except RuntimeError:
                 estado = {}
             if estado.get("esgotada"):
-                raise rec.Esgotada(rec.mensagem_esgotada(pasta_esgotada, estado)) from erro
-        raise
+                terminal_esgotada = rec.Esgotada(
+                    rec.mensagem_esgotada(pasta_esgotada, estado))
+            else:
+                raise
+        else:
+            raise
+    if terminal_esgotada is not None:
+        # Fora do `except`: a exceção tratada não entra em `__context__` com a
+        # causa crua (que pode carregar segredo). A mensagem já vai redigida.
+        rec.relancar_sem_causa(terminal_esgotada)
     try:
         with artifacts.slot(destino):
             if artifacts.inventory(destino) != expected:
@@ -909,8 +981,8 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
                for c in roteiro["cenas"]]
     from dataclasses import asdict
     from . import tts_gemini
-    config_voz = {"modelo": os.getenv("GEMINI_TTS_MODELO", tts_gemini.MODELO_PADRAO),
-                  "voz": os.getenv("GEMINI_TTS_VOZ", tts_gemini.VOZ_PADRAO),
+    config_voz = {"modelo": tts_gemini.modelo_ativo(),
+                  "voz": tts_gemini.voz_ativa(),
                   "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
     base = tts_gemini.base_ativa()
     if base != tts_gemini.BASE_PADRAO:
@@ -918,6 +990,56 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
     return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
                            ct.nome, dry_run, asdict(ct.regras), config_voz],
                    "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
+
+
+def _mesma_faixa(um: str, outro: str, sha256: str) -> bool:
+    """Mesmo arquivo pelo caminho resolvido ou pelo conteudo (o sha da epoca)."""
+    from . import recuperacao as rec
+    if os.path.realpath(um) == os.path.realpath(outro):
+        return True
+    return os.path.isfile(um) and rec._digest_arquivo(um) == sha256
+
+
+def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
+    """Resolve e valida a faixa gravada no checkpoint antes de gastar.
+
+    A pasta registrada manda: um `--musica` com outra faixa e conflito explicito
+    (nunca troca silenciosa), e o mesmo basename em outro diretorio nao pode
+    acusar a faixa original de alterada. Checkpoint legado sem `pasta` procura a
+    faixa pelo sha entre os caminhos conhecidos (diretorio do `--musica` e
+    `musica/`), entao a original intacta na biblioteca tambem vence o homonimo."""
+    from . import recuperacao as rec
+    nome = gravada["nome"]
+    sha256 = gravada["sha256"]
+    pasta_salva = gravada.get("pasta")
+    if isinstance(pasta_salva, str) and pasta_salva:
+        candidato = os.path.join(pasta_salva, nome)
+        if not os.path.isfile(candidato):
+            raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+        if rec._digest_arquivo(candidato) != sha256:
+            raise rec.Permanente(
+                f"trilha da retomada alterada: {nome} (sha256 divergente)")
+        origem = candidato
+    else:
+        conhecidos = []
+        if bgm is not None:
+            conhecidos.append(os.path.join(os.path.dirname(os.path.abspath(bgm)), nome))
+        caminho_padrao = os.path.join("musica", nome)
+        if caminho_padrao not in conhecidos:
+            conhecidos.append(caminho_padrao)
+        achada = next((c for c in conhecidos
+                       if os.path.isfile(c) and rec._digest_arquivo(c) == sha256), None)
+        if achada is None:
+            if any(os.path.isfile(c) for c in conhecidos):
+                raise rec.Permanente(
+                    f"trilha da retomada alterada: {nome} (sha256 divergente)")
+            raise rec.Permanente(f"trilha da retomada ausente: {nome}")
+        origem = achada
+    if bgm is not None and not _mesma_faixa(bgm, origem, sha256):
+        raise rec.Permanente(
+            f"trilha da retomada diverge de --musica: registrada {nome} em {origem}; "
+            f"--musica aponta para {os.path.abspath(bgm)}")
+    return origem
 
 
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
@@ -1064,13 +1186,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     from . import modelado
                     modelado.conferir_literal(referencia, salvo)
                 roteiro = salvo
-                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-                if not temas.recibo_jev_valido(
-                        roteiro.get("jev"), roteiro, dry_run,
-                        continuidade=_continuidade_da_pasta(pasta)):
-                    raise RuntimeError(
-                        "recibo Jev ausente, invalido ou obsoleto: "
-                        "--reaproveitar nao narra nem publica")
+                _exigir_recibo_vigente(pasta, roteiro, dry_run)
             elif _mudou_modo_ou_referencia(roteiro, salvo):
                 # Troca de modo (inventado <-> modelado) ou de referencia modelada:
                 # julga o roteiro novo do zero sem copiar o recibo antigo; `atualizar_insumos`
@@ -1084,13 +1200,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 legenda.limpar_metadados(roteiro.get("metadados") or {})
                 _normalizar_gancho_tela(roteiro)
                 roteiro["jev"] = salvo.get("jev")
-                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-                if not temas.recibo_jev_valido(
-                        roteiro.get("jev"), roteiro, dry_run,
-                        continuidade=_continuidade_da_pasta(pasta)):
-                    raise RuntimeError(
-                        "recibo Jev ausente, invalido ou obsoleto: "
-                        "--reaproveitar nao narra nem publica")
+                _exigir_recibo_vigente(pasta, roteiro, dry_run)
         else:
             _julgar_script(roteiro, False)
         gravar(roteiro)
@@ -1123,12 +1233,18 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     def _escolher_trilha(dados: dict) -> None:
         """Escolhe a trilha e valida o credito antes de TTS/imagem: evidencia
         incompleta recusa sem gastar (o escrever_post repete a checagem final).
-        A manutenção da biblioteca acontece fora da geração."""
+        Na retomada, reutiliza e valida (existencia + sha256) a trilha gravada
+        no sidecar para nao trocar a faixa se a biblioteca mudou.
+        A manutencao da biblioteca acontece fora da geracao."""
         nonlocal humor, trilha
         humor = humor_explicito(
             dados, exigir=(bool(ct.tomadas) and not dry_run
                            and not eh_modelado(dados)))
-        trilha = bgm or musica.escolher("musica", slug, humor=humor)
+        gravada = rec.trilha_registrada(pasta)
+        if gravada is not None:
+            trilha = _trilha_da_retomada(gravada, bgm)
+        else:
+            trilha = bgm or musica.escolher("musica", slug, humor=humor)
         if trilha is None:
             if not dry_run:
                 raise rec.Permanente(
@@ -1136,7 +1252,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     "TTS/imagem: musica/ sem faixa (confira musica.escolher)")
             print("Aviso: pasta musica/ vazia — episodio sem trilha de fundo.")
         else:
-            musica.credito_para_uso(trilha)
+            try:
+                musica.credito_para_uso(trilha)
+            except (RuntimeError, OSError) as exc:
+                raise rec.Permanente(str(exc)) from exc
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
     _escolher_trilha(roteiro)
@@ -1144,6 +1263,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
     rec.atualizar_insumos(pasta, falas, insumos)
+    if trilha is not None and rec.trilha_registrada(pasta) is None:
+        rec.registrar_trilha(pasta, trilha)
     imagens_compativeis = bool(hash_imagens_anterior and hash_imagens_anterior ==
                                rec.carregar(pasta).get("hash_insumos", {}).get("imagens"))
     if not narracao:  # TTS so com roteiro ja aprovado (ou reaproveitado com nota >= 8)

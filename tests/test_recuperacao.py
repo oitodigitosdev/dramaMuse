@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import wave
 
 import pytest
 
@@ -36,7 +37,7 @@ def _roteiro():
 
 
 def _tts_ok():
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         durs = [6.8] * len(falas)
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
         dest = os.path.join(pasta, "narracao.mp3")
@@ -417,7 +418,7 @@ def test_reescrita_de_duracao_retoma_take_aceito(geracao, monkeypatch):
                        "prompt_imagem": "a 40-year-old man"}] * 6,
         })
 
-    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         tts_n["n"] += 1
         durs = [len(f.split()) / pps * 1.10 / (1 + ritmo / 100) for f in falas]
         sentencas = [{"inicio": 0.0, "fim": d, "palavras": [], "ritmo": ritmo} for d in durs]
@@ -469,7 +470,7 @@ def test_falha_de_imagem_invalida_render(tmp_path):
     (pasta / "verificacao.json").write_text("{}", encoding="utf-8")
     recuperacao.salvar(str(pasta), recuperacao.novo())
     recuperacao.marcar_ok(str(pasta), "render", {"mp4": "short.mp4"})
-    recuperacao.registrar_falha(str(pasta), "imagens", RuntimeError("boom"))
+    recuperacao.registrar_falha(str(pasta), "imagens", "boom")
     assert not (pasta / "short.mp4").exists()
     assert not (pasta / "verificacao.json").exists()
     estado = recuperacao.carregar(str(pasta))
@@ -780,9 +781,9 @@ def test_migra_teto_antigo_de_imagens_sem_zerar_historico(tmp_path):
 
 def test_teto_novo_esgota_na_sexta_falha_e_nao_reabre(tmp_path):
     for _ in range(5):
-        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', 'ocupada')
     with pytest.raises(recuperacao.Esgotada):
-        recuperacao.registrar_falha(str(tmp_path), 'imagens', RuntimeError('ocupada'))
+        recuperacao.registrar_falha(str(tmp_path), 'imagens', 'ocupada')
     estado = recuperacao.carregar(str(tmp_path))
     assert estado['tentativas']['imagens'] == 6
     assert estado['esgotada'] == 'imagens'
@@ -1478,6 +1479,117 @@ def test_wav_alterado_no_disco_e_refeito(tmp_path, monkeypatch):
     assert recuperacao.fala_reaproveitavel(
         pasta, "fala-02.wav",
         recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]["insumo"]) is not None
+
+
+def test_wav_reaproveitado_sem_amostras_refaz_so_a_cena(tmp_path, monkeypatch, capsys):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    recibo = recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]
+
+    # Recibo legado válido (sha e insumo batem) apontando para um wav de 0
+    # amostras: a retomada não pode aceitar nem cair no fallback por causa dele.
+    vazio = tmp_path / "zero.wav"
+    with wave.open(str(vazio), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"")
+    os.replace(vazio, os.path.join(pasta, "fala-02.wav"))
+    recuperacao.registrar_fala(
+        pasta, "fala-02.wav", recibo["insumo"],
+        pausas_cortadas_s=float(recibo.get("pausas_cortadas_s") or 0.0))
+    assert recuperacao.fala_reaproveitavel(
+        pasta, "fala-02.wav", recibo["insumo"]) is not None
+
+    chamadas.clear()
+    _, _, _, durs, info = tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    assert chamadas == [FALAS_TTS[1]], "só a cena sem áudio pode ser paga de novo"
+    assert len(durs) == len(FALAS_TTS) and all(d > 0 for d in durs)
+    assert info["provedor_tts"] == "gemini"
+    atual = recuperacao.carregar(pasta)["falas_parciais"]["fala-02.wav"]
+    assert recuperacao.fala_reaproveitavel(
+        pasta, "fala-02.wav", atual["insumo"]) is not None
+    assert "fala-02.wav reaproveitado sem audio valido" in capsys.readouterr().out
+
+
+def test_timeout_na_validacao_do_wav_pago_nao_cai_no_edge_e_retenta(
+        tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    _tts_en_pago(monkeypatch, chamadas, {"apos": None})
+    pasta = str(tmp_path / "ep")
+    os.makedirs(pasta)
+    tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+    recibos = dict(recuperacao.carregar(pasta)["falas_parciais"])
+    chamadas.clear()
+    edge: list[str] = []
+
+    def edge_proibido(*args, **kwargs):
+        edge.append("edge")
+        raise AssertionError("fallback edge nao pode rodar")
+
+    monkeypatch.setattr(tts, "_sintetizar_edge", edge_proibido)
+
+    def ffprobe_sem_resposta(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["ffprobe", "fala-01.wav"], 30)
+
+    # Timeout na validação do wav pago (ffprobe/ffmpeg travado): falha
+    # operacional, não áudio inválido. Não pode acionar o fallback edge, que
+    # trocaria a fala paga: a etapa retenta com a mídia intacta.
+    monkeypatch.setattr(subprocess, "run", ffprobe_sem_resposta)
+
+    def produzir():
+        return tts.sintetizar_cenas(FALAS_TTS, pasta, dry_run=False)
+
+    with pytest.raises(recuperacao.Esgotada):
+        recuperacao.executar(pasta, "tts", produzir)
+
+    estado = recuperacao.carregar(pasta)
+    assert estado["tentativas"]["tts"] == recuperacao.TETO["tts"], "a etapa tem de retentar"
+    assert edge == [], "timeout do validador não pode trocar a fala paga pelo edge"
+    assert chamadas == [], "timeout do validador não pode repagar cena já paga"
+    assert estado["falas_parciais"] == recibos
+    for nome, recibo in recibos.items():
+        assert recuperacao.fala_reaproveitavel(pasta, nome, recibo["insumo"]) is not None
+    assert _falas_no_disco(pasta) == [f"fala-{i:02d}.wav" for i in range(1, 5)]
+
+
+def test_duracao_do_reaproveitado_so_descarta_audio_invalido(tmp_path, monkeypatch):
+    alvo = tmp_path / "fala-01.wav"
+    alvo.write_bytes(b"wav qualquer")
+
+    def timeout(*a, **k):
+        raise subprocess.TimeoutExpired(["ffprobe"], 30)
+
+    monkeypatch.setattr(tts, "validar_audio", timeout)
+    with pytest.raises(tts.ValidadorIndisponivel):
+        tts._duracao_do_reaproveitado(str(alvo))
+
+    def erro_de_execucao(*a, **k):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(tts, "validar_audio", erro_de_execucao)
+    with pytest.raises(tts.ValidadorIndisponivel):
+        tts._duracao_do_reaproveitado(str(alvo))
+
+    def morto_por_sinal(*a, **k):
+        raise subprocess.CalledProcessError(-9, ["ffprobe"])
+
+    monkeypatch.setattr(tts, "validar_audio", morto_por_sinal)
+    with pytest.raises(tts.ValidadorIndisponivel):
+        tts._duracao_do_reaproveitado(str(alvo))
+
+    def audio_invalido(*a, **k):
+        raise tts.AudioInvalido("Arquivo sem audio valido no formato wav")
+
+    monkeypatch.setattr(tts, "validar_audio", audio_invalido)
+    assert tts._duracao_do_reaproveitado(str(alvo)) is None
+
+    monkeypatch.setattr(tts, "validar_audio", lambda *a, **k: 1.25)
+    assert tts._duracao_do_reaproveitado(str(alvo)) == 1.25
 
 
 def test_tts_com_tudo_pronto_nao_chama_o_provedor(tmp_path, monkeypatch):
@@ -2332,3 +2444,45 @@ def test_falha_na_adocao_do_orfao_em_rodar_tema_limpa_staging_e_fecha_trava(
     assert manifesto["custo_runware"]["real_usd"] == pytest.approx(0.012)
     assert manifesto["custo_runware"]["teto_usd"] == pytest.approx(0.5)
     assert [p for p in out.glob(".ep01.staging-*") if p.is_dir()] == []
+
+
+@pytest.mark.parametrize("etapa", recuperacao.ETAPAS)
+def test_orcamento_esgotado_propaga_sem_retentar_nem_esgotar_etapa(tmp_path, monkeypatch, etapa):
+    from dramamuse.custo import OrcamentoEsgotado
+
+    dormidas: list[float] = []
+    chamadas = 0
+    monkeypatch.setattr(recuperacao, "_dormir", dormidas.append)
+
+    def produzir():
+        nonlocal chamadas
+        chamadas += 1
+        raise OrcamentoEsgotado("Orcamento esgotado: 10 requests reservados")
+
+    pasta = str(tmp_path / f"ep-{etapa}")
+    os.makedirs(pasta)
+    with pytest.raises(OrcamentoEsgotado):
+        recuperacao.executar(pasta, etapa, produzir)
+
+    assert chamadas == 1
+    assert dormidas == []
+    estado = recuperacao.carregar(pasta)
+    assert estado["esgotada"] is None
+    assert estado["tentativas"][etapa] == 0
+
+
+def test_insumos_roteiro_usa_modelo_e_voz_ativos_sem_mudar_hash_padrao(monkeypatch):
+    from dramamuse.contrato import EN_FOLCLORE as ct
+
+    roteiro = {"cenas": [{"fala": "um dois", "prompt_imagem": "a"}]}
+    for var in ("GEMINI_TTS_MODELO", "GEMINI_TTS_VOZ", "GEMINI_TTS_BASE"):
+        monkeypatch.delenv(var, raising=False)
+    _, padrao = pipeline._insumos_roteiro(roteiro, None, ct=ct, voz=None, dry_run=False)
+    hash_padrao = recuperacao.impressao(padrao["tts"])
+
+    monkeypatch.setenv("GEMINI_TTS_MODELO", "")
+    monkeypatch.setenv("GEMINI_TTS_VOZ", f"  {tts.tts_gemini.VOZ_PADRAO}  ")
+    _, normalizado = pipeline._insumos_roteiro(roteiro, None, ct=ct, voz=None, dry_run=False)
+    assert normalizado["tts"][-1]["modelo"] == tts.tts_gemini.MODELO_PADRAO
+    assert normalizado["tts"][-1]["voz"] == tts.tts_gemini.VOZ_PADRAO
+    assert recuperacao.impressao(normalizado["tts"]) == hash_padrao

@@ -190,16 +190,40 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checa
 
 def _checar_trilha(mp4: str, dur: float, manifesto: dict) -> Checagem:
     pausas = _pausas_mudas(mp4, dur)
-    nome = manifesto.get("trilha") if manifesto else "sem manifesto"
-    return Checagem("trilha", pausas == 0 and nome is not None,
-                    f"{nome or 'nenhuma'}; {pausas} pausas mudas",
+    bruto = manifesto.get("trilha") if isinstance(manifesto, dict) else None
+    nome = bruto.strip() if isinstance(bruto, str) else ""
+    rotulo = nome or ("sem manifesto" if not manifesto else "nenhuma")
+    return Checagem("trilha", pausas == 0 and bool(nome),
+                    f"{rotulo}; {pausas} pausas mudas",
                     "trilha audivel nas pausas")
 
 
 def _checar_credito(pasta: str, manifesto: dict, tem_trilha: bool) -> Checagem:
-    from .artifacts import rights
+    from .artifacts import rights, validar_credito_texto
     try:
         evidence = rights(pasta, manifesto)
+        # `credito: None` e ausencia do campo (manifesto legado, inclusive com
+        # trilha quando o sidecar sumia entre escrever o post e reler): vale a
+        # evidencia do credito.txt/post.md. So valor presente e nao-None que nao
+        # seja string nao vazia ('', [], 42) reprova.
+        manifesto_cred = manifesto.get("credito") if isinstance(manifesto, dict) else None
+        tem_campo = manifesto_cred is not None
+        if tem_campo and not (isinstance(manifesto_cred, str) and manifesto_cred.strip()):
+            return Checagem("credito", False,
+                            "manifesto credito malformado: "
+                            f"{manifesto_cred!r} (esperado string nao vazia)",
+                            "complete episode-owned rights evidence")
+        if evidence is not None and isinstance(manifesto_cred, str) and manifesto_cred.strip():
+            try:
+                esperado = validar_credito_texto(manifesto_cred)
+            except RuntimeError:
+                return Checagem("credito", False,
+                                "manifesto credito invalid or diverges from credito.txt",
+                                "complete episode-owned rights evidence")
+            if esperado != evidence:
+                return Checagem("credito", False,
+                                "credito.txt diverges from manifesto",
+                                "complete episode-owned rights evidence")
         post = open(os.path.join(pasta, "post.md"), encoding="utf-8").read()
         ok = evidence is None or evidence in post
         return Checagem("credito", ok, "complete" if ok else "incomplete preview",
@@ -927,10 +951,18 @@ def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
                                      contrato=contrato)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         ok = False
-    return Checagem(
-        "recibo_jev", bool(ok),
-        "recibo vigente" if ok else "recibo ausente, invalido ou obsoleto",
-        esperado)
+    valor = "recibo vigente" if ok else "recibo ausente, invalido ou obsoleto"
+    if not ok:
+        try:
+            obsoleto = temas.recibo_jev_obsoleto(
+                jev, roteiro, False, continuidade=continuidade, contrato=contrato)
+        except (TypeError, ValueError, RuntimeError, OverflowError):
+            obsoleto = False
+        if obsoleto:
+            # Mapeamento anterior ao atual muda o veredito perto do corte: o recibo
+            # nao vale e o episodio so volta a passar com julgamento novo do Jev.
+            valor = "recibo de mapeamento antigo: exige novo julgamento do Jev"
+    return Checagem("recibo_jev", bool(ok), valor, esperado)
 
 
 def verificar(pasta: str) -> dict:

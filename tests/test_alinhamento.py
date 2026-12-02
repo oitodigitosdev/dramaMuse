@@ -827,7 +827,7 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
     }
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: json.dumps(roteiro_bruto))
 
-    def fake_sintetizar_cenas(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None):
+    def fake_sintetizar_cenas(falas, pasta, voz=None, dry_run=False, ritmo=10, estilos=None, estilos_edge=None):
         sentencas = []
         marcas = []
         durs = []

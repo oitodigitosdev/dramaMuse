@@ -20,7 +20,7 @@ def test_real_long_caption_has_measured_lines_and_keeps_marks(tmp_path):
     subs.escrever_srt(events, str(tmp_path / "subtitle.srt"))
     subs.escrever_ass(events, str(tmp_path / "subtitle.ass"))
     text = (tmp_path / "subtitle.ass").read_text()
-    assert "TikTok,DejaVu Sans Mono,84," in text
+    assert "TikTok,Montserrat ExtraBold,84," in text
     assert r"TikTok,{\q2}" in text
     from dramamuse.verificar import _checar_ass
     (tmp_path / "legendas.ass").write_text(text)
@@ -40,7 +40,7 @@ def test_unrenderable_token_is_rejected_before_subtitles_are_written(tmp_path, m
 @pytest.mark.parametrize("text, expected", [
     ("one", [["one"]]),
     ("one two three four five", [["one", "two", "three"], ["four", "five"]]),
-    ("a b c d e f g h i", [["a", "b", "c", "d"], ["e", "f", "g"], ["h", "i"]]),
+    ("a b c d e f g h i", [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]]),
 ])
 def test_short_and_long_events_share_srt_ass_lines(tmp_path, text, expected):
     words = marks(text)
@@ -60,7 +60,10 @@ def test_short_and_long_events_share_srt_ass_lines(tmp_path, text, expected):
 
 def test_split_rejects_unrepresentable_ass_interval():
     words = [{"word": word, "start_ms": 0, "end_ms": 1}
-             for word in "Whoever keeps the recording keeps her promise.".split()]
+             for word in "extraordinary recording whispered extraordinary recording whispered".split()]
+    assert len(words) <= subs.PALAVRAS_POR_FRASE
+    # 6 palavras entram num unico bloco do _fatiar, mas estouram 2 linhas por
+    # largura e o corte no _planejar exige intervalo representavel em centesimos.
     with pytest.raises(ValueError, match="intervalo representavel"):
         subs.agrupar_frases(words)
 
@@ -70,9 +73,7 @@ def test_long_phrase_keeps_all_words_with_nonoverlapping_ass_times(tmp_path):
     events = subs.eventos_de_frases([{"palavras": words}])
     assert [p["word"] for event in events for p in event["palavras"]] == ["recording"] * 41
     assert all(1 <= len(event["linhas"]) <= 2 for event in events)
-    from PIL import ImageFont
-    font = ImageFont.truetype("DejaVuSansMono-Bold.ttf", 84)
-    assert all(font.getlength(" ".join(p["word"] for p in line)) <= 952
+    assert all(_largura_real(" ".join(p["word"] for p in line)) <= 952
                for event in events for line in event["linhas"])
     subs.escrever_ass(events, str(tmp_path / "l.ass"))
     def centiseconds(text):
@@ -120,23 +121,23 @@ def _largura_real(texto: str) -> float:
 def test_palavra_hifenizada_maior_que_a_largura_quebra_nos_hifens_com_tempo_proporcional(tmp_path):
     palavras = [
         {"word": "the", "start_ms": 6845, "end_ms": 7068},
-        {"word": "thirty-two-year-old", "start_ms": 7068, "end_ms": 8485},
-        {"word": "nurse", "start_ms": 8485, "end_ms": 8859},
+        {"word": "thirty-two-year-old-nurse", "start_ms": 7068, "end_ms": 8485},
+        {"word": "ward", "start_ms": 8485, "end_ms": 8859},
     ]
-    assert _largura_real("thirty-two-year-old") > subs.LARGURA_TEXTO
+    assert _largura_real("thirty-two-year-old-nurse") > subs.LARGURA_TEXTO
     sentencas = [{"inicio": 6.845, "fim": 8.859, "palavras": palavras}]
 
     eventos = subs.eventos_de_frases(sentencas)
     subs.validar_sentencas(sentencas)
 
     tokens = [p for evento in eventos for p in evento["palavras"]]
-    assert [p["word"] for p in tokens] == ["the", "thirty-two-year-", "old", "nurse"]
+    assert [p["word"] for p in tokens] == ["the", "thirty-two-year-old-", "nurse", "ward"]
     p1, p2 = tokens[1], tokens[2]
     assert p1["start_ms"] == 7068
     assert p1["end_ms"] == p2["start_ms"]
     assert p2["end_ms"] == 8485
     dur_total = 8485 - 7068
-    esperado_p1 = round(dur_total * len("thirty-two-year-") / len("thirty-two-year-old"))
+    esperado_p1 = round(dur_total * len("thirty-two-year-old-") / len("thirty-two-year-old-nurse"))
     assert abs((p1["end_ms"] - p1["start_ms"]) - esperado_p1) <= 1
 
     for evento in eventos:
@@ -187,9 +188,12 @@ def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_p
     from dramamuse import alinhamento
     from dramamuse.verificar import _checar_ass
 
+    token = "a" * 18 + ","
+    assert _largura_real(token[:-1]) <= subs.LARGURA_TEXTO < _largura_real(token)
+    assert subs._partes_caracteres(token, subs._fonte())[-1] == ","
     palavras = [
         {"word": "a", "start_ms": 0, "end_ms": 150},
-        {"word": "disproportionately,", "start_ms": 155, "end_ms": 405},
+        {"word": token, "start_ms": 155, "end_ms": 405},
     ]
     sentencas = [{"palavras": palavras}]
 
@@ -200,7 +204,7 @@ def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_p
     assert tokens[0]["word"] == "a"
     pedacos = tokens[1:]
     assert len(pedacos) == 2
-    assert "".join(p["word"] for p in pedacos) == "disproportionately,"
+    assert "".join(p["word"] for p in pedacos) == token
     assert all(p["word"] != "," for p in pedacos)
     assert pedacos[0]["start_ms"] == 155
     assert pedacos[0]["end_ms"] == pedacos[1]["start_ms"]
@@ -217,9 +221,11 @@ def test_palavra_longa_com_pontuacao_final_nao_isola_virgula_nem_falha_ass(tmp_p
 def test_palavra_longa_curta_mantem_intervalos_ass_representaveis(tmp_path):
     from dramamuse.verificar import _checar_ass
 
+    token = "thirty-two-year-old-nurse"
+    assert _largura_real(token) > subs.LARGURA_TEXTO
     palavras = [
         {"word": "a" * 18, "start_ms": 0, "end_ms": 500},
-        {"word": "thirty-two-year-old", "start_ms": 1005, "end_ms": 1045},
+        {"word": token, "start_ms": 1005, "end_ms": 1045},
     ]
     sentencas = [{"palavras": palavras}]
 
@@ -228,7 +234,8 @@ def test_palavra_longa_curta_mantem_intervalos_ass_representaveis(tmp_path):
 
     tokens = [p for evento in eventos for p in evento["palavras"]]
     pedacos = tokens[1:]
-    assert "".join(p["word"] for p in pedacos) == "thirty-two-year-old"
+    assert len(pedacos) >= 2
+    assert "".join(p["word"] for p in pedacos) == token
     assert pedacos[0]["start_ms"] == 1005
     assert pedacos[-1]["end_ms"] == 1045
     for anterior, proximo in itertools.pairwise(pedacos):

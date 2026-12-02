@@ -16,6 +16,10 @@ import os
 import shutil
 import tempfile
 import time
+from typing import NoReturn
+
+from .custo import OrcamentoEsgotado
+from .utils import redigir
 
 SCHEMA = 1
 POLICY = "recuperacao-por-etapa-v2"
@@ -222,10 +226,35 @@ def esquecer_falas(pasta: str) -> None:
     salvar(pasta, estado)
 
 
+def esquecer_fala(pasta: str, nome: str) -> None:
+    """Apaga o recibo de uma cena só (wav reaproveitado que não tem áudio).
+
+    Descarta apenas aquele `fala-NN.wav` do checkpoint; as demais cenas pagas
+    continuam valendo. Não cria sidecar onde ainda não há checkpoint."""
+    if not os.path.isfile(caminho(pasta)):
+        return
+    estado = carregar(pasta)
+    falas = estado.get("falas_parciais")
+    if isinstance(falas, dict) and falas.pop(nome, None) is not None:
+        salvar(pasta, estado)
+
+
+def relancar_sem_causa(erro: BaseException) -> NoReturn:
+    """Relança a exceção terminal sem a causa crua no traceback.
+
+    Chamar de dentro de um `except` não basta: o Python recola a exceção
+    tratada em `__context__` mesmo com `from None`, e a causa crua pode
+    carregar segredo. Por isso o chamador levanta fora do bloco `except`, e
+    aqui a causa e o contexto são limpos antes do `raise`."""
+    erro.__cause__ = None
+    erro.__context__ = None
+    raise erro from None
+
+
 def mensagem_esgotada(pasta: str, estado: dict) -> str:
     etapa = estado["esgotada"]
     tentativas = estado["tentativas"].get(etapa, 0)
-    ultimo = estado.get("ultimo_erro") or "sem erro registrado"
+    ultimo = redigir(str(estado.get("ultimo_erro") or "sem erro registrado"))
     return (
         f"recuperacao esgotada na etapa {etapa} apos {tentativas} tentativas; "
         f"ultimo erro: {ultimo}. precisa de uma pessoa: o job nao tenta de novo "
@@ -234,17 +263,23 @@ def mensagem_esgotada(pasta: str, estado: dict) -> str:
     )
 
 
-def registrar_falha(pasta: str, etapa: str, erro: BaseException) -> dict:
+def registrar_falha(pasta: str, etapa: str, erro: str) -> dict:
+    """Conta a tentativa e grava o erro, que chega já redigido pelo chamador.
+
+    Recebe texto, nunca a exceção crua do provedor: se o próprio `salvar`
+    falhar (ex.: ENOSPC ao gravar o sidecar), o erro que sobe não carrega o
+    segredo da falha original em `__context__`."""
     estado = carregar(pasta)
     estado["tentativas"][etapa] = int(estado["tentativas"].get(etapa, 0)) + 1
-    estado["ultimo_erro"] = f"{etapa}: {erro}"
+    estado["ultimo_erro"] = redigir(f"{etapa}: {erro}")
     if etapa in estado["concluidas"]:
         estado["concluidas"] = [c for c in estado["concluidas"] if c != etapa]
     invalidar_dependentes(pasta, etapa, estado)
     if estado["tentativas"][etapa] >= int(estado["teto"][etapa]):
         estado["esgotada"] = etapa
         salvar(pasta, estado)
-        raise Esgotada(mensagem_esgotada(pasta, estado)) from erro
+        # A mensagem já vai redigida; não encadeia a causa crua (segredo).
+        raise Esgotada(mensagem_esgotada(pasta, estado)) from None
     salvar(pasta, estado)
     return estado
 
@@ -281,6 +316,41 @@ def registrar_imagem(pasta: str, nome: str, origem: str,
     if custo is not None:
         estado["custo_runware"] = copy.deepcopy(custo)
     salvar(pasta, estado)
+
+
+def trilha_registrada(pasta: str) -> dict | None:
+    """Trilha fixada na 1a escolha do episodio (`nome`, `sha256`, `pasta`), ou None."""
+    if not os.path.isfile(caminho(pasta)):
+        return None
+    valor = carregar(pasta).get("trilha")
+    if valor is None:
+        return None
+    if not isinstance(valor, dict):
+        raise Permanente("trilha registrada na retomada invalida")
+    nome = valor.get("nome")
+    sha = valor.get("sha256")
+    if (not isinstance(nome, str) or not nome.strip()
+            or not isinstance(sha, str) or not sha.strip()):
+        raise Permanente("trilha registrada na retomada incompleta")
+    return valor
+
+
+def registrar_trilha(pasta: str, caminho_trilha: str) -> dict:
+    """Persiste basename, sha256 e pasta da trilha escolhida no sidecar."""
+    digest = _digest_arquivo(caminho_trilha)
+    if digest is None:
+        raise Permanente(
+            f"trilha {os.path.basename(caminho_trilha)}: arquivo ausente ou ilegivel"
+        )
+    registro = {
+        "nome": os.path.basename(caminho_trilha),
+        "sha256": digest,
+        "pasta": os.path.dirname(os.path.abspath(caminho_trilha)),
+    }
+    estado = carregar(pasta)
+    estado["trilha"] = registro
+    salvar(pasta, estado)
+    return registro
 
 
 def recibo_fala(pasta: str, nome: str) -> dict | None:
@@ -447,15 +517,21 @@ def registrar_fala(pasta: str, nome: str, insumo: str,
     salvar(pasta, estado)
 
 
-def _erro_curto(erro: BaseException) -> str:
-    texto = " ".join(str(erro).split())
+def _erro_curto(texto: str) -> str:
+    """Mensagem curta e já redigida, numa linha só, para o stdout da tentativa."""
+    texto = " ".join(redigir(str(texto)).split())
     return texto if len(texto) <= 160 else texto[:157] + "..."
 
 
 def executar(pasta: str, etapa: str, produzir):
     """Roda `produzir` e retenta falha passageira no mesmo job até o teto da
     etapa, com espera entre tentativas. Esgotamento e falha permanente não
-    retentam; a etapa invalidada por `registrar_falha` não é pulada."""
+    retentam; a etapa invalidada por `registrar_falha` não é pulada.
+
+    Nada da exceção crua do provedor (que pode carregar segredo) sai do
+    `except`: só o texto redigido. `registrar_falha` roda fora do bloco, então
+    uma falha ao gravar o sidecar (ex.: ENOSPC) sobe sozinha, sem a falha do
+    provedor em `__context__` em nenhuma profundidade da cadeia."""
     while True:
         estado = carregar(pasta)
         if estado.get("esgotada"):
@@ -466,18 +542,24 @@ def executar(pasta: str, etapa: str, produzir):
             return estado.get("saidas", {}).get(etapa)
         try:
             saida = produzir()
-        except (Esgotada, Permanente):
+        except (Esgotada, Permanente, OrcamentoEsgotado):
             raise
         except Exception as erro:
-            estado = registrar_falha(pasta, etapa, erro)
-            espera = ESPERA_S.get(etapa, 0)
-            print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
-                  f"{estado['teto'][etapa]} falhou ({_erro_curto(erro)}); "
-                  f"nova tentativa em {espera}s", flush=True)
-            _dormir(espera)
-            continue
-        marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
-        return saida
+            mensagem = redigir(str(erro))
+        else:
+            marcar_ok(pasta, etapa, saida if _jsonizavel(saida) else None)
+            return saida
+        try:
+            estado = registrar_falha(pasta, etapa, mensagem)
+        except Esgotada as falha:
+            # Relançada fora do `except` do provedor: a causa crua (com
+            # segredo) não pode ficar no `__context__` da exceção terminal.
+            relancar_sem_causa(falha)
+        espera = ESPERA_S.get(etapa, 0)
+        print(f"{etapa}: tentativa {estado['tentativas'][etapa]}/"
+              f"{estado['teto'][etapa]} falhou ({_erro_curto(mensagem)}); "
+              f"nova tentativa em {espera}s", flush=True)
+        _dormir(espera)
 
 
 def _jsonizavel(valor) -> bool:

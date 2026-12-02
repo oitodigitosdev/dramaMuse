@@ -34,6 +34,7 @@ Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
 | Roteiro (Gemini 4 Hydrogen medium; fallback GPT-6.2-Sol medium via login do Codex CLI) | `llm.py`, `gasto_gemini.py`, `llm_prompt.py`, `contrato.py` | `roteiro.json`; uso do Gemini em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl` | roteiro modelo EN: **só `--dry-run`** | `--verificar`: cenas, `titulo_post` |
 | Voz (EN: Gemini com fallback edge; PT interno: edge-tts, `pt-BR-AntonioNeural`), logo após o roteiro | `tts.py`, `tts_gemini.py`, `pipeline.narrar` | `fala-NN.mp3`/`fala-NN.wav`, `narracao.mp3`; duração no `manifesto.json` | EN mede a voz antes das imagens, com duração orientativa e sem reescrita só por tempo; silêncio estimado: **só `--dry-run`** | `--verificar`: arquivos, duracao |
 | Imagens (Runware/MiniMax) | `minimax.py`, `pixabay.py` | `cena-NN.png` / `imagem-NN.png` (Runware 768x1344; MiniMax 720x1280) | Runware 9B → 4B → MiniMax; Pixabay gera, mas **não publica**; placeholder escuro: **só `--dry-run`** | `--verificar`: imagens |
+| Gradação de cor (paleta preto/creme com acento vermelho, aplicada no render e na capa) | `gradacao.py` | cópia graduada em `/tmp`; o `imagem-NN.png` pago e o sha256 de `recuperacao.json` não mudam | `GRADACAO_ATIVA = False` desliga e o render volta à cor crua do provedor | `tests/test_gradacao.py` |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
 | Trilha (humor do roteiro e biblioteca preparada separadamente) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
 | Render (Ken Burns, ducking, legenda queimada, loudnorm -14, capa no frame 0) | `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps; `capa.jpg` 1080x1920 | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
@@ -94,9 +95,11 @@ só cria o que faltou. Outras variáveis: `DRAMAMUSE_PERFIL`, `BUFFER_API_KEY`,
 
 `contrato.py` tem `en_folclore` (duração orientativa próxima de 60s, 6-8 cenas,
 270-290 palavras, 12-16 imagens `imagem-NN.png` distintas por sha256 e 12 tomadas no
-mínimo, com teto ajustado à voz medida de 1,8-6s com média ≤4,5s e ≥4 movimentos sem
-repetir em seguida; uma imagem pode voltar em outra tomada só com outro movimento) e
-`en_modelado` (fala literal do viral, N imagens por cena, âncoras de 1-6 s).
+mínimo, com teto ajustado à voz medida de 1,8-4s (alvo ~3,5s) com média ≤4,5s e ≥4
+movimentos sem repetir em seguida; uma imagem pode voltar em outra tomada só com outro
+movimento, e o gancho corta a imagem que abre o vídeo em punch-in a 2,0s e 3,8s
+no EN (3,5s no modelado, piso de 1,0s)) e
+`en_modelado` (fala literal do viral, N imagens por cena, âncoras de 1-4s).
 `pt_40s` fica como contrato histórico de leitura: o `--verificar` e o `--publicar`
 usam o perfil do manifesto (episódios antigos: `DRAMAMUSE_PERFIL`, padrão `pt_40s`),
 e `--reaproveitar` continua sendo o caminho interno dele.

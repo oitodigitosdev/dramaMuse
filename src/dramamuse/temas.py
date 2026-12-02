@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import time
 
 import requests
 
@@ -40,9 +41,24 @@ def jev_offline(dry_run: bool = False) -> bool:
     return bool(dry_run)
 
 
+_dormir = time.sleep
+_BACKOFF_JEV_S = (1.0, 2.0)
+
+
+def _jev_transitorio(erro: requests.RequestException) -> bool:
+    """So timeout, conexao/chunked, 429 e 5xx justificam nova tentativa."""
+    if isinstance(erro, (requests.Timeout, requests.ConnectionError,
+                         requests.exceptions.ChunkedEncodingError)):
+        return True
+    if isinstance(erro, requests.HTTPError):
+        status = getattr(erro.response, "status_code", None)
+        return status == 429 or (isinstance(status, int) and 500 <= status < 600)
+    return False
+
+
 def consultar_jev(estado, perguntas: dict) -> dict:
     """Uma chamada ao Jev (state + questions tipadas) -> answers com probabilidades."""
-    from .utils import executar_http, verificar_http
+    from .utils import executar_http, redigir, verificar_http
     chave = os.environ["TYPESAFE_API_KEY"]
     corpo = {
         "state": estado,
@@ -59,11 +75,17 @@ def consultar_jev(estado, perguntas: dict) -> dict:
                               json=corpo, timeout=30, _servico="jev")
             verificar_http(r)
             return r.json().get("answers", {})
-        except requests.RequestException as e:  # 5xx/timeout: transitório
+        except ValueError as e:
+            raise ValueError(redigir(str(e))) from None
+        except requests.RequestException as e:
+            if not _jev_transitorio(e):
+                raise RuntimeError(f"Jev falhou: {redigir(str(e))}") from None
             ultimo_erro = e
-            print(f"Jev: tentativa {tentativa + 1} falhou "
-                  f"({type(e).__name__}), repetindo...", flush=True)
-    raise RuntimeError(f"Jev falhou 3x: {ultimo_erro}")
+            if tentativa < 2:
+                print(f"Jev: tentativa {tentativa + 1} falhou "
+                      f"({type(e).__name__}), repetindo...", flush=True)
+                _dormir(_BACKOFF_JEV_S[tentativa])
+    raise RuntimeError(f"Jev falhou 3x: {redigir(str(ultimo_erro))}") from None
 
 
 CRITERIOS_QUALIDADE_ROTEIRO = [
@@ -79,6 +101,13 @@ CRITERIOS_QUALIDADE_ROTEIRO = [
     "exceptional: the channel would publish without reservation",
 ]
 CORTE_QUALIDADE_ROTEIRO = 8.0
+
+# Versao do mapeamento resposta do Jev -> nota 0-10. Mudanca de semantica
+# (projecao, arredondamento, escala) muda o veredito perto do corte, entao
+# exige bump: o recibo antigo deixa de ser vigente e o roteiro e rejulgado,
+# sem refazer a midia paga. v2 = sem duplo arredondamento (7.151/9 -> 7.9).
+MAPEAMENTO_NOTA_JEV_ANTERIOR = "mapear_nota_0_a_10-v1"
+MAPEAMENTO_NOTA_JEV = "mapear_nota_0_a_10-v2"
 
 
 def nota_julgada(nota: float) -> float:
@@ -290,13 +319,10 @@ def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[C
     return ct, design, estado
 
 
-def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
-                continuidade: str = "", contrato=None) -> dict:
-    """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
-
-    O roteiro entra cru, menos `jev`. Regras, design e continuidade entram no
-    estado e no hash. Nao e um veredito deterministico do modelo.
-    """
+def _vinculo_jev_para(roteiro: dict, dry_run: bool = False, *,
+                      continuidade: str = "", contrato=None,
+                      mapeamento: str = MAPEAMENTO_NOTA_JEV,
+                      incluir_mapeamento: bool = True) -> dict:
     ct, design, estado = _pacote_jev(roteiro, continuidade, contrato)
     regras = {
         "versao": "dramamuse.jev.rules.v3",
@@ -304,12 +330,12 @@ def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
         "perguntas": _perguntas_qualidade_roteiro(),
         "corte": CORTE_QUALIDADE_ROTEIRO,
         "arredondamento": "nota_julgada-1-decimal-v1",
-        "mapeamento": "mapear_nota_0_a_10-v1",
+        "mapeamento": mapeamento,
         "design": design,
         "perfil": ct.nome,
     }
     base = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/")
-    return {
+    vinculo = {
         "schema": "dramamuse.jev.v1",
         "roteiro_sha256": _sha256_json({k: v for k, v in roteiro.items() if k != "jev"}),
         "estado_sha256": _sha256_json(estado),
@@ -318,6 +344,22 @@ def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
         "provedor_sha256": hashlib.sha256(base.encode("utf-8")).hexdigest(),
         "origem": "dry-run" if dry_run else "jev",
     }
+    if incluir_mapeamento:
+        # Repetido fora do hash para o recibo vigente declarar o mapeamento.
+        vinculo["mapeamento"] = mapeamento
+    return vinculo
+
+
+def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
+                continuidade: str = "", contrato=None) -> dict:
+    """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
+
+    O roteiro entra cru, menos `jev`. Regras, design e continuidade entram no
+    estado e no hash. Nao e um veredito deterministico do modelo.
+    """
+    return _vinculo_jev_para(
+        roteiro, dry_run, continuidade=continuidade, contrato=contrato,
+        mapeamento=MAPEAMENTO_NOTA_JEV, incluir_mapeamento=True)
 
 
 def _nota_jev_valida(nota: object) -> bool:
@@ -325,12 +367,25 @@ def _nota_jev_valida(nota: object) -> bool:
             and math.isfinite(nota))
 
 
+def _recibo_jev_forma_aprovada(jev: object) -> bool:
+    if not isinstance(jev, dict) or jev.get("aprovado") is not True:
+        return False
+    nota, corte = jev.get("nota"), jev.get("corte")
+    return (_nota_jev_valida(nota) and passa_corte(nota)
+            and type(corte) in (int, float) and corte == CORTE_QUALIDADE_ROTEIRO
+            and math.isfinite(corte))
+
+
 def _vinculo_confere(vinculo: object, roteiro: dict, dry_run: bool,
-                     continuidade: str, contrato) -> bool:
+                     continuidade: str, contrato, *,
+                     mapeamento: str = MAPEAMENTO_NOTA_JEV,
+                     incluir_mapeamento: bool = True) -> bool:
     if not isinstance(vinculo, dict):
         return False
     try:
-        esperado = vinculo_jev(roteiro, dry_run, continuidade=continuidade, contrato=contrato)
+        esperado = _vinculo_jev_para(
+            roteiro, dry_run, continuidade=continuidade, contrato=contrato,
+            mapeamento=mapeamento, incluir_mapeamento=incluir_mapeamento)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         return False
     return (vinculo.keys() == esperado.keys()
@@ -343,15 +398,28 @@ def recibo_jev_valido(jev: object, roteiro: dict, dry_run: bool = False, *,
     """Cache aprovado so vale para o mesmo roteiro, regras, design e contexto.
 
     Origem dry-run nao vale com dry_run falso. Recibo reprovado nao passa aqui.
+    O vinculo carrega o mapeamento da nota: recibo de mapeamento anterior nao
+    confere e exige novo julgamento (`recibo_jev_obsoleto`).
     """
-    if not isinstance(jev, dict) or jev.get("aprovado") is not True:
-        return False
-    nota, corte = jev.get("nota"), jev.get("corte")
-    if (not _nota_jev_valida(nota) or not passa_corte(nota)
-            or type(corte) not in (int, float) or corte != CORTE_QUALIDADE_ROTEIRO
-            or not math.isfinite(corte)):
+    if not isinstance(jev, dict) or not _recibo_jev_forma_aprovada(jev):
         return False
     return _vinculo_confere(jev.get("vinculo"), roteiro, dry_run, continuidade, contrato)
+
+
+def recibo_jev_obsoleto(jev: object, roteiro: dict, dry_run: bool = False, *,
+                        continuidade: str = "", contrato=None) -> bool:
+    """True so para recibo aprovado que o mapeamento anterior (v1) aceitaria.
+
+    Valida a forma aprovada e o vinculo exato do mapeamento v1 para este
+    roteiro, regras, design e contexto. Vinculo vazio, mapeamento desconhecido
+    ou hash divergente sao invalidos (nao obsoletos) e continuam recusando sem
+    chamar o Jev.
+    """
+    if not isinstance(jev, dict) or not _recibo_jev_forma_aprovada(jev):
+        return False
+    return _vinculo_confere(
+        jev.get("vinculo"), roteiro, dry_run, continuidade, contrato,
+        mapeamento=MAPEAMENTO_NOTA_JEV_ANTERIOR, incluir_mapeamento=False)
 
 
 def _como_float(valor):
@@ -419,7 +487,7 @@ def _projetar_nota(numero: float, topo: float | None, tipo: str) -> float:
         nota = numero / 10.0
     else:
         nota = 10.0
-    return round(min(max(nota, 0.0), 10.0), 2)
+    return min(max(nota, 0.0), 10.0)
 
 
 def mapear_nota_0_a_10(resposta, niveis: int = 10) -> tuple[float, str]:
@@ -505,10 +573,21 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
             valor_gancho = _como_float(gancho.get("score"))
             if valor_gancho is None or not math.isfinite(valor_gancho) or not 0 <= valor_gancho <= 9:
                 raise ValueError("gancho fora da escala")
-            nota_gancho = valor_gancho / 9 * 10
+            nota_gancho = _projetar_nota(valor_gancho, topo_gancho, tipo_gancho)
             if not passa_corte(nota_gancho):
+                qualidade_reprovou = not passa_corte(nota)
                 nota = min(nota, nota_gancho)
-                motivo = f"gancho reprovado: nota {nota_gancho:.1f}/10"
+                detalhe_gancho = _motivo_curto(gancho, valor_gancho, 9)
+                motivo_gancho = (
+                    f"hook {nota_julgada(nota_gancho):.1f}/10 ({detalhe_gancho})"
+                    if detalhe_gancho
+                    else f"hook {nota_julgada(nota_gancho):.1f}/10"
+                )
+                motivo = (
+                    f"{motivo}; {motivo_gancho}"
+                    if qualidade_reprovou and motivo
+                    else motivo_gancho
+                )
         extras = []
         for campo in ("publish_ready", "needs_rewrite"):
             if campo not in respostas:

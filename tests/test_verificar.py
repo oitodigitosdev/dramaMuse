@@ -80,7 +80,7 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
         entradas += ["-f", "lavfi", "-i", f"anoisesrc=a=0.02:d={dur}"]
         audio = "[1:a][2:a]amix=inputs=2:normalize=0,"
     fundo = "drawbox=x=0:y=ih*0.60:w=iw:h=ih*0.40:color=0x0a0a14:t=fill," if tomadas else ""
-    video = f"[0:v]{fundo}ass={os.path.abspath(ass)}[v]" if legenda else "[0:v]null[v]"
+    video = f"[0:v]{fundo}{subs.filtro_ass(ass)}[v]" if legenda else "[0:v]null[v]"
     subprocess.run(["ffmpeg", "-y", "-v", "error", *entradas, "-filter_complex",
                     f"{video};{audio}loudnorm=I=-14:TP=-1.5:LRA=11[a]",
                     "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
@@ -308,7 +308,12 @@ def test_mesma_imagem_com_mesmo_movimento_reprova(copia_en):
 
 def test_46_tomadas_reprova(copia_en):
     _manifesto(copia_en, tomadas=_tomadas(46, 14, 92.0))
-    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 12 a 37)"]
+    # O teto vem de `contrato.limites_tomadas` (muda com o teto da tomada e o
+    # gancho); o que importa é 46 ficar acima dele e reprovar só por isso.
+    motivos = verificar(copia_en)["motivos"]
+    assert len(motivos) == 1 and motivos[0].startswith("tomadas: 46 (esperado 12 a ")
+    teto = int(motivos[0].rsplit(" ", 1)[1].rstrip(")"))
+    assert teto < 46
 
 
 def test_tomada_de_7s_reprova(copia_en):
