@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, asdict
@@ -398,7 +399,7 @@ def _validate_active_binding(pasta, journal, services, receipt):
                 any(intention["destinations"].get(s) != ids[s] for s in services) or
                 (os.environ.get("BUFFER_ORG") and os.environ["BUFFER_ORG"] != intention["organization"]) or
                 (_recibo_mudou(pasta, intention, receipt) and
-                 not _recibo_renovavel(journal, intention, receipt))):
+                 not _recibo_renovavel(pasta, journal, intention, receipt))):
             raise RuntimeError("intencao de publicacao mudou; historico preservado")
     return token, ids
 
@@ -411,11 +412,84 @@ def _nada_enviado(journal) -> bool:
     return bool(destinos) and all(d["estado"]["tipo"] == "preparado" for d in destinos.values())
 
 
-def _recibo_renovavel(journal, intention, receipt) -> bool:
+def _apenas_jev_atualizado_v1_para_v2(pasta: str, intention: dict, receipt: dict,
+                                      inventario_anterior: str) -> bool:
+    """True so quando o bundle congelado e o novo diferem exclusivamente no
+    campo `jev` de `roteiro.json` (upgrade de recibo v1 obsoleto para v2 valido).
+
+    Qualquer outro artefato alterado ou qualquer outro campo de `roteiro.json`
+    alterado retorna False e preserva a recusa da intencao congelada.
+    """
+    from . import artifacts, temas
+    from .contrato import perfil
+
+    old_bundle_id = intention.get("bundle_id")
+    if not isinstance(old_bundle_id, str) or not re.fullmatch(r"[0-9a-f]{64}", old_bundle_id):
+        return False
+    bundles_root = Path(pasta).parent / ".bundles"
+    if not bundles_root.is_dir() or bundles_root.is_symlink():
+        return False
+    new_bundle_name = receipt.get("bundle")
+    if not isinstance(new_bundle_name, str) or Path(new_bundle_name).name != new_bundle_name:
+        return False
+    new_bundle = bundles_root / new_bundle_name
+    if new_bundle.is_symlink() or not new_bundle.is_dir():
+        return False
+    new_inv = receipt.get("inventory")
+    if not isinstance(new_inv, dict):
+        return False
+    old_bundle = None
+    old_inv = None
+    for cand in sorted(bundles_root.glob(f"{old_bundle_id}-*")):
+        if cand.is_symlink() or not cand.is_dir():
+            continue
+        try:
+            cand_inv = artifacts.inventory(cand)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if artifacts.digest(cand_inv) == inventario_anterior:
+            old_bundle = cand
+            old_inv = cand_inv
+            break
+    if old_bundle is None or old_inv is None:
+        return False
+    if ({k: v for k, v in old_inv.items() if k != "roteiro.json"}
+            != {k: v for k, v in new_inv.items() if k != "roteiro.json"}):
+        return False
+    try:
+        old_roteiro = json.loads((old_bundle / "roteiro.json").read_text(encoding="utf-8"))
+        new_roteiro = json.loads((new_bundle / "roteiro.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(old_roteiro, dict) or not isinstance(new_roteiro, dict):
+        return False
+    if ({k: v for k, v in old_roteiro.items() if k != "jev"}
+            != {k: v for k, v in new_roteiro.items() if k != "jev"}):
+        return False
+    continuidade_path = old_bundle / "continuidade.txt"
+    try:
+        continuidade = (continuidade_path.read_text(encoding="utf-8")
+                        if continuidade_path.is_file() else "")
+    except OSError:
+        return False
+    try:
+        ct = perfil(receipt["perfil"]) if receipt.get("perfil") else None
+    except (KeyError, ValueError):
+        return False
+    return (temas.recibo_jev_obsoleto(
+                old_roteiro.get("jev"), old_roteiro, False,
+                continuidade=continuidade, contrato=ct)
+            and temas.recibo_jev_valido(
+                new_roteiro.get("jev"), new_roteiro, False,
+                continuidade=continuidade, contrato=ct))
+
+
+def _recibo_renovavel(pasta, journal, intention, receipt) -> bool:
     """Recibo aprovado novo (re-verificacao/deploy) descreve a mesma midia e o mesmo inventario.
 
     So vale para journal sem envio: `bundle_id`/`receipt_sha256` novos com o
-    mesmo `short.mp4` e o mesmo inventario da intencao congelada. Qualquer
+    mesmo `short.mp4` e o mesmo inventario da intencao congelada (ou upgrade
+    exclusivo de `roteiro.json["jev"]` de v1 obsoleto para v2 valido). Qualquer
     destino ja enviado (`tentando`/`incerto`/`confirmado`/`retirado`) recusa:
     aquele envio aconteceu sob o recibo antigo.
     """
@@ -426,7 +500,9 @@ def _recibo_renovavel(journal, intention, receipt) -> bool:
         return False
     inventario = intention.get("inventory_sha256")
     if isinstance(inventario, str) and inventario:
-        return artifacts.digest(receipt["inventory"]) == inventario
+        if artifacts.digest(receipt["inventory"]) == inventario:
+            return True
+        return _apenas_jev_atualizado_v1_para_v2(pasta, intention, receipt, inventario)
     # Journal gravado antes do campo: so o bundle_id (inventario + contrato +
     # politica) prova o mesmo inventario; politica trocada por deploy nao prova.
     return intention["bundle_id"] == receipt["bundle_id"]

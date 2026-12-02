@@ -414,6 +414,93 @@ def test_preparado_sem_inventory_sha256_usa_fallback_bundle_id(tmp_path, buffer,
     assert len(journal_mesmo["operacoes"][0]["intencoes_anteriores"]) == 1
 
 
+def test_preparado_reconcilia_upgrade_jev_v1_para_v2_e_recusa_outras_mudancas(
+        tmp_path, buffer, monkeypatch):
+    """Journal PREPARADO com recibo v1 pode re-vincular quando so `roteiro.json['jev']`
+    sobe para v2 valido; qualquer outro campo do roteiro, outro artefato ou destino
+    ja tentado continua recusando."""
+    from dramamuse import temas
+    from dramamuse.contrato import perfil
+
+    def _montar_preparado_v1(nome: str) -> Path:
+        pasta = tmp_path / nome
+        pasta.mkdir()
+        _pasta_verificada(pasta)
+        roteiro_path = pasta / "roteiro.json"
+        roteiro = json.loads(roteiro_path.read_text(encoding="utf-8"))
+        ct = perfil(json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))["perfil"])
+        atual = temas.MAPEAMENTO_NOTA_JEV
+        monkeypatch.setattr(temas, "MAPEAMENTO_NOTA_JEV", temas.MAPEAMENTO_NOTA_JEV_ANTERIOR)
+        try:
+            v1 = temas.vinculo_jev(roteiro, False, contrato=ct)
+        finally:
+            monkeypatch.setattr(temas, "MAPEAMENTO_NOTA_JEV", atual)
+        v1.pop("mapeamento", None)
+        roteiro["jev"] = {"nota": 8.5, "motivo": "v1", "tentativa": 1,
+                          "corte": 8.0, "aprovado": True, "vinculo": v1}
+        roteiro_path.write_text(json.dumps(roteiro), encoding="utf-8")
+        _refresh_receipt(pasta)
+        _preparado(str(pasta), buffer, monkeypatch)
+        return pasta
+
+    def _subir_para_v2(pasta: Path) -> None:
+        roteiro_path = pasta / "roteiro.json"
+        roteiro = json.loads(roteiro_path.read_text(encoding="utf-8"))
+        ct = perfil(json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))["perfil"])
+        roteiro["jev"] = {"nota": 8.5, "motivo": "v2", "tentativa": 1,
+                          "corte": 8.0, "aprovado": True,
+                          "vinculo": temas.vinculo_jev(roteiro, False, contrato=ct)}
+        roteiro_path.write_text(json.dumps(roteiro), encoding="utf-8")
+
+    # (a) So `jev` muda (v1 -> v2): re-vincula e agenda normalmente.
+    pasta_ok = _montar_preparado_v1("upgrade_ok")
+    _subir_para_v2(pasta_ok)
+    _refresh_receipt(pasta_ok)
+    publicar_episodio(str(pasta_ok), servicos=["youtube"])
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+    j_ok = json.loads((pasta_ok / "publicacao.json").read_text(encoding="utf-8"))
+    assert j_ok["resumo"] == "agendado"
+    assert len(j_ok["operacoes"][0]["intencoes_anteriores"]) == 1
+
+    # (b) Muda `jev` E muda conteudo de `roteiro.json`: recusa.
+    buffer.posts.clear()
+    buffer.uploads = 0
+    pasta_rot = _montar_preparado_v1("mudou_roteiro")
+    rot_path = pasta_rot / "roteiro.json"
+    rot = json.loads(rot_path.read_text(encoding="utf-8"))
+    rot["metadados"]["titulo_post"] = "Titulo alterado junto"
+    rot_path.write_text(json.dumps(rot), encoding="utf-8")
+    _subir_para_v2(pasta_rot)
+    _refresh_receipt(pasta_rot)
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(str(pasta_rot), servicos=["youtube"])
+    assert buffer.posts == [] and buffer.uploads == 0
+
+    # (c) Muda `jev` E muda outro artefato (`post.md`): recusa.
+    pasta_art = _montar_preparado_v1("mudou_artefato")
+    _subir_para_v2(pasta_art)
+    (pasta_art / "post.md").write_text("post alterado", encoding="utf-8")
+    _refresh_receipt(pasta_art)
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(str(pasta_art), servicos=["youtube"])
+    assert buffer.posts == [] and buffer.uploads == 0
+
+    # (d) Destino ja confirmado (nao mais PREPARADO): recusa mesmo so mudando `jev`.
+    pasta_env = _montar_preparado_v1("ja_enviado")
+    jpath = pasta_env / "publicacao.json"
+    jdata = json.loads(jpath.read_text(encoding="utf-8"))
+    jdata["operacoes"][0]["destinos"]["youtube"]["estado"] = {
+        "tipo": "confirmado",
+        "post": {"id": "p1", "canal": "yt-id", "dueAt": S_CONGELADO, "estado_editorial": "agendado"},
+    }
+    jpath.write_text(json.dumps(jdata), encoding="utf-8")
+    _subir_para_v2(pasta_env)
+    _refresh_receipt(pasta_env)
+    with pytest.raises(RuntimeError, match="intencao de publicacao mudou"):
+        publicar_episodio(str(pasta_env), servicos=["youtube"])
+    assert buffer.posts == [] and buffer.uploads == 0
+
+
 def test_recusa_explicita_do_buffer_volta_a_preparado_e_retoma(tmp_path, buffer):
     pasta = _pasta_verificada(tmp_path)
     buffer.falhar = {"instagram"}

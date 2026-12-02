@@ -27,6 +27,10 @@ from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .utils import slugify
 
 
+RECIBO_INVALIDO = ("recibo Jev ausente, invalido ou obsoleto: "
+                   "--reaproveitar nao narra nem publica")
+
+
 class ReferenciaRecusada(RuntimeError):
     """Modelado abaixo do corte: a referencia e recusada antes de TTS/imagem.
 
@@ -287,8 +291,9 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
 
     Nota gravada abaixo de 8, ou `aprovado` falso, nao segue e nao gasta midia.
     No modelado a recusa e da referencia inteira (`ReferenciaRecusada`). Sem
-    nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa). So dry_run
-    explicito simula sem rede; a entrada recusa flag conflitante/invalida.
+    nota no artefato, julga agora (sem TYPESAFE_API_KEY nao passa). Recibo de
+    mapeamento antigo tambem e rejulgado agora, preservando a midia paga. So
+    dry_run explicito simula sem rede; a entrada recusa flag conflitante/invalida.
     """
     from . import temas
 
@@ -309,13 +314,19 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
     sem_julgamento = (jev is None or isinstance(jev, dict)
                       and nota is None and "vinculo" not in jev)
     continuidade = _continuidade_da_pasta(pasta)
+    obsoleto = False
     if not sem_julgamento:
         valido = temas.recibo_jev_valido(
             jev, roteiro, dry_run, continuidade=continuidade)
-        if not valido:
-            raise RuntimeError(
-                "recibo Jev ausente, invalido ou obsoleto: --reaproveitar nao narra nem publica")
-        return
+        if valido:
+            return
+        obsoleto = temas.recibo_jev_obsoleto(
+            jev, roteiro, dry_run, continuidade=continuidade)
+        if not obsoleto:
+            raise RuntimeError(RECIBO_INVALIDO)
+        # Mapeamento antigo: o veredito nao vale, mas roteiro e midia paga sao
+        # os mesmos. Cai no julgamento novo abaixo; somente_cache sai sem gastar
+        # e quem nao julgar depois tem de recusar.
     if somente_cache:
         # Pre-checagem: recibo ruim ja levantou. Sem recibo, o chamador que
         # ainda vai julgar segue. Quem nao julga depois tem de recusar.
@@ -330,7 +341,8 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
         nota_j, motivo = temas.julgar_roteiro(
             roteiro, dry_run=dry_run, continuidade=continuidade)
     except RuntimeError as e:
-        _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
+        if not obsoleto:
+            _registrar_jev(pasta, roteiro, None, str(e), tentativa, False)
         raise
     if not temas._nota_jev_valida(nota_j):
         raise RuntimeError("nota Jev invalida: esperado numero finito de 0 a 10")
@@ -344,6 +356,26 @@ def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = Fal
             f"roteiro reprovado pelo Jev: {nota_j:.1f}/10 — "
             "--reaproveitar nao narra nem publica um roteiro reprovado — "
             f"{motivo}")
+
+
+def _exigir_recibo_vigente(pasta: str, roteiro: dict, dry_run: bool) -> None:
+    """Retomada do roteiro salvo: exige recibo, mas rejulga o de mapeamento antigo.
+
+    Recibo abaixo do corte levanta no proprio gate; sem recibo, ou com recibo
+    invalido por outro motivo, recusa sem gastar. So o mapeamento antigo vira
+    julgamento novo: roteiro e midia ja paga continuam valendo.
+    """
+    from . import temas
+
+    _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+    continuidade = _continuidade_da_pasta(pasta)
+    if temas.recibo_jev_valido(roteiro.get("jev"), roteiro, dry_run,
+                               continuidade=continuidade):
+        return
+    if not temas.recibo_jev_obsoleto(roteiro.get("jev"), roteiro, dry_run,
+                                     continuidade=continuidade):
+        raise RuntimeError(RECIBO_INVALIDO)
+    _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
 
 
 def ler_manifesto(pasta: str) -> dict:
@@ -1154,13 +1186,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     from . import modelado
                     modelado.conferir_literal(referencia, salvo)
                 roteiro = salvo
-                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-                if not temas.recibo_jev_valido(
-                        roteiro.get("jev"), roteiro, dry_run,
-                        continuidade=_continuidade_da_pasta(pasta)):
-                    raise RuntimeError(
-                        "recibo Jev ausente, invalido ou obsoleto: "
-                        "--reaproveitar nao narra nem publica")
+                _exigir_recibo_vigente(pasta, roteiro, dry_run)
             elif _mudou_modo_ou_referencia(roteiro, salvo):
                 # Troca de modo (inventado <-> modelado) ou de referencia modelada:
                 # julga o roteiro novo do zero sem copiar o recibo antigo; `atualizar_insumos`
@@ -1174,13 +1200,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 legenda.limpar_metadados(roteiro.get("metadados") or {})
                 _normalizar_gancho_tela(roteiro)
                 roteiro["jev"] = salvo.get("jev")
-                _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-                if not temas.recibo_jev_valido(
-                        roteiro.get("jev"), roteiro, dry_run,
-                        continuidade=_continuidade_da_pasta(pasta)):
-                    raise RuntimeError(
-                        "recibo Jev ausente, invalido ou obsoleto: "
-                        "--reaproveitar nao narra nem publica")
+                _exigir_recibo_vigente(pasta, roteiro, dry_run)
         else:
             _julgar_script(roteiro, False)
         gravar(roteiro)

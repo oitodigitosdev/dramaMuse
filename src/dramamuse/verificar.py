@@ -951,10 +951,18 @@ def _checar_recibo_jev(pasta: str, roteiro: dict, contrato) -> Checagem | None:
                                      contrato=contrato)
     except (TypeError, ValueError, RuntimeError, OverflowError):
         ok = False
-    return Checagem(
-        "recibo_jev", bool(ok),
-        "recibo vigente" if ok else "recibo ausente, invalido ou obsoleto",
-        esperado)
+    valor = "recibo vigente" if ok else "recibo ausente, invalido ou obsoleto"
+    if not ok:
+        try:
+            obsoleto = temas.recibo_jev_obsoleto(
+                jev, roteiro, False, continuidade=continuidade, contrato=contrato)
+        except (TypeError, ValueError, RuntimeError, OverflowError):
+            obsoleto = False
+        if obsoleto:
+            # Mapeamento anterior ao atual muda o veredito perto do corte: o recibo
+            # nao vale e o episodio so volta a passar com julgamento novo do Jev.
+            valor = "recibo de mapeamento antigo: exige novo julgamento do Jev"
+    return Checagem("recibo_jev", bool(ok), valor, esperado)
 
 
 def verificar(pasta: str) -> dict:
