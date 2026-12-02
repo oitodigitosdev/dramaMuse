@@ -623,6 +623,63 @@ def _politica_imagens_ativa(roteiro: dict) -> bool:
     return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 1
 
 
+def _politica_ameaca_ativa(roteiro: dict) -> bool:
+    """Politica v2: a imagem 1 precisa mostrar a entidade/ameaca do episodio."""
+    if not isinstance(roteiro, dict):
+        return False
+    versao = roteiro.get("politica_imagens")
+    return isinstance(versao, int) and not isinstance(versao, bool) and versao >= 2
+
+
+def _primeira_imagem_nao_cartela(roteiro: dict) -> str | None:
+    for cena in roteiro.get("cenas") or []:
+        if not isinstance(cena, dict):
+            continue
+        for imagem in cena.get("imagens") or []:
+            if not isinstance(imagem, dict):
+                continue
+            if imagem.get("tipo") == "cartela":
+                continue
+            return str(imagem.get("descricao") or "")
+    return None
+
+
+def _checar_ameaca_na_primeira_imagem(roteiro: dict) -> Checagem:
+    """Modelado: a imagem 1 (fundo da capa) mostra a ameaca/entidade do episodio.
+
+    So e obrigatoria em roteiros gerados sob a politica v2. Roteiros anteriores
+    (ou sem entidade/termo de ameaca identificavel) geram aviso NOT_MEASURED,
+    para nao travar retomada nem episodios antigos em PREPARADO.
+    """
+    from . import modelado
+
+    esperado = "imagem 1 mostra a entidade/ameaca do episodio ou um sinal dela"
+    descricao = _primeira_imagem_nao_cartela(roteiro)
+    if descricao is None:
+        if not _politica_ameaca_ativa(roteiro):
+            return Checagem(
+                "ameaca_na_primeira_imagem", True,
+                "aviso (roteiro anterior a politica_imagens 2): sem imagem nao-cartela",
+                esperado, estado="NOT_MEASURED", obrigatoria=False)
+        return Checagem("ameaca_na_primeira_imagem", False,
+                        "sem imagem nao-cartela", esperado)
+    ameaca = modelado.ameaca_da_primeira_imagem(roteiro)
+    problema = modelado.problema_da_ameaca(descricao, ameaca)
+    detalhe = (f"imagem 1 ok: {descricao}" if problema is None
+               else problema)
+    if not _politica_ameaca_ativa(roteiro):
+        return Checagem(
+            "ameaca_na_primeira_imagem", True,
+            f"aviso (roteiro anterior a politica_imagens 2): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    if not ameaca.termos:
+        return Checagem(
+            "ameaca_na_primeira_imagem", True,
+            f"aviso (roteiro sem entidade/termo de ameaca identificavel): {detalhe}",
+            esperado, estado="NOT_MEASURED", obrigatoria=False)
+    return Checagem("ameaca_na_primeira_imagem", problema is None, detalhe, esperado)
+
+
 def _checar_descricoes_de_imagem(roteiro: dict) -> Checagem:
     """Modelado: nenhuma descricao nao-cartela tem foto, tela, texto, vazio ou repeticao.
 
@@ -782,6 +839,7 @@ def _medir(pasta: str) -> dict:
     if eh_modelado(roteiro):
         checagens.append(_checar_post_proprio(roteiro))
         checagens.append(_checar_descricoes_de_imagem(roteiro))
+        checagens.append(_checar_ameaca_na_primeira_imagem(roteiro))
     if contrato.nome in ("en_folclore", "en_modelado"):
         checagens.append(_checar_fala_sem_chamada(roteiro))
     if contrato.nome == "en_folclore":

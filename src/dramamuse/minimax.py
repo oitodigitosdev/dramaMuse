@@ -16,6 +16,9 @@ from .custo import OrcamentoEsgotado
 from .utils import executar_http, redigir, verificar_http
 
 W, H = 1080, 1920
+# A Runware corta `positivePrompt` neste tamanho; o prompt final do episodio
+# (`estilo_xilogravura.prompt_final`) tem que caber inteiro.
+LIMITE_PROMPT = 2000
 _SLOT_INFERENCIA_RUNWARE = threading.Lock()
 
 
@@ -139,7 +142,7 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                 raise OrcamentoEsgotado("teto --teto-usd atingido antes da requisicao Runware")
         payload = {
             "taskType": "imageInference", "taskUUID": str(uuid.uuid4()),
-            "positivePrompt": prompt[:2000], "model": model,
+            "positivePrompt": prompt[:LIMITE_PROMPT], "model": model,
             "width": width, "height": height, "numberResults": 1,
             "outputFormat": "JPG", "outputType": "URL", "includeCost": True,
         }
