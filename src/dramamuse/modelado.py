@@ -1820,6 +1820,63 @@ def _titulo_da_fala(fala: str) -> str:
     return _limpar_aspas(limpo or corte)
 
 
+def _grafia_da_entidade(cenas: list[dict], entidade_nome: str) -> str | None:
+    """Grafia da entidade como aparece na fala (caixa e acento do criador)."""
+    alvo = _palavras_normalizadas(entidade_nome)
+    if not alvo:
+        return None
+    for cena in cenas:
+        tokens = re.findall(r"[^\W_]+", str(cena.get("fala") or ""))
+        normalizados = [_sem_acento(token) for token in tokens]
+        for inicio in range(len(tokens) - len(alvo) + 1):
+            if normalizados[inicio:inicio + len(alvo)] == alvo:
+                return " ".join(tokens[inicio:inicio + len(alvo)])
+    return None
+
+
+_TITULOS_RESERVA_FIXOS = (
+    "A Dark Folklore Tale",
+    "Folklore Retelling",
+    "Midnight Woodcut",
+    "Shadow Chronicle",
+)
+
+
+def _titulo_reserva(cenas: list[dict], descricao_viral: object, *,
+                    nomes_inventados: Iterable[str] = (),
+                    entidade_nome: str | None = None) -> str:
+    """Titulo reserva que nao repete a descricao do viral (o verificador manda).
+
+    Sem descricao do viral, mantem o comportamento historico: 1a frase da fala.
+    """
+    if not _normalizar_espacos(str(descricao_viral or "")):
+        return _titulo_da_fala(str(cenas[0].get("fala") or "") if cenas else "")
+
+    def serve(titulo: str) -> bool:
+        return (bool(titulo) and len(titulo) <= TITULO_MAX
+                and not _tem_marcador_social(titulo)
+                and not _contem_nome_inventado(titulo, nomes_inventados)
+                and not _repete_descricao(titulo, descricao_viral)
+                and not _repete_descricao(_titulo_post(titulo), descricao_viral))
+
+    for cena in cenas:
+        for sentenca in _sentencas_da_fala(str(cena.get("fala") or "")):
+            titulo = _titulo_da_fala(sentenca)
+            if serve(titulo):
+                return titulo
+    grafia = _grafia_da_entidade(cenas, str(entidade_nome or ""))
+    if grafia:
+        titulo = f"The legend of {grafia}"
+        if serve(titulo):
+            return titulo
+    for fixa in _TITULOS_RESERVA_FIXOS:
+        if serve(fixa):
+            return fixa
+    # Ultimo recurso caso todas as frases fixas acima colidam com a descricao
+    # (inclusive na juncao com a marca "| Legends in Ink").
+    return "Woodcut Chronicle"
+
+
 def _contem_nome(texto: str, nomes: Iterable[str] = ()) -> bool:
     for nome in nomes or ():
         alvo = _normalizar_espacos(str(nome or "")).strip(" .,;:!?\"'()[]")
@@ -2492,18 +2549,23 @@ def montar_roteiro(ref: dict, trocas: list[dict],
         raise ValueError("referencia sem cenas")
     descricao_viral = str(ref.get("descricao") or "")
     nomes_trocados = [troca["de"] for troca in trocas]
-    titulo_llm = _titulo_valido(titulo, descricao_viral, nomes_trocados)
-    titulo_proprio = titulo_llm or _titulo_da_fala(cenas[0]["fala"])
-    texto_capa = texto_da_capa(
-        capa, cenas[0]["fala"], titulo_proprio,
-        titulo_llm=titulo_llm, nomes_inventados=nomes_trocados,
-    )
     fala_total = " ".join(cena["fala"] for cena in cenas)
     evidencia = evidencia_da_referencia(ref)
+    entidade_nome = entidade(f"{fala_total}\n{evidencia}")
+    titulo_llm = _titulo_valido(titulo, descricao_viral, nomes_trocados)
+    titulo_proprio = titulo_llm or _titulo_reserva(
+        cenas, descricao_viral,
+        nomes_inventados=nomes_trocados, entidade_nome=entidade_nome)
+    # A capa e a fala do frame 0, nao o post: segue na 1a frase mesmo quando
+    # o titulo reserva troca de frase para nao repetir a descricao do viral.
+    texto_capa = texto_da_capa(
+        capa, cenas[0]["fala"], titulo_llm or _titulo_da_fala(cenas[0]["fala"]),
+        titulo_llm=titulo_llm, nomes_inventados=nomes_trocados,
+    )
     descricao_post = descricao_propria(
         cenas, descricao_viral,
         descricao=descricao, titulo=titulo_proprio,
-        entidade_nome=entidade(f"{fala_total}\n{evidencia}"),
+        entidade_nome=entidade_nome,
         nomes_inventados=nomes_trocados,
     )
     primeira = cenas[0]["imagens"][0]

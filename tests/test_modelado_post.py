@@ -471,6 +471,120 @@ def test_fallback_descricao_quando_todas_as_frases_repetem_o_viral(tmp_path):
     assert verificar._checar_post_proprio(roteiro).ok
 
 
+# Caso real de producao (01/12/2026): o titulo do LLM repetiu a descricao do
+# criador e o reserva (1a fala) tambem; o verificar reprovou o post proprio.
+DESCRICAO_SIGUANABA = (
+    "SHE NEVER SHOWED HER FACE. 🇸🇻 In El Salvador, men were warned about a "
+    "beautiful woman who appeared near rivers at night. Those who followed "
+    "her would discover something terrifying hiding beneath her l"
+)
+FALA_SIGUANABA = (
+    "In El Salvador, men were warned about a beautiful woman waiting beside "
+    "rivers at night. Her long black hair covered her face, and those who "
+    "followed her sometimes never found the road home. They call her La "
+    "Siguanaba."
+)
+
+
+def test_titulo_reserva_do_caso_real_siguanaba_nao_repete_o_viral(
+        tmp_path, monkeypatch):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "siguanaba", DESCRICAO_SIGUANABA, FALA_SIGUANABA)
+
+    _, roteiro = _montar(
+        raiz, "siguanaba", monkeypatch,
+        # O LLM devolveu um titulo que copia a descricao do criador.
+        _resposta("In El Salvador, men were warned about a beautiful woman"))
+
+    assert roteiro["titulo"] == "Her long black hair covered her face"
+    assert roteiro["gancho_tela"]["texto"].startswith("In El Salvador")
+    assert not modelado._repete_descricao(
+        roteiro["titulo"], DESCRICAO_SIGUANABA)
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+    assert checagem.estado == "PASS"
+
+
+def test_titulo_reserva_considera_marca_do_canal_na_fronteira_com_descricao(
+        tmp_path):
+    raiz = tmp_path / "dados"
+    descricao = (
+        "Scary urban legends in Mexico. "
+        "In the dark woods, a shadow waited beside the bridge."
+    )
+    fala = (
+        "In the dark woods, a shadow waited beside the bridge. "
+        "The stories are urban. Nobody returned."
+    )
+    _criar_referencia(raiz, "fronteira-marca", descricao, fala)
+    ref = _referencia(raiz, "fronteira-marca")
+
+    roteiro = modelado.montar_roteiro(
+        ref, [], titulo="In the dark woods, a shadow waited")
+
+    assert roteiro["titulo"] == "Nobody returned."
+    assert roteiro["metadados"]["titulo_post"] == (
+        "Nobody returned. | Legends in Ink")
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_titulo_reserva_cai_em_frase_fixa_sem_duplicar_marca(tmp_path):
+    raiz = tmp_path / "dados"
+    fala = (
+        "Every midnight the lantern floats above the flooded bridge. "
+        "Nobody crosses the wooden planks after the bell strikes twelve. "
+        "Those who answer the whisper vanish before sunrise."
+    )
+    # A propria descricao tambem bloqueia "A Dark Folklore Tale" para testar
+    # que o fallback avanca sem duplicar "Legends in Ink".
+    descricao = f"{fala} A Dark Folklore Tale."
+    _criar_referencia(raiz, "tudo-repetido-fixa", descricao, fala)
+    ref = _referencia(raiz, "tudo-repetido-fixa")
+
+    roteiro = modelado.montar_roteiro(
+        ref, [], titulo="Every midnight the lantern floats")
+
+    assert roteiro["titulo"] == "Folklore Retelling"
+    assert roteiro["metadados"]["titulo_post"] == (
+        "Folklore Retelling | Legends in Ink")
+    assert roteiro["metadados"]["titulo_post"].count("Legends in Ink") == 1
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_titulo_reserva_cai_no_nome_da_entidade_quando_todas_as_frases_repetem(
+        tmp_path):
+    raiz = tmp_path / "dados"
+    descricao = (
+        "In the mountains of Honduras babies vanished from their hammocks at "
+        "night. The villagers blamed the Chupacabra and stopped walking after "
+        "dark. Nobody has ever seen it and lived to tell."
+    )
+    _criar_referencia(raiz, "tudo-repetido-entidade", descricao, descricao)
+    ref = _referencia(raiz, "tudo-repetido-entidade")
+
+    roteiro = modelado.montar_roteiro(
+        ref, [], titulo="In the mountains of Honduras babies vanished")
+
+    assert roteiro["titulo"] == "The legend of Chupacabra"
+    assert not modelado._repete_descricao(roteiro["titulo"], descricao)
+    checagem = verificar._checar_post_proprio(roteiro)
+    assert checagem.ok, checagem.valor
+
+
+def test_titulo_reserva_sem_descricao_do_viral_mantem_a_primeira_frase(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "sem-descricao", "", FALA_CHARRO)
+    ref = _referencia(raiz, "sem-descricao")
+
+    roteiro = modelado.montar_roteiro(ref, [])
+
+    assert roteiro["titulo"] == FALLBACK_CHARRO
+    assert roteiro["metadados"]["titulo_post"] == (
+        f"{FALLBACK_CHARRO} | Legends in Ink")
+
+
 @pytest.mark.parametrize("invalida", [
     ["A ghost story."],
     True,
