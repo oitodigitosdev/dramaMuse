@@ -8,9 +8,12 @@ from urllib.parse import quote, quote_plus
 import requests
 
 
+_SECRETO_NO_NOME = re.compile(r"_(?:API_KEY|TOKEN|SECRET)(?:_\d+)?$")
+
+
 def _regra_do_nome(nome: str) -> tuple[bool, bool]:
     """Classifica a variavel: (regra antiga, regra nova). As antigas nao filtram valor."""
-    antiga = nome.endswith(("_API_KEY", "_TOKEN", "_SECRET")) or nome.startswith(("BUFFER_", "CLOUDINARY_"))
+    antiga = bool(_SECRETO_NO_NOME.search(nome)) or nome.startswith(("BUFFER_", "CLOUDINARY_"))
     elevado = nome.upper()
     nova = (elevado.endswith(("_KEY", "_KEY_ID", "_WEBHOOK", "_PASSWORD"))
             or "SECRET" in elevado or "TOKEN" in elevado)

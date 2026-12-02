@@ -497,3 +497,9 @@ def test_falha_ao_registrar_a_falha_nao_leva_o_segredo_do_provedor(
     capturado = capsys.readouterr()
     assert segredo_provedor not in capturado.out
     assert segredo_provedor not in capturado.err
+
+
+def test_variavel_secreta_numerada_tambem_e_redigida(monkeypatch):
+    """RUNWARE_API_KEY_2 tem o mesmo tratamento de RUNWARE_API_KEY."""
+    monkeypatch.setenv("RUNWARE_API_KEY_2", SEGREDO)
+    assert utils.redigir(f"recusou {SEGREDO}") == "recusou ***"
