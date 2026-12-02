@@ -147,7 +147,7 @@ def test_palavra_hifenizada_maior_que_a_largura_quebra_nos_hifens_com_tempo_prop
 
     ass = subs.escrever_ass(eventos, str(tmp_path / "legendas.ass"))
     texto_ass = open(ass, encoding="utf-8").read()
-    assert r"\kf" in texto_ass
+    assert r"\k" in texto_ass and r"\kf" not in texto_ass
     from dramamuse.verificar import _checar_ass
 
     assert _checar_ass(str(tmp_path)).ok
@@ -178,7 +178,7 @@ def test_palavra_sem_hifen_maior_que_a_largura_quebra_por_caracteres(tmp_path):
 
     ass = subs.escrever_ass(eventos, str(tmp_path / "legendas.ass"))
     texto_ass = open(ass, encoding="utf-8").read()
-    assert r"\kf" in texto_ass
+    assert r"\k" in texto_ass and r"\kf" not in texto_ass
     from dramamuse.verificar import _checar_ass
 
     assert _checar_ass(str(tmp_path)).ok

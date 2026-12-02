@@ -39,9 +39,17 @@ _CUSTO_QUEBRA = 50.0
 # ASS usa BGR (AABBGGRR): &H003333FF& = R 255, G 51, B 51 (carmim) da 3a cor.
 COR_ENFASE_ASS = "&H003333FF&"
 COR_KARAOKE_ASS = "&H0000FFFF&"  # amarelo cantado (PrimaryColour) para voltar
-# Entrada elastica da 1a palavra: 108% que volta a 100% em 80 ms; o OCR mede o
-# meio do evento, quando a escala ja e 100%, e nao ve glifo deformado.
-TAG_POP_SCALE = r"\fscx108\fscy108\t(0,80,\fscx100\fscy100)"
+# Destaque da palavra inteira: `\k` troca a cor de uma vez no comeco da palavra.
+# `\kf` pintava da esquerda para a direita e deixava a palavra metade amarela e
+# metade branca no meio da fala, o que o espectador le como defeito.
+# O pop do comeco da palavra e um contorno que pulsa em um evento proprio na
+# camada de cima (layer 1). Escala no mesmo evento (`\fscx`/`\fscy`) foi medida
+# no libass e muda a altura da linha: a palavra em 112% empurra as vizinhas em
+# ate 11 px (ver tests/test_legenda_palavra_inteira.py). Contorno nao muda
+# largura, altura nem posicao de ninguem.
+BORDA_LEGENDA = 5  # Outline do estilo; o contorno preto opaco continua sendo ele
+BORDA_POP = 12
+POP_TOTAL_MS = 100
 # Tokens de impacto que merecem a terceira cor (numeros entram por regexp).
 _PALAVRAS_ENFASE = frozenset({
     "never", "dead", "blood", "grave", "whistle", "scream", "nobody",
@@ -512,8 +520,8 @@ def _cs_palavra(ms: int) -> int:
 def _grade_karaoke(palavras: list[dict], cue_cs: int) -> tuple[list[int], list[int]]:
     """Pausa antes de cada palavra e duracao da fala, em centesimos.
 
-    A pausa vira uma silaba sem letra. Estender o \\kf da palavra ate o
-    proximo inicio faria o preenchimento seguir durante o silencio.
+    A pausa vira uma silaba sem letra. Estender o \\k da palavra ate o
+    proximo inicio faria a cor seguir durante o silencio.
     """
     offsets = [max(0, _cs_palavra(p["start_ms"]) - cue_cs) for p in palavras]
     durs: list[int] = []
@@ -533,12 +541,14 @@ def _grade_karaoke(palavras: list[dict], cue_cs: int) -> tuple[list[int], list[i
 
 
 def _ass_evento(f: dict) -> str:
-    """Linha Dialogue de um evento: karaoke, pop-in e no maximo uma enfase.
+    r"""Linha Dialogue do karaoke: a palavra inteira muda de cor no seu comeco.
 
-    A primeira palavra entra com TAG_POP_SCALE; a palavra de impacto troca o
-    amarelo do karaoke pelo carmim COR_ENFASE_ASS e a palavra seguinte devolve
-    o amarelo (inclusive quando a enfase fecha a primeira linha). A pausa entre
-    o fim da fala e o centesimo da palavra seguinte nao entra no \\kf da fala.
+    `\k` (e nao `\kf`) troca a cor de uma vez, entao nao existe quadro com a
+    palavra metade amarela e metade branca. A palavra de impacto troca o
+    amarelo pelo carmim COR_ENFASE_ASS e a palavra seguinte devolve o amarelo
+    (inclusive quando a enfase fecha a primeira linha). A pausa entre o fim da
+    fala e o centesimo da palavra seguinte vira `\k` sem letra e nao entra no
+    `\k` da fala.
     """
     palavras = [p for linha in f["linhas"] for p in linha]
     pausas, durs = _grade_karaoke(palavras, round(f["inicio"] * 100))
@@ -547,18 +557,16 @@ def _ass_evento(f: dict) -> str:
     for linha in f["linhas"]:
         texto = ""
         for j, p in enumerate(linha):
-            marcas = [r"\kf%d" % durs[i]]
-            if i == 0:
-                marcas.append(TAG_POP_SCALE)
+            marcas = [r"\k%d" % durs[i]]
             if i == enfase:
                 marcas.append("\\1c" + COR_ENFASE_ASS)
             elif enfase is not None and i == enfase + 1:
                 marcas.append("\\1c" + COR_KARAOKE_ASS)
             pedaco = "{" + "".join(marcas) + "}" + p["word"]
             if pausas[i] and j == 0:
-                texto = "{\\kf%d}" % pausas[i] + pedaco
+                texto = "{\\k%d}" % pausas[i] + pedaco
             elif pausas[i]:
-                texto += "{\\kf%d} " % pausas[i] + pedaco
+                texto += "{\\k%d} " % pausas[i] + pedaco
             else:
                 if texto:
                     texto += " "
@@ -568,6 +576,60 @@ def _ass_evento(f: dict) -> str:
     ini = _ts_ass(f["inicio"])
     fim = _ts_ass(f["fim"])
     return f"Dialogue: 0,{ini},{fim},TikTok,{{\\q2}}" + r"\N".join(linhas)
+
+
+def _janelas_pop(f: dict) -> list[tuple[int, int, int]]:
+    """(indice da palavra, inicio e fim do pop) em centesimos, na linha do karaoke.
+
+    O pop comeca no mesmo centesimo em que o `\\k` acende a palavra e termina
+    em POP_TOTAL_MS, sem invadir a proxima palavra (a pausa continua sendo um
+    vao sem destaque) nem o fim do cue.
+    """
+    palavras = [p for linha in f["linhas"] for p in linha]
+    if not palavras:
+        return []
+    cue_cs = round(f["inicio"] * 100)
+    pausas, durs = _grade_karaoke(palavras, cue_cs)
+    fim_cue_cs = round(f["fim"] * 100)
+    janelas: list[tuple[int, int, int]] = []
+    atual = cue_cs
+    for i, dur in enumerate(durs):
+        inicio = atual + pausas[i]
+        fim_da_fala = inicio + dur
+        proxima = fim_da_fala + (pausas[i + 1] if i + 1 < len(pausas) else 0)
+        fim = min(inicio + POP_TOTAL_MS // 10, proxima, fim_cue_cs)
+        if fim > inicio:
+            janelas.append((i, inicio, fim))
+        atual = fim_da_fala
+    return janelas
+
+
+def _ass_pop(f: dict, indice: int, inicio_cs: int, fim_cs: int) -> str:
+    """Dialogue do pop da palavra falada, na camada de cima e so com ela visivel.
+
+    O evento repete a frase inteira com as vizinhas invisiveis (`\\alpha&HFF&`)
+    para a palavra cair exatamente onde o evento-base dela esta; a transicao de
+    contorno so pinta a palavra atual, e o vazamento dela cai nas vizinhas ja
+    escondidas. O contorno continua preto e opaco: quem pulsa e a espessura.
+    """
+    palavras = [p for linha in f["linhas"] for p in linha]
+    ms = max(1, (fim_cs - inicio_cs) * 10)
+    meio = max(1, ms // 2)
+    linhas, i = [], 0
+    for linha in f["linhas"]:
+        partes = []
+        for p in linha:
+            if i == indice:
+                cor = COR_ENFASE_ASS if eh_palavra_enfase(p["word"]) else COR_KARAOKE_ASS
+                tags = (r"{\alpha&H00&\1c%s\t(0,%d,\bord%d)\t(%d,%d,\bord%d)}"
+                        % (cor, meio, BORDA_POP, meio, ms, BORDA_LEGENDA))
+            else:
+                tags = r"{\alpha&HFF&}"
+            partes.append(tags + p["word"])
+            i += 1
+        linhas.append(" ".join(partes))
+    return (f"Dialogue: 1,{_ts_ass(inicio_cs / 100)},{_ts_ass(fim_cs / 100)},TikTok,"
+            + r"{\q2}" + r"\N".join(linhas))
 
 
 def formatar_ass(frases: list[dict]) -> str:
@@ -590,6 +652,8 @@ def formatar_ass(frases: list[dict]) -> str:
     linhas = [cab]
     for fr in frases:
         linhas.append(_ass_evento(fr) + "\n")
+        for indice, inicio_cs, fim_cs in _janelas_pop(fr):
+            linhas.append(_ass_pop(fr, indice, inicio_cs, fim_cs) + "\n")
     return "".join(linhas)
 
 

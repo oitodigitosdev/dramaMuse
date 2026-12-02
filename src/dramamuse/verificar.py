@@ -362,10 +362,16 @@ def _segundos_ass(ts: str) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
-# Overrides que o produtor emite dentro do karaoke: o karaoke em si, a entrada
-# elastica da 1a palavra e a 3a cor de enfase com o reset para o amarelo.
+# Overrides que o produtor emite dentro do karaoke: o karaoke em si, o pop da
+# palavra falada (contorno na camada de cima, com as vizinhas invisiveis) e a
+# 3a cor de enfase com o reset para o amarelo.
 _TAG_ASS_PRODUZIDA = re.compile(
-    r"\\(?:kf\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|t\(\d+,\d+,\\fscx\d+\\fscy\d+\))")
+    r"\\(?:kf?\d+|bord\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|alpha&H[0-9A-Fa-f]{1,8}&"
+    r"|t\(\d+,\d+,(?:\\bord\d+|\\fscx\d+\\fscy\d+)\))")
+# Evento da legenda do produtor: karaoke (`\k`) ou pop da palavra falada
+# (`\bord`). A checagem de titulo usa isso para nao ler a frase da legenda como
+# se fosse a capa.
+_RE_EVENTO_LEGENDA = re.compile(r"\\[kK](?:[fo])?\d+|\\bord\d+")
 
 
 def _sem_override_do_produtor(texto: str) -> str:
@@ -397,9 +403,10 @@ def _checar_ass(pasta: str) -> Checagem:
             return Checagem("legendas_ass", False, "evento ASS invalido: duracao/timestamp",
                             esperado)
         texto = partes[4]
-        # O produtor usa karaoke, quebras ASS e, na legenda medida, um unico
-        # {\q2} no inicio para o libass nao refluir a linha. Override de outra
-        # origem ({\an5}, {\kf} sem numero, chave sem fechar) recusa.
+        # O produtor usa karaoke, o pop da palavra falada, quebras ASS e, na
+        # legenda medida, um unico {\q2} no inicio para o libass nao refluir a
+        # linha. Override de outra origem ({\an5}, {\kf} sem numero, chave sem
+        # fechar) recusa.
         if texto.startswith(r"{\q2}"):
             texto = texto[5:]
         literal = _sem_override_do_produtor(texto)
@@ -442,7 +449,7 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
         conteudo = campos[9] if len(campos) == 10 else partes[4]
         literal = re.sub(r"\{[^}]*\}", "", conteudo)
         literal = re.sub(r"\\[Nnh]", " ", literal)
-        karaoke = estilo == "TikTok" and re.search(r"\\[kK](?:[fo])?\d+", conteudo)
+        karaoke = estilo == "TikTok" and bool(_RE_EVENTO_LEGENDA.search(conteudo))
         e_texto_capa = bool(norma) and " ".join(literal.split()).casefold() == norma
         if not (any(chave in estilo.casefold() for chave in ESTILOS_TITULO)
                 or (e_texto_capa and not karaoke)):
