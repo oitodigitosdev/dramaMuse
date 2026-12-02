@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from dramamuse import capa, cli, llm, modelado, pipeline, referencias, temas, verificar
+from dramamuse import (capa, cli, estilo_xilogravura, llm, minimax, modelado,
+                       pipeline, referencias, temas, verificar)
 
 
 def _criar_referencia(raiz: Path, identificador: str = "viral-1",
@@ -1220,3 +1221,386 @@ def test_script_reescrever_imagens_gera_relatorio_offline(tmp_path, monkeypatch)
     rel = json.loads(saida_json.read_text(encoding="utf-8"))
     assert rel["problemas_antes"] == 2
     assert rel["problemas_depois"] == 2
+
+
+# --- 4. Ameaca na imagem 1 (fundo da capa) ---------------------------------
+
+
+def _roteiro_tikbalang(tmp_path: Path) -> tuple[dict, dict]:
+    ref = _criar_referencia(
+        tmp_path / "dados",
+        frases=[
+            {"inicio_s": 0.0, "fim_s": 6.0,
+             "texto": "In the Philippines, hikers whisper a rule about the mountain. "
+                      "Long legs. A horse's head. A tikbalang."},
+            {"inicio_s": 6.0, "fim_s": 12.0,
+             "texto": "The fog lifted and the hiker found the road home."},
+        ],
+        tomadas=[
+            {"inicio_s": 0.0, "fim_s": 4.0, "tipo": "ilustracao",
+             "assunto": "trail", "enquadramento": "wide", "texto_tela": "",
+             "prompt_imagem": "A blue t-shirt hovering above a misty mountain trail"},
+            {"inicio_s": 4.0, "fim_s": 8.0, "tipo": "ilustracao",
+             "assunto": "shadow", "enquadramento": "medium", "texto_tela": "",
+             "prompt_imagem": "A tall shadow between the dark trees"},
+            {"inicio_s": 8.0, "fim_s": 12.0, "tipo": "ilustracao",
+             "assunto": "hiker", "enquadramento": "close", "texto_tela": "",
+             "prompt_imagem": "A pale hiker running toward the sunrise"},
+        ],
+    )
+    roteiro = modelado.montar_roteiro(ref, [], cultura="filipina")
+    return ref, roteiro
+
+
+def test_problemas_da_descricao_imagem_1_exige_a_entidade_ou_dois_sinais(tmp_path):
+    _, roteiro = _roteiro_tikbalang(tmp_path)
+    ameaca = modelado.ameaca_da_primeira_imagem(roteiro)
+
+    assert ameaca.nome == "tikbalang"
+    assert ameaca.grafia == "Tikbalang"
+    assert ameaca.termos == ("tikbalang",)
+    assert "long legs" in (ameaca.traco or "")
+    assert "horse head" in (ameaca.traco or "")
+
+    neutral = "A wide mountain trail under pale moonlight" + modelado.SUFIXO_IMAGEM
+    assert any("sem a ameaca" in p for p in
+               modelado.problemas_da_descricao(neutral, ameaca=ameaca))
+    # Sem o contexto da imagem 1 a trava nao muda o comportamento antigo.
+    assert modelado.problemas_da_descricao(neutral) == []
+    # Um sinal fisico solto sem o nome da entidade nao basta.
+    assert modelado.problema_da_ameaca(
+        "A horse's head looming between the trees" + modelado.SUFIXO_IMAGEM, ameaca)
+
+    for descricao in (
+        "The Tikbalang with long legs between the trees" + modelado.SUFIXO_IMAGEM,
+        "The silhouette of Tikbalang's" + modelado.SUFIXO_IMAGEM,
+        "Long legs and a horse's head in the fog" + modelado.SUFIXO_IMAGEM,
+    ):
+        assert modelado.problemas_da_descricao(descricao, ameaca=ameaca) == [], descricao
+
+
+def test_imagem_1_que_descreve_a_criatura_sem_o_nome_nao_e_falso_positivo():
+    """Yuki-onna: cabelo preto longo + quimono branco aprova; um sinal solto reprova."""
+    roteiro = {
+        "modo": "modelado",
+        "cultura": "japonesa",
+        "titulo": "A Secret Kept Until the Snow Fell",
+        "cenas": [{
+            "fala": "On blizzard nights in Japan, a woman in white walks the snow. "
+                    "They call her Yuki-onna, the Snow Woman.",
+            "imagens": [{"ancora": 0.0, "descricao": ""}],
+        }],
+    }
+    ameaca = modelado.ameaca_da_primeira_imagem(roteiro)
+    assert ameaca.nome == "yuki onna"
+    assert ameaca.grafia == "Yuki-onna"
+    assert ameaca.termos == ("yuki onna",)
+
+    criatura = ("A tall pale Japanese woman with long black hair in a flowing "
+                "white kimono walking through a howling blizzard") + modelado.SUFIXO_IMAGEM
+    assert modelado.problemas_da_descricao(criatura, ameaca=ameaca) == []
+
+    # Um sinal solto segue reprovando: roupa pendurada, objeto ou cenario vazio.
+    for neutra in (
+        "A white kimono hanging on a wooden line in the dark",
+        "A blue t-shirt hovering above a mountain trail",
+        "A wide mountain trail under pale moonlight",
+    ):
+        assert modelado.problema_da_ameaca(neutra + modelado.SUFIXO_IMAGEM, ameaca)
+
+
+def test_regressoes_ameaca_sinais_flexao_tokens_e_grafia():
+    """Regressoes: shadow, silhouette+shadow, veiled figure, witches, car jack, acento e hifen."""
+    # 1. shadow na fala nao entra em ameaca.termos nem aprova shadow/silhouette na imagem 1.
+    roteiro_shadow = {
+        "modo": "modelado",
+        "cenas": [{"fala": "A tall shadow followed hikers near the Tikbalang trail.",
+                   "imagens": [{"ancora": 0.0, "descricao": ""}]}],
+    }
+    am_tik = modelado.ameaca_da_primeira_imagem(roteiro_shadow)
+    assert am_tik.termos == ("tikbalang",)
+    assert modelado.problema_da_ameaca("A tall shadow over the mountain trail", am_tik)
+    assert modelado.problema_da_ameaca("A dark silhouette casting a long shadow", am_tik)
+
+    # 2. 'veiled figure' conta 1 sinal (sem sobrepor 'figure'), nao 2.
+    roteiro_sig = {
+        "modo": "modelado",
+        "cenas": [{"fala": "They warn about La Siguanaba, a veiled figure by the river.",
+                   "imagens": [{"ancora": 0.0, "descricao": ""}]}],
+    }
+    am_sig = modelado.ameaca_da_primeira_imagem(roteiro_sig)
+    assert am_sig.termos == ("siguanaba",)
+    assert modelado.problema_da_ameaca("A veiled figure standing by a dark river", am_sig)
+
+    # 3. Sem entidade: termo principal de criatura casa plural/flexao ('witches').
+    roteiro_witch = {
+        "modo": "modelado",
+        "cenas": [{"fala": "Villagers whisper about a witch who knocks at night.",
+                   "imagens": [{"ancora": 0.0, "descricao": ""}]}],
+    }
+    am_witch = modelado.ameaca_da_primeira_imagem(roteiro_witch)
+    assert am_witch.nome is None
+    assert am_witch.termos == ("witch",)
+    assert modelado.problema_da_ameaca("Three witches gathered around a fire", am_witch) is None
+    assert modelado.problema_da_ameaca("A dark hallway at night with closed doors", am_witch)
+
+    # 4. Token solto de nome composto ('jack') nao aprova 'car jack'.
+    roteiro_jack = {
+        "modo": "modelado",
+        "cenas": [{"fala": "That is the fate of Stingy Jack, who tricked the devil.",
+                   "imagens": [{"ancora": 0.0, "descricao": ""}]}],
+    }
+    am_jack = modelado.ameaca_da_primeira_imagem(roteiro_jack)
+    assert am_jack.termos == ("stingy jack",)
+    assert modelado.problema_da_ameaca("A rusty car jack on the garage floor", am_jack)
+    assert modelado.problema_da_ameaca("Stingy Jack's lantern in the mist", am_jack) is None
+
+    # 5. Acento, hifen e possessivo no fim da string preservados e normalizados.
+    roteiro_silbon = {
+        "modo": "modelado",
+        "cenas": [{"fala": "In Venezuela, people fear EL SILBÓN on lonely roads.",
+                   "imagens": [{"ancora": 0.0, "descricao": ""}]}],
+    }
+    am_silbon = modelado.ameaca_da_primeira_imagem(roteiro_silbon)
+    assert am_silbon.grafia == "Silbón"
+    assert modelado.problema_da_ameaca("The whistle of Silbón's", am_silbon) is None
+
+    roteiro_kuchisake = {
+        "modo": "modelado",
+        "cenas": [{"fala": "Never answer Kuchisake-onna on a foggy street.",
+                   "imagens": [{"ancora": 0.0, "descricao": ""}]}],
+    }
+    am_kuchi = modelado.ameaca_da_primeira_imagem(roteiro_kuchisake)
+    assert am_kuchi.nome == "kuchisake onna"
+    assert am_kuchi.grafia == "Kuchisake-onna"
+    assert modelado.problema_da_ameaca("The shadow of Kuchisake-onna's", am_kuchi) is None
+
+
+def test_imagem_1_sem_entidade_e_corrigida_pelo_fallback_e_prompt_pede_ameaca(
+        tmp_path, monkeypatch):
+    ref, roteiro = _roteiro_tikbalang(tmp_path)
+    prompts: list[str] = []
+
+    def fake_llm(mensagens):
+        prompts.append(mensagens[0]["content"])
+        return json.dumps({
+            "imagens": [
+                {"n": 1, "descricao": "A blue t-shirt hovering above a misty mountain path"},
+                {"n": 2, "descricao": "A tall shadow between the dark trees"},
+                {"n": 3, "descricao": "A pale hiker running toward the sunrise"},
+            ]
+        })
+
+    monkeypatch.setattr(llm, "completar", fake_llm)
+    novo = modelado.reescrever_imagens(
+        roteiro, dry_run=False, referencia=ref, usar_cache=False)
+
+    assert "EPISODE THREAT: Tikbalang" in prompts[0]
+    assert "IMAGE 1" in prompts[0]
+    d1 = novo["cenas"][0]["imagens"][0]["descricao"]
+    assert "tikbalang" in d1.casefold()
+    assert "long legs" in d1.casefold()
+    # O fallback compoe com o cenario do storyboard em vez de troca-lo.
+    assert "behind it:" in d1
+    assert "blue t-shirt hovering above a misty mountain trail" in d1.casefold()
+    assert modelado.problemas_da_descricao(
+        d1, ameaca=modelado.ameaca_da_primeira_imagem(novo)) == []
+    assert novo["gancho_tela"]["imagem_frame0"].casefold().startswith("the tikbalang")
+
+
+def test_cache_com_imagem_1_sem_ameaca_e_ignorado_e_nao_grava_invalido(
+        tmp_path, monkeypatch):
+    ref, roteiro = _roteiro_tikbalang(tmp_path)
+    cache_path = Path(ref["pasta"]) / modelado.IMAGENS_JSON
+    sha = modelado._sha256_entrada_imagens(roteiro)
+    cache_path.write_text(json.dumps({
+        "sha256": sha,
+        "imagens": [
+            {"n": 1, "descricao": "A blue t-shirt hovering above a misty mountain path"
+             + modelado.SUFIXO_IMAGEM},
+            {"n": 2, "descricao": "A tall shadow between the dark trees"
+             + modelado.SUFIXO_IMAGEM},
+            {"n": 3, "descricao": "A pale hiker running toward the sunrise"
+             + modelado.SUFIXO_IMAGEM},
+        ],
+    }), encoding="utf-8")
+
+    chamadas = 0
+
+    def fake_llm(mensagens):
+        nonlocal chamadas
+        chamadas += 1
+        return json.dumps({
+            "imagens": [
+                {"n": 1, "descricao": "A blue t-shirt hovering above a misty mountain path"},
+                {"n": 2, "descricao": "A tall shadow between the dark trees"},
+                {"n": 3, "descricao": "A pale hiker running toward the sunrise"},
+            ]
+        })
+
+    monkeypatch.setattr(llm, "completar", fake_llm)
+    novo = modelado.reescrever_imagens(roteiro, dry_run=False, referencia=ref)
+
+    # Cache antigo nao vale: a imagem 1 nao mostra a ameaca.
+    assert chamadas == 1
+    ameaca = modelado.ameaca_da_primeira_imagem(novo)
+    assert modelado.problema_da_ameaca(
+        novo["cenas"][0]["imagens"][0]["descricao"], ameaca) is None
+    gravado = json.loads(cache_path.read_text(encoding="utf-8"))
+    entrada_1 = next(item for item in gravado["imagens"] if item["n"] == 1)
+    assert modelado.problema_da_ameaca(entrada_1["descricao"], ameaca) is None
+
+    # Cache novo e aceito sem nova chamada ao LLM.
+    monkeypatch.setattr(llm, "completar",
+                        lambda m: pytest.fail("cache valido nao chama LLM"))
+    do_cache = modelado.reescrever_imagens(roteiro, dry_run=False, referencia=ref)
+    assert do_cache["cenas"][0]["imagens"][0]["descricao"] == (
+        novo["cenas"][0]["imagens"][0]["descricao"])
+
+
+def test_verificar_ameaca_na_primeira_imagem_so_e_obrigatoria_na_politica_v2(
+        tmp_path):
+    _, roteiro = _roteiro_exemplo(tmp_path)
+    neutral = "A dark hallway at night with closed doors" + modelado.SUFIXO_IMAGEM
+
+    # Roteiro anterior a politica: aviso NOT_MEASURED, nunca reprova.
+    for versao in (None, 1):
+        antigo = copy.deepcopy(roteiro)
+        antigo["cenas"][0]["imagens"][0]["descricao"] = neutral
+        antigo.pop("politica_imagens", None)
+        if versao is not None:
+            antigo["politica_imagens"] = versao
+        check = verificar._checar_ameaca_na_primeira_imagem(antigo)
+        assert check.nome == "ameaca_na_primeira_imagem"
+        assert check.ok is True and check.obrigatoria is False
+        assert check.estado == "NOT_MEASURED"
+        assert "politica_imagens" in check.valor
+
+    # Politica v2: imagem 1 neutra reprova; com a entidade passa.
+    novo = copy.deepcopy(roteiro)
+    novo["politica_imagens"] = modelado.POLITICA_IMAGENS
+    novo["cenas"][0]["imagens"][0]["descricao"] = neutral
+    reprovado = verificar._checar_ameaca_na_primeira_imagem(novo)
+    assert reprovado.ok is False and reprovado.obrigatoria is True
+    assert reprovado.estado == "FAIL"
+    assert "Stingy Jack" in reprovado.valor
+
+    novo["cenas"][0]["imagens"][0]["descricao"] = (
+        "Stingy Jack walking across dark misty fields" + modelado.SUFIXO_IMAGEM)
+    aprovado = verificar._checar_ameaca_na_primeira_imagem(novo)
+    assert aprovado.ok is True and aprovado.obrigatoria is True
+    assert aprovado.estado == "PASS"
+
+    # Sem entidade/termo de ameaca no roteiro: aviso, nao reprovacao.
+    sem_ameaca = {
+        "modo": "modelado", "politica_imagens": modelado.POLITICA_IMAGENS,
+        "cenas": [{"fala": "Only two words could hold the doorway shut.",
+                   "imagens": [{"ancora": 0.0, "descricao": neutral}]}],
+    }
+    aviso = verificar._checar_ameaca_na_primeira_imagem(sem_ameaca)
+    assert aviso.ok is True and aviso.obrigatoria is False
+    assert aviso.estado == "NOT_MEASURED"
+
+
+def test_verificar_episodio_antigo_sem_politica_nao_reprova_pela_ameaca(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    _, roteiro = _roteiro_exemplo(tmp_path / "dados")
+    roteiro["cenas"][0]["imagens"][0]["descricao"] = (
+        "A dark hallway at night with closed doors" + modelado.SUFIXO_IMAGEM)
+    pasta = tmp_path / "ep_modelado_antigo_sem_politica"
+    pasta.mkdir()
+    (pasta / "roteiro.json").write_text(json.dumps(roteiro), encoding="utf-8")
+    (pasta / "manifesto.json").write_text(
+        json.dumps({"perfil": "en_modelado", "imagens": ["runware"] * 2}),
+        encoding="utf-8")
+    (pasta / "post.md").write_text("# titulo\n", encoding="utf-8")
+
+    rel = verificar.verificar(str(pasta))
+    check = next(c for c in rel["checagens"]
+                 if c["nome"] == "ameaca_na_primeira_imagem")
+    assert check["ok"] is True
+    assert check["obrigatoria"] is False
+    assert check["estado"] == "NOT_MEASURED"
+    assert "ameaca_na_primeira_imagem" not in rel["motivos"]
+
+
+def test_fallback_da_imagem_1_poe_a_ameaca_na_frente_do_cenario_original(
+        tmp_path, monkeypatch):
+    """Pelo contrato publico: LLM devolve imagem 1 neutra e o fallback compoe com o cenario."""
+    ref, roteiro = _roteiro_tikbalang(tmp_path)
+    roteiro["cenas"][0]["imagens"][0]["descricao"] = (
+        "Wide view of a lush tropical Philippine mountain trail winding into "
+        "misty peaks, with warm lantern light on the ferns") + modelado.SUFIXO_IMAGEM
+    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        "imagens": [
+            {"n": 1, "descricao": "A quiet forest path under pale moonlight"},
+            {"n": 2, "descricao": "A tall shadow between the dark trees"},
+            {"n": 3, "descricao": "A pale hiker running toward the sunrise"},
+        ]
+    }))
+
+    novo = modelado.reescrever_imagens(
+        roteiro, dry_run=False, referencia=ref, usar_cache=False)
+    corrigida = novo["cenas"][0]["imagens"][0]["descricao"]
+
+    assert corrigida.startswith(
+        "The Tikbalang (horse head, long legs) looms in the foreground")
+    assert "behind it: wide view of a lush tropical philippine mountain trail" in (
+        corrigida.casefold())
+    assert corrigida.casefold().count("filipino people and setting") == 1
+    assert corrigida.count("fully clothed, no nudity, no text, no letters") == 1
+    assert verificar._checar_ameaca_na_primeira_imagem(novo).ok is True
+
+
+def test_fallback_da_imagem_1_sem_traco_fisico_cai_no_formato_curto(monkeypatch):
+    """Sem sinal fisico na fala e sem cenario aproveitavel, o formato curto continua."""
+    roteiro = {
+        "modo": "modelado",
+        "cultura": "india",
+        "titulo": "The Ride She Never Gave Back",
+        "cenas": [{
+            "fala": "A chudail looks beautiful and asks for a ride.",
+            "imagens": [{"ancora": 0.0, "enquadramento": "wide",
+                         "descricao": "Don't look at my feet. On, dramatic scene"}],
+        }],
+    }
+    assert modelado.ameaca_da_primeira_imagem(roteiro).traco is None
+    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        "imagens": [{"n": 1, "descricao": "An empty dirt highway under dark clouds"}]
+    }))
+
+    novo = modelado.reescrever_imagens(roteiro, dry_run=False, usar_cache=False)
+    corrigida = novo["cenas"][0]["imagens"][0]["descricao"]
+
+    assert "asks for a ride" not in corrigida.casefold()
+    assert "behind it" not in corrigida.casefold()
+    assert modelado._FALLBACK_CENA in corrigida
+    assert corrigida.casefold().startswith("chudail")
+    assert verificar._checar_ameaca_na_primeira_imagem(novo).ok is True
+
+
+def test_fallback_da_imagem_1_trunca_o_cenario_e_preserva_a_ameaca(
+        tmp_path, monkeypatch):
+    """Cenario maior que o prompt da Runware e cortado; a ameaca fica inteira."""
+    ref, roteiro = _roteiro_tikbalang(tmp_path)
+    roteiro["cenas"][0]["imagens"][0]["descricao"] = (
+        "A narrow mountain trail " +
+        "winding between wet ferns and carved stones " * 80)
+    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        "imagens": [
+            {"n": 1, "descricao": "An empty stone trail in the fog"},
+            {"n": 2, "descricao": "A tall shadow between the dark trees"},
+            {"n": 3, "descricao": "A pale hiker running toward the sunrise"},
+        ]
+    }))
+
+    novo = modelado.reescrever_imagens(
+        roteiro, dry_run=False, referencia=ref, usar_cache=False)
+    corrigida = novo["cenas"][0]["imagens"][0]["descricao"]
+
+    assert corrigida.startswith(
+        "The Tikbalang (horse head, long legs) looms in the foreground")
+    assert "behind it: a narrow mountain trail" in corrigida.casefold()
+    assert len(estilo_xilogravura.prompt_final(corrigida)) <= minimax.LIMITE_PROMPT
+    assert verificar._checar_ameaca_na_primeira_imagem(novo).ok is True

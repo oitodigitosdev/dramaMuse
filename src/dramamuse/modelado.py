@@ -21,13 +21,16 @@ from typing import NamedTuple
 import unicodedata
 from datetime import datetime, timezone
 
-from . import artifacts, estilo_xilogravura, llm, recuperacao, referencias
+from . import artifacts, estilo_xilogravura, llm, minimax, recuperacao, referencias
 from .utils import slugify
 
 NOMES_JSON = os.path.join(os.path.dirname(__file__), "nomes.json")
 RECUSA_JSON = "recusa.json"
 IMAGENS_JSON = "imagens.json"
 SUFIXO_IMAGEM = ", fully clothed, no nudity, no text, no letters"
+# A Runware corta `positivePrompt` em `minimax.LIMITE_PROMPT`; a descricao (com
+# cultura e sufixo) tem que caber antes do `. Style: <ESTILO>` do prompt final.
+LIMITE_DESCRICAO = minimax.LIMITE_PROMPT - len(f". Style: {estilo_xilogravura.ESTILO}")
 # Celular/tela vao no negativePrompt: cita-los no prompt positivo puxa o objeto.
 NEGATIVO_IMAGEM = ("phone, smartphone, cellphone, screen, user interface, app, "
                    "notification, text, letters, watermark, logo")
@@ -88,7 +91,9 @@ ORACAO_MIN_PALAVRAS = 3
 TITULO_ORACAO_MIN_PALAVRAS = 4
 CAPA_TITULO_MAX_PALAVRAS = 10
 POLITICA_CAPA = 1
-POLITICA_IMAGENS = 1
+# v1: descricoes nao-cartela sem foto/tela/texto/vazio/repeticao.
+# v2: a imagem 1 (fundo da capa do frame 0) mostra a entidade/ameaca do episodio.
+POLITICA_IMAGENS = 2
 CONJUNCOES_DE_CORTE = frozenset(("and", "or", "but", "so", "then", "while", "when"))
 CAPA_MAX_PALAVRAS = 7
 CAPA_MAX_CARACTERES = 40
@@ -193,12 +198,14 @@ TRATAMENTOS = frozenset((
 ARTIGOS_ENTIDADE = frozenset(("la", "el", "los", "las", "the", "a", "an"))
 ENTIDADES = frozenset((
     "tunda", "llorona", "manananggal", "aswang", "pontianak", "kuntilanak",
-    "chupacabra", "kuchisake", "wendigo", "skinwalker", "dybbuk", "rusalka",
+    "chupacabra", "kuchisake onna", "kuchisake", "wendigo", "skinwalker", "dybbuk", "rusalka",
     "moroi", "strigoi", "churel", "pret", "yakshi", "nukekubi", "jorogumo",
     "tengu", "oni", "kappa", "duende", "curupira", "saci", "boitata", "iara",
     "encantado", "mapinguari", "nahual", "sayona", "silbon", "cadejo",
     "banshee", "revenant", "poltergeist", "charro negro", "imbunche",
     "hachishakusama", "teyau kin",
+    "tikbalang", "siguanaba", "sisimite", "chudail", "wak wak", "yuki onna",
+    "stingy jack", "mae nak",
 ))
 JANELA_LENDA = 6
 _HASHTAG = re.compile(r"#\w+")
@@ -249,6 +256,62 @@ TERMOS_ESCRITA: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("label", re.compile(r"\blabels?\b", re.I)),
 )
 
+# Termos de criatura aceitos na imagem 1 quando o roteiro nao nomeia entidade de
+# `ENTIDADES`. O texto e comparado normalizado (sem acento/possessivo, hifen
+# vira espaco), e cada padrao casa singular e plural/flexao.
+TERMOS_CRIATURA: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("rider in black", re.compile(r"\brider\s+in\s+black\b", re.I)),
+    ("restless dead", re.compile(r"\brestless\s+dead\b", re.I)),
+    ("snow woman", re.compile(r"\bsnow\s+woman\b", re.I)),
+    ("creature", re.compile(r"\bcreatures?\b", re.I)),
+    ("monster", re.compile(r"\bmonsters?\b", re.I)),
+    ("beast", re.compile(r"\bbeasts?\b", re.I)),
+    ("demon", re.compile(r"\bdemons?\b", re.I)),
+    ("devil", re.compile(r"\bdevils?\b", re.I)),
+    ("spirit", re.compile(r"\bspirits?\b", re.I)),
+    ("ghost", re.compile(r"\bghosts?\b", re.I)),
+    ("phantom", re.compile(r"\bphantoms?\b", re.I)),
+    ("apparition", re.compile(r"\bapparitions?\b", re.I)),
+    ("specter", re.compile(r"\bspect(?:er|re)s?\b", re.I)),
+    ("wraith", re.compile(r"\bwraiths?\b", re.I)),
+    ("revenant", re.compile(r"\brevenants?\b", re.I)),
+    ("vampire", re.compile(r"\bvampires?\b", re.I)),
+    ("witch", re.compile(r"\bwitch(?:es)?\b", re.I)),
+    ("horseman", re.compile(r"\bhorsem[ae]n\b", re.I)),
+)
+_PADROES_CRIATURA: dict[str, re.Pattern[str]] = dict(TERMOS_CRIATURA)
+
+# Sinais fisicos visiveis (corpo, olhos, cabelo, roupa) usados para:
+# (a) extrair 1-2 tracos fisicos da fala para o prompt/fallback da imagem 1;
+# (b) aprovar a imagem 1 que descreve a criatura sem nomea-la quando acumula
+#     pelo menos `SINAIS_MINIMOS_NA_DESCRICAO` sinais (sem shadow/silhouette/figure).
+# Compostos vem antes dos curtos para `_termos_encontrados` deduplicar sobreposicoes.
+SINAIS_FISICOS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("long black hair", re.compile(r"\blong\s+black\s+hair\b", re.I)),
+    ("woman in white", re.compile(r"\bwoman\s+in\s+white\b", re.I)),
+    ("horse headed", re.compile(r"\bhorse\s+headed\b", re.I)),
+    ("horse head", re.compile(r"\bhorse\s+head\b", re.I)),
+    ("long legs", re.compile(r"\blong\s+legs?\b", re.I)),
+    ("long limbs", re.compile(r"\blong\s+limbs?\b", re.I)),
+    ("twisted limbs", re.compile(r"\btwisted\s+limbs?\b", re.I)),
+    ("backward feet", re.compile(r"\bbackward(?:\s+footed)?\s+feet\b", re.I)),
+    ("veiled figure", re.compile(r"\bveiled\s+figure\b", re.I)),
+    ("white kimono", re.compile(r"\bwhite\s+kimono\b", re.I)),
+    ("white dress", re.compile(r"\bwhite\s+dress\b", re.I)),
+    ("long hair", re.compile(r"\blong\s+hair\b", re.I)),
+    ("red eyes", re.compile(r"\bred\s+eyes?\b", re.I)),
+    ("glowing eyes", re.compile(r"\bglowing\s+eyes?\b", re.I)),
+    ("blank eyes", re.compile(r"\bblank\s+eyes?\b", re.I)),
+    ("pale face", re.compile(r"\bpale\s+face\b", re.I)),
+    ("claws", re.compile(r"\bclaws?\b", re.I)),
+    ("fangs", re.compile(r"\bfangs?\b", re.I)),
+    ("talons", re.compile(r"\btalons?\b", re.I)),
+    ("horns", re.compile(r"\bhorns?\b", re.I)),
+    ("hooves", re.compile(r"\bhoofs?\b|\bhooves?\b", re.I)),
+    ("wings", re.compile(r"\bwings?\b", re.I)),
+)
+SINAIS_MINIMOS_NA_DESCRICAO = 2
+
 PALAVRAS_ESTILO = frozenset((
     "woodcut", "linocut", "engraving", "xilogravura", "style", "art",
     "artwork", "illustration", "illustrated", "print", "drawing", "sketch",
@@ -285,8 +348,11 @@ For each numbered image below, write ONE concrete, illustratable visual scene in
 
 EPISODE CULTURE: {cultura}
 REPLACED CHARACTER NAMES: {trocas}
+EPISODE THREAT: {ameaca}
 
 RULES:
+- IMAGE 1 opens the short and is the cover background: it MUST show the episode's threat itself, or an unmistakable sign of it, instead of a neutral landscape, an empty room, floating clothing, or a lone object. When the spoken segment at that moment is only a warning, prioritise the threat over the spoken action.
+- Show the threat with the physical trait the narration gives it (body, head, legs, eyes, clothing or silhouette), keeping the same appearance in later images.
 - Keep character appearance consistent across all images (describe the same character the same way throughout).
 - Keep the original framing (wide, medium, close) whenever it fits the spoken action.
 - Use the storyboard reference only for composition/framing ideas, NEVER when it conflicts with the spoken segment.
@@ -1313,21 +1379,32 @@ def _texto_hashtag(tag: object) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", limpa)
 
 
-def _entidade_do_roteiro(roteiro: dict) -> str | None:
-    partes = [str(roteiro.get("titulo") or "")]
-    cenas = roteiro.get("cenas")
-    if isinstance(cenas, list):
-        partes.extend(str(cena.get("fala") or "") for cena in cenas
-                      if isinstance(cena, dict))
+def _texto_do_episodio(roteiro: dict) -> str:
+    """Texto do episodio (titulo, gancho, falas, referencia, metadados), sem imagens."""
+    partes: list[str] = []
+    if roteiro.get("titulo"):
+        partes.append(str(roteiro["titulo"]))
+    gancho = roteiro.get("gancho_tela")
+    if isinstance(gancho, dict) and gancho.get("texto"):
+        partes.append(str(gancho["texto"]))
+    for cena in roteiro.get("cenas") or []:
+        if isinstance(cena, dict) and cena.get("fala"):
+            partes.append(str(cena["fala"]))
     referencia = roteiro.get("referencia")
-    if isinstance(referencia, dict):
-        partes.append(str(referencia.get("descricao") or ""))
+    if isinstance(referencia, dict) and referencia.get("descricao"):
+        partes.append(str(referencia["descricao"]))
     metadados = roteiro.get("metadados")
     if isinstance(metadados, dict):
+        if metadados.get("descricao"):
+            partes.append(str(metadados["descricao"]))
         hashtags = metadados.get("hashtags")
         if isinstance(hashtags, list):
             partes.extend(_texto_hashtag(tag) for tag in hashtags)
-    return entidade("\n".join(partes))
+    return "\n".join(partes)
+
+
+def _entidade_do_roteiro(roteiro: dict) -> str | None:
+    return entidade(_texto_do_episodio(roteiro))
 
 
 def _entidades_recentes(out_dir: str, entradas: list[_EntradaOut],
@@ -2021,6 +2098,16 @@ _VARIACOES_ENQUADRAMENTO = (
     "over-the-shoulder view",
 )
 _FALLBACK_CENA = "a shadowy figure in a misty night setting"
+_INICIOS_NAO_DESCRITIVOS = frozenset((
+    "i", "you", "your", "we", "our", "he", "she", "they", "it", "his", "her",
+    "their", "its", "this", "these", "those", "there",
+    "if", "when", "whenever", "never", "dont", "don", "do", "did", "does",
+    "imagine", "especially", "even", "still", "just", "only", "not",
+    "on", "in", "at", "from", "by", "under", "over", "near", "inside",
+    "outside", "behind", "beside", "between", "through", "across",
+    "is", "are", "was", "were", "be", "been", "being", "has", "have", "had",
+    "can", "could", "will", "would", "shall", "should", "may", "might", "must",
+))
 
 
 def _remover_sufixo_e_cultura(descricao: str) -> str:
@@ -2058,7 +2145,57 @@ def _palavras_de_conteudo(corpo: str) -> list[str]:
     ]
 
 
-def problemas_da_descricao(descricao: str, anterior: str | None = None) -> list[str]:
+class Ameaca(NamedTuple):
+    """Entidade/ameaca da imagem 1, derivada do proprio roteiro (sem LLM).
+
+    `termos` contem apenas o nome completo da entidade (`ENTIDADES`) ou, sem
+    entidade, o termo principal de criatura (`TERMOS_CRIATURA`). `traco` traz
+    1-2 sinais fisicos (`SINAIS_FISICOS`) presentes na fala.
+    """
+
+    nome: str | None
+    grafia: str
+    termos: tuple[str, ...]
+    traco: str | None
+
+
+def _normalizar_termo(texto: object) -> str:
+    """Minusculo, sem acento/possessivo, hifen e pontuacao viram espaco."""
+    sem_possessivo = re.sub(r"['’]s\b", "", str(texto or ""), flags=re.I)
+    return " ".join(_tokens_nome(sem_possessivo))
+
+
+def _sinais_fisicos_no_texto(texto: str) -> list[str]:
+    return _termos_encontrados(_normalizar_termo(texto), SINAIS_FISICOS)
+
+
+def _termo_na_descricao(termo: str, normalizada: str) -> bool:
+    padrao = _PADROES_CRIATURA.get(termo)
+    if padrao is not None:
+        return bool(padrao.search(normalizada))
+    return bool(re.search(rf"\b{re.escape(termo)}(?:e?s)?\b", normalizada))
+
+
+def problema_da_ameaca(descricao: str, ameaca: Ameaca) -> str | None:
+    """None quando a descricao mostra a entidade/ameaca da imagem 1.
+
+    Aceita o nome completo da entidade (ou termo principal de criatura, com
+    plural/flexao) ou pelo menos `SINAIS_MINIMOS_NA_DESCRICAO` sinais fisicos
+    distintos de `SINAIS_FISICOS`.
+    """
+    if not ameaca.termos:
+        return None
+    normalizada = _normalizar_termo(descricao)
+    if any(_termo_na_descricao(termo, normalizada) for termo in ameaca.termos):
+        return None
+    if len(_sinais_fisicos_no_texto(descricao)) >= SINAIS_MINIMOS_NA_DESCRICAO:
+        return None
+    rotulo = ameaca.grafia or ameaca.nome or ameaca.termos[0]
+    return f"imagem 1 sem a ameaca ({rotulo})"
+
+
+def problemas_da_descricao(descricao: str, anterior: str | None = None, *,
+                           ameaca: Ameaca | None = None) -> list[str]:
     """Travas deterministicas da descricao de imagem (sem LLM).
 
     Verifica:
@@ -2066,7 +2203,8 @@ def problemas_da_descricao(descricao: str, anterior: str | None = None) -> list[
     - termos de documentario / fora da historia / fundo vazio;
     - termos de celular / tela (`TERMOS_TELA`);
     - termos que pedem texto/escrita na imagem;
-    - descricao repetida (normalizada) em relacao a imagem anterior.
+    - descricao repetida (normalizada) em relacao a imagem anterior;
+    - imagem 1 sem a entidade/ameaca quando o contexto `ameaca` e passado.
     """
     problemas: list[str] = []
     corpo = _remover_sufixo_e_cultura(str(descricao or "")).rstrip(".")
@@ -2082,6 +2220,10 @@ def problemas_da_descricao(descricao: str, anterior: str | None = None) -> list[
     escrita = _termos_encontrados(corpo, TERMOS_ESCRITA)
     if escrita:
         problemas.append(f"pede escrita: {', '.join(escrita)}")
+    if ameaca is not None:
+        faltando = problema_da_ameaca(str(descricao or ""), ameaca)
+        if faltando:
+            problemas.append(faltando)
     if anterior is not None:
         atual_norm = _normalizar_para_comparacao(str(descricao or ""))
         anterior_norm = _normalizar_para_comparacao(anterior)
@@ -2175,10 +2317,160 @@ def _limpar_trecho_para_fallback(trecho: str) -> str:
     return " ".join(palavras).rstrip(" ,.;:!?\"'()[]-")
 
 
+def _grafia_no_texto(texto: str, nome: str) -> str | None:
+    alvo = _tokens_nome(nome)
+    if not alvo:
+        return None
+    for parte in str(texto or "").splitlines():
+        matches = list(re.finditer(r"[^\W_]+", parte))
+        normalizados = [_chave_de_nome(m.group()) for m in matches]
+        for inicio in range(len(matches) - len(alvo) + 1):
+            if normalizados[inicio:inicio + len(alvo)] == alvo:
+                trecho = parte[matches[inicio].start():matches[inicio + len(alvo) - 1].end()]
+                if re.fullmatch(r"[^\W_]+(?:[\s-]+[^\W_]+)*", trecho, re.UNICODE):
+                    return _normalizar_espacos(trecho)
+                return " ".join(m.group() for m in matches[inicio:inicio + len(alvo)])
+    return None
+
+
+def ameaca_da_primeira_imagem(roteiro: dict) -> Ameaca:
+    """Entidade/ameaca da imagem 1 derivada do proprio roteiro, sem chamada LLM."""
+    texto = _texto_do_episodio(roteiro)
+    nome = entidade(texto)
+    grafia = _grafia_no_texto(texto, nome) if nome else ""
+    if grafia and (grafia.isupper() or grafia.islower()) and len(grafia) > 1:
+        grafia = grafia.title()
+    if nome:
+        termos: tuple[str, ...] = (_normalizar_termo(nome),)
+    else:
+        criaturas = _termos_encontrados(_normalizar_termo(texto), TERMOS_CRIATURA)
+        termos = (criaturas[0],) if criaturas else ()
+    fala = "\n".join(
+        str(cena.get("fala") or "")
+        for cena in roteiro.get("cenas") or []
+        if isinstance(cena, dict) and cena.get("fala")
+    )
+    sinais = sorted(_sinais_fisicos_no_texto(fala), key=lambda s: -len(s.split()))
+    traco = ", ".join(sinais[:2]) or None
+    return Ameaca(nome=nome, grafia=grafia or "", termos=termos, traco=traco)
+
+
+def _minuscula_inicial(texto: str) -> str:
+    """Minuscula a primeira letra, preservando siglas ("TV", "II")."""
+    primeira = re.match(r"[^\W\d_]+", texto)
+    if (texto[:1].isupper() and primeira
+            and not (len(primeira.group()) > 1 and primeira.group().isupper())):
+        return texto[:1].lower() + texto[1:]
+    return texto
+
+
+def _quem_da_ameaca(ameaca: Ameaca) -> str:
+    nome = ameaca.grafia or ameaca.nome
+    if nome:
+        return nome
+    termo = ameaca.termos[0] if ameaca.termos else ""
+    return termo[:1].upper() + termo[1:] if termo else ""
+
+
+def _corpo_da_ameaca(ameaca: Ameaca) -> str:
+    nome = _quem_da_ameaca(ameaca)
+    traco = ameaca.traco or _FALLBACK_CENA
+    return f"{nome}, {traco}" if nome else traco
+
+
+def _descricao_com_ameaca(ameaca: Ameaca, cultura: str | None = None) -> str:
+    return _pos_processar_descricao(_corpo_da_ameaca(ameaca), cultura)
+
+
+def _frase_descreve_cenario(frase: str) -> bool:
+    """Frase da descricao original que descreve uma cena (nao fala/comando)."""
+    palavras = frase.split()
+    if not palavras:
+        return False
+    inicio = palavras[0].strip("\"'([").casefold().replace("'", "").replace("’", "")
+    if inicio in _INICIOS_NAO_DESCRITIVOS:
+        return False
+    return len(_palavras_de_conteudo(frase)) >= MIN_PALAVRAS_ASSUNTO
+
+
+def _cenario_aproveitavel(original: str | None) -> str | None:
+    """Descricao original como cenario do composto, sem sufixo/cultura/tela/texto."""
+    corpo = _remover_sufixo_e_cultura(str(original or ""))
+    if not corpo:
+        return None
+    corpo = TERMOS_TELA.sub(" ", corpo)
+    for _, padrao in (*TERMOS_DOCUMENTARIO, *TERMOS_ESCRITA):
+        corpo = padrao.sub(" ", corpo)
+    frases = [frase for frase in _sentencas_da_fala(_normalizar_espacos(corpo))
+              if _frase_descreve_cenario(frase)]
+    if not frases:
+        return None
+    cenario = _minuscula_inicial(_normalizar_espacos(" ".join(frases))).strip(" ,;:.")
+    if len(_palavras_de_conteudo(cenario)) < MIN_PALAVRAS_ASSUNTO:
+        return None
+    return cenario
+
+
+def _frente_da_ameaca(ameaca: Ameaca) -> str:
+    quem = _quem_da_ameaca(ameaca)
+    if not quem:
+        return ""
+    sujeito = f"{quem} ({ameaca.traco})" if ameaca.traco else quem
+    return (f"The {sujeito} looms in the foreground, menacing and clearly visible; "
+            "behind it: ")
+
+
+def _descricao_composta(ameaca: Ameaca, original: str | None,
+                        cultura: str | None = None,
+                        anterior: str | None = None) -> str | None:
+    """Ameaca em primeiro plano com a descricao original de cenario atras.
+
+    None quando a original nao tem cenario aproveitavel, quando o composto
+    reprova em `problemas_da_descricao` ou nao cabe em `LIMITE_DESCRICAO`
+    (nesse caso o cenario e truncado palavra a palavra, nunca a ameaca).
+    """
+    cenario = _cenario_aproveitavel(original)
+    frente = _frente_da_ameaca(ameaca)
+    if not cenario or not frente:
+        return None
+    teto = LIMITE_DESCRICAO - len(_pos_processar_descricao(frente, cultura))
+    cenario = _cortar_em_palavra(cenario, max(teto, 0))
+    while cenario:
+        composta = _pos_processar_descricao(f"{frente}{cenario}", cultura)
+        if len(composta) <= LIMITE_DESCRICAO:
+            if problemas_da_descricao(composta, anterior=anterior, ameaca=ameaca):
+                return None
+            return composta
+        cenario = _cortar_em_palavra(cenario, len(cenario) - 1)
+    return None
+
+
 def _descricao_segura(trecho: str, cultura: str | None = None,
                       enquadramento: str = "medium",
-                      anterior: str | None = None) -> str:
-    """Fallback seguro derivado do trecho da fala quando LLM e original falham."""
+                      anterior: str | None = None,
+                      ameaca: Ameaca | None = None,
+                      original: str | None = None) -> str:
+    """Fallback seguro quando LLM e original falham.
+
+    Na imagem 1, a ameaca/entidade manda no fallback: o composto poe a ameaca em
+    primeiro plano e a descricao original (`original`) de cenario atras; sem
+    cenario aproveitavel, a descricao nasce da entidade + traco da fala antes de
+    qualquer resumo do trecho.
+    """
+    variacoes = ((f"{enquadramento} view",) if enquadramento else ()) + _VARIACOES_ENQUADRAMENTO
+    if ameaca is not None and ameaca.termos:
+        composta = _descricao_composta(ameaca, original, cultura, anterior)
+        if composta:
+            return composta
+        candidata = _descricao_com_ameaca(ameaca, cultura)
+        if not problemas_da_descricao(candidata, anterior=anterior, ameaca=ameaca):
+            return candidata
+        for variacao in variacoes:
+            alt = _pos_processar_descricao(
+                f"{_corpo_da_ameaca(ameaca)}, {variacao}, dramatic scene", cultura)
+            if not problemas_da_descricao(alt, anterior=anterior, ameaca=ameaca):
+                return alt
+        return candidata
     resumo = _limpar_trecho_para_fallback(trecho)
     if (resumo
             and len(_palavras_de_conteudo(resumo)) >= MIN_PALAVRAS_ASSUNTO
@@ -2189,7 +2481,6 @@ def _descricao_segura(trecho: str, cultura: str | None = None,
     candidata = _pos_processar_descricao(f"{nucleo}, dramatic scene", cultura)
     if not problemas_da_descricao(candidata, anterior=anterior):
         return candidata
-    variacoes = ((f"{enquadramento} view",) if enquadramento else ()) + _VARIACOES_ENQUADRAMENTO
     for variacao in variacoes:
         alt = _pos_processar_descricao(f"{nucleo}, {variacao}, dramatic scene", cultura)
         if not problemas_da_descricao(alt, anterior=anterior):
@@ -2254,6 +2545,19 @@ def _sha256_entrada_imagens(roteiro: dict) -> str:
         allow_nan=False).encode("utf-8")).hexdigest()
 
 
+def _ameaca_para_prompt(ameaca: Ameaca) -> str:
+    nome = ameaca.grafia or ameaca.nome
+    if nome:
+        if ameaca.traco:
+            return (f"{nome} - the narration gives this physical trait: "
+                    f"{ameaca.traco}.")
+        return f"{nome}."
+    if ameaca.termos:
+        return ("the threat the narration warns about: "
+                + ", ".join(ameaca.termos) + ".")
+    return "the creature or presence the narration warns about."
+
+
 def _formatar_prompt_imagens(roteiro: dict, alvos: list[dict]) -> str:
     cultura = str(roteiro.get("cultura") or "generica")
     trocas = [
@@ -2262,6 +2566,7 @@ def _formatar_prompt_imagens(roteiro: dict, alvos: list[dict]) -> str:
         if isinstance(t, dict) and t.get("de") and t.get("para")
     ]
     trocas_txt = ", ".join(trocas) if trocas else "none"
+    ameaca = _ameaca_para_prompt(ameaca_da_primeira_imagem(roteiro))
     linhas: list[str] = []
     for item in alvos:
         ref_storyboard = _remover_sufixo_e_cultura(item["descricao_atual"])
@@ -2276,6 +2581,7 @@ def _formatar_prompt_imagens(roteiro: dict, alvos: list[dict]) -> str:
     return PROMPT_REESCREVER_IMAGENS.format(
         cultura=cultura,
         trocas=trocas_txt,
+        ameaca=ameaca,
         itens="\n".join(linhas),
     )
 
@@ -2325,6 +2631,7 @@ def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
                         por_n: dict[int, str]) -> tuple[dict, list[dict], int]:
     cultura_bruta = roteiro.get("cultura")
     cultura = str(cultura_bruta) if cultura_bruta else None
+    ameaca = ameaca_da_primeira_imagem(roteiro)
     anterior: str | None = None
     gravadas: list[dict] = []
     usadas_do_llm = 0
@@ -2332,13 +2639,15 @@ def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
         img = roteiro["cenas"][item["cena_idx"]]["imagens"][item["img_idx"]]
         original = str(img.get("descricao") or "")
         bruta = _normalizar_espacos(por_n.get(item["n"], ""))
+        contexto = ameaca if item["n"] == 1 else None
         escolhida: str | None = None
         if _remover_sufixo_e_cultura(bruta):
             candidata = _pos_processar_descricao(bruta, cultura)
-            if not problemas_da_descricao(candidata, anterior=anterior):
+            if not problemas_da_descricao(candidata, anterior=anterior, ameaca=contexto):
                 escolhida = candidata
                 usadas_do_llm += 1
-        if escolhida is None and not problemas_da_descricao(original, anterior=anterior):
+        if escolhida is None and not problemas_da_descricao(
+                original, anterior=anterior, ameaca=contexto):
             escolhida = original
         if escolhida is None:
             escolhida = _descricao_segura(
@@ -2346,6 +2655,8 @@ def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
                 cultura=cultura,
                 enquadramento=item["enquadramento"],
                 anterior=anterior,
+                ameaca=contexto,
+                original=original,
             )
         img["descricao"] = escolhida
         anterior = escolhida
@@ -2355,7 +2666,8 @@ def _aplicar_descricoes(roteiro: dict, alvos: list[dict],
 
 
 def _ler_cache_imagens(pasta_ref: str | None, entrada_sha: str,
-                       alvos: list[dict]) -> dict[int, str] | None:
+                       alvos: list[dict],
+                       ameaca: Ameaca | None = None) -> dict[int, str] | None:
     if not pasta_ref:
         return None
     caminho = os.path.join(pasta_ref, IMAGENS_JSON)
@@ -2377,7 +2689,8 @@ def _ler_cache_imagens(pasta_ref: str | None, entrada_sha: str,
     anterior: str | None = None
     for item in alvos:
         desc = por_n[item["n"]]
-        if problemas_da_descricao(desc, anterior=anterior):
+        contexto = ameaca if item["n"] == 1 else None
+        if problemas_da_descricao(desc, anterior=anterior, ameaca=contexto):
             return None
         anterior = desc
     return por_n
@@ -2390,9 +2703,11 @@ def reescrever_imagens(roteiro: dict, dry_run: bool = False,
 
     Devolve um roteiro novo sem mutar o recebido. Valida cada imagem pelas
     travas deterministicas; fallback na original (se valida) ou descricao segura
-    derivada da fala. Usa cache `imagens.json` na pasta da referencia indexado
-    pelo sha256 da entrada (so grava quando ao menos uma descricao do LLM e
-    aproveitada; desligavel com `usar_cache=False`).
+    derivada da fala. A imagem 1 (fundo da capa do frame 0) precisa mostrar a
+    entidade/ameaca do episodio: o prompt pede isso e a trava usa o fallback
+    deterministico da entidade + traco da fala. Usa cache `imagens.json` na
+    pasta da referencia indexado pelo sha256 da entrada (so grava quando ao
+    menos uma descricao do LLM e aproveitada; desligavel com `usar_cache=False`).
     """
     novo = copy.deepcopy(roteiro)
     novo["politica_imagens"] = POLITICA_IMAGENS
@@ -2401,9 +2716,11 @@ def reescrever_imagens(roteiro: dict, dry_run: bool = False,
     alvos = [item for item in trechos_das_imagens(novo) if not item["cartela"]]
     if not alvos:
         return novo
+    ameaca = ameaca_da_primeira_imagem(novo)
     pasta_ref = _pasta_referencia_do_roteiro(novo, referencia) if usar_cache else None
     entrada_sha = _sha256_entrada_imagens(novo) if usar_cache else ""
-    cache = _ler_cache_imagens(pasta_ref, entrada_sha, alvos) if usar_cache else None
+    cache = (_ler_cache_imagens(pasta_ref, entrada_sha, alvos, ameaca)
+             if usar_cache else None)
     if cache is not None:
         for item in alvos:
             novo["cenas"][item["cena_idx"]]["imagens"][item["img_idx"]]["descricao"] = cache[item["n"]]
