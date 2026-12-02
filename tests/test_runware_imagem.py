@@ -671,6 +671,33 @@ def test_primeira_tentativa_sem_ocupada_nao_polui_o_log(monkeypatch, tmp_path, c
     assert "Runware" not in capsys.readouterr().out
 
 
+def test_erro_http_apos_ocupada_nao_imprime_liberou(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    relogio = {"agora": 0.0}
+    monkeypatch.setattr(minimax, "_agora", lambda: relogio["agora"])
+
+    def dormir(segundos):
+        relogio["agora"] += segundos
+
+    monkeypatch.setattr(time, "sleep", dormir)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0]["taskUUID"])
+        if len(pedidos) == 1:
+            relogio["agora"] += 0.4
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return resposta({"errors": [{"code": "internalError"}]}, status=500)
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(requests.HTTPError):
+        minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"), model="runware:400@2")
+    saida = capsys.readouterr().out
+    assert len(pedidos) == 2
+    assert "aguardando 5s antes da tentativa 2/3" in saida
+    assert "liberou" not in saida
+
+
 @pytest.mark.parametrize('falhas', [5, 6])
 def test_sobrecarga_429_espera_ate_seis_vezes_sem_trocar_tarefa(monkeypatch, tmp_path, falhas):
     monkeypatch.setenv('RUNWARE_API_KEY', 'runware-fixture')

@@ -170,7 +170,7 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
                 except (ValueError, TypeError, AttributeError):
                     ocupada = False
                 if not ocupada:
-                    if tentativa > 1:
+                    if tentativa > 1 and resposta.ok:
                         # Mede a curva de liberacao da reserva (sem timestamp do job).
                         print(f"Runware liberou na tentativa {tentativa} apos "
                               f"{_agora() - inicio:.1f}s", flush=True)
