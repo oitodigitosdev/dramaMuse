@@ -1834,6 +1834,14 @@ def _grafia_da_entidade(cenas: list[dict], entidade_nome: str) -> str | None:
     return None
 
 
+_TITULOS_RESERVA_FIXOS = (
+    "A Dark Folklore Tale",
+    "Folklore Retelling",
+    "Midnight Woodcut",
+    "Shadow Chronicle",
+)
+
+
 def _titulo_reserva(cenas: list[dict], descricao_viral: object, *,
                     nomes_inventados: Iterable[str] = (),
                     entidade_nome: str | None = None) -> str:
@@ -1841,8 +1849,6 @@ def _titulo_reserva(cenas: list[dict], descricao_viral: object, *,
 
     Sem descricao do viral, mantem o comportamento historico: 1a frase da fala.
     """
-    from . import capa as capa_mod
-
     if not _normalizar_espacos(str(descricao_viral or "")):
         return _titulo_da_fala(str(cenas[0].get("fala") or "") if cenas else "")
 
@@ -1850,7 +1856,8 @@ def _titulo_reserva(cenas: list[dict], descricao_viral: object, *,
         return (bool(titulo) and len(titulo) <= TITULO_MAX
                 and not _tem_marcador_social(titulo)
                 and not _contem_nome_inventado(titulo, nomes_inventados)
-                and not _repete_descricao(titulo, descricao_viral))
+                and not _repete_descricao(titulo, descricao_viral)
+                and not _repete_descricao(_titulo_post(titulo), descricao_viral))
 
     for cena in cenas:
         for sentenca in _sentencas_da_fala(str(cena.get("fala") or "")):
@@ -1862,11 +1869,12 @@ def _titulo_reserva(cenas: list[dict], descricao_viral: object, *,
         titulo = f"The legend of {grafia}"
         if serve(titulo):
             return titulo
-    for fixa in ("A Dark Folklore Tale", capa_mod.SERIE_PADRAO):
+    for fixa in _TITULOS_RESERVA_FIXOS:
         if serve(fixa):
             return fixa
-    # Duas palavras nunca formam a sequencia de 3 que _repete_descricao compara.
-    return "Folklore Retelling"
+    # Ultimo recurso caso todas as frases fixas acima colidam com a descricao
+    # (inclusive na juncao com a marca "| Legends in Ink").
+    return "Woodcut Chronicle"
 
 
 def _contem_nome(texto: str, nomes: Iterable[str] = ()) -> bool:
