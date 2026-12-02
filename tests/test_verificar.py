@@ -308,7 +308,12 @@ def test_mesma_imagem_com_mesmo_movimento_reprova(copia_en):
 
 def test_46_tomadas_reprova(copia_en):
     _manifesto(copia_en, tomadas=_tomadas(46, 14, 92.0))
-    assert verificar(copia_en)["motivos"] == ["tomadas: 46 (esperado 12 a 37)"]
+    # O teto vem de `contrato.limites_tomadas` (muda com o teto da tomada e o
+    # gancho); o que importa é 46 ficar acima dele e reprovar só por isso.
+    motivos = verificar(copia_en)["motivos"]
+    assert len(motivos) == 1 and motivos[0].startswith("tomadas: 46 (esperado 12 a ")
+    teto = int(motivos[0].rsplit(" ", 1)[1].rstrip(")"))
+    assert teto < 46
 
 
 def test_tomada_de_7s_reprova(copia_en):
