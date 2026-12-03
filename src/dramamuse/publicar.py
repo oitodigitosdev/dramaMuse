@@ -22,6 +22,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, asdict
 from pathlib import Path
+from typing import cast
 from zoneinfo import ZoneInfo
 
 import requests
@@ -303,12 +304,19 @@ def exigir_sem_publicacao_pendente(pasta: str) -> None:
 
 def estado_publicacao(pasta: str) -> Resumo | None:
     from . import artifacts
-    from .journal_publicacao import Journal
+    from .journal_publicacao import RESUMOS, Journal
     with artifacts.slot(pasta):
         journal = Journal(pasta)
         if journal.legacy or journal.legacy_marker is not None:
             return "incerto"
-        return journal.data.get("resumo") if journal.data else None
+        if not journal.data:
+            return None
+        if "resumo" not in journal.data:
+            return None
+        resumo = journal.data["resumo"]
+        if not isinstance(resumo, str) or resumo not in RESUMOS:
+            raise RuntimeError(f"resumo {resumo!r} desconhecido em {journal.path}")
+        return cast(Resumo, resumo)
 
 
 def _valid_schedule(schedule):

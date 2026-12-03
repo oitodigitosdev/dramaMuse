@@ -11,6 +11,7 @@ metadata:
 # Verificar o turno diário (modelo formal)
 
 - **Propriedade**: todo valor de `journal_publicacao.Resumo` tem uma decisão explícita em `dramamuse.turno` (`GERAR`, `REVERIFICAR`, `AGENDAR`, `NADA` ou `FALHA`), o shell só executa essa decisão e o modelo formal prova que o turno não paga geração duas vezes, não agenda sem prova, não transforma publicação conhecida em falha, não trava e nunca regera histórico ambíguo (`T1`–`T5`).
+- **Propriedade**: `turno.decidir` é total. Journal ilegível, symlink, esquema inválido/desconhecido, `publicacao-tentativa.json` concorrente ou `resumo` fora de `RESUMOS` viram `FALHA: <ident>/publicacao.json <causa>; confira o arquivo à mão; ...` (uma linha, nunca traceback), e o job sai 1 sem gerar, verificar nem agendar. `estado_publicacao` valida o `resumo` antes do `cast` e nomeia o valor e o arquivo; `decidir` só captura `RuntimeError`/`ValueError`/`OSError` da leitura do journal (`KeyboardInterrupt`/`SystemExit` passam).
 - **Dano**: um `resumo` novo cai no `*)` do shell e o job em produção erra: episódio no ar vira `FALHA` (`85685c4`), `preparado` trava sem agendar (`4c897b1`), `retirado` vira falha (`8e51c3a`) ou um `short.mp4` com verificação vencida é gerado de novo, pagando Runware/TTS (`eab4f72`). Tirar o ramo `JA_GERADO` de `decidir` faz o episódio já verificado ser reverificado (e poder regerado) em vez de agendado (#239).
 
 ## When to Use
@@ -24,7 +25,7 @@ Antes e depois de alterar `scripts/dramamuse-job-en.sh`, `src/dramamuse/turno.py
    Mudou `por_resumo`, `decidir`, `_summary`, `Resumo`/`RESUMOS`, `estado_publicacao` ou o `case "$ACAO"` do wrapper? Atualize o modelo e o `case` no mesmo PR. As mutações leem o código real: se um trecho sumir, o `assert` do mutante falha e manda sincronizar.
 2. Rode o comando único:
    ```sh
-   .venv/bin/python -m pytest -q tests/formal/test_modelo_turno.py
+   .venv/bin/python -m pytest -q tests/formal/test_modelo_turno.py tests/formal/test_turno_total.py
    ```
    Leia cada resultado com a skill `/statechart`.
 
@@ -43,10 +44,11 @@ Antes e depois de alterar `scripts/dramamuse-job-en.sh`, `src/dramamuse/turno.py
 ## Cobertura (arquivos/funções)
 - `src/dramamuse/turno.py`: `Acao`, `Decisao`, `por_resumo` (um ramo por `Resumo` + `assert_never`), `decidir` (journal → recibo → `short.mp4` por `is_file()`, a semântica do `[ -f ]` → gerar), `main`.
 - `src/dramamuse/journal_publicacao.py`: `Resumo`, `RESUMOS`, `_summary`.
-- `src/dramamuse/publicar.py`: `estado_publicacao`, `_post_result` (mapa `estado_editorial`).
-- `scripts/dramamuse-job-en.sh`: `case "$ACAO"` com um ramo por `turno.Acao`, `REVERIFICAR` → `--verificar` → `REVERIFICADO` → agenda, `se_dry` antes de `--verificar`/`--modelar`, `AGENDAR` propagando o rc do `auto_agendar`.
+- `src/dramamuse/publicar.py`: `estado_publicacao` (recusa `resumo` fora de `RESUMOS` nomeando valor e arquivo), `_post_result` (mapa `estado_editorial`).
+- `scripts/dramamuse-job-en.sh`: `case "$ACAO"` com um ramo por `turno.Acao`, `REVERIFICAR` → `--verificar` → `REVERIFICADO` → agenda, `se_dry` antes de `--verificar`/`--modelar`, `AGENDAR` propagando o rc do `auto_agendar`, `FALHA) exit 1` (a linha com o motivo já saiu no `echo "$SEL"`).
+- `tests/formal/test_turno_total.py`: gera 248 corrupções determinísticas de um journal válido por `Resumo` (arquivo vazio, JSON truncado, bytes inválidos, lista, objeto vazio, symlink, `resumo` estranho, cada chave de topo removida, cada valor de topo com tipo errado, `publicacao-tentativa.json` concorrente) e exige decisão, nunca exceção; quando a FALHA é do journal, o motivo contém `publicacao.json` e a causa da exceção.
 - `tests/test_regras_repo.py`: `test_case_do_turno_cobre_exatamente_turno_acao` (rótulos do `case` iguais a `{a.value for a in turno.Acao}`) e `test_job_nao_decide_resumo_no_shell` (proíbe `PUBLICACAO_`, `publicacao.json` e `estado_publicacao` no wrapper).
-- `tests/test_wrapper_2030.py`: fixture `job_isolado` (python falso trata `-m dramamuse.turno` com `runpy`), parametrize derivado de `RESUMOS` para `NADA`.
+- `tests/test_wrapper_2030.py`: fixture `job_isolado` (python falso trata `-m dramamuse.turno` com `runpy`), parametrize derivado de `RESUMOS` para `NADA` e `test_journal_corrompido_vira_uma_linha_falha_sem_traceback` (rc 1, uma linha, sem gerar/verificar/agendar).
 
 ## Mutações (formas anteriores)
 Cada uma reexecuta a função real com um trecho trocado e exige um contraexemplo com a sequência de eventos e a decisão:
@@ -56,6 +58,7 @@ Cada uma reexecuta a função real com um trecho trocado e exige um contraexempl
 - `eab4f72^`: `decidir` sem o ramo `REVERIFICAR` (short.mp4 sem recibo → `GERAR`) → `T1` falha (`GERAR com ... short.mp4 no disco`).
 - **revisão do #239** (`test_mutacao_ja_gerado_sem_agendar`): `decidir` sem o ramo `if pronto: ... AGENDAR` → `T4` falha (`journal None com recibo=True não é agendado no próximo turno (decidiu REVERIFICAR)`). Essa é a que o BFS anterior deixava passar, porque o estado gerado+verificado+sem journal nunca era visitado.
 - **Prova contra a história**: `test_script_antigo_comete_o_erro_que_o_modelo_acusa` extrai `git show <sha>:scripts/dramamuse-job-en.sh` e roda o script ANTIGO no estado do contraexemplo: os três primeiros saem 1 sem gerar/agendar; o `eab4f72^` gera e agenda (`rc 0`), enquanto `turno.decidir` hoje devolve `REVERIFICAR`. Sem histórico no clone, `pytest.skip` com motivo.
+- **Decisão parcial** (`tests/formal/test_turno_total.py::test_mutacao_decidir_parcial`): troca `except (RuntimeError, ValueError, OSError)` por `except (KeyboardInterrupt, SystemExit)` em `decidir` e exige `RuntimeError` em toda corrupção de journal; a base da tarefa (sem o `except`) mostra `Journal._read` levantando `RuntimeError: journal de publicacao ilegivel`. É a prova de que a propriedade "decidir é total" não sobrevive sem o tratamento.
 - **Canário de cobertura**: `test_o_bfs_visita_ja_gerado_reverificar_reprovado_e_gerar_aprovado` exige `JA_GERADO` (AGENDAR com journal `None`, alcançado por sequência), `REVERIFICAR` reprovado caindo no gerar e `GERAR` aprovado. Tirar `agenda_falha` faz o canário falhar (e o teste principal acusa o evento sem sequência).
 
-sincronizado em: 61f119c5 (base origin/staging; o SHA final é o do commit deste PR)
+sincronizado em: 9e68a98 (base origin/staging; o SHA final é o do commit deste PR)

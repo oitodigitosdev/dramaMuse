@@ -75,6 +75,26 @@ def test_verificar_reprovado_para_a_fila_antes_da_agenda(job_isolado):
     assert "agendar" not in _tipos(dados)
 
 
+def test_journal_corrompido_vira_uma_linha_falha_sem_traceback(job_isolado):
+    """`publicacao.json` ilegível: rc 1 com uma linha `FALHA: ... publicacao.json ...`."""
+    dados, _, rodar = job_isolado
+    pasta = dados / "out" / id_do_dia("noite")
+    pasta.mkdir(parents=True)
+    (pasta / "publicacao.json").write_text("{", encoding="utf-8")
+    resultado = rodar()
+    assert resultado.returncode == 1, resultado.stderr + resultado.stdout
+    assert "Traceback" not in resultado.stdout + resultado.stderr
+    linhas = [linha for linha in resultado.stdout.splitlines() if linha.strip()]
+    assert len(linhas) == 1, linhas
+    assert linhas[0].startswith("FALHA " + id_do_dia("noite") + "\tFALHA: "), linhas
+    assert f"{id_do_dia('noite')}/publicacao.json" in linhas[0], linhas
+    assert "confira o arquivo à mão" in linhas[0], linhas
+    assert _tipos(dados) == ["outro"]
+    assert not (dados / "chamada-gerar.json").exists()
+    assert not (dados / "chamada-cli.json").exists()
+    assert not (dados / "chamada-agenda.json").exists()
+
+
 @pytest.mark.parametrize("estado", ["gerar", "reverificar", "agendar", "nada", "falha"])
 def test_job_nunca_publica_direto(job_isolado, estado):
     dados, _, rodar = job_isolado
