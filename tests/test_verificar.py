@@ -521,6 +521,63 @@ def test_titulo_ass_com_estilo_generico_fora_do_frame0_reprova(tmp_path):
     assert "OCR" not in check.valor
 
 
+def test_bord_solto_e_alpha_generico_reprovam_no_verificar(tmp_path):
+    from dramamuse.verificar import _checar_ass, _checar_gancho
+
+    # \bord5 solto na camada 0 nao e pop: reprova em _checar_ass, titulo e gancho.
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 0,0:00:01.00,0:00:03.00,TikTok,{\\bord5}The Whistling Man\n",
+        encoding="utf-8")
+    assert _checar_ass(str(tmp_path)).ok is False
+    assert _checar_titulo_fora_do_frame0(
+        str(tmp_path), "falso.mp4", 30, 40, {"titulo": "The Whistling Man"}).ok is False
+    assert _checar_gancho(str(tmp_path), "The Whistling Man").ok is False
+
+    # \alpha fora do formato ASS de 2 digitos hex reprova em _checar_ass.
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 1,0:00:01.00,0:00:01.10,TikTok,{\\alpha&H12345678&\\t(0,50,\\bord12)}Hi\n",
+        encoding="utf-8")
+    assert _checar_ass(str(tmp_path)).ok is False
+
+    # Evento na camada 0 com \t(\bord) e \alpha nao conta como pop da camada 1.
+    (tmp_path / "legendas.ass").write_text(
+        "Dialogue: 0,0:00:01.00,0:00:03.00,TikTok,"
+        "{\\alpha&H00&\\t(0,50,\\bord12)}The Whistling Man\n",
+        encoding="utf-8")
+    assert _checar_titulo_fora_do_frame0(
+        str(tmp_path), "falso.mp4", 30, 40, {"titulo": "The Whistling Man"}).ok is False
+    assert _checar_gancho(str(tmp_path), "The Whistling Man").ok is False
+
+
+def test_pop_real_que_coincide_com_gancho_passa_em_titulo_e_gancho(tmp_path):
+    from dramamuse import subs
+    from dramamuse.verificar import _checar_ass, _checar_gancho
+
+    frases = subs.agrupar_frases([
+        {"word": "The", "start_ms": 1000, "end_ms": 1300},
+        {"word": "Whistling", "start_ms": 1300, "end_ms": 1700},
+        {"word": "Man", "start_ms": 1700, "end_ms": 2000},
+    ])
+    subs.escrever_ass(frases, str(tmp_path / "legendas.ass"))
+    assert _checar_ass(str(tmp_path)).ok is True
+    assert _checar_titulo_fora_do_frame0(
+        str(tmp_path), "falso.mp4", 30, 40, {"titulo": "The Whistling Man"}).ok is True
+    assert _checar_gancho(str(tmp_path), "The Whistling Man").ok is True
+
+
+def test_pop_real_com_virgula_na_fala_e_titulo_passa_em_titulo_fora_do_frame0(tmp_path):
+    from dramamuse import subs
+
+    frases = subs.agrupar_frases([
+        {"word": "No,", "start_ms": 1000, "end_ms": 1300},
+        {"word": "Llorona", "start_ms": 1300, "end_ms": 2000},
+    ])
+    subs.escrever_ass(frases, str(tmp_path / "legendas.ass"))
+    check = _checar_titulo_fora_do_frame0(
+        str(tmp_path), "falso.mp4", 30.0, 40.0, {"titulo": "Llorona"})
+    assert check.ok is True
+
+
 # --- capa do post -----------------------------------------------------------
 
 def _escrever_capa(pasta, **info):

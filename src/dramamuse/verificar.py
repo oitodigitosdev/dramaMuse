@@ -362,10 +362,29 @@ def _segundos_ass(ts: str) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
-# Overrides que o produtor emite dentro do karaoke: o karaoke em si, a entrada
-# elastica da 1a palavra e a 3a cor de enfase com o reset para o amarelo.
+# Overrides que o produtor emite dentro do karaoke: o karaoke em si, o pop da
+# palavra falada (contorno na camada de cima, com as vizinhas invisiveis) e a
+# 3a cor de enfase com o reset para o amarelo.
 _TAG_ASS_PRODUZIDA = re.compile(
-    r"\\(?:kf\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|t\(\d+,\d+,\\fscx\d+\\fscy\d+\))")
+    r"\\(?:kf?\d+|fscx\d+|fscy\d+|1c&H[0-9A-Fa-f]{8}&|alpha&H[0-9A-Fa-f]{2}&"
+    r"|t\(\d+,\d+,(?:\\bord\d+|\\fscx\d+\\fscy\d+)\))")
+_RE_KARAOKE = re.compile(r"\\[kK](?:[fo])?\d+")
+_RE_POP_BORDA = re.compile(r"\\t\(\d+,\d+,\\bord\d+\)")
+_RE_ALPHA_ASS = re.compile(r"\\alpha&H[0-9A-Fa-f]{2}&")
+
+
+def _eh_evento_pop(cabecalho: str, estilo: str, conteudo: str) -> bool:
+    """Pop real da palavra falada: camada 1, estilo TikTok, alpha ASS e pulso \\t(\\bord)."""
+    camada = cabecalho.removeprefix("Dialogue:").strip()
+    return (estilo == "TikTok" and camada == "1"
+            and bool(_RE_POP_BORDA.search(conteudo))
+            and bool(_RE_ALPHA_ASS.search(conteudo)))
+
+
+def _eh_evento_legenda(cabecalho: str, estilo: str, conteudo: str) -> bool:
+    """Evento de legenda do produtor: karaoke (\\k) ou pop real da camada 1."""
+    return ((estilo == "TikTok" and bool(_RE_KARAOKE.search(conteudo)))
+            or _eh_evento_pop(cabecalho, estilo, conteudo))
 
 
 def _sem_override_do_produtor(texto: str) -> str:
@@ -397,9 +416,10 @@ def _checar_ass(pasta: str) -> Checagem:
             return Checagem("legendas_ass", False, "evento ASS invalido: duracao/timestamp",
                             esperado)
         texto = partes[4]
-        # O produtor usa karaoke, quebras ASS e, na legenda medida, um unico
-        # {\q2} no inicio para o libass nao refluir a linha. Override de outra
-        # origem ({\an5}, {\kf} sem numero, chave sem fechar) recusa.
+        # O produtor usa karaoke, o pop da palavra falada, quebras ASS e, na
+        # legenda medida, um unico {\q2} no inicio para o libass nao refluir a
+        # linha. Override de outra origem ({\an5}, {\kf} sem numero, chave sem
+        # fechar) recusa.
         if texto.startswith(r"{\q2}"):
             texto = texto[5:]
         literal = _sem_override_do_produtor(texto)
@@ -407,6 +427,19 @@ def _checar_ass(pasta: str) -> Checagem:
         if any(c in literal for c in "{}\\"):
             return Checagem("legendas_ass", False, "escape/override ASS invalido", esperado)
     return Checagem("legendas_ass", True, f"{len(eventos)} eventos ASS validos", esperado)
+
+
+def _campos_eventos_ass(linhas: list[str]) -> int | None:
+    """Numero de campos declarados em Format: dentro da secao [Events]."""
+    em_eventos = False
+    for linha in linhas:
+        limpa = linha.strip()
+        if limpa.startswith("[") and limpa.endswith("]"):
+            em_eventos = limpa.casefold() == "[events]"
+        elif em_eventos and limpa.casefold().startswith("format:"):
+            campos = [c.strip() for c in limpa.split(":", 1)[1].split(",") if c.strip()]
+            return len(campos) if campos else None
+    return None
 
 
 def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
@@ -432,17 +465,22 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
     if not texto:
         texto = str((roteiro or {}).get("titulo") or "").strip()
     norma = " ".join(texto.split()).casefold()
+    n_campos = _campos_eventos_ass(linhas)
     problemas: list[str] = []
     for linha in linhas:
         partes = linha.split(",", 4)
         if len(partes) != 5 or not partes[0].startswith("Dialogue:"):
             continue
         estilo = partes[3].strip()
-        campos = linha.split(",", 9)
-        conteudo = campos[9] if len(campos) == 10 else partes[4]
+        if n_campos is not None and n_campos >= 5:
+            campos = linha.split(",", n_campos - 1)
+            conteudo = campos[-1] if len(campos) == n_campos else partes[4]
+        else:
+            campos = linha.split(",", 9)
+            conteudo = campos[9] if len(campos) == 10 else partes[4]
         literal = re.sub(r"\{[^}]*\}", "", conteudo)
         literal = re.sub(r"\\[Nnh]", " ", literal)
-        karaoke = estilo == "TikTok" and re.search(r"\\[kK](?:[fo])?\d+", conteudo)
+        karaoke = _eh_evento_legenda(partes[0], estilo, conteudo)
         e_texto_capa = bool(norma) and " ".join(literal.split()).casefold() == norma
         if not (any(chave in estilo.casefold() for chave in ESTILOS_TITULO)
                 or (e_texto_capa and not karaoke)):
@@ -543,8 +581,8 @@ def _checar_gancho(pasta: str, texto: str) -> Checagem:
             return Checagem("gancho_tela", False,
                             f"Gancho {partes[1].strip()}-{partes[2].strip()}: "
                             f"{partes[4].strip()}", esperado)
-        # A fala pode coincidir com o titulo da capa: karaoke continua permitido.
-        if estilo == "TikTok" and re.search(r"\\[kK](?:[fo])?\d+", partes[4]):
+        # A fala pode coincidir com o titulo da capa: karaoke e pop continuam permitidos.
+        if _eh_evento_legenda(partes[0], estilo, partes[4]):
             continue
         try:
             fim = _segundos_ass(partes[2])
