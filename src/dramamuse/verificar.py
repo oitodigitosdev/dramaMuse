@@ -429,6 +429,19 @@ def _checar_ass(pasta: str) -> Checagem:
     return Checagem("legendas_ass", True, f"{len(eventos)} eventos ASS validos", esperado)
 
 
+def _campos_eventos_ass(linhas: list[str]) -> int | None:
+    """Numero de campos declarados em Format: dentro da secao [Events]."""
+    em_eventos = False
+    for linha in linhas:
+        limpa = linha.strip()
+        if limpa.startswith("[") and limpa.endswith("]"):
+            em_eventos = limpa.casefold() == "[events]"
+        elif em_eventos and limpa.casefold().startswith("format:"):
+            campos = [c.strip() for c in limpa.split(":", 1)[1].split(",") if c.strip()]
+            return len(campos) if campos else None
+    return None
+
+
 def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
                                   roteiro: dict) -> Checagem:
     """Titulo/capa so no frame 0, pela agenda do ASS.
@@ -452,14 +465,19 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
     if not texto:
         texto = str((roteiro or {}).get("titulo") or "").strip()
     norma = " ".join(texto.split()).casefold()
+    n_campos = _campos_eventos_ass(linhas)
     problemas: list[str] = []
     for linha in linhas:
         partes = linha.split(",", 4)
         if len(partes) != 5 or not partes[0].startswith("Dialogue:"):
             continue
         estilo = partes[3].strip()
-        campos = linha.split(",", 9)
-        conteudo = campos[9] if len(campos) == 10 else partes[4]
+        if n_campos is not None and n_campos >= 5:
+            campos = linha.split(",", n_campos - 1)
+            conteudo = campos[-1] if len(campos) == n_campos else partes[4]
+        else:
+            campos = linha.split(",", 9)
+            conteudo = campos[9] if len(campos) == 10 else partes[4]
         literal = re.sub(r"\{[^}]*\}", "", conteudo)
         literal = re.sub(r"\\[Nnh]", " ", literal)
         karaoke = _eh_evento_legenda(partes[0], estilo, conteudo)

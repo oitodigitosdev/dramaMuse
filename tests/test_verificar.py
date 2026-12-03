@@ -565,6 +565,19 @@ def test_pop_real_que_coincide_com_gancho_passa_em_titulo_e_gancho(tmp_path):
     assert _checar_gancho(str(tmp_path), "The Whistling Man").ok is True
 
 
+def test_pop_real_com_virgula_na_fala_e_titulo_passa_em_titulo_fora_do_frame0(tmp_path):
+    from dramamuse import subs
+
+    frases = subs.agrupar_frases([
+        {"word": "No,", "start_ms": 1000, "end_ms": 1300},
+        {"word": "Llorona", "start_ms": 1300, "end_ms": 2000},
+    ])
+    subs.escrever_ass(frases, str(tmp_path / "legendas.ass"))
+    check = _checar_titulo_fora_do_frame0(
+        str(tmp_path), "falso.mp4", 30.0, 40.0, {"titulo": "Llorona"})
+    assert check.ok is True
+
+
 # --- capa do post -----------------------------------------------------------
 
 def _escrever_capa(pasta, **info):
