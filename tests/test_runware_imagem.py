@@ -506,6 +506,102 @@ def test_minimax_permanece_paralelo(monkeypatch, tmp_path):
     assert origens == ["minimax"] * 4
 
 
+PROMPT_DO_PROBLEMA = (
+    "Close-up of the teenage boy's tense face in the dark with eyelids tightly shut "
+    "as a monstrous shadow hovers directly above him, American people and setting, "
+    "fully clothed, no nudity, no text, no letters")
+
+PROMPT_COM_IDADE = (
+    "Close-up of the 16-year-old teenage boy's tense face in the dark, American people "
+    "and setting, fully clothed, no nudity, no text, no letters")
+
+
+def _recusa_sensivel():
+    corpo = {"errors": [{
+        "code": "sensitiveContentDetected",
+        "parameter": "positivePrompt",
+        "message": "Request blocked. The prompt was flagged",
+        "taskUUID": "11111111-1111-4111-8111-111111111111",
+    }]}
+    return resposta_bytes(json.dumps(corpo).encode(), 400)
+
+
+def test_suavizar_prompt_tira_menor_e_nudez_e_preserva_o_resto():
+    assert minimax.suavizar_prompt(PROMPT_DO_PROBLEMA) == (
+        "Close-up of the young man's tense face in the dark with eyelids tightly shut "
+        "as a monstrous shadow hovers directly above him, American people and setting, "
+        "no text, no letters")
+
+
+def test_modelo_travado_repete_uma_vez_com_prompt_suavizado(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        if len(pedidos) == 1:
+            return _recusa_sensivel()
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg",
+                                   "cost": 0.001}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    destino = tmp_path / "imagem.png"
+    assert minimax.gerar_imagem(PROMPT_COM_IDADE, str(destino),
+                                model="runware:400@2") == "runware"
+    assert len(pedidos) == 2
+    assert pedidos[0]["positivePrompt"] == PROMPT_COM_IDADE
+    suavizado = pedidos[1]["positivePrompt"]
+    assert "no nudity" not in suavizado
+    assert "16-year-old" not in suavizado
+    assert "boy" not in suavizado.lower()
+    assert "no text, no letters" in suavizado
+    assert "Runware recusou o prompt (sensitiveContentDetected); tentando de novo " \
+           "com o prompt suavizado" in capsys.readouterr().out
+    with Image.open(destino) as im:
+        im.verify()
+
+
+def test_recusa_nas_duas_levanta_e_nao_repete_seis_vezes(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos, pausas = [], []
+    monkeypatch.setattr(time, "sleep", pausas.append)
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return _recusa_sensivel()
+
+    monkeypatch.setattr(requests, "post", post)
+    destino = tmp_path / "imagem.png"
+    with pytest.raises(minimax.RunwarePromptRecusado) as erro:
+        minimax.gerar_imagem(PROMPT_COM_IDADE, str(destino), model="runware:400@2")
+    assert "sensitiveContentDetected" in str(erro.value)
+    assert erro.value.response is not None and erro.value.response.status_code == 400
+    assert len(pedidos) == 2
+    assert pausas == []
+    assert not destino.exists()
+
+
+def test_400_com_outro_code_nao_repete_suavizado(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        corpo = {"errors": [{"code": "invalidModel", "parameter": "model",
+                             "message": "modelo inexistente"}]}
+        return resposta_bytes(json.dumps(corpo).encode(), 400)
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(requests.HTTPError) as erro:
+        minimax.gerar_imagem(PROMPT_COM_IDADE, str(tmp_path / "imagem.png"),
+                             model="runware:400@2")
+    assert not isinstance(erro.value, minimax.RunwarePromptRecusado)
+    assert len(pedidos) == 1
+    assert pedidos[0]["positivePrompt"] == PROMPT_COM_IDADE
+
+
 def test_http_400_preserva_uuid_com_mensagem_longa(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     monkeypatch.delenv("MINIMAX_API_KEY")

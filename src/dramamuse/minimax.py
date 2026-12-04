@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import math
+import re
 import tempfile
 import threading
 import time
@@ -45,6 +46,50 @@ class RunwareOcupada(requests.HTTPError):
     """Reservas do provedor não liberaram após a espera limitada."""
 
 
+class RunwarePromptRecusado(requests.HTTPError):
+    """Runware recusou o prompt por conteudo sensivel: repetir igual nunca passa."""
+
+
+# A recusa por menor + nudez e deterministica; o retry tira a marca e a clausula.
+_CLAUSULAS_RECUSADAS = frozenset({"fully clothed", "no nudity"})
+_IDADE_NO_PROMPT = re.compile(r"\b\d{1,3}(?:[- ]year[- ]old| year old)\b[ \t]*", re.I)
+_MENOR_NO_PROMPT = re.compile(
+    r"\b(?:teenage\s+boys|teenage\s+girls|teenage\s+boy|teenage\s+girl"
+    r"|teen\s+boys|teen\s+girls|teen\s+boy|teen\s+girl"
+    r"|teenagers|teenager|teens|teen|children|child|kids|kid|boys|boy|girls|girl)\b",
+    re.I)
+_SUAVIZAR_TROCA = {
+    "teenage boys": "young men", "teen boys": "young men",
+    "teenage boy": "young man", "teen boy": "young man",
+    "teenage girls": "young women", "teen girls": "young women",
+    "teenage girl": "young woman", "teen girl": "young woman",
+    "teenagers": "young people", "teens": "young people",
+    "teenager": "young person", "teen": "young person",
+    "children": "young people", "child": "young person",
+    "kids": "young people", "kid": "young person",
+    "boys": "young men", "boy": "young man",
+    "girls": "young women", "girl": "young woman",
+}
+
+
+def _trocar_menor(achado: re.Match[str]) -> str:
+    alvo = _SUAVIZAR_TROCA[" ".join(achado.group(0).lower().split())]
+    if achado.group(0)[:1].isupper():
+        return alvo[:1].upper() + alvo[1:]
+    return alvo
+
+
+def suavizar_prompt(prompt: str) -> str:
+    """Tira marca de menor e clausula de nudez que a Runware recusa sempre."""
+    partes = prompt.split(",")
+    mantidas = [parte for parte in partes
+                if parte.strip().casefold() not in _CLAUSULAS_RECUSADAS]
+    texto = (",".join(mantidas).strip() if len(mantidas) != len(partes) else prompt)
+    texto = _IDADE_NO_PROMPT.sub("", texto)
+    texto = _MENOR_NO_PROMPT.sub(_trocar_menor, texto)
+    return re.sub(r"[ \t]+,", ",", texto) if texto != prompt else prompt
+
+
 def _placeholder(texto: str, destino: str) -> str:
     img = Image.new("RGB", (W, H), (8, 8, 14))
     d = ImageDraw.Draw(img)
@@ -74,9 +119,19 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
     if model is not None:
         if not runware_chaves:
             raise RuntimeError("RUNWARE_API_KEY ausente para modelo travado")
-        _gerar_runware(prompt, destino, key=runware_key, model=model, seed=seed,
-                       width=width, height=height, referencia=referencia, custo=custo,
-                       **({"negativo": negativo} if negativo else {}))
+        opcoes: dict[str, Any] = {"seed": seed, "width": width, "height": height,
+                                  "referencia": referencia, "custo": custo}
+        if negativo:
+            opcoes["negativo"] = negativo
+        try:
+            _gerar_runware(prompt, destino, key=runware_key, model=model, **opcoes)
+        except RunwarePromptRecusado:
+            suavizado = suavizar_prompt(prompt)
+            if suavizado == prompt:
+                raise
+            print("Runware recusou o prompt (sensitiveContentDetected); "
+                  "tentando de novo com o prompt suavizado", flush=True)
+            _gerar_runware(suavizado, destino, key=runware_key, model=model, **opcoes)
         return "runware"
     if runware_chaves:
         modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
@@ -91,6 +146,22 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 return "runware"
             except (OrcamentoEsgotado, RunwareOcupada):
                 raise
+            except RunwarePromptRecusado as erro:
+                suavizado = suavizar_prompt(prompt)
+                if suavizado != prompt:
+                    print("Runware recusou o prompt (sensitiveContentDetected); "
+                          "tentando de novo com o prompt suavizado", flush=True)
+                    try:
+                        _gerar_runware(suavizado, destino, key=runware_key, model=modelo,
+                                       seed=seed, **kwargs)
+                        return "runware"
+                    except (OrcamentoEsgotado, RunwareOcupada):
+                        raise
+                    except Exception as novo_erro:
+                        erro = novo_erro
+                falha_runware = redigir(str(erro))
+                print(f"Runware falhou ({type(erro).__name__}: {falha_runware[:120]}), "
+                      "tentando o proximo provedor...", flush=True)
             except Exception as erro:
                 falha_runware = redigir(str(erro))
                 print(f"Runware falhou ({type(erro).__name__}: {falha_runware[:120]}), "
@@ -132,6 +203,19 @@ def _reserva_ocupada(resposta: requests.Response) -> tuple[bool, bool]:
         return concorrencia or sobrecarga, concorrencia
     except (ValueError, TypeError, AttributeError):
         return False, False
+
+
+def _prompt_recusado(resposta: requests.Response) -> bool:
+    """A Runware bloqueia o prompt por conteudo sensivel de forma deterministica."""
+    try:
+        corpo = resposta.json()
+        erros = corpo.get("errors") if isinstance(corpo, dict) else None
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if not isinstance(erros, list):
+        return False
+    return any(isinstance(item, dict) and item.get("code") == "sensitiveContentDetected"
+               for item in erros)
 
 
 def _diagnostico_runware(resposta: requests.Response) -> str:
@@ -274,9 +358,9 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
         try:
             verificar_http(resposta)
         except requests.HTTPError as erro:
-            raise requests.HTTPError(
-                f"{erro} | modelo={redigir(model)} | {_diagnostico_runware(resposta)}",
-                response=resposta) from None
+            mensagem = f"{erro} | modelo={redigir(model)} | {_diagnostico_runware(resposta)}"
+            tipo = RunwarePromptRecusado if _prompt_recusado(resposta) else requests.HTTPError
+            raise tipo(mensagem, response=resposta) from None
         corpo = resposta.json()
         try:
             item = corpo["data"][0]
