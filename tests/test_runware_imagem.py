@@ -874,3 +874,53 @@ def test_nenhuma_conta_aparece_no_stdout_nem_na_excecao(monkeypatch, tmp_path, c
     for chave in (CHAVE_1, CHAVE_2):
         assert chave not in texto
         assert chave not in saida
+
+
+def test_conta_com_401_passa_a_vez_e_nao_vira_a_preferida(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    monkeypatch.setattr(minimax, "_indice_runware", 1)
+    esperas, contas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if kwargs["headers"]["Authorization"] == f"Bearer {CHAVE_2}":
+            return resposta({"errors": [{"code": "invalidApiKey"}]}, status=401)
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    for nome in ("a.png", "b.png"):
+        assert minimax.gerar_imagem("p", str(tmp_path / nome),
+                                    model="runware:400@2") == "runware"
+    # A conta 2 recusa na primeira imagem; a conta 1 responde e vira a preferida.
+    assert esperas == []
+    assert contas == [f"Bearer {CHAVE_2}", f"Bearer {CHAVE_1}", f"Bearer {CHAVE_1}"]
+    assert minimax._indice_runware == 0
+
+
+def test_401_numa_conta_e_a_outra_ocupada_espera_pela_ocupada(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    esperas, contas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if kwargs["headers"]["Authorization"] == f"Bearer {CHAVE_2}":
+            return resposta({"errors": [{"code": "invalidApiKey"}]}, status=401)
+        if len(contas) <= 2:
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"),
+                                model="runware:400@2") == "runware"
+    # Rodada 1: conta 1 ocupada e conta 2 recusa; o 401 nao anula a espera.
+    # Rodada 2: a conta 1 responde.
+    assert esperas == [5]
+    assert contas == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_2}", f"Bearer {CHAVE_1}"]
