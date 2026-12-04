@@ -32,6 +32,8 @@ class Corrupcao:
     nome: str
     esperado: str  # "journal" (FALHA com o arquivo), "falha" (FALHA) ou "livre"
     aplicar: Callable[[Path, str], None]
+    arquivo: str = "publicacao.json"
+    nomeia_na_causa: bool = False
 
 
 def _escrever(pasta: Path, conteudo: str | bytes) -> None:
@@ -74,6 +76,18 @@ def _marker(pasta: Path, texto: str) -> None:
     (pasta / "publicacao-tentativa.json").write_text('{"destinations": {}}', encoding="utf-8")
 
 
+def _escrever_marker(pasta: Path, conteudo: str, *, com_journal: bool) -> None:
+    if not com_journal:
+        (pasta / "publicacao.json").unlink()
+    (pasta / "publicacao-tentativa.json").write_text(conteudo, encoding="utf-8")
+
+
+def _marker_symlink_quebrado(pasta: Path, *, com_journal: bool) -> None:
+    if not com_journal:
+        (pasta / "publicacao.json").unlink()
+    os.symlink(pasta / "alvo-inexistente.json", pasta / "publicacao-tentativa.json")
+
+
 def corrupcoes(texto: str, dados: dict) -> list[Corrupcao]:
     """Corrupções determinísticas do `publicacao.json` válido de um `Resumo`."""
     casos: list[Corrupcao] = []
@@ -88,12 +102,31 @@ def corrupcoes(texto: str, dados: dict) -> list[Corrupcao]:
         caso(f"truncado_{posicao}", texto[:posicao])
     caso("bytes_invalidos", b'\xff\xfe\x00{"schema_version": 2}\n')
     caso("lista", "[]")
+    casos.append(Corrupcao("nulo", "journal",
+                           lambda pasta, _texto: _escrever(pasta, "null"),
+                           nomeia_na_causa=True))
     # `{}` é lido como journal legado: `estado_publicacao` devolve "incerto".
     caso("objeto_vazio", "{}", "falha")
     casos.append(Corrupcao("symlink", "journal", _symlink))
     for valor in ("publicado", "", None, 1, "NO_AR", ["preparado"], {"x": 1}):
         caso(f"resumo_{valor!r}", json.dumps({**dados, "resumo": valor}))
     casos.append(Corrupcao("marker_junto", "journal", _marker))
+    for sufixo, com_journal in (("com_journal", True), ("sem_journal", False)):
+        for nome_m, conteudo_m in (("nulo", "null"), ("lista", "[]")):
+            casos.append(Corrupcao(
+                f"marker_{nome_m}_{sufixo}", "journal",
+                lambda pasta, _texto, c=conteudo_m, cj=com_journal: _escrever_marker(
+                    pasta, c, com_journal=cj),
+                arquivo="publicacao-tentativa.json",
+                nomeia_na_causa=True,
+            ))
+        casos.append(Corrupcao(
+            f"marker_symlink_quebrado_{sufixo}", "journal",
+            lambda pasta, _texto, cj=com_journal: _marker_symlink_quebrado(
+                pasta, com_journal=cj),
+            arquivo="publicacao-tentativa.json",
+            nomeia_na_causa=True,
+        ))
     for chave in dados:
         restante = dict(dados)
         del restante[chave]
@@ -139,13 +172,16 @@ def test_decidir_nunca_levanta_com_journal_corrompido(tmp_path):
                     f"{decisao.acao.value} ({decisao.motivo})")
             if corrupcao.esperado == "journal":
                 por_journal += 1
-                assert "publicacao.json" in decisao.motivo, (resumo, corrupcao.nome,
-                                                             decisao.motivo)
+                assert corrupcao.arquivo in decisao.motivo, (resumo, corrupcao.nome,
+                                                             corrupcao.arquivo, decisao.motivo)
                 assert DIRETIVA_MANUAL in decisao.motivo, (resumo, corrupcao.nome,
                                                            decisao.motivo)
                 with pytest.raises(RuntimeError) as erro:
                     publicar.estado_publicacao(str(pasta))
                 causa = " ".join(str(erro.value).split())
+                if corrupcao.nomeia_na_causa:
+                    assert corrupcao.arquivo in causa, (resumo, corrupcao.nome,
+                                                        corrupcao.arquivo, causa)
                 assert causa in decisao.motivo, (resumo, corrupcao.nome, causa,
                                                  decisao.motivo)
             elif corrupcao.esperado == "livre":
