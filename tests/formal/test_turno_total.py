@@ -98,7 +98,7 @@ def corrupcoes(texto: str, dados: dict) -> list[Corrupcao]:
         restante = dict(dados)
         del restante[chave]
         esperado = "falha" if chave == "schema_version" else (
-            "journal" if chave in {"revisao", "operacoes"} else "livre")
+            "journal" if chave in {"revisao", "operacoes", "resumo"} else "livre")
         caso(f"sem_{chave}", json.dumps(restante), esperado)
     tipos_errados = {"schema_version": "2", "revisao": "0", "operacoes": [],
                      "short_sha256": 1, "posts": [], "estado": "x"}
@@ -150,10 +150,11 @@ def test_decidir_nunca_levanta_com_journal_corrompido(tmp_path):
                                                  decisao.motivo)
             elif corrupcao.esperado == "livre":
                 esperado = _justificativa(pasta)
-                if esperado is not None:
-                    assert decisao == turno.por_resumo(esperado), (
-                        f"{resumo}/{corrupcao.nome}: o journal ainda justifica "
-                        f"{esperado!r}; veio {decisao.acao.value} ({decisao.motivo})")
+                assert esperado is not None, (
+                    f"{resumo}/{corrupcao.nome}: caso 'livre' sem resumo válido no disco")
+                assert decisao == turno.por_resumo(esperado), (
+                    f"{resumo}/{corrupcao.nome}: o journal ainda justifica "
+                    f"{esperado!r}; veio {decisao.acao.value} ({decisao.motivo})")
     assert total >= MIN_CORRUPCOES, f"só {total} corrupções; gere mais"
     print(f"\n{total} corrupções do journal, {por_journal} viram FALHA com o arquivo no motivo")
 

@@ -312,7 +312,7 @@ def estado_publicacao(pasta: str) -> Resumo | None:
         if not journal.data:
             return None
         if "resumo" not in journal.data:
-            return None
+            raise RuntimeError(f"resumo ausente em {journal.path}")
         resumo = journal.data["resumo"]
         if not isinstance(resumo, str) or resumo not in RESUMOS:
             raise RuntimeError(f"resumo {resumo!r} desconhecido em {journal.path}")
