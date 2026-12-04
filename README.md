@@ -36,7 +36,8 @@ dramamuse --tema "A ferry carrying a forbidden passenger at midnight" --out out
 dramamuse --publicar --episodio out/<slug>
 ```
 
-Variáveis: `RUNWARE_API_KEY`, `RUNWARE_MODEL`, `RUNWARE_FALLBACK_MODEL`,
+Variáveis: `RUNWARE_API_KEY`, `RUNWARE_API_KEY_2`, `RUNWARE_MODEL`,
+`RUNWARE_FALLBACK_MODEL`,
 `RUNWARE_BASE`, `MINIMAX_API_KEY`, `MINIMAX_BASE`, `MINIMAX_MODEL`,
 `GEMINI_API_KEY` para o roteirista principal **Gemini 4 Hydrogen**, com raciocínio
 **medium** e saída JSON pela API nativa Google. A chave é a mesma variável já usada
@@ -56,7 +57,9 @@ Sem as chaves necessárias o CLI aborta; só `--dry-run` usa roteiro modelo e pl
 (bom para testar o pipeline antes de gastar, mas nunca publicável).
 
 A imagem padrão usa Runware `runware:400@2`, 768×1344, estilo e seed definidos
-em `estilo_xilogravura.py`. A geração normal não busca fichas ou referências de
+em `estilo_xilogravura.py`. A segunda conta opcional vai em `RUNWARE_API_KEY_2`:
+quando uma recusa com `concurrentRequestLimitExceeded` (saldo baixo) ou `serviceOverloaded`, a outra assume na hora (outras recusas encerram como antes; o acervo manual usa só a conta principal) e a espera só
+acontece se as duas recusarem na mesma rodada. A geração normal não busca fichas ou referências de
 elenco. MiniMax e Pixabay continuam disponíveis como fallback de imagem,
 sem entrar no caminho de xilogravura.
 

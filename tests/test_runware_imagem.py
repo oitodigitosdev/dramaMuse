@@ -15,8 +15,10 @@ from dramamuse import custo, minimax, verificar
 
 @pytest.fixture(autouse=True)
 def ambiente(monkeypatch):
-    for nome in ("RUNWARE_API_KEY", "RUNWARE_MODEL", "RUNWARE_FALLBACK_MODEL", "RUNWARE_BASE"):
+    for nome in ("RUNWARE_API_KEY", "RUNWARE_API_KEY_2", "RUNWARE_MODEL",
+                 "RUNWARE_FALLBACK_MODEL", "RUNWARE_BASE"):
         monkeypatch.delenv(nome, raising=False)
+    monkeypatch.setattr(minimax, "_indice_runware", 0)
     monkeypatch.setenv("MINIMAX_API_KEY", "minimax-fixture")
 
     def proibida(*a, **k):
@@ -736,3 +738,139 @@ def test_erro_sem_sobrecarga_nao_entra_nas_seis_tentativas(monkeypatch, tmp_path
         minimax.gerar_imagem('prompt', str(tmp_path / 'imagem.png'), model='runware:400@2')
     assert len(pedidos) == 1
     assert pausas == []
+
+
+CHAVE_1 = "runware-conta-um-fake"
+CHAVE_2 = "runware-conta-dois-fake"
+
+
+def _imagem_paga():
+    return resposta({"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.001}]})
+
+
+def test_chaves_runware_ordena_sem_vazias_nem_repetidas(monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", " Bearer conta-um ")
+    monkeypatch.setenv("RUNWARE_API_KEY_2", "conta-um")
+    assert minimax.chaves_runware() == ("conta-um",)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", "conta-dois")
+    assert minimax.chaves_runware() == ("conta-um", "conta-dois")
+    monkeypatch.setenv("RUNWARE_API_KEY", "   ")
+    assert minimax.chaves_runware() == ("conta-dois",)
+
+
+def test_conta_2_assume_na_hora_quando_a_conta_1_esta_ocupada(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    esperas, contas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if kwargs["headers"]["Authorization"] == f"Bearer {CHAVE_1}":
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    conta = {"teto_usd": 0.025, "real_usd": 0.0, "estimado_usd": 0.0,
+             "imagens": {}, "maior_custo_usd": 0.0}
+    assert minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"),
+                                model="runware:400@2", custo=conta) == "runware"
+    assert esperas == []
+    assert contas == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_2}"]
+    saida = capsys.readouterr().out
+    assert "Runware conta 1 ocupada; tentando a conta 2" in saida
+    assert "aguardando" not in saida
+    assert conta["real_usd"] == pytest.approx(0.001)
+    assert conta["estimado_usd"] == 0.0
+    assert set(conta["imagens"]) == {"imagem-01.png"}
+
+
+def test_so_espera_quando_as_duas_contas_recusam_na_mesma_rodada(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    esperas, contas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if len(contas) <= 2:
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"),
+                                model="runware:400@2") == "runware"
+    assert esperas == [5]
+    # Rodada 1: as duas contas ocupadas; rodada 2: a conta 1 responde.
+    assert contas == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_2}", f"Bearer {CHAVE_1}"]
+
+
+def test_proxima_imagem_comeca_pela_conta_que_funcionou(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    contas = []
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if kwargs["headers"]["Authorization"] == f"Bearer {CHAVE_1}":
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    for nome in ("a.png", "b.png"):
+        assert minimax.gerar_imagem("p", str(tmp_path / nome),
+                                    model="runware:400@2") == "runware"
+    assert contas == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_2}", f"Bearer {CHAVE_2}"]
+
+
+def test_uma_conta_so_mantem_a_espera_e_as_mensagens_atuais(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    esperas, contas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if len(contas) == 1:
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"),
+                                model="runware:400@2") == "runware"
+    saida = capsys.readouterr().out
+    assert esperas == [5]
+    assert contas == [f"Bearer {CHAVE_1}"] * 2
+    assert "aguardando 5s antes da tentativa 2/3" in saida
+    assert "tentando a conta" not in saida
+
+
+def test_nenhuma_conta_aparece_no_stdout_nem_na_excecao(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
+    def post(url, **kwargs):
+        task_uuid = kwargs["json"][0]["taskUUID"]
+        if kwargs["headers"]["Authorization"] == f"Bearer {CHAVE_2}":
+            corpo = {"errors": [{"code": "invalidProviderContent",
+                                 "message": f"recusado {CHAVE_2}", "taskUUID": task_uuid}]}
+            return resposta_bytes(json.dumps(corpo).encode(), 400)
+        return _limite_concorrencia(task_uuid)
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(requests.HTTPError) as erro:
+        minimax.gerar_imagem("p", str(tmp_path / "imagem.png"), model="runware:400@2")
+    texto = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
+    saida = capsys.readouterr().out
+    for chave in (CHAVE_1, CHAVE_2):
+        assert chave not in texto
+        assert chave not in saida
