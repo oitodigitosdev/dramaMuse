@@ -20,8 +20,10 @@ Candidato (`out/avulso-AAAA-MM-DD-(manha|noite)`):
 Se o `verificacao.json` vigente ja esta aprovado para o `short.mp4` atual
 (`artifacts.verified`, o mesmo vinculo que `auto_agendar` exige), agenda direto.
 Senao roda a mesma verificacao local da CLI `--verificar` (sem TTS, imagem, LLM
-ou Jev, sem tocar em `roteiro.json`) e, se aprovar, agenda pelo mesmo caminho do
-job (`auto_agendar.agendar`). A primeira agenda para o turno.
+ou Jev, sem tocar em `roteiro.json`), ate `DRAMAMUSE_PENDENTES_MAX_VERIFICAR`
+reverificacoes por turno (padrao 3, so contando verificacoes que rodaram sem
+cache), e, se aprovar, agenda pelo mesmo caminho do job (`auto_agendar.agendar`).
+A primeira agenda para o turno.
 
 So age com `DRAMAMUSE_AUTO_AGENDAR=1`; com `DRAMAMUSE_EN_DRY=1` nao verifica nem
 agenda. Falha de um pendente nunca muda o codigo de saida do turno: este modulo
@@ -38,11 +40,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
-from . import artifacts, auto_agendar, congelados, publicar
+from . import artifacts, auto_agendar, congelados, publicar, utils
 
 VARIAVEL_DIAS = "DRAMAMUSE_PENDENTES_DIAS"
+VARIAVEL_MAX_VERIFICAR = "DRAMAMUSE_PENDENTES_MAX_VERIFICAR"
 VARIAVEL_DRY = "DRAMAMUSE_EN_DRY"
 DIAS_PADRAO = 7
+MAX_VERIFICAR_PADRAO = 3
 _NOME = re.compile(r"^avulso-(\d{4}-\d{2}-\d{2})-(manha|noite)$")
 
 
@@ -67,8 +71,24 @@ def dias() -> int:
     return valor if valor >= 0 else DIAS_PADRAO
 
 
+def max_verificar() -> int:
+    """Teto de reverificacoes por turno (`DRAMAMUSE_PENDENTES_MAX_VERIFICAR`, padrao 3)."""
+    bruto = (os.environ.get(VARIAVEL_MAX_VERIFICAR) or "").strip()
+    if not bruto:
+        return MAX_VERIFICAR_PADRAO
+    try:
+        valor = int(bruto)
+    except ValueError:
+        return MAX_VERIFICAR_PADRAO
+    return valor if valor >= 0 else MAX_VERIFICAR_PADRAO
+
+
+def _agora() -> datetime:
+    return datetime.now(publicar.FUSO_PADRAO)
+
+
 def _hoje() -> date:
-    return datetime.now(publicar.FUSO_PADRAO).date()
+    return _agora().date()
 
 
 def _sem_publicacao(pasta: Path) -> bool:
@@ -158,17 +178,30 @@ def processar(out: str | None = None, *, exceto: str | None = None,
     if not auto_agendar.ligado():
         return []
     out = out or auto_agendar.pasta_out()
+    agora = _agora() if agora is None else agora
     agendar_fn = agendar_fn or auto_agendar.agendar
     verificar_fn = verificar_fn or _verificar_episodio
+    limite_verificar = max_verificar()
+    verificacoes = 0
     resultados: list[Resultado] = []
     for pasta in candidatos(out, exceto=exceto, hoje=hoje):
         ident = pasta.name
-        try:
-            if not _aprovado(pasta):
+        if not _aprovado(pasta):
+            if verificacoes >= limite_verificar:
+                break
+            verificacoes += 1
+            try:
                 rel = verificar_fn(str(pasta))
-                if not rel.get("ok"):
-                    resultados.append(Resultado(ident, "reprovado", _motivos(rel)))
-                    continue
+            except Exception as exc:
+                # Episodio corrompido/incompleto nao bloqueia pendentes mais antigos.
+                resultados.append(Resultado(
+                    ident, "falha",
+                    utils.redigir(f"{type(exc).__name__}: {exc}")))
+                continue
+            if not rel.get("ok"):
+                resultados.append(Resultado(ident, "reprovado", _motivos(rel)))
+                continue
+        try:
             agenda = agendar_fn(str(pasta), agora=agora, out=out)
             if agenda.get("ok"):
                 resultados.append(Resultado(ident, "agendado",
@@ -178,10 +211,11 @@ def processar(out: str | None = None, *, exceto: str | None = None,
                                         str(agenda.get("motivo") or "desligado")))
         except auto_agendar.RecusaAgenda as exc:
             # Congelado/historico/sem id: este candidato nao serve, tenta o proximo.
-            resultados.append(Resultado(ident, "pulado", str(exc)))
+            resultados.append(Resultado(ident, "pulado", utils.redigir(str(exc))))
         except Exception as exc:  # falha do Buffer/host: para e espera o proximo turno
-            resultados.append(Resultado(ident, "falha",
-                                        f"{type(exc).__name__}: {exc}"))
+            resultados.append(Resultado(
+                ident, "falha",
+                utils.redigir(f"{type(exc).__name__}: {exc}")))
             break
     return resultados
 
@@ -199,9 +233,7 @@ def _linha(resultado: Resultado) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .utils import carregar_dotenv
-
-    carregar_dotenv()  # mesma origem de chaves da CLI (job roda com cwd em DRAMAMUSE_DADOS)
+    utils.carregar_dotenv()  # mesma origem de chaves da CLI (job roda com cwd em DRAMAMUSE_DADOS)
     ap = argparse.ArgumentParser(
         description="agenda no maximo um avulso aprovado que ficou pendente em turnos "
                     "anteriores (sem gerar, sem TTS/imagem/LLM)")
@@ -213,8 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         resultados = processar(args.out, exceto=args.exceto)
     except Exception as exc:  # o job nunca muda o rc por causa do pendentes
-        print(f"PENDENTE: falha ao procurar pendentes: {type(exc).__name__}: {exc}",
-              flush=True)
+        detalhe = utils.redigir(f"{type(exc).__name__}: {exc}")
+        print(f"PENDENTE: falha ao procurar pendentes: {detalhe}", flush=True)
         return 0
     for resultado in resultados:
         print(_linha(resultado), flush=True)

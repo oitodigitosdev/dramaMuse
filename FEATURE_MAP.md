@@ -42,7 +42,7 @@ Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
 | Verificação | `verificar.py`, `contrato.py`, `temas.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); episódio EN exige recibo Jev vigente, aprovado no corte (inclusive modelado). Título/capa só no frame 0 (`titulo_fora_do_frame0`, `gancho_tela`); no modelado a imagem 1 (fundo da capa) é cobrada por `ameaca_na_primeira_imagem` (`politica_imagens` 2). Sem OCR; texto nos pixels não é medido. Recibo igual reutiliza a verificação |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
 | Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo horário livre (padrão 08:30/21:00 BRT) | nenhum: horário ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
-| Pendentes aprovados | `pendentes.py` | no máximo 1 agendamento por turno, do mais recente para o mais antigo | nenhum: janela `DRAMAMUSE_PENDENTES_DIAS` (padrão 7), `--exceto` o episódio do turno, sem `short.mp4`, com journal em qualquer estado, congelado ou pasta com `.`; reprovado não bloqueia o próximo, erro de Buffer para o turno | `python -m dramamuse.pendentes out --exceto <EP>` imprime `PENDENTE: <id> agendado <ISO>`/`reprovado`/`pulado`/`falha`; nunca muda o rc do turno |
+| Pendentes aprovados | `pendentes.py` | no máximo 1 agendamento por turno, do mais recente para o mais antigo | nenhum: janela `DRAMAMUSE_PENDENTES_DIAS` (padrão 7), teto de reverificações `DRAMAMUSE_PENDENTES_MAX_VERIFICAR` (padrão 3, sem contar cache), `--exceto` o episódio do turno, sem `short.mp4`, com journal em qualquer estado, congelado ou pasta com `.`; reprovado ou falha na verificação não bloqueia o próximo, erro de Buffer para o turno | `python -m dramamuse.pendentes out --exceto <EP>` imprime `PENDENTE: <id> agendado <ISO>`/`reprovado`/`pulado`/`falha`; nunca muda o rc do turno |
 
 Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (só pipeline interno PT; o EN recusa), `--musica <mp3>`, `--voz`, `--limite N`
@@ -187,10 +187,13 @@ reprovado — o job chama `python -m dramamuse.pendentes out --exceto <EP>`:
   iniciada por `.` ficam de fora (journal ilegível também pula);
 - recibo aprovado e vigente para o `short.mp4` atual (`artifacts.verified`) agenda
   direto; senão roda a verificação local da CLI (`--verificar`, sem TTS, imagem,
-  LLM ou Jev e sem mexer no `roteiro.json`) e só agenda se aprovar;
+  LLM ou Jev e sem mexer no `roteiro.json`), até `DRAMAMUSE_PENDENTES_MAX_VERIFICAR`
+  reverificações por turno (padrão 3, só contando verificações sem cache), e só
+  agenda se aprovar;
 - agenda pelo mesmo caminho do job (`auto_agendar.agendar`), no máximo 1 por turno,
-  do mais recente para o mais antigo; um reprovado não bloqueia o próximo, mas erro
-  de Buffer/host para o turno;
+  do mais recente para o mais antigo; um reprovado ou erro na verificação não
+  bloqueia o próximo, mas erro de Buffer/host para o turno (mensagens de exceção
+  passam por `utils.redigir`);
 - só age com `DRAMAMUSE_AUTO_AGENDAR=1`; `DRAMAMUSE_EN_DRY=1` não verifica nem
   agenda; uma falha no pendentes nunca muda o rc do turno (o shell só chama e
   ignora o rc).

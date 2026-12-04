@@ -31,6 +31,7 @@ def ambiente(monkeypatch, tmp_path):
     monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
     monkeypatch.delenv(auto_agendar.VARIAVEL_SLOTS, raising=False)
     monkeypatch.delenv(pendentes.VARIAVEL_DIAS, raising=False)
+    monkeypatch.delenv(pendentes.VARIAVEL_MAX_VERIFICAR, raising=False)
     monkeypatch.delenv(pendentes.VARIAVEL_DRY, raising=False)
     monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
 
@@ -256,6 +257,106 @@ def test_pendente_reprovado_nao_bloqueia_o_proximo_aprovado(tmp_path, buffer, mo
     assert not (novo / "publicacao.json").exists()
 
 
+def test_erro_ao_verificar_registra_falha_e_agenda_o_proximo(tmp_path, buffer,
+                                                             verificadores):
+    out = tmp_path / "out"
+    corrompido = Path(episodio_avulso(out, NOME, ok=False))
+    antigo = Path(episodio_avulso(out, "avulso-2026-12-02-noite"))
+    verificados = []
+
+    def verificar_com_erro(pasta):
+        verificados.append(Path(pasta).name)
+        raise ValueError("short.mp4 corrompido (fake)")
+
+    resultados = _processar(out, verificar_fn=verificar_com_erro)
+
+    assert [(r.id, r.estado) for r in resultados] == [
+        (NOME, "falha"), ("avulso-2026-12-02-noite", "agendado")]
+    assert "short.mp4 corrompido" in resultados[0].detalhe
+    assert verificados == [NOME]
+    assert not (corrompido / "publicacao.json").exists()
+    assert json.loads((antigo / "publicacao.json").read_text())["resumo"] == "agendado"
+    assert [post["dueAt"] for post in buffer.posts] == [HOJE] * 3
+
+
+def test_teto_de_reverificacoes_por_turno_para_apos_n_sem_cache(tmp_path, monkeypatch,
+                                                                verificadores):
+    out = tmp_path / "out"
+    # 1 aprovado em cache (recusado na agenda: nao conta no teto) + 4 sem cache
+    Path(episodio_avulso(out, "avulso-2026-12-04-manha"))
+    for nome in ("avulso-2026-12-03-noite", "avulso-2026-12-03-manha",
+                 "avulso-2026-12-02-noite", "avulso-2026-12-02-manha"):
+        Path(episodio_avulso(out, nome, ok=False))
+    monkeypatch.setenv(pendentes.VARIAVEL_MAX_VERIFICAR, "2")
+    verificados = []
+
+    def verificar_reprovado(pasta):
+        verificados.append(Path(pasta).name)
+        return {"ok": False, "motivos": ["reprovado"]}
+
+    def recusar_primeiro(pasta, **kwargs):
+        raise auto_agendar.RecusaAgenda("congelado (fake)")
+
+    resultados = _processar(out, verificar_fn=verificar_reprovado,
+                            agendar_fn=recusar_primeiro)
+
+    assert verificados == ["avulso-2026-12-03-noite", "avulso-2026-12-03-manha"]
+    assert [(r.id, r.estado) for r in resultados] == [
+        ("avulso-2026-12-04-manha", "pulado"),
+        ("avulso-2026-12-03-noite", "reprovado"),
+        ("avulso-2026-12-03-manha", "reprovado")]
+
+
+def test_teto_de_reverificacoes_padrao_e_tres(tmp_path, verificadores):
+    out = tmp_path / "out"
+    for nome in ("avulso-2026-12-03-noite", "avulso-2026-12-03-manha",
+                 "avulso-2026-12-02-noite", "avulso-2026-12-02-manha"):
+        Path(episodio_avulso(out, nome, ok=False))
+    verificados = []
+
+    def verificar_reprovado(pasta):
+        verificados.append(Path(pasta).name)
+        return {"ok": False, "motivos": ["reprovado"]}
+
+    resultados = _processar(out, verificar_fn=verificar_reprovado)
+
+    assert len(verificados) == 3
+    assert [r.id for r in resultados] == [
+        "avulso-2026-12-03-noite", "avulso-2026-12-03-manha",
+        "avulso-2026-12-02-noite"]
+
+
+def test_excecoes_redigem_segredos_no_detalhe_e_na_cli(tmp_path, monkeypatch,
+                                                      verificadores, sem_dotenv, capsys):
+    segredo = "tok-secreto-pendentes-999"
+    monkeypatch.setenv("BUFFER_API_KEY", segredo)
+    out = tmp_path / "out"
+    Path(episodio_avulso(out, NOME, ok=False))
+    Path(episodio_avulso(out, "avulso-2026-12-02-noite"))
+
+    def verificar_vaza(_pasta):
+        raise RuntimeError(f"Bearer {segredo} falhou")
+
+    def agendar_vaza(_pasta, **kwargs):
+        raise RuntimeError(f"api_key={segredo} indisponivel")
+
+    resultados = _processar(out, verificar_fn=verificar_vaza, agendar_fn=agendar_vaza)
+
+    assert len(resultados) == 2
+    for res in resultados:
+        assert res.estado == "falha"
+        assert segredo not in res.detalhe
+        assert "***" in res.detalhe
+
+    monkeypatch.setattr(pendentes, "processar",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError(f"erro com {segredo}")))
+    assert pendentes.main([str(out)]) == 0
+    saida = capsys.readouterr().out
+    assert segredo not in saida
+    assert "***" in saida
+
+
 def test_erro_ao_agendar_nao_levanta_e_nao_agenda_o_proximo(tmp_path, verificadores):
     no_pendentes, _ = verificadores
     out = tmp_path / "out"
@@ -309,8 +410,14 @@ def sem_dotenv(monkeypatch):
     monkeypatch.setattr(utils, "carregar_dotenv", lambda *args, **kwargs: None)
 
 
+@pytest.fixture
+def relogio_fixo(monkeypatch):
+    monkeypatch.setattr(pendentes, "_hoje", lambda: DIA)
+    monkeypatch.setattr(pendentes, "_agora", lambda: AGORA)
+
+
 def test_cli_agenda_e_imprime_a_linha_pendente(tmp_path, buffer, verificadores, sem_dotenv,
-                                               capsys):
+                                               relogio_fixo, capsys):
     out = tmp_path / "out"
     Path(episodio_avulso(out, NOME))
 
@@ -320,9 +427,12 @@ def test_cli_agenda_e_imprime_a_linha_pendente(tmp_path, buffer, verificadores, 
     assert [post["dueAt"] for post in buffer.posts] == [HOJE] * 3
 
 
-def test_cli_respeita_o_exceto(tmp_path, buffer, verificadores, sem_dotenv, capsys):
+def test_cli_respeita_o_exceto(tmp_path, buffer, verificadores, sem_dotenv,
+                               relogio_fixo, capsys):
     out = tmp_path / "out"
     Path(episodio_avulso(out, NOME))
+    # Prova que sem --exceto o candidato esta dentro da janela do relogio fixo.
+    assert [p.name for p in pendentes.candidatos(out)] == [NOME]
 
     assert pendentes.main([str(out), "--exceto", NOME]) == 0
 
