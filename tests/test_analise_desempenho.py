@@ -469,3 +469,59 @@ def test_json_nao_snapshot_e_ignorado(tmp_path):
     _gravar(so_outros / "resumo.json", {"lido_em_brt": LIDO, "posts": []})
     _gravar(so_outros / "20261130T090000Z.json", {"lido_em_brt": LIDO, "posts": []})
     assert MODULO.escolher_snapshot(so_outros) is None
+
+
+def _ep_tiktok(nome: str, publicado_brt: str, views: int, watch: float, retencao: float) -> dict:
+    return {
+        "episodio": nome,
+        "redes": {
+            "tiktok": {
+                "publicado_brt": publicado_brt,
+                "views": views,
+                "watch_medio_s": watch,
+                "retencao": retencao,
+            }
+        },
+    }
+
+
+def test_avaliar_experimento_early_stopping_aborta_em_3_posts_piores():
+    eps = [
+        _ep_tiktok("ep-antes", "2026-12-01 08:30 BRT", 200, 5.0, 0.06),
+        _ep_tiktok("ep-1", "2026-12-05 08:30 BRT", 100, 3.1, 0.03),
+        _ep_tiktok("ep-2", "2026-12-05 21:00 BRT", 110, 3.5, 0.035),
+        _ep_tiktok("ep-3", "2026-12-06 08:30 BRT", 95, 3.8, 0.04),
+    ]
+    res = MODULO.avaliar_experimento(
+        eps, desde_brt="2026-12-05 08:30 BRT", base_watch_s=4.2, base_retencao=0.0425,
+    )
+    assert res["n_posts_tiktok"] == 3
+    assert res["decisao"] == "abortar_cedo"
+    assert res["early_stopping"] is True
+    assert res["fase1_validada"] is False
+
+
+def test_avaliar_experimento_continua_com_sinal_positivo_e_valida_fase1():
+    eps = [
+        _ep_tiktok(f"ep-{i}", f"2026-12-{5 + i:02d} 08:30 BRT", 1500, 14.0, 0.38)
+        for i in range(6)
+    ]
+    res = MODULO.avaliar_experimento(
+        eps, desde_brt="2026-12-05 08:30 BRT", base_watch_s=4.2, base_retencao=0.0425,
+    )
+    assert res["n_posts_tiktok"] == 6
+    assert res["decisao"] == "manter"
+    assert res["early_stopping"] is False
+    assert res["fase1_validada"] is True
+
+    md = MODULO.montar_md({
+        "lido_em": "2026-12-12 08:00 BRT",
+        "min_horas": 48.0,
+        "n_episodios": 6,
+        "episodios": [],
+        "correlacoes": {},
+        "grupos": {},
+        "experimento": res,
+    })
+    assert "## Experimento em curso" in md
+    assert "meta Fase 1 atingida: sim" in md
