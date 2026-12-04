@@ -119,6 +119,9 @@ def graduadas(caminhos: Iterable[str]) -> tuple[dict[str, str], str]:
     """
     if not GRADACAO_ATIVA:
         return {}, ""
+    from . import estilo_xilogravura
+    if estilo_xilogravura.estilo_ativo_nome() != "xilogravura":
+        return {}, ""
     mapa: dict[str, str] = {}
     pasta = tempfile.mkdtemp(prefix="dramamuse-gradacao-")
     try:
