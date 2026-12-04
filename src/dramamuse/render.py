@@ -148,7 +148,27 @@ def _tempo_da_virada(cenas_duracoes: list[float], cena_virada: int | None) -> fl
     return tempo if tempo > 0 else None
 
 
-def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
+# Cadeia de pos-processamento da voz (DRAMAMUSE_VOZ_EQ=1):
+# EQ grave + presenca + compressor + ambiencia escura sutil para dar identidade
+# de narrador ao edge-tts (custo US$0) antes da virada de preco do Gemini TTS.
+FILTRO_VOZ_EQ = (
+    "highpass=f=70,"
+    "equalizer=f=130:t=q:w=1.1:g=3.5,"
+    "equalizer=f=3200:t=q:w=1.2:g=2.0,"
+    "acompressor=threshold=-20dB:ratio=3.5:attack=15:release=180:makeup=2,"
+    "aecho=0.8:0.88:32:0.12"
+)
+
+
+def voz_eq_ativa() -> bool:
+    """Ativa a cadeia de EQ/compressor da voz quando `DRAMAMUSE_VOZ_EQ` e verdadeiro."""
+    return os.getenv("DRAMAMUSE_VOZ_EQ", "").strip().lower() in {
+        "1", "true", "sim", "on",
+    }
+
+
+def filtro_audio(total: float, *, drop_s: float | None = None,
+                 voz_eq: bool | None = None) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
     que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
 
@@ -157,7 +177,10 @@ def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
     verificar reprova. O corte continua o mesmo do verificar; o descanso sai.
     `drop_s` (entrada da virada) abaixa a trilha por `DROP_TRILHA_S` antes do
     instante e devolve o volume no proprio instante, sem cortar a faixa.
+    `voz_eq` (ou `DRAMAMUSE_VOZ_EQ=1`) aplica EQ grave, compressor e ambiencia
+    sutil na voz antes do ducking e do mix.
     """
+    aplicar_eq = voz_eq_ativa() if voz_eq is None else bool(voz_eq)
     fim = max(total - 1.5, 0)
     drop = ""
     if drop_s is not None and math.isfinite(drop_s) and 0 < drop_s <= total:
@@ -165,13 +188,14 @@ def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
         ganho = 10 ** (DROP_TRILHA_DB / 20)
         drop = (f",volume=volume='if(between(t,{inicio:.3f},{drop_s:.3f}),"
                 f"{ganho:.6f},1)':eval=frame")
+    cadeia_voz = f"{FILTRO_VOZ_EQ}," if aplicar_eq else ""
     return (
         "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
         "stop_periods=-1:stop_duration=0.25:stop_threshold=-35dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
         f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5"
         f"{drop}[trilha];"
-        "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
+        f"[1:a]{cadeia_voz}aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
         "[voz][duck]amix=inputs=2:duration=first:normalize=0[a]"
     )
@@ -1084,9 +1108,11 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                     "-map", "0:v", "-map", "[a]", "-c:v", "copy",
                     "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
         else:
-            _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy",
-                    "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
+            cmd_av = ["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
+                      "-map", "0:v", "-map", "1:a", "-c:v", "copy"]
+            if voz_eq_ativa():
+                cmd_av += ["-af", FILTRO_VOZ_EQ]
+            _rodar([*cmd_av, "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
         eventos = (calcular_eventos_sfx(duracoes_cena, tomadas=tomadas,
                                         cena_virada=cena_virada)
                    if _sfx_ligado(usar_sfx) else [])
