@@ -9,14 +9,15 @@ import wave
 
 import pytest
 
-from dramamuse import capa, llm, minimax, musica, pipeline, recuperacao, render, tts
+from conftest import CRED_PADRAO
+from dramamuse import capa, llm, minimax, pipeline, recuperacao, render, tts
 
 
 def _trilha_com_credito(tmp_path):
     faixa = tmp_path / "trilha-ok.mp3"
     faixa.write_bytes(b"x")
     (tmp_path / "trilha-ok.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
     return str(faixa)
 
 

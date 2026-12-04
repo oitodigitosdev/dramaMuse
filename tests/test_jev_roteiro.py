@@ -1151,6 +1151,7 @@ def _preparar_checkpoint_v1(monkeypatch, tmp_path):
     """Monta pasta de episodio com checkpoint concluido de TTS e imagens e recibo v1."""
     import copy
     from PIL import Image
+    from conftest import CRED_PADRAO
     from dramamuse import capa, llm, minimax, musica, render, temas, tts
 
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
@@ -1162,7 +1163,7 @@ def _preparar_checkpoint_v1(monkeypatch, tmp_path):
     faixa = tmp_path / 'trilha-ok.mp3'
     faixa.write_bytes(b'x')
     (tmp_path / 'trilha-ok.credito.txt').write_text(
-        'Trilha — ' + musica.CRED_PADRAO, encoding='utf-8')
+        'Trilha — ' + CRED_PADRAO, encoding='utf-8')
     monkeypatch.setattr(musica, 'escolher', lambda *a, **k: str(faixa))
     monkeypatch.setattr('dramamuse.subs.escrever_srt',
                         lambda frases, dest: (open(dest, 'w').write('1\n'), dest)[1])

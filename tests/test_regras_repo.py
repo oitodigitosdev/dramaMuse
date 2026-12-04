@@ -23,7 +23,7 @@ def test_credito_da_biblioteca_no_formato_validado(sidecar):
     try:
         validar_credito_texto(texto)
     except RuntimeError as exc:
-        pytest.fail(f"{os.path.basename(sidecar)}: {exc}. Use o formato de musica.CRED_PADRAO: "
+        pytest.fail(f"{os.path.basename(sidecar)}: {exc}. Use o formato de tests/conftest.py::CRED_PADRAO: "
                     "'<Faixa> — Kevin MacLeod (incompetech.com)' (autoria só depois do "
                     "travessão) + 'Licensed under Creative Commons: By Attribution 4.0 License'.")
 

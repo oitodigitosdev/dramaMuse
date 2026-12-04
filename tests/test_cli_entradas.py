@@ -9,7 +9,8 @@ import sys
 
 import pytest
 
-from dramamuse import cli, custo, llm, minimax, musica, pipeline, tts
+from conftest import CRED_PADRAO
+from dramamuse import cli, custo, llm, minimax, pipeline, tts
 
 FALA_VIRAL = "In the Philippines, if you hear ticking, never open the door."
 
@@ -130,7 +131,7 @@ def test_musica_ausente_pela_cli_recusa_antes_do_tts(tmp_path, monkeypatch):
     """Sidecar valido com o MP3 apagado: recusa antes de narrar."""
     faixa = tmp_path / "trilha-sumida.mp3"
     (tmp_path / "trilha-sumida.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
     monkeypatch.setattr(tts, "sintetizar_cenas",
                         lambda *a, **k: pytest.fail("nao deve chamar o TTS"))
     roteiro = {"titulo": "The mile", "metadados": {"titulo_post": "The mile"},

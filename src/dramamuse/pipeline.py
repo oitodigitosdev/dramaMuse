@@ -549,7 +549,7 @@ def _palavras(roteiro: dict) -> int:
 
 
 def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
-    """Ultima trava antes do TTS: fora da estimativa nao narra."""
+    """Fora da estimativa de duracao nao narra."""
     chec = ct.checar_duracao_estimada(_palavras(roteiro))
     if chec is not None and not chec.ok:
         raise RuntimeError(f"{origem} nao cabe antes do TTS: {chec.motivo}; "

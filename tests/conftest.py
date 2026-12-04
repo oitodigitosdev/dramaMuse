@@ -20,6 +20,8 @@ _hypothesis_settings.load_profile("ci")
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
+CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
+               "Licensed under Creative Commons: By Attribution 4.0 License")
 
 
 @pytest.fixture
@@ -69,12 +71,10 @@ def audio_mp3(tmp_path):
 @pytest.fixture
 def trilha_com_credito(tmp_path):
     """Faixa local com sidecar CC-BY valido para geracoes nao-dry-run."""
-    from dramamuse import musica
-
     faixa = tmp_path / "trilha-fixture.mp3"
     faixa.write_bytes(b"x")
     (tmp_path / "trilha-fixture.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
     return str(faixa)
 
 

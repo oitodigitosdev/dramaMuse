@@ -758,9 +758,9 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
     `out_dir/*/roteiro.json` fica de fora. Referencia com `recusa.json` (Jev
     abaixo do corte) nunca volta, nem como `preferida`. Ordena por views e
-    depois por data. Lenda dos episodios recentes fica
-    para tras; sem alternativa, escolhe a melhor e avisa. O episodio `tema`
-    ja gravado mantem a sua: a retomada nao troca de viral.
+    depois por data. Lenda dos episodios recentes fica para tras; sem
+    alternativa, escolhe a melhor e avisa. O episodio `tema` ja gravado mantem
+    a sua: a retomada nao troca de viral.
     """
     slug_tema = _slug_tema(tema)
     entradas_out = _varrer_out(out_dir)

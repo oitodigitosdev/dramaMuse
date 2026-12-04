@@ -1,13 +1,7 @@
 """Trilha de fundo: pasta local `musica/` com casamento por humor do roteiro.
 
-Notas honestas:
-- O Pixabay nao expoe API publica de musica; o fluxo e baixar faixas gratis em
-  pixabay.com/music (Content License) ou CC-BY para `musica/` — no CC-BY, o
-  sidecar `<faixa>.credito.txt` alimenta o credito do post.md.
-- Cada faixa pode ter sidecar `<faixa>.humor.txt` com um dos HUMORES; sem
-  sidecar ela e neutra e serve para qualquer episodio. O humor do roteiro e
-  aproveitado do JSON quando reconhecido; a faixa vem da rotacao
-  deterministica por slug dentro do pool do humor.
+- Faixas ficam em `musica/`; faixa CC-BY exige sidecar `<faixa>.credito.txt`, que alimenta o credito do post.md.
+- Cada faixa pode ter sidecar `<faixa>.humor.txt` com um dos HUMORES; sem sidecar ela e neutra. A faixa vem da rotacao deterministica por slug dentro do pool do humor do roteiro.
 """
 from __future__ import annotations
 
@@ -18,9 +12,6 @@ EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 PREFERIDAS = ("dark", "horror", "terror", "ambient", "suspense", "sombria", "misterio", "ghost", "night", "bump", "crypt", "haunt", "eerie", "noite", "fear", "dread")
 HUMORES = ("relato_sobrenatural", "caso_estranho", "terror_psicologico", "noturno_neutro")
 NEUTROS = (None, "noturno_neutro")
-# Formato de credito CC-BY da biblioteca `musica/` (validado por tests/test_regras_repo.py).
-CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
-               "Licensed under Creative Commons: By Attribution 4.0 License")
 
 
 def humor_da_faixa(faixa: str) -> str | None:

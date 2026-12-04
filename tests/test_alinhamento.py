@@ -798,6 +798,7 @@ def test_script_relegendar_gera_srt_ass_alinhamento_e_erro_cli(tmp_path, monkeyp
 
 def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch):
     from PIL import Image
+    from conftest import CRED_PADRAO
     from dramamuse import capa, llm, minimax, musica, pipeline, render
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
@@ -808,7 +809,7 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
     faixa = tmp_path / "trilha.mp3"
     faixa.write_bytes(b"trilha")
     (tmp_path / "trilha.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8"
+        "Trilha — " + CRED_PADRAO, encoding="utf-8"
     )
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: str(faixa))
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
