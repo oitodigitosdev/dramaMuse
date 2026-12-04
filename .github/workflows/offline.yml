@@ -9,8 +9,62 @@ concurrency:
   group: offline-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  escolhe:
+    runs-on: [self-hosted, vps]
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      alvo: ${{ steps.alvo.outputs.alvo }}
+    steps:
+      - name: Escolhe o runner do job offline
+        id: alvo
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+
+          runs_ids="$(mktemp)"
+          trap 'rm -f "${runs_ids}"' EXIT
+
+          N=0
+          {
+            for status in in_progress queued; do
+              curl -fsS --max-time 15 \
+                -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/offline.yml/runs?status=${status}&per_page=50" \
+                | python3 -c 'import json, sys; runs = json.load(sys.stdin).get("workflow_runs") or []; print("\n".join(str(r["id"]) for r in runs))' 2>/dev/null
+            done
+          } > "${runs_ids}" \
+            && N="$(python3 -c 'import os, sys
+          atual = int(os.environ["GITHUB_RUN_ID"])
+          total = 0
+          for linha in sys.stdin:
+              linha = linha.strip()
+              if linha and int(linha) < atual:
+                  total += 1
+          print(total)' < "${runs_ids}")" \
+            || N=0
+
+          pc_vivo=nao
+          if timeout 3 bash -c '</dev/tcp/100.90.133.1/22' 2>/dev/null; then
+            pc_vivo=sim
+          fi
+
+          if [ $((N % 2)) -eq 1 ] && [ "${pc_vivo}" = "sim" ]; then
+            alvo='["pc"]'
+          else
+            alvo='"instabox-medium"'
+          fi
+
+          echo "execucoes mais antigas (N)=${N}; pc vivo=${pc_vivo}; alvo=${alvo}"
+          echo "alvo=${alvo}" >> "${GITHUB_OUTPUT}"
   offline:
-    runs-on: instabox-medium
+    needs: escolhe
+    runs-on: ${{ fromJSON(needs.escolhe.outputs.alvo) }}
     steps:
       - uses: actions/checkout@v4
         with:
