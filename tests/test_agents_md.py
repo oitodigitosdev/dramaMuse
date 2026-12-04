@@ -24,7 +24,8 @@ def test_tamanho_nao_cresce():
 
 
 def test_caminhos_citados_existem():
-    citados = set(re.findall(r"`((?:tests|src/dramamuse|scripts|docs|\.agents/skills)/[\w./-]+?)`", TEXTO))
+    citados = set(re.findall(r"`((?:tests|src/dramamuse|scripts|docs|\.agents/skills)/[\w./-]*?)`", TEXTO))
+    assert citados
     faltando = sorted(p for p in citados if not (RAIZ / p.rstrip("/")).exists())
     assert not faltando, faltando
 

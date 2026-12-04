@@ -34,8 +34,8 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 2. Leia o segundo-cérebro: `projetos/dramamuse.md`, `projetos/dramamuse-pendencias.md`
    e, para o canal EN, `projetos/canais/arquivo-sombrio/s01` e `projetos/dramamuse-s01.md`.
 3. Trabalhe a partir de `origin/staging` (pré-produção). `main` é produção. Remotes
-   permanentes: só essas duas. Use Cloud Agent do Cursor; não abra worktree local nem
-   deixe branch `feat/`/`fix/` remota depois do merge em `staging`. Nunca em `/projetos/*`.
+   permanentes: só essas duas. Escreva código no T3 Code, em clone próprio fora de
+   `/projetos/*`; não deixe branch `feat/`/`fix/` remota depois do merge em `staging`.
    Uma coisa por PR, com teste; merge em `staging`, promoção `staging`→`main` e
    `scripts/deploy.sh` (fora de 17h50–18h40 BRT) seguem sem ok novo quando o head tem
    revisão do Neon com `veredito=ok`, nenhum achado aberto e CI verde. Cron, troca dos
