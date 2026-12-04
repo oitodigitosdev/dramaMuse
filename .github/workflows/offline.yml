@@ -25,18 +25,20 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          python3 - <<'PY'
+          timeout 45 python3 - <<'PY'
           import json
           import os
           import socket
           import sys
+          import time
           import urllib.error
           import urllib.request
 
           # Capacidade: Instabox 1 vaga, PC 1 vaga. A fila vai para quem tem menos
           # jobs ativos; empate fica no Instabox (mais rapido por job).
           MAX_VERIFICAR = 50
-          TIMEOUT_S = 15
+          TIMEOUT_S = 10
+          PRAZO_TOTAL_S = 30
           PC_HOST = ("100.90.133.1", 22)
           ROTULO_INSTABOX = "instabox-medium"
           ROTULO_PC = "pc"
@@ -62,17 +64,20 @@ jobs:
                   return False
 
 
-          def _get(url, headers):
+          def _get(url, headers, prazo):
+              restante = prazo - time.monotonic()
+              if restante <= 0:
+                  raise TimeoutError("prazo total do seletor esgotado")
               req = urllib.request.Request(url, headers=headers)
-              with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+              with urllib.request.urlopen(req, timeout=min(TIMEOUT_S, restante)) as resp:
                   return json.load(resp)
 
 
-          def ids_mais_antigos(api, repo, headers, atual):
+          def ids_mais_antigos(api, repo, headers, atual, prazo):
               url_base = f"{api}/repos/{repo}/actions/workflows/offline.yml/runs"
               ids = set()
-              for status in ("in_progress", "queued"):
-                  data = _get(f"{url_base}?status={status}&per_page=50", headers)
+              for status in STATUS_ATIVOS:
+                  data = _get(f"{url_base}?status={status}&per_page=50", headers, prazo)
                   runs = data.get("workflow_runs") if isinstance(data, dict) else None
                   if not isinstance(runs, list):
                       raise ValueError(f"resposta inesperada da API para status={status}")
@@ -85,10 +90,14 @@ jobs:
               return sorted(ids)[:MAX_VERIFICAR]
 
 
-          def contar_filas(api, repo, headers, atual):
+          def contar_filas(api, repo, headers, atual, prazo):
               i = p = 0
-              for rid in ids_mais_antigos(api, repo, headers, atual):
-                  data = _get(f"{api}/repos/{repo}/actions/runs/{rid}/jobs?per_page=20", headers)
+              for rid in ids_mais_antigos(api, repo, headers, atual, prazo):
+                  data = _get(
+                      f"{api}/repos/{repo}/actions/runs/{rid}/jobs?filter=latest&per_page=20",
+                      headers,
+                      prazo,
+                  )
                   jobs = data.get("jobs") if isinstance(data, dict) else None
                   if not isinstance(jobs, list):
                       raise ValueError(f"resposta inesperada da API para run {rid}")
@@ -125,7 +134,8 @@ jobs:
                   "Accept": "application/vnd.github+json",
                   "X-GitHub-Api-Version": "2022-11-28",
               }
-              i, p = contar_filas(api, repo, headers, atual)
+              prazo = time.monotonic() + PRAZO_TOTAL_S
+              i, p = contar_filas(api, repo, headers, atual, prazo)
               pc_vivo = pc_esta_vivo()
               alvo = decidir(i, p, pc_vivo)
           except urllib.error.HTTPError as exc:
