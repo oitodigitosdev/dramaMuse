@@ -146,7 +146,8 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 return "runware"
             except (OrcamentoEsgotado, RunwareOcupada):
                 raise
-            except RunwarePromptRecusado as erro:
+            except RunwarePromptRecusado as recusa:
+                falha: Exception = recusa
                 suavizado = suavizar_prompt(prompt)
                 if suavizado != prompt:
                     print("Runware recusou o prompt (sensitiveContentDetected); "
@@ -158,9 +159,9 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                     except (OrcamentoEsgotado, RunwareOcupada):
                         raise
                     except Exception as novo_erro:
-                        erro = novo_erro
-                falha_runware = redigir(str(erro))
-                print(f"Runware falhou ({type(erro).__name__}: {falha_runware[:120]}), "
+                        falha = novo_erro
+                falha_runware = redigir(str(falha))
+                print(f"Runware falhou ({type(falha).__name__}: {falha_runware[:120]}), "
                       "tentando o proximo provedor...", flush=True)
             except Exception as erro:
                 falha_runware = redigir(str(erro))
