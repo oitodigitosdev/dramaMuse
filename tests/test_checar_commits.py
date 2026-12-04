@@ -25,9 +25,9 @@ def _repo(tmp_path, *assuntos):
 
 def test_formatos_do_repo_passam(tmp_path, monkeypatch):
     _repo(tmp_path, "base", "feat(verificar): mede a abertura", "[neon] corrige achado",
-          "docs: atualiza o handoff", "Merge pull request #1 de x")
+          "docs: atualiza o handoff", "Merge pull request #1 de x", 'Revert "feat: teste"')
     monkeypatch.chdir(tmp_path)
-    assert cc.sem_formato("HEAD~3..HEAD") == []
+    assert cc.sem_formato("HEAD~5..HEAD") == []
 
 
 def test_commit_fora_do_formato_e_acusado(tmp_path, monkeypatch):
