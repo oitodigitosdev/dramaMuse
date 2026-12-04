@@ -86,7 +86,7 @@ def test_parse_busca_extrai_campos_da_fixture():
 def test_filtros_descartam_por_duracao_views_e_pasta_completa(tmp_path):
     base = tmp_path / "referencias"
     assert referencias.motivo_descarte(
-        {"id": "111", "duracao_s": 44.9, "views": 500_000}, str(base)) == "duracao"
+        {"id": "111", "duracao_s": 29.9, "views": 500_000}, str(base)) == "duracao"
     assert referencias.motivo_descarte(
         {"id": "222", "duracao_s": 240.1, "views": 500_000}, str(base)) == "duracao"
     assert referencias.motivo_descarte(
@@ -105,6 +105,10 @@ def test_filtros_descartam_por_duracao_views_e_pasta_completa(tmp_path):
         {"id": "666", "duracao_s": 145.0, "views": 100_000}, str(base)) is None
     assert referencias.motivo_descarte(
         {"id": "777", "duracao_s": 177.0, "views": 100_000}, str(base)) == "duracao"
+    assert referencias.motivo_descarte(
+        {"id": "888", "duracao_s": 35.0, "views": 100_000}, str(base)) is None
+    assert referencias.motivo_descarte(
+        {"id": "999", "duracao_s": 25.0, "views": 100_000}, str(base)) == "duracao"
 
 
 def test_custo_do_stderr_soma_todas_as_linhas_cobradas():
@@ -620,7 +624,7 @@ def test_mesmo_aweme_id_descartado_e_avaliado_uma_vez_por_execucao(tmp_path):
     assert len(captions) == 1
 
 
-@pytest.mark.parametrize("duracao_real", [30.0, 146.0])
+@pytest.mark.parametrize("duracao_real", [29.9, 146.0])
 def test_duracao_real_fora_da_faixa_descarta_antes_do_gemini(tmp_path, duracao_real):
     storyboards = 0
     base_exec = _executor_falso([], busca=_busca_uma(), duracao=duracao_real)

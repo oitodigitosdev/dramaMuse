@@ -147,9 +147,57 @@ def _gravar_roteiro(out, nome: str, titulo: str, falas: list[str],
         os.utime(caminho, (mtime, mtime))
 
 
-def _candidata_da_lenda(raiz, identificador: str, lenda: str, views: int) -> None:
+def _candidata_da_lenda(raiz, identificador: str, lenda: str, views: int,
+                        duracao_s: float | None = None) -> None:
     _criar_referencia(raiz, identificador, views=views, descricao=lenda,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro(),
+                      duracao_s=duracao_s)
+
+
+def test_escolher_referencia_prefere_viral_curto_a_popular_longo(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "longa-popular", views=9000, duracao_s=120.0,
                       frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+    _criar_referencia(raiz, "curta", views=100, duracao_s=60.0,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+
+    assert modelado.escolher_referencia(
+        str(raiz), str(tmp_path / "out"))["id"] == "curta"
+
+
+def test_escolher_referencia_sem_curta_escolhe_a_longa_mais_vista(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "longa-popular", views=9000, duracao_s=120.0,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+    _criar_referencia(raiz, "longa-fraca", views=100, duracao_s=90.0,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+
+    assert modelado.escolher_referencia(
+        str(raiz), str(tmp_path / "out"))["id"] == "longa-popular"
+
+
+def test_lenda_recente_continua_acima_da_duracao(tmp_path):
+    raiz = tmp_path / "dados"
+    _candidata_da_lenda(raiz, "curta-repetida", "El Silbón whistles on the plains",
+                        9000, duracao_s=55.0)
+    _candidata_da_lenda(raiz, "longa-nova", "La Llorona cries by the river",
+                        100, duracao_s=120.0)
+    out = tmp_path / "out"
+    _gravar_roteiro(out, "avulso-2026-11-19", "The Whistler on the Plains Road",
+                    ["El Silbón followed him home."], mtime=1000)
+
+    assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "longa-nova"
+
+
+def test_retomada_preferida_longa_continua_gravada(tmp_path):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, "gravada-longa", views=100, duracao_s=120.0,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+    _criar_referencia(raiz, "curta-popular", views=9000, duracao_s=50.0,
+                      frases=FRASES_NEUTRAS, storyboard=_storyboard_neutro())
+
+    assert modelado.escolher_referencia(
+        str(raiz), str(tmp_path / "out"), preferida="gravada-longa")["id"] == "gravada-longa"
 
 
 def test_referencia_de_lenda_recente_fica_para_tras(tmp_path):
