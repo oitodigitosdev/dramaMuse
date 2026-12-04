@@ -396,7 +396,8 @@ def test_escolher_referencia_e_entidades_recentes_usam_slug_do_tema(tmp_path):
     _gravar_roteiro(out, "the-night-whistle", "The Night Whistle",
                     ["El Silbón whistled in the dark."], referencia="silbon", mtime=1000)
 
-    assert modelado.entidades_recentes(str(out), exceto="The Night Whistle") == set()
+    assert modelado._entidades_recentes(
+        str(out), modelado._varrer_out(str(out)), exceto="The Night Whistle") == set()
     assert (modelado.escolher_referencia(str(raiz), str(out),
                                          tema="The Night Whistle")["id"]
             == "silbon")
@@ -451,7 +452,8 @@ def test_entidades_recentes_inclui_descricao_da_referencia_e_hashtags(tmp_path):
         encoding="utf-8",
     )
 
-    assert "silbon" in modelado.entidades_recentes(str(out))
+    assert "silbon" in modelado._entidades_recentes(
+        str(out), modelado._varrer_out(str(out)))
     assert modelado.escolher_referencia(str(raiz), str(out))["id"] == "llorona"
 
     out_tags = tmp_path / "out-tags"
@@ -465,7 +467,8 @@ def test_entidades_recentes_inclui_descricao_da_referencia_e_hashtags(tmp_path):
         }),
         encoding="utf-8",
     )
-    assert "charro negro" in modelado.entidades_recentes(str(out_tags))
+    assert "charro negro" in modelado._entidades_recentes(
+        str(out_tags), modelado._varrer_out(str(out_tags)))
 
 
 def test_escolher_referencia_filtra_duracao_efetiva_string_e_none(tmp_path):

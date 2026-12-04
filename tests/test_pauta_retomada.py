@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from conftest import CRED_PADRAO
 from dramamuse import (
     audiovisual,
     capa,
@@ -143,10 +144,9 @@ def _instalar_dubles_pipeline(monkeypatch, tmp_path: Path, *, tts_log=None, img_
     faixa = tmp_path / "trilha.mp3"
     faixa.write_bytes(b"trilha")
     (tmp_path / "trilha.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8"
+        "Trilha — " + CRED_PADRAO, encoding="utf-8"
     )
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: str(faixa))
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: None)
 
     def julgar(dados, **kwargs):
         if jev_log is not None:

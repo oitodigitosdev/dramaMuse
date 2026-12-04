@@ -5,6 +5,7 @@ import stat
 
 import pytest
 
+from conftest import CRED_PADRAO
 from dramamuse import pipeline
 from dramamuse.contrato import EN_FOLCLORE
 
@@ -33,7 +34,7 @@ def test_escrever_post_regrava_credito_txt_da_trilha_atual(tmp_path):
     outra = tmp_path / "outra-faixa.mp3"
     outra.write_bytes(b"mp3")
     (tmp_path / "outra-faixa.credito.txt").write_text(
-        "Other Song — " + musica.CRED_PADRAO, encoding="utf-8"
+        "Other Song — " + CRED_PADRAO, encoding="utf-8"
     )
     pipeline.escrever_post(str(tmp_path), {"titulo_post": "The road"}, 104.467,
                            trilha=str(outra), ct=EN_FOLCLORE,

@@ -179,7 +179,7 @@ def test_slot_lease_survives_directory_rename(tmp_path):
 
 def test_known_credit_schema_gets_license_uri(tmp_path):
     from dramamuse.artifacts import rights
-    from dramamuse.musica import CRED_PADRAO
+    from conftest import CRED_PADRAO
     (tmp_path / "credito.txt").write_text("Track " + CRED_PADRAO)
     credit = rights(tmp_path, {"trilha": "track.mp3"})
     assert "Kevin MacLeod" in credit

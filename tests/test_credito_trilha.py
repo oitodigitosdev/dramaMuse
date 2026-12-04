@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+from conftest import CRED_PADRAO
 from dramamuse import llm, minimax, musica, pipeline, render, subs, tts
 
 
@@ -59,7 +60,6 @@ def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", img_conta)
     monkeypatch.setattr(render, "montar", render_conta)
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
     monkeypatch.setattr(subs, "escrever_srt",
                         lambda frases, dest: (open(dest, "w", encoding="utf-8").write("1\n"), dest)[1])
     monkeypatch.setattr(subs, "escrever_ass",
@@ -84,7 +84,6 @@ def test_sem_trilha_recusa_antes_de_tts_e_imagem(monkeypatch, tmp_path):
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_pt())
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
     monkeypatch.setattr(tts, "sintetizar_cenas",
                         lambda *a, **k: pytest.fail("nao deve gastar com TTS"))
     monkeypatch.setattr(minimax, "gerar_imagem",
@@ -100,7 +99,7 @@ def test_credito_para_uso_recusa_faixa_ausente(tmp_path):
     """Sidecar valido nao basta: o arquivo da trilha precisa existir e ser legivel."""
     faixa = tmp_path / "trilha-sumida.mp3"
     (tmp_path / "trilha-sumida.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="trilha trilha-sumida.mp3: arquivo ausente"):
         musica.credito_para_uso(str(faixa))
@@ -111,7 +110,7 @@ def test_mp3_ausente_com_sidecar_valido_recusa_antes_do_tts(monkeypatch, tmp_pat
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     faixa = tmp_path / "trilha-sumida.mp3"
     (tmp_path / "trilha-sumida.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
     monkeypatch.setattr(tts, "sintetizar_cenas",
                         lambda *a, **k: pytest.fail("nao deve gastar com TTS"))
     roteiro = {
@@ -345,9 +344,9 @@ def test_validar_credito_recusa_titulo_by_sem_autor():
 def test_verificar_credito_cruza_com_manifesto_e_preserva_legado(tmp_path):
     from dramamuse import artifacts, verificar
 
-    cred_a_bruto = "Track A — " + musica.CRED_PADRAO
+    cred_a_bruto = "Track A — " + CRED_PADRAO
     cred_a_norm = artifacts.validar_credito_texto(cred_a_bruto)
-    cred_b_bruto = "Track B — " + musica.CRED_PADRAO
+    cred_b_bruto = "Track B — " + CRED_PADRAO
 
     artifacts.gravar_credito(tmp_path, cred_a_norm)
     (tmp_path / "post.md").write_text(f"# T\n\n🎵 {cred_a_norm}\n", encoding="utf-8")
@@ -375,7 +374,7 @@ def test_verificar_credito_reprova_manifesto_com_credito_malformado(tmp_path, ma
     # Valor presente e nao-None que nao e string nao vazia nao e ausencia: reprova.
     from dramamuse import artifacts, verificar
 
-    credito = artifacts.validar_credito_texto("Track A — " + musica.CRED_PADRAO)
+    credito = artifacts.validar_credito_texto("Track A — " + CRED_PADRAO)
     artifacts.gravar_credito(tmp_path, credito)
     (tmp_path / "post.md").write_text(f"# T\n\n🎵 {credito}\n", encoding="utf-8")
 
@@ -390,7 +389,7 @@ def test_verificar_credito_none_com_trilha_vale_a_evidencia_do_arquivo(tmp_path)
     # o post e reler) e ausencia do campo: credito.txt e post.md validos passam.
     from dramamuse import artifacts, verificar
 
-    credito = artifacts.validar_credito_texto("Track A — " + musica.CRED_PADRAO)
+    credito = artifacts.validar_credito_texto("Track A — " + CRED_PADRAO)
     artifacts.gravar_credito(tmp_path, credito)
     (tmp_path / "post.md").write_text(f"# T\n\n🎵 {credito}\n", encoding="utf-8")
 
@@ -480,10 +479,10 @@ def test_retomada_preserva_trilha_gravada_mesmo_se_biblioteca_mudar(monkeypatch,
     out = tmp_path / "out"
     faixa_a = tmp_path / "faixa-a.mp3"
     faixa_a.write_bytes(b"audio-a")
-    (tmp_path / "faixa-a.credito.txt").write_text("Track A — " + musica.CRED_PADRAO, encoding="utf-8")
+    (tmp_path / "faixa-a.credito.txt").write_text("Track A — " + CRED_PADRAO, encoding="utf-8")
     faixa_b = tmp_path / "faixa-b.mp3"
     faixa_b.write_bytes(b"audio-b")
-    (tmp_path / "faixa-b.credito.txt").write_text("Track B — " + musica.CRED_PADRAO, encoding="utf-8")
+    (tmp_path / "faixa-b.credito.txt").write_text("Track B — " + CRED_PADRAO, encoding="utf-8")
 
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa_a))
     monkeypatch.setattr(render, "montar", lambda *a, **k: (_ for _ in ()).throw(rec.Permanente("falha simulada")))
@@ -517,7 +516,7 @@ def test_retomada_recusa_trilha_sumida_ou_alterada_como_permanente(monkeypatch, 
     out = tmp_path / "out"
     faixa = tmp_path / "faixa-a.mp3"
     faixa.write_bytes(b"audio-original")
-    (tmp_path / "faixa-a.credito.txt").write_text("Track A — " + musica.CRED_PADRAO, encoding="utf-8")
+    (tmp_path / "faixa-a.credito.txt").write_text("Track A — " + CRED_PADRAO, encoding="utf-8")
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: str(faixa))
     monkeypatch.setattr(render, "montar", lambda *a, **k: (_ for _ in ()).throw(rec.Permanente("falha 1")))
     with pytest.raises(rec.Permanente, match="falha 1"):
@@ -539,7 +538,7 @@ def _faixa_com_credito(pasta, nome, audio):
     faixa = pasta / nome
     faixa.write_bytes(audio)
     (pasta / (faixa.stem + ".credito.txt")).write_text(
-        f"{faixa.stem} — " + musica.CRED_PADRAO, encoding="utf-8")
+        f"{faixa.stem} — " + CRED_PADRAO, encoding="utf-8")
     return faixa
 
 

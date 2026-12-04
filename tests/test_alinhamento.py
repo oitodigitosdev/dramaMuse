@@ -295,18 +295,16 @@ def test_duracao_minima_integrado_ass_casos_criticos(tmp_path, monkeypatch):
         assert Path(ass_path).is_file()
 
 
-def test_marcas_cena_gemini_rede_de_seguranca_cai_no_estimado(tmp_path, monkeypatch, capsys):
+def test_marcas_invalidas_caem_no_estimado(tmp_path, capsys):
     audio = _audio_sintetico(tmp_path / "fala-01.wav", [("tom", 1.2)])
-    monkeypatch.setattr(
-        alinhamento,
-        "alinhar_palavras",
-        lambda _fala, _audio: [
-            {"word": "something", "start_ms": 0, "end_ms": 600},
-            {"word": "extraordinary", "start_ms": 600, "end_ms": 1190},
-            {"word": "disappeared", "start_ms": 1191, "end_ms": 1195},  # bloco dividido < 20ms
-        ],
-    )
-    marcas, origem = tts._marcas_cena_gemini("something extraordinary disappeared", str(audio))
+    invalidas = [
+        {"word": "something", "start_ms": 0, "end_ms": 600},
+        {"word": "extraordinary", "start_ms": 600, "end_ms": 1190},
+        {"word": "disappeared", "start_ms": 1191, "end_ms": 1195},  # bloco dividido < 20ms
+    ]
+    marcas, origem = tts._resolver_marcas_cena(
+        "something extraordinary disappeared", str(audio),
+        tts.duracao_audio(str(audio)), invalidas)
     assert origem == "estimated_acoustic_distribution"
     assert [m["word"] for m in marcas] == ["something", "extraordinary", "disappeared"]
     assert "Aviso:" in capsys.readouterr().out
@@ -800,6 +798,7 @@ def test_script_relegendar_gera_srt_ass_alinhamento_e_erro_cli(tmp_path, monkeyp
 
 def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch):
     from PIL import Image
+    from conftest import CRED_PADRAO
     from dramamuse import capa, llm, minimax, musica, pipeline, render
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
@@ -810,11 +809,9 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
     faixa = tmp_path / "trilha.mp3"
     faixa.write_bytes(b"trilha")
     (tmp_path / "trilha.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8"
+        "Trilha — " + CRED_PADRAO, encoding="utf-8"
     )
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: str(faixa))
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: None)
-    monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
 
     roteiro_bruto = {

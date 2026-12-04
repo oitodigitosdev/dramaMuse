@@ -1153,6 +1153,7 @@ def _roteiro_pt():
 @pytest.fixture
 def etapa_paga_falsa(monkeypatch, tmp_path):
     """Substitui TTS/imagem/render/capa por produtores que gravam artefatos."""
+    from conftest import CRED_PADRAO
     from dramamuse import capa, llm, minimax, musica, render, subs, tts, temas
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
@@ -1195,7 +1196,7 @@ def etapa_paga_falsa(monkeypatch, tmp_path):
     faixa = tmp_path / "trilha.mp3"
     faixa.write_bytes(b"x")
     (tmp_path / "trilha.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
 
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_pt())
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_ok)
@@ -1205,8 +1206,6 @@ def etapa_paga_falsa(monkeypatch, tmp_path):
     monkeypatch.setattr(subs, "escrever_srt", srt)
     monkeypatch.setattr(subs, "escrever_ass", ass)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: str(faixa))
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: None)
-    monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
     notas = {"valor": 9.0}
     monkeypatch.setattr(
         temas, "julgar_roteiro",

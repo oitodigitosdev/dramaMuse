@@ -1,5 +1,3 @@
-import os
-
 from dramamuse import musica
 
 
@@ -59,12 +57,6 @@ def test_escolher_cai_para_neutra_sem_casamento_de_humor(tmp_path):
     assert alvo.endswith("neutra.mp3")
 
 
-def test_classificar_humor_sem_chave_e_neutro(monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    assert musica.classificar_humor("qualquer narracao de terror") == "noturno_neutro"
-    assert musica.classificar_humor("   ") == "noturno_neutro"
-
-
 def test_filtro_audio_tem_ducking_fades_e_loop():
     from dramamuse.render import filtro_audio
 
@@ -77,81 +69,6 @@ def test_filtro_audio_tem_ducking_fades_e_loop():
     assert "afade=t=out:st=31.600:d=1.5" in grafico
     assert "aloop=loop=-1" in grafico
     assert "amix=inputs=2:duration=first:normalize=0" in grafico
-
-
-def test_mapear_palavras_por_feel():
-    assert musica._mapear_palavras("Ghostly haunting, horror atmosphere") == "relato_sobrenatural"
-    assert musica._mapear_palavras("mysterious dream, strange intrigue") == "caso_estranho"
-    assert musica._mapear_palavras("tense, unnerving, ominous suspense") == "terror_psicologico"
-    assert musica._mapear_palavras("bright party music") == "noturno_neutro"
-
-
-def test_garantir_baixa_o_que_falta_sem_repetir(tmp_path, monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    pecas = [
-        {"title": "Unseen Dark Hall", "filename": "Unseen Dark Hall.mp3",
-         "feel": "Dark, Ominous", "description": "tense and unnerving suspense"},
-        {"title": "Ghost Waltz", "filename": "Ghost Waltz.mp3",
-         "feel": "Eerie, Ghostly", "description": "haunting horror atmosphere"},
-        {"title": "Sunny Beach", "filename": "Sunny Beach.mp3",
-         "feel": "Bright, Happy", "description": "fun in the sun"},
-    ]
-    monkeypatch.setattr(musica, "_catalogo", lambda pasta: pecas)
-    baixadas = []
-
-    def _fake_baixar(peca, pasta):
-        baixadas.append(peca["title"])
-        alvo = os.path.join(str(pasta), musica._arquivo_de(peca))
-        open(alvo, "wb").close()
-        return alvo
-
-    monkeypatch.setattr(musica, "_baixar_faixa", _fake_baixar)
-    n = musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=2)
-    assert n == 2
-    assert "Sunny Beach" not in baixadas  # faixa clara nao entra no canal de terror
-    assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=2) == 0
-
-
-def test_garantir_nao_rebaixa_o_que_ja_esta_na_biblioteca(tmp_path, monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    pecas = [{"title": "Ghost Waltz", "filename": "Ghost Waltz.mp3",
-              "feel": "Eerie, Ghostly", "description": "haunting horror atmosphere"}]
-    monkeypatch.setattr(musica, "_catalogo", lambda pasta: pecas)
-    _faixa(tmp_path, "ghost-waltz.mp3", "relato_sobrenatural")
-    chamadas = []
-    monkeypatch.setattr(musica, "_baixar_faixa",
-                        lambda peca, pasta: chamadas.append(peca["title"]) or str(pasta))
-    assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=2) == 0
-    assert chamadas == []  # ja existente: zero downloads
-
-
-def test_garantir_noturno_neutro_baixa_faixas_do_proprio_humor(tmp_path, monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    pecas = [
-        {"title": "Somber Night Drift", "filename": "Somber Night Drift.mp3",
-         "feel": "Somber, Ambient, Calm", "description": "slow night drone"},
-        {"title": "Quiet Night Air", "filename": "Quiet Night Air.mp3",
-         "feel": "Melancholic, Slow", "description": "ambient night atmosphere"},
-        {"title": "Sunny Beach", "filename": "Sunny Beach.mp3",
-         "feel": "Bright, Happy", "description": "fun in the sun"},
-    ]
-    monkeypatch.setattr(musica, "_catalogo", lambda pasta: pecas)
-    baixadas = []
-
-    def _fake_baixar(peca, pasta):
-        baixadas.append(peca["title"])
-        alvo = os.path.join(str(pasta), musica._arquivo_de(peca))
-        open(alvo, "wb").close()
-        (tmp_path / f"{os.path.splitext(os.path.basename(alvo))[0]}.humor.txt").write_text(
-            "noturno_neutro\n", encoding="utf-8"
-        )
-        return alvo
-
-    monkeypatch.setattr(musica, "_baixar_faixa", _fake_baixar)
-    n = musica.garantir(str(tmp_path), "noturno_neutro", minimo=2)
-    assert n == 2
-    assert set(baixadas) == {"Somber Night Drift", "Quiet Night Air"}
-    assert "Sunny Beach" not in baixadas
 
 
 def test_filtro_audio_tira_descanso_mudo_da_trilha(tmp_path):
@@ -185,31 +102,3 @@ def test_filtro_audio_tira_descanso_mudo_da_trilha(tmp_path):
     inicios = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
     miolo = [t for t in inicios if 0.5 <= t <= 4.0]
     assert miolo == []
-
-
-def test_classificar_humor_dry_run_nao_chama_jev(monkeypatch):
-    from dramamuse import musica, temas
-    chamadas = []
-    monkeypatch.setenv("TYPESAFE_API_KEY", "fake")
-    monkeypatch.setattr(temas, "consultar_jev", lambda *a, **k: chamadas.append(a) or {})
-    assert musica.classificar_humor("haunted hallway narration", dry_run=True) == "noturno_neutro"
-    assert chamadas == []
-    assert "haunting" in musica.CRITERIOS_HUMOR["relato_sobrenatural"]
-    assert "assombracao" not in musica.CRITERIOS_HUMOR["relato_sobrenatural"]
-
-
-def test_offline_humor_do_roteiro_dispensa_jev(monkeypatch):
-    def recusar(*args, **kwargs):
-        raise AssertionError("nao deve consultar Jev")
-
-    monkeypatch.setattr(musica, "_rotulo_jev", recusar)
-    for rotulo in musica.HUMORES:
-        assert musica.classificar_humor("texto", humor_roteiro=f" {rotulo.upper()} ") == rotulo
-    assert musica.classificar_humor("texto", humor_roteiro="ominous suspense") == "terror_psicologico"
-
-
-def test_offline_humor_desconhecido_usa_jev(monkeypatch):
-    chamadas = []
-    monkeypatch.setattr(musica, "_rotulo_jev", lambda *a, **k: chamadas.append(a) or "caso_estranho")
-    assert musica.classificar_humor("texto", humor_roteiro="indefinido") == "caso_estranho"
-    assert len(chamadas) == 1

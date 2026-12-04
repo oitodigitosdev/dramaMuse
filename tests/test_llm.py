@@ -736,7 +736,7 @@ def test_provedores_todos_frios_continuam_disponiveis(monkeypatch):
     llm._PROVEDORES_FRIOS["unico:a"] = 200.0
     monkeypatch.setattr(llm, "_chamar_com_retry", lambda *a, **k: "ok")
     assert llm.completar([]) == "ok"
-    llm.limpar_provedores_frios()
+    llm._PROVEDORES_FRIOS.clear()
     assert llm._PROVEDORES_FRIOS == {}
 
 

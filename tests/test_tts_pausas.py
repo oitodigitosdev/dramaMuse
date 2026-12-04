@@ -108,13 +108,16 @@ def test_remapear_ms_antes_dentro_e_depois_do_trecho_removido():
 
 
 def test_gemini_comprime_antes_de_distribuir_as_palavras(tmp_path, monkeypatch):
-    def sintetizar(fala, destino, estilo=None):
+    def sintetizar(fala, destino, estilo=None, voz=None):
         _tom(destino, PARTES)
 
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
     monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
-    destino = str(tmp_path / "fala-01.wav")
 
-    marcas = tts._gemini_cena(tts.Cena(id=1, fala=FALA), destino)
+    _audio, _frases, sentencas, _durs, _cortadas = tts._sintetizar_gemini(
+        [FALA], str(tmp_path), None)
+    destino = str(tmp_path / "fala-01.wav")
+    marcas = [p for s in sentencas for p in s["palavras"]]
 
     dur_ms = round(tts.duracao_audio(destino) * 1000)
     assert dur_ms == pytest.approx(1900, abs=50)  # a pausa de 1,0 s virou 0,25 s
@@ -122,8 +125,6 @@ def test_gemini_comprime_antes_de_distribuir_as_palavras(tmp_path, monkeypatch):
     assert all(0 <= m["start_ms"] < m["end_ms"] <= dur_ms for m in marcas)
     longas = [(ini, fim) for ini, fim in tts._silencios(destino) if fim - ini > 0.3]
     assert longas == []
-    assert not any(ini <= m["start_ms"] / 1000 <= fim
-                   for m in marcas for ini, fim in longas)
 
 
 def test_sintetizar_cenas_reporta_as_pausas_cortadas(tmp_path, monkeypatch):

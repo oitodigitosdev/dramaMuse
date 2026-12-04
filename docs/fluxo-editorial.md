@@ -15,8 +15,7 @@ objeto. Não existe uma segunda cópia editável.
 3. Problemas locais e Jev compartilham no máximo duas correções.
    A terceira falha para sem TTS e sem imagem. Palavras e duração são referências,
    sem recusa ou reescrita apenas para caber em uma faixa.
-4. O crédito da trilha é conferido antes do TTS. `musica.garantir` não roda
-   no episódio.
+4. O crédito da trilha é conferido antes do TTS.
 5. O TTS recebe um pedido de leitura ágil por cena. O alvo de 63 s é distribuído
    pela quantidade de palavras de cada cena.
    O áudio pronto não é acelerado.
