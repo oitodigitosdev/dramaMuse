@@ -79,6 +79,7 @@ def test_agentes_documentam_staging_e_main():
     # 07/11: varias branches feat/fix/arquivo-vps e worktrees; Marcos pediu so staging+main.
     agents = open(os.path.join(RAIZ, "AGENTS.md"), encoding="utf-8").read()
     handoff = open(os.path.join(RAIZ, "docs", "HANDOFF.md"), encoding="utf-8").read()
+    assert "Branches permanentes" in agents
     assert "`staging`" in agents and "`main`" in agents
     assert "origin/staging" in handoff
     assert "lane-e21-candidate" in agents
