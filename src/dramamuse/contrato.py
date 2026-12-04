@@ -300,9 +300,6 @@ def para_roteiro(roteiro: dict | None) -> Contrato:
     return EN_MODELADO if eh_modelado(roteiro) else perfil_ativo()
 
 
-def contrato_do_roteiro(contrato: Contrato, roteiro: dict) -> Contrato:
-    """O avulso usa as mesmas regras do perfil. O modo so muda o design da imagem."""
-    return contrato
 CONTRATO = PT_40S
 
 

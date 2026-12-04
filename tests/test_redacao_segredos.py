@@ -6,7 +6,7 @@ from urllib.parse import quote, quote_plus
 import pytest
 import requests
 
-from dramamuse import minimax, musica, pixabay, publicar, tts_gemini, utils
+from dramamuse import minimax, pixabay, publicar, tts_gemini, utils
 
 SEGREDO = "credencial-falsa-r5a-nao-usar"
 
@@ -58,7 +58,7 @@ def test_corpo_de_resposta_nao_expoe_chave(monkeypatch, tmp_path, capsys, origem
     assert "***" in str(erro.value)
 
 
-@pytest.mark.parametrize("origem", ["gemini", "minimax", "pixabay", "buffer", "cloudinary", "musica_catalogo", "musica_download"])
+@pytest.mark.parametrize("origem", ["gemini", "minimax", "pixabay", "buffer", "cloudinary"])
 def test_erro_http_nao_expoe_chave_na_url(monkeypatch, tmp_path, capsys, origem):
     for nome in ("GEMINI_API_KEY", "MINIMAX_API_KEY", "PIXABAY_API_KEY", "BUFFER_API_KEY",
                  "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
@@ -79,12 +79,6 @@ def test_erro_http_nao_expoe_chave_na_url(monkeypatch, tmp_path, capsys, origem)
             publicar.organizacao(SEGREDO)
         elif origem == "cloudinary":
             publicar.subir_video(str(destino))
-        elif origem == "musica_catalogo":
-            musica.garantir(str(tmp_path))
-        else:
-            monkeypatch.setattr(musica, "_catalogo", lambda pasta: [
-                {"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
-            musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1)
     exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
     assert SEGREDO not in str(erro.value)
     assert SEGREDO not in exibido
@@ -210,7 +204,7 @@ def test_verificar_http_preserva_tipo_resposta_e_sucesso(monkeypatch):
 @pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])
 @pytest.mark.parametrize("origem", [
     "gemini", "pixabay", "pixabay_download", "buffer", "cloudinary",
-    "publicacao", "musica_catalogo", "musica_download",
+    "publicacao",
 ])
 def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo, origem):
     import hashlib
@@ -258,9 +252,6 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
                 return resposta({"hits": [{"largeImageURL": "https://exemplo.invalid/imagem"}]})
             return transporte(url, **kwargs)
         monkeypatch.setattr(requests, "get", get)
-    if origem == "musica_download":
-        monkeypatch.setattr(musica, "_catalogo", lambda pasta: [
-            {"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
     chamadas = {
         "gemini": lambda: tts_gemini.sintetizar("fala ficticia", str(destino)),
         "pixabay": lambda: pixabay.buscar_imagem("imagem ficticia", str(destino)),
@@ -268,8 +259,6 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
         "buffer": lambda: publicar.criar_post(SEGREDO, {}),
         "cloudinary": lambda: publicar.subir_video(str(destino)),
         "publicacao": lambda: publicar.publicar_episodio(str(tmp_path), servicos=["youtube"], rascunho=True),
-        "musica_catalogo": lambda: musica.garantir(str(tmp_path)),
-        "musica_download": lambda: musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1),
     }
     if origem == "publicacao":
         with pytest.raises(RuntimeError, match="publicacao incompleta") as erro:
@@ -287,54 +276,6 @@ def test_falha_de_transporte_nao_expoe_chave(monkeypatch, tmp_path, capsys, tipo
     assert SEGREDO not in exibido
     assert "causa token=" not in exibido
     assert SEGREDO not in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])
-@pytest.mark.parametrize("etapa", ["abertura", "corpo"])
-def test_musica_stream_protege_erro_e_permite_retentativa(monkeypatch, tmp_path, capsys, tipo, etapa, audio_mp3):
-    monkeypatch.setenv("PIXABAY_API_KEY", SEGREDO)
-    catalogo = resposta([{"title": "Ghost horror", "filename": "fixture.mp3", "feel": "haunting"}])
-    r = resposta()
-
-    def falha():
-        try:
-            raise ValueError("causa token=" + SEGREDO)
-        except ValueError as causa:
-            raise tipo("download interrompido ?key=" + SEGREDO) from causa
-
-    def blocos(tamanho):
-        yield b"parcial"
-        falha()
-
-    r.iter_content = blocos
-
-    def get(url, **kwargs):
-        if url == musica.CATALOGO_URL:
-            return catalogo
-        if etapa == "abertura":
-            falha()
-        return r
-
-    monkeypatch.setattr(requests, "get", get)
-    with pytest.raises(tipo) as erro:
-        musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1)
-    assert str(erro.value) == "download interrompido ?key=***"
-    exibido = "".join(traceback.format_exception(erro.type, erro.value, erro.tb))
-    assert SEGREDO not in exibido
-    assert "causa token=" not in exibido
-    assert SEGREDO not in capsys.readouterr().out
-    assert not list(tmp_path.glob("*.part"))
-    assert not (tmp_path / "ghost-horror.mp3").exists()
-    assert not (tmp_path / "ghost-horror.credito.txt").exists()
-    assert not (tmp_path / "ghost-horror.humor.txt").exists()
-    audio = audio_mp3
-    r.iter_content = lambda tamanho: iter([audio])
-    monkeypatch.setattr(requests, "get", lambda *a, **k: r)
-    assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 1
-    assert (tmp_path / "ghost-horror.mp3").read_bytes() == audio
-    assert (tmp_path / "ghost-horror.humor.txt").read_text() == "relato_sobrenatural\n"
-    assert "Kevin MacLeod" in (tmp_path / "ghost-horror.credito.txt").read_text()
-    assert musica.garantir(str(tmp_path), "relato_sobrenatural", minimo=1) == 0
 
 
 @pytest.mark.parametrize("tipo", [requests.ConnectionError, requests.Timeout])

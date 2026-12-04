@@ -164,11 +164,6 @@ def texto_do_post(meta: dict) -> str:
     return "\n\n".join(p for p in partes if p)
 
 
-def _linhas_credito(texto: str | None) -> str:
-    """Linhas nao vazias do credito, na ordem e sem espacos nas pontas."""
-    return "\n".join(linha.strip() for linha in (texto or "").splitlines() if linha.strip())
-
-
 def credito_do_episodio(pasta: str) -> str | None:
     from .artifacts import rights
     with open(os.path.join(pasta, "manifesto.json"), encoding="utf-8") as f:
@@ -289,11 +284,6 @@ def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | No
     if fora:
         raise RuntimeError(f"servicos fora do perfil {contrato.nome}: {', '.join(fora)}")
     return servicos
-
-
-def _ler_publicacao(pasta: str) -> dict:
-    from .journal_publicacao import Journal
-    return Journal(pasta).data or {}
 
 
 def exigir_sem_publicacao_pendente(pasta: str) -> None:

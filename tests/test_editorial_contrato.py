@@ -27,7 +27,6 @@ def offline(monkeypatch, trilha_com_credito):
     # A escolha da trilha e leitura local (sem rede) e roda antes do TTS; a
     # faixa com credito deixa o caso chegar a fronteira que ele testa.
     monkeypatch.setattr(musica, "escolher", lambda *args, **kwargs: trilha_com_credito)
-    monkeypatch.setattr(musica, "garantir", proibido)
     monkeypatch.setattr(render, "montar", proibido)
     monkeypatch.setattr(render, "montar_tomadas", proibido)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")

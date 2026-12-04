@@ -59,7 +59,6 @@ def test_credito_invalido_recusa_antes_dos_efeitos(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "sintetizar_cenas", tts_conta)
     monkeypatch.setattr(minimax, "gerar_imagem", img_conta)
     monkeypatch.setattr(render, "montar", render_conta)
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
     monkeypatch.setattr(subs, "escrever_srt",
                         lambda frases, dest: (open(dest, "w", encoding="utf-8").write("1\n"), dest)[1])
     monkeypatch.setattr(subs, "escrever_ass",
@@ -84,7 +83,6 @@ def test_sem_trilha_recusa_antes_de_tts_e_imagem(monkeypatch, tmp_path):
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     monkeypatch.setattr(llm, "_chamar_llm", lambda *a, **k: _roteiro_pt())
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: None)
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
     monkeypatch.setattr(tts, "sintetizar_cenas",
                         lambda *a, **k: pytest.fail("nao deve gastar com TTS"))
     monkeypatch.setattr(minimax, "gerar_imagem",

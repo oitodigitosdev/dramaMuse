@@ -93,11 +93,6 @@ _PROVEDORES_FRIOS: dict[str, float] = {}
 TTL_PROVEDOR_FRIO_S = 900.0
 
 
-def limpar_provedores_frios() -> None:
-    """Limpa a memoria de provedores sem credito desta execucao."""
-    _PROVEDORES_FRIOS.clear()
-
-
 class TransitorioEsgotado(RuntimeError):
     """As tentativas HTTP transitorias acabaram: o roteiro nao foi escrito."""
 

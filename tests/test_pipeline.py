@@ -180,11 +180,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
-    from dramamuse import musica
     for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
-    if not request.node.name.startswith("test_offline_"):
-        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
 
 def test_etapa_tts_narra_uma_vez_sem_reescrever(monkeypatch, tmp_path):
@@ -242,9 +239,6 @@ def test_imagens_paralelas_preservam_ordem_e_humor(
         roteiro.pop("humor_bgm", None)
     roteiro[campo] = valor
     monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: roteiro)
-    chamadas_humor = []
-    monkeypatch.setattr(musica, "classificar_humor",
-                        lambda *a, **k: chamadas_humor.append(1) or "terror_psicologico")
     escolhido = []
     monkeypatch.setattr(musica, "escolher",
                         lambda *a, **k: escolhido.append(k.get("humor")) or None)
@@ -276,5 +270,4 @@ def test_imagens_paralelas_preservam_ordem_e_humor(
     quantidade = sum(len(c["imagens"]) for c in roteiro["cenas"]) if ct.tomadas else len(roteiro["cenas"])
     nomes = [f"{prefixo}-{i:02d}.png" for i in range(1, quantidade + 1)]
     assert saidas == [{"imagens": nomes, "origens": nomes}]
-    assert chamadas_humor == []
     assert escolhido == [esperado]

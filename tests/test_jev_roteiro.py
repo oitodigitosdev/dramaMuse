@@ -639,11 +639,11 @@ def _flag_offline(monkeypatch, flag):
 
 
 @pytest.mark.parametrize('flag', _FLAGS_TRUE + _FLAGS_INVALID)
-@pytest.mark.parametrize('entrada', ['judge', 'humor', 'tema_pt', 'tema_en',
+@pytest.mark.parametrize('entrada', ['judge', 'tema_pt', 'tema_en',
                                     'cache_pt', 'cache_en', 'lote_pt', 'lote_en'])
 def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede,
                                         flag, entrada):
-    from dramamuse import llm, minimax, musica, render, temas, tts
+    from dramamuse import llm, minimax, render, temas, tts
     _flag_offline(monkeypatch, flag)
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore' if entrada.endswith('_en') else 'pt_40s')
     monkeypatch.setenv('DRAMAMUSE_TEMPORADA', str(tmp_path / 'temporada-inexistente'))
@@ -667,8 +667,6 @@ def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede
              for p in tmp_path.rglob('*') if p.is_file()}
     if entrada == 'judge':
         executar = lambda: temas.julgar_roteiro({'cenas': [{'fala': 'x'}]})
-    elif entrada == 'humor':
-        executar = lambda: musica.classificar_humor('x')
     elif entrada.startswith('lote'):
         executar = lambda: pipeline.rodar_lote(str(fila), str(out))
     else:
@@ -684,7 +682,7 @@ def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede
 
 
 @pytest.mark.parametrize('flag', _FLAGS_INVALID)
-@pytest.mark.parametrize('entrada', ['judge', 'humor', 'tema', 'lote'])
+@pytest.mark.parametrize('entrada', ['judge', 'tema', 'lote'])
 def test_offline_invalido_recusa_mesmo_dry_run(monkeypatch, tmp_path, offline_sem_rede,
                                              flag, entrada):
     from dramamuse import musica, temas
@@ -694,8 +692,6 @@ def test_offline_invalido_recusa_mesmo_dry_run(monkeypatch, tmp_path, offline_se
     with pytest.raises(RuntimeError) as exc:
         if entrada == 'judge':
             temas.julgar_roteiro('x', dry_run=True)
-        elif entrada == 'humor':
-            musica.classificar_humor('x', dry_run=True)
         elif entrada == 'tema':
             pipeline.rodar_tema('tema', str(tmp_path / 'out'), dry_run=True)
         else:
@@ -731,13 +727,12 @@ def test_offline_falsy_preserva_judge_real(monkeypatch, offline_sem_rede, flag):
 
 @pytest.mark.parametrize('flag', _FLAGS_FALSE + _FLAGS_TRUE)
 def test_offline_simulacao_so_com_bool_explicito(monkeypatch, offline_sem_rede, flag):
-    from dramamuse import musica, temas
+    from dramamuse import temas
     _flag_offline(monkeypatch, flag)
     consultas = []
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fake')
     monkeypatch.setattr(temas, 'consultar_jev', lambda *a, **k: consultas.append(a))
     assert temas.julgar_roteiro('x', dry_run=True) == (9.0, 'dry-run: Jev skipped')
-    assert musica.classificar_humor('x', dry_run=True) == 'noturno_neutro'
     assert temas.jev_offline(True) is True
     assert consultas == []
 
@@ -854,7 +849,7 @@ def _upstreams_recibo(monkeypatch):
 
     for modulo, nome in [(llm, '_chamar_llm'), (temas, 'consultar_jev'),
                          (minimax, 'gerar_imagem'), (render, 'montar'),
-                         (render, 'montar_tomadas'), (musica, 'garantir'),
+                         (render, 'montar_tomadas'),
                          (publicar, 'subir_video'), (publicar, 'criar_post'),
                          (publicar, 'publicar_episodio')]:
         monkeypatch.setattr(modulo, nome, proibido)
@@ -1072,7 +1067,7 @@ def test_retomada_com_recibo_v1_rejulga_antes_do_tts_sem_refazer_midia(
         raise AssertionError('upstream proibido na retomada')
     for modulo, nome in [(llm, '_chamar_llm'), (minimax, 'gerar_imagem'),
                          (render, 'montar'), (render, 'montar_tomadas'),
-                         (musica, 'garantir'), (publicar, 'subir_video'),
+                         (publicar, 'subir_video'),
                          (publicar, 'criar_post'), (publicar, 'publicar_episodio')]:
         monkeypatch.setattr(modulo, nome, proibido)
     monkeypatch.setattr(temas, 'consultar_jev', jev_novo)
@@ -1169,8 +1164,6 @@ def _preparar_checkpoint_v1(monkeypatch, tmp_path):
     (tmp_path / 'trilha-ok.credito.txt').write_text(
         'Trilha — ' + musica.CRED_PADRAO, encoding='utf-8')
     monkeypatch.setattr(musica, 'escolher', lambda *a, **k: str(faixa))
-    monkeypatch.setattr(musica, 'garantir', lambda *a, **k: None)
-    monkeypatch.setattr(musica, 'classificar_humor', lambda *a, **k: 'noturno_neutro')
     monkeypatch.setattr('dramamuse.subs.escrever_srt',
                         lambda frases, dest: (open(dest, 'w').write('1\n'), dest)[1])
     monkeypatch.setattr('dramamuse.subs.escrever_ass',

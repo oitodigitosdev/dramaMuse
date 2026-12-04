@@ -342,7 +342,6 @@ def test_en_duracao_de_85s_preserva_roteiro_e_uma_sintese(
     monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
         {"data": [{"imageURL": "https://fixture.invalid/img", "cost": 0.0007}]}))
     monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(conteudo=imagem.getvalue()))
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha_com_credito)
     monkeypatch.setattr(render, "montar_tomadas",
                         lambda pasta, tomadas, audio, ass, saida, bgm=None, cena_virada=None,
@@ -421,11 +420,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request):
-    from dramamuse import musica
     for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(nome, "fixture-offline")
-    if not request.node.name.startswith("test_offline_"):
-        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
 
 
@@ -476,7 +472,6 @@ def _gastos_abertura(monkeypatch, respostas, duracao=63.0, trilha=None):
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", julgar)
     monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
     monkeypatch.setattr(minimax, "gerar_imagem", imagem)
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: 0)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: trilha)
     planejar = render.planejar_tomadas
 

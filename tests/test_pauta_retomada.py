@@ -146,7 +146,6 @@ def _instalar_dubles_pipeline(monkeypatch, tmp_path: Path, *, tts_log=None, img_
         "Trilha — " + musica.CRED_PADRAO, encoding="utf-8"
     )
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: str(faixa))
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: None)
 
     def julgar(dados, **kwargs):
         if jev_log is not None:

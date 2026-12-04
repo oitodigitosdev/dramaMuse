@@ -1205,8 +1205,6 @@ def etapa_paga_falsa(monkeypatch, tmp_path):
     monkeypatch.setattr(subs, "escrever_srt", srt)
     monkeypatch.setattr(subs, "escrever_ass", ass)
     monkeypatch.setattr(musica, "escolher", lambda *a, **k: str(faixa))
-    monkeypatch.setattr(musica, "garantir", lambda *a, **k: None)
-    monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
     notas = {"valor": 9.0}
     monkeypatch.setattr(
         temas, "julgar_roteiro",

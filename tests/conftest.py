@@ -166,7 +166,7 @@ def _token_codex_fixture() -> str:
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
 
-    from dramamuse import llm, musica
+    from dramamuse import llm
     # Os testes optam pelos provedores explicitamente, sem herdar as chaves reais.
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
@@ -179,8 +179,6 @@ def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
         encoding="utf-8")
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.setattr(llm, "CODEX_AUTH_PATH", auth)
-    if not request.node.name.startswith("test_offline_"):
-        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
 
 @pytest.fixture(autouse=True)
@@ -202,9 +200,9 @@ def sem_espera_real_entre_retentativas(monkeypatch):
 def sem_provedores_frios_entre_testes():
     from dramamuse import llm
 
-    llm.limpar_provedores_frios()
+    llm._PROVEDORES_FRIOS.clear()
     yield
-    llm.limpar_provedores_frios()
+    llm._PROVEDORES_FRIOS.clear()
 
 
 @pytest.fixture
