@@ -52,11 +52,11 @@ class RunwarePromptRecusado(requests.HTTPError):
 
 # A recusa por menor + nudez e deterministica; o retry tira a marca e a clausula.
 _CLAUSULAS_RECUSADAS = frozenset({"fully clothed", "no nudity"})
-_IDADE_NO_PROMPT = re.compile(r"\b\d{1,3}(?:[- ]year[- ]old| year old)\b[ \t]*", re.I)
+_IDADE_NO_PROMPT = re.compile(r"\b\d{1,3}[- ]year[- ]old\b[ \t]*", re.I)
 _MENOR_NO_PROMPT = re.compile(
     r"\b(?:teenage\s+boys|teenage\s+girls|teenage\s+boy|teenage\s+girl"
     r"|teen\s+boys|teen\s+girls|teen\s+boy|teen\s+girl"
-    r"|teenagers|teenager|teens|teen|children|child|kids|kid|boys|boy|girls|girl)\b",
+    r"|teenagers|teenager|teenage|teens|teen|children|child|kids|kid|boys|boy|girls|girl)\b",
     re.I)
 _SUAVIZAR_TROCA = {
     "teenage boys": "young men", "teen boys": "young men",
@@ -64,7 +64,7 @@ _SUAVIZAR_TROCA = {
     "teenage girls": "young women", "teen girls": "young women",
     "teenage girl": "young woman", "teen girl": "young woman",
     "teenagers": "young people", "teens": "young people",
-    "teenager": "young person", "teen": "young person",
+    "teenager": "young person", "teenage": "young", "teen": "young person",
     "children": "young people", "child": "young person",
     "kids": "young people", "kid": "young person",
     "boys": "young men", "boy": "young man",
@@ -296,6 +296,9 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                     ocupada, concorrencia = _reserva_ocupada(resposta)
                     if not ocupada and resposta.ok:
                         _indice_runware = indice
+                        break
+                    if not ocupada and _prompt_recusado(resposta):
+                        # Recusa do prompt e deterministica: trocar de conta ou esperar nao ajuda.
                         break
                     if not ocupada and passo + 1 >= total:
                         if total > 1:
