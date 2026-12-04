@@ -8,7 +8,13 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 [ "$#" -eq 0 ] || fail 'usage: deploy.sh (configuration via DRAMAMUSE_* environment)'
 # Janela do job das 18h00 (17h50-18h40 BRT): antes só existia em prosa e o flock só cobre o job rodando.
 # DRAMAMUSE_JANELA_OK=1 apenas com ok explícito do Marcos; DRAMAMUSE_AGORA_HM serve aos testes.
-agora=${DRAMAMUSE_AGORA_HM:-$(TZ=America/Sao_Paulo date +%H%M)}
+tz=America/Sao_Paulo
+[ -r /usr/share/zoneinfo/America/Sao_Paulo ] || tz=BRT3
+agora=${DRAMAMUSE_AGORA_HM:-$(TZ="$tz" date +%H%M)}
+case "$agora" in
+    [0-9][0-9][0-9][0-9]) ;;
+    *) fail "DRAMAMUSE_AGORA_HM invalido (esperado HHMM): $agora" ;;
+esac
 if [ "${DRAMAMUSE_JANELA_OK:-0}" != 1 ] && [ "$agora" -ge 1750 ] && [ "$agora" -le 1840 ]; then
     fail 'deploy bloqueado: janela 17h50-18h40 BRT (job das 18h00); DRAMAMUSE_JANELA_OK=1 so com ok do Marcos'
 fi

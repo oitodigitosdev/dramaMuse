@@ -44,7 +44,8 @@ def deployment(tmp_path):
     health.write_text('#!/bin/sh\nset -eu\n[ -x "$1/.venv/bin/dramamuse" ]\n[ "${FAIL_HEALTH:-0}" = 0 ] || exit 43\n')
     health.chmod(0o755)
     env = dict(os.environ, DRAMAMUSE_PROD=str(prod), DRAMAMUSE_REPO=str(source),
-               DRAMAMUSE_DEPLOY_LOCK=str(tmp_path / 'lock'), DRAMAMUSE_WRAPPERS='', DRAMAMUSE_AGORA_HM='1200',
+               DRAMAMUSE_DEPLOY_LOCK=str(tmp_path / 'lock'), DRAMAMUSE_WRAPPERS='',
+               DRAMAMUSE_AGORA_HM='1200', DRAMAMUSE_JANELA_OK='0',
                DRAMAMUSE_INSTALLER=str(install), DRAMAMUSE_HEALTHCHECK=str(health))
     return prod, source, old, target, env
 
@@ -420,8 +421,12 @@ def test_deploy_recusa_a_janela_do_job_das_18h(deployment):
         assert 'janela' in result.stderr
         assert not prod.is_symlink()
         assert git(prod, 'rev-parse', 'HEAD') == old
-    for hm in ('1749', '1841'):
+    invalido = run(dict(env, DRAMAMUSE_AGORA_HM='18:00'))
+    assert invalido.returncode == 1
+    assert 'DRAMAMUSE_AGORA_HM invalido' in invalido.stderr
+    for hm in ('0000', '0800', '0900', '1749', '1841'):
         result = run(dict(env, DRAMAMUSE_AGORA_HM=hm))
+        assert result.returncode == 0, (hm, result.stderr, result.stdout)
         assert 'janela' not in result.stderr, hm
 
 
