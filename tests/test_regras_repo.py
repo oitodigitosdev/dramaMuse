@@ -1,4 +1,4 @@
-"""Regras do /correct: cada teste trava um erro que agentes repetiram (tabela em AGENTS.md)."""
+"""Regras do /correct: cada teste trava um erro que agentes repetiram."""
 from __future__ import annotations
 
 import ast
