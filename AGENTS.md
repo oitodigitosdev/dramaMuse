@@ -74,15 +74,15 @@ Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`m
 Desenvolvimento e PRs entram em `staging`. Merge em `staging`, promoção `staging` → `main` e
 deploy seguem sem ok novo quando o PR tem revisão do Neon com `veredito=ok` para o head,
 nenhum achado aberto e a CI verde (ok durável do Marcos, 23/11 e 29/11/2026); o deploy
-respeita a janela proibida. Cloud Agents do Cursor fazem o trabalho; não criar worktrees locais
-nem branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
+respeita a janela proibida. O trabalho de código vai pelo T3 Code (em clone próprio fora de
+`/projetos/*`); não criar branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
 E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 
 ## Regras de trabalho (o nível de qualidade)
 
 1. **Uma coisa por PR, base `staging`.** Trabalho novo parte de `origin/staging` (ou commit
    direto nela com ok). Nome curto `feat/...` / `fix/...` / `docs/...` só como branch
-   temporária de Cloud Agent; depois do merge em `staging`, apague a branch remota.
+   temporária de PR; depois do merge em `staging`, apague a branch remota.
 2. **Commits em português**, no imperativo curto (`feat(verificar): ...`, `docs: ...`).
 3. **Antes de dizer "pronto"**: `pytest -q` verde **e** `dramamuse --verificar` no que a mudança afeta.
    Diga quantos testes passaram (número medido, não "deve passar").
