@@ -47,7 +47,14 @@ def por_resumo(resumo: Resumo) -> Decisao:
 
 
 def decidir(pasta: Path) -> Decisao:
-    estado = publicar.estado_publicacao(str(pasta))
+    try:
+        estado = publicar.estado_publicacao(str(pasta))
+    except (RuntimeError, ValueError, OSError) as erro:
+        causa = " ".join(str(erro).split()) or type(erro).__name__
+        return Decisao(Acao.FALHA, "FALHA: "
+                       f"{pasta.name}/publicacao.json {causa}; "
+                       "confira o arquivo à mão; o job não gera nem agenda "
+                       "enquanto ele estiver assim")
     if estado is not None:
         return por_resumo(estado)
     try:

@@ -46,13 +46,20 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _read(path):
+def _read(path: Path) -> dict:
     try:
         if path.is_symlink():
             raise ValueError('symlink')
-        return json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        raise RuntimeError('journal de publicacao ilegivel; nenhuma mutacao autorizada') from None
+        raise RuntimeError(
+            f'journal de publicacao ({path.name}) ilegivel; nenhuma mutacao autorizada'
+        ) from None
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            f'journal de publicacao ({path.name}) invalido; nenhuma mutacao autorizada'
+        )
+    return data
 
 
 def _validate(data):
@@ -141,15 +148,13 @@ class Journal:
     def __init__(self, pasta):
         self.path = Path(pasta) / 'publicacao.json'
         self.marker = Path(pasta) / 'publicacao-tentativa.json'
-        self.data = _read(self.path) if self.path.exists() or self.path.is_symlink() else None
-        if self.data is not None and not isinstance(self.data, dict):
-            raise RuntimeError('journal de publicacao invalido')
+        self.data = _read(self.path) if self.path.is_symlink() or self.path.exists() else None
         if self.data and 'schema_version' in self.data:
             _validate(self.data)
         if self.data is not None and 'schema' in self.data and 'schema_version' not in self.data:
             raise RuntimeError('journal de esquema desconhecido')
         self.legacy = self.data is not None and 'schema_version' not in self.data
-        if self.marker.exists():
+        if self.marker.is_symlink() or self.marker.exists():
             marker = _read(self.marker)
             if self.data and not self.legacy and not self.data.get('migracao_marker'):
                 raise RuntimeError('journal concorrente legado exige reconciliacao')
