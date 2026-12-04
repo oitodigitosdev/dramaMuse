@@ -619,6 +619,9 @@ def _wrapper(tmp_path, temporada: Path):
         "    Path(os.environ['AGENDA_MARCA']).write_text(json.dumps(argv))\n"
         "    print(os.environ.get('AGENDA_SAIDA', 'AGENDADO s01e21 2026-10-25T21:00:00-03:00'))\n"
         "    sys.exit(int(os.environ.get('AGENDA_RC', '0')))\n"
+        "if argv[:2] == ['-m', 'dramamuse.pendentes']:\n"
+        "    Path(os.environ['PENDENTES_MARCA']).write_text(json.dumps(argv))\n"
+        "    sys.exit(int(os.environ.get('PENDENTES_RC', '0')))\n"
         "if argv[:2] == ['-m', 'dramamuse.turno']:\n"
         "    import runpy\n"
         "    sys.argv = ['dramamuse.turno'] + argv[2:]\n"
@@ -666,6 +669,7 @@ def _wrapper(tmp_path, temporada: Path):
         "CLI_MARCA": str(marcador_cli),
         "AGENDA_MARCA": str(marcador_agenda),
         "AGENDA_DRY": str(marcador_dry),
+        "PENDENTES_MARCA": str(tmp_path / "pendentes.json"),
     }
 
     def rodar(**variaveis):

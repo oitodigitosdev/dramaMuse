@@ -8,8 +8,9 @@ diária avulsa, com Hydrogen medium como roteirista principal. Série, cânone e
 roteiros publicados são acervo; não alterar nem regenerar seus artefatos.
 
 O job versionado roda em dois turnos (`manha`/`noite`): gera, verifica e agenda o
-avulso do turno no próximo horário livre; `DRAMAMUSE_AUTO_AGENDAR=0` volta a só
-gerar e verificar. Merge não instala nada; o deploy troca a release e, com ela, o wrapper vivo (link para `scripts/` da release). Cron não muda. Estado
+avulso do turno no próximo horário livre e, depois do episódio do turno, agenda no
+máximo 1 avulso aprovado pendente dos últimos 7 dias (`pendentes.py`);
+`DRAMAMUSE_AUTO_AGENDAR=0` volta a só gerar e verificar. Merge não instala nada; o deploy troca a release e, com ela, o wrapper vivo (link para `scripts/` da release). Cron não muda. Estado
 implantado e próximos passos continuam exclusivamente no segundo cérebro.
 Consulte `docs/fluxo-editorial.md`.
 
