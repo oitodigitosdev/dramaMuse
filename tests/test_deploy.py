@@ -45,6 +45,7 @@ def deployment(tmp_path):
     health.chmod(0o755)
     env = dict(os.environ, DRAMAMUSE_PROD=str(prod), DRAMAMUSE_REPO=str(source),
                DRAMAMUSE_DEPLOY_LOCK=str(tmp_path / 'lock'), DRAMAMUSE_WRAPPERS='',
+               DRAMAMUSE_AGORA_HM='1200', DRAMAMUSE_JANELA_OK='0',
                DRAMAMUSE_INSTALLER=str(install), DRAMAMUSE_HEALTHCHECK=str(health))
     return prod, source, old, target, env
 
@@ -410,3 +411,27 @@ if sys.argv[1] == 'sync':
     assert not Path(proof['root']).exists(), 'snapshot deve ser limpo inclusive em falha'
     assert git(prod, 'rev-parse', 'HEAD') == (old if fail_validation else target)
     assert not (prod / 'must-not-use').exists()
+
+
+def test_deploy_recusa_a_janela_do_job_das_18h(deployment):
+    prod, source, old, target, env = deployment
+    for hm in ('1750', '1800', '1840'):
+        result = run(dict(env, DRAMAMUSE_AGORA_HM=hm))
+        assert result.returncode == 1, hm
+        assert 'janela' in result.stderr
+        assert not prod.is_symlink()
+        assert git(prod, 'rev-parse', 'HEAD') == old
+    invalido = run(dict(env, DRAMAMUSE_AGORA_HM='18:00'))
+    assert invalido.returncode == 1
+    assert 'DRAMAMUSE_AGORA_HM invalido' in invalido.stderr
+    for hm in ('0000', '0800', '0900', '1749', '1841'):
+        result = run(dict(env, DRAMAMUSE_AGORA_HM=hm))
+        assert result.returncode == 0, (hm, result.stderr, result.stdout)
+        assert 'janela' not in result.stderr, hm
+
+
+def test_deploy_na_janela_so_com_ok_explicito(deployment):
+    prod, source, old, target, env = deployment
+    result = run(dict(env, DRAMAMUSE_AGORA_HM='1800', DRAMAMUSE_JANELA_OK='1'))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert prod.is_symlink()
