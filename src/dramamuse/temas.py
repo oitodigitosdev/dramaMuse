@@ -563,7 +563,7 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
         if numero is None or not math.isfinite(numero) or not 0 <= numero <= topo_qualidade:
             raise ValueError("qualidade fora da escala")
         nota, motivo = mapear_nota_0_a_10(qualidade, niveis=niveis_qualidade)
-        if _ct.nome == "en_folclore":
+        if _ct.nome in ("en_folclore", "en_modelado"):
             gancho = respostas.get("gancho")
             if not isinstance(gancho, dict):
                 raise ValueError("gancho sem nota")
