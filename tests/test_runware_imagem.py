@@ -924,3 +924,33 @@ def test_401_numa_conta_e_a_outra_ocupada_espera_pela_ocupada(monkeypatch, tmp_p
     # Rodada 2: a conta 1 responde.
     assert esperas == [5]
     assert contas == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_2}", f"Bearer {CHAVE_1}"]
+
+
+def test_esgotamento_com_uma_ocupada_e_outra_401_mantem_diagnostico_ocupada(
+        monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    esperas, contas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post(url, **kwargs):
+        contas.append(kwargs["headers"]["Authorization"])
+        if kwargs["headers"]["Authorization"] == f"Bearer {CHAVE_2}":
+            return resposta({"errors": [{"code": "invalidApiKey"}]}, status=401)
+        return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(minimax.RunwareOcupada) as erro:
+        minimax.gerar_imagem("p", str(tmp_path / "imagem-01.png"), model="runware:400@2")
+    mensagem = str(erro.value)
+    saida = capsys.readouterr().out
+    assert esperas == [5, 15]
+    assert contas == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_2}"] * 3
+    assert "concurrentRequestLimitExceeded" in mensagem
+    assert "invalidApiKey" not in mensagem
+    assert erro.value.response is not None and erro.value.response.status_code != 401
+    assert "Runware conta 2 recusou (HTTP 401)" in saida
+    for chave in (CHAVE_1, CHAVE_2):
+        assert chave not in mensagem
+        assert chave not in saida

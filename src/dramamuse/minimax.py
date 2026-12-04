@@ -202,7 +202,7 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
         try:
             for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
                 limite = 3
-                houve_ocupada = False
+                resposta_ocupada: requests.Response | None = None
                 for passo in range(total):
                     indice = (primeira + passo) % total
                     resposta = executar_http(
@@ -214,8 +214,12 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                         _indice_runware = indice
                         break
                     if not ocupada and passo + 1 >= total:
-                        # Uma conta so ocupada nesta rodada: espera por ela em vez de falhar.
-                        ocupada = houve_ocupada
+                        if total > 1:
+                            print(f"Runware conta {indice + 1} recusou (HTTP "
+                                  f"{resposta.status_code})", flush=True)
+                        if resposta_ocupada is not None:
+                            # Uma conta so ocupada nesta rodada: espera por ela em vez de falhar.
+                            ocupada, resposta = True, resposta_ocupada
                         break
                     if not ocupada:
                         # Conta com erro (ex.: 401) nao trava as outras nem vira a preferida.
@@ -223,7 +227,7 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                               f"{resposta.status_code}); tentando a conta "
                               f"{(indice + 1) % total + 1}", flush=True)
                         continue
-                    houve_ocupada = True
+                    resposta_ocupada = resposta
                     if not concorrencia:
                         # A rodada tolera o limite mais paciente entre as contas.
                         limite = 6
