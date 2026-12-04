@@ -506,6 +506,193 @@ def test_minimax_permanece_paralelo(monkeypatch, tmp_path):
     assert origens == ["minimax"] * 4
 
 
+PROMPT_DO_PROBLEMA = (
+    "Close-up of the teenage boy's tense face in the dark with eyelids tightly shut "
+    "as a monstrous shadow hovers directly above him, American people and setting, "
+    "fully clothed, no nudity, no text, no letters")
+
+PROMPT_COM_IDADE = (
+    "Close-up of the 16-year-old teenage boy's tense face in the dark, American people "
+    "and setting, fully clothed, no nudity, no text, no letters")
+
+
+def _recusa_sensivel():
+    corpo = {"errors": [{
+        "code": "sensitiveContentDetected",
+        "parameter": "positivePrompt",
+        "message": "Request blocked. The prompt was flagged",
+        "taskUUID": "11111111-1111-4111-8111-111111111111",
+    }]}
+    return resposta_bytes(json.dumps(corpo).encode(), 400)
+
+
+def test_suavizar_prompt_tira_menor_e_nudez_e_preserva_o_resto():
+    assert minimax.suavizar_prompt(PROMPT_DO_PROBLEMA) == (
+        "Close-up of the young man's tense face in the dark with eyelids tightly shut "
+        "as a monstrous shadow hovers directly above him, American people and setting, "
+        "no text, no letters")
+
+
+def test_modelo_travado_repete_uma_vez_com_prompt_suavizado(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        if len(pedidos) == 1:
+            return _recusa_sensivel()
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/image.jpg",
+                                   "cost": 0.001}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    destino = tmp_path / "imagem.png"
+    assert minimax.gerar_imagem(PROMPT_COM_IDADE, str(destino),
+                                model="runware:400@2") == "runware"
+    assert len(pedidos) == 2
+    assert pedidos[0]["positivePrompt"] == PROMPT_COM_IDADE
+    suavizado = pedidos[1]["positivePrompt"]
+    assert "no nudity" not in suavizado
+    assert "16-year-old" not in suavizado
+    assert "boy" not in suavizado.lower()
+    assert "no text, no letters" in suavizado
+    assert "Runware recusou o prompt (sensitiveContentDetected); tentando de novo " \
+           "com o prompt suavizado" in capsys.readouterr().out
+    with Image.open(destino) as im:
+        im.verify()
+
+
+def test_recusa_nas_duas_levanta_e_nao_repete_seis_vezes(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos, pausas = [], []
+    monkeypatch.setattr(time, "sleep", pausas.append)
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return _recusa_sensivel()
+
+    monkeypatch.setattr(requests, "post", post)
+    destino = tmp_path / "imagem.png"
+    with pytest.raises(minimax.RunwarePromptRecusado) as erro:
+        minimax.gerar_imagem(PROMPT_COM_IDADE, str(destino), model="runware:400@2")
+    assert "sensitiveContentDetected" in str(erro.value)
+    assert erro.value.response is not None and erro.value.response.status_code == 400
+    assert len(pedidos) == 2
+    assert pausas == []
+    assert not destino.exists()
+
+
+def test_400_com_outro_code_nao_repete_suavizado(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        corpo = {"errors": [{"code": "invalidModel", "parameter": "model",
+                             "message": "modelo inexistente"}]}
+        return resposta_bytes(json.dumps(corpo).encode(), 400)
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(requests.HTTPError) as erro:
+        minimax.gerar_imagem(PROMPT_COM_IDADE, str(tmp_path / "imagem.png"),
+                             model="runware:400@2")
+    assert not isinstance(erro.value, minimax.RunwarePromptRecusado)
+    assert len(pedidos) == 1
+    assert pedidos[0]["positivePrompt"] == PROMPT_COM_IDADE
+
+
+def test_suavizar_prompt_so_troca_palavra_inteira_e_cobre_teenage():
+    prompt_seguro = (
+        "Skid marks outside a canteen at thirteen minutes past midnight, "
+        "kidney-shaped puddle, boyfriend and girlfriend in childhood hallway")
+    assert minimax.suavizar_prompt(prompt_seguro) == prompt_seguro
+    assert minimax.suavizar_prompt("A teenage figure in a dark corridor") == (
+        "A young figure in a dark corridor")
+
+
+def test_recusa_sem_nada_para_suavizar_nao_repete(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    pedidos = []
+    prompt = "Empty dark corridor, woodcut style, no text, no letters"
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return _recusa_sensivel()
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(minimax.RunwarePromptRecusado):
+        minimax.gerar_imagem(prompt, str(tmp_path / "imagem.png"), model="runware:400@2")
+    assert len(pedidos) == 1
+
+
+def test_recusa_com_duas_contas_nao_tenta_outra_conta_nem_espera_ocupada(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", CHAVE_1)
+    monkeypatch.setenv("RUNWARE_API_KEY_2", CHAVE_2)
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    esperas, chamadas = [], []
+    monkeypatch.setattr(time, "sleep", esperas.append)
+
+    def post_direto(url, **kwargs):
+        chamadas.append((kwargs["headers"]["Authorization"], kwargs["json"][0]["positivePrompt"]))
+        if len(chamadas) == 1:
+            return _recusa_sensivel()
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post_direto)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem(PROMPT_COM_IDADE, str(tmp_path / "imagem-a.png"),
+                                model="runware:400@2") == "runware"
+    assert esperas == []
+    assert [conta for conta, _ in chamadas] == [f"Bearer {CHAVE_1}", f"Bearer {CHAVE_1}"]
+    assert chamadas[0][1] == PROMPT_COM_IDADE
+    assert chamadas[1][1] == minimax.suavizar_prompt(PROMPT_COM_IDADE)
+
+    chamadas.clear()
+
+    def post_ocupada_depois_recusa(url, **kwargs):
+        chamadas.append((kwargs["headers"]["Authorization"], kwargs["json"][0]["positivePrompt"]))
+        if len(chamadas) == 1:
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        if len(chamadas) == 2:
+            return _recusa_sensivel()
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post_ocupada_depois_recusa)
+    assert minimax.gerar_imagem(PROMPT_COM_IDADE, str(tmp_path / "imagem-b.png"),
+                                model="runware:400@2") == "runware"
+    assert esperas == []
+    assert len(chamadas) == 3
+    assert chamadas[0][1] == PROMPT_COM_IDADE
+    assert chamadas[1][1] == PROMPT_COM_IDADE
+    assert chamadas[2][1] == minimax.suavizar_prompt(PROMPT_COM_IDADE)
+
+
+def test_laco_de_modelos_repete_suavizado_e_propaga_orcamento(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY")
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append((kwargs["json"][0]["model"], kwargs["json"][0]["positivePrompt"]))
+        if len(pedidos) == 1:
+            return _recusa_sensivel()
+        return _imagem_paga()
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: resposta(content=imagem()))
+    assert minimax.gerar_imagem(PROMPT_COM_IDADE, str(tmp_path / "a.png")) == "runware"
+    assert [m for m, _ in pedidos] == ["runware:400@2", "runware:400@2"]
+    assert pedidos[1][1] == minimax.suavizar_prompt(PROMPT_COM_IDADE)
+
+    pedidos.clear()
+    with custo.execucao(tmp_path / "ep", limite=1):
+        with pytest.raises(custo.OrcamentoEsgotado):
+            minimax.gerar_imagem(PROMPT_COM_IDADE, str(tmp_path / "b.png"))
+        assert custo.contagens() == {"runware": 1}
+    assert len(pedidos) == 1
+
+
 def test_http_400_preserva_uuid_com_mensagem_longa(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     monkeypatch.delenv("MINIMAX_API_KEY")
