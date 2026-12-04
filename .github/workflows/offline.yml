@@ -39,6 +39,6 @@ jobs:
       - name: Reject new static diagnostics offline
         run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
       - name: Run all regressions without a network interface
-        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q
+        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -n auto
       - name: Run slow renders once (pytest -m slow)
-        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -m slow
+        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -m slow -n auto --dist worksteal
