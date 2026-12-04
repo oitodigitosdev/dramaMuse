@@ -7,13 +7,14 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 import requests
 from PIL import Image, ImageDraw
 
 from .custo import OrcamentoEsgotado
-from .utils import executar_http, redigir, verificar_http
+from .utils import executar_http, redigir, sem_bearer, verificar_http
 
 W, H = 1080, 1920
 # A Runware corta `positivePrompt` neste tamanho; o prompt final do episodio
@@ -21,6 +22,23 @@ W, H = 1080, 1920
 LIMITE_PROMPT = 2000
 _SLOT_INFERENCIA_RUNWARE = threading.Lock()
 _agora = time.monotonic
+# Ultima conta Runware que respondeu; a proxima imagem comeca por ela.
+_indice_runware = 0
+
+
+def chaves_runware() -> tuple[str, ...]:
+    """Contas Runware configuradas (KEY, KEY_2), sem vazias nem repetidas."""
+    chaves: list[str] = []
+    for nome in ("RUNWARE_API_KEY", "RUNWARE_API_KEY_2"):
+        chave = sem_bearer(os.getenv(nome, ""))
+        if chave and chave not in chaves:
+            chaves.append(chave)
+    return tuple(chaves)
+
+
+def _chaves_da_conta(key: str | Sequence[str]) -> tuple[str, ...]:
+    brutas = (key,) if isinstance(key, str) else key
+    return tuple(dict.fromkeys(bruta for bruta in brutas if bruta))
 
 
 class RunwareOcupada(requests.HTTPError):
@@ -43,23 +61,24 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                  model: str | None = None, custo: dict | None = None,
                  negativo: str | None = None) -> str:
     """Grava a imagem em `destino` e devolve a origem: runware, minimax, pixabay ou placeholder."""
-    from .utils import sem_bearer
-
     key = sem_bearer(os.getenv("MINIMAX_API_KEY", ""))
     base = os.getenv("MINIMAX_BASE", os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")).rstrip("/")
     minimax_model = os.getenv("MINIMAX_MODEL", os.getenv("MINIMAX_IMAGE_MODEL", "image-01"))
     if dry_run:
         _placeholder(prompt, destino)
         return "placeholder"
-    runware_key = sem_bearer(os.getenv("RUNWARE_API_KEY", ""))
+    runware_chaves = chaves_runware()
+    # Com uma conta so a chamada segue com a string, como antes.
+    runware_key: str | tuple[str, ...] = (runware_chaves[0] if len(runware_chaves) == 1
+                                          else runware_chaves)
     if model is not None:
-        if not runware_key:
+        if not runware_chaves:
             raise RuntimeError("RUNWARE_API_KEY ausente para modelo travado")
         _gerar_runware(prompt, destino, key=runware_key, model=model, seed=seed,
                        width=width, height=height, referencia=referencia, custo=custo,
                        **({"negativo": negativo} if negativo else {}))
         return "runware"
-    if runware_key:
+    if runware_chaves:
         modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
                    os.getenv("RUNWARE_FALLBACK_MODEL", "runware:400@4"))
         falha_runware = ""
@@ -101,6 +120,20 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
 
 
+def _reserva_ocupada(resposta: requests.Response) -> tuple[bool, bool]:
+    """(ocupada, concorrencia) com a mesma deteccao de reserva/sobrecarga de antes."""
+    try:
+        corpo = resposta.json()
+        erros = corpo.get("errors", []) if isinstance(corpo, dict) else []
+        concorrencia = (resposta.status_code == 400 and len(erros) == 1
+                        and erros[0].get("code") == "concurrentRequestLimitExceeded")
+        sobrecarga = (resposta.status_code == 429 and len(erros) == 1
+                      and erros[0].get("code") == "serviceOverloaded")
+        return concorrencia or sobrecarga, concorrencia
+    except (ValueError, TypeError, AttributeError):
+        return False, False
+
+
 def _diagnostico_runware(resposta: requests.Response) -> str:
     """Le so code, message, taskUUID e parameter. Nunca o corpo bruto."""
     try:
@@ -126,12 +159,17 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
     return " | ".join(partes)[:300]
 
 
-def _gerar_runware(prompt: str, destino: str, key: str, model: str,
+def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: str,
                    seed: int | None = None, custo: dict | None = None,
                    width: int = 768, height: int = 1344,
                    referencia: str | None = None,
                    negativo: str | None = None) -> str:
-    """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`."""
+    """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`.
+
+    `key` aceita uma conta ou varias: a ocupada passa a vez para a proxima sem
+    dormir, e a espera so acontece quando todas recusam na mesma rodada.
+    """
+    global _indice_runware
     with _SLOT_INFERENCIA_RUNWARE:
         acumulador = custo is not None and "imagens" in custo
         if acumulador and custo is not None:
@@ -154,31 +192,54 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         if referencia:
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
+        chaves = _chaves_da_conta(key)
+        if not chaves:
+            raise RuntimeError("RUNWARE_API_KEY ausente para a requisicao Runware")
+        total = len(chaves)
+        primeira = _indice_runware % total
         inicio = _agora()
         espera_acumulada = 0.0
         try:
             for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
-                resposta = executar_http(
-                    requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
-                    headers={"Authorization": f"Bearer {key}"}, json=[payload],
-                    timeout=180, _servico="runware")
-                try:
-                    corpo = resposta.json()
-                    erros = corpo.get("errors", []) if isinstance(corpo, dict) else []
-                    concorrencia = (resposta.status_code == 400 and len(erros) == 1
-                                   and erros[0].get("code") == "concurrentRequestLimitExceeded")
-                    sobrecarga = (resposta.status_code == 429 and len(erros) == 1
-                                  and erros[0].get("code") == "serviceOverloaded")
-                    ocupada = concorrencia or sobrecarga
-                except (ValueError, TypeError, AttributeError):
-                    ocupada = False
+                limite = 3
+                resposta_ocupada: requests.Response | None = None
+                for passo in range(total):
+                    indice = (primeira + passo) % total
+                    resposta = executar_http(
+                        requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+                        headers={"Authorization": f"Bearer {chaves[indice]}"}, json=[payload],
+                        timeout=180, _servico="runware")
+                    ocupada, concorrencia = _reserva_ocupada(resposta)
+                    if not ocupada and resposta.ok:
+                        _indice_runware = indice
+                        break
+                    if not ocupada and passo + 1 >= total:
+                        if total > 1:
+                            print(f"Runware conta {indice + 1} recusou (HTTP "
+                                  f"{resposta.status_code})", flush=True)
+                        if resposta_ocupada is not None:
+                            # Uma conta so ocupada nesta rodada: espera por ela em vez de falhar.
+                            ocupada, resposta = True, resposta_ocupada
+                        break
+                    if not ocupada:
+                        # Conta com erro (ex.: 401) nao trava as outras nem vira a preferida.
+                        print(f"Runware conta {indice + 1} recusou (HTTP "
+                              f"{resposta.status_code}); tentando a conta "
+                              f"{(indice + 1) % total + 1}", flush=True)
+                        continue
+                    resposta_ocupada = resposta
+                    if not concorrencia:
+                        # A rodada tolera o limite mais paciente entre as contas.
+                        limite = 6
+                    if passo + 1 < total:
+                        print(f"Runware conta {indice + 1} ocupada; tentando a conta "
+                              f"{(indice + 1) % total + 1}", flush=True)
                 if not ocupada:
                     if tentativa > 1 and resposta.ok:
                         # Mede a curva de liberacao da reserva (sem timestamp do job).
                         print(f"Runware liberou na tentativa {tentativa} apos "
                               f"{_agora() - inicio:.1f}s", flush=True)
                     break
-                limite = 3 if concorrencia else 6
                 if tentativa >= limite:
                     raise RunwareOcupada(
                         f"Runware ocupada apos {tentativa} tentativas; "
