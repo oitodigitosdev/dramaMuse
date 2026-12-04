@@ -36,6 +36,12 @@ ACAO=$(printf '%s' "$SEL" | cut -d' ' -f1)
 agendar() {
     "$PY" -m dramamuse.auto_agendar "out/$1"
 }
+pendentes() {
+    # Depois do episodio do turno, no maximo um avulso aprovado pendente.
+    # O shell so chama: a decisao e o rc moram em dramamuse.pendentes, e uma
+    # falha dele nunca muda o rc do turno.
+    "$PY" -m dramamuse.pendentes out --exceto "$EP" || true
+}
 se_dry() {
     if [ "${DRAMAMUSE_EN_DRY:-0}" = "1" ]; then
         echo "dry-run: sem geracao nem publicação"
@@ -45,16 +51,24 @@ se_dry() {
 case "$ACAO" in
     AGENDAR)
         se_dry
-        agendar "$EP" || exit $?
+        rc=0
+        agendar "$EP" || rc=$?
+        pendentes
+        exit "$rc" ;;
+    NADA)
+        pendentes
         exit 0 ;;
-    NADA) exit 0 ;;
-    FALHA) exit 1 ;;
+    FALHA)
+        pendentes
+        exit 1 ;;
     REVERIFICAR)
         se_dry
         if "$DRAMAMUSE" --verificar "out/$EP"; then
             echo "REVERIFICADO: $DADOS/out/$EP/short.mp4"
-            agendar "$EP"
-            exit 0
+            rc=0
+            agendar "$EP" || rc=$?
+            pendentes
+            exit "$rc"
         fi ;;
     GERAR) se_dry ;;
     *) echo "FALHA: seleção inválida"; exit 1 ;;
@@ -65,6 +79,7 @@ rc=$?
 set -e
 if [ "$rc" -ne 0 ]; then
     echo "FALHA: geracao avulsa $EP saiu com codigo $rc"
+    pendentes
     exit "$rc"
 fi
 PASTA="out/$EP"
@@ -75,7 +90,11 @@ set -e
 if [ "$rc" -ne 0 ]; then
     echo "FALHA: --verificar reprovou $EP"
     "$PY" -c 'import sys; from dramamuse import aviso; aviso.enviar("dramamuse job: --verificar reprovou " + sys.argv[1] + "; nada agendado")' "$EP" || true
+    pendentes
     exit "$rc"
 fi
 echo "APROVADO: $DADOS/$PASTA/short.mp4"
-agendar "$EP"
+rc=0
+agendar "$EP" || rc=$?
+pendentes
+exit "$rc"

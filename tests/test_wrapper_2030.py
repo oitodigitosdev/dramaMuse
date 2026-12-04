@@ -50,6 +50,8 @@ def _tipos(dados: Path) -> list[str]:
             tipos.append("verificar")
         elif "dramamuse.auto_agendar" in argv:
             tipos.append("agendar")
+        elif "dramamuse.pendentes" in argv:
+            tipos.append("pendentes")
         else:
             tipos.append("outro")
     return tipos
@@ -60,11 +62,12 @@ def test_job_gera_verifica_e_so_entao_agenda(job_isolado):
     resultado = rodar()
     assert resultado.returncode == 0, resultado.stderr + resultado.stdout
     ep = json.loads((dados / "chamada-gerar.json").read_text())["argv"][2]
-    assert _tipos(dados) == ["outro", "gerar", "verificar", "agendar"]
-    gerar, verificar, agenda = _chamadas(dados)[-3:]
+    assert _tipos(dados) == ["outro", "gerar", "verificar", "agendar", "pendentes"]
+    gerar, verificar, agenda, pendente = _chamadas(dados)[-4:]
     assert gerar["argv"] == ["--modelar", "--tema", ep, "--out", "out"]
     assert verificar["argv"] == ["--verificar", f"out/{ep}"]
     assert agenda["argv"] == ["-m", "dramamuse.auto_agendar", f"out/{ep}"]
+    assert pendente["argv"] == ["-m", "dramamuse.pendentes", "out", "--exceto", ep]
 
 
 def test_verificar_reprovado_para_a_fila_antes_da_agenda(job_isolado):
@@ -73,6 +76,8 @@ def test_verificar_reprovado_para_a_fila_antes_da_agenda(job_isolado):
     assert resultado.returncode == 1, resultado.stderr + resultado.stdout
     assert _tipos(dados)[:3] == ["outro", "gerar", "verificar"]
     assert "agendar" not in _tipos(dados)
+    # O pendentes roda mesmo depois do episodio do turno reprovar.
+    assert _tipos(dados)[-1] == "pendentes"
 
 
 def test_journal_corrompido_vira_uma_linha_falha_sem_traceback(job_isolado):
@@ -89,7 +94,7 @@ def test_journal_corrompido_vira_uma_linha_falha_sem_traceback(job_isolado):
     assert linhas[0].startswith("FALHA " + id_do_dia("noite") + "\tFALHA: "), linhas
     assert f"{id_do_dia('noite')}/publicacao.json" in linhas[0], linhas
     assert "confira o arquivo à mão" in linhas[0], linhas
-    assert _tipos(dados) == ["outro"]
+    assert _tipos(dados) == ["outro", "pendentes"]
     assert not (dados / "chamada-gerar.json").exists()
     assert not (dados / "chamada-cli.json").exists()
     assert not (dados / "chamada-agenda.json").exists()
@@ -110,6 +115,54 @@ def test_job_nunca_publica_direto(job_isolado, estado):
     assert not [c for c in _chamadas(dados) if "--publicar" in c["argv"]]
     assert resultado.returncode == (1 if estado == "falha" else 0), (
         resultado.stderr + resultado.stdout)
+
+
+@pytest.mark.parametrize("estado", ["gerar", "reverificar", "agendar", "nada", "falha"])
+def test_job_sempre_chama_o_pendentes_depois_do_episodio_do_turno(job_isolado, estado):
+    """Qualquer resultado do episodio do turno ainda tenta um pendente aprovado."""
+    dados, _, rodar = job_isolado
+    ep = id_do_dia("noite")
+    pasta = dados / "out" / ep
+    if estado != "gerar":
+        pasta.mkdir(parents=True)
+    if estado == "reverificar":
+        (pasta / "short.mp4").write_bytes(b"video")
+    elif estado in ("agendar", "nada", "falha"):
+        resumo = {"agendar": "preparado", "nada": "agendado", "falha": "incerto"}[estado]
+        (pasta / "publicacao.json").write_text(json.dumps(_journal_publicado(resumo)),
+                                               encoding="utf-8")
+    resultado = rodar()
+    assert _tipos(dados)[-1] == "pendentes", resultado.stdout + resultado.stderr
+    chamada = json.loads((dados / "chamada-pendentes.json").read_text())
+    assert chamada["argv"] == ["-m", "dramamuse.pendentes", "out", "--exceto", ep]
+
+
+def test_falha_do_pendentes_nao_muda_o_rc_do_turno(job_isolado):
+    dados, _, rodar = job_isolado
+    resultado = rodar(PENDENTES_RC="7")
+    assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+    assert _tipos(dados)[-1] == "pendentes"
+
+
+def test_falha_do_pendentes_nao_mascara_o_rc_do_verificar(job_isolado):
+    _, _, rodar = job_isolado
+    resultado = rodar(VERIFICAR_RC="3", PENDENTES_RC="7")
+    assert resultado.returncode == 3, resultado.stdout + resultado.stderr
+
+
+def test_falha_do_agendamento_preserva_o_rc_e_chama_o_pendentes(job_isolado):
+    dados, _, rodar = job_isolado
+    resultado = rodar(AGENDA_RC="2", PENDENTES_RC="7")
+    assert resultado.returncode == 2, resultado.stdout + resultado.stderr
+    assert _tipos(dados)[-2:] == ["agendar", "pendentes"]
+
+
+def test_dry_run_nao_chama_o_pendentes_no_ramo_gerar(job_isolado):
+    dados, _, rodar = job_isolado
+    resultado = rodar(DRAMAMUSE_EN_DRY="1")
+    assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+    assert not (dados / "chamada-pendentes.json").exists()
+    assert "pendentes" not in _tipos(dados)
 
 
 @pytest.mark.parametrize("valor, esperado", [(None, "1"), ("0", "0")])
