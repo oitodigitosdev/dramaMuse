@@ -249,6 +249,24 @@ def test_recibo_obsoleto_recusa_sem_reservas_e_cache_intacto(monkeypatch, tmp_pa
     assert not (tmp_path / ".budgets").exists()
 
 
+@pytest.mark.parametrize("duracao", ["nan", "0", "-2"])
+def test_validar_audio_rejeita_duracao_invalida(monkeypatch, tmp_path, duracao):
+    from dramamuse import utils
+    alvo = tmp_path / "track.mp3"
+    alvo.write_bytes(b"fake")
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            a, 0,
+            json.dumps({"format": {"duration": duracao, "format_name": "mp3"},
+                        "streams": [{"codec_type": "audio"}]}),
+            "",
+        ),
+    )
+    with pytest.raises(ValueError, match="audio valido"):
+        utils.validar_audio(str(alvo), "mp3")
+
+
 def test_minimax_bytes_invalidos_preservam_imagem_anterior(monkeypatch, tmp_path):
     from dramamuse import minimax
     class Resposta:

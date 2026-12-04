@@ -77,6 +77,13 @@ def test_edge_exhaustion_preserves_previous(tmp_path):
     assert not list(tmp_path.glob('*.part*'))
 
 
+def test_validar_audio_rejeita_video_sem_faixa_de_audio(tmp_path):
+    payload = tmp_path / 'video.mp4'
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=16x16:d=1', '-an', '-c:v', 'libx264', str(payload)], check=True)
+    with pytest.raises(ValueError, match='audio valido'):
+        utils.validar_audio(str(payload), 'mp3')
+
+
 @pytest.mark.parametrize("valido", [False, True])
 def test_edge_real_decoder_and_budget(tmp_path, monkeypatch, audio_mp3, valido):
     import edge_tts

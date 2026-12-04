@@ -685,7 +685,7 @@ def test_offline_recusa_antes_de_efeitos(monkeypatch, tmp_path, offline_sem_rede
 @pytest.mark.parametrize('entrada', ['judge', 'tema', 'lote'])
 def test_offline_invalido_recusa_mesmo_dry_run(monkeypatch, tmp_path, offline_sem_rede,
                                              flag, entrada):
-    from dramamuse import musica, temas
+    from dramamuse import temas
     _flag_offline(monkeypatch, flag)
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
     monkeypatch.setenv('DRAMAMUSE_TEMPORADA', str(tmp_path / 'nao-existe'))
@@ -836,7 +836,7 @@ def _esperar_recibo(entrada, executar, literal):
 
 
 def _upstreams_recibo(monkeypatch):
-    from dramamuse import llm, minimax, musica, publicar, render, temas, tts
+    from dramamuse import llm, minimax, publicar, render, temas, tts
     calls = []
 
     def proibido(*args, **kwargs):
@@ -1048,7 +1048,7 @@ def test_retomada_com_recibo_v1_rejulga_antes_do_tts_sem_refazer_midia(
         monkeypatch, tmp_path, offline_sem_rede):
     """Episodio ja pago com recibo v1: o veredito e refeito e o fluxo continua
     ate o TTS, sem chamar LLM nem imagem (a midia paga nao e refeita)."""
-    from dramamuse import llm, minimax, musica, publicar, render, temas, tts
+    from dramamuse import llm, minimax, publicar, render, temas, tts
 
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'pt_40s')
     monkeypatch.setenv('TYPESAFE_API_KEY', 'fixture')

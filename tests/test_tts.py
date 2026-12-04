@@ -68,6 +68,31 @@ def test_cortar_silencio_bordas_nao_encurta_demais(tmp_path):
     assert abs(tts.duracao_audio(mp3) - antes) < 0.01
 
 
+def test_sintetizar_um_corta_as_bordas_e_ajusta_marcas(tmp_path, monkeypatch):
+    async def falar(texto, voz, destino, ritmo=tts.RITMO_PCT, boundary=None):
+        _tom(destino, [("silencio", 0.4), ("tom", 0.9)], formato="mp3")
+        palavras = texto.split()
+        marcas = [{"word": p, "start_ms": 400 + i * 180,
+                   "end_ms": 400 + (i + 1) * 180}
+                  for i, p in enumerate(palavras)]
+        return marcas, [], True
+
+    monkeypatch.setattr(tts, "_falar", falar)
+    destino = str(tmp_path / "fala-03.mp3")
+
+    sentencas, _dur = tts._sintetizar_um("um dois tres", destino, tts.voz_padrao(), False)
+    marcas = [p for s in sentencas for p in s["palavras"]]
+
+    assert [m["word"] for m in marcas] == ["um", "dois", "tres"]
+    assert marcas[0]["start_ms"] <= 120  # recuou o silencio inicial
+    dur_ms = int(tts.duracao_audio(destino) * 1000)
+    assert all(0 <= m["start_ms"] < m["end_ms"] <= dur_ms for m in marcas)
+    for a, b in zip(marcas, marcas[1:], strict=False):
+        assert a["end_ms"] <= b["start_ms"]
+    inicio = verificar._inicio_da_fala(destino)
+    assert inicio is not None and inicio <= 0.12
+
+
 def test_detectar_ilhas_fala_acha_a_pausa_do_meio(tmp_path):
     wav = _tom(tmp_path / "ilhas.wav",
                [("tom", 0.5), ("silencio", 0.6), ("tom", 0.5)], formato="wav")
@@ -100,6 +125,24 @@ def test_distribuir_palavras_acustico_sem_ilhas_e_igual_ao_uniforme():
     fala = "uma frase sem pausa"
     assert (tts.distribuir_palavras_acustico(fala, 0, 1000)
             == tts.distribuir_palavras(fala, 0, 1000))
+
+
+def test_sintetizar_gemini_alinha_pelas_ilhas_medidas(tmp_path, monkeypatch):
+    def sintetizar(fala, destino, estilo=None, voz=None):
+        _tom(destino, [("tom", 0.5), ("silencio", 0.6), ("tom", 0.5)],
+             formato="wav")
+
+    monkeypatch.setenv("DRAMAMUSE_ALINHAR_WHISPER", "0")
+    monkeypatch.setattr(tts.tts_gemini, "sintetizar", sintetizar)
+
+    _audio, _frases, sentencas, durs, _cortadas = tts._sintetizar_gemini(
+        ["um dois tres quatro cinco seis"], str(tmp_path), None)
+    marcas = [p for s in sentencas for p in s["palavras"]]
+
+    assert len(marcas) == 6
+    # a pausa de 0,6 s foi comprimida para 0,25 s antes de distribuir as palavras
+    assert any(b["start_ms"] - a["end_ms"] >= 200 for a, b in zip(marcas, marcas[1:], strict=False))
+    assert abs(durs[0] - 1.25) < 0.05
 
 
 def test_cortar_silencio_inicial_nao_substitui_por_wav_de_zero_amostras(tmp_path):
