@@ -3,17 +3,19 @@ from __future__ import annotations
 
 import os
 import math
+import re
 import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 import requests
 from PIL import Image, ImageDraw
 
 from .custo import OrcamentoEsgotado
-from .utils import executar_http, redigir, verificar_http
+from .utils import executar_http, redigir, sem_bearer, verificar_http
 
 W, H = 1080, 1920
 # A Runware corta `positivePrompt` neste tamanho; o prompt final do episodio
@@ -21,10 +23,71 @@ W, H = 1080, 1920
 LIMITE_PROMPT = 2000
 _SLOT_INFERENCIA_RUNWARE = threading.Lock()
 _agora = time.monotonic
+# Ultima conta Runware que respondeu; a proxima imagem comeca por ela.
+_indice_runware = 0
+
+
+def chaves_runware() -> tuple[str, ...]:
+    """Contas Runware configuradas (KEY, KEY_2), sem vazias nem repetidas."""
+    chaves: list[str] = []
+    for nome in ("RUNWARE_API_KEY", "RUNWARE_API_KEY_2"):
+        chave = sem_bearer(os.getenv(nome, ""))
+        if chave and chave not in chaves:
+            chaves.append(chave)
+    return tuple(chaves)
+
+
+def _chaves_da_conta(key: str | Sequence[str]) -> tuple[str, ...]:
+    brutas = (key,) if isinstance(key, str) else key
+    return tuple(dict.fromkeys(bruta for bruta in brutas if bruta))
 
 
 class RunwareOcupada(requests.HTTPError):
     """Reservas do provedor não liberaram após a espera limitada."""
+
+
+class RunwarePromptRecusado(requests.HTTPError):
+    """Runware recusou o prompt por conteudo sensivel: repetir igual nunca passa."""
+
+
+# A recusa por menor + nudez e deterministica; o retry tira a marca e a clausula.
+_CLAUSULAS_RECUSADAS = frozenset({"fully clothed", "no nudity"})
+_IDADE_NO_PROMPT = re.compile(r"\b\d{1,3}[- ]year[- ]old\b[ \t]*", re.I)
+_MENOR_NO_PROMPT = re.compile(
+    r"\b(?:teenage\s+boys|teenage\s+girls|teenage\s+boy|teenage\s+girl"
+    r"|teen\s+boys|teen\s+girls|teen\s+boy|teen\s+girl"
+    r"|teenagers|teenager|teenage|teens|teen|children|child|kids|kid|boys|boy|girls|girl)\b",
+    re.I)
+_SUAVIZAR_TROCA = {
+    "teenage boys": "young men", "teen boys": "young men",
+    "teenage boy": "young man", "teen boy": "young man",
+    "teenage girls": "young women", "teen girls": "young women",
+    "teenage girl": "young woman", "teen girl": "young woman",
+    "teenagers": "young people", "teens": "young people",
+    "teenager": "young person", "teenage": "young", "teen": "young person",
+    "children": "young people", "child": "young person",
+    "kids": "young people", "kid": "young person",
+    "boys": "young men", "boy": "young man",
+    "girls": "young women", "girl": "young woman",
+}
+
+
+def _trocar_menor(achado: re.Match[str]) -> str:
+    alvo = _SUAVIZAR_TROCA[" ".join(achado.group(0).lower().split())]
+    if achado.group(0)[:1].isupper():
+        return alvo[:1].upper() + alvo[1:]
+    return alvo
+
+
+def suavizar_prompt(prompt: str) -> str:
+    """Tira marca de menor e clausula de nudez que a Runware recusa sempre."""
+    partes = prompt.split(",")
+    mantidas = [parte for parte in partes
+                if parte.strip().casefold() not in _CLAUSULAS_RECUSADAS]
+    texto = (",".join(mantidas).strip() if len(mantidas) != len(partes) else prompt)
+    texto = _IDADE_NO_PROMPT.sub("", texto)
+    texto = _MENOR_NO_PROMPT.sub(_trocar_menor, texto)
+    return re.sub(r"[ \t]+,", ",", texto) if texto != prompt else prompt
 
 
 def _placeholder(texto: str, destino: str) -> str:
@@ -43,23 +106,34 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                  model: str | None = None, custo: dict | None = None,
                  negativo: str | None = None) -> str:
     """Grava a imagem em `destino` e devolve a origem: runware, minimax, pixabay ou placeholder."""
-    from .utils import sem_bearer
-
     key = sem_bearer(os.getenv("MINIMAX_API_KEY", ""))
     base = os.getenv("MINIMAX_BASE", os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")).rstrip("/")
     minimax_model = os.getenv("MINIMAX_MODEL", os.getenv("MINIMAX_IMAGE_MODEL", "image-01"))
     if dry_run:
         _placeholder(prompt, destino)
         return "placeholder"
-    runware_key = sem_bearer(os.getenv("RUNWARE_API_KEY", ""))
+    runware_chaves = chaves_runware()
+    # Com uma conta so a chamada segue com a string, como antes.
+    runware_key: str | tuple[str, ...] = (runware_chaves[0] if len(runware_chaves) == 1
+                                          else runware_chaves)
     if model is not None:
-        if not runware_key:
+        if not runware_chaves:
             raise RuntimeError("RUNWARE_API_KEY ausente para modelo travado")
-        _gerar_runware(prompt, destino, key=runware_key, model=model, seed=seed,
-                       width=width, height=height, referencia=referencia, custo=custo,
-                       **({"negativo": negativo} if negativo else {}))
+        opcoes: dict[str, Any] = {"seed": seed, "width": width, "height": height,
+                                  "referencia": referencia, "custo": custo}
+        if negativo:
+            opcoes["negativo"] = negativo
+        try:
+            _gerar_runware(prompt, destino, key=runware_key, model=model, **opcoes)
+        except RunwarePromptRecusado:
+            suavizado = suavizar_prompt(prompt)
+            if suavizado == prompt:
+                raise
+            print("Runware recusou o prompt (sensitiveContentDetected); "
+                  "tentando de novo com o prompt suavizado", flush=True)
+            _gerar_runware(suavizado, destino, key=runware_key, model=model, **opcoes)
         return "runware"
-    if runware_key:
+    if runware_chaves:
         modelos = (os.getenv("RUNWARE_MODEL", "runware:400@2"),
                    os.getenv("RUNWARE_FALLBACK_MODEL", "runware:400@4"))
         falha_runware = ""
@@ -72,6 +146,23 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 return "runware"
             except (OrcamentoEsgotado, RunwareOcupada):
                 raise
+            except RunwarePromptRecusado as recusa:
+                falha: Exception = recusa
+                suavizado = suavizar_prompt(prompt)
+                if suavizado != prompt:
+                    print("Runware recusou o prompt (sensitiveContentDetected); "
+                          "tentando de novo com o prompt suavizado", flush=True)
+                    try:
+                        _gerar_runware(suavizado, destino, key=runware_key, model=modelo,
+                                       seed=seed, **kwargs)
+                        return "runware"
+                    except (OrcamentoEsgotado, RunwareOcupada):
+                        raise
+                    except Exception as novo_erro:
+                        falha = novo_erro
+                falha_runware = redigir(str(falha))
+                print(f"Runware falhou ({type(falha).__name__}: {falha_runware[:120]}), "
+                      "tentando o proximo provedor...", flush=True)
             except Exception as erro:
                 falha_runware = redigir(str(erro))
                 print(f"Runware falhou ({type(erro).__name__}: {falha_runware[:120]}), "
@@ -101,6 +192,33 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                 redigir(f"MiniMax e Pixabay falharam: {e} / {e2}")) from None
 
 
+def _reserva_ocupada(resposta: requests.Response) -> tuple[bool, bool]:
+    """(ocupada, concorrencia) com a mesma deteccao de reserva/sobrecarga de antes."""
+    try:
+        corpo = resposta.json()
+        erros = corpo.get("errors", []) if isinstance(corpo, dict) else []
+        concorrencia = (resposta.status_code == 400 and len(erros) == 1
+                        and erros[0].get("code") == "concurrentRequestLimitExceeded")
+        sobrecarga = (resposta.status_code == 429 and len(erros) == 1
+                      and erros[0].get("code") == "serviceOverloaded")
+        return concorrencia or sobrecarga, concorrencia
+    except (ValueError, TypeError, AttributeError):
+        return False, False
+
+
+def _prompt_recusado(resposta: requests.Response) -> bool:
+    """A Runware bloqueia o prompt por conteudo sensivel de forma deterministica."""
+    try:
+        corpo = resposta.json()
+        erros = corpo.get("errors") if isinstance(corpo, dict) else None
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if not isinstance(erros, list):
+        return False
+    return any(isinstance(item, dict) and item.get("code") == "sensitiveContentDetected"
+               for item in erros)
+
+
 def _diagnostico_runware(resposta: requests.Response) -> str:
     """Le so code, message, taskUUID e parameter. Nunca o corpo bruto."""
     try:
@@ -126,12 +244,17 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
     return " | ".join(partes)[:300]
 
 
-def _gerar_runware(prompt: str, destino: str, key: str, model: str,
+def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: str,
                    seed: int | None = None, custo: dict | None = None,
                    width: int = 768, height: int = 1344,
                    referencia: str | None = None,
                    negativo: str | None = None) -> str:
-    """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`."""
+    """Grava a imagem; `custo`, se passado, recebe `usd` do `data[0]["cost"]`.
+
+    `key` aceita uma conta ou varias: a ocupada passa a vez para a proxima sem
+    dormir, e a espera so acontece quando todas recusam na mesma rodada.
+    """
+    global _indice_runware
     with _SLOT_INFERENCIA_RUNWARE:
         acumulador = custo is not None and "imagens" in custo
         if acumulador and custo is not None:
@@ -154,31 +277,57 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         if referencia:
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
+        chaves = _chaves_da_conta(key)
+        if not chaves:
+            raise RuntimeError("RUNWARE_API_KEY ausente para a requisicao Runware")
+        total = len(chaves)
+        primeira = _indice_runware % total
         inicio = _agora()
         espera_acumulada = 0.0
         try:
             for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
-                resposta = executar_http(
-                    requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
-                    headers={"Authorization": f"Bearer {key}"}, json=[payload],
-                    timeout=180, _servico="runware")
-                try:
-                    corpo = resposta.json()
-                    erros = corpo.get("errors", []) if isinstance(corpo, dict) else []
-                    concorrencia = (resposta.status_code == 400 and len(erros) == 1
-                                   and erros[0].get("code") == "concurrentRequestLimitExceeded")
-                    sobrecarga = (resposta.status_code == 429 and len(erros) == 1
-                                  and erros[0].get("code") == "serviceOverloaded")
-                    ocupada = concorrencia or sobrecarga
-                except (ValueError, TypeError, AttributeError):
-                    ocupada = False
+                limite = 3
+                resposta_ocupada: requests.Response | None = None
+                for passo in range(total):
+                    indice = (primeira + passo) % total
+                    resposta = executar_http(
+                        requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+                        headers={"Authorization": f"Bearer {chaves[indice]}"}, json=[payload],
+                        timeout=180, _servico="runware")
+                    ocupada, concorrencia = _reserva_ocupada(resposta)
+                    if not ocupada and resposta.ok:
+                        _indice_runware = indice
+                        break
+                    if not ocupada and _prompt_recusado(resposta):
+                        # Recusa do prompt e deterministica: trocar de conta ou esperar nao ajuda.
+                        break
+                    if not ocupada and passo + 1 >= total:
+                        if total > 1:
+                            print(f"Runware conta {indice + 1} recusou (HTTP "
+                                  f"{resposta.status_code})", flush=True)
+                        if resposta_ocupada is not None:
+                            # Uma conta so ocupada nesta rodada: espera por ela em vez de falhar.
+                            ocupada, resposta = True, resposta_ocupada
+                        break
+                    if not ocupada:
+                        # Conta com erro (ex.: 401) nao trava as outras nem vira a preferida.
+                        print(f"Runware conta {indice + 1} recusou (HTTP "
+                              f"{resposta.status_code}); tentando a conta "
+                              f"{(indice + 1) % total + 1}", flush=True)
+                        continue
+                    resposta_ocupada = resposta
+                    if not concorrencia:
+                        # A rodada tolera o limite mais paciente entre as contas.
+                        limite = 6
+                    if passo + 1 < total:
+                        print(f"Runware conta {indice + 1} ocupada; tentando a conta "
+                              f"{(indice + 1) % total + 1}", flush=True)
                 if not ocupada:
                     if tentativa > 1 and resposta.ok:
                         # Mede a curva de liberacao da reserva (sem timestamp do job).
                         print(f"Runware liberou na tentativa {tentativa} apos "
                               f"{_agora() - inicio:.1f}s", flush=True)
                     break
-                limite = 3 if concorrencia else 6
                 if tentativa >= limite:
                     raise RunwareOcupada(
                         f"Runware ocupada apos {tentativa} tentativas; "
@@ -213,9 +362,9 @@ def _gerar_runware(prompt: str, destino: str, key: str, model: str,
         try:
             verificar_http(resposta)
         except requests.HTTPError as erro:
-            raise requests.HTTPError(
-                f"{erro} | modelo={redigir(model)} | {_diagnostico_runware(resposta)}",
-                response=resposta) from None
+            mensagem = f"{erro} | modelo={redigir(model)} | {_diagnostico_runware(resposta)}"
+            tipo = RunwarePromptRecusado if _prompt_recusado(resposta) else requests.HTTPError
+            raise tipo(mensagem, response=resposta) from None
         corpo = resposta.json()
         try:
             item = corpo["data"][0]

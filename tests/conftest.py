@@ -187,6 +187,7 @@ def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
 def sem_runware_por_env(monkeypatch):
     """Os testes optam pela Runware explicitamente, sem herdar chave da máquina."""
     monkeypatch.delenv("RUNWARE_API_KEY", raising=False)
+    monkeypatch.delenv("RUNWARE_API_KEY_2", raising=False)
 
 
 @pytest.fixture(autouse=True)

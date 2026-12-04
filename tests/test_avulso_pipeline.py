@@ -77,6 +77,7 @@ def test_runware_avulso_envia_configuracao_sem_referencia_da_serie(tmp_path, mon
 
     class Resposta:
         status_code = 200
+        ok = True
         content = imagem
         def raise_for_status(self):
             pass
