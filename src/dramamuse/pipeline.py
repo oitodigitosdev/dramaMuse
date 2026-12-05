@@ -1550,11 +1550,15 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         )
         if rend["renderer"] == "remotion_m4":
             _gravar_render(pasta, rend, manifesto, trilha)
-            rend = _fallback_por_reprovacao(pasta, rend, _ffmpeg)
+            escolhido = _fallback_por_reprovacao(pasta, rend, _ffmpeg)
+            if escolhido is rend:
+                return rend
+            rend = escolhido
+        _gravar_render(pasta, rend, manifesto, trilha)
         return rend
 
     rend = rec.executar(pasta, "render", _render) or {}
-    mp4 = _gravar_render(pasta, rend, manifesto, trilha)
+    mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 

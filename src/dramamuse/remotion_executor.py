@@ -297,10 +297,18 @@ def _exigir_arquivo(caminho: Path) -> None:
 
 def _ssh_pc() -> list[str]:
     return [
-        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        "ssh", "-a", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
         "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=3", "-i", PC_CHAVE,
     ]
+
+
+def _ambiente_ssh(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    origem = os.environ if env is None else env
+    resultado = ambiente_render(origem)
+    if "SSH_AUTH_SOCK" in origem:
+        resultado["SSH_AUTH_SOCK"] = origem["SSH_AUTH_SOCK"]
+    return resultado
 
 
 def _pc(
@@ -352,7 +360,7 @@ def navegador_pc(env: Mapping[str, str] | None = None, *, raiz: str = PC_WORKSPA
     if forcado:
         return forcado
     proc = _pc(
-        script_navegador_pc(raiz), ambiente_render(env),
+        script_navegador_pc(raiz), _ambiente_ssh(env),
         timeout=TIMEOUT_SSH_S, o_que="descobrir navegador no PC",
     )
     linhas = [linha.strip() for linha in proc.stdout.splitlines() if linha.strip()]
@@ -375,7 +383,7 @@ def _mp4_no_pc(ws_sh: str, nome: str, env: dict[str, str]) -> bool:
 
 def render_pc(work_dir: Path, saida: Path, timeout_s: int) -> int:
     """Renderiza no PC ocioso e devolve o mp4; retorna a concorrencia usada."""
-    env = ambiente_render()
+    env = _ambiente_ssh()
     tentativa = uuid.uuid4().hex
     ws, ws_sh = f"{PC_WORKSPACE}/{tentativa}", f"{PC_WORKSPACE_SH}/{tentativa}"
     try:
@@ -520,7 +528,7 @@ GARANTIR_FERRAMENTAS = (
 def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
     """Renderiza numa sandbox efemera; a sandbox e apagada mesmo com erro."""
     env = ambiente_render()
-    for nome_var in ("INSTABOX_API_KEY", "INSTABOX_API_URL"):
+    for nome_var in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "INSTABOX_SERVER"):
         if nome_var in os.environ:
             env[nome_var] = os.environ[nome_var]
     nome = f"dramamuse-render-{uuid.uuid4().hex}"

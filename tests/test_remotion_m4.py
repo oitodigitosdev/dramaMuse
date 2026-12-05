@@ -576,13 +576,18 @@ def test_cmd_render_usa_no_install():
 
 
 def test_render_pc_isola_e_limpa_cada_tentativa(tmp_path, monkeypatch):
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/ssh-fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "segredo-fixture")
     saida = tmp_path / "remotion_raw.mp4"
     work = tmp_path / "ws"
     work.mkdir()
     chamadas: list[list[str]] = []
 
     def fake_rodar(cmd, **kwargs):
+        assert kwargs["env"]["SSH_AUTH_SOCK"] == "/tmp/ssh-fixture"
+        assert "OPENAI_API_KEY" not in kwargs["env"]
         if cmd[0] == "ssh":
+            assert "-a" in cmd
             cmd = _sem_invocador_remoto(cmd)
         chamadas.append(list(cmd))
         if cmd[0] == "ssh":

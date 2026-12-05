@@ -37,6 +37,8 @@ def test_pipeline_dryrun(tmp_path, monkeypatch):
         (("loudness",), (), "ffmpeg", 0),
         (("imagens",), (), "remotion_m4", 1),
         (("loudness", "palavras"), (), "remotion_m4", 1),
+        (("quadro_ilegivel",), (), "ffmpeg", 0),
+        (("mp4_ilegivel",), (), "ffmpeg", 0),
         (("loudness",), ("loudness",), "ffmpeg", 1),
     ],
 )
@@ -47,12 +49,15 @@ def test_fallback_do_remotion_e_portao_final(
     import sys
     from dataclasses import asdict
 
+    from PIL import UnidentifiedImageError
+
     from conftest import CRED_PADRAO
     from dramamuse import artifacts, cli, llm, minimax, remotion_m4, render, verificar
     from dramamuse.contrato import Checagem
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("DRAMAMUSE_RENDERER", "remotion_m4")
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-ficticia-do-preflight")
     monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
     monkeypatch.setattr("dramamuse.temas.jev_offline", lambda *_: None)
     trilha = tmp_path / "trilha.mp3"
@@ -68,8 +73,14 @@ def test_fallback_do_remotion_e_portao_final(
         chamadas.append("voz")
         audio = Path(pasta) / "narracao.mp3"
         audio.write_bytes(b"voz de teste")
+        for i in range(len(falas)):
+            (Path(pasta) / f"fala-{i + 1:02d}.mp3").write_bytes(b"fala de teste")
+        marcas = [
+            {"word": palavra, "start_ms": i * 6700 + j * 250, "end_ms": i * 6700 + j * 250 + 220}
+            for i, fala in enumerate(falas) for j, palavra in enumerate(fala.split())
+        ]
         return {"audio": str(audio), "durs": [6.7] * len(falas), "ritmo": 10,
-                "marcas": [], "sentencas": []}
+                "marcas": marcas, "sentencas": []}
 
     def imagem(prompt, destino, **kwargs):
         Path(destino).write_bytes(b"imagem de teste")
@@ -83,7 +94,9 @@ def test_fallback_do_remotion_e_portao_final(
                                   [*imagens, audio, srt, str(Path(pasta) / "legendas.ass"),
                                    str(Path(pasta) / "roteiro.json")]})
         Path(destino).write_bytes(b"remotion_m4")
-        return {"renderer": "remotion_m4", "mp4": "short.mp4"}
+        (Path(pasta) / "remotion_episode.tsx").write_text("export {}", encoding="utf-8")
+        return {"renderer": "remotion_m4", "mp4": "short.mp4",
+                "m4_usage": [{"etapa": "geracao"}]}
 
     def ffmpeg(imagens, audio, ass, destino, **kwargs):
         chamadas.append("ffmpeg")
@@ -91,6 +104,8 @@ def test_fallback_do_remotion_e_portao_final(
         assert all(p.read_bytes() == conteudo for p, conteudo in entradas_remotion.items())
         Path(destino).write_bytes(b"ffmpeg")
         return destino
+
+    medir_real = verificar._medir
 
     def medir(pasta, *, gerar_prova=True):
         conteudo = (Path(pasta) / "short.mp4").read_text()
@@ -100,8 +115,20 @@ def test_fallback_do_remotion_e_portao_final(
         capa = json.loads((Path(pasta) / "capa.json").read_text())
         assert capa["short_sha256"] == sha
         falhas = falhas_remotion if atual == "remotion_m4" else falhas_ffmpeg
+        if "mp4_ilegivel" in falhas:
+            chamadas.append("candidato")
+            return medir_real(pasta, gerar_prova=gerar_prova)
         checagens = [Checagem(nome, False, "medida de teste", "dentro do limite")
-                     for nome in falhas]
+                     for nome in falhas if nome != "quadro_ilegivel"]
+        if "quadro_ilegivel" in falhas:
+            def quadro_incompleto(*_args):
+                raise UnidentifiedImageError("ffmpeg nao devolveu um quadro")
+
+            eventos = verificar._eventos_srt(str(Path(pasta) / "legendas.srt"))
+            with monkeypatch.context() as m:
+                m.setattr(verificar, "_quadro", quadro_incompleto)
+                checagens.append(verificar._checar_legendas(
+                    str(Path(pasta) / "short.mp4"), eventos, remotion=True))
         chamadas.append("portão" if gerar_prova else "candidato")
         return {"ok": not falhas, "perfil": "pt_40s", "short_sha256": sha,
                 "checagens": [asdict(c) for c in checagens], "motivos": [c.motivo for c in checagens]}
@@ -117,10 +144,15 @@ def test_fallback_do_remotion_e_portao_final(
     episodio = pipeline.rodar_tema("tema", str(tmp_path / "out"), bgm=str(trilha))
     pasta = Path(episodio["pasta"])
     assert not (pasta / "verificacao.json").exists()
+    assert not (pasta / "prova.jpg").exists()
     manifesto = pipeline.ler_manifesto(str(pasta))
     assert manifesto["renderer"] == renderer
     if renderer == "ffmpeg":
-        assert "loudness: medida de teste" in manifesto["renderer_fallback"]
+        motivo = ("quadro de legenda ilegivel" if "quadro_ilegivel" in falhas_remotion
+                  else "loudness: medida de teste")
+        if "mp4_ilegivel" in falhas_remotion:
+            motivo = "ffprobe nao leu o MP4"
+        assert motivo in manifesto["renderer_fallback"]
     else:
         assert "renderer_fallback" not in manifesto
 
