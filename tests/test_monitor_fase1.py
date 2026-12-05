@@ -48,8 +48,8 @@ def test_monitor_detecta_abortar_cedo_em_3_posts_piores(tmp_path: Path):
     metricas = tmp_path / "metricas"
     _gravar_snapshot(
         metricas,
-        "20261209T1100Z.json",
-        "2026-12-09 08:00 BRT",
+        "20261209T1200Z.json",
+        "2026-12-09 09:00 BRT",
         [
             _post_tt("2026-12-05 08:30 BRT", 90, 3.0, 0.03),
             _post_tt("2026-12-05 21:00 BRT", 105, 3.5, 0.035),
@@ -102,8 +102,8 @@ def test_monitor_cli_notifica_via_avisar_e_deduplica(tmp_path: Path):
     metricas = tmp_path / "metricas"
     _gravar_snapshot(
         metricas,
-        "20261209T1100Z.json",
-        "2026-12-09 08:00 BRT",
+        "20261209T1200Z.json",
+        "2026-12-09 09:00 BRT",
         [
             _post_tt("2026-12-05 08:30 BRT", 95, 3.0, 0.03),
             _post_tt("2026-12-05 21:00 BRT", 100, 3.1, 0.031),
@@ -149,3 +149,46 @@ def test_monitor_cli_notifica_via_avisar_e_deduplica(tmp_path: Path):
     r2 = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     assert r2.returncode == 2
     assert log_avisos.read_text(encoding="utf-8").count("---") == 1
+
+
+def test_monitor_le_schema_real_buffer_metricas_e_calcula_retencao(tmp_path: Path):
+    metricas = tmp_path / "metricas"
+    out = tmp_path / "out"
+    for i, dur in enumerate((90.0, 100.0, 100.0), 1):
+        ep = f"avulso-2026-12-0{i}-manha"
+        (out / ep).mkdir(parents=True)
+        (out / ep / "manifesto.json").write_text(
+            json.dumps({"duracao_narracao_s": dur}), encoding="utf-8",
+        )
+        (out / ep / "verificacao.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
+
+    _gravar_snapshot(
+        metricas,
+        "20261209T1200Z.json",
+        "2026-12-09 09:00 BRT",
+        [
+            {
+                "episodio": "avulso-2026-12-01-manha",
+                "rede": "tiktok",
+                "publicado_brt": "2026-12-05 08:30 BRT",
+                "buffer_metricas": {"views": 150, "averageTimeWatched": 4.5},
+            },
+            {
+                "episodio": "avulso-2026-12-02-manha",
+                "rede": "tiktok",
+                "publicado_brt": "2026-12-06 08:30 BRT",
+                "buffer_metricas": {"views": 140, "averageTimeWatched": 4.2},
+            },
+            {
+                "episodio": "avulso-2026-12-03-manha",
+                "rede": "tiktok",
+                "publicado_brt": "2026-12-07 08:30 BRT",
+                "buffer_metricas": {"views": 130, "averageTimeWatched": 4.0},
+            },
+        ],
+    )
+    res = MOD.avaliar_fase1(metricas, out_dir=out, exp_desde="2026-12-05 08:30 BRT")
+    assert res["n_posts_tiktok"] == 3
+    assert res["mediana_views"] == 140.0
+    assert res["mediana_watch_s"] == 4.2
+    assert abs(res["mediana_retencao"] - 0.042) < 1e-6
