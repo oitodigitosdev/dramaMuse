@@ -154,7 +154,7 @@ def test_monitor_cli_notifica_via_avisar_e_deduplica(tmp_path: Path):
 def test_monitor_le_schema_real_buffer_metricas_e_calcula_retencao(tmp_path: Path):
     metricas = tmp_path / "metricas"
     out = tmp_path / "out"
-    for i, (views, watch, dur) in enumerate(((150, 4.5, 90.0), (140, 4.2, 100.0), (130, 4.0, 100.0)), 1):
+    for i, dur in enumerate((90.0, 100.0, 100.0), 1):
         ep = f"avulso-2026-12-0{i}-manha"
         (out / ep).mkdir(parents=True)
         (out / ep / "manifesto.json").write_text(
