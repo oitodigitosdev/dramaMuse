@@ -168,7 +168,9 @@ def voz_eq_ativa() -> bool:
 
 
 def filtro_audio(total: float, *, drop_s: float | None = None,
-                 voz_eq: bool | None = None) -> str:
+                 voz_eq: bool | None = None,
+                 idx_voz: int = 1, idx_trilha: int = 2,
+                 loudnorm: str | None = None) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
     que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
 
@@ -179,6 +181,9 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
     instante e devolve o volume no proprio instante, sem cortar a faixa.
     `voz_eq` (ou `DRAMAMUSE_VOZ_EQ=1`) aplica EQ grave, compressor e ambiencia
     sutil na voz antes do ducking e do mix.
+    `idx_voz`/`idx_trilha` deixam o renderer Remotion entrar com o audio do mp4
+    (indice 0) e a trilha (indice 1); `loudnorm` emenda a normalizacao na mesma
+    passada quando o chamador precisa de video e audio num encode so.
     """
     aplicar_eq = voz_eq_ativa() if voz_eq is None else bool(voz_eq)
     fim = max(total - 1.5, 0)
@@ -189,16 +194,19 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
         drop = (f",volume=volume='if(between(t,{inicio:.3f},{drop_s:.3f}),"
                 f"{ganho:.6f},1)':eval=frame")
     cadeia_voz = f"{FILTRO_VOZ_EQ}," if aplicar_eq else ""
-    return (
-        "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
+    grafo = (
+        f"[{idx_trilha}:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
         "stop_periods=-1:stop_duration=0.25:stop_threshold=-35dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
         f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5"
         f"{drop}[trilha];"
-        f"[1:a]{cadeia_voz}aformat=fltp:44100:stereo,asplit=2[voz][sc];"
+        f"[{idx_voz}:a]{cadeia_voz}aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
-        "[voz][duck]amix=inputs=2:duration=first:normalize=0[a]"
+        "[voz][duck]amix=inputs=2:duration=first:normalize=0"
     )
+    if loudnorm:
+        return f"{grafo}[mix];[mix]{loudnorm}[a]"
+    return f"{grafo}[a]"
 
 
 # --- SFX (OIT-78): banco CC0 em assets/sfx, mix antes do loudnorm ---

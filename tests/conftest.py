@@ -24,6 +24,15 @@ CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
                "Licensed under Creative Commons: By Attribution 4.0 License")
 
 
+@pytest.fixture(autouse=True)
+def _renderer_ffmpeg(monkeypatch):
+    """Os testes existentes esperam o caminho ffmpeg; o padrao novo e remotion_m4.
+
+    Testes do renderer remotion removem a variavel no proprio teste.
+    """
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "ffmpeg")
+
+
 @pytest.fixture
 def temporada_en(tmp_path, monkeypatch):
     """Temporada minima para o portao do EN: sem `DRAMAMUSE_TEMPORADA` o app le a

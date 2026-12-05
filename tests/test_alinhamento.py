@@ -796,11 +796,13 @@ def test_script_relegendar_gera_srt_ass_alinhamento_e_erro_cli(tmp_path, monkeyp
     assert relegendar.main([str(ep), "--saida", str(tmp_path / "erro_out")]) == 1
 
 
-def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch):
+@pytest.mark.parametrize("renderer", ["ffmpeg", "remotion_m4"])
+def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch, renderer):
     from PIL import Image
     from conftest import CRED_PADRAO
-    from dramamuse import capa, llm, minimax, musica, pipeline, render
+    from dramamuse import capa, llm, minimax, musica, pipeline, remotion_m4, render
 
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", renderer)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
     monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-offline")
@@ -858,11 +860,20 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
 
     monkeypatch.setattr(minimax, "gerar_imagem", fake_png)
     monkeypatch.setattr(render, "montar", lambda images, audio, ass, destino, **k: (Path(destino).write_bytes(b"mp4"), destino)[1])
+    def montar_remotion(pasta, roteiro, imagens, audio, srt, destino, **kwargs):
+        Path(destino).write_bytes(b"mp4")
+        return {"mp4": "short.mp4", "renderer": "remotion_m4"}
+
+    monkeypatch.setattr(remotion_m4, "montar_remotion_m4", montar_remotion)
     monkeypatch.setattr(capa, "queimar_no_frame0", lambda v_in, c, v_out: (Path(v_out).write_bytes(Path(v_in).read_bytes()), v_out)[1])
 
     out_dir = tmp_path / "out"
     res = pipeline.rodar_tema("o porteiro da noite", str(out_dir))
     ep_dir = Path(res["pasta"])
+    manifesto = json.loads((ep_dir / "manifesto.json").read_text())
+    assert manifesto["renderer"] == renderer
+    assert manifesto["duracoes_cenas"] == [6.8] * 6
+    assert "tomadas" not in manifesto
     recibo_path = ep_dir / "alinhamento.json"
     assert recibo_path.is_file()
     recibo = json.loads(recibo_path.read_text(encoding="utf-8"))

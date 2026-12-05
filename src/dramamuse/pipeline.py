@@ -619,6 +619,32 @@ def _continuidade_da_pasta(pasta: str) -> str:
     return ""
 
 
+def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> dict:
+    """Renderer padrao `remotion_m4`; `DRAMAMUSE_RENDERER=ffmpeg` e dry_run usam ffmpeg.
+
+    Qualquer falha do remotion_m4 (sem chave, sem node, erro HTTP, tsc, render,
+    timeout) vira aviso e cai no caminho ffmpeg, sem derrubar o episodio. A funcao
+    e pequena para ser testada sem rodar o episodio inteiro.
+    """
+    from . import remotion_m4
+
+    if dry_run or remotion_m4.renderer_ativo() != "remotion_m4":
+        meta = dict(tentar_ffmpeg() or {})
+        meta.setdefault("renderer", "ffmpeg")
+        return meta
+    try:
+        meta = dict(tentar_remotion() or {})
+        meta.setdefault("renderer", "remotion_m4")
+        return meta
+    except Exception as exc:
+        print(f"Aviso: remotion_m4 falhou ({type(exc).__name__}: {exc}); "
+              "caindo no ffmpeg", flush=True)
+        meta = dict(tentar_ffmpeg() or {})
+        meta["renderer"] = "ffmpeg"
+        meta["renderer_fallback"] = str(exc) or type(exc).__name__
+        return meta
+
+
 def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
     """Grava `capa.jpg` com o texto do gancho (ou o titulo) para o inicio do video.
 
@@ -1431,34 +1457,49 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         # as imagens; ela entra na MESMA passada final do `ass`, sem re-encodar
         # o short.mp4 inteiro depois. Do frame 1 em diante a cena fica limpa.
         from . import capa as capa_mod
+        from . import remotion_m4
 
         capa_jpg = _capa_do_frame0(pasta, roteiro)
-        if ct.tomadas:
-            assert ct.tomadas is not None
-            modelado = eh_modelado(roteiro)
-            por_cena = [len(c.get("imagens") or []) for c in roteiro["cenas"]] if modelado else None
-            ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
-                        for c in roteiro["cenas"]] if modelado else None)
-            cartelas = ([[str(img.get("tipo") or "") == "cartela" for img in c["imagens"]]
-                         for c in roteiro["cenas"]] if modelado else None)
-            toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
-                                           ancoras=ancoras, imagens_por_cena=por_cena,
-                                           cartelas=cartelas,
-                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1],
-                                           cena_virada=virada)
-            print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
-            mp = render.montar_tomadas(pasta, toms, audio, ass,
-                                      os.path.join(pasta, "short.mp4"), bgm=trilha,
-                                      cena_virada=virada, capa=capa_jpg)
-        else:
-            toms = None
-            mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                               durs=durs, bgm=trilha, cena_virada=virada,
-                               capa=capa_jpg)
+        destino = os.path.join(pasta, "short.mp4")
+
+        def _ffmpeg() -> dict:
+            if ct.tomadas:
+                assert ct.tomadas is not None
+                modelado = eh_modelado(roteiro)
+                por_cena = ([len(c.get("imagens") or []) for c in roteiro["cenas"]]
+                            if modelado else None)
+                ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
+                            for c in roteiro["cenas"]] if modelado else None)
+                cartelas = ([[str(img.get("tipo") or "") == "cartela" for img in c["imagens"]]
+                             for c in roteiro["cenas"]] if modelado else None)
+                toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
+                                               ancoras=ancoras, imagens_por_cena=por_cena,
+                                               cartelas=cartelas,
+                                               tomadas_teto=ct.limites_tomadas(sum(durs))[1],
+                                               cena_virada=virada)
+                print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
+                mp = render.montar_tomadas(pasta, toms, audio, ass, destino, bgm=trilha,
+                                           cena_virada=virada, capa=capa_jpg)
+            else:
+                toms = None
+                mp = render.montar(imagens, audio, ass, destino, durs=durs, bgm=trilha,
+                                   cena_virada=virada, capa=capa_jpg)
+            return {"mp4": os.path.basename(mp), "tomadas": toms, "renderer": "ffmpeg"}
+
+        def _remotion() -> dict:
+            return remotion_m4.montar_remotion_m4(
+                pasta, roteiro, imagens, audio, srt, destino,
+                bgm=trilha, capa=capa_jpg, duracao_s=sum(durs), dry_run=dry_run,
+            )
+
+        rend = escolher_render_short(
+            dry_run=dry_run, tentar_remotion=_remotion, tentar_ffmpeg=_ffmpeg,
+        )
+        mp = os.path.join(pasta, rend.get("mp4") or "short.mp4")
         # Offset 0 do frame 0: e esse registro que o publicar manda ao
         # Instagram/TikTok como capa do post (Buffer nao aceita capa separada).
         capa_mod.gravar_capa_json(pasta, mp, offset_ms=0, segundos=0)
-        return {"mp4": os.path.basename(mp), "tomadas": toms}
+        return rend
 
     rend = rec.executar(pasta, "render", _render) or {}
     tomadas = rend.get("tomadas")
@@ -1482,7 +1523,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         manifesto["custo_runware"] = custo_runware
     if tomadas is not None:
         manifesto["tomadas"] = tomadas
+    if durs:
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
+    manifesto["renderer"] = rend.get("renderer") or "ffmpeg"
+    if rend.get("renderer_fallback"):
+        manifesto["renderer_fallback"] = rend["renderer_fallback"]
+    if rend.get("render_executor"):
+        manifesto["render_executor"] = rend["render_executor"]
+        manifesto["render_duracao_s"] = rend.get("render_duracao_s")
+    if rend.get("m4_usage"):
+        manifesto["m4_usage"] = rend["m4_usage"]
+        manifesto["custo_m4_usd"] = rend.get("custo_m4_usd", 0.0)
     from . import manifesto as manifesto_mod
     manifesto_mod.criar(pasta, manifesto)
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
