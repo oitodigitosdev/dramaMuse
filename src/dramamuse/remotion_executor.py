@@ -8,10 +8,10 @@ Ordem, no mesmo espirito do seletor da CI (`.github/workflows/offline.yml`):
 
 A chamada ao MiniMax-M4, o `tsc`, a preparacao de assets e o mix final ficam
 sempre na VPS. So o passo pesado (`npx remotion render`) sai: os `remotion
-still` da revisao visual continuam na VPS (poucos PNGs, sem npm).
-`MINIMAX_API_KEY` nunca entra em argumento nem em ambiente de
-comando remoto: `ambiente_remoto` remove toda variavel `MINIMAX*` do env dos
-rsync/ssh/instabox.
+still` da revisao visual continuam na VPS. So a VPS mantem as dependencias
+instaladas entre tentativas. O PC recria e remove o workspace, e a sandbox
+do Instabox e efemera.
+O render recebe um ambiente filtrado na VPS e nos executores remotos.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -64,6 +65,16 @@ CARIMBO_REL = "node_modules/.dramamuse-lock.sha256"
 REMOTION_BIN_REL = "node_modules/.bin/remotion"
 LINHAS_DE_ERRO = 40
 WORKSPACE_RENDER = ("package.json", "package-lock.json", "tsconfig.json", "src", "public")
+AMBIENTE_RENDER = (
+    "PATH", "HOME", "LANG", "LC_*", "TMPDIR",
+    "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS",
+    "npm_config_cache", "npm_config_offline", "npm_config_prefer_offline",
+    "npm_config_prefer_online",
+    "DRAMAMUSE_REMOTION_DIR", "DRAMAMUSE_REMOTION_EXECUTOR",
+    "DRAMAMUSE_REMOTION_INSTABOX", "DRAMAMUSE_REMOTION_TIMEOUT_S",
+    "DRAMAMUSE_REMOTION_PC_BROWSER", "DRAMAMUSE_REMOTION_CRF",
+    "DRAMAMUSE_REMOTION_CONCURRENCY",
+)
 
 
 # --- seletor ---------------------------------------------------------------
@@ -116,10 +127,21 @@ def timeout_render_s(env: Mapping[str, str] | None = None) -> int:
         return 1800
 
 
-def ambiente_remoto(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Ambiente para comando remoto: a chave do M4 nunca sai da VPS."""
-    origem = dict(os.environ if env is None else env)
-    return {k: v for k, v in origem.items() if "MINIMAX" not in k.upper()}
+def ambiente_render(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    origem = os.environ if env is None else env
+    return {k: v for k, v in origem.items()
+            if any(fnmatchcase(k, permitido) for permitido in AMBIENTE_RENDER)}
+
+
+def _script_isolado(comando: str) -> str:
+    """Reconstrói o ambiente a partir da lista permitida no próprio host."""
+    permitidos = "|".join(AMBIENTE_RENDER)
+    filtro = (
+        'vars=(); for nome in $(compgen -e); do '
+        f'case "$nome" in {permitidos}) vars+=("$nome=${{!nome}}");; esac; done; '
+        'exec /usr/bin/env -i "${vars[@]}" /bin/bash -c "$1"'
+    )
+    return f"BASH_ENV= /bin/bash -c {shlex.quote(filtro)} -- {shlex.quote(comando)}"
 
 
 # --- auxiliares de processo ------------------------------------------------
@@ -159,13 +181,13 @@ def _mensagem_falha(o_que: str, cmd: Any, codigo: int, *saidas: Any) -> str:
     msg = f"{o_que} falhou ({codigo})"
     if comando:
         msg += f": {comando}"
-    saida = _ultimas_linhas(*saidas)
+    saida = _ultimas_linhas(*(redigir(_como_texto(s)) for s in saidas if s))
     if saida:
         msg += "\n" + saida
     return redigir(msg)
 
 
-def _rodar(
+def rodar_comando(
     cmd: list[str],
     *,
     timeout: int,
@@ -174,18 +196,21 @@ def _rodar(
     env: Mapping[str, str] | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
+    """Captura e redige a saída antes de devolvê-la ao chamador."""
     try:
         proc = subprocess.run(
-            cmd, cwd=cwd, env=dict(env) if env is not None else None,
-            check=False, capture_output=True, text=True, timeout=timeout,
+            cmd, cwd=cwd, env=dict(env) if env is not None else ambiente_render(),
+            check=False, capture_output=True, text=True, errors="replace", timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         msg = _mensagem_falha(o_que, exc.cmd or cmd, -1, exc.stdout, exc.stderr)
-        raise RuntimeError(f"{msg}\n[excedeu {timeout}s]") from exc
+        raise RuntimeError(f"{msg}\n[excedeu {timeout}s]") from None
     except OSError as exc:
         raise RuntimeError(
-            f"{o_que} nao pode ser executado ({_comando_para_log(cmd)}): {exc}"
-        ) from exc
+            redigir(f"{o_que} nao pode ser executado ({_comando_para_log(cmd)}): {exc}")
+        ) from None
+    proc.stdout = redigir(proc.stdout)
+    proc.stderr = redigir(proc.stderr)
     if check and proc.returncode != 0:
         raise RuntimeError(
             _mensagem_falha(o_que, cmd, proc.returncode, proc.stdout, proc.stderr)
@@ -272,18 +297,26 @@ def _exigir_arquivo(caminho: Path) -> None:
 
 def _ssh_pc() -> list[str]:
     return [
-        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        "ssh", "-a", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
         "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=3", "-i", PC_CHAVE,
     ]
+
+
+def _ambiente_ssh(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    origem = os.environ if env is None else env
+    resultado = ambiente_render(origem)
+    if "SSH_AUTH_SOCK" in origem:
+        resultado["SSH_AUTH_SOCK"] = origem["SSH_AUTH_SOCK"]
+    return resultado
 
 
 def _pc(
     comando: str, env: dict[str, str], *, timeout: int, o_que: str,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    return _rodar(
-        [*_ssh_pc(), PC_USUARIO_HOST, comando],
+    return rodar_comando(
+        [*_ssh_pc(), PC_USUARIO_HOST, _script_isolado(comando)],
         timeout=timeout, env=env, o_que=o_que, check=check,
     )
 
@@ -327,7 +360,7 @@ def navegador_pc(env: Mapping[str, str] | None = None, *, raiz: str = PC_WORKSPA
     if forcado:
         return forcado
     proc = _pc(
-        script_navegador_pc(raiz), ambiente_remoto(env),
+        script_navegador_pc(raiz), _ambiente_ssh(env),
         timeout=TIMEOUT_SSH_S, o_que="descobrir navegador no PC",
     )
     linhas = [linha.strip() for linha in proc.stdout.splitlines() if linha.strip()]
@@ -350,7 +383,7 @@ def _mp4_no_pc(ws_sh: str, nome: str, env: dict[str, str]) -> bool:
 
 def render_pc(work_dir: Path, saida: Path, timeout_s: int) -> int:
     """Renderiza no PC ocioso e devolve o mp4; retorna a concorrencia usada."""
-    env = ambiente_remoto()
+    env = _ambiente_ssh()
     tentativa = uuid.uuid4().hex
     ws, ws_sh = f"{PC_WORKSPACE}/{tentativa}", f"{PC_WORKSPACE_SH}/{tentativa}"
     try:
@@ -368,7 +401,7 @@ def _render_pc(
     rsync = ["rsync", "-a", "-e", shlex.join(_ssh_pc())]
     _pc(f"mkdir -p {ws_sh}", env, timeout=TIMEOUT_SSH_S,
         o_que="criar workspace no PC")
-    _rodar(
+    rodar_comando(
         [*rsync, "--relative", "--exclude", ".*",
          *(f"{work_dir}/./{entrada}" for entrada in WORKSPACE_RENDER),
          f"{PC_USUARIO_HOST}:{ws}/"],
@@ -402,8 +435,8 @@ def _render_pc(
         msg = f"render no PC terminou sem gerar o mp4 ({remoto_mp4})"
         if saida_render:
             msg += "\n" + saida_render
-        raise RuntimeError(msg)
-    _rodar(
+        raise RuntimeError(redigir(msg))
+    rodar_comando(
         [*rsync, f"{PC_USUARIO_HOST}:{remoto_mp4}", str(saida)],
         timeout=TIMEOUT_SSH_S, env=env, o_que="rsync do mp4 do PC",
     )
@@ -418,8 +451,8 @@ def _ib(
 ) -> subprocess.CompletedProcess[str]:
     # `--timeout` do exec e limitado a 600 s; o render usa `_ib_render`.
     limite = min(timeout, 600)
-    return _rodar(
-        ["instabox", "exec", nome, "--timeout", str(limite), "--", comando],
+    return rodar_comando(
+        ["instabox", "exec", nome, "--timeout", str(limite), "--", _script_isolado(comando)],
         timeout=limite + 60, env=env, o_que=o_que,
     )
 
@@ -433,8 +466,8 @@ def _ib_render(
     limite e `jobs wait` acompanha o job ate o fim (ou ate `timeout_s`).
     Falha traz o codigo, o comando e as ultimas linhas do log do job.
     """
-    saida = _rodar(
-        ["instabox", "exec", "--background", nome, "--json", "--", comando],
+    saida = rodar_comando(
+        ["instabox", "exec", "--background", nome, "--json", "--", _script_isolado(comando)],
         timeout=120, env=env, o_que="iniciar render na sandbox",
     ).stdout
     try:
@@ -442,11 +475,11 @@ def _ib_render(
     except (TypeError, ValueError):
         job = saida.strip().split()[0] if saida.strip() else ""
     if not job:
-        raise RuntimeError(
+        raise RuntimeError(redigir(
             f"instabox exec --background nao devolveu jobId: {comando}\n"
             f"{_ultimas_linhas(saida)}"
-        )
-    espera = _rodar(
+        ))
+    espera = rodar_comando(
         ["instabox", "jobs", "wait", nome, job, "--timeout", f"{timeout_s}s"],
         timeout=timeout_s + 120, env=env, o_que="render Remotion na sandbox",
         check=False,
@@ -459,13 +492,13 @@ def _ib_render(
     for trecho in (detalhe, log):
         if trecho and trecho not in msg:
             msg += "\n" + trecho
-    raise RuntimeError(msg)
+    raise RuntimeError(redigir(msg))
 
 
 def _log_do_job(nome: str, job: str, env: dict[str, str]) -> str:
     """Le a saida propria do job em segundo plano; nunca mascara o erro original."""
     try:
-        proc = _rodar(
+        proc = rodar_comando(
             ["instabox", "jobs", "logs", nome, job], timeout=TIMEOUT_SSH_S,
             env=env, o_que="ler log do job na sandbox", check=False,
         )
@@ -479,11 +512,11 @@ def _criar_sandbox(nome: str, env: dict[str, str]) -> None:
     # nunca chega (o render usa CPU); a sandbox sai no finally de qualquer jeito.
     base = ["instabox", "create", "--name", nome, "--no-wait"]
     try:
-        _rodar([*base, "--vcpus", "8", "--mem-mib", "16384"], timeout=60, env=env,
+        rodar_comando([*base, "--vcpus", "8", "--mem-mib", "16384"], timeout=60, env=env,
                o_que="criacao da sandbox Instabox")
     except RuntimeError:
-        _rodar(base, timeout=60, env=env, o_que="criacao da sandbox Instabox")
-    _rodar(["instabox", "wait", nome], timeout=900, env=env,
+        rodar_comando(base, timeout=60, env=env, o_que="criacao da sandbox Instabox")
+    rodar_comando(["instabox", "wait", nome], timeout=900, env=env,
            o_que="aguardar a sandbox Instabox")
 
 
@@ -494,7 +527,10 @@ GARANTIR_FERRAMENTAS = (
 
 def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
     """Renderiza numa sandbox efemera; a sandbox e apagada mesmo com erro."""
-    env = ambiente_remoto()
+    env = ambiente_render()
+    for nome_var in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "INSTABOX_SERVER"):
+        if nome_var in os.environ:
+            env[nome_var] = os.environ[nome_var]
     nome = f"dramamuse-render-{uuid.uuid4().hex}"
     try:
         _criar_sandbox(nome, env)
@@ -507,7 +543,7 @@ def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
                     shutil.copytree(fonte, stage / entrada, ignore=shutil.ignore_patterns(".*"))
                 else:
                     shutil.copy2(fonte, stage / entrada)
-            _rodar(["instabox", "push", nome, str(stage), INSTABOX_WORKSPACE],
+            rodar_comando(["instabox", "push", nome, str(stage), INSTABOX_WORKSPACE],
                    timeout=TIMEOUT_SSH_S, env=env, o_que="envio do workspace ao Instabox")
 
         faltando = _ib(nome, GARANTIR_FERRAMENTAS, env, timeout=TIMEOUT_SSH_S,
@@ -536,7 +572,7 @@ def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
         cmd = " ".join(shlex.quote(a) for a in _cmd_render(conc, f"out/{saida.name}"))
         _ib_render(nome, f"cd {raiz} && mkdir -p out && {cmd}",
                    env, timeout_s=timeout_s)
-        _rodar(["instabox", "pull", nome, f"{INSTABOX_WORKSPACE}/out/{saida.name}",
+        rodar_comando(["instabox", "pull", nome, f"{INSTABOX_WORKSPACE}/out/{saida.name}",
                 str(saida)], timeout=TIMEOUT_SSH_S, env=env,
                o_que="trazer o mp4 da sandbox")
         _exigir_arquivo(saida)
@@ -544,10 +580,10 @@ def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
     finally:
         apagar = ["instabox", "rm", nome, "--yes"]
         try:
-            _rodar(apagar, timeout=120, env=env, o_que="remocao da sandbox Instabox")
+            rodar_comando(apagar, timeout=120, env=env, o_que="remocao da sandbox Instabox")
         except RuntimeError:
             try:
-                _rodar([*apagar, "--no-wait"], timeout=30, env=env,
+                rodar_comando([*apagar, "--no-wait"], timeout=30, env=env,
                        o_que="solicitar remocao da sandbox Instabox")
             except RuntimeError as exc:
                 print(f"Aviso: sandbox Instabox {nome} nao removida ({exc})", flush=True)
@@ -566,8 +602,8 @@ def render_local(work_dir: Path, saida: Path, timeout_s: int) -> int:
     if shutil.which("nice"):
         cmd = ["nice", "-n", "15", *cmd]
     cmd = ["timeout", "-k", "10s", f"{timeout_s}s", *cmd]
-    _rodar(cmd, cwd=str(work_dir), timeout=timeout_s + 15,
-           env=ambiente_remoto(), o_que="render Remotion local")
+    rodar_comando(cmd, cwd=str(work_dir), timeout=timeout_s + 15,
+           o_que="render Remotion local")
     _exigir_arquivo(saida)
     return conc
 

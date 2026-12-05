@@ -5,6 +5,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import zipfile
 from types import SimpleNamespace
 
@@ -20,6 +21,10 @@ from dramamuse import artifacts, verificar
 
 def _run_fake(*args, **kwargs):
     return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+def _sem_invocador_remoto(cmd):
+    return [*cmd[:-1], shlex.split(cmd[-1])[-1]]
 
 
 # --- renderer_ativo ---------------------------------------------------------
@@ -160,6 +165,58 @@ def test_npm_ci_roda_sem_binario_do_remotion_mesmo_com_carimbo(tmp_path, monkeyp
     (work / "node_modules/remotion").mkdir(parents=True)
     remotion_m4.preparar_workspace_remotion(work, 300, tem_capa=True)
     assert sum(1 for c in chamadas if c[:2] == ["npm", "ci"]) == 2
+
+
+@pytest.mark.parametrize("variavel", ["BUFFER_ACCESS_TOKEN", "CLOUDINARY_URL", "GEMINI_API_KEY"])
+def test_npm_nao_recebe_nem_exibe_credencial_de_outro_servico(
+    tmp_path, monkeypatch, capsys, variavel,
+):
+    segredo = "credencial-ficticia-que-deve-sumir"
+    monkeypatch.setenv(variavel, segredo)
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "remotion_m4")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    npm = tmp_path / "npm"
+    npm.write_text(
+        f"#!/bin/sh\n"
+        f'test -z "${{{variavel}+presente}}" || exit 97\n'
+        f"printf '%s\\n' 'saída com {segredo}'\n"
+        f"printf '%s\\n' 'erro com {segredo}' >&2\n"
+        "exit 7\n",
+        encoding="utf-8",
+    )
+    npm.chmod(0o755)
+
+    resultado = escolher_render_short(
+        dry_run=False,
+        tentar_remotion=lambda: remotion_m4.preparar_workspace_remotion(tmp_path / "ws", 300),
+        tentar_ffmpeg=lambda: {"mp4": "short.mp4"},
+    )
+
+    assert resultado["renderer"] == "ffmpeg"
+    assert "npm ci na VPS falhou (7)" in resultado["renderer_fallback"]
+    assert "saída com ***" in resultado["renderer_fallback"]
+    assert "erro com ***" in resultado["renderer_fallback"]
+    captura = capsys.readouterr()
+    assert segredo not in captura.out + captura.err + resultado["renderer_fallback"]
+
+
+def test_comando_remoto_filtra_ambiente_do_host():
+    comando = shlex.join([sys.executable, "-c", "import os; print(dict(os.environ))"])
+    proc = subprocess.run(
+        ["/bin/sh", "-c", rex._script_isolado(comando)],
+        env={"PATH": "/usr/bin", "HOME": "/home/executor", "LC_ALL": "C",
+             "NODE_OPTIONS": "--max-old-space-size=4096", "npm_config_cache": "/tmp/cache npm",
+             "DRAMAMUSE_REMOTION_CONCURRENCY": "2", "INSTABOX_API_KEY": "fixture",
+             "INSTABOX_API_URL": "https://instabox.invalid", "BUFFER_ACCESS_TOKEN": "fixture",
+             "npm_config_token": "fixture"},
+        capture_output=True, text=True, check=True,
+    )
+    for permitido in ("PATH", "HOME", "LC_ALL", "NODE_OPTIONS", "npm_config_cache",
+                      "DRAMAMUSE_REMOTION_CONCURRENCY", "/tmp/cache npm"):
+        assert permitido in proc.stdout
+    for bloqueado in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "BUFFER_ACCESS_TOKEN",
+                      "npm_config_token", "fixture"):
+        assert bloqueado not in proc.stdout
 
 
 # --- decisao do renderer e fallback ----------------------------------------
@@ -387,6 +444,8 @@ def test_executar_render_sobe_o_erro_quando_todos_falham(tmp_path, monkeypatch):
 def test_instabox_apaga_sandbox_mesmo_com_erro(tmp_path, monkeypatch):
     monkeypatch.setenv("DRAMAMUSE_REMOTION_CRF", "27")
     monkeypatch.setenv("MINIMAX_API_KEY", "segredo-fixture")
+    monkeypatch.setenv("INSTABOX_API_KEY", "chave-fixture-instabox")
+    monkeypatch.setenv("INSTABOX_API_URL", "https://instabox.invalid")
     work = tmp_path / "ws"
     work.mkdir()
     (work / "package.json").write_text("{}", encoding="utf-8")
@@ -398,9 +457,15 @@ def test_instabox_apaga_sandbox_mesmo_com_erro(tmp_path, monkeypatch):
     chamadas: list[list[str]] = []
 
     def fake_rodar(cmd, **kwargs):
+        if cmd[1] == "exec":
+            cmd = _sem_invocador_remoto(cmd)
         chamadas.append(list(cmd))
         assert "MINIMAX_API_KEY" not in kwargs["env"]
+        assert kwargs["env"]["INSTABOX_API_KEY"] == "chave-fixture-instabox"
+        assert kwargs["env"]["INSTABOX_API_URL"] == "https://instabox.invalid"
         assert all("segredo-fixture" not in arg for arg in cmd)
+        assert all("chave-fixture-instabox" not in arg and "instabox.invalid" not in arg
+                   for arg in cmd)
         if cmd[:2] == ["instabox", "push"]:
             assert not (Path(cmd[-2]) / ".npmrc").exists()
         if cmd[0] == "instabox" and cmd[1] == "exec" and "remotion render" in cmd[-1]:
@@ -409,7 +474,7 @@ def test_instabox_apaga_sandbox_mesmo_com_erro(tmp_path, monkeypatch):
             return SimpleNamespace(returncode=0, stdout="16\n", stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(rex, "_rodar", fake_rodar)
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
     monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
 
     with pytest.raises(RuntimeError, match="render falhou"):
@@ -432,7 +497,7 @@ def test_instabox_solicita_remocao_mesmo_sem_confirmacao_da_criacao(tmp_path, mo
         provisionadas.remove(cmd[2])
 
     provisionadas = set()
-    monkeypatch.setattr(rex, "_rodar", rodar)
+    monkeypatch.setattr(rex, "rodar_comando", rodar)
     with pytest.raises(RuntimeError, match="resposta da criação perdida"):
         rex.render_instabox(tmp_path, tmp_path / "raw.mp4", 60)
     assert provisionadas == set()
@@ -448,7 +513,7 @@ def test_instabox_render_usa_job_para_passar_do_limite_de_600s(monkeypatch):
                 returncode=0, stdout='{"jobId": "job-1", "pid": 42}', stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(rex, "_rodar", fake_rodar)
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
     rex._ib_render("sbx", "npx remotion render x", {"PATH": "/bin"}, timeout_s=1800)
 
     assert chamadas[0][:3] == ["instabox", "exec", "--background"]
@@ -473,7 +538,7 @@ def test_instabox_erro_inclui_saida_do_job(monkeypatch):
                 returncode=0, stdout="Error: boom no render\nat Episode.tsx:12", stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(rex, "_rodar", fake_rodar)
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
     comando = "cd dramaMuse-remotion && npx --no-install remotion render src/index.ts"
     with pytest.raises(RuntimeError) as excinfo:
         rex._ib_render("sbx", comando, {"PATH": "/bin"}, timeout_s=1800)
@@ -495,7 +560,7 @@ def test_rodar_falha_traz_comando_e_ultimas_linhas(monkeypatch):
 
     monkeypatch.setattr(rex.subprocess, "run", fake_run)
     with pytest.raises(RuntimeError) as excinfo:
-        rex._rodar(["npm", "ci"], timeout=5, o_que="teste de falha")
+        rex.rodar_comando(["npm", "ci"], timeout=5, o_que="teste de falha")
 
     mensagem = str(excinfo.value)
     assert "teste de falha falhou (3)" in mensagem
@@ -511,12 +576,19 @@ def test_cmd_render_usa_no_install():
 
 
 def test_render_pc_isola_e_limpa_cada_tentativa(tmp_path, monkeypatch):
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/ssh-fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "segredo-fixture")
     saida = tmp_path / "remotion_raw.mp4"
     work = tmp_path / "ws"
     work.mkdir()
     chamadas: list[list[str]] = []
 
     def fake_rodar(cmd, **kwargs):
+        assert kwargs["env"]["SSH_AUTH_SOCK"] == "/tmp/ssh-fixture"
+        assert "OPENAI_API_KEY" not in kwargs["env"]
+        if cmd[0] == "ssh":
+            assert "-a" in cmd
+            cmd = _sem_invocador_remoto(cmd)
         chamadas.append(list(cmd))
         if cmd[0] == "ssh":
             if cmd[-1] == "nproc":
@@ -526,7 +598,7 @@ def test_render_pc_isola_e_limpa_cada_tentativa(tmp_path, monkeypatch):
             saida.write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(rex, "_rodar", fake_rodar)
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
     monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
     rex.render_pc(work, saida, 60)
     rex.render_pc(work, saida, 60)
@@ -549,6 +621,8 @@ def test_render_pc_concorrencia_e_metade_dos_nucleos(tmp_path, monkeypatch):
     chamadas: list[tuple[list[str], dict[str, str]]] = []
 
     def fake_rodar(cmd, **kwargs):
+        if cmd[0] == "ssh":
+            cmd = _sem_invocador_remoto(cmd)
         chamadas.append((list(cmd), dict(kwargs.get("env") or {})))
         if cmd[0] == "ssh":
             if cmd[-1] == "nproc":
@@ -558,7 +632,7 @@ def test_render_pc_concorrencia_e_metade_dos_nucleos(tmp_path, monkeypatch):
             saida.write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(rex, "_rodar", fake_rodar)
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
     monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
 
     assert rex.render_pc(work, saida, 60) == 4
@@ -578,12 +652,14 @@ def test_render_pc_concorrencia_e_metade_dos_nucleos(tmp_path, monkeypatch):
 
 
 def _fake_render_pc(monkeypatch, tmp_path, saida, *, probe="", existe=True, render_out=""):
-    """Fake de `_rodar` para o caminho do PC (ssh/rsync, sem rede)."""
+    """Substitui SSH e rsync no caminho do PC."""
     work = tmp_path / "ws"
     work.mkdir(exist_ok=True)
     chamadas: list[list[str]] = []
 
     def fake_rodar(cmd, **kwargs):
+        if cmd[0] == "ssh":
+            cmd = _sem_invocador_remoto(cmd)
         chamadas.append(list(cmd))
         if cmd[0] == "ssh":
             ultimo = cmd[-1]
@@ -601,7 +677,7 @@ def _fake_render_pc(monkeypatch, tmp_path, saida, *, probe="", existe=True, rend
             saida.write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(rex, "_rodar", fake_rodar)
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
     monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
     return work, chamadas
 
@@ -784,7 +860,7 @@ def test_render_local_aplica_crf(tmp_path, monkeypatch):
         chamadas.append(cmd)
         saida.write_bytes(b"mp4")
 
-    monkeypatch.setattr(rex, "_rodar", render)
+    monkeypatch.setattr(rex, "rodar_comando", render)
     rex.render_local(tmp_path, saida, 60)
     assert {"--codec=h264", "--pixel-format=yuv420p", "--crf=25"} <= set(chamadas[0])
 
@@ -796,6 +872,7 @@ def test_finalizar_mp4_limita_tamanho_apos_mix(tmp_path, monkeypatch, tamanho):
     def mix(cmd, **kwargs):
         with Path(cmd[-1]).open("wb") as mp4:
             mp4.truncate(tamanho)
+        return _run_fake()
 
     monkeypatch.setattr(remotion_m4.subprocess, "run", mix)
     if tamanho > 90_000_000:

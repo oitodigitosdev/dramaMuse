@@ -23,7 +23,7 @@ import textwrap
 from dataclasses import asdict, replace
 from typing import Literal, TypeAlias
 
-from PIL import Image, ImageDraw, ImageFont, ImageStat
+from PIL import Image, ImageDraw, ImageFont, ImageStat, UnidentifiedImageError
 
 from .abertura import checar_abertura
 from .legenda import termos_de_prompt
@@ -175,7 +175,8 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
                     f"todas {provedores}")
 
 
-def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checagem:
+def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
+                     remotion: bool = False) -> Checagem:
     if not eventos:
         return Checagem("legendas_queimadas", False, "sem eventos de legenda",
                         "maioria com legenda", estado="NOT_MEASURED")
@@ -183,7 +184,13 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checa
         return Checagem("legendas_queimadas", False, "evento com duracao zero ou negativa",
                         "eventos com duracao positiva")
     amostra = eventos[::max(1, len(eventos) // 8)][:8]
-    vistos = sum(1 for ini, fim, _ in amostra if _checar_legenda_visivel(_quadro(mp4, (ini + fim) / 2)))
+    try:
+        vistos = sum(1 for ini, fim, _ in amostra if _checar_legenda_visivel(_quadro(mp4, (ini + fim) / 2)))
+    except (subprocess.CalledProcessError, UnidentifiedImageError):
+        if not remotion:
+            raise
+        return Checagem("legendas_queimadas", False, "quadro de legenda ilegivel no MP4",
+                        "maioria com legenda", estado="NOT_MEASURED")
     return Checagem("legendas_queimadas", bool(amostra) and vistos * 2 >= len(amostra),
                     f"{vistos}/{len(amostra)} quadros com legenda", "maioria com legenda")
 
@@ -891,7 +898,29 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
     return _gravar_prova(pasta, buffer.getvalue())
 
 
-def _medir(pasta: str) -> dict:
+FALHAS_DO_REMOTION = frozenset({
+    "short.mp4", "resolucao", "fps", "codecs", "audio_hz", "faststart", "duracao", "loudness",
+    "legendas_queimadas", "trilha", "fim_legenda", "capa_no_post", "render_remotion",
+})
+
+
+def motivo_fallback_remotion(pasta: str) -> str | None:
+    """Mede o candidato com o mesmo contrato do portão, sem gravar um recibo."""
+    relatorio = _medir(pasta, gerar_prova=False)
+    falhas = {c["nome"] for c in relatorio["checagens"] if not c["ok"]}
+    if not falhas or not falhas <= FALHAS_DO_REMOTION:
+        return None
+    if falhas & {"trilha", "short.mp4"} and not ler_manifesto(pasta).get("trilha"):
+        return None
+    if falhas & {"legendas_queimadas", "fim_legenda", "short.mp4"}:
+        srt = os.path.join(pasta, "legendas.srt")
+        eventos = _eventos_srt(srt) if os.path.isfile(srt) else []
+        if not eventos or any(fim <= ini for ini, fim, _ in eventos):
+            return None
+    return "; ".join(relatorio["motivos"])
+
+
+def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
     mp4 = os.path.join(pasta, "short.mp4")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
@@ -939,16 +968,25 @@ def _medir(pasta: str) -> dict:
         checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
     dur = 0.0
     short_sha: str | None = None
+    info = None
     if not os.path.exists(mp4):
         checagens.append(Checagem("short.mp4", False, "ausente", "presente"))
     else:
-        info = _ffprobe(mp4)
+        short_sha = sha256_arquivo(mp4)
+        try:
+            info = _ffprobe(mp4)
+        except subprocess.CalledProcessError:
+            if not remotion:
+                raise
+            checagens.append(Checagem("short.mp4", False, "ffprobe nao leu o MP4",
+                                      "MP4 legivel"))
+    if info is not None:
+        assert short_sha is not None
         v = next((s for s in info["streams"] if s["codec_type"] == "video"), {})
         a = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
         num, den = (v.get("r_frame_rate") or "0/1").split("/")
         fps = int(num) / int(den)
         dur = float(info["format"]["duration"])
-        short_sha = sha256_arquivo(mp4)
         codecs = f"{v.get('codec_name')}+{a.get('codec_name')}"
         try:
             hz = int(a.get("sample_rate") or 0)
@@ -977,7 +1015,7 @@ def _medir(pasta: str) -> dict:
                         "diferenca ate 0.15s")]
               if contrato.tomadas and not remotion else []),
             faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
-            _checar_legendas(mp4, eventos),
+            _checar_legendas(mp4, eventos, remotion=remotion),
             _checar_ass(pasta),
             _checar_titulo_fora_do_frame0(pasta, mp4, fps, dur, roteiro),
             _checar_capa_no_post(pasta, short_sha),
@@ -987,6 +1025,13 @@ def _medir(pasta: str) -> dict:
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
+    elif remotion and short_sha is not None:
+        checagens += [
+            _checar_ass(pasta), _checar_credito(pasta, manifesto, False),
+            _checar_titulo_fora_do_frame0(pasta, mp4, contrato.fps, dur, roteiro),
+        ]
+        if contrato.tomadas:
+            checagens.append(_checar_primeira_fala(pasta, manifesto))
     gancho = roteiro.get("gancho_tela")
     texto_gancho = str((gancho.get("texto") if isinstance(gancho, dict) else gancho) or "").strip()
     if texto_gancho:
@@ -1005,8 +1050,12 @@ def _medir(pasta: str) -> dict:
     motivos = [c.motivo for c in checagens if not c.ok]
     relatorio = {"ok": ok, "perfil": contrato.nome, "short_sha256": short_sha,
                  "checagens": [asdict(c) for c in checagens], "audiovisual": detalhes_av}
-    if os.path.exists(mp4):
-        relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
+    if gerar_prova and info is not None:
+        try:
+            relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
+        except (subprocess.CalledProcessError, UnidentifiedImageError):
+            if ok or not remotion:
+                raise
     relatorio["motivos"] = motivos
     return relatorio
 

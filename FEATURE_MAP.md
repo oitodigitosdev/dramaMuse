@@ -37,8 +37,8 @@ Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
 | Gradação de cor (paleta preto/creme com acento vermelho, aplicada no render e na capa) | `gradacao.py` | cópia graduada em `/tmp`; o `imagem-NN.png` pago e o sha256 de `recuperacao.json` não mudam | `GRADACAO_ATIVA = False` desliga e o render volta à cor crua do provedor | `tests/test_gradacao.py` |
 | Legendas por largura medida, até duas linhas e quatro palavras por linha | `subs.py` | `legendas.srt`, `legendas.ass` (karaokê) | nenhum | `--verificar`: legendas_queimadas, fim_legenda |
 | Trilha (humor do roteiro e biblioteca preparada separadamente) | `musica.py`, `musica/` | faixa no mix, crédito no `post.md` | sem faixa: gera só narração, mas **não publica** | crédito (autor + fonte + licença) validado **antes** de TTS/imagem; `--verificar`: trilha, credito; a biblioteca versionada é coberta por teste |
-| Render (Ken Burns, ducking, legenda queimada, loudnorm -14, capa no frame 0) | `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps; `capa.jpg` 1080x1920 | nenhum: falha do libass aborta | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
-| Post | `pipeline.py` | `post.md`, `manifesto.json` (origem das imagens, humor, faixa, crédito) | nenhum | abrir `post.md` |
+| Post | `pipeline.py` | `post.md` | nenhum | abrir `post.md` |
+| Render | `remotion_m4.py`, `remotion_executor.py`, `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps, `capa.jpg` 1080x1920, `manifesto.json` | Remotion → ffmpeg após erro de execução ou reprovação do render | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Verificação | `verificar.py`, `contrato.py`, `temas.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); episódio EN exige recibo Jev vigente, aprovado no corte (inclusive modelado). Título/capa só no frame 0 (`titulo_fora_do_frame0`, `gancho_tela`); no modelado a imagem 1 (fundo da capa) é cobrada por `ameaca_na_primeira_imagem` (`politica_imagens` 2). Sem OCR; texto nos pixels não é medido. Recibo igual reutiliza a verificação |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
 | Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo horário livre (padrão 08:30/21:00 BRT) | nenhum: horário ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
@@ -54,6 +54,17 @@ transcrição de cada vídeo baixado (`molde.py`; não escreve no segundo-céreb
 A CI executa as regressões e os renders lentos no Instabox (`instabox-medium`).
 Workflow em `.github/workflows/offline.yml`; conferência em
 [CI no Instabox](DEPLOY.md#ci-no-instabox).
+
+## Render do vídeo
+
+O Remotion tenta renderizar no PC ocioso, no Instabox e na VPS. Só a VPS
+reutiliza as dependências npm instaladas no workspace. O PC cria e remove um
+workspace por tentativa, e o Instabox usa uma sandbox efêmera.
+
+O pipeline mede o candidato Remotion com as checagens de `--verificar`. Se
+todas as falhas forem do render, tenta ffmpeg uma vez com os mesmos insumos e
+registra `renderer=ffmpeg` e `renderer_fallback` no manifesto. O job roda
+`--verificar` no vídeo final antes de agendar.
 
 ## Gancho de tela e capa (EN)
 
