@@ -76,7 +76,7 @@ Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`m
 Desenvolvimento e PRs entram em `staging`. Merge em `staging`, promoção `staging` → `main` e
 deploy seguem sem ok novo quando o PR tem revisão do Neon com `veredito=ok` para o head,
 nenhum achado aberto e a CI verde (ok durável do Marcos, 23/11 e 29/11/2026); o deploy
-respeita a janela proibida. O trabalho de código vai pelo T3 Code (em clone próprio fora de
+roda com o job parado (`scripts/deploy.sh` recusa se o lock do job estiver preso). O trabalho de código vai pelo T3 Code (em clone próprio fora de
 `/projetos/*`); não criar branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
 E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 
@@ -122,14 +122,12 @@ O que ainda depende de julgamento fica com a revisão do PR:
 ## Proibido sem ok explícito do Marcos
 
 - merge de PR sem revisão do Neon `veredito=ok` no head, nenhum achado aberto e CI verde (com isso, `staging` e a promoção para `main` dispensam ok);
-- deploy (`scripts/deploy.sh`) fora do caminho acima ou na janela 17h50–18h40 BRT, rollback, troca do link do wrapper vivo, migração para `/projetos/dramaMuse-prod` e qualquer outra mudança na VPS de produção;
+- deploy (`scripts/deploy.sh`) fora do caminho acima, rollback, troca do link do wrapper vivo, migração para `/projetos/dramaMuse-prod` e qualquer outra mudança na VPS de produção;
 - mudança de cron (`crontab`), ligar/desligar serviços (shortsflow incluído);
 - publicação (Buffer, `--publicar`, rascunho incluso) e upload ao Cloudinary;
 - chamadas pagas: MiniMax, Gemini, Muse Spark em lote, GPT-6.2-Sol do roteiro (backend Codex do ChatGPT), Jev além do teste;
 - mensagem externa (e-mail, Telegram para terceiros, post, comentário em rede social);
 - mexer no Hermes do PC do Marcos.
-
-Janela proibida para qualquer coisa na VPS de produção: **17h50–18h40 BRT** (job das 18h00; ele gera, verifica e agenda, e publicar um episódio novo exige o sim do Marcos).
 
 ## VPS (só leitura sem ok, exceto `scripts/deploy.sh` pelo caminho aprovado)
 

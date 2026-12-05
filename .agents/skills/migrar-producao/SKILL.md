@@ -14,7 +14,7 @@ metadata:
 Só com ok explícito do Marcos **nesta conversa** para migrar ou reverter. Sem ok: mostre o plano e pare.
 
 ## Procedure
-1. Confirme: hora atual BRT fora de 17h50–18h40; `pgrep -f 'dramamuse-job-en.sh|dramamuse-job-2030-en.sh' || echo "job parado"`; `origin/main` contém o PR 2 (`git log origin/main --oneline | grep checkout-producao`).
+1. Confirme: `pgrep -f 'dramamuse-job-en.sh|dramamuse-job-2030-en.sh' || echo "job parado"`; `origin/main` contém o PR 2 (`git log origin/main --oneline | grep checkout-producao`).
 2. Se o PR 3 já estiver no `main`: o Marcos precisa ter posto `DRAMAMUSE_PERFIL=pt_40s` e `BUFFER_CHANNEL_YOUTUBE/INSTAGRAM/TIKTOK` no `.env` de dados. Pergunte ao Marcos; não abra o arquivo para conferir.
 3. Execute **exatamente** a seção "Migração (uma vez, na VPS)" do `DEPLOY.md` do `origin/main`, passo a passo, mostrando a saída de cada um:
    - cópia dos dados com `cp -a` para `/projetos/dramaMuse-dados`;

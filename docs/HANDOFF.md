@@ -38,8 +38,9 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
    permanentes: só essas duas. Escreva código no T3 Code, em clone próprio fora de
    `/projetos/*`; não deixe branch `feat/`/`fix/` remota depois do merge em `staging`.
    Uma coisa por PR, com teste; merge em `staging`, promoção `staging`→`main` e
-   `scripts/deploy.sh` (fora de 17h50–18h40 BRT) seguem sem ok novo quando o head tem
-   revisão do Neon com `veredito=ok`, nenhum achado aberto e CI verde. Cron, troca dos
+   `scripts/deploy.sh` (com o job parado; o script recusa se o lock do job estiver
+   preso) seguem sem ok novo quando o head tem revisão do Neon com `veredito=ok`,
+   nenhum achado aberto e CI verde. Cron, troca dos
    links do wrapper, rollback, publicação, serviço e chamada paga continuam exigindo ok
    explícito do Marcos (lista completa em `AGENTS.md`).
 4. Ao terminar: registre via `scripts/log.py` em `log.md` do segundo-cérebro e atualize
@@ -64,7 +65,8 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
   diária é `scripts/dramamuse-coleta.sh`. `scripts/cron-dramamuse.txt` documenta as
   linhas de cron. Os wrappers vivos em `/root/hermes-work/` são links simbólicos para
   `/projetos/dramaMuse-prod/scripts/` e acompanham o deploy; merge não instala nada,
-  `scripts/deploy.sh` segue o caminho aprovado em `AGENTS.md` (fora de 17h50–18h40 BRT),
+  `scripts/deploy.sh` segue o caminho aprovado em `AGENTS.md` (com o job parado; o
+  script recusa se o lock do job estiver preso),
   e cron, rollback ou troca dos links exigem ok explícito.
 - Qualidade: `dramamuse --verificar` (skill `verificar-episodio`); validação sem gasto:
   skill `validar-sem-gastar`; mudança com PR: skill `fazer-pr-dramamuse`.
