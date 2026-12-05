@@ -99,6 +99,41 @@ def escolher_snapshot(pasta: Path) -> Path | None:
     return max(candidatos, key=lambda p: p.name) if candidatos else None
 
 
+def _duracao_episodio(out_dir: Path | None, episodio: Any) -> float | None:
+    """Le `duracao_narracao_s` ou soma de `tomadas` em `out/<episodio>/manifesto.json`."""
+    if out_dir is None or not isinstance(episodio, str) or not episodio.strip():
+        return None
+    manifesto = _ler_json(out_dir / episodio.strip() / "manifesto.json")
+    if not isinstance(manifesto, dict):
+        return None
+    dur = _numero(manifesto.get("duracao_narracao_s"))
+    if dur is not None and dur > 0:
+        return dur
+    tomadas = manifesto.get("tomadas")
+    if isinstance(tomadas, list) and tomadas:
+        soma = sum(_numero(t.get("duracao_s")) or 0.0 for t in tomadas if isinstance(t, dict))
+        if soma > 0:
+            return soma
+    return None
+
+
+def _extrair_metricas_tiktok(post: dict[str, Any], out_dir: Path | None) -> tuple[float | None, float | None, float | None]:
+    """Extrai (watch_s, retencao, views) do post plano ou de `buffer_metricas`."""
+    bm = post.get("buffer_metricas") if isinstance(post.get("buffer_metricas"), dict) else {}
+    watch = _numero(post.get("watch_medio_s"))
+    if watch is None:
+        watch = _numero(bm.get("averageTimeWatched"))
+    views = _numero(post.get("views"))
+    if views is None:
+        views = _numero(bm.get("views"))
+    ret = _numero(post.get("retencao"))
+    if ret is None and watch is not None:
+        dur = _duracao_episodio(out_dir, post.get("episodio"))
+        if dur is not None and dur > 0:
+            ret = watch / dur
+    return watch, ret, views
+
+
 def _mediana(valores: list[float]) -> float | None:
     return float(median(valores)) if valores else None
 
@@ -223,9 +258,7 @@ def avaliar_fase1(
         if inicio is not None and pub < inicio:
             continue
         n_validos += 1
-        w = _numero(post.get("watch_medio_s"))
-        r = _numero(post.get("retencao"))
-        v = _numero(post.get("views"))
+        w, r, v = _extrair_metricas_tiktok(post, out_dir)
         if w is not None:
             watches.append(w)
         if r is not None:
