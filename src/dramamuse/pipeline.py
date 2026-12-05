@@ -24,7 +24,7 @@ from . import custo
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
-from .utils import slugify
+from .utils import redigir, slugify
 
 
 RECIBO_INVALIDO = ("recibo Jev ausente, invalido ou obsoleto: "
@@ -617,6 +617,68 @@ def _continuidade_da_pasta(pasta: str) -> str:
         with open(caminho, encoding="utf-8") as f:
             return f.read()
     return ""
+
+
+def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> dict:
+    """Renderer padrao `remotion_m4`; `DRAMAMUSE_RENDERER=ffmpeg` e dry_run usam ffmpeg.
+
+    Qualquer falha do remotion_m4 (sem chave, sem node, erro HTTP, tsc, render,
+    timeout) vira aviso e cai no caminho ffmpeg, sem derrubar o episodio. A funcao
+    e pequena para ser testada sem rodar o episodio inteiro.
+    """
+    from . import remotion_m4
+
+    if dry_run or remotion_m4.renderer_ativo() != "remotion_m4":
+        meta = dict(tentar_ffmpeg() or {})
+        meta.setdefault("renderer", "ffmpeg")
+        return meta
+    try:
+        meta = dict(tentar_remotion() or {})
+        meta.setdefault("renderer", "remotion_m4")
+        return meta
+    except Exception as exc:
+        motivo = redigir(str(exc)) or type(exc).__name__
+        print(f"Aviso: remotion_m4 falhou ({type(exc).__name__}: {motivo}); "
+              "caindo no ffmpeg", flush=True)
+        meta = dict(tentar_ffmpeg() or {})
+        meta["renderer"] = "ffmpeg"
+        meta["renderer_fallback"] = motivo
+        return meta
+
+
+def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) -> str:
+    from . import artifacts, capa, manifesto as manifesto_mod
+
+    mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
+    # O offset da capa precisa ficar vinculado aos bytes do render escolhido.
+    capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
+    artifacts.record_render_rights(pasta, trilha)
+    campos = ("tomadas", "renderer_fallback", "render_executor", "render_duracao_s",
+              "m4_usage", "custo_m4_usd")
+    manifesto_mod.criar(pasta, {
+        **manifesto,
+        "renderer": rend.get("renderer") or "ffmpeg",
+        **{campo: rend[campo] for campo in campos if rend.get(campo) is not None},
+    })
+    return mp4
+
+
+def _fallback_por_reprovacao(pasta: str, rend: dict, tentar_ffmpeg) -> dict:
+    from . import recuperacao, verificar
+
+    motivo = verificar.motivo_fallback_remotion(pasta)
+    if motivo is None:
+        return rend
+    motivo = redigir(motivo)
+    print(f"Aviso: verificador reprovou o Remotion ({motivo}); caindo no ffmpeg",
+          flush=True)
+    try:
+        fallback = tentar_ffmpeg()
+    except Exception as exc:
+        raise recuperacao.Permanente(redigir(f"fallback ffmpeg falhou: {exc}")) from None
+    custo_m4 = {campo: rend[campo] for campo in ("m4_usage", "custo_m4_usd")
+                if campo in rend}
+    return {**fallback, **custo_m4, "renderer": "ffmpeg", "renderer_fallback": motivo}
 
 
 def _capa_do_frame0(pasta: str, roteiro: dict) -> str:
@@ -1426,45 +1488,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             })
     alinhamento.gravar_alinhamento(pasta, cenas_alinhamento)
 
-    def _render():
-        # A capa e o still do frame 0: gera antes do render (so Pillow) e entrega
-        # as imagens; ela entra na MESMA passada final do `ass`, sem re-encodar
-        # o short.mp4 inteiro depois. Do frame 1 em diante a cena fica limpa.
-        from . import capa as capa_mod
-
-        capa_jpg = _capa_do_frame0(pasta, roteiro)
-        if ct.tomadas:
-            assert ct.tomadas is not None
-            modelado = eh_modelado(roteiro)
-            por_cena = [len(c.get("imagens") or []) for c in roteiro["cenas"]] if modelado else None
-            ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
-                        for c in roteiro["cenas"]] if modelado else None)
-            cartelas = ([[str(img.get("tipo") or "") == "cartela" for img in c["imagens"]]
-                         for c in roteiro["cenas"]] if modelado else None)
-            toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
-                                           ancoras=ancoras, imagens_por_cena=por_cena,
-                                           cartelas=cartelas,
-                                           tomadas_teto=ct.limites_tomadas(sum(durs))[1],
-                                           cena_virada=virada)
-            print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
-            mp = render.montar_tomadas(pasta, toms, audio, ass,
-                                      os.path.join(pasta, "short.mp4"), bgm=trilha,
-                                      cena_virada=virada, capa=capa_jpg)
-        else:
-            toms = None
-            mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                               durs=durs, bgm=trilha, cena_virada=virada,
-                               capa=capa_jpg)
-        # Offset 0 do frame 0: e esse registro que o publicar manda ao
-        # Instagram/TikTok como capa do post (Buffer nao aceita capa separada).
-        capa_mod.gravar_capa_json(pasta, mp, offset_ms=0, segundos=0)
-        return {"mp4": os.path.basename(mp), "tomadas": toms}
-
-    rend = rec.executar(pasta, "render", _render) or {}
-    tomadas = rend.get("tomadas")
-    mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
-    from .artifacts import record_render_rights
-    record_render_rights(pasta, trilha)
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct,
                          jev=roteiro.get("jev"))
     cred = musica.credito(trilha)
@@ -1480,11 +1503,62 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                  "chamadas_pagas": {"tts_gemini": custo.contagens().get("tts_gemini", 0)}}
     if custo_runware is not None:
         manifesto["custo_runware"] = custo_runware
-    if tomadas is not None:
-        manifesto["tomadas"] = tomadas
+    if durs:
         manifesto["duracoes_cenas"] = [round(d, 3) for d in durs]
-    from . import manifesto as manifesto_mod
-    manifesto_mod.criar(pasta, manifesto)
+
+    def _render():
+        # A capa e o still do frame 0: gera antes do render (so Pillow) e entrega
+        # as imagens; ela entra na MESMA passada final do `ass`, sem re-encodar
+        # o short.mp4 inteiro depois. Do frame 1 em diante a cena fica limpa.
+        from . import remotion_m4
+
+        capa_jpg = _capa_do_frame0(pasta, roteiro)
+        destino = os.path.join(pasta, "short.mp4")
+
+        def _ffmpeg() -> dict:
+            if ct.tomadas:
+                assert ct.tomadas is not None
+                modelado = eh_modelado(roteiro)
+                por_cena = ([len(c.get("imagens") or []) for c in roteiro["cenas"]]
+                            if modelado else None)
+                ancoras = ([[float(img["ancora"]) for img in c["imagens"]]
+                            for c in roteiro["cenas"]] if modelado else None)
+                cartelas = ([[str(img.get("tipo") or "") == "cartela" for img in c["imagens"]]
+                             for c in roteiro["cenas"]] if modelado else None)
+                toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
+                                               ancoras=ancoras, imagens_por_cena=por_cena,
+                                               cartelas=cartelas,
+                                               tomadas_teto=ct.limites_tomadas(sum(durs))[1],
+                                               cena_virada=virada)
+                print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
+                mp = render.montar_tomadas(pasta, toms, audio, ass, destino, bgm=trilha,
+                                           cena_virada=virada, capa=capa_jpg)
+            else:
+                toms = None
+                mp = render.montar(imagens, audio, ass, destino, durs=durs, bgm=trilha,
+                                   cena_virada=virada, capa=capa_jpg)
+            return {"mp4": os.path.basename(mp), "tomadas": toms, "renderer": "ffmpeg"}
+
+        def _remotion() -> dict:
+            return remotion_m4.montar_remotion_m4(
+                pasta, roteiro, imagens, audio, srt, destino,
+                bgm=trilha, capa=capa_jpg, duracao_s=sum(durs), dry_run=dry_run,
+            )
+
+        rend = escolher_render_short(
+            dry_run=dry_run, tentar_remotion=_remotion, tentar_ffmpeg=_ffmpeg,
+        )
+        if rend["renderer"] == "remotion_m4":
+            _gravar_render(pasta, rend, manifesto, trilha)
+            escolhido = _fallback_por_reprovacao(pasta, rend, _ffmpeg)
+            if escolhido is rend:
+                return rend
+            rend = escolhido
+        _gravar_render(pasta, rend, manifesto, trilha)
+        return rend
+
+    rend = rec.executar(pasta, "render", _render) or {}
+    mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
     return {"pasta": pasta, "mp4": mp4, "srt": srt, "post": post,
             "dur": dur, "cenas": len(imagens), "trilha": trilha}
 

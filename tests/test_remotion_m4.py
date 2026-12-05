@@ -1,0 +1,965 @@
+"""Testes offline do renderer Remotion + MiniMax-M4 (sem rede, sem node, sem gasto)."""
+from __future__ import annotations
+
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import zipfile
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from dramamuse import remotion_m4
+from dramamuse import remotion_executor as rex
+from dramamuse.pipeline import escolher_render_short
+from dramamuse.contrato import EN_FOLCLORE
+from dramamuse import artifacts, verificar
+
+
+def _run_fake(*args, **kwargs):
+    return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+def _sem_invocador_remoto(cmd):
+    return [*cmd[:-1], shlex.split(cmd[-1])[-1]]
+
+
+# --- renderer_ativo ---------------------------------------------------------
+
+def test_renderer_padrao_remotion(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+    assert remotion_m4.renderer_ativo() == "remotion_m4"
+
+
+def test_renderer_ffmpeg_respeitado(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "ffmpeg")
+    assert remotion_m4.renderer_ativo() == "ffmpeg"
+
+
+def test_renderer_valor_invalido_cai_no_padrao(monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "m4-magico")
+    assert remotion_m4.renderer_ativo() == "remotion_m4"
+
+
+# --- legendas e TSX ---------------------------------------------------------
+
+def test_converter_srt_para_cues(tmp_path):
+    srt = tmp_path / "legendas.srt"
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:01,500\nhello dark world\n\n"
+        "2\n00:00:02,000 --> 00:00:03,000\nsecond line\n",
+        encoding="utf-8",
+    )
+    cues = remotion_m4.converter_srt_para_cues(str(srt), duracao_s=1.8, fps=30)
+    assert [c["text"] for c in cues] == ["hello dark world"]
+    assert cues[0]["startFrame"] == 0
+    assert cues[0]["endFrame"] == 45
+    assert cues[0]["endSec"] == 1.5
+
+
+def test_extrair_tsx_com_think_e_cerca():
+    bruto = "<think>raciocinio</think>\n```tsx\nexport const Episode = () => null;\n```"
+    assert remotion_m4._extrair_tsx(bruto) == "export const Episode = () => null;\n"
+
+
+def test_extrair_tsx_sem_cerca():
+    bruto = "export const Episode = () => null;"
+    assert remotion_m4._extrair_tsx(bruto) == "export const Episode = () => null;\n"
+
+
+def test_extrair_tsx_opcional_nao_inventa_codigo():
+    assert remotion_m4._extrair_tsx_opcional("OK, looks clean.") is None
+    assert remotion_m4._extrair_tsx_opcional("```tsx\nconst x = 1;\n```") is None
+
+
+def test_extrair_tsx_com_think_sem_fechamento():
+    codigo = "import React from 'react';\nexport const Episode = () => null;"
+    assert remotion_m4._extrair_tsx("<think>raciocinio cortado") == "\n"
+    assert remotion_m4._extrair_tsx(f"<think>raciocinio\n{codigo}") == codigo + "\n"
+    assert remotion_m4._extrair_tsx(f"<think>raciocinio\n```tsx\n{codigo}\n```") == codigo + "\n"
+
+
+def test_extrair_tsx_prefere_ultimo_bloco_com_episode():
+    bruto = (
+        "```tsx\nexport const Episode = Rascunho;\n```\n"
+        "```typescript\nexport const Episode = Final;\n```\n"
+        "```ts\nconst outro = 1;\n```"
+    )
+    assert remotion_m4._extrair_tsx(bruto) == "export const Episode = Final;\n"
+
+
+def test_chamar_m4_api_registra_finish_reason(monkeypatch):
+    def responder(*args, **kwargs):
+        assert kwargs["json"]["reasoning_effort"] == "low"
+        return SimpleNamespace(json=lambda: {
+            "choices": [{"message": {"content": "<think>cortado"}, "finish_reason": "length"}],
+        })
+
+    monkeypatch.setattr(remotion_m4, "executar_http", responder)
+    monkeypatch.setattr(remotion_m4, "verificar_http", lambda resposta: None)
+    bruto, uso = remotion_m4._chamar_m4_api([], "fixture")
+    assert bruto == "<think>cortado"
+    assert uso["finish_reason"] == "length"
+
+
+# --- Root deterministico ----------------------------------------------------
+
+def test_root_tsx_com_capa_compoe_todas_as_camadas():
+    root = remotion_m4._root_tsx(123, tem_capa=True)
+    assert "Frame0Cover" in root
+    assert 'src="assets/capa.jpg"' in root
+    assert "SyncedCaptions" in root
+    assert 'audio/narracao.mp3' in root
+
+
+def test_root_tsx_sem_capa_nao_tem_frame0cover():
+    root = remotion_m4._root_tsx(123, tem_capa=False)
+    assert "Frame0Cover" not in root
+    assert "SyncedCaptions" in root
+    assert 'audio/narracao.mp3' in root
+
+
+# --- workspace: npm ci so quando o lock muda --------------------------------
+
+def test_npm_ci_so_roda_quando_carimbo_do_lock_muda(tmp_path, monkeypatch):
+    chamadas: list[list[str]] = []
+
+    def fake_run(cmd, *args, **kwargs):
+        chamadas.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(remotion_m4.subprocess, "run", fake_run)
+    work = tmp_path / "remotion"
+    remotion_m4.preparar_workspace_remotion(work, 300, tem_capa=True)
+    assert sum(1 for c in chamadas if c[:2] == ["npm", "ci"]) == 1
+    carimbo = work / "node_modules/.dramamuse-lock.sha256"
+    assert carimbo.is_file()
+    assert not (work / "carimbo-lock.sha256").exists()
+
+    # simula as dependencias instaladas; o carimbo mora dentro de node_modules
+    binario = work / "node_modules/.bin/remotion"
+    binario.parent.mkdir(parents=True)
+    binario.write_text("#!/bin/sh\n", encoding="utf-8")
+    binario.chmod(0o755)
+    remotion_m4.preparar_workspace_remotion(work, 300, tem_capa=True)
+    assert sum(1 for c in chamadas if c[:2] == ["npm", "ci"]) == 1
+
+
+def test_npm_ci_roda_sem_binario_do_remotion_mesmo_com_carimbo(tmp_path, monkeypatch):
+    chamadas: list[list[str]] = []
+
+    def fake_run(cmd, *args, **kwargs):
+        chamadas.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(remotion_m4.subprocess, "run", fake_run)
+    work = tmp_path / "remotion"
+    remotion_m4.preparar_workspace_remotion(work, 300, tem_capa=True)
+    carimbo = work / "node_modules/.dramamuse-lock.sha256"
+    assert carimbo.is_file()
+
+    # node_modules existe e o carimbo tambem, mas o binario do remotion sumiu
+    (work / "node_modules/remotion").mkdir(parents=True)
+    remotion_m4.preparar_workspace_remotion(work, 300, tem_capa=True)
+    assert sum(1 for c in chamadas if c[:2] == ["npm", "ci"]) == 2
+
+
+@pytest.mark.parametrize("variavel", ["BUFFER_ACCESS_TOKEN", "CLOUDINARY_URL", "GEMINI_API_KEY"])
+def test_npm_nao_recebe_nem_exibe_credencial_de_outro_servico(
+    tmp_path, monkeypatch, capsys, variavel,
+):
+    segredo = "credencial-ficticia-que-deve-sumir"
+    monkeypatch.setenv(variavel, segredo)
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "remotion_m4")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    npm = tmp_path / "npm"
+    npm.write_text(
+        f"#!/bin/sh\n"
+        f'test -z "${{{variavel}+presente}}" || exit 97\n'
+        f"printf '%s\\n' 'saída com {segredo}'\n"
+        f"printf '%s\\n' 'erro com {segredo}' >&2\n"
+        "exit 7\n",
+        encoding="utf-8",
+    )
+    npm.chmod(0o755)
+
+    resultado = escolher_render_short(
+        dry_run=False,
+        tentar_remotion=lambda: remotion_m4.preparar_workspace_remotion(tmp_path / "ws", 300),
+        tentar_ffmpeg=lambda: {"mp4": "short.mp4"},
+    )
+
+    assert resultado["renderer"] == "ffmpeg"
+    assert "npm ci na VPS falhou (7)" in resultado["renderer_fallback"]
+    assert "saída com ***" in resultado["renderer_fallback"]
+    assert "erro com ***" in resultado["renderer_fallback"]
+    captura = capsys.readouterr()
+    assert segredo not in captura.out + captura.err + resultado["renderer_fallback"]
+
+
+def test_comando_remoto_filtra_ambiente_do_host():
+    comando = shlex.join([sys.executable, "-c", "import os; print(dict(os.environ))"])
+    proc = subprocess.run(
+        ["/bin/sh", "-c", rex._script_isolado(comando)],
+        env={"PATH": "/usr/bin", "HOME": "/home/executor", "LC_ALL": "C",
+             "NODE_OPTIONS": "--max-old-space-size=4096", "npm_config_cache": "/tmp/cache npm",
+             "DRAMAMUSE_REMOTION_CONCURRENCY": "2", "INSTABOX_API_KEY": "fixture",
+             "INSTABOX_API_URL": "https://instabox.invalid", "BUFFER_ACCESS_TOKEN": "fixture",
+             "npm_config_token": "fixture"},
+        capture_output=True, text=True, check=True,
+    )
+    for permitido in ("PATH", "HOME", "LC_ALL", "NODE_OPTIONS", "npm_config_cache",
+                      "DRAMAMUSE_REMOTION_CONCURRENCY", "/tmp/cache npm"):
+        assert permitido in proc.stdout
+    for bloqueado in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "BUFFER_ACCESS_TOKEN",
+                      "npm_config_token", "fixture"):
+        assert bloqueado not in proc.stdout
+
+
+# --- decisao do renderer e fallback ----------------------------------------
+
+def test_dry_run_nunca_chama_remotion(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+    chamadas: list[str] = []
+    meta = escolher_render_short(
+        dry_run=True,
+        tentar_remotion=lambda: chamadas.append("remotion"),
+        tentar_ffmpeg=lambda: {"mp4": "short.mp4", "tomadas": None},
+    )
+    assert chamadas == []
+    assert meta["renderer"] == "ffmpeg"
+
+
+def test_escolher_render_short_cai_no_ffmpeg_com_fallback(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+
+    def estoura():
+        raise RuntimeError("HTTP 500")
+
+    meta = escolher_render_short(
+        dry_run=False,
+        tentar_remotion=estoura,
+        tentar_ffmpeg=lambda: {"mp4": "short.mp4", "tomadas": None},
+    )
+    assert meta["renderer"] == "ffmpeg"
+    assert "HTTP 500" in meta["renderer_fallback"]
+
+
+def test_lock_remotion_ocupado_dispara_ffmpeg(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+
+    def remotion_ocupado():
+        with remotion_m4._trava(tmp_path):
+            pytest.fail("um segundo render conseguiu o workspace ocupado")
+
+    with remotion_m4._trava(tmp_path):
+        resultado = escolher_render_short(
+            dry_run=False, tentar_remotion=remotion_ocupado,
+            tentar_ffmpeg=lambda: {"mp4": "short.mp4"},
+        )
+    assert resultado["renderer"] == "ffmpeg"
+    assert "workspace Remotion ocupado" in resultado["renderer_fallback"]
+
+
+def test_remotion_m4_falha_com_mocks_cai_no_ffmpeg(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("HTTP 500 do M4")))
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    imagens = []
+    for i in range(2):
+        p = pasta / f"imagem-{i + 1:02d}.png"
+        Image.new("RGB", (96, 96), (20, 10, 8)).save(p)
+        imagens.append(str(p))
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
+
+    meta = escolher_render_short(
+        dry_run=False,
+        tentar_remotion=lambda: remotion_m4.montar_remotion_m4(
+            str(pasta), roteiro, imagens, str(audio), str(srt),
+            str(pasta / "short.mp4"), duracao_s=2.0,
+        ),
+        tentar_ffmpeg=lambda: {"mp4": "short.mp4", "tomadas": None},
+    )
+    assert meta["renderer"] == "ffmpeg"
+    assert "HTTP 500" in meta["renderer_fallback"]
+
+
+# --- verificar: tomadas x render Remotion ----------------------------------
+
+def test_verificar_renderer_remotion_nao_exige_tomadas(tmp_path):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    tsx = pasta / "remotion_episode.tsx"
+    tsx.write_text("export const Episode = () => null;")
+    raw = pasta / "remotion_m4_raw-geracao-1.txt"
+    raw.write_text("diagnostico")
+    manifesto = {"perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+                 "m4_usage": [{"etapa": "geracao"}]}
+    artifacts.atomic_json(pasta / "manifesto.json", manifesto)
+    bundle, vinculo = artifacts.snapshot(pasta)
+    assert vinculo["inventory"][tsx.name] == artifacts.sha(tsx)
+    assert (bundle / tsx.name).read_text() == tsx.read_text()
+    assert raw.name not in vinculo["inventory"]
+    assert not (bundle / raw.name).exists()
+    checks = verificar._checagens_do_render(EN_FOLCLORE, str(bundle), manifesto)
+    assert "tomadas" not in {c.nome for c in checks}
+    assert checks[0].ok is True
+    assert checks[1].nome == "imagens_distintas"
+    assert checks[1].ok is False
+
+
+def test_verificar_renderer_remotion_exige_tsx_e_uso(tmp_path):
+    manifesto = {"renderer": "remotion_m4"}  # sem m4_usage nem tsx
+    checks = verificar._checagens_do_render(EN_FOLCLORE, str(tmp_path), manifesto)
+    assert checks[0].nome == "render_remotion"
+    assert checks[0].ok is False
+
+
+def test_verificar_sem_renderer_segue_exigindo_tomadas(tmp_path):
+    checks = verificar._checagens_do_render(EN_FOLCLORE, str(tmp_path), {})
+    nomes = {c.nome for c in checks}
+    assert "tomadas" in nomes
+    assert not any(c.ok for c in checks)
+
+
+def test_verificar_remotion_reprova_tsx_vazio_e_imagens_repetidas(tmp_path):
+    (tmp_path / "roteiro.json").write_text('{"cenas":[]}', encoding="utf-8")
+    artifacts.atomic_json(tmp_path / "manifesto.json", {
+        "perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+        "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"] * 12,
+    })
+    (tmp_path / "remotion_episode.tsx").touch()
+    for i in range(1, 13):
+        (tmp_path / f"imagem-{i:02d}.png").write_bytes(b"imagem-repetida")
+
+    relatorio = verificar.verificar(str(tmp_path))
+    checks = {checagem["nome"]: checagem for checagem in relatorio["checagens"]}
+    assert relatorio["ok"] is False
+    assert checks["render_remotion"]["estado"] == "FAIL"
+    assert checks["imagens_distintas"]["estado"] == "FAIL"
+    assert "tomadas" not in checks
+
+
+# --- package-data -----------------------------------------------------------
+
+def test_kit_esta_no_package_data():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    texto = (root / "pyproject.toml").read_text(encoding="utf-8")
+    for esperado in (
+        "remotion_kit/package.json",
+        "remotion_kit/package-lock.json",
+        "remotion_kit/tsconfig.json",
+        "remotion_kit/src/*.ts",
+        "remotion_kit/src/components/*.tsx",
+    ):
+        assert esperado in texto
+
+
+# --- executor do passo pesado (pc -> instabox -> local) ---------------------
+
+def test_ordem_de_escolha_pc_livre_depois_instabox_depois_local():
+    assert rex.escolher_executores(True, True, {}) == ["pc", "instabox", "local"]
+
+
+def test_ordem_de_escolha_pc_ocupado_pula_para_o_instabox():
+    assert rex.escolher_executores(False, True, {}) == ["instabox", "local"]
+
+
+def test_ordem_de_escolha_sem_instabox_usa_a_vps():
+    assert rex.escolher_executores(False, False, {}) == ["local"]
+    assert rex.escolher_executores(
+        False, True, {"DRAMAMUSE_REMOTION_INSTABOX": "0"}) == ["local"]
+
+
+def test_ordem_de_escolha_forcada_por_env():
+    for nome in rex.EXECUTORES:
+        assert rex.escolher_executores(
+            True, True, {"DRAMAMUSE_REMOTION_EXECUTOR": nome}) == [nome]
+
+
+def test_ordem_de_escolha_env_invalido_segue_auto():
+    assert rex.escolher_executores(
+        True, False, {"DRAMAMUSE_REMOTION_EXECUTOR": "m4-magico"}) == ["pc", "local"]
+
+
+def test_executar_render_cai_para_o_proximo_executor(tmp_path, monkeypatch):
+    saida = tmp_path / "remotion_raw.mp4"
+    chamadas: list[str] = []
+
+    def _falha(nome):
+        def _impl(work_dir, destino, timeout_s):
+            chamadas.append(nome)
+            raise RuntimeError(f"{nome} caiu")
+        return _impl
+
+    def _local_ok(work_dir, destino, timeout_s):
+        chamadas.append("local")
+        destino.write_bytes(b"mp4")
+        return 2
+
+    monkeypatch.setitem(rex._EXECUTORES, "pc", _falha("pc"))
+    monkeypatch.setitem(rex._EXECUTORES, "instabox", _falha("instabox"))
+    monkeypatch.setitem(rex._EXECUTORES, "local", _local_ok)
+
+    meta = rex.executar_render(
+        tmp_path, saida, timeout_s=60, env={},
+        pc_livre_fn=lambda: True, instabox_fn=lambda: True,
+    )
+    assert chamadas == ["pc", "instabox", "local"]
+    assert meta["render_executor"] == "local"
+    assert meta["render_concurrency"] == 2
+    assert meta["render_duracao_s"] >= 0
+
+
+def test_executar_render_sobe_o_erro_quando_todos_falham(tmp_path, monkeypatch):
+    def _falha(work_dir, destino, timeout_s):
+        raise RuntimeError("sem render")
+
+    for nome in rex.EXECUTORES:
+        monkeypatch.setitem(rex._EXECUTORES, nome, _falha)
+
+    with pytest.raises(RuntimeError, match="todos os executores"):
+        rex.executar_render(
+            tmp_path, tmp_path / "raw.mp4", timeout_s=60, env={"DRAMAMUSE_REMOTION_EXECUTOR": "local"},
+            pc_livre_fn=lambda: False, instabox_fn=lambda: False,
+        )
+
+
+def test_instabox_apaga_sandbox_mesmo_com_erro(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_CRF", "27")
+    monkeypatch.setenv("MINIMAX_API_KEY", "segredo-fixture")
+    monkeypatch.setenv("INSTABOX_API_KEY", "chave-fixture-instabox")
+    monkeypatch.setenv("INSTABOX_API_URL", "https://instabox.invalid")
+    work = tmp_path / "ws"
+    work.mkdir()
+    (work / "package.json").write_text("{}", encoding="utf-8")
+    (work / "package-lock.json").write_text("{}", encoding="utf-8")
+    (work / "tsconfig.json").write_text("{}", encoding="utf-8")
+    (work / "src").mkdir()
+    (work / "public").mkdir()
+    (work / ".npmrc").touch()
+    chamadas: list[list[str]] = []
+
+    def fake_rodar(cmd, **kwargs):
+        if cmd[1] == "exec":
+            cmd = _sem_invocador_remoto(cmd)
+        chamadas.append(list(cmd))
+        assert "MINIMAX_API_KEY" not in kwargs["env"]
+        assert kwargs["env"]["INSTABOX_API_KEY"] == "chave-fixture-instabox"
+        assert kwargs["env"]["INSTABOX_API_URL"] == "https://instabox.invalid"
+        assert all("segredo-fixture" not in arg for arg in cmd)
+        assert all("chave-fixture-instabox" not in arg and "instabox.invalid" not in arg
+                   for arg in cmd)
+        if cmd[:2] == ["instabox", "push"]:
+            assert not (Path(cmd[-2]) / ".npmrc").exists()
+        if cmd[0] == "instabox" and cmd[1] == "exec" and "remotion render" in cmd[-1]:
+            raise RuntimeError("render falhou")
+        if cmd[0] == "instabox" and cmd[1] == "exec" and cmd[-1] == "nproc":
+            return SimpleNamespace(returncode=0, stdout="16\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
+
+    with pytest.raises(RuntimeError, match="render falhou"):
+        rex.render_instabox(work, tmp_path / "raw.mp4", 60)
+
+    render = next(c[-1] for c in chamadas if "remotion render" in c[-1])
+    assert {"--codec=h264", "--pixel-format=yuv420p", "--crf=27"} <= set(shlex.split(render))
+    assert ["instabox", "rm"] == next(
+        c[:2] for c in chamadas if c[:2] == ["instabox", "rm"])
+
+
+def test_instabox_solicita_remocao_mesmo_sem_confirmacao_da_criacao(tmp_path, monkeypatch):
+    def rodar(cmd, **kwargs):
+        if cmd[:2] == ["instabox", "create"]:
+            provisionadas.add(cmd[3])
+            raise RuntimeError("resposta da criação perdida")
+        assert cmd[:2] == ["instabox", "rm"]
+        if "--no-wait" not in cmd:
+            raise RuntimeError("resposta da remoção perdida")
+        provisionadas.remove(cmd[2])
+
+    provisionadas = set()
+    monkeypatch.setattr(rex, "rodar_comando", rodar)
+    with pytest.raises(RuntimeError, match="resposta da criação perdida"):
+        rex.render_instabox(tmp_path, tmp_path / "raw.mp4", 60)
+    assert provisionadas == set()
+
+
+def test_instabox_render_usa_job_para_passar_do_limite_de_600s(monkeypatch):
+    chamadas: list[list[str]] = []
+
+    def fake_rodar(cmd, **kwargs):
+        chamadas.append(list(cmd))
+        if cmd[:2] == ["instabox", "exec"]:
+            return SimpleNamespace(
+                returncode=0, stdout='{"jobId": "job-1", "pid": 42}', stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    rex._ib_render("sbx", "npx remotion render x", {"PATH": "/bin"}, timeout_s=1800)
+
+    assert chamadas[0][:3] == ["instabox", "exec", "--background"]
+    espera = chamadas[1]
+    assert espera[:4] == ["instabox", "jobs", "wait", "sbx"]
+    assert "job-1" in espera
+    assert "1800s" in espera
+
+
+def test_instabox_erro_inclui_saida_do_job(monkeypatch):
+    chamadas: list[tuple[list[str], bool]] = []
+
+    def fake_rodar(cmd, **kwargs):
+        chamadas.append((list(cmd), kwargs.get("check", True)))
+        if cmd[:2] == ["instabox", "exec"]:
+            return SimpleNamespace(
+                returncode=0, stdout='{"jobId": "job-9", "pid": 7}', stderr="")
+        if cmd[:3] == ["instabox", "jobs", "wait"]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="")
+        if cmd[:3] == ["instabox", "jobs", "logs"]:
+            return SimpleNamespace(
+                returncode=0, stdout="Error: boom no render\nat Episode.tsx:12", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    comando = "cd dramaMuse-remotion && npx --no-install remotion render src/index.ts"
+    with pytest.raises(RuntimeError) as excinfo:
+        rex._ib_render("sbx", comando, {"PATH": "/bin"}, timeout_s=1800)
+
+    mensagem = str(excinfo.value)
+    assert "render Remotion na sandbox falhou (1)" in mensagem
+    assert comando in mensagem
+    assert "Error: boom no render" in mensagem
+    # `jobs wait` nao levanta: a falha vira mensagem com o log do job
+    espera = next(c for c, _ in chamadas if c[:3] == ["instabox", "jobs", "wait"])
+    assert espera[:4] == ["instabox", "jobs", "wait", "sbx"]
+    assert any(chk is False for c, chk in chamadas if c[:3] == ["instabox", "jobs", "wait"])
+    assert any(c[:3] == ["instabox", "jobs", "logs"] for c, _ in chamadas)
+
+
+def test_rodar_falha_traz_comando_e_ultimas_linhas(monkeypatch):
+    def fake_run(*args, **kwargs):
+        return SimpleNamespace(returncode=3, stdout="linha\n" * 100, stderr="erro final")
+
+    monkeypatch.setattr(rex.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError) as excinfo:
+        rex.rodar_comando(["npm", "ci"], timeout=5, o_que="teste de falha")
+
+    mensagem = str(excinfo.value)
+    assert "teste de falha falhou (3)" in mensagem
+    assert "npm ci" in mensagem
+    assert "erro final" in mensagem
+    assert "linhas omitidas" in mensagem
+    assert len(mensagem.splitlines()) <= 42
+
+
+def test_cmd_render_usa_no_install():
+    cmd = rex._cmd_render(4, "out/raw.mp4")
+    assert cmd[:4] == ["npx", "--no-install", "remotion", "render"]
+
+
+def test_render_pc_isola_e_limpa_cada_tentativa(tmp_path, monkeypatch):
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/ssh-fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "segredo-fixture")
+    saida = tmp_path / "remotion_raw.mp4"
+    work = tmp_path / "ws"
+    work.mkdir()
+    chamadas: list[list[str]] = []
+
+    def fake_rodar(cmd, **kwargs):
+        assert kwargs["env"]["SSH_AUTH_SOCK"] == "/tmp/ssh-fixture"
+        assert "OPENAI_API_KEY" not in kwargs["env"]
+        if cmd[0] == "ssh":
+            assert "-a" in cmd
+            cmd = _sem_invocador_remoto(cmd)
+        chamadas.append(list(cmd))
+        if cmd[0] == "ssh":
+            if cmd[-1] == "nproc":
+                return SimpleNamespace(returncode=0, stdout="8\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[0] == "rsync" and cmd[-1] == str(saida):
+            saida.write_bytes(b"mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
+    rex.render_pc(work, saida, 60)
+    rex.render_pc(work, saida, 60)
+
+    envios = [c for c in chamadas if c[0] == "rsync" and "--relative" in c]
+    ids = [c[-1].rstrip("/").rsplit("/", 1)[-1] for c in envios]
+    assert len(set(ids)) == 2
+    assert all(".*" in c for c in envios)
+    for id_ in ids:
+        assert any("remotion render" in c[-1] and id_ in c[-1] for c in chamadas)
+        assert any(c[-1].startswith("rm -rf -- ") and c[-1].endswith(id_) for c in chamadas)
+
+
+def test_render_pc_concorrencia_e_metade_dos_nucleos(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_CRF", raising=False)
+    monkeypatch.setenv("MINIMAX_API_KEY", "segredo-fixture")
+    saida = tmp_path / "remotion_raw.mp4"
+    work = tmp_path / "ws"
+    work.mkdir()
+    chamadas: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_rodar(cmd, **kwargs):
+        if cmd[0] == "ssh":
+            cmd = _sem_invocador_remoto(cmd)
+        chamadas.append((list(cmd), dict(kwargs.get("env") or {})))
+        if cmd[0] == "ssh":
+            if cmd[-1] == "nproc":
+                return SimpleNamespace(returncode=0, stdout="8\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="lock", stderr="")
+        if cmd[0] == "rsync" and cmd[-1] == str(saida):
+            saida.write_bytes(b"mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
+
+    assert rex.render_pc(work, saida, 60) == 4
+    assert saida.is_file()
+    render = next(c for c, _ in chamadas if "remotion render" in " ".join(c))
+    assert "--concurrency=4" in " ".join(render)
+    assert {"--codec=h264", "--pixel-format=yuv420p", "--crf=23"} <= set(shlex.split(render[-1]))
+    transferencias = [cmd for cmd, _ in chamadas if cmd[0] == "rsync"]
+    assert len(transferencias) == 2
+    ssh = next(cmd for cmd, _ in chamadas if cmd[0] == "ssh")
+    assert ssh[ssh.index("-i") + 1] == "/root/.ssh/id_ed25519_omarchy"
+    for comando in transferencias:
+        assert shlex.split(comando[comando.index("-e") + 1]) == ssh[:-2]
+    # a chave do M4 nunca vai em argumento nem em ambiente de comando remoto
+    assert all("MINIMAX_API_KEY" not in env for _, env in chamadas)
+    assert all("segredo-fixture" not in arg for cmd, _ in chamadas for arg in cmd)
+
+
+def _fake_render_pc(monkeypatch, tmp_path, saida, *, probe="", existe=True, render_out=""):
+    """Substitui SSH e rsync no caminho do PC."""
+    work = tmp_path / "ws"
+    work.mkdir(exist_ok=True)
+    chamadas: list[list[str]] = []
+
+    def fake_rodar(cmd, **kwargs):
+        if cmd[0] == "ssh":
+            cmd = _sem_invocador_remoto(cmd)
+        chamadas.append(list(cmd))
+        if cmd[0] == "ssh":
+            ultimo = cmd[-1]
+            if ultimo == "nproc":
+                return SimpleNamespace(returncode=0, stdout="8\n", stderr="")
+            if ultimo.endswith(rex.PC_BROWSER_PROBE):
+                return SimpleNamespace(returncode=0, stdout=probe, stderr="")
+            if "test -s" in ultimo:
+                return SimpleNamespace(
+                    returncode=0 if existe else 1, stdout="", stderr="")
+            if "remotion render" in ultimo:
+                return SimpleNamespace(returncode=0, stdout=render_out, stderr="")
+            return SimpleNamespace(returncode=0, stdout="lock", stderr="")
+        if cmd[0] == "rsync" and cmd[-1] == str(saida):
+            saida.write_bytes(b"mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
+    return work, chamadas
+
+
+def test_render_pc_acha_browser_e_passa_a_flag_so_no_pc(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(
+        monkeypatch, tmp_path, saida, probe="/usr/bin/chromium\n")
+
+    assert rex.render_pc(work, saida, 60) == 4
+    render = next(c[-1] for c in chamadas if c[0] == "ssh" and "remotion render" in c[-1])
+    assert "--browser-executable=/usr/bin/chromium" in render
+
+    # a descoberta acontece antes do render
+    indice_probe = next(
+        i for i, c in enumerate(chamadas)
+        if c[0] == "ssh" and c[-1].endswith(rex.PC_BROWSER_PROBE))
+    indice_render = next(
+        i for i, c in enumerate(chamadas)
+        if c[0] == "ssh" and "remotion render" in c[-1])
+    assert indice_probe < indice_render
+
+    # headless shell e do PC; local e instabox seguem sem a flag
+    assert "--browser-executable" not in " ".join(rex._cmd_render(2, "out/x.mp4"))
+
+
+def test_render_pc_headless_shell_nao_passa_a_flag(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(
+        monkeypatch, tmp_path, saida, probe="headless\n")
+
+    rex.render_pc(work, saida, 60)
+    render = next(c[-1] for c in chamadas if c[0] == "ssh" and "remotion render" in c[-1])
+    assert "--browser-executable" not in render
+    # o script unico ja decide tudo: nada de um segundo probe no PC
+    assert all(c[-1] != rex.PC_BROWSER_PROBE for c in chamadas if c[0] == "ssh")
+
+
+def test_render_pc_env_sobrescreve_browser(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_PC_BROWSER", "/opt/google/chrome")
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(monkeypatch, tmp_path, saida, probe="")
+
+    rex.render_pc(work, saida, 60)
+    render = next(c[-1] for c in chamadas if c[0] == "ssh" and "remotion render" in c[-1])
+    assert "--browser-executable=/opt/google/chrome" in render
+    assert all(not c[-1].endswith(rex.PC_BROWSER_PROBE) for c in chamadas if c[0] == "ssh")
+
+
+def test_render_pc_sem_browser_nao_passa_a_flag(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(monkeypatch, tmp_path, saida, probe="")
+
+    rex.render_pc(work, saida, 60)
+    render = next(c[-1] for c in chamadas if c[0] == "ssh" and "remotion render" in c[-1])
+    assert "--browser-executable" not in render
+
+
+# --- script do navegador no PC (roda o shell de verdade, sem rede) ----------
+
+def _script_pc(raiz: Path, tmp_path: Path, ferramentas=(), npx: str = "") -> str:
+    """Executa o shell do PC com PATH controlado e devolve o stdout."""
+    bp = tmp_path / "bin"
+    bp.mkdir(exist_ok=True)
+    for nome in ferramentas:
+        alvo = shutil.which(nome)
+        assert alvo, f"{nome} nao esta no sistema"
+        if not (bp / nome).exists():
+            (bp / nome).symlink_to(alvo)
+    if npx:
+        (bp / "npx").write_text(npx, encoding="utf-8")
+        (bp / "npx").chmod(0o755)
+    proc = subprocess.run(
+        [shutil.which("bash") or "/bin/bash", "-c",
+         rex.script_navegador_pc(shlex.quote(str(raiz)))],
+        capture_output=True, text=True, env={"PATH": str(bp), "HOME": str(tmp_path)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def _binario_headless(raiz: Path) -> Path:
+    binario = raiz / rex.PC_HEADLESS_BIN_REL
+    binario.parent.mkdir(parents=True, exist_ok=True)
+    binario.write_text("#!/bin/sh\n", encoding="utf-8")
+    binario.chmod(0o755)
+    return binario
+
+
+def _zip_headless(raiz: Path) -> Path:
+    zip_ = raiz / rex.PC_HEADLESS_ZIP_REL
+    zip_.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_, "w") as z:
+        z.writestr("chrome-headless-shell-linux64/chrome-headless-shell", "#!/bin/sh\n")
+    return zip_
+
+
+NPX_QUE_MARCA = "#!/bin/sh\nprintf '%s' \"$*\" > ../.npx-rodou\n"
+
+
+def test_script_pc_usa_headless_quando_binario_existe(tmp_path):
+    raiz = tmp_path / "ws"
+    _binario_headless(raiz)
+    # o zip pode estar quebrado; o binario bom e que decide
+    _zip_headless(raiz)
+
+    assert _script_pc(raiz, tmp_path, npx=NPX_QUE_MARCA) == "headless\n"
+    assert not (tmp_path / ".npx-rodou").exists()
+
+
+def test_script_pc_extrai_o_zip_e_nao_usa_o_navegador_do_sistema(tmp_path):
+    raiz = tmp_path / "ws"
+    zip_ = _zip_headless(raiz)
+
+    saida = _script_pc(raiz, tmp_path, ("mkdir", "unzip", "chmod"),
+                       npx=NPX_QUE_MARCA)
+
+    assert saida == "headless\n"
+    # `remotion browser ensure` roda antes da extracao
+    assert (tmp_path / ".npx-rodou").read_text(encoding="utf-8").endswith(
+        "browser ensure")
+    binario = raiz / rex.PC_HEADLESS_BIN_REL
+    assert binario.is_file()
+    assert binario.stat().st_mode & 0o111
+    # a extracao manual e a que havia dado certo no PC
+    script = rex.script_navegador_pc('"$HOME/x"')
+    assert "unzip -oq" in script and "bsdtar -xf" in script
+    assert "chmod +x" in script
+    assert zip_.is_file()
+
+
+def test_script_pc_sem_headless_e_sem_zip_cai_no_navegador_do_sistema(tmp_path):
+    raiz = tmp_path / "ws"
+    raiz.mkdir()
+
+    assert _script_pc(raiz, tmp_path, npx=NPX_QUE_MARCA) == ""
+    # descompactador nao entra na jogada quando o zip nao existe
+    assert not (raiz / rex.PC_HEADLESS_DIR_REL).exists()
+
+
+def test_script_pc_sem_headless_imprime_o_navegador_do_sistema(tmp_path):
+    raiz = tmp_path / "ws"
+    raiz.mkdir()
+    bp = tmp_path / "bin"
+    bp.mkdir()
+    chromium = bp / "chromium"
+    chromium.write_text("#!/bin/sh\n", encoding="utf-8")
+    chromium.chmod(0o755)
+
+    assert _script_pc(raiz, tmp_path, npx=NPX_QUE_MARCA) == f"{chromium}\n"
+
+
+def test_render_pc_sem_mp4_no_remoto_levanta_erro_claro(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(
+        monkeypatch, tmp_path, saida, existe=False,
+        render_out="Error: should have downloaded browser\n"
+                   "Error: No browser found for rendering frames",
+    )
+
+    with pytest.raises(RuntimeError, match="render no PC terminou sem gerar o mp4") as excinfo:
+        rex.render_pc(work, saida, 60)
+    assert "No browser found for rendering frames" in str(excinfo.value)
+    assert not saida.exists()
+    # o `test -s` roda antes do rsync do mp4
+    assert any(c[0] == "ssh" and "test -s" in c[-1] for c in chamadas)
+    assert not any(c[0] == "rsync" and c[-1] == str(saida) for c in chamadas)
+
+
+def test_render_local_aplica_crf(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_CRF", "25")
+    saida = tmp_path / "raw.mp4"
+    chamadas = []
+
+    def render(cmd, **kwargs):
+        chamadas.append(cmd)
+        saida.write_bytes(b"mp4")
+
+    monkeypatch.setattr(rex, "rodar_comando", render)
+    rex.render_local(tmp_path, saida, 60)
+    assert {"--codec=h264", "--pixel-format=yuv420p", "--crf=25"} <= set(chamadas[0])
+
+
+@pytest.mark.parametrize("tamanho", [90_000_000, 90_000_001])
+def test_finalizar_mp4_limita_tamanho_apos_mix(tmp_path, monkeypatch, tamanho):
+    destino = tmp_path / "short.mp4"
+
+    def mix(cmd, **kwargs):
+        with Path(cmd[-1]).open("wb") as mp4:
+            mp4.truncate(tamanho)
+        return _run_fake()
+
+    monkeypatch.setattr(remotion_m4.subprocess, "run", mix)
+    if tamanho > 90_000_000:
+        with pytest.raises(RuntimeError, match="90000001 bytes.*90 MB"):
+            remotion_m4.finalizar_mp4_com_audio("raw.mp4", destino, total_s=2)
+        assert not destino.exists()
+    else:
+        remotion_m4.finalizar_mp4_com_audio("raw.mp4", destino, total_s=2)
+        assert destino.stat().st_size == tamanho
+    assert list(tmp_path.glob("*.tmp.mp4")) == []
+
+
+@pytest.mark.parametrize(
+    ("invalidas", "falhas_tsc"), [(0, 0), (1, 1), (3, 0), (0, 3)],
+)
+def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, invalidas, falhas_tsc):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    imagens = []
+    for i in range(2):
+        p = pasta / f"imagem-{i + 1:02d}.png"
+        Image.new("RGB", (96, 96), (20, 10, 8)).save(p)
+        imagens.append(str(p))
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
+
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    valido = (
+        "```tsx\nexport const Episode: React.FC = () => {\n"
+        + "  // preenche o piso de tamanho do TSX exigido pelo renderer\n" * 6
+        + "  return null;\n};\n```"
+    )
+    respostas = ["<think>raciocinio cortado"] * invalidas + [valido] * (falhas_tsc + 1)
+    limites = []
+    resultados_tsc = iter([1] * falhas_tsc + [0])
+
+    def responder(mensagens, key, *, max_tokens, temperature=0.4):
+        indice = len(limites)
+        limites.append(max_tokens)
+        if 0 < indice <= invalidas + falhas_tsc and indice < 3:
+            assert "Do not include reasoning." in mensagens[-1]["content"]
+        bruto = respostas[indice] if indice < invalidas + falhas_tsc + 1 else "OK. Looks clean."
+        return bruto, {"estimated_cost_usd": 0.0, "finish_reason": "stop"}
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", responder)
+    monkeypatch.setattr(remotion_m4, "_rodar_tsc", lambda work: SimpleNamespace(
+        returncode=next(resultados_tsc), stdout="diagnostico", stderr=""))
+    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: True)
+    monkeypatch.setattr(remotion_m4, "_renderizar_stills", lambda *args: [audio] * 4)
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc", "render_duracao_s": 12.5,
+                "render_concurrency": 14}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+
+    def _finaliza(origem, destino, **kwargs):
+        open(destino, "wb").write(b"mp4")
+        return destino
+
+    monkeypatch.setattr(remotion_m4, "finalizar_mp4_com_audio", _finaliza)
+
+    args = (str(pasta), roteiro, imagens, str(audio), str(srt), str(pasta / "short.mp4"))
+    if invalidas + falhas_tsc == 3:
+        with pytest.raises(RuntimeError, match="falhou apos 3 tentativas"):
+            remotion_m4.montar_remotion_m4(*args, duracao_s=2.0)
+        assert limites == [16000, 24000, 24000]
+        total = 3
+    else:
+        meta = remotion_m4.montar_remotion_m4(*args, duracao_s=2.0)
+        total = invalidas + falhas_tsc + 1
+        assert limites == [16000] + [24000] * (total - 1) + [12000]
+        assert meta["renderer"] == "remotion_m4"
+        assert meta["render_executor"] == "pc"
+        assert meta["render_duracao_s"] == 12.5
+        assert meta["m4_usage"][-1]["finish_reason"] == "stop"
+        assert (pasta / "remotion_episode.tsx").is_file()
+        assert (pasta / "remotion_m4_raw-revisao_visual-1.txt").read_text() == "OK. Looks clean."
+
+    assert (pasta / "remotion_m4_raw-geracao-1.txt").read_text() == respostas[0]
+    for numero in range(1, total):
+        assert (pasta / f"remotion_m4_raw-correcao-{numero}.txt").read_text() == respostas[numero]
