@@ -891,7 +891,22 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
     return _gravar_prova(pasta, buffer.getvalue())
 
 
-def _medir(pasta: str) -> dict:
+FALHAS_DO_REMOTION = frozenset({
+    "resolucao", "fps", "codecs", "audio_hz", "faststart", "duracao", "loudness",
+    "legendas_queimadas", "trilha", "fim_legenda", "capa_no_post", "render_remotion",
+})
+
+
+def motivo_fallback_remotion(pasta: str) -> str | None:
+    """Mede o candidato com o mesmo contrato do portão, sem gravar um recibo."""
+    relatorio = _medir(pasta, gerar_prova=False)
+    falhas = {c["nome"] for c in relatorio["checagens"] if not c["ok"]}
+    if falhas and falhas <= FALHAS_DO_REMOTION:
+        return "; ".join(relatorio["motivos"])
+    return None
+
+
+def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
     mp4 = os.path.join(pasta, "short.mp4")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
         roteiro = json.load(f)
@@ -1005,7 +1020,7 @@ def _medir(pasta: str) -> dict:
     motivos = [c.motivo for c in checagens if not c.ok]
     relatorio = {"ok": ok, "perfil": contrato.nome, "short_sha256": short_sha,
                  "checagens": [asdict(c) for c in checagens], "audiovisual": detalhes_av}
-    if os.path.exists(mp4):
+    if gerar_prova and os.path.exists(mp4):
         relatorio["prova"] = _prova(pasta, mp4, cenas, dur, ok, motivos, manifesto)
     relatorio["motivos"] = motivos
     return relatorio

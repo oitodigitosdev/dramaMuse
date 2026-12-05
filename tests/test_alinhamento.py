@@ -802,7 +802,7 @@ def test_script_relegendar_gera_srt_ass_alinhamento_e_erro_cli(tmp_path, monkeyp
 def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch, renderer, falha):
     from PIL import Image
     from conftest import CRED_PADRAO
-    from dramamuse import capa, llm, minimax, musica, pipeline, remotion_m4, render
+    from dramamuse import capa, llm, minimax, musica, pipeline, remotion_m4, render, verificar
 
     monkeypatch.setenv("DRAMAMUSE_RENDERER", renderer)
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
@@ -873,6 +873,7 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
 
     monkeypatch.setattr(render, "montar", montar_ffmpeg)
     monkeypatch.setattr(remotion_m4, "montar_remotion_m4", montar_remotion)
+    monkeypatch.setattr(verificar, "motivo_fallback_remotion", lambda pasta: None)
     monkeypatch.setattr(capa, "queimar_no_frame0", lambda v_in, c, v_out: (Path(v_out).write_bytes(Path(v_in).read_bytes()), v_out)[1])
 
     out_dir = tmp_path / "out"

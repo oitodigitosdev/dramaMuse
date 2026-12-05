@@ -25,7 +25,7 @@ from typing import Any, Iterator
 import requests
 from PIL import Image, ImageFilter
 
-from .remotion_executor import ambiente_remoto
+from .remotion_executor import rodar_comando
 from .utils import executar_http, sem_bearer, verificar_http
 
 FPS = 30
@@ -105,14 +105,14 @@ def _trava(work_dir: Path) -> Iterator[None]:
 
 
 def _duracao_media(caminho: str) -> float:
-    out = subprocess.check_output(
+    proc = rodar_comando(
         [
             "ffprobe", "-v", "error", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", caminho,
         ],
-        text=True, timeout=30,
-    ).strip()
-    return float(out)
+        timeout=30, o_que="medir duração para o Remotion",
+    )
+    return float(proc.stdout.strip())
 
 
 def converter_srt_para_cues(
@@ -275,7 +275,7 @@ def gerar_sfx_procedurais(sfx_dir: Path, duracao_s: float) -> None:
         ],
     ]
     for cmd in comandos:
-        subprocess.run(cmd, check=True, timeout=60)
+        rodar_comando(cmd, timeout=60, o_que="gerar efeitos do Remotion")
 
 
 def _selecionar_indices(total: int, limite: int) -> list[int]:
@@ -549,12 +549,11 @@ def preparar_workspace_remotion(
     )
 
     if not _dependencias_sincronizadas(work_dir):
-        subprocess.run(
+        rodar_comando(
             ["npm", "ci", "--no-audit", "--no-fund"],
             cwd=str(work_dir),
-            check=True,
             timeout=600,
-            env=ambiente_remoto(),
+            o_que="npm ci na VPS",
         )
         gravar_carimbo(work_dir, _sha256_arquivo(KIT_DIR / "package-lock.json"))
 
@@ -601,7 +600,7 @@ def finalizar_mp4_com_audio(
                 "-c:v", "copy", *render.ARGS_MP4_FINAL,
                 tmp_out,
             ]
-        subprocess.run(cmd, check=True, timeout=600)
+        rodar_comando(cmd, timeout=600, o_que="mixar áudio do Remotion")
         tamanho = os.path.getsize(tmp_out)
         if tamanho == 0:
             raise RuntimeError("MP4 final do Remotion vazio")
@@ -616,14 +615,13 @@ def finalizar_mp4_com_audio(
     return destino
 
 
-def _rodar_tsc(work_dir: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
+def _rodar_tsc(work_dir: Path) -> subprocess.CompletedProcess[str]:
+    return rodar_comando(
         ["npx", "--no-install", "tsc", "--noEmit"],
         cwd=str(work_dir),
-        capture_output=True,
-        text=True,
         timeout=180,
-        env=ambiente_remoto(),
+        o_que="tsc do Remotion",
+        check=False,
     )
 
 
@@ -641,14 +639,13 @@ def _renderizar_stills(work_dir: Path, total_frames: int, n: int = 4) -> list[Pa
     arquivos: list[Path] = []
     for frame in _frames_de_amostra(total_frames, n):
         destino = stills_dir / f"frame_{frame}.png"
-        subprocess.run(
+        rodar_comando(
             ["timeout", "-k", "10s", "285s", "npx", "--no-install",
              "remotion", "still", "src/index.ts", "DramaMuseEpisode",
              str(destino), f"--frame={frame}", "--log=error"],
             cwd=str(work_dir),
-            check=True,
             timeout=300,
-            env=ambiente_remoto(),
+            o_que="remotion still",
         )
         arquivos.append(destino)
     return [p for p in arquivos if p.is_file()]
@@ -698,7 +695,7 @@ def _revisar_visual(
         try:
             tsc = _rodar_tsc(work_dir)
             aplicou = tsc.returncode == 0
-        except (OSError, subprocess.SubprocessError):
+        except RuntimeError:
             aplicou = False
         if not aplicou:
             episode_tsx.write_text(anterior, encoding="utf-8")
@@ -739,10 +736,10 @@ def montar_remotion_m4(
         if audio.lower().endswith(".mp3"):
             _copiar(audio, nar_dst)
         else:
-            subprocess.run(
+            rodar_comando(
                 ["ffmpeg", "-y", "-v", "error", "-i", audio, "-c:a", "libmp3lame",
                  "-q:a", "2", str(nar_dst)],
-                check=True, timeout=600,
+                timeout=600, o_que="converter narração para o Remotion",
             )
 
         gerar_sfx_procedurais(cache_root / "public/sfx", dur)

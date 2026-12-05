@@ -1,6 +1,7 @@
 import pytest
 """Pipeline ponta a ponta em dry-run, com video curto para o teste ser rapido."""
 import os
+from pathlib import Path
 
 from pytest import mark
 
@@ -28,6 +29,109 @@ def test_pipeline_dryrun(tmp_path, monkeypatch):
     assert "imagens: cena-01 placeholder, cena-02 placeholder, cena-03 placeholder, " \
            "cena-04 placeholder, cena-05 placeholder, cena-06 placeholder " \
            "(esperado todas minimax)" in rel["motivos"]
+
+
+@pytest.mark.parametrize(
+    ("falhas_remotion", "falhas_ffmpeg", "renderer", "codigo"),
+    [
+        (("loudness",), (), "ffmpeg", 0),
+        (("imagens",), (), "remotion_m4", 1),
+        (("loudness", "palavras"), (), "remotion_m4", 1),
+        (("loudness",), ("loudness",), "ffmpeg", 1),
+    ],
+)
+def test_fallback_do_remotion_e_portao_final(
+    tmp_path, monkeypatch, falhas_remotion, falhas_ffmpeg, renderer, codigo,
+):
+    import json
+    import sys
+    from dataclasses import asdict
+
+    from conftest import CRED_PADRAO
+    from dramamuse import artifacts, cli, llm, minimax, remotion_m4, render, verificar
+    from dramamuse.contrato import Checagem
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "remotion_m4")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr("dramamuse.temas.jev_offline", lambda *_: None)
+    trilha = tmp_path / "trilha.mp3"
+    trilha.write_bytes(b"trilha de teste")
+    trilha.with_suffix(".credito.txt").write_text(CRED_PADRAO, encoding="utf-8")
+    chamadas = []
+
+    def roteiro(*args, **kwargs):
+        chamadas.append("roteiro")
+        return json.loads(_roteiro_json(22))
+
+    def narrar(falas, pasta, *args, **kwargs):
+        chamadas.append("voz")
+        audio = Path(pasta) / "narracao.mp3"
+        audio.write_bytes(b"voz de teste")
+        return {"audio": str(audio), "durs": [6.7] * len(falas), "ritmo": 10,
+                "marcas": [], "sentencas": []}
+
+    def imagem(prompt, destino, **kwargs):
+        Path(destino).write_bytes(b"imagem de teste")
+        return "minimax"
+
+    entradas_remotion = {}
+
+    def remotion(pasta, roteiro, imagens, audio, srt, destino, **kwargs):
+        chamadas.append("remotion_m4")
+        entradas_remotion.update({Path(p): Path(p).read_bytes() for p in
+                                  [*imagens, audio, srt, str(Path(pasta) / "legendas.ass"),
+                                   str(Path(pasta) / "roteiro.json")]})
+        Path(destino).write_bytes(b"remotion_m4")
+        return {"renderer": "remotion_m4", "mp4": "short.mp4"}
+
+    def ffmpeg(imagens, audio, ass, destino, **kwargs):
+        chamadas.append("ffmpeg")
+        assert all(Path(p) in entradas_remotion for p in [*imagens, audio, ass])
+        assert all(p.read_bytes() == conteudo for p, conteudo in entradas_remotion.items())
+        Path(destino).write_bytes(b"ffmpeg")
+        return destino
+
+    def medir(pasta, *, gerar_prova=True):
+        conteudo = (Path(pasta) / "short.mp4").read_text()
+        atual = pipeline.ler_manifesto(pasta)["renderer"]
+        assert atual == conteudo
+        sha = artifacts.sha(Path(pasta) / "short.mp4")
+        capa = json.loads((Path(pasta) / "capa.json").read_text())
+        assert capa["short_sha256"] == sha
+        falhas = falhas_remotion if atual == "remotion_m4" else falhas_ffmpeg
+        checagens = [Checagem(nome, False, "medida de teste", "dentro do limite")
+                     for nome in falhas]
+        chamadas.append("portão" if gerar_prova else "candidato")
+        return {"ok": not falhas, "perfil": "pt_40s", "short_sha256": sha,
+                "checagens": [asdict(c) for c in checagens], "motivos": [c.motivo for c in checagens]}
+
+    monkeypatch.setattr(llm, "gerar_roteiro", roteiro)
+    monkeypatch.setattr(pipeline, "narrar", narrar)
+    monkeypatch.setattr(pipeline, "_capa_do_frame0", lambda *_: None)
+    monkeypatch.setattr(minimax, "gerar_imagem", imagem)
+    monkeypatch.setattr(remotion_m4, "montar_remotion_m4", remotion)
+    monkeypatch.setattr(render, "montar", ffmpeg)
+    monkeypatch.setattr(verificar, "_medir", medir)
+
+    episodio = pipeline.rodar_tema("tema", str(tmp_path / "out"), bgm=str(trilha))
+    pasta = Path(episodio["pasta"])
+    assert not (pasta / "verificacao.json").exists()
+    manifesto = pipeline.ler_manifesto(str(pasta))
+    assert manifesto["renderer"] == renderer
+    if renderer == "ffmpeg":
+        assert "loudness: medida de teste" in manifesto["renderer_fallback"]
+    else:
+        assert "renderer_fallback" not in manifesto
+
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--verificar", str(pasta)])
+    with pytest.raises(SystemExit) as saida:
+        cli.main()
+    assert saida.value.code == codigo
+    assert chamadas == ["roteiro", "voz", "remotion_m4", "candidato",
+                        *(["ffmpeg"] if renderer == "ffmpeg" else []), "portão"]
+    recibo = artifacts.matching_report(pasta)
+    assert recibo["state"] == ("approved" if codigo == 0 else "rejected")
 
 
 def test_reaproveitar_roteiro_legado(tmp_path):
