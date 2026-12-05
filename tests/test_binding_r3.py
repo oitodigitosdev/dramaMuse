@@ -39,7 +39,7 @@ def approve(tmp_path, monkeypatch):
     return pasta
 
 
-@pytest.mark.parametrize("file", ["roteiro.json", "manifesto.json", "legendas.srt", "legendas.ass", "credito.txt", "capa.json", "post.md", "fala-01.wav", "alinhamento.json"])
+@pytest.mark.parametrize("file", ["roteiro.json", "manifesto.json", "legendas.srt", "legendas.ass", "credito.txt", "capa.json", "post.md", "fala-01.wav", "alinhamento.json", "remotion_episode.tsx"])
 def test_every_changed_input_revokes_publication_before_network(tmp_path, monkeypatch, file):
     pasta = approve(tmp_path, monkeypatch)
     (pasta / file).write_text("changed")

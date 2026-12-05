@@ -19,7 +19,8 @@ from .contrato import perfil
 
 POLICY = "artifact-binding-v2"
 FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade.txt", "legendas.srt",
-         "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json")
+         "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json",
+         "remotion_episode.tsx")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
 
 # Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
@@ -52,6 +53,7 @@ DONOS: dict[str, tuple[str, ...]] = {
     "publicacao.legacy-*.json": ("journal_publicacao.Journal.migrate",),
     "recuperacao.json": ("recuperacao.salvar",),
     "recusa.json": ("modelado.recusar_referencia",),
+    "remotion_episode.tsx": ("remotion_m4.montar_remotion_m4",),
     "roteiro.json": ("pipeline.gravar_roteiro",),
     "run.json": ("custo.Orcamento.gravar",),
     # O render grava, ja com a capa do frame 0 na passada final, e a cartela
