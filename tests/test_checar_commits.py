@@ -35,3 +35,18 @@ def test_commit_fora_do_formato_e_acusado(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert cc.main(["HEAD~2..HEAD"]) == 1
     assert len(cc.sem_formato("HEAD~2..HEAD")) == 2
+
+
+def test_commit_de_merge_real_fica_isento(tmp_path, monkeypatch):
+    _repo(tmp_path, "base")
+    _git(tmp_path, "checkout", "-qb", "ramo")
+    (tmp_path / "ramo.txt").write_text("r")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "feat: ramo")
+    _git(tmp_path, "checkout", "-q", "main")
+    (tmp_path / "main.txt").write_text("m")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "chore: main")
+    _git(tmp_path, "merge", "--no-ff", "ramo", "-m", "merge: sincroniza ramo")
+    monkeypatch.chdir(tmp_path)
+    assert cc.sem_formato("HEAD~2..HEAD") == []
