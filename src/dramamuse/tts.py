@@ -784,17 +784,6 @@ def cortar_silencio_inicial(caminho: str, max_s: float = 1.5) -> bool:
         return False
 
 
-def narrar_cena(c: Cena, destino_mp3: str, max_tentativas: int = 3) -> list[dict]:
-    """Narra uma cena e devolve as palavras com tempos ja ajustados ao corte de
-    bordas. Vale para qualquer `c.id` (nao so a cena 1)."""
-    fala = str(_campo(c, "fala", "") or "")
-    estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
-    ritmo = _ritmo_de_estilo(str(estilo) if estilo else None)
-    sentencas, _dur = _sintetizar_um(fala, destino_mp3, voz_padrao(), False,
-                                     ritmo, max_tentativas=max_tentativas)
-    return [p for s in sentencas for p in s["palavras"]]
-
-
 def _alinhar_whisper_ligado() -> bool:
     valor = (os.environ.get("DRAMAMUSE_ALINHAR_WHISPER") or "1").strip().lower()
     return valor not in ("0", "false", "nao", "no", "off")
@@ -828,16 +817,6 @@ def _resolver_marcas_cena(fala: str, caminho_audio: str, dur_s: float,
     )
 
 
-def _marcas_cena_gemini(fala: str, caminho_audio: str) -> tuple[list[dict], str]:
-    dur = duracao_audio(caminho_audio)
-    marcas_whisper = (
-        alinhamento.alinhar_palavras(fala, caminho_audio)
-        if _alinhar_whisper_ligado()
-        else None
-    )
-    return _resolver_marcas_cena(fala, caminho_audio, dur, marcas_whisper)
-
-
 def _gemini_preparar_audio(c: Cena, destino_mp3: str, voz: str | None = None,
                            primeira: bool = True, *,
                            contabilidade: dict | None = None) -> str:
@@ -859,16 +838,6 @@ def _gemini_preparar_audio(c: Cena, destino_mp3: str, voz: str | None = None,
             float(contabilidade.get("pausas_cortadas_s", 0.0))
             + sum(fim - ini for ini, fim in removidos))
     return fala
-
-
-def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
-                 primeira: bool = True, *,
-                 contabilidade: dict | None = None) -> list[dict]:
-    """Sintetiza uma cena no Gemini, aplica os cortes finais e alinha as palavras."""
-    fala = _gemini_preparar_audio(c, destino_mp3, voz=voz, primeira=primeira,
-                                  contabilidade=contabilidade)
-    marcas, _ = _marcas_cena_gemini(fala, destino_mp3)
-    return marcas
 
 
 def _insumo_fala(fala: str, estilo: str | None, voz: str | None,

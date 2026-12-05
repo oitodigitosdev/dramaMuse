@@ -230,7 +230,6 @@ def test_retomada_avulso_preserva_imagens_e_custo(tmp_path, monkeypatch, alterac
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
     monkeypatch.setattr('dramamuse.temas.julgar_roteiro', lambda *a, **k: (9, 'ok'))
     monkeypatch.setattr('dramamuse.musica.escolher', lambda *a, **k: None)
-    monkeypatch.setattr('dramamuse.musica.classificar_humor', lambda *a, **k: '')
     original = recuperacao.executar
     def executar(pasta, etapa, produzir):
         if etapa == 'tts':

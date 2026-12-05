@@ -12,6 +12,7 @@ providers, o retry HTTP, a configuracao e a validacao de contrato ficam em `llm.
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from typing import TYPE_CHECKING
@@ -63,6 +64,31 @@ REGRAS_GANCHO_EN = (
     "creature or the concrete threat in both image descriptions. "
 )
 
+REGRAS_GANCHO_SOBREVIVENCIA_EN = (
+    "HOOK (first 0-3 seconds, survival rule): open immediately with a concrete "
+    "survival rule or uncanny physical anomaly in at most 10 words (for example: "
+    "'If the whistle sounds distant, he stands right behind you.'). Zero backstory, "
+    "zero location setup ('In rural...', 'Legend says...', 'One night...'), zero "
+    "generic warnings starting with never/don't/beware, and zero rhetorical questions. "
+    "Follow in seconds 3-5 with a concrete sensory escalation that opens a mystery "
+    "loop. gancho_tela.imagem_frame0 and the anchor-0 image of scene 1 show the "
+    "creature or anomaly in tight close-up with deep red accent on the wrong detail. "
+    "Name the creature or the concrete threat in both image descriptions. "
+)
+
+
+def gancho_sobrevivencia_ativo() -> bool:
+    """Ativa a abertura de regra de sobrevivencia via `DRAMAMUSE_GANCHO_SOBREVIVENCIA=1`."""
+    return os.getenv("DRAMAMUSE_GANCHO_SOBREVIVENCIA", "").strip().lower() in {
+        "1", "true", "sim", "on",
+    }
+
+
+def regras_gancho_en(*, sobrevivencia: bool | None = None) -> str:
+    """Regras de gancho EN ativas (padrao ou regra de sobrevivencia)."""
+    ativo = gancho_sobrevivencia_ativo() if sobrevivencia is None else bool(sobrevivencia)
+    return REGRAS_GANCHO_SOBREVIVENCIA_EN if ativo else REGRAS_GANCHO_EN
+
 
 def _prompt_avulso(tema: str, ct) -> str:
     from .estilo_xilogravura import ESTILO
@@ -80,7 +106,7 @@ def _prompt_avulso(tema: str, ct) -> str:
         "dumps, colon reveals, announcing the scare, suddenly as a shortcut, mechanical "
         "first/second/third repetition, literal mirrored endings, abstract adjectives without "
         "physical action, or a hook that assumes a previous viewer. "
-        f"{REGRAS_GANCHO_EN}"
+        f"{regras_gancho_en()}"
         "Frame-zero hook text (gancho_tela.texto) is a complete, self-contained phrase or "
         "clause, no spoiler, up to six words, never ending on a function word (article, "
         "preposition, conjunction or open contraction). Put a physical action in every scene. "

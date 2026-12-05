@@ -9,14 +9,15 @@ import wave
 
 import pytest
 
-from dramamuse import capa, llm, minimax, musica, pipeline, recuperacao, render, tts
+from conftest import CRED_PADRAO
+from dramamuse import capa, llm, minimax, pipeline, recuperacao, render, tts
 
 
 def _trilha_com_credito(tmp_path):
     faixa = tmp_path / "trilha-ok.mp3"
     faixa.write_bytes(b"x")
     (tmp_path / "trilha-ok.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
     return str(faixa)
 
 
@@ -72,8 +73,6 @@ def geracao(monkeypatch, tmp_path):
     monkeypatch.setattr(render, "montar", _mp4)
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: None)
-    monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
     def _srt(frases, dest):
         with open(dest, "w", encoding="utf-8") as f:
             f.write("1\n")
@@ -586,7 +585,6 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
     monkeypatch.setattr("dramamuse.minimax.gerar_imagem", conta("imagem"))
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", conta("jev"))
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: 0)
 
     def montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):
         with open(saida, "wb") as f:
@@ -2391,8 +2389,6 @@ def test_falha_na_adocao_do_orfao_em_rodar_tema_limpa_staging_e_fecha_trava(
 
     monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
     monkeypatch.setattr("dramamuse.musica.escolher", lambda *a, **k: _trilha_com_credito(tmp_path))
-    monkeypatch.setattr("dramamuse.musica.garantir", lambda *a, **k: None)
-    monkeypatch.setattr("dramamuse.musica.classificar_humor", lambda *a, **k: "noturno_neutro")
     monkeypatch.setattr(capa, "queimar_no_frame0", _queimar_falso)
 
     def _montar_tomadas(p, tomadas, audio, ass, saida, bgm=None, cena_virada=None, capa=None):

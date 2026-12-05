@@ -548,38 +548,12 @@ def _palavras(roteiro: dict) -> int:
     return sum(len(str(c.get("fala", "")).split()) for c in roteiro.get("cenas", []))
 
 
-def _pedido_duracao_estimada(roteiro: dict, ct) -> str | None:
-    """Antes do Jev e do TTS: None se cabe; senao o pedido de reescrita (EN)."""
-    chec = ct.checar_duracao_estimada(_palavras(roteiro))
-    if chec is None or chec.ok:
-        return None
-    p_lo, p_hi = ct.palavras_que_cabem()
-    lo, hi = ct.duracao_s
-    alvo = min(p_hi, max(p_lo, ct.palavras_alvo))
-    return (f"At the real narrator voice rate this script ({chec.valor}) would not fit "
-            f"{lo:g}-{hi:g}s. Rewrite it with {p_lo}-{p_hi} words in total (aim for "
-            f"~{alvo}), keeping the story, the scenes and every rule, and reply with "
-            "the complete JSON only.")
-
-
 def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
-    """Ultima trava antes do TTS: fora da estimativa nao narra."""
+    """Fora da estimativa de duracao nao narra."""
     chec = ct.checar_duracao_estimada(_palavras(roteiro))
     if chec is not None and not chec.ok:
         raise RuntimeError(f"{origem} nao cabe antes do TTS: {chec.motivo}; "
                            "nao narro, nao gero imagem")
-
-
-def _pedido_abertura(problemas: list[str]) -> str:
-    return (
-        "The first 5 seconds break the hook rules:\n"
-        + "\n".join(f"- {p}" for p in problemas)
-        + "\nRewrite the opening only (the first sentence of scenes 1 and 2 and the "
-        "on-screen hook), keeping the rest of the story, the scenes and every rule.\n"
-        "HOOK RULES (first 5 seconds):\n"
-        + abertura.REGRAS_GANCHO
-        + "\nReply with the complete JSON only."
-    )
 
 
 def _normalizar_gancho_tela(dados: dict) -> None:

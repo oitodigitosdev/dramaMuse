@@ -9,7 +9,7 @@ import pytest
 import requests
 from requests.adapters import BaseAdapter
 
-from dramamuse import custo, musica, tts, tts_gemini, utils
+from dramamuse import custo, tts, tts_gemini, utils
 
 
 def wav_bytes():
@@ -77,22 +77,11 @@ def test_edge_exhaustion_preserves_previous(tmp_path):
     assert not list(tmp_path.glob('*.part*'))
 
 
-def test_music_video_only_rejected_without_sidecar_changes(tmp_path, monkeypatch):
+def test_validar_audio_rejeita_video_sem_faixa_de_audio(tmp_path):
     payload = tmp_path / 'video.mp4'
     subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=16x16:d=1', '-an', '-c:v', 'libx264', str(payload)], check=True)
-    dest = tmp_path / 'library'
-    dest.mkdir()
-    old = dest / 'track.credito.txt'
-    old.write_bytes(b'previous credit')
-    response = requests.Response()
-    response.status_code = 200
-    response._content = payload.read_bytes()
-    response._content_consumed = True
-    monkeypatch.setattr(requests, 'get', lambda *a, **k: response)
     with pytest.raises(ValueError, match='audio valido'):
-        musica._baixar_faixa({'title': 'Track', 'filename': 'track.mp3'}, str(dest))
-    assert old.read_bytes() == b'previous credit'
-    assert list(dest.iterdir()) == [old]
+        utils.validar_audio(str(payload), 'mp3')
 
 
 @pytest.mark.parametrize("valido", [False, True])

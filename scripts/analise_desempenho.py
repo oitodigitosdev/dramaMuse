@@ -42,6 +42,11 @@ CATEGORICAS = ("modo", "turno", "humor")
 MIN_AMOSTRA_CORRELACAO = 5
 MIN_AMOSTRA_AVISO = 10
 TRUNCAR_FRASE = 80
+EARLY_STOPPING_MIN_POSTS = 3
+EXPERIMENTO_MIN_POSTS = 6
+FASE1_META_WATCH_S = 12.0
+FASE1_META_RETENCAO = 0.35
+FASE1_META_VIEWS = 1000
 
 _RE_DATA = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?")
 _RE_TURNO = re.compile(r"-(manha|noite)$", re.IGNORECASE)
@@ -501,6 +506,90 @@ def _views_tiktok(ep: dict[str, Any]) -> int | None:
     return _inteiro(met.get("views"))
 
 
+def _mediana_ou_none(valores: list[float]) -> float | None:
+    return float(median(valores)) if valores else None
+
+
+def avaliar_experimento(
+    episodios: list[dict[str, Any]],
+    *,
+    desde_brt: str,
+    base_watch_s: float,
+    base_retencao: float,
+) -> dict[str, Any]:
+    """Avalia experimento ativo no TikTok com early stopping (n>=3) e meta Fase 1."""
+    inicio = parse_data_brt(desde_brt)
+    if inicio is None:
+        raise ValueError(f"data de inicio do experimento invalida: {desde_brt!r}")
+
+    amostra: list[dict[str, Any]] = []
+    watches: list[float] = []
+    retencoes: list[float] = []
+    views: list[float] = []
+    for ep in episodios:
+        tiktok = _dict(_dict(ep.get("redes")).get("tiktok"))
+        if not tiktok:
+            continue
+        pub = parse_data_brt(tiktok.get("publicado_brt"))
+        if pub is None or pub < inicio:
+            continue
+        amostra.append(ep)
+        w = _numero(tiktok.get("watch_medio_s"))
+        r = _numero(tiktok.get("retencao"))
+        v = _numero(tiktok.get("views"))
+        if w is not None:
+            watches.append(w)
+        if r is not None:
+            retencoes.append(r)
+        if v is not None:
+            views.append(v)
+
+    n = len(amostra)
+    med_w = _mediana_ou_none(watches)
+    med_r = _mediana_ou_none(retencoes)
+    med_v = _mediana_ou_none(views)
+
+    pior_ambas = (
+        med_w is not None and med_r is not None
+        and med_w < base_watch_s and med_r < base_retencao
+    )
+    melhor_sem_piorar = (
+        med_w is not None and med_r is not None
+        and ((med_w > base_watch_s and med_r >= base_retencao)
+             or (med_r > base_retencao and med_w >= base_watch_s))
+    )
+
+    if n < EARLY_STOPPING_MIN_POSTS:
+        decisao = "aguardar"
+    elif n < EXPERIMENTO_MIN_POSTS:
+        decisao = "abortar_cedo" if pior_ambas else "continuar"
+    else:
+        if pior_ambas:
+            decisao = "reverter"
+        elif melhor_sem_piorar:
+            decisao = "manter"
+        else:
+            decisao = "empate_manter"
+
+    fase1_validada = bool(
+        med_v is not None and med_v >= FASE1_META_VIEWS
+        and ((med_w is not None and med_w >= FASE1_META_WATCH_S)
+             or (med_r is not None and med_r >= FASE1_META_RETENCAO))
+    )
+    return {
+        "desde_brt": desde_brt,
+        "n_posts_tiktok": n,
+        "base_watch_s": base_watch_s,
+        "base_retencao": base_retencao,
+        "mediana_watch_s": med_w,
+        "mediana_retencao": med_r,
+        "mediana_views": med_v,
+        "decisao": decisao,
+        "early_stopping": decisao == "abortar_cedo",
+        "fase1_validada": fase1_validada,
+    }
+
+
 def _ordenar_por_tiktok(episodios: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def chave(ep: dict[str, Any]) -> tuple[bool, int, str]:
         views = _views_tiktok(ep)
@@ -581,6 +670,27 @@ def montar_md(analise: dict[str, Any]) -> str:
         linhas.append("Sem grupos com métricas.")
     linhas.append("")
 
+    exp = analise.get("experimento")
+    if isinstance(exp, dict):
+        linhas.append("## Experimento em curso")
+        linhas.append("")
+        linhas.append(
+            f"- Desde: {exp.get('desde_brt')} · posts TikTok ≥ corte: "
+            f"{exp.get('n_posts_tiktok')}/{EXPERIMENTO_MIN_POSTS}"
+        )
+        linhas.append(
+            f"- Mediana: watch {_fmt_segundos(exp.get('mediana_watch_s'))} "
+            f"(base {_fmt_segundos(exp.get('base_watch_s'))}), "
+            f"retenção {_fmt_pct(exp.get('mediana_retencao'))} "
+            f"(base {_fmt_pct(exp.get('base_retencao'))}), "
+            f"views {_fmt_numero(exp.get('mediana_views'))}"
+        )
+        linhas.append(
+            f"- Decisão: **{exp.get('decisao')}** · "
+            f"meta Fase 1 atingida: {'sim' if exp.get('fase1_validada') else 'não'}"
+        )
+        linhas.append("")
+
     if analise["n_episodios"] < MIN_AMOSTRA_AVISO:
         linhas.append("Amostra pequena (n<10): trate como pista, não conclusão.")
         linhas.append("")
@@ -614,10 +724,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="idade mínima do post em horas (padrão: 48)")
     parser.add_argument("--saida", required=True, type=Path,
                         help="pasta onde gravar analise.json e analise.md")
+    parser.add_argument("--exp-desde", default=None,
+                        help="data/hora BRT do início do experimento (ex.: '2026-12-05 08:30 BRT')")
+    parser.add_argument("--base-watch", type=float, default=4.2,
+                        help="linha de base do watch médio em segundos (padrão: 4.2)")
+    parser.add_argument("--base-retencao", type=float, default=0.0425,
+                        help="linha de base da retenção em fração (padrão: 0.0425)")
     args = parser.parse_args(argv)
 
     try:
         analise = analisar(args.metricas, args.out, args.min_horas)
+        if args.exp_desde:
+            analise["experimento"] = avaliar_experimento(
+                analise["episodios"],
+                desde_brt=args.exp_desde,
+                base_watch_s=args.base_watch,
+                base_retencao=args.base_retencao,
+            )
         gravar_analise(args.saida, analise)
     except (OSError, ValueError) as erro:
         print(f"analise_desempenho: {erro}", file=sys.stderr)

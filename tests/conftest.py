@@ -20,6 +20,8 @@ _hypothesis_settings.load_profile("ci")
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
+CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
+               "Licensed under Creative Commons: By Attribution 4.0 License")
 
 
 @pytest.fixture
@@ -69,12 +71,10 @@ def audio_mp3(tmp_path):
 @pytest.fixture
 def trilha_com_credito(tmp_path):
     """Faixa local com sidecar CC-BY valido para geracoes nao-dry-run."""
-    from dramamuse import musica
-
     faixa = tmp_path / "trilha-fixture.mp3"
     faixa.write_bytes(b"x")
     (tmp_path / "trilha-fixture.credito.txt").write_text(
-        "Trilha — " + musica.CRED_PADRAO, encoding="utf-8")
+        "Trilha — " + CRED_PADRAO, encoding="utf-8")
     return str(faixa)
 
 
@@ -166,7 +166,7 @@ def _token_codex_fixture() -> str:
 @pytest.fixture(autouse=True)
 def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
 
-    from dramamuse import llm, musica
+    from dramamuse import llm
     # Os testes optam pelos provedores explicitamente, sem herdar as chaves reais.
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     for nome in ("META_API_KEY", "MINIMAX_API_KEY", "TYPESAFE_API_KEY"):
@@ -179,8 +179,6 @@ def configuracao_provedores_fake(monkeypatch, request, tmp_path_factory):
         encoding="utf-8")
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.setattr(llm, "CODEX_AUTH_PATH", auth)
-    if not request.node.name.startswith("test_offline_"):
-        monkeypatch.setattr(musica, "classificar_humor", lambda *a, **k: "noturno_neutro")
 
 
 @pytest.fixture(autouse=True)
@@ -202,9 +200,9 @@ def sem_espera_real_entre_retentativas(monkeypatch):
 def sem_provedores_frios_entre_testes():
     from dramamuse import llm
 
-    llm.limpar_provedores_frios()
+    llm._PROVEDORES_FRIOS.clear()
     yield
-    llm.limpar_provedores_frios()
+    llm._PROVEDORES_FRIOS.clear()
 
 
 @pytest.fixture

@@ -50,9 +50,12 @@ TERMOS_PADRAO = (
 PLATAFORMA = "tiktok"
 ARQUIVOS_COMPLETOS = ("meta.json", "transcricao.vtt", "frases.json", "storyboard.json")
 
-DURACAO_MIN_S = 45.0
+# Viral curto rende mais retencao; 30 s e o piso para a historia caber.
+DURACAO_MIN_S = 30.0
 # A nossa voz sai 13-20% mais lenta que a do viral e o Shorts corta em 3 min.
 DURACAO_MAX_S = 145.0
+# Referencia ate este tamanho tem prioridade na escolha; a nossa voz sai 13-20% mais lenta.
+DURACAO_PREFERIDA_S = 75.0
 VIEWS_MIN_PADRAO = 100_000
 LIMITE_PADRAO = 10
 TETO_USD_PADRAO = 0.30

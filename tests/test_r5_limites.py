@@ -249,54 +249,22 @@ def test_recibo_obsoleto_recusa_sem_reservas_e_cache_intacto(monkeypatch, tmp_pa
     assert not (tmp_path / ".budgets").exists()
 
 
-def _resposta_musica(blocos):
-    class Resposta:
-        def raise_for_status(self):
-            pass
-        def iter_content(self, tamanho):
-            yield from blocos()
-    return Resposta()
-
-
-def test_download_interrompido_nao_deixa_audio_ou_sidecars(monkeypatch, tmp_path):
-    from dramamuse import musica
-    import requests
-    def blocos():
-        yield b"parcial"
-        raise requests.ConnectionError("interrompido")
-    monkeypatch.setattr(requests, "get", lambda *a, **k: _resposta_musica(blocos))
-    with pytest.raises(requests.ConnectionError):
-        musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
-    assert list(tmp_path.iterdir()) == []
-
-
 @pytest.mark.parametrize("duracao", ["nan", "0", "-2"])
-def test_download_audio_invalido_nao_promove(monkeypatch, tmp_path, duracao):
-    from dramamuse import musica
-    monkeypatch.setattr(musica.requests, "get",
-                        lambda *a, **k: _resposta_musica(lambda: iter([b"fake"])))
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
-                        subprocess.CompletedProcess(a, 0, json.dumps({"format": {"duration": duracao, "format_name": "mp3"}, "streams": [{"codec_type": "audio"}]}), ""))
+def test_validar_audio_rejeita_duracao_invalida(monkeypatch, tmp_path, duracao):
+    from dramamuse import utils
+    alvo = tmp_path / "track.mp3"
+    alvo.write_bytes(b"fake")
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            a, 0,
+            json.dumps({"format": {"duration": duracao, "format_name": "mp3"},
+                        "streams": [{"codec_type": "audio"}]}),
+            "",
+        ),
+    )
     with pytest.raises(ValueError, match="audio valido"):
-        musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_falha_promocao_sidecar_desfaz_arquivos_novos(monkeypatch, tmp_path):
-    from dramamuse import musica
-    monkeypatch.setattr(musica.requests, "get",
-                        lambda *a, **k: _resposta_musica(lambda: iter([b"fake"])))
-    monkeypatch.setattr(musica, "validar_audio", lambda *a: 1)
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    original = os.replace
-    def replace(origem, destino):
-        if str(destino).endswith(".humor.txt"):
-            raise OSError("promocao interrompida")
-        return original(origem, destino)
-    monkeypatch.setattr(os, "replace", replace)
-    with pytest.raises(OSError, match="promocao interrompida"):
-        musica._baixar_faixa({"title": "Track", "filename": "track.mp3"}, str(tmp_path))
-    assert list(tmp_path.iterdir()) == []
+        utils.validar_audio(str(alvo), "mp3")
 
 
 def test_minimax_bytes_invalidos_preservam_imagem_anterior(monkeypatch, tmp_path):

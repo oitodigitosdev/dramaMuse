@@ -299,6 +299,43 @@ def test_retomada_modelado_abaixo_do_corte_recusa_antes_da_midia(
                             roteiro_avulso=roteiro)
 
 
+def _jev_do_gancho(monkeypatch, qualidade, gancho):
+    monkeypatch.delenv("DRAMAMUSE_EN_DRY", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_PERFIL", raising=False)
+    monkeypatch.setenv("TYPESAFE_API_KEY", "teste")
+    monkeypatch.setattr(temas, "consultar_jev", lambda *args, **kwargs: {
+        "qualidade": {"type": "score", "score": qualidade},
+        "gancho": gancho,
+    })
+
+
+def test_jev_reprova_gancho_fraco_no_modelado_com_qualidade_alta(monkeypatch):
+    _jev_do_gancho(monkeypatch, 9, {"type": "score", "score": 2})
+    nota, motivo = temas.julgar_roteiro(_modelado([_cena(FALA_VIRAL, [0.0, 0.5])]))
+    assert nota < 8
+    assert "hook" in motivo.lower()
+
+
+@pytest.mark.parametrize("gancho,mensagem", [
+    (None, "gancho sem nota"),
+    ({"type": "noul", "score": 9}, "gancho exige score na escala 0-9"),
+    ({"type": "score", "score": 9, "legend": {"0": "bad", "100": "excellent"}},
+     "gancho exige score na escala 0-9"),
+])
+def test_jev_recusa_gancho_ausente_ou_fora_da_escala_no_modelado(
+        monkeypatch, gancho, mensagem):
+    _jev_do_gancho(monkeypatch, 9, gancho)
+    with pytest.raises(RuntimeError, match="resposta Jev invalida") as falha:
+        temas.julgar_roteiro(_modelado([_cena(FALA_VIRAL, [0.0, 0.5])]))
+    assert mensagem in str(falha.value.__cause__)
+
+
+def test_jev_aprova_modelado_com_qualidade_e_gancho_altos(monkeypatch):
+    _jev_do_gancho(monkeypatch, 9, {"type": "score", "score": 9})
+    nota, _ = temas.julgar_roteiro(_modelado([_cena(FALA_VIRAL, [0.0, 0.5])]))
+    assert temas.passa_corte(nota)
+
+
 def test_verificar_recusa_recibo_modelado_abaixo_do_corte(tmp_path):
     roteiro = _modelado([_cena(FALA_VIRAL, [0.0, 0.5])])
     roteiro["avulso"] = True

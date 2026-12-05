@@ -148,7 +148,27 @@ def _tempo_da_virada(cenas_duracoes: list[float], cena_virada: int | None) -> fl
     return tempo if tempo > 0 else None
 
 
-def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
+# Cadeia de pos-processamento da voz (DRAMAMUSE_VOZ_EQ=1):
+# EQ grave + presenca + compressor + ambiencia escura sutil para dar identidade
+# de narrador ao edge-tts (custo US$0) antes da virada de preco do Gemini TTS.
+FILTRO_VOZ_EQ = (
+    "highpass=f=70,"
+    "equalizer=f=130:t=q:w=1.1:g=3.5,"
+    "equalizer=f=3200:t=q:w=1.2:g=2.0,"
+    "acompressor=threshold=-20dB:ratio=3.5:attack=15:release=180:makeup=2,"
+    "aecho=0.8:0.88:32:0.12"
+)
+
+
+def voz_eq_ativa() -> bool:
+    """Ativa a cadeia de EQ/compressor da voz quando `DRAMAMUSE_VOZ_EQ` e verdadeiro."""
+    return os.getenv("DRAMAMUSE_VOZ_EQ", "").strip().lower() in {
+        "1", "true", "sim", "on",
+    }
+
+
+def filtro_audio(total: float, *, drop_s: float | None = None,
+                 voz_eq: bool | None = None) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
     que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
 
@@ -157,7 +177,10 @@ def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
     verificar reprova. O corte continua o mesmo do verificar; o descanso sai.
     `drop_s` (entrada da virada) abaixa a trilha por `DROP_TRILHA_S` antes do
     instante e devolve o volume no proprio instante, sem cortar a faixa.
+    `voz_eq` (ou `DRAMAMUSE_VOZ_EQ=1`) aplica EQ grave, compressor e ambiencia
+    sutil na voz antes do ducking e do mix.
     """
+    aplicar_eq = voz_eq_ativa() if voz_eq is None else bool(voz_eq)
     fim = max(total - 1.5, 0)
     drop = ""
     if drop_s is not None and math.isfinite(drop_s) and 0 < drop_s <= total:
@@ -165,13 +188,14 @@ def filtro_audio(total: float, *, drop_s: float | None = None) -> str:
         ganho = 10 ** (DROP_TRILHA_DB / 20)
         drop = (f",volume=volume='if(between(t,{inicio:.3f},{drop_s:.3f}),"
                 f"{ganho:.6f},1)':eval=frame")
+    cadeia_voz = f"{FILTRO_VOZ_EQ}," if aplicar_eq else ""
     return (
         "[2:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
         "stop_periods=-1:stop_duration=0.25:stop_threshold=-35dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
         f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5"
         f"{drop}[trilha];"
-        "[1:a]aformat=fltp:44100:stereo,asplit=2[voz][sc];"
+        f"[1:a]{cadeia_voz}aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
         "[voz][duck]amix=inputs=2:duration=first:normalize=0[a]"
     )
@@ -443,6 +467,21 @@ GANCHO_PLANOS_POR_IMAGEM = 1 + len(MOVIMENTOS_CONTINUACAO)
 MIN_TOMADA_MODELADO_FRAMES = 30  # 1,0 s
 # O corte de ancora so desliza para uma fronteira de palavra a menos de 0,4 s.
 ANCORA_RAIO_FRAMES = 12
+# Edicao de impacto (Experimento Fase 1, DRAMAMUSE_EDICAO_IMPACTO=1):
+# cortes mais curtos nos primeiros 10 s, revelacao em dois tempos no gancho
+# (close fechado -> cena aberta), micro-shake e flash preto de 2 frames na virada.
+IMPACTO_GANCHO_PRIMEIRO_CORTE_FRAMES = 45   # 1,5 s
+IMPACTO_GANCHO_SEGUNDO_CORTE_FRAMES = 90    # 3,0 s
+IMPACTO_JANELA_RAPIDA_FRAMES = 300          # 10,0 s
+IMPACTO_TOMADA_MAX_FRAMES = 54              # 1,8 s
+IMPACTO_FLASH_FRAMES = 2
+
+
+def edicao_impacto_ativa() -> bool:
+    """Ativa a edicao de impacto quando `DRAMAMUSE_EDICAO_IMPACTO` e verdadeiro."""
+    return os.getenv("DRAMAMUSE_EDICAO_IMPACTO", "").strip().lower() in {
+        "1", "true", "sim", "on",
+    }
 
 
 def _distribuir(total: int, partes: int, pesos: list[float] | None = None) -> list[int]:
@@ -791,7 +830,8 @@ def _escolher_movimento(catalogo: tuple[str, ...], rot: int, nome: str,
 
 
 def _fatias_do_gancho(quadro: int, piso: int, teto: int,
-                      max_planos: int = GANCHO_PLANOS_POR_IMAGEM) -> list[int] | None:
+                      max_planos: int = GANCHO_PLANOS_POR_IMAGEM, *,
+                      edicao_impacto: bool = False) -> list[int] | None:
     """Fatias do plano que abre o video: cortes do gancho e o resto pelo teto.
 
     Devolve `None` quando o gancho nao cabe (plano curto demais, ou a imagem ja
@@ -800,17 +840,24 @@ def _fatias_do_gancho(quadro: int, piso: int, teto: int,
     `piso` e `teto` e cada corte depois da primeira e punch-in da mesma imagem.
     """
     limite_planos = min(GANCHO_PLANOS_POR_IMAGEM, max_planos)
-    cortes = [c for c in (GANCHO_PRIMEIRO_CORTE_FRAMES,
-                          max(GANCHO_FIM_FRAMES,
-                              GANCHO_PRIMEIRO_CORTE_FRAMES + piso))
-              if c <= quadro - piso]
+    if edicao_impacto:
+        primeiro = max(IMPACTO_GANCHO_PRIMEIRO_CORTE_FRAMES, piso)
+        segundo = max(IMPACTO_GANCHO_SEGUNDO_CORTE_FRAMES, primeiro + piso)
+        teto_efetivo = min(teto, max(IMPACTO_TOMADA_MAX_FRAMES, piso))
+        cortes = [c for c in (primeiro, segundo) if c <= quadro - piso]
+    else:
+        teto_efetivo = teto
+        cortes = [c for c in (GANCHO_PRIMEIRO_CORTE_FRAMES,
+                              max(GANCHO_FIM_FRAMES,
+                                  GANCHO_PRIMEIRO_CORTE_FRAMES + piso))
+                  if c <= quadro - piso]
     for quantos in range(len(cortes), 0, -1):
         posicoes = cortes[:quantos]
         cabecas = [b - a for a, b in zip([0, *posicoes[:-1]], posicoes, strict=True)]
         if min(cabecas) < piso or max(cabecas) > teto:
             continue
         resto = quadro - posicoes[-1]
-        quantas = math.ceil(resto / teto)
+        quantas = math.ceil(resto / teto_efetivo)
         if resto < quantas * piso or quantos + quantas > limite_planos:
             continue
         return cabecas + _distribuir(resto, quantas)
@@ -819,7 +866,8 @@ def _fatias_do_gancho(quadro: int, piso: int, teto: int,
 
 def _com_gancho(partes: list[tuple[int, int]],
                 piso: int, *,
-                folga: int | None = None) -> list[tuple[int, int]]:
+                folga: int | None = None,
+                edicao_impacto: bool = False) -> list[tuple[int, int]]:
     """Recorta o comeco do video em planos de gancho, sempre na mesma imagem.
 
     So a imagem que abre a cena 1 ganha cortes (punch-in) antes de a ancora
@@ -838,10 +886,45 @@ def _com_gancho(partes: list[tuple[int, int]],
     max_planos = (GANCHO_PLANOS_POR_IMAGEM if folga is None
                   else min(GANCHO_PLANOS_POR_IMAGEM, consumidas + folga))
     fatias = _fatias_do_gancho(total, piso, TOMADA_MAX_FRAMES,
-                               max_planos=max_planos)
+                               max_planos=max_planos,
+                               edicao_impacto=edicao_impacto)
     if fatias is None:
         return partes
     return [(imagem, fatia) for fatia in fatias] + list(partes[consumidas:])
+
+
+def _aplicar_ritmo_impacto(partes: list[list[tuple[int, int]]],
+                           piso: int, folga: int) -> list[list[tuple[int, int]]]:
+    """Subdivide tomadas longas nos primeiros 10 s respeitando piso, teto e folga."""
+    if folga <= 0:
+        return partes
+    teto_rapido = max(IMPACTO_TOMADA_MAX_FRAMES, piso)
+    restante_folga = folga
+    acumulado = 0
+    resultado: list[list[tuple[int, int]]] = []
+    for cena_partes in partes:
+        nova_cena: list[tuple[int, int]] = []
+        for imagem, quadros in cena_partes:
+            if (acumulado < IMPACTO_JANELA_RAPIDA_FRAMES
+                    and restante_folga > 0
+                    and quadros > teto_rapido
+                    and quadros >= 2 * piso):
+                n_sub = min(
+                    math.ceil(quadros / teto_rapido),
+                    quadros // piso,
+                    1 + restante_folga,
+                    GANCHO_PLANOS_POR_IMAGEM,
+                )
+                if n_sub > 1:
+                    fatias = _distribuir(quadros, n_sub)
+                    nova_cena.extend((imagem, f) for f in fatias)
+                    restante_folga -= (n_sub - 1)
+                    acumulado += quadros
+                    continue
+            nova_cena.append((imagem, quadros))
+            acumulado += quadros
+        resultado.append(nova_cena)
+    return resultado
 
 
 def planejar_tomadas(duracoes: list[float], imagens: list[str],
@@ -852,7 +935,8 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                      tomadas_teto: int = 44,
                      cena_virada: int | None = None,
                      imagens_por_cena: list[int] | None = None,
-                     cartelas: list[list[bool]] | None = None) -> list[dict]:
+                     cartelas: list[list[bool]] | None = None,
+                     edicao_impacto: bool | None = None) -> list[dict]:
     """Plano de tomadas do perfil com tomadas (en_folclore): 2 imagens por cena.
     Sem ancora as imagens alternam. Com ancora cada uma segura o intervalo do
     roteiro, partido em tomadas de 1,8 s ao teto por tomada (`TOMADA_MAX_FRAMES`).
@@ -946,6 +1030,7 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
                 f"{TOMADA_MIN_FRAMES / FPS:g}-{TOMADA_MAX_FRAMES / FPS:g}s")
         partes.append(p)
 
+    impacto = edicao_impacto_ativa() if edicao_impacto is None else bool(edicao_impacto)
     if partes and partes[0]:
         imagem_abertura = partes[0][0][0]
         cartela_na_abertura = (bool(plano_cartelas)
@@ -954,7 +1039,13 @@ def planejar_tomadas(duracoes: list[float], imagens: list[str],
         folga = tomadas_teto - sum(len(p) for p in partes)
         if not cartela_na_abertura and folga > 0:
             piso_abertura = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
-            partes[0] = _com_gancho(partes[0], piso_abertura, folga=folga)
+            partes[0] = _com_gancho(partes[0], piso_abertura, folga=folga,
+                                    edicao_impacto=impacto)
+    if impacto and partes:
+        piso_rapido = MIN_TOMADA_MODELADO_FRAMES if modelado else TOMADA_MIN_FRAMES
+        folga_rapida = tomadas_teto - sum(len(p) for p in partes)
+        if folga_rapida > 0:
+            partes = _aplicar_ritmo_impacto(partes, piso_rapido, folga_rapida)
 
     tomadas: list[dict] = []
     usados: set[tuple[str, str]] = set()
@@ -1025,7 +1116,8 @@ def _duracoes_por_cena(tomadas: list[dict]) -> list[float]:
 def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida: str,
                    bgm: str | None = None, usar_sfx: bool = False,
                    cena_virada: int | None = None,
-                   capa: str | None = None) -> str:
+                   capa: str | None = None, *,
+                   edicao_impacto: bool | None = None) -> str:
     """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
     O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao.
     `cena_virada` (do roteiro, ou a marcada no plano) leva fade, boom e drop a ela.
@@ -1065,7 +1157,8 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             comandos.append(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
                              "-vf", _filtro_tomada(str(t["movimento"]), frames,
                                                    com_fade=com_fade,
-                                                   camera=str(t.get("camera", "neutra"))),
+                                                   camera=str(t.get("camera", "neutra")),
+                                                   edicao_impacto=edicao_impacto),
                              "-frames:v", str(frames), "-c:v", "libx264",
                              "-pix_fmt", "yuv420p", seg])
         _rodar_segmentos(comandos)
@@ -1084,9 +1177,11 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                     "-map", "0:v", "-map", "[a]", "-c:v", "copy",
                     "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
         else:
-            _rodar(["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy",
-                    "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
+            cmd_av = ["ffmpeg", "-y", "-v", "error", "-i", video, "-i", audio,
+                      "-map", "0:v", "-map", "1:a", "-c:v", "copy"]
+            if voz_eq_ativa():
+                cmd_av += ["-af", FILTRO_VOZ_EQ]
+            _rodar([*cmd_av, "-c:a", "aac", "-t", lim, f"{saida}.av.mp4"])
         eventos = (calcular_eventos_sfx(duracoes_cena, tomadas=tomadas,
                                         cena_virada=cena_virada)
                    if _sfx_ligado(usar_sfx) else [])
@@ -1154,7 +1249,8 @@ def _loudnorm_medido(caminho: str) -> str:
 
 
 def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
-                   camera: str = "neutra") -> str:
+                   camera: str = "neutra",
+                   edicao_impacto: bool | None = None) -> str:
     """Filtro de uma tomada: upscale 1,5x + recorte 9:16 + movimento (zoom/pan).
 
     `camera` (OIT-68) troca o movimento por uma direcao por emocao; `neutra`
@@ -1162,8 +1258,11 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
     que so mantem a vinheta da revelacao. `estatico` (cartela) ignora a camera e
     o Ken Burns: o quadro inteiro fica parado. `com_fade` liga a transicao curta
     da reviravolta (OIT-78) sem mexer no numero de frames: `fade` nao descarta
-    quadro, so muda o brilho dos primeiros.
+    quadro, so muda o brilho dos primeiros. Com `edicao_impacto=True` (ou
+    `DRAMAMUSE_EDICAO_IMPACTO=1`), o gancho faz revelacao em dois tempos (close
+    fechado -> quadro amplo) e a virada recebe micro-shake + flash preto de 2 frames.
     """
+    impacto = edicao_impacto_ativa() if edicao_impacto is None else bool(edicao_impacto)
     f = max(1, frames)
     if movimento == MOVIMENTO_ESTATICO:
         filtro = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
@@ -1202,10 +1301,19 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
     continuacao = movimento in MOVIMENTOS_CONTINUACAO
     efeito = ""
     if camera == "gancho":
-        # Push-in em 45 frames (1,5 s) dentro do primeiro plano do gancho (2 s):
-        # o olho ve o quadro fechando antes do primeiro corte, e o zoom final
-        # (1,24) fica abaixo do punch (1,45) para o corte fechar.
-        if not continuacao:
+        if impacto:
+            # Revelacao em dois tempos: abre fechado no detalhe (1,42->1,34)
+            # e abre para o quadro amplo (1,04->1,10) na continuacao.
+            if not continuacao:
+                z = f"1.42-0.08*on/{f}"
+                xy = centro
+            else:
+                z = f"1.04+0.06*on/{f}"
+                xy = centro
+        elif not continuacao:
+            # Push-in em 45 frames (1,5 s) dentro do primeiro plano do gancho (2 s):
+            # o olho ve o quadro fechando antes do primeiro corte, e o zoom final
+            # (1,24) fica abaixo do punch (1,45) para o corte fechar.
             z = f"1+0.16*min(on/{round(1.5 * FPS)},1)+0.08*on/{f}"
     elif camera == "tensao":
         if not continuacao:
@@ -1216,6 +1324,18 @@ def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,
         efeito = ",vignette=angle=PI/8"
     elif camera != "neutra":
         raise ValueError(f"camera desconhecida: {camera}")
+    if com_fade and impacto:
+        # Micro-shake amortecido nos primeiros 12 frames (0,4 s) + flash preto de 2 frames.
+        z = f"max({z},1.08)"
+        shake_x = "iw/2-(iw/zoom/2)+if(lt(on,12),sin(on*1.9)*exp(-on/6)*22,0)"
+        shake_y = "ih/2-(ih/zoom/2)+if(lt(on,12),cos(on*2.3)*exp(-on/6)*16,0)"
+        xy = (f"x='max(0,min(iw-iw/zoom,{shake_x}))':"
+              f"y='max(0,min(ih-ih/zoom,{shake_y}))'")
+        transicao = (f",drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:"
+                     f"enable='lt(n,{IMPACTO_FLASH_FRAMES})'")
+    elif com_fade:
+        transicao = f",fade=t=in:st=0:d={FADEOUT_REVIRAVOLTA_S:g}"
+    else:
+        transicao = ""
     return ("scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,"
-            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}{efeito}"
-            + (f",fade=t=in:st=0:d={FADEOUT_REVIRAVOLTA_S:g}" if com_fade else ""))
+            f"zoompan=z='{z}':{xy}:d={f}:s={W}x{H}:fps={FPS}{efeito}{transicao}")

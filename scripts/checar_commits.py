@@ -18,8 +18,8 @@ FORMATOS = (
 
 
 def sem_formato(faixa: str) -> list[str]:
-    saida = subprocess.run(["git", "log", "--format=%h %s", faixa], capture_output=True,
-                           text=True, check=True).stdout.splitlines()
+    saida = subprocess.run(["git", "log", "--no-merges", "--format=%h %s", faixa],
+                           capture_output=True, text=True, check=True).stdout.splitlines()
     return [linha for linha in saida
             if not any(f.match(linha.split(" ", 1)[1]) for f in FORMATOS)]
 

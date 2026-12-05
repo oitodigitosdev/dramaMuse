@@ -757,10 +757,11 @@ def escolher_referencia(raiz: str | None, out_dir: str,
 
     A mesma referencia nunca gera dois episodios: o id ja gravado em qualquer
     `out_dir/*/roteiro.json` fica de fora. Referencia com `recusa.json` (Jev
-    abaixo do corte) nunca volta, nem como `preferida`. Ordena por views e
-    depois por data. Lenda dos episodios recentes (`entidades_recentes`) fica
-    para tras; sem alternativa, escolhe a melhor e avisa. O episodio `tema`
-    ja gravado mantem a sua: a retomada nao troca de viral.
+    abaixo do corte) nunca volta, nem como `preferida`. Ordena por referencia
+    curta (duracao efetiva ate `referencias.DURACAO_PREFERIDA_S`), depois por
+    views e depois por data. Lenda dos episodios recentes
+    fica para tras; sem alternativa, escolhe a melhor e avisa. O episodio
+    `tema` ja gravado mantem a sua: a retomada nao troca de viral.
     """
     slug_tema = _slug_tema(tema)
     entradas_out = _varrer_out(out_dir)
@@ -793,6 +794,8 @@ def escolher_referencia(raiz: str | None, out_dir: str,
                      if str(ref.get("id")) == str(preferida)), None)
     candidatas.sort(key=lambda ref: str(ref.get("publicado_em") or ""), reverse=True)
     candidatas.sort(key=_views, reverse=True)
+    candidatas.sort(
+        key=lambda ref: _duracao_efetiva(ref) > referencias.DURACAO_PREFERIDA_S)
     if not candidatas:
         return None
     recentes = _entidades_recentes(out_dir, entradas_out, exceto=slug_tema)
@@ -1423,17 +1426,6 @@ def _entidades_recentes(out_dir: str, entradas: list[_EntradaOut],
         if achada:
             encontradas.add(achada)
     return encontradas
-
-
-def entidades_recentes(out_dir: str, exceto: str | None = None,
-                       limite: int = JANELA_LENDA) -> set[str]:
-    """Lendas dos episodios mais recentes: o turno nao repete a anterior.
-
-    Olha titulo, falas, descricao da referencia e hashtags gravadas de cada
-    episodio real (destino ou staging), ordenados pelo mtime do roteiro.
-    """
-    return _entidades_recentes(out_dir, _varrer_out(out_dir),
-                               exceto=exceto, limite=limite)
 
 
 def _eh_ponto_abreviacao(texto: str, pos: int) -> bool:
