@@ -255,22 +255,33 @@ def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
 def _checar_render_remotion(pasta: str, manifesto: dict) -> Checagem:
     """No renderer Remotion nao ha tomadas: o contrato e o TSX final + os usos do M4."""
     tsx = os.path.join(pasta, "remotion_episode.tsx")
-    usos = manifesto.get("m4_usage") if isinstance(manifesto, dict) else None
+    usos = manifesto.get("m4_usage")
     presente = os.path.isfile(tsx) and not os.path.islink(tsx)
-    usos_ok = isinstance(usos, list) and bool(usos)
+    tamanho = os.path.getsize(tsx) if presente else 0
+    usos_ok = (
+        isinstance(usos, list) and bool(usos)
+        and all(isinstance(uso, dict) for uso in usos)
+        and usos[0].get("etapa") == "geracao"
+    )
     return Checagem(
-        "render_remotion", presente and usos_ok,
-        f"tsx {'presente' if presente else 'ausente'}, "
+        "render_remotion", tamanho > 0 and usos_ok,
+        f"tsx {f'{tamanho} bytes' if presente else 'ausente'}, "
         f"{len(usos) if isinstance(usos, list) else 0} usos M4",
-        "remotion_episode.tsx e m4_usage nao vazio",
+        "remotion_episode.tsx nao vazio e m4_usage com registro de geracao",
     )
 
 
 def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
     """Checagens exclusivas do renderer: tomadas no ffmpeg, TSX + M4 no Remotion."""
     if manifesto.get("renderer") == "remotion_m4":
-        return [_checar_render_remotion(pasta, manifesto)]
-    return _checar_tomadas(contrato, pasta, manifesto)
+        checagens = [_checar_render_remotion(pasta, manifesto)]
+        if contrato.imagens is not None:
+            pngs = glob.glob(os.path.join(pasta, "imagem-*.png"))
+            distintos = {sha256_arquivo(p) for p in pngs if os.path.isfile(p)
+                         and re.fullmatch(r"imagem-[0-9]+\.png", os.path.basename(p))}
+            checagens.append(faixa("imagens_distintas", len(distintos), contrato.imagens, casas=0))
+        return checagens
+    return _checar_tomadas(contrato, pasta, manifesto) if contrato.tomadas else []
 
 
 def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
@@ -915,7 +926,6 @@ def _medir(pasta: str) -> dict:
                                   f"{n_durs} duracoes de cena, {len(cenas)} cenas",
                                   "uma duracao de fala por cena",
                                   estado="NOT_MEASURED" if not n_durs else None))
-        checagens.extend(_checagens_do_render(contrato, pasta, manifesto))
     else:
         pngs = sorted(glob.glob(os.path.join(pasta, "cena-*.png")), key=_chave_numerada)
         mp3s = glob.glob(os.path.join(pasta, "fala-*.mp3"))
@@ -923,6 +933,7 @@ def _medir(pasta: str) -> dict:
                                   f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas",
                                   "um png e um mp3 por cena",
                                   estado="NOT_MEASURED" if not pngs and not mp3s else None))
+    checagens.extend(_checagens_do_render(contrato, pasta, manifesto))
     checagens.append(_checar_imagens(pngs, manifesto))
     if eh_modelado(roteiro):
         checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))

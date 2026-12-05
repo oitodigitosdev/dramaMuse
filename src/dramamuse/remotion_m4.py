@@ -25,6 +25,7 @@ from typing import Any, Iterator
 import requests
 from PIL import Image, ImageFilter
 
+from .remotion_executor import ambiente_remoto
 from .utils import executar_http, sem_bearer, verificar_http
 
 FPS = 30
@@ -93,7 +94,10 @@ def _trava(work_dir: Path) -> Iterator[None]:
 
     work_dir.mkdir(parents=True, exist_ok=True)
     with open(work_dir / ".lock", "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("workspace Remotion ocupado") from None
         try:
             yield
         finally:
@@ -106,7 +110,7 @@ def _duracao_media(caminho: str) -> float:
             "ffprobe", "-v", "error", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", caminho,
         ],
-        text=True,
+        text=True, timeout=30,
     ).strip()
     return float(out)
 
@@ -271,7 +275,7 @@ def gerar_sfx_procedurais(sfx_dir: Path, duracao_s: float) -> None:
         ],
     ]
     for cmd in comandos:
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, timeout=60)
 
 
 def _selecionar_indices(total: int, limite: int) -> list[int]:
@@ -550,6 +554,7 @@ def preparar_workspace_remotion(
             cwd=str(work_dir),
             check=True,
             timeout=600,
+            env=ambiente_remoto(),
         )
         gravar_carimbo(work_dir, _sha256_arquivo(KIT_DIR / "package-lock.json"))
 
@@ -596,8 +601,10 @@ def finalizar_mp4_com_audio(
                 "-c:v", "copy", *render.ARGS_MP4_FINAL,
                 tmp_out,
             ]
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, timeout=600)
         tamanho = os.path.getsize(tmp_out)
+        if tamanho == 0:
+            raise RuntimeError("MP4 final do Remotion vazio")
         if tamanho > 90_000_000:
             raise RuntimeError(
                 f"MP4 final do Remotion tem {tamanho} bytes e excede o limite de 90 MB"
@@ -611,11 +618,12 @@ def finalizar_mp4_com_audio(
 
 def _rodar_tsc(work_dir: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["npx", "tsc", "--noEmit"],
+        ["npx", "--no-install", "tsc", "--noEmit"],
         cwd=str(work_dir),
         capture_output=True,
         text=True,
         timeout=180,
+        env=ambiente_remoto(),
     )
 
 
@@ -634,11 +642,13 @@ def _renderizar_stills(work_dir: Path, total_frames: int, n: int = 4) -> list[Pa
     for frame in _frames_de_amostra(total_frames, n):
         destino = stills_dir / f"frame_{frame}.png"
         subprocess.run(
-            ["npx", "remotion", "still", "src/index.ts", "DramaMuseEpisode",
+            ["timeout", "-k", "10s", "285s", "npx", "--no-install",
+             "remotion", "still", "src/index.ts", "DramaMuseEpisode",
              str(destino), f"--frame={frame}", "--log=error"],
             cwd=str(work_dir),
             check=True,
             timeout=300,
+            env=ambiente_remoto(),
         )
         arquivos.append(destino)
     return [p for p in arquivos if p.is_file()]
@@ -662,11 +672,11 @@ def _prompt_revisao(tsx: str) -> str:
 
 def _revisar_visual(
     work_dir: Path, episode_tsx: Path, key: str, total_frames: int, pasta: Path, n: int = 4,
-) -> dict[str, Any] | None:
+) -> dict[str, Any]:
     """Manda 4 stills ao M4 e aplica o TSX corrigido so se ele passar no tsc."""
     stills = _renderizar_stills(work_dir, total_frames, n)
-    if not stills:
-        return None
+    if len(stills) != n:
+        raise RuntimeError("revisao visual Remotion sem todos os quadros")
     anterior = episode_tsx.read_text(encoding="utf-8")
     partes: list[dict[str, Any]] = [{"type": "text", "text": _prompt_revisao(anterior)}]
     for sf in stills:
@@ -719,7 +729,7 @@ def montar_remotion_m4(
     dur = float(duracao_s) if duracao_s and duracao_s > 0 else _duracao_media(audio)
     total_frames = max(FPS, int(math.ceil(dur * FPS)))
     tem_capa = bool(capa and os.path.isfile(capa))
-    cache_root = Path(os.getenv("DRAMAMUSE_REMOTION_DIR", "/var/tmp/dramamuse-remotion"))
+    cache_root = Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()
 
     with _trava(cache_root):
         preparar_workspace_remotion(cache_root, total_frames, tem_capa=tem_capa)
@@ -789,15 +799,7 @@ def montar_remotion_m4(
             })
 
         if _revisao_ligada():
-            try:
-                uso_revisao = _revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta))
-                if uso_revisao:
-                    usos.append(uso_revisao)
-            except Exception as exc:  # revisao nunca derruba o episodio
-                print(f"Aviso: revisao visual M4 ignorada ({exc})", flush=True)
-
-        # Copia final do Episode.tsx (depois da revisao) para auditoria/depuracao
-        shutil.copy2(episode_tsx, os.path.join(pasta, "remotion_episode.tsx"))
+            usos.append(_revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta)))
 
         raw_mp4 = cache_root / "out/remotion_raw.mp4"
         if raw_mp4.exists():
@@ -809,6 +811,7 @@ def montar_remotion_m4(
         info_render = remotion_executor.executar_render(cache_root, raw_mp4)
 
         finalizar_mp4_com_audio(raw_mp4, destino, bgm=bgm, total_s=dur)
+        shutil.copy2(episode_tsx, os.path.join(pasta, "remotion_episode.tsx"))
 
     custo = round(sum(float(u.get("estimated_cost_usd") or 0.0) for u in usos), 5)
     return {

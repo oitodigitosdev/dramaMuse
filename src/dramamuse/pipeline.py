@@ -24,7 +24,7 @@ from . import custo
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
-from .utils import slugify
+from .utils import redigir, slugify
 
 
 RECIBO_INVALIDO = ("recibo Jev ausente, invalido ou obsoleto: "
@@ -637,11 +637,12 @@ def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> d
         meta.setdefault("renderer", "remotion_m4")
         return meta
     except Exception as exc:
-        print(f"Aviso: remotion_m4 falhou ({type(exc).__name__}: {exc}); "
+        motivo = redigir(str(exc)) or type(exc).__name__
+        print(f"Aviso: remotion_m4 falhou ({type(exc).__name__}: {motivo}); "
               "caindo no ffmpeg", flush=True)
         meta = dict(tentar_ffmpeg() or {})
         meta["renderer"] = "ffmpeg"
-        meta["renderer_fallback"] = str(exc) or type(exc).__name__
+        meta["renderer_fallback"] = motivo
         return meta
 
 

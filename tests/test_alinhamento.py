@@ -796,8 +796,10 @@ def test_script_relegendar_gera_srt_ass_alinhamento_e_erro_cli(tmp_path, monkeyp
     assert relegendar.main([str(ep), "--saida", str(tmp_path / "erro_out")]) == 1
 
 
-@pytest.mark.parametrize("renderer", ["ffmpeg", "remotion_m4"])
-def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch, renderer):
+@pytest.mark.parametrize(("renderer", "falha"), [
+    ("ffmpeg", False), ("remotion_m4", False), ("remotion_m4", True),
+])
+def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypatch, renderer, falha):
     from PIL import Image
     from conftest import CRED_PADRAO
     from dramamuse import capa, llm, minimax, musica, pipeline, remotion_m4, render
@@ -859,11 +861,17 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
         return "minimax"
 
     monkeypatch.setattr(minimax, "gerar_imagem", fake_png)
-    monkeypatch.setattr(render, "montar", lambda images, audio, ass, destino, **k: (Path(destino).write_bytes(b"mp4"), destino)[1])
+    def montar_ffmpeg(images, audio, ass, destino, **kwargs):
+        Path(destino).write_bytes(b"ffmpeg")
+        return destino
+
     def montar_remotion(pasta, roteiro, imagens, audio, srt, destino, **kwargs):
-        Path(destino).write_bytes(b"mp4")
+        if falha:
+            raise subprocess.TimeoutExpired("mix", 600)
+        Path(destino).write_bytes(b"remotion_m4")
         return {"mp4": "short.mp4", "renderer": "remotion_m4"}
 
+    monkeypatch.setattr(render, "montar", montar_ffmpeg)
     monkeypatch.setattr(remotion_m4, "montar_remotion_m4", montar_remotion)
     monkeypatch.setattr(capa, "queimar_no_frame0", lambda v_in, c, v_out: (Path(v_out).write_bytes(Path(v_in).read_bytes()), v_out)[1])
 
@@ -871,7 +879,10 @@ def test_pipeline_grava_alinhamento_json_sem_alterar_roteiro(tmp_path, monkeypat
     res = pipeline.rodar_tema("o porteiro da noite", str(out_dir))
     ep_dir = Path(res["pasta"])
     manifesto = json.loads((ep_dir / "manifesto.json").read_text())
-    assert manifesto["renderer"] == renderer
+    esperado = "ffmpeg" if falha else renderer
+    assert manifesto["renderer"] == esperado
+    assert (ep_dir / "short.mp4").read_bytes() == esperado.encode()
+    assert ("renderer_fallback" in manifesto) == falha
     assert manifesto["duracoes_cenas"] == [6.8] * 6
     assert "tomadas" not in manifesto
     recibo_path = ep_dir / "alinhamento.json"
