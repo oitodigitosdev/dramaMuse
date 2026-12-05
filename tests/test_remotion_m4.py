@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import shlex
-import socket
 import shutil
 import subprocess
 import sys
@@ -374,42 +373,46 @@ def test_kit_esta_no_package_data():
 
 # --- executor do passo pesado (pc -> instabox -> local) ---------------------
 
-def test_pc_ligado_quando_a_porta_responde_mesmo_ocupado(monkeypatch):
-    import threading
+def test_pc_ligado_quando_a_porta_abre_sem_ler_resposta(monkeypatch):
+    fechado = False
+    chamado: list[tuple[tuple[str, int], float]] = []
 
-    servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    servidor.bind(("127.0.0.1", 0))
-    servidor.listen(1)
-    host, porta = servidor.getsockname()
+    class _Conn:
+        def __enter__(self):
+            return self
 
-    def _atende():
-        try:
-            conn, _ = servidor.accept()
-            conn.sendall(b"ocupado\n")
-            conn.close()
-        finally:
-            servidor.close()
+        def __exit__(self, *args):
+            nonlocal fechado
+            fechado = True
 
-    thread = threading.Thread(target=_atende, daemon=True)
-    thread.start()
-    monkeypatch.setattr(rex, "PC_HOST", (host, porta))
+        def recv(self, _n):
+            raise AssertionError("pc_ligado nao deve ler a resposta da porta")
+
+    def _fake_connect(addr, timeout=None):
+        chamado.append((addr, timeout))
+        return _Conn()
+
+    monkeypatch.setattr(rex, "PC_HOST", ("100.90.133.1", 8765))
+    monkeypatch.setattr(rex.socket, "create_connection", _fake_connect)
     assert rex.pc_ligado(timeout=3.0) is True
-    thread.join(timeout=5)
+    assert chamado == [(("100.90.133.1", 8765), 3.0)]
+    assert fechado is True
 
 
-def test_pc_ligado_falso_quando_a_porta_esta_fechada(monkeypatch):
-    reserva = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    reserva.bind(("127.0.0.1", 0))
-    host, porta = reserva.getsockname()
-    reserva.close()
-    monkeypatch.setattr(rex, "PC_HOST", (host, porta))
+@pytest.mark.parametrize("erro", [ConnectionRefusedError(), TimeoutError()])
+def test_pc_ligado_falso_em_recusa_ou_timeout(monkeypatch, erro):
+    def _fake_connect(addr, timeout=None):
+        raise erro
+
+    monkeypatch.setattr(rex.socket, "create_connection", _fake_connect)
     assert rex.pc_ligado(timeout=0.5) is False
+
 
 def test_ordem_de_escolha_pc_ligado_depois_instabox_depois_local():
     assert rex.escolher_executores(True, True, {}) == ["pc", "instabox", "local"]
 
 
-def test_ordem_de_escolha_pc_ocupado_pula_para_o_instabox():
+def test_ordem_de_escolha_pc_desligado_pula_para_o_instabox():
     assert rex.escolher_executores(False, True, {}) == ["instabox", "local"]
 
 
