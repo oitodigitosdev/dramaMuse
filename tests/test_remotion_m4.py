@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shlex
+import socket
 import shutil
 import subprocess
 import sys
@@ -373,7 +374,38 @@ def test_kit_esta_no_package_data():
 
 # --- executor do passo pesado (pc -> instabox -> local) ---------------------
 
-def test_ordem_de_escolha_pc_livre_depois_instabox_depois_local():
+def test_pc_ligado_quando_a_porta_responde_mesmo_ocupado(monkeypatch):
+    import threading
+
+    servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    servidor.bind(("127.0.0.1", 0))
+    servidor.listen(1)
+    host, porta = servidor.getsockname()
+
+    def _atende():
+        try:
+            conn, _ = servidor.accept()
+            conn.sendall(b"ocupado\n")
+            conn.close()
+        finally:
+            servidor.close()
+
+    thread = threading.Thread(target=_atende, daemon=True)
+    thread.start()
+    monkeypatch.setattr(rex, "PC_HOST", (host, porta))
+    assert rex.pc_ligado(timeout=3.0) is True
+    thread.join(timeout=5)
+
+
+def test_pc_ligado_falso_quando_a_porta_esta_fechada(monkeypatch):
+    reserva = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    reserva.bind(("127.0.0.1", 0))
+    host, porta = reserva.getsockname()
+    reserva.close()
+    monkeypatch.setattr(rex, "PC_HOST", (host, porta))
+    assert rex.pc_ligado(timeout=0.5) is False
+
+def test_ordem_de_escolha_pc_ligado_depois_instabox_depois_local():
     assert rex.escolher_executores(True, True, {}) == ["pc", "instabox", "local"]
 
 
@@ -419,7 +451,7 @@ def test_executar_render_cai_para_o_proximo_executor(tmp_path, monkeypatch):
 
     meta = rex.executar_render(
         tmp_path, saida, timeout_s=60, env={},
-        pc_livre_fn=lambda: True, instabox_fn=lambda: True,
+        pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
     )
     assert chamadas == ["pc", "instabox", "local"]
     assert meta["render_executor"] == "local"
@@ -437,7 +469,7 @@ def test_executar_render_sobe_o_erro_quando_todos_falham(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="todos os executores"):
         rex.executar_render(
             tmp_path, tmp_path / "raw.mp4", timeout_s=60, env={"DRAMAMUSE_REMOTION_EXECUTOR": "local"},
-            pc_livre_fn=lambda: False, instabox_fn=lambda: False,
+            pc_ligado_fn=lambda: False, instabox_fn=lambda: False,
         )
 
 

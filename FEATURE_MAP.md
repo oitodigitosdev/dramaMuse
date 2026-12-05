@@ -57,7 +57,7 @@ Workflow em `.github/workflows/offline.yml`; conferência em
 
 ## Render do vídeo
 
-O Remotion tenta renderizar no PC ocioso, no Instabox e na VPS. Só a VPS
+O Remotion tenta renderizar no PC ligado (mesmo em uso), no Instabox e na VPS. Só a VPS
 reutiliza as dependências npm instaladas no workspace. O PC cria e remove um
 workspace por tentativa, e o Instabox usa uma sandbox efêmera.
 
