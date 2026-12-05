@@ -44,7 +44,7 @@ Qualquer mudança no repo `marcoscoelhov/dramaMuse`: feature, correção, docs. 
    ```
    Corpo do PR: o quê, por quê, como testou (número de testes **medido**), o que ficou de fora, riscos.
 9. Atualize `docs/HANDOFF.md` se o processo mudou (mesmo PR quando for do mesmo assunto).
-   Merge em `staging`, promoção `staging`→`main` e `scripts/deploy.sh` (fora de 17h50–18h40 BRT) seguem sem ok novo quando o head tem revisão do Neon com `veredito=ok`, nenhum achado aberto e CI verde.
+   Merge em `staging`, promoção `staging`→`main` e `scripts/deploy.sh` (com o job parado; o script recusa se o lock do job estiver preso) seguem sem ok novo quando o head tem revisão do Neon com `veredito=ok`, nenhum achado aberto e CI verde.
 
 ## Pitfalls
 - Force-push ou rebase de branch já publicada: proibido. Correção é commit novo.
