@@ -610,7 +610,7 @@ def test_montar_tomadas_com_capa_usa_um_unico_encode_e_cobre_so_o_inicio(
     for nome, quadro in (("q0", 0), ("q14", 14), ("q15", 15), ("q25", 25)):
         destino = tmp_path / f"{nome}.png"
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(saida), "-vf",
-                        f"select=eq(n\\,{quadro})", "-vsync", "0", "-frames:v", "1",
+                        f"select=eq(n\\,{quadro})", "-fps_mode", "passthrough", "-frames:v", "1",
                         str(destino)], check=True)
         cores[nome] = _cor_media(destino)
     for nome in ("q0", "q14"):  # capa ambar nos quadros n < 15

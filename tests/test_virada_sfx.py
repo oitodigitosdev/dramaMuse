@@ -60,7 +60,7 @@ def _render(pasta, tomadas, *, cena_virada=None, bgm=None):
 
 def _luminancia(video, frame, destino):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video),
-                    "-vf", f"select=eq(n\\,{frame})", "-vsync", "0",
+                    "-vf", f"select=eq(n\\,{frame})", "-fps_mode", "passthrough",
                     "-frames:v", "1", str(destino)], check=True)
     histograma = Image.open(destino).convert("L").histogram()
     total = sum(histograma)

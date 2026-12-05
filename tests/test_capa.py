@@ -227,7 +227,7 @@ def _videoclip_de_um_segundo(caminho):
 def _quadros(video, pasta, ate=16):
     os.makedirs(pasta, exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video, "-vf",
-                    f"select='between(n\\,0\\,{ate})'", "-vsync", "0",
+                    f"select='between(n\\,0\\,{ate})'", "-fps_mode", "passthrough",
                     os.path.join(pasta, "q-%03d.png")], check=True, timeout=600)
     return sorted(glob.glob(os.path.join(pasta, "q-*.png")))
 
