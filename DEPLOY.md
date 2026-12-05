@@ -33,7 +33,7 @@ Trocar o executor da CI não instala releases, wrapper ou cron.
 
 ## Preparar uma atualização
 
-Execute `scripts/deploy.sh` somente fora da janela 17h50–18h40 BRT e com ok explícito ou pelo caminho aprovado em `AGENTS.md` (Neon `veredito=ok` no head, nenhum achado aberto e CI verde). Merge sozinho não instala nada nem autoriza troca de wrapper, cron, rollback, publicação, APIs pagas ou alterações de serviço.
+Execute `scripts/deploy.sh` com o job parado (o próprio script recusa se o lock do job estiver preso) e com ok explícito ou pelo caminho aprovado em `AGENTS.md` (Neon `veredito=ok` no head, nenhum achado aberto e CI verde). Merge sozinho não instala nada nem autoriza troca de wrapper, cron, rollback, publicação, APIs pagas ou alterações de serviço.
 
 O padrão continua `/projetos/dramaMuse-prod`, com dados fora do checkout em `/projetos/dramaMuse-dados`. O script mantém o lock `/tmp/dramamuse.lock` compartilhado com os jobs. Se o lock estiver ocupado, sai com código 1 antes de clonar. Checkout ativo sujo também é recusado antes da instalação. Isso inclui alterações locais em `src/dramamuse/llm.py`. Preserve essas alterações e reconcilie a configuração com autorização antes de tentar novamente. O script nunca executa reset ou sobrescreve o arquivo operacional.
 
