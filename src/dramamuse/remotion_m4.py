@@ -56,8 +56,13 @@ SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
 PALETAS_VALIDAS = ("noir", "paper", "crimson")
 ESCALAS_VALIDAS = ("hero", "apoio")
 ENTRADAS_VALIDAS = ("slam", "slide", "drift", "zoom")
-BATIDA_MIN_FRAMES = 45
-BATIDA_MAX_FRAMES = 150
+BATIDA_MIN_FRAMES = 15
+BATIDA_MAX_FRAMES = 120
+MAX_APOIO = 2
+EXEMPLO_PILOTO = KIT_DIR / "exemplo_piloto.json"
+# Medicao real (piloto): plano visual de 85 s gastou 22900 tokens de saida e 232 s.
+_PLANO_MAX_TOKENS = 32000
+_PLANO_TIMEOUT_S = 600
 _ID_ASSET = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
 
@@ -416,6 +421,13 @@ def preparar_assets_plano_visual(
     candidatos = list(dict.fromkeys(candidatos))
     batidas = [batida for ato in plano["atos"] for batida in ato["batidas"]]
     for indice, batida in enumerate(batidas):
+        # Recorte descartado some tambem da lista de apoio da batida.
+        apoio = [aid for aid in batida.get("apoio") or [] if aid in ids_validos]
+        if apoio != (batida.get("apoio") or []):
+            if apoio:
+                batida["apoio"] = apoio
+            else:
+                batida.pop("apoio", None)
         if batida["recorte"] in ids_validos:
             continue
         # Recorte descartado: a batida passa a usar a ameaca (ou o primeiro
@@ -431,6 +443,10 @@ def preparar_assets_plano_visual(
                        for v in vizinhos)
         ), ameaca_id)
         batida["recorte"] = escolhido
+        if escolhido in (batida.get("apoio") or []):
+            batida["apoio"] = [aid for aid in batida["apoio"] if aid != escolhido]
+            if not batida["apoio"]:
+                batida.pop("apoio", None)
 
     sem_fundo: set[str] = set()
     for item in plano["fundos"]:
@@ -515,6 +531,7 @@ def _chamar_m4_api(
     *,
     temperature: float = 0.4,
     max_tokens: int = 16000,
+    timeout: int = 240,
 ) -> tuple[str, dict[str, Any]]:
     url = os.getenv("DRAMAMUSE_M4_URL", _M4_URL_PADRAO).strip() or _M4_URL_PADRAO
     model = os.getenv("DRAMAMUSE_M4_MODEL", _M4_MODEL_PADRAO).strip() or _M4_MODEL_PADRAO
@@ -530,7 +547,7 @@ def _chamar_m4_api(
             "max_tokens": max_tokens,
             "reasoning_effort": "low",
         },
-        timeout=240,
+        timeout=timeout,
         _servico="minimax_m4",
     )
     verificar_http(resp)
@@ -683,6 +700,22 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
             rid = batida.get("recorte")
             if not isinstance(rid, str) or rid not in ids:
                 raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente na {onde}")
+            apoio = batida.get("apoio") or []
+            if not isinstance(apoio, list) or len(apoio) > MAX_APOIO:
+                raise RuntimeError(
+                    f"plano visual invalido: apoio da {onde} fora de 0..{MAX_APOIO}"
+                )
+            for aid in apoio:
+                if not isinstance(aid, str) or aid not in ids:
+                    raise RuntimeError(
+                        f"plano visual invalido: recorte de apoio {aid!r} inexistente na {onde}"
+                    )
+                if aid == rid:
+                    raise RuntimeError(
+                        f"plano visual invalido: apoio da {onde} repete o recorte principal"
+                    )
+            if len(set(apoio)) != len(apoio):
+                raise RuntimeError(f"plano visual invalido: apoio da {onde} com id repetido")
             if batida.get("escala") not in ESCALAS_VALIDAS:
                 raise RuntimeError(f"plano visual invalido: escala da {onde} invalida")
             if batida.get("entrada") not in ENTRADAS_VALIDAS:
@@ -743,6 +776,17 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         )
 
 
+def _exemplo_piloto() -> dict[str, Any]:
+    """Exemplo resolvido do piloto aprovado (few-shot do plano visual)."""
+    try:
+        exemplo = json.loads(EXEMPLO_PILOTO.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as erro:
+        raise RuntimeError(f"exemplo do piloto ilegivel: {erro}") from None
+    if not isinstance(exemplo, dict) or not isinstance(exemplo.get("plano"), dict):
+        raise RuntimeError("exemplo do piloto sem plano visual")
+    return exemplo
+
+
 def gerar_plano_visual(
     roteiro: dict[str, Any],
     captions: list[dict[str, Any]],
@@ -761,6 +805,7 @@ def gerar_plano_visual(
         '"atos":[{"inicio_frame":0,"fim_frame":123,"paleta":"noir"|"paper"|"crimson",'
         '"fundo_id":"snake_case"|null,"titulo":"...",'
         '"batidas":[{"inicio_frame":0,"fim_frame":60,"recorte":"id",'
+        '"apoio":["id"]|[],'
         '"escala":"hero"|"apoio","entrada":"slam"|"slide"|"drift"|"zoom",'
         '"documento":"..."|null,"carimbo":"..."|null,'
         '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
@@ -780,21 +825,32 @@ def gerar_plano_visual(
         "- 4 to 7 acts covering frames 0..TOTAL exactly, no gaps and no overlap.\n"
         "- Each act has a `batidas` list: the beats of the act. The beats of an act cover "
         "exactly its `inicio_frame..fim_frame`, in order, with no gap and no overlap.\n"
-        "- Each beat lasts 45 to 150 frames (1.5 to 5 s), so a cut happens at least every 5 s.\n"
+        "- Each beat lasts 15 to 120 frames (0.5 to 4 s).\n"
         "- Reuse cutouts across many beats, changing the scale and the entry between them. "
         "Two consecutive beats never repeat the same cutout with the same scale.\n"
+        "- A beat may list up to 2 `apoio` ids: supporting cutouts shown beside the main one "
+        "at supporting scale, never the same as the main cutout and never duplicated.\n"
         "- A beat has at most one of `documento` or `carimbo`, never both.\n"
         "- The threat appears in act 1 and again at the climax, checked in the beats.\n"
         "- Use noir, paper and crimson at least once each across the acts.\n"
-        "- SFX only boom, knock, whoosh or ring, inside the beat frame range."
+        "- SFX only boom, knock, whoosh or ring, inside the beat frame range.\n"
+        "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
+        "longer than 3 s without a visual event (cutout change, entry, title, card or stamp)."
     )
     cenas = [
         {"cena": i + 1, "fala": c.get("fala", "")}
         for i, c in enumerate(roteiro.get("cenas") or [])
     ]
+    exemplo = _exemplo_piloto()
+    exemplo_plano = json.dumps(exemplo["plano"], ensure_ascii=False, indent=2)
     user_prompt = (
         f'Direct the visual plan of "{roteiro.get("titulo", "Folklore Horror")}" '
         f"({total_frames} frames @ {FPS}fps).\n\n"
+        "### Example of an approved direction (approved by the channel owner — DIFFERENT "
+        "story: learn the density, rhythm, cutout reuse, supporting cutouts, palette flips "
+        "and SFX timing; NEVER copy its subjects, names or texts):\n"
+        f"Scenes:\n{json.dumps(exemplo['cenas'], ensure_ascii=False, indent=2)}\n\n"
+        f"Plan:\n```json\n{exemplo_plano}\n```\n\n"
         f"### Script Scenes:\n{json.dumps(cenas, ensure_ascii=False, indent=2)}\n\n"
         f"### Voice Captions (frames):\n{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
         f"Return the JSON object now, with TOTAL = {total_frames}."
@@ -803,6 +859,7 @@ def gerar_plano_visual(
         [{"role": "system", "content": system_prompt},
          {"role": "user", "content": user_prompt}],
         key, temperature=0.3,
+        max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
     )
     try:
         plano = _extrair_plano(bruto)
@@ -893,6 +950,9 @@ def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> 
                 f"Beat {indice} (frames {b_inicio}-{b_fim}, "
                 f"{batida['escala']}/{batida['entrada']}): cutout `{batida['recorte']}`"
             ]
+            if batida.get("apoio"):
+                partes.append("support cutouts " + ", ".join(
+                    f"`{aid}`" for aid in batida["apoio"]))
             if batida.get("documento"):
                 partes.append(f'DocumentCard "{batida["documento"]}"')
             if batida.get("carimbo"):
@@ -944,11 +1004,13 @@ def _montar_prompts_m4(
         "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
         "from its first to its last frame: the stage is NEVER left without a cutout.\n"
         "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
+        "   - A beat's `apoio` list (0-2 cutouts) shows them beside the main cutout at supporting "
+        "scale (width 420-560), placed asymmetrically and never covering the main cutout's face.\n"
         "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
         "   - `ChalkStamp` only in a beat without a `DocumentCard`, and never over the cutout.\n"
-        "   - Follow the plan's beats exactly (frames, cutout, scale, entry, document/stamp, SFX). Do not invent other beats.\n"
+        "   - Follow the plan's beats exactly (frames, cutout, apoio, scale, entry, document/stamp, SFX). Do not invent other beats.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
     )
 

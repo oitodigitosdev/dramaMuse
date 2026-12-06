@@ -36,11 +36,13 @@ def _batida(
     entrada: str = "slam",
     documento: str | None = None,
     carimbo: str | None = None,
+    apoio: list[str] | None = None,
 ) -> dict:
     return {
         "inicio_frame": inicio,
         "fim_frame": fim,
         "recorte": recorte,
+        "apoio": apoio or [],
         "escala": escala,
         "entrada": entrada,
         "documento": documento,
@@ -177,6 +179,7 @@ def test_extrair_tsx_prefere_ultimo_bloco_com_episode():
 def test_chamar_m4_api_registra_finish_reason(monkeypatch):
     def responder(*args, **kwargs):
         assert kwargs["json"]["reasoning_effort"] == "low"
+        assert kwargs["timeout"] == 240
         return SimpleNamespace(json=lambda: {
             "choices": [{"message": {"content": "<think>cortado"}, "finish_reason": "length"}],
         })
@@ -208,6 +211,7 @@ def test_recortar_sticker_remove_fundo_branco_e_desenha_contorno(tmp_path):
 def test_recorte_sem_fundo_branco_regenera_uma_vez_e_e_descartado(tmp_path, monkeypatch):
     plano = _plano_valido()
     mau = plano["recortes"][0]["id"]
+    plano["atos"][1]["batidas"][1]["apoio"] = [mau]
     chamadas: list[Path] = []
 
     def fake_gerar(prompt, destino, aspect):
@@ -237,6 +241,7 @@ def test_recorte_sem_fundo_branco_regenera_uma_vez_e_e_descartado(tmp_path, monk
     batidas = [b for ato in plano["atos"] for b in ato["batidas"]]
     assert all(b["recorte"] in validos for b in batidas), "batida ficou sem recorte valido"
     assert all(b["recorte"] != mau for b in batidas)
+    assert all(mau not in b.get("apoio", []) for b in batidas), "apoio manteve recorte descartado"
     # o plano persistido (4 validos) continua legivel na retomada
     salvo = json.loads((origem / "plano_visual.json").read_text(encoding="utf-8"))
     remotion_m4._validar_plano(salvo, 360, minimo=4)
@@ -346,7 +351,7 @@ def test_reexecucao_usa_plano_e_recortes_da_pasta_sem_chamar_api(tmp_path, monke
     }
 
 
-def test_plano_visual_usa_max_tokens_padrao_e_prompt_contido(tmp_path, monkeypatch):
+def test_plano_visual_pede_orcamento_ampliado_e_prompt_contido(tmp_path, monkeypatch):
     capturado: dict = {}
 
     def fake_m4(mensagens, key, **kwargs):
@@ -359,7 +364,8 @@ def test_plano_visual_usa_max_tokens_padrao_e_prompt_contido(tmp_path, monkeypat
         {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
     )
     assert plano["recortes"][0]["id"] == "sujeito_0"
-    assert "max_tokens" not in capturado["kwargs"], "o plano deve usar o padrao de 16000"
+    assert capturado["kwargs"]["max_tokens"] == 32000
+    assert capturado["kwargs"]["timeout"] == 600
     system = capturado["mensagens"][0]["content"]
     assert "prompt_suave" in system
     assert "ameaca" in system
@@ -505,6 +511,7 @@ def test_fundo_barrado_duas_vezes_some_do_manifest_e_zera_fundo_id(tmp_path, mon
 
 def test_prompt_do_diretor_tem_direcao_por_ato_e_largura_legivel():
     plano = _plano_valido()
+    plano["atos"][0]["batidas"][0]["apoio"] = ["sujeito_0"]
     remotion_m4._validar_plano(plano, 360)
     captions = [{"text": "A monster escaped.", "startFrame": 10, "endFrame": 40}]
     assets = [{"id": "sujeito_0", "kind": "cutout", "file": "assets/sujeito_0.png"}]
@@ -518,20 +525,86 @@ def test_prompt_do_diretor_tem_direcao_por_ato_e_largura_legivel():
     assert "palette `noir`" in usr_prompt
     assert "Beat 1 (frames 0-45, hero/slam)" in usr_prompt
     assert "cutout `sujeito_4`" in usr_prompt
+    assert "support cutouts `sujeito_0`" in usr_prompt
     assert "boom.mp3@1" in usr_prompt
     assert "620" in sys_prompt and "780" in sys_prompt
     assert "420 and 560" in sys_prompt
+    assert "asymmetrically" in sys_prompt
     assert "ONE beat" in sys_prompt
 
 
 # --- batidas do plano visual -----------------------------------------------
+
+@pytest.mark.parametrize(("duracao", "ok"), [(15, True), (120, True), (14, False), (121, False)])
+def test_batida_aceita_de_15_a_120_frames(duracao, ok):
+    plano = _plano_valido(480)  # atos de 120 frames: o ato 1 cabe uma batida inteira
+    ato = plano["atos"][0]
+    ato["batidas"] = [_batida(0, duracao, "sujeito_4")]
+    if duracao < 120:
+        ato["batidas"].append(_batida(duracao, 120, "sujeito_0", "apoio",
+                                      entrada="drift", apoio=["sujeito_2"]))
+    if ok:
+        remotion_m4._validar_plano(plano, 480)
+    else:
+        with pytest.raises(RuntimeError, match="fora de 15..120"):
+            remotion_m4._validar_plano(plano, 480)
+
+
+@pytest.mark.parametrize(
+    "apoio",
+    [
+        pytest.param(["fantasma"], id="inexistente"),
+        pytest.param(["sujeito_2", "sujeito_2"], id="duplicado"),
+        pytest.param(["sujeito_4"], id="igual_ao_principal"),
+        pytest.param(["sujeito_1", "sujeito_2", "sujeito_3"], id="tres_itens"),
+    ],
+)
+def test_apoio_invalido_falha(apoio):
+    plano = _plano_valido()
+    plano["atos"][0]["batidas"][0]["apoio"] = apoio  # principal: sujeito_4
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_plano(plano, 360)
+
+
+def _exemplo_piloto() -> dict:
+    caminho = Path(__file__).resolve().parents[1] / "src/dramamuse/remotion_kit/exemplo_piloto.json"
+    return json.loads(caminho.read_text(encoding="utf-8"))
+
+
+def test_exemplo_do_piloto_passa_no_validador():
+    exemplo = _exemplo_piloto()
+    assert exemplo["total_frames"] == 1269
+    assert exemplo["notas_de_conversao"], "conversoes do piloto precisam ficar documentadas"
+    remotion_m4._validar_plano(exemplo["plano"], 1269)
+
+
+def test_prompt_do_plano_traz_o_exemplo_como_few_shot(tmp_path, monkeypatch):
+    capturado: dict = {}
+
+    def fake_m4(mensagens, key, **kwargs):
+        capturado["mensagens"] = mensagens
+        return json.dumps(_plano_valido()), {"finish_reason": "stop"}
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+    remotion_m4.gerar_plano_visual(
+        {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
+    )
+    system = capturado["mensagens"][0]["content"]
+    user = capturado["mensagens"][1]["content"]
+    exemplo = _exemplo_piloto()
+    assert "DIFFERENT story" in user
+    assert json.dumps(exemplo["plano"], ensure_ascii=False, indent=2) in user
+    assert json.dumps(exemplo["cenas"], ensure_ascii=False, indent=2) in user
+    assert "keep the beat rhythm close to the example" in system
+    assert "0.5 to 4 s" in system
+
 
 @pytest.mark.parametrize("mutacao", ["buraco", "sobreposicao", "curta", "longa"])
 def test_batidas_com_buraco_sobreposicao_ou_duracao_invalida_falham(mutacao):
     if mutacao == "longa":
         plano = _plano_valido(640)
         ato = plano["atos"][0]
-        ato["batidas"] = [_batida(0, 160, "sujeito_4")]
+        ato["batidas"] = [_batida(0, 121, "sujeito_4")]
     else:
         plano = _plano_valido()
         batidas = plano["atos"][1]["batidas"]
@@ -539,9 +612,9 @@ def test_batidas_com_buraco_sobreposicao_ou_duracao_invalida_falham(mutacao):
             batidas[1]["inicio_frame"] += 5
         elif mutacao == "sobreposicao":
             batidas[1]["inicio_frame"] -= 5
-        else:  # curta: 20 frames, contigua
-            batidas[0]["fim_frame"] = 20
-            batidas[1]["inicio_frame"] = 20
+        else:  # curta: 14 frames, contigua
+            batidas[0]["fim_frame"] = 14
+            batidas[1]["inicio_frame"] = 14
     with pytest.raises(RuntimeError):
         remotion_m4._validar_plano(plano, 360 if mutacao != "longa" else 640)
 
@@ -880,6 +953,7 @@ def test_kit_esta_no_package_data():
         "remotion_kit/package.json",
         "remotion_kit/package-lock.json",
         "remotion_kit/tsconfig.json",
+        "remotion_kit/exemplo_piloto.json",
         "remotion_kit/src/*.ts",
         "remotion_kit/src/components/*.tsx",
     ):
