@@ -117,7 +117,10 @@ Este arquivo não a repete. Erro repetido vira teste novo no mesmo PR que o corr
 O que ainda depende de julgamento fica com a revisão do PR:
 
 - tarefa interrompida: antes de continuar, confira branch, PR, produção e saídas;
-- estado do projeto não se duplica no repo; `docs/HANDOFF.md` aponta a fonte única.
+- estado do projeto não se duplica no repo; `docs/HANDOFF.md` aponta a fonte única;
+- trabalho pesado no PC do Marcos (CI, `testa`, render) roda dentro de `agentes.slice`
+  (teto de memória) e não pode travar o desktop; o render é coberto por teste em
+  `tests/test_remotion_m4.py`.
 
 ## Proibido sem ok explícito do Marcos
 
