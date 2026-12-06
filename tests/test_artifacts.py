@@ -11,21 +11,26 @@ def _ep(pasta):
     m = {"perfil": "en_folclore", "trilha": None, "tomadas": [{"imagem": "imagem-01.png", "duracao_s": 4, "movimento": "zoom_in"}]}
     (pasta / "manifesto.json").write_text(json.dumps(m), encoding="utf-8")
 
-def test_snapshot_usa_hardlink_no_mesmo_filesystem(tmp_path):
-    pasta = tmp_path / "ep-link"
+def test_snapshot_isola_inode_contra_sobrescrita_in_place(tmp_path):
+    pasta = tmp_path / "ep-isolado"
     _ep(pasta)
     bundle, identity = artifacts.snapshot(pasta)
-    for nome in ("short.mp4", "imagem-01.png"):
-        s1, s2 = os.stat(pasta / nome), os.stat(bundle / nome)
-        assert (s2.st_ino, s2.st_dev) == (s1.st_ino, s1.st_dev)
+    for nome in ("short.mp4", "imagem-01.png", "manifesto.json"):
+        assert os.stat(bundle / nome).st_ino != os.stat(pasta / nome).st_ino
         assert identity["inventory"][nome] == artifacts.sha(bundle / nome)
-    assert os.stat(bundle / "manifesto.json").st_ino != os.stat(pasta / "manifesto.json").st_ino
+    (pasta / "short.mp4").write_bytes(b"corrompido-in-place")
+    assert (bundle / "short.mp4").read_bytes() == b"video-bytes"
 
-def test_snapshot_faz_fallback_para_copyfile_em_oserror(tmp_path, monkeypatch):
-    pasta = tmp_path / "ep-copy"
+def test_snapshot_tenta_reflink_e_faz_fallback_para_copyfile_em_oserror(tmp_path, monkeypatch):
+    pasta = tmp_path / "ep-reflink"
     _ep(pasta)
-    monkeypatch.setattr(artifacts.os, "link", lambda s, d: (_ for _ in ()).throw(OSError(errno.EXDEV, "exdev")))
+    chamadas = []
+    def _fake_ioctl(dst_fd, req, src_fd):
+        chamadas.append(req)
+        raise OSError(errno.EOPNOTSUPP, "reflink unsupported")
+    monkeypatch.setattr(artifacts.fcntl, "ioctl", _fake_ioctl)
     bundle, identity = artifacts.snapshot(pasta)
+    assert chamadas == [artifacts._FICLONE, artifacts._FICLONE]
     for nome in ("short.mp4", "imagem-01.png", "manifesto.json"):
         assert os.stat(bundle / nome).st_ino != os.stat(pasta / nome).st_ino
         assert (bundle / nome).read_bytes() == (pasta / nome).read_bytes() and identity["inventory"][nome] == artifacts.sha(bundle / nome)
