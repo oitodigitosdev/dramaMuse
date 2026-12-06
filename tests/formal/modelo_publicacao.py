@@ -533,6 +533,7 @@ def _instalar_ambiente_modelo(ep_dir: Path, buf: BufferNaoDeterministico) -> con
             "BUFFER_CHANNEL_TIKTOK",
             "BUFFER_ORG",
             "DRAMAMUSE_AUTO_AGENDAR",
+            "DRAMAMUSE_LIBERACOES_MIN",
         )
     }
 
@@ -550,6 +551,7 @@ def _instalar_ambiente_modelo(ep_dir: Path, buf: BufferNaoDeterministico) -> con
     os.environ["BUFFER_CHANNEL_TIKTOK"] = "tt1"
     os.environ.pop("BUFFER_ORG", None)
     os.environ["DRAMAMUSE_AUTO_AGENDAR"] = "1"
+    os.environ["DRAMAMUSE_LIBERACOES_MIN"] = "0"
     stack.callback(_restaurar_env)
 
     sessions_mod = __import__("requests.sessions", fromlist=["Session"])

@@ -214,6 +214,8 @@ def processar(out: str | None = None, *, exceto: str | None = None,
                 break
             resultados.append(Resultado(ident, "pulado",
                                         str(agenda.get("motivo") or "desligado")))
+            if agenda.get("esperando"):
+                break
         except auto_agendar.RecusaAgenda as exc:
             # Congelado/historico/sem id: este candidato nao serve, tenta o proximo.
             resultados.append(Resultado(ident, "pulado", utils.redigir(str(exc))))

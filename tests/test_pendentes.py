@@ -164,6 +164,49 @@ def test_espera_e_recusa_nao_sao_candidatos_e_liberam_o_proximo(
     assert (livre / "publicacao.json").exists()
 
 
+def test_pendentes_para_depois_de_segurar_um_episodio_por_turno(
+        tmp_path, buffer, monkeypatch, verificadores):
+    from dramamuse import aviso
+    from test_publicar import _refresh_receipt
+
+    log = tmp_path / "aviso.log"
+    script = tmp_path / "avisar.sh"
+    script.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log}"\n',
+                      encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(script))
+    out = tmp_path / "out"
+    nomes = ["avulso-2026-12-03-manha", "avulso-2026-12-02-noite",
+             "avulso-2026-12-02-manha"]
+    pastas = []
+    for nome in nomes:
+        pasta = Path(episodio_avulso(out, nome))
+        manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+        manifesto.pop("renderer", None)
+        (pasta / "manifesto.json").write_text(json.dumps(manifesto), encoding="utf-8")
+        _refresh_receipt(pasta)
+        pastas.append(pasta)
+
+    res1 = _processar(out)
+
+    assert [(r.id, r.estado, r.detalhe) for r in res1] == [
+        (nomes[0], "pulado", "fallback_ffmpeg")]
+    assert (pastas[0] / "espera_marcos.json").exists()
+    assert not (pastas[1] / "espera_marcos.json").exists()
+    assert not (pastas[2] / "espera_marcos.json").exists()
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+    assert buffer.posts == []
+
+    res2 = _processar(out)
+
+    assert [(r.id, r.estado, r.detalhe) for r in res2] == [
+        (nomes[1], "pulado", "fallback_ffmpeg")]
+    assert (pastas[1] / "espera_marcos.json").exists()
+    assert not (pastas[2] / "espera_marcos.json").exists()
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+    assert buffer.posts == []
+
+
 # --- agendamento --------------------------------------------------------------
 
 def test_pendente_ja_aprovado_sem_journal_e_agendado(tmp_path, buffer, verificadores):

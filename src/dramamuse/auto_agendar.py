@@ -163,23 +163,28 @@ def _estado_espera(pasta: str, out: str) -> tuple[str, int, int] | None:
 
 def _registrar_espera(pasta: str, ident: str, motivo: str, seguidas: int,
                       minimo: int, agora: datetime | None) -> bool:
-    """Grava `espera_marcos.json` e avisa; devolve True so quando criou agora."""
+    """Grava `espera_marcos.json` e avisa; devolve True quando entregou o aviso."""
     from . import artifacts
     caminho = Path(pasta) / ARQUIVO_ESPERA
-    if caminho.exists():
+    existente = _ler_json(str(caminho)) if caminho.exists() else None
+    if existente is not None and existente.get("avisado") is True:
         return False
+    raiz = Path(pasta).resolve()
+    entregue = bool(aviso.enviar(
+        f"dramamuse espera Marcos: {ident} segurou o agendamento ({motivo}); "
+        f"short {raiz / 'short.mp4'}; prova {raiz / 'prova.jpg'}"))
     quando = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(publicar.FUSO_PADRAO)
+    desde = (str(existente["desde"])
+             if existente and isinstance(existente.get("desde"), str) and existente["desde"]
+             else quando.isoformat())
     artifacts.atomic_json(caminho, {
         "motivo": motivo,
-        "desde": quando.isoformat(),
+        "desde": desde,
         "liberacoes_seguidas": seguidas,
         "minimo": minimo,
+        "avisado": entregue,
     })
-    raiz = Path(pasta).resolve()
-    aviso.enviar(
-        f"dramamuse espera Marcos: {ident} segurou o agendamento ({motivo}); "
-        f"short {raiz / 'short.mp4'}; prova {raiz / 'prova.jpg'}")
-    return True
+    return entregue
 
 
 def _verificar_episodio(pasta: str) -> dict:
@@ -422,13 +427,17 @@ def _conferir_sem_historico(pasta: str, ident: str) -> None:
 def agendar(pasta: str, *, agora: datetime | None = None,
             canais: tuple[str, ...] | list[str] | None = None,
             publicar_fn: Callable[..., list[dict]] | None = None,
-            out: str | None = None, ignorar_espera: bool = False) -> dict:
+            out: str | None = None, ignorar_espera: bool = False,
+            exigir_ligado: bool = True,
+            _ao_agendar: Callable[[str], None] | None = None) -> dict:
     """Agenda o episodio verificado no proximo horario livre.
 
     Devolve `{"ok", "motivo", "id", "agendar", "resultados"}`. Desligado por env
-    devolve `ok=False`/`desligado` sem tocar em nada; congelado (E11-E16, E20),
-    com historico, sem verificacao, journal ilegivel ou Buffer/Cloudinary
-    recusando levantam (`RecusaAgenda` ou o `RuntimeError` do `publicar`).
+    devolve `ok=False`/`desligado` sem tocar em nada (a menos que
+    `exigir_ligado=False`, usado pelo `--liberar`); congelado (E11-E16, E20),
+    recusado pelo Marcos (sem `ignorar_espera`), com historico, sem verificacao,
+    journal ilegivel ou Buffer/Cloudinary recusando levantam (`RecusaAgenda` ou o
+    `RuntimeError` do `publicar`).
 
     O `--verificar` roda AQUI, no processo, antes de gastar Buffer: reprovou,
     loga o motivo, avisa no canal de avisos e nao publica. Todas as checagens
@@ -436,20 +445,23 @@ def agendar(pasta: str, *, agora: datetime | None = None,
 
     Aprovado, ainda antes de Cloudinary/Buffer, episodio em espera pelo Marcos
     (`_estado_espera`) devolve `ok=False`/`esperando=True`, grava
-    `espera_marcos.json` e avisa so na primeira vez. `ignorar_espera=True` (usado
-    pelo `--liberar`) segue adiante sem criar/consultar a espera; a verificacao
-    continua obrigatoria.
+    `espera_marcos.json` e avisa so enquanto nao foi entregue. `ignorar_espera=True`
+    (usado pelo `--liberar`) segue adiante sem criar/consultar a espera nem bloquear
+    por `recusado_marcos.json`; a verificacao continua obrigatoria.
     """
     ident, avulso = _identidade(pasta)
     if not ident:
         raise RecusaAgenda(f"{pasta}: sem id de episodio (temporada.json ou "
                            "roteiro.json avulso)")
-    if not ligado():
+    if exigir_ligado and not ligado():
         return {"ok": False, "motivo": "desligado", "id": ident, "agendar": None,
                 "resultados": []}
     if not avulso:
         _conferir_congelado(ident)
     _conferir_sem_historico(pasta, ident)
+    if not ignorar_espera and (Path(pasta) / ARQUIVO_RECUSA).exists():
+        raise RecusaAgenda(f"{ident}: recusado pelo Marcos ({ARQUIVO_RECUSA}); "
+                           "use --liberar para agendar")
     try:
         verificacao = _verificar_episodio(pasta)
     except Exception as exc:  # verificacao quebrada nunca agenda
@@ -461,20 +473,26 @@ def agendar(pasta: str, *, agora: datetime | None = None,
     from . import artifacts
     artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
     out = out or pasta_out()
-    if not ignorar_espera:
-        estado = _estado_espera(pasta, out)
-        if estado is not None:
-            motivo, seguidas, minimo = estado
-            criado = _registrar_espera(pasta, ident, motivo, seguidas, minimo, agora)
-            return {"ok": False, "motivo": motivo, "id": ident, "agendar": None,
-                    "resultados": [], "esperando": True, "aviso": criado,
-                    "liberacoes_seguidas": seguidas, "minimo": minimo}
     with _trava_agenda(out):
+        if not ignorar_espera:
+            if (Path(pasta) / ARQUIVO_RECUSA).exists():
+                raise RecusaAgenda(f"{ident}: recusado pelo Marcos ({ARQUIVO_RECUSA}); "
+                                   "use --liberar para agendar")
+            estado = _estado_espera(pasta, out)
+            if estado is not None:
+                motivo, seguidas, minimo = estado
+                avisado = _registrar_espera(pasta, ident, motivo, seguidas, minimo, agora)
+                return {"ok": False, "motivo": motivo, "id": ident, "agendar": None,
+                        "resultados": [], "esperando": True, "aviso": avisado,
+                        "liberacoes_seguidas": seguidas, "minimo": minimo}
         quando = _quando_agendar(pasta, out=out, agora=agora)
         with custo.execucao(Path(pasta)):
             resultados = (publicar_fn or publicar.publicar_episodio)(
                 pasta, servicos=canais, agendar=quando)
             custo.concluir()
+        _remover(Path(pasta) / ARQUIVO_ESPERA)
+        if _ao_agendar is not None:
+            _ao_agendar(ident)
     return {"ok": True, "motivo": None, "id": ident, "agendar": quando,
             "resultados": list(resultados or [])}
 
@@ -483,28 +501,34 @@ def liberar(pasta: str, *, agora: datetime | None = None,
             canais: tuple[str, ...] | list[str] | None = None,
             publicar_fn: Callable[..., list[dict]] | None = None,
             out: str | None = None) -> dict:
-    """Libera um episodio em espera: agenda ignorando so a espera.
+    """Libera um episodio em espera ou recusado: agenda ignorando a espera.
 
+    Acao manual explicita: funciona mesmo com `DRAMAMUSE_AUTO_AGENDAR` desligada.
     A verificacao continua obrigatoria (mesmo caminho de `agendar`). No sucesso,
-    remove `espera_marcos.json`; quando o renderer e `remotion_m4`, incrementa
-    `seguidas` em `<out>/liberacoes.json`. Liberar um ffmpeg agenda, mas nao conta.
+    remove `espera_marcos.json` e `recusado_marcos.json`; quando o renderer e
+    `remotion_m4`, incrementa `seguidas` em `<out>/liberacoes.json` dentro da
+    mesma trava de agenda. Liberar um ffmpeg agenda, mas nao conta.
     """
     out = out or pasta_out()
     renderer = renderer_de(pasta)
+
+    def _pos_liberar(ident: str) -> None:
+        _remover(Path(pasta) / ARQUIVO_RECUSA)
+        if renderer == RENDERER_REMOTION:
+            dados = ler_liberacoes(out)
+            dados["seguidas"] += 1
+            dados["historico"].append({
+                "id": ident, "acao": "liberado",
+                "quando": (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(
+                    publicar.FUSO_PADRAO).isoformat(),
+                "renderer": renderer})
+            _gravar_liberacoes(out, dados)
+
     rel = agendar(pasta, agora=agora, canais=canais, publicar_fn=publicar_fn,
-                  out=out, ignorar_espera=True)
+                  out=out, ignorar_espera=True, exigir_ligado=False,
+                  _ao_agendar=_pos_liberar)
     if not rel.get("ok"):
         return rel
-    _remover(Path(pasta) / ARQUIVO_ESPERA)
-    if renderer == RENDERER_REMOTION:
-        dados = ler_liberacoes(out)
-        dados["seguidas"] += 1
-        dados["historico"].append({
-            "id": rel["id"], "acao": "liberado",
-            "quando": (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(
-                publicar.FUSO_PADRAO).isoformat(),
-            "renderer": renderer})
-        _gravar_liberacoes(out, dados)
     return {**rel, "liberado": True, "renderer": renderer}
 
 
@@ -520,15 +544,16 @@ def recusar(pasta: str, *, motivo: str = "", agora: datetime | None = None,
     quando = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(
         publicar.FUSO_PADRAO).isoformat()
     renderer = renderer_de(pasta)
-    artifacts.atomic_json(Path(pasta) / ARQUIVO_RECUSA, {
-        "id": ident, "motivo": str(motivo or ""), "quando": quando,
-        "renderer": renderer})
-    _remover(Path(pasta) / ARQUIVO_ESPERA)
-    dados = ler_liberacoes(out)
-    dados["seguidas"] = 0
-    dados["historico"].append({
-        "id": ident, "acao": "recusado", "quando": quando, "renderer": renderer})
-    _gravar_liberacoes(out, dados)
+    with _trava_agenda(out):
+        artifacts.atomic_json(Path(pasta) / ARQUIVO_RECUSA, {
+            "id": ident, "motivo": str(motivo or ""), "quando": quando,
+            "renderer": renderer})
+        _remover(Path(pasta) / ARQUIVO_ESPERA)
+        dados = ler_liberacoes(out)
+        dados["seguidas"] = 0
+        dados["historico"].append({
+            "id": ident, "acao": "recusado", "quando": quando, "renderer": renderer})
+        _gravar_liberacoes(out, dados)
     return {"id": ident, "motivo": str(motivo or ""), "quando": quando}
 
 

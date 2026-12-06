@@ -800,11 +800,13 @@ def test_remotion_espera_ate_o_minimo_e_depois_agenda(tmp_path, buffer, monkeypa
     assert rel["esperando"] is True and rel["motivo"] == "liberacoes_pendentes"
     assert rel["liberacoes_seguidas"] == 2 and rel["minimo"] == 3
     assert buffer.posts == [] and buffer.uploads == 0
+    assert Path(pasta, "espera_marcos.json").exists()
 
     _liberacoes(out, 3)
     rel2 = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
 
     assert rel2["ok"] is True and rel2["agendar"] == HOJE
+    assert not Path(pasta, "espera_marcos.json").exists()
     assert [p["dueAt"] for p in buffer.posts] == [HOJE]
 
 
@@ -929,3 +931,158 @@ def test_job_trata_espera_como_sucesso_do_turno(tmp_path, temporada_proxima):
     assert resultado.returncode == 0, resultado.stderr
     assert agenda.exists()
     assert "ESPERA_MARCOS" in resultado.stdout
+
+
+@pytest.mark.parametrize("valor_env", [None, "0"])
+def test_liberar_funciona_com_auto_agendar_desligado_ou_ausente(
+        tmp_path, buffer, monkeypatch, capsys, valor_env):
+    from dramamuse import cli
+
+    if valor_env is None:
+        monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
+    else:
+        monkeypatch.setenv(auto_agendar.VARIAVEL, valor_env)
+    assert auto_agendar.ligado() is False
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setattr(auto_agendar, "proximo_horario", lambda **kwargs: HOJE)
+    out = tmp_path / "out"
+    ep1 = episodio(out, "s01e21-gerado", renderer="remotion_m4")
+    ep2 = episodio(out, "s01e22-gerado", renderer="remotion_m4")
+
+    rel = auto_agendar.liberar(ep1, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is True and rel["liberado"] is True and rel["agendar"] == HOJE
+    assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 1
+
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--liberar", "--episodio", ep2,
+                                      "--out", str(out)])
+    cli.main()
+    assert f"AGENDADO s01e22 {HOJE}" in capsys.readouterr().out
+    assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 2
+
+
+def test_cli_liberar_e_recusar_sem_out_usam_pasta_pai_em_outro_cwd(
+        tmp_path, buffer, monkeypatch, capsys):
+    from dramamuse import cli
+
+    monkeypatch.delenv(auto_agendar.VARIAVEL, raising=False)
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    dados_real = tmp_path / "dados-real" / "out"
+    outro_cwd = tmp_path / "outro-cwd"
+    outro_cwd.mkdir()
+    monkeypatch.chdir(outro_cwd)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "outro-dados"))
+
+    ocupado = episodio(dados_real, "s01e21-gerado", renderer="remotion_m4")
+    journal_legado(ocupado, HOJE)
+    ep_liberar = episodio(dados_real, "s01e22-gerado", renderer="remotion_m4")
+    ep_recusar = episodio(dados_real, "s01e23-gerado", renderer="ffmpeg")
+
+    real_quando = auto_agendar._quando_agendar
+    monkeypatch.setattr(auto_agendar, "_quando_agendar",
+                        lambda pasta, *, out, agora: real_quando(pasta, out=out, agora=AGORA))
+
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--liberar", "--episodio", ep_liberar])
+    cli.main()
+    saida = capsys.readouterr().out
+    assert f"AGENDADO s01e22 {AMANHA}" in saida
+    assert auto_agendar.ler_liberacoes(str(dados_real))["seguidas"] == 1
+    assert not (outro_cwd / "out").exists()
+
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--recusar", "--episodio", ep_recusar,
+                                      "--motivo", "fora do padrao"])
+    cli.main()
+    assert "RECUSADO s01e23 (fora do padrao)" in capsys.readouterr().out
+    assert auto_agendar.ler_liberacoes(str(dados_real))["seguidas"] == 0
+    assert Path(ep_recusar, "recusado_marcos.json").exists()
+    assert not (outro_cwd / "out").exists()
+
+
+def test_recusado_bloqueia_agendar_e_turno_mas_liberar_permite(tmp_path, buffer):
+    from dramamuse import turno
+
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="remotion_m4")
+    auto_agendar.recusar(pasta, motivo="gancho fraco", out=str(out))
+    assert Path(pasta, "recusado_marcos.json").exists()
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="recusado"):
+        auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert buffer.posts == [] and buffer.uploads == 0
+
+    decisao = turno.decidir(Path(pasta))
+    assert decisao.acao is turno.Acao.NADA
+
+    rel = auto_agendar.liberar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert not Path(pasta, "recusado_marcos.json").exists()
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+
+
+def test_espera_reenvia_aviso_quando_primeiro_envio_falha(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="ffmpeg")
+    falha = tmp_path / "avisar-falha.sh"
+    falha.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    falha.chmod(0o755)
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(falha))
+
+    primeiro = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert primeiro["esperando"] is True and primeiro["aviso"] is False
+    espera1 = json.loads(Path(pasta, "espera_marcos.json").read_text(encoding="utf-8"))
+    assert espera1["avisado"] is False
+    assert espera1["desde"] == AGORA.isoformat()
+
+    log = _aviso_fake(tmp_path, monkeypatch)
+    depois = datetime(2026, 10, 24, 18, 0, tzinfo=FUSO)
+    segundo = auto_agendar.agendar(pasta, agora=depois, canais=["youtube"], out=str(out))
+    assert segundo["esperando"] is True and segundo["aviso"] is True
+    espera2 = json.loads(Path(pasta, "espera_marcos.json").read_text(encoding="utf-8"))
+    assert espera2["avisado"] is True
+    assert espera2["desde"] == AGORA.isoformat()
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+    terceiro = auto_agendar.agendar(pasta, agora=depois, canais=["youtube"], out=str(out))
+    assert terceiro["esperando"] is True and terceiro["aviso"] is False
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_liberar_pega_trava_uma_vez_e_serializa_contador(tmp_path, buffer, monkeypatch):
+    import contextlib
+    import threading
+
+    out = tmp_path / "out"
+    pastas = [episodio(out, "s01e21-gerado", renderer="remotion_m4"),
+              episodio(out, "s01e22-gerado", renderer="remotion_m4")]
+    aquisicoes = []
+    trava_real = auto_agendar._trava_agenda
+
+    @contextlib.contextmanager
+    def contar_trava(alvo):
+        aquisicoes.append(alvo)
+        with trava_real(alvo):
+            yield
+
+    monkeypatch.setattr(auto_agendar, "_trava_agenda", contar_trava)
+
+    barreira = threading.Barrier(len(pastas))
+    erros = []
+
+    def rodar(pasta):
+        try:
+            barreira.wait(5)
+            auto_agendar.liberar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+        except Exception as exc:
+            erros.append(exc)
+
+    threads = [threading.Thread(target=rodar, args=(p,)) for p in pastas]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+
+    assert erros == []
+    assert len(aquisicoes) == 2
+    assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 2
+    assert sorted(post["dueAt"] for post in buffer.posts) == sorted([HOJE, AMANHA])

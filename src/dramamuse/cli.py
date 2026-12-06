@@ -111,10 +111,13 @@ def _liberar_episodio(args) -> None:
         raise SystemExit(
             "recuso liberar sem --episodio. O comando age num episodio verificado."
         )
+    from pathlib import Path
+
     from . import auto_agendar
 
+    out = args.out or str(Path(pasta).resolve().parent)
     try:
-        rel = auto_agendar.liberar(pasta, out=args.out)
+        rel = auto_agendar.liberar(pasta, out=out)
     except (auto_agendar.RecusaAgenda, RuntimeError, OSError, ValueError) as e:
         print(f"FALHA liberar: {e}")
         raise SystemExit(1) from None
@@ -135,10 +138,13 @@ def _recusar_episodio(args) -> None:
         raise SystemExit(
             "recuso recusar sem --episodio. O comando age num episodio verificado."
         )
+    from pathlib import Path
+
     from . import auto_agendar
 
+    out = args.out or str(Path(pasta).resolve().parent)
     try:
-        rel = auto_agendar.recusar(pasta, motivo=args.motivo or "", out=args.out)
+        rel = auto_agendar.recusar(pasta, motivo=args.motivo or "", out=out)
     except (auto_agendar.RecusaAgenda, RuntimeError, OSError, ValueError) as e:
         print(f"FALHA recusar: {e}")
         raise SystemExit(1) from None
@@ -323,7 +329,7 @@ def main() -> None:
                     "(perfil via DRAMAMUSE_PERFIL; na geracao o padrao e en_folclore)")
     ap.add_argument("--temas", default="temas.txt",
                     help="legado: a geracao diaria ignora a fila e cria um avulso por dia")
-    ap.add_argument("--out", default="out")
+    ap.add_argument("--out", default=None)
     ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD; com --coletar-virais, teto do custo treg (padrao 0.30)")
     ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
@@ -442,6 +448,8 @@ def main() -> None:
         _publicar_ja_verificado(args)
         print("Concluido.")
         return
+    if args.out is None:
+        args.out = "out"
     # Geracao: avulsos independentes. Sem perfil explicito,
     # en_folclore; pt_40s explicito e a forma legada de geracao avulsa (fila).
     perfil = os.environ.get("DRAMAMUSE_PERFIL")
