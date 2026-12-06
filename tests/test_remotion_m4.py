@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import shlex
 import shutil
 import subprocess
@@ -25,6 +26,44 @@ def _run_fake(*args, **kwargs):
 
 def _sem_invocador_remoto(cmd):
     return [*cmd[:-1], shlex.split(cmd[-1])[-1]]
+
+
+def _plano_valido(total_frames: int = 300) -> dict:
+    recortes = [
+        {"id": f"sujeito_{i}", "prompt_sujeito": f"isolated subject {i}", "aspect": "1:1"}
+        for i in range(5)
+    ]
+    atos = []
+    marcos = [0, 75, 150, 225, total_frames]
+    paletas = ["noir", "paper", "crimson", "noir"]
+    for i in range(4):
+        atos.append({
+            "inicio_frame": marcos[i],
+            "fim_frame": marcos[i + 1],
+            "paleta": paletas[i],
+            "fundo_id": "rua" if i % 2 == 0 else None,
+            "recortes": [recortes[i]["id"]],
+            "titulo": f"TITULO {i + 1}",
+            "documento": None,
+            "carimbo": "NALE BA" if i == 1 else None,
+            "sfx": [{"arquivo": "boom", "frame": marcos[i] + 1}],
+        })
+    return {
+        "recortes": recortes,
+        "fundos": [
+            {"id": "rua", "prompt_ambiente": "quiet street at dusk"},
+            {"id": "quarto", "prompt_ambiente": "dark bedroom"},
+        ],
+        "atos": atos,
+    }
+
+
+def _imagem_sujeito(destino: Path, tamanho: int = 96) -> None:
+    img = Image.new("RGB", (tamanho, tamanho), (255, 255, 255))
+    for x in range(tamanho // 4, 3 * tamanho // 4):
+        for y in range(tamanho // 4, 3 * tamanho // 4):
+            img.putpixel((x, y), (30, 18, 12))
+    img.save(destino)
 
 
 # --- renderer_ativo ---------------------------------------------------------
@@ -103,6 +142,131 @@ def test_chamar_m4_api_registra_finish_reason(monkeypatch):
     bruto, uso = remotion_m4._chamar_m4_api([], "fixture")
     assert bruto == "<think>cortado"
     assert uso["finish_reason"] == "length"
+
+
+# --- plano visual e recortes do piloto --------------------------------------
+
+def test_recortar_sticker_remove_fundo_branco_e_desenha_contorno(tmp_path):
+    origem = tmp_path / "bruto.png"
+    destino = tmp_path / "sticker.png"
+    _imagem_sujeito(origem)
+
+    assert remotion_m4.borda_clara(origem) is True
+    remotion_m4.recortar_sticker(origem, destino, borda_px=16)
+
+    with Image.open(destino) as im:
+        assert im.mode == "RGBA"
+        cores = {cor for _, cor in (im.convert("RGBA").getcolors(maxcolors=1 << 20) or [])}
+    assert (0, 0, 0, 0) in cores, "borda deveria ficar transparente"
+    assert (246, 242, 233, 255) in cores, "contorno off-white ausente"
+
+
+def test_recorte_sem_fundo_branco_regenera_uma_vez_e_e_descartado(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    mau = plano["recortes"][0]["id"]
+    chamadas: list[Path] = []
+
+    def fake_gerar(prompt, destino, aspect):
+        chamadas.append(Path(destino))
+        if destino.name == f"recorte-{mau}.png":
+            Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+        else:
+            _imagem_sujeito(destino, 64)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    origem = tmp_path / "episodio"
+    origem.mkdir()
+    public = tmp_path / "public"
+
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        origem, plano, public, capa=None,
+    )
+
+    assert sum(1 for c in chamadas if c.name == f"recorte-{mau}.png") == 2
+    assert n_imagens == 8  # 4 recortes bons + 2 tentativas do ruim + 2 fundos
+    ids = {item["id"] for item in manifest}
+    assert mau not in ids
+    assert f"recorte-{mau}.png" not in {p.name for p in origem.iterdir()}
+    assert not (public / "assets" / f"{mau}.png").exists(), "cena cheia virou card"
+    assert mau not in {r["id"] for r in plano["recortes"]}
+    assert all(mau not in ato["recortes"] for ato in plano["atos"])
+    # o plano persistido (4 validos) continua legivel na retomada
+    salvo = json.loads((origem / "plano_visual.json").read_text(encoding="utf-8"))
+    remotion_m4._validar_plano(salvo, 300, minimo=4)
+
+
+def test_menos_de_quatro_recortes_validos_falha(tmp_path, monkeypatch):
+    plano = _plano_valido()
+
+    def fake_gerar(prompt, destino, aspect):
+        Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    with pytest.raises(RuntimeError, match="ao menos 4"):
+        remotion_m4.preparar_assets_plano_visual(
+            tmp_path / "episodio", plano, tmp_path / "public", capa=None)
+
+
+@pytest.mark.parametrize("mutacao", ["recorte_inexistente", "buraco_frames", "paleta"])
+def test_plano_invalido_levanta_runtime_error(mutacao):
+    plano = _plano_valido()
+    if mutacao == "recorte_inexistente":
+        plano["atos"][1]["recortes"] = ["fantasma"]
+    elif mutacao == "buraco_frames":
+        plano["atos"][2]["inicio_frame"] += 10
+    else:
+        plano["atos"][0]["paleta"] = "pastel"
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_plano(plano, 300)
+
+
+def test_reexecucao_usa_plano_e_recortes_da_pasta_sem_chamar_api(tmp_path, monkeypatch):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    plano = _plano_valido()
+    (pasta / "plano_visual.json").write_text(json.dumps(plano), encoding="utf-8")
+    for item in plano["recortes"]:
+        _imagem_sujeito(pasta / f"recorte-{item['id']}.png")
+    for item in plano["fundos"]:
+        Image.new("RGB", (72, 128), (12, 10, 8)).save(pasta / f"fundo-{item['id']}.png")
+
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("plano ja existia: nao podia chamar o M4"))
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: pytest.fail("asset ja existia: nao podia chamar a API"))
+
+    carregado, uso = remotion_m4._carregar_ou_gerar_plano(
+        pasta, {"titulo": "x", "cenas": []}, [], 300, "chave")
+    assert uso is None
+    assert carregado["recortes"][0]["id"] == "sujeito_0"
+
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, carregado, tmp_path / "public", capa=None)
+    assert n_imagens == 0
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+
+
+def test_prompt_do_diretor_tem_direcao_por_ato_e_largura_legivel():
+    plano = _plano_valido()
+    remotion_m4._validar_plano(plano, 300)
+    captions = [{"text": "A monster escaped.", "startFrame": 10, "endFrame": 40}]
+    assets = [{"id": "sujeito_0", "kind": "cutout", "file": "assets/sujeito_0.png"}]
+    sys_prompt, usr_prompt = remotion_m4._montar_prompts_m4(
+        {"titulo": "Fixture", "cenas": [{"fala": "a"}]},
+        captions, assets, plano, 300, "// kit", False,
+    )
+    assert "### Creative Direction" in usr_prompt
+    assert "Act 1 (frames 0-75" in usr_prompt
+    assert "A monster escaped." in usr_prompt
+    assert "palette `noir`" in usr_prompt
+    assert "boom.mp3@1" in usr_prompt
+    assert "420" in sys_prompt and "760" in sys_prompt
+    assert "never tiny" in sys_prompt
 
 
 # --- Root deterministico ----------------------------------------------------
@@ -1105,6 +1269,12 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
         return bruto, {"estimated_cost_usd": 0.0, "finish_reason": "stop"}
 
     monkeypatch.setattr(remotion_m4, "_chamar_m4_api", responder)
+    monkeypatch.setattr(remotion_m4, "_carregar_ou_gerar_plano",
+                        lambda *a, **k: (_plano_valido(), None))
+    monkeypatch.setattr(remotion_m4, "preparar_assets_plano_visual",
+                        lambda *a, **k: ([{"id": "sujeito_0", "kind": "cutout",
+                                           "file": "assets/sujeito_0.png",
+                                           "w": 10, "h": 10}], 0))
     monkeypatch.setattr(remotion_m4, "_rodar_tsc", lambda work: SimpleNamespace(
         returncode=next(resultados_tsc), stdout="diagnostico", stderr=""))
     monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: True)

@@ -20,8 +20,9 @@ from .contrato import perfil
 POLICY = "artifact-binding-v2"
 FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade.txt", "legendas.srt",
          "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json",
-         "remotion_episode.tsx")
-PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
+         "remotion_episode.tsx", "plano_visual.json")
+PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
+            "recorte-*.png", "fundo-*.png")
 
 # Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
 # O lint AST em tests/test_regras_repo.py bloqueia gravacoes estaticamente
@@ -47,6 +48,10 @@ DONOS: dict[str, tuple[str, ...]] = {
     "manifesto.json": ("manifesto._gravar",),
     "narracao.mp3": ("tts._concatenar",),
     "plano-imagens.json": (),  # legado da fabrica: so leitura
+    "plano_visual.json": (
+        "remotion_m4._carregar_ou_gerar_plano",
+        "remotion_m4.preparar_assets_plano_visual",
+    ),
     "post.md": ("pipeline.escrever_post",),
     "prova.jpg": ("verificar._gravar_prova",),
     "publicacao.json": ("journal_publicacao.Journal.save",),
@@ -68,6 +73,8 @@ DONOS: dict[str, tuple[str, ...]] = {
     "verificacao.json": ("artifacts.gravar_verificacao",),
     # Legado: so e lido (e o marcador apagado); ninguem pode gravar de novo.
     "publicacao-tentativa.json": (),
+    "recorte-*.png": ("remotion_m4.preparar_assets_plano_visual",),
+    "fundo-*.png": ("remotion_m4.preparar_assets_plano_visual",),
 }
 
 
