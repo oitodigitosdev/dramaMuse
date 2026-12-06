@@ -17,7 +17,8 @@ Metricas:
 - Cortes: filtro `scdet` (threshold 10). Deteccoes vizinhas (<= 0.2 s) contam
   como o mesmo corte.
 - Card: amostra 1 quadro a cada 2 s, ignora os 15% de cima (titulo) e os 25% de
-  baixo (legenda), binariza por contraste local (top-hat, claro e escuro),
+  baixo (legenda), binariza por contraste local (top-hat claro: imagem menos
+  blur gaussiano),
   acha o maior componente conexo e mede a retangularidade = area do componente
   (com buracos preenchidos) / area do retangulo minimo que o contem. Card =
   area entre 6% e 60% da area util e retangularidade alta; recorte de sujeito
@@ -32,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 from statistics import median
 
@@ -60,10 +62,11 @@ CARD_DILATACOES = (7, 11)  # fecha falhas da moldura antes de preencher buracos 
 CARD_ANGULOS = range(-8, 9)  # tolera card levemente rotacionado (<= ~8 graus)
 CARD_CONTRASTE_MIN = 10    # pixels realmente fortes que um candidato precisa ter
 
-_RE_START = re.compile(r"freeze_start: ([\d.]+)")
-_RE_DUR = re.compile(r"freeze_duration: ([\d.]+)")
-_RE_END = re.compile(r"freeze_end: ([\d.]+)")
-_RE_SCD_TIME = re.compile(r"lavfi\.scd\.time: ([\d.]+)")
+_NUM = r"-?[\d.]+(?:[eE][+-]?\d+)?"
+_RE_START = re.compile(rf"freeze_start: ({_NUM})")
+_RE_DUR = re.compile(rf"freeze_duration: ({_NUM})")
+_RE_END = re.compile(rf"freeze_end: ({_NUM})")
+_RE_SCD_TIME = re.compile(rf"lavfi\.scd\.time: ({_NUM})")
 
 
 def _exigir_ferramentas() -> None:
@@ -96,34 +99,58 @@ def dimensoes(video: Path) -> tuple[int, int]:
     return largura, altura
 
 
-def _quadros(video: Path, filtro: str, largura: int, altura: int):
-    """Decodifica quadros do ffmpeg e devolve PIL.Image (RGB)."""
+def _quadros(
+    video: Path,
+    filtro: str,
+    largura: int,
+    altura: int,
+    pix_fmt: str = "rgb24",
+):
+    """Decodifica quadros do ffmpeg e devolve PIL.Image (RGB ou L)."""
+    if pix_fmt == "gray":
+        modo, canais = "L", 1
+    elif pix_fmt == "rgb24":
+        modo, canais = "RGB", 3
+    else:
+        raise ValueError(f"pix_fmt nao suportado: {pix_fmt}")
+    cmd = [
+        FFMPEG, "-v", "error", "-i", str(video), "-an", "-vf", filtro,
+        "-f", "rawvideo", "-pix_fmt", pix_fmt, "-",
+    ]
     processo = subprocess.Popen(
-        [FFMPEG, "-v", "error", "-i", str(video), "-an", "-vf", filtro,
-         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        cmd,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
-    tamanho = largura * altura * 3
-    assert processo.stdout is not None
+    tamanho = largura * altura * canais
+    assert processo.stdout is not None and processo.stderr is not None
+    concluido = False
     try:
         while True:
             dados = processo.stdout.read(tamanho)
             if len(dados) < tamanho:
                 break
-            yield Image.frombytes("RGB", (largura, altura), dados)
+            yield Image.frombytes(modo, (largura, altura), dados)
+        concluido = True
     finally:
         processo.stdout.close()
-        processo.wait()
+        if not concluido and processo.poll() is None:
+            processo.terminate()
+        stderr = processo.stderr.read().decode("utf-8", errors="replace")
+        processo.stderr.close()
+        codigo = processo.wait()
+        if concluido and codigo != 0:
+            raise subprocess.CalledProcessError(codigo, cmd, stderr=stderr)
 
 
-def congelados(video: Path) -> tuple[float, float]:
+def congelados(video: Path, duracao: float | None = None) -> tuple[float, float]:
     """Retorna (maior congelamento, total congelado) em segundos."""
     processo = subprocess.run(
         [FFMPEG, "-hide_banner", "-nostats", "-i", str(video),
          "-vf", "freezedetect=n=0.003:d=0.5", "-an", "-f", "null", "-"],
         capture_output=True,
         text=True,
+        check=True,
     )
     inicios: list[float] = []
     duracoes: list[float] = []
@@ -133,13 +160,15 @@ def congelados(video: Path) -> tuple[float, float]:
         elif achado := _RE_DUR.search(linha):
             duracoes.append(float(achado.group(1)))
             inicios = inicios[1:]  # consumiu o inicio correspondente
-        elif _RE_END.search(linha):
-            # o par start/end fecha; a duracao ja veio junto ou sera calculada
+        elif achado := _RE_END.search(linha):
+            # freeze_end sem freeze_duration fecha o intervalo por end - inicio
             if inicios:
-                inicios = inicios[1:]
+                inicio = inicios.pop(0)
+                duracoes.append(max(0.0, float(achado.group(1)) - inicio))
     # congelamento que chega ao fim do video nao emite freeze_end
-    duracao = duracao_s(video)
-    duracoes.extend(max(0.0, duracao - inicio) for inicio in inicios)
+    if inicios:
+        duracao_total = duracao_s(video) if duracao is None else duracao
+        duracoes.extend(max(0.0, duracao_total - inicio) for inicio in inicios)
     return (max(duracoes, default=0.0), sum(duracoes))
 
 
@@ -151,11 +180,10 @@ def _percentil(valores: list[float], fracao: float) -> float:
 
 def movimento(video: Path) -> tuple[float, float, float]:
     """(mediana, p10, fracao_quase_parado) das diferencas entre quadros."""
-    filtro = f"fps={FPS_MOVIMENTO},scale={MOV_LARGURA}:{MOV_ALTURA},format=gray"
+    filtro = f"fps={FPS_MOVIMENTO},scale={MOV_LARGURA}:{MOV_ALTURA}"
     diferencas: list[float] = []
     anterior: Image.Image | None = None
-    for quadro in _quadros(video, filtro, MOV_LARGURA, MOV_ALTURA):
-        cinza = quadro.convert("L")
+    for cinza in _quadros(video, filtro, MOV_LARGURA, MOV_ALTURA, pix_fmt="gray"):
         if anterior is not None:
             diferencas.append(ImageStat.Stat(ImageChops.difference(cinza, anterior)).mean[0])
         anterior = cinza
@@ -172,6 +200,7 @@ def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
          "-vf", "scdet=threshold=10", "-an", "-f", "null", "-"],
         capture_output=True,
         text=True,
+        check=True,
     )
     tempos = [float(m.group(1)) for m in _RE_SCD_TIME.finditer(processo.stderr)]
     # deteccoes em quadros vizinhos sao o mesmo corte
@@ -180,54 +209,91 @@ def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
         if not unicos or tempo - unicos[-1] > 0.2:
             unicos.append(tempo)
     pontos = [0.0, *unicos, duracao]
-    maior_intervalo = max((b - a for a, b in zip(pontos, pontos[1:])), default=duracao)
+    maior_intervalo = max((b - a for a, b in pairwise(pontos)), default=duracao)
     por_min = len(unicos) / (duracao / 60.0) if duracao > 0 else 0.0
     return (len(unicos), por_min, maior_intervalo)
 
 
 def _componentes(mascara: bytes, largura: int, altura: int, minimo: int) -> list[list[int]]:
     """Componentes 4-conexos de `mascara` (255 = pixel), só os com >= `minimo` pixels."""
-    visto = bytearray(largura * altura)
+    total = largura * altura
+    visto = bytearray(total)
     componentes: list[list[int]] = []
-    for inicio in range(largura * altura):
-        if not mascara[inicio] or visto[inicio]:
-            continue
-        pilha = [inicio]
-        visto[inicio] = 1
-        pixels: list[int] = []
-        while pilha:
-            p = pilha.pop()
-            pixels.append(p)
-            x, y = p % largura, p // largura
-            if x > 0 and mascara[p - 1] and not visto[p - 1]:
-                visto[p - 1] = 1
-                pilha.append(p - 1)
-            if x < largura - 1 and mascara[p + 1] and not visto[p + 1]:
-                visto[p + 1] = 1
-                pilha.append(p + 1)
-            if y > 0 and mascara[p - largura] and not visto[p - largura]:
-                visto[p - largura] = 1
-                pilha.append(p - largura)
-            if y < altura - 1 and mascara[p + largura] and not visto[p + largura]:
-                visto[p + largura] = 1
-                pilha.append(p + largura)
-        if len(pixels) >= minimo:
-            componentes.append(pixels)
+    pos = mascara.find(255)
+    while pos != -1:
+        if not visto[pos]:
+            pilha = [pos]
+            visto[pos] = 1
+            pixels: list[int] = []
+            pop = pilha.pop
+            push = pilha.append
+            add = pixels.append
+            while pilha:
+                p = pop()
+                add(p)
+                x = p % largura
+                if x > 0 and mascara[p - 1] and not visto[p - 1]:
+                    visto[p - 1] = 1
+                    push(p - 1)
+                if x < largura - 1 and mascara[p + 1] and not visto[p + 1]:
+                    visto[p + 1] = 1
+                    push(p + 1)
+                acima = p - largura
+                if acima >= 0 and mascara[acima] and not visto[acima]:
+                    visto[acima] = 1
+                    push(acima)
+                abaixo = p + largura
+                if abaixo < total and mascara[abaixo] and not visto[abaixo]:
+                    visto[abaixo] = 1
+                    push(abaixo)
+            if len(pixels) >= minimo:
+                componentes.append(pixels)
+        pos = mascara.find(255, pos + 1)
     return componentes
 
 
 def _preencher_buracos(mascara: bytes, largura: int, altura: int) -> bytes:
     """Fecha os buracos internos de `mascara` (regiões vazias que não tocam a borda)."""
-    cheia = bytearray(mascara)
-    vazio = bytes(0 if v else 255 for v in mascara)
-    for comp in _componentes(vazio, largura, altura, 1):
-        toca_borda = any(
-            p < largura or p >= (altura - 1) * largura or p % largura in (0, largura - 1)
-            for p in comp
-        )
-        if not toca_borda:
-            for p in comp:
-                cheia[p] = 255
+    total = largura * altura
+    cheia = bytearray(b"\xff") * total
+    pilha: list[int] = []
+    push = pilha.append
+    # semeia apenas pixels vazios na borda; tudo o que nao for alcancado vira 255
+    for x in range(largura):
+        if not mascara[x]:
+            cheia[x] = 0
+            push(x)
+        base = (altura - 1) * largura + x
+        if not mascara[base] and cheia[base]:
+            cheia[base] = 0
+            push(base)
+    for y in range(1, altura - 1):
+        esq = y * largura
+        if not mascara[esq]:
+            cheia[esq] = 0
+            push(esq)
+        dir_ = esq + largura - 1
+        if not mascara[dir_] and cheia[dir_]:
+            cheia[dir_] = 0
+            push(dir_)
+    pop = pilha.pop
+    while pilha:
+        p = pop()
+        x = p % largura
+        if x > 0 and not mascara[p - 1] and cheia[p - 1]:
+            cheia[p - 1] = 0
+            push(p - 1)
+        if x < largura - 1 and not mascara[p + 1] and cheia[p + 1]:
+            cheia[p + 1] = 0
+            push(p + 1)
+        acima = p - largura
+        if acima >= 0 and not mascara[acima] and cheia[acima]:
+            cheia[acima] = 0
+            push(acima)
+        abaixo = p + largura
+        if abaixo < total and not mascara[abaixo] and cheia[abaixo]:
+            cheia[abaixo] = 0
+            push(abaixo)
     return bytes(cheia)
 
 
@@ -253,7 +319,12 @@ def _mascara_local(comp: list[int], largura: int, caixa: tuple[int, int, int, in
     return bytes(local)
 
 
-def _avaliar_componente(comp: list[int], largura: int, total: int) -> float:
+def _avaliar_componente(
+    comp: list[int],
+    largura: int,
+    total: int,
+    parar_no_primeiro: bool = False,
+) -> float:
     """Area fracionaria de card se o componente for card, senao 0.0."""
     xs = [p % largura for p in comp]
     ys = [p // largura for p in comp]
@@ -268,7 +339,7 @@ def _avaliar_componente(comp: list[int], largura: int, total: int) -> float:
         cheia = _preencher_buracos(local.filter(ImageFilter.MaxFilter(dilatacao)).tobytes(),
                                    *local.size)
         fechada = Image.frombytes("L", local.size, cheia).filter(ImageFilter.MinFilter(dilatacao))
-        pixels = sum(1 for v in fechada.tobytes() if v)
+        pixels = fechada.histogram()[255]
         area = pixels / total
         if not CARD_AREA_MIN <= area <= CARD_AREA_MAX:
             continue
@@ -278,11 +349,13 @@ def _avaliar_componente(comp: list[int], largura: int, total: int) -> float:
         retang = pixels / retangulo
         moldura = retang >= CARD_MOLDURA_RETANG_MIN and espessura <= CARD_MOLDURA_ESPESSURA_MAX
         if (retang >= CARD_RETANG_MIN or moldura) and area > melhor:
+            if parar_no_primeiro:
+                return area
             melhor = area
     return melhor
 
 
-def _area_card(util: Image.Image) -> float:
+def _area_card(util: Image.Image, parar_no_primeiro: bool = False) -> float:
     """Fracao da area util ocupada por um card, ou 0.0 se nao houver."""
     largura, altura = util.size
     total = largura * altura
@@ -295,13 +368,17 @@ def _area_card(util: Image.Image) -> float:
         if fechamento > 1:
             topo = topo.filter(ImageFilter.MaxFilter(fechamento)).filter(ImageFilter.MinFilter(fechamento))
         valores = topo.tobytes()
-        mascara = bytes(255 if v >= baixo else 0 for v in valores)
+        mascara = topo.point(lambda v, lim=baixo: 255 if v >= lim else 0).tobytes()
         candidatos = _componentes(mascara, largura, altura, minimo_px)
         candidatos.sort(key=len, reverse=True)
         for comp in candidatos[:3]:
             if sum(1 for p in comp if valores[p] >= alto) < CARD_CONTRASTE_MIN:
                 continue
-            melhor_area = max(melhor_area, _avaliar_componente(comp, largura, total))
+            area = _avaliar_componente(comp, largura, total, parar_no_primeiro=parar_no_primeiro)
+            if area > 0 and parar_no_primeiro:
+                return area
+            if area > melhor_area:
+                melhor_area = area
     return melhor_area
 
 
@@ -327,7 +404,7 @@ def tem_card(img: Image.Image) -> bool:
     Funcao pura sobre um quadro PIL: nao depende do video. A area do card (fracao
     da area util) sai em `_area_card`.
     """
-    return _area_card(_recorte_util(_normalizar(img))) > 0
+    return _area_card(_recorte_util(_normalizar(img)), parar_no_primeiro=True) > 0
 
 
 def _cor_borda(rgb: Image.Image) -> tuple[int, int, int]:
@@ -376,7 +453,7 @@ def card_e_ocupacao(video: Path) -> tuple[float, float, float]:
 def medir(video: Path) -> dict:
     _exigir_ferramentas()
     duracao = duracao_s(video)
-    congelado_max, congelado_total = congelados(video)
+    congelado_max, congelado_total = congelados(video, duracao)
     mov_mediana, mov_p10, quase_parado = movimento(video)
     total_cortes, por_min, maior_intervalo = cortes(video, duracao)
     fracao_card, area_card, ocupacao = card_e_ocupacao(video)
@@ -385,7 +462,7 @@ def medir(video: Path) -> dict:
         "duracao_s": round(duracao, 3),
         "congelado_max_s": round(congelado_max, 3),
         "congelado_total_s": round(congelado_total, 3),
-        "congelado_fracao": round(congelado_total / duracao, 4) if duracao else 0.0,
+        "congelado_fracao": round(min(1.0, congelado_total / duracao), 4) if duracao else 0.0,
         "movimento_mediana": round(mov_mediana, 3),
         "movimento_p10": round(mov_p10, 3),
         "fracao_quase_parado": round(quase_parado, 4),
