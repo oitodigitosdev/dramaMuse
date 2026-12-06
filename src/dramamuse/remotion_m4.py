@@ -56,6 +56,10 @@ SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
 PALETAS_VALIDAS = ("noir", "paper", "crimson")
 ESCALAS_VALIDAS = ("hero", "apoio")
 ENTRADAS_VALIDAS = ("slam", "slide", "drift", "zoom")
+POSES_VALIDAS = ("espreitando", "revelacao", "ataque", "close_rosto", "de_costas")
+POSES_OBRIGATORIAS = ("revelacao", "close_rosto")
+COMPOSICOES_VALIDAS = ("solo_close", "lado_a_lado", "entrada_lateral", "objeto_frente", "trio")
+GRAFICOS_VALIDOS = ("relogio", "contagem", "linha_do_tempo", "mapa", "diagrama")
 BATIDA_MIN_FRAMES = 15
 BATIDA_MAX_FRAMES = 120
 MAX_APOIO = 2
@@ -362,10 +366,20 @@ def preparar_assets_plano_visual(
 
     n_imagens = 0
     validos: list[dict[str, Any]] = []
+    ids_ameacas_plano = {
+        item["id"] for item in plano["recortes"] if item.get("ameaca") is True
+    }
+    descricao_ameaca = plano.get("ameaca_descricao")
+    descricao_ameaca = (
+        descricao_ameaca.strip()
+        if isinstance(descricao_ameaca, str) and descricao_ameaca.strip()
+        else ""
+    )
     for item in plano["recortes"]:
         aid = item["id"]
-        suave = f"{item['prompt_suave']}, {RECORTE_STYLE}"
-        prompt = f"{item['prompt_sujeito']}, {RECORTE_STYLE}"
+        prefixo = f"{descricao_ameaca}, " if item.get("ameaca") is True and descricao_ameaca else ""
+        suave = f"{prefixo}{item['prompt_suave']}, {RECORTE_STYLE}"
+        prompt = f"{prefixo}{item['prompt_sujeito']}, {RECORTE_STYLE}"
         raw = pasta / f"recorte-{aid}.png"
         chamadas = 0
         if not raw.is_file():
@@ -389,8 +403,6 @@ def preparar_assets_plano_visual(
         n_imagens += chamadas
         if not raw.is_file() or not borda_clara(raw):
             raw.unlink(missing_ok=True)
-            if item.get("ameaca") is True:
-                raise RuntimeError(f"sem recorte da ameaca ({aid})")
             print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
                   "descartado", flush=True)
             continue
@@ -410,12 +422,19 @@ def preparar_assets_plano_visual(
             f"plano visual com {len(validos)} recortes validos; o Remotion exige ao menos 4"
         )
 
+    poses_ok = [item for item in validos if item.get("ameaca") is True]
+    poses_ok_nomes = [item.get("pose") for item in poses_ok]
+    if len(poses_ok) < 2 or "revelacao" not in poses_ok_nomes:
+        raise RuntimeError(
+            "plano visual sem poses suficientes da ameaca apos o descarte: "
+            "ao menos 2 poses e a `revelacao` sao obrigatorias"
+        )
+
     # O plano persistido so aponta para recortes que existem no disco.
     ids_validos = {item["id"] for item in validos}
-    ameaca_id = next(
-        (item["id"] for item in validos if item.get("ameaca") is True),
-        validos[0]["id"],
-    )
+    ids_ameaca_validos = [item["id"] for item in poses_ok]
+    ameaca_id = ids_ameaca_validos[0]
+    descartadas_ameaca = ids_ameacas_plano - ids_validos
     plano["recortes"] = validos
     candidatos = [ameaca_id] + [item["id"] for item in validos]
     candidatos = list(dict.fromkeys(candidatos))
@@ -430,18 +449,24 @@ def preparar_assets_plano_visual(
                 batida.pop("apoio", None)
         if batida["recorte"] in ids_validos:
             continue
-        # Recorte descartado: a batida passa a usar a ameaca (ou o primeiro
-        # recorte valido), sem repetir recorte+escala da batida vizinha.
+        # Recorte descartado: uma pose da ameaca e trocada por outra pose dela;
+        # qualquer outro recorte passa a usar a ameaca (ou o primeiro recorte
+        # valido), sem repetir recorte+escala da batida vizinha.
+        alvo = (
+            ids_ameaca_validos
+            if batida["recorte"] in descartadas_ameaca
+            else candidatos
+        )
         vizinhos = []
         if indice > 0:
             vizinhos.append(batidas[indice - 1])
         if indice + 1 < len(batidas):
             vizinhos.append(batidas[indice + 1])
         escolhido = next((
-            cand for cand in candidatos
+            cand for cand in alvo
             if not any(v["recorte"] == cand and v["escala"] == batida["escala"]
                        for v in vizinhos)
-        ), ameaca_id)
+        ), alvo[0])
         batida["recorte"] = escolhido
         if escolhido in (batida.get("apoio") or []):
             batida["apoio"] = [aid for aid in batida["apoio"] if aid != escolhido]
@@ -615,7 +640,6 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
     if not isinstance(recortes, list) or not minimo <= len(recortes) <= 9:
         raise RuntimeError(f"plano visual invalido: recortes fora de {minimo}..9")
     ids: set[str] = set()
-    ameacas = 0
     for item in recortes:
         if not isinstance(item, dict):
             raise RuntimeError("plano visual invalido: recorte nao e objeto")
@@ -629,14 +653,14 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         ameaca = item.get("ameaca", False)
         if not isinstance(ameaca, bool):
             raise RuntimeError(f"plano visual invalido: ameaca do recorte {rid} nao e booleano")
-        ameacas += int(ameaca)
+        pose = item.get("pose")
+        if pose is not None and pose not in POSES_VALIDAS:
+            raise RuntimeError(
+                f"plano visual invalido: pose do recorte {rid} fora de {POSES_VALIDAS}"
+            )
         if item.get("aspect") not in ("1:1", "3:4"):
             raise RuntimeError(f"plano visual invalido: aspecto do recorte {rid} fora de 1:1/3:4")
         ids.add(rid)
-    if ameacas != 1:
-        raise RuntimeError(
-            f"plano visual invalido: recortes precisam de exatamente 1 ameaca (tem {ameacas})"
-        )
 
     fundos = plano.get("fundos")
     if not isinstance(fundos, list) or len(fundos) != 2:
@@ -657,7 +681,6 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
     atos = plano.get("atos")
     if not isinstance(atos, list) or not 4 <= len(atos) <= 7:
         raise RuntimeError("plano visual invalido: atos fora de 4..7")
-    ids_ameaca = {item["id"] for item in recortes if item.get("ameaca") is True}
     paletas_usadas: set[str] = set()
     anterior: dict[str, Any] | None = None
     esperado = 0
@@ -729,6 +752,9 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
                 raise RuntimeError(f"plano visual invalido: escala da {onde} invalida")
             if batida.get("entrada") not in ENTRADAS_VALIDAS:
                 raise RuntimeError(f"plano visual invalido: entrada da {onde} invalida")
+            composicao = batida.get("composicao")
+            if composicao is not None and composicao not in COMPOSICOES_VALIDAS:
+                raise RuntimeError(f"plano visual invalido: composicao da {onde} invalida")
             if anterior is not None and (
                 anterior["recorte"] == rid and anterior["escala"] == batida["escala"]
             ):
@@ -776,15 +802,162 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         raise RuntimeError(
             f"plano visual invalido: atos cobrem ate {esperado}, o video tem {total_frames} frames"
         )
-    if not (ids_ameaca & {batida["recorte"] for batida in atos[0]["batidas"]}):
-        raise RuntimeError("plano visual invalido: a ameaca nao aparece nas batidas do ato 1")
-    if not (ids_ameaca & {batida["recorte"] for batida in atos[-1]["batidas"]}):
-        raise RuntimeError("plano visual invalido: a ameaca nao aparece nas batidas do climax")
     faltando = [paleta for paleta in PALETAS_VALIDAS if paleta not in paletas_usadas]
     if faltando:
         raise RuntimeError(
             f"plano visual invalido: atos sem as paletas {', '.join(faltando)}"
         )
+
+
+def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
+    """Regras de historia que o exemplo antigo do piloto nao cumpre.
+
+    O plano e lido depois da validacao estrutural (`_validar_plano`): aqui vive
+    a ameaca como protagonista em varias poses, o fecho nela, a composicao
+    variada e o grafico que explica a fala.
+    """
+    descricao = plano.get("ameaca_descricao")
+    if not isinstance(descricao, str) or not descricao.strip():
+        raise RuntimeError("plano visual invalido: ameaca_descricao ausente")
+
+    recortes = plano.get("recortes")
+    if not isinstance(recortes, list):
+        raise RuntimeError("plano visual invalido: recortes ausentes")
+    ameacas = [
+        item for item in recortes
+        if isinstance(item, dict) and item.get("ameaca") is True
+    ]
+    if not 3 <= len(ameacas) <= 5:
+        raise RuntimeError(
+            f"plano visual invalido: a ameaca precisa de 3..5 poses (tem {len(ameacas)})"
+        )
+    poses: list[str] = []
+    for item in ameacas:
+        pose = item.get("pose")
+        if pose not in POSES_VALIDAS:
+            raise RuntimeError(
+                f"plano visual invalido: pose {pose!r} da ameaca fora de {POSES_VALIDAS}"
+            )
+        poses.append(pose)
+    if len(set(poses)) != len(poses):
+        raise RuntimeError(f"plano visual invalido: poses da ameaca repetidas ({poses})")
+    for obrigatoria in POSES_OBRIGATORIAS:
+        if obrigatoria not in poses:
+            raise RuntimeError(
+                f"plano visual invalido: a ameaca precisa da pose `{obrigatoria}`"
+            )
+
+    atos = plano.get("atos")
+    if not isinstance(atos, list) or not atos:
+        raise RuntimeError("plano visual invalido: atos ausentes")
+    ids_ameaca = {item["id"] for item in ameacas}
+    ato_um = atos[0].get("batidas") if isinstance(atos[0], dict) else None
+    if not isinstance(ato_um, list) or not any(
+        isinstance(b, dict) and b.get("recorte") in ids_ameaca for b in ato_um
+    ):
+        raise RuntimeError(
+            "plano visual invalido: a ameaca nao aparece nas batidas do ato 1"
+        )
+    ultimo_ato = atos[-1] if isinstance(atos[-1], dict) else {}
+    ultimas = ultimo_ato.get("batidas")
+    if not isinstance(ultimas, list) or not ultimas:
+        raise RuntimeError("plano visual invalido: ultimo ato sem batidas")
+    fecho = ultimas[-1]
+    if (
+        not isinstance(fecho, dict)
+        or fecho.get("recorte") not in ids_ameaca
+        or fecho.get("escala") != "hero"
+    ):
+        raise RuntimeError(
+            "plano visual invalido: a ultima batida do ultimo ato precisa da ameaca "
+            "como principal na escala hero"
+        )
+
+    batidas = [
+        b for ato in atos if isinstance(ato, dict)
+        for b in (ato.get("batidas") or []) if isinstance(b, dict)
+    ]
+    if not batidas:
+        raise RuntimeError("plano visual invalido: nenhuma batida")
+    for indice, batida in enumerate(batidas):
+        onde = f"batida {indice + 1}"
+        composicao = batida.get("composicao")
+        if composicao not in COMPOSICOES_VALIDAS:
+            raise RuntimeError(
+                f"plano visual invalido: composicao da {onde} ausente ou invalida"
+            )
+        if indice and batidas[indice - 1].get("composicao") == composicao:
+            raise RuntimeError(
+                f"plano visual invalido: composicao `{composicao}` repetida na {onde} "
+                "e na anterior"
+            )
+        apoio = batida.get("apoio") or []
+        if composicao == "solo_close" and apoio:
+            raise RuntimeError(
+                f"plano visual invalido: {onde} e solo_close e nao pode ter apoio"
+            )
+        if composicao in ("lado_a_lado", "objeto_frente") and len(apoio) != 1:
+            raise RuntimeError(
+                f"plano visual invalido: {onde} e {composicao} e exige exatamente 1 apoio"
+            )
+        if composicao == "trio" and len(apoio) != 2:
+            raise RuntimeError(
+                f"plano visual invalido: {onde} e trio e exige exatamente 2 apoios"
+            )
+
+    total = len(batidas)
+    lado_a_lado = sum(
+        1 for b in batidas if b.get("composicao") == "lado_a_lado"
+    )
+    if lado_a_lado > 0.30 * total:
+        raise RuntimeError(
+            f"plano visual invalido: lado_a_lado em {lado_a_lado}/{total} batidas "
+            "(maximo 30%)"
+        )
+    solo_close = sum(
+        1 for b in batidas if b.get("composicao") == "solo_close"
+    )
+    if solo_close < 0.20 * total:
+        raise RuntimeError(
+            f"plano visual invalido: solo_close em {solo_close}/{total} batidas "
+            "(minimo 20%)"
+        )
+
+    com_grafico = [
+        b for b in batidas if b.get("grafico") is not None
+    ]
+    if not 1 <= len(com_grafico) <= 3:
+        raise RuntimeError(
+            f"plano visual invalido: o episodio precisa de 1..3 batidas com grafico "
+            f"(tem {len(com_grafico)})"
+        )
+    for indice, batida in enumerate(batidas):
+        grafico = batida.get("grafico")
+        if grafico is None:
+            continue
+        onde = f"batida {indice + 1}"
+        if not isinstance(grafico, dict):
+            raise RuntimeError(f"plano visual invalido: grafico da {onde} nao e objeto")
+        if grafico.get("tipo") not in GRAFICOS_VALIDOS:
+            raise RuntimeError(
+                f"plano visual invalido: tipo do grafico da {onde} fora de {GRAFICOS_VALIDOS}"
+            )
+        rotulos = grafico.get("rotulos")
+        if (
+            not isinstance(rotulos, list) or not rotulos
+            or not all(isinstance(r, str) and r.strip() for r in rotulos)
+        ):
+            raise RuntimeError(f"plano visual invalido: rotulos do grafico da {onde} invalidos")
+        valor = grafico.get("valor", None)
+        if valor is not None and (
+            isinstance(valor, bool) or not isinstance(valor, (str, int))
+        ):
+            raise RuntimeError(f"plano visual invalido: valor do grafico da {onde} invalido")
+        if batida.get("documento") is not None or batida.get("carimbo") is not None:
+            raise RuntimeError(
+                f"plano visual invalido: {onde} tem grafico e documento/carimbo ao mesmo tempo"
+            )
+
 
 
 def _exemplo_piloto() -> dict[str, Any]:
@@ -805,24 +978,40 @@ def gerar_plano_visual(
     key: str,
     *,
     pasta: str | Path,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Uma chamada M4 devolve recortes, fundos e a direcao ato por ato em JSON estrito."""
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Chamada M4 (mais uma correcao, se preciso) devolve recortes, fundos e a direcao ato por ato em JSON estrito."""
     system_prompt = (
         "You are the art director of a 9:16 (1080x1920, 30fps) cutout-animation horror short.\n"
         "Return ONLY one JSON object (no prose, no markdown) with exactly this shape:\n"
-        '{"recortes":[{"id":"snake_case","prompt_sujeito":"...","prompt_suave":"...",'
-        '"ameaca":false,"aspect":"1:1"|"3:4"}],'
+        '{"ameaca_descricao":"...",'
+        '"recortes":[{"id":"snake_case","prompt_sujeito":"...","prompt_suave":"...",'
+        '"ameaca":false,"pose":null|"espreitando"|"revelacao"|"ataque"|"close_rosto"|"de_costas",'
+        '"aspect":"1:1"|"3:4"}],'
         '"fundos":[{"id":"snake_case","prompt_ambiente":"..."}],'
         '"atos":[{"inicio_frame":0,"fim_frame":123,"paleta":"noir"|"paper"|"crimson",'
         '"fundo_id":"snake_case"|null,"titulo":"...",'
         '"batidas":[{"inicio_frame":0,"fim_frame":60,"recorte":"id",'
-        '"apoio":["id"]|[],'
+        '"apoio":["id"]|[],"composicao":"solo_close"|"lado_a_lado"|"entrada_lateral"|'
+        '"objeto_frente"|"trio",'
         '"escala":"hero"|"apoio","entrada":"slam"|"slide"|"drift"|"zoom",'
         '"documento":"..."|null,"carimbo":"..."|null,'
+        '"grafico":{"tipo":"relogio"|"contagem"|"linha_do_tempo"|"mapa"|"diagrama",'
+        '"rotulos":["..."],"valor":"..."|123|null}|null,'
         '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
         "RULES:\n"
-        "- 5 to 9 cutouts; each is ONE story subject (character from the waist up, "
-        "creature or key object). No scenery in a cutout prompt.\n"
+        "- THE THREAT IS THE PROTAGONIST. The story is told by the threat's poses: the "
+        "cutouts of the threat carry the tale, not the supporting figures.\n"
+        "- `ameaca_descricao` is the FIXED description of the threat's look (appearance, "
+        "colors, defining traits). It is repeated at the start of every threat pose "
+        "prompt to keep the images consistent, so write it as one reusable sentence.\n"
+        "- 3 to 5 cutouts have `ameaca`: true. Each threat cutout has one `pose`, all "
+        "different: use only \"espreitando\", \"revelacao\", \"ataque\", \"close_rosto\" "
+        "or \"de_costas\". \"revelacao\" and \"close_rosto\" are mandatory. The "
+        "\"revelacao\" prompt describes the threat's full monstrous body (not the human "
+        "disguise); the other poses can stay at the waist up.\n"
+        "- 5 to 9 cutouts total; the threat poses take the place of supporting cutouts.\n"
+        "- Each cutout is ONE story subject (character from the waist up, creature or key "
+        "object). No scenery in a cutout prompt.\n"
         "- `prompt_sujeito` describes ONLY the subject: who or what it is, pose, clothing, "
         "expression, one defining marking. NO art style, medium, background, frame, border, "
         "and never words like transparent or isolated: the renderer adds the illustration "
@@ -831,7 +1020,6 @@ def gerar_plano_visual(
         "no nudity, no child in danger; describe any young character as \"young adult\".\n"
         "- Every cutout also needs `prompt_suave`: the same subject described in a more "
         "restrained way, used if the first prompt is rejected by the image filter.\n"
-        "- Exactly ONE cutout has `ameaca`: true and it is the threat/entity of the story.\n"
         "- Exactly 2 backgrounds: the story environment, no people, 9:16.\n"
         "- 4 to 7 acts covering frames 0..TOTAL exactly, no gaps and no overlap.\n"
         "- Each act has a `batidas` list: the beats of the act. The beats of an act cover "
@@ -839,10 +1027,25 @@ def gerar_plano_visual(
         "- Each beat lasts 15 to 120 frames (0.5 to 4 s).\n"
         "- Reuse cutouts across many beats, changing the scale and the entry between them. "
         "Two consecutive beats never repeat the same cutout with the same scale.\n"
+        "- Act 1 has a beat whose main cutout is the threat. The LAST beat of the LAST act "
+        "always closes on the threat as the main cutout at `hero` scale.\n"
+        "- Every beat has `composicao`, one of: \"solo_close\" (only the main cutout, big), "
+        "\"lado_a_lado\" (main + 1 support side by side), \"entrada_lateral\" (only the main "
+        "cutout entering from the side), \"objeto_frente\" (an object in the foreground, the "
+        "figure behind), \"trio\" (main + 2 supports). Two consecutive beats never share the "
+        "same `composicao`; \"lado_a_lado\" in at most 30% of the beats; \"solo_close\" in at "
+        "least 20%. Supporting cutouts must match: \"solo_close\" has no `apoio`; "
+        "\"lado_a_lado\" and \"objeto_frente\" have exactly 1 `apoio`; \"trio\" has 2.\n"
         "- A beat may list up to 2 `apoio` ids: supporting cutouts shown beside the main one "
         "at supporting scale, never the same as the main cutout and never duplicated.\n"
         "- A beat has at most one of `documento` or `carimbo`, never both.\n"
-        "- The threat appears in act 1 and again at the climax, checked in the beats.\n"
+        "- 1 to 3 beats have `grafico`, an explainer graphic that explains the narration "
+        "without repeating the caption text: {\"tipo\": one of \"relogio\", \"contagem\", "
+        "\"linha_do_tempo\", \"mapa\", \"diagrama\", \"rotulos\": [1+ strings], "
+        "\"valor\": string|int|null}. A beat with `grafico` has no `documento` and no "
+        "`carimbo`.\n"
+        "- `carimbo` (ChalkStamp) sits in a free area (the top band below the title, or a "
+        "side lane), NEVER over a cutout, and is rendered after the beat's cutouts.\n"
         "- Use noir, paper and crimson at least once each across the acts.\n"
         "- SFX only boom, knock, whoosh or ring, inside the beat frame range.\n"
         "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
@@ -862,6 +1065,9 @@ def gerar_plano_visual(
         "and SFX timing; NEVER copy its subjects, names or texts):\n"
         f"Scenes:\n{json.dumps(exemplo['cenas'], ensure_ascii=False, indent=2)}\n\n"
         f"Plan:\n```json\n{exemplo_plano}\n```\n\n"
+        "NOTE: this approved example predates the threat-pose and explainer-graphic "
+        "rules, so it shows only one threat cutout and no graphic. It is here for density, "
+        "rhythm and reuse only. The RULES above always win over the example.\n\n"
         f"### Script Scenes:\n{json.dumps(cenas, ensure_ascii=False, indent=2)}\n\n"
         f"### Voice Captions (frames):\n{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
         f"Return the JSON object now, with TOTAL = {total_frames}."
@@ -872,17 +1078,45 @@ def gerar_plano_visual(
         key, temperature=0.3,
         max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
     )
+    usos = [{**uso, "etapa": "plano_visual"}]
+    mensagens = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    pasta = Path(pasta)
     try:
         plano = _extrair_plano(bruto)
         _validar_plano(plano, total_frames)
+        _validar_exigencias_de_historia(plano)
     except RuntimeError as erro:
-        (Path(pasta) / "remotion_m4_raw-plano_visual-1.txt").write_text(
+        (pasta / "remotion_m4_raw-plano_visual-1.txt").write_text(
             bruto, encoding="utf-8",
         )
-        raise RuntimeError(
-            f"{erro} (finish_reason={uso.get('finish_reason')})"
-        ) from None
-    return plano, uso
+        mensagens.append({"role": "assistant", "content": bruto})
+        mensagens.append({
+            "role": "user",
+            "content": (
+                f"{erro}\nReturn ONLY the complete corrected JSON object, "
+                "with the same shape and every required field. Do not include reasoning."
+            ),
+        })
+        bruto, uso = _chamar_m4_api(
+            mensagens, key, temperature=0.3,
+            max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
+        )
+        usos.append({**uso, "etapa": "plano_visual_correcao"})
+        (pasta / "remotion_m4_raw-plano_visual-2.txt").write_text(
+            bruto, encoding="utf-8",
+        )
+        try:
+            plano = _extrair_plano(bruto)
+            _validar_plano(plano, total_frames)
+            _validar_exigencias_de_historia(plano)
+        except RuntimeError as erro_final:
+            raise RuntimeError(
+                f"{erro_final} (finish_reason={uso.get('finish_reason')})"
+            ) from None
+    return plano, usos
 
 
 def _plano_em_formato_antigo(plano: Any) -> bool:
@@ -901,7 +1135,7 @@ def _carregar_ou_gerar_plano(
     captions: list[dict[str, Any]],
     total_frames: int,
     key: str,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
     """Reaproveita `plano_visual.json` da pasta; so chama o M4 quando ele falta.
 
     Plano persistido no formato antigo (atos sem `batidas`) e apagado e gerado
@@ -923,10 +1157,17 @@ def _carregar_ou_gerar_plano(
                   flush=True)
             caminho.unlink(missing_ok=True)
         else:
-            return plano, None
-    plano, uso = gerar_plano_visual(roteiro, captions, total_frames, key, pasta=pasta)
+            try:
+                _validar_exigencias_de_historia(plano)
+            except RuntimeError:
+                print("Aviso: plano_visual.json anterior as regras de poses da ameaca, "
+                      "composicao e grafico; gerando de novo", flush=True)
+                caminho.unlink(missing_ok=True)
+            else:
+                return plano, None
+    plano, usos_plano = gerar_plano_visual(roteiro, captions, total_frames, key, pasta=pasta)
     caminho.write_text(json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8")
-    return plano, uso
+    return plano, usos_plano
 
 
 def _falas_do_ato(ato: dict[str, Any], captions: list[dict[str, Any]]) -> str:
@@ -940,6 +1181,9 @@ def _falas_do_ato(ato: dict[str, Any], captions: list[dict[str, Any]]) -> str:
 
 def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> str:
     linhas: list[str] = []
+    recortes_por_id = {
+        item["id"]: item for item in plano.get("recortes") or []
+    }
     for numero, ato in enumerate(plano["atos"], 1):
         inicio, fim = ato["inicio_frame"], ato["fim_frame"]
         falas = _falas_do_ato(ato, captions)
@@ -961,6 +1205,11 @@ def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> 
                 f"Beat {indice} (frames {b_inicio}-{b_fim}, "
                 f"{batida['escala']}/{batida['entrada']}): cutout `{batida['recorte']}`"
             ]
+            if batida.get("composicao"):
+                partes.append(f"composition `{batida['composicao']}`")
+            recorte = recortes_por_id.get(batida["recorte"]) or {}
+            if recorte.get("ameaca") is True and recorte.get("pose"):
+                partes.append(f"threat pose `{recorte['pose']}`")
             if batida.get("apoio"):
                 partes.append("support cutouts " + ", ".join(
                     f"`{aid}`" for aid in batida["apoio"]))
@@ -968,6 +1217,14 @@ def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> 
                 partes.append(f'DocumentCard "{batida["documento"]}"')
             if batida.get("carimbo"):
                 partes.append(f'ChalkStamp "{batida["carimbo"]}"')
+            if batida.get("grafico"):
+                grafico = batida["grafico"]
+                rotulos = ", ".join(grafico.get("rotulos") or [])
+                valor = grafico.get("valor")
+                partes.append(
+                    f'ExplainerGraphic type `{grafico["tipo"]}` labels [{rotulos}]'
+                    + (f" value `{valor}`" if valor is not None else "")
+                )
             if batida.get("sfx"):
                 partes.append("sfx " + ", ".join(
                     f'{efeito["arquivo"]}@{efeito["frame"]}' for efeito in batida["sfx"]))
@@ -1015,13 +1272,27 @@ def _montar_prompts_m4(
         "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
         "from its first to its last frame: the stage is NEVER left without a cutout.\n"
         "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
-        "   - A beat's `apoio` list (0-2 cutouts) shows them beside the main cutout at supporting "
+        "   - Translate the beat `composition` into the layout:\n"
+        "     * `solo_close`: only the main cutout, big (width 680-780), centered, no support.\n"
+        "     * `lado_a_lado`: main cutout and the one support side by side, main slightly larger, faces visible, no overlap.\n"
+        "     * `entrada_lateral`: only the main cutout, entering from the side (`from=\"left\"` or `from=\"right\"`), wide and low in the stage.\n"
+        "     * `objeto_frente`: the support object in the foreground (larger, lower, partially in front) while the main figure stands behind it.\n"
+        "     * `trio`: main cutout centered and larger, the two supports flanking it at supporting scale, never covering its face.\n"
+        "   - A beat's `apoio` list (0-2 cutouts) shows them at supporting "
         "scale (width 420-560), placed asymmetrically and never covering the main cutout's face.\n"
         "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
-        "   - `ChalkStamp` only in a beat without a `DocumentCard`, and never over the cutout.\n"
-        "   - Follow the plan's beats exactly (frames, cutout, apoio, scale, entry, document/stamp, SFX). Do not invent other beats.\n"
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: put it in a free area "
+        "(the top band below the title, or a side lane) and always render it AFTER the beat's cutouts "
+        "so its z-index stays above every sticker.\n"
+        "   - A beat with `grafico` renders an `ExplainerGraphic` beside the cutout, never covering it. The "
+        "graphic must explain the spoken line and must NOT repeat the caption text. Types: `relogio` (hands "
+        "animate to the given time), `contagem` (number counts up to N), `linha_do_tempo` (dots and labels "
+        "enter in sequence), `mapa` (simple outline, pulsing pin and place label), `diagrama` (2-4 items with "
+        "a simple icon and label). Pass `tipo`, `rotulos` and `valor` from the plan.\n"
+        "   - Follow the plan's beats exactly (frames, cutout, apoio, composition, scale, entry, "
+        "document/stamp/graphic, SFX). Do not invent other beats.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
     )
 
@@ -1315,7 +1586,7 @@ def montar_remotion_m4(
             json.dumps(captions, ensure_ascii=False, indent=2), encoding="utf-8",
         )
 
-        plano, uso_plano = _carregar_ou_gerar_plano(
+        plano, usos_plano = _carregar_ou_gerar_plano(
             pasta, roteiro, captions, total_frames, key,
         )
         assets, n_imagens = preparar_assets_plano_visual(
@@ -1372,8 +1643,8 @@ def montar_remotion_m4(
         if _revisao_ligada():
             usos.append(_revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta)))
 
-        if uso_plano:
-            usos.append({**uso_plano, "etapa": "plano_visual"})
+        if usos_plano:
+            usos.extend(usos_plano)
 
         raw_mp4 = cache_root / "out/remotion_raw.mp4"
         if raw_mp4.exists():

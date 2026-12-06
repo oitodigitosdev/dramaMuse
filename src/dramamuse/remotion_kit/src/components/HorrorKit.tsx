@@ -11,6 +11,10 @@ import {
 
 export type Palette = "paper" | "noir" | "crimson";
 
+// Tetos de camada: o carimbo fica sempre acima de qualquer recorte.
+export const CUTOUT_Z_MAX = 20;
+export const STAMP_Z = 60;
+
 export const Frame0Cover: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
   if (frame !== 0) return null;
@@ -201,7 +205,7 @@ export const CutoutSticker: React.FC<{
         left: x,
         top: clampedY,
         width,
-        zIndex,
+        zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale}) rotate(${subtleRot}deg)`,
         filter: "drop-shadow(0px 22px 26px rgba(0, 0, 0, 0.50))",
@@ -401,10 +405,22 @@ export const DocumentCard: React.FC<{
 export const ChalkStamp: React.FC<{
   text: string;
   translation?: string;
+  x?: number;
   y?: number;
+  width?: number;
   enterFrame?: number;
   wipeFrame?: number;
-}> = ({ text, translation, y = 780, enterFrame = 0, wipeFrame }) => {
+  zIndex?: number;
+}> = ({
+  text,
+  translation,
+  x,
+  y = 780,
+  width = 900,
+  enterFrame = 0,
+  wipeFrame,
+  zIndex = STAMP_Z,
+}) => {
   const frame = useCurrentFrame();
   const local = frame - enterFrame;
   if (local < 0) return null;
@@ -418,15 +434,23 @@ export const ChalkStamp: React.FC<{
         })
       : 0;
 
+  const posicao =
+    x === undefined
+      ? { left: 90, right: 90, textAlign: "center" as const }
+      : {
+          left: x,
+          width,
+          textAlign: "center" as const,
+          transform: "translateX(-50%)",
+        };
+
   return (
     <div
       style={{
         position: "absolute",
         top: y,
-        left: 90,
-        right: 90,
-        textAlign: "center",
-        zIndex: 13,
+        ...posicao,
+        zIndex: Math.max(zIndex, CUTOUT_Z_MAX + 1),
         opacity: opacity * (1 - wipeProgress * 0.72),
         filter: wipeProgress > 0 ? `blur(${wipeProgress * 7}px)` : "none",
       }}
@@ -459,6 +483,338 @@ export const ChalkStamp: React.FC<{
           {translation}
         </div>
       )}
+    </div>
+  );
+};
+
+export type ExplainerGraphicType =
+  | "relogio"
+  | "contagem"
+  | "linha_do_tempo"
+  | "mapa"
+  | "diagrama";
+
+export const ExplainerGraphic: React.FC<{
+  tipo: ExplainerGraphicType;
+  rotulos?: string[];
+  valor?: string | number | null;
+  x?: number;
+  y?: number;
+  width?: number;
+  enterFrame?: number;
+  palette?: Palette;
+  accentColor?: string;
+  inkColor?: string;
+}> = ({
+  tipo,
+  rotulos = [],
+  valor = null,
+  x = 540,
+  y = 860,
+  width = 520,
+  enterFrame = 0,
+  palette = "noir",
+  accentColor = "#C92A2A",
+  inkColor,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const local = frame - enterFrame;
+  if (local < 0) return null;
+
+  const ink = inkColor || (palette === "paper" ? "#E8DCC6" : "#F2EAD8");
+  const progress = interpolate(local, [0, Math.max(18, fps)], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const entrada = spring({ frame: local, fps, config: { damping: 18, stiffness: 120 } });
+  const opacity = interpolate(local, [0, 6], [0, 1], { extrapolateRight: "clamp" });
+  const offsetY = interpolate(entrada, [0, 1], [40, 0]);
+
+  const desenho = (total: number) => ({
+    strokeDasharray: total,
+    strokeDashoffset: total * (1 - progress),
+  });
+
+  const textoValor = valor === null || valor === undefined ? "" : String(valor);
+  const numeros = rotulos
+    .map((r) => parseInt(r.replace(/[^0-9]/g, ""), 10))
+    .filter((n) => Number.isFinite(n));
+
+  let conteudo: React.ReactNode = null;
+
+  if (tipo === "relogio") {
+    const match = textoValor.match(/(\d{1,2})(?:[:hH.](\d{1,2}))?/);
+    const horas = match ? Math.min(12, Math.max(0, parseInt(match[1], 10))) : 12;
+    const minutos = match && match[2] ? Math.min(59, parseInt(match[2], 10)) : 0;
+    const giro = interpolate(local, [0, 26], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const anguloHora = ((horas % 12) + minutos / 60) * 30 * giro;
+    const anguloMinuto = minutos * 6 * giro;
+    const rad = (graus: number) => ((graus - 90) * Math.PI) / 180;
+    const circunferencia = 2 * Math.PI * 80;
+    conteudo = (
+      <svg width="100%" viewBox="0 0 200 200" style={{ overflow: "visible" }}>
+        <circle
+          cx={100}
+          cy={100}
+          r={80}
+          fill="none"
+          stroke={ink}
+          strokeWidth={4}
+          {...desenho(circunferencia)}
+        />
+        {Array.from({ length: 12 }).map((_, i) => {
+          const a = (i * 30 - 90) * (Math.PI / 180);
+          return (
+            <line
+              key={i}
+              x1={100 + 68 * Math.cos(a)}
+              y1={100 + 68 * Math.sin(a)}
+              x2={100 + 76 * Math.cos(a)}
+              y2={100 + 76 * Math.sin(a)}
+              stroke={ink}
+              strokeWidth={2}
+              opacity={progress}
+            />
+          );
+        })}
+        <line
+          x1={100}
+          y1={100}
+          x2={100 + 42 * Math.cos(rad(anguloHora))}
+          y2={100 + 42 * Math.sin(rad(anguloHora))}
+          stroke={ink}
+          strokeWidth={7}
+          strokeLinecap="round"
+          opacity={progress}
+        />
+        <line
+          x1={100}
+          y1={100}
+          x2={100 + 62 * Math.cos(rad(anguloMinuto))}
+          y2={100 + 62 * Math.sin(rad(anguloMinuto))}
+          stroke={accentColor}
+          strokeWidth={4}
+          strokeLinecap="round"
+          opacity={progress}
+        />
+        <circle cx={100} cy={100} r={6} fill={accentColor} opacity={progress} />
+        {textoValor && (
+          <text
+            x={100}
+            y={172}
+            textAnchor="middle"
+            fill={ink}
+            fontSize={24}
+            fontFamily="'BebasNeueCustom', 'Arial Black', sans-serif"
+            letterSpacing={2}
+          >
+            {textoValor}
+          </text>
+        )}
+      </svg>
+    );
+  } else if (tipo === "contagem") {
+    const alvo = Number.isFinite(Number(valor)) && Number(valor) > 0
+      ? Number(valor)
+      : Math.max(1, ...numeros, rotulos.length || 3);
+    const atual = Math.round(alvo * progress);
+    conteudo = (
+      <div style={{ textAlign: "center" }}>
+        <div
+          style={{
+            fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
+            fontSize: 168,
+            lineHeight: 0.9,
+            color: ink,
+            letterSpacing: 4,
+          }}
+        >
+          {atual}
+        </div>
+        {rotulos.length > 0 && (
+          <div
+            style={{
+              marginTop: 8,
+              fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+              fontSize: 28,
+              fontWeight: 800,
+              letterSpacing: 5,
+              textTransform: "uppercase",
+              color: accentColor,
+            }}
+          >
+            {rotulos[0]}
+          </div>
+        )}
+      </div>
+    );
+  } else if (tipo === "linha_do_tempo") {
+    const n = Math.max(1, rotulos.length);
+    conteudo = (
+      <svg width="100%" viewBox="0 0 400 190" style={{ overflow: "visible" }}>
+        <line
+          x1={30}
+          y1={70}
+          x2={370}
+          y2={70}
+          stroke={ink}
+          strokeWidth={3}
+          {...desenho(340)}
+        />
+        {rotulos.map((rotulo, i) => {
+          const px = n === 1 ? 200 : 40 + (i * 320) / (n - 1);
+          const entradaItem = interpolate(
+            local,
+            [i * 7, i * 7 + 14],
+            [0, 1],
+            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+          );
+          return (
+            <g key={`${rotulo}-${i}`} opacity={entradaItem}>
+              <circle cx={px} cy={70} r={9} fill={i === n - 1 ? accentColor : ink} />
+              <text
+                x={px}
+                y={120}
+                textAnchor="middle"
+                fill={ink}
+                fontSize={22}
+                fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
+              >
+                {rotulo}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    );
+  } else if (tipo === "mapa") {
+    const escalaPino = 1 + Math.sin(local * 0.18) * 0.12;
+    conteudo = (
+      <svg width="100%" viewBox="0 0 220 200" style={{ overflow: "visible" }}>
+        <path
+          d="M 34 96 C 22 60 52 28 96 26 C 146 24 190 52 188 98 C 186 146 146 174 100 176 C 54 178 20 146 34 96 Z"
+          fill="none"
+          stroke={ink}
+          strokeWidth={3}
+          {...desenho(560)}
+        />
+        <path
+          d="M 62 110 C 82 92 102 118 124 100 C 142 86 158 104 166 118"
+          fill="none"
+          stroke={accentColor}
+          strokeWidth={2}
+          strokeDasharray="8 8"
+          opacity={progress}
+        />
+        <g transform={`translate(118 92) scale(${escalaPino})`}>
+          <circle cx={0} cy={0} r={16} fill={accentColor} opacity={0.35} />
+          <circle cx={0} cy={0} r={7} fill={accentColor} opacity={progress} />
+        </g>
+        {(rotulos[0] || textoValor) && (
+          <text
+            x={110}
+            y={164}
+            textAnchor="middle"
+            fill={ink}
+            fontSize={22}
+            fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
+          >
+            {rotulos[0] || textoValor}
+          </text>
+        )}
+      </svg>
+    );
+  } else {
+    const itens = rotulos.slice(0, 4);
+    conteudo = (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 24, justifyContent: "center" }}>
+        {itens.map((rotulo, i) => {
+          const entradaItem = interpolate(
+            local,
+            [i * 6, i * 6 + 12],
+            [0, 1],
+            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+          );
+          return (
+            <div
+              key={`${rotulo}-${i}`}
+              style={{
+                width: 150,
+                textAlign: "center",
+                opacity: entradaItem,
+                transform: `translateY(${(1 - entradaItem) * 24}px)`,
+              }}
+            >
+              <svg width={64} height={64} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
+                <circle
+                  cx={32}
+                  cy={32}
+                  r={24}
+                  fill="none"
+                  stroke={accentColor}
+                  strokeWidth={3}
+                  {...desenho(151)}
+                />
+                <line
+                  x1={32}
+                  y1={16}
+                  x2={32}
+                  y2={40}
+                  stroke={ink}
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  opacity={entradaItem}
+                />
+                <line
+                  x1={20}
+                  y1={40}
+                  x2={44}
+                  y2={40}
+                  stroke={ink}
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  opacity={entradaItem}
+                />
+              </svg>
+              <div
+                style={{
+                  marginTop: 6,
+                  fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+                  fontSize: 20,
+                  fontWeight: 800,
+                  letterSpacing: 2,
+                  textTransform: "uppercase",
+                  color: ink,
+                }}
+              >
+                {rotulo}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: x,
+        top: y,
+        width,
+        transform: `translate(-50%, -50%) translateY(${offsetY}px)`,
+        zIndex: 12,
+        opacity,
+        filter: "drop-shadow(0 10px 18px rgba(0,0,0,0.75))",
+        pointerEvents: "none",
+      }}
+    >
+      {conteudo}
     </div>
   );
 };
