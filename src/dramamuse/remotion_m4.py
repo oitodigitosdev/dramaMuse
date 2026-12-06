@@ -316,6 +316,16 @@ def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
     minimax._gerar_minimax(prompt, str(destino), base, model, key, aspect=aspect)
 
 
+def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
+    """Tenta gerar; falha do filtro (RuntimeError) limpa o destino e devolve False."""
+    try:
+        _gerar_imagem_minimax(prompt, destino, aspect)
+        return True
+    except RuntimeError:
+        destino.unlink(missing_ok=True)
+        return False
+
+
 def preparar_assets_plano_visual(
     pasta: str | Path,
     plano: dict[str, Any],
@@ -345,17 +355,33 @@ def preparar_assets_plano_visual(
     validos: list[dict[str, Any]] = []
     for item in plano["recortes"]:
         aid = item["id"]
+        suave = f"{item['prompt_suave']}, {RECORTE_STYLE}"
         prompt = f"{item['prompt_sujeito']}, {RECORTE_STYLE}"
         raw = pasta / f"recorte-{aid}.png"
+        chamadas = 0
         if not raw.is_file():
-            _gerar_imagem_minimax(prompt, raw, item["aspect"])
-            n_imagens += 1
-        if not borda_clara(raw):
+            # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
+            # unica segunda tentativa com a versao mais contida.
+            chamadas += 1
+            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                prompt = suave
+                chamadas += 1
+                if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                    prompt = ""
+        if prompt and raw.is_file() and not borda_clara(raw):
+            # A tentativa extra por borda nao clara continua valendo,
+            # limitada ao teto de 3 chamadas por recorte.
             raw.unlink(missing_ok=True)
-            _gerar_imagem_minimax(prompt, raw, item["aspect"])
-            n_imagens += 1
-        if not borda_clara(raw):
+            chamadas += 1
+            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                if prompt != suave and chamadas < 3:
+                    chamadas += 1
+                    _tentar_gerar_imagem(suave, raw, item["aspect"])
+        n_imagens += chamadas
+        if not raw.is_file() or not borda_clara(raw):
             raw.unlink(missing_ok=True)
+            if item.get("ameaca") is True:
+                raise RuntimeError(f"sem recorte da ameaca ({aid})")
             print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
                   "descartado", flush=True)
             continue
@@ -384,13 +410,28 @@ def preparar_assets_plano_visual(
             # Ato que so usava recortes descartados continua com um sujeito valido.
             ato["recortes"] = [validos[0]["id"]]
 
+    sem_fundo: set[str] = set()
     for item in plano["fundos"]:
         aid = item["id"]
         prompt = f"{item['prompt_ambiente']}, {FUNDO_SUFIXO}"
         raw = pasta / f"fundo-{aid}.png"
         if not raw.is_file():
-            _gerar_imagem_minimax(prompt, raw, "9:16")
-            n_imagens += 1
+            # Fundo barrado pelo filtro: uma unica segunda tentativa; se falhar
+            # de novo, o episodio segue sem ele.
+            for tentativa in range(2):
+                n_imagens += 1
+                try:
+                    _gerar_imagem_minimax(prompt, raw, "9:16")
+                    break
+                except RuntimeError:
+                    raw.unlink(missing_ok=True)
+                    if tentativa == 1:
+                        sem_fundo.add(aid)
+        if aid in sem_fundo or not raw.is_file():
+            sem_fundo.add(aid)
+            print(f"Aviso: fundo {aid} barrado nas duas gerações; seguindo sem ele",
+                  flush=True)
+            continue
         dst = assets_dir / f"{aid}.png"
         with Image.open(raw) as im:
             rgb = im.convert("RGB")
@@ -403,6 +444,13 @@ def preparar_assets_plano_visual(
             "w": w,
             "h": h,
         })
+
+    if sem_fundo:
+        # O plano persistido continua relivavel (a lista de fundos nao muda),
+        # mas nenhum ato aponta para o fundo que nao existe no disco.
+        for ato in plano["atos"]:
+            if ato.get("fundo_id") in sem_fundo:
+                ato["fundo_id"] = None
 
     (pasta / "plano_visual.json").write_text(
         json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8",
@@ -521,6 +569,7 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
     if not isinstance(recortes, list) or not minimo <= len(recortes) <= 9:
         raise RuntimeError(f"plano visual invalido: recortes fora de {minimo}..9")
     ids: set[str] = set()
+    ameacas = 0
     for item in recortes:
         if not isinstance(item, dict):
             raise RuntimeError("plano visual invalido: recorte nao e objeto")
@@ -529,9 +578,19 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
             raise RuntimeError(f"plano visual invalido: id de recorte repetido/invalido ({rid!r})")
         if not isinstance(item.get("prompt_sujeito"), str) or not item["prompt_sujeito"].strip():
             raise RuntimeError(f"plano visual invalido: recorte {rid} sem prompt_sujeito")
+        if not isinstance(item.get("prompt_suave"), str) or not item["prompt_suave"].strip():
+            raise RuntimeError(f"plano visual invalido: recorte {rid} sem prompt_suave")
+        ameaca = item.get("ameaca", False)
+        if not isinstance(ameaca, bool):
+            raise RuntimeError(f"plano visual invalido: ameaca do recorte {rid} nao e booleano")
+        ameacas += int(ameaca)
         if item.get("aspect") not in ("1:1", "3:4"):
             raise RuntimeError(f"plano visual invalido: aspecto do recorte {rid} fora de 1:1/3:4")
         ids.add(rid)
+    if ameacas != 1:
+        raise RuntimeError(
+            f"plano visual invalido: recortes precisam de exatamente 1 ameaca (tem {ameacas})"
+        )
 
     fundos = plano.get("fundos")
     if not isinstance(fundos, list) or len(fundos) != 2:
@@ -610,20 +669,32 @@ def gerar_plano_visual(
     captions: list[dict[str, Any]],
     total_frames: int,
     key: str,
+    *,
+    pasta: str | Path,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Uma chamada M4 devolve recortes, fundos e a direcao ato por ato em JSON estrito."""
     system_prompt = (
         "You are the art director of a 9:16 (1080x1920, 30fps) cutout-animation horror short.\n"
         "Return ONLY one JSON object (no prose, no markdown) with exactly this shape:\n"
-        '{"recortes":[{"id":"snake_case","prompt_sujeito":"...","aspect":"1:1"|"3:4"}],'
+        '{"recortes":[{"id":"snake_case","prompt_sujeito":"...","prompt_suave":"...",'
+        '"ameaca":false,"aspect":"1:1"|"3:4"}],'
         '"fundos":[{"id":"snake_case","prompt_ambiente":"..."}],'
         '"atos":[{"inicio_frame":0,"fim_frame":123,"paleta":"noir"|"paper"|"crimson",'
         '"fundo_id":"snake_case"|null,"recortes":["id"],"titulo":"...",'
         '"documento":"..."|null,"carimbo":"..."|null,'
         '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}\n\n'
         "RULES:\n"
-        "- 5 to 9 cutouts; each is ONE isolated story subject (character from the waist up, "
-        "creature or key object). The threat/entity MUST be one of them. No scenery in a cutout prompt.\n"
+        "- 5 to 9 cutouts; each is ONE story subject (character from the waist up, "
+        "creature or key object). No scenery in a cutout prompt.\n"
+        "- `prompt_sujeito` describes ONLY the subject: who or what it is, pose, clothing, "
+        "expression, one defining marking. NO art style, medium, background, frame, border, "
+        "and never words like transparent or isolated: the renderer adds the illustration "
+        "style and the solid pure white background afterwards.\n"
+        "- Tell horror by suggestion: no explicit gore (viscera, dripping blood, mutilation), "
+        "no nudity, no child in danger; describe any young character as \"young adult\".\n"
+        "- Every cutout also needs `prompt_suave`: the same subject described in a more "
+        "restrained way, used if the first prompt is rejected by the image filter.\n"
+        "- Exactly ONE cutout has `ameaca`: true and it is the threat/entity of the story.\n"
         "- Exactly 2 backgrounds: the story environment, no people, 9:16.\n"
         "- 4 to 7 acts covering frames 0..TOTAL exactly, no gaps and no overlap.\n"
         "- The threat appears in act 1 and again at the climax. Every act has at least one cutout.\n"
@@ -644,10 +715,18 @@ def gerar_plano_visual(
     bruto, uso = _chamar_m4_api(
         [{"role": "system", "content": system_prompt},
          {"role": "user", "content": user_prompt}],
-        key, temperature=0.3, max_tokens=5000,
+        key, temperature=0.3,
     )
-    plano = _extrair_plano(bruto)
-    _validar_plano(plano, total_frames)
+    try:
+        plano = _extrair_plano(bruto)
+        _validar_plano(plano, total_frames)
+    except RuntimeError as erro:
+        (Path(pasta) / "remotion_m4_raw-plano_visual-1.txt").write_text(
+            bruto, encoding="utf-8",
+        )
+        raise RuntimeError(
+            f"{erro} (finish_reason={uso.get('finish_reason')})"
+        ) from None
     return plano, uso
 
 
@@ -667,7 +746,7 @@ def _carregar_ou_gerar_plano(
             raise RuntimeError(f"plano_visual.json ilegivel: {erro}") from None
         _validar_plano(plano, total_frames, minimo=4)
         return plano, None
-    plano, uso = gerar_plano_visual(roteiro, captions, total_frames, key)
+    plano, uso = gerar_plano_visual(roteiro, captions, total_frames, key, pasta=pasta)
     caminho.write_text(json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8")
     return plano, uso
 

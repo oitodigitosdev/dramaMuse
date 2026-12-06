@@ -59,6 +59,13 @@ DONOS: dict[str, tuple[str, ...]] = {
     "recuperacao.json": ("recuperacao.salvar",),
     "recusa.json": ("modelado.recusar_referencia",),
     "remotion_episode.tsx": ("remotion_m4.montar_remotion_m4",),
+    # Resposta crua do M4 em cada etapa: plano visual, geracao, correcao e
+    # revisao visual, para diagnosticar falha sem repetir a chamada paga.
+    "remotion_m4_raw-*.txt": (
+        "remotion_m4.gerar_plano_visual",
+        "remotion_m4.montar_remotion_m4",
+        "remotion_m4._revisar_visual",
+    ),
     "roteiro.json": ("pipeline.gravar_roteiro",),
     "run.json": ("custo.Orcamento.gravar",),
     # O render grava, ja com a capa do frame 0 na passada final, e a cartela
