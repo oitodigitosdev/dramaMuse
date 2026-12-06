@@ -206,11 +206,9 @@ jobs:
           elif [ "$BASE_REF" = main ]; then
             motivo="PR para main roda sempre"
           else
-            alterados="${RUNNER_TEMP}/alterados-slow.txt"
             razao="${RUNNER_TEMP}/motivo-slow.txt"
-            if git fetch --no-tags --depth=200 origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" \
-              && git diff --name-only "origin/${BASE_REF}...HEAD" > "$alterados" \
-              && decide=$(python3 scripts/precisa_slow.py < "$alterados" 2> "$razao"); then
+            if decide=$(python3 scripts/precisa_slow.py --pr 2> "$razao") \
+              && { [ "$decide" = sim ] || [ "$decide" = nao ]; }; then
               motivo=$(cat "$razao")
             else
               decide=sim
