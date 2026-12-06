@@ -34,6 +34,8 @@ def ambiente(monkeypatch, tmp_path):
     monkeypatch.delenv(pendentes.VARIAVEL_MAX_VERIFICAR, raising=False)
     monkeypatch.delenv(pendentes.VARIAVEL_DRY, raising=False)
     monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
+    # Caminho historico: publicar direto; a espera remotion tem testes proprios.
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "0")
 
 
 @pytest.fixture
@@ -139,6 +141,70 @@ def test_journal_ilegivel_pula_o_candidato(tmp_path):
     pasta = Path(episodio_avulso(tmp_path / "out", NOME))
     (pasta / "publicacao.json").write_text("{nao e json", encoding="utf-8")
     assert pendentes.candidatos(tmp_path / "out", hoje=DIA) == []
+
+
+def test_espera_e_recusa_nao_sao_candidatos_e_liberam_o_proximo(
+        tmp_path, buffer, verificadores):
+    out = tmp_path / "out"
+    em_espera = Path(episodio_avulso(out, NOME))
+    recusado = Path(episodio_avulso(out, "avulso-2026-12-02-manha"))
+    livre = Path(episodio_avulso(out, "avulso-2026-12-01-noite"))
+    (em_espera / "espera_marcos.json").write_text("{}", encoding="utf-8")
+    (recusado / "recusado_marcos.json").write_text("{}", encoding="utf-8")
+
+    nomes = [pasta.name for pasta in pendentes.candidatos(out, hoje=DIA)]
+    resultados = _processar(out)
+
+    assert nomes == ["avulso-2026-12-01-noite"]
+    assert resultados == [pendentes.Resultado("avulso-2026-12-01-noite",
+                                              "agendado", HOJE)]
+    assert [post["dueAt"] for post in buffer.posts] == [HOJE] * 3
+    assert not (em_espera / "publicacao.json").exists()
+    assert not (recusado / "publicacao.json").exists()
+    assert (livre / "publicacao.json").exists()
+
+
+def test_pendentes_para_depois_de_segurar_um_episodio_por_turno(
+        tmp_path, buffer, monkeypatch, verificadores):
+    from dramamuse import aviso
+    from test_publicar import _refresh_receipt
+
+    log = tmp_path / "aviso.log"
+    script = tmp_path / "avisar.sh"
+    script.write_text(f'#!/bin/sh\nprintf "%s\\t%s\\n" "$1" "$(cat)" >> "{log}"\n',
+                      encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv(aviso.VARIAVEL_SCRIPT, str(script))
+    out = tmp_path / "out"
+    nomes = ["avulso-2026-12-03-manha", "avulso-2026-12-02-noite",
+             "avulso-2026-12-02-manha"]
+    pastas = []
+    for nome in nomes:
+        pasta = Path(episodio_avulso(out, nome))
+        manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+        manifesto.pop("renderer", None)
+        (pasta / "manifesto.json").write_text(json.dumps(manifesto), encoding="utf-8")
+        _refresh_receipt(pasta)
+        pastas.append(pasta)
+
+    res1 = _processar(out)
+
+    assert [(r.id, r.estado, r.detalhe) for r in res1] == [
+        (nomes[0], "pulado", "fallback_ffmpeg")]
+    assert (pastas[0] / "espera_marcos.json").exists()
+    assert not (pastas[1] / "espera_marcos.json").exists()
+    assert not (pastas[2] / "espera_marcos.json").exists()
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+    assert buffer.posts == []
+
+    res2 = _processar(out)
+
+    assert [(r.id, r.estado, r.detalhe) for r in res2] == [
+        (nomes[1], "pulado", "fallback_ffmpeg")]
+    assert (pastas[1] / "espera_marcos.json").exists()
+    assert not (pastas[2] / "espera_marcos.json").exists()
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+    assert buffer.posts == []
 
 
 # --- agendamento --------------------------------------------------------------
