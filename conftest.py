@@ -4,8 +4,12 @@ Limita workers quando a expressao de marcadores seleciona os testes `slow`
 (render pesado): evitar um worker/ffmpeg por nucleo e esgotar a RAM.
 """
 import os
+import re
+
+from _pytest.mark.expression import Expression
 
 _LIMITE_PADRAO = 4
+_PALAVRA_SLOW = re.compile(r"\bslow\b")
 
 
 def _cpus_disponiveis():
@@ -28,10 +32,19 @@ def _limite_slow():
     return valor if valor >= 1 else _LIMITE_PADRAO
 
 
+def _seleciona_slow(expr):
+    """True so quando a expressao menciona `slow` e aceita um teste `slow`."""
+    if not expr or not _PALAVRA_SLOW.search(expr):
+        return False
+    try:
+        return bool(Expression.compile(expr).evaluate(lambda nome: nome == "slow"))
+    except Exception:
+        return False
+
+
 def pytest_xdist_auto_num_workers(config):
     """Devolve o numero de workers para `-n auto` ou None (padrao do xdist)."""
     expr = (getattr(config.option, "markexpr", "") or "").strip()
-    # so limita quando o slow foi selecionado explicitamente
-    if "slow" not in expr or expr == "not slow":
+    if not _seleciona_slow(expr):
         return None
     return min(_limite_slow(), _cpus_disponiveis())
