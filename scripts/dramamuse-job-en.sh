@@ -34,7 +34,13 @@ SEL=$("$PY" -m dramamuse.turno "$EP")
 echo "$SEL"
 ACAO=$(printf '%s' "$SEL" | cut -d' ' -f1)
 agendar() {
+    # 3 = espera pelo Marcos (auto_agendar.CODIGO_ESPERA): nao e erro do turno.
     "$PY" -m dramamuse.auto_agendar "out/$1"
+    rc=$?
+    if [ "$rc" -eq 3 ]; then
+        rc=0
+    fi
+    return "$rc"
 }
 pendentes() {
     # Depois do episodio do turno, no maximo um avulso aprovado pendente.

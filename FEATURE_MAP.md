@@ -41,8 +41,8 @@ Detalhe ativo: [fluxo-editorial.md](docs/fluxo-editorial.md).
 | Render | `remotion_m4.py`, `remotion_executor.py`, `render.py`, `capa.py` | `short.mp4` 1080x1920 30fps, `capa.jpg` 1080x1920, `manifesto.json` | Remotion → ffmpeg após erro de execução ou reprovação do render | `--verificar`: resolucao, fps, codecs, audio_hz (48000), faststart, loudness |
 | Verificação | `verificar.py`, `contrato.py`, `temas.py` | `verificacao.json`, `prova.jpg` | nenhum | `dramamuse --verificar out/<slug>` (código 1 = reprovado); episódio EN exige recibo Jev vigente, aprovado no corte (inclusive modelado). Título/capa só no frame 0 (`titulo_fora_do_frame0`, `gancho_tela`); no modelado a imagem 1 (fundo da capa) é cobrada por `ameaca_na_primeira_imagem` (`politica_imagens` 2). Sem OCR; texto nos pixels não é medido. Recibo igual reutiliza a verificação |
 | Publicação (Cloudinary/S3 + Buffer) | `publicar.py`, `host_cloudinary.py`, `host_s3.py` | posts no YouTube/Instagram/TikTok, `publicacao.json` | nenhum: ID ausente, não listado, de outro serviço ou desconectado aborta; plataforma que falha dá código 1 | log `Buffer[<servico>] canal <nome> (<id>) post <id>` |
-| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo horário livre (padrão 08:30/21:00 BRT) | nenhum: horário ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar` | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>` (ou recusa congelado/E20) |
-| Pendentes aprovados | `pendentes.py` | no máximo 1 agendamento por turno, do mais recente para o mais antigo | nenhum: janela `DRAMAMUSE_PENDENTES_DIAS` (padrão 7), teto de reverificações `DRAMAMUSE_PENDENTES_MAX_VERIFICAR` (padrão 3, sem contar cache), `--exceto` o episódio do turno, sem `short.mp4`, com journal em qualquer estado, congelado ou pasta com `.`; reprovado ou falha na verificação não bloqueia o próximo, erro de Buffer para o turno | `python -m dramamuse.pendentes out --exceto <EP>` imprime `PENDENTE: <id> agendado <ISO>`/`reprovado`/`pulado`/`falha`; nunca muda o rc do turno |
+| Agenda automática do job | `auto_agendar.py`, `aviso.py` | `publicacao.json` com `dueAt` no próximo horário livre (padrão 08:30/21:00 BRT); `espera_marcos.json` no episódio segurado | nenhum: horário ocupado, E11–E16, E20, histórico, journal ilegível ou `--verificar` reprovado não agenda (aviso + FALHA); o `--verificar` roda de novo dentro do `agendar`; fallback ffmpeg sempre espera e remotion_m4 espera `DRAMAMUSE_LIBERACOES_MIN` liberações seguidas (padrão 3; 0 desliga) | `python -m dramamuse.auto_agendar --dry-run --episodio <id>` imprime `AGENDARIA <id> <ISO>`; `dramamuse --liberar/--recusar --episodio out/<slug>` atualiza `<out>/liberacoes.json` |
+| Pendentes aprovados | `pendentes.py` | no máximo 1 agendamento por turno, do mais recente para o mais antigo | nenhum: janela `DRAMAMUSE_PENDENTES_DIAS` (padrão 7), teto de reverificações `DRAMAMUSE_PENDENTES_MAX_VERIFICAR` (padrão 3, sem contar cache), `--exceto` o episódio do turno, sem `short.mp4`, com journal em qualquer estado, congelado, pasta com `.`, `espera_marcos.json` ou `recusado_marcos.json`; reprovado ou falha na verificação não bloqueia o próximo, erro de Buffer para o turno | `python -m dramamuse.pendentes out --exceto <EP>` imprime `PENDENTE: <id> agendado <ISO>`/`reprovado`/`pulado`/`falha`; nunca muda o rc do turno |
 
 Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 (só pipeline interno PT; o EN recusa), `--musica <mp3>`, `--voz`, `--limite N`
@@ -178,6 +178,13 @@ Depois do `--verificar` ok, o job chama `dramamuse.auto_agendar <pasta>`:
 - o `--verificar` roda **de novo dentro do `agendar`** (mesmo código da CLI):
   reprovou, avisa e não publica; a trava dos juízes é obrigatória e não pode
   ser desligada por variável de ambiente;
+- aprovado, mas em espera pelo Marcos, nada sobe ao Cloudinary/Buffer: o
+  `manifesto.json` com `renderer` diferente de `remotion_m4` (fallback ffmpeg)
+  sempre espera; o `remotion_m4` espera até `DRAMAMUSE_LIBERACOES_MIN` liberações
+  seguidas (padrão 3; 0 desliga só esta regra). A pasta ganha
+  `espera_marcos.json`, o aviso sai uma vez e o `main` devolve o código 3, que o
+  wrapper trata como sucesso do turno; `dramamuse --liberar|--recusar --episodio`
+  registra a decisão em `<out>/liberacoes.json`;
 - não agenda sem `verificacao.json` aprovado, nem E11–E16 nem E20 (todos no ar),
   nem episódio com `publicacao.json`/`publicacao-tentativa.json` (histórico);
   journal ilegível bloqueia (sem saber os horários, não dá para prometer um por horário);
@@ -195,8 +202,9 @@ reprovado — o job chama `python -m dramamuse.pendentes out --exceto <EP>`:
 
 - candidatos são `out/avulso-AAAA-MM-DD-(manha|noite)` dos últimos 7 dias
   (`DRAMAMUSE_PENDENTES_DIAS`), com `short.mp4` e sem `publicacao.json`/
-  `publicacao-tentativa.json` em nenhum estado; congelados, `--exceto` e pasta
-  iniciada por `.` ficam de fora (journal ilegível também pula);
+  `publicacao-tentativa.json` em nenhum estado; congelados, `--exceto`, pasta
+  iniciada por `.`, `espera_marcos.json` e `recusado_marcos.json` ficam de fora
+  (journal ilegível também pula);
 - recibo aprovado e vigente para o `short.mp4` atual (`artifacts.verified`) agenda
   direto; senão roda a verificação local da CLI (`--verificar`, sem TTS, imagem,
   LLM ou Jev e sem mexer no `roteiro.json`), até `DRAMAMUSE_PENDENTES_MAX_VERIFICAR`

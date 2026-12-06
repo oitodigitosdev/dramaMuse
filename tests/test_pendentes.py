@@ -34,6 +34,8 @@ def ambiente(monkeypatch, tmp_path):
     monkeypatch.delenv(pendentes.VARIAVEL_MAX_VERIFICAR, raising=False)
     monkeypatch.delenv(pendentes.VARIAVEL_DRY, raising=False)
     monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
+    # Caminho historico: publicar direto; a espera remotion tem testes proprios.
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "0")
 
 
 @pytest.fixture
@@ -139,6 +141,27 @@ def test_journal_ilegivel_pula_o_candidato(tmp_path):
     pasta = Path(episodio_avulso(tmp_path / "out", NOME))
     (pasta / "publicacao.json").write_text("{nao e json", encoding="utf-8")
     assert pendentes.candidatos(tmp_path / "out", hoje=DIA) == []
+
+
+def test_espera_e_recusa_nao_sao_candidatos_e_liberam_o_proximo(
+        tmp_path, buffer, verificadores):
+    out = tmp_path / "out"
+    em_espera = Path(episodio_avulso(out, NOME))
+    recusado = Path(episodio_avulso(out, "avulso-2026-12-02-manha"))
+    livre = Path(episodio_avulso(out, "avulso-2026-12-01-noite"))
+    (em_espera / "espera_marcos.json").write_text("{}", encoding="utf-8")
+    (recusado / "recusado_marcos.json").write_text("{}", encoding="utf-8")
+
+    nomes = [pasta.name for pasta in pendentes.candidatos(out, hoje=DIA)]
+    resultados = _processar(out)
+
+    assert nomes == ["avulso-2026-12-01-noite"]
+    assert resultados == [pendentes.Resultado("avulso-2026-12-01-noite",
+                                              "agendado", HOJE)]
+    assert [post["dueAt"] for post in buffer.posts] == [HOJE] * 3
+    assert not (em_espera / "publicacao.json").exists()
+    assert not (recusado / "publicacao.json").exists()
+    assert (livre / "publicacao.json").exists()
 
 
 # --- agendamento --------------------------------------------------------------

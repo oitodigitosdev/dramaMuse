@@ -27,7 +27,7 @@ A implantação vigente não é inferida do estado deste checkout.
 | `src/dramamuse/contrato.py` | `CONTRATO`: a tabela única de limites (duração, cenas, palavras, título). Roteiro e `--verificar` usam a mesma |
 | `src/dramamuse/verificar.py` | portão de qualidade: mede o episódio pronto, grava `verificacao.json` + `prova.jpg` |
 | `src/dramamuse/publicar.py` | Cloudinary + Buffer; recusa sem `verificacao.json` ok com sha256 igual ao `short.mp4` |
-| `src/dramamuse/auto_agendar.py`, `pendentes.py` | próximo horário livre (um episódio por horário); até 1 avulso aprovado pendente por turno (7 dias, sem journal), com verificação local antes de agendar |
+| `src/dramamuse/auto_agendar.py`, `pendentes.py` | próximo horário livre (um episódio por horário); até 1 avulso aprovado pendente por turno (7 dias, sem journal), com verificação local antes de agendar; `espera_marcos.json` segura fallback ffmpeg e remotion até `DRAMAMUSE_LIBERACOES_MIN` liberações (`--liberar`/`--recusar` na CLI) |
 | `src/dramamuse/pipeline.py`, `llm.py`, `abertura.py`, `tts.py`, `minimax.py`, `render.py`, `subs.py`, `musica.py`, `temas.py` | etapas do pipeline do avulso (inventado e modelado) |
 | `src/dramamuse/gasto_gemini.py` | uso de tokens de cada resposta válida do Gemini em `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl`; falha ao registrar vira aviso e nunca derruba a geração |
 | `scripts/dramamuse-job-en.sh <turno>` | o job vivo: gera, verifica e agenda o avulso do turno e até 1 aprovado pendente (`manha`/`noite`); `dramamuse-job-2030-en.sh` é o alias do turno `noite` |
@@ -61,6 +61,10 @@ uv venv .venv && uv pip install --python .venv/bin/python -e ".[test]"
 
 # publicar um episódio já verificado (comando separado; exige autorização)
 .venv/bin/dramamuse --publicar --episodio out/<slug>
+
+# liberar ou recusar um episódio que o job segurou em espera_marcos.json
+.venv/bin/dramamuse --liberar --episodio out/<slug>
+.venv/bin/dramamuse --recusar --episodio out/<slug> --motivo "TEXTO"
 ```
 
 A fila avulsa (`temas.txt`, `--abastecer-temas`) foi removida da porta de entrada:

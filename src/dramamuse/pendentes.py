@@ -15,7 +15,8 @@ Candidato (`out/avulso-AAAA-MM-DD-(manha|noite)`):
   tem historico e o Buffer nao pode ser tocado de novo; journal ilegivel tambem
   pula (na duvida, pula);
 - fora de `--exceto` (o episodio do proprio turno), de pasta iniciada por `.` e
-  dos congelados (E11-E16).
+  dos congelados (E11-E16); episodio com `espera_marcos.json` (segurado para o
+  Marcos liberar) ou `recusado_marcos.json` tambem nao e candidato e nao reavisa.
 
 Se o `verificacao.json` vigente ja esta aprovado para o `short.mp4` atual
 (`artifacts.verified`, o mesmo vinculo que `auto_agendar` exige), agenda direto.
@@ -134,6 +135,10 @@ def candidatos(out: str | os.PathLike[str], *, exceto: str | None = None,
         if congelados.eh_congelado(nome):
             continue
         if not (pasta / "short.mp4").is_file():
+            continue
+        # Esperando o Marcos ou recusado por ele: nao e candidato de novo.
+        if ((pasta / auto_agendar.ARQUIVO_ESPERA).exists()
+                or (pasta / auto_agendar.ARQUIVO_RECUSA).exists()):
             continue
         if not _sem_publicacao(pasta):
             continue

@@ -101,7 +101,49 @@ def _publicar_ja_verificado(args) -> None:
             print(f"{resultado['servico']}: {estado}{horario}")
     except RuntimeError as e:
         print(f"FALHA publicar: {e}")
+        raise SystemExit(1) from None
+
+
+def _liberar_episodio(args) -> None:
+    """Agenda um episodio que estava em espera, ignorando so a espera."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso liberar sem --episodio. O comando age num episodio verificado."
+        )
+    from . import auto_agendar
+
+    try:
+        rel = auto_agendar.liberar(pasta, out=args.out)
+    except (auto_agendar.RecusaAgenda, RuntimeError, OSError, ValueError) as e:
+        print(f"FALHA liberar: {e}")
+        raise SystemExit(1) from None
+    if not rel.get("ok"):
+        print(f"NAO_AGENDADO {rel.get('id')} {rel.get('motivo')}: nada agendado")
         raise SystemExit(1)
+    print(f"AGENDADO {rel['id']} {rel['agendar']}")
+    for resultado in rel.get("resultados") or []:
+        estado = resultado.get("estado_editorial") or "aceito"
+        quando = resultado.get("dueAt") or ""
+        print(f"{resultado.get('servico')}: {estado} {quando}".strip())
+
+
+def _recusar_episodio(args) -> None:
+    """Recusa de vez um episodio em espera: sem publicar e zerando o contador."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso recusar sem --episodio. O comando age num episodio verificado."
+        )
+    from . import auto_agendar
+
+    try:
+        rel = auto_agendar.recusar(pasta, motivo=args.motivo or "", out=args.out)
+    except (auto_agendar.RecusaAgenda, RuntimeError, OSError, ValueError) as e:
+        print(f"FALHA recusar: {e}")
+        raise SystemExit(1) from None
+    motivo = f" ({rel['motivo']})" if rel.get("motivo") else ""
+    print(f"RECUSADO {rel['id']}{motivo}")
 
 
 def _limpar_recusada(out_dir: str, tema: str, referencia_id: str) -> None:
@@ -302,11 +344,17 @@ def main() -> None:
                     help="tira do Buffer os posts agendados de --episodio e grava o motivo "
                          "no journal; nao apaga depois do horario agendado")
     ap.add_argument("--motivo", default=None,
-                    help="com --retirar, motivo da retirada (obrigatorio)")
+                    help="com --retirar ou --recusar, motivo gravado no journal/marcador")
     ap.add_argument("--publicar", action="store_true",
                     help="publica a pasta --episodio ja gerada e verificada; nao gera")
+    ap.add_argument("--liberar", action="store_true",
+                    help="com --episodio, agenda um episodio em espera pelo Marcos "
+                         "(ignora so espera_marcos.json; a verificacao continua)")
+    ap.add_argument("--recusar", action="store_true",
+                    help="com --episodio, recusa de vez o episodio em espera "
+                         "(recusado_marcos.json, sem publicar, zera o contador)")
     ap.add_argument("--episodio", default=None,
-                    help="com --publicar, pasta do episodio pronto (precisa de short.mp4)")
+                    help="com --publicar/--liberar/--recusar/--retirar, pasta do episodio")
     ap.add_argument("--canais", default=None,
                     help="com --publicar, subconjunto dos servicos do perfil (virgula); padrao: todos")
     ap.add_argument("--agendar", default=None,
@@ -381,6 +429,14 @@ def main() -> None:
         raise SystemExit(0 if rel["ok"] else 1)
     if args.retirar:
         _retirar_agendado(args)
+        return
+    if args.liberar:
+        _liberar_episodio(args)
+        print("Concluido.")
+        return
+    if args.recusar:
+        _recusar_episodio(args)
+        print("Concluido.")
         return
     if args.publicar:
         _publicar_ja_verificado(args)
