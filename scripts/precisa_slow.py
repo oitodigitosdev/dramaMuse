@@ -11,7 +11,7 @@ a mao:
   no caminho deles e eventuais modulos auxiliares de `tests/` que importem;
 - os modulos de `src/dramamuse/` que eles importam de forma transitiva dentro do
   pacote (analise com `ast`, imports absolutos, relativos e `importlib`);
-- sempre `pyproject.toml`, `uv.lock`, `musica/`, `.github/workflows/offline.yml`,
+- sempre `conftest.py`, `pyproject.toml`, `uv.lock`, `musica/`, `.github/workflows/offline.yml`,
   `scripts/ci_seletor.py`, `scripts/shard_slow.py` e `tests/duracoes_slow.json`
   (o seletor e a divisão mudam quais renders lentos rodam), e
   `src/dramamuse/remotion_kit/` quando o kit e usado.
@@ -33,6 +33,7 @@ TESTS = RAIZ / "tests"
 PACOTE = "dramamuse"
 
 SEMPRE = (
+    "conftest.py",
     "pyproject.toml",
     "uv.lock",
     ".github/workflows/offline.yml",
@@ -182,6 +183,10 @@ def calcular(raiz: Path | None = None) -> tuple[set[str], bool]:
         nome_por_caminho[caminho] = f"tests.{nome}"
 
     raizes = [caminho for caminho in arquivos_py(tests) if arquivo_lento(caminho)]
+    conftest_repo = base / "conftest.py"
+    if conftest_repo.is_file():
+        nome_por_caminho[conftest_repo] = "conftest"
+        raizes.append(conftest_repo)
     conftest_raiz = tests / "conftest.py"
     if conftest_raiz.is_file():
         raizes.append(conftest_raiz)
