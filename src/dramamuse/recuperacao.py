@@ -577,12 +577,14 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
-             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json"]
+             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json",
+             "plano_visual.json"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(staging, nome))
-    for padrao in ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png"):
+    for padrao in ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
+                   "recorte-*.png", "fundo-*.png"):
         for src in glob.glob(os.path.join(origem, padrao)):
             shutil.copy2(src, os.path.join(staging, os.path.basename(src)))
     for src in glob.glob(os.path.join(origem, CANDIDATAS, "*.wav")):

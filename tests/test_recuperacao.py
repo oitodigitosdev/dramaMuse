@@ -2506,3 +2506,67 @@ def test_insumos_roteiro_usa_modelo_e_voz_ativos_sem_mudar_hash_padrao(monkeypat
     assert normalizado["tts"][-1]["modelo"] == tts.tts_gemini.MODELO_PADRAO
     assert normalizado["tts"][-1]["voz"] == tts.tts_gemini.VOZ_PADRAO
     assert recuperacao.impressao(normalizado["tts"]) == hash_padrao
+
+
+# --- plano visual e recortes do Remotion sobrevivem à recuperação ----------
+
+ARTEFATOS_REMOTION = (
+    "plano_visual.json",
+    "recorte-sujeito_0.png",
+    "recorte-sujeito_1.png",
+    "fundo-rua.png",
+)
+
+
+def _plano_visual_e_recortes(pasta) -> dict[str, bytes]:
+    """Grava plano visual, recortes e fundos do Remotion e devolve os bytes."""
+    conteudo = {
+        "plano_visual.json": json.dumps(
+            {"recortes": [{"id": "sujeito_0"}], "fundos": [{"id": "rua"}]}
+        ).encode("utf-8"),
+        "recorte-sujeito_0.png": b"png-recorte-0",
+        "recorte-sujeito_1.png": b"png-recorte-1",
+        "fundo-rua.png": b"png-fundo-rua",
+    }
+    for nome, dados in conteudo.items():
+        (pasta / nome).write_bytes(dados)
+    return conteudo
+
+
+def test_retomar_preserva_plano_visual_recortes_e_fundos_remotion(tmp_path):
+    origem = tmp_path / "origem"
+    origem.mkdir()
+    recuperacao.salvar(str(origem), recuperacao.novo())
+    esperado = _plano_visual_e_recortes(origem)
+
+    staging = tmp_path / ".ep.staging-render"
+    assert recuperacao.retomar(str(origem), str(staging)) is not None
+    for nome in ARTEFATOS_REMOTION:
+        assert (staging / nome).read_bytes() == esperado[nome]
+
+    # `preservar` usa o mesmo `retomar` para levar o incompleto ao canônico.
+    staging2 = tmp_path / ".ep.staging-preservar"
+    staging2.mkdir()
+    recuperacao.salvar(str(staging2), recuperacao.novo())
+    esperado2 = _plano_visual_e_recortes(staging2)
+    destino = tmp_path / "ep"
+    recuperacao.preservar(str(staging2), str(destino), None)
+    for nome in ARTEFATOS_REMOTION:
+        assert (destino / nome).read_bytes() == esperado2[nome]
+    assert recuperacao.carregar(str(destino))["concluidas"] == []
+
+
+def test_adotar_orfao_preserva_plano_visual_recortes_e_fundos_remotion(tmp_path):
+    orfao = tmp_path / ".ep.staging-crash"
+    orfao.mkdir()
+    recuperacao.salvar(str(orfao), recuperacao.novo())
+    esperado = _plano_visual_e_recortes(orfao)
+    novo = tmp_path / ".ep.staging-novo"
+    novo.mkdir()
+
+    assert recuperacao.adotar_orfao(str(tmp_path), "ep", str(novo)) is not None
+
+    for nome in ARTEFATOS_REMOTION:
+        assert (novo / nome).read_bytes() == esperado[nome]
+    # o órfão adotado foi limpo, sem levar os recortes do plano visual
+    assert not orfao.exists()

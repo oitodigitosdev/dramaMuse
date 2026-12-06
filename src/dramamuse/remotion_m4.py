@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import collections
 import hashlib
+import io
 import json
 import math
 import os
@@ -1323,14 +1324,19 @@ def gerar_plano_visual(
         for i, c in enumerate(roteiro.get("cenas") or [])
     ]
     exemplo = _exemplo_piloto()
-    exemplo_plano = json.dumps(exemplo["plano"], ensure_ascii=False, indent=2)
+    exemplo_cenas = json.dumps(
+        exemplo["cenas"], ensure_ascii=False, separators=(",", ":"),
+    )
+    exemplo_plano = json.dumps(
+        exemplo["plano"], ensure_ascii=False, separators=(",", ":"),
+    )
     user_prompt = (
         f'Direct the visual plan of "{roteiro.get("titulo", "Folklore Horror")}" '
         f"({total_frames} frames @ {FPS}fps).\n\n"
         "### Example of an approved direction (approved by the channel owner — DIFFERENT "
         "story: learn the density, rhythm, cutout reuse, supporting cutouts, palette flips "
         "and SFX timing; NEVER copy its subjects, names or texts):\n"
-        f"Scenes:\n{json.dumps(exemplo['cenas'], ensure_ascii=False, indent=2)}\n\n"
+        f"Scenes:\n{exemplo_cenas}\n\n"
         f"Plan:\n```json\n{exemplo_plano}\n```\n\n"
         "NOTE: this approved example predates the threat-pose and explainer-graphic "
         "rules, so it shows only one threat cutout and no graphic. It is here for density, "
@@ -1527,6 +1533,271 @@ def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> 
     return "\n".join(linhas)
 
 
+def _avancar_literal_ou_comentario(codigo: str, i: int) -> int:
+    """Se `codigo[i:]` abre string ou comentario TS, devolve o indice logo apos o fecho."""
+    n = len(codigo)
+    ch = codigo[i]
+    if ch in ("'", '"', "`"):
+        j = i + 1
+        while j < n:
+            if codigo[j] == "\\":
+                j += 2
+                continue
+            if codigo[j] == ch:
+                return j + 1
+            j += 1
+        return n
+    if ch == "/" and i + 1 < n:
+        prox = codigo[i + 1]
+        if prox == "/":
+            fim = codigo.find("\n", i + 2)
+            return n if fim == -1 else fim + 1
+        if prox == "*":
+            fim = codigo.find("*/", i + 2)
+            return n if fim == -1 else fim + 2
+    return i
+
+
+def _resumo_api_horror_kit(codigo: str) -> str:
+    """Extrai apenas as declaracoes exportadas e JSDocs curtos de `HorrorKit.tsx`.
+
+    Mantem 100% dos tipos, interfaces, constantes, funcoes e assinaturas de props
+    dos componentes necessarios para o `Episode.tsx` compilar no `tsc`, sem enviar
+    as implementacoes JSX/SVG no prompt.
+    """
+    n = len(codigo)
+    blocos: list[str] = []
+    jsdoc_pendente: str | None = None
+    i = 0
+
+    def _emitir(declaracao: str) -> None:
+        nonlocal jsdoc_pendente
+        texto = declaracao.strip()
+        if not texto:
+            jsdoc_pendente = None
+            return
+        if jsdoc_pendente:
+            blocos.append(f"{jsdoc_pendente}\n{texto}")
+            jsdoc_pendente = None
+        else:
+            blocos.append(texto)
+
+    def _pular_bloco_balanceado(pos: int, abre: str, fecha: str) -> int:
+        prof = 0
+        j = pos
+        while j < n:
+            pulado = _avancar_literal_ou_comentario(codigo, j)
+            if pulado != j:
+                j = pulado
+                continue
+            if codigo[j] == abre:
+                prof += 1
+            elif codigo[j] == fecha:
+                prof -= 1
+                if prof == 0:
+                    return j + 1
+            j += 1
+        return n
+
+    def _fim_declaracao(pos: int) -> int:
+        prof_ch = prof_par = prof_col = 0
+        j = pos
+        while j < n:
+            pulado = _avancar_literal_ou_comentario(codigo, j)
+            if pulado != j:
+                j = pulado
+                continue
+            c = codigo[j]
+            if c == "{":
+                prof_ch += 1
+            elif c == "}":
+                prof_ch = max(0, prof_ch - 1)
+            elif c == "(":
+                prof_par += 1
+            elif c == ")":
+                prof_par = max(0, prof_par - 1)
+            elif c == "[":
+                prof_col += 1
+            elif c == "]":
+                prof_col = max(0, prof_col - 1)
+            elif c == ";" and prof_ch == 0 and prof_par == 0 and prof_col == 0:
+                return j + 1
+            j += 1
+        return n
+
+    while i < n:
+        # Processa apenas no inicio de linha (declaracoes de nivel superior).
+        if codigo[i] in (" ", "\t", "\r", "\n"):
+            i += 1
+            continue
+
+        # Comentario JSDoc /** ... */ no nivel superior
+        if codigo.startswith("/**", i):
+            fim = codigo.find("*/", i + 3)
+            if fim == -1:
+                break
+            jsdoc = codigo[i:fim + 2].strip()
+            jsdoc_pendente = jsdoc if len(jsdoc) <= 240 else None
+            i = fim + 2
+            continue
+
+        # Comentario de linha ou bloco comum: ignora (limpa jsdoc se houver codigo)
+        if codigo.startswith("//", i) or codigo.startswith("/*", i):
+            i = _avancar_literal_ou_comentario(codigo, i)
+            continue
+
+        # Apenas declaracoes `export ` no nivel superior
+        if not codigo.startswith("export ", i):
+            jsdoc_pendente = None
+            # Pula ate o fim desta linha (ou bloco balanceado) para nao pescar exports aninhados
+            fim_linha = codigo.find("\n", i)
+            i = n if fim_linha == -1 else fim_linha + 1
+            continue
+
+        if codigo.startswith("export type ", i):
+            fim = _fim_declaracao(i)
+            _emitir(codigo[i:fim])
+            i = fim
+            continue
+
+        if codigo.startswith("export interface ", i):
+            abre = codigo.find("{", i)
+            if abre == -1:
+                fim = _fim_declaracao(i)
+                _emitir(codigo[i:fim])
+                i = fim
+            else:
+                fim = _pular_bloco_balanceado(abre, "{", "}")
+                _emitir(codigo[i:fim])
+                i = fim
+            continue
+
+        if codigo.startswith("export function ", i):
+            abre_par = codigo.find("(", i)
+            if abre_par == -1:
+                fim = _fim_declaracao(i)
+                _emitir(codigo[i:fim])
+                i = fim
+                continue
+            apos_par = _pular_bloco_balanceado(abre_par, "(", ")")
+            j = apos_par
+            prof_ch = prof_par = prof_ang = prof_col = 0
+            ultimo_nao_ws = ")"
+            corpo_inicio = -1
+            while j < n:
+                pulado = _avancar_literal_ou_comentario(codigo, j)
+                if pulado != j:
+                    j = pulado
+                    continue
+                c = codigo[j]
+                if c in (" ", "\t", "\r", "\n"):
+                    j += 1
+                    continue
+                if (
+                    c == "{"
+                    and prof_ch == 0 and prof_par == 0 and prof_ang == 0 and prof_col == 0
+                    and ultimo_nao_ws not in (":", "|", "&", "=", "?", ",", "(", "[", "<")
+                ):
+                    corpo_inicio = j
+                    break
+                if c == "{":
+                    prof_ch += 1
+                elif c == "}":
+                    prof_ch = max(0, prof_ch - 1)
+                elif c == "(":
+                    prof_par += 1
+                elif c == ")":
+                    prof_par = max(0, prof_par - 1)
+                elif c == "[":
+                    prof_col += 1
+                elif c == "]":
+                    prof_col = max(0, prof_col - 1)
+                elif c == "<":
+                    prof_ang += 1
+                elif c == ">" and codigo[j - 1] != "=":
+                    prof_ang = max(0, prof_ang - 1)
+                ultimo_nao_ws = c
+                j += 1
+            if corpo_inicio != -1:
+                _emitir(codigo[i:corpo_inicio].rstrip() + ";")
+                i = _pular_bloco_balanceado(corpo_inicio, "{", "}")
+            else:
+                fim = _fim_declaracao(i)
+                _emitir(codigo[i:fim])
+                i = fim
+            continue
+
+        if codigo.startswith("export const ", i):
+            fim = _fim_declaracao(i)
+            decl = codigo[i:fim]
+            # Procura `:` e `=` no nivel 0 (fora de <>, {}, (), []).
+            prof_ch = prof_par = prof_ang = prof_col = 0
+            pos_dois_pontos = -1
+            pos_igual = -1
+            pos_seta = -1
+            j = 0
+            m = len(decl)
+            while j < m:
+                pulado = _avancar_literal_ou_comentario(decl, j)
+                if pulado != j:
+                    j = pulado
+                    continue
+                c = decl[j]
+                prox = decl[j + 1] if j + 1 < m else ""
+                if c == "{":
+                    prof_ch += 1
+                elif c == "}":
+                    prof_ch = max(0, prof_ch - 1)
+                elif c == "(":
+                    prof_par += 1
+                elif c == ")":
+                    prof_par = max(0, prof_par - 1)
+                elif c == "[":
+                    prof_col += 1
+                elif c == "]":
+                    prof_col = max(0, prof_col - 1)
+                elif c == "<":
+                    prof_ang += 1
+                elif c == ">" and (j == 0 or decl[j - 1] != "="):
+                    prof_ang = max(0, prof_ang - 1)
+                elif prof_ch == 0 and prof_par == 0 and prof_ang == 0 and prof_col == 0:
+                    if c == ":" and pos_dois_pontos == -1 and pos_igual == -1:
+                        pos_dois_pontos = j
+                    elif c == "=" and prox not in ("=", ">") and (j == 0 or decl[j - 1] not in ("=", "!", "<", ">")):
+                        if pos_igual == -1:
+                            pos_igual = j
+                    elif c == "=" and prox == ">" and pos_igual != -1 and pos_seta == -1:
+                        pos_seta = j
+                        j += 2
+                        continue
+                j += 1
+
+            if pos_dois_pontos != -1 and pos_igual != -1:
+                # Ex.: `export const Stage: React.FC<{ ... }> = (...) => { ... };`
+                _emitir(decl[:pos_igual].rstrip() + ";")
+            elif pos_seta != -1:
+                # Ex.: `export const limitar = (valor: number, ...): number => ...;`
+                _emitir(decl[:pos_seta].rstrip() + " => ...;")
+            elif pos_igual != -1 and decl[pos_igual + 1:].lstrip().startswith("{") and decl.count("\n") > 3:
+                # Objeto literal grande: mantem apenas a cabeca + chaves de topo.
+                cabeca = decl[:pos_igual].rstrip()
+                corpo_obj = decl[pos_igual + 1:].lstrip()
+                chaves = re.findall(r"^\s{2}([A-Za-z0-9_]+)\s*:", corpo_obj, flags=re.M)
+                resumo_chaves = ", ".join(chaves)
+                _emitir(f"{cabeca} = {{ {resumo_chaves} }};" if resumo_chaves else f"{cabeca} = {{ ... }};")
+            else:
+                _emitir(decl)
+            i = fim
+            continue
+
+        # Outro export generico
+        fim = _fim_declaracao(i)
+        _emitir(codigo[i:fim])
+        i = fim
+
+    return "\n\n".join(blocos)
+
+
 def _montar_prompts_m4(
     roteiro: dict[str, Any],
     captions: list[dict[str, Any]],
@@ -1609,6 +1880,7 @@ def _montar_prompts_m4(
         {"cena": i + 1, "fala": c.get("fala", "")}
         for i, c in enumerate(roteiro.get("cenas") or [])
     ]
+    kit_resumo = _resumo_api_horror_kit(kit_code) or kit_code
     user_prompt = (
         f'Create `src/Episode.tsx` for this {total_frames / FPS:.2f}s ({total_frames} frames @ {FPS}fps) '
         f'folklore horror short: "{roteiro.get("titulo", "Folklore Horror")}".\n\n'
@@ -1617,7 +1889,7 @@ def _montar_prompts_m4(
         f"### Voice Captions timing (already rendered by the root; use only to sync visual beats):\n"
         f"{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
         f"### Creative Direction:\n{_direcao_criativa(plano, captions)}\n\n"
-        f"### Available Components in `./components/HorrorKit.tsx`:\n```tsx\n{kit_code}\n```\n\n"
+        f"### Available Components in `./components/HorrorKit.tsx` (exported API):\n```tsx\n{kit_resumo}\n```\n\n"
         "Write the complete, polished `src/Episode.tsx` now."
     )
     return system_prompt, user_prompt
@@ -1814,6 +2086,21 @@ def _prompt_revisao(tsx: str) -> str:
     )
 
 
+def _codificar_still_revisao(
+    caminho: Path, *, largura_max: int = 540, qualidade: int = 82,
+) -> str:
+    """Redimensiona still para largura maxima `largura_max` e codifica em JPEG base64."""
+    with Image.open(caminho) as im:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        if w > largura_max:
+            nova_altura = max(1, int(round(h * (largura_max / w))))
+            rgb = rgb.resize((largura_max, nova_altura), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=qualidade, optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def _revisar_visual(
     work_dir: Path, episode_tsx: Path, key: str, total_frames: int, pasta: Path, n: int = 4,
 ) -> dict[str, Any]:
@@ -1824,11 +2111,11 @@ def _revisar_visual(
     anterior = episode_tsx.read_text(encoding="utf-8")
     partes: list[dict[str, Any]] = [{"type": "text", "text": _prompt_revisao(anterior)}]
     for sf in stills:
-        b64 = base64.b64encode(sf.read_bytes()).decode("ascii")
+        b64 = _codificar_still_revisao(sf)
         partes.append({"type": "text", "text": f"Frame: {sf.name}"})
         partes.append({
             "type": "image_url",
-            "image_url": {"url": f"data:image/png;base64,{b64}"},
+            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
         })
     bruto, uso = _chamar_m4_api(
         [{"role": "user", "content": partes}], key,
