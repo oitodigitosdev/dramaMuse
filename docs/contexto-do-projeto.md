@@ -1,5 +1,5 @@
 # Contexto do projeto (saiu do AGENTS.md em 06/12/2026)
-Saiu do AGENTS.md por eval cega (rodada 4, segundo-cerebro analises/2026-12-06-poda-rodada3-dramamuse.md) e continua valendo como referência.
+Saiu do AGENTS.md por eval cega (rodada 4, segundo-cerebro analises/2026-12-06-poda-rodada4-dramamuse.md) e continua valendo como referência.
 
 Instruções para qualquer agente (Hermes, Grok Bot, Cursor, Claude) que trabalhe neste repo.
 Estado, decisões e próximos passos: **fonte única no segundo-cérebro** (`projetos/dramamuse.md`
