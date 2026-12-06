@@ -497,15 +497,7 @@ def _diferencas_faixa_central(video: Path) -> list[float]:
     return diferencas
 
 
-def estagnacao_e_picos(video: Path) -> tuple[float, float]:
-    """(estagnacao_max_s, fracao_segundos_com_pico) na faixa central a 4 fps.
-
-    estagnacao_max_s: maior sequencia continua de pares consecutivos com
-    diferenca media absoluta < ESTAGNACAO_LIMIAR, em segundos (pares a 4 fps).
-    fracao_segundos_com_pico: fracao dos segundos inteiros do video com ao menos
-    um par acima de PICO_LIMIAR.
-    """
-    diferencas = _diferencas_faixa_central(video)
+def _calcular_estagnacao_e_picos(diferencas: list[float]) -> tuple[float, float]:
     if not diferencas:
         return (0.0, 0.0)
     maior = atual = 0
@@ -521,6 +513,61 @@ def estagnacao_e_picos(video: Path) -> tuple[float, float]:
         segundos[segundo] = segundos.get(segundo, False) or valor > PICO_LIMIAR
     com_pico = sum(1 for tem in segundos.values() if tem)
     return (maior / FPS_MOVIMENTO, com_pico / len(segundos))
+
+
+def estagnacao_e_picos(video: Path) -> tuple[float, float]:
+    """(estagnacao_max_s, fracao_segundos_com_pico) na faixa central a 4 fps.
+
+    estagnacao_max_s: maior sequencia continua de pares consecutivos com
+    diferenca media absoluta < ESTAGNACAO_LIMIAR, em segundos (pares a 4 fps).
+    fracao_segundos_com_pico: fracao dos segundos inteiros do video com ao menos
+    um par acima de PICO_LIMIAR.
+    """
+    return _calcular_estagnacao_e_picos(_diferencas_faixa_central(video))
+
+
+def _card_ocupacao_estagnacao_picos(
+    video: Path,
+    dimensoes_video: tuple[int, int] | None = None,
+) -> tuple[float, float, float, float, float]:
+    """Combina o decode de `card_e_ocupacao` e `estagnacao_e_picos` em uma passada."""
+    largura, altura = dimensoes(video) if dimensoes_video is None else dimensoes_video
+    if largura <= 0 or altura <= 0:
+        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
+    altura_card = max(2, round(altura * CARD_LARGURA / largura))
+    filtro = f"fps={FPS_MOVIMENTO},scale={CARD_LARGURA}:{altura_card},format=rgb24"
+    passo_card = max(1, round(FPS_MOVIMENTO / FPS_CARD))
+    y0 = int(MOV_ALTURA * FAIXA_CENTRAL[0])
+    y1 = int(MOV_ALTURA * FAIXA_CENTRAL[1])
+
+    areas: list[float] = []
+    ocupacoes: list[float] = []
+    total_card = 0
+    diferencas: list[float] = []
+    anterior: Image.Image | None = None
+
+    fase_card = passo_card // 2
+    for idx, quadro in enumerate(_quadros(video, filtro, CARD_LARGURA, altura_card)):
+        if idx % passo_card == fase_card:
+            total_card += 1
+            util = _recorte_util(quadro)
+            areas.append(_area_card(util))
+            ocupacoes.append(_ocupacao(util, _cor_borda(util)))
+        cinza = quadro.convert("L").resize((MOV_LARGURA, MOV_ALTURA), Image.Resampling.BILINEAR)
+        faixa = cinza.crop((0, y0, MOV_LARGURA, y1))
+        if anterior is not None:
+            diferencas.append(ImageStat.Stat(ImageChops.difference(faixa, anterior)).mean[0])
+        anterior = faixa
+
+    if total_card:
+        com_card = [area for area in areas if area > 0]
+        fracao_card = len(com_card) / total_card
+        area_card = median(com_card) if com_card else 0.0
+        ocupacao = median(ocupacoes)
+    else:
+        fracao_card, area_card, ocupacao = 0.0, 0.0, 0.0
+    estagnacao, fracao_pico = _calcular_estagnacao_e_picos(diferencas)
+    return (fracao_card, area_card, ocupacao, estagnacao, fracao_pico)
 
 
 def _assinatura_das_bordas(rgb: Image.Image) -> list[float]:
@@ -573,13 +620,18 @@ def fundo_repetido(video: Path) -> float:
     return melhor / len(assinaturas)
 
 
-def metricas_do_portao(video: Path) -> dict:
+def metricas_do_portao(
+    video: Path,
+    duracao_s_hint: float | None = None,
+    dimensoes_hint: tuple[int, int] | None = None,
+) -> dict:
     """Mede so o que o portao do renderer Remotion usa (custo menor que `medir`)."""
     _exigir_ferramentas()
-    duracao = duracao_s(video)
+    duracao = duracao_s(video) if duracao_s_hint is None else float(duracao_s_hint)
     _, por_min, maior_intervalo = cortes(video, duracao)
-    fracao_card, _, ocupacao = card_e_ocupacao(video)
-    estagnacao, fracao_pico = estagnacao_e_picos(video)
+    fracao_card, _, ocupacao, estagnacao, fracao_pico = _card_ocupacao_estagnacao_picos(
+        video, dimensoes_video=dimensoes_hint,
+    )
     return {
         "duracao_s": round(duracao, 3),
         "cortes_por_min": round(por_min, 3),

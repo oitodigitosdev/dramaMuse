@@ -23,6 +23,10 @@ FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade
          "remotion_episode.tsx", "plano_visual.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
             "recorte-*.png", "fundo-*.png")
+# CoW reflink (Linux FICLONE) evita duplicar blocos em Btrfs/XFS mantendo
+# isolamento real de inode contra sobrescrita in-place (`ffmpeg -y`).
+_FICLONE = 0x40049409
+_REFLINK_EXTS = frozenset({".mp4", ".png", ".jpg", ".mp3", ".wav"})
 
 # Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
 # O lint AST em tests/test_regras_repo.py bloqueia gravacoes estaticamente
@@ -198,6 +202,17 @@ def verifier_policy():
             "profile_motion": "required-when-contract-declares-shots"}
 
 
+def _copiar_isolado(src: Path, dst: Path) -> None:
+    if src.suffix.lower() in _REFLINK_EXTS and hasattr(fcntl, "ioctl"):
+        try:
+            with src.open("rb") as f_src, dst.open("wb") as f_dst:
+                fcntl.ioctl(f_dst.fileno(), _FICLONE, f_src.fileno())
+            return
+        except OSError:
+            dst.unlink(missing_ok=True)
+    shutil.copyfile(src, dst)
+
+
 def snapshot(pasta):
     pasta = Path(pasta)
     files = inventory(pasta)
@@ -211,7 +226,7 @@ def snapshot(pasta):
     bundle = Path(tempfile.mkdtemp(dir=root, prefix=bundle_id + "-"))
     for name, value in files.items():
         if value is not None:
-            shutil.copyfile(pasta / name, bundle / name)
+            _copiar_isolado(pasta / name, bundle / name)
     if inventory(bundle) != files:
         shutil.rmtree(bundle)
         raise RuntimeError("artifact changed during snapshot")

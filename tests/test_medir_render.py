@@ -223,3 +223,22 @@ def test_sem_ffmpeg_levanta_file_not_found(monkeypatch, tmp_path):
     monkeypatch.setattr(MODULO, "FFMPEG", None)
     with pytest.raises(FileNotFoundError):
         MODULO.metricas_do_portao(tmp_path / "inexistente.mp4")
+
+
+def test_metricas_do_portao_usa_hints_sem_ffprobe_e_decodifica_uma_vez(videos, medidas, monkeypatch):
+    video = videos["card"]
+    sem_hints = MODULO.metricas_do_portao(video)
+    chamadas, quadros_real = [], MODULO._quadros
+    monkeypatch.setattr(MODULO, "_ffprobe", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("ffprobe")))
+    monkeypatch.setattr(MODULO, "_quadros", lambda *a, **k: (chamadas.append(a), quadros_real(*a, **k))[1])
+    com_hints = MODULO.metricas_do_portao(video, duracao_s_hint=sem_hints["duracao_s"], dimensoes_hint=(270, 480))
+    assert len(chamadas) == 1 and com_hints == sem_hints
+    for chave in ("duracao_s", "cortes_por_min", "maior_intervalo_sem_corte_s"):
+        assert com_hints[chave] == medidas["card"][chave]
+    assert com_hints["fracao_quadros_com_card"] == pytest.approx(medidas["card"]["fracao_quadros_com_card"], abs=0.05)
+    assert com_hints["ocupacao_mediana"] == pytest.approx(medidas["card"]["ocupacao_mediana"], abs=0.05)
+    assert com_hints["estagnacao_max_s"] == pytest.approx(medidas["card"]["estagnacao_max_s"], abs=0.25)
+    assert com_hints["fracao_segundos_com_pico"] == pytest.approx(medidas["card"]["fracao_segundos_com_pico"], abs=0.05)
+    with pytest.raises(ValueError, match="dimensoes invalidas"):
+        MODULO.metricas_do_portao(video, duracao_s_hint=3.0, dimensoes_hint=(0, 480))
+
