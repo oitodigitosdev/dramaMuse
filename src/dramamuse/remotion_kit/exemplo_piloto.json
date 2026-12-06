@@ -89,7 +89,8 @@
                 "arquivo": "boom",
                 "frame": 0
               }
-            ]
+            ],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 70,
@@ -100,7 +101,8 @@
             "entrada": "drift",
             "documento": null,
             "carimbo": null,
-            "sfx": []
+            "sfx": [],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 137,
@@ -111,7 +113,8 @@
             "entrada": "drift",
             "documento": "GUARD RADIO — 'Please, just a false alarm.' / LAST TRANSMISSION",
             "carimbo": null,
-            "sfx": []
+            "sfx": [],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 209,
@@ -131,7 +134,8 @@
                 "arquivo": "boom",
                 "frame": 227
               }
-            ]
+            ],
+            "composicao": "solo_close"
           }
         ]
       },
@@ -158,7 +162,8 @@
                 "arquivo": "whoosh",
                 "frame": 272
               }
-            ]
+            ],
+            "composicao": "lado_a_lado"
           },
           {
             "inicio_frame": 332,
@@ -176,7 +181,8 @@
                 "arquivo": "whoosh",
                 "frame": 340
               }
-            ]
+            ],
+            "composicao": "objeto_frente"
           },
           {
             "inicio_frame": 403,
@@ -189,7 +195,8 @@
             "entrada": "drift",
             "documento": "BACK DOOR · ERASED — 'Two words rubbed away.' / YOUR GRANDMOTHER'S HOUSE",
             "carimbo": null,
-            "sfx": []
+            "sfx": [],
+            "composicao": "objeto_frente"
           }
         ]
       },
@@ -218,7 +225,8 @@
                 "arquivo": "whoosh",
                 "frame": 527
               }
-            ]
+            ],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 575,
@@ -229,7 +237,8 @@
             "entrada": "slide",
             "documento": "FIELD NOTE · 1990S — 'The same words. Door after door.' / ALL OVER THE CITY",
             "carimbo": null,
-            "sfx": []
+            "sfx": [],
+            "composicao": "solo_close"
           }
         ]
       },
@@ -254,7 +263,8 @@
                 "arquivo": "whoosh",
                 "frame": 650
               }
-            ]
+            ],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 717,
@@ -272,7 +282,8 @@
                 "arquivo": "whoosh",
                 "frame": 717
               }
-            ]
+            ],
+            "composicao": "lado_a_lado"
           },
           {
             "inicio_frame": 831,
@@ -290,7 +301,8 @@
                 "arquivo": "whoosh",
                 "frame": 831
               }
-            ]
+            ],
+            "composicao": "lado_a_lado"
           }
         ]
       },
@@ -319,7 +331,8 @@
                 "arquivo": "knock",
                 "frame": 975
               }
-            ]
+            ],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 1047,
@@ -335,7 +348,8 @@
                 "arquivo": "ring",
                 "frame": 1047
               }
-            ]
+            ],
+            "composicao": "solo_close"
           },
           {
             "inicio_frame": 1156,
@@ -355,7 +369,8 @@
                 "arquivo": "boom",
                 "frame": 1180
               }
-            ]
+            ],
+            "composicao": "solo_close"
           }
         ]
       }

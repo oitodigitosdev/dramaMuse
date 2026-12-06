@@ -57,51 +57,74 @@ def _plano_valido(total_frames: int = 360) -> dict:
             "id": f"sujeito_{i}",
             "prompt_sujeito": f"isolated subject {i}",
             "prompt_suave": f"gentle subject {i}",
-            "ameaca": i == 4,
+            "ameaca": i >= 2,
+            "pose": {2: "espreitando", 3: "revelacao", 4: "close_rosto"}.get(i),
             "aspect": "1:1",
         }
         for i in range(5)
     ]
+    return {
+        "ameaca_descricao": (
+            "tall gaunt night witch with wild black hair and a tattered crimson sari"
+        ),
+        "recortes": recortes,
+        "fundos": [
+            {"id": "rua", "prompt_ambiente": "quiet street at dusk"},
+            {"id": "quarto", "prompt_ambiente": "dark bedroom"},
+        ],
+        "atos": _atos_validos(total_frames),
+    }
+
+
+def _atos_validos(total_frames: int = 360) -> list[dict]:
     largura = total_frames // 4
     marcos = [i * largura for i in range(4)] + [total_frames]
     paletas = ["noir", "paper", "crimson", "noir"]
-    recortes_por_ato = [
-        ["sujeito_4", "sujeito_0"],  # a ameaca abre o ato 1
-        ["sujeito_1", "sujeito_2"],
-        ["sujeito_2", "sujeito_3"],
-        ["sujeito_4", "sujeito_1"],  # e volta no climax
+    composicoes = [
+        # ato 1
+        ("sujeito_4", "hero", [], "solo_close", "slam", None, None),
+        ("sujeito_0", "apoio", [], "entrada_lateral", "slide", None, None),
+        # ato 2
+        ("sujeito_1", "hero", ["sujeito_0"], "objeto_frente", "slide",
+         "NALE BA", None),
+        ("sujeito_2", "apoio", ["sujeito_3"], "lado_a_lado", "drift", None, None),
+        # ato 3
+        ("sujeito_3", "hero", [], "solo_close", "drift", None, "the rule"),
+        ("sujeito_4", "apoio", ["sujeito_0", "sujeito_1"], "trio", "zoom", None, None),
+        # ato 4
+        ("sujeito_1", "hero", ["sujeito_0"], "lado_a_lado", "zoom", None, None),
+        ("sujeito_4", "hero", [], "solo_close", "slam", None, None),
     ]
+    graficos = {1: {"tipo": "relogio", "rotulos": ["midnight"], "valor": "00:00"}}
     atos = []
+    indice_global = 0
     for i in range(4):
         inicio, fim = marcos[i], marcos[i + 1]
-        meio = inicio + 45
-        simulado = _batida(
-            inicio, meio, recortes_por_ato[i][0], "hero",
-            entrada=("slam", "slide", "drift", "zoom")[i],
-            carimbo="NALE BA" if i == 1 else None,
-        )
-        # segunda batida sem repetir recorte+escala da primeira
-        apoio = _batida(
-            meio, fim, recortes_por_ato[i][1], "apoio",
-            entrada=("slide", "drift", "zoom", "slam")[i],
-            documento="the rule" if i == 2 else None,
-        )
+        batidas = []
+        for j in range(2):
+            recorte, escala, apoio, composicao, entrada, carimbo, documento = (
+                composicoes[indice_global]
+            )
+            b_inicio = inicio if j == 0 else inicio + (fim - inicio) // 2
+            b_fim = fim if j == 1 else b_inicio + (fim - inicio) // 2
+            batida = _batida(
+                b_inicio, b_fim, recorte, escala, entrada=entrada,
+                documento=documento, carimbo=carimbo, apoio=apoio,
+            )
+            batida["composicao"] = composicao
+            if indice_global in graficos:
+                batida["grafico"] = graficos[indice_global]
+            batidas.append(batida)
+            indice_global += 1
         atos.append({
             "inicio_frame": inicio,
             "fim_frame": fim,
             "paleta": paletas[i],
             "fundo_id": ("rua", None, "quarto", None)[i],
             "titulo": f"TITULO {i + 1}",
-            "batidas": [simulado, apoio],
+            "batidas": batidas,
         })
-    return {
-        "recortes": recortes,
-        "fundos": [
-            {"id": "rua", "prompt_ambiente": "quiet street at dusk"},
-            {"id": "quarto", "prompt_ambiente": "dark bedroom"},
-        ],
-        "atos": atos,
-    }
+    return atos
 
 
 def _imagem_sujeito(destino: Path, tamanho: int = 96) -> None:
@@ -387,18 +410,91 @@ def test_plano_invalido_grava_raw_com_finish_reason(tmp_path, monkeypatch, bruto
     assert raw.read_text(encoding="utf-8") == bruto
 
 
-@pytest.mark.parametrize("mutacao", ["sem_suave", "zero_ameaca", "duas_ameacas"])
-def test_plano_exige_prompt_suave_e_exatamente_uma_ameaca(mutacao):
+def test_plano_invalido_corrigido_na_segunda_chamada(tmp_path, monkeypatch):
+    respostas = iter([
+        ('{"recortes": []}', {"finish_reason": "stop",
+                              "estimated_cost_usd": 0.08}),
+        (json.dumps(_plano_valido()), {"finish_reason": "stop",
+                                       "estimated_cost_usd": 0.08}),
+    ])
+    chamadas: list[list] = []
+
+    def fake_m4(mensagens, key, **kwargs):
+        chamadas.append(mensagens)
+        return next(respostas)
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+    plano, usos = remotion_m4.gerar_plano_visual(
+        {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
+    )
+    assert plano["recortes"][0]["id"] == "sujeito_0"
+    assert len(chamadas) == 2
+    assert chamadas[1][-2] == {
+        "role": "assistant", "content": '{"recortes": []}',
+    }
+    assert "recortes fora de 5..9" in chamadas[1][-1]["content"]
+    assert (tmp_path / "remotion_m4_raw-plano_visual-1.txt").read_text(
+        encoding="utf-8") == '{"recortes": []}'
+    assert (tmp_path / "remotion_m4_raw-plano_visual-2.txt").read_text(
+        encoding="utf-8") == json.dumps(_plano_valido())
+    assert [u["etapa"] for u in usos] == ["plano_visual", "plano_visual_correcao"]
+
+
+def test_plano_invalido_nas_duas_chamadas_levanta_erro_final(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: ('{"recortes": []}', {"finish_reason": "length"}),
+    )
+    with pytest.raises(RuntimeError, match="finish_reason=length"):
+        remotion_m4.gerar_plano_visual(
+            {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
+        )
+    assert (tmp_path / "remotion_m4_raw-plano_visual-1.txt").read_text(
+        encoding="utf-8") == '{"recortes": []}'
+    assert (tmp_path / "remotion_m4_raw-plano_visual-2.txt").read_text(
+        encoding="utf-8") == '{"recortes": []}'
+
+
+def test_plano_valido_de_primeira_nao_chama_correcao(tmp_path, monkeypatch):
+    chamadas: list[list] = []
+
+    def fake_m4(mensagens, key, **kwargs):
+        chamadas.append(mensagens)
+        return json.dumps(_plano_valido()), {
+            "finish_reason": "stop", "estimated_cost_usd": 0.08,
+        }
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+    _, usos = remotion_m4.gerar_plano_visual(
+        {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
+    )
+    assert len(chamadas) == 1
+    assert [u["etapa"] for u in usos] == ["plano_visual"]
+    assert not (tmp_path / "remotion_m4_raw-plano_visual-1.txt").exists()
+    assert not (tmp_path / "remotion_m4_raw-plano_visual-2.txt").exists()
+
+
+@pytest.mark.parametrize("mutacao", ["sem_suave"])
+def test_plano_exige_prompt_suave(mutacao):
     plano = _plano_valido()
     if mutacao == "sem_suave":
         plano["recortes"][0]["prompt_suave"] = ""
-    elif mutacao == "zero_ameaca":
-        for item in plano["recortes"]:
-            item["ameaca"] = False
-    else:
-        plano["recortes"][0]["ameaca"] = True
     with pytest.raises(RuntimeError):
         remotion_m4._validar_plano(plano, 360)
+
+
+@pytest.mark.parametrize("mutacao", ["zero_ameaca", "duas_ameacas"])
+def test_plano_estrutural_aceita_qualquer_numero_de_ameacas(mutacao):
+    plano = _plano_valido()
+    if mutacao == "zero_ameaca":
+        for item in plano["recortes"]:
+            item["ameaca"] = False
+            item.pop("pose", None)
+    else:
+        plano["recortes"][0]["ameaca"] = True
+        plano["recortes"][0]["pose"] = "ataque"
+    # a estrutura nao conta poses; isso e regra de historia
+    remotion_m4._validar_plano(plano, 360)
 
 
 def test_releitura_do_plano_persistido_aplica_as_regras_novas(tmp_path):
@@ -464,12 +560,14 @@ def test_ameaca_barrada_no_principal_segue_com_o_prompt_suave(tmp_path, monkeypa
     assert n_imagens == 8  # 4 recortes bons + 2 chamadas da ameaca + 2 fundos
 
 
-def test_ameaca_barrada_nas_duas_tentativas_derruba_o_render(tmp_path, monkeypatch):
+def test_descarte_da_revelacao_derruba_o_render(tmp_path, monkeypatch):
     plano = _plano_valido()
-    ameaca = plano["recortes"][-1]["id"]
+    revelacao = next(
+        item["id"] for item in plano["recortes"] if item.get("pose") == "revelacao"
+    )
 
     def fake_gerar(prompt, destino, aspect):
-        if destino.name == f"recorte-{ameaca}.png":
+        if destino.name == f"recorte-{revelacao}.png":
             raise RuntimeError("filtro do image-01")
         if destino.name.startswith("recorte-"):
             _imagem_sujeito(destino, 64)
@@ -477,7 +575,35 @@ def test_ameaca_barrada_nas_duas_tentativas_derruba_o_render(tmp_path, monkeypat
             Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
 
     monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
-    with pytest.raises(RuntimeError, match="sem recorte da ameaca"):
+    with pytest.raises(RuntimeError, match="revelacao"):
+        remotion_m4.preparar_assets_plano_visual(
+            tmp_path / "episodio", plano, tmp_path / "public", capa=None,
+        )
+
+
+def test_descarte_que_deixa_menos_de_duas_poses_derruba_o_render(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    poses = [
+        item["id"] for item in plano["recortes"] if item.get("ameaca") is True
+    ]
+    # deixa so uma pose valida (e ela nao e a revelacao)
+    quebradas = {aid for aid in poses if aid != poses[0]}
+    if next(
+        item["id"] for item in plano["recortes"] if item.get("pose") == "revelacao"
+    ) not in quebradas:
+        quebradas = {aid for aid in poses[1:]}
+
+    def fake_gerar(prompt, destino, aspect):
+        aid = destino.name.removeprefix("recorte-").removesuffix(".png")
+        if destino.name.startswith("recorte-") and aid in quebradas:
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    with pytest.raises(RuntimeError):
         remotion_m4.preparar_assets_plano_visual(
             tmp_path / "episodio", plano, tmp_path / "public", capa=None,
         )
@@ -650,9 +776,11 @@ def test_sfx_falsy_nao_lista_falha(sfx):
 
 def test_descarte_remove_substituto_do_apoio_da_mesma_batida(tmp_path, monkeypatch):
     plano = _plano_valido()
-    mau = plano["recortes"][0]["id"]  # sujeito_0 (usado em atos[0].batidas[1], escala apoio)
-    ameaca = plano["recortes"][-1]["id"]  # sujeito_4 (escolhido como substituto)
-    plano["atos"][0]["batidas"][1]["apoio"] = [ameaca, "sujeito_2"]
+    mau = plano["recortes"][0]["id"]  # sujeito_0 (apoio em varias batidas)
+    ids_ameaca = {
+        item["id"] for item in plano["recortes"] if item.get("ameaca") is True
+    }
+    plano["atos"][0]["batidas"][1]["apoio"] = ["sujeito_4", "sujeito_2"]
 
     def fake_gerar(prompt, destino, aspect):
         if destino.name == f"recorte-{mau}.png":
@@ -667,10 +795,38 @@ def test_descarte_remove_substituto_do_apoio_da_mesma_batida(tmp_path, monkeypat
     remotion_m4.preparar_assets_plano_visual(pasta, plano, tmp_path / "public", capa=None)
 
     batida = plano["atos"][0]["batidas"][1]
-    assert batida["recorte"] == ameaca
-    assert batida.get("apoio") == ["sujeito_2"]
+    assert batida["recorte"] in ids_ameaca, "pose descartada vira outra pose da ameaca"
+    assert batida["recorte"] != mau
+    assert batida["recorte"] not in (batida.get("apoio") or []), "substituto ficou no apoio"
+    assert len(batida.get("apoio") or []) == 1
     salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
     remotion_m4._validar_plano(salvo, 360, minimo=4)
+
+
+def test_pose_da_ameaca_descartada_e_trocada_por_outra_pose(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    pose_drop = "sujeito_2"  # espreitando, usada como principal no ato 2
+    plano["atos"][1]["batidas"][1]["recorte"] = pose_drop
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == f"recorte-{pose_drop}.png":
+            Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+        elif destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(pasta, plano, tmp_path / "public", capa=None)
+
+    restantes = {
+        item["id"] for item in plano["recortes"] if item.get("ameaca") is True
+    }
+    assert pose_drop not in restantes
+    batida = plano["atos"][1]["batidas"][1]
+    assert batida["recorte"] in restantes, "batida manteve a pose descartada"
+    assert batida["recorte"] != pose_drop
 
 
 def _exemplo_piloto() -> dict:
@@ -683,6 +839,543 @@ def test_exemplo_do_piloto_passa_no_validador():
     assert exemplo["total_frames"] == 1269
     assert exemplo["notas_de_conversao"], "conversoes do piloto precisam ficar documentadas"
     remotion_m4._validar_plano(exemplo["plano"], 1269)
+    batidas = [b for ato in exemplo["plano"]["atos"] for b in ato["batidas"]]
+    assert batidas and all(b.get("composicao") for b in batidas)
+
+
+def test_plano_valido_passa_nas_regras_de_historia():
+    remotion_m4._validar_plano(_plano_valido(), 360)
+    remotion_m4._validar_exigencias_de_historia(_plano_valido())
+
+
+@pytest.mark.parametrize(
+    "mutacao",
+    ["menos_de_tres", "mais_de_cinco", "pose_repetida",
+     "sem_revelacao", "sem_close_rosto", "sem_descricao"],
+)
+def test_historia_exige_poses_da_ameaca(mutacao):
+    plano = _plano_valido()
+    ameacas = [r for r in plano["recortes"] if r.get("ameaca") is True]
+    if mutacao == "menos_de_tres":
+        for item in ameacas[2:]:
+            item["ameaca"] = False
+            item.pop("pose", None)
+    elif mutacao == "mais_de_cinco":
+        for i, pose in zip((5, 6, 7), ("ataque", "de_costas", "espreitando"), strict=True):
+            plano["recortes"].append({
+                "id": f"sujeito_{i}",
+                "prompt_sujeito": f"isolated subject {i}",
+                "prompt_suave": f"gentle subject {i}",
+                "ameaca": True,
+                "pose": pose,
+                "aspect": "1:1",
+            })
+    elif mutacao == "pose_repetida":
+        ameacas[1]["pose"] = ameacas[0]["pose"]
+    elif mutacao == "sem_revelacao":
+        next(r for r in ameacas if r["pose"] == "revelacao")["pose"] = "de_costas"
+    elif mutacao == "sem_close_rosto":
+        next(r for r in ameacas if r["pose"] == "close_rosto")["pose"] = "ataque"
+    else:
+        del plano["ameaca_descricao"]
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+@pytest.mark.parametrize("mutacao", ["recorte_nao_ameaca", "escala_apoio"])
+def test_historia_exige_fecho_na_ameaca_hero(mutacao):
+    plano = _plano_valido()
+    fecho = plano["atos"][-1]["batidas"][-1]
+    if mutacao == "recorte_nao_ameaca":
+        fecho["recorte"] = "sujeito_0"
+    else:
+        fecho["escala"] = "apoio"
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+@pytest.mark.parametrize(
+    "mutacao",
+    ["repetida", "lado_a_lado_acima", "solo_close_abaixo", "apoio_incoerente"],
+)
+def test_historia_exige_composicao_variada(mutacao):
+    plano = _plano_valido()
+    batidas = [b for ato in plano["atos"] for b in ato["batidas"]]
+    if mutacao == "repetida":
+        batidas[1]["composicao"] = batidas[0]["composicao"]
+    elif mutacao == "lado_a_lado_acima":
+        for indice in (0, 2, 4):
+            batidas[indice]["composicao"] = "lado_a_lado"
+            batidas[indice]["apoio"] = ["sujeito_0"]
+        batidas[1]["composicao"] = "solo_close"
+        batidas[1]["apoio"] = []
+        batidas[3]["composicao"] = "solo_close"
+        batidas[3]["apoio"] = []
+    elif mutacao == "solo_close_abaixo":
+        for indice, batida in enumerate(batidas):
+            if indice % 2 == 0:
+                batida["composicao"] = "entrada_lateral"
+                batida["apoio"] = []
+            else:
+                batida["composicao"] = "objeto_frente"
+                principal = batida["recorte"]
+                batida["apoio"] = [
+                    aid for aid in ("sujeito_0", "sujeito_1", "sujeito_2",
+                                    "sujeito_3", "sujeito_4")
+                    if aid != principal
+                ][:1]
+    else:
+        batidas[0]["composicao"] = "solo_close"
+        batidas[0]["apoio"] = ["sujeito_0"]
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+@pytest.mark.parametrize("mutacao", ["zero", "mais_de_tres", "com_documento", "com_carimbo"])
+def test_historia_exige_um_a_tres_graficos(mutacao):
+    plano = _plano_valido()
+    batidas = [b for ato in plano["atos"] for b in ato["batidas"]]
+    if mutacao == "zero":
+        for batida in batidas:
+            batida.pop("grafico", None)
+    elif mutacao == "mais_de_tres":
+        for indice in (0, 2, 7):
+            batidas[indice]["grafico"] = {
+                "tipo": "contagem", "rotulos": ["nights"], "valor": 3,
+            }
+            batidas[indice]["documento"] = None
+            batidas[indice]["carimbo"] = None
+    elif mutacao == "com_documento":
+        batidas[1]["documento"] = "the rule"
+    else:
+        batidas[1]["carimbo"] = "NALE BA"
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+def test_prompt_da_pose_comeca_com_ameaca_descricao(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    descricao = plano["ameaca_descricao"]
+    prompts: dict[str, str] = {}
+
+    def fake_gerar(prompt, destino, aspect):
+        prompts[destino.name] = prompt
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    remotion_m4.preparar_assets_plano_visual(
+        tmp_path / "episodio", plano, tmp_path / "public", capa=None,
+    )
+
+    for item in plano["recortes"]:
+        prompt = prompts[f"recorte-{item['id']}.png"]
+        if item.get("ameaca") is True:
+            assert prompt.startswith(f"{descricao}, ")
+        else:
+            assert not prompt.startswith(descricao)
+
+
+def test_prompt_do_diretor_descreve_composicoes_e_grafico():
+    plano = _plano_valido()
+    captions = []
+    assets = [{"id": "sujeito_0", "kind": "cutout", "file": "assets/sujeito_0.png"}]
+    sys_prompt, usr_prompt = remotion_m4._montar_prompts_m4(
+        {"titulo": "Fixture", "cenas": [{"fala": "a"}]},
+        captions, assets, plano, 360, "// kit", False,
+    )
+    for termo in (
+        "solo_close", "lado_a_lado", "entrada_lateral", "objeto_frente", "trio",
+        "ExplainerGraphic", "relogio", "contagem", "linha_do_tempo", "mapa", "diagrama",
+        "760", "920", "440", "540", "820", "ImpactFlash",
+    ):
+        assert termo in sys_prompt
+    assert "composition `solo_close`" in usr_prompt
+    assert "ExplainerGraphic type `relogio`" in usr_prompt
+
+
+def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
+    caminho = (
+        Path(__file__).resolve().parents[1]
+        / "src/dramamuse/remotion_kit/src/components/HorrorKit.tsx"
+    )
+    kit = caminho.read_text(encoding="utf-8")
+    assert "export const ExplainerGraphic" in kit
+    assert "export type ExplainerGraphicType" in kit
+    assert "export const STAMP_Z = 25;" in kit
+    assert "export const CUTOUT_Z_MAX = 20;" in kit
+    assert "width = 800" in kit
+    assert "Math.max(width, 620)" in kit
+    assert "textoValor || rotulos[0]" in kit
+    assert "zIndex: 22" in kit
+
+
+def test_retomada_apos_descarte_valido_ajusta_composicao_e_nao_regera_plano(
+    tmp_path, monkeypatch, capsys,
+):
+    plano = _plano_valido()
+    pasta = tmp_path / "episodio"
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "recorte-sujeito_0.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+
+    salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    batidas = [b for ato in salvo["atos"] for b in ato["batidas"]]
+    # batida 5 era trio com apoio [sujeito_0, sujeito_1]; encolheu para 1 apoio
+    assert batidas[5]["apoio"] == ["sujeito_1"]
+    assert batidas[5]["composicao"] in ("objeto_frente", "lado_a_lado")
+    # batida 6 era lado_a_lado com apoio [sujeito_0]; encolheu para 0 apoios
+    assert not batidas[6].get("apoio")
+    assert batidas[6]["composicao"] in ("solo_close", "entrada_lateral")
+
+    capsys.readouterr()
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("plano apos descarte valido nao deve chamar M4"),
+    )
+    recarregado, uso = remotion_m4._carregar_ou_gerar_plano(
+        pasta, {"titulo": "x", "cenas": []}, [], 360, "chave",
+    )
+    assert uso is None
+    assert len(recarregado["recortes"]) == 4
+    assert "anterior as regras" not in capsys.readouterr().out
+
+
+def test_retomada_apos_descarte_de_pose_aceita_duas_poses_com_revelacao(
+    tmp_path, monkeypatch, capsys,
+):
+    plano = _plano_valido()
+    pasta = tmp_path / "episodio"
+
+    def fake_gerar(prompt, destino, aspect):
+        # descarta close_rosto (sujeito_4), deixando espreitando + revelacao
+        if destino.name == "recorte-sujeito_4.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+
+    capsys.readouterr()
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("retomada com 2 poses + revelacao nao deve chamar M4"),
+    )
+    recarregado, uso = remotion_m4._carregar_ou_gerar_plano(
+        pasta, {"titulo": "x", "cenas": []}, [], 360, "chave",
+    )
+    assert uso is None
+    fecho = recarregado["atos"][-1]["batidas"][-1]
+    assert fecho["recorte"] == "sujeito_3"
+    assert fecho["escala"] == "hero"
+    assert "anterior as regras" not in capsys.readouterr().out
+
+
+def test_plano_novo_invalido_nao_mostra_aviso_de_plano_antigo(
+    tmp_path, monkeypatch, capsys,
+):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    quebrado = _plano_valido()
+    # plano no formato novo, mas viola regra de historia (sem grafico)
+    for ato in quebrado["atos"]:
+        for b in ato["batidas"]:
+            b.pop("grafico", None)
+    (pasta / "plano_visual.json").write_text(json.dumps(quebrado), encoding="utf-8")
+
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("plano novo corrompido deve levantar erro"),
+    )
+    with pytest.raises(RuntimeError, match="grafico"):
+        remotion_m4._carregar_ou_gerar_plano(
+            pasta, {"titulo": "x", "cenas": []}, [], 360, "chave",
+        )
+    assert "anterior as regras" not in capsys.readouterr().out
+    assert (pasta / "plano_visual.json").is_file()
+
+
+def test_troca_de_pose_descartada_alterna_escala_quando_vizinhos_colidem(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    # Ato 2 (b0=sujeito_3 hero, b1=sujeito_2 hero) e Ato 3 (b0=sujeito_4 hero):
+    # sujeito_2 (espreitando) sera descartado; os dois candidatos restantes
+    # (sujeito_3 e sujeito_4) ja ocupam os vizinhos na escala hero.
+    plano["atos"][1]["batidas"][0]["recorte"] = "sujeito_3"
+    plano["atos"][1]["batidas"][0]["escala"] = "hero"
+    plano["atos"][1]["batidas"][0]["apoio"] = ["sujeito_0"]
+    plano["atos"][1]["batidas"][1]["recorte"] = "sujeito_2"
+    plano["atos"][1]["batidas"][1]["escala"] = "hero"
+    plano["atos"][1]["batidas"][1]["apoio"] = ["sujeito_1"]
+    plano["atos"][2]["batidas"][0]["recorte"] = "sujeito_4"
+    plano["atos"][2]["batidas"][0]["escala"] = "hero"
+    plano["atos"][2]["batidas"][0]["apoio"] = []
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "recorte-sujeito_2.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+    salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    trocada = salvo["atos"][1]["batidas"][1]
+    assert trocada["recorte"] in ("sujeito_3", "sujeito_4")
+    assert trocada["escala"] == "apoio"
+    remotion_m4._validar_plano(salvo, 360, minimo=4)
+    remotion_m4._validar_exigencias_de_historia(salvo, apos_descarte=True)
+
+
+def test_fecho_descartado_permanece_em_hero_mesmo_colidindo_com_penultima(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    # Penultima batida ja usa revelacao (sujeito_3) em hero; fecho usa close_rosto
+    # (sujeito_4) em hero, que sera descartado.
+    plano["atos"][-1]["batidas"][0]["recorte"] = "sujeito_3"
+    plano["atos"][-1]["batidas"][0]["escala"] = "hero"
+    plano["atos"][-1]["batidas"][0]["apoio"] = ["sujeito_0"]
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "recorte-sujeito_4.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+    salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    penultima, fecho = salvo["atos"][-1]["batidas"]
+    assert fecho["recorte"] == "sujeito_3"
+    assert fecho["escala"] == "hero"
+    assert penultima["escala"] == "apoio"
+    remotion_m4._validar_plano(salvo, 360, minimo=4)
+    remotion_m4._validar_exigencias_de_historia(salvo, apos_descarte=True)
+
+
+def test_entrada_lateral_recusa_apoio():
+    plano = _plano_valido()
+    batida = plano["atos"][0]["batidas"][1]
+    assert batida["composicao"] == "entrada_lateral"
+    batida["apoio"] = ["sujeito_1"]
+    with pytest.raises(RuntimeError, match="entrada_lateral"):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+def test_ameaca_descricao_nao_duplica_quando_prompt_ja_comeca_com_ela(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    descricao = plano["ameaca_descricao"]
+    plano["recortes"][2]["prompt_sujeito"] = f"{descricao}, leaning out of shadows"
+    plano["recortes"][2]["prompt_suave"] = f"{descricao.upper()}, standing in shadows"
+    chamadas: list[tuple[str, str]] = []
+
+    def fake_gerar(prompt, destino, aspect):
+        chamadas.append((destino.name, prompt))
+        if destino.name == "recorte-sujeito_2.png" and "leaning out" in prompt:
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    remotion_m4.preparar_assets_plano_visual(
+        tmp_path / "episodio", plano, tmp_path / "public", capa=None,
+    )
+    prompts_s2 = [p for nome, p in chamadas if nome == "recorte-sujeito_2.png"]
+    assert len(prompts_s2) == 2
+    for prompt in prompts_s2:
+        assert prompt.casefold().count(descricao.casefold()) == 1
+
+
+def test_batida_com_grafico_exige_composicao_sem_apoio():
+    plano = _plano_valido()
+    # move o grafico para uma batida lado_a_lado (com apoio)
+    plano["atos"][0]["batidas"][1].pop("grafico", None)
+    plano["atos"][1]["batidas"][1]["grafico"] = {
+        "tipo": "mapa", "rotulos": ["LUZON"], "valor": "CAPIZ",
+    }
+    with pytest.raises(RuntimeError, match="grafico"):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+def test_prompt_da_ameaca_inclui_sufixo_negativo_e_plano_pede_rosto_sombrio(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    prompts: dict[str, str] = {}
+
+    def fake_gerar(prompt, destino, aspect):
+        prompts[destino.name] = prompt
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    remotion_m4.preparar_assets_plano_visual(
+        tmp_path / "episodio", plano, tmp_path / "public", capa=None,
+    )
+    for item in plano["recortes"]:
+        prompt = prompts[f"recorte-{item['id']}.png"]
+        if item.get("ameaca") is True:
+            assert remotion_m4.AMEACA_SUFIXO_NEGATIVO in prompt
+        else:
+            assert remotion_m4.AMEACA_SUFIXO_NEGATIVO not in prompt
+
+    capturado: dict = {}
+
+    def fake_m4(mensagens, key, **kwargs):
+        capturado["system"] = mensagens[0]["content"]
+        return json.dumps(_plano_valido()), {"finish_reason": "stop"}
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+    remotion_m4.gerar_plano_visual(
+        {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
+    )
+    assert "gaunt, hollow eyes, unsettling grin" in capturado["system"]
+
+
+def test_fecho_recusa_pose_que_nao_seja_revelacao_ou_close_rosto():
+    plano = _plano_valido()
+    # sujeito_2 tem pose "espreitando" (nao e revelacao nem close_rosto)
+    plano["atos"][-1]["batidas"][-1]["recorte"] = "sujeito_2"
+    plano["atos"][-1]["batidas"][-1]["escala"] = "hero"
+    with pytest.raises(RuntimeError, match="revelacao"):
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+def test_fecho_descartado_limpa_apoio_duplicado_na_penultima_ao_trocar_recorte(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    batidas = [b for ato in plano["atos"] for b in ato["batidas"]]
+    # antepenultima usa revelacao em apoio; penultima usa revelacao em hero com
+    # apoio = espreitando (sujeito_2); fecho usa close_rosto (sujeito_4, descartado).
+    batidas[-3]["recorte"] = "sujeito_3"
+    batidas[-3]["escala"] = "apoio"
+    batidas[-3]["apoio"] = ["sujeito_0"]
+    batidas[-3]["composicao"] = "objeto_frente"
+    batidas[-2]["recorte"] = "sujeito_3"
+    batidas[-2]["escala"] = "hero"
+    batidas[-2]["apoio"] = ["sujeito_2"]
+    batidas[-2]["composicao"] = "lado_a_lado"
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "recorte-sujeito_4.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+    salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    penultima, fecho = salvo["atos"][-1]["batidas"]
+    assert fecho["recorte"] == "sujeito_3"
+    assert fecho["escala"] == "hero"
+    assert penultima["recorte"] == "sujeito_2"
+    assert "sujeito_2" not in (penultima.get("apoio") or [])
+    remotion_m4._validar_plano(salvo, 360, minimo=4)
+    remotion_m4._validar_exigencias_de_historia(salvo, apos_descarte=True)
+
+
+def test_descarte_de_apoio_propaga_composicao_sem_duplicar_consecutivas(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    batidas = [b for ato in plano["atos"] for b in ato["batidas"]]
+    # Sequencia antes do descarte de sujeito_0:
+    # b0=solo_close, b1=lado_a_lado(apoio=[sujeito_0]), b2=entrada_lateral, b3=solo_close
+    batidas[0]["composicao"] = "solo_close"
+    batidas[0]["apoio"] = []
+    batidas[1]["composicao"] = "lado_a_lado"
+    batidas[1]["apoio"] = ["sujeito_0"]
+    batidas[1].pop("grafico", None)
+    batidas[2]["composicao"] = "entrada_lateral"
+    batidas[2]["apoio"] = []
+    batidas[2]["documento"] = None
+    batidas[2]["carimbo"] = None
+    batidas[2]["grafico"] = {"tipo": "relogio", "rotulos": ["03:00"], "valor": "03:00"}
+    batidas[3]["composicao"] = "solo_close"
+    batidas[3]["apoio"] = []
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "recorte-sujeito_0.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+    salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    comps = [b["composicao"] for ato in salvo["atos"] for b in ato["batidas"]]
+    assert all(a != b for a, b in zip(comps, comps[1:], strict=False))
+    remotion_m4._validar_plano(salvo, 360, minimo=4)
+    remotion_m4._validar_exigencias_de_historia(salvo, apos_descarte=True)
+
+
+def test_gerar_plano_visual_nao_afrouxa_validacao_para_duas_poses(
+    tmp_path, monkeypatch,
+):
+    plano_duas_poses = _plano_valido()
+    # remove close_rosto (sujeito_4) e aponta batidas para revelacao/espreitando
+    plano_duas_poses["recortes"][4]["ameaca"] = False
+    plano_duas_poses["recortes"][4].pop("pose", None)
+    plano_duas_poses["atos"][0]["batidas"][0]["recorte"] = "sujeito_2"
+    plano_duas_poses["atos"][-1]["batidas"][-1]["recorte"] = "sujeito_3"
+    # plano com 2 poses + revelacao passa em apos_descarte=True, mas falha em plano novo
+    remotion_m4._validar_exigencias_de_historia(plano_duas_poses, apos_descarte=True)
+
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: (json.dumps(plano_duas_poses), {"finish_reason": "stop"}),
+    )
+    with pytest.raises(RuntimeError, match="3..5 poses"):
+        remotion_m4.gerar_plano_visual(
+            {"titulo": "x", "cenas": []}, [], 360, "chave", pasta=tmp_path,
+        )
+
 
 
 def test_prompt_do_plano_traz_o_exemplo_como_few_shot(tmp_path, monkeypatch):
@@ -704,6 +1397,8 @@ def test_prompt_do_plano_traz_o_exemplo_como_few_shot(tmp_path, monkeypatch):
     assert json.dumps(exemplo["cenas"], ensure_ascii=False, indent=2) in user
     assert "keep the beat rhythm close to the example" in system
     assert "0.5 to 4 s" in system
+    assert "predates the threat-pose" in user
+    assert "RULES above always win over the example" in user
 
 
 @pytest.mark.parametrize("mutacao", ["buraco", "sobreposicao", "curta", "longa"])
@@ -751,10 +1446,48 @@ def test_ameaca_precisa_aparecer_no_ato_1_e_no_climax(borda):
     plano = _plano_valido()
     ato = plano["atos"][0] if borda == "ato_1" else plano["atos"][-1]
     for batida in ato["batidas"]:
-        if batida["recorte"] == "sujeito_4":
-            batida["recorte"] = "sujeito_2"
+        if batida["recorte"] in ("sujeito_2", "sujeito_3", "sujeito_4"):
+            batida["recorte"] = "sujeito_0"
     with pytest.raises(RuntimeError, match="ameaca"):
-        remotion_m4._validar_plano(plano, 360)
+        remotion_m4._validar_exigencias_de_historia(plano)
+
+
+def test_plano_persistido_anterior_as_regras_de_historia_e_gerado_de_novo(tmp_path, monkeypatch):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    antigo = _plano_valido()
+    del antigo["ameaca_descricao"]
+    (pasta / "plano_visual.json").write_text(json.dumps(antigo), encoding="utf-8")
+    for item in antigo["recortes"]:
+        _imagem_sujeito(pasta / f"recorte-{item['id']}.png")
+    for item in antigo["fundos"]:
+        Image.new("RGB", (72, 128), (12, 10, 8)).save(pasta / f"fundo-{item['id']}.png")
+
+    chamadas: list[list] = []
+
+    def fake_m4(mensagens, key, **kwargs):
+        chamadas.append(mensagens)
+        return json.dumps(_plano_valido()), {"finish_reason": "stop"}
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: pytest.fail("id igual ja existia: nao podia chamar a API"))
+
+    plano, uso = remotion_m4._carregar_ou_gerar_plano(
+        pasta, {"titulo": "x", "cenas": []}, [], 360, "chave")
+    assert chamadas, "plano anterior as regras novas deveria ser refeito"
+    assert uso is not None
+    assert plano["ameaca_descricao"]
+    remotion_m4._validar_exigencias_de_historia(plano)
+
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+    assert n_imagens == 0
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
 
 
 def test_plano_persistido_no_formato_antigo_e_gerado_de_novo(tmp_path, monkeypatch):
