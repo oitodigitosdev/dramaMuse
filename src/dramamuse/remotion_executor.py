@@ -6,6 +6,11 @@ Ordem, no mesmo espirito do seletor da CI (`.github/workflows/offline.yml`):
 2. Instabox efemera, quando o PC nao esta ligado e o CLI existe;
 3. a propria VPS, com `nice -n 15`.
 
+No PC o passo pesado roda dentro de `systemd-run --user` na slice
+`agentes-render.slice` (filha de `agentes.slice`, com teto de memoria) e com
+`nice -n 15`: o render nao pode travar o desktop do dono. Sem `systemd-run
+--user` o PC falha e a fila segue para o proximo executor.
+
 A chamada ao MiniMax-M4, o `tsc`, a preparacao de assets e o mix final ficam
 sempre na VPS. So o passo pesado (`npx remotion render`) sai: os `remotion
 still` da revisao visual continuam na VPS. So a VPS mantem as dependencias
@@ -55,6 +60,19 @@ PC_HEADLESS_BIN_REL = (
     f"{PC_HEADLESS_DIR_REL}/chrome-headless-shell-linux64/chrome-headless-shell"
 )
 PC_BROWSER_ENSURE = "npx --no-install remotion browser ensure"
+# Trabalho pesado no PC (render, `remotion browser ensure`, `npm ci`) roda num
+# scope proprio da slice de usuario `agentes-render.slice`, filha de
+# `agentes.slice` (que tem teto de memoria no PC), e com prioridade baixa: o
+# desktop do dono nao pode travar. Sem `systemd-run --user` o render no PC
+# falha e o executor segue para o instabox/local.
+SLICE_RENDER = "agentes-render.slice"
+SYSTEMD_RUN_PC = (
+    f"systemd-run --user --scope --quiet --collect --no-ask-password --slice={SLICE_RENDER}"
+)
+PROBE_SLICE_PC = f"{SYSTEMD_RUN_PC} true"
+NICE_PC = "nice -n 15"
+# Teto de concorrencia do render no PC, mesmo com muitos nucleos.
+PC_CONCORRENCIA_MAX = 4
 INSTABOX_WORKSPACE = "dramamuse-remotion"
 TIMEOUT_SSH_S = 900
 TIMEOUT_NPM_S = 600
@@ -67,6 +85,7 @@ LINHAS_DE_ERRO = 40
 WORKSPACE_RENDER = ("package.json", "package-lock.json", "tsconfig.json", "src", "public")
 AMBIENTE_RENDER = (
     "PATH", "HOME", "LANG", "LC_*", "TMPDIR",
+    "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
     "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS",
     "npm_config_cache", "npm_config_offline", "npm_config_prefer_offline",
     "npm_config_prefer_online",
@@ -276,6 +295,19 @@ def script_instalar(raiz: str, lock: str) -> str:
     )
 
 
+def comando_em_slice(comando: str) -> str:
+    """Shell: roda `comando` num scope da slice dos agentes, com `nice`."""
+    return f"{SYSTEMD_RUN_PC} {NICE_PC} /bin/bash -c {shlex.quote(comando)}"
+
+
+def script_instalar_pc(raiz: str, lock: str) -> str:
+    """Shell: como `script_instalar`, mas o `npm ci` do PC roda na slice."""
+    return (
+        f"cd {raiz} && {comando_em_slice('npm ci --no-audit --no-fund')} && "
+        f"mkdir -p node_modules && printf '%s' {shlex.quote(lock)} > {CARIMBO_REL}"
+    )
+
+
 def _cmd_render(
     concorrencia: int, saida: str, browser_executable: str | None = None,
 ) -> list[str]:
@@ -331,17 +363,18 @@ def script_navegador_pc(raiz: str) -> str:
     """Shell unico do PC: imprime `headless` ou o navegador do sistema.
 
     1. binario do Chrome Headless Shell ja no lugar -> `headless`, sem flag;
-    2. senao, `remotion browser ensure` (falha ignorada) e, se o zip existir e
-       o binario nao, extrai com `unzip -oq` (`bsdtar -xf` como alternativa) e
-       garante `chmod +x`;
+    2. senao, `remotion browser ensure` (falha ignorada, na slice dos agentes)
+       e, se o zip existir e o binario nao, extrai com `unzip -oq`
+       (`bsdtar -xf` como alternativa) e garante `chmod +x`;
     3. so se ainda nao houver binario, o navegador do sistema (`command -v`).
     """
     binario = f"{raiz}/{PC_HEADLESS_BIN_REL}"
     zip_ = f"{raiz}/{PC_HEADLESS_ZIP_REL}"
     destino = f"{raiz}/{PC_HEADLESS_DIR_REL}"
+    ensure = comando_em_slice(f"cd {raiz} && {PC_BROWSER_ENSURE}")
     return "; ".join((
         f"if [ -x {binario} ]; then echo {HEADLESS}; exit 0; fi",
-        f"(cd {raiz} && {PC_BROWSER_ENSURE}) >/dev/null 2>&1 || true",
+        f"({ensure}) >/dev/null 2>&1 || true",
         f"if [ ! -x {binario} ] && [ -f {zip_} ]; then mkdir -p {destino}; "
         f"if command -v unzip >/dev/null 2>&1; then "
         f"unzip -oq {zip_} -d {destino} >/dev/null 2>&1 || true; "
@@ -401,9 +434,29 @@ def render_pc(work_dir: Path, saida: Path, timeout_s: int) -> int:
             print(f"Aviso: limpeza do workspace do PC falhou ({exc})", flush=True)
 
 
+def _exigir_slice_pc(env: dict[str, str]) -> None:
+    """Testa `systemd-run --user` no PC; sem isso o render poderia travar o desktop."""
+    proc = _pc(
+        PROBE_SLICE_PC, env, timeout=30,
+        o_que="testar systemd-run --user no PC", check=False,
+    )
+    if proc.returncode == 0:
+        return
+    msg = (
+        "systemd-run --user nao funciona no PC "
+        f"({PROBE_SLICE_PC} falhou ({proc.returncode})): sem a slice "
+        f"{SLICE_RENDER} o render poderia travar o desktop"
+    )
+    saida = _ultimas_linhas(proc.stdout, proc.stderr)
+    if saida:
+        msg += "\n" + saida
+    raise RuntimeError(redigir(msg))
+
+
 def _render_pc(
     work_dir: Path, saida: Path, timeout_s: int, env: dict[str, str], ws: str, ws_sh: str,
 ) -> int:
+    _exigir_slice_pc(env)
     rsync = ["rsync", "-a", "-e", shlex.join(_ssh_pc())]
     _pc(f"mkdir -p {ws_sh}", env, timeout=TIMEOUT_SSH_S,
         o_que="criar workspace no PC")
@@ -414,7 +467,7 @@ def _render_pc(
         timeout=TIMEOUT_SSH_S, env=env, o_que="rsync do workspace para o PC",
     )
     nproc = _pc("nproc", env, timeout=TIMEOUT_SSH_S, o_que="ler nproc do PC").stdout.strip()
-    conc = max(2, int(nproc or 2) // 2)
+    conc = min(PC_CONCORRENCIA_MAX, max(2, int(nproc or 2) // 2))
 
     lock = _sha256_package_lock()
     carimbo = _pc(
@@ -422,7 +475,7 @@ def _render_pc(
         env, timeout=TIMEOUT_SSH_S, o_que="ler carimbo do lock no PC",
     ).stdout.strip()
     if carimbo != lock:
-        _pc(script_instalar(ws_sh, lock), env,
+        _pc(script_instalar_pc(ws_sh, lock), env,
             timeout=TIMEOUT_NPM_S, o_que="npm ci no PC")
 
     # Saida relativa: o comando ja roda com `cd` no workspace remoto
@@ -430,11 +483,12 @@ def _render_pc(
     # `headless` = binario proprio do Remotion ja utilizavel: sem flag.
     if browser == HEADLESS:
         browser = ""
-    cmd = " ".join(
-        shlex.quote(a) for a in _cmd_render(conc, f"out/{saida.name}", browser or None)
+    cmd = shlex.join(_cmd_render(conc, f"out/{saida.name}", browser or None))
+    dentro = f"cd {ws_sh} && mkdir -p out && timeout -k 10s {timeout_s}s {cmd}"
+    render = _pc(
+        comando_em_slice(dentro), env,
+        timeout=timeout_s + 15, o_que="render Remotion no PC",
     )
-    render = _pc(f"cd {ws_sh} && mkdir -p out && timeout -k 10s {timeout_s}s {cmd}", env,
-                 timeout=timeout_s + 15, o_que="render Remotion no PC")
     remoto_mp4 = f"{ws}/out/{saida.name}"
     if not _mp4_no_pc(ws_sh, saida.name, env):
         saida_render = _ultimas_linhas(render.stdout, render.stderr)
