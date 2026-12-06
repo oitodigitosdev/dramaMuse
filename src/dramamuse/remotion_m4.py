@@ -20,7 +20,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, TypeGuard
 
 import requests
 from PIL import Image, ImageFilter
@@ -504,7 +504,7 @@ def _extrair_plano(texto: str) -> dict[str, Any]:
     raise RuntimeError("plano visual: resposta do M4 sem JSON valido")
 
 
-def _e_inteiro(valor: Any) -> bool:
+def _e_inteiro(valor: Any) -> TypeGuard[int]:
     return isinstance(valor, int) and not isinstance(valor, bool)
 
 
@@ -543,6 +543,8 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         fid = item.get("id")
         if not isinstance(fid, str) or not _ID_ASSET.match(fid) or fid in ids_fundos:
             raise RuntimeError(f"plano visual invalido: id de fundo repetido/invalido ({fid!r})")
+        if fid in ids:
+            raise RuntimeError(f"plano visual invalido: id de fundo colide com recorte ({fid!r})")
         if not isinstance(item.get("prompt_ambiente"), str) or not item["prompt_ambiente"].strip():
             raise RuntimeError(f"plano visual invalido: fundo {fid} sem prompt_ambiente")
         ids_fundos.add(fid)
@@ -566,13 +568,14 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         esperado = fim
         if ato.get("paleta") not in PALETAS_VALIDAS:
             raise RuntimeError(f"plano visual invalido: paleta do ato {numero} invalida")
-        if ato.get("fundo_id") is not None and ato["fundo_id"] not in ids_fundos:
+        fundo_id = ato.get("fundo_id")
+        if fundo_id is not None and (not isinstance(fundo_id, str) or fundo_id not in ids_fundos):
             raise RuntimeError(f"plano visual invalido: fundo desconhecido no ato {numero}")
         escolhidos = ato.get("recortes")
         if not isinstance(escolhidos, list) or not escolhidos:
             raise RuntimeError(f"plano visual invalido: ato {numero} sem recortes")
         for rid in escolhidos:
-            if rid not in ids:
+            if not isinstance(rid, str) or rid not in ids:
                 raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente no ato {numero}")
         if not isinstance(ato.get("titulo"), str):
             raise RuntimeError(f"plano visual invalido: ato {numero} sem titulo")

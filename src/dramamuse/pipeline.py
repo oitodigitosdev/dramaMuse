@@ -654,7 +654,7 @@ def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) 
     capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
     artifacts.record_render_rights(pasta, trilha)
     campos = ("tomadas", "renderer_fallback", "render_executor", "render_duracao_s",
-              "m4_usage", "custo_m4_usd")
+              "m4_usage", "custo_m4_usd", "n_imagens_minimax")
     manifesto_mod.criar(pasta, {
         **manifesto,
         "renderer": rend.get("renderer") or "ffmpeg",

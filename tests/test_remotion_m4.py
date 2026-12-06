@@ -220,6 +220,47 @@ def test_plano_invalido_levanta_runtime_error(mutacao):
         remotion_m4._validar_plano(plano, 300)
 
 
+def test_plano_recusa_id_de_fundo_igual_a_recorte():
+    plano = _plano_valido()
+    plano["fundos"][0]["id"] = plano["recortes"][0]["id"]
+    with pytest.raises(RuntimeError, match="colide com recorte"):
+        remotion_m4._validar_plano(plano, 300)
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor"),
+    [
+        ("fundo_id", ["lista"]),
+        ("fundo_id", {"d": 1}),
+        ("fundo_id", 123),
+        ("recortes", [["lista"]]),
+        ("recortes", [{"d": 1}]),
+        ("recortes", [123]),
+    ],
+)
+def test_plano_recusa_fundo_id_ou_recorte_nao_string(campo, valor):
+    plano = _plano_valido()
+    plano["atos"][0][campo] = valor
+    with pytest.raises(RuntimeError):
+        remotion_m4._validar_plano(plano, 300)
+
+
+@pytest.mark.parametrize("n_imagens", [0, 7])
+def test_gravar_render_persiste_n_imagens_minimax_no_manifesto(tmp_path, n_imagens):
+    from dramamuse import pipeline
+
+    mp4 = tmp_path / "short.mp4"
+    mp4.write_bytes(b"mp4-fixture")
+    pipeline._gravar_render(
+        str(tmp_path),
+        {"mp4": "short.mp4", "renderer": "remotion_m4", "n_imagens_minimax": n_imagens},
+        {"perfil": EN_FOLCLORE.nome},
+        trilha=None,
+    )
+    manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["n_imagens_minimax"] == n_imagens
+
+
 def test_reexecucao_usa_plano_e_recortes_da_pasta_sem_chamar_api(tmp_path, monkeypatch):
     pasta = tmp_path / "episodio"
     pasta.mkdir()
