@@ -695,7 +695,6 @@ def test_poda_releases_mantem_tres_mais_recentes_e_remove_antigas(deployment):
 
 def test_poda_releases_protege_release_dona_de_env_ou_chaves(deployment):
     prod, source, _old, _target, env = deployment
-    releases_dir = prod.parent / 'active.releases'
     assert run(env).returncode == 0
     dona = prod.resolve()
     os.utime(dona, (1_700_000_000, 1_700_000_000))
