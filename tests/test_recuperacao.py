@@ -2570,3 +2570,22 @@ def test_adotar_orfao_preserva_plano_visual_recortes_e_fundos_remotion(tmp_path)
         assert (novo / nome).read_bytes() == esperado[nome]
     # o órfão adotado foi limpo, sem levar os recortes do plano visual
     assert not orfao.exists()
+
+
+def test_atualizar_insumos_limpa_plano_visual_recortes_e_fundos_quando_roteiro_muda(tmp_path):
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    insumos = {"tts": {"voz": "v1"}, "imagens": {"estilo": "e1"}, "legendas": {"fmt": "ass"}}
+    recuperacao.atualizar_insumos(str(pasta), {"cenas": [{"fala": "v1"}]}, insumos)
+    _plano_visual_e_recortes(pasta)
+
+    # Falha na etapa render preserva os assets pagos do Remotion para retomada.
+    recuperacao.registrar_falha(str(pasta), "render", "timeout remotion")
+    for nome in ARTEFATOS_REMOTION:
+        assert (pasta / nome).exists()
+
+    # Mudança no roteiro invalida dependentes (render) e limpa assets obsoletos.
+    recuperacao.atualizar_insumos(str(pasta), {"cenas": [{"fala": "v2"}]}, insumos)
+    for nome in ARTEFATOS_REMOTION:
+        assert not (pasta / nome).exists()
