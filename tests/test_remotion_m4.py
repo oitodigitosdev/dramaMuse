@@ -1503,8 +1503,15 @@ def test_prompt_do_plano_traz_o_exemplo_como_few_shot(tmp_path, monkeypatch):
     user = capturado["mensagens"][1]["content"]
     exemplo = _exemplo_piloto()
     assert "DIFFERENT story" in user
-    assert json.dumps(exemplo["plano"], ensure_ascii=False, indent=2) in user
-    assert json.dumps(exemplo["cenas"], ensure_ascii=False, indent=2) in user
+    plano_compacto = json.dumps(
+        exemplo["plano"], ensure_ascii=False, separators=(",", ":"),
+    )
+    cenas_compactas = json.dumps(
+        exemplo["cenas"], ensure_ascii=False, separators=(",", ":"),
+    )
+    assert plano_compacto in user
+    assert cenas_compactas in user
+    assert json.dumps(exemplo["plano"], ensure_ascii=False, indent=2) not in user
     assert "keep the beat rhythm close to the example" in system
     assert "0.5 to 4 s" in system
     assert "predates the threat-pose" in user
@@ -2795,7 +2802,7 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
     monkeypatch.setattr(remotion_m4, "_rodar_tsc", lambda work: SimpleNamespace(
         returncode=next(resultados_tsc), stdout="diagnostico", stderr=""))
     monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: True)
-    monkeypatch.setattr(remotion_m4, "_renderizar_stills", lambda *args: [audio] * 4)
+    monkeypatch.setattr(remotion_m4, "_renderizar_stills", lambda *args: [Path(imagens[0])] * 4)
     monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
     monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
 
@@ -2832,3 +2839,116 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
     assert (pasta / "remotion_m4_raw-geracao-1.txt").read_text() == respostas[0]
     for numero in range(1, total):
         assert (pasta / f"remotion_m4_raw-correcao-{numero}.txt").read_text() == respostas[numero]
+
+
+def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
+    codigo = (remotion_m4.KIT_DIR / "src/components/HorrorKit.tsx").read_text(encoding="utf-8")
+    resumo = remotion_m4._resumo_api_horror_kit(codigo)
+
+    assert len(codigo) > 25_000
+    assert 1_500 <= len(resumo) <= 4_500
+    for simbolo in (
+        "export type Palette",
+        "export const CUTOUT_Z_MAX = 20;",
+        "export const STAMP_BAND_TOP = 250;",
+        "export const limitar =",
+        "export type FaixaDoCarimbo",
+        "export function faixaDoCarimbo(",
+        "export function posicaoDoRecorte(",
+        "export const Frame0Cover: React.FC<",
+        "export const Stage: React.FC<",
+        "export const CutoutSticker: React.FC<",
+        "export const KineticTitle: React.FC<",
+        "export const DocumentCard: React.FC<",
+        "export const ChalkStamp: React.FC<",
+        "export type ExplainerGraphicType",
+        "export const ExplainerGraphic: React.FC<",
+        "export const ImpactFlash: React.FC<",
+        "export type CaptionCue",
+        "export const SyncedCaptions: React.FC<",
+    ):
+        assert simbolo in resumo, f"faltou {simbolo} no resumo da API"
+
+    # Props essenciais e JSDoc curto preservados; implementacao JSX/SVG removida.
+    for prop in ("bgImage?: string;", "shakeAtFrames?: number[];", "rotateDeg?: number;", "wipeFrame?: number;", "tipo: ExplainerGraphicType;", "atFrames: number[];"):
+        assert prop in resumo
+    assert "/** Caixa do carimbo inteira" in resumo
+    assert "radial-gradient" not in resumo
+    assert "@font-face" not in resumo
+    assert "<svg" not in resumo
+
+
+def test_resumo_api_horror_kit_suporta_interface_e_objeto_exportado():
+    amostra = (
+        "/** Config de tema. */\n"
+        "export interface TemaConfig {\n"
+        "  cor: string;\n"
+        "  ativo?: boolean;\n"
+        "}\n\n"
+        "export const CORES = {\n"
+        "  noir: '#09090D',\n"
+        "  paper: '#1E1914',\n"
+        "  crimson: '#160507',\n"
+        "  extra: '#000000',\n"
+        "};\n\n"
+        "const privado = 123;\n"
+    )
+    resumo = remotion_m4._resumo_api_horror_kit(amostra)
+    assert "/** Config de tema. */\nexport interface TemaConfig {" in resumo
+    assert "cor: string;" in resumo
+    assert "export const CORES = { noir, paper, crimson, extra };" in resumo
+    assert "privado" not in resumo
+
+
+def test_montar_prompts_m4_injeta_resumo_da_api_do_horror_kit():
+    codigo = (remotion_m4.KIT_DIR / "src/components/HorrorKit.tsx").read_text(encoding="utf-8")
+    plano = _plano_valido()
+    _, usr_prompt = remotion_m4._montar_prompts_m4(
+        {"titulo": "Fixture", "cenas": [{"fala": "a"}]},
+        [], [{"id": "sujeito_0", "kind": "cutout", "file": "assets/sujeito_0.png"}],
+        plano, 360, codigo, False,
+    )
+    assert "export const CutoutSticker: React.FC<" in usr_prompt
+    assert "radial-gradient" not in usr_prompt
+    assert len(usr_prompt) < len(codigo)
+
+
+def test_revisar_visual_redimensiona_stills_para_540x960_jpeg(tmp_path, monkeypatch):
+    import base64
+    import io
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+    episode_tsx = work_dir / "Episode.tsx"
+    episode_tsx.write_text("export const Episode = () => null;\n", encoding="utf-8")
+
+    stills: list[Path] = []
+    for i in range(4):
+        p = work_dir / f"frame_{i}.png"
+        Image.new("RGBA", (1080, 1920), (120, 20, 30, 255)).save(p, format="PNG")
+        stills.append(p)
+
+    capturado: dict = {}
+
+    def fake_m4(mensagens, key, **kwargs):
+        capturado["mensagens"] = mensagens
+        return "OK. Looks clean.", {"estimated_cost_usd": 0.0, "finish_reason": "stop"}
+
+    monkeypatch.setattr(remotion_m4, "_renderizar_stills", lambda *a, **k: stills)
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+
+    uso = remotion_m4._revisar_visual(work_dir, episode_tsx, "chave", 360, pasta)
+    assert uso["etapa"] == "revisao_visual"
+    assert uso["aplicou_correcao"] is False
+
+    partes = capturado["mensagens"][0]["content"]
+    imagens = [p["image_url"]["url"] for p in partes if p.get("type") == "image_url"]
+    assert len(imagens) == 4
+    for url in imagens:
+        assert url.startswith("data:image/jpeg;base64,")
+        raw = base64.b64decode(url.split(",", 1)[1])
+        with Image.open(io.BytesIO(raw)) as im:
+            assert im.format == "JPEG"
+            assert im.size == (540, 960)

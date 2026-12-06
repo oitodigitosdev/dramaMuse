@@ -13,9 +13,10 @@ No PC o passo pesado roda dentro de `systemd-run --user` na slice
 
 A chamada ao MiniMax-M4, o `tsc`, a preparacao de assets e o mix final ficam
 sempre na VPS. So o passo pesado (`npx remotion render`) sai: os `remotion
-still` da revisao visual continuam na VPS. So a VPS mantem as dependencias
-instaladas entre tentativas. O PC recria e remove o workspace, e a sandbox
-do Instabox e efemera.
+still` da revisao visual continuam na VPS. A VPS e o PC mantem as dependencias
+em cache por sha256 do `package-lock.json` (no PC em
+`~/.cache/dramamuse-remotion/deps/<lock_sha256>`, vinculado por symlink ao
+workspace efemero de cada tentativa); a sandbox do Instabox e efemera.
 O render recebe um ambiente filtrado na VPS e nos executores remotos.
 """
 from __future__ import annotations
@@ -43,6 +44,7 @@ PC_CHAVE = "/root/.ssh/id_ed25519_omarchy"
 # `~` e expandido pelo rsync; no shell remoto o caminho vai como "$HOME/...".
 PC_WORKSPACE = "~/.cache/dramamuse-remotion"
 PC_WORKSPACE_SH = '"$HOME/.cache/dramamuse-remotion"'
+PC_DEPS_DIR_SH = f"{PC_WORKSPACE_SH}/deps"
 PC_BROWSER_ENV = "DRAMAMUSE_REMOTION_PC_BROWSER"
 PC_BROWSER_PROBE = (
     "command -v chromium || command -v google-chrome-stable || "
@@ -308,6 +310,27 @@ def script_instalar_pc(raiz: str, lock: str) -> str:
     )
 
 
+def script_preparar_deps_pc(deps_sh: str, ws_sh: str, lock: str) -> str:
+    """Shell: popula o cache persistente de deps do PC com flock e troca atomica."""
+    lock_q = shlex.quote(lock)
+    checar = script_carimbo_remoto(deps_sh)
+    instalar = comando_em_slice("npm ci --no-audit --no-fund")
+    return (
+        f"mkdir -p {PC_DEPS_DIR_SH} && "
+        f"(flock -x 9 && "
+        f'if [ "$({checar})" != {lock_q} ]; then '
+        f"tmp_dir={deps_sh}.tmp.$$; "
+        f'rm -rf -- "$tmp_dir" && mkdir -p "$tmp_dir" && '
+        f'cp {ws_sh}/package.json {ws_sh}/package-lock.json "$tmp_dir/" && '
+        f'(cd "$tmp_dir" && {instalar} && mkdir -p node_modules && '
+        f"printf '%s' {lock_q} > {CARIMBO_REL}); "
+        f"rc=$?; "
+        f'if [ "$rc" -ne 0 ]; then rm -rf -- "$tmp_dir"; exit "$rc"; fi; '
+        f'rm -rf -- {deps_sh} && mv "$tmp_dir" {deps_sh}; '
+        f"fi) 9>{deps_sh}.lock"
+    )
+
+
 def _cmd_render(
     concorrencia: int, saida: str, browser_executable: str | None = None,
 ) -> list[str]:
@@ -470,16 +493,22 @@ def _render_pc(
     conc = min(PC_CONCORRENCIA_MAX, max(2, int(nproc or 2) // 2))
 
     lock = _sha256_package_lock()
+    deps_sh = f"{PC_DEPS_DIR_SH}/{shlex.quote(lock)}"
     carimbo = _pc(
-        script_carimbo_remoto(ws_sh),
+        script_carimbo_remoto(deps_sh),
         env, timeout=TIMEOUT_SSH_S, o_que="ler carimbo do lock no PC",
     ).stdout.strip()
     if carimbo != lock:
-        _pc(script_instalar_pc(ws_sh, lock), env,
+        _pc(script_preparar_deps_pc(deps_sh, ws_sh, lock), env,
             timeout=TIMEOUT_NPM_S, o_que="npm ci no PC")
+    _pc(
+        f"ln -sfn {deps_sh}/node_modules {ws_sh}/node_modules",
+        env, timeout=TIMEOUT_SSH_S, o_que="vincular node_modules no PC",
+    )
 
-    # Saida relativa: o comando ja roda com `cd` no workspace remoto
-    browser = navegador_pc(env, raiz=ws_sh)
+    # Saida relativa: o comando ja roda com `cd` no workspace remoto;
+    # navegador fica no cache persistente `deps_sh/node_modules/.remotion`.
+    browser = navegador_pc(env, raiz=deps_sh)
     # `headless` = binario proprio do Remotion ja utilizavel: sem flag.
     if browser == HEADLESS:
         browser = ""

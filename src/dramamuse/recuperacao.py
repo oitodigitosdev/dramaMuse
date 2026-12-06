@@ -48,7 +48,10 @@ ARTEFATOS = {
 # O TTS paga cena a cena e guarda recibo por `fala-NN`; a invalidação pelo
 # insumo do roteiro apaga só a concatenação derivada. Cada cena é reavaliada
 # pelo próprio recibo (`fala_reaproveitavel`) na hora de sintetizar.
-APAGAR_AO_INVALIDAR = {"tts": ("narracao.mp3",)}
+APAGAR_AO_INVALIDAR = {
+    "tts": ("narracao.mp3",),
+    "render": ("short.mp4", "plano_visual.json", "recorte-*.png", "fundo-*.png"),
+}
 
 
 class Esgotada(RuntimeError):
@@ -126,7 +129,7 @@ def artefatos_presentes(pasta: str, etapa: str) -> bool:
 
 def invalidar_dependentes(pasta: str, etapa: str, estado: dict) -> None:
     for dep in DEPENDENTES.get(etapa, ()):
-        _apagar_padroes(pasta, ARTEFATOS[dep])
+        _apagar_padroes(pasta, APAGAR_AO_INVALIDAR.get(dep, ARTEFATOS[dep]))
         if dep in estado["concluidas"]:
             estado["concluidas"] = [c for c in estado["concluidas"] if c != dep]
         estado.get("saidas", {}).pop(dep, None)
@@ -577,12 +580,14 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
-             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json"]
+             "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json",
+             "plano_visual.json"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(staging, nome))
-    for padrao in ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png"):
+    for padrao in ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
+                   "recorte-*.png", "fundo-*.png"):
         for src in glob.glob(os.path.join(origem, padrao)):
             shutil.copy2(src, os.path.join(staging, os.path.basename(src)))
     for src in glob.glob(os.path.join(origem, CANDIDATAS, "*.wav")):
