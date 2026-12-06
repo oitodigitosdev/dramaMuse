@@ -284,12 +284,14 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
         primeira = _indice_runware % total
         inicio = _agora()
         espera_acumulada = 0.0
+        resposta: requests.Response | None = None
         try:
             for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
                 limite = 3
                 resposta_ocupada: requests.Response | None = None
                 for passo in range(total):
                     indice = (primeira + passo) % total
+                    resposta = None
                     resposta = executar_http(
                         requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
                         headers={"Authorization": f"Bearer {chaves[indice]}"}, json=[payload],
@@ -350,7 +352,9 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
             acumulador = False
             raise
         finally:
-            if acumulador and custo is not None:
+            if acumulador and custo is not None and (
+                valor is not None or resposta is None or resposta.ok
+            ):
                 categoria = "real_usd" if valor is not None else "estimado_usd"
                 quantia = valor if valor is not None else previsao
                 custo[categoria] += quantia

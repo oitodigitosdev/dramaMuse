@@ -355,6 +355,119 @@ def test_etapa_tts_narra_uma_vez_sem_reescrever(monkeypatch, tmp_path):
     assert "reescrita_duracao" not in recuperacao.carregar(str(tmp_path))
 
 
+@pytest.mark.parametrize("modo", ["feliz", "erro_remotion", "reprovacao_remotion"])
+def test_remotion_m4_gera_so_imagem01_e_completa_no_fallback_ffmpeg(
+        tmp_path, monkeypatch, modo):
+    """No remotion_m4 so a capa/frame 0 (imagem-01.png) e paga antes do render;
+    o resto das imagens do plano visual so entra quando o ffmpeg assume."""
+    from pathlib import Path
+
+    from PIL import Image
+
+    from conftest import CRED_PADRAO
+    from dramamuse import llm, minimax, pipeline, remotion_m4, render, tts, verificar
+    from dramamuse.contrato import EN_FOLCLORE
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_RENDERER", "remotion_m4")
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-ficticia")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-ficticia")
+
+    trilha = tmp_path / "trilha.mp3"
+    trilha.write_bytes(b"trilha de teste")
+    trilha.with_suffix(".credito.txt").write_text(CRED_PADRAO, encoding="utf-8")
+
+    roteiro = llm._modelo_local_en("tema")
+    roteiro["humor_bgm"] = "noturno_neutro"
+    # O modelo local nasce para o dry-run (que pula os portoes de abertura); com
+    # dry_run=False ele precisa do gancho_tela do episodio real para nao parar
+    # antes da etapa de imagens.
+    roteiro["gancho_tela"] = {
+        "texto": "THE NIGHT BUS",
+        "imagem_frame0": roteiro["cenas"][0]["imagens"][0]["descricao"],
+    }
+    monkeypatch.setattr(llm, "gerar_roteiro", lambda *a, **k: roteiro)
+    monkeypatch.setattr("dramamuse.temas.julgar_roteiro", lambda *a, **k: (9.0, "ok"))
+
+    def narrar(falas, pasta, *args, **kwargs):
+        audio = Path(pasta) / "narracao.mp3"
+        audio.write_bytes(b"voz de teste")
+        durs = [9.0] * len(falas)
+        marcas, sentencas, inicio = [], [], 0.0
+        for fala, dur in zip(falas, durs):
+            palavras = tts.distribuir_palavras(
+                fala, round(inicio * 1000), round((inicio + dur) * 1000))
+            marcas.extend(palavras)
+            sentencas.append({"inicio": inicio, "fim": inicio + dur,
+                              "palavras": palavras, "ritmo": 10})
+            inicio += dur
+        return {"audio": str(audio), "durs": durs, "ritmo": 10,
+                "marcas": marcas, "sentencas": sentencas}
+
+    monkeypatch.setattr(pipeline, "narrar", narrar)
+    monkeypatch.setattr(pipeline, "_capa_do_frame0", lambda *_: None)
+
+    geradas = []
+
+    def gerar_imagem(prompt, destino, **kwargs):
+        Image.new("RGB", (8, 8), (12, 12, 12)).save(destino)
+        geradas.append(Path(destino).name)
+        return "runware"
+
+    monkeypatch.setattr(minimax, "gerar_imagem", gerar_imagem)
+
+    antes_do_remotion = {}
+
+    def remotion(pasta, roteiro, imagens, audio, srt, destino, **kwargs):
+        antes_do_remotion["imagens"] = sorted(Path(p).name for p in imagens)
+        if modo == "erro_remotion":
+            raise RuntimeError("remotion quebrou de proposito")
+        Path(destino).write_bytes(b"remotion_m4")
+        (Path(pasta) / "remotion_episode.tsx").write_text(
+            "export const Episode = () => null;", encoding="utf-8")
+        return {"renderer": "remotion_m4", "mp4": "short.mp4",
+                "m4_usage": [{"etapa": "geracao"}]}
+
+    monkeypatch.setattr(remotion_m4, "montar_remotion_m4", remotion)
+
+    def planejar_tomadas(durs, imagens, **kwargs):
+        return [{"imagem": str(p), "duracao_s": 3.0,
+                 "movimento": ("zoom", "pan")[i % 2]}
+                for i, p in enumerate(imagens)]
+
+    def montar_tomadas(pasta, tomadas, audio, ass, destino, **kwargs):
+        Path(destino).write_bytes(b"ffmpeg")
+        return destino
+
+    monkeypatch.setattr(render, "planejar_tomadas", planejar_tomadas)
+    monkeypatch.setattr(render, "montar_tomadas", montar_tomadas)
+
+    motivo = ("portao de teste reprovou o remotion"
+              if modo == "reprovacao_remotion" else None)
+    monkeypatch.setattr(verificar, "motivo_fallback_remotion", lambda pasta: motivo)
+
+    pipeline._gerar_episodio(str(tmp_path), "tema", bgm=str(trilha),
+                             ct=EN_FOLCLORE)
+
+    total = sum(len(c["imagens"]) for c in roteiro["cenas"])
+    completas = [f"imagem-{i:02d}.png" for i in range(1, total + 1)]
+    manifesto = pipeline.ler_manifesto(str(tmp_path))
+    # Em qualquer modo, o remotion so recebe (e so existe) a imagem-01.png.
+    assert antes_do_remotion["imagens"] == ["imagem-01.png"]
+    if modo == "feliz":
+        assert geradas == ["imagem-01.png"]
+        assert sorted(p.name for p in tmp_path.glob("imagem-*.png")) == [
+            "imagem-01.png"]
+        assert manifesto["renderer"] == "remotion_m4"
+        assert manifesto["imagens"] == ["runware"]
+    else:
+        assert geradas.count("imagem-01.png") == 1
+        assert sorted(geradas) == completas
+        assert sorted(p.name for p in tmp_path.glob("imagem-*.png")) == completas
+        assert manifesto["renderer"] == "ffmpeg"
+        assert manifesto["imagens"] == ["runware"] * total
+
+
 @mark.parametrize("perfil, campo, valor, esperado", [
     ("pt_40s", "humor_bgm", "terror_psicologico", "terror_psicologico"),
     ("en_folclore", "humor", "relato_sobrenatural", "relato_sobrenatural"),

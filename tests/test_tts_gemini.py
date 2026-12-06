@@ -238,3 +238,47 @@ def test_validar_audio_arquivo_ilegivel_e_audio_invalido(tmp_path):
     lixo.write_bytes(b"isto nao e audio")
     with pytest.raises(utils.AudioInvalido, match="audio valido"):
         utils.validar_audio(str(lixo), "wav")
+
+
+def test_provedor_tts_en_edge_ignora_gemini_api_key(monkeypatch, tmp_path):
+    """Com DRAMAMUSE_TTS_PROVEDOR=edge a narrativa EN nao toca no Gemini, mesmo
+    com GEMINI_API_KEY presente: o episodio inteiro vai para o edge e o teto P16
+    nao conta sintese paga."""
+    from dramamuse import tts
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-fake")
+    monkeypatch.setenv("DRAMAMUSE_TTS_PROVEDOR", "edge")
+    edge = []
+
+    def gemini_nao_permitido(*args, **kwargs):
+        raise AssertionError(
+            "_sintetizar_gemini nao pode ser chamado com DRAMAMUSE_TTS_PROVEDOR=edge")
+
+    def edge_falso(falas, pasta, voz, dry_run, ritmo=tts.RITMO_PCT,
+                   boundary=None, estilos=None):
+        edge.append({"falas": list(falas), "voz": voz, "boundary": boundary})
+        return "narracao.mp3", [], [], [1.0] * len(falas), 0.0
+
+    monkeypatch.setattr(tts, "_sintetizar_gemini", gemini_nao_permitido)
+    monkeypatch.setattr(tts, "_sintetizar_edge", edge_falso)
+
+    _, _, _, _, info = tts.sintetizar_cenas(
+        ["one two", "three four"], str(tmp_path), dry_run=False)
+
+    assert len(edge) == 1
+    assert edge[0]["boundary"] == "WordBoundary"
+    assert info["provedor_tts"] == "edge"
+    assert info["sinteses_tts"] == 0
+
+
+def test_provedor_tts_en_invalido_levanta_value_error(monkeypatch, tmp_path):
+    from dramamuse import tts
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_TTS_PROVEDOR", "invalido")
+
+    with pytest.raises(ValueError, match="DRAMAMUSE_TTS_PROVEDOR invalido"):
+        tts.provedor_tts_en()
+    with pytest.raises(ValueError, match="DRAMAMUSE_TTS_PROVEDOR invalido"):
+        tts.sintetizar_cenas(["one"], str(tmp_path), dry_run=False)

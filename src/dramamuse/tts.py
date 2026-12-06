@@ -1030,6 +1030,22 @@ def resumo_alinhamento_cenas(falas: list[str], sentencas: list[dict],
     return resumo
 
 
+TTS_PROVEDORES_VALIDOS = ("gemini", "edge")
+
+
+def provedor_tts_en() -> str:
+    """Provedor TTS do perfil EN via DRAMAMUSE_TTS_PROVEDOR (`gemini` padrao ou `edge`)."""
+    bruto = os.getenv("DRAMAMUSE_TTS_PROVEDOR", "").strip().lower()
+    if not bruto:
+        return "gemini"
+    if bruto not in TTS_PROVEDORES_VALIDOS:
+        validos = ", ".join(TTS_PROVEDORES_VALIDOS)
+        raise ValueError(
+            f"DRAMAMUSE_TTS_PROVEDOR invalido: {bruto!r} (esperado um de: {validos})"
+        )
+    return bruto
+
+
 def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
                    estilos: list[str] | None = None,
                    vozes: list[str | None] | None = None,
@@ -1037,7 +1053,12 @@ def _sintetizar_en(falas: list[str], pasta: str, voz_fallback: str,
                    ) -> tuple[str, list[dict], list[dict], list[float], dict]:
     """Gemini com fallback de episodio inteiro para o edge en-US (WordBoundary):
     o provedor escolhido narra todas as cenas, nunca mistura vozes."""
-    if tts_gemini.disponivel():
+    provedor = provedor_tts_en()
+    if provedor == "edge":
+        print(f"TTS EN: usando edge ({voz_fallback}) por DRAMAMUSE_TTS_PROVEDOR=edge",
+              flush=True)
+        sinteses = 0
+    elif tts_gemini.disponivel():
         try:
             audio, marcas, sentencas, durs, cortadas = _sintetizar_gemini(
                 falas, pasta, estilos, vozes)
