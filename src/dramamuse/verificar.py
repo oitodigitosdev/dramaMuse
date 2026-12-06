@@ -319,18 +319,24 @@ def _checar_render_remotion(pasta: str, manifesto: dict) -> Checagem:
     """No renderer Remotion nao ha tomadas: o contrato e o TSX final + os usos do M4."""
     tsx = os.path.join(pasta, "remotion_episode.tsx")
     usos = manifesto.get("m4_usage")
+    modo = manifesto.get("remotion_modo")
     presente = os.path.isfile(tsx) and not os.path.islink(tsx)
     tamanho = os.path.getsize(tsx) if presente else 0
-    usos_ok = (
-        isinstance(usos, list) and bool(usos)
-        and all(isinstance(uso, dict) for uso in usos)
-        and usos[0].get("etapa") == "geracao"
-    )
+    if modo == "deterministico":
+        usos_ok = isinstance(usos, list) and all(isinstance(uso, dict) for uso in usos)
+        esperado = "remotion_episode.tsx nao vazio no modo deterministico"
+    else:
+        usos_ok = (
+            isinstance(usos, list) and bool(usos)
+            and all(isinstance(uso, dict) for uso in usos)
+            and usos[0].get("etapa") == "geracao"
+        )
+        esperado = "remotion_episode.tsx nao vazio e m4_usage com registro de geracao"
     return Checagem(
         "render_remotion", tamanho > 0 and usos_ok,
         f"tsx {f'{tamanho} bytes' if presente else 'ausente'}, "
         f"{len(usos) if isinstance(usos, list) else 0} usos M4",
-        "remotion_episode.tsx nao vazio e m4_usage com registro de geracao",
+        esperado,
     )
 
 

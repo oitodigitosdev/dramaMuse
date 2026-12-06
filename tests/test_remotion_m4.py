@@ -1813,6 +1813,7 @@ def test_remotion_m4_falha_com_mocks_cai_no_ffmpeg(tmp_path, monkeypatch):
     monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
     monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "llm")
     monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
     monkeypatch.setattr(remotion_m4, "_chamar_m4_api", lambda *a, **k: (_ for _ in ()).throw(
         RuntimeError("HTTP 500 do M4")))
@@ -2774,6 +2775,7 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
 
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
     monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "llm")
     monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
     valido = (
         "```tsx\nexport const Episode: React.FC = () => {\n"
@@ -2830,6 +2832,7 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
         total = invalidas + falhas_tsc + 1
         assert limites == [16000] + [24000] * (total - 1) + [12000]
         assert meta["renderer"] == "remotion_m4"
+        assert meta["remotion_modo"] == "llm"
         assert meta["render_executor"] == "pc"
         assert meta["render_duracao_s"] == 12.5
         assert meta["m4_usage"][-1]["finish_reason"] == "stop"
@@ -2952,3 +2955,227 @@ def test_revisar_visual_redimensiona_stills_para_540x960_jpeg(tmp_path, monkeypa
         with Image.open(io.BytesIO(raw)) as im:
             assert im.format == "JPEG"
             assert im.size == (540, 960)
+
+
+# --- modo deterministico ----------------------------------------------------
+
+def test_remotion_modo_ativo_padrao_llm_e_invalido(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
+    assert remotion_m4.remotion_modo_ativo() == "deterministico"
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "  LLM  ")
+    assert remotion_m4.remotion_modo_ativo() == "llm"
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "deterministico")
+    assert remotion_m4.remotion_modo_ativo() == "deterministico"
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "modo_inexistente")
+    with pytest.raises(ValueError, match="DRAMAMUSE_REMOTION_MODO invalido"):
+        remotion_m4.remotion_modo_ativo()
+
+
+def test_montar_remotion_m4_modo_invalido_levanta_value_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "desconhecido")
+    with pytest.raises(ValueError, match="DRAMAMUSE_REMOTION_MODO invalido"):
+        remotion_m4.montar_remotion_m4(
+            str(tmp_path),
+            {"titulo": "X", "cenas": []},
+            [],
+            str(tmp_path / "narracao.mp3"),
+            str(tmp_path / "legendas.srt"),
+            str(tmp_path / "short.mp4"),
+            duracao_s=2.0,
+        )
+
+
+def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_path):
+    plano = _plano_valido(total_frames=360)
+    assets = [
+        {"id": f"sujeito_{i}", "kind": "cutout", "file": f"assets/sujeito_{i}.png", "w": 512, "h": 512}
+        for i in range(5)
+    ] + [
+        {"id": "rua", "kind": "bg", "file": "assets/rua.png", "w": 1080, "h": 1920},
+        {"id": "quarto", "kind": "bg", "file": "assets/quarto.png", "w": 1080, "h": 1920},
+    ]
+
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=360)
+
+    assert 'import React from "react";' in tsx
+    assert 'from "remotion"' in tsx
+    assert 'from "./components/HorrorKit"' in tsx
+    assert "export const Episode: React.FC = () => (" in tsx
+    assert 'staticFile("sfx/drone.mp3")' in tsx
+    assert 'staticFile("sfx/boom.mp3")' in tsx
+    for componente in (
+        "<Stage",
+        "<KineticTitle",
+        "<CutoutSticker",
+        "<DocumentCard",
+        "<ChalkStamp",
+        "<ExplainerGraphic",
+        "<ImpactFlash",
+    ):
+        assert componente in tsx, f"componente ausente no TSX deterministico: {componente}"
+    assert 'bgImage={"assets/rua.png"}' in tsx
+    assert 'bgImage={"assets/quarto.png"}' in tsx
+    assert 'tipo="relogio"' in tsx
+    assert 'rotulos={["midnight"]}' in tsx
+    assert 'valor={"00:00"}' in tsx
+    assert 'text={"NALE BA"}' in tsx
+    assert 'quote={"the rule"}' in tsx
+    # Finale usa recorte grande (>= 820)
+    assert "width={860}" in tsx
+    # Carimbo e documento aparecem depois dos cutouts da batida
+    assert tsx.index("assets/sujeito_1.png") < tsx.index("<ChalkStamp")
+    assert tsx.index("assets/sujeito_3.png") < tsx.index("<DocumentCard")
+
+    # Tambem gera TSX limpo para o exemplo completo do piloto (com — e / nos documentos)
+    piloto = remotion_m4._exemplo_piloto()
+    tsx_piloto = remotion_m4.gerar_tsx_deterministico(
+        piloto["plano"], [], total_frames=int(piloto["total_frames"]),
+    )
+    assert "export const Episode: React.FC = () => (" in tsx_piloto
+    assert 'label={"GUARD RADIO"}' in tsx_piloto
+    assert 'sublabel={"LAST TRANSMISSION"}' in tsx_piloto
+    assert "<ChalkStamp" in tsx_piloto
+
+    # Se o kit local tiver node_modules/tsc instalado, valida compilacao estrita real
+    tsc_bin = remotion_m4.KIT_DIR / "node_modules/.bin/tsc"
+    if tsc_bin.is_file():
+        work_dir = tmp_path / "tsc_check"
+        (work_dir / "src/components").mkdir(parents=True)
+        for rel in ("package.json", "tsconfig.json", "src/index.ts", "src/components/HorrorKit.tsx"):
+            shutil.copy2(remotion_m4.KIT_DIR / rel, work_dir / rel)
+        (work_dir / "node_modules").symlink_to(remotion_m4.KIT_DIR / "node_modules")
+        (work_dir / "src/captions.json").write_text("[]", encoding="utf-8")
+        (work_dir / "src/Root.tsx").write_text(
+            remotion_m4._root_tsx(360, tem_capa=True), encoding="utf-8",
+        )
+        (work_dir / "src/Episode.tsx").write_text(tsx, encoding="utf-8")
+        res = remotion_m4._rodar_tsc(work_dir)
+        assert res.returncode == 0, f"tsc falhou:\n{res.stdout}\n{res.stderr}"
+
+
+def test_montar_remotion_m4_modo_deterministico_zero_chamadas_m4_tsx_e_revisao(
+    tmp_path, monkeypatch,
+):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    capa = pasta / "capa.jpg"
+    Image.new("RGB", (96, 96), (20, 10, 8)).save(capa)
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,500\nhello dark world\n", encoding="utf-8")
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
+
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+
+    chamadas_m4: list[dict] = []
+    chamadas_revisao: list[str] = []
+    chamadas_tsc: list[Path] = []
+
+    def proibido_m4(*args, **kwargs):
+        chamadas_m4.append({"args": args, "kwargs": kwargs})
+        raise AssertionError("nao deve chamar _chamar_m4_api para TSX no modo deterministico")
+
+    def proibido_revisao(*args, **kwargs):
+        chamadas_revisao.append("chamado")
+        raise AssertionError("nao deve chamar _revisar_visual no modo deterministico")
+
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", proibido_m4)
+    monkeypatch.setattr(remotion_m4, "_revisar_visual", proibido_revisao)
+    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: True)
+    monkeypatch.setattr(
+        remotion_m4,
+        "_carregar_ou_gerar_plano",
+        lambda *a, **k: (
+            _plano_valido(total_frames=60),
+            [{"etapa": "plano_visual", "estimated_cost_usd": 0.012}],
+        ),
+    )
+    monkeypatch.setattr(
+        remotion_m4,
+        "preparar_assets_plano_visual",
+        lambda *a, **k: (
+            [
+                {"id": f"sujeito_{i}", "kind": "cutout", "file": f"assets/sujeito_{i}.png", "w": 512, "h": 512}
+                for i in range(5)
+            ]
+            + [{"id": "rua", "kind": "bg", "file": "assets/rua.png", "w": 1080, "h": 1920}],
+            2,
+        ),
+    )
+    monkeypatch.setattr(
+        remotion_m4,
+        "_rodar_tsc",
+        lambda work: (
+            chamadas_tsc.append(work),
+            SimpleNamespace(returncode=0, stdout="", stderr=""),
+        )[1],
+    )
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc", "render_duracao_s": 5.2}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+    monkeypatch.setattr(
+        remotion_m4,
+        "finalizar_mp4_com_audio",
+        lambda origem, destino, **kwargs: (open(destino, "wb").write(b"mp4"), destino)[1],
+    )
+
+    meta = remotion_m4.montar_remotion_m4(
+        str(pasta),
+        roteiro,
+        [str(capa)],
+        str(audio),
+        str(srt),
+        str(pasta / "short.mp4"),
+        capa=str(capa),
+        duracao_s=2.0,
+    )
+
+    assert chamadas_m4 == []
+    assert chamadas_revisao == []
+    assert len(chamadas_tsc) == 1
+    assert meta["renderer"] == "remotion_m4"
+    assert meta["remotion_modo"] == "deterministico"
+    assert meta["m4_usage"] == [{"etapa": "plano_visual", "estimated_cost_usd": 0.012}]
+    assert meta["custo_m4_usd"] == 0.012
+    assert meta["n_imagens_minimax"] == 2
+    tsx_salvo = (pasta / "remotion_episode.tsx").read_text(encoding="utf-8")
+    assert "export const Episode: React.FC = () => (" in tsx_salvo
+    assert "<CutoutSticker" in tsx_salvo
+    assert "<ExplainerGraphic" in tsx_salvo
+    assert not (pasta / "remotion_m4_raw-geracao-1.txt").exists()
+    assert not (pasta / "remotion_m4_raw-revisao_visual-1.txt").exists()
+    root_tsx = (tmp_path / "remotion/src/Root.tsx").read_text(encoding="utf-8")
+    assert '<Frame0Cover src="assets/capa.jpg" />' in root_tsx
+    assert "<SyncedCaptions cues={captionsData} />" in root_tsx
+
+
+def test_verificar_render_remotion_aprova_modo_deterministico_sem_geracao_llm(tmp_path):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    (pasta / "remotion_episode.tsx").write_text(
+        "export const Episode = () => null;\n", encoding="utf-8",
+    )
+    manifesto = {
+        "perfil": EN_FOLCLORE.nome,
+        "renderer": "remotion_m4",
+        "remotion_modo": "deterministico",
+        "m4_usage": [],
+    }
+    checagem = verificar._checar_render_remotion(str(pasta), manifesto)
+    assert checagem.ok is True
+
+    (pasta / "remotion_episode.tsx").unlink()
+    sem_tsx = verificar._checar_render_remotion(str(pasta), manifesto)
+    assert sem_tsx.ok is False
