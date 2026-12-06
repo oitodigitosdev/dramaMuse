@@ -23,7 +23,8 @@ from dataclasses import dataclass
 
 REPO_PADRAO = "marcoscoelhov/dramaMuse"
 MARCA = "veredito=ok"
-TOKEN_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
+MARCA_RE = re.compile(r"\bveredito=ok\b")
+TOKEN_SHA = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
 PREFIXO_MIN = 7
 
 
@@ -50,14 +51,14 @@ class Resultado:
 
 
 def e_merge(commit: dict) -> bool:
-    """Merge commit: pais demais, ou assunto começando com `Merge `.
+    """Merge commit: mais de um pai; sem `parents`, cai no prefixo `Merge `.
 
-    `gh pr view --json commits` não devolve pais, então o assunto é o sinal
-    disponível; commits normais do repo nunca começam com `Merge `.
+    Com `parents` presente (caso real via API REST), um commit de 1 pai cujo
+    assunto comece com `Merge ` continua sendo conferido normalmente.
     """
     pais = commit.get("parents")
-    if isinstance(pais, list) and len(pais) > 1:
-        return True
+    if isinstance(pais, list):
+        return len(pais) > 1
     return (commit.get("messageHeadline") or "").startswith("Merge ")
 
 
@@ -78,7 +79,7 @@ def tem_veredito_no_head(revisao: dict) -> bool:
     if len(head) < PREFIXO_MIN:
         return False
     for texto in textos(revisao):
-        if MARCA not in texto:
+        if not MARCA_RE.search(texto):
             continue
         for token in TOKEN_SHA.findall(texto):
             token = token.lower()
@@ -146,37 +147,65 @@ def _json(args: list[str]):
         raise ErroGh(f"gh devolveu JSON inválido para: {' '.join(args)}") from exc
 
 
-def ler_pr(repo: str, numero: int) -> tuple[str, list[dict]]:
-    dados = _json(["pr", "view", str(numero), "--repo", repo,
-                   "--json", "baseRefName,headRefOid,commits"])
-    commits = [{"oid": c.get("oid") or "", "messageHeadline": c.get("messageHeadline") or ""}
-               for c in dados.get("commits") or []]
-    return dados.get("baseRefName") or "", commits
-
-
-def ler_origens(repo: str, sha: str) -> list[dict]:
-    # `--paginate` com `--jq '.[]'` sai NDJSON: junta as páginas sem quebrar o JSON.
-    saida = _gh(["api", "--paginate", f"repos/{repo}/commits/{sha}/pulls",
-                 "--jq", ".[] | {number: .number, base: .base, merged_at: .merged_at}"])
-    origens: list[dict] = []
+def _ndjson(args: list[str], contexto: str) -> list[dict]:
+    """Lê saída NDJSON de `gh api --paginate --jq '.[] | ...'`."""
+    saida = _gh(args)
+    itens: list[dict] = []
     for linha in saida.splitlines():
         linha = linha.strip()
         if not linha:
             continue
         try:
-            origens.append(json.loads(linha))
+            itens.append(json.loads(linha))
         except json.JSONDecodeError as exc:
-            raise ErroGh(f"gh devolveu JSON inválido em commits/{sha}/pulls") from exc
-    return origens
+            raise ErroGh(f"gh devolveu JSON inválido em {contexto}") from exc
+    return itens
+
+
+def ler_pr(repo: str, numero: int) -> tuple[str, list[dict]]:
+    pr = _json(["api", f"repos/{repo}/pulls/{numero}"])
+    base_ref = (pr.get("base") or {}).get("ref") or ""
+    commits_brutos = _ndjson(
+        ["api", "--paginate", f"repos/{repo}/pulls/{numero}/commits?per_page=100",
+         "--jq", '.[] | {oid: .sha, parents: .parents, '
+                 'messageHeadline: ((.commit.message // "") | split("\n")[0])}'],
+        f"pulls/{numero}/commits",
+    )
+    commits = [
+        {
+            "oid": (c.get("oid") or "").lower(),
+            "parents": c.get("parents") if isinstance(c.get("parents"), list) else [],
+            "messageHeadline": c.get("messageHeadline") or "",
+        }
+        for c in commits_brutos
+    ]
+    return base_ref, commits
+
+
+def ler_origens(repo: str, sha: str) -> list[dict]:
+    return _ndjson(
+        ["api", "--paginate", f"repos/{repo}/commits/{sha}/pulls?per_page=100",
+         "--jq", ".[] | {number: .number, base: .base, merged_at: .merged_at}"],
+        f"commits/{sha}/pulls",
+    )
 
 
 def ler_revisao(repo: str, numero: int) -> dict:
-    dados = _json(["pr", "view", str(numero), "--repo", repo,
-                   "--json", "comments,reviews,headRefOid"])
+    pr = _json(["api", f"repos/{repo}/pulls/{numero}"])
+    comments = _ndjson(
+        ["api", "--paginate", f"repos/{repo}/issues/{numero}/comments?per_page=100",
+         "--jq", '.[] | {body: (.body // "")}'],
+        f"issues/{numero}/comments",
+    )
+    reviews = _ndjson(
+        ["api", "--paginate", f"repos/{repo}/pulls/{numero}/reviews?per_page=100",
+         "--jq", '.[] | {body: (.body // "")}'],
+        f"pulls/{numero}/reviews",
+    )
     return {
-        "comments": dados.get("comments") or [],
-        "reviews": dados.get("reviews") or [],
-        "headRefOid": dados.get("headRefOid") or "",
+        "comments": comments,
+        "reviews": reviews,
+        "headRefOid": ((pr.get("head") or {}).get("sha") or ""),
     }
 
 
@@ -191,8 +220,13 @@ def main(argv: list[str] | None = None) -> int:
         base_ref, commits = ler_pr(args.repo, args.numero)
         if base_ref != "main":
             raise ErroUso(f"base do PR #{args.numero} é {base_ref!r}, esperado 'main'")
-        origens = {c["oid"]: ler_origens(args.repo, c["oid"])
-                   for c in commits if not e_merge(c)}
+        origens: dict[str, list[dict]] = {}
+        for c in commits:
+            if e_merge(c):
+                continue
+            sha = (c.get("oid") or "").lower()
+            if sha and sha not in origens:
+                origens[sha] = ler_origens(args.repo, sha)
         numeros = {pr.get("number") for prs in origens.values() for pr in prs if e_origem(pr)}
         revisoes = {n: ler_revisao(args.repo, n) for n in sorted(numeros) if n is not None}
         resultados = conferir(base_ref, commits, origens, revisoes)
