@@ -385,10 +385,11 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
                    seed: int | None = None,
-                   subject_reference: str | list[dict] | None = None) -> str:
+                   subject_reference: str | list[dict] | None = None,
+                   aspect: str = "9:16") -> str:
     # Endpoint e formato conforme API MiniMax image-01.
     payload: dict[str, object] = {
-        "model": model, "prompt": prompt, "aspect_ratio": "9:16",
+        "model": model, "prompt": prompt, "aspect_ratio": aspect,
         "response_format": "url", "n": 1, "prompt_optimizer": True,
     }
     if seed is not None:

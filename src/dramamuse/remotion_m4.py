@@ -20,7 +20,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, TypeGuard
 
 import requests
 from PIL import Image, ImageFilter
@@ -40,6 +40,30 @@ _M4_URL_PADRAO = "https://api.minimax.io/v1/chat/completions"
 _M4_MODEL_PADRAO = "MiniMax-M4"
 _PRECO_M4_IN_M = 0.80
 _PRECO_M4_OUT_M = 3.10
+
+# Estilo exato do piloto aprovado (gerar_cutouts.py): sujeito isolado em branco puro.
+RECORTE_STYLE = (
+    "vintage editorial ink and watercolor illustration sticker, bold dark ink linework, "
+    "muted earthy tones with deep crimson accent, dramatic shading, centered single isolated "
+    "subject with full margins, completely solid pure white #FFFFFF background, no background "
+    "elements, no frame, no text, no letters, no watermark"
+)
+FUNDO_SUFIXO = (
+    "vintage editorial ink etching and moody wash illustration, deep charcoal and muted "
+    "crimson tones, dark moody vignette, no text, no letters"
+)
+SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
+PALETAS_VALIDAS = ("noir", "paper", "crimson")
+ESCALAS_VALIDAS = ("hero", "apoio")
+ENTRADAS_VALIDAS = ("slam", "slide", "drift", "zoom")
+BATIDA_MIN_FRAMES = 15
+BATIDA_MAX_FRAMES = 120
+MAX_APOIO = 2
+EXEMPLO_PILOTO = KIT_DIR / "exemplo_piloto.json"
+# Medicao real (piloto): plano visual de 85 s gastou 22900 tokens de saida e 232 s.
+_PLANO_MAX_TOKENS = 32000
+_PLANO_TIMEOUT_S = 600
+_ID_ASSET = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
 
 def renderer_ativo() -> str:
@@ -158,12 +182,34 @@ def converter_srt_para_cues(
     return cues
 
 
-def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 7) -> tuple[int, int]:
-    """Cria sticker PNG com borda fina envelhecida (#D8CFBE).
+def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
+    """A borda da imagem e clara o bastante para o flood-fill do sticker?."""
+    with Image.open(origem) as imagem:
+        img = imagem.convert("RGBA")
+        w, h = img.size
+        pix = img.load()
 
-    Se a imagem tiver fundo claro nas bordas (cutout dedicado), remove o fundo
-    via flood-fill (PIL puro) preservando brancos internos. Se for cena cheia,
-    aplica moldura fina de recorte de dossie mantendo a arte intacta.
+        def _claro(x: int, y: int) -> bool:
+            r, g, b, _ = pix[x, y]
+            return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
+
+        borda_total = 2 * (w + h)
+        claros = (
+            sum(1 for x in range(w) if _claro(x, 0))
+            + sum(1 for x in range(w) if _claro(x, h - 1))
+            + sum(1 for y in range(h) if _claro(0, y))
+            + sum(1 for y in range(h) if _claro(w - 1, y))
+        )
+    return claros >= borda_total * limiar
+
+
+def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 16) -> tuple[int, int]:
+    """Recorta um sujeito em fundo branco e devolve sticker RGBA com contorno off-white.
+
+    Mesmo `make_sticker` do piloto aprovado: flood-fill nas bordas (PIL puro,
+    preservando brancos internos), contorno de 16 px em (246,242,233,255) e
+    recorte com 8 px de folga. Nao existe mais o ramo de card emoldurado para
+    cena cheia: imagem sem borda clara e recusada antes de chegar aqui.
     """
     img = Image.open(origem).convert("RGBA")
     w, h = img.size
@@ -173,64 +219,51 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 7)
         r, g, b, _ = pix[x, y]
         return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
 
-    borda_total = 2 * (w + h)
-    claros_borda = (
-        sum(1 for x in range(w) if _claro(x, 0))
-        + sum(1 for x in range(w) if _claro(x, h - 1))
-        + sum(1 for y in range(h) if _claro(0, y))
-        + sum(1 for y in range(h) if _claro(w - 1, y))
-    )
+    bg = bytearray(w * h)
+    q: collections.deque[tuple[int, int]] = collections.deque()
+    for x in range(w):
+        if _claro(x, 0):
+            bg[x] = 1
+            q.append((x, 0))
+        if _claro(x, h - 1):
+            bg[(h - 1) * w + x] = 1
+            q.append((x, h - 1))
+    for y in range(h):
+        if _claro(0, y) and not bg[y * w]:
+            bg[y * w] = 1
+            q.append((0, y))
+        if _claro(w - 1, y) and not bg[y * w + (w - 1)]:
+            bg[y * w + (w - 1)] = 1
+            q.append((w - 1, y))
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg[idx] and _claro(nx, ny):
+                    bg[idx] = 1
+                    q.append((nx, ny))
 
-    if claros_borda >= borda_total * 0.45:
-        bg = bytearray(w * h)
-        q: collections.deque[tuple[int, int]] = collections.deque()
-        for x in range(w):
-            if _claro(x, 0):
-                bg[x] = 1
-                q.append((x, 0))
-            if _claro(x, h - 1):
-                bg[(h - 1) * w + x] = 1
-                q.append((x, h - 1))
-        for y in range(h):
-            if _claro(0, y) and not bg[y * w]:
-                bg[y * w] = 1
-                q.append((0, y))
-            if _claro(w - 1, y) and not bg[y * w + (w - 1)]:
-                bg[y * w + (w - 1)] = 1
-                q.append((w - 1, y))
-        while q:
-            cx, cy = q.popleft()
-            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-                if 0 <= nx < w and 0 <= ny < h:
-                    idx = ny * w + nx
-                    if not bg[idx] and _claro(nx, ny):
-                        bg[idx] = 1
-                        q.append((nx, ny))
+    fg_mask = Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
+    fg_mask = fg_mask.filter(ImageFilter.GaussianBlur(radius=1.0))
+    border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
+    border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=1.5))
 
-        fg_mask = Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
-        fg_mask = fg_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
-        border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
-        border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=1.0))
-
-        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        border_layer = Image.new("RGBA", (w, h), (216, 207, 190, 235))
-        canvas.paste(border_layer, (0, 0), border_mask)
-        fg_rgba = img.copy()
-        fg_rgba.putalpha(fg_mask)
-        canvas = Image.alpha_composite(canvas, fg_rgba)
-        bbox = canvas.getbbox()
-        if bbox:
-            pad = 6
-            canvas = canvas.crop((
-                max(0, bbox[0] - pad),
-                max(0, bbox[1] - pad),
-                min(w, bbox[2] + pad),
-                min(h, bbox[3] + pad),
-            ))
-    else:
-        # Cena cheia: gera card/recorte editorial com moldura fina envelhecida
-        canvas = Image.new("RGBA", (w + borda_px * 2, h + borda_px * 2), (216, 207, 190, 240))
-        canvas.paste(img, (borda_px, borda_px))
+    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    border_layer = Image.new("RGBA", (w, h), (246, 242, 233, 255))
+    canvas.paste(border_layer, (0, 0), border_mask)
+    fg_rgba = img.copy()
+    fg_rgba.putalpha(fg_mask)
+    canvas = Image.alpha_composite(canvas, fg_rgba)
+    bbox = canvas.getbbox()
+    if bbox:
+        pad = 8
+        canvas = canvas.crop((
+            max(0, bbox[0] - pad),
+            max(0, bbox[1] - pad),
+            min(w, bbox[2] + pad),
+            min(h, bbox[3] + pad),
+        ))
 
     canvas.save(destino, "PNG")
     return canvas.size
@@ -278,21 +311,46 @@ def gerar_sfx_procedurais(sfx_dir: Path, duracao_s: float) -> None:
         rodar_comando(cmd, timeout=60, o_que="gerar efeitos do Remotion")
 
 
-def _selecionar_indices(total: int, limite: int) -> list[int]:
-    if total <= limite:
-        return list(range(total))
-    passo = (total - 1) / max(1, limite - 1)
-    return sorted({int(round(i * passo)) for i in range(limite)})
+def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
+    """Chama o MiniMax image-01 do caminho existente em `minimax.py`."""
+    from . import minimax
+
+    key = sem_bearer(os.getenv("MINIMAX_API_KEY", ""))
+    if not key:
+        raise RuntimeError("MINIMAX_API_KEY ausente para gerar os assets do plano visual")
+    base = os.getenv(
+        "MINIMAX_BASE", os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1"),
+    ).rstrip("/")
+    model = os.getenv("MINIMAX_MODEL", os.getenv("MINIMAX_IMAGE_MODEL", "image-01"))
+    minimax._gerar_minimax(prompt, str(destino), base, model, key, aspect=aspect)
 
 
-def preparar_assets_episodio(
-    imagens: list[str],
+def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
+    """Tenta gerar; falha do filtro (RuntimeError) limpa o destino e devolve False."""
+    try:
+        _gerar_imagem_minimax(prompt, destino, aspect)
+        return True
+    except RuntimeError:
+        destino.unlink(missing_ok=True)
+        return False
+
+
+def preparar_assets_plano_visual(
+    pasta: str | Path,
+    plano: dict[str, Any],
     public_dir: Path,
     *,
     capa: str | None = None,
-    max_stickers: int = 8,
-) -> list[dict[str, Any]]:
-    """Prepara cutouts/cards e fundos a partir das imagens ja geradas do episodio."""
+) -> tuple[list[dict[str, Any]], int]:
+    """Gera/reaproveita recortes e fundos do plano visual e monta o manifest.
+
+    O bruto fica na pasta do episodio (`recorte-<id>.png` / `fundo-<id>.png`):
+    se ja existe, nao chama a API de novo. Cada recorte sem borda clara e
+    gerado outra vez UMA vez; se insistir, e descartado (nunca vira card).
+    Devolve (manifest, n_imagens_minimax).
+    """
+    pasta = Path(pasta)
+    pasta.mkdir(parents=True, exist_ok=True)
     assets_dir = public_dir / "assets"
     if assets_dir.exists():
         shutil.rmtree(assets_dir)
@@ -302,33 +360,125 @@ def preparar_assets_episodio(
     if capa and os.path.isfile(capa):
         _copiar(capa, assets_dir / "capa.jpg")
 
-    validas = [p for p in imagens if os.path.isfile(p)]
-    if not validas:
-        return manifest
-
-    # Seleciona ate `max_stickers` imagens distribuidas ao longo do episodio
-    idxs = _selecionar_indices(len(validas), max_stickers)
-    for ordem, idx in enumerate(idxs, 1):
-        src = validas[idx]
-        aid = f"card_{ordem:02d}"
+    n_imagens = 0
+    validos: list[dict[str, Any]] = []
+    for item in plano["recortes"]:
+        aid = item["id"]
+        suave = f"{item['prompt_suave']}, {RECORTE_STYLE}"
+        prompt = f"{item['prompt_sujeito']}, {RECORTE_STYLE}"
+        raw = pasta / f"recorte-{aid}.png"
+        chamadas = 0
+        if not raw.is_file():
+            # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
+            # unica segunda tentativa com a versao mais contida.
+            chamadas += 1
+            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                prompt = suave
+                chamadas += 1
+                if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                    prompt = ""
+        if prompt and raw.is_file() and not borda_clara(raw):
+            # A tentativa extra por borda nao clara continua valendo,
+            # limitada ao teto de 3 chamadas por recorte.
+            raw.unlink(missing_ok=True)
+            chamadas += 1
+            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                if prompt != suave and chamadas < 3:
+                    chamadas += 1
+                    _tentar_gerar_imagem(suave, raw, item["aspect"])
+        n_imagens += chamadas
+        if not raw.is_file() or not borda_clara(raw):
+            raw.unlink(missing_ok=True)
+            if item.get("ameaca") is True:
+                raise RuntimeError(f"sem recorte da ameaca ({aid})")
+            print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
+                  "descartado", flush=True)
+            continue
         dst = assets_dir / f"{aid}.png"
-        w, h = recortar_sticker(src, dst, borda_px=7)
+        w, h = recortar_sticker(raw, dst, borda_px=16)
         manifest.append({
             "id": aid,
             "kind": "cutout",
             "file": f"assets/{aid}.png",
-            "source_index": idx + 1,
             "w": w,
             "h": h,
         })
+        validos.append(item)
 
-    # Dois fundos atmosfericos (inicio e segunda metade)
-    bg_idxs = _selecionar_indices(len(validas), min(2, len(validas)))
-    for ordem, idx in enumerate(bg_idxs, 1):
-        src = validas[idx]
-        aid = f"bg_{ordem:02d}"
+    if len(validos) < 4:
+        raise RuntimeError(
+            f"plano visual com {len(validos)} recortes validos; o Remotion exige ao menos 4"
+        )
+
+    # O plano persistido so aponta para recortes que existem no disco.
+    ids_validos = {item["id"] for item in validos}
+    ameaca_id = next(
+        (item["id"] for item in validos if item.get("ameaca") is True),
+        validos[0]["id"],
+    )
+    plano["recortes"] = validos
+    candidatos = [ameaca_id] + [item["id"] for item in validos]
+    candidatos = list(dict.fromkeys(candidatos))
+    batidas = [batida for ato in plano["atos"] for batida in ato["batidas"]]
+    for indice, batida in enumerate(batidas):
+        # Recorte descartado some tambem da lista de apoio da batida.
+        apoio = [aid for aid in batida.get("apoio") or [] if aid in ids_validos]
+        if apoio != (batida.get("apoio") or []):
+            if apoio:
+                batida["apoio"] = apoio
+            else:
+                batida.pop("apoio", None)
+        if batida["recorte"] in ids_validos:
+            continue
+        # Recorte descartado: a batida passa a usar a ameaca (ou o primeiro
+        # recorte valido), sem repetir recorte+escala da batida vizinha.
+        vizinhos = []
+        if indice > 0:
+            vizinhos.append(batidas[indice - 1])
+        if indice + 1 < len(batidas):
+            vizinhos.append(batidas[indice + 1])
+        escolhido = next((
+            cand for cand in candidatos
+            if not any(v["recorte"] == cand and v["escala"] == batida["escala"]
+                       for v in vizinhos)
+        ), ameaca_id)
+        batida["recorte"] = escolhido
+        if escolhido in (batida.get("apoio") or []):
+            batida["apoio"] = [aid for aid in batida["apoio"] if aid != escolhido]
+            if not batida["apoio"]:
+                batida.pop("apoio", None)
+
+    fundos_usados = {
+        ato["fundo_id"]
+        for ato in plano["atos"]
+        if ato.get("fundo_id")
+    }
+    sem_fundo: set[str] = set()
+    for item in plano["fundos"]:
+        aid = item["id"]
+        if aid not in fundos_usados:
+            continue
+        prompt = f"{item['prompt_ambiente']}, {FUNDO_SUFIXO}"
+        raw = pasta / f"fundo-{aid}.png"
+        if not raw.is_file():
+            # Fundo barrado pelo filtro: uma unica segunda tentativa; se falhar
+            # de novo, o episodio segue sem ele.
+            for tentativa in range(2):
+                n_imagens += 1
+                try:
+                    _gerar_imagem_minimax(prompt, raw, "9:16")
+                    break
+                except RuntimeError:
+                    raw.unlink(missing_ok=True)
+                    if tentativa == 1:
+                        sem_fundo.add(aid)
+        if aid in sem_fundo or not raw.is_file():
+            sem_fundo.add(aid)
+            print(f"Aviso: fundo {aid} barrado nas duas gerações; seguindo sem ele",
+                  flush=True)
+            continue
         dst = assets_dir / f"{aid}.png"
-        with Image.open(src) as im:
+        with Image.open(raw) as im:
             rgb = im.convert("RGB")
             rgb.save(dst, "PNG")
             w, h = rgb.size
@@ -336,15 +486,24 @@ def preparar_assets_episodio(
             "id": aid,
             "kind": "bg",
             "file": f"assets/{aid}.png",
-            "source_index": idx + 1,
             "w": w,
             "h": h,
         })
 
+    if sem_fundo:
+        # O plano persistido continua relivavel (a lista de fundos nao muda),
+        # mas nenhum ato aponta para o fundo que nao existe no disco.
+        for ato in plano["atos"]:
+            if ato.get("fundo_id") in sem_fundo:
+                ato["fundo_id"] = None
+
+    (pasta / "plano_visual.json").write_text(
+        json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
     (public_dir / "assets_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8",
     )
-    return manifest
+    return manifest, n_imagens
 
 
 def _extrair_tsx(texto: str) -> str:
@@ -379,6 +538,7 @@ def _chamar_m4_api(
     *,
     temperature: float = 0.4,
     max_tokens: int = 16000,
+    timeout: int = 240,
 ) -> tuple[str, dict[str, Any]]:
     url = os.getenv("DRAMAMUSE_M4_URL", _M4_URL_PADRAO).strip() or _M4_URL_PADRAO
     model = os.getenv("DRAMAMUSE_M4_MODEL", _M4_MODEL_PADRAO).strip() or _M4_MODEL_PADRAO
@@ -394,7 +554,7 @@ def _chamar_m4_api(
             "max_tokens": max_tokens,
             "reasoning_effort": "low",
         },
-        timeout=240,
+        timeout=timeout,
         _servico="minimax_m4",
     )
     verificar_http(resp)
@@ -417,10 +577,409 @@ def _chamar_m4_api(
     }
 
 
+def _extrair_plano(texto: str) -> dict[str, Any]:
+    """Le o JSON estrito do plano visual, tolerando cerca e bloco de raciocinio."""
+    limpo = re.sub(r"<think>.*?</think>", "", texto, flags=re.S).strip()
+    candidatos: list[str] = []
+    cercado = re.search(r"```(?:json)?[ \t]*\n(.*?)```", limpo, flags=re.S)
+    if cercado:
+        candidatos.append(cercado.group(1).strip())
+    candidatos.append(limpo)
+    inicio, fim = limpo.find("{"), limpo.rfind("}")
+    if 0 <= inicio < fim:
+        candidatos.append(limpo[inicio:fim + 1])
+    for candidato in candidatos:
+        try:
+            plano = json.loads(candidato)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(plano, dict):
+            return plano
+    raise RuntimeError("plano visual: resposta do M4 sem JSON valido")
+
+
+def _e_inteiro(valor: Any) -> TypeGuard[int]:
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
+    """Recusa na fronteira o plano que o diretor nao consegue executar.
+
+    `minimo` cai para 4 ao reler o plano persistido: recortes sem fundo branco
+    sao descartados e o plano em disco guarda so os validos.
+    """
+    if not isinstance(plano, dict):
+        raise RuntimeError("plano visual invalido: JSON nao e um objeto")
+
+    recortes = plano.get("recortes")
+    if not isinstance(recortes, list) or not minimo <= len(recortes) <= 9:
+        raise RuntimeError(f"plano visual invalido: recortes fora de {minimo}..9")
+    ids: set[str] = set()
+    ameacas = 0
+    for item in recortes:
+        if not isinstance(item, dict):
+            raise RuntimeError("plano visual invalido: recorte nao e objeto")
+        rid = item.get("id")
+        if not isinstance(rid, str) or not _ID_ASSET.match(rid) or rid in ids:
+            raise RuntimeError(f"plano visual invalido: id de recorte repetido/invalido ({rid!r})")
+        if not isinstance(item.get("prompt_sujeito"), str) or not item["prompt_sujeito"].strip():
+            raise RuntimeError(f"plano visual invalido: recorte {rid} sem prompt_sujeito")
+        if not isinstance(item.get("prompt_suave"), str) or not item["prompt_suave"].strip():
+            raise RuntimeError(f"plano visual invalido: recorte {rid} sem prompt_suave")
+        ameaca = item.get("ameaca", False)
+        if not isinstance(ameaca, bool):
+            raise RuntimeError(f"plano visual invalido: ameaca do recorte {rid} nao e booleano")
+        ameacas += int(ameaca)
+        if item.get("aspect") not in ("1:1", "3:4"):
+            raise RuntimeError(f"plano visual invalido: aspecto do recorte {rid} fora de 1:1/3:4")
+        ids.add(rid)
+    if ameacas != 1:
+        raise RuntimeError(
+            f"plano visual invalido: recortes precisam de exatamente 1 ameaca (tem {ameacas})"
+        )
+
+    fundos = plano.get("fundos")
+    if not isinstance(fundos, list) or len(fundos) != 2:
+        raise RuntimeError("plano visual invalido: fundos precisa de exatamente 2")
+    ids_fundos: set[str] = set()
+    for item in fundos:
+        if not isinstance(item, dict):
+            raise RuntimeError("plano visual invalido: fundo nao e objeto")
+        fid = item.get("id")
+        if not isinstance(fid, str) or not _ID_ASSET.match(fid) or fid in ids_fundos:
+            raise RuntimeError(f"plano visual invalido: id de fundo repetido/invalido ({fid!r})")
+        if fid in ids:
+            raise RuntimeError(f"plano visual invalido: id de fundo colide com recorte ({fid!r})")
+        if not isinstance(item.get("prompt_ambiente"), str) or not item["prompt_ambiente"].strip():
+            raise RuntimeError(f"plano visual invalido: fundo {fid} sem prompt_ambiente")
+        ids_fundos.add(fid)
+
+    atos = plano.get("atos")
+    if not isinstance(atos, list) or not 4 <= len(atos) <= 7:
+        raise RuntimeError("plano visual invalido: atos fora de 4..7")
+    ids_ameaca = {item["id"] for item in recortes if item.get("ameaca") is True}
+    paletas_usadas: set[str] = set()
+    anterior: dict[str, Any] | None = None
+    esperado = 0
+    for numero, ato in enumerate(atos, 1):
+        if not isinstance(ato, dict):
+            raise RuntimeError(f"plano visual invalido: ato {numero} nao e objeto")
+        inicio, fim = ato.get("inicio_frame"), ato.get("fim_frame")
+        if not _e_inteiro(inicio) or not _e_inteiro(fim) or fim <= inicio:
+            raise RuntimeError(f"plano visual invalido: frames do ato {numero} invalidos")
+        if inicio != esperado:
+            raise RuntimeError(
+                f"plano visual invalido: ato {numero} comeca em {inicio}, esperado {esperado}"
+            )
+        if fim > total_frames:
+            raise RuntimeError(f"plano visual invalido: ato {numero} passa do fim do video")
+        esperado = fim
+        if ato.get("paleta") not in PALETAS_VALIDAS:
+            raise RuntimeError(f"plano visual invalido: paleta do ato {numero} invalida")
+        paletas_usadas.add(ato["paleta"])
+        fundo_id = ato.get("fundo_id")
+        if fundo_id is not None and (not isinstance(fundo_id, str) or fundo_id not in ids_fundos):
+            raise RuntimeError(f"plano visual invalido: fundo desconhecido no ato {numero}")
+        if not isinstance(ato.get("titulo"), str):
+            raise RuntimeError(f"plano visual invalido: ato {numero} sem titulo")
+        batidas = ato.get("batidas")
+        if not isinstance(batidas, list) or not batidas:
+            raise RuntimeError(f"plano visual invalido: ato {numero} sem batidas")
+        esperado_batida = inicio
+        for indice, batida in enumerate(batidas, 1):
+            onde = f"batida {indice} do ato {numero}"
+            if not isinstance(batida, dict):
+                raise RuntimeError(f"plano visual invalido: {onde} nao e objeto")
+            b_inicio, b_fim = batida.get("inicio_frame"), batida.get("fim_frame")
+            if not _e_inteiro(b_inicio) or not _e_inteiro(b_fim) or b_fim <= b_inicio:
+                raise RuntimeError(f"plano visual invalido: frames da {onde} invalidos")
+            if b_inicio != esperado_batida:
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} comeca em {b_inicio}, esperado {esperado_batida}"
+                )
+            duracao = b_fim - b_inicio
+            if not BATIDA_MIN_FRAMES <= duracao <= BATIDA_MAX_FRAMES:
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} dura {duracao} frames "
+                    f"(fora de {BATIDA_MIN_FRAMES}..{BATIDA_MAX_FRAMES})"
+                )
+            esperado_batida = b_fim
+            rid = batida.get("recorte")
+            if not isinstance(rid, str) or rid not in ids:
+                raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente na {onde}")
+            apoio = batida.get("apoio")
+            if apoio is None:
+                apoio = []
+            if not isinstance(apoio, list) or len(apoio) > MAX_APOIO:
+                raise RuntimeError(
+                    f"plano visual invalido: apoio da {onde} fora de 0..{MAX_APOIO}"
+                )
+            for aid in apoio:
+                if not isinstance(aid, str) or aid not in ids:
+                    raise RuntimeError(
+                        f"plano visual invalido: recorte de apoio {aid!r} inexistente na {onde}"
+                    )
+                if aid == rid:
+                    raise RuntimeError(
+                        f"plano visual invalido: apoio da {onde} repete o recorte principal"
+                    )
+            if len(set(apoio)) != len(apoio):
+                raise RuntimeError(f"plano visual invalido: apoio da {onde} com id repetido")
+            if batida.get("escala") not in ESCALAS_VALIDAS:
+                raise RuntimeError(f"plano visual invalido: escala da {onde} invalida")
+            if batida.get("entrada") not in ENTRADAS_VALIDAS:
+                raise RuntimeError(f"plano visual invalido: entrada da {onde} invalida")
+            if anterior is not None and (
+                anterior["recorte"] == rid and anterior["escala"] == batida["escala"]
+            ):
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} repete recorte `{rid}` na escala "
+                    f"`{batida['escala']}` da batida anterior"
+                )
+            documento, carimbo = batida.get("documento"), batida.get("carimbo")
+            for campo, valor in (("documento", documento), ("carimbo", carimbo)):
+                if valor is not None and not isinstance(valor, str):
+                    raise RuntimeError(f"plano visual invalido: {campo} da {onde} invalido")
+            if documento is not None and carimbo is not None:
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} tem documento e carimbo ao mesmo tempo"
+                )
+            sfx = batida.get("sfx")
+            if sfx is None:
+                sfx = []
+            if not isinstance(sfx, list):
+                raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
+            normalizados = []
+            for efeito in sfx:
+                if not isinstance(efeito, dict):
+                    raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
+                nome = str(efeito.get("arquivo") or "").removesuffix(".mp3")
+                frame = efeito.get("frame")
+                if nome not in SFX_VALIDOS:
+                    raise RuntimeError(
+                        f"plano visual invalido: sfx {efeito.get('arquivo')!r} "
+                        f"fora de {SFX_VALIDOS}"
+                    )
+                if not _e_inteiro(frame) or not b_inicio <= frame <= b_fim:
+                    raise RuntimeError(
+                        f"plano visual invalido: frame do sfx {nome} fora da {onde}"
+                    )
+                normalizados.append({"arquivo": f"{nome}.mp3", "frame": frame})
+            batida["sfx"] = normalizados
+            anterior = batida
+        if esperado_batida != fim:
+            raise RuntimeError(
+                f"plano visual invalido: batidas do ato {numero} cobrem ate "
+                f"{esperado_batida}, o ato termina em {fim}"
+            )
+    if esperado != total_frames:
+        raise RuntimeError(
+            f"plano visual invalido: atos cobrem ate {esperado}, o video tem {total_frames} frames"
+        )
+    if not (ids_ameaca & {batida["recorte"] for batida in atos[0]["batidas"]}):
+        raise RuntimeError("plano visual invalido: a ameaca nao aparece nas batidas do ato 1")
+    if not (ids_ameaca & {batida["recorte"] for batida in atos[-1]["batidas"]}):
+        raise RuntimeError("plano visual invalido: a ameaca nao aparece nas batidas do climax")
+    faltando = [paleta for paleta in PALETAS_VALIDAS if paleta not in paletas_usadas]
+    if faltando:
+        raise RuntimeError(
+            f"plano visual invalido: atos sem as paletas {', '.join(faltando)}"
+        )
+
+
+def _exemplo_piloto() -> dict[str, Any]:
+    """Exemplo resolvido do piloto aprovado (few-shot do plano visual)."""
+    try:
+        exemplo = json.loads(EXEMPLO_PILOTO.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as erro:
+        raise RuntimeError(f"exemplo do piloto ilegivel: {erro}") from None
+    if not isinstance(exemplo, dict) or not isinstance(exemplo.get("plano"), dict):
+        raise RuntimeError("exemplo do piloto sem plano visual")
+    return exemplo
+
+
+def gerar_plano_visual(
+    roteiro: dict[str, Any],
+    captions: list[dict[str, Any]],
+    total_frames: int,
+    key: str,
+    *,
+    pasta: str | Path,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Uma chamada M4 devolve recortes, fundos e a direcao ato por ato em JSON estrito."""
+    system_prompt = (
+        "You are the art director of a 9:16 (1080x1920, 30fps) cutout-animation horror short.\n"
+        "Return ONLY one JSON object (no prose, no markdown) with exactly this shape:\n"
+        '{"recortes":[{"id":"snake_case","prompt_sujeito":"...","prompt_suave":"...",'
+        '"ameaca":false,"aspect":"1:1"|"3:4"}],'
+        '"fundos":[{"id":"snake_case","prompt_ambiente":"..."}],'
+        '"atos":[{"inicio_frame":0,"fim_frame":123,"paleta":"noir"|"paper"|"crimson",'
+        '"fundo_id":"snake_case"|null,"titulo":"...",'
+        '"batidas":[{"inicio_frame":0,"fim_frame":60,"recorte":"id",'
+        '"apoio":["id"]|[],'
+        '"escala":"hero"|"apoio","entrada":"slam"|"slide"|"drift"|"zoom",'
+        '"documento":"..."|null,"carimbo":"..."|null,'
+        '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
+        "RULES:\n"
+        "- 5 to 9 cutouts; each is ONE story subject (character from the waist up, "
+        "creature or key object). No scenery in a cutout prompt.\n"
+        "- `prompt_sujeito` describes ONLY the subject: who or what it is, pose, clothing, "
+        "expression, one defining marking. NO art style, medium, background, frame, border, "
+        "and never words like transparent or isolated: the renderer adds the illustration "
+        "style and the solid pure white background afterwards.\n"
+        "- Tell horror by suggestion: no explicit gore (viscera, dripping blood, mutilation), "
+        "no nudity, no child in danger; describe any young character as \"young adult\".\n"
+        "- Every cutout also needs `prompt_suave`: the same subject described in a more "
+        "restrained way, used if the first prompt is rejected by the image filter.\n"
+        "- Exactly ONE cutout has `ameaca`: true and it is the threat/entity of the story.\n"
+        "- Exactly 2 backgrounds: the story environment, no people, 9:16.\n"
+        "- 4 to 7 acts covering frames 0..TOTAL exactly, no gaps and no overlap.\n"
+        "- Each act has a `batidas` list: the beats of the act. The beats of an act cover "
+        "exactly its `inicio_frame..fim_frame`, in order, with no gap and no overlap.\n"
+        "- Each beat lasts 15 to 120 frames (0.5 to 4 s).\n"
+        "- Reuse cutouts across many beats, changing the scale and the entry between them. "
+        "Two consecutive beats never repeat the same cutout with the same scale.\n"
+        "- A beat may list up to 2 `apoio` ids: supporting cutouts shown beside the main one "
+        "at supporting scale, never the same as the main cutout and never duplicated.\n"
+        "- A beat has at most one of `documento` or `carimbo`, never both.\n"
+        "- The threat appears in act 1 and again at the climax, checked in the beats.\n"
+        "- Use noir, paper and crimson at least once each across the acts.\n"
+        "- SFX only boom, knock, whoosh or ring, inside the beat frame range.\n"
+        "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
+        "longer than 3 s without a visual event (cutout change, entry, title, card or stamp)."
+    )
+    cenas = [
+        {"cena": i + 1, "fala": c.get("fala", "")}
+        for i, c in enumerate(roteiro.get("cenas") or [])
+    ]
+    exemplo = _exemplo_piloto()
+    exemplo_plano = json.dumps(exemplo["plano"], ensure_ascii=False, indent=2)
+    user_prompt = (
+        f'Direct the visual plan of "{roteiro.get("titulo", "Folklore Horror")}" '
+        f"({total_frames} frames @ {FPS}fps).\n\n"
+        "### Example of an approved direction (approved by the channel owner — DIFFERENT "
+        "story: learn the density, rhythm, cutout reuse, supporting cutouts, palette flips "
+        "and SFX timing; NEVER copy its subjects, names or texts):\n"
+        f"Scenes:\n{json.dumps(exemplo['cenas'], ensure_ascii=False, indent=2)}\n\n"
+        f"Plan:\n```json\n{exemplo_plano}\n```\n\n"
+        f"### Script Scenes:\n{json.dumps(cenas, ensure_ascii=False, indent=2)}\n\n"
+        f"### Voice Captions (frames):\n{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
+        f"Return the JSON object now, with TOTAL = {total_frames}."
+    )
+    bruto, uso = _chamar_m4_api(
+        [{"role": "system", "content": system_prompt},
+         {"role": "user", "content": user_prompt}],
+        key, temperature=0.3,
+        max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
+    )
+    try:
+        plano = _extrair_plano(bruto)
+        _validar_plano(plano, total_frames)
+    except RuntimeError as erro:
+        (Path(pasta) / "remotion_m4_raw-plano_visual-1.txt").write_text(
+            bruto, encoding="utf-8",
+        )
+        raise RuntimeError(
+            f"{erro} (finish_reason={uso.get('finish_reason')})"
+        ) from None
+    return plano, uso
+
+
+def _plano_em_formato_antigo(plano: Any) -> bool:
+    """Plano da geração anterior ao formato de batidas (ato sem `batidas`)."""
+    if not isinstance(plano, dict):
+        return False
+    atos = plano.get("atos")
+    if not isinstance(atos, list):
+        return False
+    return any(isinstance(ato, dict) and "batidas" not in ato for ato in atos)
+
+
+def _carregar_ou_gerar_plano(
+    pasta: str | Path,
+    roteiro: dict[str, Any],
+    captions: list[dict[str, Any]],
+    total_frames: int,
+    key: str,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Reaproveita `plano_visual.json` da pasta; so chama o M4 quando ele falta.
+
+    Plano persistido no formato antigo (atos sem `batidas`) e apagado e gerado
+    de novo; os `recorte-*.png`/`fundo-*.png` ja em disco continuam valendo
+    quando o id do plano novo coincide. Qualquer outra invalidez segue erro.
+    """
+    caminho = Path(pasta) / "plano_visual.json"
+    if caminho.is_file():
+        try:
+            plano = json.loads(caminho.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as erro:
+            raise RuntimeError(f"plano_visual.json ilegivel: {erro}") from None
+        try:
+            _validar_plano(plano, total_frames, minimo=4)
+        except RuntimeError:
+            if not _plano_em_formato_antigo(plano):
+                raise
+            print("Aviso: plano_visual.json no formato antigo (sem batidas); gerando de novo",
+                  flush=True)
+            caminho.unlink(missing_ok=True)
+        else:
+            return plano, None
+    plano, uso = gerar_plano_visual(roteiro, captions, total_frames, key, pasta=pasta)
+    caminho.write_text(json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8")
+    return plano, uso
+
+
+def _falas_do_ato(ato: dict[str, Any], captions: list[dict[str, Any]]) -> str:
+    textos = [
+        str(cue.get("text") or "")
+        for cue in captions
+        if ato["inicio_frame"] <= int(cue.get("startFrame") or 0) < ato["fim_frame"]
+    ]
+    return " ".join(t for t in textos if t).strip()
+
+
+def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> str:
+    linhas: list[str] = []
+    for numero, ato in enumerate(plano["atos"], 1):
+        inicio, fim = ato["inicio_frame"], ato["fim_frame"]
+        falas = _falas_do_ato(ato, captions)
+        extras = [f"palette `{ato['paleta']}`"]
+        extras.append(
+            f"background `{ato['fundo_id']}`" if ato.get("fundo_id")
+            else "solid palette background"
+        )
+        if ato.get("titulo"):
+            extras.append(f'KineticTitle "{ato["titulo"]}"')
+        linha = (
+            f"- **Act {numero} (frames {inicio}-{fim}, {inicio / FPS:.1f}s-{fim / FPS:.1f}s)**: "
+            f'"{falas}"\n  - ' + "; ".join(extras) + "."
+        )
+        linhas.append(linha)
+        for indice, batida in enumerate(ato["batidas"], 1):
+            b_inicio, b_fim = batida["inicio_frame"], batida["fim_frame"]
+            partes = [
+                f"Beat {indice} (frames {b_inicio}-{b_fim}, "
+                f"{batida['escala']}/{batida['entrada']}): cutout `{batida['recorte']}`"
+            ]
+            if batida.get("apoio"):
+                partes.append("support cutouts " + ", ".join(
+                    f"`{aid}`" for aid in batida["apoio"]))
+            if batida.get("documento"):
+                partes.append(f'DocumentCard "{batida["documento"]}"')
+            if batida.get("carimbo"):
+                partes.append(f'ChalkStamp "{batida["carimbo"]}"')
+            if batida.get("sfx"):
+                partes.append("sfx " + ", ".join(
+                    f'{efeito["arquivo"]}@{efeito["frame"]}' for efeito in batida["sfx"]))
+            linhas.append("  - " + "; ".join(partes) + ".")
+    return "\n".join(linhas)
+
+
 def _montar_prompts_m4(
     roteiro: dict[str, Any],
     captions: list[dict[str, Any]],
     assets: list[dict[str, Any]],
+    plano: dict[str, Any],
     total_frames: int,
     kit_code: str,
     tem_capa: bool,
@@ -451,11 +1010,18 @@ def _montar_prompts_m4(
         "   `<Sequence from={FRAME} durationInFrames={...}>` triggers: `sfx/boom.mp3` (36f), `sfx/knock.mp3` (45f),\n"
         "   `sfx/whoosh.mp3` (15f), `sfx/ring.mp3` (66f). Never add the narration track.\n"
         f"{capa_regra}"
-        "7. Layout & Safe Zones (1080x1920):\n"
+        "7. Beats & Layout (1080x1920):\n"
         "   - Titles at `y={165}` to `y={195}`.\n"
-        "   - Stickers/cards centered between `y={620}` and `y={1120}` with widths 360..660 so they NEVER overlap top titles or bottom captions.\n"
+        "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
+        "from its first to its last frame: the stage is NEVER left without a cutout.\n"
+        "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
+        "   - A beat's `apoio` list (0-2 cutouts) shows them beside the main cutout at supporting "
+        "scale (width 420-560), placed asymmetrically and never covering the main cutout's face.\n"
+        "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
-        "   - Divide the episode into 4 to 7 distinct visual acts using `<Sequence>` covering frames 0..TOTAL_FRAMES with zero dead gaps.\n"
+        "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, and never over the cutout.\n"
+        "   - Follow the plan's beats exactly (frames, cutout, apoio, scale, entry, document/stamp, SFX). Do not invent other beats.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
     )
 
@@ -470,6 +1036,7 @@ def _montar_prompts_m4(
         f"### Available Assets (pass `file` to `src`/`bgImage`):\n{json.dumps(assets, indent=2)}\n\n"
         f"### Voice Captions timing (already rendered by the root; use only to sync visual beats):\n"
         f"{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
+        f"### Creative Direction:\n{_direcao_criativa(plano, captions)}\n\n"
         f"### Available Components in `./components/HorrorKit.tsx`:\n```tsx\n{kit_code}\n```\n\n"
         "Write the complete, polished `src/Episode.tsx` now."
     )
@@ -748,19 +1315,26 @@ def montar_remotion_m4(
             json.dumps(captions, ensure_ascii=False, indent=2), encoding="utf-8",
         )
 
-        assets = preparar_assets_episodio(imagens, cache_root / "public", capa=capa)
+        plano, uso_plano = _carregar_ou_gerar_plano(
+            pasta, roteiro, captions, total_frames, key,
+        )
+        assets, n_imagens = preparar_assets_plano_visual(
+            pasta, plano, cache_root / "public", capa=capa,
+        )
         if not assets:
             raise RuntimeError("remotion_m4 sem assets validos para renderizar")
 
         kit_code = (cache_root / "src/components/HorrorKit.tsx").read_text(encoding="utf-8")
         sys_prompt, usr_prompt = _montar_prompts_m4(
-            roteiro, captions, assets, total_frames, kit_code, tem_capa,
+            roteiro, captions, assets, plano, total_frames, kit_code, tem_capa,
         )
 
         mensagens: list[dict[str, Any]] = [
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": usr_prompt},
         ]
+        # O plano visual vem antes no tempo, mas o primeiro uso do manifesto
+        # segue sendo a geracao (contrato de verificar._checar_render_remotion).
         usos: list[dict[str, Any]] = []
         episode_tsx = cache_root / "src/Episode.tsx"
 
@@ -798,6 +1372,9 @@ def montar_remotion_m4(
         if _revisao_ligada():
             usos.append(_revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta)))
 
+        if uso_plano:
+            usos.append({**uso_plano, "etapa": "plano_visual"})
+
         raw_mp4 = cache_root / "out/remotion_raw.mp4"
         if raw_mp4.exists():
             raw_mp4.unlink()
@@ -817,4 +1394,5 @@ def montar_remotion_m4(
         **info_render,
         "m4_usage": usos,
         "custo_m4_usd": custo,
+        "n_imagens_minimax": n_imagens,
     }

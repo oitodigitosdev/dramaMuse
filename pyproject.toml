@@ -27,7 +27,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 dramamuse = ["fontes/*.ttf", "fontes/*.txt", "nomes.json",
              "remotion_kit/package.json", "remotion_kit/package-lock.json",
-             "remotion_kit/tsconfig.json", "remotion_kit/src/*.ts",
+             "remotion_kit/tsconfig.json", "remotion_kit/exemplo_piloto.json",
+             "remotion_kit/src/*.ts",
              "remotion_kit/src/components/*.tsx"]
 
 [tool.pytest.ini_options]
