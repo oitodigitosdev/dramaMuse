@@ -55,39 +55,38 @@ def minutos_do_job(job: dict) -> int:
     return arredondar_minutos((fim - inicio).total_seconds())
 
 
+Runner = str | list[str]
+
+
 def decidir(
     instabox_livre: bool,
     pc_livre: bool,
     hospedado_vagas: int,
     max_partes: int,
-) -> tuple[str, list[object]]:
-    """(runs-on do rápido, runners de cada parte slow) segundo o pool livre."""
-    self_hosted: list[object] = []
+) -> tuple[Runner, list[Runner]]:
+    """(runs-on do rápido, runners de cada parte slow) segundo o pool livre.
+
+    O rápido ocupa uma vaga própria (Instabox, depois PC, depois hospedado) e as
+    partes slow usam as vagas restantes. Se não sobrar vaga, há 1 parte slow no
+    mesmo runner do rápido.
+    """
+    vagas: list[Runner] = []
     if instabox_livre:
-        self_hosted.append(ROTULO_INSTABOX)
+        vagas.append(ROTULO_INSTABOX)
     if pc_livre:
-        self_hosted.append([ROTULO_PC])
-    hospedado_vagas = max(0, int(hospedado_vagas))
-    total = len(self_hosted) + hospedado_vagas
-    partes = max(1, min(total, max(1, int(max_partes))))
-    runners: list[str] = []
-    for i in range(partes):
-        if i < len(self_hosted):
-            runners.append(self_hosted[i])
-        elif i - len(self_hosted) < hospedado_vagas:
-            runners.append(ROTULO_HOSPEDADO)
-        else:
-            runners.append(FALLBACK)
-    if self_hosted:
-        rapido = self_hosted[0]
-    elif hospedado_vagas:
-        rapido = ROTULO_HOSPEDADO
-    else:
-        rapido = FALLBACK
-    return rapido, runners
+        vagas.append([ROTULO_PC])
+    vagas.extend([ROTULO_HOSPEDADO] * max(0, int(hospedado_vagas)))
+    if not vagas:
+        return FALLBACK, [FALLBACK]
+    rapido = vagas[0]
+    restantes = vagas[1:]
+    if not restantes:
+        return rapido, [rapido]
+    partes = min(len(restantes), max(1, int(max_partes)))
+    return rapido, restantes[:partes]
 
 
-def montar_matriz(runners: list[object]) -> dict:
+def montar_matriz(runners: list[Runner]) -> dict:
     total = len(runners)
     return {"include": [
         {"parte": f"{i + 1}/{total}", "runner": runner}
@@ -167,7 +166,11 @@ def _carregar_cache(caminho: Path) -> dict[str, int]:
         return {}
     if not isinstance(dados, dict):
         return {}
-    return {str(k): int(v) for k, v in dados.items() if isinstance(v, (int, float))}
+    return {
+        str(k): int(v)
+        for k, v in dados.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
 
 
 def _salvar_cache(caminho: Path, cache: dict[str, int]) -> None:
@@ -267,7 +270,7 @@ def pc_ligado(host=PC_HOST) -> bool:
         return False
 
 
-def escrever_saidas(rapido: str, runners: list[object]) -> None:
+def escrever_saidas(rapido: Runner, runners: list[Runner]) -> None:
     linhas = {
         "rapido": json.dumps(rapido),
         "matriz": json.dumps(montar_matriz(runners), separators=(",", ":")),
@@ -293,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     parcial = False
     erro = None
     agora = datetime.now(timezone.utc)
-    rapido, runners = FALLBACK, [FALLBACK]
+    rapido: Runner = FALLBACK
+    runners: list[Runner] = [FALLBACK]
     try:
         atual = int(os.environ["GITHUB_RUN_ID"])
         api = os.environ["GITHUB_API_URL"].rstrip("/")

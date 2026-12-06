@@ -13,6 +13,7 @@ jobs:
     runs-on: [self-hosted, vps]
     timeout-minutes: 2
     permissions:
+      contents: read
       actions: read
     outputs:
       rapido: ${{ steps.alvo.outputs.rapido }}
@@ -75,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.escolhe.outputs.matriz) }}
-    runs-on: ${{ fromJSON(matrix.runner) }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
