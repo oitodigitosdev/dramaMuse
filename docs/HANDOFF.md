@@ -32,6 +32,7 @@ muda, atualize a página canônica. Ele só muda quando o *processo* do repo mud
 ## Como retomar
 
 1. `git fetch origin`; leia `AGENTS.md` (regras e tabela regra→aplicação) e este arquivo.
+   Contexto do repositório (o que é, mapa do repo, VPS, continuidade): `docs/contexto-do-projeto.md`.
 2. Leia o segundo-cérebro: `projetos/dramamuse.md`, `projetos/dramamuse-pendencias.md`
    e, para o canal EN, `projetos/canais/arquivo-sombrio/s01` e `projetos/dramamuse-s01.md`.
 3. Trabalhe a partir de `origin/staging` (pré-produção). `main` é produção. Remotes

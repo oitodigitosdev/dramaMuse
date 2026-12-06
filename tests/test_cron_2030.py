@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARQUIVOS = (
     "DEPLOY.md",
     "FEATURE_MAP.md",
-    "AGENTS.md",
+    "docs/contexto-do-projeto.md",
     "docs/HANDOFF.md",
 )
 SLOT = re.compile(r"18:00|18h00|0 21")
@@ -28,7 +28,7 @@ def test_slot_1800_nao_manda_rodar_job_diario():
 
 
 def test_docs_do_slot_nomeiam_o_script_vivo():
-    for rel in ("DEPLOY.md", "FEATURE_MAP.md", "docs/HANDOFF.md", "AGENTS.md"):
+    for rel in ("DEPLOY.md", "FEATURE_MAP.md", "docs/HANDOFF.md", "docs/contexto-do-projeto.md"):
         texto = (ROOT / rel).read_text(encoding="utf-8")
         assert VIVO in texto, rel
         assert SLOT.search(texto), rel
