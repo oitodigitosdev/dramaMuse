@@ -89,7 +89,7 @@ else
     UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
     [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
     (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
-     cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
+     cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen)
 fi
 # A CI do GitHub (check run 'offline') ja validou o mesmo conteudo: um ancestral
 # com a mesma arvore tambem vale (incluindo o segundo pai de um merge de promocao,
@@ -132,20 +132,20 @@ if [ -n "${DRAMAMUSE_HEALTHCHECK:-}" ]; then
 else
     # O harness recusa caminhos de producao, inclusive releases candidatas.
     # Teste o mesmo commit em /tmp; a venv da release fica no endereco final.
-    VALIDATION=$(mktemp -d /tmp/dramamuse-deploy-test-XXXXXXXX)
-    git clone -q --no-hardlinks "$CANDIDATE" "$VALIDATION"
-    [ "$(git -C "$VALIDATION" rev-parse HEAD)" = "$TARGET" ] || fail 'validation HEAD differs from candidate'
-    UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
-    [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
-    (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
-     cd "$VALIDATION" && "$UV" lock --check && "$UV" sync --frozen --extra test)
     if ci_verde; then
         printf 'CI verde em %s (mesma arvore); suite pulada\n' "$(printf '%s' "$CI_VERDE" | cut -c1-7)"
     else
+        VALIDATION=$(mktemp -d /tmp/dramamuse-deploy-test-XXXXXXXX)
+        git clone -q --no-hardlinks "$CANDIDATE" "$VALIDATION"
+        [ "$(git -C "$VALIDATION" rev-parse HEAD)" = "$TARGET" ] || fail 'validation HEAD differs from candidate'
+        UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
+        [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
+        (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
+         cd "$VALIDATION" && "$UV" lock --check && "$UV" sync --frozen --extra test)
         (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
          cd "$VALIDATION" && unshare --net .venv/bin/python -m pytest -q)
+        [ -z "$(git -C "$VALIDATION" status --porcelain)" ] || fail 'validation modified tracked files or added untracked files'
     fi
-    [ -z "$(git -C "$VALIDATION" status --porcelain)" ] || fail 'validation modified tracked files or added untracked files'
     (unset PYTHONPATH VIRTUAL_ENV
      cd "$CANDIDATE" && .venv/bin/dramamuse --help >/dev/null)
 fi
@@ -174,5 +174,42 @@ if [ -n "$OLD" ]; then
 fi
 ln -s "$CANDIDATE" "$LINK"
 mv -Tf "$LINK" "$PROD"
+podar_releases() {
+    keep=3
+    count=0
+    for d in "$RELEASES"/release-*; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        count=$((count + 1))
+    done
+    [ "$count" -gt "$keep" ] || return 0
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$RELEASES" "$CANDIDATE" "$OLD" "$keep" <<'PY' || printf 'warning: failed to prune old releases\n' >&2
+import os
+import shutil
+import sys
+
+releases_dir, candidate, old, keep = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+protected = {os.path.realpath(p) for p in (candidate, old) if p}
+entries = []
+for name in os.listdir(releases_dir):
+    if not name.startswith("release-"):
+        continue
+    path = os.path.join(releases_dir, name)
+    if os.path.islink(path) or not os.path.isdir(path):
+        continue
+    entries.append((os.stat(path).st_mtime_ns, path))
+entries.sort(key=lambda item: item[0], reverse=True)
+keep_set = {path for _mtime, path in entries if os.path.realpath(path) in protected}
+for _mtime, path in entries:
+    if len(keep_set) >= keep:
+        break
+    keep_set.add(path)
+for _mtime, path in entries:
+    if path not in keep_set:
+        shutil.rmtree(path)
+PY
+    fi
+}
+podar_releases
 printf 'active %s at %s\n' "$TARGET" "$CANDIDATE"
 [ -z "$OLD" ] || printf 'previous release retained at %s\n' "$OLD"

@@ -18,73 +18,13 @@ jobs:
     outputs:
       rapido: ${{ steps.alvo.outputs.rapido }}
       matriz: ${{ steps.alvo.outputs.matriz }}
+      precisa_slow: ${{ steps.precisa_slow.outputs.precisa_slow }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
-      - name: Escolhe os runners dos jobs
-        id: alvo
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          CI_HOSPEDADO_MAX_PARALELO: ${{ vars.CI_HOSPEDADO_MAX_PARALELO }}
-          CI_HOSPEDADO_MINUTOS_MES: ${{ vars.CI_HOSPEDADO_MINUTOS_MES }}
-          CI_SLOW_PARTES: ${{ vars.CI_SLOW_PARTES }}
-        run: |
-          set -uo pipefail
-          set +e
-          timeout 45 python3 scripts/ci_seletor.py
-          if [ $? -ne 0 ]; then
-            echo "erro inesperado no seletor; fallback para instabox-medium" >&2
-            echo 'rapido="instabox-medium"' >> "${GITHUB_OUTPUT}"
-            echo 'matriz={"include":[{"parte":"1/1","runner":"instabox-medium"}]}' >> "${GITHUB_OUTPUT}"
-          fi
-  rapido:
-    needs: escolhe
-    runs-on: ${{ fromJSON(needs.escolhe.outputs.rapido) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Commits do PR no formato do repo
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 scripts/checar_commits.py "origin/${BASE_REF}..HEAD"
-      - name: Install system media tools
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-      - name: Install pinned environment tool
-        run: python -m pip install uv==0.12.24
-      - name: Check and install frozen dependencies
-        run: uv lock --check && uv sync --frozen --extra test
-      - name: Check real CLI and executable wrapper
-        run: |
-          .venv/bin/dramamuse --help
-          test -x scripts/dramamuse-job-2030-en.sh
-          sh -n scripts/dramamuse-job-2030-en.sh scripts/deploy.sh
-      - name: Install pinned static analysis tools
-        run: uv pip install --python .venv/bin/python ruff==0.17.1 mypy==2.4.0 shellcheck-py==0.11.0.1
-      - name: Reject new static diagnostics offline
-        run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
-      - name: Run all regressions without a network interface
-        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -n auto
-  slow:
-    needs: escolhe
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.escolhe.outputs.matriz) }}
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      # O slow roda em paralelo com o rápido para cortar o tempo total; cada
-      # parte decide sozinha e pula com sucesso quando os lentos não precisam rodar.
+          fetch-depth: 2
       - name: Decide se os renders lentos rodam
-        id: slow
+        id: precisa_slow
         shell: bash
         env:
           EVENTO: ${{ github.event_name }}
@@ -107,29 +47,100 @@ jobs:
               motivo="erro no calculo dos alterados; roda por seguranca"
             fi
           fi
-          echo "slow=${decide}" >> "$GITHUB_OUTPUT"
-          echo "slow: ${decide} (${motivo})"
+          echo "precisa_slow=${decide}" >> "$GITHUB_OUTPUT"
+          echo "precisa_slow: ${decide} (${motivo})"
+      - name: Escolhe os runners dos jobs
+        id: alvo
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_HOSPEDADO_MAX_PARALELO: ${{ vars.CI_HOSPEDADO_MAX_PARALELO }}
+          CI_HOSPEDADO_MINUTOS_MES: ${{ vars.CI_HOSPEDADO_MINUTOS_MES }}
+          CI_SLOW_PARTES: ${{ vars.CI_SLOW_PARTES }}
+        run: |
+          set -uo pipefail
+          set +e
+          timeout 45 python3 scripts/ci_seletor.py
+          if [ $? -ne 0 ]; then
+            echo "erro inesperado no seletor; fallback para instabox-medium" >&2
+            echo 'rapido="instabox-medium"' >> "${GITHUB_OUTPUT}"
+            echo 'matriz={"include":[{"parte":"1/1","runner":"instabox-medium"}]}' >> "${GITHUB_OUTPUT}"
+          fi
+  rapido:
+    needs: escolhe
+    timeout-minutes: 25
+    runs-on: ${{ fromJSON(needs.escolhe.outputs.rapido) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
-        if: steps.slow.outputs.slow == 'sim'
+        with:
+          python-version: '3.11'
+      - name: Commits do PR no formato do repo
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/checar_commits.py "origin/${BASE_REF}..HEAD"
+      - name: Install system media tools
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Install pinned environment tool
+        run: python -m pip install uv==0.12.24
+      - name: Cache uv
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+      - name: Check and install frozen dependencies
+        run: uv lock --check && uv sync --frozen --extra test
+      - name: Check real CLI and executable wrapper
+        run: |
+          .venv/bin/dramamuse --help
+          test -x scripts/dramamuse-job-2030-en.sh
+          sh -n scripts/dramamuse-job-2030-en.sh scripts/deploy.sh
+      - name: Install pinned static analysis tools
+        run: uv pip install --python .venv/bin/python ruff==0.17.1 mypy==2.4.0 shellcheck-py==0.11.0.1
+      - name: Reject new static diagnostics offline
+        run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
+      - name: Run all regressions without a network interface
+        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -n auto
+  slow:
+    needs: escolhe
+    if: needs.escolhe.outputs.precisa_slow == 'sim'
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.escolhe.outputs.matriz) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install system media tools
-        if: steps.slow.outputs.slow == 'sim'
         run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Install pinned environment tool
-        if: steps.slow.outputs.slow == 'sim'
         run: python -m pip install uv==0.12.24
+      - name: Cache uv
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
       - name: Check and install frozen dependencies
-        if: steps.slow.outputs.slow == 'sim'
         run: uv lock --check && uv sync --frozen --extra test
       - name: Run the slow renders of this part
-        if: steps.slow.outputs.slow == 'sim'
         run: |
           sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -m slow \
             --shard=${{ matrix.parte }} -n auto --dist worksteal \
             --junitxml=junit-slow.xml
       - name: Upload junit of this part
-        if: always() && steps.slow.outputs.slow == 'sim'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: junit-slow-${{ strategy.job-index }}
