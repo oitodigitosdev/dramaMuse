@@ -191,5 +191,34 @@ jobs:
         run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
       - name: Run all regressions without a network interface
         run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -n auto
+      - name: Decide se os renders lentos rodam
+        id: slow
+        shell: bash
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -uo pipefail
+          decide=sim
+          motivo=""
+          if [ "$EVENTO" = push ]; then
+            motivo="push roda sempre"
+          elif [ "$BASE_REF" = main ]; then
+            motivo="PR para main roda sempre"
+          else
+            alterados="${RUNNER_TEMP}/alterados-slow.txt"
+            razao="${RUNNER_TEMP}/motivo-slow.txt"
+            if git fetch --no-tags --depth=200 origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" \
+              && git diff --name-only "origin/${BASE_REF}...HEAD" > "$alterados" \
+              && decide=$(python3 scripts/precisa_slow.py < "$alterados" 2> "$razao"); then
+              motivo=$(cat "$razao")
+            else
+              decide=sim
+              motivo="erro no calculo dos alterados; roda por seguranca"
+            fi
+          fi
+          echo "slow=${decide}" >> "$GITHUB_OUTPUT"
+          echo "slow: ${decide} (${motivo})"
       - name: Run slow renders once (pytest -m slow)
+        if: steps.slow.outputs.slow == 'sim'
         run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -m slow -n auto --dist worksteal
