@@ -54,6 +54,10 @@ FUNDO_SUFIXO = (
 )
 SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
 PALETAS_VALIDAS = ("noir", "paper", "crimson")
+ESCALAS_VALIDAS = ("hero", "apoio")
+ENTRADAS_VALIDAS = ("slam", "slide", "drift", "zoom")
+BATIDA_MIN_FRAMES = 45
+BATIDA_MAX_FRAMES = 150
 _ID_ASSET = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
 
@@ -403,12 +407,30 @@ def preparar_assets_plano_visual(
 
     # O plano persistido so aponta para recortes que existem no disco.
     ids_validos = {item["id"] for item in validos}
+    ameaca_id = next(
+        (item["id"] for item in validos if item.get("ameaca") is True),
+        validos[0]["id"],
+    )
     plano["recortes"] = validos
-    for ato in plano["atos"]:
-        ato["recortes"] = [rid for rid in ato["recortes"] if rid in ids_validos]
-        if not ato["recortes"]:
-            # Ato que so usava recortes descartados continua com um sujeito valido.
-            ato["recortes"] = [validos[0]["id"]]
+    candidatos = [ameaca_id] + [item["id"] for item in validos]
+    candidatos = list(dict.fromkeys(candidatos))
+    batidas = [batida for ato in plano["atos"] for batida in ato["batidas"]]
+    for indice, batida in enumerate(batidas):
+        if batida["recorte"] in ids_validos:
+            continue
+        # Recorte descartado: a batida passa a usar a ameaca (ou o primeiro
+        # recorte valido), sem repetir recorte+escala da batida vizinha.
+        vizinhos = []
+        if indice > 0:
+            vizinhos.append(batidas[indice - 1])
+        if indice + 1 < len(batidas):
+            vizinhos.append(batidas[indice + 1])
+        escolhido = next((
+            cand for cand in candidatos
+            if not any(v["recorte"] == cand and v["escala"] == batida["escala"]
+                       for v in vizinhos)
+        ), ameaca_id)
+        batida["recorte"] = escolhido
 
     sem_fundo: set[str] = set()
     for item in plano["fundos"]:
@@ -611,6 +633,9 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
     atos = plano.get("atos")
     if not isinstance(atos, list) or not 4 <= len(atos) <= 7:
         raise RuntimeError("plano visual invalido: atos fora de 4..7")
+    ids_ameaca = {item["id"] for item in recortes if item.get("ameaca") is True}
+    paletas_usadas: set[str] = set()
+    anterior: dict[str, Any] | None = None
     esperado = 0
     for numero, ato in enumerate(atos, 1):
         if not isinstance(ato, dict):
@@ -627,40 +652,94 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         esperado = fim
         if ato.get("paleta") not in PALETAS_VALIDAS:
             raise RuntimeError(f"plano visual invalido: paleta do ato {numero} invalida")
+        paletas_usadas.add(ato["paleta"])
         fundo_id = ato.get("fundo_id")
         if fundo_id is not None and (not isinstance(fundo_id, str) or fundo_id not in ids_fundos):
             raise RuntimeError(f"plano visual invalido: fundo desconhecido no ato {numero}")
-        escolhidos = ato.get("recortes")
-        if not isinstance(escolhidos, list) or not escolhidos:
-            raise RuntimeError(f"plano visual invalido: ato {numero} sem recortes")
-        for rid in escolhidos:
-            if not isinstance(rid, str) or rid not in ids:
-                raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente no ato {numero}")
         if not isinstance(ato.get("titulo"), str):
             raise RuntimeError(f"plano visual invalido: ato {numero} sem titulo")
-        for campo in ("documento", "carimbo"):
-            if ato.get(campo) is not None and not isinstance(ato[campo], str):
-                raise RuntimeError(f"plano visual invalido: {campo} do ato {numero} invalido")
-        sfx = ato.get("sfx") or []
-        if not isinstance(sfx, list):
-            raise RuntimeError(f"plano visual invalido: sfx do ato {numero} invalido")
-        normalizados = []
-        for efeito in sfx:
-            if not isinstance(efeito, dict):
-                raise RuntimeError(f"plano visual invalido: sfx do ato {numero} invalido")
-            nome = str(efeito.get("arquivo") or "").removesuffix(".mp3")
-            frame = efeito.get("frame")
-            if nome not in SFX_VALIDOS:
+        batidas = ato.get("batidas")
+        if not isinstance(batidas, list) or not batidas:
+            raise RuntimeError(f"plano visual invalido: ato {numero} sem batidas")
+        esperado_batida = inicio
+        for indice, batida in enumerate(batidas, 1):
+            onde = f"batida {indice} do ato {numero}"
+            if not isinstance(batida, dict):
+                raise RuntimeError(f"plano visual invalido: {onde} nao e objeto")
+            b_inicio, b_fim = batida.get("inicio_frame"), batida.get("fim_frame")
+            if not _e_inteiro(b_inicio) or not _e_inteiro(b_fim) or b_fim <= b_inicio:
+                raise RuntimeError(f"plano visual invalido: frames da {onde} invalidos")
+            if b_inicio != esperado_batida:
                 raise RuntimeError(
-                    f"plano visual invalido: sfx {efeito.get('arquivo')!r} fora de {SFX_VALIDOS}"
+                    f"plano visual invalido: {onde} comeca em {b_inicio}, esperado {esperado_batida}"
                 )
-            if not _e_inteiro(frame) or not inicio <= frame <= fim:
-                raise RuntimeError(f"plano visual invalido: frame do sfx {nome} fora do ato {numero}")
-            normalizados.append({"arquivo": f"{nome}.mp3", "frame": frame})
-        ato["sfx"] = normalizados
+            duracao = b_fim - b_inicio
+            if not BATIDA_MIN_FRAMES <= duracao <= BATIDA_MAX_FRAMES:
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} dura {duracao} frames "
+                    f"(fora de {BATIDA_MIN_FRAMES}..{BATIDA_MAX_FRAMES})"
+                )
+            esperado_batida = b_fim
+            rid = batida.get("recorte")
+            if not isinstance(rid, str) or rid not in ids:
+                raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente na {onde}")
+            if batida.get("escala") not in ESCALAS_VALIDAS:
+                raise RuntimeError(f"plano visual invalido: escala da {onde} invalida")
+            if batida.get("entrada") not in ENTRADAS_VALIDAS:
+                raise RuntimeError(f"plano visual invalido: entrada da {onde} invalida")
+            if anterior is not None and (
+                anterior["recorte"] == rid and anterior["escala"] == batida["escala"]
+            ):
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} repete recorte `{rid}` na escala "
+                    f"`{batida['escala']}` da batida anterior"
+                )
+            documento, carimbo = batida.get("documento"), batida.get("carimbo")
+            for campo, valor in (("documento", documento), ("carimbo", carimbo)):
+                if valor is not None and not isinstance(valor, str):
+                    raise RuntimeError(f"plano visual invalido: {campo} da {onde} invalido")
+            if documento is not None and carimbo is not None:
+                raise RuntimeError(
+                    f"plano visual invalido: {onde} tem documento e carimbo ao mesmo tempo"
+                )
+            sfx = batida.get("sfx") or []
+            if not isinstance(sfx, list):
+                raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
+            normalizados = []
+            for efeito in sfx:
+                if not isinstance(efeito, dict):
+                    raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
+                nome = str(efeito.get("arquivo") or "").removesuffix(".mp3")
+                frame = efeito.get("frame")
+                if nome not in SFX_VALIDOS:
+                    raise RuntimeError(
+                        f"plano visual invalido: sfx {efeito.get('arquivo')!r} "
+                        f"fora de {SFX_VALIDOS}"
+                    )
+                if not _e_inteiro(frame) or not b_inicio <= frame <= b_fim:
+                    raise RuntimeError(
+                        f"plano visual invalido: frame do sfx {nome} fora da {onde}"
+                    )
+                normalizados.append({"arquivo": f"{nome}.mp3", "frame": frame})
+            batida["sfx"] = normalizados
+            anterior = batida
+        if esperado_batida != fim:
+            raise RuntimeError(
+                f"plano visual invalido: batidas do ato {numero} cobrem ate "
+                f"{esperado_batida}, o ato termina em {fim}"
+            )
     if esperado != total_frames:
         raise RuntimeError(
             f"plano visual invalido: atos cobrem ate {esperado}, o video tem {total_frames} frames"
+        )
+    if not (ids_ameaca & {batida["recorte"] for batida in atos[0]["batidas"]}):
+        raise RuntimeError("plano visual invalido: a ameaca nao aparece nas batidas do ato 1")
+    if not (ids_ameaca & {batida["recorte"] for batida in atos[-1]["batidas"]}):
+        raise RuntimeError("plano visual invalido: a ameaca nao aparece nas batidas do climax")
+    faltando = [paleta for paleta in PALETAS_VALIDAS if paleta not in paletas_usadas]
+    if faltando:
+        raise RuntimeError(
+            f"plano visual invalido: atos sem as paletas {', '.join(faltando)}"
         )
 
 
@@ -680,9 +759,11 @@ def gerar_plano_visual(
         '"ameaca":false,"aspect":"1:1"|"3:4"}],'
         '"fundos":[{"id":"snake_case","prompt_ambiente":"..."}],'
         '"atos":[{"inicio_frame":0,"fim_frame":123,"paleta":"noir"|"paper"|"crimson",'
-        '"fundo_id":"snake_case"|null,"recortes":["id"],"titulo":"...",'
+        '"fundo_id":"snake_case"|null,"titulo":"...",'
+        '"batidas":[{"inicio_frame":0,"fim_frame":60,"recorte":"id",'
+        '"escala":"hero"|"apoio","entrada":"slam"|"slide"|"drift"|"zoom",'
         '"documento":"..."|null,"carimbo":"..."|null,'
-        '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}\n\n'
+        '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
         "RULES:\n"
         "- 5 to 9 cutouts; each is ONE story subject (character from the waist up, "
         "creature or key object). No scenery in a cutout prompt.\n"
@@ -697,9 +778,15 @@ def gerar_plano_visual(
         "- Exactly ONE cutout has `ameaca`: true and it is the threat/entity of the story.\n"
         "- Exactly 2 backgrounds: the story environment, no people, 9:16.\n"
         "- 4 to 7 acts covering frames 0..TOTAL exactly, no gaps and no overlap.\n"
-        "- The threat appears in act 1 and again at the climax. Every act has at least one cutout.\n"
-        "- Flip the palette at every act change (noir, paper, crimson).\n"
-        "- SFX only boom, knock, whoosh or ring, inside the act range."
+        "- Each act has a `batidas` list: the beats of the act. The beats of an act cover "
+        "exactly its `inicio_frame..fim_frame`, in order, with no gap and no overlap.\n"
+        "- Each beat lasts 45 to 150 frames (1.5 to 5 s), so a cut happens at least every 5 s.\n"
+        "- Reuse cutouts across many beats, changing the scale and the entry between them. "
+        "Two consecutive beats never repeat the same cutout with the same scale.\n"
+        "- A beat has at most one of `documento` or `carimbo`, never both.\n"
+        "- The threat appears in act 1 and again at the climax, checked in the beats.\n"
+        "- Use noir, paper and crimson at least once each across the acts.\n"
+        "- SFX only boom, knock, whoosh or ring, inside the beat frame range."
     )
     cenas = [
         {"cena": i + 1, "fala": c.get("fala", "")}
@@ -730,6 +817,16 @@ def gerar_plano_visual(
     return plano, uso
 
 
+def _plano_em_formato_antigo(plano: Any) -> bool:
+    """Plano da geração anterior ao formato de batidas (ato sem `batidas`)."""
+    if not isinstance(plano, dict):
+        return False
+    atos = plano.get("atos")
+    if not isinstance(atos, list):
+        return False
+    return any(isinstance(ato, dict) and "batidas" not in ato for ato in atos)
+
+
 def _carregar_ou_gerar_plano(
     pasta: str | Path,
     roteiro: dict[str, Any],
@@ -737,15 +834,28 @@ def _carregar_ou_gerar_plano(
     total_frames: int,
     key: str,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Reaproveita `plano_visual.json` da pasta; so chama o M4 quando ele falta."""
+    """Reaproveita `plano_visual.json` da pasta; so chama o M4 quando ele falta.
+
+    Plano persistido no formato antigo (atos sem `batidas`) e apagado e gerado
+    de novo; os `recorte-*.png`/`fundo-*.png` ja em disco continuam valendo
+    quando o id do plano novo coincide. Qualquer outra invalidez segue erro.
+    """
     caminho = Path(pasta) / "plano_visual.json"
     if caminho.is_file():
         try:
             plano = json.loads(caminho.read_text(encoding="utf-8"))
         except (OSError, ValueError) as erro:
             raise RuntimeError(f"plano_visual.json ilegivel: {erro}") from None
-        _validar_plano(plano, total_frames, minimo=4)
-        return plano, None
+        try:
+            _validar_plano(plano, total_frames, minimo=4)
+        except RuntimeError:
+            if not _plano_em_formato_antigo(plano):
+                raise
+            print("Aviso: plano_visual.json no formato antigo (sem batidas); gerando de novo",
+                  flush=True)
+            caminho.unlink(missing_ok=True)
+        else:
+            return plano, None
     plano, uso = gerar_plano_visual(roteiro, captions, total_frames, key, pasta=pasta)
     caminho.write_text(json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8")
     return plano, uso
@@ -765,24 +875,32 @@ def _direcao_criativa(plano: dict[str, Any], captions: list[dict[str, Any]]) -> 
     for numero, ato in enumerate(plano["atos"], 1):
         inicio, fim = ato["inicio_frame"], ato["fim_frame"]
         falas = _falas_do_ato(ato, captions)
-        extras = []
-        extras.append(f"palette `{ato['paleta']}`")
-        extras.append(f"background `{ato['fundo_id']}`" if ato.get("fundo_id") else "solid palette background")
-        extras.append("cutouts " + ", ".join(f"`{rid}`" for rid in ato["recortes"]))
+        extras = [f"palette `{ato['paleta']}`"]
+        extras.append(
+            f"background `{ato['fundo_id']}`" if ato.get("fundo_id")
+            else "solid palette background"
+        )
         if ato.get("titulo"):
             extras.append(f'KineticTitle "{ato["titulo"]}"')
-        if ato.get("documento"):
-            extras.append(f'DocumentCard "{ato["documento"]}"')
-        if ato.get("carimbo"):
-            extras.append(f'ChalkStamp "{ato["carimbo"]}"')
-        if ato.get("sfx"):
-            extras.append("SFX " + ", ".join(
-                f'{efeito["arquivo"]}@{efeito["frame"]}' for efeito in ato["sfx"]))
         linha = (
             f"- **Act {numero} (frames {inicio}-{fim}, {inicio / FPS:.1f}s-{fim / FPS:.1f}s)**: "
             f'"{falas}"\n  - ' + "; ".join(extras) + "."
         )
         linhas.append(linha)
+        for indice, batida in enumerate(ato["batidas"], 1):
+            b_inicio, b_fim = batida["inicio_frame"], batida["fim_frame"]
+            partes = [
+                f"Beat {indice} (frames {b_inicio}-{b_fim}, "
+                f"{batida['escala']}/{batida['entrada']}): cutout `{batida['recorte']}`"
+            ]
+            if batida.get("documento"):
+                partes.append(f'DocumentCard "{batida["documento"]}"')
+            if batida.get("carimbo"):
+                partes.append(f'ChalkStamp "{batida["carimbo"]}"')
+            if batida.get("sfx"):
+                partes.append("sfx " + ", ".join(
+                    f'{efeito["arquivo"]}@{efeito["frame"]}' for efeito in batida["sfx"]))
+            linhas.append("  - " + "; ".join(partes) + ".")
     return "\n".join(linhas)
 
 
@@ -821,16 +939,16 @@ def _montar_prompts_m4(
         "   `<Sequence from={FRAME} durationInFrames={...}>` triggers: `sfx/boom.mp3` (36f), `sfx/knock.mp3` (45f),\n"
         "   `sfx/whoosh.mp3` (15f), `sfx/ring.mp3` (66f). Never add the narration track.\n"
         f"{capa_regra}"
-        "7. Layout & Safe Zones (1080x1920):\n"
+        "7. Beats & Layout (1080x1920):\n"
         "   - Titles at `y={165}` to `y={195}`.\n"
-        "   - `CutoutSticker` width between 420 and 760: bold and legible, never tiny. Center the stage between "
-        "`y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
+        "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
+        "from its first to its last frame: the stage is NEVER left without a cutout.\n"
+        "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
+        "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
-        "   - Divide the episode into 4 to 7 distinct visual acts using `<Sequence>` covering frames 0..TOTAL_FRAMES with zero dead gaps.\n"
-        "   - Flip the palette at every act change (noir <-> paper <-> crimson).\n"
-        "   - Choreograph 2-3 visual events per act; never leave a dead 3-second stretch.\n"
-        "   - `KineticTitle`/`ChalkStamp` never sit over the face or center of a cutout; a `ChalkStamp` goes over a "
-        "`DocumentCard` or a free area.\n"
+        "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, and never over the cutout.\n"
+        "   - Follow the plan's beats exactly (frames, cutout, scale, entry, document/stamp, SFX). Do not invent other beats.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
     )
 
