@@ -340,6 +340,40 @@ def test_verificar_sem_renderer_segue_exigindo_tomadas(tmp_path):
     assert not any(c.ok for c in checks)
 
 
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg/ffprobe ausentes",
+)
+def test_verificar_remotion_reprova_card_estatico_emoldurado(tmp_path):
+    """Short com a cena inteira encolhida num card parado reprova como slideshow."""
+    from PIL import ImageDraw
+
+    largura, altura = 270, 480
+    imagem = Image.new("RGB", (largura, altura), (30, 30, 30))
+    x0, y0, x1, y1 = 40, 120, 230, 330
+    ImageDraw.Draw(imagem).rectangle(
+        [x0, y0, x1, y1], fill=(150, 150, 150), outline=(255, 255, 255), width=4,
+    )
+    png = tmp_path / "card.png"
+    imagem.save(png)
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(png), "-t", "5",
+         "-r", "8", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         str(pasta / "short.mp4")],
+        check=True,
+    )
+    (pasta / "remotion_episode.tsx").write_text("export const Episode = () => null;")
+    manifesto = {"perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+                 "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"]}
+
+    checks = {c.nome: c for c in verificar._checagens_do_render(
+        EN_FOLCLORE, str(pasta), manifesto)}
+    assert checks["card_reduzido"].ok is False
+    assert checks["estagnacao_max_s"].ok is False
+
+
 def test_verificar_remotion_reprova_tsx_vazio_e_imagens_repetidas(tmp_path):
     (tmp_path / "roteiro.json").write_text('{"cenas":[]}', encoding="utf-8")
     artifacts.atomic_json(tmp_path / "manifesto.json", {

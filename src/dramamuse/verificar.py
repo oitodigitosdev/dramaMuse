@@ -21,6 +21,7 @@ import re
 import subprocess
 import textwrap
 from dataclasses import asdict, replace
+from pathlib import Path
 from typing import Literal, TypeAlias
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat, UnidentifiedImageError
@@ -165,7 +166,7 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
     registradas = manifesto.get("imagens") or []
     origens = [(registradas[i] if i < len(registradas) and registradas[i] else None)
                or _origem_pelos_pixels(p) for i, p in enumerate(pngs)]
-    ruins = [f"{os.path.basename(p)[:-4]} {o}" for p, o in zip(pngs, origens)
+    ruins = [f"{os.path.basename(p)[:-4]} {o}" for p, o in zip(pngs, origens, strict=False)
              if o not in ORIGENS_PUBLICAVEIS]
     # Conserva o relatório legado quando não há imagens Runware no manifesto.
     geradas = ORIGENS_PUBLICAVEIS - {"cartela"}
@@ -259,6 +260,56 @@ def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
             for p in mp3s]
 
 
+# Portao de "cara de slideshow" do renderer Remotion, calibrado em 06/12/2026
+# nos dois videos reais de referencia (medicao a 1 quadro/3 s). Valores medidos:
+# - card_reduzido: aprovado 0.00, recusado 0.61
+# - ocupacao_palco: aprovado 0.38, recusado 0.19
+# - cortes_por_min: aprovado 17.0, recusado 8.5
+# - maior_intervalo_sem_corte_s: aprovado 7.0, recusado 18.5
+# - estagnacao_max_s: aprovado 1.0, recusado 3.25 (limite 3.0)
+# Medidas que NAO separaram o par e por isso ficaram fora do portao:
+# fracao_segundos_com_pico (aprovado 0.88, recusado 0.75) e
+# fundo_repetido_fracao (aprovado 1.0, recusado 1.0).
+CARD_REDUZIDO_MAX = 0.20
+OCUPACAO_PALCO_MIN = 0.30
+CORTES_POR_MIN = 12.0
+MAIOR_INTERVALO_SEM_CORTE_MAX_S = 12.0
+ESTAGNACAO_MAX_S = 3.0
+
+
+def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
+    """Reprova o render que parece slideshow: card pequeno, palco vazio, parado."""
+    from . import medir_render
+
+    try:
+        metricas = medir_render.metricas_do_portao(Path(pasta) / "short.mp4")
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        # MP4 ilegivel: a checagem "short.mp4" do verificar ja reprova o episodio.
+        return []
+    return [
+        Checagem("card_reduzido",
+                 metricas["fracao_quadros_com_card"] <= CARD_REDUZIDO_MAX,
+                 f"{metricas['fracao_quadros_com_card']:.2f} dos quadros com card",
+                 f"<= {CARD_REDUZIDO_MAX:.2f}"),
+        Checagem("ocupacao_palco",
+                 metricas["ocupacao_mediana"] >= OCUPACAO_PALCO_MIN,
+                 f"{metricas['ocupacao_mediana']:.2f} de ocupacao",
+                 f">= {OCUPACAO_PALCO_MIN:.2f}"),
+        Checagem("cortes_por_min",
+                 metricas["cortes_por_min"] >= CORTES_POR_MIN,
+                 f"{metricas['cortes_por_min']:.1f} cortes/min",
+                 f">= {CORTES_POR_MIN:g}"),
+        Checagem("maior_intervalo_sem_corte_s",
+                 metricas["maior_intervalo_sem_corte_s"] <= MAIOR_INTERVALO_SEM_CORTE_MAX_S,
+                 f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte",
+                 f"<= {MAIOR_INTERVALO_SEM_CORTE_MAX_S:g}s"),
+        Checagem("estagnacao_max_s",
+                 metricas["estagnacao_max_s"] <= ESTAGNACAO_MAX_S,
+                 f"{metricas['estagnacao_max_s']:.1f}s parado",
+                 f"<= {ESTAGNACAO_MAX_S:g}s"),
+    ]
+
+
 def _checar_render_remotion(pasta: str, manifesto: dict) -> Checagem:
     """No renderer Remotion nao ha tomadas: o contrato e o TSX final + os usos do M4."""
     tsx = os.path.join(pasta, "remotion_episode.tsx")
@@ -287,6 +338,8 @@ def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict) -> lis
             distintos = {sha256_arquivo(p) for p in pngs if os.path.isfile(p)
                          and re.fullmatch(r"imagem-[0-9]+\.png", os.path.basename(p))}
             checagens.append(faixa("imagens_distintas", len(distintos), contrato.imagens, casas=0))
+        if os.path.isfile(os.path.join(pasta, "short.mp4")):
+            checagens.extend(_checar_slideshow_remotion(pasta))
         return checagens
     return _checar_tomadas(contrato, pasta, manifesto) if contrato.tomadas else []
 
@@ -305,7 +358,7 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     arquivos = [str(owned_image(pasta, t.get("imagem"))) for t in tomadas]
     faltando = sorted({os.path.basename(a) for a in arquivos if not os.path.isfile(a)})
     hashes = {a: sha256_arquivo(a) for a in set(arquivos) if os.path.isfile(a)}
-    pares = [(hashes.get(a, a), t.get("movimento")) for a, t in zip(arquivos, tomadas)]
+    pares = [(hashes.get(a, a), t.get("movimento")) for a, t in zip(arquivos, tomadas, strict=False)]
     durs = [float(t.get("duracao_s") or 0) for t in tomadas]
     movs = [t.get("movimento") for t in tomadas]
     # Cartela parada nao entra na rotacao: nem conta como movimento distinto,
@@ -316,7 +369,7 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
     movs_moveis = [m for m in movs if m != MOVIMENTO_ESTATICO]
     pares_moveis = [par for par in pares if par[1] != MOVIMENTO_ESTATICO]
     lo, hi = contrato.tomada_s
-    seguidos = sum(1 for a, b in zip(movs_moveis, movs_moveis[1:]) if a == b)
+    seguidos = sum(1 for a, b in zip(movs_moveis, movs_moveis[1:], strict=False) if a == b)
     movimentos_min = min(contrato.movimentos_distintos_min, len(movs_moveis))
     checagens = [
         faixa("tomadas", len(tomadas),
@@ -886,7 +939,7 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
     d.text((12, 8), os.path.basename(os.path.normpath(pasta)), fill=(200, 200, 200), font=fonte)
     d.text((12, 36), cabecalho[:160], fill=(90, 220, 90) if ok else (240, 80, 80), font=fonte_topo)
     t0 = 0.0
-    for i, (cena, du) in enumerate(zip(cenas, durs)):
+    for i, (cena, du) in enumerate(zip(cenas, durs, strict=False)):
         quadro = _quadro(mp4, min(t0 + du / 2, max(0.0, dur - 0.1))).resize((tw, th))
         folha.paste(quadro, (i * tw, topo))
         linhas = textwrap.wrap(f"{i + 1}. {cena.get('fala', '')}", 30)[:9]

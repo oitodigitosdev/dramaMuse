@@ -1,5 +1,4 @@
-"""Comportamento de scripts/medir_render.py (offline, videos sinteticos)."""
-import importlib.util
+"""Comportamento de `dramamuse.medir_render` (offline, videos sinteticos)."""
 import json
 import shutil
 import subprocess
@@ -9,6 +8,8 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
+from dramamuse import medir_render as MODULO
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "medir_render.py"
 
@@ -16,17 +17,6 @@ pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="ffmpeg/ffprobe ausentes",
 )
-
-
-def _carregar_modulo():
-    spec = importlib.util.spec_from_file_location("medir_render_teste", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
-    return modulo
-
-
-MODULO = _carregar_modulo()
 
 
 def _ffmpeg(*args: str) -> None:
@@ -191,3 +181,28 @@ def test_card_acerta_os_fixtures_rotulados():
         if not tem and MODULO.tem_card(Image.open(FIXTURES_CARD / "recusado" / f"{nome}.jpg"))
     ]
     assert falsos_recusado == [], f"falsos positivos no recusado: {falsos_recusado}"
+
+
+def test_estagnacao_e_picos_na_faixa_central(medidas):
+    estatico = medidas["estatico"]
+    assert estatico["estagnacao_max_s"] > 2.0
+    assert estatico["fracao_segundos_com_pico"] == 0.0
+    movimento = medidas["movimento"]
+    assert movimento["estagnacao_max_s"] < estatico["estagnacao_max_s"]
+    assert movimento["fracao_segundos_com_pico"] > 0.5
+
+
+def test_fundo_repetido(medidas):
+    assert medidas["estatico"]["fundo_repetido_fracao"] == pytest.approx(1.0)
+    assert medidas["card"]["fundo_repetido_fracao"] == pytest.approx(1.0)
+
+
+def test_metricas_do_portao_traz_as_chaves_do_portao(videos):
+    metricas = MODULO.metricas_do_portao(videos["card"])
+    for chave in (
+        "duracao_s", "cortes_por_min", "maior_intervalo_sem_corte_s",
+        "fracao_quadros_com_card", "ocupacao_mediana", "estagnacao_max_s",
+        "fracao_segundos_com_pico", "fundo_repetido_fracao",
+    ):
+        assert chave in metricas
+    assert metricas["fracao_quadros_com_card"] >= 0.5
