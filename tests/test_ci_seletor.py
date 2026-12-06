@@ -292,3 +292,26 @@ def test_workflow_agregador_offline_so_passa_com_rapido_ok_e_slow_ok_ou_skipped(
     env = {**os.environ, "RAPIDO": rapido, "SLOW": slow}
     res = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
     assert res.returncode == esperado
+
+
+def test_workflow_economiza_runners_com_precisa_slow_no_escolhe_timeout_e_cache_uv():
+    texto = (RAIZ / ".github" / "workflows" / "offline.yml").read_text(encoding="utf-8")
+    jobs = _jobs_do_yaml(texto)
+    blocos = _blocos_dos_jobs(texto)
+
+    assert jobs["rapido"].get("timeout-minutes") == "25"
+    assert jobs["slow"].get("timeout-minutes") == "25"
+    assert jobs["slow"].get("if") == "needs.escolhe.outputs.precisa_slow == 'sim'"
+
+    assert "fetch-depth: 2" in blocos["escolhe"]
+    assert "scripts/precisa_slow.py --pr" in blocos["escolhe"]
+    assert "precisa_slow: ${{ steps.precisa_slow.outputs.precisa_slow }}" in blocos["escolhe"]
+
+    assert "fetch-depth: 2" in blocos["slow"]
+    assert "fetch-depth: 0" not in blocos["slow"]
+    assert "scripts/precisa_slow.py" not in blocos["slow"]
+
+    for nome in ("rapido", "slow"):
+        assert "uses: actions/cache@v4" in blocos[nome]
+        assert "path: ~/.cache/uv" in blocos[nome]
+        assert "hashFiles('uv.lock')" in blocos[nome]

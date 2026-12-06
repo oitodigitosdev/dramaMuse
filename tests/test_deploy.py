@@ -619,3 +619,95 @@ def test_suite_pulada_ainda_exige_o_healthcheck(deployment, tmp_path):
     assert not log.exists()
     assert not prod.is_symlink()
     assert git(prod, 'rev-parse', 'HEAD') != target
+
+
+def _uv_recorder(tmp_path, suite_log):
+    uv_calls = tmp_path / 'uv-calls.jsonl'
+    fake_uv = tmp_path / 'uv-recorder'
+    fake_uv.write_text(f'''#!{sys.executable}
+import json, os, pathlib, sys
+with open({str(uv_calls)!r}, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({{'cwd': os.getcwd(), 'argv': sys.argv[1:]}}) + '\\n')
+if sys.argv[1] == 'sync':
+    bin = pathlib.Path('.venv/bin')
+    bin.mkdir(parents=True, exist_ok=True)
+    test = bin / 'python'
+    test.write_text('#!/bin/sh\\n: > ' + {str(suite_log)!r} + '\\n')
+    cli = bin / 'dramamuse'
+    cli.write_text('#!/bin/sh\\nexit 0\\n')
+    test.chmod(0o755)
+    cli.chmod(0o755)
+''')
+    fake_uv.chmod(0o755)
+    return fake_uv, uv_calls
+
+
+def test_ci_verde_pula_validation_e_instala_release_sem_extra_test(deployment, tmp_path):
+    _prod, _source, _old, target, env = deployment
+    run_env, suite_log = ci_environment(tmp_path, env, 'verde', target)
+    fake_uv, uv_calls = _uv_recorder(tmp_path, suite_log)
+    run_env.pop('DRAMAMUSE_INSTALLER', None)
+    run_env['DRAMAMUSE_UV'] = str(fake_uv)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert not suite_log.exists()
+    calls = [json.loads(line) for line in uv_calls.read_text(encoding='utf-8').splitlines()]
+    syncs = [c for c in calls if c['argv'][:1] == ['sync']]
+    assert [c['argv'] for c in syncs] == [['sync', '--frozen']]
+    assert not Path(syncs[0]['cwd']).name.startswith('dramamuse-deploy-test-')
+
+
+def test_suite_local_usa_extra_test_so_no_validation(deployment, tmp_path):
+    _prod, _source, _old, target, env = deployment
+    run_env, suite_log = ci_environment(tmp_path, env, 'falha', target)
+    fake_uv, uv_calls = _uv_recorder(tmp_path, suite_log)
+    run_env.pop('DRAMAMUSE_INSTALLER', None)
+    run_env['DRAMAMUSE_UV'] = str(fake_uv)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert suite_log.exists()
+    calls = [json.loads(line) for line in uv_calls.read_text(encoding='utf-8').splitlines()]
+    syncs = [c for c in calls if c['argv'][:1] == ['sync']]
+    assert [c['argv'] for c in syncs] == [['sync', '--frozen'], ['sync', '--frozen', '--extra', 'test']]
+    assert Path(syncs[1]['cwd']).name.startswith('dramamuse-deploy-test-')
+
+
+def test_poda_releases_mantem_tres_mais_recentes_e_remove_antigas(deployment):
+    prod, source, _old, _target, env = deployment
+    releases_dir = prod.parent / 'active.releases'
+    implantadas = []
+    for i in range(5):
+        if i > 0:
+            (source / 'version').write_text(f'v{i}\n')
+            git(source, 'commit', '-am', f'v{i}')
+        result = run(env)
+        assert result.returncode == 0, result.stderr + result.stdout
+        atual = prod.resolve()
+        implantadas.append(atual)
+        ts = 1_700_000_000 + i * 10
+        os.utime(atual, (ts, ts))
+    assert set(releases_dir.glob('release-*')) == set(implantadas[-3:])
+    for removida in implantadas[:-3]:
+        assert not removida.exists()
+    assert prod.resolve() == implantadas[-1]
+    assert (prod / '.env').read_text() == 'fixture config, no secret\n'
+
+
+def test_poda_releases_protege_release_dona_de_env_ou_chaves(deployment):
+    prod, source, _old, _target, env = deployment
+    assert run(env).returncode == 0
+    dona = prod.resolve()
+    os.utime(dona, (1_700_000_000, 1_700_000_000))
+    # Simula .env real vivendo dentro da release antiga (sem previous-*).
+    (dona / '.env').unlink()
+    (dona / '.env').write_text('env dentro da primeira release\n')
+    for i in range(1, 5):
+        (source / 'version').write_text(f'cfg-v{i}\n')
+        git(source, 'commit', '-am', f'cfg-v{i}')
+        result = run(env)
+        assert result.returncode == 0, result.stderr + result.stdout
+        atual = prod.resolve()
+        os.utime(atual, (1_700_000_000 + i * 10, 1_700_000_000 + i * 10))
+    assert dona.exists()
+    assert (prod / '.env').resolve() == (dona / '.env').resolve()
+    assert (prod / '.env').read_text() == 'env dentro da primeira release\n'

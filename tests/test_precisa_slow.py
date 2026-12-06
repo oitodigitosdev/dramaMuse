@@ -265,9 +265,10 @@ def test_alterados_pr_em_commit_comum_cai_no_fallback_seguro(tmp_path, monkeypat
     assert "erro na analise" in saida.err
 
 
-def test_workflow_condiciona_o_step_slow():
+def test_workflow_condiciona_o_job_slow_no_escolhe():
     texto = (RAIZ / ".github" / "workflows" / "offline.yml").read_text(encoding="utf-8")
     assert "scripts/precisa_slow.py --pr" in texto
     assert "git fetch --no-tags" not in texto
-    assert "if: steps.slow.outputs.slow == 'sim'" in texto
-    assert "id: slow" in texto
+    assert "precisa_slow: ${{ steps.precisa_slow.outputs.precisa_slow }}" in texto
+    assert "if: needs.escolhe.outputs.precisa_slow == 'sim'" in texto
+    assert "if: steps.slow.outputs.slow == 'sim'" not in texto
