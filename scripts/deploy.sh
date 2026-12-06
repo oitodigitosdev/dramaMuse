@@ -189,7 +189,19 @@ import shutil
 import sys
 
 releases_dir, candidate, old, keep = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+releases_real = os.path.realpath(releases_dir)
 protected = {os.path.realpath(p) for p in (candidate, old) if p}
+for base in (candidate, old):
+    if not base:
+        continue
+    for cfg in (".env", "chaves"):
+        alvo = os.path.join(base, cfg)
+        if os.path.lexists(alvo):
+            real = os.path.realpath(alvo)
+            if real.startswith(releases_real + os.sep):
+                rel = os.path.relpath(real, releases_real).split(os.sep, 1)[0]
+                if rel.startswith("release-"):
+                    protected.add(os.path.join(releases_real, rel))
 entries = []
 for name in os.listdir(releases_dir):
     if not name.startswith("release-"):

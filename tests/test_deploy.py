@@ -691,3 +691,24 @@ def test_poda_releases_mantem_tres_mais_recentes_e_remove_antigas(deployment):
         assert not removida.exists()
     assert prod.resolve() == implantadas[-1]
     assert (prod / '.env').read_text() == 'fixture config, no secret\n'
+
+
+def test_poda_releases_protege_release_dona_de_env_ou_chaves(deployment):
+    prod, source, _old, _target, env = deployment
+    releases_dir = prod.parent / 'active.releases'
+    assert run(env).returncode == 0
+    dona = prod.resolve()
+    os.utime(dona, (1_700_000_000, 1_700_000_000))
+    # Simula .env real vivendo dentro da release antiga (sem previous-*).
+    (dona / '.env').unlink()
+    (dona / '.env').write_text('env dentro da primeira release\n')
+    for i in range(1, 5):
+        (source / 'version').write_text(f'cfg-v{i}\n')
+        git(source, 'commit', '-am', f'cfg-v{i}')
+        result = run(env)
+        assert result.returncode == 0, result.stderr + result.stdout
+        atual = prod.resolve()
+        os.utime(atual, (1_700_000_000 + i * 10, 1_700_000_000 + i * 10))
+    assert dona.exists()
+    assert (prod / '.env').resolve() == (dona / '.env').resolve()
+    assert (prod / '.env').read_text() == 'env dentro da primeira release\n'
