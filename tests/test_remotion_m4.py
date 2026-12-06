@@ -373,11 +373,46 @@ def test_kit_esta_no_package_data():
 
 # --- executor do passo pesado (pc -> instabox -> local) ---------------------
 
-def test_ordem_de_escolha_pc_livre_depois_instabox_depois_local():
+def test_pc_ligado_quando_a_porta_abre_sem_ler_resposta(monkeypatch):
+    fechado = False
+    chamado: list[tuple[tuple[str, int], float]] = []
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            nonlocal fechado
+            fechado = True
+
+        def recv(self, _n):
+            raise AssertionError("pc_ligado nao deve ler a resposta da porta")
+
+    def _fake_connect(addr, timeout=None):
+        chamado.append((addr, timeout))
+        return _Conn()
+
+    monkeypatch.setattr(rex, "PC_HOST", ("100.90.133.1", 8765))
+    monkeypatch.setattr(rex.socket, "create_connection", _fake_connect)
+    assert rex.pc_ligado(timeout=3.0) is True
+    assert chamado == [(("100.90.133.1", 8765), 3.0)]
+    assert fechado is True
+
+
+@pytest.mark.parametrize("erro", [ConnectionRefusedError(), TimeoutError()])
+def test_pc_ligado_falso_em_recusa_ou_timeout(monkeypatch, erro):
+    def _fake_connect(addr, timeout=None):
+        raise erro
+
+    monkeypatch.setattr(rex.socket, "create_connection", _fake_connect)
+    assert rex.pc_ligado(timeout=0.5) is False
+
+
+def test_ordem_de_escolha_pc_ligado_depois_instabox_depois_local():
     assert rex.escolher_executores(True, True, {}) == ["pc", "instabox", "local"]
 
 
-def test_ordem_de_escolha_pc_ocupado_pula_para_o_instabox():
+def test_ordem_de_escolha_pc_desligado_pula_para_o_instabox():
     assert rex.escolher_executores(False, True, {}) == ["instabox", "local"]
 
 
@@ -419,7 +454,7 @@ def test_executar_render_cai_para_o_proximo_executor(tmp_path, monkeypatch):
 
     meta = rex.executar_render(
         tmp_path, saida, timeout_s=60, env={},
-        pc_livre_fn=lambda: True, instabox_fn=lambda: True,
+        pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
     )
     assert chamadas == ["pc", "instabox", "local"]
     assert meta["render_executor"] == "local"
@@ -437,7 +472,7 @@ def test_executar_render_sobe_o_erro_quando_todos_falham(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="todos os executores"):
         rex.executar_render(
             tmp_path, tmp_path / "raw.mp4", timeout_s=60, env={"DRAMAMUSE_REMOTION_EXECUTOR": "local"},
-            pc_livre_fn=lambda: False, instabox_fn=lambda: False,
+            pc_ligado_fn=lambda: False, instabox_fn=lambda: False,
         )
 
 

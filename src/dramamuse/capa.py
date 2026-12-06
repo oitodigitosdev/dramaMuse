@@ -675,7 +675,7 @@ def extrair_frame0(video: str, png: str) -> str:
     """Extrai o frame 0 do video como PNG (comparacao da capa queimada)."""
     os.makedirs(os.path.dirname(os.path.abspath(png)) or ".", exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video,
-                    "-vf", r"select=eq(n\,0)", "-frames:v", "1", "-vsync", "0", png],
+                    "-vf", r"select=eq(n\,0)", "-frames:v", "1", "-fps_mode", "passthrough", png],
                    check=True)
     return png
 

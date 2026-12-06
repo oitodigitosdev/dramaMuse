@@ -803,7 +803,7 @@ def montar_remotion_m4(
             raw_mp4.unlink()
         from . import remotion_executor
 
-        # O passo pesado (`npx remotion render`) escolhe o executor: PC ocioso,
+        # O passo pesado (`npx remotion render`) escolhe o executor: PC ligado,
         # Instabox efemera ou a propria VPS; falha remota cai no proximo.
         info_render = remotion_executor.executar_render(cache_root, raw_mp4)
 
