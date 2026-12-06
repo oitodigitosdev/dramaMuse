@@ -193,6 +193,33 @@ def _verificar_episodio(pasta: str) -> dict:
     return verificar.verificar(pasta)
 
 
+def _recibo_aprovado_vigente(pasta: str, verificacao: object) -> bool:
+    """True quando o retorno de `verificar()` ja comprova o recibo aprovado atual."""
+    from . import artifacts
+    if not isinstance(verificacao, dict):
+        return False
+    attempt = verificacao.get("attempt")
+    bundle = verificacao.get("bundle")
+    bundle_id = verificacao.get("bundle_id")
+    if (verificacao.get("ok") is not True
+            or verificacao.get("state") != "approved"
+            or verificacao.get("schema") != 2
+            or verificacao.get("policy") != artifacts.POLICY
+            or not isinstance(attempt, str) or not attempt
+            or not isinstance(bundle, str) or not bundle or Path(bundle).name != bundle
+            or not isinstance(bundle_id, str) or not bundle_id
+            or not isinstance(verificacao.get("inventory"), dict)
+            or not isinstance(verificacao.get("contract"), dict)
+            or not isinstance(verificacao.get("verifier_policy"), dict)):
+        return False
+    raiz = Path(pasta)
+    ativo = _ler_json(str(raiz / ".verificacao-attempt.json"))
+    if ativo.get("attempt") != attempt:
+        return False
+    caminho_bundle = raiz.parent / ".bundles" / bundle
+    return not caminho_bundle.is_symlink() and caminho_bundle.is_dir()
+
+
 def _recusar_por_verificacao(ident: str, motivo: str) -> None:
     """Loga, avisa no canal externo e recusa; nunca deixa o Buffer ser tocado."""
     print(f"VERIFICAR_REPROVOU {ident}: {motivo}", file=sys.stderr, flush=True)
@@ -470,8 +497,9 @@ def agendar(pasta: str, *, agora: datetime | None = None,
         motivos = [str(m) for m in verificacao.get("motivos") or [] if str(m).strip()]
         _recusar_por_verificacao(ident, "; ".join(motivos[:4]) or
                                  "verificacao reprovada")
-    from . import artifacts
-    artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
+    if not _recibo_aprovado_vigente(pasta, verificacao):
+        from . import artifacts
+        artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
     out = out or pasta_out()
     with _trava_agenda(out):
         if not ignorar_espera:

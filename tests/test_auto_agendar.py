@@ -1086,3 +1086,26 @@ def test_liberar_pega_trava_uma_vez_e_serializa_contador(tmp_path, buffer, monke
     assert len(aquisicoes) == 2
     assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 2
     assert sorted(post["dueAt"] for post in buffer.posts) == sorted([HOJE, AMANHA])
+
+
+def test_agendar_evita_verified_duplicado_com_recibo_vigente_e_cai_no_fallback(tmp_path, monkeypatch):
+    from dramamuse import artifacts
+
+    out = tmp_path / "out"
+    p1 = episodio(out, "s01e21-gerado")
+    p2 = episodio(out, "s01e22-gerado")
+    chamadas, verified_real = [], artifacts.verified
+    monkeypatch.setattr(artifacts, "verified", lambda alvo: (chamadas.append(alvo), verified_real(alvo))[1])
+    pub = lambda p, servicos=None, agendar=None: [{"servico": "youtube", "dueAt": agendar}]
+
+    # 1) Retorno completo do verificar(): pula artifacts.verified() redundante.
+    recibo = json.loads(Path(p1, "verificacao.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(auto_agendar, "_verificar_episodio", lambda _p: recibo)
+    rel1 = auto_agendar.agendar(p1, agora=AGORA, canais=["youtube"], publicar_fn=pub, out=str(out))
+    assert rel1["ok"] is True and chamadas == []
+
+    # 2) Retorno parcial (stub) ou attempt divergente: ainda chama artifacts.verified().
+    monkeypatch.setattr(auto_agendar, "_verificar_episodio", lambda _p: {"ok": True, "motivos": []})
+    rel2 = auto_agendar.agendar(p2, agora=AGORA, canais=["youtube"], publicar_fn=pub, out=str(out))
+    assert rel2["ok"] is True and len(chamadas) == 1
+

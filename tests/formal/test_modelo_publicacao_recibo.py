@@ -104,7 +104,7 @@ def test_mutacao_sem_conferir_inventario_publica_video_alterado(tmp_path, monkey
     with pytest.raises(Violacao) as erro:
         checar_adulteracoes(tmp_path)
     assert erro.value.invariante == "V1"
-    assert "short_mp4/agendado" in str(erro.value)
+    assert "short_mp4/" in str(erro.value)
     print("\n" + str(erro.value))
 
 

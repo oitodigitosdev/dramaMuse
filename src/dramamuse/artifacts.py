@@ -23,6 +23,9 @@ FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade
          "remotion_episode.tsx", "plano_visual.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
             "recorte-*.png", "fundo-*.png")
+# Midias grandes usam hardlink no snapshot (evita copiar dezenas de MB); metadados
+# pequenos (JSON/texto) continuam copiados para preservar comparacao entre bundles.
+_HARDLINK_EXTS = frozenset({".mp4", ".png", ".jpg", ".mp3", ".wav"})
 
 # Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
 # O lint AST em tests/test_regras_repo.py bloqueia gravacoes estaticamente
@@ -211,7 +214,14 @@ def snapshot(pasta):
     bundle = Path(tempfile.mkdtemp(dir=root, prefix=bundle_id + "-"))
     for name, value in files.items():
         if value is not None:
-            shutil.copyfile(pasta / name, bundle / name)
+            src, dst = pasta / name, bundle / name
+            if src.suffix.lower() in _HARDLINK_EXTS:
+                try:
+                    os.link(src, dst)
+                    continue
+                except OSError:
+                    pass
+            shutil.copyfile(src, dst)
     if inventory(bundle) != files:
         shutil.rmtree(bundle)
         raise RuntimeError("artifact changed during snapshot")

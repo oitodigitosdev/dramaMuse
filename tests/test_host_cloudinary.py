@@ -123,7 +123,7 @@ def test_s3_por_config_usa_o_adapter_s3_e_binding_antigo(monkeypatch, tmp_path):
     s3_transport(monkeypatch, tmp_path)
     with custo.execucao(tmp_path / 'operacao-s3'):
         hosted = publicar._host_verified(str(s3_approved(tmp_path)), S3_SHA)
-        assert custo.contagens() == {'s3': 4}
+        assert custo.contagens() == {'s3': 3}
     assert json.loads(hosted.resource_version)['s3_version'] == 1
     assert publicar.parse_binding(asdict(hosted)) == hosted
 
