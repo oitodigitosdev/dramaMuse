@@ -11,8 +11,10 @@ a mao:
   no caminho deles e eventuais modulos auxiliares de `tests/` que importem;
 - os modulos de `src/dramamuse/` que eles importam de forma transitiva dentro do
   pacote (analise com `ast`, imports absolutos, relativos e `importlib`);
-- sempre `pyproject.toml`, `uv.lock`, `musica/`, `.github/workflows/offline.yml`
-  e `src/dramamuse/remotion_kit/` quando o kit e usado.
+- sempre `pyproject.toml`, `uv.lock`, `musica/`, `.github/workflows/offline.yml`,
+  `scripts/ci_seletor.py`, `scripts/shard_slow.py` e `tests/duracoes_slow.json`
+  (o seletor e a divisão mudam quais renders lentos rodam), e
+  `src/dramamuse/remotion_kit/` quando o kit e usado.
 
 Lado seguro: arquivo apagado ou desconhecido dentro de `src/` conta como `sim`.
 Qualquer falha na analise tambem responde `sim`.
@@ -34,6 +36,9 @@ SEMPRE = (
     "pyproject.toml",
     "uv.lock",
     ".github/workflows/offline.yml",
+    "scripts/ci_seletor.py",
+    "scripts/shard_slow.py",
+    "tests/duracoes_slow.json",
 )
 PREFIXOS_SEMPRE = ("musica/",)
 PREFIXO_KIT = "src/dramamuse/remotion_kit/"

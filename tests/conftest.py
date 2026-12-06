@@ -20,8 +20,51 @@ _hypothesis_settings.load_profile("ci")
 
 ROOT = Path(__file__).resolve().parents[1]
 JOB = ROOT / "scripts" / "dramamuse-job-en.sh"
+DURACOES_SLOW = ROOT / "tests" / "duracoes_slow.json"
 CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
                "Licensed under Creative Commons: By Attribution 4.0 License")
+
+
+def _shard_slow():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "shard_slow", ROOT / "scripts" / "shard_slow.py")
+    assert spec and spec.loader
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        action="store",
+        default=None,
+        help="roda só a parte I dos testes coletados: --shard=I/N (I começa em 1); "
+             "DRAMAMUSE_SHARD=I/N faz o mesmo",
+    )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    """Com --shard (ou DRAMAMUSE_SHARD), deseleciona o que não é da parte I/N."""
+    valor = config.getoption("--shard") or os.environ.get("DRAMAMUSE_SHARD")
+    if not valor:
+        return
+    shard = _shard_slow()
+    try:
+        parte, total = shard.parse_shard(valor)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    duracoes = shard.carregar_duracoes(DURACOES_SLOW)
+    escolhidos = shard.selecionar([item.nodeid for item in items], parte, total, duracoes)
+    manter, tirar = [], []
+    for item in items:
+        (manter if item.nodeid in escolhidos else tirar).append(item)
+    if tirar:
+        config.hook.pytest_deselected(items=tirar)
+    items[:] = manter
 
 
 @pytest.fixture(autouse=True)

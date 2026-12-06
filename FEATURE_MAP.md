@@ -51,9 +51,9 @@ Flags: `--dry-run` (sem rede, nunca publicável), `--reaproveitar`
 `--conferir-molde ARQ [--raiz-transcricoes DIR]` recusa molde dos concorrentes sem a
 transcrição de cada vídeo baixado (`molde.py`; não escreve no segundo-cérebro).
 
-A CI executa as regressões e os renders lentos no Instabox (`instabox-medium`).
-Workflow em `.github/workflows/offline.yml`; conferência em
-[CI no Instabox](DEPLOY.md#ci-no-instabox).
+A CI divide os renders lentos em partes paralelas entre Instabox, PC e runners
+hospedados do GitHub; o job final se chama `offline`. Workflow em
+`.github/workflows/offline.yml`; conferência em [CI no Instabox](DEPLOY.md#ci-no-instabox).
 
 ## Render do vídeo
 

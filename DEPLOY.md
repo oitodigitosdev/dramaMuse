@@ -18,10 +18,23 @@ uv sync --frozen --extra test
 ## CI no Instabox
 
 O workflow [Offline regressions](.github/workflows/offline.yml) do GitHub Actions
-usa `runs-on: instabox-medium`. Cada job executa em uma máquina temporária do
-Instabox com 4 vCPU e 8 GiB. A CI não usa o runner self-hosted da VPS de produção.
-Os steps preservam o ambiente congelado, a análise estática, as regressões offline
-e os renders lentos. Os testes continuam sem rede, com `unshare --net`.
+divide os testes lentos em partes paralelas. O job `escolhe` monta o pool: vaga no
+`instabox-medium` com fila vazia, vaga no PC (`pc`) quando a porta 8765 responde e a
+fila dele está vazia, e até `vars.CI_HOSPEDADO_MAX_PARALELO` (padrão 4) runners
+`ubuntu-24.04`, enquanto os minutos hospedados do mês ficarem abaixo de
+`vars.CI_HOSPEDADO_MINUTOS_MES` (padrão 1500; a cota grátis de conta privada é 2000).
+Os minutos vêm de um cache incremental em `~/.cache/dramamuse-ci/hospedado-AAAA-MM.json`.
+O número de partes é limitado por `vars.CI_SLOW_PARTES` (padrão 4).
+O job `rapido` roda estática e regressões; o `slow` roda em paralelo com
+`pytest -m slow --shard=I/N` (divisão LPT por `tests/duracoes_slow.json`) e pula
+sozinho quando os renders não são necessários. O check run final se chama `offline`
+e só passa com o rápido verde e o slow verde ou pulado. Os steps preservam o
+ambiente congelado e os testes continuam sem rede, com `unshare --net`.
+`scripts/atualizar_duracoes_slow.py <junit.xml>` reescreve as durações medidas.
+
+Cada job roda numa máquina temporária do Instabox (4 vCPU e 8 GiB) ou num runner
+hospedado do GitHub. A CI não usa o runner self-hosted da VPS de produção nos
+testes; o job `escolhe` e o check final rodam no runner da VPS.
 
 Confira o resultado do commit com `gh pr checks <PR>` ou `gh run view <RUN>`.
 Use `instabox ci` para confirmar o repo, o commit, o tamanho do runner e o estado
