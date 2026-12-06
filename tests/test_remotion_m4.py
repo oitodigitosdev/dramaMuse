@@ -340,6 +340,101 @@ def test_verificar_sem_renderer_segue_exigindo_tomadas(tmp_path):
     assert not any(c.ok for c in checks)
 
 
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg/ffprobe ausentes",
+)
+def test_verificar_remotion_reprova_card_estatico_emoldurado(tmp_path):
+    """Short com a cena inteira encolhida num card parado reprova como slideshow."""
+    from PIL import ImageDraw
+
+    largura, altura = 270, 480
+    imagem = Image.new("RGB", (largura, altura), (30, 30, 30))
+    x0, y0, x1, y1 = 40, 120, 230, 330
+    ImageDraw.Draw(imagem).rectangle(
+        [x0, y0, x1, y1], fill=(150, 150, 150), outline=(255, 255, 255), width=4,
+    )
+    png = tmp_path / "card.png"
+    imagem.save(png)
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(png), "-t", "5",
+         "-r", "8", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         str(pasta / "short.mp4")],
+        check=True,
+    )
+    (pasta / "remotion_episode.tsx").write_text("export const Episode = () => null;")
+    manifesto = {"perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+                 "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"]}
+
+    checks = {c.nome: c for c in verificar._checagens_do_render(
+        EN_FOLCLORE, str(pasta), manifesto)}
+    assert checks["card_reduzido"].ok is False
+    assert checks["estagnacao_max_s"].ok is False
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg/ffprobe ausentes",
+)
+@pytest.mark.parametrize("erro", [
+    subprocess.CalledProcessError(1, ["ffmpeg"]),
+    FileNotFoundError("ffmpeg nao encontrado"),
+    ValueError("dimensoes invalidas: 0x480"),
+    ZeroDivisionError("division by zero"),
+])
+def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, monkeypatch, erro):
+    """Falha na medicao do portao de slideshow nunca passa silenciosamente."""
+    from dramamuse import medir_render
+
+    (tmp_path / "roteiro.json").write_text('{"cenas":[]}', encoding="utf-8")
+    artifacts.atomic_json(tmp_path / "manifesto.json", {
+        "perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+        "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"],
+    })
+    (tmp_path / "remotion_episode.tsx").write_text("export const Episode = () => null;", encoding="utf-8")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=270x480:r=8:d=1",
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-shortest", str(tmp_path / "short.mp4")],
+        check=True,
+    )
+
+    def _falhar(_video):
+        raise erro
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _falhar)
+    relatorio = verificar.verificar(str(tmp_path))
+    checks = {c["nome"]: c for c in relatorio["checagens"]}
+    assert relatorio["ok"] is False
+    assert "render_slideshow" in checks
+    assert checks["render_slideshow"]["ok"] is False
+    assert checks["render_slideshow"]["estado"] == "NOT_MEASURED"
+    assert f"não medido ({type(erro).__name__})" in checks["render_slideshow"]["valor"]
+
+
+@pytest.mark.parametrize("falhas", [
+    ["card_reduzido"],
+    ["ocupacao_palco"],
+    ["cortes_por_min"],
+    ["maior_intervalo_sem_corte_s"],
+    ["estagnacao_max_s"],
+    ["render_slideshow"],
+    ["card_reduzido", "loudness"],
+])
+def test_reprovacao_por_slideshow_nao_aciona_fallback_remotion(tmp_path, monkeypatch, falhas):
+    """Reprovar por cara de slideshow nao cai no ffmpeg (que tambem e slideshow)."""
+    relatorio = {
+        "ok": False,
+        "checagens": [{"nome": nome, "ok": False} for nome in falhas],
+        "motivos": [f"{nome}: falhou" for nome in falhas],
+    }
+    monkeypatch.setattr(verificar, "_medir", lambda _pasta, gerar_prova=False: relatorio)
+    assert verificar.motivo_fallback_remotion(str(tmp_path)) is None
+
+
 def test_verificar_remotion_reprova_tsx_vazio_e_imagens_repetidas(tmp_path):
     (tmp_path / "roteiro.json").write_text('{"cenas":[]}', encoding="utf-8")
     artifacts.atomic_json(tmp_path / "manifesto.json", {
