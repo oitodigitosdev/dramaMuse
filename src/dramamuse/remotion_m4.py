@@ -193,8 +193,8 @@ def _juntar_cues_partidas(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
             )
             if contigua and not _termina_em_pontuacao(anterior["text"]) and cabe:
                 anterior["text"] = junto
-                anterior["endSec"] = cue["endSec"]
-                anterior["endFrame"] = cue["endFrame"]
+                anterior["endSec"] = max(anterior["endSec"], cue["endSec"])
+                anterior["endFrame"] = max(anterior["endFrame"], cue["endFrame"])
                 continue
         saida.append(dict(cue))
     return saida

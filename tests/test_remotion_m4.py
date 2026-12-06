@@ -1111,6 +1111,7 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     assert "export function posicaoDoRecorte" in kit
     assert kit.count("const caixa = posicaoDoRecorte(x, width);") >= 2
     assert "const caixa = posicaoDoRecorte(x, resolvedWidth);" in kit
+    assert kit.count('boxSizing: "border-box"') >= 2
     # card acima dos recortes, abaixo do carimbo
     assert "zIndex: DOCUMENT_Z" in kit
     # legenda: fade so na entrada e no maximo 3 quadros
