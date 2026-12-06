@@ -532,7 +532,16 @@ def preparar_assets_plano_visual(
                         (c for c in ids_ameaca_validos if c != escolhido),
                         candidatos[0],
                     )
-                    batidas[indice - 1]["recorte"] = alternativo
+                    penultima = batidas[indice - 1]
+                    penultima["recorte"] = alternativo
+                    if alternativo in (penultima.get("apoio") or []):
+                        novo_apoio = [
+                            aid for aid in penultima["apoio"] if aid != alternativo
+                        ]
+                        if novo_apoio:
+                            penultima["apoio"] = novo_apoio
+                        else:
+                            penultima.pop("apoio", None)
         else:
             escolhido = next(
                 (c for c in alvo if not _colide(c, batida["escala"])),
@@ -574,22 +583,26 @@ def preparar_assets_plano_visual(
             next((c for c in validas if c != comp_ant), validas[0]),
         )
         batida["composicao"] = nova
-        if (
-            indice + 1 < len(batidas)
-            and batidas[indice + 1].get("composicao") == nova
+        k = indice + 1
+        while (
+            k < len(batidas)
+            and batidas[k].get("composicao") == batidas[k - 1].get("composicao")
         ):
-            prox = batidas[indice + 1]
+            prox = batidas[k]
             validas_prox = _composicoes_por_apoio(len(prox.get("apoio") or []))
+            comp_prev = batidas[k - 1].get("composicao")
             comp_depois = (
-                batidas[indice + 2].get("composicao")
-                if indice + 2 < len(batidas) else None
+                batidas[k + 1].get("composicao")
+                if k + 1 < len(batidas) else None
             )
             alt_prox = next(
-                (c for c in validas_prox if c != nova and c != comp_depois),
-                None,
+                (c for c in validas_prox if c != comp_prev and c != comp_depois),
+                next((c for c in validas_prox if c != comp_prev), None),
             )
-            if alt_prox is not None:
-                prox["composicao"] = alt_prox
+            if alt_prox is None:
+                break
+            prox["composicao"] = alt_prox
+            k += 1
 
     fundos_usados = {
         ato["fundo_id"]
