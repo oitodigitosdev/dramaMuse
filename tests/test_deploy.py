@@ -438,9 +438,10 @@ def test_horario_do_job_das_18h_nao_bloqueia_mais_o_deploy(deployment, tmp_path)
 def ci_environment(tmp_path, env, modo='verde', sha=''):
     """Deploy com gh, uv e unshare falsos; a suíte deixa um marcador quando roda.
 
-    O `gh` falso responde conforme `modo` (verde, falha, erro, json) para o
-    commit `sha`; o `uv` falso cria uma CLI trivial e um pytest que grava
-    `suite-ran` ao ser executado. Devolve (ambiente, marcador).
+    O `gh` falso responde conforme `modo` (verde, falha, em_andamento, erro,
+    json, json_nulo, json_item_invalido) para o commit `sha`; o `uv` falso cria
+    uma CLI trivial e um pytest que grava `suite-ran` ao ser executado.
+    Devolve (ambiente, marcador).
     """
     log = tmp_path / 'suite-ran'
     conf = tmp_path / 'ci.conf'
@@ -455,9 +456,19 @@ if modo == 'erro':
 if modo == 'json':
     print('nao e json')
     sys.exit(0)
+if modo == 'json_nulo':
+    print(json.dumps({{'check_runs': None}}))
+    sys.exit(0)
+if modo == 'json_item_invalido':
+    print(json.dumps({{'check_runs': ['nao-dict']}}))
+    sys.exit(0)
 runs = []
 if sys.argv[-1].rstrip('/').split('/')[-2] == sha:
-    runs = [{{'name': 'offline', 'conclusion': 'success' if modo == 'verde' else 'failure'}}]
+    if modo == 'em_andamento':
+        runs = [{{'name': 'offline', 'status': 'in_progress', 'conclusion': 'success'}}]
+    else:
+        runs = [{{'name': 'offline', 'status': 'completed',
+                  'conclusion': 'success' if modo == 'verde' else 'failure'}}]
 print(json.dumps({{'total_count': len(runs), 'check_runs': runs}}))
 ''')
     gh.chmod(0o755)
@@ -510,6 +521,51 @@ def test_ci_verde_no_pai_com_a_mesma_arvore_pula_a_suite(deployment, tmp_path):
     assert git(prod, 'rev-parse', 'HEAD') == target
 
 
+def test_ci_verde_no_segundo_pai_do_merge_com_mesma_arvore_pula_a_suite(deployment, tmp_path):
+    # Merge de promocao (staging -> main): primeiro pai tem arvore antiga,
+    # segundo pai (head do PR) tem a mesma arvore do merge e CI verde.
+    prod, source, _old, _anterior, env = deployment
+    git(source, 'checkout', '-b', 'staging')
+    (source / 'feature.txt').write_text('promovido\n')
+    git(source, 'add', 'feature.txt')
+    git(source, 'commit', '-m', 'feat: pronto em staging')
+    segundo_pai = git(source, 'rev-parse', 'HEAD')
+    git(source, 'checkout', 'main')
+    git(source, 'merge', '--no-ff', 'staging', '-m', 'Merge staging into main')
+    merge_commit = git(source, 'rev-parse', 'HEAD')
+    assert git(source, 'rev-parse', f'{merge_commit}^1^{{tree}}') != git(source, 'rev-parse', f'{merge_commit}^{{tree}}')
+    assert git(source, 'rev-parse', f'{merge_commit}^2^{{tree}}') == git(source, 'rev-parse', f'{merge_commit}^{{tree}}')
+    run_env, log = ci_environment(tmp_path, env, 'verde', segundo_pai)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert f'CI verde em {segundo_pai[:7]} (mesma arvore); suite pulada' in result.stdout
+    assert not log.exists(), 'merge com segundo pai verde e mesma arvore deve pular a suite'
+    assert git(prod, 'rev-parse', 'HEAD') == merge_commit
+
+
+def test_ci_verde_no_segundo_pai_do_merge_com_arvore_diferente_roda_a_suite(deployment, tmp_path):
+    # Se main e staging divergiram, a arvore do merge difere da arvore dos dois pais.
+    prod, source, _old, _anterior, env = deployment
+    git(source, 'checkout', '-b', 'staging')
+    (source / 'staging.txt').write_text('em staging\n')
+    git(source, 'add', 'staging.txt')
+    git(source, 'commit', '-m', 'feat: staging')
+    segundo_pai = git(source, 'rev-parse', 'HEAD')
+    git(source, 'checkout', 'main')
+    (source / 'main.txt').write_text('em main\n')
+    git(source, 'add', 'main.txt')
+    git(source, 'commit', '-m', 'fix: hotfix na main')
+    git(source, 'merge', '--no-ff', 'staging', '-m', 'Merge divergente')
+    merge_commit = git(source, 'rev-parse', 'HEAD')
+    assert git(source, 'rev-parse', f'{merge_commit}^2^{{tree}}') != git(source, 'rev-parse', f'{merge_commit}^{{tree}}')
+    run_env, log = ci_environment(tmp_path, env, 'verde', segundo_pai)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'suite pulada' not in result.stdout
+    assert log.exists(), 'arvore combinada diferente exige a suite local'
+    assert git(prod, 'rev-parse', 'HEAD') == merge_commit
+
+
 def test_ci_verde_em_pai_com_outra_arvore_roda_a_suite(deployment, tmp_path):
     prod, source, _old, target, env = deployment
     pai = git(source, 'rev-parse', f'{target}^')
@@ -521,7 +577,7 @@ def test_ci_verde_em_pai_com_outra_arvore_roda_a_suite(deployment, tmp_path):
     assert git(prod, 'rev-parse', 'HEAD') == target
 
 
-@pytest.mark.parametrize('modo', ['falha', 'erro', 'json'])
+@pytest.mark.parametrize('modo', ['falha', 'em_andamento', 'erro', 'json', 'json_nulo', 'json_item_invalido'])
 def test_ci_sem_sucesso_ou_com_erro_roda_a_suite(deployment, tmp_path, modo):
     _prod, _source, _old, target, env = deployment
     run_env, log = ci_environment(tmp_path, env, modo, target)

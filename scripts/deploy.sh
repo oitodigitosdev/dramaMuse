@@ -91,27 +91,36 @@ else
     (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
      cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
 fi
-# A CI do GitHub (check run 'offline') ja validou o mesmo conteudo: um pai com a
-# mesma arvore tambem vale, porque a CI do push na main pode ainda estar rodando.
-# Qualquer duvida (sem gh, sem auth, erro de rede, JSON inesperado) mantem a
-# suite local, e DRAMAMUSE_DEPLOY_SUITE=1 a forca sempre.
+# A CI do GitHub (check run 'offline') ja validou o mesmo conteudo: um ancestral
+# com a mesma arvore tambem vale (incluindo o segundo pai de um merge de promocao,
+# enquanto a CI do push na main pode ainda estar rodando). Qualquer duvida (sem gh,
+# sem auth, erro de rede, JSON inesperado) mantem a suite local, e
+# DRAMAMUSE_DEPLOY_SUITE=1 a forca sempre.
 CI_VERDE=
 ci_verde() {
-    [ -z "${DRAMAMUSE_DEPLOY_SUITE:-}" ] || return 1
+    [ "${DRAMAMUSE_DEPLOY_SUITE:-0}" = 0 ] || return 1
     GH=${DRAMAMUSE_DEPLOY_GH-gh}
     [ -n "$GH" ] || return 1
     command -v "$GH" >/dev/null 2>&1 || return 1
     ARVORE=$(git -C "$CANDIDATE" rev-parse "$TARGET^{tree}") || return 1
-    for commit in $(git -C "$CANDIDATE" rev-list --first-parent --max-count=50 "$TARGET"); do
+    for commit in $(git -C "$CANDIDATE" rev-list --max-count=50 "$TARGET"); do
         [ "$(git -C "$CANDIDATE" rev-parse "$commit^{tree}" 2>/dev/null)" = "$ARVORE" ] || continue
         saida=$(timeout 30 "$GH" api "repos/marcoscoelhov/dramaMuse/commits/$commit/check-runs" 2>/dev/null) || continue
         printf '%s\n' "$saida" | python3 -c '
 import json, sys
 try:
-    runs = json.load(sys.stdin)["check_runs"]
+    data = json.load(sys.stdin)
+    runs = data["check_runs"] if isinstance(data, dict) else None
+    ok = isinstance(runs, list) and any(
+        isinstance(r, dict)
+        and r.get("name") == "offline"
+        and r.get("status") == "completed"
+        and r.get("conclusion") == "success"
+        for r in runs
+    )
 except Exception:
-    sys.exit(1)
-sys.exit(0 if any(r.get("name") == "offline" and r.get("conclusion") == "success" for r in runs) else 1)
+    ok = False
+sys.exit(0 if ok else 1)
 ' 2>/dev/null || continue
         CI_VERDE=$commit
         return 0
