@@ -11,9 +11,9 @@ import {
 
 export type Palette = "paper" | "noir" | "crimson";
 
-// Tetos de camada: o carimbo fica sempre acima de qualquer recorte.
+// Tetos de camada: o carimbo fica sempre acima de qualquer recorte e abaixo do ImpactFlash.
 export const CUTOUT_Z_MAX = 20;
-export const STAMP_Z = 60;
+export const STAMP_Z = 25;
 
 export const Frame0Cover: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
@@ -510,8 +510,8 @@ export const ExplainerGraphic: React.FC<{
   rotulos = [],
   valor = null,
   x = 540,
-  y = 860,
-  width = 520,
+  y = 660,
+  width = 800,
   enterFrame = 0,
   palette = "noir",
   accentColor = "#C92A2A",
@@ -522,6 +522,7 @@ export const ExplainerGraphic: React.FC<{
   const local = frame - enterFrame;
   if (local < 0) return null;
 
+  const resolvedWidth = Math.max(width, 620);
   const ink = inkColor || (palette === "paper" ? "#E8DCC6" : "#F2EAD8");
   const progress = interpolate(local, [0, Math.max(18, fps)], [0, 1], {
     extrapolateLeft: "clamp",
@@ -563,7 +564,7 @@ export const ExplainerGraphic: React.FC<{
           r={80}
           fill="none"
           stroke={ink}
-          strokeWidth={4}
+          strokeWidth={6}
           {...desenho(circunferencia)}
         />
         {Array.from({ length: 12 }).map((_, i) => {
@@ -571,12 +572,12 @@ export const ExplainerGraphic: React.FC<{
           return (
             <line
               key={i}
-              x1={100 + 68 * Math.cos(a)}
-              y1={100 + 68 * Math.sin(a)}
+              x1={100 + 66 * Math.cos(a)}
+              y1={100 + 66 * Math.sin(a)}
               x2={100 + 76 * Math.cos(a)}
               y2={100 + 76 * Math.sin(a)}
               stroke={ink}
-              strokeWidth={2}
+              strokeWidth={3.5}
               opacity={progress}
             />
           );
@@ -587,7 +588,7 @@ export const ExplainerGraphic: React.FC<{
           x2={100 + 42 * Math.cos(rad(anguloHora))}
           y2={100 + 42 * Math.sin(rad(anguloHora))}
           stroke={ink}
-          strokeWidth={7}
+          strokeWidth={9}
           strokeLinecap="round"
           opacity={progress}
         />
@@ -597,18 +598,18 @@ export const ExplainerGraphic: React.FC<{
           x2={100 + 62 * Math.cos(rad(anguloMinuto))}
           y2={100 + 62 * Math.sin(rad(anguloMinuto))}
           stroke={accentColor}
-          strokeWidth={4}
+          strokeWidth={6}
           strokeLinecap="round"
           opacity={progress}
         />
-        <circle cx={100} cy={100} r={6} fill={accentColor} opacity={progress} />
+        <circle cx={100} cy={100} r={8} fill={accentColor} opacity={progress} />
         {textoValor && (
           <text
             x={100}
-            y={172}
+            y={174}
             textAnchor="middle"
             fill={ink}
-            fontSize={24}
+            fontSize={30}
             fontFamily="'BebasNeueCustom', 'Arial Black', sans-serif"
             letterSpacing={2}
           >
@@ -627,7 +628,7 @@ export const ExplainerGraphic: React.FC<{
         <div
           style={{
             fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
-            fontSize: 168,
+            fontSize: 184,
             lineHeight: 0.9,
             color: ink,
             letterSpacing: 4,
@@ -638,9 +639,9 @@ export const ExplainerGraphic: React.FC<{
         {rotulos.length > 0 && (
           <div
             style={{
-              marginTop: 8,
+              marginTop: 10,
               fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-              fontSize: 28,
+              fontSize: 34,
               fontWeight: 800,
               letterSpacing: 5,
               textTransform: "uppercase",
@@ -662,7 +663,7 @@ export const ExplainerGraphic: React.FC<{
           x2={370}
           y2={70}
           stroke={ink}
-          strokeWidth={3}
+          strokeWidth={5}
           {...desenho(340)}
         />
         {rotulos.map((rotulo, i) => {
@@ -675,13 +676,14 @@ export const ExplainerGraphic: React.FC<{
           );
           return (
             <g key={`${rotulo}-${i}`} opacity={entradaItem}>
-              <circle cx={px} cy={70} r={9} fill={i === n - 1 ? accentColor : ink} />
+              <circle cx={px} cy={70} r={12} fill={i === n - 1 ? accentColor : ink} />
               <text
                 x={px}
-                y={120}
+                y={124}
                 textAnchor="middle"
                 fill={ink}
-                fontSize={22}
+                fontSize={26}
+                fontWeight={800}
                 fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
               >
                 {rotulo}
@@ -693,37 +695,39 @@ export const ExplainerGraphic: React.FC<{
     );
   } else if (tipo === "mapa") {
     const escalaPino = 1 + Math.sin(local * 0.18) * 0.12;
+    const labelMapa = textoValor || rotulos[0];
     conteudo = (
       <svg width="100%" viewBox="0 0 220 200" style={{ overflow: "visible" }}>
         <path
           d="M 34 96 C 22 60 52 28 96 26 C 146 24 190 52 188 98 C 186 146 146 174 100 176 C 54 178 20 146 34 96 Z"
           fill="none"
           stroke={ink}
-          strokeWidth={3}
+          strokeWidth={5}
           {...desenho(560)}
         />
         <path
           d="M 62 110 C 82 92 102 118 124 100 C 142 86 158 104 166 118"
           fill="none"
           stroke={accentColor}
-          strokeWidth={2}
+          strokeWidth={3.5}
           strokeDasharray="8 8"
           opacity={progress}
         />
         <g transform={`translate(118 92) scale(${escalaPino})`}>
-          <circle cx={0} cy={0} r={16} fill={accentColor} opacity={0.35} />
-          <circle cx={0} cy={0} r={7} fill={accentColor} opacity={progress} />
+          <circle cx={0} cy={0} r={20} fill={accentColor} opacity={0.35} />
+          <circle cx={0} cy={0} r={9} fill={accentColor} opacity={progress} />
         </g>
-        {(rotulos[0] || textoValor) && (
+        {labelMapa && (
           <text
             x={110}
-            y={164}
+            y={166}
             textAnchor="middle"
             fill={ink}
-            fontSize={22}
+            fontSize={28}
+            fontWeight={800}
             fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
           >
-            {rotulos[0] || textoValor}
+            {labelMapa}
           </text>
         )}
       </svg>
@@ -731,7 +735,7 @@ export const ExplainerGraphic: React.FC<{
   } else {
     const itens = rotulos.slice(0, 4);
     conteudo = (
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 24, justifyContent: "center" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 28, justifyContent: "center" }}>
         {itens.map((rotulo, i) => {
           const entradaItem = interpolate(
             local,
@@ -743,20 +747,20 @@ export const ExplainerGraphic: React.FC<{
             <div
               key={`${rotulo}-${i}`}
               style={{
-                width: 150,
+                width: 170,
                 textAlign: "center",
                 opacity: entradaItem,
                 transform: `translateY(${(1 - entradaItem) * 24}px)`,
               }}
             >
-              <svg width={64} height={64} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
+              <svg width={78} height={78} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
                 <circle
                   cx={32}
                   cy={32}
                   r={24}
                   fill="none"
                   stroke={accentColor}
-                  strokeWidth={3}
+                  strokeWidth={4.5}
                   {...desenho(151)}
                 />
                 <line
@@ -765,7 +769,7 @@ export const ExplainerGraphic: React.FC<{
                   x2={32}
                   y2={40}
                   stroke={ink}
-                  strokeWidth={3}
+                  strokeWidth={4.5}
                   strokeLinecap="round"
                   opacity={entradaItem}
                 />
@@ -775,16 +779,16 @@ export const ExplainerGraphic: React.FC<{
                   x2={44}
                   y2={40}
                   stroke={ink}
-                  strokeWidth={3}
+                  strokeWidth={4.5}
                   strokeLinecap="round"
                   opacity={entradaItem}
                 />
               </svg>
               <div
                 style={{
-                  marginTop: 6,
+                  marginTop: 8,
                   fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-                  fontSize: 20,
+                  fontSize: 24,
                   fontWeight: 800,
                   letterSpacing: 2,
                   textTransform: "uppercase",
@@ -806,10 +810,15 @@ export const ExplainerGraphic: React.FC<{
         position: "absolute",
         left: x,
         top: y,
-        width,
+        width: resolvedWidth,
         transform: `translate(-50%, -50%) translateY(${offsetY}px)`,
-        zIndex: 12,
+        zIndex: 22,
         opacity,
+        backgroundColor: palette === "paper" ? "rgba(26, 22, 18, 0.88)" : "rgba(18, 15, 20, 0.88)",
+        border: "2px solid rgba(201, 42, 42, 0.65)",
+        borderRadius: 14,
+        padding: "28px 34px",
+        boxShadow: "0 20px 44px rgba(0, 0, 0, 0.56)",
         filter: "drop-shadow(0 10px 18px rgba(0,0,0,0.75))",
         pointerEvents: "none",
       }}

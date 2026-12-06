@@ -52,6 +52,9 @@ FUNDO_SUFIXO = (
     "vintage editorial ink etching and moody wash illustration, deep charcoal and muted "
     "crimson tones, dark moody vignette, no text, no letters"
 )
+AMEACA_SUFIXO_NEGATIVO = (
+    "not cute, not a doll, no big round eyes, no childlike face"
+)
 SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
 PALETAS_VALIDAS = ("noir", "paper", "crimson")
 ESCALAS_VALIDAS = ("hero", "apoio")
@@ -339,6 +342,27 @@ def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
         return False
 
 
+def _prefixar_ameaca(texto: str, descricao: str) -> str:
+    """Prefixa `descricao` sem duplicar se `texto` ja comeca com ela."""
+    limpo = texto.strip()
+    desc = descricao.strip()
+    if not desc:
+        return limpo
+    chave = desc.rstrip(".,;:")
+    if chave and limpo.casefold().startswith(chave.casefold()):
+        return limpo
+    return f"{desc}, {limpo}"
+
+
+def _composicoes_por_apoio(n_apoio: int) -> tuple[str, ...]:
+    """Composicoes validas para uma quantidade de recortes de apoio."""
+    if n_apoio <= 0:
+        return ("solo_close", "entrada_lateral")
+    if n_apoio == 1:
+        return ("objeto_frente", "lado_a_lado")
+    return ("trio",)
+
+
 def preparar_assets_plano_visual(
     pasta: str | Path,
     plano: dict[str, Any],
@@ -377,9 +401,18 @@ def preparar_assets_plano_visual(
     )
     for item in plano["recortes"]:
         aid = item["id"]
-        prefixo = f"{descricao_ameaca}, " if item.get("ameaca") is True and descricao_ameaca else ""
-        suave = f"{prefixo}{item['prompt_suave']}, {RECORTE_STYLE}"
-        prompt = f"{prefixo}{item['prompt_sujeito']}, {RECORTE_STYLE}"
+        eh_ameaca = item.get("ameaca") is True
+        corpo_sujeito = (
+            _prefixar_ameaca(item["prompt_sujeito"], descricao_ameaca)
+            if eh_ameaca else item["prompt_sujeito"].strip()
+        )
+        corpo_suave = (
+            _prefixar_ameaca(item["prompt_suave"], descricao_ameaca)
+            if eh_ameaca else item["prompt_suave"].strip()
+        )
+        sufixo_ameaca = f", {AMEACA_SUFIXO_NEGATIVO}" if eh_ameaca else ""
+        suave = f"{corpo_suave}, {RECORTE_STYLE}{sufixo_ameaca}"
+        prompt = f"{corpo_sujeito}, {RECORTE_STYLE}{sufixo_ameaca}"
         raw = pasta / f"recorte-{aid}.png"
         chamadas = 0
         if not raw.is_file():
@@ -433,6 +466,9 @@ def preparar_assets_plano_visual(
     # O plano persistido so aponta para recortes que existem no disco.
     ids_validos = {item["id"] for item in validos}
     ids_ameaca_validos = [item["id"] for item in poses_ok]
+    ids_fecho_validos = [
+        item["id"] for item in poses_ok if item.get("pose") in POSES_OBRIGATORIAS
+    ] or ids_ameaca_validos
     ameaca_id = ids_ameaca_validos[0]
     descartadas_ameaca = ids_ameacas_plano - ids_validos
     plano["recortes"] = validos
@@ -449,29 +485,111 @@ def preparar_assets_plano_visual(
                 batida.pop("apoio", None)
         if batida["recorte"] in ids_validos:
             continue
-        # Recorte descartado: uma pose da ameaca e trocada por outra pose dela;
-        # qualquer outro recorte passa a usar a ameaca (ou o primeiro recorte
-        # valido), sem repetir recorte+escala da batida vizinha.
+        # Recorte descartado: no fecho fica sempre em hero com revelacao/close_rosto;
+        # nas demais, troca por outra pose da ameaca (ou candidato valido),
+        # alternando a escala quando nenhum candidato evita colisao com vizinhos.
+        eh_fecho = indice == len(batidas) - 1
         alvo = (
-            ids_ameaca_validos
-            if batida["recorte"] in descartadas_ameaca
-            else candidatos
+            ids_fecho_validos
+            if eh_fecho
+            else (
+                ids_ameaca_validos
+                if batida["recorte"] in descartadas_ameaca
+                else candidatos
+            )
         )
         vizinhos = []
         if indice > 0:
             vizinhos.append(batidas[indice - 1])
         if indice + 1 < len(batidas):
             vizinhos.append(batidas[indice + 1])
-        escolhido = next((
-            cand for cand in alvo
-            if not any(v["recorte"] == cand and v["escala"] == batida["escala"]
-                       for v in vizinhos)
-        ), alvo[0])
-        batida["recorte"] = escolhido
-        if escolhido in (batida.get("apoio") or []):
-            batida["apoio"] = [aid for aid in batida["apoio"] if aid != escolhido]
-            if not batida["apoio"]:
+
+        def _colide(
+            cand: str,
+            escala: str,
+            viz: list[dict[str, Any]] = vizinhos,
+        ) -> bool:
+            return any(
+                v["recorte"] == cand and v["escala"] == escala for v in viz
+            )
+
+        if eh_fecho:
+            batida["escala"] = "hero"
+            escolhido = next((c for c in alvo if not _colide(c, "hero")), alvo[0])
+            batida["recorte"] = escolhido
+            if (
+                indice > 0
+                and batidas[indice - 1]["recorte"] == escolhido
+                and batidas[indice - 1]["escala"] == "hero"
+            ):
+                batidas[indice - 1]["escala"] = "apoio"
+                if (
+                    indice >= 2
+                    and batidas[indice - 2]["recorte"] == escolhido
+                    and batidas[indice - 2]["escala"] == "apoio"
+                ):
+                    alternativo = next(
+                        (c for c in ids_ameaca_validos if c != escolhido),
+                        candidatos[0],
+                    )
+                    batidas[indice - 1]["recorte"] = alternativo
+        else:
+            escolhido = next(
+                (c for c in alvo if not _colide(c, batida["escala"])),
+                None,
+            )
+            if escolhido is not None:
+                batida["recorte"] = escolhido
+            else:
+                outra_escala = "apoio" if batida["escala"] == "hero" else "hero"
+                escolhido = next(
+                    (c for c in alvo if not _colide(c, outra_escala)),
+                    alvo[0],
+                )
+                batida["recorte"] = escolhido
+                batida["escala"] = outra_escala
+
+        if batida["recorte"] in (batida.get("apoio") or []):
+            novo_apoio = [aid for aid in batida["apoio"] if aid != batida["recorte"]]
+            if novo_apoio:
+                batida["apoio"] = novo_apoio
+            else:
                 batida.pop("apoio", None)
+
+    # Ajusta `composicao` quando o descarte encolheu o `apoio` de alguma batida.
+    for indice, batida in enumerate(batidas):
+        composicao = batida.get("composicao")
+        if composicao is None:
+            continue
+        validas = _composicoes_por_apoio(len(batida.get("apoio") or []))
+        if composicao in validas:
+            continue
+        comp_ant = batidas[indice - 1].get("composicao") if indice > 0 else None
+        comp_prox = (
+            batidas[indice + 1].get("composicao")
+            if indice + 1 < len(batidas) else None
+        )
+        nova = next(
+            (c for c in validas if c != comp_ant and c != comp_prox),
+            next((c for c in validas if c != comp_ant), validas[0]),
+        )
+        batida["composicao"] = nova
+        if (
+            indice + 1 < len(batidas)
+            and batidas[indice + 1].get("composicao") == nova
+        ):
+            prox = batidas[indice + 1]
+            validas_prox = _composicoes_por_apoio(len(prox.get("apoio") or []))
+            comp_depois = (
+                batidas[indice + 2].get("composicao")
+                if indice + 2 < len(batidas) else None
+            )
+            alt_prox = next(
+                (c for c in validas_prox if c != nova and c != comp_depois),
+                None,
+            )
+            if alt_prox is not None:
+                prox["composicao"] = alt_prox
 
     fundos_usados = {
         ato["fundo_id"]
@@ -809,12 +927,18 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
         )
 
 
-def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
+def _validar_exigencias_de_historia(
+    plano: dict[str, Any],
+    *,
+    apos_descarte: bool = False,
+) -> None:
     """Regras de historia que o exemplo antigo do piloto nao cumpre.
 
     O plano e lido depois da validacao estrutural (`_validar_plano`): aqui vive
     a ameaca como protagonista em varias poses, o fecho nela, a composicao
-    variada e o grafico que explica a fala.
+    variada e o grafico que explica a fala. Em `apos_descarte=True` (releitura
+    do plano persistido, espelhando `minimo=4`), bastam 2 poses da ameaca com
+    `revelacao` entre elas.
     """
     descricao = plano.get("ameaca_descricao")
     if not isinstance(descricao, str) or not descricao.strip():
@@ -827,9 +951,11 @@ def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
         item for item in recortes
         if isinstance(item, dict) and item.get("ameaca") is True
     ]
-    if not 3 <= len(ameacas) <= 5:
+    min_poses = 2 if apos_descarte else 3
+    if not min_poses <= len(ameacas) <= 5:
         raise RuntimeError(
-            f"plano visual invalido: a ameaca precisa de 3..5 poses (tem {len(ameacas)})"
+            f"plano visual invalido: a ameaca precisa de {min_poses}..5 poses "
+            f"(tem {len(ameacas)})"
         )
     poses: list[str] = []
     for item in ameacas:
@@ -841,7 +967,8 @@ def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
         poses.append(pose)
     if len(set(poses)) != len(poses):
         raise RuntimeError(f"plano visual invalido: poses da ameaca repetidas ({poses})")
-    for obrigatoria in POSES_OBRIGATORIAS:
+    obrigatorias = ("revelacao",) if apos_descarte else POSES_OBRIGATORIAS
+    for obrigatoria in obrigatorias:
         if obrigatoria not in poses:
             raise RuntimeError(
                 f"plano visual invalido: a ameaca precisa da pose `{obrigatoria}`"
@@ -851,6 +978,10 @@ def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
     if not isinstance(atos, list) or not atos:
         raise RuntimeError("plano visual invalido: atos ausentes")
     ids_ameaca = {item["id"] for item in ameacas}
+    ids_fecho = {
+        item["id"] for item in ameacas
+        if item.get("pose") in POSES_OBRIGATORIAS
+    }
     ato_um = atos[0].get("batidas") if isinstance(atos[0], dict) else None
     if not isinstance(ato_um, list) or not any(
         isinstance(b, dict) and b.get("recorte") in ids_ameaca for b in ato_um
@@ -865,12 +996,12 @@ def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
     fecho = ultimas[-1]
     if (
         not isinstance(fecho, dict)
-        or fecho.get("recorte") not in ids_ameaca
+        or fecho.get("recorte") not in ids_fecho
         or fecho.get("escala") != "hero"
     ):
         raise RuntimeError(
-            "plano visual invalido: a ultima batida do ultimo ato precisa da ameaca "
-            "como principal na escala hero"
+            "plano visual invalido: a ultima batida do ultimo ato precisa da pose "
+            "`revelacao` ou `close_rosto` da ameaca como principal na escala hero"
         )
 
     batidas = [
@@ -892,9 +1023,9 @@ def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
                 "e na anterior"
             )
         apoio = batida.get("apoio") or []
-        if composicao == "solo_close" and apoio:
+        if composicao in ("solo_close", "entrada_lateral") and apoio:
             raise RuntimeError(
-                f"plano visual invalido: {onde} e solo_close e nao pode ter apoio"
+                f"plano visual invalido: {onde} e {composicao} e nao pode ter apoio"
             )
         if composicao in ("lado_a_lado", "objeto_frente") and len(apoio) != 1:
             raise RuntimeError(
@@ -957,6 +1088,14 @@ def _validar_exigencias_de_historia(plano: dict[str, Any]) -> None:
             raise RuntimeError(
                 f"plano visual invalido: {onde} tem grafico e documento/carimbo ao mesmo tempo"
             )
+        if (
+            batida.get("composicao") not in ("solo_close", "entrada_lateral")
+            or (batida.get("apoio") or [])
+        ):
+            raise RuntimeError(
+                f"plano visual invalido: {onde} com grafico exige composicao "
+                "solo_close ou entrada_lateral (sem apoio)"
+            )
 
 
 
@@ -1002,13 +1141,16 @@ def gerar_plano_visual(
         "- THE THREAT IS THE PROTAGONIST. The story is told by the threat's poses: the "
         "cutouts of the threat carry the tale, not the supporting figures.\n"
         "- `ameaca_descricao` is the FIXED description of the threat's look (appearance, "
-        "colors, defining traits). It is repeated at the start of every threat pose "
-        "prompt to keep the images consistent, so write it as one reusable sentence.\n"
+        "colors, defining traits). The renderer automatically prepends it to every threat "
+        "pose prompt to keep the images consistent, so write it as one reusable sentence "
+        "and do not repeat it inside `prompt_sujeito` or `prompt_suave`.\n"
         "- 3 to 5 cutouts have `ameaca`: true. Each threat cutout has one `pose`, all "
         "different: use only \"espreitando\", \"revelacao\", \"ataque\", \"close_rosto\" "
         "or \"de_costas\". \"revelacao\" and \"close_rosto\" are mandatory. The "
         "\"revelacao\" prompt describes the threat's full monstrous body (not the human "
-        "disguise); the other poses can stay at the waist up.\n"
+        "disguise); the other poses can stay at the waist up. For \"close_rosto\" (and "
+        "threat poses in general), `prompt_sujeito` must ask for gaunt, hollow eyes, "
+        "unsettling grin — eerie and menacing, never cute or doll-like.\n"
         "- 5 to 9 cutouts total; the threat poses take the place of supporting cutouts.\n"
         "- Each cutout is ONE story subject (character from the waist up, creature or key "
         "object). No scenery in a cutout prompt.\n"
@@ -1028,22 +1170,24 @@ def gerar_plano_visual(
         "- Reuse cutouts across many beats, changing the scale and the entry between them. "
         "Two consecutive beats never repeat the same cutout with the same scale.\n"
         "- Act 1 has a beat whose main cutout is the threat. The LAST beat of the LAST act "
-        "always closes on the threat as the main cutout at `hero` scale.\n"
+        "always closes on the threat's \"revelacao\" or \"close_rosto\" pose as the main "
+        "cutout at `hero` scale, alone (no `apoio`).\n"
         "- Every beat has `composicao`, one of: \"solo_close\" (only the main cutout, big), "
         "\"lado_a_lado\" (main + 1 support side by side), \"entrada_lateral\" (only the main "
         "cutout entering from the side), \"objeto_frente\" (an object in the foreground, the "
         "figure behind), \"trio\" (main + 2 supports). Two consecutive beats never share the "
         "same `composicao`; \"lado_a_lado\" in at most 30% of the beats; \"solo_close\" in at "
-        "least 20%. Supporting cutouts must match: \"solo_close\" has no `apoio`; "
-        "\"lado_a_lado\" and \"objeto_frente\" have exactly 1 `apoio`; \"trio\" has 2.\n"
+        "least 20%. Supporting cutouts must match: \"solo_close\" and \"entrada_lateral\" "
+        "have no `apoio`; \"lado_a_lado\" and \"objeto_frente\" have exactly 1 `apoio`; "
+        "\"trio\" has 2.\n"
         "- A beat may list up to 2 `apoio` ids: supporting cutouts shown beside the main one "
         "at supporting scale, never the same as the main cutout and never duplicated.\n"
         "- A beat has at most one of `documento` or `carimbo`, never both.\n"
         "- 1 to 3 beats have `grafico`, an explainer graphic that explains the narration "
         "without repeating the caption text: {\"tipo\": one of \"relogio\", \"contagem\", "
         "\"linha_do_tempo\", \"mapa\", \"diagrama\", \"rotulos\": [1+ strings], "
-        "\"valor\": string|int|null}. A beat with `grafico` has no `documento` and no "
-        "`carimbo`.\n"
+        "\"valor\": string|int|null}. A beat with `grafico` uses `composicao` \"solo_close\" "
+        "or \"entrada_lateral\" (no `apoio`), and has no `documento` and no `carimbo`.\n"
         "- `carimbo` (ChalkStamp) sits in a free area (the top band below the title, or a "
         "side lane), NEVER over a cutout, and is rendered after the beat's cutouts.\n"
         "- Use noir, paper and crimson at least once each across the acts.\n"
@@ -1129,6 +1273,31 @@ def _plano_em_formato_antigo(plano: Any) -> bool:
     return any(isinstance(ato, dict) and "batidas" not in ato for ato in atos)
 
 
+def _plano_anterior_as_regras_de_historia(plano: Any) -> bool:
+    """Plano salvo antes da rodada de poses da ameaca, composicao e grafico."""
+    if not isinstance(plano, dict):
+        return False
+    if "ameaca_descricao" not in plano:
+        return True
+    recortes = plano.get("recortes")
+    if isinstance(recortes, list):
+        ameacas = [
+            r for r in recortes
+            if isinstance(r, dict) and r.get("ameaca") is True
+        ]
+        if ameacas and all("pose" not in r for r in ameacas):
+            return True
+    atos = plano.get("atos")
+    if isinstance(atos, list):
+        batidas = [
+            b for ato in atos if isinstance(ato, dict)
+            for b in (ato.get("batidas") or []) if isinstance(b, dict)
+        ]
+        if batidas and all("composicao" not in b for b in batidas):
+            return True
+    return False
+
+
 def _carregar_ou_gerar_plano(
     pasta: str | Path,
     roteiro: dict[str, Any],
@@ -1138,9 +1307,10 @@ def _carregar_ou_gerar_plano(
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
     """Reaproveita `plano_visual.json` da pasta; so chama o M4 quando ele falta.
 
-    Plano persistido no formato antigo (atos sem `batidas`) e apagado e gerado
-    de novo; os `recorte-*.png`/`fundo-*.png` ja em disco continuam valendo
-    quando o id do plano novo coincide. Qualquer outra invalidez segue erro.
+    Plano persistido no formato antigo (atos sem `batidas` ou anterior as regras
+    de historia) e apagado e gerado de novo; os `recorte-*.png`/`fundo-*.png` ja
+    em disco continuam valendo quando o id do plano novo coincide. Qualquer outra
+    invalidez segue erro.
     """
     caminho = Path(pasta) / "plano_visual.json"
     if caminho.is_file():
@@ -1158,8 +1328,10 @@ def _carregar_ou_gerar_plano(
             caminho.unlink(missing_ok=True)
         else:
             try:
-                _validar_exigencias_de_historia(plano)
+                _validar_exigencias_de_historia(plano, apos_descarte=True)
             except RuntimeError:
+                if not _plano_anterior_as_regras_de_historia(plano):
+                    raise
                 print("Aviso: plano_visual.json anterior as regras de poses da ameaca, "
                       "composicao e grafico; gerando de novo", flush=True)
                 caminho.unlink(missing_ok=True)
@@ -1286,11 +1458,19 @@ def _montar_prompts_m4(
         "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: put it in a free area "
         "(the top band below the title, or a side lane) and always render it AFTER the beat's cutouts "
         "so its z-index stays above every sticker.\n"
-        "   - A beat with `grafico` renders an `ExplainerGraphic` beside the cutout, never covering it. The "
-        "graphic must explain the spoken line and must NOT repeat the caption text. Types: `relogio` (hands "
-        "animate to the given time), `contagem` (number counts up to N), `linha_do_tempo` (dots and labels "
-        "enter in sequence), `mapa` (simple outline, pulsing pin and place label), `diagrama` (2-4 items with "
-        "a simple icon and label). Pass `tipo`, `rotulos` and `valor` from the plan.\n"
+        "   - A beat with `grafico` gives the graphic a dedicated band: render `ExplainerGraphic` with `width` "
+        "between 760 and 920, centered horizontally (`x={540}`) in the upper half or center (`y` around 560-720), "
+        "and place the beat's cutout at supporting size (`width` 440 to 540) below it or in a lower corner, never "
+        "overlapping the graphic and above `y < 1230`. The graphic must explain the spoken line and must NOT repeat "
+        "the caption text. Types: `relogio` (hands animate to the given time), `contagem` (number counts up to N), "
+        "`linha_do_tempo` (dots and labels enter in sequence), `mapa` (simple outline, pulsing pin and place label), "
+        "`diagrama` (2-4 items with a simple icon and label). Pass `tipo`, `rotulos` and `valor` from the plan.\n"
+        "   - FINALE: on the LAST beat of the episode, render the closing threat cutout (`revelacao` or `close_rosto`) "
+        "alone and centered with `CutoutSticker` `width` of at least 820 (820-940, or extreme close-up).\n"
+        "   - HARD CUTS BETWEEN BEATS: every beat transition MUST produce a strong, detectable visual cut so there is "
+        "never a long static stretch. Alternate the cutout's side/entry or scale dramatically on every beat change, "
+        "shift or zoom the background between beats, and import and render `<ImpactFlash atFrames={...} />` "
+        "(2 to 3 frames) on every threat pose change and act change.\n"
         "   - Follow the plan's beats exactly (frames, cutout, apoio, composition, scale, entry, "
         "document/stamp/graphic, SFX). Do not invent other beats.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
