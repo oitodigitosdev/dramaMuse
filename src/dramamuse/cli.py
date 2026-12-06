@@ -302,12 +302,21 @@ def _coletar_virais(args) -> None:
     min_views = (referencias.VIEWS_MIN_PADRAO if args.min_views is None
                  else args.min_views)
     teto = referencias.TETO_USD_PADRAO if args.teto_usd is None else args.teto_usd
+    opcoes: dict = {
+        "termos": termos,
+        "limite": limite,
+        "min_views": min_views,
+        "teto_usd": teto,
+    }
+    if args.forcar:
+        opcoes["forcar"] = True
     try:
-        resumo = referencias.coletar(termos=termos, limite=limite,
-                                     min_views=min_views, teto_usd=teto)
-    except referencias.SemConfiguracao as erro:
+        resumo = referencias.coletar(**opcoes)
+    except (referencias.SemConfiguracao, ValueError) as erro:
         print(f"FALHA coleta de virais: {erro}")
         raise SystemExit(1) from None
+    if resumo.get("pulada"):
+        return
     for aviso in resumo["avisos"]:
         print(f"aviso: {aviso}")
     motivos = ", ".join(f"{motivo}={quantidade}" for motivo, quantidade
@@ -388,6 +397,9 @@ def main() -> None:
                          "(padrao: os termos do modulo referencias)")
     ap.add_argument("--min-views", type=int, default=None,
                     help="com --coletar-virais, corte de views (padrao 100000)")
+    ap.add_argument("--forcar", action="store_true",
+                    help="com --coletar-virais, ignora o piso de estoque livre "
+                         "(DRAMAMUSE_COLETA_ESTOQUE_MIN) e coleta mesmo com acervo cheio")
     ap.add_argument("--saida", default=None, metavar="DIR",
                     help="com --conferir-molde, arquivo de saida validado")
     ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
