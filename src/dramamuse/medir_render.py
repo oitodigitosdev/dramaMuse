@@ -85,14 +85,25 @@ _RE_END = re.compile(rf"freeze_end: ({_NUM})")
 _RE_SCD_TIME = re.compile(rf"lavfi\.scd\.time: ({_NUM})")
 
 
-def _exigir_ferramentas() -> None:
-    if FFMPEG is None or FFPROBE is None:
-        raise SystemExit("ffmpeg/ffprobe nao encontrados no PATH")
+def _ffmpeg_bin() -> str:
+    if FFMPEG is None:
+        raise FileNotFoundError("ffmpeg nao encontrado no PATH")
+    return FFMPEG
+
+
+def _ffprobe_bin() -> str:
+    if FFPROBE is None:
+        raise FileNotFoundError("ffprobe nao encontrado no PATH")
+    return FFPROBE
+
+
+def _exigir_ferramentas() -> tuple[str, str]:
+    return _ffmpeg_bin(), _ffprobe_bin()
 
 
 def _ffprobe(args: list[str]) -> str:
     saida = subprocess.run(
-        [FFPROBE, "-v", "error", *args],
+        [_ffprobe_bin(), "-v", "error", *args],
         capture_output=True,
         text=True,
         check=True,
@@ -112,6 +123,8 @@ def dimensoes(video: Path) -> tuple[int, int]:
         str(video),
     ])
     largura, altura = (int(parte) for parte in bruto.split(",")[:2])
+    if largura <= 0 or altura <= 0:
+        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     return largura, altura
 
 
@@ -130,7 +143,7 @@ def _quadros(
     else:
         raise ValueError(f"pix_fmt nao suportado: {pix_fmt}")
     cmd = [
-        FFMPEG, "-v", "error", "-i", str(video), "-an", "-vf", filtro,
+        _ffmpeg_bin(), "-v", "error", "-i", str(video), "-an", "-vf", filtro,
         "-f", "rawvideo", "-pix_fmt", pix_fmt, "-",
     ]
     processo = subprocess.Popen(
@@ -162,7 +175,7 @@ def _quadros(
 def congelados(video: Path, duracao: float | None = None) -> tuple[float, float]:
     """Retorna (maior congelamento, total congelado) em segundos."""
     processo = subprocess.run(
-        [FFMPEG, "-hide_banner", "-nostats", "-i", str(video),
+        [_ffmpeg_bin(), "-hide_banner", "-nostats", "-i", str(video),
          "-vf", "freezedetect=n=0.003:d=0.5", "-an", "-f", "null", "-"],
         capture_output=True,
         text=True,
@@ -212,7 +225,7 @@ def movimento(video: Path) -> tuple[float, float, float]:
 def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
     """(total de cortes, cortes por minuto, maior intervalo sem corte)."""
     processo = subprocess.run(
-        [FFMPEG, "-hide_banner", "-nostats", "-i", str(video),
+        [_ffmpeg_bin(), "-hide_banner", "-nostats", "-i", str(video),
          "-vf", "scdet=threshold=10", "-an", "-f", "null", "-"],
         capture_output=True,
         text=True,
@@ -429,7 +442,8 @@ def _cor_borda(rgb: Image.Image) -> tuple[int, int, int]:
     borda = Image.new("RGB", (largura, faixa * 2))
     borda.paste(rgb.crop((0, 0, largura, faixa)), (0, 0))
     borda.paste(rgb.crop((0, altura - faixa, largura, altura)), (0, faixa))
-    return tuple(int(v) for v in ImageStat.Stat(borda).median)
+    r, g, b = ImageStat.Stat(borda).median
+    return (int(r), int(g), int(b))
 
 
 def _ocupacao(rgb: Image.Image, cor: tuple[int, int, int]) -> float:
@@ -446,6 +460,8 @@ def _ocupacao(rgb: Image.Image, cor: tuple[int, int, int]) -> float:
 def card_e_ocupacao(video: Path) -> tuple[float, float, float]:
     """(fracao_quadros_com_card, area_card_mediana, ocupacao_mediana)."""
     largura, altura = dimensoes(video)
+    if largura <= 0 or altura <= 0:
+        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     altura_card = max(2, round(altura * CARD_LARGURA / largura))
     filtro = f"fps={FPS_CARD},scale={CARD_LARGURA}:{altura_card},format=rgb24"
     areas: list[float] = []
@@ -522,7 +538,7 @@ def _assinatura_das_bordas(rgb: Image.Image) -> list[float]:
             b = pixels[i + 2] * FUNDO_BINS // 256
             histograma[(r * FUNDO_BINS + g) * FUNDO_BINS + b] += 1
             total += 1
-    return [valor / total for valor in histograma] if total else histograma
+    return [valor / total for valor in histograma] if total else [0.0] * len(histograma)
 
 
 def _distancia_l1(a: list[float], b: list[float]) -> float:
@@ -538,6 +554,8 @@ def fundo_repetido(video: Path) -> float:
     fracao. 1.0 = o fundo nao muda o video todo.
     """
     largura, altura = dimensoes(video)
+    if largura <= 0 or altura <= 0:
+        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     largura_amostra = MOV_LARGURA
     altura_amostra = max(2, round(altura * largura_amostra / largura))
     filtro = f"fps=1,scale={largura_amostra}:{altura_amostra},format=rgb24"
@@ -570,7 +588,6 @@ def metricas_do_portao(video: Path) -> dict:
         "ocupacao_mediana": round(ocupacao, 4),
         "estagnacao_max_s": round(estagnacao, 3),
         "fracao_segundos_com_pico": round(fracao_pico, 4),
-        "fundo_repetido_fracao": round(fundo_repetido(video), 4),
     }
 
 
@@ -608,7 +625,11 @@ def main(argv: list[str]) -> int:
     if not argv:
         print("uso: medir_render.py <video.mp4> [...]", file=sys.stderr)
         return 2
-    _exigir_ferramentas()
+    try:
+        _exigir_ferramentas()
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     resultados = []
     for bruto in argv:
         caminho = Path(bruto)

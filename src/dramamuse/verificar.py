@@ -266,7 +266,7 @@ def _duracoes_falas(pasta: str, manifesto: dict | None = None) -> list[float]:
 # - ocupacao_palco: aprovado 0.38, recusado 0.19
 # - cortes_por_min: aprovado 17.0, recusado 8.5
 # - maior_intervalo_sem_corte_s: aprovado 7.0, recusado 18.5
-# - estagnacao_max_s: aprovado 1.0, recusado 3.25 (limite 3.0)
+# - estagnacao_max_s: aprovado 1.0, recusado 3.25 (limite 2.5)
 # Medidas que NAO separaram o par e por isso ficaram fora do portao:
 # fracao_segundos_com_pico (aprovado 0.88, recusado 0.75) e
 # fundo_repetido_fracao (aprovado 1.0, recusado 1.0).
@@ -274,7 +274,7 @@ CARD_REDUZIDO_MAX = 0.20
 OCUPACAO_PALCO_MIN = 0.30
 CORTES_POR_MIN = 12.0
 MAIOR_INTERVALO_SEM_CORTE_MAX_S = 12.0
-ESTAGNACAO_MAX_S = 3.0
+ESTAGNACAO_MAX_S = 2.5
 
 
 def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
@@ -283,9 +283,14 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
 
     try:
         metricas = medir_render.metricas_do_portao(Path(pasta) / "short.mp4")
-    except (subprocess.CalledProcessError, OSError, ValueError):
-        # MP4 ilegivel: a checagem "short.mp4" do verificar ja reprova o episodio.
-        return []
+    except (subprocess.CalledProcessError, OSError, ValueError, ZeroDivisionError) as exc:
+        return [Checagem(
+            "render_slideshow",
+            False,
+            f"não medido ({type(exc).__name__})",
+            "métricas do portão de slideshow medidas",
+            estado="NOT_MEASURED",
+        )]
     return [
         Checagem("card_reduzido",
                  metricas["fracao_quadros_com_card"] <= CARD_REDUZIDO_MAX,
@@ -329,7 +334,8 @@ def _checar_render_remotion(pasta: str, manifesto: dict) -> Checagem:
     )
 
 
-def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict) -> list[Checagem]:
+def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict,
+                         *, medir_slideshow: bool = True) -> list[Checagem]:
     """Checagens exclusivas do renderer: tomadas no ffmpeg, TSX + M4 no Remotion."""
     if manifesto.get("renderer") == "remotion_m4":
         checagens = [_checar_render_remotion(pasta, manifesto)]
@@ -338,7 +344,7 @@ def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict) -> lis
             distintos = {sha256_arquivo(p) for p in pngs if os.path.isfile(p)
                          and re.fullmatch(r"imagem-[0-9]+\.png", os.path.basename(p))}
             checagens.append(faixa("imagens_distintas", len(distintos), contrato.imagens, casas=0))
-        if os.path.isfile(os.path.join(pasta, "short.mp4")):
+        if medir_slideshow and os.path.isfile(os.path.join(pasta, "short.mp4")):
             checagens.extend(_checar_slideshow_remotion(pasta))
         return checagens
     return _checar_tomadas(contrato, pasta, manifesto) if contrato.tomadas else []
@@ -951,6 +957,10 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
     return _gravar_prova(pasta, buffer.getvalue())
 
 
+# As checagens de "cara de slideshow" do Remotion (card_reduzido, ocupacao_palco,
+# cortes_por_min, maior_intervalo_sem_corte_s, estagnacao_max_s e render_slideshow)
+# ficam de fora de proposito: o fallback do ffmpeg e ele proprio um slideshow,
+# entao cair nele nao resolve a reprovacao.
 FALHAS_DO_REMOTION = frozenset({
     "short.mp4", "resolucao", "fps", "codecs", "audio_hz", "faststart", "duracao", "loudness",
     "legendas_queimadas", "trilha", "fim_legenda", "capa_no_post", "render_remotion",
@@ -1015,7 +1025,7 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                                   f"{len(pngs)} png, {len(mp3s)} mp3, {len(cenas)} cenas",
                                   "um png e um mp3 por cena",
                                   estado="NOT_MEASURED" if not pngs and not mp3s else None))
-    checagens.extend(_checagens_do_render(contrato, pasta, manifesto))
+    checagens.extend(_checagens_do_render(contrato, pasta, manifesto, medir_slideshow=False))
     checagens.append(_checar_imagens(pngs, manifesto))
     if eh_modelado(roteiro):
         checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
@@ -1078,6 +1088,8 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
+        if remotion:
+            checagens.extend(_checar_slideshow_remotion(pasta))
     elif remotion and short_sha is not None:
         checagens += [
             _checar_ass(pasta), _checar_credito(pasta, manifesto, False),

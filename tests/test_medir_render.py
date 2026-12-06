@@ -195,6 +195,7 @@ def test_estagnacao_e_picos_na_faixa_central(medidas):
 def test_fundo_repetido(medidas):
     assert medidas["estatico"]["fundo_repetido_fracao"] == pytest.approx(1.0)
     assert medidas["card"]["fundo_repetido_fracao"] == pytest.approx(1.0)
+    assert medidas["cortes"]["fundo_repetido_fracao"] < 1.0
 
 
 def test_metricas_do_portao_traz_as_chaves_do_portao(videos):
@@ -202,7 +203,23 @@ def test_metricas_do_portao_traz_as_chaves_do_portao(videos):
     for chave in (
         "duracao_s", "cortes_por_min", "maior_intervalo_sem_corte_s",
         "fracao_quadros_com_card", "ocupacao_mediana", "estagnacao_max_s",
-        "fracao_segundos_com_pico", "fundo_repetido_fracao",
+        "fracao_segundos_com_pico",
     ):
         assert chave in metricas
+    assert "fundo_repetido_fracao" not in metricas
     assert metricas["fracao_quadros_com_card"] >= 0.5
+
+
+def test_dimensoes_zero_levantam_value_error(monkeypatch, tmp_path):
+    video = tmp_path / "zero.mp4"
+    monkeypatch.setattr(MODULO, "dimensoes", lambda _v: (0, 480))
+    with pytest.raises(ValueError, match="dimensoes invalidas"):
+        MODULO.card_e_ocupacao(video)
+    with pytest.raises(ValueError, match="dimensoes invalidas"):
+        MODULO.fundo_repetido(video)
+
+
+def test_sem_ffmpeg_levanta_file_not_found(monkeypatch, tmp_path):
+    monkeypatch.setattr(MODULO, "FFMPEG", None)
+    with pytest.raises(FileNotFoundError):
+        MODULO.metricas_do_portao(tmp_path / "inexistente.mp4")
