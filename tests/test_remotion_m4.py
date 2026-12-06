@@ -205,13 +205,17 @@ def test_comando_remoto_filtra_ambiente_do_host():
     proc = subprocess.run(
         ["/bin/sh", "-c", rex._script_isolado(comando)],
         env={"PATH": "/usr/bin", "HOME": "/home/executor", "LC_ALL": "C",
+             "XDG_RUNTIME_DIR": "/run/user/1000",
+             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
              "NODE_OPTIONS": "--max-old-space-size=4096", "npm_config_cache": "/tmp/cache npm",
              "DRAMAMUSE_REMOTION_CONCURRENCY": "2", "INSTABOX_API_KEY": "fixture",
              "INSTABOX_API_URL": "https://instabox.invalid", "BUFFER_ACCESS_TOKEN": "fixture",
              "npm_config_token": "fixture"},
         capture_output=True, text=True, check=True,
     )
-    for permitido in ("PATH", "HOME", "LC_ALL", "NODE_OPTIONS", "npm_config_cache",
+    for permitido in ("PATH", "HOME", "LC_ALL", "XDG_RUNTIME_DIR", "/run/user/1000",
+                      "DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus",
+                      "NODE_OPTIONS", "npm_config_cache",
                       "DRAMAMUSE_REMOTION_CONCURRENCY", "/tmp/cache npm"):
         assert permitido in proc.stdout
     for bloqueado in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "BUFFER_ACCESS_TOKEN",
@@ -674,7 +678,10 @@ def test_render_pc_concorrencia_e_metade_dos_nucleos(tmp_path, monkeypatch):
     assert saida.is_file()
     render = next(c for c, _ in chamadas if "remotion render" in " ".join(c))
     assert "--concurrency=4" in " ".join(render)
-    assert {"--codec=h264", "--pixel-format=yuv420p", "--crf=23"} <= set(shlex.split(render[-1]))
+    comando_render = " ".join(render)
+    assert "--codec=h264" in comando_render
+    assert "--pixel-format=yuv420p" in comando_render
+    assert "--crf=23" in comando_render
     transferencias = [cmd for cmd, _ in chamadas if cmd[0] == "rsync"]
     assert len(transferencias) == 2
     ssh = next(cmd for cmd, _ in chamadas if cmd[0] == "ssh")
@@ -686,7 +693,8 @@ def test_render_pc_concorrencia_e_metade_dos_nucleos(tmp_path, monkeypatch):
     assert all("segredo-fixture" not in arg for cmd, _ in chamadas for arg in cmd)
 
 
-def _fake_render_pc(monkeypatch, tmp_path, saida, *, probe="", existe=True, render_out=""):
+def _fake_render_pc(monkeypatch, tmp_path, saida, *, probe="", existe=True, render_out="",
+                    carimbo="lock"):
     """Substitui SSH e rsync no caminho do PC."""
     work = tmp_path / "ws"
     work.mkdir(exist_ok=True)
@@ -707,7 +715,7 @@ def _fake_render_pc(monkeypatch, tmp_path, saida, *, probe="", existe=True, rend
                     returncode=0 if existe else 1, stdout="", stderr="")
             if "remotion render" in ultimo:
                 return SimpleNamespace(returncode=0, stdout=render_out, stderr="")
-            return SimpleNamespace(returncode=0, stdout="lock", stderr="")
+            return SimpleNamespace(returncode=0, stdout=carimbo, stderr="")
         if cmd[0] == "rsync" and cmd[-1] == str(saida):
             saida.write_bytes(b"mp4")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -774,12 +782,148 @@ def test_render_pc_sem_browser_nao_passa_a_flag(tmp_path, monkeypatch):
     assert "--browser-executable" not in render
 
 
+# --- trabalho pesado no PC dentro da slice de agentes ----------------------
+
+def test_render_pc_roda_o_render_na_slice_dos_agentes(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(monkeypatch, tmp_path, saida, probe="headless\n")
+
+    assert rex.render_pc(work, saida, 60) == 4
+    render = next(c[-1] for c in chamadas if c[0] == "ssh" and "remotion render" in c[-1])
+    assert "systemd-run --user --scope" in render
+    assert "--no-ask-password" in render
+    assert "--slice=agentes-render.slice" in render
+    assert "nice -n 15" in render
+    assert "timeout -k 10s 60s" in render
+    assert "--no-ask-password" in rex.PROBE_SLICE_PC
+    # o teste de `systemd-run --user` roda antes de qualquer trabalho pesado
+    indices = {i for i, c in enumerate(chamadas) if c[-1] == rex.PROBE_SLICE_PC}
+    assert indices
+    assert min(indices) < next(
+        i for i, c in enumerate(chamadas) if "remotion render" in c[-1])
+
+
+def test_npm_ci_no_pc_roda_na_slice(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work, chamadas = _fake_render_pc(
+        monkeypatch, tmp_path, saida, probe="headless\n", carimbo="")
+
+    rex.render_pc(work, saida, 60)
+    npm = next(c[-1] for c in chamadas if c[0] == "ssh" and "npm ci" in c[-1])
+    assert rex.SYSTEMD_RUN_PC in npm
+    assert "nice -n 15" in npm
+
+
+@pytest.mark.parametrize(("nproc", "esperado"), [(32, 4), (16, 4), (8, 4), (2, 2)])
+def test_render_pc_limita_concorrencia_a_quatro(tmp_path, monkeypatch, nproc, esperado):
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_PC_BROWSER", raising=False)
+    saida = tmp_path / "remotion_raw.mp4"
+    work = tmp_path / "ws"
+    work.mkdir()
+
+    def fake_rodar(cmd, **kwargs):
+        if cmd[0] == "ssh":
+            cmd = _sem_invocador_remoto(cmd)
+        if cmd[0] == "ssh":
+            if cmd[-1] == "nproc":
+                return SimpleNamespace(returncode=0, stdout=f"{nproc}\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="lock", stderr="")
+        if cmd[0] == "rsync" and cmd[-1] == str(saida):
+            saida.write_bytes(b"mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+    monkeypatch.setattr(rex, "_sha256_package_lock", lambda: "lock")
+
+    assert rex.render_pc(work, saida, 60) == esperado
+    assert esperado <= 4
+
+
+def test_render_pc_sem_systemd_run_cai_para_o_proximo_executor(tmp_path, monkeypatch, capsys):
+    saida = tmp_path / "remotion_raw.mp4"
+    work = tmp_path / "ws"
+    work.mkdir()
+    tentados: list[str] = []
+
+    def fake_rodar(cmd, **kwargs):
+        if cmd[0] != "ssh":
+            raise AssertionError(f"nada deveria sair do PC: {cmd[0]}")
+        comando = shlex.split(cmd[-1])[-1]
+        if comando == rex.PROBE_SLICE_PC:
+            return SimpleNamespace(
+                returncode=1, stdout="",
+                stderr="Failed to connect to bus: No such file or directory")
+        if comando.startswith("rm -rf -- "):
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError(f"o render no PC nao deveria seguir: {comando}")
+
+    monkeypatch.setattr(rex, "rodar_comando", fake_rodar)
+
+    def _instabox_ok(work_dir, destino, timeout_s):
+        tentados.append("instabox")
+        destino.write_bytes(b"mp4")
+        return 2
+
+    monkeypatch.setitem(rex._EXECUTORES, "instabox", _instabox_ok)
+
+    meta = rex.executar_render(
+        work, saida, timeout_s=60, env={},
+        pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
+    )
+    assert tentados == ["instabox"]
+    assert meta["render_executor"] == "instabox"
+    assert meta["render_concurrency"] == 2
+    assert "systemd-run --user nao funciona no PC" in capsys.readouterr().out
+
+
+def test_comando_em_slice_preserva_bus_e_timeout_encerra_filho(tmp_path):
+    bp = tmp_path / "bin"
+    bp.mkdir()
+    for nome in ("nice", "timeout", "sleep", "mkdir"):
+        (bp / nome).symlink_to(shutil.which(nome))
+    sr = bp / "systemd-run"
+    sr.write_text(
+        '#!/bin/sh\n'
+        '[ -n "$XDG_RUNTIME_DIR" ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || exit 91\n'
+        'while [ "$#" -gt 0 ]; do [ "$1" = nice ] && exec "$@"; shift; done; exit 92\n',
+        encoding="utf-8",
+    )
+    sr.chmod(0o755)
+    home = tmp_path / "home com espaco"
+    (home / "ws").mkdir(parents=True)
+    dentro = 'cd "$HOME/ws" && mkdir -p out && timeout -k 1s 1s sleep 10'
+    proc = subprocess.run(
+        ["/bin/sh", "-c", rex._script_isolado(rex.comando_em_slice(dentro))],
+        env={"PATH": str(bp), "HOME": str(home), "XDG_RUNTIME_DIR": "/run/user/1000",
+             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert proc.returncode == 124, proc.stderr
+    assert (home / "ws" / "out").is_dir()
+
+
 # --- script do navegador no PC (roda o shell de verdade, sem rede) ----------
 
 def _script_pc(raiz: Path, tmp_path: Path, ferramentas=(), npx: str = "") -> str:
     """Executa o shell do PC com PATH controlado e devolve o stdout."""
     bp = tmp_path / "bin"
     bp.mkdir(exist_ok=True)
+    # `systemd-run` de mentira: ignora as opcoes e roda o `/bin/bash -c` do fim.
+    systemd_run = bp / "systemd-run"
+    systemd_run.write_text(
+        "#!/bin/sh\n"
+        "while [ \"$#\" -gt 0 ]; do\n"
+        "  case \"$1\" in\n"
+        "    /bin/bash) shift; exec /bin/bash \"$@\";;\n"
+        "    *) shift;;\n"
+        "  esac\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    systemd_run.chmod(0o755)
     for nome in ferramentas:
         alvo = shutil.which(nome)
         assert alvo, f"{nome} nao esta no sistema"
@@ -844,6 +988,9 @@ def test_script_pc_extrai_o_zip_e_nao_usa_o_navegador_do_sistema(tmp_path):
     script = rex.script_navegador_pc('"$HOME/x"')
     assert "unzip -oq" in script and "bsdtar -xf" in script
     assert "chmod +x" in script
+    # o `remotion browser ensure` tambem passa pela slice dos agentes
+    assert "systemd-run --user --scope" in script
+    assert "--slice=agentes-render.slice" in script
     assert zip_.is_file()
 
 
