@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -32,6 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
+from . import gasto_gemini
 from .utils import sem_bearer, verificar_http
 
 TERMOS_PADRAO = (
@@ -632,7 +634,19 @@ def pedir_storyboard(caminho: str, duracao_s: float, frases: list[dict],
         resposta = requests.post(url, headers=cabecalhos, json=corpo,
                                  timeout=TIMEOUT_GEMINI_S)
     verificar_http(resposta)
-    return _storyboard_da_resposta(resposta.json())
+    devolvido = resposta.json()
+    storyboard = _storyboard_da_resposta(devolvido)
+    try:
+        gasto_gemini.registrar(
+            modelo,
+            "storyboard",
+            devolvido.get("usageMetadata") if isinstance(devolvido, dict) else None,
+        )
+    except Exception as erro:
+        from .utils import redigir
+        print(redigir(f"gasto-gemini: aviso, sem registro do storyboard "
+                      f"({type(erro).__name__})"), file=sys.stderr, flush=True)
+    return storyboard
 
 
 def executor_padrao() -> Executor:

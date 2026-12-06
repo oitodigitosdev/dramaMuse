@@ -69,7 +69,7 @@ def _referencia(raiz, identificador: str) -> dict:
 
 def _montar(raiz, identificador: str, monkeypatch, resposta: dict) -> tuple[dict, dict]:
     ref = _referencia(raiz, identificador)
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps(resposta))
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps(resposta))
     salvas = modelado.trocas_salvas(ref, lambda: modelado.cultura_e_trocas(
         modelado.texto_da_referencia(ref), False, referencia_id=ref["id"],
         evidencia=modelado.evidencia_da_referencia(ref),
@@ -392,7 +392,7 @@ def test_cultura_e_trocas_usa_descricao_propria_do_llm_e_reusa_na_retomada(
         "cabins at night. What waits at the end of the trail is far worse "
         "than any bandit."
     )
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "generica",
         "nomes_inventados": [],
         "titulo": "The Ash Doll That Exposed El Sisimite",
@@ -433,7 +433,7 @@ def test_descricao_invalida_do_llm_cai_no_fallback_sem_repetir_viral(
     raiz = tmp_path / "dados"
     _criar_referencia(raiz, "sisimite-ruim", DESCRICAO_SISIMITE, FALA_SISIMITE)
     ref = _referencia(raiz, "sisimite-ruim")
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "generica",
         "nomes_inventados": [],
         "titulo": "The Ash Doll That Exposed El Sisimite",
@@ -609,7 +609,7 @@ def test_descricao_do_llm_com_nome_trocado_nao_vaza_no_turno_novo(
     descricao_viral = "Scary Mexican legend from the hills #folklore #horrortok"
     _criar_referencia(raiz, "lalo-turno-novo", descricao_viral, fala)
     ref = _referencia(raiz, "lalo-turno-novo")
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "mexicana",
         "nomes_inventados": ["Lalo"],
         "titulo": "The Whistle on the Midnight Road",
