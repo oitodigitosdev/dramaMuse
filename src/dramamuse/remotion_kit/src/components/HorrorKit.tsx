@@ -12,8 +12,110 @@ import {
 export type Palette = "paper" | "noir" | "crimson";
 
 // Tetos de camada: o carimbo fica sempre acima de qualquer recorte e abaixo do ImpactFlash.
+// O card de documento fica acima dos recortes (a lingua nao cobre o texto) e
+// abaixo do carimbo.
 export const CUTOUT_Z_MAX = 20;
+export const DOCUMENT_Z = 23;
 export const STAMP_Z = 25;
+export const IMPACT_Z = 40;
+
+// Faixa segura do palco: carimbo dentro de [64, 1080-64], recorte dentro de
+// [24, 1080-24]. O numero e o palco de 1080x1920 (o kit so roda nele).
+export const STAGE_WIDTH = 1080;
+export const STAMP_MARGIN_X = 64;
+export const CUTOUT_MARGIN_X = 24;
+// Faixa propria do carimbo, logo abaixo do titulo (KineticTitle termina ~y=320
+// com kicker; a faixa 250..360 nunca chega na cara de um recorte).
+export const STAMP_BAND_TOP = 250;
+export const STAMP_BAND_BOTTOM = 360;
+// Toda cue de legenda fica 100% opaca a partir do quadro de inicio + 3.
+export const CAPTION_FADE_FRAMES = 3;
+
+// Estimativa de largura de texto: 0,62 do fontSize por caractere + espaco entre
+// letras (10% do fontSize, o mesmo do ChalkStamp). Serve para reduzir a fonte
+// antes do navegador cortar a palavra na borda.
+const LARGURA_POR_CARACTERE = 0.62;
+const ESPACO_LETRA_RELATIVO = 0.1;
+const FONTE_MINIMA_CARIMBO = 40;
+const FONTE_MAXIMA_CARIMBO = 104;
+
+export const limitar = (valor: number, minimo: number, maximo: number): number =>
+  Math.min(Math.max(valor, minimo), maximo);
+
+export type FaixaDoCarimbo = {
+  left: number;
+  width: number;
+  fontSize: number;
+  lines: string[];
+  letterSpacing: number;
+};
+
+/** Caixa do carimbo inteira dentro de [64, 1016] e texto reduzido para caber. */
+export function faixaDoCarimbo(
+  text: string,
+  x: number | undefined,
+  width: number,
+): FaixaDoCarimbo {
+  const larguraMaxima = STAGE_WIDTH - 2 * STAMP_MARGIN_X; // 952
+  const caixa = limitar(width, 240, larguraMaxima);
+  const centro = x === undefined
+    ? STAGE_WIDTH / 2
+    : limitar(x, STAMP_MARGIN_X + caixa / 2, STAGE_WIDTH - STAMP_MARGIN_X - caixa / 2);
+
+  const limpo = text.trim().replace(/\s+/g, " ");
+  const fator = LARGURA_POR_CARACTERE + ESPACO_LETRA_RELATIVO;
+  const cabeNaLinha = (linha: string, fonte: number): boolean =>
+    linha.length * fonte * fator <= caixa;
+
+  let lines = [limpo];
+  let fontSize = FONTE_MAXIMA_CARIMBO;
+
+  if (limpo && !cabeNaLinha(limpo, fontSize)) {
+    // Primeiro calcula a fonte que cabe em 1 linha (necessario para palavra
+    // unica como "WAITING", "INVERTED", "SEVERED", "NIGHTFALL"), depois compara
+    // com quebras em 2 linhas balanceadas e escolhe a maior fonte que cabe.
+    let melhor: { lines: string[]; fontSize: number } = {
+      lines: [limpo],
+      fontSize: Math.floor(caixa / (limpo.length * fator)),
+    };
+    const palavras = limpo.split(" ");
+    for (let corte = 1; corte < palavras.length; corte += 1) {
+      const primeira = palavras.slice(0, corte).join(" ");
+      const segunda = palavras.slice(corte).join(" ");
+      const maior = Math.max(primeira.length, segunda.length);
+      const fonte = Math.floor(caixa / (maior * fator));
+      if (fonte > melhor.fontSize) {
+        melhor = { lines: [primeira, segunda], fontSize: fonte };
+      }
+    }
+    lines = melhor.lines;
+    fontSize = melhor.fontSize;
+  }
+
+  fontSize = limitar(fontSize, FONTE_MINIMA_CARIMBO, FONTE_MAXIMA_CARIMBO);
+  return {
+    left: centro - caixa / 2,
+    width: caixa,
+    fontSize,
+    lines,
+    letterSpacing: Math.round(fontSize * ESPACO_LETRA_RELATIVO),
+  };
+}
+
+/** Posicao final do recorte: a caixa inteira dentro de [24, 1056]. */
+export function posicaoDoRecorte(
+  x: number,
+  width: number,
+): { left: number; width: number } {
+  const larguraMaxima = STAGE_WIDTH - 2 * CUTOUT_MARGIN_X; // 1032
+  const caixa = limitar(width, 80, larguraMaxima);
+  const centro = limitar(
+    x,
+    CUTOUT_MARGIN_X + caixa / 2,
+    STAGE_WIDTH - CUTOUT_MARGIN_X - caixa / 2,
+  );
+  return { left: centro, width: caixa };
+}
 
 export const Frame0Cover: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
@@ -197,14 +299,17 @@ export const CutoutSticker: React.FC<{
 
   // Mantem o sticker dentro da zona segura do palco (evita colidir com titulo ou legenda)
   const clampedY = Math.max(560, Math.min(1180, y));
+  // A entrada animada pode comecar fora do quadro; a posicao final fica dentro
+  // de [24, 1056] (a caixa inteira), independente do que o diretor escreveu.
+  const caixa = posicaoDoRecorte(x, width);
 
   return (
     <div
       style={{
         position: "absolute",
-        left: x,
+        left: caixa.left,
         top: clampedY,
-        width,
+        width: caixa.width,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale}) rotate(${subtleRot}deg)`,
@@ -336,24 +441,29 @@ export const DocumentCard: React.FC<{
   dark = true,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const local = frame - enterFrame;
   if (local < 0) return null;
 
-  const p = spring({ frame: local, fps, config: { damping: 15, stiffness: 140 } });
-  const tx = interpolate(p, [0, 1], [140, 0]);
+  // Entrada sem deslocamento: o card so ganha opacidade nos 6 primeiros quadros.
+  // Deslizar o card (translateX) com opacidade parcial deixava dois textos
+  // sobrepostos por ~18 quadros, lidos como texto fantasma/duplicado.
+  const entrada = interpolate(local, [0, 6], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
   const clampedY = Math.min(1240, y);
+  const caixa = posicaoDoRecorte(x, width);
 
   return (
     <div
       style={{
         position: "absolute",
-        left: x,
+        left: caixa.left,
         top: clampedY,
-        width,
-        zIndex: 11,
-        opacity: p,
-        transform: `translate(-50%, -50%) translateX(${tx}px) rotate(${rotateDeg}deg)`,
+        width: caixa.width,
+        zIndex: DOCUMENT_Z,
+        opacity: entrada,
+        transform: `translate(-50%, -50%) rotate(${rotateDeg}deg)`,
         backgroundColor: dark ? "#161317" : "#E5DCC8",
         border: dark ? "2px solid rgba(201,42,42,0.62)" : "2px solid rgba(30,24,18,0.28)",
         padding: "28px 34px",
@@ -415,7 +525,7 @@ export const ChalkStamp: React.FC<{
   text,
   translation,
   x,
-  y = 780,
+  y = 330,
   width = 900,
   enterFrame = 0,
   wipeFrame,
@@ -434,22 +544,20 @@ export const ChalkStamp: React.FC<{
         })
       : 0;
 
-  const posicao =
-    x === undefined
-      ? { left: 90, right: 90, textAlign: "center" as const }
-      : {
-          left: x,
-          width,
-          textAlign: "center" as const,
-          transform: "translateX(-50%)",
-        };
+  // Faixa propria logo abaixo do titulo: a caixa fica inteira dentro de
+  // [64, 1016], a fonte encolhe para o texto caber e o topo nunca sai de
+  // 250..360 (o carimbo nao cai mais na cara de um recorte).
+  const faixa = faixaDoCarimbo(text, x, width);
+  const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);
 
   return (
     <div
       style={{
         position: "absolute",
-        top: y,
-        ...posicao,
+        top: topo,
+        left: faixa.left,
+        width: faixa.width,
+        textAlign: "center",
         zIndex: Math.max(zIndex, CUTOUT_Z_MAX + 1),
         opacity: opacity * (1 - wipeProgress * 0.72),
         filter: wipeProgress > 0 ? `blur(${wipeProgress * 7}px)` : "none",
@@ -458,15 +566,20 @@ export const ChalkStamp: React.FC<{
       <div
         style={{
           fontFamily: "'Georgia', serif",
-          fontSize: 104,
+          fontSize: faixa.fontSize,
           fontWeight: 700,
-          letterSpacing: 10,
+          lineHeight: 0.98,
+          letterSpacing: faixa.letterSpacing,
           color: "#F6F4EC",
           textShadow: "0 0 12px rgba(255,255,255,0.45), 0 4px 16px rgba(0,0,0,0.85)",
           transform: "rotate(-3deg)",
+          whiteSpace: "normal",
+          overflowWrap: "break-word",
         }}
       >
-        {text}
+        {faixa.lines.map((linha, indice) => (
+          <div key={indice}>{linha}</div>
+        ))}
       </div>
       {translation && (
         <div
@@ -804,13 +917,15 @@ export const ExplainerGraphic: React.FC<{
     );
   }
 
+  const caixa = posicaoDoRecorte(x, resolvedWidth);
+
   return (
     <div
       style={{
         position: "absolute",
-        left: x,
+        left: caixa.left,
         top: y,
-        width: resolvedWidth,
+        width: caixa.width,
         transform: `translate(-50%, -50%) translateY(${offsetY}px)`,
         zIndex: 22,
         opacity,
@@ -835,7 +950,7 @@ export const ImpactFlash: React.FC<{
   const frame = useCurrentFrame();
   const active = atFrames.some((f) => frame >= f && frame <= f + 2);
   if (!active) return null;
-  return <AbsoluteFill style={{ backgroundColor: color, opacity: 0.92, zIndex: 40 }} />;
+  return <AbsoluteFill style={{ backgroundColor: color, opacity: 0.92, zIndex: IMPACT_Z }} />;
 };
 
 export type CaptionCue = {
@@ -851,7 +966,12 @@ export const SyncedCaptions: React.FC<{
 }> = ({ cues, darkThemeAtFrame, highlightWords = [] }) => {
   const frame = useCurrentFrame();
   if (frame === 0) return null;
-  const active = cues.find((c) => frame >= c.startFrame && frame <= c.endFrame);
+  // Sobreposicao de cues: fica a cue mais recente que cobre o quadro (a antiga
+  // nao volta a aparecer nem encolhe a nova).
+  let active: CaptionCue | undefined;
+  for (const cue of cues) {
+    if (frame >= cue.startFrame && frame <= cue.endFrame) active = cue;
+  }
   if (!active) return null;
 
   void darkThemeAtFrame;
@@ -869,7 +989,14 @@ export const SyncedCaptions: React.FC<{
   }
 
   const local = frame - active.startFrame;
-  const op = interpolate(local, [0, 3], [0, 1], { extrapolateRight: "clamp" });
+  // Causa da legenda apagada: o fade de entrada de 3 quadros era aplicado a
+  // TODA cue, entao cues de 1-3 quadros (o SRT dividido por tempo gera "Wings."
+  // e "a tongue slides down.") nunca chegavam em 1. Cue curta nao tem fade; cue
+  // longa fica 100% opaca a partir de inicio + 3.
+  const duracao = active.endFrame - active.startFrame;
+  const op = duracao > CAPTION_FADE_FRAMES
+    ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.4, 1], { extrapolateRight: "clamp" })
+    : 1;
 
   return (
     <div

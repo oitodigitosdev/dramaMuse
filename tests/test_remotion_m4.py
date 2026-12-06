@@ -168,6 +168,78 @@ def test_converter_srt_para_cues(tmp_path):
     assert cues[0]["endSec"] == 1.5
 
 
+def _srt(tmp_path: Path, blocos: list[tuple[float, float, str]]) -> str:
+    def _ts(segundos: float) -> str:
+        total_ms = int(round(segundos * 1000))
+        h, resto = divmod(total_ms, 3_600_000)
+        m, resto = divmod(resto, 60_000)
+        s, ms = divmod(resto, 1000)
+        return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+    linhas = [
+        f"{indice}\n{_ts(inicio)} --> {_ts(fim)}\n{texto}\n"
+        for indice, (inicio, fim, texto) in enumerate(blocos, 1)
+    ]
+    caminho = tmp_path / "legendas.srt"
+    caminho.write_text("\n".join(linhas), encoding="utf-8")
+    return str(caminho)
+
+
+def test_converter_srt_reagrupa_frases_partidas_e_termina_em_pontuacao(tmp_path):
+    # Usa intervalos de 10 ms entre cues contiguas, como subs.py gera no SRT real.
+    srt = _srt(tmp_path, [
+        (0.0, 1.2, "A village on stilts between the"),
+        (1.2, 2.4, "rice fields."),
+        (2.41, 3.6, "You're visiting your Lola for"),
+        (3.61, 4.8, "the fiesta."),
+        (4.81, 6.0, "Only her lower half stands in"),
+        (6.01, 7.2, "the corner."),
+    ])
+    cues = remotion_m4.converter_srt_para_cues(srt, fps=30)
+    assert [c["text"] for c in cues] == [
+        "A village on stilts between the rice fields.",
+        "You're visiting your Lola for the fiesta.",
+        "Only her lower half stands in the corner.",
+    ]
+    assert all(c["text"].rstrip().endswith((".", "!", "?", ",", ";", ":", "—")) for c in cues)
+    # ordem, sem sobreposicao e tempos totais preservados
+    assert cues[0]["startFrame"] == 0
+    assert cues[-1]["endFrame"] == int(round(7.2 * 30))
+    for anterior, seguinte in zip(cues, cues[1:], strict=False):
+        assert anterior["endFrame"] <= seguinte["startFrame"]
+
+
+def test_converter_srt_cue_curta_com_pontuacao_nao_inverte_frames(tmp_path):
+    texto = "One, two, three, four, five, six, seven, eight, nine, ten."
+    srt = _srt(tmp_path, [(1.0, 1.05, texto)])  # ~1-2 frames para varias partes
+    cues = remotion_m4.converter_srt_para_cues(srt, fps=30)
+    assert cues
+    for cue in cues:
+        assert cue["startFrame"] < cue["endFrame"]
+
+
+def test_converter_srt_divide_cue_longa_na_virgula_com_tempo_proporcional(tmp_path):
+    texto = (
+        "She never opened the door, not even when it knocked, "
+        "and the knocking never stopped."
+    )
+    srt = _srt(tmp_path, [(0.0, 4.0, texto)])
+    cues = remotion_m4.converter_srt_para_cues(srt, fps=30)
+    assert len(cues) == 3
+    assert cues[0]["text"].endswith(",")
+    assert all(c["text"].rstrip().endswith((".", "!", "?", ",", ";", ":", "—")) for c in cues)
+    assert cues[0]["startFrame"] == 0
+    assert cues[-1]["endFrame"] == 120
+    for anterior, seguinte in zip(cues, cues[1:], strict=False):
+        assert anterior["endFrame"] == seguinte["startFrame"]
+    # tempo proporcional aos caracteres (mais texto -> mais tempo)
+    tempos = [c["endFrame"] - c["startFrame"] for c in cues]
+    tamanhos = [len(c["text"]) for c in cues]
+    total_caracteres = sum(tamanhos)
+    for tempo, tamanho in zip(tempos, tamanhos, strict=True):
+        assert abs(tempo - 120 * tamanho / total_caracteres) <= 2
+
+
 def test_extrair_tsx_com_think_e_cerca():
     bruto = "<think>raciocinio</think>\n```tsx\nexport const Episode = () => null;\n```"
     assert remotion_m4._extrair_tsx(bruto) == "export const Episode = () => null;\n"
@@ -729,6 +801,21 @@ def test_prompt_do_diretor_tem_direcao_por_ato_e_largura_legivel():
     assert "ONE beat" in sys_prompt
 
 
+def test_prompt_do_diretor_fixa_a_faixa_do_carimbo_e_libera_o_recorte():
+    plano = _plano_valido()
+    captions = [{"text": "A monster escaped.", "startFrame": 10, "endFrame": 40}]
+    assets = [{"id": "sujeito_0", "kind": "cutout", "file": "assets/sujeito_0.png"}]
+    sys_prompt, _ = remotion_m4._montar_prompts_m4(
+        {"titulo": "Fixture", "cenas": [{"fala": "a"}]},
+        captions, assets, plano, 360, "// kit", False,
+    )
+    assert "y=250..360" in sys_prompt
+    assert "NO cutout starts above" in sys_prompt
+    assert "`y` >= 820" in sys_prompt
+    assert "top edge always >= 400" in sys_prompt
+    assert "DocumentCard` renders above every cutout" in sys_prompt
+
+
 # --- batidas do plano visual -----------------------------------------------
 
 @pytest.mark.parametrize(("duracao", "ok"), [(15, True), (120, True), (14, False), (121, False)])
@@ -1006,6 +1093,28 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     assert "export type ExplainerGraphicType" in kit
     assert "export const STAMP_Z = 25;" in kit
     assert "export const CUTOUT_Z_MAX = 20;" in kit
+    assert "export const DOCUMENT_Z = 23;" in kit
+    assert "export const STAMP_BAND_TOP = 250;" in kit
+    assert "export const STAMP_BAND_BOTTOM = 360;" in kit
+    assert "export const CAPTION_FADE_FRAMES = 3;" in kit
+    assert "export const STAMP_MARGIN_X = 64;" in kit
+    assert "export const CUTOUT_MARGIN_X = 24;" in kit
+    # carimbo: caixa segura + fonte que encolhe (inclusive 1 palavra) + no maximo 2 linhas
+    assert "export function faixaDoCarimbo" in kit
+    assert "STAGE_WIDTH - 2 * STAMP_MARGIN_X" in kit
+    assert "LARGURA_POR_CARACTERE = 0.62" in kit
+    assert "Math.floor(caixa / (limpo.length * fator))" in kit
+    assert "y = 330," in kit
+    assert "const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);" in kit
+    assert "faixa.lines.map" in kit
+    # recorte, card e grafico: posicao final dentro da area segura horizontal
+    assert "export function posicaoDoRecorte" in kit
+    assert kit.count("const caixa = posicaoDoRecorte(x, width);") >= 2
+    assert "const caixa = posicaoDoRecorte(x, resolvedWidth);" in kit
+    # card acima dos recortes, abaixo do carimbo
+    assert "zIndex: DOCUMENT_Z" in kit
+    # legenda: fade so na entrada e no maximo 3 quadros
+    assert "duracao > CAPTION_FADE_FRAMES" in kit
     assert "width = 800" in kit
     assert "Math.max(width, 620)" in kit
     assert "textoValor || rotulos[0]" in kit

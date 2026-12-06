@@ -146,6 +146,112 @@ def _duracao_media(caminho: str) -> float:
     return float(proc.stdout.strip())
 
 
+# Legendas: o SRT chega dividido por tempo, cortando a frase no meio ("A village
+# on stilts between the" | "rice fields."). Cues contiguas sao reagrupadas para
+# terminar em pontuacao de frase/oração e as longas sao partidas na pontuacao.
+MAX_CUE_PALAVRAS = 8
+MAX_CUE_CARACTERES = 42
+# Junta um pouco alem do limite so quando a emenda evita um fragmento orfao
+# (cue anterior terminando em palavra funcional, ou proxima cue com 1-2 palavras).
+MAX_CUE_CARACTERES_MOLE = 48
+MAX_GAP_CONTIGUO_S = 0.05  # subs.py deixa ~10 ms entre cues contiguas
+PONTUACAO_FIM = (".", "!", "?", ",", ";", ":", "—")
+_PALAVRAS_LIGACAO = frozenset({
+    "the", "a", "an", "of", "for", "in", "on", "to", "and", "or", "but", "with",
+    "at", "by", "from", "that", "is", "was", "were", "her", "his", "its", "their",
+})
+
+
+def _termina_em_pontuacao(texto: str) -> bool:
+    return texto.rstrip().endswith(PONTUACAO_FIM)
+
+
+def _ultima_palavra(texto: str) -> str:
+    partes = texto.strip().split()
+    return partes[-1].lower() if partes else ""
+
+
+def _juntar_cues_partidas(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Junta cues contiguas cuja emenda fica curta e termina a ideia mais adiante."""
+    saida: list[dict[str, Any]] = []
+    for cue in cues:
+        if saida:
+            anterior = saida[-1]
+            gap = cue["startSec"] - anterior["endSec"]
+            contigua = -MAX_GAP_CONTIGUO_S <= gap <= MAX_GAP_CONTIGUO_S
+            junto = f"{anterior['text']} {cue['text']}".strip()
+            palavras = len(junto.split())
+            cabe = palavras <= MAX_CUE_PALAVRAS and (
+                len(junto) <= MAX_CUE_CARACTERES
+                or (
+                    len(junto) <= MAX_CUE_CARACTERES_MOLE
+                    and (
+                        _ultima_palavra(anterior["text"]) in _PALAVRAS_LIGACAO
+                        or len(cue["text"].split()) <= 2
+                    )
+                )
+            )
+            if contigua and not _termina_em_pontuacao(anterior["text"]) and cabe:
+                anterior["text"] = junto
+                anterior["endSec"] = cue["endSec"]
+                anterior["endFrame"] = cue["endFrame"]
+                continue
+        saida.append(dict(cue))
+    return saida
+
+
+def _dividir_cue_longa(cue: dict[str, Any], fps: int) -> list[dict[str, Any]]:
+    """Parte a cue na pontuacao interna, com tempo proporcional aos caracteres."""
+    partes = [
+        parte for parte in re.split(r"(?<=[.!?;:,—])\s+", cue["text"]) if parte
+    ]
+    if len(partes) <= 1:
+        return [cue]
+    grupos: list[str] = []
+    atual: list[str] = []
+    for parte in partes:
+        candidato = " ".join([*atual, parte])
+        if atual and (
+            len(candidato.split()) > MAX_CUE_PALAVRAS
+            or len(candidato) > MAX_CUE_CARACTERES
+        ):
+            grupos.append(" ".join(atual))
+            atual = [parte]
+        else:
+            atual.append(parte)
+    if atual:
+        grupos.append(" ".join(atual))
+    if len(grupos) <= 1:
+        return [cue]
+
+    inicio, fim = cue["startFrame"], cue["endFrame"]
+    total = fim - inicio
+    if total < len(grupos):
+        return [cue]
+    total_caracteres = sum(len(grupo) for grupo in grupos) or 1
+    saida: list[dict[str, Any]] = []
+    cursor = inicio
+    acumulado = 0
+    for indice, grupo in enumerate(grupos):
+        acumulado += len(grupo)
+        if indice == len(grupos) - 1:
+            fim_grupo = fim
+        else:
+            restantes = len(grupos) - 1 - indice
+            fim_grupo = inicio + int(round(total * acumulado / total_caracteres))
+            fim_grupo = max(cursor + 1, min(fim_grupo, fim - restantes))
+        saida.append({
+            **cue,
+            "text": grupo,
+            "startFrame": cursor,
+            "endFrame": fim_grupo,
+            "startSec": round(cursor / fps, 3),
+            "endSec": round(fim_grupo / fps, 3),
+        })
+        cursor = fim_grupo
+    return saida
+
+
 def converter_srt_para_cues(
     srt_path: str,
     duracao_s: float | None = None,
@@ -186,7 +292,11 @@ def converter_srt_para_cues(
             "endFrame": int(round(s1 * fps)),
             "text": " ".join(linhas[2:]),
         })
-    return cues
+    return [
+        dividida
+        for cue in _juntar_cues_partidas(cues)
+        for dividida in _dividir_cue_longa(cue, fps)
+    ]
 
 
 def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
@@ -1468,9 +1578,15 @@ def _montar_prompts_m4(
         "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
-        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: put it in a free area "
-        "(the top band below the title, or a side lane) and always render it AFTER the beat's cutouts "
-        "so its z-index stays above every sticker.\n"
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: it owns the "
+        "band y=250..360 right below the title (default y=330; the kit clamps it there and shrinks the font to fit "
+        "x=64..1016, so never place it elsewhere). On a beat with a `ChalkStamp`, NO cutout starts above "
+        "y=400: `CutoutSticker` `y` is the vertical center, so place cutouts low enough (`y` >= 820 for tall "
+        "figures, top edge always >= 400) on every cutout of that beat (main and supports), and always render "
+        "the stamp AFTER the beat's cutouts so its z-index stays above every sticker.\n"
+        "   - `DocumentCard` renders above every cutout (its kit z-index is between the cutouts and the "
+        "stamp), so a cutout can never cover the card text; still keep it in the y<=1240 band and render "
+        "it after the beat's cutouts.\n"
         "   - A beat with `grafico` gives the graphic a dedicated band: render `ExplainerGraphic` with `width` "
         "between 760 and 920, centered horizontally (`x={540}`) in the upper half or center (`y` around 560-720), "
         "and place the beat's cutout at supporting size (`width` 440 to 540) below it or in a lower corner, never "
