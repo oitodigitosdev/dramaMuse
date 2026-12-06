@@ -118,11 +118,18 @@ def test_sem_alteracao_nao_roda_os_lentos(monkeypatch, capsys):
 
 def test_lentos_dependem_dos_testes_marcados_e_do_conftest():
     deps, _ = ps.calcular()
+    assert "conftest.py" in deps
     assert "tests/conftest.py" in deps
     assert "tests/test_verificar.py" in deps
     assert "src/dramamuse/render.py" in deps
     # Arquivo de teste sem marca slow e sem import pelos lentos fica de fora.
     assert "tests/test_abertura.py" not in deps
+
+
+def test_conftest_raiz_roda_os_lentos(monkeypatch, capsys):
+    saida, motivo = _rodar(monkeypatch, capsys, ["conftest.py"])
+    assert saida == "sim"
+    assert "conftest.py" in motivo
 
 
 def test_import_transitivo_dentro_do_pacote():
