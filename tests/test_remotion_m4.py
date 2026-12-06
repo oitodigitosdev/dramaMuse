@@ -627,6 +627,10 @@ def test_batida_aceita_de_15_a_120_frames(duracao, ok):
         pytest.param(["sujeito_2", "sujeito_2"], id="duplicado"),
         pytest.param(["sujeito_4"], id="igual_ao_principal"),
         pytest.param(["sujeito_1", "sujeito_2", "sujeito_3"], id="tres_itens"),
+        pytest.param(False, id="booleano_falso"),
+        pytest.param(0, id="inteiro_zero"),
+        pytest.param("", id="string_vazia"),
+        pytest.param({}, id="dict_vazio"),
     ],
 )
 def test_apoio_invalido_falha(apoio):
@@ -634,6 +638,39 @@ def test_apoio_invalido_falha(apoio):
     plano["atos"][0]["batidas"][0]["apoio"] = apoio  # principal: sujeito_4
     with pytest.raises(RuntimeError):
         remotion_m4._validar_plano(plano, 360)
+
+
+@pytest.mark.parametrize("sfx", [False, 0, "", {}])
+def test_sfx_falsy_nao_lista_falha(sfx):
+    plano = _plano_valido()
+    plano["atos"][0]["batidas"][0]["sfx"] = sfx
+    with pytest.raises(RuntimeError, match="sfx"):
+        remotion_m4._validar_plano(plano, 360)
+
+
+def test_descarte_remove_substituto_do_apoio_da_mesma_batida(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    mau = plano["recortes"][0]["id"]  # sujeito_0 (usado em atos[0].batidas[1], escala apoio)
+    ameaca = plano["recortes"][-1]["id"]  # sujeito_4 (escolhido como substituto)
+    plano["atos"][0]["batidas"][1]["apoio"] = [ameaca, "sujeito_2"]
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == f"recorte-{mau}.png":
+            Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+        elif destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(pasta, plano, tmp_path / "public", capa=None)
+
+    batida = plano["atos"][0]["batidas"][1]
+    assert batida["recorte"] == ameaca
+    assert batida.get("apoio") == ["sujeito_2"]
+    salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    remotion_m4._validar_plano(salvo, 360, minimo=4)
 
 
 def _exemplo_piloto() -> dict:

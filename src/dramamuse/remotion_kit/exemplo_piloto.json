@@ -367,7 +367,7 @@
     "B14+B15 (831-854 e 854-930) juntadas em 831-930 (99 frames); mantido o ChalkStamp que entrou em 843 e descartado o DocumentCard que entrava em 861.",
     "B16 (930-946) e respiro sem recorte; juntada com B17 e B18/B19, e B20..B22 viraram duas batidas (930-1047, 1047-1156 e 1156-1269) por causa do teto de 120 frames.",
     "B09 (475-527) tambem nao tem recorte visivel (so fundo e RouteLine); a regiao foi redistribuida entre as duas batidas de ActTwoB (475-575 e 575-650) porque B09+B10 somavam 124 frames, acima do teto de 120.",
-    "Batida cujo recorte principal repete o da vizinha usa escala `apoio` para passar no validador: B02 (empty_cell), B06 e B08 (blue_door_chalk) e a batida 1047-1156 (witch_peering). No piloto o recorte mantinha o mesmo tamanho.",
+    "Batida cujo recorte principal repete o da vizinha usa escala `apoio` para passar no validador: B02 (empty_cell), B07 e B09+B10 (blue_door_chalk) e a batida 1047-1156 (witch_peering). No piloto o recorte mantinha o mesmo tamanho.",
     "As tres portas iguais de B10/B11 tem o mesmo id (blue_door_chalk) e nao cabem em recorte+apoio, que exige ids unicos: ficou so o recorte principal.",
     "SFX com os frames medidos; narracao e legendas nao entram no plano."
   ]

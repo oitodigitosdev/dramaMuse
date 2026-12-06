@@ -707,7 +707,9 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
             rid = batida.get("recorte")
             if not isinstance(rid, str) or rid not in ids:
                 raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente na {onde}")
-            apoio = batida.get("apoio") or []
+            apoio = batida.get("apoio")
+            if apoio is None:
+                apoio = []
             if not isinstance(apoio, list) or len(apoio) > MAX_APOIO:
                 raise RuntimeError(
                     f"plano visual invalido: apoio da {onde} fora de 0..{MAX_APOIO}"
@@ -742,7 +744,9 @@ def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
                 raise RuntimeError(
                     f"plano visual invalido: {onde} tem documento e carimbo ao mesmo tempo"
                 )
-            sfx = batida.get("sfx") or []
+            sfx = batida.get("sfx")
+            if sfx is None:
+                sfx = []
             if not isinstance(sfx, list):
                 raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
             normalizados = []
