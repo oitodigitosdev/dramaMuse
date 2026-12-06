@@ -1,4 +1,4 @@
-"""Testes offline para `dramamuse.artifacts.snapshot` (hardlink e fallback)."""
+"""Testes offline para `dramamuse.artifacts.snapshot` (reflink CoW e fallback)."""
 import errno
 import json
 import os

@@ -546,8 +546,9 @@ def _card_ocupacao_estagnacao_picos(
     diferencas: list[float] = []
     anterior: Image.Image | None = None
 
+    fase_card = passo_card // 2
     for idx, quadro in enumerate(_quadros(video, filtro, CARD_LARGURA, altura_card)):
-        if idx % passo_card == 0:
+        if idx % passo_card == fase_card:
             total_card += 1
             util = _recorte_util(quadro)
             areas.append(_area_card(util))
