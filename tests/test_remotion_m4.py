@@ -1874,6 +1874,57 @@ def test_verificar_sem_renderer_segue_exigindo_tomadas(tmp_path):
     assert not any(c.ok for c in checks)
 
 
+def test_verificar_remotion_aprova_com_imagem01_e_assets_do_plano_visual(tmp_path):
+    """O portao do Remotion aprova o plano visual + imagem-01/capa, sem exigir as
+    12-16 imagens distintas do caminho ffmpeg; asset usado pelo plano e obrigatorio."""
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    plano = _plano_valido()
+    (pasta / "plano_visual.json").write_text(
+        json.dumps(plano, ensure_ascii=False), encoding="utf-8")
+    recortes = sorted({str(item["id"]) for item in plano["recortes"]})
+    for rid in recortes:
+        _imagem_sujeito(pasta / f"recorte-{rid}.png")
+    fundos = sorted({
+        str(ato["fundo_id"]) for ato in plano["atos"]
+        if isinstance(ato.get("fundo_id"), str) and ato["fundo_id"].strip()
+    })
+    for fid in fundos:
+        _imagem_sujeito(pasta / f"fundo-{fid}.png")
+    _imagem_sujeito(pasta / "imagem-01.png")
+    _imagem_sujeito(pasta / "capa.jpg")
+    (pasta / "remotion_episode.tsx").write_text(
+        "export const Episode = () => null;", encoding="utf-8")
+    manifesto = {"perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+                 "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"]}
+
+    checks = {c.nome: c for c in verificar._checagens_do_render(
+        EN_FOLCLORE, str(pasta), manifesto, medir_slideshow=False)}
+    assert set(checks) == {"render_remotion", "assets_remotion"}
+    assert checks["render_remotion"].ok is True
+    assert checks["assets_remotion"].ok is True
+    assert "imagens_distintas" not in checks
+
+    apenas_imagem01 = verificar._checar_imagens(
+        [str(pasta / "imagem-01.png")], manifesto)
+    assert apenas_imagem01.ok is True
+
+    (pasta / "recorte-sujeito_0.png").unlink()
+    sem_recorte = verificar._checar_assets_remotion(str(pasta))
+    assert sem_recorte.ok is False
+    assert "recorte-sujeito_0.png" in sem_recorte.valor
+    _imagem_sujeito(pasta / "recorte-sujeito_0.png")
+    (pasta / "fundo-rua.png").unlink()
+    sem_fundo = verificar._checar_assets_remotion(str(pasta))
+    assert sem_fundo.ok is False
+    assert "fundo-rua.png" in sem_fundo.valor
+
+    ffmpeg = {c.nome: c for c in verificar._checagens_do_render(
+        EN_FOLCLORE, str(pasta), {"renderer": "ffmpeg"})}
+    assert ffmpeg["tomadas"].ok is False
+    assert ffmpeg["imagens_distintas"].ok is False
+
+
 @pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="ffmpeg/ffprobe ausentes",

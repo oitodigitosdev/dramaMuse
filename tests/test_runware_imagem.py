@@ -1141,3 +1141,26 @@ def test_esgotamento_com_uma_ocupada_e_outra_401_mantem_diagnostico_ocupada(
     for chave in (CHAVE_1, CHAVE_2):
         assert chave not in mensagem
         assert chave not in saida
+
+
+@pytest.mark.parametrize("status", [400, 429, 500])
+def test_erro_http_runware_nao_soma_estimado_usd(monkeypatch, tmp_path, status):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
+    def post(url, **kwargs):
+        if status == 429:
+            return _limite_concorrencia(kwargs["json"][0]["taskUUID"])
+        return resposta({"errors": [{"message": f"http {status}"}]}, status=status)
+
+    monkeypatch.setattr(requests, "post", post)
+    conta = {"teto_usd": 0.005, "real_usd": 0.0, "estimado_usd": 0.0, "imagens": {}}
+    erro_esperado = minimax.RunwareOcupada if status == 429 else requests.HTTPError
+    with pytest.raises(erro_esperado):
+        minimax.gerar_imagem(
+            "p", str(tmp_path / "imagem-01.png"), model="runware:400@2", custo=conta
+        )
+    assert conta["estimado_usd"] == 0.0
+    assert conta["real_usd"] == 0.0
+    assert conta["imagens"] == {}

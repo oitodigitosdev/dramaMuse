@@ -284,12 +284,14 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
         primeira = _indice_runware % total
         inicio = _agora()
         espera_acumulada = 0.0
+        resposta: requests.Response | None = None
         try:
             for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
                 limite = 3
                 resposta_ocupada: requests.Response | None = None
                 for passo in range(total):
                     indice = (primeira + passo) % total
+                    resposta = None
                     resposta = executar_http(
                         requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
                         headers={"Authorization": f"Bearer {chaves[indice]}"}, json=[payload],
@@ -323,7 +325,7 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                         print(f"Runware conta {indice + 1} ocupada; tentando a conta "
                               f"{(indice + 1) % total + 1}", flush=True)
                 if not ocupada:
-                    if tentativa > 1 and resposta.ok:
+                    if tentativa > 1 and resposta is not None and resposta.ok:
                         # Mede a curva de liberacao da reserva (sem timestamp do job).
                         print(f"Runware liberou na tentativa {tentativa} apos "
                               f"{_agora() - inicio:.1f}s", flush=True)
@@ -338,6 +340,7 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                       f"espera acumulada {espera_acumulada:.0f}s)", flush=True)
                 time.sleep(espera)
                 espera_acumulada += espera
+            assert resposta is not None
             try:
                 item_custo = resposta.json()["data"][0]
                 candidato = item_custo.get("cost")
@@ -350,7 +353,9 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
             acumulador = False
             raise
         finally:
-            if acumulador and custo is not None:
+            if acumulador and custo is not None and (
+                valor is not None or resposta is None or resposta.ok
+            ):
                 categoria = "real_usd" if valor is not None else "estimado_usd"
                 quantia = valor if valor is not None else previsao
                 custo[categoria] += quantia

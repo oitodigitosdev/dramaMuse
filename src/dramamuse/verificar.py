@@ -334,12 +334,73 @@ def _checar_render_remotion(pasta: str, manifesto: dict) -> Checagem:
     )
 
 
+def _tem_plano_visual(pasta: str) -> bool:
+    caminho = os.path.join(pasta, "plano_visual.json")
+    return os.path.isfile(caminho) and not os.path.islink(caminho)
+
+
+def _checar_assets_remotion(pasta: str) -> Checagem:
+    """Valida os assets reais do Remotion (plano_visual + recortes/fundos + imagem-01/capa)."""
+    esperado = "plano_visual.json valido com recortes/fundos presentes e imagem-01.png/capa.jpg"
+    plano_path = os.path.join(pasta, "plano_visual.json")
+    try:
+        with open(plano_path, encoding="utf-8") as f:
+            plano = json.load(f)
+    except (OSError, ValueError) as exc:
+        return Checagem(
+            "assets_remotion", False,
+            f"plano_visual.json invalido ({type(exc).__name__})", esperado,
+        )
+    if not isinstance(plano, dict):
+        return Checagem(
+            "assets_remotion", False, "plano_visual.json nao e um objeto", esperado,
+        )
+    recortes = plano.get("recortes")
+    if not isinstance(recortes, list) or not recortes:
+        return Checagem("assets_remotion", False, "plano_visual.json sem recortes", esperado)
+    problemas: list[str] = []
+    recorte_ids: list[str] = []
+    for item in recortes:
+        rid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(rid, str) or not rid.strip():
+            problemas.append("recorte sem id")
+            continue
+        recorte_ids.append(rid)
+        arq = os.path.join(pasta, f"recorte-{rid}.png")
+        if not os.path.isfile(arq) or os.path.islink(arq) or os.path.getsize(arq) == 0:
+            problemas.append(f"recorte-{rid}.png ausente ou vazio")
+    fundos_usados = sorted({
+        str(ato["fundo_id"])
+        for ato in (plano.get("atos") or [])
+        if isinstance(ato, dict) and isinstance(ato.get("fundo_id"), str) and ato["fundo_id"].strip()
+    })
+    for fid in fundos_usados:
+        arq = os.path.join(pasta, f"fundo-{fid}.png")
+        if not os.path.isfile(arq) or os.path.islink(arq) or os.path.getsize(arq) == 0:
+            problemas.append(f"fundo-{fid}.png ausente ou vazio")
+    img01 = os.path.join(pasta, "imagem-01.png")
+    capa = os.path.join(pasta, "capa.jpg")
+    tem_imagem01 = os.path.isfile(img01) and not os.path.islink(img01) and os.path.getsize(img01) > 0
+    tem_capa = os.path.isfile(capa) and not os.path.islink(capa) and os.path.getsize(capa) > 0
+    if not tem_imagem01 and not tem_capa:
+        problemas.append("imagem-01.png e capa.jpg ausentes")
+    detalhe = (
+        "; ".join(problemas)
+        if problemas
+        else f"{len(recorte_ids)} recortes, {len(fundos_usados)} fundos, "
+             f"{'imagem-01.png' if tem_imagem01 else 'capa.jpg'} ok"
+    )
+    return Checagem("assets_remotion", not problemas, detalhe, esperado)
+
+
 def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict,
                          *, medir_slideshow: bool = True) -> list[Checagem]:
     """Checagens exclusivas do renderer: tomadas no ffmpeg, TSX + M4 no Remotion."""
     if manifesto.get("renderer") == "remotion_m4":
         checagens = [_checar_render_remotion(pasta, manifesto)]
-        if contrato.imagens is not None:
+        if _tem_plano_visual(pasta):
+            checagens.append(_checar_assets_remotion(pasta))
+        elif contrato.imagens is not None:
             pngs = glob.glob(os.path.join(pasta, "imagem-*.png"))
             distintos = {sha256_arquivo(p) for p in pngs if os.path.isfile(p)
                          and re.fullmatch(r"imagem-[0-9]+\.png", os.path.basename(p))}
@@ -964,6 +1025,7 @@ def _prova(pasta: str, mp4: str, cenas: list[dict], dur: float, ok: bool,
 FALHAS_DO_REMOTION = frozenset({
     "short.mp4", "resolucao", "fps", "codecs", "audio_hz", "faststart", "duracao", "loudness",
     "legendas_queimadas", "trilha", "fim_legenda", "capa_no_post", "render_remotion",
+    "assets_remotion",
 })
 
 
@@ -1027,7 +1089,7 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                                   estado="NOT_MEASURED" if not pngs and not mp3s else None))
     checagens.extend(_checagens_do_render(contrato, pasta, manifesto, medir_slideshow=False))
     checagens.append(_checar_imagens(pngs, manifesto))
-    if eh_modelado(roteiro):
+    if eh_modelado(roteiro) and not (remotion and _tem_plano_visual(pasta)):
         checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
     dur = 0.0
     short_sha: str | None = None
