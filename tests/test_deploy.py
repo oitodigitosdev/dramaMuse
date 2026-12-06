@@ -395,6 +395,7 @@ if sys.argv[1] == 'sync':
     unshare.chmod(0o755)
     run_env = {k: v for k, v in env.items() if k not in ('DRAMAMUSE_INSTALLER', 'DRAMAMUSE_HEALTHCHECK')}
     run_env.update(DRAMAMUSE_UV=str(fake_uv), VALIDATION_LOG=str(log),
+                   DRAMAMUSE_DEPLOY_GH='',
                    FAIL_VALIDATION='1' if fail_validation else '0',
                    PATH=str(bindir) + ':' + env['PATH'])
     for name in ('PYTHONPATH', 'VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT'):
@@ -432,3 +433,189 @@ def test_horario_do_job_das_18h_nao_bloqueia_mais_o_deploy(deployment, tmp_path)
     assert relativo.returncode == 1
     assert 'absolute path' in relativo.stderr
     assert 'janela' not in relativo.stderr
+
+
+def ci_environment(tmp_path, env, modo='verde', sha=''):
+    """Deploy com gh, uv e unshare falsos; a suíte deixa um marcador quando roda.
+
+    O `gh` falso responde conforme `modo` (verde, falha, em_andamento, erro,
+    json, json_nulo, json_item_invalido) para o commit `sha`; o `uv` falso cria
+    uma CLI trivial e um pytest que grava `suite-ran` ao ser executado.
+    Devolve (ambiente, marcador).
+    """
+    log = tmp_path / 'suite-ran'
+    conf = tmp_path / 'ci.conf'
+    conf.write_text(f'{modo}\n{sha}\n')
+    gh = tmp_path / 'gh'
+    gh.write_text(f'''#!{sys.executable}
+import json, pathlib, sys
+modo, sha = pathlib.Path({str(conf)!r}).read_text().split()
+if modo == 'erro':
+    print('gh: erro de rede', file=sys.stderr)
+    sys.exit(1)
+if modo == 'json':
+    print('nao e json')
+    sys.exit(0)
+if modo == 'json_nulo':
+    print(json.dumps({{'check_runs': None}}))
+    sys.exit(0)
+if modo == 'json_item_invalido':
+    print(json.dumps({{'check_runs': ['nao-dict']}}))
+    sys.exit(0)
+runs = []
+if sys.argv[-1].rstrip('/').split('/')[-2] == sha:
+    if modo == 'em_andamento':
+        runs = [{{'name': 'offline', 'status': 'in_progress', 'conclusion': 'success'}}]
+    else:
+        runs = [{{'name': 'offline', 'status': 'completed',
+                  'conclusion': 'success' if modo == 'verde' else 'failure'}}]
+print(json.dumps({{'total_count': len(runs), 'check_runs': runs}}))
+''')
+    gh.chmod(0o755)
+    fake_uv = tmp_path / 'uv'
+    fake_uv.write_text(f'''#!{sys.executable}
+import pathlib, sys
+if sys.argv[1] == 'sync':
+    bin = pathlib.Path('.venv/bin')
+    bin.mkdir(parents=True, exist_ok=True)
+    test = bin / 'python'
+    test.write_text('#!/bin/sh\\n: > ' + {str(log)!r} + '\\n')
+    cli = bin / 'dramamuse'
+    cli.write_text('#!/bin/sh\\nexit 0\\n')
+    test.chmod(0o755)
+    cli.chmod(0o755)
+''')
+    fake_uv.chmod(0o755)
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    unshare = bindir / 'unshare'
+    unshare.write_text('#!/bin/sh\n[ "$1" = --net ] || exit 99\nshift\nexec "$@"\n')
+    unshare.chmod(0o755)
+    run_env = {k: v for k, v in env.items() if k != 'DRAMAMUSE_HEALTHCHECK'}
+    run_env.update(DRAMAMUSE_UV=str(fake_uv), DRAMAMUSE_DEPLOY_GH=str(gh),
+                   PATH=str(bindir) + ':' + env['PATH'])
+    return run_env, log
+
+
+def test_ci_verde_no_proprio_commit_pula_a_suite(deployment, tmp_path):
+    prod, _source, _old, target, env = deployment
+    run_env, log = ci_environment(tmp_path, env, 'verde', target)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert f'CI verde em {target[:7]} (mesma arvore); suite pulada' in result.stdout
+    assert not log.exists(), 'a suite nao pode rodar com CI verde'
+    assert prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+
+
+def test_ci_verde_no_pai_com_a_mesma_arvore_pula_a_suite(deployment, tmp_path):
+    # A CI do push na main pode estar rodando; o head do PR de promocao vale.
+    prod, source, _old, anterior, env = deployment
+    git(source, 'commit', '--allow-empty', '-m', 'promocao')
+    target = git(source, 'rev-parse', 'HEAD')
+    run_env, log = ci_environment(tmp_path, env, 'verde', anterior)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert f'CI verde em {anterior[:7]} (mesma arvore); suite pulada' in result.stdout
+    assert not log.exists()
+    assert git(prod, 'rev-parse', 'HEAD') == target
+
+
+def test_ci_verde_no_segundo_pai_do_merge_com_mesma_arvore_pula_a_suite(deployment, tmp_path):
+    # Merge de promocao (staging -> main): primeiro pai tem arvore antiga,
+    # segundo pai (head do PR) tem a mesma arvore do merge e CI verde.
+    prod, source, _old, _anterior, env = deployment
+    git(source, 'checkout', '-b', 'staging')
+    (source / 'feature.txt').write_text('promovido\n')
+    git(source, 'add', 'feature.txt')
+    git(source, 'commit', '-m', 'feat: pronto em staging')
+    segundo_pai = git(source, 'rev-parse', 'HEAD')
+    git(source, 'checkout', 'main')
+    git(source, 'merge', '--no-ff', 'staging', '-m', 'Merge staging into main')
+    merge_commit = git(source, 'rev-parse', 'HEAD')
+    assert git(source, 'rev-parse', f'{merge_commit}^1^{{tree}}') != git(source, 'rev-parse', f'{merge_commit}^{{tree}}')
+    assert git(source, 'rev-parse', f'{merge_commit}^2^{{tree}}') == git(source, 'rev-parse', f'{merge_commit}^{{tree}}')
+    run_env, log = ci_environment(tmp_path, env, 'verde', segundo_pai)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert f'CI verde em {segundo_pai[:7]} (mesma arvore); suite pulada' in result.stdout
+    assert not log.exists(), 'merge com segundo pai verde e mesma arvore deve pular a suite'
+    assert git(prod, 'rev-parse', 'HEAD') == merge_commit
+
+
+def test_ci_verde_no_segundo_pai_do_merge_com_arvore_diferente_roda_a_suite(deployment, tmp_path):
+    # Se main e staging divergiram, a arvore do merge difere da arvore dos dois pais.
+    prod, source, _old, _anterior, env = deployment
+    git(source, 'checkout', '-b', 'staging')
+    (source / 'staging.txt').write_text('em staging\n')
+    git(source, 'add', 'staging.txt')
+    git(source, 'commit', '-m', 'feat: staging')
+    segundo_pai = git(source, 'rev-parse', 'HEAD')
+    git(source, 'checkout', 'main')
+    (source / 'main.txt').write_text('em main\n')
+    git(source, 'add', 'main.txt')
+    git(source, 'commit', '-m', 'fix: hotfix na main')
+    git(source, 'merge', '--no-ff', 'staging', '-m', 'Merge divergente')
+    merge_commit = git(source, 'rev-parse', 'HEAD')
+    assert git(source, 'rev-parse', f'{merge_commit}^2^{{tree}}') != git(source, 'rev-parse', f'{merge_commit}^{{tree}}')
+    run_env, log = ci_environment(tmp_path, env, 'verde', segundo_pai)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'suite pulada' not in result.stdout
+    assert log.exists(), 'arvore combinada diferente exige a suite local'
+    assert git(prod, 'rev-parse', 'HEAD') == merge_commit
+
+
+def test_ci_verde_em_pai_com_outra_arvore_roda_a_suite(deployment, tmp_path):
+    prod, source, _old, target, env = deployment
+    pai = git(source, 'rev-parse', f'{target}^')
+    run_env, log = ci_environment(tmp_path, env, 'verde', pai)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'suite pulada' not in result.stdout
+    assert log.exists(), 'arvore diferente exige a suite local'
+    assert git(prod, 'rev-parse', 'HEAD') == target
+
+
+@pytest.mark.parametrize('modo', ['falha', 'em_andamento', 'erro', 'json', 'json_nulo', 'json_item_invalido'])
+def test_ci_sem_sucesso_ou_com_erro_roda_a_suite(deployment, tmp_path, modo):
+    _prod, _source, _old, target, env = deployment
+    run_env, log = ci_environment(tmp_path, env, modo, target)
+    result = run(run_env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'suite pulada' not in result.stdout
+    assert log.exists(), 'falha fechada: sem prova de CI, a suite roda'
+
+
+@pytest.mark.parametrize('gh', ['', '/inexistente/gh'])
+def test_sem_consulta_ao_github_roda_a_suite(deployment, tmp_path, gh):
+    _prod, _source, _old, target, env = deployment
+    run_env, log = ci_environment(tmp_path, env, 'verde', target)
+    result = run(dict(run_env, DRAMAMUSE_DEPLOY_GH=gh))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'suite pulada' not in result.stdout
+    assert log.exists()
+
+
+def test_suite_forcada_ignora_ci_verde(deployment, tmp_path):
+    _prod, _source, _old, target, env = deployment
+    run_env, log = ci_environment(tmp_path, env, 'verde', target)
+    result = run(dict(run_env, DRAMAMUSE_DEPLOY_SUITE='1'))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'suite pulada' not in result.stdout
+    assert log.exists()
+
+
+def test_suite_pulada_ainda_exige_o_healthcheck(deployment, tmp_path):
+    prod, _source, _old, target, env = deployment
+    run_env, log = ci_environment(tmp_path, env, 'verde', target)
+    quebrado = tmp_path / 'installer-cli-quebrada'
+    quebrado.write_text('#!/bin/sh\nset -eu\nmkdir -p "$1/.venv/bin"\n'
+                        'printf "#!/bin/sh\\nexit 7\\n" > "$1/.venv/bin/dramamuse"\n'
+                        'chmod +x "$1/.venv/bin/dramamuse"\n')
+    quebrado.chmod(0o755)
+    result = run(dict(run_env, DRAMAMUSE_INSTALLER=str(quebrado)))
+    assert result.returncode != 0
+    assert not log.exists()
+    assert not prod.is_symlink()
+    assert git(prod, 'rev-parse', 'HEAD') != target
