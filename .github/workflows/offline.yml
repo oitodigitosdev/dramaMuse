@@ -35,8 +35,8 @@ jobs:
           import urllib.request
 
           # Capacidade: Instabox 1 vaga, PC 1 vaga. A fila vai para quem tem menos
-          # jobs ativos; empate fica no Instabox (mais rapido por job). O PC so
-          # entra quando esta ocioso (sinal na porta 8765).
+          # jobs ativos; empate fica no Instabox (mais rapido por job). O PC entra
+          # quando esta ligado (porta 8765 responde), mesmo em uso.
           MAX_VERIFICAR = 50
           TIMEOUT_S = 10
           PRAZO_TOTAL_S = 30
@@ -48,19 +48,19 @@ jobs:
           PC = '["pc"]'
 
 
-          def decidir(i, p, pc_livre):
+          def decidir(i, p, pc_ligado):
               """i/p = jobs ativos na fila de cada runner."""
               if i == 0:
                   return INSTABOX
-              if pc_livre and p < i:
+              if pc_ligado and p < i:
                   return PC
               return INSTABOX
 
 
-          def pc_esta_livre():
+          def pc_ligado():
               try:
-                  with socket.create_connection(PC_HOST, timeout=3) as conn:
-                      return conn.recv(16).strip() == b"livre"
+                  with socket.create_connection(PC_HOST, timeout=3):
+                      return True
               except OSError:
                   return False
 
@@ -121,7 +121,7 @@ jobs:
 
 
           i = p = 0
-          pc_livre = False
+          pc_on = False
           erro = None
           alvo = INSTABOX
 
@@ -137,8 +137,8 @@ jobs:
               }
               prazo = time.monotonic() + PRAZO_TOTAL_S
               i, p = contar_filas(api, repo, headers, atual, prazo)
-              pc_livre = pc_esta_livre()
-              alvo = decidir(i, p, pc_livre)
+              pc_on = pc_ligado()
+              alvo = decidir(i, p, pc_on)
           except urllib.error.HTTPError as exc:
               erro = f"HTTPError {exc.code}"
               alvo = INSTABOX
@@ -150,7 +150,7 @@ jobs:
               print(f"falha ao consultar filas ({erro}); fallback para {alvo}", file=sys.stderr)
           print(
               f"fila instabox (I)={i}; fila pc (P)={p}; "
-              f"pc livre={'sim' if pc_livre else 'nao'}; alvo={alvo}"
+              f"pc ligado={'sim' if pc_on else 'nao'}; alvo={alvo}"
           )
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"alvo={alvo}\n")

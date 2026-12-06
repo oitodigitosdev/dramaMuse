@@ -2,8 +2,8 @@
 
 Ordem, no mesmo espirito do seletor da CI (`.github/workflows/offline.yml`):
 
-1. PC `omarchy-marcos` quando ocioso (o mesmo sinal `livre` da porta 8765);
-2. Instabox efemera, quando o PC nao esta livre e o CLI existe;
+1. PC `omarchy-marcos` quando ligado (porta 8765 responde), mesmo em uso;
+2. Instabox efemera, quando o PC nao esta ligado e o CLI existe;
 3. a propria VPS, com `nice -n 15`.
 
 A chamada ao MiniMax-M4, o `tsc`, a preparacao de assets e o mix final ficam
@@ -79,13 +79,19 @@ AMBIENTE_RENDER = (
 
 # --- seletor ---------------------------------------------------------------
 
-def pc_esta_livre(
-    host: str = PC_HOST[0], porta: int = PC_HOST[1], timeout: float = 3.0,
+def pc_ligado(
+    host: str | None = None, porta: int | None = None, timeout: float = 3.0,
 ) -> bool:
-    """O sinal de ociosidade do PC, igual ao `pc_esta_livre` do seletor da CI."""
+    """O PC esta ligado se a porta responde, igual ao `pc_ligado` do seletor da CI.
+
+    Qualquer resposta serve (inclusive `ocupado` ou vazia); so recusa/timeout
+    contam como PC fora. `PC_HOST` e lido agora, entao os testes podem troca-lo.
+    """
+    host = PC_HOST[0] if host is None else host
+    porta = PC_HOST[1] if porta is None else porta
     try:
-        with socket.create_connection((host, porta), timeout=timeout) as conn:
-            return conn.recv(16).strip() == b"livre"
+        with socket.create_connection((host, porta), timeout=timeout):
+            return True
     except OSError:
         return False
 
@@ -95,7 +101,7 @@ def instabox_disponivel() -> bool:
 
 
 def escolher_executores(
-    pc_livre: bool,
+    pc_ligado: bool,
     instabox_disponivel: bool,
     env: Mapping[str, str] | None = None,
 ) -> list[str]:
@@ -109,7 +115,7 @@ def escolher_executores(
     if forcado in EXECUTORES:
         return [forcado]
     lista: list[str] = []
-    if pc_livre:
+    if pc_ligado:
         lista.append("pc")
     if instabox_disponivel and str(
         env.get("DRAMAMUSE_REMOTION_INSTABOX") or "1"
@@ -293,7 +299,7 @@ def _exigir_arquivo(caminho: Path) -> None:
         raise RuntimeError(f"render Remotion nao devolveu {caminho.name}")
 
 
-# --- PC ocioso -------------------------------------------------------------
+# --- PC ligado -------------------------------------------------------------
 
 def _ssh_pc() -> list[str]:
     return [
@@ -382,7 +388,7 @@ def _mp4_no_pc(ws_sh: str, nome: str, env: dict[str, str]) -> bool:
 
 
 def render_pc(work_dir: Path, saida: Path, timeout_s: int) -> int:
-    """Renderiza no PC ocioso e devolve o mp4; retorna a concorrencia usada."""
+    """Renderiza no PC ligado e devolve o mp4; retorna a concorrencia usada."""
     env = _ambiente_ssh()
     tentativa = uuid.uuid4().hex
     ws, ws_sh = f"{PC_WORKSPACE}/{tentativa}", f"{PC_WORKSPACE_SH}/{tentativa}"
@@ -623,7 +629,7 @@ def executar_render(
     *,
     timeout_s: int | None = None,
     env: Mapping[str, str] | None = None,
-    pc_livre_fn: Callable[[], bool] | None = None,
+    pc_ligado_fn: Callable[[], bool] | None = None,
     instabox_fn: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Tenta os executores em ordem; falha remota cai no proximo, local por ultimo.
@@ -632,9 +638,9 @@ def executar_render(
     """
     env = os.environ if env is None else env
     limite = timeout_s if timeout_s is not None else timeout_render_s(env)
-    livre = (pc_livre_fn or pc_esta_livre)()
+    ligado = (pc_ligado_fn or pc_ligado)()
     tem_instabox = (instabox_fn or instabox_disponivel)()
-    lista = escolher_executores(livre, tem_instabox, env)
+    lista = escolher_executores(ligado, tem_instabox, env)
 
     erros: list[str] = []
     for i, nome in enumerate(lista):
