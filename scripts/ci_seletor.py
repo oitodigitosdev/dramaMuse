@@ -66,22 +66,31 @@ def decidir(
 ) -> tuple[Runner, list[Runner]]:
     """(runs-on do rápido, runners de cada parte slow) segundo o pool livre.
 
-    O rápido ocupa uma vaga própria (Instabox, depois PC, depois hospedado) e as
-    partes slow usam as vagas restantes. Se não sobrar vaga, há 1 parte slow no
-    mesmo runner do rápido.
+    O rápido ocupa uma vaga própria na ordem Instabox, PC, hospedado. As partes
+    slow nunca usam o PC: usam o Instabox (se livre e fora do rápido) e os
+    runners hospedados restantes. Se não sobrar vaga para o slow, há 1 parte no
+    mesmo runner do rápido; quando esse runner é o PC, a parte vai para o
+    Instabox (o PC é alvo ruim para os renders lentos).
     """
     vagas: list[Runner] = []
     if instabox_livre:
         vagas.append(ROTULO_INSTABOX)
     if pc_livre:
         vagas.append([ROTULO_PC])
-    vagas.extend([ROTULO_HOSPEDADO] * max(0, int(hospedado_vagas)))
+    hospedado = max(0, int(hospedado_vagas))
+    vagas.extend([ROTULO_HOSPEDADO] * hospedado)
     if not vagas:
         return FALLBACK, [FALLBACK]
     rapido = vagas[0]
-    restantes = vagas[1:]
+    restantes: list[Runner] = []
+    if instabox_livre and rapido != ROTULO_INSTABOX:
+        restantes.append(ROTULO_INSTABOX)
+    restantes.extend(
+        [ROTULO_HOSPEDADO] * (hospedado - (1 if rapido == ROTULO_HOSPEDADO else 0))
+    )
     if not restantes:
-        return rapido, [rapido]
+        parte: Runner = FALLBACK if rapido == [ROTULO_PC] else rapido
+        return rapido, [parte]
     partes = min(len(restantes), max(1, int(max_partes)))
     return rapido, restantes[:partes]
 

@@ -19,13 +19,22 @@ SPEC.loader.exec_module(cs)
 def test_pc_e_instabox_livres_com_hospedado_abaixo_do_teto():
     rapido, runners = cs.decidir(True, True, 4, 4)
     assert rapido == "instabox-medium"
-    assert runners == [["pc"], "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]
+    # O PC fica fora do slow mesmo livre; sobram só as 4 vagas hospedadas.
+    assert runners == ["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]
 
 
-def test_hospedado_no_teto_separa_rapido_no_instabox_e_slow_no_pc():
+def test_pc_livre_nunca_recebe_parte_slow():
+    for hospedado in (0, 1, 4):
+        _rapido, runners = cs.decidir(True, True, hospedado, 4)
+        assert ["pc"] not in runners
+        assert "pc" not in runners
+
+
+def test_hospedado_no_teto_pc_nao_recebe_slow_fica_no_instabox():
     rapido, runners = cs.decidir(True, True, 0, 4)
     assert rapido == "instabox-medium"
-    assert runners == [["pc"]]
+    # Sem vaga hospedada e com o PC vetado, a única parte fica no mesmo runner do rápido.
+    assert runners == ["instabox-medium"]
 
 
 def test_pc_desligado_nao_entra_no_pool():
@@ -48,26 +57,34 @@ def test_so_hospedado_desconta_a_vaga_do_rapido():
 
 
 @pytest.mark.parametrize(
-    "instabox,pc,hospedado,esperado",
+    "instabox,pc,hospedado,rapido,parte",
     [
-        (True, False, 0, "instabox-medium"),
-        (False, True, 0, ["pc"]),
-        (False, False, 1, "ubuntu-24.04"),
-        (False, False, 0, "instabox-medium"),
+        (True, False, 0, "instabox-medium", "instabox-medium"),
+        (False, True, 0, ["pc"], "instabox-medium"),
+        (False, False, 1, "ubuntu-24.04", "ubuntu-24.04"),
+        (False, False, 0, "instabox-medium", "instabox-medium"),
     ],
 )
 def test_sem_vaga_restante_slow_usa_uma_parte_no_mesmo_runner_do_rapido(
-    instabox, pc, hospedado, esperado
+    instabox, pc, hospedado, rapido, parte
 ):
-    rapido, runners = cs.decidir(instabox, pc, hospedado, 4)
-    assert rapido == esperado
-    assert runners == [esperado]
+    rapido_escolhido, runners = cs.decidir(instabox, pc, hospedado, 4)
+    assert rapido_escolhido == rapido
+    assert runners == [parte]
+
+
+def test_sem_vaga_e_rapido_no_pc_manda_a_parte_slow_pro_instabox():
+    # Instabox ocupado (rápido vai pro PC), PC livre, nenhum runner hospedado:
+    # o PC não pode rodar o render lento, então a parte vai para o Instabox.
+    rapido, runners = cs.decidir(False, True, 0, 4)
+    assert rapido == ["pc"]
+    assert runners == ["instabox-medium"]
 
 
 def test_limite_de_partes_do_var():
     rapido, runners = cs.decidir(True, True, 4, 2)
     assert rapido == "instabox-medium"
-    assert runners == [["pc"], "ubuntu-24.04"]
+    assert runners == ["ubuntu-24.04", "ubuntu-24.04"]
 
 
 def test_matriz_serializa_parte_e_runner():

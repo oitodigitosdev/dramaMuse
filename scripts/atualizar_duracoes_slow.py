@@ -4,12 +4,16 @@
 Uso: `python3 scripts/atualizar_duracoes_slow.py junit-slow-1.xml [mais xml...]`
 ou `--destino tests/duracoes_slow.json` para escolher o arquivo. Cada testcase
 vira `{"tests/arquivo.py::teste": segundos}`; tempos repetidos (parametrização
-ou shards repetidos) são somados. Sem junit, o json existente é mantido.
+ou shards repetidos) são somados. Nodeid medido nos junit recebe o tempo medido;
+nodeid que já estava no json e não foi medido nesta execução recebe a mediana
+dos medidos, para não misturar a semente estimada com os tempos reais. Sem junit,
+o json existente é mantido.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -73,9 +77,17 @@ def atualizar(
                                  if isinstance(v, (int, float))})
         except (OSError, ValueError):
             pass
+    medidos: dict[str, float] = {}
     for junit in junits:
-        for nodeid, segundos in ler_junit(junit).items():
-            duracoes[nodeid] = segundos
+        medidos.update(ler_junit(junit))
+    if medidos:
+        # Medido nestes junit manda; quem está no json mas não foi medido agora
+        # recebe a mediana dos medidos (não mantém a semente estimada antiga).
+        mediana = statistics.median(medidos.values())
+        duracoes = {
+            nodeid: medidos.get(nodeid, mediana)
+            for nodeid in set(duracoes) | set(medidos)
+        }
     return dict(sorted(duracoes.items()))
 
 

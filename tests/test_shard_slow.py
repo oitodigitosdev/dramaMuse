@@ -165,3 +165,27 @@ def test_atualizar_duracoes_le_junit_e_soma_repetidos(tmp_path):
     assert dados["tests/test_verificar.py::test_a"] == pytest.approx(62.0)
     assert dados["tests/test_capa.py::test_b"] == pytest.approx(12.2)
     assert "tests/test_capa.py::test_sem_tempo" not in dados
+
+
+def test_atualizar_duracoes_medido_vence_e_nao_medido_recebe_a_mediana(tmp_path):
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        "<testsuites><testsuite>"
+        '<testcase file="tests/test_a.py" name="test_medido_lento" time="100"/>'
+        '<testcase file="tests/test_a.py" name="test_medido_rapido" time="40"/>'
+        '<testcase file="tests/test_a.py" name="test_novo" time="60"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    existentes = {
+        # Medidos: o json antigo é ignorado.
+        "tests/test_a.py::test_medido_lento": 20,
+        "tests/test_a.py::test_medido_rapido": 20,
+        # Não medido nesta execução: recebe a mediana dos medidos (60).
+        "tests/test_verificar.py::test_nao_medido": 25,
+    }
+    resultado = ad.atualizar([junit], tmp_path / "nao-escreve.json", existentes=existentes)
+    assert resultado["tests/test_a.py::test_medido_lento"] == pytest.approx(100.0)
+    assert resultado["tests/test_a.py::test_medido_rapido"] == pytest.approx(40.0)
+    assert resultado["tests/test_a.py::test_novo"] == pytest.approx(60.0)
+    assert resultado["tests/test_verificar.py::test_nao_medido"] == pytest.approx(60.0)

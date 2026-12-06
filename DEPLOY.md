@@ -25,7 +25,12 @@ fila dele está vazia, e até `vars.CI_HOSPEDADO_MAX_PARALELO` (padrão 4) runne
 `vars.CI_HOSPEDADO_MINUTOS_MES` (padrão 1500; a cota grátis de conta privada é 2000).
 Os minutos vêm de um cache incremental em `~/.cache/dramamuse-ci/hospedado-AAAA-MM.json`.
 O número de partes é limitado por `vars.CI_SLOW_PARTES` (padrão 4).
-O job `rapido` roda estática e regressões; o `slow` roda em paralelo com
+O job `rapido` roda estática e regressões e escolhe a vaga na ordem Instabox, PC,
+hospedado. As partes do `slow` nunca usam o PC (ele roda num slice de 4 CPUs e
+prioridade baixa, e o ffmpeg lá fica sem CPU): vão para o Instabox, se livre e
+não estiver com o rápido, e para os runners hospedados restantes. Quando não
+sobra vaga, há 1 parte no mesmo runner do rápido; se esse runner for o PC, a
+parte vai para o `instabox-medium`. O `slow` roda em paralelo com o rápido via
 `pytest -m slow --shard=I/N` (divisão LPT por `tests/duracoes_slow.json`) e pula
 sozinho quando os renders não são necessários. O check run final se chama `offline`
 e só passa com o rápido verde e o slow verde ou pulado. Os steps preservam o
