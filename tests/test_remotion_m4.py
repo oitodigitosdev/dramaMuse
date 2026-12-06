@@ -90,7 +90,7 @@ def _plano_valido(total_frames: int = 360) -> dict:
             "inicio_frame": inicio,
             "fim_frame": fim,
             "paleta": paletas[i],
-            "fundo_id": "rua" if i % 2 == 0 else None,
+            "fundo_id": ("rua", None, "quarto", None)[i],
             "titulo": f"TITULO {i + 1}",
             "batidas": [simulado, apoio],
         })
@@ -507,6 +507,76 @@ def test_fundo_barrado_duas_vezes_some_do_manifest_e_zera_fundo_id(tmp_path, mon
     assert n_imagens == 8  # 5 recortes + 2 chamadas do fundo barrado + 1 do fundo bom
     salvo = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
     remotion_m4._validar_plano(salvo, 360, minimo=4)
+
+
+def test_retomada_depois_de_fundo_barrado_nao_chama_api_e_mantem_manifest(tmp_path, monkeypatch):
+    plano = _plano_valido()
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "fundo-rua.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    remotion_m4.preparar_assets_plano_visual(pasta, plano, tmp_path / "public1", capa=None)
+
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("plano ja persistido: nao podia chamar M4"),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: pytest.fail("fundo barrado nao e usado: nao podia chamar MiniMax"),
+    )
+    carregado, uso = remotion_m4._carregar_ou_gerar_plano(
+        pasta, {"titulo": "x", "cenas": []}, [], 360, "chave",
+    )
+    assert uso is None
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, carregado, tmp_path / "public2", capa=None,
+    )
+    ids = {item["id"] for item in manifest}
+    assert n_imagens == 0
+    assert "rua" not in ids
+    assert "quarto" in ids
+
+
+def test_recorte_borda_escura_e_filtro_na_segunda_respeita_teto_de_tres_chamadas(
+    tmp_path, monkeypatch,
+):
+    plano = _plano_valido()
+    alvo = plano["recortes"][0]["id"]
+    prompts_alvo: list[str] = []
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == f"recorte-{alvo}.png":
+            prompts_alvo.append(prompt)
+            if len(prompts_alvo) == 1:
+                Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+            elif len(prompts_alvo) == 2:
+                raise RuntimeError("filtro do image-01")
+            else:
+                Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+            return
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+    assert len(prompts_alvo) == 3
+    assert "gentle subject 0" in prompts_alvo[2]
+    assert alvo not in {item["id"] for item in manifest}
+    assert n_imagens == 9  # 4 recortes bons + 3 tentativas do alvo + 2 fundos
+    assert not (pasta / f"recorte-{alvo}.png").exists()
 
 
 def test_prompt_do_diretor_tem_direcao_por_ato_e_largura_legivel():

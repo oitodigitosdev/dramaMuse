@@ -448,9 +448,16 @@ def preparar_assets_plano_visual(
             if not batida["apoio"]:
                 batida.pop("apoio", None)
 
+    fundos_usados = {
+        ato["fundo_id"]
+        for ato in plano["atos"]
+        if ato.get("fundo_id")
+    }
     sem_fundo: set[str] = set()
     for item in plano["fundos"]:
         aid = item["id"]
+        if aid not in fundos_usados:
+            continue
         prompt = f"{item['prompt_ambiente']}, {FUNDO_SUFIXO}"
         raw = pasta / f"fundo-{aid}.png"
         if not raw.is_file():
