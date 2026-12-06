@@ -394,7 +394,7 @@ def test_remotion_m4_gera_so_imagem01_e_completa_no_fallback_ffmpeg(
         audio.write_bytes(b"voz de teste")
         durs = [9.0] * len(falas)
         marcas, sentencas, inicio = [], [], 0.0
-        for fala, dur in zip(falas, durs):
+        for fala, dur in zip(falas, durs, strict=True):
             palavras = tts.distribuir_palavras(
                 fala, round(inicio * 1000), round((inicio + dur) * 1000))
             marcas.extend(palavras)

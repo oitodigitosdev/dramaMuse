@@ -1347,8 +1347,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 rec.salvar(pasta, estado)
 
     def _gerar_lote_imagens(limite: int | None = None):
-        feitos, orig = [], []
-        pedidos = []
+        feitos: list[str] = []
+        orig: list[str | None] = []
+        pedidos: list[tuple[int, str, str, dict[str, object]]] = []
         if ct.tomadas:
             from . import capa as capa_mod
             from . import modelado as modelado_mod
@@ -1380,8 +1381,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     prompt = _prompt_da_imagem(
                         str(img["descricao"]), str(personagens), ct.nome,
                         avulso=avulso)
-                    kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
-                              if avulso else {})
+                    kwargs: dict[str, object] = (
+                        _opcoes_imagem_avulsa(img, len(feitos) + 1)
+                        if avulso else {})
                     negativo = img.get("negativo")
                     if negativo:
                         # Roteiro sem o campo mantem o payload identico (retomada
@@ -1418,27 +1420,35 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             # A inferencia Runware ja usa um slot; nao enfileire outras imagens
             # depois de esgotar a espera ou o orcamento da primeira falha.
             for i, prompt, dest, kwargs in pendentes:
-                orig[i] = minimax.gerar_imagem(
-                    prompt, dest, dry_run=dry_run,
-                    **({"custo": custo_runware} if custo_runware is not None else {}),
-                    **kwargs)
-                rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=custo_runware)
+                chamada: dict = dict(kwargs)
+                if custo_runware is not None:
+                    chamada["custo"] = custo_runware
+                origem_gerada = minimax.gerar_imagem(
+                    prompt, dest, dry_run=dry_run, **chamada)
+                orig[i] = origem_gerada
+                rec.registrar_imagem(pasta, os.path.basename(dest), origem_gerada, custo=custo_runware)
                 imagens_desta_execucao.add(os.path.basename(dest))
         else:
             erro = None
+            def _rodar_img(p: str, d: str, ch: dict) -> str:
+                return minimax.gerar_imagem(p, d, dry_run=dry_run, **ch)
             with ThreadPoolExecutor(max_workers=4) as executor:
-                futuros = {executor.submit(copy_context().run, minimax.gerar_imagem,
-                                              prompt, dest, dry_run=dry_run,
-                                              **({"custo": custo_runware} if custo_runware is not None else {}),
-                                              **kwargs): (i, dest)
-                           for i, prompt, dest, kwargs in pendentes}
+                futuros = {}
+                for i, prompt, dest, kwargs in pendentes:
+                    chamada = dict(kwargs)
+                    if custo_runware is not None:
+                        chamada["custo"] = custo_runware
+                    futuros[executor.submit(
+                        copy_context().run, _rodar_img,
+                        prompt, dest, chamada)] = (i, dest)
                 for futuro in as_completed(futuros):
                     i, dest = futuros[futuro]
                     try:
-                        orig[i] = futuro.result()
+                        origem_gerada = futuro.result()
+                        orig[i] = origem_gerada
                         # Ramo sem Runware (dry_run ou sem RUNWARE_API_KEY): não há cobrança
                         # nem leitura concorrente de `custo_runware` com workers em andamento.
-                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=None)
+                        rec.registrar_imagem(pasta, os.path.basename(dest), origem_gerada, custo=None)
                         imagens_desta_execucao.add(os.path.basename(dest))
                     except Exception as falha:
                         if erro is None:
