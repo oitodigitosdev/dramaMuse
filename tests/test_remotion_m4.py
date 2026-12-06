@@ -205,13 +205,17 @@ def test_comando_remoto_filtra_ambiente_do_host():
     proc = subprocess.run(
         ["/bin/sh", "-c", rex._script_isolado(comando)],
         env={"PATH": "/usr/bin", "HOME": "/home/executor", "LC_ALL": "C",
+             "XDG_RUNTIME_DIR": "/run/user/1000",
+             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
              "NODE_OPTIONS": "--max-old-space-size=4096", "npm_config_cache": "/tmp/cache npm",
              "DRAMAMUSE_REMOTION_CONCURRENCY": "2", "INSTABOX_API_KEY": "fixture",
              "INSTABOX_API_URL": "https://instabox.invalid", "BUFFER_ACCESS_TOKEN": "fixture",
              "npm_config_token": "fixture"},
         capture_output=True, text=True, check=True,
     )
-    for permitido in ("PATH", "HOME", "LC_ALL", "NODE_OPTIONS", "npm_config_cache",
+    for permitido in ("PATH", "HOME", "LC_ALL", "XDG_RUNTIME_DIR", "/run/user/1000",
+                      "DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus",
+                      "NODE_OPTIONS", "npm_config_cache",
                       "DRAMAMUSE_REMOTION_CONCURRENCY", "/tmp/cache npm"):
         assert permitido in proc.stdout
     for bloqueado in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "BUFFER_ACCESS_TOKEN",
@@ -788,8 +792,11 @@ def test_render_pc_roda_o_render_na_slice_dos_agentes(tmp_path, monkeypatch):
     assert rex.render_pc(work, saida, 60) == 4
     render = next(c[-1] for c in chamadas if c[0] == "ssh" and "remotion render" in c[-1])
     assert "systemd-run --user --scope" in render
+    assert "--no-ask-password" in render
     assert "--slice=agentes-render.slice" in render
     assert "nice -n 15" in render
+    assert "timeout -k 10s 60s" in render
+    assert "--no-ask-password" in rex.PROBE_SLICE_PC
     # o teste de `systemd-run --user` roda antes de qualquer trabalho pesado
     indices = {i for i, c in enumerate(chamadas) if c[-1] == rex.PROBE_SLICE_PC}
     assert indices
@@ -869,6 +876,32 @@ def test_render_pc_sem_systemd_run_cai_para_o_proximo_executor(tmp_path, monkeyp
     assert meta["render_executor"] == "instabox"
     assert meta["render_concurrency"] == 2
     assert "systemd-run --user nao funciona no PC" in capsys.readouterr().out
+
+
+def test_comando_em_slice_preserva_bus_e_timeout_encerra_filho(tmp_path):
+    bp = tmp_path / "bin"
+    bp.mkdir()
+    for nome in ("nice", "timeout", "sleep", "mkdir"):
+        (bp / nome).symlink_to(shutil.which(nome))
+    sr = bp / "systemd-run"
+    sr.write_text(
+        '#!/bin/sh\n'
+        '[ -n "$XDG_RUNTIME_DIR" ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || exit 91\n'
+        'while [ "$#" -gt 0 ]; do [ "$1" = nice ] && exec "$@"; shift; done; exit 92\n',
+        encoding="utf-8",
+    )
+    sr.chmod(0o755)
+    home = tmp_path / "home com espaco"
+    (home / "ws").mkdir(parents=True)
+    dentro = 'cd "$HOME/ws" && mkdir -p out && timeout -k 1s 1s sleep 10'
+    proc = subprocess.run(
+        ["/bin/sh", "-c", rex._script_isolado(rex.comando_em_slice(dentro))],
+        env={"PATH": str(bp), "HOME": str(home), "XDG_RUNTIME_DIR": "/run/user/1000",
+             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert proc.returncode == 124, proc.stderr
+    assert (home / "ws" / "out").is_dir()
 
 
 # --- script do navegador no PC (roda o shell de verdade, sem rede) ----------

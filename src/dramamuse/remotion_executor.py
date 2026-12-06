@@ -67,7 +67,7 @@ PC_BROWSER_ENSURE = "npx --no-install remotion browser ensure"
 # falha e o executor segue para o instabox/local.
 SLICE_RENDER = "agentes-render.slice"
 SYSTEMD_RUN_PC = (
-    f"systemd-run --user --scope --quiet --collect --slice={SLICE_RENDER}"
+    f"systemd-run --user --scope --quiet --collect --no-ask-password --slice={SLICE_RENDER}"
 )
 PROBE_SLICE_PC = f"{SYSTEMD_RUN_PC} true"
 NICE_PC = "nice -n 15"
@@ -85,6 +85,7 @@ LINHAS_DE_ERRO = 40
 WORKSPACE_RENDER = ("package.json", "package-lock.json", "tsconfig.json", "src", "public")
 AMBIENTE_RENDER = (
     "PATH", "HOME", "LANG", "LC_*", "TMPDIR",
+    "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
     "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS",
     "npm_config_cache", "npm_config_offline", "npm_config_prefer_offline",
     "npm_config_prefer_online",
@@ -436,7 +437,7 @@ def render_pc(work_dir: Path, saida: Path, timeout_s: int) -> int:
 def _exigir_slice_pc(env: dict[str, str]) -> None:
     """Testa `systemd-run --user` no PC; sem isso o render poderia travar o desktop."""
     proc = _pc(
-        PROBE_SLICE_PC, env, timeout=TIMEOUT_SSH_S,
+        PROBE_SLICE_PC, env, timeout=30,
         o_que="testar systemd-run --user no PC", check=False,
     )
     if proc.returncode == 0:
