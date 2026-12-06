@@ -953,7 +953,7 @@ def cultura_e_trocas(texto: str, dry_run: bool = False,
         "role": "user",
         "content": PROMPT_TROCAS.format(culturas=culturas, texto=texto,
                                         evidencia=evidencia or "(none)"),
-    }])
+    }], effort="low", max_tokens=8192)
     try:
         dados = _json_da_resposta(resposta)
         cultura = str(dados.get("cultura") or "").strip().casefold()
@@ -2719,7 +2719,8 @@ def reescrever_imagens(roteiro: dict, dry_run: bool = False,
         _atualizar_frame0(novo)
         return novo
     prompt = _formatar_prompt_imagens(novo, alvos)
-    resposta = llm.completar([{"role": "user", "content": prompt}])
+    resposta = llm.completar([{"role": "user", "content": prompt}],
+                             effort="low", max_tokens=8192)
     por_n: dict[int, str] = {}
     aviso_emitido = False
     try:

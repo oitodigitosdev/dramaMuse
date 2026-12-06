@@ -398,6 +398,29 @@ def test_storyboard_da_resposta_ignora_partes_thought():
     assert referencias._storyboard_da_resposta(corpo) == esperado
 
 
+def test_pedir_storyboard_registra_gasto_gemini(monkeypatch, tmp_path, capsys):
+    from dramamuse import gasto_gemini
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
+    monkeypatch.setenv("DRAMAMUSE_STORYBOARD_MODEL", "modelo-storyboard-teste")
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"mp4-fixture")
+    esperado = {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 3)],
+                "estilo": "xilogravura", "narrador_em_camera": False}
+    postar = lambda *a, **k: _RespostaGemini({
+        "candidates": [{"content": {"parts": [{"text": json.dumps(esperado)}]}}],
+        "usageMetadata": {"promptTokenCount": 4200, "candidatesTokenCount": 310, "totalTokenCount": 4510},
+    })
+    frases = [{"inicio_s": 0.0, "fim_s": 1.0, "texto": "hello"}]
+    assert referencias.pedir_storyboard(str(video), 12.5, frases, postar=postar) == esperado
+    reg = json.loads(gasto_gemini.caminho().read_text(encoding="utf-8").strip())
+    assert (reg["modelo"], reg["effort"], reg["totalTokenCount"]) == ("modelo-storyboard-teste", "storyboard", 4510)
+    monkeypatch.setattr(gasto_gemini, "registrar", lambda *a, **k: (_ for _ in ()).throw(OSError("disco cheio")))
+    assert referencias.pedir_storyboard(str(video), 12.5, frases, postar=postar) == esperado
+    assert "gasto-gemini: aviso" in capsys.readouterr().err
+
+
 # --- coleta ponta a ponta -----------------------------------------------------
 
 def test_coleta_cria_referencia_completa_e_e_idempotente(tmp_path, monkeypatch):

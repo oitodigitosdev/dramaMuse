@@ -598,10 +598,9 @@ def test_julgar_roteiro_dry_run_nao_chama_rede(monkeypatch):
 
 
 def test_perguntas_qualidade_sao_batch_em_ingles():
-    from dramamuse import temas
     from dramamuse.temas import _perguntas_qualidade_roteiro, CRITERIOS_QUALIDADE_ROTEIRO
     qs = _perguntas_qualidade_roteiro()
-    assert set(qs) == {"qualidade", "gancho", *temas.BEATS_ROTEIRO}
+    assert set(qs) == {"qualidade", "gancho"}
     assert qs["qualidade"]["criteria"] == CRITERIOS_QUALIDADE_ROTEIRO
     assert "Rate this ready horror" in qs["qualidade"]["instructions"]
     # criteria stay concrete English (no Portuguese markers from the old list)

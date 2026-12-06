@@ -134,7 +134,7 @@ BEATS_ROTEIRO = {
 }
 
 def _perguntas_qualidade_roteiro() -> dict:
-    """Score e o unico corte. Os nouls entram no mesmo pedido e so sao logados."""
+    """Perguntas efetivamente lidas e usadas no julgamento: qualidade e gancho."""
     return {
         "qualidade": {
             "type": "score",
@@ -158,16 +158,6 @@ def _perguntas_qualidade_roteiro() -> dict:
                 "images or a threat that is only implied score low."
             ),
             "criteria": ["no hook", "confusing and inert", "generic with no tension", "weak, no compelling question", "mild intrigue", "some intrigue but weak stakes", "engaging with unclear stakes", "compelling but imperfect", "compelling with clear stakes", "exceptional hook"],
-        },
-        **{
-            nome: {
-                "type": "score",
-                "instructions": f"Assess whether {descricao}. Judge story quality, never word count or duration.",
-                "criteria": [f"absent or fails: {descricao}",
-                             f"partly succeeds: {descricao}",
-                             f"succeeds: {descricao}"],
-            }
-            for nome, descricao in BEATS_ROTEIRO.items()
         },
     }
 
@@ -228,11 +218,13 @@ def _hook_pieces(roteiro: dict) -> dict:
 
 def montar_estado_roteiro(roteiro, *, regras=None, design=None,
                           continuidade: str = "") -> dict:
-    """Estado que o Jev ve: roteiro cru, regras, design e continuidade.
+    """Estado enxuto que o Jev ve: historia falada, hook_pieces, metadados e regras.
 
-    O resumo (hook, hook_pieces, scenes) continua no estado para a leitura. O
-    hash usa o roteiro inteiro, sem reconstruir cena. `jev` fica de fora.
+    Nao duplica o roteiro inteiro nem `design.prompts` no payload de rede; o
+    roteiro completo segue vinculado em `roteiro_sha256` e o `design` em
+    `regras_sha256`.
     """
+    del design  # mantido na assinatura por compatibilidade; vinculado em regras_sha256
     if isinstance(roteiro, str):
         texto = roteiro.strip()
         return {
@@ -262,14 +254,21 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
         return estado
     cenas = roteiro.get("cenas") or []
     falas = []
+    scenes = []
     for cena in cenas:
         if isinstance(cena, dict):
             fala = str(cena.get("fala") or "").strip()
             if fala:
                 falas.append(fala)
+                item = {"index": len(falas), "speech": fala}
+                estilo_voz = str(cena.get("estilo_voz") or "").strip()
+                if estilo_voz:
+                    item["estilo_voz"] = estilo_voz
+                scenes.append(item)
     narracao = str(roteiro.get("narracao") or "").strip()
     if not falas and narracao:
         falas = [narracao]
+        scenes = [{"index": 1, "speech": narracao}]
     n = len(falas)
     meio = falas[n // 2] if n else ""
     meta = roteiro.get("metadados") if isinstance(roteiro.get("metadados"), dict) else {}
@@ -291,11 +290,9 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
         "structure": str(roteiro.get("estrutura") or ""),
         "creature": str(roteiro.get("criatura") or ""),
         "word_count": len((narracao or " ".join(falas)).split()),
-        "scenes": [{"index": i + 1, "speech": f} for i, f in enumerate(falas)],
+        "scenes": scenes,
         "channel": "dark horror short",
-        "roteiro": {k: v for k, v in roteiro.items() if k != "jev"} if isinstance(roteiro, dict) else None,
         "regras": dataclasses.asdict(regras) if regras is not None else None,
-        "design": design,
         "continuidade_contexto": continuidade or "",
     }
 

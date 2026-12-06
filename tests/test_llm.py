@@ -748,3 +748,23 @@ def test_completar_deixa_stdout_limpo_para_o_seletor(monkeypatch, capsys):
     capturado = capsys.readouterr()
     assert capturado.out == ""
     assert "LLM provider openai-codex" in capturado.err
+
+
+def test_completar_aceita_effort_e_max_tokens_opcionais(monkeypatch):
+    cfg = llm.ConfigLLM(
+        llm.GEMINI_BASE, llm.GEMINI_MODEL, "fake",
+        llm.PADRAO_EFFORT, llm.MAX_TOKENS_LLM_PADRAO, llm.PROVEDOR_GEMINI,
+    )
+    recebidos: list[tuple[str, int]] = []
+    monkeypatch.setattr(llm, "_cadeia_llm", lambda: [cfg])
+    monkeypatch.setattr(llm, "_chamar_com_retry",
+                        lambda c, m: recebidos.append((c.effort, c.max_tokens)) or "ok")
+
+    assert llm.completar([{"role": "user", "content": "oi"}]) == "ok"
+    assert llm.completar([{"role": "user", "content": "oi"}],
+                         effort="low", max_tokens=8192) == "ok"
+    assert recebidos == [(llm.PADRAO_EFFORT, llm.MAX_TOKENS_LLM_PADRAO), ("low", 8192)]
+    with pytest.raises(ValueError, match="effort invalido"):
+        llm.completar([{"role": "user", "content": "oi"}], effort="ultra")
+    with pytest.raises(ValueError, match="max_tokens exige inteiro positivo"):
+        llm.completar([{"role": "user", "content": "oi"}], max_tokens=0)

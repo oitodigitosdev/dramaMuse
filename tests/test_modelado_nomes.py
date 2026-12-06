@@ -140,7 +140,7 @@ def test_pessoa_plausivel_recusa_entidades_e_tratamentos(nome):
 # 6a. cultura_e_trocas: grafia com caixa diferente (Lallo->LALO + nomes [Lalo])
 def test_cultura_e_trocas_unifica_grafia_em_caixa_alta_com_nome_inventado(monkeypatch):
     texto = "Lallo walked down the road. Lalo never returned."
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "mexicana",
         "nomes_inventados": ["Lalo"],
         "grafias": [{"errado": "Lallo", "certo": "LALO"}],
@@ -159,7 +159,7 @@ def test_cultura_e_trocas_unifica_grafia_em_caixa_alta_com_nome_inventado(monkey
 # 6b. cultura_e_trocas: grafia Lallo->Lalo + nomes [Lallo]
 def test_cultura_e_trocas_unifica_quando_errado_esta_em_nomes_inventados(monkeypatch):
     texto = "Lallo walked down the road. Lalo never returned."
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "mexicana",
         "nomes_inventados": ["Lallo"],
         "grafias": [{"errado": "Lallo", "certo": "Lalo"}],
@@ -361,7 +361,7 @@ def test_cultura_montar_conferir_aceita_grafias_plausiveis(
     ref = _criar_ref(tmp_path, caso, [
         {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
     ], descricao=evidencia)
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps(resposta_llm))
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps(resposta_llm))
     resultado = modelado.cultura_e_trocas(
         texto, False, referencia_id=caso, evidencia=evidencia)
     roteiro = modelado.montar_roteiro(
@@ -378,7 +378,7 @@ def test_cultura_montar_conferir_aceita_grafia_minuscula_de_nome_inventado(
     ref = _criar_ref(tmp_path, "lalo-minusculo", [
         {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
     ], descricao=evidencia)
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "mexicana",
         "nomes_inventados": ["Lalo"],
         "grafias": [{"errado": "lallo", "certo": "Lalo"}],
@@ -401,7 +401,7 @@ def test_grafias_recusa_troca_inplausivel_antes_de_chegar_ao_roteiro(
     ref = _criar_ref(tmp_path, "grafias-ruins", [
         {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
     ], descricao=evidencia)
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "americana",
         "nomes_inventados": [],
         "grafias": [
@@ -516,7 +516,7 @@ def test_pessoa_plausivel_aceita_ocorrencia_capitalizada_sem_acento(nome, texto)
 def test_cultura_e_trocas_recusa_titulo_e_capa_com_grafia_errada_de_nome_trocado(
         monkeypatch):
     texto = "Lallo walked down the road. Lalo never returned."
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "mexicana",
         "nomes_inventados": ["Lalo"],
         "grafias": [{"errado": "Lallo", "certo": "Lalo"}],
@@ -540,7 +540,7 @@ def test_nome_real_em_palavras_de_poda_e_trocado_e_aceito_na_retomada(
     ref = _criar_ref(tmp_path, f"nome-poda-{nome.lower()}", [
         {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
     ])
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "americana",
         "nomes_inventados": [nome],
         "grafias": [],
@@ -652,7 +652,7 @@ def test_grafias_respaldadas_por_evidencia_aceitam_palavras_comuns_e_tratamento(
     ref = _criar_ref(tmp_path, f"evid-{caso}", [
         {"inicio_s": 0.0, "fim_s": 8.0, "texto": texto},
     ], descricao=evidencia)
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "filipina",
         "nomes_inventados": [],
         "grafias": [{"errado": de, "certo": para}],
@@ -681,7 +681,7 @@ def test_palavras_e_frases_comuns_capitalizadas_sao_recusadas_sem_evidencia(
     assert not modelado._pessoa_plausivel(de, texto)
     assert not modelado._troca_plausivel_direta(de, "Daniel", texto, "")
 
-    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: json.dumps({
         "cultura": "americana",
         "nomes_inventados": [de],
         "grafias": [],
