@@ -33,6 +33,7 @@ A implantação vigente não é inferida do estado deste checkout.
 | `scripts/dramamuse-job-en.sh <turno>` | o job vivo: gera, verifica e agenda o avulso do turno e até 1 aprovado pendente (`manha`/`noite`); `dramamuse-job-2030-en.sh` é o alias do turno `noite` |
 | `scripts/dramamuse-coleta.sh` | coleta diária dos virais (`--coletar-virais`), lock próprio; ocupado sai 0 |
 | `scripts/cron-dramamuse.txt` | documentação versionada do cron de produção (coleta + dois turnos); não instala nada |
+| `scripts/conferir_promocao.py` | prova que cada commit do PR de promoção vem de um PR mergeado em `staging` com `veredito=ok` no head final; sai 0 só se tudo ok |
 | `scripts/deploy.sh` | prepara release e venv isoladas, recusa checkout sujo, mantém versão anterior em falhas |
 | `DEPLOY.md` | checkout de produção, pasta de dados, migração e rollback |
 | `docs/HANDOFF.md` | como retomar e o que é estável; o estado vigente mora no segundo-cérebro (não duplicar aqui) |
@@ -73,12 +74,15 @@ só `--dry-run` e `--verificar` funcionam (os outros abortam sem chave, de prop�
 ## Branches permanentes
 
 Só existem duas branches remotas longas: **`staging`** (pré-produção) e **`main`** (produção).
-Desenvolvimento e PRs entram em `staging`. Merge em `staging`, promoção `staging` → `main` e
-deploy seguem sem ok novo quando o PR tem revisão do Neon com `veredito=ok` para o head,
-nenhum achado aberto e a CI verde (ok durável do Marcos, 23/11 e 29/11/2026); o deploy
-roda com o job parado (`scripts/deploy.sh` recusa se o lock do job estiver preso). O trabalho de código vai pelo T3 Code (em clone próprio fora de
-`/projetos/*`); não criar branches remotas permanentes (`feat/...`, `fix/...`, `arquivo-vps/...`). Pin da lane
-E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
+Desenvolvimento e PRs entram em `staging`. Merge em `staging` segue sem ok novo quando o PR tem
+revisão do Neon com `veredito=ok` para o head, nenhum achado aberto e a CI verde (ok durável do
+Marcos, 23/11 e 29/11/2026). A promoção `staging` → `main` não pede nova revisão do Neon quando
+`scripts/conferir_promocao.py <PR>` sai 0 e a CI está verde: o script exige, para cada commit do
+PR, o PR mergeado em `staging` que o trouxe com `veredito=ok` no head final (decisão do Marcos em
+06/12/2026); commit sem PR de origem reprova. O deploy roda com o job parado (`scripts/deploy.sh`
+recusa se o lock do job estiver preso). O trabalho de código vai pelo T3 Code (em clone próprio
+fora de `/projetos/*`); não criar branches remotas permanentes (`feat/...`, `fix/...`,
+`arquivo-vps/...`). Pin da lane E21 fica na tag `lane-e21-candidate` (= `30fe251`), não em branch.
 
 ## Regras de trabalho (o nível de qualidade)
 
@@ -124,7 +128,7 @@ O que ainda depende de julgamento fica com a revisão do PR:
 
 ## Proibido sem ok explícito do Marcos
 
-- merge de PR sem revisão do Neon `veredito=ok` no head, nenhum achado aberto e CI verde (com isso, `staging` e a promoção para `main` dispensam ok);
+- merge de PR sem revisão do Neon `veredito=ok` no head, nenhum achado aberto e CI verde (merge em `staging` dispensa ok novo; a promoção `staging` → `main` dispensa ok novo quando `scripts/conferir_promocao.py <PR>` sai 0 e a CI está verde);
 - deploy (`scripts/deploy.sh`) fora do caminho acima, rollback, troca do link do wrapper vivo, migração para `/projetos/dramaMuse-prod` e qualquer outra mudança na VPS de produção;
 - mudança de cron (`crontab`), ligar/desligar serviços (shortsflow incluído);
 - publicação (Buffer, `--publicar`, rascunho incluso) e upload ao Cloudinary;

@@ -91,6 +91,42 @@ else
     (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
      cd "$CANDIDATE" && "$UV" lock --check && "$UV" sync --frozen --extra test)
 fi
+# A CI do GitHub (check run 'offline') ja validou o mesmo conteudo: um ancestral
+# com a mesma arvore tambem vale (incluindo o segundo pai de um merge de promocao,
+# enquanto a CI do push na main pode ainda estar rodando). Qualquer duvida (sem gh,
+# sem auth, erro de rede, JSON inesperado) mantem a suite local, e
+# DRAMAMUSE_DEPLOY_SUITE=1 a forca sempre.
+CI_VERDE=
+ci_verde() {
+    [ "${DRAMAMUSE_DEPLOY_SUITE:-0}" = 0 ] || return 1
+    GH=${DRAMAMUSE_DEPLOY_GH-gh}
+    [ -n "$GH" ] || return 1
+    command -v "$GH" >/dev/null 2>&1 || return 1
+    ARVORE=$(git -C "$CANDIDATE" rev-parse "$TARGET^{tree}") || return 1
+    for commit in $(git -C "$CANDIDATE" rev-list --max-count=50 "$TARGET"); do
+        [ "$(git -C "$CANDIDATE" rev-parse "$commit^{tree}" 2>/dev/null)" = "$ARVORE" ] || continue
+        saida=$(timeout 30 "$GH" api "repos/marcoscoelhov/dramaMuse/commits/$commit/check-runs" 2>/dev/null) || continue
+        printf '%s\n' "$saida" | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    runs = data["check_runs"] if isinstance(data, dict) else None
+    ok = isinstance(runs, list) and any(
+        isinstance(r, dict)
+        and r.get("name") == "offline"
+        and r.get("status") == "completed"
+        and r.get("conclusion") == "success"
+        for r in runs
+    )
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+' 2>/dev/null || continue
+        CI_VERDE=$commit
+        return 0
+    done
+    return 1
+}
 if [ -n "${DRAMAMUSE_HEALTHCHECK:-}" ]; then
     "$DRAMAMUSE_HEALTHCHECK" "$CANDIDATE"
 else
@@ -102,7 +138,13 @@ else
     UV=${DRAMAMUSE_UV:-$(command -v uv || echo "${HOME:-/root}/.local/bin/uv")}
     [ -x "$UV" ] || fail "uv not found at $UV; set DRAMAMUSE_UV=/path/to/uv"
     (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
-     cd "$VALIDATION" && "$UV" lock --check && "$UV" sync --frozen --extra test && unshare --net .venv/bin/python -m pytest -q)
+     cd "$VALIDATION" && "$UV" lock --check && "$UV" sync --frozen --extra test)
+    if ci_verde; then
+        printf 'CI verde em %s (mesma arvore); suite pulada\n' "$(printf '%s' "$CI_VERDE" | cut -c1-7)"
+    else
+        (unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
+         cd "$VALIDATION" && unshare --net .venv/bin/python -m pytest -q)
+    fi
     [ -z "$(git -C "$VALIDATION" status --porcelain)" ] || fail 'validation modified tracked files or added untracked files'
     (unset PYTHONPATH VIRTUAL_ENV
      cd "$CANDIDATE" && .venv/bin/dramamuse --help >/dev/null)
