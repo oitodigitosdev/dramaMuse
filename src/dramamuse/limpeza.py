@@ -155,30 +155,48 @@ def _arquivos_removiveis(pasta: Path) -> list[tuple[Path, int]]:
     return removiveis
 
 
-def _bundles_referenciados(raiz: Path) -> set[str]:
-    """Nomes de bundle citados por verificacao.json de episodios visiveis."""
-    referenciados: set[str] = set()
+def _bundles_referenciados(raiz: Path) -> tuple[set[str], set[str]] | None:
+    """Nomes e prefixos `bundle_id` citados por verificacao/publicacao visiveis.
+
+    Falha fechado (`None`) se nao for possivel ler a raiz ou qualquer
+    `verificacao.json` / `publicacao.json` de episodio visivel.
+    """
+    nomes: set[str] = set()
+    prefixos: set[str] = set()
     try:
         entradas = list(raiz.iterdir())
     except OSError:
-        return referenciados
+        return None
     for entrada in entradas:
         if (entrada.name.startswith(".") or entrada.is_symlink()
                 or not entrada.is_dir()):
             continue
-        caminho = entrada / "verificacao.json"
-        if caminho.is_symlink() or not caminho.is_file():
-            continue
-        try:
-            dado = json.loads(caminho.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            continue
-        if not isinstance(dado, dict):
-            continue
-        nome = dado.get("bundle")
-        if isinstance(nome, str) and nome and Path(nome).name == nome:
-            referenciados.add(nome)
-    return referenciados
+        for arq in ("verificacao.json", "publicacao.json"):
+            caminho = entrada / arq
+            if caminho.is_symlink():
+                return None
+            if not caminho.exists():
+                continue
+            if not caminho.is_file():
+                return None
+            try:
+                dado = json.loads(caminho.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, ValueError):
+                return None
+            if not isinstance(dado, dict):
+                return None
+            recibo = dado.get("recibo")
+            blocos: list[dict[str, Any]] = [dado]
+            if isinstance(recibo, dict):
+                blocos.append(recibo)
+            for chave in blocos:
+                nome = chave.get("bundle")
+                if isinstance(nome, str) and nome and Path(nome).name == nome:
+                    nomes.add(nome)
+                bid = chave.get("bundle_id")
+                if isinstance(bid, str) and bid and Path(bid).name == bid:
+                    prefixos.add(bid)
+    return nomes, prefixos
 
 
 def _limpar_bundles(raiz: Path, limite: datetime, dry_run: bool,
@@ -186,28 +204,33 @@ def _limpar_bundles(raiz: Path, limite: datetime, dry_run: bool,
     pasta = raiz / ".bundles"
     if pasta.is_symlink() or not pasta.is_dir():
         return
-    referenciados = _bundles_referenciados(raiz)
+    refs = _bundles_referenciados(raiz)
+    if refs is None:
+        return
+    nomes, prefixos = refs
     try:
         entradas = sorted(pasta.iterdir(), key=lambda p: p.name)
     except OSError:
         return
     for entrada in entradas:
-        if entrada.is_symlink() or entrada.name in referenciados:
+        if entrada.is_symlink() or entrada.name in nomes:
+            continue
+        if any(entrada.name == bid or entrada.name.startswith(f"{bid}-") for bid in prefixos):
             continue
         mtime = _mtime_utc(entrada)
         if mtime is None or not mtime < limite:
             continue
-        resumo["bytes_liberados"] += _tamanho_arvore(entrada)
+        tamanho = _tamanho_arvore(entrada)
+        if not dry_run:
+            try:
+                if entrada.is_dir():
+                    shutil.rmtree(entrada)
+                else:
+                    entrada.unlink()
+            except OSError:
+                continue
+        resumo["bytes_liberados"] += tamanho
         resumo["bundles_removidos"] += 1
-        if dry_run:
-            continue
-        try:
-            if entrada.is_dir():
-                shutil.rmtree(entrada)
-            else:
-                entrada.unlink()
-        except OSError:
-            pass
 
 
 def limpar_antigos(out: str | os.PathLike[str], *, dias: int = DIAS_PADRAO,

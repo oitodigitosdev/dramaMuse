@@ -104,6 +104,9 @@ def _episodio(out: Path, nome: str, *, journal=None, atualizado_em=_SEM_DATA,
     for nome_preservado in PRESERVADOS:
         if nome_preservado == "publicacao.json":
             continue
+        if nome_preservado == "verificacao.json":
+            (pasta / nome_preservado).write_text("{}", encoding="utf-8")
+            continue
         _escrever(pasta / nome_preservado, 7)
     if bundle is not None:
         (pasta / "verificacao.json").write_text(
@@ -448,6 +451,27 @@ def test_bundles_symlink_ignorado(tmp_path):
 
     assert resumo["bundles_removidos"] == 0
     assert (real / "bundle-antigo" / "a.bin").exists()
+
+
+def test_bundles_falha_fechado_com_verificacao_corrompida(tmp_path):
+    out = tmp_path / "out"
+    ep = _episodio(out, "avulso-corrompido", mtime=RECENTE)
+    (ep / "verificacao.json").write_text("{corrompido", encoding="utf-8")
+    orfao = _bundle(out / ".bundles", "bundle-antigo", mtime=ANTIGO, arquivos={"a.bin": 120})
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+    assert resumo["bundles_removidos"] == 0 and (orfao / "a.bin").exists()
+
+
+def test_bundles_protege_bundle_id_de_publicacao_preparado(tmp_path):
+    out = tmp_path / "out"
+    ep = _episodio(out, "avulso-preparado", journal="preparado", mtime=RECENTE)
+    (ep / "publicacao.json").write_text(
+        json.dumps({"estado": "preparado", "recibo": {"bundle_id": "abc1234"}}), encoding="utf-8")
+    protegido = _bundle(out / ".bundles", "abc1234-xyz", mtime=ANTIGO, arquivos={"p.bin": 200})
+    orfao = _bundle(out / ".bundles", "zzz9999-old", mtime=ANTIGO, arquivos={"o.bin": 150})
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+    assert resumo["bundles_removidos"] == 1 and resumo["bytes_liberados"] == 150
+    assert (protegido / "p.bin").exists() and not orfao.exists()
 
 
 # --- argumentos e CLI --------------------------------------------------------
