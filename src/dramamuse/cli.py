@@ -392,7 +392,20 @@ def main() -> None:
                     help="com --conferir-molde, arquivo de saida validado")
     ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
                     help="gera um clip de ~1 s com a capa queimada no frame 0 e extrai frame0.png")
+    ap.add_argument("--limpar-antigos", action="store_true",
+                    help="remove midia pesada de episodios antigos ja publicados (no_ar/retirado) e bundles orfaos")
+    ap.add_argument("--dias", type=int, default=30,
+                    help="com --limpar-antigos, idade minima em dias (padrao 30, minimo 1)")
     args = ap.parse_args()
+    if args.limpar_antigos:
+        from . import limpeza
+        try:
+            resumo = limpeza.limpar_antigos(args.out or "out", dias=args.dias, dry_run=args.dry_run)
+        except ValueError as erro:
+            print(f"FALHA limpar-antigos: {erro}")
+            raise SystemExit(1) from None
+        print(limpeza.formatar_resumo(resumo))
+        return
     if args.amostra_frame0:
         _amostra_frame0(args.amostra_frame0)
         return
