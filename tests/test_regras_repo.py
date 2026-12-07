@@ -94,3 +94,12 @@ def test_sem_segredos_ou_env_versionados():
         or f.endswith(".key") or os.path.basename(f) == "chaves"
     ]
     assert not proibidos, f"arquivos sensiveis versionados: {proibidos}"
+
+
+def test_docs_ativos_nao_contradizem_contrato():
+    obsoletos = (re.compile(r"61\s*[-–]\s*95\s*s", re.I), re.compile(r"106\s*[-–]\s*230"),
+                 re.compile(r"brazilian\s+night", re.I), re.compile(r"video-url.*pula\s+o\s+upload", re.I))
+    for nome in ("AGENTS.md", "README.md"):
+        texto = open(os.path.join(RAIZ, nome), encoding="utf-8").read()
+        for pat in obsoletos:
+            assert not pat.search(texto), f"{nome} contem trecho obsoleto ({pat.pattern})"

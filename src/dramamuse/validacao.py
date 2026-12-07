@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 
 # Clichês de IA que o modelo deixa passar: EN e PT, na forma mais comum.
 FRASES_PROIBIDAS_SLOP: tuple[str, ...] = (
@@ -219,3 +220,52 @@ def validar_loop_invisivel(roteiro: dict) -> tuple[bool, str]:
                       + ", ".join(comuns[:4]))
     return False, ("loop invisivel ausente: sem `loop_fim_inicio` e sem ponte "
                    "lexical entre a ultima fala e a cena 1 ou o gancho_proximo")
+
+
+_MENCOES_PROIBIDAS = re.compile(
+    r"\b(brazilian\s+night|based on a true story|true story|real footage|real event)\b"
+)
+_TERMOS_DE_IMAGEM_PROIBIDOS = re.compile(r"\b(child|kid|minor|gore|blood|mutilated)\b")
+
+
+def _textos_de_imagem(roteiro: dict) -> Iterator[tuple[str, object]]:
+    cenas = roteiro.get("cenas")
+    if not isinstance(cenas, list):
+        return
+    for numero, cena in enumerate(cenas, 1):
+        if not isinstance(cena, dict):
+            continue
+        prefixo = f"cena {numero}"
+        yield f"{prefixo}.prompt_imagem", cena.get("prompt_imagem")
+        imagens = cena.get("imagens")
+        if isinstance(imagens, list):
+            for indice, imagem in enumerate(imagens, 1):
+                campo = f"{prefixo}.imagens[{indice}]"
+                if isinstance(imagem, dict):
+                    for chave, valor in imagem.items():
+                        yield f"{campo}.{chave}", valor
+                else:
+                    yield campo, imagem
+
+
+def validar_conformidade_canal(roteiro: dict) -> list[str]:
+    """Localiza menções proibidas no roteiro e termos restritos nas imagens."""
+    textos: list[tuple[str, object]] = list(_textos_do_roteiro(roteiro))
+    gancho = roteiro.get("gancho_tela")
+    textos.extend([
+        ("titulo_post", roteiro.get("titulo_post")),
+        ("gancho_tela", gancho.get("texto") if isinstance(gancho, dict) else gancho),
+    ])
+    erros = []
+    for campos, padroes in (
+        (textos, (_MENCOES_PROIBIDAS,)),
+        (_textos_de_imagem(roteiro), (_MENCOES_PROIBIDAS, _TERMOS_DE_IMAGEM_PROIBIDOS)),
+    ):
+        for campo, texto in campos:
+            if not isinstance(texto, str):
+                continue
+            normalizado = _normalizar(texto)
+            for padrao in padroes:
+                for termo in dict.fromkeys(padrao.findall(normalizado)):
+                    erros.append(f"{campo}: termo proibido '{termo}'")
+    return erros

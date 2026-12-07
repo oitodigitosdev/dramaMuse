@@ -29,6 +29,7 @@ from .abertura import checar_abertura
 from .legenda import termos_de_prompt
 from .contrato import Checagem, Contrato, faixa, perfil, perfil_ativo
 from .pipeline import ler_manifesto
+from .validacao import validar_conformidade_canal
 
 EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
@@ -596,6 +597,10 @@ def _medir(pasta: str) -> dict:
     checagens.append(_checar_legenda_sem_prompt(pasta, roteiro))
     if contrato.nome == "en_folclore":
         checagens.append(_checar_abertura(roteiro))
+        violacoes = validar_conformidade_canal(roteiro)
+        checagens.append(Checagem("conformidade_canal", not violacoes,
+                                   ", ".join(violacoes) or "conforme",
+                                   "sem termos proibidos"))
     if contrato.tomadas:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")))
         n_durs = len(_duracoes_falas(pasta, manifesto))
@@ -661,7 +666,10 @@ def _medir(pasta: str) -> dict:
         ]
         if contrato.tomadas:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
-    texto_gancho = str((roteiro.get("gancho_tela") or {}).get("texto") or "").strip()
+    gancho = roteiro.get("gancho_tela")
+    if isinstance(gancho, dict):
+        gancho = gancho.get("texto")
+    texto_gancho = str(gancho or "").strip()
     if texto_gancho:
         checagens.append(_checar_gancho(pasta, texto_gancho))
     aprovacao = _checar_aprovacao_juizes(pasta, roteiro,

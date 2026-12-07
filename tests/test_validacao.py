@@ -269,3 +269,37 @@ def test_todo_episodio_autorado_cumpre_o_padrao_oit_75():
         assert roteiro["paleta_temporada"] == PALETA_TEMPORADA_PADRAO, numero
         assert juizes.julgar_episodio(roteiro, "", fichas[numero],
                                       ct=CONTRATO_DO_CORPUS)["ok"], numero
+
+
+@pytest.mark.parametrize(("roteiro", "campo", "termo"), [
+    ({"titulo": "The BRAZILIAN   Night"}, "titulo", "brazilian night"),
+    ({"titulo_post": "A TRUE STORY"}, "titulo_post", "true story"),
+    ({"metadados": {"titulo_post": "Based on a true story"}},
+     "metadados.titulo_post", "based on a true story"),
+    ({"gancho_proximo": "A real event"}, "gancho_proximo", "real event"),
+    ({"gancho_tela": "Real footage"}, "gancho_tela", "real footage"),
+    ({"gancho_tela": {"texto": "Brazilian Night"}}, "gancho_tela", "brazilian night"),
+    ({"cenas": [{"fala": "Real footage"}]}, "cena 1", "real footage"),
+    ({"cenas": [{"prompt_imagem": "BLOOD"}]}, "prompt_imagem", "blood"),
+    ({"cenas": [{"imagens": ["real EVENT"]}]}, "imagens[1]", "real event"),
+    ({"cenas": [{"imagens": [{"personagens": "a KID"}]}]}, "imagens[1]", "kid"),
+])
+def test_conformidade_reprova_texto(roteiro, campo, termo):
+    erros = validacao.validar_conformidade_canal(roteiro)
+    assert any(campo in erro and termo in erro for erro in erros)
+
+
+def test_conformidade_aceita_substrings_e_termos_de_imagem_em_fala():
+    assert validacao.validar_conformidade_canal({
+        "cenas": [{"fala": "The child traced the bloodline.",
+                   "prompt_imagem": "Bloodline sigil in foreground",
+                   "imagens": ["childhood home", {"descricao": "A minority of the trees"}]}],
+    }) == []
+
+
+@pytest.mark.parametrize("termo", ["child", "kid", "minor", "gore", "blood", "mutilated"])
+def test_conformidade_reprova_palavra_de_imagem_com_pontuacao(termo):
+    erros = validacao.validar_conformidade_canal(
+        {"cenas": [{}, {"prompt_imagem": f"Fog, ({termo.upper()})."}]})
+    assert len(erros) == 1
+    assert "cena 2.prompt_imagem" in erros[0] and termo in erros[0]

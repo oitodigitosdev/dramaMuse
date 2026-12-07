@@ -534,3 +534,21 @@ def test_titulo_ass_com_estilo_generico_fora_do_frame0_reprova(tmp_path, monkeyp
     check = _checar_titulo_fora_do_frame0(str(tmp_path), "falso.mp4", 30, 40,
                                          {"titulo": "NEVER TAKE THE TAPE"})
     assert check.ok is False
+
+
+@pytest.mark.parametrize("perfil", ["en_folclore", "pt_40s"])
+def test_verificar_conformidade_canal_por_perfil(tmp_path, perfil):
+    (tmp_path / "manifesto.json").write_text(json.dumps({"perfil": perfil}))
+    (tmp_path / "roteiro.json").write_text(json.dumps({
+        "gancho_tela": "Real footage",
+        "cenas": [{"fala": "The river went quiet.", "imagens": ["blood"]}],
+    }))
+    rel = verificar(str(tmp_path))
+    checagens = {c["nome"]: c for c in rel["checagens"]}
+    if perfil == "en_folclore":
+        assert not checagens["conformidade_canal"]["ok"]
+        assert "real footage" in checagens["conformidade_canal"]["valor"]
+        assert "blood" in checagens["conformidade_canal"]["valor"]
+        assert any(m.startswith("conformidade_canal:") for m in rel["motivos"])
+    else:
+        assert "conformidade_canal" not in checagens
