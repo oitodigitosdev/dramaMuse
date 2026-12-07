@@ -16,7 +16,9 @@ export type Palette = "paper" | "noir" | "crimson";
 // abaixo do carimbo.
 export const CUTOUT_Z_MAX = 20;
 export const DOCUMENT_Z = 23;
+export const EVIDENCE_TAG_Z = 24;
 export const STAMP_Z = 25;
+export const SOUND_BURST_Z = 26;
 export const IMPACT_Z = 40;
 
 // Faixa segura do palco: carimbo dentro de [64, 1080-64], recorte dentro de
@@ -31,10 +33,11 @@ export const STAMP_BAND_BOTTOM = 360;
 // Toda cue de legenda fica 100% opaca a partir do quadro de inicio + 3.
 export const CAPTION_FADE_FRAMES = 3;
 
-// Estimativa de largura de texto: 0,62 do fontSize por caractere + espaco entre
+// Estimativa de largura de texto: 0,74 do fontSize por caractere + espaco entre
 // letras (10% do fontSize, o mesmo do ChalkStamp). Serve para reduzir a fonte
-// antes do navegador cortar a palavra na borda.
-const LARGURA_POR_CARACTERE = 0.62;
+// antes do navegador cortar a palavra na borda (Georgia Bold caixa alta mede
+// mais que o antigo 0,62; "UNSOLICITED" perdia o "D" final).
+const LARGURA_POR_CARACTERE = 0.74;
 const ESPACO_LETRA_RELATIVO = 0.1;
 const FONTE_MINIMA_CARIMBO = 40;
 const FONTE_MAXIMA_CARIMBO = 104;
@@ -149,7 +152,7 @@ export const Stage: React.FC<{
   const { durationInFrames } = useVideoConfig();
 
   const bgColors: Record<Palette, string> = {
-    paper: "#1E1914",
+    paper: "#2A231B",
     noir: "#09090D",
     crimson: "#160507",
   };
@@ -201,11 +204,11 @@ export const Stage: React.FC<{
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            opacity: palette === "paper" ? Math.min(bgOpacity, 0.34) : bgOpacity,
+            opacity: palette === "paper" ? Math.min(bgOpacity, 0.42) : bgOpacity,
             transform: `scale(${bgScale})`,
             filter:
               palette === "paper"
-                ? "sepia(0.45) contrast(1.18) brightness(0.55)"
+                ? "sepia(0.45) contrast(1.18) brightness(0.68)"
                 : "contrast(1.18) brightness(0.72)",
           }}
         />
@@ -243,7 +246,7 @@ export const Stage: React.FC<{
           pointerEvents: "none",
           background:
             palette === "paper"
-              ? "radial-gradient(circle at 50% 45%, transparent 36%, rgba(8,6,4,0.72) 100%)"
+              ? "radial-gradient(circle at 50% 45%, transparent 36%, rgba(12,9,6,0.68) 100%)"
               : "radial-gradient(circle at 50% 45%, transparent 32%, rgba(0,0,0,0.78) 100%)",
         }}
       />
@@ -513,6 +516,76 @@ export const DocumentCard: React.FC<{
   );
 };
 
+export const EvidenceTag: React.FC<{
+  text: string;
+  x?: number;
+  y?: number;
+  enterFrame?: number;
+  rotateDeg?: number;
+  color?: string;
+  maxWidth?: number;
+}> = ({
+  text,
+  x = 540,
+  y = 1180,
+  enterFrame = 0,
+  rotateDeg = -2.5,
+  color = "#C92A2A",
+  maxWidth = 560,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const local = frame - enterFrame;
+  if (local < 0) return null;
+
+  const entrada = spring({
+    frame: local,
+    fps,
+    config: { damping: 11, stiffness: 190, mass: 0.7 },
+  });
+  const escala = interpolate(entrada, [0, 1], [1.6, 1]);
+  const opacity = interpolate(local, [0, 4], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+
+  // Selo de dossie: caixa inteira dentro de [24, 1056] e faixa vertical que
+  // nunca invade o titulo (y < 250) nem a legenda (y > 1220).
+  const largura = limitar(maxWidth, 240, STAGE_WIDTH - 2 * STAMP_MARGIN_X);
+  const caixa = posicaoDoRecorte(x, largura);
+  const topo = limitar(y, 250, 1220);
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: caixa.left,
+        top: topo,
+        maxWidth: caixa.width,
+        boxSizing: "border-box",
+        zIndex: EVIDENCE_TAG_Z,
+        opacity,
+        transform: `translate(-50%, -50%) scale(${escala}) rotate(${rotateDeg}deg)`,
+        backgroundColor: "rgba(250,246,236,0.95)",
+        border: "5px solid " + color,
+        color,
+        fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+        fontSize: 30,
+        fontWeight: 900,
+        letterSpacing: 5,
+        lineHeight: 1.1,
+        textTransform: "uppercase",
+        textAlign: "center",
+        padding: "12px 22px",
+        boxShadow: "0 12px 26px rgba(0,0,0,0.34)",
+        pointerEvents: "none",
+      }}
+    >
+      {text}
+    </div>
+  );
+};
+
 export const ChalkStamp: React.FC<{
   text: string;
   translation?: string;
@@ -598,6 +671,70 @@ export const ChalkStamp: React.FC<{
         </div>
       )}
     </div>
+  );
+};
+
+export const SoundBurst: React.FC<{
+  atFrames: number[];
+  label?: string;
+  x?: number;
+  y?: number;
+  color?: string;
+}> = ({ atFrames, label, x, y, color = "#F5EFE0" }) => {
+  const frame = useCurrentFrame();
+  const cx = limitar(x ?? 540, 180, 900);
+  const cy = limitar(y ?? 790, 380, 1180);
+  const ativos = atFrames.filter((at) => frame >= at && frame <= at + 14);
+  if (ativos.length === 0) return null;
+
+  return (
+    <svg
+      width="1080"
+      height="1920"
+      viewBox="0 0 1080 1920"
+      style={{ position: "absolute", inset: 0, zIndex: SOUND_BURST_Z, pointerEvents: "none" }}
+    >
+      {ativos.map((at, idx) => {
+        const local = frame - at;
+        const progress = limitar(local / 14, 0, 1);
+        const escala = interpolate(local, [0, 14], [1, 1.24], { extrapolateRight: "clamp" });
+        const opacity = interpolate(local, [0, 2, 14], [0, 1, 0], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        });
+        return (
+          <g key={`${at}-${idx}`} opacity={opacity}>
+            {[0, 1, 2].map((indice) => (
+              <circle
+                key={indice}
+                cx={cx}
+                cy={cy}
+                r={90 + indice * 78 + progress * 190}
+                fill="none"
+                stroke={color}
+                strokeWidth={8 - indice * 2}
+                strokeDasharray="34 22"
+              />
+            ))}
+            {label && (
+              <text
+                x={cx}
+                y={cy}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fill={color}
+                fontFamily="'BebasNeueCustom', 'Arial Black', sans-serif"
+                fontSize={124}
+                letterSpacing={8}
+                transform={`rotate(-5 ${cx} ${cy}) translate(${cx} ${cy}) scale(${escala}) translate(${-cx} ${-cy})`}
+              >
+                {label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
   );
 };
 

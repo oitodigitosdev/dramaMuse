@@ -820,7 +820,7 @@ def _chamar_m4_api(
     *,
     temperature: float = 0.4,
     max_tokens: int = 16000,
-    timeout: int = 240,
+    timeout: int = 300,
 ) -> tuple[str, dict[str, Any]]:
     url = os.getenv("DRAMAMUSE_M4_URL", _M4_URL_PADRAO).strip() or _M4_URL_PADRAO
     model = os.getenv("DRAMAMUSE_M4_MODEL", _M4_MODEL_PADRAO).strip() or _M4_MODEL_PADRAO
@@ -1888,6 +1888,26 @@ def _montar_prompts_m4(
         "(2 to 3 frames) on every threat pose change and act change.\n"
         "   - Follow the plan's beats exactly (frames, cutout, apoio, composition, scale, entry, "
         "document/stamp/graphic, SFX). Do not invent other beats.\n"
+        "7b. PILOT-GRADE MOTION GRAPHICS CRAFT (the approved pilot is the bar):\n"
+        "   a) NO generic PowerPoint: do NOT write one static `const BEATS = [...]` array rendered by a "
+        "mechanical `<BeatView />` that wipes everything every 2s. Compose narrative act components "
+        "(`ActOne`, `ActTwo`, ...) where cutouts, `EvidenceTag`, `DocumentCard` and graphics enter with "
+        "`enterFrame` synced to the spoken line and accumulate/interact in a continuous scene (still "
+        "respecting each beat's cuts and palette changes).\n"
+        "   b) Dynamic editorial titles with `kicker`: inside every act, update the `KineticTitle` with a "
+        "crimson `kicker` + strong `title` on each narrative turn (2-3 titles per act, never frozen 15s "
+        "on one generic label).\n"
+        "   c) Sound married to the visual on the SAME frame: for every `sfx/knock.mp3` and `sfx/boom.mp3` "
+        "hit, fire `<SoundBurst atFrames={[...]} label=\"...\" />` + `shakeAtFrames` on `Stage` + "
+        "`<ImpactFlash />` on the same frame as the audio.\n"
+        "   d) Editorial contrast: alternate a light `DocumentCard` (`dark={false}`, cream paper "
+        "`#E5DCC8`) in dossier/evidence moments with `dark={true}` in the dark scenes, and use "
+        "`<EvidenceTag />` (2-4 per episode) to mark story facts/evidence.\n"
+        "   e) Bespoke story SVG effects: build 2-4 small animated SVG components specific to this story "
+        "inside `Episode.tsx` (e.g. dashed line linking places/objects, falling particles, time/gaze "
+        "marker, silhouette crossing), synced to the narration line.\n"
+        "   f) Strong visual presence (occupancy >= 35%): prefer generous `hero` cutouts (near 740-780 px, "
+        "and 820-940 px in the finale) and `apoio` at 480-560 px, avoiding big empty black areas.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
     )
 

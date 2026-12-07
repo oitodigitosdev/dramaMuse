@@ -274,7 +274,7 @@ def test_extrair_tsx_prefere_ultimo_bloco_com_episode():
 def test_chamar_m4_api_registra_finish_reason(monkeypatch):
     def responder(*args, **kwargs):
         assert kwargs["json"]["reasoning_effort"] == "low"
-        assert kwargs["timeout"] == 240
+        assert kwargs["timeout"] == 300
         return SimpleNamespace(json=lambda: {
             "choices": [{"message": {"content": "<think>cortado"}, "finish_reason": "length"}],
         })
@@ -284,6 +284,13 @@ def test_chamar_m4_api_registra_finish_reason(monkeypatch):
     bruto, uso = remotion_m4._chamar_m4_api([], "fixture")
     assert bruto == "<think>cortado"
     assert uso["finish_reason"] == "length"
+
+
+def test_chamar_m4_api_usa_timeout_padrao_300():
+    import inspect
+
+    assinatura = inspect.signature(remotion_m4._chamar_m4_api)
+    assert assinatura.parameters["timeout"].default == 300
 
 
 # --- plano visual e recortes do piloto --------------------------------------
@@ -1083,6 +1090,39 @@ def test_prompt_do_diretor_descreve_composicoes_e_grafico():
     assert "ExplainerGraphic type `relogio`" in usr_prompt
 
 
+def test_prompt_do_diretor_tem_direcao_editorial_do_piloto():
+    plano = _plano_valido()
+    captions = []
+    assets = [{"id": "sujeito_0", "kind": "cutout", "file": "assets/sujeito_0.png"}]
+    sys_prompt, _ = remotion_m4._montar_prompts_m4(
+        {"titulo": "Fixture", "cenas": [{"fala": "a"}]},
+        captions, assets, plano, 360, "// kit", False,
+    )
+    for termo in (
+        "PILOT-GRADE", "ActOne", "EvidenceTag", "SoundBurst",
+        "dark={false}", "kicker", "SVG",
+    ):
+        assert termo in sys_prompt, f"faltou {termo} na direcao editorial"
+
+
+def test_horror_kit_exporta_etiqueta_de_evidencia_e_sound_burst():
+    caminho = (
+        Path(__file__).resolve().parents[1]
+        / "src/dramamuse/remotion_kit/src/components/HorrorKit.tsx"
+    )
+    kit = caminho.read_text(encoding="utf-8")
+    assert "export const EvidenceTag" in kit
+    assert "export const EVIDENCE_TAG_Z = 24;" in kit
+    assert "export const SoundBurst" in kit
+    assert "export const SOUND_BURST_Z = 26;" in kit
+    inicio = kit.index("export const EvidenceTag")
+    fim = kit.index("export const ChalkStamp")
+    etiqueta = kit[inicio:fim]
+    assert 'boxSizing: "border-box"' in etiqueta
+    assert "posicaoDoRecorte" in etiqueta
+    assert 'backgroundColor: "rgba(250,246,236,0.95)"' in etiqueta
+
+
 def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     caminho = (
         Path(__file__).resolve().parents[1]
@@ -1102,7 +1142,7 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     # carimbo: caixa segura + fonte que encolhe (inclusive 1 palavra) + no maximo 2 linhas
     assert "export function faixaDoCarimbo" in kit
     assert "STAGE_WIDTH - 2 * STAMP_MARGIN_X" in kit
-    assert "LARGURA_POR_CARACTERE = 0.62" in kit
+    assert "LARGURA_POR_CARACTERE = 0.74" in kit
     assert "Math.floor(caixa / (limpo.length * fator))" in kit
     assert "y = 330," in kit
     assert "const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);" in kit
@@ -2863,7 +2903,11 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
         "export const CutoutSticker: React.FC<",
         "export const KineticTitle: React.FC<",
         "export const DocumentCard: React.FC<",
+        "export const EvidenceTag: React.FC<",
         "export const ChalkStamp: React.FC<",
+        "export const SoundBurst: React.FC<",
+        "export const EVIDENCE_TAG_Z = 24;",
+        "export const SOUND_BURST_Z = 26;",
         "export type ExplainerGraphicType",
         "export const ExplainerGraphic: React.FC<",
         "export const ImpactFlash: React.FC<",
