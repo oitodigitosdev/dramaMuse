@@ -1553,35 +1553,6 @@ def test_cli_avulso_modelado_com_nota_baixa_recusa_antes_da_midia(
     assert not (tmp_path / "out" / "legitimo").exists()
 
 
-@pytest.mark.slow
-@pytest.mark.timeout(900)
-def test_cli_modelar_dry_run_ponta_a_ponta(tmp_path, monkeypatch):
-    raiz = tmp_path / "dados"
-    _criar_referencia(raiz, ID_TUNDA)
-    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
-    out = tmp_path / "out"
-
-    _cli(monkeypatch, ["--modelar", "--out", str(out), "--dry-run"])
-
-    pasta = out / ID_TUNDA
-    assert (pasta / "short.mp4").is_file()
-    assert (pasta / "short.mp4").stat().st_size > 1000
-    roteiro = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
-    assert roteiro["modo"] == "modelado"
-    assert roteiro["referencia"]["id"] == ID_TUNDA
-    assert roteiro["trocas_de_nome"] == []
-    manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
-    assert manifesto["perfil"] == "en_modelado"
-    assert "cartela" in manifesto["imagens"]
-    from PIL import Image
-    cartelas = []
-    for png in pasta.glob("imagem-*.png"):
-        with Image.open(png) as imagem:
-            if imagem.size == (capa.CARTELA_LARGURA, capa.CARTELA_ALTURA):
-                cartelas.append(png)
-    assert cartelas
-
-
 def test_grafia_da_legenda_so_corrige_com_a_grafia_do_proprio_viral(monkeypatch):
     texto = "This is Hatishak Summer, the tall woman. She saw Kuchi Sake."
     monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: (

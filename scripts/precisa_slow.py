@@ -22,7 +22,6 @@ Qualquer falha na analise tambem responde `sim`.
 from __future__ import annotations
 
 import ast
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -137,12 +136,39 @@ def nomes_importados(caminho: Path, nome: str) -> set[str]:
     return nomes
 
 
+def _marca_slow(no: ast.AST) -> bool:
+    """`mark.slow`, `pytest.mark.slow` ou qualquer expressao que os contenha."""
+    for filho in ast.walk(no):
+        if not (isinstance(filho, ast.Attribute) and filho.attr == "slow"):
+            continue
+        valor = filho.value
+        if isinstance(valor, ast.Name) and valor.id == "mark":
+            return True
+        if isinstance(valor, ast.Attribute) and valor.attr == "mark":
+            return True
+    return False
+
+
 def arquivo_lento(caminho: Path) -> bool:
-    """Arquivo de teste com algum teste marcado `slow`."""
-    texto = caminho.read_text(encoding="utf-8", errors="replace")
-    return bool(re.search(r"mark\.slow\b", texto)) or bool(
-        re.search(r"pytestmark\s*=\s*.*\bslow\b", texto)
-    )
+    """Arquivo de teste com decorador `slow` real ou `pytestmark` marcado slow.
+
+    Analisa a AST: ocorrencias de `mark.slow` dentro de strings (documentacao,
+    fixtures de teste) nao contam. Erro de sintaxe conta como lento (lado seguro).
+    """
+    try:
+        arvore = ast.parse(caminho.read_text(encoding="utf-8", errors="replace"))
+    except SyntaxError:
+        return True
+    for no in ast.walk(arvore):
+        if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if any(_marca_slow(decorador) for decorador in no.decorator_list):
+                return True
+        elif isinstance(no, (ast.Assign, ast.AnnAssign)):
+            alvos = no.targets if isinstance(no, ast.Assign) else [no.target]
+            if any(isinstance(alvo, ast.Name) and alvo.id == "pytestmark"
+                   for alvo in alvos) and no.value is not None and _marca_slow(no.value):
+                return True
+    return False
 
 
 def _conftests_no_caminho(arquivo: Path, tests: Path) -> list[Path]:

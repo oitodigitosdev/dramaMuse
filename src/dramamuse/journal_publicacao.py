@@ -439,3 +439,8 @@ class Journal:
             return False
         tipos = {d['estado']['tipo'] for d in self.operation['destinos'].values()}
         return tipos not in ({'confirmado'}, {'retirado'})
+
+
+def exigir_sem_publicacao_pendente(pasta: str) -> None:
+    if Journal(pasta).pending():
+        raise RuntimeError("publicacao incerto ou pendente exige reconciliacao antes de alterar episodio")
