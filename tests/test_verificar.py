@@ -72,19 +72,23 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     ass = subs.escrever_ass(frases, os.path.join(pasta, "legendas.ass"))
 
     voz = f"0.3*sin(2*PI*220*t)*lt(mod(t\\,{cena_s:.3f})\\,{cena_s - 0.9:.3f})"
-    visual = f"nullsrc=size=360x640:rate=30:duration={dur},geq=lum='128+100*sin(X/12+T)':cb=128:cr=128,scale=1080:1920" if tomadas else f"color=c=0x0a0a14:s=1080x1920:r=30:d={dur}"
+    visual = (
+        f"smptehdbars=size=180x320:rate=30:duration={dur},"
+        "scroll=horizontal=0.02,"
+        "drawbox=x=0:y=ih*0.60:w=iw:h=ih*0.40:color=0x0a0a14:t=fill,"
+        "scale=1080:1920:flags=neighbor"
+    ) if tomadas else f"color=c=0x0a0a14:s=1080x1920:r=30:d={dur}"
     entradas = ["-f", "lavfi", "-i", visual,
                 "-f", "lavfi", "-i", f"aevalsrc={voz}:s=44100:d={dur}"]
     audio = "[1:a]"
     if trilha:
         entradas += ["-f", "lavfi", "-i", f"anoisesrc=a=0.02:d={dur}"]
         audio = "[1:a][2:a]amix=inputs=2:normalize=0,"
-    fundo = "drawbox=x=0:y=ih*0.60:w=iw:h=ih*0.40:color=0x0a0a14:t=fill," if tomadas else ""
-    video = f"[0:v]{fundo}{subs.filtro_ass(ass)}[v]" if legenda else "[0:v]null[v]"
+    video = f"[0:v]{subs.filtro_ass(ass)}[v]" if legenda else "[0:v]null[v]"
     subprocess.run(["ffmpeg", "-y", "-v", "error", *entradas, "-filter_complex",
                     f"{video};{audio}loudnorm=I=-14:TP=-1.5:LRA=11[a]",
                     "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
+                    "-crf", "35", "-g", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
                     "-movflags", "+faststart", "-t", str(dur),
                     os.path.join(pasta, "short.mp4")], check=True)
     from dramamuse.artifacts import record_render_rights

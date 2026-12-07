@@ -24,6 +24,7 @@ from . import custo
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
+from .manifesto import ler_manifesto as ler_manifesto
 from .utils import redigir, slugify
 
 
@@ -376,11 +377,6 @@ def _exigir_recibo_vigente(pasta: str, roteiro: dict, dry_run: bool) -> None:
                                      continuidade=continuidade):
         raise RuntimeError(RECIBO_INVALIDO)
     _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
-
-
-def ler_manifesto(pasta: str) -> dict:
-    from . import manifesto as manifesto_mod
-    return manifesto_mod.ler(pasta)
 
 
 def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
