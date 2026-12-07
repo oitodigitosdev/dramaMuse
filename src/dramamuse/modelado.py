@@ -749,6 +749,39 @@ def _entidade_da_referencia(ref: dict) -> str | None:
     return entidade(f"{texto}\n{evidencia}")
 
 
+def _candidatas_elegiveis(
+    raiz: str | None,
+    usados: set[str],
+    preferida: str | None = None,
+) -> list[dict]:
+    """Referencias completas, validas para modelagem, nao usadas e nao recusadas."""
+    candidatas: list[dict] = []
+    for ref in referencias.listar(raiz):
+        identificador = str(ref.get("id") or "")
+        if not identificador or identificador in usados:
+            continue
+        if recusa_salva(ref) is not None:
+            continue
+        try:
+            if not frases_da_historia(ref):
+                continue
+            duracao = _duracao_efetiva(ref)
+            if duracao > referencias.DURACAO_MAX_S and identificador != str(preferida):
+                continue
+            storyboard = storyboard_da_referencia(ref)
+        except (OSError, ValueError, TypeError):
+            continue
+        if storyboard["narrador_em_camera"]:
+            continue
+        candidatas.append(ref)
+    return candidatas
+
+
+def referencias_livres(raiz: str | None, out_dir: str) -> list[dict]:
+    """Referencias completas prontas para modelagem e ainda nao usadas nem recusadas."""
+    return _candidatas_elegiveis(raiz, _ids_usados_de_outros(_varrer_out(out_dir)))
+
+
 def escolher_referencia(raiz: str | None, out_dir: str,
                         preferida: str | None = None,
                         tema: str | None = None,
@@ -770,25 +803,7 @@ def escolher_referencia(raiz: str | None, out_dir: str,
     usados = _ids_usados_de_outros(entradas_out, exceto=slug_tema)
     if ignorar:
         usados.update(str(item) for item in ignorar if item)
-    candidatas: list[dict] = []
-    for ref in referencias.listar(raiz):
-        identificador = str(ref.get("id") or "")
-        if not identificador or identificador in usados:
-            continue
-        if recusa_salva(ref) is not None:
-            continue
-        try:
-            if not frases_da_historia(ref):
-                continue
-            duracao = _duracao_efetiva(ref)
-            if duracao > referencias.DURACAO_MAX_S and identificador != str(preferida):
-                continue
-            storyboard = storyboard_da_referencia(ref)
-        except (OSError, ValueError, TypeError):
-            continue
-        if storyboard["narrador_em_camera"]:
-            continue
-        candidatas.append(ref)
+    candidatas = _candidatas_elegiveis(raiz, usados, preferida=preferida)
     if preferida is not None:
         return next((ref for ref in candidatas
                      if str(ref.get("id")) == str(preferida)), None)

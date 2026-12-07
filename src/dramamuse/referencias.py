@@ -60,6 +60,7 @@ DURACAO_MAX_S = 145.0
 DURACAO_PREFERIDA_S = 75.0
 VIEWS_MIN_PADRAO = 100_000
 LIMITE_PADRAO = 10
+ESTOQUE_MIN_PADRAO = 6
 TETO_USD_PADRAO = 0.30
 RESULTADOS_POR_BUSCA = 20
 MIN_LETRAS_ASCII = 0.90
@@ -172,6 +173,38 @@ def listar(raiz: str | None = None) -> list[dict]:
         })
         referencias.append(entrada)
     return referencias
+
+
+def contar_livres(raiz: str | None = None, out_dir: str | None = None) -> int:
+    """Conta virais completos, validos para modelagem e ainda nao usados/recusados."""
+    from . import modelado
+
+    raiz_efetiva = os.fspath(raiz) if raiz is not None else raiz_padrao()
+    pasta_out = (os.fspath(out_dir) if out_dir is not None
+                 else os.path.join(raiz_efetiva, "out"))
+    return len(modelado.referencias_livres(raiz_efetiva, pasta_out))
+
+
+def _resolver_estoque_min(estoque_min: int | None = None) -> int:
+    """Resolve o piso de estoque livre (`estoque_min` ou `DRAMAMUSE_COLETA_ESTOQUE_MIN`)."""
+    if estoque_min is not None:
+        if isinstance(estoque_min, bool) or not isinstance(estoque_min, int) or estoque_min < 0:
+            raise ValueError(
+                f"estoque_min invalido: {estoque_min!r} (use inteiro >= 0)")
+        return estoque_min
+    bruto = os.environ.get("DRAMAMUSE_COLETA_ESTOQUE_MIN")
+    if bruto is None or not bruto.strip():
+        return ESTOQUE_MIN_PADRAO
+    try:
+        valor = int(bruto.strip())
+    except ValueError:
+        raise ValueError(
+            f"DRAMAMUSE_COLETA_ESTOQUE_MIN invalido: {bruto!r} (use inteiro >= 0)"
+        ) from None
+    if valor < 0:
+        raise ValueError(
+            f"DRAMAMUSE_COLETA_ESTOQUE_MIN invalido: {bruto!r} (use inteiro >= 0)")
+    return valor
 
 
 # --- funcoes puras: busca, custo e filtros -----------------------------------
@@ -802,8 +835,28 @@ def _teto_atingido(custo: float, teto_usd: float) -> bool:
 def coletar(raiz: str | None = None, termos: list[str] | None = None,
             limite: int = LIMITE_PADRAO, min_views: int = VIEWS_MIN_PADRAO,
             teto_usd: float = TETO_USD_PADRAO,
-            executor: Executor | None = None) -> dict:
+            executor: Executor | None = None,
+            estoque_min: int | None = None,
+            forcar: bool = False,
+            out_dir: str | None = None) -> dict:
     """Coleta ate `limite` referencias novas; devolve o resumo da execucao."""
+    piso = _resolver_estoque_min(estoque_min)
+    livres = contar_livres(raiz, out_dir=out_dir)
+    if piso > 0 and not forcar and livres >= piso:
+        print(f"Coleta pulada: estoque livre ({livres}) >= piso ({piso})")
+        return {
+            "pulada": True,
+            "livres": livres,
+            "estoque_min": piso,
+            "buscas": 0,
+            "candidatos": 0,
+            "descartados": {},
+            "novas": 0,
+            "ids_novos": [],
+            "custo_usd": 0.0,
+            "avisos": [],
+            "videos_removidos": [],
+        }
     if executor is None:
         _exigir_configuracao()
         executor = executor_padrao()
@@ -872,6 +925,9 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
                 descartar(motivo)
 
     return {
+        "pulada": False,
+        "livres": livres,
+        "estoque_min": piso,
         "buscas": buscas,
         "candidatos": candidatos_total,
         "descartados": descartados,

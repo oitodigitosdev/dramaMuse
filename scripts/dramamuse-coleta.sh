@@ -11,4 +11,4 @@ if ! flock -n 8; then
     exit 0
 fi
 cd "$DADOS"
-"$DRAMAMUSE" --coletar-virais --limite 6
+"$DRAMAMUSE" --coletar-virais --limite 6 "$@"
