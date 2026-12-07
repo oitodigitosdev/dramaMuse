@@ -81,6 +81,8 @@ def carregar_dotenv(caminho: str | None = None) -> str | None:
     """Carrega .env (raiz do projeto ou cwd) sem sobrescrever o ambiente real."""
     import os
 
+    if os.environ.get("DRAMAMUSE_NO_DOTENV") == "1":
+        return None
     raiz_projeto = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     candidatos = [caminho] if caminho else []
     candidatos += [os.path.join(os.getcwd(), ".env"), os.path.join(raiz_projeto, ".env")]

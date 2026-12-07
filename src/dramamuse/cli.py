@@ -114,6 +114,11 @@ def _amostra_frame0(destino: str) -> None:
 
 def _publicar_ja_verificado(args) -> None:
     """Publica um episodio pronto. Nao chama rodar_lote."""
+    if getattr(args, "dry_run", False):
+        raise SystemExit(
+            "recuso --publicar com --dry-run: publicacao nao tem modo dry-run no CLI; "
+            "use control-dramamuse publish-plan --dry-run para simular sem rede."
+        )
     pasta = args.episodio
     if not pasta:
         raise SystemExit(
