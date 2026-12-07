@@ -22,19 +22,16 @@ import subprocess
 import textwrap
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Literal, TypeAlias
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat, UnidentifiedImageError
 
 from .abertura import checar_abertura
 from .legenda import termos_de_prompt
-from .contrato import (Checagem, Contrato, eh_modelado, faixa, para_roteiro,
-                       perfil, perfil_ativo)
+from .contrato import (Checagem, Contrato, EstadoChecagem as EstadoChecagem,
+                       eh_modelado, faixa, para_roteiro, perfil, perfil_ativo)
+from .manifesto import ler_manifesto
 from .modelado import CHAMADA_DO_CRIADOR
-from .pipeline import ler_manifesto
 from .render import MOVIMENTO_ESTATICO
-
-EstadoChecagem: TypeAlias = Literal["PASS", "FAIL", "NOT_MEASURED"]
 
 ORIGEM_PUBLICAVEL = "minimax"
 ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware", "cartela"}

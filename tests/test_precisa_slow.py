@@ -265,6 +265,32 @@ def test_alterados_pr_em_commit_comum_cai_no_fallback_seguro(tmp_path, monkeypat
     assert "erro na analise" in saida.err
 
 
+def test_ciclos_contrato_e_verificar_quebrados():
+    imps_contrato = ps.nomes_importados(
+        ps.SRC / "dramamuse" / "contrato.py", "dramamuse.contrato"
+    )
+    assert "dramamuse.verificar" not in imps_contrato
+    assert not any(
+        n == "dramamuse" or n.startswith("dramamuse.") for n in imps_contrato
+    )
+
+    imps_verificar = ps.nomes_importados(
+        ps.SRC / "dramamuse" / "verificar.py", "dramamuse.verificar"
+    )
+    assert "dramamuse.pipeline" not in imps_verificar
+    assert "dramamuse.manifesto" in imps_verificar
+
+
+def test_modulos_desacoplados_nao_disparam_slow(monkeypatch, capsys):
+    for mod in (
+        "src/dramamuse/acervo_imagens.py",
+        "src/dramamuse/pendentes.py",
+        "src/dramamuse/turno.py",
+    ):
+        saida, _ = _rodar(monkeypatch, capsys, [mod])
+        assert saida == "nao", f"{mod} disparou slow inesperadamente"
+
+
 def test_workflow_condiciona_o_job_slow_no_escolhe():
     texto = (RAIZ / ".github" / "workflows" / "offline.yml").read_text(encoding="utf-8")
     assert "scripts/precisa_slow.py --pr" in texto
