@@ -724,8 +724,8 @@ def _episodio_pronto(pasta: str) -> str | None:
     if os.path.isfile(os.path.join(pasta, "publicacao.json")):
         return "publicacao.json"
     try:
-        from .publicar import exigir_verificacao
-        exigir_verificacao(pasta)
+        from .artifacts import verified
+        verified(pasta)
     except (RuntimeError, OSError, ValueError):
         return None
     return "verificacao.json ok"
@@ -803,7 +803,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     from . import artifacts
     os.makedirs(out_dir, exist_ok=True)
     with artifacts.slot(destino):
-        from .publicar import exigir_sem_publicacao_pendente
+        from .journal_publicacao import exigir_sem_publicacao_pendente
         exigir_sem_publicacao_pendente(destino)
         staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
         from . import recuperacao as rec
