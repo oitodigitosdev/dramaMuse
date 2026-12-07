@@ -672,7 +672,7 @@ def _fala_do_roteiro(roteiro: dict) -> str:
 def test_grafia_em_caixa_alta_e_variante_da_legenda_viram_um_nome_so(tmp_path, monkeypatch):
     """Caso real do avulso-2026-11-21-manha: 'Tayao kin' e 'Taio King' no mesmo viral."""
     ref = _criar_viral_do_tayao(tmp_path / "dados")
-    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: (
         '{"cultura": "generica", "nomes_inventados": [], "grafias": ['
         '{"errado": "Tayao kin", "certo": "TEYAU KIN"}]}'))
     trocas = modelado.trocas_de_nome(
@@ -791,7 +791,7 @@ def test_cli_modelar_imprime_as_trocas_efetivas(tmp_path, monkeypatch, capsys):
     raiz = tmp_path / "dados"
     _criar_viral_do_tayao(raiz)
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
-    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: (
         '{"cultura": "generica", "nomes_inventados": [], "grafias": ['
         '{"errado": "Tayao kin", "certo": "TEYAU KIN"}]}'))
     chamadas = []
@@ -948,7 +948,7 @@ def test_conferir_literal_recusa_roteiro_salvo_com_a_cta_antiga(tmp_path):
 # --- trocas de nome ----------------------------------------------------------
 
 def test_cultura_e_trocas_devolve_a_cultura(monkeypatch):
-    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: (
         '{"cultura": "indonesia_javanesa", "nomes_inventados": ["Harjo"]}'))
     resultado = modelado.cultura_e_trocas(
         "My neighbor Pak Harjo warned us.", False, referencia_id="viral-1")
@@ -960,7 +960,7 @@ def test_trocas_de_nome_troca_so_pessoa_inventada(monkeypatch):
     texto = "My neighbor Pak Harjo warned us, but La Tunda took him anyway."
     respostas = []
 
-    def completar(mensagens):
+    def completar(mensagens, **_kw):
         respostas.append(mensagens)
         return ("```json\n"
                 '{"cultura": "indonesia_javanesa", '
@@ -986,14 +986,14 @@ def test_trocas_de_nome_troca_so_pessoa_inventada(monkeypatch):
     '{"cultura": "indonesia_javanesa", "nomes_inventados": "Harjo"}',
 ])
 def test_trocas_de_nome_resposta_invalida_nao_troca(monkeypatch, capsys, resposta):
-    monkeypatch.setattr(llm, "completar", lambda mensagens: resposta)
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: resposta)
     assert modelado.trocas_de_nome("Pak Harjo warned us.", False,
                                    referencia_id="x") == []
     assert "aviso" in capsys.readouterr().out.lower()
 
 
 def test_trocas_de_nome_dry_run_nao_chama_llm(monkeypatch):
-    monkeypatch.setattr(llm, "completar", lambda mensagens: pytest.fail("chamou o LLM"))
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: pytest.fail("chamou o LLM"))
     assert modelado.trocas_de_nome("Pak Harjo warned us.", True) == []
 
 
@@ -1584,7 +1584,7 @@ def test_cli_modelar_dry_run_ponta_a_ponta(tmp_path, monkeypatch):
 
 def test_grafia_da_legenda_so_corrige_com_a_grafia_do_proprio_viral(monkeypatch):
     texto = "This is Hatishak Summer, the tall woman. She saw Kuchi Sake."
-    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: (
         '{"cultura": "japonesa", "nomes_inventados": [], "grafias": ['
         '{"errado": "Hatishak Summer", "certo": "Hachishakusama"},'
         '{"errado": "Kuchi Sake", "certo": "Kuchisake-onna"}]}'))
@@ -1765,7 +1765,7 @@ def test_modelado_acima_de_3_minutos_reprova_antes_das_imagens():
 
 def test_grafia_e_troca_do_mesmo_personagem_viram_um_nome_so(monkeypatch):
     texto = "My cousin Lalo picked me up. The next day, Lallo didn't wake up."
-    monkeypatch.setattr(llm, "completar", lambda mensagens: (
+    monkeypatch.setattr(llm, "completar", lambda mensagens, **_kw: (
         '{"cultura": "mexicana", "nomes_inventados": ["Lalo"],'
         ' "grafias": [{"errado": "Lallo", "certo": "Lalo"}]}'))
     trocas = modelado.trocas_de_nome(texto, False, referencia_id="charro",
@@ -1805,7 +1805,7 @@ def test_cartela_recebe_as_trocas_de_nome():
 def test_cultura_e_trocas_aceita_capa_do_llm_e_recusa_invalidas(monkeypatch):
     chamadas = []
 
-    def completar(mensagens):
+    def completar(mensagens, **_kw):
         chamadas.append(mensagens)
         return json.dumps({
             "cultura": "equatoriana",
@@ -1823,7 +1823,7 @@ def test_cultura_e_trocas_aceita_capa_do_llm_e_recusa_invalidas(monkeypatch):
     assert "capa" in chamadas[0][0]["content"]
 
     def _recusa(capa_ruim):
-        monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+        monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
             "cultura": "equatoriana",
             "nomes_inventados": ["Mateo"],
             "titulo": "The Voice in the Woods",
@@ -2139,7 +2139,7 @@ def test_cli_modelar_repassa_capa_salva_para_o_roteiro(tmp_path, monkeypatch):
     _criar_referencia(raiz, ID_TUNDA)
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "cultura": "equatoriana",
         "nomes_inventados": [],
         "titulo": "Not Your Mother",
@@ -2238,3 +2238,25 @@ def test_retomada_modelado_nao_reescreve_gancho_tela_salvo(tmp_path, monkeypatch
     assert chk_novo["ok"] is False
     assert chk_novo["obrigatoria"] is True
     assert chk_novo["estado"] == "FAIL"
+
+
+def test_cultura_e_trocas_e_reescrever_imagens_usam_effort_low(tmp_path, monkeypatch):
+    chamadas: list[tuple[str | None, int | None]] = []
+
+    def fake_completar(mensagens, *, effort=None, max_tokens=None):
+        chamadas.append((effort, max_tokens))
+        if len(chamadas) == 1:
+            return json.dumps({"cultura": "equatoriana", "nomes_inventados": [],
+                               "titulo": "Not Your Mother", "capa": "LOOK AT HER FEET", "grafias": []})
+        return json.dumps({"imagens": []})
+
+    monkeypatch.setattr(llm, "completar", fake_completar)
+    res = modelado.cultura_e_trocas("La Tunda called.", dry_run=False, referencia_id="v-low")
+    assert res["cultura"] == "equatoriana"
+
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    ref = _referencia(raiz, ID_TUNDA)
+    roteiro = modelado.montar_roteiro(ref, [], cultura="equatoriana")
+    modelado.reescrever_imagens(roteiro, dry_run=False, referencia=ref, usar_cache=False)
+    assert chamadas == [("low", 8192), ("low", 8192)]

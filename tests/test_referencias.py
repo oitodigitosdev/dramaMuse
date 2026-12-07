@@ -398,6 +398,29 @@ def test_storyboard_da_resposta_ignora_partes_thought():
     assert referencias._storyboard_da_resposta(corpo) == esperado
 
 
+def test_pedir_storyboard_registra_gasto_gemini(monkeypatch, tmp_path, capsys):
+    from dramamuse import gasto_gemini
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-offline")
+    monkeypatch.setenv("DRAMAMUSE_STORYBOARD_MODEL", "modelo-storyboard-teste")
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"mp4-fixture")
+    esperado = {"tomadas": [_tomada(0, 1), _tomada(1, 2), _tomada(2, 3)],
+                "estilo": "xilogravura", "narrador_em_camera": False}
+    postar = lambda *a, **k: _RespostaGemini({
+        "candidates": [{"content": {"parts": [{"text": json.dumps(esperado)}]}}],
+        "usageMetadata": {"promptTokenCount": 4200, "candidatesTokenCount": 310, "totalTokenCount": 4510},
+    })
+    frases = [{"inicio_s": 0.0, "fim_s": 1.0, "texto": "hello"}]
+    assert referencias.pedir_storyboard(str(video), 12.5, frases, postar=postar) == esperado
+    reg = json.loads(gasto_gemini.caminho().read_text(encoding="utf-8").strip())
+    assert (reg["modelo"], reg["effort"], reg["totalTokenCount"]) == ("modelo-storyboard-teste", "storyboard", 4510)
+    monkeypatch.setattr(gasto_gemini, "registrar", lambda *a, **k: (_ for _ in ()).throw(OSError("disco cheio")))
+    assert referencias.pedir_storyboard(str(video), 12.5, frases, postar=postar) == esperado
+    assert "gasto-gemini: aviso" in capsys.readouterr().err
+
+
 # --- coleta ponta a ponta -----------------------------------------------------
 
 def test_coleta_cria_referencia_completa_e_e_idempotente(tmp_path, monkeypatch):
@@ -749,3 +772,125 @@ def test_cli_coletar_virais_le_os_termos_do_arquivo(monkeypatch, tmp_path):
     assert recebido["limite"] == referencias.LIMITE_PADRAO
     assert recebido["min_views"] == referencias.VIEWS_MIN_PADRAO
     assert recebido["teto_usd"] == referencias.TETO_USD_PADRAO
+
+
+# --- piso de estoque livre ----------------------------------------------------
+
+def _gravar_ref_livre(raiz: Path, aweme_id: str, *,
+                      narrador: bool = False, recusada: bool = False) -> Path:
+    pasta = raiz / "referencias" / aweme_id
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "meta.json").write_text(
+        json.dumps({"id": aweme_id, "views": 500_000, "duracao_s": 60.0}),
+        encoding="utf-8")
+    (pasta / "transcricao.vtt").write_text(
+        "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nA shadow stood by the door.\n",
+        encoding="utf-8")
+    (pasta / "frases.json").write_text(
+        json.dumps([{"inicio_s": 0.0, "fim_s": 5.0,
+                     "texto": "A shadow stood by the door."}]), encoding="utf-8")
+    (pasta / "storyboard.json").write_text(
+        json.dumps({"tomadas": [_tomada(0, 10), _tomada(10, 20), _tomada(20, 30)],
+                    "estilo": "xilogravura", "narrador_em_camera": narrador}),
+        encoding="utf-8")
+    if recusada:
+        (pasta / "recusa.json").write_text(
+            json.dumps({"referencia_id": aweme_id, "nota": 4.0, "motivo": "fraco"}),
+            encoding="utf-8")
+    return pasta
+
+
+def _executor_proibido():
+    def falhar(*_args, **_kwargs):
+        raise AssertionError("nao deveria fazer chamada externa/paga")
+    return referencias.Executor(
+        treg=falhar, baixar=falhar, storyboard=falhar, duracao=falhar)
+
+
+def test_contar_livres_ignora_usadas_recusadas_narrador_e_incompletas(tmp_path):
+    _gravar_ref_livre(tmp_path, "livre-1")
+    _gravar_ref_livre(tmp_path, "livre-2")
+    _gravar_ref_livre(tmp_path, "recusada-1", recusada=True)
+    _gravar_ref_livre(tmp_path, "narrador-1", narrador=True)
+    _gravar_ref_livre(tmp_path, "usada-1")
+    ep = tmp_path / "out" / "ep-usado"
+    ep.mkdir(parents=True)
+    (ep / "roteiro.json").write_text(
+        json.dumps({"referencia": {"id": "usada-1"}}), encoding="utf-8")
+    incompleta = tmp_path / "referencias" / "incompleta-1"
+    incompleta.mkdir(parents=True)
+    (incompleta / "meta.json").write_text("{}", encoding="utf-8")
+    assert referencias.contar_livres(str(tmp_path)) == 2
+
+
+def test_coleta_pula_quando_estoque_livre_atinge_o_piso(tmp_path, monkeypatch, capsys):
+    for i in range(3):
+        _gravar_ref_livre(tmp_path, f"ref-{i}")
+    monkeypatch.setenv("DRAMAMUSE_COLETA_ESTOQUE_MIN", "3")
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"], executor=_executor_proibido())
+    assert (resumo["pulada"], resumo["livres"], resumo["estoque_min"]) == (True, 3, 3)
+    assert (resumo["buscas"], resumo["novas"], resumo["custo_usd"]) == (0, 0, 0.0)
+    assert "Coleta pulada: estoque livre (3) >= piso (3)" in capsys.readouterr().out
+
+
+def test_coleta_executa_normalmente_abaixo_do_piso(tmp_path, monkeypatch):
+    _gravar_ref_livre(tmp_path, "ref-0")
+    monkeypatch.setenv("DRAMAMUSE_COLETA_ESTOQUE_MIN", "3")
+    chamadas: list = []
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"],
+        executor=_executor_falso(chamadas, busca=_busca_uma()))
+    assert (resumo["pulada"], resumo["livres"], resumo["estoque_min"]) == (False, 1, 3)
+    assert resumo["novas"] == 1
+    assert len(chamadas) == 2
+
+
+def test_coleta_estoque_min_zero_e_forcar_coletam_com_estoque_cheio(tmp_path, monkeypatch):
+    for i in range(6):
+        _gravar_ref_livre(tmp_path, f"ref-{i}")
+    monkeypatch.setenv("DRAMAMUSE_COLETA_ESTOQUE_MIN", "0")
+    resumo_zero = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"],
+        executor=_executor_falso([], busca=_busca_uma()))
+    assert (resumo_zero["pulada"], resumo_zero["estoque_min"], resumo_zero["novas"]) == (False, 0, 1)
+
+    for i in range(2):
+        _gravar_ref_livre(tmp_path / "f", f"ref-{i}")
+    monkeypatch.setenv("DRAMAMUSE_COLETA_ESTOQUE_MIN", "2")
+    resumo_forcar = referencias.coletar(
+        raiz=str(tmp_path / "f"), termos=["x"], forcar=True,
+        executor=_executor_falso([], busca=_busca_uma()))
+    assert (resumo_forcar["pulada"], resumo_forcar["novas"]) == (False, 1)
+
+
+@pytest.mark.parametrize("valor", ["-1", "abc", "3.5"])
+def test_coleta_estoque_min_invalido_levanta_value_error(tmp_path, monkeypatch, valor):
+    monkeypatch.setenv("DRAMAMUSE_COLETA_ESTOQUE_MIN", valor)
+    with pytest.raises(ValueError):
+        referencias.coletar(raiz=str(tmp_path), termos=["x"], executor=_executor_proibido())
+
+
+def test_cli_coletar_virais_forcar_e_pulo_por_estoque(tmp_path, monkeypatch, capsys):
+    from dramamuse import cli
+
+    for i in range(6):
+        _gravar_ref_livre(tmp_path, f"ref-{i}")
+    monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(referencias, "caminho_treg", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais"])
+    cli.main()
+    assert "Coleta pulada: estoque livre (6) >= piso (6)" in capsys.readouterr().out
+
+    recebido: dict = {}
+    monkeypatch.setattr(
+        referencias, "coletar",
+        lambda **kw: (recebido.update(kw) or {"buscas": 0, "candidatos": 0,
+                                              "descartados": {}, "novas": 0,
+                                              "ids_novos": [], "custo_usd": 0.0,
+                                              "avisos": []}))
+    monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais", "--forcar"])
+    cli.main()
+    assert recebido["forcar"] is True

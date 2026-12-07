@@ -11,6 +11,112 @@ import {
 
 export type Palette = "paper" | "noir" | "crimson";
 
+// Tetos de camada: o carimbo fica sempre acima de qualquer recorte e abaixo do ImpactFlash.
+// O card de documento fica acima dos recortes (a lingua nao cobre o texto) e
+// abaixo do carimbo.
+export const CUTOUT_Z_MAX = 20;
+export const DOCUMENT_Z = 23;
+export const STAMP_Z = 25;
+export const IMPACT_Z = 40;
+
+// Faixa segura do palco: carimbo dentro de [64, 1080-64], recorte dentro de
+// [24, 1080-24]. O numero e o palco de 1080x1920 (o kit so roda nele).
+export const STAGE_WIDTH = 1080;
+export const STAMP_MARGIN_X = 64;
+export const CUTOUT_MARGIN_X = 24;
+// Faixa propria do carimbo, logo abaixo do titulo (KineticTitle termina ~y=320
+// com kicker; a faixa 250..360 nunca chega na cara de um recorte).
+export const STAMP_BAND_TOP = 250;
+export const STAMP_BAND_BOTTOM = 360;
+// Toda cue de legenda fica 100% opaca a partir do quadro de inicio + 3.
+export const CAPTION_FADE_FRAMES = 3;
+
+// Estimativa de largura de texto: 0,62 do fontSize por caractere + espaco entre
+// letras (10% do fontSize, o mesmo do ChalkStamp). Serve para reduzir a fonte
+// antes do navegador cortar a palavra na borda.
+const LARGURA_POR_CARACTERE = 0.62;
+const ESPACO_LETRA_RELATIVO = 0.1;
+const FONTE_MINIMA_CARIMBO = 40;
+const FONTE_MAXIMA_CARIMBO = 104;
+
+export const limitar = (valor: number, minimo: number, maximo: number): number =>
+  Math.min(Math.max(valor, minimo), maximo);
+
+export type FaixaDoCarimbo = {
+  left: number;
+  width: number;
+  fontSize: number;
+  lines: string[];
+  letterSpacing: number;
+};
+
+/** Caixa do carimbo inteira dentro de [64, 1016] e texto reduzido para caber. */
+export function faixaDoCarimbo(
+  text: string,
+  x: number | undefined,
+  width: number,
+): FaixaDoCarimbo {
+  const larguraMaxima = STAGE_WIDTH - 2 * STAMP_MARGIN_X; // 952
+  const caixa = limitar(width, 240, larguraMaxima);
+  const centro = x === undefined
+    ? STAGE_WIDTH / 2
+    : limitar(x, STAMP_MARGIN_X + caixa / 2, STAGE_WIDTH - STAMP_MARGIN_X - caixa / 2);
+
+  const limpo = text.trim().replace(/\s+/g, " ");
+  const fator = LARGURA_POR_CARACTERE + ESPACO_LETRA_RELATIVO;
+  const cabeNaLinha = (linha: string, fonte: number): boolean =>
+    linha.length * fonte * fator <= caixa;
+
+  let lines = [limpo];
+  let fontSize = FONTE_MAXIMA_CARIMBO;
+
+  if (limpo && !cabeNaLinha(limpo, fontSize)) {
+    // Primeiro calcula a fonte que cabe em 1 linha (necessario para palavra
+    // unica como "WAITING", "INVERTED", "SEVERED", "NIGHTFALL"), depois compara
+    // com quebras em 2 linhas balanceadas e escolhe a maior fonte que cabe.
+    let melhor: { lines: string[]; fontSize: number } = {
+      lines: [limpo],
+      fontSize: Math.floor(caixa / (limpo.length * fator)),
+    };
+    const palavras = limpo.split(" ");
+    for (let corte = 1; corte < palavras.length; corte += 1) {
+      const primeira = palavras.slice(0, corte).join(" ");
+      const segunda = palavras.slice(corte).join(" ");
+      const maior = Math.max(primeira.length, segunda.length);
+      const fonte = Math.floor(caixa / (maior * fator));
+      if (fonte > melhor.fontSize) {
+        melhor = { lines: [primeira, segunda], fontSize: fonte };
+      }
+    }
+    lines = melhor.lines;
+    fontSize = melhor.fontSize;
+  }
+
+  fontSize = limitar(fontSize, FONTE_MINIMA_CARIMBO, FONTE_MAXIMA_CARIMBO);
+  return {
+    left: centro - caixa / 2,
+    width: caixa,
+    fontSize,
+    lines,
+    letterSpacing: Math.round(fontSize * ESPACO_LETRA_RELATIVO),
+  };
+}
+
+/** Posicao final do recorte: a caixa inteira dentro de [24, 1056]. */
+export function posicaoDoRecorte(
+  x: number,
+  width: number,
+): { left: number; width: number } {
+  const larguraMaxima = STAGE_WIDTH - 2 * CUTOUT_MARGIN_X; // 1032
+  const caixa = limitar(width, 80, larguraMaxima);
+  const centro = limitar(
+    x,
+    CUTOUT_MARGIN_X + caixa / 2,
+    STAGE_WIDTH - CUTOUT_MARGIN_X - caixa / 2,
+  );
+  return { left: centro, width: caixa };
+}
+
 export const Frame0Cover: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
   if (frame !== 0) return null;
@@ -193,15 +299,18 @@ export const CutoutSticker: React.FC<{
 
   // Mantem o sticker dentro da zona segura do palco (evita colidir com titulo ou legenda)
   const clampedY = Math.max(560, Math.min(1180, y));
+  // A entrada animada pode comecar fora do quadro; a posicao final fica dentro
+  // de [24, 1056] (a caixa inteira), independente do que o diretor escreveu.
+  const caixa = posicaoDoRecorte(x, width);
 
   return (
     <div
       style={{
         position: "absolute",
-        left: x,
+        left: caixa.left,
         top: clampedY,
-        width,
-        zIndex,
+        width: caixa.width,
+        zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale}) rotate(${subtleRot}deg)`,
         filter: "drop-shadow(0px 22px 26px rgba(0, 0, 0, 0.50))",
@@ -332,24 +441,30 @@ export const DocumentCard: React.FC<{
   dark = true,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const local = frame - enterFrame;
   if (local < 0) return null;
 
-  const p = spring({ frame: local, fps, config: { damping: 15, stiffness: 140 } });
-  const tx = interpolate(p, [0, 1], [140, 0]);
+  // Entrada sem deslocamento: o card so ganha opacidade nos 6 primeiros quadros.
+  // Deslizar o card (translateX) com opacidade parcial deixava dois textos
+  // sobrepostos por ~18 quadros, lidos como texto fantasma/duplicado.
+  const entrada = interpolate(local, [0, 6], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
   const clampedY = Math.min(1240, y);
+  const caixa = posicaoDoRecorte(x, width);
 
   return (
     <div
       style={{
         position: "absolute",
-        left: x,
+        left: caixa.left,
         top: clampedY,
-        width,
-        zIndex: 11,
-        opacity: p,
-        transform: `translate(-50%, -50%) translateX(${tx}px) rotate(${rotateDeg}deg)`,
+        width: caixa.width,
+        boxSizing: "border-box",
+        zIndex: DOCUMENT_Z,
+        opacity: entrada,
+        transform: `translate(-50%, -50%) rotate(${rotateDeg}deg)`,
         backgroundColor: dark ? "#161317" : "#E5DCC8",
         border: dark ? "2px solid rgba(201,42,42,0.62)" : "2px solid rgba(30,24,18,0.28)",
         padding: "28px 34px",
@@ -401,10 +516,22 @@ export const DocumentCard: React.FC<{
 export const ChalkStamp: React.FC<{
   text: string;
   translation?: string;
+  x?: number;
   y?: number;
+  width?: number;
   enterFrame?: number;
   wipeFrame?: number;
-}> = ({ text, translation, y = 780, enterFrame = 0, wipeFrame }) => {
+  zIndex?: number;
+}> = ({
+  text,
+  translation,
+  x,
+  y = 330,
+  width = 900,
+  enterFrame = 0,
+  wipeFrame,
+  zIndex = STAMP_Z,
+}) => {
   const frame = useCurrentFrame();
   const local = frame - enterFrame;
   if (local < 0) return null;
@@ -418,15 +545,21 @@ export const ChalkStamp: React.FC<{
         })
       : 0;
 
+  // Faixa propria logo abaixo do titulo: a caixa fica inteira dentro de
+  // [64, 1016], a fonte encolhe para o texto caber e o topo nunca sai de
+  // 250..360 (o carimbo nao cai mais na cara de um recorte).
+  const faixa = faixaDoCarimbo(text, x, width);
+  const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);
+
   return (
     <div
       style={{
         position: "absolute",
-        top: y,
-        left: 90,
-        right: 90,
+        top: topo,
+        left: faixa.left,
+        width: faixa.width,
         textAlign: "center",
-        zIndex: 13,
+        zIndex: Math.max(zIndex, CUTOUT_Z_MAX + 1),
         opacity: opacity * (1 - wipeProgress * 0.72),
         filter: wipeProgress > 0 ? `blur(${wipeProgress * 7}px)` : "none",
       }}
@@ -434,15 +567,20 @@ export const ChalkStamp: React.FC<{
       <div
         style={{
           fontFamily: "'Georgia', serif",
-          fontSize: 104,
+          fontSize: faixa.fontSize,
           fontWeight: 700,
-          letterSpacing: 10,
+          lineHeight: 0.98,
+          letterSpacing: faixa.letterSpacing,
           color: "#F6F4EC",
           textShadow: "0 0 12px rgba(255,255,255,0.45), 0 4px 16px rgba(0,0,0,0.85)",
           transform: "rotate(-3deg)",
+          whiteSpace: "normal",
+          overflowWrap: "break-word",
         }}
       >
-        {text}
+        {faixa.lines.map((linha, indice) => (
+          <div key={indice}>{linha}</div>
+        ))}
       </div>
       {translation && (
         <div
@@ -463,6 +601,350 @@ export const ChalkStamp: React.FC<{
   );
 };
 
+export type ExplainerGraphicType =
+  | "relogio"
+  | "contagem"
+  | "linha_do_tempo"
+  | "mapa"
+  | "diagrama";
+
+export const ExplainerGraphic: React.FC<{
+  tipo: ExplainerGraphicType;
+  rotulos?: string[];
+  valor?: string | number | null;
+  x?: number;
+  y?: number;
+  width?: number;
+  enterFrame?: number;
+  palette?: Palette;
+  accentColor?: string;
+  inkColor?: string;
+}> = ({
+  tipo,
+  rotulos = [],
+  valor = null,
+  x = 540,
+  y = 660,
+  width = 800,
+  enterFrame = 0,
+  palette = "noir",
+  accentColor = "#C92A2A",
+  inkColor,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const local = frame - enterFrame;
+  if (local < 0) return null;
+
+  const resolvedWidth = Math.max(width, 620);
+  const ink = inkColor || (palette === "paper" ? "#E8DCC6" : "#F2EAD8");
+  const progress = interpolate(local, [0, Math.max(18, fps)], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const entrada = spring({ frame: local, fps, config: { damping: 18, stiffness: 120 } });
+  const opacity = interpolate(local, [0, 6], [0, 1], { extrapolateRight: "clamp" });
+  const offsetY = interpolate(entrada, [0, 1], [40, 0]);
+
+  const desenho = (total: number) => ({
+    strokeDasharray: total,
+    strokeDashoffset: total * (1 - progress),
+  });
+
+  const textoValor = valor === null || valor === undefined ? "" : String(valor);
+  const numeros = rotulos
+    .map((r) => parseInt(r.replace(/[^0-9]/g, ""), 10))
+    .filter((n) => Number.isFinite(n));
+
+  let conteudo: React.ReactNode = null;
+
+  if (tipo === "relogio") {
+    const match = textoValor.match(/(\d{1,2})(?:[:hH.](\d{1,2}))?/);
+    const horas = match ? Math.min(12, Math.max(0, parseInt(match[1], 10))) : 12;
+    const minutos = match && match[2] ? Math.min(59, parseInt(match[2], 10)) : 0;
+    const giro = interpolate(local, [0, 26], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const anguloHora = ((horas % 12) + minutos / 60) * 30 * giro;
+    const anguloMinuto = minutos * 6 * giro;
+    const rad = (graus: number) => ((graus - 90) * Math.PI) / 180;
+    const circunferencia = 2 * Math.PI * 80;
+    conteudo = (
+      <svg width="100%" viewBox="0 0 200 200" style={{ overflow: "visible" }}>
+        <circle
+          cx={100}
+          cy={100}
+          r={80}
+          fill="none"
+          stroke={ink}
+          strokeWidth={6}
+          {...desenho(circunferencia)}
+        />
+        {Array.from({ length: 12 }).map((_, i) => {
+          const a = (i * 30 - 90) * (Math.PI / 180);
+          return (
+            <line
+              key={i}
+              x1={100 + 66 * Math.cos(a)}
+              y1={100 + 66 * Math.sin(a)}
+              x2={100 + 76 * Math.cos(a)}
+              y2={100 + 76 * Math.sin(a)}
+              stroke={ink}
+              strokeWidth={3.5}
+              opacity={progress}
+            />
+          );
+        })}
+        <line
+          x1={100}
+          y1={100}
+          x2={100 + 42 * Math.cos(rad(anguloHora))}
+          y2={100 + 42 * Math.sin(rad(anguloHora))}
+          stroke={ink}
+          strokeWidth={9}
+          strokeLinecap="round"
+          opacity={progress}
+        />
+        <line
+          x1={100}
+          y1={100}
+          x2={100 + 62 * Math.cos(rad(anguloMinuto))}
+          y2={100 + 62 * Math.sin(rad(anguloMinuto))}
+          stroke={accentColor}
+          strokeWidth={6}
+          strokeLinecap="round"
+          opacity={progress}
+        />
+        <circle cx={100} cy={100} r={8} fill={accentColor} opacity={progress} />
+        {textoValor && (
+          <text
+            x={100}
+            y={174}
+            textAnchor="middle"
+            fill={ink}
+            fontSize={30}
+            fontFamily="'BebasNeueCustom', 'Arial Black', sans-serif"
+            letterSpacing={2}
+          >
+            {textoValor}
+          </text>
+        )}
+      </svg>
+    );
+  } else if (tipo === "contagem") {
+    const alvo = Number.isFinite(Number(valor)) && Number(valor) > 0
+      ? Number(valor)
+      : Math.max(1, ...numeros, rotulos.length || 3);
+    const atual = Math.round(alvo * progress);
+    conteudo = (
+      <div style={{ textAlign: "center" }}>
+        <div
+          style={{
+            fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
+            fontSize: 184,
+            lineHeight: 0.9,
+            color: ink,
+            letterSpacing: 4,
+          }}
+        >
+          {atual}
+        </div>
+        {rotulos.length > 0 && (
+          <div
+            style={{
+              marginTop: 10,
+              fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+              fontSize: 34,
+              fontWeight: 800,
+              letterSpacing: 5,
+              textTransform: "uppercase",
+              color: accentColor,
+            }}
+          >
+            {rotulos[0]}
+          </div>
+        )}
+      </div>
+    );
+  } else if (tipo === "linha_do_tempo") {
+    const n = Math.max(1, rotulos.length);
+    conteudo = (
+      <svg width="100%" viewBox="0 0 400 190" style={{ overflow: "visible" }}>
+        <line
+          x1={30}
+          y1={70}
+          x2={370}
+          y2={70}
+          stroke={ink}
+          strokeWidth={5}
+          {...desenho(340)}
+        />
+        {rotulos.map((rotulo, i) => {
+          const px = n === 1 ? 200 : 40 + (i * 320) / (n - 1);
+          const entradaItem = interpolate(
+            local,
+            [i * 7, i * 7 + 14],
+            [0, 1],
+            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+          );
+          return (
+            <g key={`${rotulo}-${i}`} opacity={entradaItem}>
+              <circle cx={px} cy={70} r={12} fill={i === n - 1 ? accentColor : ink} />
+              <text
+                x={px}
+                y={124}
+                textAnchor="middle"
+                fill={ink}
+                fontSize={26}
+                fontWeight={800}
+                fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
+              >
+                {rotulo}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    );
+  } else if (tipo === "mapa") {
+    const escalaPino = 1 + Math.sin(local * 0.18) * 0.12;
+    const labelMapa = textoValor || rotulos[0];
+    conteudo = (
+      <svg width="100%" viewBox="0 0 220 200" style={{ overflow: "visible" }}>
+        <path
+          d="M 34 96 C 22 60 52 28 96 26 C 146 24 190 52 188 98 C 186 146 146 174 100 176 C 54 178 20 146 34 96 Z"
+          fill="none"
+          stroke={ink}
+          strokeWidth={5}
+          {...desenho(560)}
+        />
+        <path
+          d="M 62 110 C 82 92 102 118 124 100 C 142 86 158 104 166 118"
+          fill="none"
+          stroke={accentColor}
+          strokeWidth={3.5}
+          strokeDasharray="8 8"
+          opacity={progress}
+        />
+        <g transform={`translate(118 92) scale(${escalaPino})`}>
+          <circle cx={0} cy={0} r={20} fill={accentColor} opacity={0.35} />
+          <circle cx={0} cy={0} r={9} fill={accentColor} opacity={progress} />
+        </g>
+        {labelMapa && (
+          <text
+            x={110}
+            y={166}
+            textAnchor="middle"
+            fill={ink}
+            fontSize={28}
+            fontWeight={800}
+            fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
+          >
+            {labelMapa}
+          </text>
+        )}
+      </svg>
+    );
+  } else {
+    const itens = rotulos.slice(0, 4);
+    conteudo = (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 28, justifyContent: "center" }}>
+        {itens.map((rotulo, i) => {
+          const entradaItem = interpolate(
+            local,
+            [i * 6, i * 6 + 12],
+            [0, 1],
+            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+          );
+          return (
+            <div
+              key={`${rotulo}-${i}`}
+              style={{
+                width: 170,
+                textAlign: "center",
+                opacity: entradaItem,
+                transform: `translateY(${(1 - entradaItem) * 24}px)`,
+              }}
+            >
+              <svg width={78} height={78} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
+                <circle
+                  cx={32}
+                  cy={32}
+                  r={24}
+                  fill="none"
+                  stroke={accentColor}
+                  strokeWidth={4.5}
+                  {...desenho(151)}
+                />
+                <line
+                  x1={32}
+                  y1={16}
+                  x2={32}
+                  y2={40}
+                  stroke={ink}
+                  strokeWidth={4.5}
+                  strokeLinecap="round"
+                  opacity={entradaItem}
+                />
+                <line
+                  x1={20}
+                  y1={40}
+                  x2={44}
+                  y2={40}
+                  stroke={ink}
+                  strokeWidth={4.5}
+                  strokeLinecap="round"
+                  opacity={entradaItem}
+                />
+              </svg>
+              <div
+                style={{
+                  marginTop: 8,
+                  fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+                  fontSize: 24,
+                  fontWeight: 800,
+                  letterSpacing: 2,
+                  textTransform: "uppercase",
+                  color: ink,
+                }}
+              >
+                {rotulo}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const caixa = posicaoDoRecorte(x, resolvedWidth);
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: caixa.left,
+        top: y,
+        width: caixa.width,
+        boxSizing: "border-box",
+        transform: `translate(-50%, -50%) translateY(${offsetY}px)`,
+        zIndex: 22,
+        opacity,
+        backgroundColor: palette === "paper" ? "rgba(26, 22, 18, 0.88)" : "rgba(18, 15, 20, 0.88)",
+        border: "2px solid rgba(201, 42, 42, 0.65)",
+        borderRadius: 14,
+        padding: "28px 34px",
+        boxShadow: "0 20px 44px rgba(0, 0, 0, 0.56)",
+        filter: "drop-shadow(0 10px 18px rgba(0,0,0,0.75))",
+        pointerEvents: "none",
+      }}
+    >
+      {conteudo}
+    </div>
+  );
+};
+
 export const ImpactFlash: React.FC<{
   atFrames: number[];
   color?: string;
@@ -470,7 +952,7 @@ export const ImpactFlash: React.FC<{
   const frame = useCurrentFrame();
   const active = atFrames.some((f) => frame >= f && frame <= f + 2);
   if (!active) return null;
-  return <AbsoluteFill style={{ backgroundColor: color, opacity: 0.92, zIndex: 40 }} />;
+  return <AbsoluteFill style={{ backgroundColor: color, opacity: 0.92, zIndex: IMPACT_Z }} />;
 };
 
 export type CaptionCue = {
@@ -486,7 +968,12 @@ export const SyncedCaptions: React.FC<{
 }> = ({ cues, darkThemeAtFrame, highlightWords = [] }) => {
   const frame = useCurrentFrame();
   if (frame === 0) return null;
-  const active = cues.find((c) => frame >= c.startFrame && frame <= c.endFrame);
+  // Sobreposicao de cues: fica a cue mais recente que cobre o quadro (a antiga
+  // nao volta a aparecer nem encolhe a nova).
+  let active: CaptionCue | undefined;
+  for (const cue of cues) {
+    if (frame >= cue.startFrame && frame <= cue.endFrame) active = cue;
+  }
   if (!active) return null;
 
   void darkThemeAtFrame;
@@ -504,7 +991,14 @@ export const SyncedCaptions: React.FC<{
   }
 
   const local = frame - active.startFrame;
-  const op = interpolate(local, [0, 3], [0, 1], { extrapolateRight: "clamp" });
+  // Causa da legenda apagada: o fade de entrada de 3 quadros era aplicado a
+  // TODA cue, entao cues de 1-3 quadros (o SRT dividido por tempo gera "Wings."
+  // e "a tongue slides down.") nunca chegavam em 1. Cue curta nao tem fade; cue
+  // longa fica 100% opaca a partir de inicio + 3.
+  const duracao = active.endFrame - active.startFrame;
+  const op = duracao > CAPTION_FADE_FRAMES
+    ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.4, 1], { extrapolateRight: "clamp" })
+    : 1;
 
   return (
     <div

@@ -6,7 +6,7 @@ from enum import Enum
 from pathlib import Path
 from typing import NoReturn
 
-from . import artifacts, publicar
+from . import artifacts, auto_agendar, publicar
 from .journal_publicacao import Resumo
 
 if sys.version_info >= (3, 11):
@@ -57,6 +57,8 @@ def decidir(pasta: Path) -> Decisao:
                        "enquanto ele estiver assim")
     if estado is not None:
         return por_resumo(estado)
+    if (pasta / auto_agendar.ARQUIVO_RECUSA).exists():
+        return Decisao(Acao.NADA, "RECUSADO_MARCOS: nada a fazer")
     try:
         pronto = artifacts.verified(str(pasta)) is not None
     except RuntimeError:

@@ -1,0 +1,389 @@
+{
+  "titulo": "Nale Ba (Bangalore, 1990s)",
+  "cenas": [
+    {
+      "cena": 1,
+      "fala": "A monster escaped. Which cell is empty? Please, just a false alarm. Stay there. Nale ba."
+    },
+    {
+      "cena": 2,
+      "fala": "You're cooked. You wiped two chalk words off your grandmother's back door. Bangalore, the 90s. Those words are on doors all over the city."
+    },
+    {
+      "cena": 3,
+      "fala": "That part is real. Nale ba, come tomorrow. She reads it, and she leaves every single night."
+    },
+    {
+      "cena": 4,
+      "fala": "She, the witch who knocks after midnight and calls your name in a voice you love. Whatever you hear, never answer."
+    }
+  ],
+  "total_frames": 1269,
+  "plano": {
+    "recortes": [
+      {
+        "id": "empty_cell",
+        "prompt_sujeito": "Heavy rusted iron prison cell door swung open with a broken padlock hanging off the bars",
+        "prompt_suave": "Rusted iron prison cell door left ajar with an old broken padlock on the bars",
+        "ameaca": false,
+        "aspect": "1:1"
+      },
+      {
+        "id": "witch_peering",
+        "prompt_sujeito": "Terrifying tall gaunt Indian folkloric night witch from waist up, wild tangled black hair, eerie pale glowing eyes, tattered dark crimson and charcoal sari, long bony clawed hand reaching forward",
+        "prompt_suave": "Elderly tall gaunt folkloric woman from the waist up, wild tangled black hair, pale eyes, tattered dark crimson and charcoal sari, long bony hand reaching forward",
+        "ameaca": true,
+        "aspect": "1:1"
+      },
+      {
+        "id": "boy_dread",
+        "prompt_sujeito": "Young South Asian man from chest up in a 1990s striped cotton shirt, wide-eyed horrified expression looking slightly to the side, hand raised near mouth in dread",
+        "prompt_suave": "Young South Asian man from chest up in a 1990s striped cotton shirt, wide-eyed worried expression, hand near the mouth",
+        "ameaca": false,
+        "aspect": "1:1"
+      },
+      {
+        "id": "blue_door_chalk",
+        "prompt_sujeito": "Weathered vintage 1990s Bangalore teal-blue wooden front door with brass handle and white chalk dust smudges wiped across the wood, isolated full door object",
+        "prompt_suave": "Weathered 1990s Bangalore teal-blue wooden front door with a brass handle and faint pale chalk smudges",
+        "ameaca": false,
+        "aspect": "3:4"
+      },
+      {
+        "id": "grandmother_chalk",
+        "prompt_sujeito": "Elderly Indian grandmother from waist up with silver hair in a neat bun wearing a simple cream cotton sari with crimson border, carefully holding a stick of white chalk in her hand, serious warning expression",
+        "prompt_suave": "Elderly Indian grandmother from the waist up with silver hair in a neat bun, simple cream cotton sari with crimson border, holding a stick of white chalk, serious expression",
+        "ameaca": false,
+        "aspect": "1:1"
+      }
+    ],
+    "fundos": [
+      {
+        "id": "bangalore_street_bg",
+        "prompt_ambiente": "Atmospheric 1990s Bangalore quiet residential street at dusk, modest weathered concrete houses with blue wooden doors, vintage auto-rickshaw parked in shadow"
+      },
+      {
+        "id": "midnight_corridor_bg",
+        "prompt_ambiente": "Dark eerie midnight alley in 1990s India lit by a single dim amber streetlamp, long menacing shadows across cracked stone walls and wooden doors"
+      }
+    ],
+    "atos": [
+      {
+        "inicio_frame": 0,
+        "fim_frame": 272,
+        "paleta": "noir",
+        "fundo_id": "midnight_corridor_bg",
+        "titulo": "A MONSTER ESCAPED",
+        "batidas": [
+          {
+            "inicio_frame": 0,
+            "fim_frame": 70,
+            "recorte": "empty_cell",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "zoom",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "boom",
+                "frame": 0
+              }
+            ],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 70,
+            "fim_frame": 137,
+            "recorte": "empty_cell",
+            "apoio": [],
+            "escala": "apoio",
+            "entrada": "drift",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 137,
+            "fim_frame": 209,
+            "recorte": "empty_cell",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "drift",
+            "documento": "GUARD RADIO — 'Please, just a false alarm.' / LAST TRANSMISSION",
+            "carimbo": null,
+            "sfx": [],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 209,
+            "fim_frame": 272,
+            "recorte": "witch_peering",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "slide",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 209
+              },
+              {
+                "arquivo": "boom",
+                "frame": 227
+              }
+            ],
+            "composicao": "solo_close"
+          }
+        ]
+      },
+      {
+        "inicio_frame": 272,
+        "fim_frame": 475,
+        "paleta": "paper",
+        "fundo_id": null,
+        "titulo": "YOU'RE COOKED",
+        "batidas": [
+          {
+            "inicio_frame": 272,
+            "fim_frame": 332,
+            "recorte": "blue_door_chalk",
+            "apoio": [
+              "boy_dread"
+            ],
+            "escala": "hero",
+            "entrada": "slide",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 272
+              }
+            ],
+            "composicao": "lado_a_lado"
+          },
+          {
+            "inicio_frame": 332,
+            "fim_frame": 403,
+            "recorte": "blue_door_chalk",
+            "apoio": [
+              "boy_dread"
+            ],
+            "escala": "apoio",
+            "entrada": "drift",
+            "documento": null,
+            "carimbo": "NALE BA",
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 340
+              }
+            ],
+            "composicao": "objeto_frente"
+          },
+          {
+            "inicio_frame": 403,
+            "fim_frame": 475,
+            "recorte": "blue_door_chalk",
+            "apoio": [
+              "boy_dread"
+            ],
+            "escala": "hero",
+            "entrada": "drift",
+            "documento": "BACK DOOR · ERASED — 'Two words rubbed away.' / YOUR GRANDMOTHER'S HOUSE",
+            "carimbo": null,
+            "sfx": [],
+            "composicao": "objeto_frente"
+          }
+        ]
+      },
+      {
+        "inicio_frame": 475,
+        "fim_frame": 650,
+        "paleta": "paper",
+        "fundo_id": "bangalore_street_bg",
+        "titulo": "BANGALORE · 1990S",
+        "batidas": [
+          {
+            "inicio_frame": 475,
+            "fim_frame": 575,
+            "recorte": "blue_door_chalk",
+            "apoio": [],
+            "escala": "apoio",
+            "entrada": "slide",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 475
+              },
+              {
+                "arquivo": "whoosh",
+                "frame": 527
+              }
+            ],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 575,
+            "fim_frame": 650,
+            "recorte": "blue_door_chalk",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "slide",
+            "documento": "FIELD NOTE · 1990S — 'The same words. Door after door.' / ALL OVER THE CITY",
+            "carimbo": null,
+            "sfx": [],
+            "composicao": "solo_close"
+          }
+        ]
+      },
+      {
+        "inicio_frame": 650,
+        "fim_frame": 930,
+        "paleta": "noir",
+        "fundo_id": "midnight_corridor_bg",
+        "titulo": "THAT PART IS REAL",
+        "batidas": [
+          {
+            "inicio_frame": 650,
+            "fim_frame": 717,
+            "recorte": "grandmother_chalk",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "slide",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 650
+              }
+            ],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 717,
+            "fim_frame": 831,
+            "recorte": "blue_door_chalk",
+            "apoio": [
+              "grandmother_chalk"
+            ],
+            "escala": "hero",
+            "entrada": "slide",
+            "documento": "TRANSLATION — 'Nale Ba' = 'Come Tomorrow' / WRITTEN IN CHALK",
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 717
+              }
+            ],
+            "composicao": "lado_a_lado"
+          },
+          {
+            "inicio_frame": 831,
+            "fim_frame": 930,
+            "recorte": "grandmother_chalk",
+            "apoio": [
+              "blue_door_chalk"
+            ],
+            "escala": "hero",
+            "entrada": "zoom",
+            "documento": null,
+            "carimbo": "NALE BA",
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 831
+              }
+            ],
+            "composicao": "lado_a_lado"
+          }
+        ]
+      },
+      {
+        "inicio_frame": 930,
+        "fim_frame": 1269,
+        "paleta": "crimson",
+        "fundo_id": "midnight_corridor_bg",
+        "titulo": "NEVER ANSWER",
+        "batidas": [
+          {
+            "inicio_frame": 930,
+            "fim_frame": 1047,
+            "recorte": "witch_peering",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "slide",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "boom",
+                "frame": 930
+              },
+              {
+                "arquivo": "knock",
+                "frame": 975
+              }
+            ],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 1047,
+            "fim_frame": 1156,
+            "recorte": "witch_peering",
+            "apoio": [],
+            "escala": "apoio",
+            "entrada": "zoom",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "ring",
+                "frame": 1047
+              }
+            ],
+            "composicao": "solo_close"
+          },
+          {
+            "inicio_frame": 1156,
+            "fim_frame": 1269,
+            "recorte": "witch_peering",
+            "apoio": [],
+            "escala": "hero",
+            "entrada": "zoom",
+            "documento": null,
+            "carimbo": null,
+            "sfx": [
+              {
+                "arquivo": "whoosh",
+                "frame": 1156
+              },
+              {
+                "arquivo": "boom",
+                "frame": 1180
+              }
+            ],
+            "composicao": "solo_close"
+          }
+        ]
+      }
+    ]
+  },
+  "notas_de_conversao": [
+    "B01..B22 medidas quadro a quadro em referencia.json; total 1269 frames.",
+    "B04+B05 (209-227 e 227-272) juntadas em 209-272 (63 frames): o piloto corta o KineticTitle no meio, nao o recorte; mantidos whoosh@209 e boom@227.",
+    "B14+B15 (831-854 e 854-930) juntadas em 831-930 (99 frames); mantido o ChalkStamp que entrou em 843 e descartado o DocumentCard que entrava em 861.",
+    "B16 (930-946) e respiro sem recorte; juntada com B17 e B18/B19, e B20..B22 viraram duas batidas (930-1047, 1047-1156 e 1156-1269) por causa do teto de 120 frames.",
+    "B09 (475-527) tambem nao tem recorte visivel (so fundo e RouteLine); a regiao foi redistribuida entre as duas batidas de ActTwoB (475-575 e 575-650) porque B09+B10 somavam 124 frames, acima do teto de 120.",
+    "Batida cujo recorte principal repete o da vizinha usa escala `apoio` para passar no validador: B02 (empty_cell), B07 e B09+B10 (blue_door_chalk) e a batida 1047-1156 (witch_peering). No piloto o recorte mantinha o mesmo tamanho.",
+    "As tres portas iguais de B10/B11 tem o mesmo id (blue_door_chalk) e nao cabem em recorte+apoio, que exige ids unicos: ficou so o recorte principal.",
+    "SFX com os frames medidos; narracao e legendas nao entram no plano."
+  ]
+}

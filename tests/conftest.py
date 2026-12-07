@@ -25,6 +25,15 @@ CRED_PADRAO = ("Kevin MacLeod (incompetech.com)\n"
                "Licensed under Creative Commons: By Attribution 4.0 License")
 
 
+@pytest.fixture(autouse=True)
+def pythonpath_do_src_para_subprocessos(monkeypatch):
+    """Subprocesso de teste sempre acha `dramamuse`, mesmo sem PYTHONPATH herdado."""
+    resolvido = str(ROOT / "src")
+    atual = os.environ.get("PYTHONPATH")
+    partes = [resolvido, *([atual] if atual else [])]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(partes))
+
+
 def _shard_slow():
     import importlib.util
 
@@ -164,7 +173,7 @@ def tentativa(monkeypatch):
         permitidos = {"recuperacao.json", "roteiro.json", "post.md", "narracao.mp3",
                       "narracao.json", "legendas.srt", "legendas.ass", "manifesto.json"}
 
-        def da_recuperacao(k):
+        def da_recuperacao(k, permitidos=permitidos):
             return k in permitidos or k.startswith(("cena-", "imagem-", "fala-"))
 
         if "recuperacao.json" in depois:
@@ -405,6 +414,9 @@ def job_isolado(tmp_path):
         "DRAMAMUSE_DADOS": str(dados),
         "DRAMAMUSE_TEMPORADA": str(temporada),
         "DRAMAMUSE_PERFIL": "en_folclore",
+        # O caminho historico do job publica direto; a espera remotion tem testes
+        # proprios (test_auto_agendar) e nao deve segurar os fakes de host/Buffer.
+        "DRAMAMUSE_LIBERACOES_MIN": "0",
         # o aviso externo (avisar.sh real) tem teste proprio em test_auto_agendar
         "DRAMAMUSE_AVISO": "0",
         "DRAMAMUSE_AVISAR": str(avisar),

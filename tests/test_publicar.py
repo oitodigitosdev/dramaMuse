@@ -65,11 +65,12 @@ def test_montar_input_recusa_fila_fora_de_rascunho():
         montar_input("youtube", "canal1", META, "https://x/y.mp4", agendar="")
 
 
-def _pasta_verificada(tmp_path, ok=True, perfil="en_folclore"):
+def _pasta_verificada(tmp_path, ok=True, perfil="en_folclore", renderer="remotion_m4"):
     (tmp_path / "short.mp4").write_bytes(b"video")
     (tmp_path / "roteiro.json").write_text(json.dumps({"metadados": META}))
     from dramamuse import artifacts
-    (tmp_path / "manifesto.json").write_text(json.dumps({"perfil": perfil, "trilha": None}))
+    (tmp_path / "manifesto.json").write_text(json.dumps(
+        {"perfil": perfil, "trilha": None, "renderer": renderer}))
     artifacts.record_render_rights(tmp_path, None)
     attempt = artifacts.invalidate(tmp_path, "in_progress")
     bundle, identity = artifacts.snapshot(tmp_path)
@@ -333,6 +334,7 @@ def test_turno_preparado_agenda_depois_de_deploy_com_politica_nova(tmp_path, buf
     monkeypatch.setattr(auto_agendar, "_verificar_episodio",
                         lambda caminho: {"ok": True, "motivos": []})
     monkeypatch.setenv(auto_agendar.VARIAVEL, "1")
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "0")
 
     rel = auto_agendar.agendar(
         str(pasta), agora=datetime(2098, 12, 31, 10, 0, tzinfo=publicar.FUSO_PADRAO),

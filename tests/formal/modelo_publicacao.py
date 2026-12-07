@@ -284,7 +284,8 @@ def _preparar_pasta_verificada(pasta: Path, ep_id: str = "s01e21") -> None:
     (pasta / "short.mp4").write_bytes(b"video-modelo")
     (pasta / "roteiro.json").write_text(json.dumps({"metadados": META_FIXTURE}), encoding="utf-8")
     (pasta / "manifesto.json").write_text(
-        json.dumps({"perfil": "en_folclore", "trilha": None}), encoding="utf-8"
+        json.dumps({"perfil": "en_folclore", "trilha": None,
+                    "renderer": "remotion_m4"}), encoding="utf-8"
     )
     artifacts.record_render_rights(pasta, None)
     attempt = artifacts.invalidate(pasta, "in_progress")
@@ -532,6 +533,7 @@ def _instalar_ambiente_modelo(ep_dir: Path, buf: BufferNaoDeterministico) -> con
             "BUFFER_CHANNEL_TIKTOK",
             "BUFFER_ORG",
             "DRAMAMUSE_AUTO_AGENDAR",
+            "DRAMAMUSE_LIBERACOES_MIN",
         )
     }
 
@@ -549,6 +551,7 @@ def _instalar_ambiente_modelo(ep_dir: Path, buf: BufferNaoDeterministico) -> con
     os.environ["BUFFER_CHANNEL_TIKTOK"] = "tt1"
     os.environ.pop("BUFFER_ORG", None)
     os.environ["DRAMAMUSE_AUTO_AGENDAR"] = "1"
+    os.environ["DRAMAMUSE_LIBERACOES_MIN"] = "0"
     stack.callback(_restaurar_env)
 
     sessions_mod = __import__("requests.sessions", fromlist=["Session"])
@@ -1412,9 +1415,12 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
             return [{"servico": "youtube", "estado_editorial": "agendado", "dueAt": agendar}]
 
         env_orig = os.environ.get("DRAMAMUSE_AUTO_AGENDAR")
+        min_orig = os.environ.get("DRAMAMUSE_LIBERACOES_MIN")
         orig_verif = auto_agendar._verificar_episodio
         try:
             os.environ["DRAMAMUSE_AUTO_AGENDAR"] = "1"
+            # O modelo mede a trava, nao a espera pelo Marcos: sem teto remotion.
+            os.environ["DRAMAMUSE_LIBERACOES_MIN"] = "0"
             auto_agendar._verificar_episodio = _verificar_sincronizado
 
             def _worker(idx: int) -> None:
@@ -1440,6 +1446,10 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
                 os.environ.pop("DRAMAMUSE_AUTO_AGENDAR", None)
             else:
                 os.environ["DRAMAMUSE_AUTO_AGENDAR"] = env_orig
+            if min_orig is None:
+                os.environ.pop("DRAMAMUSE_LIBERACOES_MIN", None)
+            else:
+                os.environ["DRAMAMUSE_LIBERACOES_MIN"] = min_orig
 
         for idx, exc in enumerate(erros):
             if exc is not None:

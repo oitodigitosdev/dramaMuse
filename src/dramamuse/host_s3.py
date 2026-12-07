@@ -192,8 +192,6 @@ def _protocol(path,expected_sha,config,pipe):
                 version=_Version(config.bucket,config.region,key,r.headers.get('x-amz-version-id'))
             if source.tell()!=st.st_size or (os.fstat(source.fileno()).st_size, os.fstat(source.fileno()).st_mtime_ns)!=(st.st_size,st.st_mtime_ns):
                 raise ValueError('source changed during upload')
-            with _send(session,pipe,config,'GET',version.url) as r:
-                _read_version(r,version,expected_sha,st.st_size)
             with _send(session,pipe,config,'GET',version.url,signed=False) as r:
                 _read_version(r,version,expected_sha,st.st_size)
             return HostedMedia(expected_sha,version.binding,version.url)
@@ -235,10 +233,10 @@ def hospedar(bundle_path: Path, *, expected_sha: str, config: ConfigS3) -> Hoste
             if remaining<=0 or not parent.poll(remaining):
                 raise RuntimeError('deadline S3 excedido; worker encerrado')
             message=parent.recv()
-            if message==('reserve','s3') and count<4:
+            if message==('reserve','s3') and count<3:
                 custo.reservar('s3'); count+=1
                 parent.send(('grant',))
-            elif len(message)==2 and message[0]=='done' and count==4:
+            elif len(message)==2 and message[0]=='done' and count==3:
                 return parse_binding(message[1])
             else:
                 raise RuntimeError('S3 recusou prova da versao e dos bytes aprovados')

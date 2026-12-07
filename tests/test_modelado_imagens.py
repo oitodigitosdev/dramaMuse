@@ -261,7 +261,7 @@ def test_reescrever_imagens_aplica_uma_chamada_sem_mutar_e_atualiza_frame0(tmp_p
     copia_antes = copy.deepcopy(original)
     chamadas: list[list[dict]] = []
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         chamadas.append(mensagens)
         return json.dumps({
             "imagens": [
@@ -323,7 +323,7 @@ def test_reescrever_imagens_fallback_na_original_ou_na_segura(tmp_path, monkeypa
         ],
     )
     roteiro = modelado.montar_roteiro(ref, [], cultura="india")
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "A door covered in glowing text and letters"},
             {"n": 2, "descricao": "An old photograph of a wooden gate"},
@@ -373,7 +373,7 @@ def test_reescrever_imagens_corrige_duplicada_consecutiva(tmp_path, monkeypatch)
         ],
     )
     roteiro = modelado.montar_roteiro(ref, [])
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "A ghostly woman walking down a dark hallway"},
             {"n": 2, "descricao": "A ghostly woman walking down a dark hallway"},
@@ -411,7 +411,7 @@ def test_reescrever_imagens_mantem_cartela_intocada(tmp_path, monkeypatch):
     cartela_antes = copy.deepcopy(roteiro["cenas"][0]["imagens"][1])
     prompts: list[str] = []
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         prompts.append(mensagens[0]["content"])
         return json.dumps({
             "imagens": [
@@ -441,7 +441,7 @@ def test_reescrever_imagens_resposta_invalida_ou_vazia_aplica_fallback_sem_cache
         tmp_path, monkeypatch, capsys, resposta):
     ref, original = _roteiro_exemplo(tmp_path)
     copia = copy.deepcopy(original)
-    monkeypatch.setattr(llm, "completar", lambda m: resposta)
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: resposta)
 
     novo = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
 
@@ -491,7 +491,7 @@ def test_mapa_imagens_por_n_so_aceita_n_inteiro_finito_e_descricao_str():
 def test_reescrever_imagens_grava_cache_quando_ao_menos_uma_do_llm_e_usada(
         tmp_path, monkeypatch):
     ref, original = _roteiro_exemplo(tmp_path)
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "Stingy Jack walking across dark misty fields at night"},
             {"n": 2, "descricao": "An old vintage photo of children"},
@@ -506,7 +506,7 @@ def test_reescrever_imagens_grava_cache_quando_ao_menos_uma_do_llm_e_usada(
 
 def test_reescrever_imagens_rejeita_smartphone_do_llm(tmp_path, monkeypatch, capsys):
     ref, original = _roteiro_exemplo(tmp_path)
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "A teenager staring at his smartphone in a dark bedroom"},
             {"n": 2, "descricao": "A glowing lantern hovering above wet grass"},
@@ -556,7 +556,7 @@ def test_reescrever_imagens_usar_cache_false_nao_le_nem_grava_cache(
     roteiro = modelado.montar_roteiro(ref, [{"de": "Lalo", "para": "Andres"}], cultura="india")
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -592,7 +592,7 @@ def test_reescrever_imagens_cache_invalida_por_cultura_trocas_e_ancora(
     roteiro = modelado.montar_roteiro(ref, [{"de": "Lalo", "para": "Andres"}], cultura="india")
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -638,7 +638,7 @@ def test_reescrever_imagens_ignora_cache_corrompido_e_chama_llm(
     cache_path.write_text(conteudo_corrompido.replace("MESMO", sha), encoding="utf-8")
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -681,7 +681,7 @@ def test_reescrever_imagens_cartela_como_primeira_preserva_frame0(tmp_path, monk
 
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -737,7 +737,7 @@ def test_repeticao_consecutiva_atravessando_cartela(tmp_path, monkeypatch):
     assert "imagem 3" in check.valor and "repetida" in check.valor
 
     # Reescrita tambem detecta repeticao atravessando a cartela e diferencia a imagem 3
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "A tall cloaked figure standing outside a wooden door"},
             {"n": 2, "descricao": "A tall cloaked figure standing outside a wooden door"},
@@ -759,7 +759,7 @@ def test_reescrever_imagens_cache_evita_segunda_chamada_e_invalida_ao_mudar(
     roteiro = modelado.montar_roteiro(ref, [{"de": "Lalo", "para": "Andres"}], cultura="india")
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -791,7 +791,7 @@ def test_reescrever_imagens_cache_evita_segunda_chamada_e_invalida_ao_mudar(
 def test_reescrever_imagens_dry_run_nao_chama_llm_nem_grava_cache(tmp_path, monkeypatch):
     ref, original = _roteiro_exemplo(tmp_path)
     monkeypatch.setattr(llm, "completar",
-                        lambda m: pytest.fail("dry_run nao pode chamar llm.completar"))
+                        lambda m, **_kw: pytest.fail("dry_run nao pode chamar llm.completar"))
 
     novo = modelado.reescrever_imagens(original, dry_run=True, referencia=ref)
 
@@ -811,7 +811,7 @@ def test_cli_modelar_reescreve_imagens_antes_do_conferir_literal(tmp_path, monke
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
     etapas: list[str] = []
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         texto = mensagens[0]["content"]
         if "nomes_inventados" in texto:
             etapas.append("trocas")
@@ -895,7 +895,7 @@ def test_retomada_modelado_preserva_roteiro_aprovado_mesmo_com_reescrita(
     (pasta / "roteiro.json").write_text(json.dumps(salvo), encoding="utf-8")
     recuperacao.salvar(str(pasta), recuperacao.novo())
 
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "A fresh rewritten scene that must not overwrite salvo"},
             {"n": 2, "descricao": "Another fresh rewritten scene by speech"},
@@ -985,7 +985,7 @@ def test_cli_modelar_retomada_nao_chama_llm(tmp_path, monkeypatch, onde):
     monkeypatch.setenv("TYPESAFE_API_KEY", "chave-teste-offline")
     monkeypatch.setenv("RUNWARE_API_KEY", "chave-teste-offline")
     monkeypatch.setattr(llm, "completar",
-                        lambda m: pytest.fail("retomada nao pode chamar llm.completar"))
+                        lambda m, **_kw: pytest.fail("retomada nao pode chamar llm.completar"))
     monkeypatch.setattr(temas, "julgar_roteiro",
                         lambda *a, **k: pytest.fail("retomada nao pode re-julgar"))
     monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso)
@@ -1144,7 +1144,7 @@ def test_reescrever_imagens_grava_politica_no_fallback_seguro_e_no_cache(tmp_pat
     assert "politica_imagens" not in original
 
     # Fallback seguro (resposta invalida do LLM): ainda grava politica_imagens
-    monkeypatch.setattr(llm, "completar", lambda m: "nao e json")
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: "nao e json")
     fallback = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
     assert fallback["politica_imagens"] == modelado.POLITICA_IMAGENS
     assert "politica_imagens" not in original
@@ -1152,7 +1152,7 @@ def test_reescrever_imagens_grava_politica_no_fallback_seguro_e_no_cache(tmp_pat
     assert check_fb.ok is True and check_fb.obrigatoria is True
 
     # Caminho normal e cache hit tambem gravam politica_imagens
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "Stingy Jack trudging along a muddy road"},
             {"n": 2, "descricao": "A glowing hollowed turnip resting on wet stone"},
@@ -1162,7 +1162,7 @@ def test_reescrever_imagens_grava_politica_no_fallback_seguro_e_no_cache(tmp_pat
     primeiro = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
     assert primeiro["politica_imagens"] == modelado.POLITICA_IMAGENS
     monkeypatch.setattr(llm, "completar",
-                        lambda m: pytest.fail("cache deveria atender sem LLM"))
+                        lambda m, **_kw: pytest.fail("cache deveria atender sem LLM"))
     do_cache = modelado.reescrever_imagens(original, dry_run=False, referencia=ref)
     assert do_cache["politica_imagens"] == modelado.POLITICA_IMAGENS
 
@@ -1187,7 +1187,7 @@ def test_script_reescrever_imagens_gera_relatorio_offline(tmp_path, monkeypatch)
 
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -1381,7 +1381,7 @@ def test_imagem_1_sem_entidade_e_corrigida_pelo_fallback_e_prompt_pede_ameaca(
     ref, roteiro = _roteiro_tikbalang(tmp_path)
     prompts: list[str] = []
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         prompts.append(mensagens[0]["content"])
         return json.dumps({
             "imagens": [
@@ -1427,7 +1427,7 @@ def test_cache_com_imagem_1_sem_ameaca_e_ignorado_e_nao_grava_invalido(
 
     chamadas = 0
 
-    def fake_llm(mensagens):
+    def fake_llm(mensagens, **_kw):
         nonlocal chamadas
         chamadas += 1
         return json.dumps({
@@ -1452,7 +1452,7 @@ def test_cache_com_imagem_1_sem_ameaca_e_ignorado_e_nao_grava_invalido(
 
     # Cache novo e aceito sem nova chamada ao LLM.
     monkeypatch.setattr(llm, "completar",
-                        lambda m: pytest.fail("cache valido nao chama LLM"))
+                        lambda m, **_kw: pytest.fail("cache valido nao chama LLM"))
     do_cache = modelado.reescrever_imagens(roteiro, dry_run=False, referencia=ref)
     assert do_cache["cenas"][0]["imagens"][0]["descricao"] == (
         novo["cenas"][0]["imagens"][0]["descricao"])
@@ -1532,7 +1532,7 @@ def test_fallback_da_imagem_1_poe_a_ameaca_na_frente_do_cenario_original(
     roteiro["cenas"][0]["imagens"][0]["descricao"] = (
         "Wide view of a lush tropical Philippine mountain trail winding into "
         "misty peaks, with warm lantern light on the ferns") + modelado.SUFIXO_IMAGEM
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "A quiet forest path under pale moonlight"},
             {"n": 2, "descricao": "A tall shadow between the dark trees"},
@@ -1566,7 +1566,7 @@ def test_fallback_da_imagem_1_sem_traco_fisico_cai_no_formato_curto(monkeypatch)
         }],
     }
     assert modelado.ameaca_da_primeira_imagem(roteiro).traco is None
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [{"n": 1, "descricao": "An empty dirt highway under dark clouds"}]
     }))
 
@@ -1587,7 +1587,7 @@ def test_fallback_da_imagem_1_trunca_o_cenario_e_preserva_a_ameaca(
     roteiro["cenas"][0]["imagens"][0]["descricao"] = (
         "A narrow mountain trail " +
         "winding between wet ferns and carved stones " * 80)
-    monkeypatch.setattr(llm, "completar", lambda m: json.dumps({
+    monkeypatch.setattr(llm, "completar", lambda m, **_kw: json.dumps({
         "imagens": [
             {"n": 1, "descricao": "An empty stone trail in the fog"},
             {"n": 2, "descricao": "A tall shadow between the dark trees"},

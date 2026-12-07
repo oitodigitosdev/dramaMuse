@@ -20,8 +20,13 @@ from .contrato import perfil
 POLICY = "artifact-binding-v2"
 FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade.txt", "legendas.srt",
          "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json",
-         "remotion_episode.tsx")
-PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png")
+         "remotion_episode.tsx", "plano_visual.json")
+PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
+            "recorte-*.png", "fundo-*.png")
+# CoW reflink (Linux FICLONE) evita duplicar blocos em Btrfs/XFS mantendo
+# isolamento real de inode contra sobrescrita in-place (`ffmpeg -y`).
+_FICLONE = 0x40049409
+_REFLINK_EXTS = frozenset({".mp4", ".png", ".jpg", ".mp3", ".wav"})
 
 # Fonte unica dos donos autorizados a gravar cada artefato de episodio no disco.
 # O lint AST em tests/test_regras_repo.py bloqueia gravacoes estaticamente
@@ -47,6 +52,10 @@ DONOS: dict[str, tuple[str, ...]] = {
     "manifesto.json": ("manifesto._gravar",),
     "narracao.mp3": ("tts._concatenar",),
     "plano-imagens.json": (),  # legado da fabrica: so leitura
+    "plano_visual.json": (
+        "remotion_m4._carregar_ou_gerar_plano",
+        "remotion_m4.preparar_assets_plano_visual",
+    ),
     "post.md": ("pipeline.escrever_post",),
     "prova.jpg": ("verificar._gravar_prova",),
     "publicacao.json": ("journal_publicacao.Journal.save",),
@@ -54,6 +63,13 @@ DONOS: dict[str, tuple[str, ...]] = {
     "recuperacao.json": ("recuperacao.salvar",),
     "recusa.json": ("modelado.recusar_referencia",),
     "remotion_episode.tsx": ("remotion_m4.montar_remotion_m4",),
+    # Resposta crua do M4 em cada etapa: plano visual, geracao, correcao e
+    # revisao visual, para diagnosticar falha sem repetir a chamada paga.
+    "remotion_m4_raw-*.txt": (
+        "remotion_m4.gerar_plano_visual",
+        "remotion_m4.montar_remotion_m4",
+        "remotion_m4._revisar_visual",
+    ),
     "roteiro.json": ("pipeline.gravar_roteiro",),
     "run.json": ("custo.Orcamento.gravar",),
     # O render grava, ja com a capa do frame 0 na passada final, e a cartela
@@ -68,6 +84,8 @@ DONOS: dict[str, tuple[str, ...]] = {
     "verificacao.json": ("artifacts.gravar_verificacao",),
     # Legado: so e lido (e o marcador apagado); ninguem pode gravar de novo.
     "publicacao-tentativa.json": (),
+    "recorte-*.png": ("remotion_m4.preparar_assets_plano_visual",),
+    "fundo-*.png": ("remotion_m4.preparar_assets_plano_visual",),
 }
 
 
@@ -184,6 +202,17 @@ def verifier_policy():
             "profile_motion": "required-when-contract-declares-shots"}
 
 
+def _copiar_isolado(src: Path, dst: Path) -> None:
+    if src.suffix.lower() in _REFLINK_EXTS and hasattr(fcntl, "ioctl"):
+        try:
+            with src.open("rb") as f_src, dst.open("wb") as f_dst:
+                fcntl.ioctl(f_dst.fileno(), _FICLONE, f_src.fileno())
+            return
+        except OSError:
+            dst.unlink(missing_ok=True)
+    shutil.copyfile(src, dst)
+
+
 def snapshot(pasta):
     pasta = Path(pasta)
     files = inventory(pasta)
@@ -197,7 +226,7 @@ def snapshot(pasta):
     bundle = Path(tempfile.mkdtemp(dir=root, prefix=bundle_id + "-"))
     for name, value in files.items():
         if value is not None:
-            shutil.copyfile(pasta / name, bundle / name)
+            _copiar_isolado(pasta / name, bundle / name)
     if inventory(bundle) != files:
         shutil.rmtree(bundle)
         raise RuntimeError("artifact changed during snapshot")

@@ -81,17 +81,17 @@ def test_invalid_config(monkeypatch,key,value):
     with pytest.raises(RuntimeError): host_s3.configurar_do_ambiente()
 
 
-def test_real_signer_four_requests_and_durable_count(monkeypatch,tmp_path):
+def test_real_signer_three_requests_and_durable_count(monkeypatch,tmp_path):
     pytest.importorskip('botocore')
     env(monkeypatch)
     sends=transport(monkeypatch,tmp_path)
     p=approved(tmp_path)
     with custo.execucao(tmp_path/'operation'):
         result=host_s3.hospedar(p, expected_sha=SHA, config=host_s3.configurar_do_ambiente())
-        assert custo.contagens()=={'s3':4}
+        assert custo.contagens()=={'s3':3}
     rows=[json.loads(s) for s in sends.read_text().splitlines()]
-    assert [r['method'] for r in rows]==['GET','PUT','GET','GET']
-    assert [r['authorized'] for r in rows]==[True,True,True,False]
+    assert [r['method'] for r in rows]==['GET','PUT','GET']
+    assert [r['authorized'] for r in rows]==[True,True,False]
     assert rows[1]['body']==BODY.decode()
     assert rows[1]['hash']==SHA
     assert all(r['redirects'] is False and r['trust_env'] is False for r in rows)
@@ -124,13 +124,13 @@ def test_hash_and_symlink_before_send(monkeypatch,tmp_path):
 def test_budget_exhaustion_prevents_physical_send(monkeypatch,tmp_path):
     pytest.importorskip('botocore')
     env(monkeypatch); sends=transport(monkeypatch,tmp_path)
-    with custo.execucao(tmp_path/'operation',limite=3):
+    with custo.execucao(tmp_path/'operation',limite=2):
         with pytest.raises(custo.OrcamentoEsgotado): host_s3.hospedar(approved(tmp_path),expected_sha=SHA,config=host_s3.configurar_do_ambiente())
-        assert custo.contagens()=={'s3':3}
-    assert len(sends.read_text().splitlines())==3
+        assert custo.contagens()=={'s3':2}
+    assert len(sends.read_text().splitlines())==2
     with custo.execucao(tmp_path/'operation',limite=100):
         with pytest.raises(custo.OrcamentoEsgotado): host_s3.hospedar(tmp_path/'short.mp4',expected_sha=SHA,config=host_s3.configurar_do_ambiente())
-        assert custo.contagens()=={'s3':3}
+        assert custo.contagens()=={'s3':2}
 
 
 def test_deadline_reaps_worker(monkeypatch,tmp_path):

@@ -26,6 +26,9 @@ def ler(pasta: str) -> dict:
         return json.load(f)
 
 
+ler_manifesto = ler
+
+
 def _gravar(pasta: str, manifesto: dict) -> None:
     # `caminho(pasta)` esconderia o nome do artefato do lint de dono unico.
     p = os.path.join(pasta, NOME)

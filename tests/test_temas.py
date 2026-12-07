@@ -83,3 +83,40 @@ def test_cli_publicar_e_verificar_nao_mudam_o_perfil(monkeypatch):
         cli.main()
     assert erro.value.code == 0
     assert "DRAMAMUSE_PERFIL" not in os.environ
+
+
+def test_perguntas_qualidade_roteiro_mantem_apenas_qualidade_e_gancho():
+    from dramamuse import temas
+
+    perguntas = temas._perguntas_qualidade_roteiro()
+    assert set(perguntas) == {"qualidade", "gancho"}
+    for beat in temas.BEATS_ROTEIRO:
+        assert beat not in perguntas
+
+
+def test_montar_estado_roteiro_enxuto_sem_duplicar_roteiro_nem_design(monkeypatch):
+    import copy
+    from dramamuse import temas
+    from dramamuse.contrato import perfil_ativo
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    roteiro = {
+        "avulso": True, "titulo": "The Bell", "criatura": "spirit", "estrutura": "encounter",
+        "gancho_tela": {"texto": "NEVER RING", "imagem_frame0": "pale hand on rusted bell"},
+        "cenas": [
+            {"fala": "He rang the bell.", "estilo_voz": "tense",
+             "imagens": [{"ancora": 0.0, "descricao": "pale hand on rusted bell"}, {"ancora": 0.5, "descricao": "dark dock"}]},
+            {"fala": "Something answered.", "estilo_voz": "ominous",
+             "imagens": [{"ancora": 0.0, "descricao": "wet fingers"}, {"ancora": 0.5, "descricao": "lantern over water"}]},
+        ],
+    }
+    ct = perfil_ativo()
+    estado = temas.montar_estado_roteiro(roteiro, regras=ct.regras, design=temas.design_do_roteiro(roteiro, ct))
+    assert "roteiro" not in estado and "design" not in estado
+    assert (estado["modo"], estado["title"], estado["creature"], estado["structure"]) == ("avulso", "The Bell", "spirit", "encounter")
+    assert estado["regras"] is not None and estado["hook_pieces"]["screen_text"] == "NEVER RING"
+    assert estado["scenes"] == [{"index": 1, "speech": "He rang the bell.", "estilo_voz": "tense"}, {"index": 2, "speech": "Something answered.", "estilo_voz": "ominous"}]
+    v1, mutado = temas.vinculo_jev(roteiro), copy.deepcopy(roteiro)
+    mutado["cenas"][1]["imagens"][1]["descricao"] = "cracked oar"
+    v2 = temas.vinculo_jev(mutado)
+    assert v1["estado_sha256"] == v2["estado_sha256"] and v1["regras_sha256"] != v2["regras_sha256"] and v1["roteiro_sha256"] != v2["roteiro_sha256"]

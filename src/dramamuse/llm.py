@@ -182,13 +182,29 @@ def _fallback_imediato(erro: BaseException) -> bool:
     return any(marcador in corpo for marcador in MARCADORES_BILLING)
 
 
-def completar(mensagens: list[dict]) -> str:
+def completar(mensagens: list[dict], effort: str | None = None,
+              max_tokens: int | None = None) -> str:
     """Pede o roteiro na cadeia de providers e devolve o texto do primeiro que responder."""
     from .utils import redigir
 
+    if effort is not None and effort not in EFFORTS_VALIDOS:
+        raise ValueError(f"effort invalido: {effort!r} "
+                         f"(aceita {'/'.join(EFFORTS_VALIDOS)})")
+    if max_tokens is not None and (isinstance(max_tokens, bool)
+                                   or not isinstance(max_tokens, int)
+                                   or max_tokens <= 0):
+        raise ValueError("max_tokens exige inteiro positivo")
     cadeia = _cadeia_llm()
     if not cadeia:
         raise RuntimeError(SEM_CHAVE)
+    if effort is not None or max_tokens is not None:
+        cadeia = [
+            cfg._replace(
+                effort=cfg.effort if effort is None else effort,
+                max_tokens=cfg.max_tokens if max_tokens is None else max_tokens,
+            )
+            for cfg in cadeia
+        ]
     agora = _relogio()
     quentes, frios = [], []
     for cfg in cadeia:

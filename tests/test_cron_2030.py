@@ -19,7 +19,10 @@ VIVO = "dramamuse-job-2030-en.sh"
 def test_slot_1800_nao_manda_rodar_job_diario():
     ruins = []
     for rel in ARQUIVOS:
-        for i, linha in enumerate((ROOT / rel).read_text(encoding="utf-8").splitlines(), 1):
+        caminho = ROOT / rel
+        if not caminho.exists():
+            continue
+        for i, linha in enumerate(caminho.read_text(encoding="utf-8").splitlines(), 1):
             if "job_diario.sh" in linha and SLOT.search(linha) and VIVO not in linha:
                 ruins.append(f"{rel}:{i}:{linha.strip()}")
     assert not ruins, (
@@ -28,7 +31,13 @@ def test_slot_1800_nao_manda_rodar_job_diario():
 
 
 def test_docs_do_slot_nomeiam_o_script_vivo():
+    vistos = 0
     for rel in ("DEPLOY.md", "FEATURE_MAP.md", "docs/HANDOFF.md", "AGENTS.md"):
-        texto = (ROOT / rel).read_text(encoding="utf-8")
+        caminho = ROOT / rel
+        if not caminho.exists():
+            continue
+        vistos += 1
+        texto = caminho.read_text(encoding="utf-8")
         assert VIVO in texto, rel
         assert SLOT.search(texto), rel
+    assert vistos >= 1

@@ -24,6 +24,7 @@ from . import custo
 from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
+from .manifesto import ler_manifesto as ler_manifesto
 from .utils import redigir, slugify
 
 
@@ -378,11 +379,6 @@ def _exigir_recibo_vigente(pasta: str, roteiro: dict, dry_run: bool) -> None:
     _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
 
 
-def ler_manifesto(pasta: str) -> dict:
-    from . import manifesto as manifesto_mod
-    return manifesto_mod.ler(pasta)
-
-
 def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
     """Expande o preset de `estilo_voz` com a diretriz de entrega do contrato.
 
@@ -654,7 +650,7 @@ def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) 
     capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
     artifacts.record_render_rights(pasta, trilha)
     campos = ("tomadas", "renderer_fallback", "render_executor", "render_duracao_s",
-              "m4_usage", "custo_m4_usd")
+              "remotion_modo", "m4_usage", "custo_m4_usd", "n_imagens_minimax")
     manifesto_mod.criar(pasta, {
         **manifesto,
         "renderer": rend.get("renderer") or "ffmpeg",
@@ -1004,6 +1000,9 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
     base = tts_gemini.base_ativa()
     if base != tts_gemini.BASE_PADRAO:
         config_voz["base"] = base
+    provedor_tts = tts.provedor_tts_en() if ct.tomadas and not dry_run else "gemini"
+    if provedor_tts != "gemini":
+        config_voz["provedor"] = provedor_tts
     return falas, {"tts": [falas, estilos, vozes_personagem(roteiro, ct), voz,
                            ct.nome, dry_run, asdict(ct.regras), config_voz],
                    "imagens": [imagens, ct.nome, dry_run, ct.regras.versao]}
@@ -1323,10 +1322,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         except (OSError, ValueError):
             return False
 
+    from . import remotion_m4
+    remotion_ativo = bool(ct.tomadas) and not dry_run and remotion_m4.renderer_ativo() == "remotion_m4"
+    total_imagens_tomadas = (
+        sum(len(c.get("imagens") or []) for c in roteiro["cenas"])
+        if ct.tomadas else 0
+    )
+
     if ct.tomadas:
         estado = rec.carregar(pasta)
         if "imagens" in estado["concluidas"]:
-            quantidade = sum(len(c.get("imagens") or []) for c in roteiro["cenas"])
+            quantidade = min(1, total_imagens_tomadas) if remotion_ativo else total_imagens_tomadas
             if not imagens_compativeis or any(
                     (not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
                      or rec.origem_imagem(pasta, f"imagem-{i:02d}.png") is None)
@@ -1336,14 +1342,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                 rec.invalidar_dependentes(pasta, "imagens", estado)
                 rec.salvar(pasta, estado)
 
-    def _imagens():
-        feitos, orig = [], []
-        pedidos = []
+    def _gerar_lote_imagens(limite: int | None = None):
+        feitos: list[str] = []
+        orig: list[str | None] = []
+        pedidos: list[tuple[int, str, str, dict[str, object]]] = []
         if ct.tomadas:
             from . import capa as capa_mod
             from . import modelado as modelado_mod
             for cena in roteiro["cenas"]:
                 for img in cena["imagens"]:
+                    if limite is not None and len(feitos) >= limite:
+                        break
                     dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
                     if str(img.get("tipo") or "") == "cartela":
                         texto = modelado_mod._texto_de_cartela(img.get("texto"))
@@ -1368,8 +1377,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     prompt = _prompt_da_imagem(
                         str(img["descricao"]), str(personagens), ct.nome,
                         avulso=avulso)
-                    kwargs = (_opcoes_imagem_avulsa(img, len(feitos) + 1)
-                              if avulso else {})
+                    kwargs: dict[str, object] = (
+                        _opcoes_imagem_avulsa(img, len(feitos) + 1)
+                        if avulso else {})
                     negativo = img.get("negativo")
                     if negativo:
                         # Roteiro sem o campo mantem o payload identico (retomada
@@ -1378,6 +1388,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     pedidos.append((len(feitos), prompt, dest, kwargs))
                     orig.append(None)
                     feitos.append(dest)
+                if limite is not None and len(feitos) >= limite:
+                    break
         else:
             for i, cena in enumerate(roteiro["cenas"], 1):
                 dest = os.path.join(pasta, f"cena-{i:02d}.png")
@@ -1404,27 +1416,35 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             # A inferencia Runware ja usa um slot; nao enfileire outras imagens
             # depois de esgotar a espera ou o orcamento da primeira falha.
             for i, prompt, dest, kwargs in pendentes:
-                orig[i] = minimax.gerar_imagem(
-                    prompt, dest, dry_run=dry_run,
-                    **({"custo": custo_runware} if custo_runware is not None else {}),
-                    **kwargs)
-                rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=custo_runware)
+                chamada: dict = dict(kwargs)
+                if custo_runware is not None:
+                    chamada["custo"] = custo_runware
+                origem_gerada = minimax.gerar_imagem(
+                    prompt, dest, dry_run=dry_run, **chamada)
+                orig[i] = origem_gerada
+                rec.registrar_imagem(pasta, os.path.basename(dest), origem_gerada, custo=custo_runware)
                 imagens_desta_execucao.add(os.path.basename(dest))
         else:
             erro = None
+            def _rodar_img(p: str, d: str, ch: dict) -> str:
+                return minimax.gerar_imagem(p, d, dry_run=dry_run, **ch)
             with ThreadPoolExecutor(max_workers=4) as executor:
-                futuros = {executor.submit(copy_context().run, minimax.gerar_imagem,
-                                              prompt, dest, dry_run=dry_run,
-                                              **({"custo": custo_runware} if custo_runware is not None else {}),
-                                              **kwargs): (i, dest)
-                           for i, prompt, dest, kwargs in pendentes}
+                futuros = {}
+                for i, prompt, dest, kwargs in pendentes:
+                    chamada = dict(kwargs)
+                    if custo_runware is not None:
+                        chamada["custo"] = custo_runware
+                    futuros[executor.submit(
+                        copy_context().run, _rodar_img,
+                        prompt, dest, chamada)] = (i, dest)
                 for futuro in as_completed(futuros):
                     i, dest = futuros[futuro]
                     try:
-                        orig[i] = futuro.result()
+                        origem_gerada = futuro.result()
+                        orig[i] = origem_gerada
                         # Ramo sem Runware (dry_run ou sem RUNWARE_API_KEY): não há cobrança
                         # nem leitura concorrente de `custo_runware` com workers em andamento.
-                        rec.registrar_imagem(pasta, os.path.basename(dest), orig[i], custo=None)
+                        rec.registrar_imagem(pasta, os.path.basename(dest), origem_gerada, custo=None)
                         imagens_desta_execucao.add(os.path.basename(dest))
                     except Exception as falha:
                         if erro is None:
@@ -1432,6 +1452,11 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             if erro is not None:
                 raise erro
         return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
+
+    def _imagens():
+        # No modo remotion_m4, gera inicialmente so imagem-01.png (capa do frame 0);
+        # imagem-02..NN ficam sob demanda no fallback _ffmpeg().
+        return _gerar_lote_imagens(limite=1 if remotion_ativo else None)
 
     try:
         img_saida = rec.executar(pasta, "imagens", _imagens)
@@ -1516,8 +1541,24 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         destino = os.path.join(pasta, "short.mp4")
 
         def _ffmpeg() -> dict:
+            nonlocal imagens, origens
             if ct.tomadas:
                 assert ct.tomadas is not None
+                if remotion_ativo and len(imagens) < total_imagens_tomadas:
+                    try:
+                        lote = _gerar_lote_imagens(limite=None)
+                    finally:
+                        if custo_runware is not None:
+                            estado = rec.carregar(pasta)
+                            estado["custo_runware"] = custo_runware
+                            rec.salvar(pasta, estado)
+                    imagens = [os.path.join(pasta, n) for n in lote["imagens"]]
+                    origens = lote.get("origens") or []
+                    manifesto["imagens"] = origens
+                    manifesto["requests_provedores"] = custo.contagens()
+                    estado = rec.carregar(pasta)
+                    estado["saidas"]["imagens"] = lote
+                    rec.salvar(pasta, estado)
                 modelado = eh_modelado(roteiro)
                 por_cena = ([len(c.get("imagens") or []) for c in roteiro["cenas"]]
                             if modelado else None)

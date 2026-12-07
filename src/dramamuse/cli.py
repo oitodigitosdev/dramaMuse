@@ -74,6 +74,11 @@ def _retirar_agendado(args) -> None:
 
 def _publicar_ja_verificado(args) -> None:
     """Publica um episodio pronto. Nao chama rodar_lote."""
+    if getattr(args, "dry_run", False):
+        raise SystemExit(
+            "recuso --publicar com --dry-run: publicacao nao tem modo dry-run no CLI; "
+            "use control-dramamuse publish-plan --dry-run para simular sem rede."
+        )
     pasta = args.episodio
     if not pasta:
         raise SystemExit(
@@ -101,7 +106,55 @@ def _publicar_ja_verificado(args) -> None:
             print(f"{resultado['servico']}: {estado}{horario}")
     except RuntimeError as e:
         print(f"FALHA publicar: {e}")
+        raise SystemExit(1) from None
+
+
+def _liberar_episodio(args) -> None:
+    """Agenda um episodio que estava em espera, ignorando so a espera."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso liberar sem --episodio. O comando age num episodio verificado."
+        )
+    from pathlib import Path
+
+    from . import auto_agendar
+
+    out = args.out or str(Path(pasta).resolve().parent)
+    try:
+        rel = auto_agendar.liberar(pasta, out=out)
+    except (auto_agendar.RecusaAgenda, RuntimeError, OSError, ValueError) as e:
+        print(f"FALHA liberar: {e}")
+        raise SystemExit(1) from None
+    if not rel.get("ok"):
+        print(f"NAO_AGENDADO {rel.get('id')} {rel.get('motivo')}: nada agendado")
         raise SystemExit(1)
+    print(f"AGENDADO {rel['id']} {rel['agendar']}")
+    for resultado in rel.get("resultados") or []:
+        estado = resultado.get("estado_editorial") or "aceito"
+        quando = resultado.get("dueAt") or ""
+        print(f"{resultado.get('servico')}: {estado} {quando}".strip())
+
+
+def _recusar_episodio(args) -> None:
+    """Recusa de vez um episodio em espera: sem publicar e zerando o contador."""
+    pasta = args.episodio
+    if not pasta:
+        raise SystemExit(
+            "recuso recusar sem --episodio. O comando age num episodio verificado."
+        )
+    from pathlib import Path
+
+    from . import auto_agendar
+
+    out = args.out or str(Path(pasta).resolve().parent)
+    try:
+        rel = auto_agendar.recusar(pasta, motivo=args.motivo or "", out=out)
+    except (auto_agendar.RecusaAgenda, RuntimeError, OSError, ValueError) as e:
+        print(f"FALHA recusar: {e}")
+        raise SystemExit(1) from None
+    motivo = f" ({rel['motivo']})" if rel.get("motivo") else ""
+    print(f"RECUSADO {rel['id']}{motivo}")
 
 
 def _limpar_recusada(out_dir: str, tema: str, referencia_id: str) -> None:
@@ -254,12 +307,21 @@ def _coletar_virais(args) -> None:
     min_views = (referencias.VIEWS_MIN_PADRAO if args.min_views is None
                  else args.min_views)
     teto = referencias.TETO_USD_PADRAO if args.teto_usd is None else args.teto_usd
+    opcoes: dict = {
+        "termos": termos,
+        "limite": limite,
+        "min_views": min_views,
+        "teto_usd": teto,
+    }
+    if args.forcar:
+        opcoes["forcar"] = True
     try:
-        resumo = referencias.coletar(termos=termos, limite=limite,
-                                     min_views=min_views, teto_usd=teto)
-    except referencias.SemConfiguracao as erro:
+        resumo = referencias.coletar(**opcoes)
+    except (referencias.SemConfiguracao, ValueError) as erro:
         print(f"FALHA coleta de virais: {erro}")
         raise SystemExit(1) from None
+    if resumo.get("pulada"):
+        return
     for aviso in resumo["avisos"]:
         print(f"aviso: {aviso}")
     motivos = ", ".join(f"{motivo}={quantidade}" for motivo, quantidade
@@ -281,7 +343,7 @@ def main() -> None:
                     "(perfil via DRAMAMUSE_PERFIL; na geracao o padrao e en_folclore)")
     ap.add_argument("--temas", default="temas.txt",
                     help="legado: a geracao diaria ignora a fila e cria um avulso por dia")
-    ap.add_argument("--out", default="out")
+    ap.add_argument("--out", default=None)
     ap.add_argument("--teto-usd", type=float, default=None, help="teto estimado de imagens do avulso em USD; com --coletar-virais, teto do custo treg (padrao 0.30)")
     ap.add_argument("--tema", default=None, help="premissa do vídeo independente; sem ela, cria uma história original")
     ap.add_argument("--avulso", default=None, metavar="ARQ", help="gera episodio independente a partir do Markdown")
@@ -302,11 +364,17 @@ def main() -> None:
                     help="tira do Buffer os posts agendados de --episodio e grava o motivo "
                          "no journal; nao apaga depois do horario agendado")
     ap.add_argument("--motivo", default=None,
-                    help="com --retirar, motivo da retirada (obrigatorio)")
+                    help="com --retirar ou --recusar, motivo gravado no journal/marcador")
     ap.add_argument("--publicar", action="store_true",
                     help="publica a pasta --episodio ja gerada e verificada; nao gera")
+    ap.add_argument("--liberar", action="store_true",
+                    help="com --episodio, agenda um episodio em espera pelo Marcos "
+                         "(ignora so espera_marcos.json; a verificacao continua)")
+    ap.add_argument("--recusar", action="store_true",
+                    help="com --episodio, recusa de vez o episodio em espera "
+                         "(recusado_marcos.json, sem publicar, zera o contador)")
     ap.add_argument("--episodio", default=None,
-                    help="com --publicar, pasta do episodio pronto (precisa de short.mp4)")
+                    help="com --publicar/--liberar/--recusar/--retirar, pasta do episodio")
     ap.add_argument("--canais", default=None,
                     help="com --publicar, subconjunto dos servicos do perfil (virgula); padrao: todos")
     ap.add_argument("--agendar", default=None,
@@ -334,11 +402,27 @@ def main() -> None:
                          "(padrao: os termos do modulo referencias)")
     ap.add_argument("--min-views", type=int, default=None,
                     help="com --coletar-virais, corte de views (padrao 100000)")
+    ap.add_argument("--forcar", action="store_true",
+                    help="com --coletar-virais, ignora o piso de estoque livre "
+                         "(DRAMAMUSE_COLETA_ESTOQUE_MIN) e coleta mesmo com acervo cheio")
     ap.add_argument("--saida", default=None, metavar="DIR",
                     help="com --conferir-molde, arquivo de saida validado")
     ap.add_argument("--amostra-frame0", default=None, metavar="DIR",
                     help="gera um clip de ~1 s com a capa queimada no frame 0 e extrai frame0.png")
+    ap.add_argument("--limpar-antigos", action="store_true",
+                    help="remove midia pesada de episodios antigos ja publicados (no_ar/retirado) e bundles orfaos")
+    ap.add_argument("--dias", type=int, default=30,
+                    help="com --limpar-antigos, idade minima em dias (padrao 30, minimo 1)")
     args = ap.parse_args()
+    if args.limpar_antigos:
+        from . import limpeza
+        try:
+            resumo = limpeza.limpar_antigos(args.out or "out", dias=args.dias, dry_run=args.dry_run)
+        except ValueError as erro:
+            print(f"FALHA limpar-antigos: {erro}")
+            raise SystemExit(1) from None
+        print(limpeza.formatar_resumo(resumo))
+        return
     if args.amostra_frame0:
         _amostra_frame0(args.amostra_frame0)
         return
@@ -382,10 +466,20 @@ def main() -> None:
     if args.retirar:
         _retirar_agendado(args)
         return
+    if args.liberar:
+        _liberar_episodio(args)
+        print("Concluido.")
+        return
+    if args.recusar:
+        _recusar_episodio(args)
+        print("Concluido.")
+        return
     if args.publicar:
         _publicar_ja_verificado(args)
         print("Concluido.")
         return
+    if args.out is None:
+        args.out = "out"
     # Geracao: avulsos independentes. Sem perfil explicito,
     # en_folclore; pt_40s explicito e a forma legada de geracao avulsa (fila).
     perfil = os.environ.get("DRAMAMUSE_PERFIL")
