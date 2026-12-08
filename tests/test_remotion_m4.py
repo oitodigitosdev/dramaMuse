@@ -2824,7 +2824,7 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
     )
     respostas = ["<think>raciocinio cortado"] * invalidas + [valido] * (falhas_tsc + 1)
     limites = []
-    resultados_tsc = iter([1] * falhas_tsc + [0])
+    resultados_tsc = iter([1] * falhas_tsc + [0, 0])
 
     def responder(mensagens, key, *, max_tokens, temperature=0.4):
         indice = len(limites)
@@ -2863,14 +2863,17 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
 
     args = (str(pasta), roteiro, imagens, str(audio), str(srt), str(pasta / "short.mp4"))
     if invalidas + falhas_tsc == 3:
-        with pytest.raises(RuntimeError, match="falhou apos 3 tentativas"):
-            remotion_m4.montar_remotion_m4(*args, duracao_s=2.0)
-        assert limites == [16000, 24000, 24000]
+        meta = remotion_m4.montar_remotion_m4(*args, duracao_s=2.0)
+        assert limites == [24000, 24000, 24000]
+        assert meta["renderer"] == "remotion_m4"
+        assert meta["remotion_modo"] == "deterministico_fallback"
+        assert "falhou apos 3 tentativas" in meta["remotion_fallback_motivo"]
+        assert (pasta / "remotion_episode.tsx").is_file()
         total = 3
     else:
         meta = remotion_m4.montar_remotion_m4(*args, duracao_s=2.0)
         total = invalidas + falhas_tsc + 1
-        assert limites == [16000] + [24000] * (total - 1) + [12000]
+        assert limites == [24000] * total + [12000]
         assert meta["renderer"] == "remotion_m4"
         assert meta["remotion_modo"] == "llm"
         assert meta["render_executor"] == "pc"
@@ -3005,7 +3008,7 @@ def test_revisar_visual_redimensiona_stills_para_540x960_jpeg(tmp_path, monkeypa
 
 def test_remotion_modo_ativo_padrao_llm_e_invalido(monkeypatch):
     monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
-    assert remotion_m4.remotion_modo_ativo() == "deterministico"
+    assert remotion_m4.remotion_modo_ativo() == "llm"
 
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "  LLM  ")
     assert remotion_m4.remotion_modo_ativo() == "llm"
@@ -3113,7 +3116,7 @@ def test_montar_remotion_m4_modo_deterministico_zero_chamadas_m4_tsx_e_revisao(
     srt.write_text("1\n00:00:00,000 --> 00:00:01,500\nhello dark world\n", encoding="utf-8")
     roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
 
-    monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "deterministico")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
     monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
     monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
@@ -3223,3 +3226,96 @@ def test_verificar_render_remotion_aprova_modo_deterministico_sem_geracao_llm(tm
     (pasta / "remotion_episode.tsx").unlink()
     sem_tsx = verificar._checar_render_remotion(str(pasta), manifesto)
     assert sem_tsx.ok is False
+
+
+# --- xilogravura, provedor runware e fallback deterministico ----------------
+
+def test_estilo_xilogravura_em_recorte_e_fundo():
+    assert "woodcut" in remotion_m4.RECORTE_STYLE
+    assert "woodcut" in remotion_m4.FUNDO_SUFIXO
+    assert "not anime" in remotion_m4.AMEACA_SUFIXO_NEGATIVO
+
+
+def test_recortar_sticker_remove_ilhas_de_poeira(tmp_path):
+    origem = tmp_path / "bruto.png"
+    destino = tmp_path / "sticker.png"
+    img = Image.new("RGB", (400, 400), (255, 255, 255))
+    for x in range(130, 270):
+        for y in range(130, 270):
+            img.putpixel((x, y), (25, 15, 10))
+    for x in range(20, 26):
+        for y in range(20, 26):
+            img.putpixel((x, y), (25, 15, 10))
+    img.save(origem)
+
+    w, h = remotion_m4.recortar_sticker(origem, destino, borda_px=12)
+    assert w < 220
+    assert h < 220
+
+
+def test_recortes_provedor_ativo_padrao_runware_minimax_e_invalido(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    assert remotion_m4.recortes_provedor_ativo() == "runware"
+
+    monkeypatch.setenv("DRAMAMUSE_RECORTES_PROVEDOR", "  MINIMAX ")
+    assert remotion_m4.recortes_provedor_ativo() == "minimax"
+
+    monkeypatch.setenv("DRAMAMUSE_RECORTES_PROVEDOR", "dalle")
+    with pytest.raises(ValueError):
+        remotion_m4.recortes_provedor_ativo()
+
+
+def test_tentar_gerar_imagem_usa_runware_com_fallback_minimax(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import minimax
+
+    destino = tmp_path / "asset.png"
+    chamadas: list[str] = []
+
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_runware",
+        lambda p, d, a: chamadas.append("runware"),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda p, d, a: chamadas.append("minimax"),
+    )
+
+    assert remotion_m4._tentar_gerar_imagem("p", destino, "1:1") is True
+    assert chamadas == ["runware"]
+
+    # Falha do Runware cai no MiniMax.
+    chamadas.clear()
+
+    def falha_runware(p, d, a):
+        chamadas.append("runware")
+        raise RuntimeError("runware fora")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", falha_runware)
+    assert remotion_m4._tentar_gerar_imagem("p", destino, "1:1") is True
+    assert chamadas == ["runware", "minimax"]
+
+    # Provedor minimax explicitamente configurado pula o Runware.
+    chamadas.clear()
+    monkeypatch.setenv("DRAMAMUSE_RECORTES_PROVEDOR", "minimax")
+    assert remotion_m4._tentar_gerar_imagem("p", destino, "1:1") is True
+    assert chamadas == ["minimax"]
+
+
+def test_verificar_render_remotion_aprova_deterministico_fallback(tmp_path):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    (pasta / "remotion_episode.tsx").write_text(
+        "export const Episode = () => null;\n", encoding="utf-8",
+    )
+    manifesto = {
+        "perfil": EN_FOLCLORE.nome,
+        "renderer": "remotion_m4",
+        "remotion_modo": "deterministico_fallback",
+        "m4_usage": [],
+    }
+    checagem = verificar._checar_render_remotion(str(pasta), manifesto)
+    assert checagem.ok is True

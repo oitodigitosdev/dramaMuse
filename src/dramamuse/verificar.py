@@ -319,7 +319,7 @@ def _checar_render_remotion(pasta: str, manifesto: dict) -> Checagem:
     modo = manifesto.get("remotion_modo")
     presente = os.path.isfile(tsx) and not os.path.islink(tsx)
     tamanho = os.path.getsize(tsx) if presente else 0
-    if modo == "deterministico":
+    if modo in {"deterministico", "deterministico_fallback"}:
         usos_ok = isinstance(usos, list) and all(isinstance(uso, dict) for uso in usos)
         esperado = "remotion_episode.tsx nao vazio no modo deterministico"
     else:

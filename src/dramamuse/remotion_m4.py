@@ -34,8 +34,10 @@ WIDTH = 1080
 HEIGHT = 1920
 RENDERER_PADRAO = "remotion_m4"
 RENDERERS_VALIDOS = ("remotion_m4", "ffmpeg")
-REMOTION_MODO_PADRAO = "deterministico"
+REMOTION_MODO_PADRAO = "llm"
 REMOTION_MODOS_VALIDOS = ("deterministico", "llm")
+RECORTES_PROVEDOR_PADRAO = "runware"
+RECORTES_PROVEDORES_VALIDOS = ("runware", "minimax")
 KIT_DIR = Path(__file__).resolve().parent / "remotion_kit"
 FONTES_DIR = Path(__file__).resolve().parent / "fontes"
 
@@ -44,19 +46,20 @@ _M4_MODEL_PADRAO = "MiniMax-M4"
 _PRECO_M4_IN_M = 0.80
 _PRECO_M4_OUT_M = 3.10
 
-# Estilo exato do piloto aprovado (gerar_cutouts.py): sujeito isolado em branco puro.
+# Xilogravura sombria (identidade Legends in Ink): sujeito isolado em branco puro.
 RECORTE_STYLE = (
-    "vintage editorial ink and watercolor illustration sticker, bold dark ink linework, "
-    "muted earthy tones with deep crimson accent, dramatic shading, centered single isolated "
-    "subject with full margins, completely solid pure white #FFFFFF background, no background "
-    "elements, no frame, no text, no letters, no watermark"
+    "dark woodcut print, linocut engraving, high contrast stark black ink and bone off-white "
+    "with subtle deep blood-crimson accent, grim folklore horror bookplate etching, "
+    "centered single isolated subject with generous empty margins, completely solid pure white "
+    "#FFFFFF background, no scenery, no frame, no border, no ground shadow, no text, no letters, no watermark"
 )
 FUNDO_SUFIXO = (
-    "vintage editorial ink etching and moody wash illustration, deep charcoal and muted "
-    "crimson tones, dark moody vignette, no text, no letters"
+    "dark woodcut print, linocut engraving, high contrast stark black ink and deep charcoal "
+    "with subtle deep blood-crimson accent, atmospheric vertical folklore horror scene, "
+    "dark moody vignette, no text, no letters, no border, no watermark"
 )
 AMEACA_SUFIXO_NEGATIVO = (
-    "not cute, not a doll, no big round eyes, no childlike face"
+    "not cute, not anime, not a doll, no porcelain skin, no big round eyes, no childlike face"
 )
 SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
 PALETAS_VALIDAS = ("noir", "paper", "crimson")
@@ -83,7 +86,7 @@ def renderer_ativo() -> str:
 
 
 def remotion_modo_ativo() -> str:
-    """Modo de geracao do Episode.tsx via DRAMAMUSE_REMOTION_MODO (padrao: deterministico)."""
+    """Modo de geracao do Episode.tsx via DRAMAMUSE_REMOTION_MODO (padrao: llm)."""
     bruto = os.getenv("DRAMAMUSE_REMOTION_MODO", "").strip().lower()
     if not bruto:
         return REMOTION_MODO_PADRAO
@@ -91,6 +94,19 @@ def remotion_modo_ativo() -> str:
         raise ValueError(
             f"DRAMAMUSE_REMOTION_MODO invalido: {bruto!r}; "
             f"use um de {REMOTION_MODOS_VALIDOS}"
+        )
+    return bruto
+
+
+def recortes_provedor_ativo() -> str:
+    """Provedor dos recortes/fundos via DRAMAMUSE_RECORTES_PROVEDOR (padrao: runware)."""
+    bruto = os.getenv("DRAMAMUSE_RECORTES_PROVEDOR", "").strip().lower()
+    if not bruto:
+        return RECORTES_PROVEDOR_PADRAO
+    if bruto not in RECORTES_PROVEDORES_VALIDOS:
+        raise ValueError(
+            f"DRAMAMUSE_RECORTES_PROVEDOR invalido: {bruto!r}; "
+            f"use um de {RECORTES_PROVEDORES_VALIDOS}"
         )
     return bruto
 
@@ -377,6 +393,36 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 16
                     bg[idx] = 1
                     q.append((nx, ny))
 
+    # Remove ilhas pequenas de poeira/respingo de tinta longe do sujeito principal
+    # para nao virarem quadradinhos brancos flutuando apos o MaxFilter da borda.
+    visited = bytearray(w * h)
+    comps: list[list[int]] = []
+    for i in range(w * h):
+        if bg[i] == 0 and not visited[i]:
+            comp: list[int] = []
+            cq: collections.deque[int] = collections.deque([i])
+            visited[i] = 1
+            while cq:
+                cur = cq.popleft()
+                comp.append(cur)
+                cx, cy = cur % w, cur // w
+                for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                    if 0 <= nx < w and 0 <= ny < h:
+                        nidx = ny * w + nx
+                        if bg[nidx] == 0 and not visited[nidx]:
+                            visited[nidx] = 1
+                            cq.append(nidx)
+            comps.append(comp)
+    if len(comps) > 1:
+        maior = max(len(c) for c in comps)
+        limiar = int(maior * 0.025)
+        if maior >= 4000:
+            limiar = max(800, limiar)
+        for comp in comps:
+            if len(comp) < limiar:
+                for idx in comp:
+                    bg[idx] = 1
+
     fg_mask = Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
     fg_mask = fg_mask.filter(ImageFilter.GaussianBlur(radius=1.0))
     border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
@@ -444,6 +490,20 @@ def gerar_sfx_procedurais(sfx_dir: Path, duracao_s: float) -> None:
         rodar_comando(cmd, timeout=60, o_que="gerar efeitos do Remotion")
 
 
+def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
+    """Chama o Runware (runware:400@2 por padrao) para recortes/fundos em xilogravura."""
+    from . import minimax
+
+    chaves = minimax.chaves_runware()
+    if not chaves:
+        raise RuntimeError("RUNWARE_API_KEY ausente para gerar os assets do plano visual")
+    model = os.getenv("RUNWARE_MODEL", "runware:400@2")
+    width, height = (1024, 1024) if aspect == "1:1" else (768, 1344)
+    minimax._gerar_runware(
+        prompt, str(destino), key=chaves, model=model, width=width, height=height,
+    )
+
+
 def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
     """Chama o MiniMax image-01 do caminho existente em `minimax.py`."""
     from . import minimax
@@ -459,7 +519,16 @@ def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
 
 
 def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
-    """Tenta gerar; falha do filtro (RuntimeError) limpa o destino e devolve False."""
+    """Tenta gerar no provedor ativo (Runware por padrao com fallback MiniMax)."""
+    from . import minimax
+
+    provedor = recortes_provedor_ativo()
+    if provedor == "runware" and minimax.chaves_runware():
+        try:
+            _gerar_imagem_runware(prompt, destino, aspect)
+            return True
+        except Exception:  # noqa: BLE001 - falha no Runware cai no MiniMax
+            destino.unlink(missing_ok=True)
     try:
         _gerar_imagem_minimax(prompt, destino, aspect)
         return True
@@ -2689,15 +2758,24 @@ def montar_remotion_m4(
 
         usos: list[dict[str, Any]] = []
         episode_tsx = cache_root / "src/Episode.tsx"
+        modo_efetivo = modo
+        fallback_motivo: str | None = None
+
+        def _render_deterministico(motivo_fb: str | None = None) -> None:
+            nonlocal modo_efetivo, fallback_motivo
+            tsx_det = gerar_tsx_deterministico(plano, assets, total_frames)
+            episode_tsx.write_text(tsx_det, encoding="utf-8")
+            tsc_det = _rodar_tsc(cache_root)
+            if tsc_det.returncode != 0:
+                raise RuntimeError(
+                    f"TSX deterministico falhou no tsc --noEmit:\n{(tsc_det.stdout + tsc_det.stderr)[:2000]}"
+                )
+            if motivo_fb is not None:
+                modo_efetivo = "deterministico_fallback"
+                fallback_motivo = motivo_fb
 
         if modo == "deterministico":
-            tsx = gerar_tsx_deterministico(plano, assets, total_frames)
-            episode_tsx.write_text(tsx, encoding="utf-8")
-            tsc = _rodar_tsc(cache_root)
-            if tsc.returncode != 0:
-                raise RuntimeError(
-                    f"TSX deterministico falhou no tsc --noEmit:\n{(tsc.stdout + tsc.stderr)[:2000]}"
-                )
+            _render_deterministico()
             if usos_plano:
                 usos.extend(usos_plano)
         else:
@@ -2712,12 +2790,20 @@ def montar_remotion_m4(
             ]
             # O plano visual vem antes no tempo, mas o primeiro uso do manifesto
             # segue sendo a geracao (contrato de verificar._checar_render_remotion).
+            m4_ok = False
+            erro = ""
             for tentativa in range(3):
                 etapa = "geracao" if tentativa == 0 else "correcao"
                 numero = max(1, tentativa)
-                bruto, uso = _chamar_m4_api(
-                    mensagens, key, max_tokens=16000 if tentativa == 0 else 24000,
-                )
+                try:
+                    bruto, uso = _chamar_m4_api(
+                        mensagens, key, max_tokens=24000,
+                    )
+                except Exception as exc:  # noqa: BLE001 - falha de API cai no deterministico
+                    erro = f"{type(exc).__name__}: {exc}"
+                    if tentativa == 2:
+                        break
+                    continue
                 (Path(pasta) / f"remotion_m4_raw-{etapa}-{numero}.txt").write_text(
                     bruto, encoding="utf-8",
                 )
@@ -2729,22 +2815,30 @@ def montar_remotion_m4(
                     episode_tsx.write_text(tsx, encoding="utf-8")
                     tsc = _rodar_tsc(cache_root)
                     if tsc.returncode == 0:
+                        m4_ok = True
                         break
                     erro = f"TypeScript failed tsc --noEmit:\n{(tsc.stdout + tsc.stderr)[:2000]}"
                     mensagens.append({"role": "assistant", "content": f"```tsx\n{tsx}```"})
 
-                if tentativa == 2:
-                    raise RuntimeError(f"MiniMax-M4 falhou apos 3 tentativas: {erro[:400]}")
-                mensagens.append({
-                    "role": "user",
-                    "content": (
-                        f"{erro}\nReturn ONLY the complete `src/Episode.tsx` file in a TSX code block, "
-                        "with an export const Episode declaration. Do not include reasoning."
-                    ),
-                })
+                if tentativa < 2:
+                    mensagens.append({
+                        "role": "user",
+                        "content": (
+                            f"{erro}\nReturn ONLY the complete `src/Episode.tsx` file in a TSX code block, "
+                            "with an export const Episode declaration. Do not include reasoning."
+                        ),
+                    })
 
-            if _revisao_ligada():
-                usos.append(_revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta)))
+            if m4_ok:
+                if _revisao_ligada():
+                    usos.append(_revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta)))
+            else:
+                print(
+                    f"Aviso: MiniMax-M4 falhou apos 3 tentativas ({erro[:200]}); "
+                    "usando fallback deterministico.",
+                    flush=True,
+                )
+                _render_deterministico(motivo_fb=f"MiniMax-M4 falhou apos 3 tentativas: {erro[:400]}")
 
             if usos_plano:
                 usos.extend(usos_plano)
@@ -2762,12 +2856,16 @@ def montar_remotion_m4(
         shutil.copy2(episode_tsx, os.path.join(pasta, "remotion_episode.tsx"))
 
     custo = round(sum(float(u.get("estimated_cost_usd") or 0.0) for u in usos), 5)
-    return {
+    meta_saida: dict[str, Any] = {
         "mp4": os.path.basename(destino),
         "renderer": "remotion_m4",
-        "remotion_modo": modo,
+        "remotion_modo": modo_efetivo,
+        "recortes_provedor": recortes_provedor_ativo(),
         **info_render,
         "m4_usage": usos,
         "custo_m4_usd": custo,
         "n_imagens_minimax": n_imagens,
     }
+    if fallback_motivo is not None:
+        meta_saida["remotion_fallback_motivo"] = fallback_motivo
+    return meta_saida
