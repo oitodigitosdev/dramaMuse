@@ -27,7 +27,7 @@ import requests
 from PIL import Image, ImageFilter
 
 from .remotion_executor import rodar_comando
-from .utils import executar_http, sem_bearer, verificar_http
+from .utils import executar_http, redigir, sem_bearer, verificar_http
 
 FPS = 30
 WIDTH = 1080
@@ -415,9 +415,9 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 16
             comps.append(comp)
     if len(comps) > 1:
         maior = max(len(c) for c in comps)
-        limiar = int(maior * 0.025)
-        if maior >= 4000:
-            limiar = max(800, limiar)
+        # Limiar suave (2.5% da maior ilha, teto de 800 px) evita degrau brusco
+        # em imagens medias e preserva partes secundarias legitimas do sujeito.
+        limiar = min(800, max(1, int(maior * 0.025)))
         for comp in comps:
             if len(comp) < limiar:
                 for idx in comp:
@@ -490,6 +490,13 @@ def gerar_sfx_procedurais(sfx_dir: Path, duracao_s: float) -> None:
         rodar_comando(cmd, timeout=60, o_que="gerar efeitos do Remotion")
 
 
+_DIMENSOES_RUNWARE: dict[str, tuple[int, int]] = {
+    "1:1": (1024, 1024),
+    "3:4": (768, 1024),
+    "9:16": (768, 1344),
+}
+
+
 def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
     """Chama o Runware (runware:400@2 por padrao) para recortes/fundos em xilogravura."""
     from . import minimax
@@ -498,7 +505,7 @@ def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
     if not chaves:
         raise RuntimeError("RUNWARE_API_KEY ausente para gerar os assets do plano visual")
     model = os.getenv("RUNWARE_MODEL", "runware:400@2")
-    width, height = (1024, 1024) if aspect == "1:1" else (768, 1344)
+    width, height = _DIMENSOES_RUNWARE.get(aspect, (768, 1344))
     minimax._gerar_runware(
         prompt, str(destino), key=chaves, model=model, width=width, height=height,
     )
@@ -527,8 +534,13 @@ def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
         try:
             _gerar_imagem_runware(prompt, destino, aspect)
             return True
-        except Exception:  # noqa: BLE001 - falha no Runware cai no MiniMax
+        except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
+            print(
+                f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
+                "tentando MiniMax.",
+                flush=True,
+            )
     try:
         _gerar_imagem_minimax(prompt, destino, aspect)
         return True
@@ -816,13 +828,10 @@ def preparar_assets_plano_visual(
             # de novo, o episodio segue sem ele.
             for tentativa in range(2):
                 n_imagens += 1
-                try:
-                    _gerar_imagem_minimax(prompt, raw, "9:16")
+                if _tentar_gerar_imagem(prompt, raw, "9:16"):
                     break
-                except RuntimeError:
-                    raw.unlink(missing_ok=True)
-                    if tentativa == 1:
-                        sem_fundo.add(aid)
+                if tentativa == 1:
+                    sem_fundo.add(aid)
         if aid in sem_fundo or not raw.is_file():
             sem_fundo.add(aid)
             print(f"Aviso: fundo {aid} barrado nas duas gerações; seguindo sem ele",
@@ -2833,12 +2842,12 @@ def montar_remotion_m4(
                 if _revisao_ligada():
                     usos.append(_revisar_visual(cache_root, episode_tsx, key, total_frames, Path(pasta)))
             else:
+                motivo_limpo = redigir(f"MiniMax-M4 falhou apos 3 tentativas: {erro[:400]}")
                 print(
-                    f"Aviso: MiniMax-M4 falhou apos 3 tentativas ({erro[:200]}); "
-                    "usando fallback deterministico.",
+                    f"Aviso: {motivo_limpo[:240]}; usando fallback deterministico.",
                     flush=True,
                 )
-                _render_deterministico(motivo_fb=f"MiniMax-M4 falhou apos 3 tentativas: {erro[:400]}")
+                _render_deterministico(motivo_fb=motivo_limpo)
 
             if usos_plano:
                 usos.extend(usos_plano)
