@@ -650,7 +650,8 @@ def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) 
     capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
     artifacts.record_render_rights(pasta, trilha)
     campos = ("tomadas", "renderer_fallback", "render_executor", "render_duracao_s",
-              "remotion_modo", "m4_usage", "custo_m4_usd", "n_imagens_minimax")
+              "remotion_modo", "remotion_fallback_motivo", "recortes_provedor",
+              "m4_usage", "custo_m4_usd", "n_imagens_minimax")
     manifesto_mod.criar(pasta, {
         **manifesto,
         "renderer": rend.get("renderer") or "ffmpeg",
@@ -724,8 +725,8 @@ def _episodio_pronto(pasta: str) -> str | None:
     if os.path.isfile(os.path.join(pasta, "publicacao.json")):
         return "publicacao.json"
     try:
-        from .publicar import exigir_verificacao
-        exigir_verificacao(pasta)
+        from .artifacts import verified
+        verified(pasta)
     except (RuntimeError, OSError, ValueError):
         return None
     return "verificacao.json ok"
@@ -803,7 +804,7 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
     from . import artifacts
     os.makedirs(out_dir, exist_ok=True)
     with artifacts.slot(destino):
-        from .publicar import exigir_sem_publicacao_pendente
+        from .journal_publicacao import exigir_sem_publicacao_pendente
         exigir_sem_publicacao_pendente(destino)
         staging = tempfile.mkdtemp(dir=out_dir, prefix=f".{slug}.staging-")
         from . import recuperacao as rec

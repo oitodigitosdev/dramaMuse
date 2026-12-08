@@ -286,10 +286,7 @@ def _perfil_da_publicacao(pasta: str, servicos: tuple[str, ...] | list[str] | No
     return servicos
 
 
-def exigir_sem_publicacao_pendente(pasta: str) -> None:
-    from .journal_publicacao import Journal
-    if Journal(pasta).pending():
-        raise RuntimeError("publicacao incerto ou pendente exige reconciliacao antes de alterar episodio")
+from .journal_publicacao import exigir_sem_publicacao_pendente as exigir_sem_publicacao_pendente
 
 
 def estado_publicacao(pasta: str) -> Resumo | None:

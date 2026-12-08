@@ -298,3 +298,60 @@ def test_workflow_condiciona_o_job_slow_no_escolhe():
     assert "precisa_slow: ${{ steps.precisa_slow.outputs.precisa_slow }}" in texto
     assert "if: needs.escolhe.outputs.precisa_slow == 'sim'" in texto
     assert "if: steps.slow.outputs.slow == 'sim'" not in texto
+
+
+def test_arquivo_lento_ignora_mark_slow_em_string_literal(tmp_path):
+    arquivo = tmp_path / "test_exemplo.py"
+    arquivo.write_text(
+        'TEXTO = "use @pytest.mark.slow aqui"\n'
+        'OUTRO = "mark.slow"\n'
+        "def test_x():\n"
+        "    assert TEXTO\n",
+        encoding="utf-8",
+    )
+    assert ps.arquivo_lento(arquivo) is False
+
+
+@pytest.mark.parametrize("codigo", [
+    "import pytest\n@pytest.mark.slow\ndef test_x():\n    pass\n",
+    "from pytest import mark\n@mark.slow\ndef test_x():\n    pass\n",
+    "import pytest\npytestmark = pytest.mark.slow\n",
+])
+def test_arquivo_lento_detecta_marca_real(tmp_path, codigo):
+    arquivo = tmp_path / "test_exemplo.py"
+    arquivo.write_text(codigo, encoding="utf-8")
+    assert ps.arquivo_lento(arquivo) is True
+
+
+def test_arquivo_lento_trata_erro_de_sintaxe_como_lento(tmp_path):
+    arquivo = tmp_path / "test_quebrado.py"
+    arquivo.write_text("def (\n", encoding="utf-8")
+    assert ps.arquivo_lento(arquivo) is True
+
+
+def test_repo_real_deixa_modulos_desacoplados_fora_de_deps():
+    deps, _ = ps.calcular()
+    for modulo in (
+        "src/dramamuse/publicar.py",
+        "src/dramamuse/auto_agendar.py",
+        "src/dramamuse/host_s3.py",
+        "src/dramamuse/host_cloudinary.py",
+        "src/dramamuse/hospedagem.py",
+        "src/dramamuse/aviso.py",
+        "src/dramamuse/cli.py",
+        "src/dramamuse/limpeza.py",
+    ):
+        assert modulo not in deps, f"{modulo} entrou nas dependencias dos lentos"
+    for modulo in (
+        "src/dramamuse/render.py",
+        "src/dramamuse/verificar.py",
+        "src/dramamuse/capa.py",
+        "src/dramamuse/remotion_m4.py",
+        "src/dramamuse/pipeline.py",
+    ):
+        assert modulo in deps, f"{modulo} saiu das dependencias dos lentos"
+
+
+def test_arquivo_de_teste_do_proprio_seletor_fica_fora_de_deps():
+    deps, _ = ps.calcular()
+    assert "tests/test_precisa_slow.py" not in deps
