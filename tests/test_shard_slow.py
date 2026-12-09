@@ -106,6 +106,45 @@ def test_conftest_deseleciona_as_partes_com_union_exata(monkeypatch, tmp_path):
     assert len(mantidos_total) == len(set(mantidos_total))
 
 
+def test_conftest_shard_particiona_as_regressoes_rapidas_sem_repetir():
+    """O mesmo --shard vale para o conjunto rápido (`-m "not slow"`)."""
+    from types import SimpleNamespace
+
+    conftest = _carregar("conftest_shard_rapido", RAIZ / "tests" / "conftest.py")
+    rapidos = [
+        f"tests/test_rapido_{arquivo}.py::test_{teste}"
+        for arquivo in range(9)
+        for teste in range(7)
+    ]
+
+    class Hook:
+        def __init__(self):
+            self.tirados = []
+
+        def pytest_deselected(self, items):
+            self.tirados.extend(items)
+
+    class Config:
+        def __init__(self, valor):
+            self.valor = valor
+            self.hook = Hook()
+
+        def getoption(self, nome):
+            return self.valor if nome == "--shard" else None
+
+    vistos = []
+    for parte in range(1, 5):
+        config = Config(f"{parte}/4")
+        items = [SimpleNamespace(nodeid=nodeid) for nodeid in rapidos]
+        conftest.pytest_collection_modifyitems(config, items)
+        escolhidos = [item.nodeid for item in items]
+        assert escolhidos, f"parte {parte}/4 vazia"
+        assert not set(escolhidos) & {item.nodeid for item in config.hook.tirados}
+        vistos.extend(escolhidos)
+    assert sorted(vistos) == sorted(rapidos)
+    assert len(vistos) == len(set(vistos))
+
+
 def test_conftest_le_a_variavel_de_ambiente(monkeypatch):
     from types import SimpleNamespace
 

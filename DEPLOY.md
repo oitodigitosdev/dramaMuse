@@ -15,36 +15,40 @@ uv sync --frozen --extra test
 
 `uv lock --check` recusa um manifesto incompatível com o lockfile. `uv sync --frozen` instala as versões e hashes registrados sem regenerar o lockfile. A primeira instalação baixa os pacotes. Depois, `uv sync --offline --frozen --extra test` usa o cache. A suíte não depende de serviços externos. A CI desliga a rede com `unshare --net` durante os testes, inclusive regressões negativas de deploy e publicação.
 
-## CI no Instabox
+## CI nos runners hospedados do GitHub
 
-O workflow [Offline regressions](.github/workflows/offline.yml) do GitHub Actions
-divide os testes lentos em partes paralelas. O job `escolhe` monta o pool: vaga no
-`instabox-medium` com fila vazia, vaga no PC (`pc`) quando a porta 8765 responde e a
-fila dele está vazia, e até `vars.CI_HOSPEDADO_MAX_PARALELO` (padrão 4) runners
-`ubuntu-24.04`, enquanto os minutos hospedados do mês ficarem abaixo de
-`vars.CI_HOSPEDADO_MINUTOS_MES` (padrão 1500; a cota grátis de conta privada é 2000).
-Os minutos vêm de um cache incremental em `~/.cache/dramamuse-ci/hospedado-AAAA-MM.json`.
-O número de partes é limitado por `vars.CI_SLOW_PARTES` (padrão 4).
-O job `rapido` roda estática e regressões e escolhe a vaga na ordem Instabox, PC,
-hospedado. As partes do `slow` nunca usam o PC (ele roda num slice de 4 CPUs e
-prioridade baixa, e o ffmpeg lá fica sem CPU): vão para o Instabox, se livre e
-não estiver com o rápido, e para os runners hospedados restantes. Quando não
-sobra vaga, há 1 parte no mesmo runner do rápido; se esse runner for o PC, a
-parte vai para o `instabox-medium`. O `slow` roda em paralelo com o rápido via
-`pytest -m slow --shard=I/N` (divisão LPT por `tests/duracoes_slow.json`) e pula
-sozinho quando os renders não são necessários. O check run final se chama `offline`
-e só passa com o rápido verde e o slow verde ou pulado. Os steps preservam o
-ambiente congelado e os testes continuam sem rede, com `unshare --net`.
+O workflow [Offline regressions](.github/workflows/offline.yml) roda 100% nos
+runners hospedados do GitHub (`ubuntu-24.04`), sem runner próprio, VPS, PC ou
+Instabox. Em repositório público não há cota de minutos nos runners hospedados.
+
+- `estatica`: commits do PR no formato do repo, CLI/wrapper e `scripts/check_static.sh`.
+- `rapido`: 4 partes paralelas das regressões rápidas (`-m "not slow"`,
+  `--shard=I/4` e `-n auto`).
+- `slow`: 6 partes paralelas dos renders lentos (`-m slow`, `--shard=I/6` e
+  `-n auto`), pulado sozinho quando os renders não são necessários; o junit de
+  cada parte sobe como artefato.
+- `offline`: check obrigatório do branch, com o mesmo nome `offline`; passa só com
+  a `estatica` e todas as partes do `rapido` verdes e o `slow` verde ou pulado.
+
+A divisão em partes é determinística (LPT por `tests/duracoes_slow.json`) e a
+união das partes cobre exatamente o conjunto daquele job, sem repetição. As
+regressões rodam sem rede com `sudo unshare --net`.
 `scripts/atualizar_duracoes_slow.py <junit.xml>` reescreve as durações medidas.
 
-Cada job roda numa máquina temporária do Instabox (4 vCPU e 8 GiB) ou num runner
-hospedado do GitHub. A CI não usa o runner self-hosted da VPS de produção nos
-testes; o job `escolhe` e o check final rodam no runner da VPS.
+Confira o resultado do commit com `gh pr checks <PR>` ou `gh run view <RUN>`. Um
+check pendente ainda não comprova validação. Os segredos operacionais continuam
+no GitHub Actions, fora da CI de testes.
 
-Confira o resultado do commit com `gh pr checks <PR>` ou `gh run view <RUN>`.
-Use `instabox ci` para confirmar o repo, o commit, o tamanho do runner e o estado
-do job. Um check pendente ainda não comprova validação. O GitHub App do Instabox
-precisa ter acesso ao repositório. Os secrets continuam no GitHub Actions.
+Para tornar o repositório público, siga esta ordem.
+
+1. Integre o workflow hospedado em `staging` e conclua a promoção para `main`.
+2. Remova os runners próprios `vps-dramamuse` e `pc-dramamuse` do repositório.
+3. Só então mude a visibilidade para pública. Exija aprovação para executar
+   workflows de PRs de forks e mantenha o secret scanning e a proteção de push
+   ativados.
+
+Em um repositório público, o workflow de um PR de fork aprovado pode executar
+código em qualquer runner próprio ainda disponível para o repositório.
 
 O deploy continua na VPS, com lock e testes locais de instalação (dispensa autorização à parte só no caminho aprovado em `AGENTS.md`).
 Trocar o executor da CI não instala releases, wrapper ou cron.

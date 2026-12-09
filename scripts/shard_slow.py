@@ -1,10 +1,12 @@
-"""Divisão determinística e balanceada dos testes lentos entre partes da CI.
+"""Divisão determinística e balanceada dos testes entre partes da CI.
 
-A lista de nodeids é ordenada e distribuída por LPT guloso (maior duração
-primeiro, sempre na parte menos carregada) usando as durações medidas em
-`tests/duracoes_slow.json`. Nodeid ausente pesa a mediana do arquivo; arquivo
-ausente pesa 1 segundo por teste. A união das partes é exatamente o conjunto
-de entrada, sem repetição.
+Vale para qualquer conjunto coletado: as regressões rápidas (`-m "not slow"`) e
+os renders lentos (`-m slow`) usam o mesmo `--shard=I/N`. A lista de nodeids é
+ordenada e distribuída por LPT guloso (maior duração primeiro, sempre na parte
+menos carregada) usando as durações medidas em `tests/duracoes_slow.json`.
+Nodeid ausente pesa a mediana do arquivo (todo teste rápido fica com o mesmo
+peso, logo a divisão é uniforme); arquivo ausente pesa 1 segundo por teste. A
+união das partes é exatamente o conjunto de entrada, sem repetição.
 """
 from __future__ import annotations
 
