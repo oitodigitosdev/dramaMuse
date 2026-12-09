@@ -291,6 +291,14 @@ def test_modulos_desacoplados_nao_disparam_slow(monkeypatch, capsys):
         assert saida == "nao", f"{mod} disparou slow inesperadamente"
 
 
+def test_script_de_instalacao_do_ffmpeg_roda_os_lentos(monkeypatch, capsys):
+    # troca o que o runner tem de media (encoders, libass, fontes): renders lentos
+    # podem passar com o ambiente errado, então roda sempre.
+    saida, motivo = _rodar(monkeypatch, capsys, ["scripts/ci_instala_ffmpeg.sh"])
+    assert saida == "sim"
+    assert "scripts/ci_instala_ffmpeg.sh" in motivo
+
+
 def test_workflow_condiciona_o_job_slow_no_escolhe():
     texto = (RAIZ / ".github" / "workflows" / "offline.yml").read_text(encoding="utf-8")
     assert "scripts/precisa_slow.py --pr" in texto
@@ -298,6 +306,18 @@ def test_workflow_condiciona_o_job_slow_no_escolhe():
     assert "precisa_slow: ${{ steps.precisa_slow.outputs.precisa_slow }}" in texto
     assert "if: needs.escolhe.outputs.precisa_slow == 'sim'" in texto
     assert "if: steps.slow.outputs.slow == 'sim'" not in texto
+
+
+def test_workflow_instala_ffmpeg_pelo_script_sem_recomendados():
+    texto = (RAIZ / ".github" / "workflows" / "offline.yml").read_text(encoding="utf-8")
+    # Os dois jobs que renderizam chamam o script, que corta recomendados e trava
+    # o passo em 6 min; antes um espelho apt lento segurava o job por 25 min.
+    assert texto.count("run: bash scripts/ci_instala_ffmpeg.sh") == 2
+    assert "sudo apt-get install -y ffmpeg" not in texto
+    script = (RAIZ / "scripts" / "ci_instala_ffmpeg.sh").read_text(encoding="utf-8")
+    assert "--no-install-recommends" in script
+    assert "Acquire::http::Timeout=20" in script
+    assert "timeout-minutes: 6" in texto
 
 
 def test_arquivo_lento_ignora_mark_slow_em_string_literal(tmp_path):

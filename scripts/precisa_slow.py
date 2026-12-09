@@ -12,9 +12,9 @@ a mao:
 - os modulos de `src/dramamuse/` que eles importam de forma transitiva dentro do
   pacote (analise com `ast`, imports absolutos, relativos e `importlib`);
 - sempre `conftest.py`, `pyproject.toml`, `uv.lock`, `musica/`, `.github/workflows/offline.yml`,
-  `scripts/shard_slow.py` e `tests/duracoes_slow.json`
-  (a divisão em partes muda quais renders lentos rodam), e
-  `src/dramamuse/remotion_kit/` quando o kit e usado.
+  `scripts/shard_slow.py`, `scripts/ci_instala_ffmpeg.sh` e `tests/duracoes_slow.json`
+  (a divisão em partes muda quais renders lentos rodam e o script de instalação
+  muda o ambiente de mídia deles), e `src/dramamuse/remotion_kit/` quando o kit e usado.
 
 Lado seguro: arquivo apagado ou desconhecido dentro de `src/` conta como `sim`.
 Qualquer falha na analise tambem responde `sim`.
@@ -38,6 +38,8 @@ SEMPRE = (
     ".github/workflows/offline.yml",
     "scripts/shard_slow.py",
     "tests/duracoes_slow.json",
+    # Muda quais bibliotecas de mídia o runner tem (encoders, libass, fontes).
+    "scripts/ci_instala_ffmpeg.sh",
 )
 PREFIXOS_SEMPRE = ("musica/",)
 PREFIXO_KIT = "src/dramamuse/remotion_kit/"
