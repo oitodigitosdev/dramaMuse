@@ -51,6 +51,7 @@ def pytest_addoption(parser):
         action="store",
         default=None,
         help="roda só a parte I dos testes coletados: --shard=I/N (I começa em 1); "
+             "vale para as regressões rápidas e para -m slow; "
              "DRAMAMUSE_SHARD=I/N faz o mesmo",
     )
 
