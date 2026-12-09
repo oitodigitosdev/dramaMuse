@@ -311,13 +311,13 @@ def test_workflow_condiciona_o_job_slow_no_escolhe():
 def test_workflow_instala_ffmpeg_pelo_script_sem_recomendados():
     texto = (RAIZ / ".github" / "workflows" / "offline.yml").read_text(encoding="utf-8")
     # Os dois jobs que renderizam chamam o script, que corta recomendados e trava
-    # o passo em 6 min; antes um espelho apt lento segurava o job por 25 min.
+    # o passo em 8 min; antes um espelho apt lento segurava o job por 25 min.
     assert texto.count("run: bash scripts/ci_instala_ffmpeg.sh") == 2
     assert "sudo apt-get install -y ffmpeg" not in texto
     script = (RAIZ / "scripts" / "ci_instala_ffmpeg.sh").read_text(encoding="utf-8")
     assert "--no-install-recommends" in script
     assert "Acquire::http::Timeout=20" in script
-    assert "timeout-minutes: 6" in texto
+    assert "timeout-minutes: 8" in texto
 
 
 def test_arquivo_lento_ignora_mark_slow_em_string_literal(tmp_path):
