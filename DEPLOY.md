@@ -19,8 +19,7 @@ uv sync --frozen --extra test
 
 O workflow [Offline regressions](.github/workflows/offline.yml) roda 100% nos
 runners hospedados do GitHub (`ubuntu-24.04`), sem runner próprio, VPS, PC ou
-Instabox. Em repositório público não há cota de minutos nos runners hospedados e
-um PR de fork nunca executa código numa máquina do projeto.
+Instabox. Em repositório público não há cota de minutos nos runners hospedados.
 
 - `estatica`: commits do PR no formato do repo, CLI/wrapper e `scripts/check_static.sh`.
 - `rapido`: 4 partes paralelas das regressões rápidas (`-m "not slow"`,
@@ -39,6 +38,17 @@ regressões rodam sem rede com `sudo unshare --net`.
 Confira o resultado do commit com `gh pr checks <PR>` ou `gh run view <RUN>`. Um
 check pendente ainda não comprova validação. Os segredos operacionais continuam
 no GitHub Actions, fora da CI de testes.
+
+Para tornar o repositório público, siga esta ordem.
+
+1. Integre o workflow hospedado em `staging` e conclua a promoção para `main`.
+2. Remova os runners próprios `vps-dramamuse` e `pc-dramamuse` do repositório.
+3. Só então mude a visibilidade para pública. Exija aprovação para executar
+   workflows de PRs de forks e mantenha o secret scanning e a proteção de push
+   ativados.
+
+Em um repositório público, o workflow de um PR de fork aprovado pode executar
+código em qualquer runner próprio ainda disponível para o repositório.
 
 O deploy continua na VPS, com lock e testes locais de instalação (dispensa autorização à parte só no caminho aprovado em `AGENTS.md`).
 Trocar o executor da CI não instala releases, wrapper ou cron.
