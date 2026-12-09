@@ -10,14 +10,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   escolhe:
-    runs-on: [self-hosted, vps]
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
-    permissions:
-      contents: read
-      actions: read
     outputs:
-      rapido: ${{ steps.alvo.outputs.rapido }}
-      matriz: ${{ steps.alvo.outputs.matriz }}
       precisa_slow: ${{ steps.precisa_slow.outputs.precisa_slow }}
     steps:
       - uses: actions/checkout@v4
@@ -49,27 +44,9 @@ jobs:
           fi
           echo "precisa_slow=${decide}" >> "$GITHUB_OUTPUT"
           echo "precisa_slow: ${decide} (${motivo})"
-      - name: Escolhe os runners dos jobs
-        id: alvo
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          CI_HOSPEDADO_MAX_PARALELO: ${{ vars.CI_HOSPEDADO_MAX_PARALELO }}
-          CI_HOSPEDADO_MINUTOS_MES: ${{ vars.CI_HOSPEDADO_MINUTOS_MES }}
-          CI_SLOW_PARTES: ${{ vars.CI_SLOW_PARTES }}
-        run: |
-          set -uo pipefail
-          set +e
-          timeout 45 python3 scripts/ci_seletor.py
-          if [ $? -ne 0 ]; then
-            echo "erro inesperado no seletor; fallback para instabox-medium" >&2
-            echo 'rapido="instabox-medium"' >> "${GITHUB_OUTPUT}"
-            echo 'matriz={"include":[{"parte":"1/1","runner":"instabox-medium"}]}' >> "${GITHUB_OUTPUT}"
-          fi
-  rapido:
-    needs: escolhe
-    timeout-minutes: 25
-    runs-on: ${{ fromJSON(needs.escolhe.outputs.rapido) }}
+  estatica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,8 +59,6 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 scripts/checar_commits.py "origin/${BASE_REF}..HEAD"
-      - name: Install system media tools
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Install pinned environment tool
         run: python -m pip install uv==0.12.24
       - name: Cache uv
@@ -104,16 +79,46 @@ jobs:
         run: uv pip install --python .venv/bin/python ruff==0.17.1 mypy==2.4.0 shellcheck-py==0.11.0.1
       - name: Reject new static diagnostics offline
         run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
-      - name: Run all regressions without a network interface
-        run: sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -n auto
+  rapido:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: ["1/4", "2/4", "3/4", "4/4"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install system media tools
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Install pinned environment tool
+        run: python -m pip install uv==0.12.24
+      - name: Cache uv
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+      - name: Check and install frozen dependencies
+        run: uv lock --check && uv sync --frozen --extra test
+      - name: Run the fast regressions of this part
+        run: |
+          sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -m "not slow" \
+            --shard=${{ matrix.parte }} -n auto --dist worksteal
   slow:
     needs: escolhe
     if: needs.escolhe.outputs.precisa_slow == 'sim'
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.escolhe.outputs.matriz) }}
-    runs-on: ${{ matrix.runner }}
+      matrix:
+        parte: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,17 +154,21 @@ jobs:
           if-no-files-found: ignore
   offline:
     name: offline
-    needs: [escolhe, rapido, slow]
+    needs: [escolhe, estatica, rapido, slow]
     if: always()
-    runs-on: [self-hosted, vps]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
     steps:
-      - name: Sucesso só com rápido verde e slow verde ou pulado
+      - name: Sucesso só com estática e rápido verdes e slow verde ou pulado
         env:
+          ESCOLHE: ${{ needs.escolhe.result }}
+          ESTATICA: ${{ needs.estatica.result }}
           RAPIDO: ${{ needs.rapido.result }}
           SLOW: ${{ needs.slow.result }}
         run: |
-          echo "rapido=${RAPIDO}; slow=${SLOW}"
-          if [ "$RAPIDO" = success ] && { [ "$SLOW" = success ] || [ "$SLOW" = skipped ]; }; then
+          echo "escolhe=${ESCOLHE}; estatica=${ESTATICA}; rapido=${RAPIDO}; slow=${SLOW}"
+          if [ "$ESCOLHE" = success ] && [ "$ESTATICA" = success ] && [ "$RAPIDO" = success ] \
+            && { [ "$SLOW" = success ] || [ "$SLOW" = skipped ]; }; then
             exit 0
           fi
           exit 1
