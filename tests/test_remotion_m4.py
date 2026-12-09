@@ -2892,7 +2892,7 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
     resumo = remotion_m4._resumo_api_horror_kit(codigo)
 
     assert len(codigo) > 25_000
-    assert 1_500 <= len(resumo) <= 4_500
+    assert 1_500 <= len(resumo) <= 5_500
     for simbolo in (
         "export type Palette",
         "export const CUTOUT_Z_MAX = 20;",
@@ -2901,6 +2901,10 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
         "export type FaixaDoCarimbo",
         "export function faixaDoCarimbo(",
         "export function posicaoDoRecorte(",
+        "export function posicaoVerticalDoRecorte(",
+        "export function faixaDoTitulo(",
+        "export function faixaDaLegenda(",
+        "export const STAGE_TOP =",
         "export const Frame0Cover: React.FC<",
         "export const Stage: React.FC<",
         "export const CutoutSticker: React.FC<",

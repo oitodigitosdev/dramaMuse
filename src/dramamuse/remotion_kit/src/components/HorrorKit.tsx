@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Easing,
   Img,
   interpolate,
   spring,
@@ -30,13 +31,31 @@ export const CUTOUT_MARGIN_X = 24;
 // com kicker; a faixa 250..360 nunca chega na cara de um recorte).
 export const STAMP_BAND_TOP = 250;
 export const STAMP_BAND_BOTTOM = 360;
+// Zonas fixas da tela (regra 1): cabecalho 250..360, palco e legenda embaixo.
+// Nada encosta na borda: 64 px de margem de seguranca em todas as faixas.
+export const SAFE_MARGIN = 64;
+export const HEADER_BAND_TOP = 250;
+export const HEADER_BAND_BOTTOM = 360;
+// O palco comeca abaixo do cabecalho e termina acima da faixa da legenda
+// (SyncedCaptions fica em bottom:245; a caixa tem ~90 px de altura).
+export const CAPTION_BAND_TOP = 1570;
+export const STAGE_TOP = HEADER_BAND_BOTTOM + SAFE_MARGIN; // 424
+export const STAGE_BOTTOM = CAPTION_BAND_TOP - SAFE_MARGIN; // 1506
 // Toda cue de legenda fica 100% opaca a partir do quadro de inicio + 3.
 export const CAPTION_FADE_FRAMES = 3;
+// Titulo/cabecalho: entra por spring, fica ~1,5 s e sai (regra 2). A saida e
+// mais rapida que a entrada e nenhum cabecalho sobrevive ao gancho (>2,5 s).
+export const TITLE_HOLD_FRAMES = 45;
+export const TITLE_GANCHO_HOLD_FRAMES = 75;
+export const TITLE_EXIT_FRAMES = 8;
+// Flash: opacidade maxima 0,6 fora do corte para preto (regra 6).
+export const FLASH_MAX_OPACITY = 0.6;
+export const FLASH_FRAMES = 3;
 
 // Estimativa de largura de texto: 0,74 do fontSize por caractere + espaco entre
 // letras (10% do fontSize, o mesmo do ChalkStamp). Serve para reduzir a fonte
-// antes do navegador cortar a palavra na borda (Georgia Bold caixa alta mede
-// mais que o antigo 0,62; "UNSOLICITED" perdia o "D" final).
+// antes do navegador cortar a palavra na borda (caixa alta mede mais que o
+// antigo 0,62; "UNSOLICITED" perdia o "D" final).
 const LARGURA_POR_CARACTERE = 0.74;
 const ESPACO_LETRA_RELATIVO = 0.1;
 const FONTE_MINIMA_CARIMBO = 40;
@@ -120,6 +139,113 @@ export function posicaoDoRecorte(
   return { left: centro, width: caixa };
 }
 
+/**
+ * Posicao vertical final do recorte (regra 1): a caixa inteira — inclusive a
+ * altura estimada/declarada — fica entre STAGE_TOP e STAGE_BOTTOM. Sem altura
+ * conhecida o kit estima a proporcao mais alta comum dos recortes (1,25).
+ */
+export function posicaoVerticalDoRecorte(
+  y: number,
+  width: number,
+  height?: number,
+): { top: number; height: number } {
+  const altura = height && height > 0 ? height : width * 1.25;
+  const faixa = STAGE_BOTTOM - STAGE_TOP;
+  if (altura >= faixa) {
+    return { top: (STAGE_TOP + STAGE_BOTTOM) / 2, height: faixa };
+  }
+  const top = limitar(y, STAGE_TOP + altura / 2, STAGE_BOTTOM - altura / 2);
+  return { top, height: altura };
+}
+
+export type FaixaDoTitulo = {
+  lines: string[];
+  fontSize: number;
+  top: number;
+};
+
+/**
+ * Titulo/cabecalho sempre dentro da faixa 250..360 (regra 1): fonte reduz ate
+ * caber, no maximo 2 linhas, sem vazar da tela (regra 4). A fonte encolhe
+ * tambem pela altura da faixa para as duas linhas nao invadirem o palco.
+ */
+export function faixaDoTitulo(
+  title: string,
+  size: number,
+  y: number,
+): FaixaDoTitulo {
+  const largura = STAGE_WIDTH - 2 * SAFE_MARGIN; // 952
+  const altura = HEADER_BAND_BOTTOM - HEADER_BAND_TOP; // 110
+  const limpo = title.trim().replace(/\s+/g, " ");
+  const fator = 0.62; // Bebas Neue condensada
+  const cabeNaLinha = (linha: string, fonte: number): boolean =>
+    linha.length * fonte * fator <= largura;
+
+  let lines = [limpo];
+  let fontSize = limitar(Math.round(size * 1.12), 40, 110);
+  if (limpo && !cabeNaLinha(limpo, fontSize)) {
+    const palavras = limpo.split(" ");
+    let melhor: { lines: string[]; fontSize: number } = {
+      lines: [limpo],
+      fontSize: Math.floor(largura / (limpo.length * fator)),
+    };
+    for (let corte = 1; corte < palavras.length; corte += 1) {
+      const primeira = palavras.slice(0, corte).join(" ");
+      const segunda = palavras.slice(corte).join(" ");
+      const maior = Math.max(primeira.length, segunda.length);
+      const fonte = Math.floor(largura / (maior * fator));
+      if (fonte > melhor.fontSize) {
+        melhor = { lines: [primeira, segunda], fontSize: fonte };
+      }
+    }
+    lines = melhor.lines;
+    fontSize = melhor.fontSize;
+  }
+  // Duas linhas em 0,92 de line-height precisam caber nos 110 px da faixa.
+  const porAltura = Math.floor(altura / (0.92 * lines.length));
+  fontSize = limitar(Math.min(fontSize, porAltura), 34, 110);
+  const alturaTexto = fontSize * 0.92 * lines.length;
+  return {
+    lines,
+    fontSize,
+    top: limitar(y, HEADER_BAND_TOP, HEADER_BAND_BOTTOM - alturaTexto),
+  };
+}
+
+/** Legenda dentro da faixa dela: reduz a fonte e quebra em no maximo 2 linhas. */
+export function faixaDaLegenda(text: string): {
+  lines: string[];
+  fontSize: number;
+} {
+  const largura = STAGE_WIDTH - 2 * 72 - 52; // 884 px uteis dentro do box
+  const limpo = text.trim().replace(/\s+/g, " ");
+  const fator = 0.62;
+  const cabeNaLinha = (linha: string, fonte: number): boolean =>
+    linha.length * fonte * fator <= largura;
+
+  let lines = [limpo];
+  let fontSize = 48;
+  if (limpo && !cabeNaLinha(limpo, fontSize)) {
+    const palavras = limpo.split(" ");
+    let melhor: { lines: string[]; fontSize: number } = {
+      lines: [limpo],
+      fontSize: Math.floor(largura / (limpo.length * fator)),
+    };
+    for (let corte = 1; corte < palavras.length; corte += 1) {
+      const primeira = palavras.slice(0, corte).join(" ");
+      const segunda = palavras.slice(corte).join(" ");
+      const maior = Math.max(primeira.length, segunda.length);
+      const fonte = Math.floor(largura / (maior * fator));
+      if (fonte > melhor.fontSize) {
+        melhor = { lines: [primeira, segunda], fontSize: fonte };
+      }
+    }
+    lines = melhor.lines;
+    fontSize = melhor.fontSize;
+  }
+  return { lines, fontSize: limitar(fontSize, 30, 48) };
+}
+
 export const Frame0Cover: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
   if (frame !== 0) return null;
@@ -170,6 +296,7 @@ export const Stage: React.FC<{
 
   const bgScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [1.02, 1.12], {
     extrapolateRight: "clamp",
+    easing: Easing.out(Easing.quad),
   });
 
   return (
@@ -178,7 +305,10 @@ export const Stage: React.FC<{
         backgroundColor: bgColors[palette],
         overflow: "hidden",
         transform: `translate(${shakeX}px, ${shakeY}px)`,
-        fontFamily: "'Georgia', 'Times New Roman', serif",
+        // Regra 4: no maximo duas familias — a condensada do cabecalho
+        // (BebasNeueCustom) e a da legenda (MontserratExtraBoldCustom). A
+        // serifada base do palco sai.
+        fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
       }}
     >
       <style>{`
@@ -259,6 +389,7 @@ export const CutoutSticker: React.FC<{
   x: number;
   y: number;
   width: number;
+  height?: number;
   enterFrame?: number;
   from?: "bottom" | "left" | "right" | "scale";
   rotateDeg?: number;
@@ -269,6 +400,7 @@ export const CutoutSticker: React.FC<{
   x,
   y,
   width,
+  height,
   enterFrame = 0,
   from = "bottom",
   rotateDeg = 0,
@@ -298,33 +430,42 @@ export const CutoutSticker: React.FC<{
 
   const floatY = Math.sin(localFrame * 0.08) * floatAmp;
   const subtleRot = rotateDeg + Math.sin(localFrame * 0.045) * 1.4;
-  const opacity = interpolate(localFrame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
+  const opacity = interpolate(localFrame, [0, 5], [0, 1], {
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
 
-  // Mantem o sticker dentro da zona segura do palco (evita colidir com titulo ou legenda)
-  const clampedY = Math.max(560, Math.min(1180, y));
-  // A entrada animada pode comecar fora do quadro; a posicao final fica dentro
-  // de [24, 1056] (a caixa inteira), independente do que o diretor escreveu.
+  // Regra 1: a caixa inteira (largura E altura) fica na zona do palco. A
+  // altura vem do manifesto quando o montador conhece o asset; sem ela o kit
+  // estima 1,25x a largura. A entrada animada pode comecar fora do quadro, a
+  // posicao final nunca.
   const caixa = posicaoDoRecorte(x, width);
+  const vertical = posicaoVerticalDoRecorte(y, caixa.width, height);
 
   return (
     <div
       style={{
         position: "absolute",
         left: caixa.left,
-        top: clampedY,
+        top: vertical.top,
         width: caixa.width,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale}) rotate(${subtleRot}deg)`,
-        filter: "drop-shadow(0px 22px 26px rgba(0, 0, 0, 0.50))",
+        // Sombra de contato suave (regra 3), nunca a sombra dura deslocada.
+        filter: "drop-shadow(0px 10px 18px rgba(0, 0, 0, 0.38))",
       }}
     >
-      <Img src={staticFile(src)} style={{ width: "100%", height: "auto", display: "block" }} />
+      <Img
+        src={staticFile(src)}
+        style={{ width: "100%", height: "auto", display: "block" }}
+      />
     </div>
   );
 };
 
 export const KineticTitle: React.FC<{
+  /** Aceito por compatibilidade: o sobretitulo pequeno saiu de vez (regra 2). */
   kicker?: string;
   title: string;
   y?: number;
@@ -333,88 +474,94 @@ export const KineticTitle: React.FC<{
   accentColor?: string;
   size?: number;
   underline?: boolean;
+  /** Quanto tempo o cabecalho fica na tela antes de sair (~1,5 s por padrao). */
+  holdFrames?: number;
 }> = ({
-  kicker,
+  kicker: _kicker,
   title,
-  y = 175,
+  y = HEADER_BAND_TOP,
   enterFrame = 0,
   color = "#F2EAD8",
   accentColor = "#C92A2A",
   size = 110,
   underline = true,
+  holdFrames = TITLE_HOLD_FRAMES,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const local = frame - enterFrame;
-  if (local < 0) return null;
+  // Regra 2: fora da janela de entrada/permanencia/saida o cabecalho fica
+  // vazio. A saida (8 quadros) e mais rapida que a entrada por spring.
+  const hold = Math.max(1, holdFrames);
+  if (local < 0 || local > hold + TITLE_EXIT_FRAMES) return null;
 
   const p = spring({ frame: local, fps, config: { damping: 16, stiffness: 150 } });
-  const ty = interpolate(p, [0, 1], [34, 0]);
+  const ty = interpolate(p, [0, 1], [34, 0], {
+    easing: Easing.out(Easing.cubic),
+  });
+  const saida = interpolate(local, [hold, hold + TITLE_EXIT_FRAMES], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.in(Easing.cubic),
+  });
   const lineDraw = interpolate(local, [4, 20], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+    easing: Easing.out(Easing.quad),
   });
 
   const resolvedColor =
     color === "#141210" || color === "#181512" || color === "#000000" ? "#F2EAD8" : color;
+  // Regra 1: a caixa inteira na faixa do cabecalho; a fonte reduz/2 linhas
+  // antes de vazar da tela (regra 4).
+  const faixa = faixaDoTitulo(title, size, y);
+  const underlineWidth = Math.min(560, faixa.fontSize * 5);
 
   return (
     <div
       style={{
         position: "absolute",
-        top: Math.max(145, y),
-        left: 72,
-        right: 72,
+        top: faixa.top,
+        left: SAFE_MARGIN,
+        right: SAFE_MARGIN,
         textAlign: "center",
         zIndex: 12,
-        opacity: p,
+        opacity: p * (1 - saida),
         transform: `translateY(${ty}px)`,
       }}
     >
-      {kicker && (
-        <div
-          style={{
-            fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-            fontSize: 26,
-            fontWeight: 800,
-            letterSpacing: 6,
-            textTransform: "uppercase",
-            color: accentColor,
-            marginBottom: 8,
-          }}
-        >
-          {kicker}
-        </div>
-      )}
       <div
         style={{
           fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
-          fontSize: Math.round(size * 1.12),
+          fontSize: faixa.fontSize,
           fontWeight: 400,
           lineHeight: 0.92,
           letterSpacing: 6,
           color: resolvedColor,
           textTransform: "uppercase",
           textShadow: "0 8px 28px rgba(0,0,0,0.85)",
+          overflowWrap: "break-word",
         }}
       >
-        {title}
+        {faixa.lines.map((linha, indice) => (
+          <div key={indice}>{linha}</div>
+        ))}
       </div>
       {underline && (
         <svg
-          width="520"
+          width={underlineWidth}
           height="22"
-          viewBox="0 0 520 22"
-          style={{ marginTop: 8, overflow: "visible" }}
+          viewBox={`0 0 ${underlineWidth} 22`}
+          style={{ marginTop: 6, overflow: "visible" }}
         >
           <path
-            d="M 10 12 Q 260 4 510 14"
+            d={`M 10 12 Q ${underlineWidth / 2} 4 ${underlineWidth - 10} 14`}
             fill="none"
             stroke={accentColor}
             strokeWidth="10"
             strokeLinecap="round"
-            strokeDasharray="520"
-            strokeDashoffset={520 * lineDraw}
+            strokeDasharray={underlineWidth}
+            strokeDashoffset={underlineWidth * lineDraw}
           />
         </svg>
       )}
@@ -453,16 +600,20 @@ export const DocumentCard: React.FC<{
   const entrada = interpolate(local, [0, 6], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
   });
-  const clampedY = Math.min(1240, y);
   const caixa = posicaoDoRecorte(x, width);
+  // Regra 1/5: o card inteiro fica no palco; altura estimada pelo texto.
+  const linhasEstimadas = Math.max(1, Math.ceil(quote.length / 28));
+  const alturaEstimada = 150 + linhasEstimadas * 50;
+  const vertical = posicaoVerticalDoRecorte(y, caixa.width, alturaEstimada);
 
   return (
     <div
       style={{
         position: "absolute",
         left: caixa.left,
-        top: clampedY,
+        top: vertical.top,
         width: caixa.width,
         boxSizing: "border-box",
         zIndex: DOCUMENT_Z,
@@ -489,9 +640,10 @@ export const DocumentCard: React.FC<{
       </div>
       <div
         style={{
-          fontFamily: "'Georgia', serif",
-          fontStyle: "italic",
-          fontSize: 40,
+          // Regra 4: uma das duas familias do video (sem serifada).
+          fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+          fontWeight: 800,
+          fontSize: 36,
           lineHeight: 1.24,
           color: dark ? "#F5EFE0" : "#181512",
         }}
@@ -547,13 +699,14 @@ export const EvidenceTag: React.FC<{
   const opacity = interpolate(local, [0, 4], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
   });
 
   // Selo de dossie: caixa inteira dentro de [24, 1056] e faixa vertical que
   // nunca invade o titulo (y < 250) nem a legenda (y > 1220).
   const largura = limitar(maxWidth, 240, STAGE_WIDTH - 2 * STAMP_MARGIN_X);
   const caixa = posicaoDoRecorte(x, largura);
-  const topo = limitar(y, 250, 1220);
+  const topo = limitar(y, HEADER_BAND_BOTTOM, STAGE_BOTTOM);
 
   return (
     <div
@@ -609,12 +762,16 @@ export const ChalkStamp: React.FC<{
   const local = frame - enterFrame;
   if (local < 0) return null;
 
-  const opacity = interpolate(local, [0, 8], [0, 0.95], { extrapolateRight: "clamp" });
+  const opacity = interpolate(local, [0, 8], [0, 0.95], {
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
   const wipeProgress =
     wipeFrame !== undefined
       ? interpolate(frame, [wipeFrame, wipeFrame + 18], [0, 1], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
+          easing: Easing.in(Easing.cubic),
         })
       : 0;
 
@@ -639,13 +796,14 @@ export const ChalkStamp: React.FC<{
     >
       <div
         style={{
-          fontFamily: "'Georgia', serif",
+          // Regra 4: a serifada gigante sai; o carimbo usa a condensada.
+          fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
           fontSize: faixa.fontSize,
-          fontWeight: 700,
+          fontWeight: 400,
           lineHeight: 0.98,
           letterSpacing: faixa.letterSpacing,
           color: "#F6F4EC",
-          textShadow: "0 0 12px rgba(255,255,255,0.45), 0 4px 16px rgba(0,0,0,0.85)",
+          textShadow: "0 2px 10px rgba(0,0,0,0.65)",
           transform: "rotate(-3deg)",
           whiteSpace: "normal",
           overflowWrap: "break-word",
@@ -778,10 +936,16 @@ export const ExplainerGraphic: React.FC<{
   const progress = interpolate(local, [0, Math.max(18, fps)], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+    easing: Easing.inOut(Easing.quad),
   });
   const entrada = spring({ frame: local, fps, config: { damping: 18, stiffness: 120 } });
-  const opacity = interpolate(local, [0, 6], [0, 1], { extrapolateRight: "clamp" });
-  const offsetY = interpolate(entrada, [0, 1], [40, 0]);
+  const opacity = interpolate(local, [0, 6], [0, 1], {
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
+  const offsetY = interpolate(entrada, [0, 1], [40, 0], {
+    easing: Easing.out(Easing.cubic),
+  });
 
   const desenho = (total: number) => ({
     strokeDasharray: total,
@@ -1056,13 +1220,15 @@ export const ExplainerGraphic: React.FC<{
   }
 
   const caixa = posicaoDoRecorte(x, resolvedWidth);
+  // Regra 5: grafico inteiro dentro da zona do palco.
+  const vertical = posicaoVerticalDoRecorte(y, caixa.width, caixa.width * 0.9);
 
   return (
     <div
       style={{
         position: "absolute",
         left: caixa.left,
-        top: y,
+        top: vertical.top,
         width: caixa.width,
         boxSizing: "border-box",
         transform: `translate(-50%, -50%) translateY(${offsetY}px)`,
@@ -1085,11 +1251,26 @@ export const ExplainerGraphic: React.FC<{
 export const ImpactFlash: React.FC<{
   atFrames: number[];
   color?: string;
-}> = ({ atFrames, color = "#000000" }) => {
+  /** So os cortes para preto da virada acendem com cor cheia (regra 6). */
+  fullColorFrames?: number[];
+}> = ({ atFrames, color = "#000000", fullColorFrames = [] }) => {
   const frame = useCurrentFrame();
-  const active = atFrames.some((f) => frame >= f && frame <= f + 2);
+  const active = atFrames.some(
+    (f) => frame >= f && frame <= f + FLASH_FRAMES - 1,
+  );
   if (!active) return null;
-  return <AbsoluteFill style={{ backgroundColor: color, opacity: 0.92, zIndex: IMPACT_Z }} />;
+  // Fora do corte para preto o flash nunca passa de 0,6 de opacidade; no
+  // corte para preto (<= 4 quadros) ele pode ser cheio, sempre em preto.
+  const corteParaPreto = fullColorFrames.includes(frame);
+  return (
+    <AbsoluteFill
+      style={{
+        backgroundColor: corteParaPreto ? "#000000" : color,
+        opacity: corteParaPreto ? 1 : FLASH_MAX_OPACITY,
+        zIndex: IMPACT_Z,
+      }}
+    />
+  );
 };
 
 export type CaptionCue = {
@@ -1134,8 +1315,16 @@ export const SyncedCaptions: React.FC<{
   // longa fica 100% opaca a partir de inicio + 3.
   const duracao = active.endFrame - active.startFrame;
   const op = duracao > CAPTION_FADE_FRAMES
-    ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.4, 1], { extrapolateRight: "clamp" })
+    ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.4, 1], {
+        extrapolateRight: "clamp",
+        easing: Easing.out(Easing.cubic),
+      })
     : 1;
+
+  // Regra 4: a fonte reduz e o texto quebra em no maximo 2 linhas antes de
+  // vazar da faixa da legenda. Os grupos ja chegam presos a frase (regra 7).
+  const faixa = faixaDaLegenda(active.text);
+  let indicePalavra = 0;
 
   return (
     <div
@@ -1157,32 +1346,38 @@ export const SyncedCaptions: React.FC<{
           backgroundColor: "rgba(8,8,12,0.84)",
           border: "1px solid rgba(255,255,255,0.08)",
           fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-          fontSize: 48,
+          fontSize: faixa.fontSize,
           fontWeight: 800,
           lineHeight: 1.2,
           color: "#FAF6EE",
           boxShadow: "0 12px 30px rgba(0,0,0,0.48)",
+          whiteSpace: "normal",
         }}
       >
-        {words.map((w, i) => {
-          const clean = w.replace(/[^a-zA-Z0-9']/g, "").toLowerCase();
-          const isHl = hlSet.has(clean) || i === fallbackIdx;
-          return (
-            <span
-              key={`${w}-${i}`}
-              style={{
-                backgroundColor: isHl ? "#C92A2A" : "transparent",
-                color: isHl ? "#FFFFFF" : "inherit",
-                padding: isHl ? "2px 10px" : "0 4px",
-                borderRadius: 6,
-                marginRight: 6,
-                display: "inline-block",
-              }}
-            >
-              {w}
-            </span>
-          );
-        })}
+        {faixa.lines.map((linha, indiceLinha) => (
+          <div key={`linha-${indiceLinha}`}>
+            {linha.split(/\s+/).filter(Boolean).map((w) => {
+              const i = indicePalavra++;
+              const clean = w.replace(/[^a-zA-Z0-9']/g, "").toLowerCase();
+              const isHl = hlSet.has(clean) || i === fallbackIdx;
+              return (
+                <span
+                  key={`${w}-${i}`}
+                  style={{
+                    backgroundColor: isHl ? "#C92A2A" : "transparent",
+                    color: isHl ? "#FFFFFF" : "inherit",
+                    padding: isHl ? "2px 10px" : "0 4px",
+                    borderRadius: 6,
+                    marginRight: 6,
+                    display: "inline-block",
+                  }}
+                >
+                  {w}
+                </span>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );
