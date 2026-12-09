@@ -60,3 +60,48 @@ Cada regra ganha uma checagem no `--verificar` (ou um teste do kit) no PR que a 
 - Corte de silêncio entre falas: fica no áudio.
 
 Os dois vão em PRs próprios.
+
+## Rodada 2 (09/12): o modo determinístico é a base
+
+O Marcos escolheu a versão em que o kit decide a composição (`gerar_tsx_deterministico`): o
+modelo só escolhe o que entra em cada batida (`plano_visual.json`), e o kit decide onde,
+em que tamanho e como cada coisa se move. O código que o modelo escrevia (modo `llm`) sai
+do caminho de produção. Ele disse que a versão 2 "está melhor, mas ainda tem espaço para
+muito mais polimento". O nível pedido é o de um editor profissional de motion graphics.
+
+Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
+
+- os recortes ficam pequenos e sobra palco vazio;
+- os dois personagens aparecem do mesmo tamanho, lado a lado, sem profundidade;
+- os cartões de bússola e de informação ficam sobre a personagem;
+- o título empilhado em 2 linhas pequenas fica fraco;
+- há quadros só com o fundo escuro, e o fim do vídeo fica vazio;
+- o mesmo personagem pula de lugar entre batidas;
+- a legenda em pílula preta tem cara de template;
+- há escorridos na borda de baixo dos recortes.
+
+### Regras novas
+
+9. **Escala de herói.** O recorte principal ocupa de 55 a 70% da altura do palco. A
+   composição em dupla tem profundidade: o primeiro plano fica maior e mais baixo; o segundo
+   fica menor, mais alto, um pouco desfocado e escurecido. Ocupação do palco medida de pelo
+   menos 0,30 em toda batida com recorte.
+10. **Continuidade.** Um recorte que continua de uma batida para a seguinte não corta: ele
+    anima posição e escala até o novo lugar (transição tipo FLIP, spring curto). Só entra
+    ou sai o que muda.
+11. **Profundidade e luz.** O fundo fica desfocado (2–4 px) e escurecido atrás do sujeito,
+    com uma luz de recorte vermelha bem sutil atrás do herói. Câmera global com
+    aproximação lenta por ato (1.00→1.04) e leve paralaxe: o fundo anda menos que os
+    recortes. O impacto da virada é desenhado e amortecido, com no máximo 6 quadros.
+12. **Espaço negativo com intenção.** Cartão e gráfico vão para a maior região livre do
+    palco, calculada a partir das caixas reais dos recortes. Se não houver região livre
+    sem cobrir figura, o cartão não entra. Nenhuma batida mostra só o fundo por mais de
+    12 quadros, e o último plano repete a composição do primeiro (loop).
+13. **Título.** Uma linha sempre que couber, com a fonte ajustada para preencher de 60 a
+    80% da largura útil. Duas linhas só se a fonte cair abaixo do mínimo. Entrada por
+    máscara (revelação de baixo para cima), não por fade.
+14. **Legenda.** Sem pílula. Texto off-white com sombra suave e contorno fino. A palavra
+    falada ganha fundo vermelho que desliza de uma palavra para a próxima, em vez de
+    piscar.
+15. **Borda do recorte.** Abertura morfológica vertical na metade de baixo da máscara para
+    cortar escorridos finos (largura ≤ 6 px, altura ≥ 15 px) antes do contorno.
