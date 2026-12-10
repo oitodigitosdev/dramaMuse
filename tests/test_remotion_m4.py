@@ -2104,7 +2104,7 @@ def test_kit_esta_no_package_data():
         assert esperado in texto
 
 
-# --- executor do passo pesado (pc -> instabox -> local) ---------------------
+# --- executor do passo pesado (pc -> local; instabox opcional) --------------
 
 def test_pc_ligado_quando_a_porta_abre_sem_ler_resposta(monkeypatch):
     fechado = False
@@ -2141,12 +2141,19 @@ def test_pc_ligado_falso_em_recusa_ou_timeout(monkeypatch, erro):
     assert rex.pc_ligado(timeout=0.5) is False
 
 
-def test_ordem_de_escolha_pc_ligado_depois_instabox_depois_local():
-    assert rex.escolher_executores(True, True, {}) == ["pc", "instabox", "local"]
+def test_ordem_de_escolha_padrao_sem_instabox():
+    # Desde 10/12/2026 a sandbox so entra com `DRAMAMUSE_REMOTION_INSTABOX=1`.
+    assert rex.escolher_executores(True, True, {}) == ["pc", "local"]
+    assert rex.escolher_executores(False, True, {}) == ["local"]
+    assert rex.escolher_executores(
+        False, True, {"DRAMAMUSE_REMOTION_INSTABOX": "0"}) == ["local"]
 
 
-def test_ordem_de_escolha_pc_desligado_pula_para_o_instabox():
-    assert rex.escolher_executores(False, True, {}) == ["instabox", "local"]
+def test_ordem_de_escolha_instabox_ligado_explicitamente():
+    assert rex.escolher_executores(
+        True, True, {"DRAMAMUSE_REMOTION_INSTABOX": "1"}) == ["pc", "instabox", "local"]
+    assert rex.escolher_executores(
+        False, True, {"DRAMAMUSE_REMOTION_INSTABOX": "1"}) == ["instabox", "local"]
 
 
 def test_ordem_de_escolha_sem_instabox_usa_a_vps():
@@ -2159,6 +2166,9 @@ def test_ordem_de_escolha_forcada_por_env():
     for nome in rex.EXECUTORES:
         assert rex.escolher_executores(
             True, True, {"DRAMAMUSE_REMOTION_EXECUTOR": nome}) == [nome]
+    # `EXECUTOR=instabox` forca a sandbox mesmo com a variavel de ligar ausente.
+    assert rex.escolher_executores(
+        True, True, {"DRAMAMUSE_REMOTION_EXECUTOR": "instabox"}) == ["instabox"]
 
 
 def test_ordem_de_escolha_env_invalido_segue_auto():
@@ -2186,7 +2196,7 @@ def test_executar_render_cai_para_o_proximo_executor(tmp_path, monkeypatch):
     monkeypatch.setitem(rex._EXECUTORES, "local", _local_ok)
 
     meta = rex.executar_render(
-        tmp_path, saida, timeout_s=60, env={},
+        tmp_path, saida, timeout_s=60, env={"DRAMAMUSE_REMOTION_INSTABOX": "1"},
         pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
     )
     assert chamadas == ["pc", "instabox", "local"]
@@ -2598,7 +2608,7 @@ def test_render_pc_sem_systemd_run_cai_para_o_proximo_executor(tmp_path, monkeyp
     monkeypatch.setitem(rex._EXECUTORES, "instabox", _instabox_ok)
 
     meta = rex.executar_render(
-        work, saida, timeout_s=60, env={},
+        work, saida, timeout_s=60, env={"DRAMAMUSE_REMOTION_INSTABOX": "1"},
         pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
     )
     assert tentados == ["instabox"]
