@@ -1,0 +1,4020 @@
+{
+  "estilo": "recortes",
+  "fps": 30,
+  "largura": 1080,
+  "altura": 1920,
+  "duracao_s": 158.815,
+  "audio": "piloto/mix.mp3",
+  "palavras": [
+    {
+      "t": "On",
+      "ini": 0.0,
+      "fim": 0.179
+    },
+    {
+      "t": "the",
+      "ini": 0.179,
+      "fim": 0.279
+    },
+    {
+      "t": "plains",
+      "ini": 0.279,
+      "fim": 0.658
+    },
+    {
+      "t": "of",
+      "ini": 0.658,
+      "fim": 0.897
+    },
+    {
+      "t": "Venezuela,",
+      "ini": 0.897,
+      "fim": 1.116
+    },
+    {
+      "t": "children",
+      "ini": 2.013,
+      "fim": 2.351
+    },
+    {
+      "t": "learn",
+      "ini": 2.351,
+      "fim": 2.73
+    },
+    {
+      "t": "one",
+      "ini": 2.73,
+      "fim": 3.049
+    },
+    {
+      "t": "rule.",
+      "ini": 3.049,
+      "fim": 3.368
+    },
+    {
+      "t": "If",
+      "ini": 4.284,
+      "fim": 4.324
+    },
+    {
+      "t": "the",
+      "ini": 4.324,
+      "fim": 4.483
+    },
+    {
+      "t": "whistle",
+      "ini": 4.483,
+      "fim": 4.663
+    },
+    {
+      "t": "sounds",
+      "ini": 4.663,
+      "fim": 5.141
+    },
+    {
+      "t": "close,",
+      "ini": 5.141,
+      "fim": 5.44
+    },
+    {
+      "t": "you're",
+      "ini": 5.878,
+      "fim": 5.978
+    },
+    {
+      "t": "safe.",
+      "ini": 5.978,
+      "fim": 6.237
+    },
+    {
+      "t": "If",
+      "ini": 7.134,
+      "fim": 7.213
+    },
+    {
+      "t": "it",
+      "ini": 7.213,
+      "fim": 7.353
+    },
+    {
+      "t": "sounds",
+      "ini": 7.353,
+      "fim": 7.572
+    },
+    {
+      "t": "far",
+      "ini": 7.572,
+      "fim": 7.851
+    },
+    {
+      "t": "away...",
+      "ini": 7.851,
+      "fim": 8.289
+    },
+    {
+      "t": "he's",
+      "ini": 8.748,
+      "fim": 9.086
+    },
+    {
+      "t": "right",
+      "ini": 9.086,
+      "fim": 9.266
+    },
+    {
+      "t": "behind",
+      "ini": 9.266,
+      "fim": 9.525
+    },
+    {
+      "t": "you.",
+      "ini": 9.525,
+      "fim": 9.903
+    },
+    {
+      "t": "They",
+      "ini": 10.395,
+      "fim": 10.454
+    },
+    {
+      "t": "call",
+      "ini": 10.454,
+      "fim": 10.654
+    },
+    {
+      "t": "him",
+      "ini": 10.654,
+      "fim": 10.873
+    },
+    {
+      "t": "El",
+      "ini": 10.873,
+      "fim": 11.132
+    },
+    {
+      "t": "Silbón.",
+      "ini": 11.132,
+      "fim": 12.108
+    },
+    {
+      "t": "The",
+      "ini": 12.108,
+      "fim": 12.327
+    },
+    {
+      "t": "Whistler.",
+      "ini": 12.327,
+      "fim": 12.706
+    },
+    {
+      "t": "A",
+      "ini": 13.284,
+      "fim": 13.483
+    },
+    {
+      "t": "man",
+      "ini": 13.483,
+      "fim": 13.643
+    },
+    {
+      "t": "so",
+      "ini": 13.643,
+      "fim": 13.981
+    },
+    {
+      "t": "tall",
+      "ini": 13.981,
+      "fim": 14.38
+    },
+    {
+      "t": "his",
+      "ini": 14.38,
+      "fim": 14.758
+    },
+    {
+      "t": "hat",
+      "ini": 14.758,
+      "fim": 15.017
+    },
+    {
+      "t": "scrapes",
+      "ini": 15.017,
+      "fim": 15.615
+    },
+    {
+      "t": "the",
+      "ini": 15.615,
+      "fim": 15.715
+    },
+    {
+      "t": "treetops,",
+      "ini": 15.715,
+      "fim": 16.133
+    },
+    {
+      "t": "carrying",
+      "ini": 16.671,
+      "fim": 17.189
+    },
+    {
+      "t": "a",
+      "ini": 17.189,
+      "fim": 17.429
+    },
+    {
+      "t": "sack",
+      "ini": 17.429,
+      "fim": 17.668
+    },
+    {
+      "t": "of",
+      "ini": 17.668,
+      "fim": 17.867
+    },
+    {
+      "t": "bones.",
+      "ini": 17.867,
+      "fim": 18.166
+    },
+    {
+      "t": "His",
+      "ini": 19.003,
+      "fim": 19.182
+    },
+    {
+      "t": "own",
+      "ini": 19.182,
+      "fim": 19.322
+    },
+    {
+      "t": "father's",
+      "ini": 19.322,
+      "fim": 19.82
+    },
+    {
+      "t": "bones.",
+      "ini": 19.82,
+      "fim": 20.039
+    },
+    {
+      "t": "Only",
+      "ini": 20.894,
+      "fim": 21.233
+    },
+    {
+      "t": "two",
+      "ini": 21.233,
+      "fim": 21.651
+    },
+    {
+      "t": "things",
+      "ini": 21.651,
+      "fim": 22.05
+    },
+    {
+      "t": "scare",
+      "ini": 22.05,
+      "fim": 22.428
+    },
+    {
+      "t": "him.",
+      "ini": 22.428,
+      "fim": 22.747
+    },
+    {
+      "t": "A",
+      "ini": 23.424,
+      "fim": 23.464
+    },
+    {
+      "t": "barking",
+      "ini": 23.464,
+      "fim": 23.783
+    },
+    {
+      "t": "dog.",
+      "ini": 23.783,
+      "fim": 24.221
+    },
+    {
+      "t": "And",
+      "ini": 24.221,
+      "fim": 25.098
+    },
+    {
+      "t": "the",
+      "ini": 25.098,
+      "fim": 25.218
+    },
+    {
+      "t": "crack",
+      "ini": 25.218,
+      "fim": 25.477
+    },
+    {
+      "t": "of",
+      "ini": 25.477,
+      "fim": 25.756
+    },
+    {
+      "t": "a",
+      "ini": 25.756,
+      "fim": 25.855
+    },
+    {
+      "t": "whip.",
+      "ini": 25.855,
+      "fim": 26.075
+    },
+    {
+      "t": "When",
+      "ini": 26.682,
+      "fim": 26.782
+    },
+    {
+      "t": "I",
+      "ini": 26.782,
+      "fim": 26.902
+    },
+    {
+      "t": "was",
+      "ini": 26.902,
+      "fim": 27.041
+    },
+    {
+      "t": "ten,",
+      "ini": 27.041,
+      "fim": 27.758
+    },
+    {
+      "t": "I",
+      "ini": 27.758,
+      "fim": 28.097
+    },
+    {
+      "t": "spent",
+      "ini": 28.097,
+      "fim": 28.276
+    },
+    {
+      "t": "the",
+      "ini": 28.276,
+      "fim": 28.476
+    },
+    {
+      "t": "summer",
+      "ini": 28.476,
+      "fim": 28.755
+    },
+    {
+      "t": "at",
+      "ini": 28.755,
+      "fim": 29.034
+    },
+    {
+      "t": "my",
+      "ini": 29.034,
+      "fim": 29.173
+    },
+    {
+      "t": "grandmother's",
+      "ini": 29.173,
+      "fim": 29.811
+    },
+    {
+      "t": "farm",
+      "ini": 29.811,
+      "fim": 30.03
+    },
+    {
+      "t": "in",
+      "ini": 30.03,
+      "fim": 30.389
+    },
+    {
+      "t": "the",
+      "ini": 30.389,
+      "fim": 30.508
+    },
+    {
+      "t": "llanos.",
+      "ini": 30.508,
+      "fim": 31.564
+    },
+    {
+      "t": "No",
+      "ini": 31.564,
+      "fim": 31.784
+    },
+    {
+      "t": "lights",
+      "ini": 31.784,
+      "fim": 32.142
+    },
+    {
+      "t": "for",
+      "ini": 32.142,
+      "fim": 32.481
+    },
+    {
+      "t": "miles.",
+      "ini": 32.481,
+      "fim": 32.76
+    },
+    {
+      "t": "Just",
+      "ini": 33.736,
+      "fim": 33.796
+    },
+    {
+      "t": "grass,",
+      "ini": 33.796,
+      "fim": 34.334
+    },
+    {
+      "t": "and",
+      "ini": 34.334,
+      "fim": 35.171
+    },
+    {
+      "t": "a",
+      "ini": 35.171,
+      "fim": 35.55
+    },
+    {
+      "t": "fence",
+      "ini": 35.55,
+      "fim": 35.829
+    },
+    {
+      "t": "that",
+      "ini": 35.829,
+      "fim": 36.247
+    },
+    {
+      "t": "ran",
+      "ini": 36.247,
+      "fim": 36.466
+    },
+    {
+      "t": "into",
+      "ini": 36.466,
+      "fim": 36.765
+    },
+    {
+      "t": "the",
+      "ini": 36.765,
+      "fim": 36.885
+    },
+    {
+      "t": "dark.",
+      "ini": 36.885,
+      "fim": 37.184
+    },
+    {
+      "t": "Abuela",
+      "ini": 38.118,
+      "fim": 38.636
+    },
+    {
+      "t": "had",
+      "ini": 38.636,
+      "fim": 38.955
+    },
+    {
+      "t": "one",
+      "ini": 38.955,
+      "fim": 39.194
+    },
+    {
+      "t": "rule.",
+      "ini": 39.194,
+      "fim": 40.768
+    },
+    {
+      "t": "Never",
+      "ini": 40.768,
+      "fim": 40.808
+    },
+    {
+      "t": "walk",
+      "ini": 40.808,
+      "fim": 41.047
+    },
+    {
+      "t": "the",
+      "ini": 41.047,
+      "fim": 41.247
+    },
+    {
+      "t": "fence",
+      "ini": 41.247,
+      "fim": 41.446
+    },
+    {
+      "t": "after",
+      "ini": 41.446,
+      "fim": 41.785
+    },
+    {
+      "t": "sundown.",
+      "ini": 41.785,
+      "fim": 42.323
+    },
+    {
+      "t": "And",
+      "ini": 42.761,
+      "fim": 43.219
+    },
+    {
+      "t": "if",
+      "ini": 43.219,
+      "fim": 43.419
+    },
+    {
+      "t": "you",
+      "ini": 43.419,
+      "fim": 43.538
+    },
+    {
+      "t": "hear",
+      "ini": 43.538,
+      "fim": 43.698
+    },
+    {
+      "t": "the",
+      "ini": 43.698,
+      "fim": 43.817
+    },
+    {
+      "t": "whistle,",
+      "ini": 43.817,
+      "fim": 44.056
+    },
+    {
+      "t": "don't",
+      "ini": 44.813,
+      "fim": 45.013
+    },
+    {
+      "t": "count.",
+      "ini": 45.013,
+      "fim": 45.232
+    },
+    {
+      "t": "And",
+      "ini": 46.049,
+      "fim": 46.228
+    },
+    {
+      "t": "don't",
+      "ini": 46.228,
+      "fim": 46.487
+    },
+    {
+      "t": "turn",
+      "ini": 46.487,
+      "fim": 46.627
+    },
+    {
+      "t": "around.",
+      "ini": 46.627,
+      "fim": 46.906
+    },
+    {
+      "t": "One",
+      "ini": 47.55,
+      "fim": 47.69
+    },
+    {
+      "t": "night,",
+      "ini": 47.69,
+      "fim": 47.969
+    },
+    {
+      "t": "our",
+      "ini": 48.248,
+      "fim": 48.447
+    },
+    {
+      "t": "dog",
+      "ini": 48.447,
+      "fim": 48.706
+    },
+    {
+      "t": "Canelo",
+      "ini": 48.925,
+      "fim": 49.164
+    },
+    {
+      "t": "ran",
+      "ini": 49.463,
+      "fim": 49.643
+    },
+    {
+      "t": "off",
+      "ini": 49.643,
+      "fim": 49.941
+    },
+    {
+      "t": "barking",
+      "ini": 49.941,
+      "fim": 50.32
+    },
+    {
+      "t": "toward",
+      "ini": 50.32,
+      "fim": 50.699
+    },
+    {
+      "t": "the",
+      "ini": 50.699,
+      "fim": 50.918
+    },
+    {
+      "t": "trees.",
+      "ini": 50.918,
+      "fim": 51.157
+    },
+    {
+      "t": "I",
+      "ini": 52.193,
+      "fim": 52.233
+    },
+    {
+      "t": "grabbed",
+      "ini": 52.233,
+      "fim": 52.412
+    },
+    {
+      "t": "the",
+      "ini": 52.412,
+      "fim": 52.631
+    },
+    {
+      "t": "flashlight",
+      "ini": 52.631,
+      "fim": 52.891
+    },
+    {
+      "t": "and",
+      "ini": 52.891,
+      "fim": 53.289
+    },
+    {
+      "t": "went",
+      "ini": 53.289,
+      "fim": 53.448
+    },
+    {
+      "t": "after",
+      "ini": 53.448,
+      "fim": 53.807
+    },
+    {
+      "t": "him.",
+      "ini": 53.807,
+      "fim": 53.986
+    },
+    {
+      "t": "Halfway",
+      "ini": 54.484,
+      "fim": 54.902
+    },
+    {
+      "t": "down",
+      "ini": 54.902,
+      "fim": 55.101
+    },
+    {
+      "t": "the",
+      "ini": 55.101,
+      "fim": 55.201
+    },
+    {
+      "t": "fence,",
+      "ini": 55.201,
+      "fim": 55.5
+    },
+    {
+      "t": "Canelo",
+      "ini": 55.938,
+      "fim": 56.277
+    },
+    {
+      "t": "stopped",
+      "ini": 56.277,
+      "fim": 56.715
+    },
+    {
+      "t": "barking.",
+      "ini": 56.715,
+      "fim": 57.054
+    },
+    {
+      "t": "The",
+      "ini": 57.93,
+      "fim": 58.169
+    },
+    {
+      "t": "crickets",
+      "ini": 58.169,
+      "fim": 58.488
+    },
+    {
+      "t": "went",
+      "ini": 58.488,
+      "fim": 58.946
+    },
+    {
+      "t": "quiet.",
+      "ini": 58.946,
+      "fim": 59.325
+    },
+    {
+      "t": "Then",
+      "ini": 60.261,
+      "fim": 60.62
+    },
+    {
+      "t": "the",
+      "ini": 60.62,
+      "fim": 60.74
+    },
+    {
+      "t": "frogs.",
+      "ini": 60.74,
+      "fim": 60.959
+    },
+    {
+      "t": "My",
+      "ini": 61.935,
+      "fim": 62.134
+    },
+    {
+      "t": "flashlight",
+      "ini": 62.134,
+      "fim": 62.433
+    },
+    {
+      "t": "flickered,",
+      "ini": 62.433,
+      "fim": 63.011
+    },
+    {
+      "t": "and",
+      "ini": 63.33,
+      "fim": 63.549
+    },
+    {
+      "t": "in",
+      "ini": 63.549,
+      "fim": 63.669
+    },
+    {
+      "t": "the",
+      "ini": 63.669,
+      "fim": 63.748
+    },
+    {
+      "t": "beam,",
+      "ini": 63.748,
+      "fim": 63.908
+    },
+    {
+      "t": "the",
+      "ini": 64.605,
+      "fim": 64.705
+    },
+    {
+      "t": "grass",
+      "ini": 64.705,
+      "fim": 64.864
+    },
+    {
+      "t": "on",
+      "ini": 64.864,
+      "fim": 65.103
+    },
+    {
+      "t": "the",
+      "ini": 65.103,
+      "fim": 65.183
+    },
+    {
+      "t": "other",
+      "ini": 65.183,
+      "fim": 65.402
+    },
+    {
+      "t": "side",
+      "ini": 65.402,
+      "fim": 65.641
+    },
+    {
+      "t": "of",
+      "ini": 65.641,
+      "fim": 65.721
+    },
+    {
+      "t": "the",
+      "ini": 65.721,
+      "fim": 65.781
+    },
+    {
+      "t": "fence",
+      "ini": 65.781,
+      "fim": 65.98
+    },
+    {
+      "t": "was",
+      "ini": 65.98,
+      "fim": 66.219
+    },
+    {
+      "t": "bending.",
+      "ini": 66.219,
+      "fim": 66.678
+    },
+    {
+      "t": "Something",
+      "ini": 67.554,
+      "fim": 68.013
+    },
+    {
+      "t": "tall",
+      "ini": 68.013,
+      "fim": 68.331
+    },
+    {
+      "t": "was",
+      "ini": 68.331,
+      "fim": 68.65
+    },
+    {
+      "t": "walking",
+      "ini": 68.65,
+      "fim": 69.009
+    },
+    {
+      "t": "beside",
+      "ini": 69.009,
+      "fim": 69.427
+    },
+    {
+      "t": "me.",
+      "ini": 69.427,
+      "fim": 69.667
+    },
+    {
+      "t": "Matching",
+      "ini": 70.025,
+      "fim": 70.723
+    },
+    {
+      "t": "my",
+      "ini": 70.723,
+      "fim": 71.002
+    },
+    {
+      "t": "steps.",
+      "ini": 71.002,
+      "fim": 71.241
+    },
+    {
+      "t": "Then",
+      "ini": 71.942,
+      "fim": 72.042
+    },
+    {
+      "t": "I",
+      "ini": 72.042,
+      "fim": 72.141
+    },
+    {
+      "t": "heard",
+      "ini": 72.141,
+      "fim": 72.321
+    },
+    {
+      "t": "it.",
+      "ini": 72.321,
+      "fim": 72.46
+    },
+    {
+      "t": "A",
+      "ini": 73.018,
+      "fim": 73.058
+    },
+    {
+      "t": "whistle.",
+      "ini": 73.058,
+      "fim": 73.257
+    },
+    {
+      "t": "Loud.",
+      "ini": 73.257,
+      "fim": 74.831
+    },
+    {
+      "t": "Right",
+      "ini": 74.831,
+      "fim": 74.871
+    },
+    {
+      "t": "next",
+      "ini": 74.871,
+      "fim": 75.13
+    },
+    {
+      "t": "to",
+      "ini": 75.13,
+      "fim": 75.29
+    },
+    {
+      "t": "my",
+      "ini": 75.29,
+      "fim": 75.389
+    },
+    {
+      "t": "ear.",
+      "ini": 75.389,
+      "fim": 75.609
+    },
+    {
+      "t": "I",
+      "ini": 76.605,
+      "fim": 76.784
+    },
+    {
+      "t": "almost",
+      "ini": 76.784,
+      "fim": 76.964
+    },
+    {
+      "t": "laughed.",
+      "ini": 76.964,
+      "fim": 77.262
+    },
+    {
+      "t": "Close",
+      "ini": 78.299,
+      "fim": 78.378
+    },
+    {
+      "t": "means",
+      "ini": 78.378,
+      "fim": 78.697
+    },
+    {
+      "t": "far.",
+      "ini": 78.697,
+      "fim": 78.956
+    },
+    {
+      "t": "Close",
+      "ini": 79.614,
+      "fim": 79.813
+    },
+    {
+      "t": "means",
+      "ini": 79.813,
+      "fim": 80.072
+    },
+    {
+      "t": "safe.",
+      "ini": 80.072,
+      "fim": 80.351
+    },
+    {
+      "t": "I",
+      "ini": 81.01,
+      "fim": 81.189
+    },
+    {
+      "t": "kept",
+      "ini": 81.189,
+      "fim": 81.348
+    },
+    {
+      "t": "walking.",
+      "ini": 81.348,
+      "fim": 81.727
+    },
+    {
+      "t": "Then",
+      "ini": 82.265,
+      "fim": 82.544
+    },
+    {
+      "t": "the",
+      "ini": 82.544,
+      "fim": 82.644
+    },
+    {
+      "t": "whistle",
+      "ini": 82.644,
+      "fim": 82.823
+    },
+    {
+      "t": "came",
+      "ini": 82.823,
+      "fim": 83.102
+    },
+    {
+      "t": "again.",
+      "ini": 83.102,
+      "fim": 83.321
+    },
+    {
+      "t": "Soft.",
+      "ini": 84.138,
+      "fim": 84.178
+    },
+    {
+      "t": "Tiny.",
+      "ini": 84.636,
+      "fim": 85.095
+    },
+    {
+      "t": "Like",
+      "ini": 85.533,
+      "fim": 85.772
+    },
+    {
+      "t": "it",
+      "ini": 85.772,
+      "fim": 85.872
+    },
+    {
+      "t": "was",
+      "ini": 85.872,
+      "fim": 85.971
+    },
+    {
+      "t": "miles",
+      "ini": 85.971,
+      "fim": 86.29
+    },
+    {
+      "t": "away.",
+      "ini": 86.29,
+      "fim": 86.828
+    },
+    {
+      "t": "Something",
+      "ini": 87.396,
+      "fim": 87.715
+    },
+    {
+      "t": "dropped",
+      "ini": 87.715,
+      "fim": 88.213
+    },
+    {
+      "t": "behind",
+      "ini": 88.213,
+      "fim": 88.612
+    },
+    {
+      "t": "me.",
+      "ini": 88.612,
+      "fim": 88.831
+    },
+    {
+      "t": "Thump.",
+      "ini": 89.528,
+      "fim": 89.628
+    },
+    {
+      "t": "Thump.",
+      "ini": 90.405,
+      "fim": 90.664
+    },
+    {
+      "t": "Bones,",
+      "ini": 91.919,
+      "fim": 91.959
+    },
+    {
+      "t": "falling",
+      "ini": 91.959,
+      "fim": 92.497
+    },
+    {
+      "t": "into",
+      "ini": 92.497,
+      "fim": 92.816
+    },
+    {
+      "t": "a",
+      "ini": 92.816,
+      "fim": 92.936
+    },
+    {
+      "t": "sack.",
+      "ini": 92.936,
+      "fim": 93.175
+    },
+    {
+      "t": "One",
+      "ini": 93.673,
+      "fim": 93.932
+    },
+    {
+      "t": "by",
+      "ini": 93.932,
+      "fim": 94.171
+    },
+    {
+      "t": "one.",
+      "ini": 94.171,
+      "fim": 94.41
+    },
+    {
+      "t": "And",
+      "ini": 94.988,
+      "fim": 95.247
+    },
+    {
+      "t": "I",
+      "ini": 95.247,
+      "fim": 95.606
+    },
+    {
+      "t": "was",
+      "ini": 95.606,
+      "fim": 95.705
+    },
+    {
+      "t": "counting",
+      "ini": 95.705,
+      "fim": 95.964
+    },
+    {
+      "t": "them.",
+      "ini": 95.964,
+      "fim": 96.223
+    },
+    {
+      "t": "I",
+      "ini": 96.775,
+      "fim": 96.935
+    },
+    {
+      "t": "didn't",
+      "ini": 96.935,
+      "fim": 97.154
+    },
+    {
+      "t": "turn",
+      "ini": 97.154,
+      "fim": 97.373
+    },
+    {
+      "t": "around.",
+      "ini": 97.373,
+      "fim": 97.672
+    },
+    {
+      "t": "I",
+      "ini": 98.449,
+      "fim": 98.489
+    },
+    {
+      "t": "ran.",
+      "ini": 98.489,
+      "fim": 98.728
+    },
+    {
+      "t": "The",
+      "ini": 99.744,
+      "fim": 99.804
+    },
+    {
+      "t": "fence",
+      "ini": 99.804,
+      "fim": 100.083
+    },
+    {
+      "t": "posts",
+      "ini": 100.083,
+      "fim": 100.402
+    },
+    {
+      "t": "flew",
+      "ini": 100.402,
+      "fim": 101.02
+    },
+    {
+      "t": "past",
+      "ini": 101.02,
+      "fim": 101.378
+    },
+    {
+      "t": "me,",
+      "ini": 101.378,
+      "fim": 101.637
+    },
+    {
+      "t": "and",
+      "ini": 101.896,
+      "fim": 102.136
+    },
+    {
+      "t": "I",
+      "ini": 102.136,
+      "fim": 102.255
+    },
+    {
+      "t": "could",
+      "ini": 102.255,
+      "fim": 102.395
+    },
+    {
+      "t": "hear",
+      "ini": 102.395,
+      "fim": 102.574
+    },
+    {
+      "t": "him",
+      "ini": 102.574,
+      "fim": 102.753
+    },
+    {
+      "t": "breathing",
+      "ini": 102.753,
+      "fim": 103.032
+    },
+    {
+      "t": "above",
+      "ini": 103.032,
+      "fim": 103.69
+    },
+    {
+      "t": "me,",
+      "ini": 103.69,
+      "fim": 103.929
+    },
+    {
+      "t": "higher",
+      "ini": 103.929,
+      "fim": 104.726
+    },
+    {
+      "t": "than",
+      "ini": 104.726,
+      "fim": 104.925
+    },
+    {
+      "t": "the",
+      "ini": 104.925,
+      "fim": 105.025
+    },
+    {
+      "t": "posts.",
+      "ini": 105.025,
+      "fim": 105.911
+    },
+    {
+      "t": "Abuela",
+      "ini": 106.259,
+      "fim": 106.777
+    },
+    {
+      "t": "was",
+      "ini": 106.777,
+      "fim": 106.957
+    },
+    {
+      "t": "on",
+      "ini": 106.957,
+      "fim": 107.256
+    },
+    {
+      "t": "the",
+      "ini": 107.256,
+      "fim": 107.375
+    },
+    {
+      "t": "porch",
+      "ini": 107.375,
+      "fim": 107.634
+    },
+    {
+      "t": "with",
+      "ini": 107.634,
+      "fim": 107.873
+    },
+    {
+      "t": "the",
+      "ini": 107.873,
+      "fim": 108.013
+    },
+    {
+      "t": "whip.",
+      "ini": 108.013,
+      "fim": 108.192
+    },
+    {
+      "t": "She",
+      "ini": 108.969,
+      "fim": 109.149
+    },
+    {
+      "t": "cracked",
+      "ini": 109.149,
+      "fim": 109.428
+    },
+    {
+      "t": "it",
+      "ini": 109.428,
+      "fim": 109.707
+    },
+    {
+      "t": "three",
+      "ini": 109.707,
+      "fim": 109.986
+    },
+    {
+      "t": "times.",
+      "ini": 109.986,
+      "fim": 110.623
+    },
+    {
+      "t": "Canelo",
+      "ini": 111.38,
+      "fim": 111.6
+    },
+    {
+      "t": "burst",
+      "ini": 111.6,
+      "fim": 111.839
+    },
+    {
+      "t": "out",
+      "ini": 111.839,
+      "fim": 112.078
+    },
+    {
+      "t": "of",
+      "ini": 112.078,
+      "fim": 112.177
+    },
+    {
+      "t": "the",
+      "ini": 112.177,
+      "fim": 112.257
+    },
+    {
+      "t": "grass,",
+      "ini": 112.257,
+      "fim": 112.476
+    },
+    {
+      "t": "barking",
+      "ini": 112.715,
+      "fim": 112.955
+    },
+    {
+      "t": "like",
+      "ini": 112.955,
+      "fim": 113.293
+    },
+    {
+      "t": "crazy.",
+      "ini": 113.293,
+      "fim": 113.512
+    },
+    {
+      "t": "And",
+      "ini": 114.509,
+      "fim": 114.628
+    },
+    {
+      "t": "the",
+      "ini": 114.628,
+      "fim": 114.728
+    },
+    {
+      "t": "whistle",
+      "ini": 114.728,
+      "fim": 114.848
+    },
+    {
+      "t": "stopped.",
+      "ini": 114.848,
+      "fim": 115.266
+    },
+    {
+      "t": "In",
+      "ini": 115.926,
+      "fim": 116.065
+    },
+    {
+      "t": "the",
+      "ini": 116.065,
+      "fim": 116.145
+    },
+    {
+      "t": "morning,",
+      "ini": 116.145,
+      "fim": 116.543
+    },
+    {
+      "t": "we",
+      "ini": 117.241,
+      "fim": 117.5
+    },
+    {
+      "t": "found",
+      "ini": 117.5,
+      "fim": 117.719
+    },
+    {
+      "t": "footprints",
+      "ini": 117.719,
+      "fim": 118.137
+    },
+    {
+      "t": "by",
+      "ini": 118.137,
+      "fim": 118.636
+    },
+    {
+      "t": "the",
+      "ini": 118.636,
+      "fim": 118.755
+    },
+    {
+      "t": "fence.",
+      "ini": 118.755,
+      "fim": 119.034
+    },
+    {
+      "t": "Each",
+      "ini": 119.811,
+      "fim": 120.11
+    },
+    {
+      "t": "one",
+      "ini": 120.11,
+      "fim": 120.429
+    },
+    {
+      "t": "longer",
+      "ini": 120.429,
+      "fim": 121.067
+    },
+    {
+      "t": "than",
+      "ini": 121.067,
+      "fim": 121.365
+    },
+    {
+      "t": "my",
+      "ini": 121.365,
+      "fim": 121.525
+    },
+    {
+      "t": "arm.",
+      "ini": 121.525,
+      "fim": 121.864
+    },
+    {
+      "t": "Abuela",
+      "ini": 122.52,
+      "fim": 122.959
+    },
+    {
+      "t": "didn't",
+      "ini": 122.959,
+      "fim": 123.238
+    },
+    {
+      "t": "say",
+      "ini": 123.238,
+      "fim": 123.437
+    },
+    {
+      "t": "a",
+      "ini": 123.437,
+      "fim": 123.556
+    },
+    {
+      "t": "word.",
+      "ini": 123.556,
+      "fim": 123.895
+    },
+    {
+      "t": "She",
+      "ini": 124.692,
+      "fim": 124.732
+    },
+    {
+      "t": "hung",
+      "ini": 124.732,
+      "fim": 124.931
+    },
+    {
+      "t": "the",
+      "ini": 124.931,
+      "fim": 125.15
+    },
+    {
+      "t": "whip",
+      "ini": 125.15,
+      "fim": 125.29
+    },
+    {
+      "t": "over",
+      "ini": 125.29,
+      "fim": 125.589
+    },
+    {
+      "t": "my",
+      "ini": 125.589,
+      "fim": 125.788
+    },
+    {
+      "t": "bed",
+      "ini": 125.788,
+      "fim": 126.027
+    },
+    {
+      "t": "and",
+      "ini": 126.027,
+      "fim": 126.446
+    },
+    {
+      "t": "made",
+      "ini": 126.446,
+      "fim": 126.625
+    },
+    {
+      "t": "Canelo",
+      "ini": 126.625,
+      "fim": 127.004
+    },
+    {
+      "t": "sleep",
+      "ini": 127.004,
+      "fim": 127.322
+    },
+    {
+      "t": "at",
+      "ini": 127.322,
+      "fim": 127.482
+    },
+    {
+      "t": "my",
+      "ini": 127.482,
+      "fim": 127.621
+    },
+    {
+      "t": "door.",
+      "ini": 127.621,
+      "fim": 127.9
+    },
+    {
+      "t": "Then",
+      "ini": 129.156,
+      "fim": 129.534
+    },
+    {
+      "t": "she",
+      "ini": 129.534,
+      "fim": 129.853
+    },
+    {
+      "t": "told",
+      "ini": 129.853,
+      "fim": 130.072
+    },
+    {
+      "t": "me",
+      "ini": 130.072,
+      "fim": 130.291
+    },
+    {
+      "t": "the",
+      "ini": 130.291,
+      "fim": 130.411
+    },
+    {
+      "t": "rest.",
+      "ini": 130.411,
+      "fim": 130.63
+    },
+    {
+      "t": "He",
+      "ini": 131.686,
+      "fim": 132.165
+    },
+    {
+      "t": "doesn't",
+      "ini": 132.165,
+      "fim": 132.523
+    },
+    {
+      "t": "come",
+      "ini": 132.523,
+      "fim": 132.762
+    },
+    {
+      "t": "for",
+      "ini": 132.762,
+      "fim": 132.982
+    },
+    {
+      "t": "the",
+      "ini": 132.982,
+      "fim": 133.101
+    },
+    {
+      "t": "ones",
+      "ini": 133.101,
+      "fim": 133.3
+    },
+    {
+      "t": "who",
+      "ini": 133.3,
+      "fim": 133.48
+    },
+    {
+      "t": "run.",
+      "ini": 133.48,
+      "fim": 133.759
+    },
+    {
+      "t": "He",
+      "ini": 134.376,
+      "fim": 134.596
+    },
+    {
+      "t": "comes",
+      "ini": 134.596,
+      "fim": 134.855
+    },
+    {
+      "t": "for",
+      "ini": 134.855,
+      "fim": 135.153
+    },
+    {
+      "t": "the",
+      "ini": 135.153,
+      "fim": 135.273
+    },
+    {
+      "t": "ones",
+      "ini": 135.273,
+      "fim": 135.552
+    },
+    {
+      "t": "who",
+      "ini": 135.552,
+      "fim": 135.771
+    },
+    {
+      "t": "count.",
+      "ini": 135.771,
+      "fim": 136.05
+    },
+    {
+      "t": "Abuela",
+      "ini": 137.053,
+      "fim": 137.452
+    },
+    {
+      "t": "passed",
+      "ini": 137.452,
+      "fim": 137.611
+    },
+    {
+      "t": "away",
+      "ini": 137.611,
+      "fim": 137.93
+    },
+    {
+      "t": "last",
+      "ini": 137.93,
+      "fim": 138.169
+    },
+    {
+      "t": "spring.",
+      "ini": 138.169,
+      "fim": 138.488
+    },
+    {
+      "t": "I",
+      "ini": 139.465,
+      "fim": 139.524
+    },
+    {
+      "t": "live",
+      "ini": 139.524,
+      "fim": 139.644
+    },
+    {
+      "t": "in",
+      "ini": 139.644,
+      "fim": 139.783
+    },
+    {
+      "t": "the",
+      "ini": 139.783,
+      "fim": 139.843
+    },
+    {
+      "t": "city",
+      "ini": 139.843,
+      "fim": 140.062
+    },
+    {
+      "t": "now.",
+      "ini": 140.062,
+      "fim": 140.301
+    },
+    {
+      "t": "Tonight,",
+      "ini": 140.959,
+      "fim": 141.437
+    },
+    {
+      "t": "walking",
+      "ini": 141.736,
+      "fim": 142.115
+    },
+    {
+      "t": "home,",
+      "ini": 142.115,
+      "fim": 142.334
+    },
+    {
+      "t": "I",
+      "ini": 143.091,
+      "fim": 143.231
+    },
+    {
+      "t": "heard",
+      "ini": 143.231,
+      "fim": 143.39
+    },
+    {
+      "t": "a",
+      "ini": 143.39,
+      "fim": 143.49
+    },
+    {
+      "t": "whistle.",
+      "ini": 143.49,
+      "fim": 143.789
+    },
+    {
+      "t": "Loud.",
+      "ini": 144.924,
+      "fim": 144.964
+    },
+    {
+      "t": "Right",
+      "ini": 145.602,
+      "fim": 145.841
+    },
+    {
+      "t": "next",
+      "ini": 145.841,
+      "fim": 146.04
+    },
+    {
+      "t": "to",
+      "ini": 146.04,
+      "fim": 146.2
+    },
+    {
+      "t": "my",
+      "ini": 146.2,
+      "fim": 146.299
+    },
+    {
+      "t": "ear.",
+      "ini": 146.299,
+      "fim": 146.459
+    },
+    {
+      "t": "Close",
+      "ini": 147.188,
+      "fim": 147.686
+    },
+    {
+      "t": "means",
+      "ini": 147.686,
+      "fim": 148.244
+    },
+    {
+      "t": "far.",
+      "ini": 148.244,
+      "fim": 148.603
+    },
+    {
+      "t": "That's",
+      "ini": 149.46,
+      "fim": 149.878
+    },
+    {
+      "t": "what",
+      "ini": 149.878,
+      "fim": 149.978
+    },
+    {
+      "t": "I",
+      "ini": 149.978,
+      "fim": 150.057
+    },
+    {
+      "t": "keep",
+      "ini": 150.057,
+      "fim": 150.217
+    },
+    {
+      "t": "telling",
+      "ini": 150.217,
+      "fim": 150.416
+    },
+    {
+      "t": "myself.",
+      "ini": 150.416,
+      "fim": 150.854
+    },
+    {
+      "t": "But",
+      "ini": 151.711,
+      "fim": 151.851
+    },
+    {
+      "t": "there",
+      "ini": 151.851,
+      "fim": 152.209
+    },
+    {
+      "t": "are",
+      "ini": 152.209,
+      "fim": 152.449
+    },
+    {
+      "t": "no",
+      "ini": 152.449,
+      "fim": 152.668
+    },
+    {
+      "t": "dogs",
+      "ini": 152.668,
+      "fim": 153.046
+    },
+    {
+      "t": "on",
+      "ini": 153.046,
+      "fim": 153.285
+    },
+    {
+      "t": "my",
+      "ini": 153.285,
+      "fim": 153.405
+    },
+    {
+      "t": "street.",
+      "ini": 153.405,
+      "fim": 153.684
+    },
+    {
+      "t": "And",
+      "ini": 153.684,
+      "fim": 154.342
+    },
+    {
+      "t": "I",
+      "ini": 154.342,
+      "fim": 154.421
+    },
+    {
+      "t": "just",
+      "ini": 154.421,
+      "fim": 154.72
+    },
+    {
+      "t": "heard",
+      "ini": 154.72,
+      "fim": 154.9
+    },
+    {
+      "t": "it",
+      "ini": 154.9,
+      "fim": 155.059
+    },
+    {
+      "t": "again...",
+      "ini": 155.059,
+      "fim": 155.258
+    },
+    {
+      "t": "very,",
+      "ini": 156.434,
+      "fim": 156.952
+    },
+    {
+      "t": "very",
+      "ini": 156.952,
+      "fim": 157.47
+    },
+    {
+      "t": "far",
+      "ini": 157.47,
+      "fim": 157.669
+    },
+    {
+      "t": "away.",
+      "ini": 157.669,
+      "fim": 157.849
+    }
+  ],
+  "cenas": [
+    {
+      "id": "s01",
+      "ini": 0.0,
+      "fim": 10.395,
+      "fundo": "piloto/img/bg_planicie.png",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "src": "piloto/img/silbon_corpo.png",
+          "plano": "fundo_longe",
+          "x": 0.84,
+          "y": 0.98,
+          "altura": 0.9,
+          "aspecto": 0.4212,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira",
+          "chao": false,
+          "z": -1.0,
+          "papel": "monstro",
+          "silhueta": true,
+          "aparece_em": 8.748
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_pavor.png",
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3857,
+        "expressao": "pavor",
+        "pose": "parado",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.6
+      },
+      "planos": [
+        {
+          "ini": 0.0,
+          "fim": 2.5,
+          "zoom": 2.1,
+          "zoom_ini": 2.1,
+          "zoom_fim": 2.1504,
+          "foco_x": 0.5,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "push_in",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 2.5,
+          "fim": 4.663,
+          "zoom": 1.45,
+          "zoom_ini": 1.45,
+          "zoom_fim": 1.537,
+          "foco_x": 0.5,
+          "foco_y": 0.74,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.5822,
+          "foco_y_fim": 0.6056,
+          "mov": "push_in",
+          "enquadramento": "medio",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 4.663,
+          "fim": 7.895,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.06,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 7.895,
+          "fim": 10.395,
+          "zoom": 1.45,
+          "zoom_ini": 1.45,
+          "zoom_fim": 1.537,
+          "foco_x": 0.5,
+          "foco_y": 0.74,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.5822,
+          "foco_y_fim": 0.6056,
+          "mov": "push_in",
+          "enquadramento": "medio",
+          "alvo": "mascote"
+        }
+      ],
+      "transicao": "corte",
+      "efeitos": [
+        {
+          "tipo": "tremor",
+          "t": 0.0,
+          "alvo": null
+        }
+      ],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "he's",
+        "whistle"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324",
+      "gancho": {
+        "escuro_s": 0.0,
+        "zoom_ini": 1.35,
+        "zoom_fim": 1.0,
+        "frames": 10,
+        "tremor": true
+      }
+    },
+    {
+      "id": "s02",
+      "ini": 10.395,
+      "fim": 20.894,
+      "fundo": "piloto/img/bg_arvores.png",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "src": "piloto/img/silbon_corpo.png",
+          "plano": "fundo_longe",
+          "x": 0.84,
+          "y": 0.98,
+          "altura": 0.9,
+          "aspecto": 0.4212,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "respira",
+          "chao": false,
+          "z": -1.0,
+          "papel": "monstro",
+          "silhueta": true,
+          "aparece_em": 10.654
+        },
+        {
+          "id": "saco_ossos",
+          "src": "piloto/img/saco_ossos.png",
+          "plano": "frente",
+          "x": 0.18,
+          "y": 0.97,
+          "altura": 0.16,
+          "aspecto": 0.7288,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "objeto",
+          "aparece_em": 17.429
+        }
+      ],
+      "mascote": null,
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 10.395,
+          "fim": 13.284,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.4848,
+          "foco_x_fim": 0.5152,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_dir",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 13.284,
+          "fim": 15.284,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.5,
+          "foco_y": 0.7,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.7,
+          "foco_y_fim": 0.7,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": null,
+          "respiro": true
+        },
+        {
+          "ini": 15.284,
+          "fim": 17.429,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.4848,
+          "foco_x_fim": 0.5152,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_dir",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 17.429,
+          "fim": 20.894,
+          "zoom": 1.45,
+          "zoom_ini": 1.508,
+          "zoom_fim": 1.508,
+          "foco_x": 0.18,
+          "foco_y": 0.89,
+          "foco_x_ini": 0.3356,
+          "foco_x_fim": 0.3356,
+          "foco_y_ini": 0.5981,
+          "foco_y_fim": 0.5981,
+          "mov": "pan_dir",
+          "enquadramento": "medio",
+          "alvo": "saco_ossos"
+        }
+      ],
+      "transicao": "corte",
+      "efeitos": [],
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": {
+        "tipo": "ficha",
+        "titulo": "EL SILBÓN",
+        "subtitulo": "THE WHISTLER",
+        "linhas": [
+          "Venezuelan llanos",
+          "Threat level: EXTREME"
+        ],
+        "imagem": "piloto/img/silbon_rosto.png",
+        "ini": 0.259,
+        "fim": 3.985,
+        "x": 0.5,
+        "y": 0.62,
+        "largura": 0.6,
+        "altura": 0.3548
+      },
+      "legenda": {
+        "y": 0.14
+      },
+      "palavras_chave": [
+        "bones.",
+        "him",
+        "silbón",
+        "whistler"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s03",
+      "ini": 20.894,
+      "fim": 26.682,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "cachorro",
+          "src": "piloto/img/cachorro__parada.png",
+          "plano": "frente",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.28,
+          "aspecto": 1.1938,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "treme",
+          "chao": true,
+          "z": 0.0,
+          "papel": "animal",
+          "aparece_em": 23.783,
+          "trocas": [
+            {
+              "src": "piloto/img/cachorro__acao.png",
+              "em": 23.464
+            }
+          ]
+        },
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.5,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__acao.png",
+              "em": 25.218
+            }
+          ]
+        }
+      ],
+      "mascote": null,
+      "camera": {
+        "mov": "pull_out",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 20.894,
+          "fim": 24.221,
+          "zoom": 1.0,
+          "zoom_ini": 1.1,
+          "zoom_fim": 1.055,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pull_out",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 24.221,
+          "fim": 26.682,
+          "zoom": 1.0,
+          "zoom_ini": 1.1,
+          "zoom_fim": 1.055,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pull_out",
+          "enquadramento": "geral",
+          "alvo": null
+        }
+      ],
+      "transicao": "whip_esq",
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "t": 25.218,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 25.218,
+          "alvo": null
+        },
+        {
+          "tipo": "rastro_chicote",
+          "t": 25.855,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 25.855,
+          "alvo": null
+        }
+      ],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "barking",
+        "crack",
+        "him",
+        "whip."
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s04",
+      "ini": 26.682,
+      "fim": 38.118,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__reage.png",
+              "em": 31.784
+            }
+          ]
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_andando.png",
+        "x": 0.6,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4709,
+        "expressao": "neutro",
+        "pose": "andando",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "entra_esq",
+        "z": 0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 26.682,
+          "fim": 30.03,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5152,
+          "foco_x_fim": 0.4848,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_esq",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 30.03,
+          "fim": 33.736,
+          "zoom": 2.1,
+          "zoom_ini": 2.184,
+          "zoom_fim": 2.184,
+          "foco_x": 0.6,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.625,
+          "foco_x_fim": 0.575,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pan_esq",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 33.736,
+          "fim": 38.118,
+          "zoom": 1.45,
+          "zoom_ini": 1.508,
+          "zoom_fim": 1.508,
+          "foco_x": 0.34,
+          "foco_y": 0.66,
+          "foco_x_ini": 0.365,
+          "foco_x_fim": 0.3656,
+          "foco_y_ini": 0.5981,
+          "foco_y_fim": 0.5981,
+          "mov": "pan_esq",
+          "enquadramento": "medio",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "flash",
+      "efeitos": [],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s05",
+      "ini": 38.118,
+      "fim": 47.55,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__reage.png",
+              "em": 44.813
+            }
+          ]
+        }
+      ],
+      "mascote": null,
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 38.118,
+          "fim": 40.768,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.3,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "punch_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 40.768,
+          "fim": 42.768,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.8,
+          "foco_y": 0.62,
+          "foco_x_ini": 0.8,
+          "foco_x_fim": 0.8,
+          "foco_y_ini": 0.62,
+          "foco_y_fim": 0.62,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": null,
+          "respiro": true
+        },
+        {
+          "ini": 42.768,
+          "fim": 44.813,
+          "zoom": 2.1,
+          "zoom_ini": 1.5927,
+          "zoom_fim": 1.5927,
+          "foco_x": 0.34,
+          "foco_y": 0.45,
+          "foco_x_ini": 0.34,
+          "foco_x_fim": 0.34,
+          "foco_y_ini": 0.45,
+          "foco_y_fim": 0.45,
+          "mov": "punch_in",
+          "enquadramento": "close",
+          "alvo": "abuela"
+        },
+        {
+          "ini": 44.813,
+          "fim": 47.55,
+          "zoom": 1.45,
+          "zoom_ini": 1.45,
+          "zoom_fim": 1.885,
+          "foco_x": 0.34,
+          "foco_y": 0.66,
+          "foco_x_ini": 0.3488,
+          "foco_x_fim": 0.34,
+          "foco_y_ini": 0.5822,
+          "foco_y_fim": 0.57,
+          "mov": "punch_in",
+          "enquadramento": "medio",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "whip_dir",
+      "efeitos": [],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "whistle,"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s06",
+      "ini": 47.55,
+      "fim": 54.484,
+      "fundo": "piloto/img/bg_cerca.png",
+      "camadas": [
+        {
+          "id": "cachorro_corre",
+          "src": "piloto/img/cachorro_corre.png",
+          "plano": "frente",
+          "x": 0.5,
+          "y": 0.96,
+          "altura": 0.28,
+          "aspecto": 1.4025,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "treme",
+          "chao": true,
+          "z": 0.0,
+          "papel": "animal",
+          "aparece_em": 48.447
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_lanterna.png",
+        "x": 0.25,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4967,
+        "expressao": "medo",
+        "pose": "lanterna",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "parada",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 47.55,
+          "fim": 50.918,
+          "zoom": 1.0,
+          "zoom_ini": 1.006,
+          "zoom_fim": 1.016,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "parada",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 50.918,
+          "fim": 54.484,
+          "zoom": 2.1,
+          "zoom_ini": 2.1126,
+          "zoom_fim": 2.1336,
+          "foco_x": 0.25,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.25,
+          "foco_x_fim": 0.25,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "parada",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        }
+      ],
+      "transicao": "corte",
+      "efeitos": [],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "barking",
+        "him"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s07",
+      "ini": 54.484,
+      "fim": 57.93,
+      "fundo": "piloto/img/bg_cerca.png",
+      "camadas": [],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_lanterna.png",
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4967,
+        "expressao": "medo",
+        "pose": "lanterna",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.8
+      },
+      "planos": [
+        {
+          "ini": 54.484,
+          "fim": 57.93,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.08,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        }
+      ],
+      "transicao": "preto",
+      "efeitos": [],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "barking."
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s07b",
+      "ini": 57.93,
+      "fim": 71.942,
+      "fundo": "piloto/img/bg_cerca.png",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "src": "piloto/img/silbon_corpo.png",
+          "plano": "fundo_longe",
+          "x": 0.84,
+          "y": 0.98,
+          "altura": 0.9,
+          "aspecto": 0.4212,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira",
+          "chao": false,
+          "z": -1.0,
+          "papel": "monstro",
+          "silhueta": true
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_lanterna.png",
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4967,
+        "expressao": "pavor",
+        "pose": "lanterna",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 57.93,
+          "fim": 61.935,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.4848,
+          "foco_x_fim": 0.5152,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_dir",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 61.935,
+          "fim": 64.605,
+          "zoom": 2.1,
+          "zoom_ini": 2.184,
+          "zoom_fim": 2.184,
+          "foco_x": 0.5,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.475,
+          "foco_x_fim": 0.525,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pan_dir",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 64.605,
+          "fim": 66.605,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.7,
+          "foco_y": 0.7,
+          "foco_x_ini": 0.79,
+          "foco_x_fim": 0.79,
+          "foco_y_ini": 0.76,
+          "foco_y_fim": 0.7,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": null,
+          "respiro": true
+        },
+        {
+          "ini": 66.605,
+          "fim": 67.554,
+          "zoom": 1.45,
+          "zoom_ini": 1.508,
+          "zoom_fim": 1.508,
+          "foco_x": 0.5,
+          "foco_y": 0.74,
+          "foco_x_ini": 0.475,
+          "foco_x_fim": 0.525,
+          "foco_y_ini": 0.5981,
+          "foco_y_fim": 0.5981,
+          "mov": "pan_dir",
+          "enquadramento": "medio",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 67.554,
+          "fim": 71.942,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.4848,
+          "foco_x_fim": 0.5152,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_dir",
+          "enquadramento": "geral",
+          "alvo": null
+        }
+      ],
+      "transicao": "whip_esq",
+      "efeitos": [],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s08",
+      "ini": 71.942,
+      "fim": 81.01,
+      "fundo": "piloto/img/bg_cerca.png",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "src": "piloto/img/silbon_corpo.png",
+          "plano": "frente",
+          "x": 0.82,
+          "y": 0.98,
+          "altura": 1.05,
+          "aspecto": 0.4212,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "respira",
+          "chao": false,
+          "z": 0.0,
+          "papel": "monstro",
+          "olhos": {
+            "x": 0.5,
+            "y": 0.18
+          }
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_pavor.png",
+        "x": 0.25,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3857,
+        "expressao": "pavor",
+        "pose": "parado",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pull_out",
+        "intensidade": 1.0
+      },
+      "planos": [
+        {
+          "ini": 71.942,
+          "fim": 74.831,
+          "zoom": 1.0,
+          "zoom_ini": 1.1,
+          "zoom_fim": 1.01,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pull_out",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 74.831,
+          "fim": 76.831,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.7,
+          "foco_y": 0.7,
+          "foco_x_ini": 0.7,
+          "foco_x_fim": 0.7,
+          "foco_y_ini": 0.7,
+          "foco_y_fim": 0.7,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": null,
+          "respiro": true
+        },
+        {
+          "ini": 76.831,
+          "fim": 78.299,
+          "zoom": 2.1,
+          "zoom_ini": 2.31,
+          "zoom_fim": 2.2344,
+          "foco_x": 0.25,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.25,
+          "foco_x_fim": 0.25,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pull_out",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 78.299,
+          "fim": 81.01,
+          "zoom": 1.45,
+          "zoom_ini": 1.595,
+          "zoom_fim": 1.4645,
+          "foco_x": 0.82,
+          "foco_y": 0.455,
+          "foco_x_ini": 0.6825,
+          "foco_x_fim": 0.6546,
+          "foco_y_ini": 0.455,
+          "foco_y_fim": 0.455,
+          "mov": "pull_out",
+          "enquadramento": "medio",
+          "alvo": "silbon_corpo"
+        }
+      ],
+      "transicao": "flash",
+      "efeitos": [
+        {
+          "tipo": "tremor",
+          "t": 71.942,
+          "alvo": null
+        },
+        {
+          "tipo": "pulsa_olhos",
+          "t": 73.058,
+          "alvo": "silbon_corpo"
+        }
+      ],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "whistle."
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s09",
+      "ini": 81.01,
+      "fim": 87.396,
+      "fundo": "piloto/img/bg_planicie.png",
+      "camadas": [],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_andando.png",
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4709,
+        "expressao": "medo",
+        "pose": "andando",
+        "olhando": "esq",
+        "espelhar": true,
+        "entrada": "entra_dir",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 81.01,
+          "fim": 84.636,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5152,
+          "foco_x_fim": 0.4848,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_esq",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 84.636,
+          "fim": 87.396,
+          "zoom": 2.1,
+          "zoom_ini": 2.184,
+          "zoom_fim": 2.184,
+          "foco_x": 0.5,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.525,
+          "foco_x_fim": 0.475,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pan_esq",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        }
+      ],
+      "transicao": "flash",
+      "efeitos": [],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "whistle"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s10",
+      "ini": 87.396,
+      "fim": 96.775,
+      "fundo": "piloto/img/bg_arvores.png",
+      "camadas": [
+        {
+          "id": "saco_ossos",
+          "src": "piloto/img/saco_ossos.png",
+          "plano": "frente",
+          "x": 0.5,
+          "y": 0.97,
+          "altura": 0.16,
+          "aspecto": 0.7288,
+          "entrada": "cai",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "objeto",
+          "aparece_em": 92.936
+        },
+        {
+          "id": "osso",
+          "src": "piloto/img/osso.png",
+          "plano": "frente",
+          "x": 0.82,
+          "y": 0.9,
+          "altura": 0.1,
+          "aspecto": 0.9611,
+          "entrada": "cai",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": false,
+          "z": 0.0,
+          "papel": "objeto",
+          "aparece_em": 91.919
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_encolhido.png",
+        "x": 0.25,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4951,
+        "expressao": "pavor",
+        "pose": "encolhido",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 87.396,
+          "fim": 90.405,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.3,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "punch_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 90.405,
+          "fim": 93.673,
+          "zoom": 2.1,
+          "zoom_ini": 2.1,
+          "zoom_fim": 2.73,
+          "foco_x": 0.25,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.25,
+          "foco_x_fim": 0.25,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "punch_in",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 93.673,
+          "fim": 96.775,
+          "zoom": 1.45,
+          "zoom_ini": 1.45,
+          "zoom_fim": 1.885,
+          "foco_x": 0.5,
+          "foco_y": 0.89,
+          "foco_x_ini": 0.47,
+          "foco_x_fim": 0.41,
+          "foco_y_ini": 0.5822,
+          "foco_y_fim": 0.6777,
+          "mov": "punch_in",
+          "enquadramento": "medio",
+          "alvo": "saco_ossos"
+        }
+      ],
+      "transicao": "whip_dir",
+      "efeitos": [
+        {
+          "tipo": "tremor",
+          "t": 89.528,
+          "alvo": null
+        },
+        {
+          "tipo": "tremor",
+          "t": 90.405,
+          "alvo": null
+        }
+      ],
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.14
+      },
+      "palavras_chave": [
+        "Bones,",
+        "Thump."
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s11",
+      "ini": 96.775,
+      "fim": 106.259,
+      "fundo": "piloto/img/bg_cerca.png",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "src": "piloto/img/silbon_corpo.png",
+          "plano": "meio",
+          "x": 0.18,
+          "y": 0.98,
+          "altura": 1.05,
+          "aspecto": 0.4212,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "respira",
+          "chao": false,
+          "z": 0.0,
+          "papel": "monstro",
+          "aparece_em": 102.574,
+          "olhos": {
+            "x": 0.5,
+            "y": 0.18
+          }
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_correndo.png",
+        "x": 0.25,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.6308,
+        "expressao": "grito",
+        "pose": "correndo",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "entra_esq",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "parada",
+        "intensidade": 0.7
+      },
+      "planos": [
+        {
+          "ini": 96.775,
+          "fim": 99.744,
+          "zoom": 1.0,
+          "zoom_ini": 1.006,
+          "zoom_fim": 1.016,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "parada",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 99.744,
+          "fim": 103.929,
+          "zoom": 2.1,
+          "zoom_ini": 2.1126,
+          "zoom_fim": 2.1336,
+          "foco_x": 0.25,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.25,
+          "foco_x_fim": 0.25,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "parada",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 103.929,
+          "fim": 106.259,
+          "zoom": 1.45,
+          "zoom_ini": 1.4587,
+          "zoom_fim": 1.4732,
+          "foco_x": 0.18,
+          "foco_y": 0.455,
+          "foco_x_ini": 0.3468,
+          "foco_x_fim": 0.3434,
+          "foco_y_ini": 0.455,
+          "foco_y_fim": 0.455,
+          "mov": "parada",
+          "enquadramento": "medio",
+          "alvo": "silbon_corpo"
+        }
+      ],
+      "transicao": "corte",
+      "efeitos": [],
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "him"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s12",
+      "ini": 106.259,
+      "fim": 115.926,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "aparece_em": 106.259,
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__acao.png",
+              "em": 108.013
+            }
+          ]
+        },
+        {
+          "id": "cachorro",
+          "src": "piloto/img/cachorro__parada.png",
+          "plano": "frente",
+          "x": 0.5,
+          "y": 0.96,
+          "altura": 0.28,
+          "aspecto": 1.1938,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "treme",
+          "chao": true,
+          "z": 0.0,
+          "papel": "animal",
+          "aparece_em": 111.38,
+          "trocas": [
+            {
+              "src": "piloto/img/cachorro__acao.png",
+              "em": 112.715
+            }
+          ]
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_alivio.png",
+        "x": 0.4,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3689,
+        "expressao": "alivio",
+        "pose": "parado",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 106.259,
+          "fim": 108.969,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.05,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 108.969,
+          "fim": 112.715,
+          "zoom": 2.1,
+          "zoom_ini": 2.1,
+          "zoom_fim": 2.142,
+          "foco_x": 0.4,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "push_in",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 112.715,
+          "fim": 115.926,
+          "zoom": 1.45,
+          "zoom_ini": 1.45,
+          "zoom_fim": 1.5225,
+          "foco_x": 0.34,
+          "foco_y": 0.66,
+          "foco_x_ini": 0.3788,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.5822,
+          "foco_y_fim": 0.6019,
+          "mov": "push_in",
+          "enquadramento": "medio",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "whip_esq",
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "t": 108.013,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 108.013,
+          "alvo": null
+        },
+        {
+          "tipo": "rastro_chicote",
+          "t": 109.149,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 109.149,
+          "alvo": null
+        }
+      ],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "barking",
+        "cracked",
+        "whip.",
+        "whistle"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s13",
+      "ini": 115.926,
+      "fim": 122.52,
+      "fundo": "piloto/img/bg_amanhecer.png",
+      "camadas": [
+        {
+          "id": "pegadas",
+          "src": "piloto/img/pegadas.png",
+          "plano": "frente",
+          "x": 0.18,
+          "y": 0.98,
+          "altura": 0.55,
+          "aspecto": 0.6483,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": false,
+          "z": 0.0,
+          "papel": "objeto",
+          "deitado": true,
+          "aparece_em": 117.719
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_pavor.png",
+        "x": 0.25,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3857,
+        "expressao": "pavor",
+        "pose": "parado",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 115.926,
+          "fim": 117.719,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.4848,
+          "foco_x_fim": 0.5152,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_dir",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 117.719,
+          "fim": 120.219,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.18,
+          "foco_y": 0.705,
+          "foco_x_ini": 0.1952,
+          "foco_x_fim": 0.1933,
+          "foco_y_ini": 0.705,
+          "foco_y_fim": 0.705,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": "pegadas"
+        },
+        {
+          "ini": 120.219,
+          "fim": 122.52,
+          "zoom": 1.45,
+          "zoom_ini": 1.4587,
+          "zoom_fim": 1.4732,
+          "foco_x": 0.25,
+          "foco_y": 0.74,
+          "foco_x_ini": 0.3468,
+          "foco_x_fim": 0.3434,
+          "foco_y_ini": 0.5847,
+          "foco_y_fim": 0.5887,
+          "mov": "parada",
+          "enquadramento": "medio",
+          "alvo": "mascote"
+        }
+      ],
+      "transicao": "flash",
+      "efeitos": [],
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s13b",
+      "ini": 122.52,
+      "fim": 137.053,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "aparece_em": 122.52,
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__acao.png",
+              "em": 124.732
+            }
+          ]
+        },
+        {
+          "id": "cachorro",
+          "src": "piloto/img/cachorro__parada.png",
+          "plano": "frente",
+          "x": 0.5,
+          "y": 0.96,
+          "altura": 0.28,
+          "aspecto": 1.1938,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "animal",
+          "aparece_em": 126.625,
+          "trocas": [
+            {
+              "src": "piloto/img/cachorro__reage.png",
+              "em": 127.322
+            }
+          ]
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_parado_medo.png",
+        "x": 0.4,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3729,
+        "expressao": "medo",
+        "pose": "parado",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pull_out",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 122.52,
+          "fim": 126.027,
+          "zoom": 1.0,
+          "zoom_ini": 1.1,
+          "zoom_fim": 1.055,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pull_out",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 126.027,
+          "fim": 129.156,
+          "zoom": 2.1,
+          "zoom_ini": 2.31,
+          "zoom_fim": 2.2722,
+          "foco_x": 0.4,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pull_out",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 129.156,
+          "fim": 131.156,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.8,
+          "foco_y": 0.62,
+          "foco_x_ini": 0.8,
+          "foco_x_fim": 0.8,
+          "foco_y_ini": 0.62,
+          "foco_y_fim": 0.62,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": null,
+          "respiro": true
+        },
+        {
+          "ini": 131.156,
+          "fim": 134.376,
+          "zoom": 2.6,
+          "zoom_ini": 2.86,
+          "zoom_fim": 2.8132,
+          "foco_x": 0.4,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pull_out",
+          "enquadramento": "detalhe",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 134.376,
+          "fim": 137.053,
+          "zoom": 2.6,
+          "zoom_ini": 1.5927,
+          "zoom_fim": 1.5927,
+          "foco_x": 0.34,
+          "foco_y": 0.45,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.45,
+          "foco_y_fim": 0.45,
+          "mov": "pull_out",
+          "enquadramento": "detalhe",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "whip_dir",
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "t": 125.15,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 125.15,
+          "alvo": null
+        }
+      ],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "he",
+        "whip"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s14",
+      "ini": 137.053,
+      "fim": 147.188,
+      "fundo": "piloto/img/bg_cidade.png",
+      "camadas": [],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_andando.png",
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4709,
+        "expressao": "medo",
+        "pose": "andando",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "entra_esq",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.8
+      },
+      "planos": [
+        {
+          "ini": 137.053,
+          "fim": 140.959,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5152,
+          "foco_x_fim": 0.4848,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_esq",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 140.959,
+          "fim": 144.924,
+          "zoom": 2.1,
+          "zoom_ini": 2.184,
+          "zoom_fim": 2.184,
+          "foco_x": 0.5,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.525,
+          "foco_x_fim": 0.475,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pan_esq",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 144.924,
+          "fim": 147.188,
+          "zoom": 1.45,
+          "zoom_ini": 1.508,
+          "zoom_fim": 1.508,
+          "foco_x": 0.5,
+          "foco_y": 0.74,
+          "foco_x_ini": 0.525,
+          "foco_x_fim": 0.475,
+          "foco_y_ini": 0.5981,
+          "foco_y_fim": 0.5981,
+          "mov": "pan_esq",
+          "enquadramento": "medio",
+          "alvo": "mascote"
+        }
+      ],
+      "transicao": "preto",
+      "efeitos": [],
+      "particulas": "chuva",
+      "brilho": {
+        "x": 0.7,
+        "y": 0.45,
+        "cor": "#ffd27a",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "whistle."
+      ],
+      "reflexo_chao": true
+    },
+    {
+      "id": "s15",
+      "ini": 147.188,
+      "fim": 158.415,
+      "fundo": "piloto/img/bg_cidade.png",
+      "camadas": [
+        {
+          "id": "silbon_rosto",
+          "src": "piloto/img/silbon_rosto.png",
+          "plano": "fundo_longe",
+          "x": 0.5,
+          "y": 0.5,
+          "altura": 0.4,
+          "aspecto": 1.1333,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira",
+          "chao": false,
+          "z": 1.0,
+          "papel": "monstro",
+          "sobre_escuro": true
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_encolhido.png",
+        "x": 0.5,
+        "y": 0.96,
+        "altura": 0.34,
+        "aspecto": 0.4951,
+        "expressao": "pavor",
+        "pose": "encolhido",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0.0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.35
+      },
+      "planos": [
+        {
+          "ini": 147.188,
+          "fim": 150.416,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.035,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 150.416,
+          "fim": 153.684,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.035,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 153.684,
+          "fim": 158.015,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.035,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        }
+      ],
+      "transicao": "corte",
+      "efeitos": [
+        {
+          "tipo": "pulsa_olhos",
+          "t": 147.788,
+          "alvo": "silbon_rosto"
+        }
+      ],
+      "particulas": "chuva",
+      "brilho": {
+        "x": 0.7,
+        "y": 0.45,
+        "cor": "#ffd27a",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [],
+      "reflexo_chao": true,
+      "chuva_no_fim": true,
+      "vinheta_fecha": true,
+      "loop_s": 0.4
+    }
+  ],
+  "loop": {
+    "cena": "s01",
+    "frame": 0
+  }
+}

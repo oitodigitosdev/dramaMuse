@@ -1,0 +1,398 @@
+{
+  "template": "template_animado.json",
+  "titulo": "El Silbón — T2",
+  "perfil": "en_folclore",
+  "formato": "minimo",
+  "assets": [
+    {
+      "id": "bg_planicie",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "planicie",
+      "sujeito": "Venezuelan plains at night, endless tall grass, a wooden fence line running into the distance, full moon low, a tiny farmhouse with one lit window far away"
+    },
+    {
+      "id": "bg_fazenda",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "fazenda",
+      "luz": {
+        "x": 0.8,
+        "y": 0.62
+      },
+      "sujeito": "small rural farmhouse in the llanos at night, wooden porch with hammock, oil lamp on the porch, palm trees"
+    },
+    {
+      "id": "bg_cerca",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "cerca",
+      "sujeito": "close view of an old wooden fence along a dark tree line at night, tall grass, fireflies"
+    },
+    {
+      "id": "bg_arvores",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "arvores",
+      "sujeito": "dark dense tree line at night, very tall thin trunks, deep shadows, faint moonlight"
+    },
+    {
+      "id": "bg_amanhecer",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "amanhecer",
+      "sujeito": "same plains at dawn, pale orange sky, the fence line, mist on the grass"
+    },
+    {
+      "id": "bg_cidade",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "cidade",
+      "luz": {
+        "x": 0.7,
+        "y": 0.45
+      },
+      "sujeito": "quiet city street at night in Latin America, closed shops, one streetlight, apartment windows, empty sidewalk"
+    },
+    {
+      "id": "silbon_corpo",
+      "tipo": "recorte",
+      "papel": "monstro",
+      "nomes": [
+        "Silbón",
+        "Whistler",
+        "he",
+        "him"
+      ],
+      "ficha": {
+        "titulo": "EL SILBÓN",
+        "subtitulo": "THE WHISTLER",
+        "linhas": [
+          "Venezuelan llanos",
+          "Threat level: EXTREME"
+        ]
+      },
+      "sujeito": "extremely tall thin gaunt man in a wide straw sombrero and torn dark clothes, long thin arms, carrying a burlap sack on his back, face hidden in shadow, two small glowing eyes"
+    },
+    {
+      "id": "silbon_rosto",
+      "tipo": "recorte",
+      "papel": "monstro",
+      "sujeito": "terrifying close-up of a gaunt corpse-like face only, grey dead skin stretched over the skull, hollow black eye sockets with tiny glowing yellow pupils, mouth closed with thin cracked lips pursed as if whistling, nothing in the mouth, no cigarette, no smoking, shadowed under a wide tattered straw sombrero, head and hat only, no body, horror"
+    },
+    {
+      "id": "saco_ossos",
+      "tipo": "recorte",
+      "papel": "objeto",
+      "nomes": [
+        "sack",
+        "bag"
+      ],
+      "altura": 0.16,
+      "chao": true,
+      "sujeito": "an old brown burlap sack lying on the ground, tied at the top, long human bones sticking out of the opening, object only, no person, no clothes, no face"
+    },
+    {
+      "id": "cachorro",
+      "tipo": "recorte",
+      "papel": "animal",
+      "nomes": [
+        "Canelo",
+        "dog"
+      ],
+      "sujeito": "a small scruffy brown mutt dog on all four legs, realistic dog anatomy, side view, animal only, no clothes",
+      "poses": {
+        "parada": "standing alert",
+        "acao": "barking aggressively",
+        "reage": "cowering with tail between legs"
+      },
+      "acoes": [
+        "bark",
+        "barks",
+        "barked",
+        "barking"
+      ]
+    },
+    {
+      "id": "abuela",
+      "tipo": "recorte",
+      "papel": "personagem",
+      "nomes": [
+        "Abuela",
+        "grandmother"
+      ],
+      "segura": "chicote",
+      "mao": {
+        "x": 0.86,
+        "y": 0.55
+      },
+      "sujeito": "elderly Venezuelan grandmother, white hair in a bun, stern face, brown shawl and long grey dress, full body standing, front view",
+      "poses": {
+        "parada": "standing, holding a long leather whip that hangs loosely down to the ground from her right hand, not coiled",
+        "acao": "cracking the long leather whip, right arm raised high, the whip lashing through the air in a wide arc, dynamic action pose",
+        "reage": "looking to the side into the darkness with narrowed worried eyes, whip hanging down"
+      },
+      "acoes": [
+        "whip",
+        "cracked",
+        "crack",
+        "cracks",
+        "cracking",
+        "hung"
+      ]
+    },
+    {
+      "id": "pegadas",
+      "tipo": "recorte",
+      "papel": "objeto",
+      "nomes": [
+        "footprints",
+        "footprint"
+      ],
+      "altura": 0.35,
+      "y": 0.98,
+      "deitado": true,
+      "chao": false,
+      "sujeito": "a trail of three huge bare human footprints pressed deep into wet muddy dirt, seen from directly above, top-down view, dark mud, no people, no legs"
+    },
+    {
+      "id": "osso",
+      "tipo": "recorte",
+      "papel": "objeto",
+      "nomes": [
+        "bone",
+        "bones"
+      ],
+      "altura": 0.1,
+      "y": 0.9,
+      "chao": false,
+      "sujeito": "a single old cracked human femur bone, isolated object, no background"
+    },
+    {
+      "id": "cachorro_corre",
+      "tipo": "recorte",
+      "papel": "animal",
+      "nomes": [
+        "Canelo",
+        "dog"
+      ],
+      "sujeito": "a small scruffy brown mutt dog running fast on all four legs, side view, legs stretched, ears back, realistic dog anatomy, animal only, naked fur, no clothes, no shirt, no collar"
+    }
+  ],
+  "cenas": [
+    {
+      "id": "s01",
+      "fala": "On the plains of Venezuela, children learn one rule. If the whistle sounds close, you're safe. If it sounds far away... he's right behind you.",
+      "fundo": "bg_planicie",
+      "presentes": [
+        "silbon_corpo"
+      ],
+      "mascote": {
+        "pose": "parado",
+        "expressao": "medo"
+      }
+    },
+    {
+      "id": "s02",
+      "fala": "They call him El Silbón. The Whistler. A man so tall his hat scrapes the treetops, carrying a sack of bones. His own father's bones.",
+      "fundo": "bg_arvores",
+      "presentes": [
+        "silbon_corpo",
+        "saco_ossos"
+      ],
+      "mascote": null
+    },
+    {
+      "id": "s03",
+      "fala": "Only two things scare him. A barking dog. And the crack of a whip.",
+      "fundo": "bg_fazenda",
+      "presentes": [
+        "cachorro",
+        "abuela"
+      ],
+      "mascote": null
+    },
+    {
+      "id": "s04",
+      "fala": "When I was ten, I spent the summer at my grandmother's farm in the llanos. No lights for miles. Just grass, and a fence that ran into the dark.",
+      "fundo": "bg_fazenda",
+      "presentes": [
+        "abuela"
+      ],
+      "mascote": {
+        "pose": "andando",
+        "expressao": "neutro",
+        "olhando": "dir"
+      }
+    },
+    {
+      "id": "s05",
+      "fala": "Abuela had one rule. Never walk the fence after sundown. And if you hear the whistle, don't count. And don't turn around.",
+      "fundo": "bg_fazenda",
+      "presentes": [
+        "abuela"
+      ],
+      "mascote": null
+    },
+    {
+      "id": "s06",
+      "fala": "One night, our dog Canelo ran off barking toward the trees. I grabbed the flashlight and went after him.",
+      "fundo": "bg_cerca",
+      "presentes": [
+        "cachorro_corre"
+      ],
+      "mascote": {
+        "pose": "lanterna",
+        "expressao": "medo",
+        "olhando": "dir"
+      }
+    },
+    {
+      "id": "s07",
+      "fala": "Halfway down the fence, Canelo stopped barking.",
+      "fundo": "bg_cerca",
+      "presentes": [],
+      "mascote": {
+        "pose": "lanterna",
+        "expressao": "medo"
+      },
+      "momento": "pausa"
+    },
+    {
+      "id": "s07b",
+      "fala": "The crickets went quiet. Then the frogs. My flashlight flickered, and in the beam, the grass on the other side of the fence was bending. Something tall was walking beside me. Matching my steps.",
+      "fundo": "bg_cerca",
+      "presentes": [
+        "silbon_corpo"
+      ],
+      "mascote": {
+        "pose": "lanterna",
+        "expressao": "pavor",
+        "olhando": "dir"
+      },
+      "ambiente": "nenhum"
+    },
+    {
+      "id": "s08",
+      "fala": "Then I heard it. A whistle. Loud. Right next to my ear. I almost laughed. Close means far. Close means safe.",
+      "fundo": "bg_cerca",
+      "presentes": [
+        "silbon_corpo"
+      ],
+      "mascote": {
+        "pose": "parado",
+        "expressao": "pavor"
+      },
+      "momento": "revelacao",
+      "ambiente": "nenhum"
+    },
+    {
+      "id": "s09",
+      "fala": "I kept walking. Then the whistle came again. Soft. Tiny. Like it was miles away.",
+      "fundo": "bg_planicie",
+      "presentes": [],
+      "mascote": {
+        "pose": "andando",
+        "expressao": "medo",
+        "olhando": "esq"
+      },
+      "ambiente": "vento"
+    },
+    {
+      "id": "s10",
+      "fala": "Something dropped behind me. Thump. Thump. Bones, falling into a sack. One by one. And I was counting them.",
+      "fundo": "bg_arvores",
+      "presentes": [
+        "saco_ossos",
+        "osso"
+      ],
+      "mascote": {
+        "pose": "encolhido",
+        "expressao": "pavor"
+      },
+      "ambiente": "nenhum"
+    },
+    {
+      "id": "s11",
+      "fala": "I didn't turn around. I ran. The fence posts flew past me, and I could hear him breathing above me, higher than the posts.",
+      "fundo": "bg_cerca",
+      "presentes": [
+        "silbon_corpo"
+      ],
+      "mascote": {
+        "pose": "correndo",
+        "expressao": "grito",
+        "olhando": "dir"
+      },
+      "momento": "tensao",
+      "ambiente": "vento"
+    },
+    {
+      "id": "s12",
+      "fala": "Abuela was on the porch with the whip. She cracked it three times. Canelo burst out of the grass, barking like crazy. And the whistle stopped.",
+      "fundo": "bg_fazenda",
+      "presentes": [
+        "abuela",
+        "cachorro"
+      ],
+      "mascote": {
+        "pose": "parado",
+        "expressao": "alivio",
+        "olhando": "dir"
+      }
+    },
+    {
+      "id": "s13",
+      "fala": "In the morning, we found footprints by the fence. Each one longer than my arm.",
+      "fundo": "bg_amanhecer",
+      "presentes": [
+        "pegadas"
+      ],
+      "mascote": {
+        "pose": "parado",
+        "expressao": "pavor",
+        "olhando": "dir"
+      },
+      "ambiente": "vento"
+    },
+    {
+      "id": "s13b",
+      "fala": "Abuela didn't say a word. She hung the whip over my bed and made Canelo sleep at my door. Then she told me the rest. He doesn't come for the ones who run. He comes for the ones who count.",
+      "fundo": "bg_fazenda",
+      "presentes": [
+        "abuela",
+        "cachorro"
+      ],
+      "mascote": {
+        "pose": "parado",
+        "expressao": "medo"
+      },
+      "ambiente": "vento"
+    },
+    {
+      "id": "s14",
+      "fala": "Abuela passed away last spring. I live in the city now. Tonight, walking home, I heard a whistle. Loud. Right next to my ear.",
+      "fundo": "bg_cidade",
+      "presentes": [],
+      "mascote": {
+        "pose": "andando",
+        "expressao": "medo",
+        "olhando": "dir"
+      },
+      "momento": "pausa",
+      "ambiente": "chuva"
+    },
+    {
+      "id": "s15",
+      "fala": "Close means far. That's what I keep telling myself. But there are no dogs on my street. And I just heard it again... very, very far away.",
+      "fundo": "bg_cidade",
+      "presentes": [],
+      "mascote": {
+        "pose": "encolhido",
+        "expressao": "pavor"
+      },
+      "momento": "fim",
+      "ambiente": "chuva"
+    }
+  ]
+}
