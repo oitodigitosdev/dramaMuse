@@ -30,7 +30,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import enquadramento as enq  # noqa: E402
 
 KIT_ORIGEM = _RAIZ / "src" / "dramamuse" / "remotion_kit"
-INSTANTES = (0.0, 0.25, 0.5, 0.75, 1.0)
 
 
 # --------------------------------------------------------------------------
@@ -41,10 +40,14 @@ def _item(cena: dict, alvo: str | None) -> dict | None:
 
 
 def _erro_geometria(cena: dict, plano: dict) -> str | None:
-    for t in INSTANTES:
-        zoom, fx, fy = enq.camera_no_instante(plano, t)
+    for t in enq.tempos_do_plano(cena, plano):
+        zoom, fx, fy = enq.camera_no_instante(cena, plano, t)
         rect = enq.janela(zoom, fx, fy)
-        if not enq.dentro_do_fundo(rect):
+        # O fundo renderizado ocupa 108% da caixa. A folga absorve o
+        # deslocamento curto do parallax aplicado só à camada de fundo.
+        margem = (enq.SOBRA_FUNDO - 1) / 2
+        if not enq.dentro_do_fundo(tuple(
+                (limite + margem) / enq.SOBRA_FUNDO for limite in rect)):
             return (f"cena {cena['id']} plano {plano['ini']:.2f}-{plano['fim']:.2f}: "
                     f"janela {rect} fora do fundo em t={t:.2f}")
     return None
@@ -57,18 +60,12 @@ def _erro_alvo(cena: dict, plano: dict) -> str | None:
     if item is None or item.get("deitado"):
         return None
     zona = enq.zona_rosto(item)
-    area = max(1.0, (zona[2] - zona[0]) * (zona[3] - zona[1]))
-    for t in INSTANTES:
-        zoom, fx, fy = enq.camera_no_instante(plano, t)
-        jan = enq.janela(zoom, fx, fy)
-        jan_px = (jan[0] * enq.LARGURA, jan[1] * enq.ALTURA,
-                  jan[2] * enq.LARGURA, jan[3] * enq.ALTURA)
-        inter = (min(zona[2], jan_px[2]) - max(zona[0], jan_px[0])) * \
-                (min(zona[3], jan_px[3]) - max(zona[1], jan_px[1]))
-        if inter / area < 0.85 - 1e-6:
+    for t in enq.tempos_do_plano(cena, plano):
+        zoom, fx, fy = enq.camera_no_instante(cena, plano, t)
+        cobertura = enq.visibilidade_rosto(item, zoom, fx, fy)
+        if cobertura < enq.BANDA_ROSTO[1] - 1e-6:
             return (f"cena {cena['id']} plano {plano['ini']:.2f}: zona de rosto "
-                    f"visível {inter / area:.0%} em t={t:.2f}")
-        cx = (zona[0] + zona[2]) / 2 / enq.LARGURA
+                    f"visível {cobertura:.1%} em t={t:.2f}")
         cy = (zona[1] + zona[3]) / 2 / enq.ALTURA
         tela_y = (cy - fy) * zoom + enq.ANCORA_Y
         if not 0.25 <= tela_y <= 0.60:
@@ -105,11 +102,11 @@ def _plano_no_instante(cena: dict, t: float) -> dict | None:
     return None
 
 
-def _cobertura_efeito(item: dict, plano: dict, t: float) -> float:
+def _cobertura_efeito(cena: dict, item: dict, plano: dict, t: float) -> float:
     """Ação em quadro: zona de rosto para quem tem rosto; caixa para objeto."""
     if item.get("papel") in ("personagem", "animal") or not item.get("papel"):
-        return enq.cobertura_zona(item, plano, t)
-    return enq.cobertura_item(item, plano, t)
+        return enq.cobertura_zona(cena, item, plano, t)
+    return enq.cobertura_item(cena, item, plano, t)
 
 
 def _erro_efeito_alvo(cena: dict) -> str | None:
@@ -130,7 +127,7 @@ def _erro_efeito_alvo(cena: dict) -> str | None:
         plano = _plano_no_instante(cena, t)
         if plano is None:
             continue
-        cobertura = _cobertura_efeito(item, plano, t)
+        cobertura = _cobertura_efeito(cena, item, plano, t)
         if cobertura < 0.60 - 1e-6:
             return (f"cena {cena['id']} t={t:.2f}: efeito {tipo} com alvo "
                     f"{alvo!r} só {cobertura:.0%} em quadro")
@@ -235,8 +232,8 @@ def _erro_fim(cena: dict) -> str | None:
         x0, y0, x1, y1 = enq._caixa(caveira)  # noqa: SLF001
         area = max(1.0, (x1 - x0) * (y1 - y0))
         for plano in cena.get("planos") or []:
-            for t in INSTANTES:
-                zoom, fx, fy = enq.camera_no_instante(plano, t)
+            for t in enq.tempos_do_plano(cena, plano):
+                zoom, fx, fy = enq.camera_no_instante(cena, plano, t)
                 jan = enq.janela(zoom, fx, fy)
                 jan_px = (jan[0] * enq.LARGURA, jan[1] * enq.ALTURA,
                           jan[2] * enq.LARGURA, jan[3] * enq.ALTURA)
@@ -274,7 +271,7 @@ def _erro_plano_vazio(cena: dict) -> str | None:
                    <= enq.fim_visivel(cena, item) + 1e-3 for item in figuras):
                 tem = True
                 break
-            zoom, fx, fy = enq.camera_no_instante(plano, 0.5)
+            zoom, fx, fy = enq.camera_no_instante(cena, plano, (plano["ini"] + plano["fim"]) / 2)
             jan = enq.janela(zoom, fx, fy)
             jan_px = (jan[0] * enq.LARGURA, jan[1] * enq.ALTURA,
                       jan[2] * enq.LARGURA, jan[3] * enq.ALTURA)
@@ -340,8 +337,8 @@ def avisos_props(props: dict) -> list[str]:
         avisos.extend(_avisos_mascote_pessoa(cena))
         vistos: set[str] = set()
         for plano in cena.get("planos") or []:
-            for t in INSTANTES:
-                zoom, fx, fy = enq.camera_no_instante(plano, t)
+            for t in enq.tempos_do_plano(cena, plano):
+                zoom, fx, fy = enq.camera_no_instante(cena, plano, t)
                 for nome in enq.rostos_na_banda(
                         cena, zoom, fx, fy, plano.get("alvo"),
                         estrito=bool(cena.get("composicao_auto"))):
@@ -400,10 +397,9 @@ def _preparar_kit(saida: Path) -> Path:
     public = destino / "public" / "piloto"
     public.mkdir(parents=True)
     (public / "img").symlink_to(saida / "img", target_is_directory=True)
-    for nome in ("narracao.mp3", "mix.mp3"):
-        origem = saida / "audio" / nome
-        if origem.is_file():
-            shutil.copy2(origem, public / nome)
+    mix = saida / "audio" / "mix.mp3"
+    if mix.is_file():
+        shutil.copy2(mix, public / "mix.mp3")
     return destino
 
 

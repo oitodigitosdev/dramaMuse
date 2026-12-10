@@ -30,13 +30,6 @@
       "sujeito": "close view of an old wooden fence along a dark tree line at night, tall grass, fireflies"
     },
     {
-      "id": "bg_arvores",
-      "tipo": "fundo",
-      "papel": "fundo",
-      "tipo_fundo": "arvores",
-      "sujeito": "dark dense tree line at night, very tall thin trunks, deep shadows, faint moonlight"
-    },
-    {
       "id": "bg_amanhecer",
       "tipo": "fundo",
       "papel": "fundo",
@@ -103,8 +96,7 @@
       "sujeito": "a small scruffy brown mutt dog on all four legs, realistic dog anatomy, side view, animal only, no clothes",
       "poses": {
         "parada": "standing alert",
-        "acao": "barking aggressively",
-        "reage": "cowering with tail between legs"
+        "acao": "barking aggressively"
       },
       "acoes": [
         "bark",
@@ -195,7 +187,7 @@
     {
       "id": "s02",
       "fala": "They call him El Silbón. The Whistler. A man so tall his hat scrapes the treetops, carrying a sack of bones. His own father's bones.",
-      "fundo": "bg_arvores",
+      "fundo": "bg_cerca",
       "presentes": [
         "silbon_corpo",
         "saco_ossos"
@@ -301,7 +293,7 @@
     {
       "id": "s10",
       "fala": "Something dropped behind me. Thump. Thump. Bones, falling into a sack. One by one. And I was counting them.",
-      "fundo": "bg_arvores",
+      "fundo": "bg_cerca",
       "presentes": [
         "saco_ossos",
         "osso"

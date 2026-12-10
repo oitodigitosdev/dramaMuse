@@ -15,7 +15,7 @@ formato mínimo).
 
 | chave | conteúdo |
 | --- | --- |
-| `voz` | `provedor` (`edge` ou `gemini`), `voz`, `ritmo`, `estilo`. Padrão: Edge `en-US-ChristopherNeural`, ritmo `-15`. Com `provedor: gemini`, o áudio sai de `dramamuse.tts_gemini` com a voz de `voz.gemini.voz` e as palavras vêm do Whisper (`dramamuse.alinhamento.alinhar_palavras`); sem Whisper, cai na distribuição estimada. Só a config decide o caminho. |
+| `voz` | `provedor` (`edge` ou `gemini`), `voz`, `ritmo`, `estilo`. Padrão: Edge `en-US-ChristopherNeural`, ritmo `-15`. Com `provedor: gemini`, o áudio sai de `dramamuse.tts_gemini` com a voz de `voz.gemini.voz` e o modelo efetivo de `GEMINI_TTS_MODELO` (ou o padrão do provedor). As palavras vêm do Whisper (`dramamuse.alinhamento.alinhar_palavras`); sem Whisper, cai na distribuição estimada. O template seleciona o provedor. |
 | `musica` | `pasta`, `faixa` padrão, `volume`, `ducking` (sidechain sob a voz), fades e transição. |
 | `sfx` | `pasta`, `licenca`, `mapa` som → arquivo + corte máximo, `ambientes`, `normalizacao` (LUFS/TP/LRA/silêncio/fade), `volumes_db`, `gatilhos`, `som_distante` e `som_do_objeto`. |
 | `ambientes_por_fundo` | ambiente padrão por `tipo_fundo` (`planicie`/`cerca`/`fazenda`/`quintal` → grilos; `cidade` → chuva). A cena pode sobrescrever com `ambiente`; `"nenhum"` desliga. |

@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -209,7 +210,19 @@ def _exigir(cond: bool, mensagem: str) -> None:
 
 
 def _numero(valor) -> bool:
-    return isinstance(valor, (int, float)) and not isinstance(valor, bool)
+    return (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+            and (not isinstance(valor, float) or math.isfinite(valor)))
+
+
+def _validar_numeros_finitos(valor, caminho: str) -> None:
+    if isinstance(valor, float):
+        _exigir(math.isfinite(valor), f"{caminho}: número precisa ser finito")
+    elif isinstance(valor, dict):
+        for chave, item in valor.items():
+            _validar_numeros_finitos(item, f"{caminho}.{chave}")
+    elif isinstance(valor, list):
+        for indice, item in enumerate(valor):
+            _validar_numeros_finitos(item, f"{caminho}[{indice}]")
 
 
 def _normalizar_palavra(palavra: str) -> str:
@@ -327,15 +340,11 @@ def _validar_efeito(cena_id: str, fala: str, i: int, efeito) -> None:
 def validar_roteiro(roteiro: dict) -> None:
     """Recusa o roteiro malformado e o que pede mais imagens que o teto."""
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
+    _validar_numeros_finitos(roteiro, "roteiro")
     assets = roteiro.get("assets")
     cenas = roteiro.get("cenas")
     _exigir(isinstance(assets, list) and assets, "roteiro sem `assets`")
     _exigir(isinstance(cenas, list) and cenas, "roteiro sem `cenas`")
-    _exigir(
-        len(assets) <= MAX_IMAGENS,
-        f"roteiro pede {len(assets)} imagens; o teto do piloto é {MAX_IMAGENS}",
-    )
-
     ids: dict[str, dict] = {}
     for asset in assets:
         _exigir(isinstance(asset, dict), "asset precisa ser objeto")
@@ -346,7 +355,16 @@ def validar_roteiro(roteiro: dict) -> None:
                 f"asset {aid}: `tipo` deve ser fundo ou recorte")
         _exigir(isinstance(asset.get("sujeito"), str) and asset["sujeito"].strip(),
                 f"asset {aid}: `sujeito` vazio")
+        poses = asset.get("poses")
+        if poses is not None:
+            _exigir(isinstance(poses, dict) and "parada" in poses
+                    and all(pose in POSES_ASSET for pose in poses),
+                    f"asset {aid}: `poses` precisa incluir `parada` e usar poses válidas")
         ids[aid] = asset
+
+    total_imagens = sum(len(nomes_das_imagens(asset)) for asset in assets)
+    _exigir(total_imagens <= MAX_IMAGENS,
+            f"roteiro pede {total_imagens} imagens; o teto do piloto é {MAX_IMAGENS}")
 
     vistos: set[str] = set()
     for i, cena in enumerate(cenas, 1):
@@ -511,15 +529,24 @@ def validar_roteiro(roteiro: dict) -> None:
 # --------------------------------------------------------------------------
 def carregar_template(caminho: str | Path | None = None,
                       base: str | Path | None = None) -> dict:
-    """Lê a config do template; arquivo ausente vira config vazia (padrões do código)."""
-    alvo = Path(caminho) if caminho else Path(TEMPLATE_PADRAO)
+    """Lê o template; só a ausência do arquivo padrão admite fallback."""
+    if caminho is not None:
+        _exigir(isinstance(caminho, (str, Path)) and bool(str(caminho).strip()),
+                "template inválido: informe o caminho do arquivo")
+    alvo = Path(caminho) if caminho is not None else Path(TEMPLATE_PADRAO)
     if not alvo.is_absolute() and base is not None:
         alvo = Path(base) / alvo
     try:
         dados = json.loads(alvo.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return dados if isinstance(dados, dict) else {}
+    except FileNotFoundError as erro:
+        if caminho is None:
+            return {}
+        raise ValueError(f"template ausente: {alvo}") from erro
+    except (OSError, ValueError) as erro:
+        raise ValueError(f"template inválido: {alvo}") from erro
+    _exigir(isinstance(dados, dict), f"template precisa ser um objeto JSON: {alvo}")
+    _validar_numeros_finitos(dados, "template")
+    return dados
 
 
 def template_atual() -> dict:
@@ -542,7 +569,11 @@ def aplicar_template(config: dict | None) -> dict:
     global GRAMAS_AUTOMATICAS, REFLEXOS_AUTOMATICOS, TROCA_POSE_S
     global MARGEM_SEGURA, FONTE_MINIMA_INSERCAO
 
-    config = config or {}
+    config = {} if config is None else config
+    _exigir(isinstance(config, dict), "template precisa ser um objeto JSON")
+    _validar_numeros_finitos(config, "template")
+    _exigir("modelo" not in ((config.get("voz") or {}).get("gemini") or {}),
+            "template: `voz.gemini.modelo` não é lido; use GEMINI_TTS_MODELO")
     _TEMPLATE = config
 
     voz = config.get("voz") or {}
@@ -669,7 +700,7 @@ def _frase_de_cada_palavra(fala: str) -> list[int]:
     """Índice da frase de cada palavra (frases quebradas em . ! ? e …)."""
     ids: list[int] = []
     frase = 0
-    for i, token in enumerate(fala.split()):
+    for token in fala.split():
         ids.append(frase)
         if _termina_pontuacao(token):
             frase += 1
@@ -840,7 +871,7 @@ def _posicionar_figuras(figuras: list[dict], mascote: dict | None,
         slots = [round(0.1 + i * passo, 3) for i in range(len(figuras))]
     melhor: tuple[int, tuple[float, ...]] | None = None
     for xs in itertools.permutations(slots, len(figuras)):
-        for fig, x in zip(figuras, xs):
+        for fig, x in zip(figuras, xs, strict=True):
             fig["x"] = x
         score = _score_composicao(figuras, mascote)
         if melhor is None or score < melhor[0]:
@@ -848,7 +879,7 @@ def _posicionar_figuras(figuras: list[dict], mascote: dict | None,
         if score == 0:
             break
     assert melhor is not None
-    for fig, x in zip(figuras, melhor[1]):
+    for fig, x in zip(figuras, melhor[1], strict=True):
         fig["x"] = x
     # O que ainda cobrir o rosto do mascote vai para trás dele.
     if mascote:
@@ -935,12 +966,11 @@ def _resolver_mascote(figuras: list[dict], mascote: dict | None,
 
 def _validar_roteiro_minimo(roteiro: dict) -> None:
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
+    _validar_numeros_finitos(roteiro, "roteiro")
     assets = roteiro.get("assets")
     cenas = roteiro.get("cenas")
     _exigir(isinstance(assets, list) and assets, "roteiro sem `assets`")
     _exigir(isinstance(cenas, list) and cenas, "roteiro sem `cenas`")
-    _exigir(len(assets) <= MAX_IMAGENS,
-            f"roteiro pede {len(assets)} imagens; o teto do piloto é {MAX_IMAGENS}")
     ids: dict[str, dict] = {}
     for asset in assets:
         _exigir(isinstance(asset, dict), "asset precisa ser objeto")
@@ -979,6 +1009,10 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
                     and all(isinstance(v, str) and v.strip() for v in acoes),
                     f"asset {aid}: `acoes` deve ser lista de verbos")
         ids[aid] = asset
+    # Cada pose é uma imagem gerada: o teto conta as variantes, não os assets.
+    total_imagens = sum(len(nomes_das_imagens(asset)) for asset in assets)
+    _exigir(total_imagens <= MAX_IMAGENS,
+            f"roteiro pede {total_imagens} imagens; o teto do piloto é {MAX_IMAGENS}")
     _exigir(any(a["papel"] == "monstro" for a in assets),
             "roteiro sem asset de papel `monstro`")
     vistos: set[str] = set()
@@ -1542,7 +1576,7 @@ def metricas_do_diretor(props: dict, roteiro: dict) -> dict:
     idx_rev = next((i for i, cid in enumerate(ordem)
                     if cenas_rico[cid].get("momento") == "revelacao"), len(ordem))
     antes = 0
-    for pos, cid in enumerate(ordem[:idx_rev]):
+    for pos in range(idx_rev):
         for camada in props["cenas"][pos]["camadas"]:
             if camada["id"] in monstros_corpo and not camada.get("silhueta"):
                 antes += 1
@@ -1599,7 +1633,8 @@ def _sintetizar_gemini(fala: str, destino: Path, estilo: str | None,
     raise ultimo
 
 
-def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "") -> str:
+def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
+                        *, dry_run: bool = False) -> str:
     """Hash do insumo da fala: provedor, voz, estilo, modelo e texto.
 
     Trocar voz, estilo, modelo ou o texto muda a assinatura e, com ela, a chave
@@ -1612,7 +1647,7 @@ def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "") -> str:
         from dramamuse import tts_gemini
 
         voz = str(gemini.get("voz") or tts_gemini.voz_ativa())
-        modelo = str(gemini.get("modelo") or tts_gemini.modelo_ativo())
+        modelo = tts_gemini.modelo_ativo()
     else:
         voz = voz_edge or str(voz_cfg.get("voz") or "")
     base = json.dumps({
@@ -1621,6 +1656,7 @@ def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "") -> str:
         "estilo": str(voz_cfg.get("estilo") or ""),
         "modelo": modelo,
         "texto": fala,
+        "dry_run": dry_run,
     }, ensure_ascii=False, sort_keys=True)
     return _hash(base)
 
@@ -1879,7 +1915,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
     template = template if template is not None else template_atual()
     pasta = saida / "audio"
     pasta.mkdir(parents=True, exist_ok=True)
-    cache_path = pasta / "tempos.json"
+    cache_path = pasta / ("tempos-dry.json" if dry_run else "tempos.json")
     cache = _carregar_cache(cache_path)
     voz = "" if dry_run else _voz_do_roteiro(roteiro, template)
     voz_cfg = template.get("voz") or {}
@@ -1900,7 +1936,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
     for i, cena in enumerate(roteiro["cenas"], 1):
         cid = cena["id"]
         fala = cena["fala"]
-        assinatura = _assinatura_da_fala(fala, template, voz)
+        assinatura = _assinatura_da_fala(fala, template, voz, dry_run=dry_run)
         destino = pasta / f"fala-{i:02d}-{assinatura}.mp3"
         entrada = cache.get(assinatura) if isinstance(cache.get(assinatura), dict) else None
 
@@ -2681,29 +2717,27 @@ def nomes_das_imagens(asset: dict) -> list[tuple[str, str | None]]:
 def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
-    raws = pasta / "_raw"
-    raws.mkdir(exist_ok=True)
+    cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
+    raws = cache / "_raw"
+    raws.mkdir(parents=True, exist_ok=True)
     geradas = reusadas = 0
     for asset in roteiro["assets"]:
         for nome, pose in nomes_das_imagens(asset):
-            destino = pasta / f"{nome}.png"
-            if destino.is_file():
+            nome_png = f"{nome}.png"
+            caminho = cache / nome_png
+            if caminho.is_file():
                 reusadas += 1
                 print(f"imagem {nome}: reaproveitada", flush=True)
-                continue
-            if dry_run:
-                _placeholder(asset, destino)
             else:
-                _gerar_imagem_real(asset, destino, raws, pose)
-            geradas += 1
-            print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}", flush=True)
-        poses = asset.get("poses") or {}
-        if poses:
-            # A base (usada pelo roteiro rico) é sempre a pose parada atual.
-            parada = pasta / f"{asset['id']}__parada.png"
-            base = pasta / f"{asset['id']}.png"
-            if parada.is_file():
-                shutil.copyfile(parada, base)
+                temporario = cache / f"{nome}.parcial.png"
+                if dry_run:
+                    _placeholder(asset, temporario)
+                else:
+                    _gerar_imagem_real(asset, temporario, raws, pose)
+                temporario.replace(caminho)
+                geradas += 1
+                print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}", flush=True)
+            shutil.copyfile(caminho, pasta / nome_png)
     return {"geradas": geradas, "reusadas": reusadas}
 
 
@@ -2769,14 +2803,13 @@ def preparar_mascotes(saida: Path, mascote_dir: str | Path | None,
     for nome in MASCOTES_IMAGENS:
         destino = pasta / f"mascote_{nome}.png"
         arquivo_origem = origem / f"{nome}.png" if origem else None
-        if not destino.is_file():
-            if arquivo_origem and _existe(arquivo_origem):
-                shutil.copy2(arquivo_origem, destino)
-            else:
-                if not dry_run:
-                    print(f"mascote {nome}: imagem ausente em {origem}; placeholder",
-                          flush=True)
-                _placeholder_mascote(nome, destino)
+        if arquivo_origem and _existe(arquivo_origem):
+            shutil.copy2(arquivo_origem, destino)
+        else:
+            if not dry_run:
+                print(f"mascote {nome}: imagem ausente em {origem}; placeholder",
+                      flush=True)
+            _placeholder_mascote(nome, destino)
         aspectos[nome] = _aspecto_png(destino)
     return aspectos
 
@@ -2971,7 +3004,7 @@ def gerar_planos_automaticos(cena: dict, palavras: list[dict], ini: float,
     personagens, objetos = _alvos_do_plano(cena)
     cortes = _cortes_automaticos(palavras, ini, fim)
     planos: list[dict] = []
-    for i, (a, b) in enumerate(zip(cortes, cortes[1:])):
+    for i, (a, b) in enumerate(itertools.pairwise(cortes)):
         if i == 0:
             enq, alvo = "geral", None
         elif i % 4 == 1:
@@ -3006,7 +3039,7 @@ def _subdividir_planos(planos: list[dict], cena: dict,
             saida.append(plano)
             continue
         cortes = _cortes_automaticos(palavras, plano["ini"], plano["fim"])
-        for k, (a, b) in enumerate(zip(cortes, cortes[1:])):
+        for k, (a, b) in enumerate(itertools.pairwise(cortes)):
             if k == 0:
                 novo = dict(plano)
                 novo["ini"], novo["fim"] = round(a, 3), round(b, 3)
@@ -3201,7 +3234,7 @@ def _desafogar_escala(itens: list[tuple[dict, bool]], util: float,
             max(_altura_minima(item, masc, comp),
                 float(item["altura"]) * (1 - passo)), 4)
     if _largura_com_folgas(itens, folga) > util + 1e-9:
-        for (item, _), altura in zip(itens, original):
+        for (item, _), altura in zip(itens, original, strict=True):
             item["altura"] = altura
         return False
     return True
@@ -3687,7 +3720,7 @@ def _avisar_poses_longas(cena_props: dict) -> None:
         inicio = float(camada.get("aparece_em", inicio_cena))
         marcos = [inicio] + [float(t["em"]) for t in (camada.get("trocas") or [])]
         marcos.append(fim_cena)
-        for a, b in zip(marcos, marcos[1:]):
+        for a, b in itertools.pairwise(marcos):
             if b - a > TROCA_POSE_S + 0.5:
                 print(f"aviso: cena {cena_props['id']}: {camada['id']!r} fica "
                       f"{b - a:.1f}s na mesma pose", flush=True)
@@ -3719,8 +3752,8 @@ def _efeitos_no_alvo(efeitos: list[dict], camadas: list[dict],
 def _cobertura_alvo(cena_props: dict, plano: dict, item: dict, t: float) -> float:
     """Fração do alvo que a janela mostra: zona de rosto para quem tem rosto."""
     if item.get("papel") in ("personagem", "animal") or not item.get("papel"):
-        return _enq.cobertura_zona(item, plano, t)
-    return _enq.cobertura_item(item, plano, t)
+        return _enq.cobertura_zona(cena_props, item, plano, t)
+    return _enq.cobertura_item(cena_props, item, plano, t)
 
 
 def _efeitos_com_alvo(cena_props: dict) -> list[dict]:
@@ -3798,36 +3831,56 @@ def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
     return resolvidos
 
 
-def _ajustar_planos_para_rostos(cena_props: dict, brutos: list[dict],
-                                resolvidos: list[dict],
-                                intensidade: float) -> list[dict]:
-    """Rosto vizinho cortado entre 15% e 85%: o diretor troca o plano.
+def _ajustar_planos_para_rostos(cena: dict, planos: list[dict]) -> list[dict]:
+    """Reenquadra usando os quadros que o kit vai desenhar, inclusive o corte."""
+    automatico = cena.get("composicao_auto")
+    ajustados = []
+    for plano in planos:
+        alvo = _enq._item_alvo(cena, plano.get("alvo"))  # noqa: SLF001
+        close = (plano["enquadramento"] in _enq.ENQUADRAMENTOS_COM_ROSTO
+                 and alvo is not None and not alvo.get("deitado"))
+        if not close and not automatico:
+            ajustados.append(plano)
+            continue
+        tempos = tuple(_enq.tempos_do_plano(cena, plano))
 
-    `resolver_planos` já move o foco e abre o zoom até onde consegue. Quando um
-    rosto ainda fica na banda (não cabe no close), o plano vira `geral`, que
-    mostra todas as figuras inteiras.
-    """
-    for _ in range(6):
-        mudou = False
-        for indice, plano in enumerate(resolvidos):
-            if plano.get("enquadramento") == "geral":
-                continue
-            ruins: set[str] = set()
-            for t in (0.0, 0.25, 0.5, 0.75, 1.0):
-                zoom, fx, fy = _enq.camera_no_instante(plano, t)
-                ruins.update(_enq.rostos_na_banda(cena_props, zoom, fx, fy))
-            if not ruins:
-                continue
-            bruto = brutos[indice]
-            bruto["enquadramento"] = "geral"
-            bruto["alvo"] = None
-            bruto.pop("respiro", None)
-            resolvidos = _enq.resolver_planos(cena_props, brutos, intensidade)
-            mudou = True
-            break
-        if not mudou:
-            break
-    return resolvidos
+        def rostos_em_quadro(candidato: dict, *, item=alvo, verificar_alvo=close,
+                            instantes=tempos) -> bool:
+            for t in instantes:
+                camera = _enq.camera_no_instante(cena, candidato, t)
+                if verificar_alvo and not _enq.rosto_alvo_em_quadro(item, *camera):
+                    return False
+                if automatico and _enq.rostos_na_banda(cena, *camera):
+                    return False
+            return True
+
+        if rostos_em_quadro(plano):
+            ajustados.append(plano)
+            continue
+
+        # Primeiro tenta manter o enquadramento original. Abre aos poucos
+        # para compensar o zoom extra e reaplica os limites de foco do fundo.
+        fx, fy = _enq.foco_do_alvo(cena, plano.get("alvo"), plano["enquadramento"])
+        if plano.get("respiro"):
+            fx, fy = plano["foco_x"], plano["foco_y"]
+        for escala in (1.0, 0.98, 0.95, 0.90, 0.85, 0.75, 0.65, 0.50):
+            candidato = dict(plano)
+            for ponta in ("ini", "fim"):
+                zoom = max(1.0, plano[f"zoom_{ponta}"] * escala)
+                x, y = _enq.limitar_foco(fx, fy, zoom)
+                candidato.update({f"zoom_{ponta}": round(zoom, 4),
+                                  f"foco_x_{ponta}": round(x, 4),
+                                  f"foco_y_{ponta}": round(y, 4)})
+            if rostos_em_quadro(candidato):
+                plano = candidato
+                break
+        else:
+            if close or plano["enquadramento"] != "geral":
+                bruto = {**plano, "enquadramento": "geral", "alvo": None, "mov": "parada"}
+                bruto.pop("respiro", None)
+                plano = _enq.resolver_planos(cena, [bruto], 0.0)[0]
+        ajustados.append(plano)
+    return ajustados
 
 
 def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[dict]:
@@ -3927,13 +3980,18 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
     config = config if config is not None else template_atual()
     pasta_img = Path(saida) / "img" if saida is not None else None
     por_id = {cena["id"]: cena for cena in roteiro["cenas"]}
+    com_poses = {asset["id"] for asset in roteiro["assets"] if asset.get("poses")}
     cenas = []
     for tempo in narracao["cenas"]:
         cena = por_id[tempo["id"]]
         palavras_cena = tempo["palavras"]
         alta = legenda_alta(cena, aspectos, aspectos_mascote)
         camadas_props = [
-            _camada_props(camada, _aspecto_da_camada(camada, aspectos), palavras_cena)
+            _camada_props(
+                {**camada, "pose": camada.get("pose") or "parada"}
+                if camada["asset"] in com_poses else camada,
+                _aspecto_da_camada(camada, aspectos), palavras_cena,
+            )
             for camada in (cena.get("camadas") or [])
         ]
         mascote_props = _mascote_props(cena.get("mascote"), aspectos_mascote,
@@ -3951,6 +4009,10 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
                                        tempo["ini"], tempo["fim"])
         transicao = cena.get("transicao_entrada", "corte")
         efeitos = _enq.limitar_flashes(efeitos, transicao)
+        insercao = _insercao_props(cena.get("insercao"), cena, aspectos,
+                                  aspectos_mascote, palavras_cena, tempo["ini"])
+        if insercao and cena["insercao"].get("imagem") in com_poses:
+            insercao["imagem"] = f"piloto/img/{cena['insercao']['imagem']}__parada.png"
         cena_props = {
             "id": tempo["id"],
             "ini": round(tempo["ini"], 3),
@@ -3968,10 +4030,7 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
             "efeitos": efeitos,
             "particulas": cena.get("particulas", "nenhuma"),
             "brilho": cena.get("brilho"),
-            "insercao": _insercao_props(
-                cena.get("insercao"), cena, aspectos, aspectos_mascote,
-                palavras_cena, tempo["ini"],
-            ),
+            "insercao": insercao,
             "legenda": {"y": LEGENDA_ALTA_Y if alta else LEGENDA_BAIXA_Y},
             "palavras_chave": list(cena.get("palavras_chave") or []),
         }
@@ -3979,15 +4038,13 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
             _ajustar_composicao(cena_props)
             cena_props["legenda"] = {
                 "y": LEGENDA_ALTA_Y if _legenda_alta_props(cena_props) else LEGENDA_BAIXA_Y}
+        if cena.get("gancho"):
+            cena_props["gancho"] = dict(cena["gancho"])
         cena_props["planos"] = _enq.resolver_planos(
             cena_props, planos_brutos, float(cena["camera"]["intensidade"]))
         if cena.get("composicao_auto"):
             # Efeito com alvo fora do quadro nunca passa: vira medio no alvo.
             cena_props["planos"] = _ajustar_planos_para_efeitos(
-                cena_props, planos_brutos, cena_props["planos"],
-                float(cena["camera"]["intensidade"]))
-            # Rosto vizinho cortado entre 15% e 85%: troca o plano por geral.
-            cena_props["planos"] = _ajustar_planos_para_rostos(
                 cena_props, planos_brutos, cena_props["planos"],
                 float(cena["camera"]["intensidade"]))
             # Figura que saiu: o plano seguinte mira outra figura ou corta em 1,5 s.
@@ -3996,13 +4053,12 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
                 float(cena["camera"]["intensidade"]))
             # Teto de duração (o ajuste de alvo pode esticar um plano vizinho).
             cena_props["planos"] = _limitar_planos(cena_props["planos"], cena_props)
+        cena_props["planos"] = _ajustar_planos_para_rostos(cena_props, cena_props["planos"])
         if cena.get("grama_frente"):
             cena_props["grama_frente"] = True
             cena_props["cor_grama"] = cena.get("cor_grama") or "#1f3324"
         if cena.get("reflexo_chao"):
             cena_props["reflexo_chao"] = True
-        if cena.get("gancho"):
-            cena_props["gancho"] = dict(cena["gancho"])
         if cena.get("lanterna_tensao"):
             cena_props["lanterna_tensao"] = True
         if cena.get("chuva_no_fim"):
@@ -4120,7 +4176,6 @@ def montar_kit(saida: Path) -> Path:
     (public / "img").mkdir(parents=True, exist_ok=True)
     for png in sorted((saida / "img").glob("*.png")):
         shutil.copy2(png, public / "img" / png.name)
-    shutil.copy2(saida / "audio" / "narracao.mp3", public / "narracao.mp3")
     shutil.copy2(saida / "audio" / "mix.mp3", public / "mix.mp3")
     return destino
 
@@ -4175,6 +4230,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
+    _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
+    if "template" in roteiro:
+        _exigir(isinstance(roteiro["template"], str) and bool(roteiro["template"].strip()),
+                "template inválido: informe o caminho do arquivo")
     template = aplicar_template(carregar_template(
         roteiro.get("template"), base=Path(roteiro_caminho).resolve().parent))
     minimo = roteiro_e_minimo(roteiro)
@@ -4214,7 +4273,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         props = montar_props(roteiro, narracao, estilo, aspectos, aspectos_mascote,
                              cauda_s=cauda_s, saida=saida, config=template)
         caminho = saida / f"props_{estilo}.json"
-        caminho.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
+        with caminho.open("w", encoding="utf-8") as arquivo:
+            json.dump(props, arquivo, ensure_ascii=False, indent=2, allow_nan=False)
         props_paths[estilo] = caminho
         stats = estatisticas_planos(props)
         silbon = estatisticas_planos(props, ("s01", "s02", "s07b", "s08", "s11"))

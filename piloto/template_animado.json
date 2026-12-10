@@ -13,7 +13,6 @@
     "estilo": "Voice of a real 10-year-old boy telling his own scary memory, a child young high voice, small and breathy, scared, hushed, natural storytelling pace, short natural pauses, not an adult",
     "gemini": {
       "voz": "Zephyr",
-      "modelo": "gemini-3.8-flash-tts",
       "pausa_entre_falas_s": 4,
       "alinhamento": {
         "provedor": "whisper",

@@ -1,7 +1,7 @@
 {
-  "duracao_s": 155.063,
+  "duracao_s": 155.018,
   "palavras_total": 386,
-  "palavras_sha": "ce1c2838c255d942",
+  "palavras_sha": "3499b1b421b72c7e",
   "cenas": [
     {
       "id": "s01",
@@ -29,30 +29,30 @@
           "push_in",
           2.1,
           0.0,
-          4.002
+          4.018
         ],
         [
           "geral",
           null,
           "pull_out",
           1.0,
-          4.002,
-          6.502
+          4.018,
+          6.518
         ],
         [
           "medio",
           "mascote",
           "pull_out",
           1.45,
-          6.502,
-          8.82
+          6.518,
+          8.856
         ],
         [
           "geral",
           null,
           "push_in",
           1.0,
-          8.82,
+          8.856,
           10.027
         ]
       ],
@@ -73,14 +73,14 @@
           "entrada": "surge",
           "anim": "respira",
           "z": -1.0,
-          "aparece_em": 8.82,
+          "aparece_em": 8.856,
           "silhueta": true
         }
       ],
       "efeitos": [
         [
           "tremor",
-          8.82,
+          8.856,
           null
         ]
       ],
@@ -107,23 +107,23 @@
           "pull_out",
           1.0,
           10.027,
-          13.413
+          13.427
         ],
         [
           "geral",
           null,
           "push_in",
           1.0,
-          13.413,
-          17.334
+          13.427,
+          17.364
         ],
         [
           "detalhe",
           "saco_ossos",
           "push_in",
           2.6,
-          17.334,
-          20.053
+          17.364,
+          20.054
         ]
       ],
       "mascote": null,
@@ -157,8 +157,8 @@
       "insercao": {
         "tipo": "ficha",
         "titulo": "EL SILBÓN",
-        "ini": 1.158,
-        "fim": 3.386,
+        "ini": 1.163,
+        "fim": 3.4,
         "largura": 0.6
       }
     },
@@ -187,24 +187,24 @@
           null,
           "pan_dir",
           1.0,
-          20.053,
-          22.553
+          20.054,
+          22.554
         ],
         [
           "medio",
           "cachorro",
           "pan_dir",
           1.45,
-          22.553,
-          24.933
+          22.554,
+          24.954
         ],
         [
           "geral",
           null,
           "pan_dir",
           1.0,
-          24.933,
-          25.84
+          24.954,
+          25.823
         ]
       ],
       "mascote": null,
@@ -237,12 +237,12 @@
       "efeitos": [
         [
           "rastro_chicote",
-          24.933,
+          24.954,
           "abuela"
         ],
         [
           "flash",
-          24.933,
+          24.954,
           null
         ]
       ],
@@ -268,32 +268,32 @@
           null,
           "pan_esq",
           1.0,
-          25.84,
-          28.848
+          25.823,
+          28.844
         ],
         [
           "close",
           "mascote",
           "pan_esq",
           2.1,
-          28.848,
-          31.665
+          28.844,
+          31.672
         ],
         [
           "medio",
           "abuela",
           "pan_esq",
           1.45,
-          31.665,
-          34.286
+          31.672,
+          34.304
         ],
         [
           "detalhe",
           "mascote",
           "pan_esq",
           2.6,
-          34.286,
-          37.401
+          34.304,
+          37.399
         ]
       ],
       "mascote": {
@@ -345,24 +345,24 @@
           null,
           "push_in",
           1.0,
-          37.401,
-          41.381
+          37.399,
+          41.395
         ],
         [
           "geral",
           null,
           "push_in",
           1.0,
-          41.381,
-          44.26
+          41.395,
+          43.895
         ],
         [
           "medio",
           "abuela",
           "push_in",
           1.45,
-          44.26,
-          46.283
+          43.895,
+          46.265
         ]
       ],
       "mascote": null,
@@ -403,7 +403,7 @@
           null,
           "pan_dir",
           1.0,
-          46.283,
+          46.265,
           50.451
         ],
         [
@@ -412,7 +412,7 @@
           "pan_dir",
           2.1,
           50.451,
-          53.994
+          53.97
         ]
       ],
       "mascote": {
@@ -444,7 +444,7 @@
           "entrada": "entra_esq",
           "anim": "nenhuma",
           "z": 0.0,
-          "aparece_em": 49.941,
+          "aparece_em": 49.938,
           "silhueta": false
         }
       ],
@@ -471,8 +471,8 @@
           null,
           "push_in",
           1.0,
-          53.994,
-          57.074
+          53.97,
+          57.03
         ]
       ],
       "mascote": {
@@ -506,32 +506,32 @@
           null,
           "pan_dir",
           1.0,
-          57.074,
-          59.857
+          57.03,
+          59.824
         ],
         [
           "medio",
           "mascote",
           "pan_dir",
           1.45,
-          59.857,
-          62.72
+          59.824,
+          62.699
         ],
         [
           "geral",
           null,
           "pan_dir",
           1.0,
-          62.72,
-          66.974
+          62.699,
+          66.971
         ],
         [
           "close",
           "mascote",
           "push_in",
           2.1,
-          66.974,
-          70.561
+          66.971,
+          70.541
         ]
       ],
       "mascote": {
@@ -551,7 +551,7 @@
           "entrada": "surge",
           "anim": "respira",
           "z": -1.0,
-          "aparece_em": 65.582,
+          "aparece_em": 65.573,
           "silhueta": true
         }
       ],
@@ -578,24 +578,24 @@
           null,
           "punch_in",
           1.0,
-          70.561,
-          71.846
+          70.541,
+          71.832
         ],
         [
           "geral",
           null,
           "punch_in",
           1.0,
-          71.846,
-          74.602
+          71.832,
+          74.599
         ],
         [
           "medio",
           "mascote",
           "punch_in",
           1.45,
-          74.602,
-          79.052
+          74.599,
+          79.02
         ]
       ],
       "mascote": {
@@ -622,12 +622,12 @@
       "efeitos": [
         [
           "tremor",
-          70.561,
+          70.541,
           null
         ],
         [
           "pulsa_olhos",
-          71.846,
+          71.832,
           "silbon_corpo"
         ]
       ],
@@ -653,16 +653,16 @@
           null,
           "pan_esq",
           1.0,
-          79.052,
-          82.286
+          79.02,
+          82.268
         ],
         [
           "close",
           "mascote",
           "pan_esq",
           2.1,
-          82.286,
-          85.227
+          82.268,
+          85.176
         ]
       ],
       "mascote": {
@@ -696,16 +696,16 @@
           null,
           "tremor",
           1.0,
-          85.227,
-          88.761
+          85.176,
+          88.724
         ],
         [
           "close",
           "mascote",
           "tremor",
           2.1,
-          88.761,
-          92.939
+          88.724,
+          92.881
         ]
       ],
       "mascote": {
@@ -725,7 +725,7 @@
           "entrada": "pop",
           "anim": "treme",
           "z": 0.0,
-          "aparece_em": 89.747,
+          "aparece_em": 89.714,
           "silhueta": false
         },
         {
@@ -737,7 +737,7 @@
           "entrada": "cai",
           "anim": "nenhuma",
           "z": 1.0,
-          "aparece_em": 87.282,
+          "aparece_em": 87.239,
           "silhueta": false
         },
         {
@@ -749,7 +749,7 @@
           "entrada": "cai",
           "anim": "nenhuma",
           "z": 1.0,
-          "aparece_em": 87.775,
+          "aparece_em": 87.734,
           "silhueta": false
         },
         {
@@ -761,7 +761,7 @@
           "entrada": "cai",
           "anim": "nenhuma",
           "z": 1.0,
-          "aparece_em": 88.268,
+          "aparece_em": 88.229,
           "silhueta": false
         }
       ],
@@ -788,24 +788,24 @@
           null,
           "tremor",
           1.0,
-          92.939,
-          97.326
+          92.881,
+          97.286
         ],
         [
           "close",
           "mascote",
           "tremor",
           2.1,
-          97.326,
-          100.406
+          97.286,
+          100.379
         ],
         [
           "medio",
           "silbon_corpo",
           "tremor",
           1.45,
-          100.406,
-          102.575
+          100.379,
+          102.521
         ]
       ],
       "mascote": {
@@ -857,32 +857,32 @@
           null,
           "punch_in",
           1.0,
-          102.575,
-          104.802
+          102.521,
+          104.757
         ],
         [
           "geral",
           null,
           "pan_dir",
           1.0,
-          104.802,
-          107.714
+          104.757,
+          107.681
         ],
         [
           "medio",
           "mascote",
           "punch_in",
           1.45,
-          107.714,
-          110.797
+          107.681,
+          110.777
         ],
         [
           "medio",
           "mascote",
           "punch_in",
           1.45,
-          110.797,
-          112.991
+          110.777,
+          112.936
         ]
       ],
       "mascote": {
@@ -914,34 +914,34 @@
           "entrada": "entra_dir",
           "anim": "nenhuma",
           "z": -1.0,
-          "aparece_em": 107.714,
+          "aparece_em": 107.681,
           "silhueta": false
         }
       ],
       "efeitos": [
         [
           "rastro_chicote",
-          105.487,
+          105.445,
           "abuela"
         ],
         [
           "rastro_chicote",
-          105.937,
+          105.895,
           "abuela"
         ],
         [
           "rastro_chicote",
-          106.387,
+          106.345,
           "abuela"
         ],
         [
           "flash",
-          105.487,
+          105.445,
           null
         ],
         [
           "flash",
-          105.937,
+          105.895,
           null
         ]
       ],
@@ -967,16 +967,16 @@
           null,
           "push_in",
           1.0,
-          112.991,
-          116.692
+          112.936,
+          116.652
         ],
         [
           "close",
           "mascote",
           "push_in",
           2.1,
-          116.692,
-          119.167
+          116.652,
+          119.092
         ]
       ],
       "mascote": {
@@ -1028,48 +1028,48 @@
           null,
           "push_in",
           1.0,
-          119.167,
-          122.391
+          119.092,
+          122.33
         ],
         [
           "medio",
           "mascote",
           "push_in",
           1.45,
-          122.391,
-          125.718
+          122.33,
+          125.681
         ],
         [
           "geral",
           null,
           "push_in",
           1.0,
-          125.718,
-          128.218
+          125.681,
+          128.181
         ],
         [
           "geral",
           null,
           "push_in",
           1.0,
-          128.218,
-          131.86
+          128.181,
+          131.838
         ],
         [
           "medio",
           "mascote",
           "push_in",
           1.45,
-          131.86,
-          133.941
+          131.838,
+          133.927
         ],
         [
           "close",
           "mascote",
           "pull_out",
           2.1,
-          133.941,
-          134.969
+          133.927,
+          134.926
         ]
       ],
       "mascote": {
@@ -1133,24 +1133,24 @@
           null,
           "pan_dir",
           1.0,
-          134.969,
-          139.047
+          134.926,
+          139.021
         ],
         [
           "close",
           "mascote",
           "pan_dir",
           2.1,
-          139.047,
-          142.105
+          139.021,
+          142.206
         ],
         [
           "medio",
           "mascote",
           "pan_dir",
           1.45,
-          142.105,
-          144.605
+          142.206,
+          144.566
         ]
       ],
       "mascote": {
@@ -1184,24 +1184,24 @@
           null,
           "push_in",
           1.0,
-          144.605,
-          148.632
+          144.566,
+          148.61
         ],
         [
           "close",
           "mascote",
           "push_in",
           2.1,
-          148.632,
-          151.255
+          148.61,
+          151.243
         ],
         [
           "medio",
           "mascote",
           "push_in",
           1.45,
-          151.255,
-          155.063
+          151.243,
+          155.018
         ]
       ],
       "mascote": {
@@ -1228,7 +1228,7 @@
       "efeitos": [
         [
           "pulsa_olhos",
-          145.541,
+          145.506,
           "silbon_rosto"
         ]
       ],

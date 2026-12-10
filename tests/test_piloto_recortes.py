@@ -3,6 +3,7 @@
 Tudo roda em `--dry-run`: nenhuma chamada paga nem de rede.
 """
 import importlib.util
+from itertools import pairwise
 import json
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ import requests
 RAIZ = Path(__file__).resolve().parents[1]
 SCRIPT = RAIZ / "scripts" / "piloto_recortes.py"
 ROTEIRO = RAIZ / "piloto" / "silbon.json"
+MINIMO_TETO = RAIZ / "piloto" / "silbon_minimo.json"
 
 IDS_CENAS = (
     "s01", "s02", "s03", "s04", "s05", "s06", "s07", "s07b", "s08", "s09",
@@ -115,7 +117,7 @@ def test_dry_run_so_props_cobre_a_duracao_sem_buracos(dry):
         assert [c["id"] for c in cenas] == list(IDS_CENAS)
         assert cenas[0]["ini"] == 0
         assert cenas[-1]["fim"] == pytest.approx(duracao, abs=1e-3)
-        for anterior, seguinte in zip(cenas, cenas[1:]):
+        for anterior, seguinte in pairwise(cenas):
             assert seguinte["ini"] == pytest.approx(anterior["fim"], abs=1e-6)
             assert seguinte["fim"] > seguinte["ini"]
             assert _arquivo_publico(saida, seguinte["fundo"]).is_file()
@@ -154,7 +156,7 @@ def test_dry_run_so_props_cobre_a_duracao_sem_buracos(dry):
     mascotes = [n for n in imagens if n.startswith("mascote_")]
     assert len(mascotes) == 9
     roteiro = piloto.carregar_roteiro(ROTEIRO)
-    esperado = sum(len(piloto.nomes_das_imagens(a)) + (1 if a.get("poses") else 0)
+    esperado = sum(len(piloto.nomes_das_imagens(a))
                    for a in roteiro["assets"])
     assert len([n for n in imagens if not n.startswith("mascote_")]) == esperado
     # as duas variantes compartilham o mesmo material
@@ -243,20 +245,72 @@ def test_sfx_dir_vazio_cai_no_procedural(tmp_path):
     assert "MÚSICA" in fontes
 
 
-def test_teto_de_16_imagens_aborta_antes_de_qualquer_geracao(tmp_path):
+@pytest.mark.parametrize("expandir_poses", [False, True])
+def test_teto_de_16_imagens_aborta_antes_de_qualquer_geracao(tmp_path, expandir_poses):
     roteiro = piloto.carregar_roteiro(ROTEIRO)
-    modelo = roteiro["assets"][-1]
-    for i in range(3):
-        roteiro["assets"].append({**modelo, "id": f"extra_{i}"})
-    assert len(roteiro["assets"]) == 17
-
+    if expandir_poses:
+        recortes = [asset for asset in roteiro["assets"] if asset["tipo"] == "recorte"]
+        recortes[0]["poses"] = {"parada": "parado", "acao": "em ação", "reage": "surpreso"}
+        recortes[1]["poses"] = {"parada": "parado", "acao": "em ação"}
+        assert len(roteiro["assets"]) == 14
+    else:
+        modelo = roteiro["assets"][-1]
+        roteiro["assets"].extend({**modelo, "id": f"extra_{i}"} for i in range(3))
     roteiro_path = tmp_path / "roteiro_17.json"
     roteiro_path.write_text(json.dumps(roteiro), encoding="utf-8")
     saida = tmp_path / "saida"
 
-    with pytest.raises(ValueError, match="teto"):
+    with pytest.raises(ValueError, match="pede 17 imagens.*teto"):
         piloto.executar(roteiro_path, saida, dry_run=True, so_props=True)
     assert not saida.exists()
+
+
+def test_teto_do_roteiro_minimo_conta_as_poses(tmp_path):
+    roteiro = json.loads(MINIMO_TETO.read_text(encoding="utf-8"))
+    cachorro = next(a for a in roteiro["assets"] if a["id"] == "cachorro")
+    cachorro["poses"]["reage"] = "cowering"
+    roteiro["template"] = str((MINIMO_TETO.parent / roteiro["template"]).resolve())
+    roteiro_path = tmp_path / "minimo_17.json"
+    roteiro_path.write_text(json.dumps(roteiro), encoding="utf-8")
+    saida = tmp_path / "saida"
+    with pytest.raises(ValueError, match="pede 17 imagens.*teto"):
+        piloto.executar(roteiro_path, saida, dry_run=True, so_props=True)
+    assert not saida.exists()
+
+
+def test_template_com_modelo_gemini_e_recusado():
+    with pytest.raises(ValueError, match="GEMINI_TTS_MODELO"):
+        piloto.aplicar_template({"voz": {"provedor": "gemini",
+                                         "gemini": {"modelo": "outro"}}})
+
+
+@pytest.mark.parametrize(("conteudo", "erro"), [
+    (None, "template ausente"),
+    ("{", "template inválido"),
+    ("[]", "template precisa ser um objeto"),
+    ('{"voz": {"ritmo": 1e999}}', r"template.voz.ritmo.*finito"),
+])
+def test_template_explicito_invalido_falha_antes_de_gerar(tmp_path, conteudo, erro):
+    roteiro = piloto.carregar_roteiro(ROTEIRO)
+    roteiro["template"] = "template.json"
+    caminho = tmp_path / "roteiro.json"
+    caminho.write_text(json.dumps(roteiro), encoding="utf-8")
+    if conteudo is not None:
+        (tmp_path / "template.json").write_text(conteudo, encoding="utf-8")
+    saida = tmp_path / "saida"
+    with pytest.raises(ValueError, match=erro):
+        piloto.executar(caminho, saida, dry_run=True, so_props=True)
+    assert not saida.exists()
+
+
+@pytest.mark.parametrize("valor", [float("nan"), float("inf"), float("-inf")])
+def test_numeros_nao_finitos_no_roteiro_e_na_config(valor):
+    roteiro = piloto.carregar_roteiro(ROTEIRO)
+    roteiro["cenas"][0]["brilho"]["x"] = valor
+    with pytest.raises(ValueError, match=r"roteiro.cenas\[0\].brilho.x.*finito"):
+        piloto.validar_roteiro(roteiro)
+    with pytest.raises(ValueError, match=r"template.ritmo.valores\[0\].*finito"):
+        piloto.aplicar_template({"ritmo": {"valores": [valor]}})
 
 
 # --------------------------------------------------------------------------
@@ -286,9 +340,9 @@ def test_planos_automaticos_nao_passam_de_45_e_respeitam_pontuacao():
     }
     palavras = []
     t = 0.0
-    for i, palavra in enumerate(("Um, dois, três. Quatro, cinco, seis. "
+    for palavra in ("Um, dois, três. Quatro, cinco, seis. "
                                  "Sete, oito, nove. Dez, onze, doze. "
-                                 "Treze, catorze, quinze. Dezesseis, dezassete.").split()):
+                                 "Treze, catorze, quinze. Dezesseis, dezassete.").split():
         palavras.append({"t": palavra, "ini": round(t, 3), "fim": round(t + 0.4, 3)})
         t = round(t + 0.9, 3)
 
@@ -304,7 +358,7 @@ def test_planos_automaticos_nao_passam_de_45_e_respeitam_pontuacao():
         palavras[i]["ini"] for i in range(1, len(palavras))
         if piloto._termina_pontuacao(palavras[i - 1]["t"])
     }
-    for anterior, seguinte in zip(planos, planos[1:]):
+    for anterior, seguinte in pairwise(planos):
         # todo corte cai no início de uma palavra...
         assert seguinte["ini"] in inicios
         # ...e, havendo palavra após pontuação na janela, o corte é uma delas
@@ -517,10 +571,39 @@ def test_nenhum_plano_acima_de_45(fixture, request):
             assert plano["fim"] - plano["ini"] <= piloto.DURACAO_PLANO_MAX_S + 1e-3
 
 
-def test_silbon_rico_continua_igual_ao_snapshot(dry):
-    _, props, _ = dry
+def _narracao_fixa(roteiro):
+    caminho = RAIZ / "tests" / "fixtures" / "tempos_silbon_v4.json"
+    dados = json.loads(caminho.read_text(encoding="utf-8"))
+    cenas = []
+    for cena in roteiro["cenas"]:
+        ini, fim, marcas = dados[cena["id"]]
+        palavras = [
+            {"t": token, "ini": a / 1000, "fim": b / 1000}
+            for token, (a, b) in zip(cena["fala"].split(), marcas, strict=True)
+        ]
+        cenas.append({"id": cena["id"], "ini": ini, "fim": fim, "palavras": palavras})
+    return {"cenas": cenas, "palavras": [p for c in cenas for p in c["palavras"]],
+            "duracao_s": cenas[-1]["fim"]}
+
+
+def test_silbon_rico_continua_igual_ao_snapshot(tmp_path):
+    roteiro = piloto.carregar_roteiro(ROTEIRO)
+    narracao = _narracao_fixa(roteiro)
+    piloto.preparar_imagens(roteiro, tmp_path, dry_run=True)
+    mascotes = piloto.preparar_mascotes(tmp_path, None, dry_run=True)
+    aspectos = piloto._aspectos_assets(roteiro, tmp_path)
+    props = piloto.montar_props(roteiro, narracao, "recortes", aspectos, mascotes)
     esperado = json.loads(SNAPSHOT_V4.read_text(encoding="utf-8"))
     assert piloto.resumo_para_snapshot(props) == esperado
+
+
+def test_tempos_do_silbon_no_ffmpeg(dry):
+    _, props, _ = dry
+    narracao = _narracao_fixa(piloto.carregar_roteiro(ROTEIRO))
+    assert props["duracao_s"] == pytest.approx(narracao["duracao_s"], abs=0.2)
+    for real, esperada in zip(props["cenas"], narracao["cenas"], strict=True):
+        assert real["ini"] == pytest.approx(esperada["ini"], abs=0.2)
+        assert real["fim"] == pytest.approx(esperada["fim"], abs=0.2)
 
 
 def test_lechuza_minimo_gera_props_validas(dry_lechuza):
@@ -617,10 +700,7 @@ def test_qa_s04_e_s11_nunca_mostram_borda_preta(dry):
     for cid in ("s04", "s11"):
         cena = _cena(props, cid)
         for plano in cena["planos"]:
-            for t in qa.INSTANTES:
-                zoom, fx, fy = qa.enq.camera_no_instante(plano, t)
-                assert qa.enq.dentro_do_fundo(qa.enq.janela(zoom, fx, fy)), (
-                    cid, plano["ini"], t)
+            assert qa._erro_geometria(cena, plano) is None, (cid, plano["ini"])
 
 
 def test_qa_s12_nao_estoura_o_branco(dry):
@@ -729,6 +809,71 @@ def test_gemini_erro_400_sobe_na_hora(monkeypatch, tmp_path, sem_calibrar):
         piloto._sintetizar_cena("one two", tmp_path / "fala-01.wav", "", TEMPLATE_GEMINI)
     assert len(tentativas) == 1
     assert esperas == []
+
+
+def test_gemini_env_define_o_modelo_da_requisicao_e_do_cache(monkeypatch, tmp_path):
+    from dramamuse import tts_gemini
+
+    modelos = []
+
+    def capturar_http(*args, **kwargs):
+        modelos.append(kwargs["json"]["model"])
+        raise _erro_http(400)
+
+    monkeypatch.setattr(tts_gemini, "chave", lambda: "fixture-offline")
+    monkeypatch.setattr(tts_gemini, "executar_http", capturar_http)
+    assinaturas = []
+    for modelo in ("modelo-a", "modelo-b"):
+        monkeypatch.setenv("GEMINI_TTS_MODELO", modelo)
+        assinaturas.append(piloto._assinatura_da_fala("one two", TEMPLATE_GEMINI))
+        with pytest.raises(requests.HTTPError):
+            piloto._sintetizar_gemini("one two", tmp_path / "fala.wav", None, None)
+    assert modelos == ["modelo-a", "modelo-b"]
+    assert len(set(assinaturas)) == 2
+
+
+def test_dry_run_na_mesma_saida_nao_contamina_a_rodada_real(monkeypatch, tmp_path):
+    from PIL import Image
+
+    chamadas_audio, chamadas_img = [], []
+
+    def sintetizar_falso(fala, destino, voz, template):
+        chamadas_audio.append(fala)
+        piloto._silencio_mp3(destino, 2.0)
+        return piloto.distribuir_palavras(fala, 2.0), 2.0, 1.0
+
+    def gerar_falso(asset, destino, raws, pose):
+        chamadas_img.append((asset["id"], pose))
+        Image.new("RGB", (90, 160), "red").save(destino)
+
+    roteiro = {"assets": [{"id": "fundo", "tipo": "fundo", "sujeito": "rua"}],
+               "cenas": [{"id": "s01", "fala": "one two three", "fundo": "fundo",
+                          "particulas": "nenhuma", "camera": {"mov": "parada", "intensidade": 0}}]}
+    caminho = tmp_path / "roteiro.json"
+    caminho.write_text(json.dumps(roteiro), encoding="utf-8")
+    saida = tmp_path / "saida"
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar_falso)
+    monkeypatch.setattr(piloto, "_gerar_imagem_real", gerar_falso)
+    monkeypatch.setattr(piloto, "_carregar_ambiente", lambda: None)
+    monkeypatch.setattr(piloto, "preparar_mix",
+                        lambda roteiro, narracao, saida, **kwargs: {"audio": narracao["audio"]})
+
+    def rodar(dry_run):
+        return piloto.executar(caminho, saida, dry_run=dry_run,
+                               so_props=True, estilos=("recortes",))
+
+    simulacao = rodar(True)
+    assert chamadas_audio == chamadas_img == []
+    real = rodar(False)
+    assert chamadas_audio == ["one two three"]
+    assert chamadas_img == [("fundo", None)]
+    assert real["narracao"]["duracao_s"] > simulacao["narracao"]["duracao_s"] + 0.5
+    with Image.open(saida / "img" / "fundo.png") as imagem:
+        assert imagem.getpixel((0, 0)) == (255, 0, 0)
+    rodar(True)
+    assert rodar(False)["imagens"]["reusadas"] == 1
+    assert chamadas_audio == ["one two three"]
+    assert chamadas_img == [("fundo", None)]
 
 
 def test_cache_por_fala_reaproveita_a_mesma_voz_e_invalida_na_troca(monkeypatch, tmp_path):
@@ -929,8 +1074,8 @@ def test_rosto_nunca_entre_15_e_85_visivel(dry_minimo):
         for plano in cena["planos"]:
             if plano["enquadramento"] not in ("close", "detalhe"):
                 continue
-            for t in qa.INSTANTES:
-                zoom, fx, fy = qa.enq.camera_no_instante(plano, t)
+            for t in qa.enq.tempos_do_plano(cena, plano):
+                zoom, fx, fy = qa.enq.camera_no_instante(cena, plano, t)
                 assert qa.enq.rostos_na_banda(cena, zoom, fx, fy) == [], (
                     cena["id"], plano["ini"], t)
 
@@ -1087,6 +1232,33 @@ def _cena_v7(props, cid):
     return cena
 
 
+def test_diretor_corrige_o_rosto_quando_o_punch_corta_a_abuela():
+    cena = _cena_v7(_props_v7(), "s13b")
+    alvo = next(c for c in cena["camadas"] if c["id"] == "abuela")
+    cena.update({"camadas": [alvo], "mascote": None, "efeitos": []})
+    fx, fy = qa.enq.foco_do_alvo(cena, "abuela", "close")
+    x0, _, x1, _ = qa.enq.caixa_no_quadro(alvo)
+    zoom = 1 / (0.844 * (x1 - x0) * 1.04)
+    plano = {"ini": cena["ini"], "fim": cena["ini"] + 2, "mov": "parada",
+             "enquadramento": "close", "alvo": "abuela",
+             "zoom_ini": zoom, "zoom_fim": zoom,
+             "foco_x_ini": fx, "foco_x_fim": fx, "foco_y_ini": fy, "foco_y_fim": fy}
+    for frame in range(4):
+        t = cena["ini"] + frame / 30
+        esperado = zoom * (1 + 0.04 * max(0.0, 1 - frame / 3))
+        assert qa.enq.camera_no_instante(cena, plano, t) == pytest.approx((esperado, fx, fy))
+    assert qa.enq.cobertura_zona(cena, alvo, plano, cena["ini"]) == pytest.approx(0.844)
+    assert "84.4%" in qa._erro_alvo(cena, plano)
+    ajustado, = piloto._ajustar_planos_para_rostos(cena, [plano])
+    assert ajustado["alvo"] == "abuela"
+    assert qa._erro_alvo(cena, ajustado) is None
+
+    cena["gancho"] = {"escuro_s": 0, "zoom_ini": 1.35, "zoom_fim": 1, "frames": 12}
+    assert qa.enq.camera_no_instante(cena, plano, cena["ini"])[0] == pytest.approx(
+        zoom * 1.04 * 1.35)
+    assert qa.enq.camera_no_instante(cena, plano, cena["ini"] + 12 / 30)[0] == pytest.approx(zoom)
+
+
 def test_caixa_no_quadro_usa_a_formula_do_kit():
     cena = _cena_v7(_props_v7(), "s12")
     abuela = next(c for c in cena["camadas"] if c["id"] == "abuela")
@@ -1205,5 +1377,5 @@ def test_caixa_no_quadro_bate_com_o_still_real(tmp_path):
     x0, y0, x1, y1 = piloto._enq.caixa_no_quadro(cena["camadas"][0])
     esperado = (x0 * 1080, y0 * 1920, x1 * 1080, y1 * 1920)
     tolerancia = 0.02 * 1920
-    for medido, calc in zip(caixa_medida, esperado):
+    for medido, calc in zip(caixa_medida, esperado, strict=True):
         assert abs(medido - calc) <= tolerancia, (caixa_medida, esperado)

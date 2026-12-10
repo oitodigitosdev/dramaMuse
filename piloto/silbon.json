@@ -51,12 +51,7 @@
     {
       "id": "cachorro",
       "tipo": "recorte",
-      "sujeito": "a small scruffy brown mutt dog on all four legs, realistic dog anatomy, side view, animal only, no clothes",
-      "poses": {
-        "parada": "standing alert",
-        "acao": "barking aggressively",
-        "reage": "cowering with tail between legs"
-      },
+      "sujeito": "a small scruffy brown mutt dog on all four legs, realistic dog anatomy, side view, animal only, no clothes, standing alert",
       "acoes": [
         "bark",
         "barks",
@@ -67,12 +62,7 @@
     {
       "id": "abuela",
       "tipo": "recorte",
-      "sujeito": "elderly Venezuelan grandmother, white hair in a bun, stern face, brown shawl and long grey dress, full body standing, front view",
-      "poses": {
-        "parada": "standing, holding a long leather whip that hangs loosely down to the ground from her right hand, not coiled",
-        "acao": "cracking the long leather whip, right arm raised high, the whip lashing through the air in a wide arc, dynamic action pose",
-        "reage": "looking to the side into the darkness with narrowed worried eyes, whip hanging down"
-      },
+      "sujeito": "elderly Venezuelan grandmother, white hair in a bun, stern face, brown shawl and long grey dress, full body standing, front view, standing, holding a long leather whip that hangs loosely down to the ground from her right hand, not coiled",
       "acoes": [
         "whip",
         "cracked",

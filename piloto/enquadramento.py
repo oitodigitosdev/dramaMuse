@@ -9,6 +9,7 @@ borda.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 
 LARGURA = 1080
 ALTURA = 1920
@@ -209,13 +210,7 @@ def faces_da_cena(cena_props: dict) -> list[tuple[str, dict]]:
 
 def visibilidade_rosto(item: dict, zoom: float, fx: float, fy: float) -> float:
     """Fração da zona de rosto que a janela do plano mostra."""
-    zona = zona_rosto(item)
-    area = max(1.0, (zona[2] - zona[0]) * (zona[3] - zona[1]))
-    jan = janela(zoom, fx, fy)
-    jan_px = (jan[0] * LARGURA, jan[1] * ALTURA, jan[2] * LARGURA, jan[3] * ALTURA)
-    inter = (max(0.0, min(zona[2], jan_px[2]) - max(zona[0], jan_px[0]))
-             * max(0.0, min(zona[3], jan_px[3]) - max(zona[1], jan_px[1])))
-    return inter / area
+    return _cobertura_caixa(zona_rosto(item), zoom, fx, fy)
 
 
 def visibilidade_maxima(item: dict, zoom: float) -> float:
@@ -274,6 +269,16 @@ def ajustar_foco_banda(cena_props: dict, zoom: float, fx: float, fy: float,
     return melhor[1], melhor[2]
 
 
+def _pontos(cena: dict, mov: str, alvo: str | None, estrito: bool,
+            fx: float, fy: float, z0: float, z1: float) -> tuple[float, ...]:
+    desvio = {"pan_esq": 0.025, "pan_dir": -0.025}.get(mov, 0.0)
+    p0 = limitar_foco(fx + desvio, fy, z0)
+    p1 = limitar_foco(fx - desvio, fy, z1)
+    p0 = ajustar_foco_banda(cena, z0, *p0, alvo, estrito)
+    p1 = ajustar_foco_banda(cena, z1, *p1, alvo, estrito)
+    return (*p0, *p1)
+
+
 def resolver_planos(cena_props: dict, planos: list[dict], intensidade: float,
                     fps: int = FPS) -> list[dict]:
     """Calcula zoom/foco prontos para o kit, ajustando o alvo que ainda não entrou."""
@@ -318,20 +323,7 @@ def resolver_planos(cena_props: dict, planos: list[dict], intensidade: float,
             fx = min(1.0, max(0.0, float(dica.get("x", fx))))
             fy = min(1.0, max(0.0, float(dica.get("y", fy))))
 
-        def _pontos(z_a: float, z_b: float) -> tuple[float, float, float, float]:
-            if mov in ("pan_esq", "pan_dir"):
-                desvio = 0.025 if mov == "pan_esq" else -0.025
-                a, b = fx + desvio, fx - desvio
-            else:
-                a = b = fx
-            p0 = limitar_foco(a, fy, z_a)
-            p1 = limitar_foco(b, fy, z_b)
-            # Rosto nunca entre 15% e 85% visível: o foco cede até cumprir.
-            p0 = ajustar_foco_banda(cena_props, z_a, p0[0], p0[1], alvo, estrito)
-            p1 = ajustar_foco_banda(cena_props, z_b, p1[0], p1[1], alvo, estrito)
-            return p0[0], p0[1], p1[0], p1[1]
-
-        fx0, fy0, fx1, fy1 = _pontos(z0, z1)
+        fx0, fy0, fx1, fy1 = _pontos(cena_props, mov, alvo, estrito, fx, fy, z0, z1)
         # Close/detalhe que ainda corta um rosto vizinho abre o quadro até
         # nenhum rosto ficar entre 15% e 85% (ou até o limite do quadro).
         if enq in ENQUADRAMENTOS_COM_ROSTO and item is not None and not deitado:
@@ -341,13 +333,12 @@ def resolver_planos(cena_props: dict, planos: list[dict], intensidade: float,
                 if not ruins or max(z0, z1) <= 1.001:
                     break
                 z0, z1 = max(1.0, z0 * 0.86), max(1.0, z1 * 0.86)
-                fx0, fy0, fx1, fy1 = _pontos(z0, z1)
+                fx0, fy0, fx1, fy1 = _pontos(cena_props, mov, alvo, estrito, fx, fy, z0, z1)
         if (estrito and enq in ENQUADRAMENTOS_COM_ROSTO
                 and max(z0, z1) <= 1.02):
             # O close/detalhe só cabia cortando um rosto vizinho: abre de vez e
             # assume o `geral` (o plano deixa de prometer um rosto grande).
             enq, alvo = "geral", None
-        z_min = min(z0, z1)
         base = ZOOM_ENQUADRAMENTO.get(enq, 1.0)
         resolvidos.append({
             "ini": round(float(plano["ini"]), 3),
@@ -371,13 +362,63 @@ def resolver_planos(cena_props: dict, planos: list[dict], intensidade: float,
     return resolvidos
 
 
-def camera_no_instante(plano: dict, t: float) -> tuple[float, float, float]:
-    """Zoom e foco interpolados como o kit (mesma curva)."""
-    e = ease(t)
-    z = float(plano["zoom_ini"]) + (float(plano["zoom_fim"]) - float(plano["zoom_ini"])) * e
-    fx = float(plano["foco_x_ini"]) + (float(plano["foco_x_fim"]) - float(plano["foco_x_ini"])) * e
-    fy = float(plano["foco_y_ini"]) + (float(plano["foco_y_fim"]) - float(plano["foco_y_ini"])) * e
-    return z, fx, fy
+def _arredondar_frame(valor: float) -> int:
+    """Equivalente a Math.round no kit, inclusive nas meias unidades."""
+    return math.floor(valor + 0.5)
+
+
+def tempos_do_plano(cena: dict, plano: dict, fps: int = FPS) -> Iterator[float]:
+    """Instantes de quadros ativos do plano, descontado o escuro do gancho."""
+    inicio_cena = float(cena["ini"])
+    ini = math.ceil((plano["ini"] - inicio_cena - 1e-6) * fps)
+    fim = math.ceil((plano["fim"] - inicio_cena - 1e-6) * fps)
+    frames_cena = max(1, _arredondar_frame((cena["fim"] - inicio_cena) * fps))
+    gancho = cena.get("gancho") or {}
+    escuro = _arredondar_frame(float(gancho.get("escuro_s", 0)) * fps)
+    for frame in range(max(0, ini, escuro), min(fim, frames_cena)):
+        yield inicio_cena + frame / fps
+
+
+def camera_no_instante(cena: dict, plano: dict, t: float,
+                      fps: int = FPS) -> tuple[float, float, float]:
+    """Zoom e foco efetivos no quadro de Cena.tsx e Camera.tsx."""
+    frame = max(0, _arredondar_frame((t - cena["ini"]) * fps))
+    tempo = cena["ini"] + frame / fps
+    frames = max(1, _arredondar_frame((plano["fim"] - plano["ini"]) * fps))
+    local = max(0, min(frames - 1, _arredondar_frame((tempo - plano["ini"]) * fps)))
+    e = ease(local / max(1, frames - 1))
+    z = plano["zoom_ini"] + (plano["zoom_fim"] - plano["zoom_ini"]) * e
+    fx = plano["foco_x_ini"] + (plano["foco_x_fim"] - plano["foco_x_ini"]) * e
+    fy = plano["foco_y_ini"] + (plano["foco_y_fim"] - plano["foco_y_ini"]) * e
+    if local < 3:
+        z *= 1 + 0.04 * (1 - local / 3)
+
+    shake = max((10 * (1 - (tempo - efeito["t"]) / 0.35)
+                 for efeito in cena.get("efeitos") or []
+                 if efeito["tipo"] == "tremor" and 0 <= tempo - efeito["t"] <= 0.35),
+                default=0)
+    gancho = cena.get("gancho")
+    if gancho:
+        k = frame - max(0, _arredondar_frame(gancho["escuro_s"] * fps))
+        dur = max(1, gancho["frames"])
+        if 0 <= k < dur:
+            z *= gancho["zoom_ini"] + (gancho["zoom_fim"] - gancho["zoom_ini"]) * k / dur
+            if gancho.get("tremor"):
+                shake = max(shake, 9 * (1 - k / dur))
+    if (cena.get("mascote") or {}).get("pose") == "correndo":
+        shake = max(shake, 2)
+
+    dx = math.sin(local * 3.7) * shake
+    dy = math.cos(local * 4.9) * shake
+    camera = cena.get("camera") or {}
+    if plano.get("mov", camera.get("mov")) == "tremor":
+        forca = camera.get("intensidade", 0.5)
+        if plano.get("enquadramento") in ENQUADRAMENTOS_COM_ROSTO:
+            forca *= 0.4
+        amplitude = (3 + forca * 8) * 0.5
+        dx += (math.sin(local * 2.7) + math.sin(local * 7.3) * 0.45) * amplitude
+        dy += (math.cos(local * 3.1) + math.sin(local * 5.7) * 0.4) * amplitude
+    return z, fx - dx / (LARGURA * z), fy - dy / (ALTURA * z)
 
 
 def janela(zoom: float, foco_x: float, foco_y: float) -> tuple[float, float, float, float]:
@@ -387,34 +428,32 @@ def janela(zoom: float, foco_x: float, foco_y: float) -> tuple[float, float, flo
             foco_x + meia, foco_y + (1 - ANCORA_Y) / zoom)
 
 
-def cobertura_item(item: dict, plano: dict, t: float) -> float:
+def cobertura_item(cena: dict, item: dict, plano: dict, t: float) -> float:
     """Fração da caixa do item que a janela do plano mostra no instante t (s)."""
-    return _cobertura_caixa(_caixa(item), plano, t)
+    return _cobertura_caixa(_caixa(item), *camera_no_instante(cena, plano, t))
 
 
-def cobertura_zona(item: dict, plano: dict, t: float) -> float:
-    """Fração da ZONA DE ROSTO (30% de cima) que a janela mostra em t.
-
-    É a medida da ação em quadro para pessoa/animal: no close no mascote a avó
-    pode ter 63% do corpo em quadro e o rosto cortado na borda — o rosto é o
-    que identifica quem age.
-    """
-    zona = zona_rosto(item)
-    return _cobertura_caixa(zona, plano, t)
+def cobertura_zona(cena: dict, item: dict, plano: dict, t: float) -> float:
+    """Fração da zona de rosto que a janela do plano mostra no instante t (s)."""
+    return visibilidade_rosto(item, *camera_no_instante(cena, plano, t))
 
 
-def _cobertura_caixa(caixa: tuple[float, float, float, float], plano: dict,
-                     t: float) -> float:
+def _cobertura_caixa(caixa: tuple[float, float, float, float],
+                     zoom: float, fx: float, fy: float) -> float:
     x0, y0, x1, y1 = caixa
     area = max(1.0, (x1 - x0) * (y1 - y0))
-    dur = max(1e-6, float(plano["fim"]) - float(plano["ini"]))
-    frac = min(1.0, max(0.0, (t - float(plano["ini"])) / dur))
-    zoom, fx, fy = camera_no_instante(plano, frac)
     jan = janela(zoom, fx, fy)
     jan_px = (jan[0] * LARGURA, jan[1] * ALTURA, jan[2] * LARGURA, jan[3] * ALTURA)
     inter = (max(0.0, min(x1, jan_px[2]) - max(x0, jan_px[0]))
              * max(0.0, min(y1, jan_px[3]) - max(y0, jan_px[1])))
     return inter / area
+
+
+def rosto_alvo_em_quadro(item: dict, zoom: float, fx: float, fy: float) -> bool:
+    _, y0, _, y1 = zona_rosto(item)
+    centro_y = (((y0 + y1) / (2 * ALTURA)) - fy) * zoom + ANCORA_Y
+    return (0.25 <= centro_y <= 0.60
+            and visibilidade_rosto(item, zoom, fx, fy) >= BANDA_ROSTO[1] - 1e-6)
 
 
 def dentro_do_fundo(rect: tuple[float, float, float, float]) -> bool:
