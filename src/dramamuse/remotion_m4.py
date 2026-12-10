@@ -41,6 +41,17 @@ FAIXA_PALCO_TOPO = FAIXA_CABECALHO_BASE + MARGEM_SEGURA  # 424
 FAIXA_PALCO_BASE = 1570 - MARGEM_SEGURA  # 1506
 MARGEM_X_RECORTE = 24
 MAX_SOBREPOSICAO = 0.08
+# Regra 9: recorte principal entre 55% e 70% da altura do palco; na dupla o
+# segundo plano tem 62% da altura do primeiro. Regra 11: zoom 1.00 -> 1.04.
+FRACAO_HERO_MIN = 0.55
+FRACAO_HERO_MAX = 0.70
+FRACAO_HERO_PADRAO = 0.68
+FRACAO_APOIO = 0.58
+FRACAO_SEGUNDO_PLANO = 0.62
+CAMERA_ZOOM_MAX = 1.04
+PARALAXE_FUNDO = 1.02
+# Regra 15: escorridos finos da metade de baixo (largura <= 6 px).
+ABERTURA_ESCORRIDO_PX = 6
 TITULO_HOLD_FRAMES = 45
 TITULO_GANCHO_HOLD_FRAMES = 75
 FLASH_MAX_OPACIDADE = 0.6
@@ -486,16 +497,120 @@ def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
     return claros >= borda_total * limiar
 
 
+def _abertura_metade_inferior(
+    mascara: Image.Image, largura_px: int = ABERTURA_ESCORRIDO_PX,
+) -> Image.Image:
+    """Regra 15: corta escorridos finos (largura <= 6 px, altura >= 15 px).
+
+    Aplica uma abertura morfologica na direcao horizontal (erosao seguida de
+    dilatacao com kernel do tamanho do escorrido) somente na metade de baixo da
+    mascara. Estruturas verticais estreitas — os pingos que escorrem da barra
+    do recorte — somem; o corpo do sujeito, mais largo que o kernel, volta
+    intacto. As linhas de cima ficam como estavam.
+    """
+    largura, altura = mascara.size
+    if largura <= 1 or altura <= 2:
+        return mascara
+    raio = max(1, largura_px // 2)
+    dados = mascara.tobytes()
+    inicio = altura // 2
+    erodida = bytearray(dados)
+
+    def _passar(
+        origem: bytes | bytearray,
+        destino: bytearray,
+        manter_se_todos: bool,
+    ) -> None:
+        for y in range(inicio, altura):
+            base = y * largura
+            prefixo = [0] * (largura + 1)
+            for x in range(largura):
+                prefixo[x + 1] = prefixo[x] + (1 if origem[base + x] >= 128 else 0)
+            for x in range(largura):
+                lo = max(0, x - raio)
+                hi = min(largura, x + raio + 1)
+                total = prefixo[hi] - prefixo[lo]
+                vidros = hi - lo
+                cheio = total == vidros
+                algum = total > 0
+                if manter_se_todos:
+                    destino[base + x] = 255 if cheio else 0
+                else:
+                    destino[base + x] = 255 if algum else 0
+
+    _passar(dados, erodida, manter_se_todos=True)
+    aberta = bytearray(dados)
+    _passar(erodida, aberta, manter_se_todos=False)
+    return Image.frombytes("L", (largura, altura), bytes(aberta))
+
+
+def _remover_ilhas_alfa(
+    mascara: Image.Image, fracao: float = 0.005, minimo: int = 200,
+) -> Image.Image:
+    """Regra 3: remove ilhas soltas de alfa (pingos/poeira) da mascara.
+
+    A abertura da regra 15 pode desconectar fragmentos que estavam ligados por
+    fios finos; sem esta passada eles virariam contornos flutuantes na borda de
+    baixo. O componente principal e qualquer parte com pelo menos 0,5% da area
+    dele ficam; o resto some.
+    """
+    largura, altura = mascara.size
+    dados = bytearray(mascara.tobytes())
+    visitado = bytearray(largura * altura)
+    componentes: list[list[int]] = []
+    for inicio in range(largura * altura):
+        if dados[inicio] < 128 or visitado[inicio]:
+            continue
+        fila: collections.deque[int] = collections.deque([inicio])
+        visitado[inicio] = 1
+        comp: list[int] = []
+        while fila:
+            atual = fila.popleft()
+            comp.append(atual)
+            cx, cy = atual % largura, atual // largura
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                if 0 <= nx < largura and 0 <= ny < altura:
+                    vizinho = ny * largura + nx
+                    if dados[vizinho] >= 128 and not visitado[vizinho]:
+                        visitado[vizinho] = 1
+                        fila.append(vizinho)
+        componentes.append(comp)
+    if len(componentes) <= 1:
+        return mascara
+    maior = max(len(c) for c in componentes)
+    limiar = max(minimo, int(maior * fracao))
+    for comp in componentes:
+        if len(comp) < limiar:
+            for indice in comp:
+                dados[indice] = 0
+    return Image.frombytes("L", (largura, altura), bytes(dados))
+
+
 def _limpar_mascara_alfa(mascara: Image.Image) -> Image.Image:
     """Tratamento de alfa da regra 3: fecha furos, erode 1 px e suaviza a borda.
 
     O flood-fill so marca como fundo o branco alcancavel pela borda, entao
     brancos internos do sujeito ja ficam opacos (furos fechados). A erosao de
-    1 px tira o halo claro que sobra da imagem gerada e o blur de 1,2 px
-    suaviza o serrilhado antes do contorno.
+    1 px tira o halo claro que sobra da imagem gerada, a abertura da metade de
+    baixo (regra 15) corta os escorridos finos e o blur de 1,2 px suaviza o
+    serrilhado antes do contorno.
     """
     sem_halo = mascara.filter(ImageFilter.MinFilter(3))  # erosao 1 px
-    return sem_halo.filter(ImageFilter.GaussianBlur(radius=1.2))
+    limpa = _abertura_metade_inferior(sem_halo)
+    # Segunda abertura com kernel maior: os restos de barra do recorte que
+    # sobram acima de 6 px viram pingos de contorno na borda inferior.
+    limpa = _abertura_metade_inferior(limpa, largura_px=16)
+    # Mediana so na metade de baixo: arredonda os degraus largos da barra que
+    # a abertura horizontal nao corta, para o contorno nao virar pontilhado.
+    largura, altura = limpa.size
+    topo = limpa.crop((0, 0, largura, altura // 2))
+    baixo = limpa.crop((0, altura // 2, largura, altura))
+    baixo = baixo.filter(ImageFilter.MedianFilter(size=11))
+    limpa = Image.new("L", (largura, altura))
+    limpa.paste(topo, (0, 0))
+    limpa.paste(baixo, (0, altura // 2))
+    limpa = _remover_ilhas_alfa(limpa)
+    return limpa.filter(ImageFilter.GaussianBlur(radius=1.2))
 
 
 def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6) -> tuple[int, int]:
@@ -2550,7 +2665,9 @@ def _finalizar_layout(
 ) -> list[dict[str, Any]]:
     """Aplica altura real e as zonas a cada sticker, depois resolve colisoes."""
     for sticker in stickers:
-        sticker["height"] = int(round(_altura_do_sticker(sticker, dimensoes)))
+        if not sticker.get("height"):
+            sticker["height"] = int(round(_altura_do_sticker(sticker, dimensoes)))
+        sticker["height"] = int(round(sticker["height"]))
         sticker["x"] = _encaixar_x(sticker["x"], sticker["width"])
         sticker["y"] = _encaixar_y(sticker["y"], sticker["height"])
     _resolver_colisoes(stickers)
@@ -2564,6 +2681,41 @@ def _x_oposto(x_recorte: float, largura: float) -> float:
     return _encaixar_x(MARGEM_SEGURA + largura / 2, largura)
 
 
+def _aspecto_recorte(
+    rid: str, dimensoes: dict[str, tuple[int, int]] | None,
+) -> float:
+    """Proporcao largura/altura do recorte; 0,8 quando o asset e desconhecido."""
+    info = (dimensoes or {}).get(rid)
+    if info and info[0] > 0 and info[1] > 0:
+        return info[0] / info[1]
+    return 0.8
+
+
+def _caixa_por_fracao(
+    rid: str,
+    fracao: float,
+    dimensoes: dict[str, tuple[int, int]] | None,
+) -> tuple[float, float]:
+    """Largura x altura para o recorte ocupar `fracao` da altura do palco."""
+    faixa = FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO
+    altura = fracao * faixa
+    aspecto = _aspecto_recorte(rid, dimensoes)
+    largura = altura * aspecto
+    largura_maxima = WIDTH - 2 * MARGEM_X_RECORTE
+    if largura > largura_maxima:
+        largura = largura_maxima
+        altura = largura / aspecto
+    if altura > faixa:
+        altura = faixa
+        largura = altura * aspecto
+    return round(largura), round(altura)
+
+
+def _centro_na_base(altura: float, folga: float = 10.0) -> float:
+    """Centro vertical do recorte apoiado no chao do palco."""
+    return FAIXA_PALCO_BASE - altura / 2 - folga
+
+
 def _layout_batida(
     batida: dict[str, Any],
     arquivos_recorte: dict[str, str],
@@ -2572,7 +2724,13 @@ def _layout_batida(
     eh_fecho: bool,
     dimensoes: dict[str, tuple[int, int]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Calcula posicao, escala e entrada deterministica dos cutouts de uma batida."""
+    """Calcula posicao, escala e entrada deterministica dos cutouts de uma batida.
+
+    Regra 9: o recorte principal ocupa 55-70% da altura do palco; na dupla o
+    segundo plano fica menor, mais alto e com profundidade (blur/escurecido).
+    Regra 12: o fecho repete a composicao do primeiro plano (loop) — o gerador
+    repassa `composicao`/`escala` da primeira batida quando `eh_fecho`.
+    """
     def _src(rid: str) -> str:
         return arquivos_recorte.get(rid, f"assets/{rid}.png")
 
@@ -2580,179 +2738,204 @@ def _layout_batida(
     apoio = [str(aid) for aid in (batida.get("apoio") or [])]
     escala = str(batida.get("escala") or "hero")
     entrada = str(batida.get("entrada") or "drift")
-    tem_carimbo = bool(batida.get("carimbo"))
-    tem_documento = bool(batida.get("documento"))
-    tem_grafico = isinstance(batida.get("grafico"), dict)
     composicao = str(
         batida.get("composicao")
         or ("trio" if len(apoio) >= 2 else "lado_a_lado" if len(apoio) == 1 else "solo_close")
     )
     from_main = _from_para_entrada(entrada, indice_global, composicao)
     rot_sinal = -1 if indice_global % 2 == 0 else 1
+    fracao = FRACAO_HERO_PADRAO if escala == "hero" else FRACAO_APOIO
+    w_main, h_main = _caixa_por_fracao(rid, fracao, dimensoes)
+    y_main = _centro_na_base(h_main)
+    main_topo = y_main - h_main / 2
 
-    if eh_fecho:
-        return _finalizar_layout([{
-            "_id": rid,
-            "src": _src(rid),
-            "x": 540,
-            "y": 910 if tem_carimbo else 860,
-            "width": 860,
-            "from": "scale",
-            "enterFrame": 0,
-            "rotateDeg": 0,
-            "floatAmp": 10,
-            "zIndex": 12,
-        }], dimensoes)
+    def _apoio_sticker(
+        aid: str,
+        x: float,
+        *,
+        fracao_h: float = FRACAO_SEGUNDO_PLANO,
+        largura_max: float | None = None,
+        enter: int = 4,
+        from_: str = "bottom",
+        rot: float = 0.0,
+        z: int = 7,
+    ) -> dict[str, Any]:
+        h = h_main * fracao_h
+        w = h * _aspecto_recorte(aid, dimensoes)
+        if largura_max is not None and w > largura_max:
+            w = largura_max
+            h = w / max(0.01, _aspecto_recorte(aid, dimensoes))
+        # Segundo plano mais alto que o primeiro: topo alinhado, centro acima.
+        y = main_topo + h / 2 - 18
+        return {
+            "_id": aid,
+            "src": _src(aid),
+            "x": x,
+            "y": y,
+            "width": w,
+            "height": h,
+            "from": from_,
+            "enterFrame": enter,
+            "rotateDeg": rot,
+            "floatAmp": 6,
+            "zIndex": z,
+            "background": True,
+            "blurPx": 2.2,
+            "darken": 0.72,
+        }
 
-    if tem_grafico:
-        x_graf = (
-            430 if (composicao == "entrada_lateral" and from_main == "left")
-            else 650 if composicao == "entrada_lateral"
-            else 540
-        )
-        return _finalizar_layout([{
-            "_id": rid,
-            "src": _src(rid),
-            "x": x_graf,
-            "y": 1010,
-            "width": 460,
-            "from": from_main,
-            "enterFrame": 4,
-            "rotateDeg": rot_sinal * 2,
-            "floatAmp": 7,
-            "zIndex": 10,
-        }], dimensoes)
+    stickers: list[dict[str, Any]] = [{
+        "_id": rid,
+        "src": _src(rid),
+        "x": 540,
+        "y": y_main,
+        "width": w_main,
+        "height": h_main,
+        "from": from_main,
+        "enterFrame": 0,
+        "rotateDeg": rot_sinal * 2 if composicao != "trio" else 0,
+        "floatAmp": 8,
+        "zIndex": 12,
+    }]
 
     if composicao == "entrada_lateral":
         lado = from_main if from_main in ("left", "right") else (
             "left" if indice_global % 2 == 0 else "right"
         )
-        return _finalizar_layout([{
-            "_id": rid,
-            "src": _src(rid),
-            "x": 360 if lado == "left" else 720,
-            "y": 940 if tem_carimbo else (800 if tem_documento else 890),
-            "width": 600 if escala == "hero" else 460,
-            "from": lado,
-            "enterFrame": 0,
-            "rotateDeg": 3 if lado == "left" else -3,
-            "floatAmp": 8,
-            "zIndex": 10,
-        }], dimensoes)
-
-    if composicao == "lado_a_lado":
+        stickers[0]["x"] = 360 if lado == "left" else 720
+        stickers[0]["from"] = lado
+        stickers[0]["rotateDeg"] = 3 if lado == "left" else -3
+    elif composicao == "lado_a_lado":
         main_esq = indice_global % 2 == 0
-        y_base = 930 if tem_carimbo else (800 if tem_documento else 870)
-        stickers = [{
-            "_id": rid,
-            "src": _src(rid),
-            "x": 300 if main_esq else 780,
-            "y": y_base,
-            "width": 500 if escala == "hero" else 420,
-            "from": "left" if main_esq else "right",
-            "enterFrame": 0,
-            "rotateDeg": -2 if main_esq else 2,
-            "floatAmp": 8,
-            "zIndex": 10,
-        }]
+        stickers[0]["x"] = 300 if main_esq else 780
+        stickers[0]["from"] = "left" if main_esq else "right"
+        stickers[0]["rotateDeg"] = -2 if main_esq else 2
         if apoio:
-            stickers.append({
-                "_id": apoio[0],
-                "src": _src(apoio[0]),
-                "x": 830 if main_esq else 250,
-                "y": min(1080, y_base + 40),
-                "width": 380,
-                "from": "right" if main_esq else "left",
-                "enterFrame": 4,
-                "rotateDeg": 3 if main_esq else -3,
-                "floatAmp": 7,
-                "zIndex": 7,
-            })
-        return _finalizar_layout(stickers, dimensoes)
-
-    if composicao == "objeto_frente":
-        y_main = 910 if tem_carimbo else (760 if tem_documento else 810)
-        stickers = [{
-            "_id": rid,
-            "src": _src(rid),
-            "x": 370,
-            "y": y_main,
-            "width": 520 if escala == "hero" else 440,
-            "from": from_main,
-            "enterFrame": 0,
-            "rotateDeg": rot_sinal * 2,
-            "floatAmp": 7,
-            "zIndex": 7,
-        }]
+            stickers.append(_apoio_sticker(
+                apoio[0], 830 if main_esq else 250,
+                from_="right" if main_esq else "left",
+                rot=3 if main_esq else -3,
+            ))
+    elif composicao == "objeto_frente":
+        stickers[0]["x"] = 370
         if apoio:
-            stickers.append({
-                "_id": apoio[0],
-                "src": _src(apoio[0]),
-                "x": 880,
-                "y": min(1080, y_main + 160),
-                "width": 330,
-                "from": "bottom",
-                "enterFrame": 4,
-                "rotateDeg": -rot_sinal * 3,
-                "floatAmp": 6,
-                "zIndex": 12,
-            })
-        return _finalizar_layout(stickers, dimensoes)
+            stickers.append(_apoio_sticker(
+                apoio[0], 860, enter=4, from_="bottom", rot=-rot_sinal * 3,
+            ))
+    elif composicao == "trio":
+        stickers[0]["x"] = 540
+        stickers[0]["zIndex"] = 12
+        # Dois apoios menores nas bordas, com folga para nao cobrir o heroi.
+        espaco_lateral = (WIDTH - 2 * MARGEM_X_RECORTE - w_main) / 2 - 12
+        largura_maxima = min(250.0, espaco_lateral)
+        if len(apoio) >= 1 and largura_maxima >= 90:
+            h = h_main * FRACAO_SEGUNDO_PLANO
+            w = min(largura_maxima, h * _aspecto_recorte(apoio[0], dimensoes))
+            stickers.append(_apoio_sticker(
+                apoio[0], MARGEM_X_RECORTE + w / 2,
+                largura_max=w, enter=4, from_="left", rot=-4,
+            ))
+        if len(apoio) >= 2 and largura_maxima >= 90:
+            h = h_main * FRACAO_SEGUNDO_PLANO
+            w = min(largura_maxima, h * _aspecto_recorte(apoio[1], dimensoes))
+            stickers.append(_apoio_sticker(
+                apoio[1], WIDTH - MARGEM_X_RECORTE - w / 2,
+                largura_max=w, enter=6, from_="right", rot=4,
+            ))
+    else:
+        stickers[0]["x"] = 540
 
-    if composicao == "trio":
-        y_main = 920 if tem_carimbo else (780 if tem_documento else 840)
-        stickers = [{
-            "_id": rid,
-            "src": _src(rid),
-            "x": 540,
-            "y": y_main,
-            "width": 460 if escala == "hero" else 400,
-            "from": from_main,
-            "enterFrame": 0,
-            "rotateDeg": 0,
-            "floatAmp": 8,
-            "zIndex": 11,
-        }]
-        if len(apoio) >= 1:
-            stickers.append({
-                "_id": apoio[0],
-                "src": _src(apoio[0]),
-                "x": 140,
-                "y": min(1080, y_main + 110),
-                "width": 280,
-                "from": "left",
-                "enterFrame": 4,
-                "rotateDeg": -4,
-                "floatAmp": 7,
-                "zIndex": 7,
-            })
-        if len(apoio) >= 2:
-            stickers.append({
-                "_id": apoio[1],
-                "src": _src(apoio[1]),
-                "x": 916,
-                "y": min(1080, y_main + 110),
-                "width": 280,
-                "from": "right",
-                "enterFrame": 6,
-                "rotateDeg": 4,
-                "floatAmp": 7,
-                "zIndex": 7,
-            })
-        return _finalizar_layout(stickers, dimensoes)
+    return _finalizar_layout(stickers, dimensoes)
 
-    return _finalizar_layout([{
-        "_id": rid,
-        "src": _src(rid),
-        "x": 540,
-        "y": 940 if tem_carimbo else (800 if tem_documento else 860),
-        "width": 700 if escala == "hero" else 500,
-        "from": from_main,
-        "enterFrame": 0,
-        "rotateDeg": rot_sinal * 2,
-        "floatAmp": 8,
-        "zIndex": 10,
-    }], dimensoes)
+
+def _ocupacao_palco(stickers: list[dict[str, Any]]) -> float:
+    """Fracao da area do palco coberta pelas caixas dos recortes (regra 9)."""
+    faixa_area = WIDTH * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
+    ocupada = 0.0
+    for sticker in stickers:
+        caixa = _caixa_elemento(
+            sticker["x"], sticker["y"], sticker["width"], sticker["height"],
+        )
+        largura = max(0.0, min(caixa[2], WIDTH) - max(caixa[0], 0.0))
+        altura = max(
+            0.0,
+            min(caixa[3], FAIXA_PALCO_BASE) - max(caixa[1], FAIXA_PALCO_TOPO),
+        )
+        ocupada += largura * altura
+    return ocupada / faixa_area if faixa_area else 0.0
+
+
+def _maior_regiao_livre(
+    stickers: list[dict[str, Any]],
+    largura: float,
+    altura: float,
+    *,
+    passo: int = 10,
+    margem: float = 16.0,
+) -> tuple[float, float] | None:
+    """Maior retangulo livre do palco (regra 12), longe das caixas dos recortes.
+
+    Devolve o centro (x, y) onde um cartao/grafico de `largura` x `altura` cabe
+    sem cobrir figura, ou None quando nao existe regiao livre suficiente — o
+    cartao entao nao entra.
+    """
+    topo, base = FAIXA_PALCO_TOPO, FAIXA_PALCO_BASE
+    colunas = int(WIDTH // passo) + 1
+    linhas = int((base - topo) // passo) + 1
+    obstaculos = []
+    for sticker in stickers:
+        caixa = _caixa_elemento(
+            sticker["x"], sticker["y"], sticker["width"], sticker["height"],
+        )
+        obstaculos.append((
+            caixa[0] - margem, caixa[1] - margem,
+            caixa[2] + margem, caixa[3] + margem,
+        ))
+
+    ocupado = [[False] * colunas for _ in range(linhas)]
+    for linha in range(linhas):
+        y = topo + linha * passo
+        for coluna in range(colunas):
+            x = coluna * passo
+            for box in obstaculos:
+                if box[0] <= x <= box[2] and box[1] <= y <= box[3]:
+                    ocupado[linha][coluna] = True
+                    break
+
+    # Maior retangulo de celulas livres (histograma + pilha).
+    alturas = [0] * colunas
+    melhor = (0, 0, 0, 0, 0)  # area, topo_linha, base_linha, col_ini, col_fim
+    for linha in range(linhas):
+        for coluna in range(colunas):
+            alturas[coluna] = 0 if ocupado[linha][coluna] else alturas[coluna] + 1
+        pilha: list[int] = []
+        for coluna in range(colunas + 1):
+            atual = alturas[coluna] if coluna < colunas else 0
+            while pilha and alturas[pilha[-1]] >= atual:
+                inicio = pilha.pop()
+                largura_cel = coluna - (pilha[-1] + 1 if pilha else 0)
+                altura_cel = alturas[inicio]
+                area = largura_cel * altura_cel
+                if area > melhor[0]:
+                    col_ini = pilha[-1] + 1 if pilha else 0
+                    melhor = (
+                        area, linha - altura_cel + 1, linha, col_ini, coluna - 1,
+                    )
+            pilha.append(coluna)
+
+    if melhor[0] <= 0:
+        return None
+    _, topo_linha, base_linha, col_ini, col_fim = melhor
+    x0 = col_ini * passo
+    x1 = min(WIDTH, (col_fim + 1) * passo)
+    y0 = topo + topo_linha * passo
+    y1 = min(base, topo + (base_linha + 1) * passo)
+    if (x1 - x0) < largura or (y1 - y0) < altura:
+        return None
+    cx = min(max((x0 + x1) / 2, MARGEM_SEGURA + largura / 2),
+             WIDTH - MARGEM_SEGURA - largura / 2)
+    cy = min(max((y0 + y1) / 2, topo + altura / 2), base - altura / 2)
+    return cx, cy
 
 
 def gerar_tsx_deterministico(
@@ -2798,6 +2981,12 @@ def gerar_tsx_deterministico(
 
     indice_global = 0
     ameaca_anterior: tuple[bool, str | None] | None = None
+    # Regra 10: layout da batida anterior por recorte, para a transicao FLIP.
+    layout_anterior: dict[str, dict[str, Any]] = {}
+    # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
+    primeira_batida_plano = (
+        (atos[0].get("batidas") or [None])[0] if atos else None
+    )
 
     for ato in atos:
         ato_inicio = int(ato["inicio_frame"])
@@ -2854,15 +3043,42 @@ def gerar_tsx_deterministico(
                         f"      </Sequence>"
                     )
 
+            batida_layout = batida
+            if eh_fecho and isinstance(primeira_batida_plano, dict):
+                # Regra 12: fecha repetindo a composicao do primeiro plano.
+                batida_layout = {
+                    **batida,
+                    "composicao": primeira_batida_plano.get("composicao") or batida.get("composicao"),
+                    "escala": primeira_batida_plano.get("escala") or "hero",
+                }
             stickers = _layout_batida(
-                batida,
+                batida_layout,
                 arquivos_recorte,
-                indice_global=indice_global,
+                # O fecho usa o mesmo enquadramento (lado da entrada) do 1o plano.
+                indice_global=0 if eh_fecho else indice_global,
                 eh_fecho=eh_fecho,
                 dimensoes=dimensoes,
             )
             camadas: list[str] = []
             for st in stickers:
+                continuacao = layout_anterior.get(str(st["_id"]))
+                props_continuacao = ""
+                if continuacao is not None:
+                    # Regra 10: FLIP a partir da caixa da batida anterior.
+                    props_continuacao = (
+                        "\n            continuous={true}"
+                        f"\n            fromX={{{continuacao['x']}}}"
+                        f"\n            fromY={{{continuacao['y']}}}"
+                        f"\n            fromWidth={{{continuacao['width']}}}"
+                        f"\n            fromHeight={{{continuacao['height']}}}"
+                    )
+                props_plano = ""
+                if st.get("background"):
+                    props_plano = (
+                        "\n            background={true}"
+                        f"\n            blurPx={{{st.get('blurPx', 2.2)}}}"
+                        f"\n            darken={{{st.get('darken', 0.72)}}}"
+                    )
                 camadas.append(
                     "          <CutoutSticker\n"
                     f"            src={{{json.dumps(st['src'], ensure_ascii=False)}}}\n"
@@ -2874,40 +3090,49 @@ def gerar_tsx_deterministico(
                     f"            enterFrame={{{st['enterFrame']}}}\n"
                     f"            rotateDeg={{{st['rotateDeg']}}}\n"
                     f"            floatAmp={{{st['floatAmp']}}}\n"
-                    f"            zIndex={{{st['zIndex']}}}\n"
+                    f"            zIndex={{{st['zIndex']}}}"
+                    f"{props_plano}{props_continuacao}\n"
+                    "            cameraFrames={__ATO_DUR__}\n"
+                    f"            cameraStart={{{b_rel}}}\n"
                     "          />"
                 )
+            layout_anterior = {str(st["_id"]): st for st in stickers}
 
             grafico = batida.get("grafico")
             tem_grafico_batida = isinstance(grafico, dict) and (
                 grafico.get("tipo") in GRAFICOS_VALIDOS
             )
             documento = batida.get("documento")
-            # Regra 5: no maximo um cartao/grafico por batida e sempre no lado
-            # oposto ao recorte, para nao cobrir o rosto.
+            # Regra 5/12: no maximo um cartao/grafico por batida, posicionado
+            # na maior regiao livre calculada a partir das caixas reais dos
+            # recortes. Sem regiao livre que caiba, o cartao nao entra.
             if (
                 isinstance(documento, str)
                 and documento.strip()
                 and not tem_grafico_batida
             ):
-                usa_doc = True
                 label, quote, sublabel = _dividir_documento(documento)
-                sub_prop = (
-                    f"\n            sublabel={{{json.dumps(sublabel, ensure_ascii=False)}}}"
-                    if sublabel else ""
-                )
-                x_card = _x_oposto(stickers[0]["x"] if stickers else 540, 620)
-                camadas.append(
-                    "          <DocumentCard\n"
-                    f"            label={{{json.dumps(label, ensure_ascii=False)}}}\n"
-                    f"            quote={{{json.dumps(quote, ensure_ascii=False)}}}"
-                    f"{sub_prop}\n"
-                    f"            x={{{x_card}}}\n"
-                    "            y={1120}\n"
-                    "            width={620}\n"
-                    "            enterFrame={4}\n"
-                    "          />"
-                )
+                linhas_card = max(1, math.ceil(len(quote) / 28))
+                altura_card = 150 + linhas_card * 50
+                regiao = _maior_regiao_livre(stickers, 620, altura_card)
+                if regiao is not None:
+                    usa_doc = True
+                    x_card, y_card = regiao
+                    sub_prop = (
+                        f"\n            sublabel={{{json.dumps(sublabel, ensure_ascii=False)}}}"
+                        if sublabel else ""
+                    )
+                    camadas.append(
+                        "          <DocumentCard\n"
+                        f"            label={{{json.dumps(label, ensure_ascii=False)}}}\n"
+                        f"            quote={{{json.dumps(quote, ensure_ascii=False)}}}"
+                        f"{sub_prop}\n"
+                        f"            x={{{int(round(x_card))}}}\n"
+                        f"            y={{{int(round(y_card))}}}\n"
+                        "            width={620}\n"
+                        "            enterFrame={4}\n"
+                        "          />"
+                    )
 
             carimbo = batida.get("carimbo")
             if isinstance(carimbo, str) and carimbo.strip():
@@ -2922,30 +3147,42 @@ def gerar_tsx_deterministico(
                 )
 
             if tem_grafico_batida:
-                usa_grafico = True
                 rotulos = [str(r) for r in (grafico.get("rotulos") or [])]
                 valor = grafico.get("valor")
-                valor_prop = (
-                    f"\n            valor={{{json.dumps(valor, ensure_ascii=False)}}}"
-                    if valor is not None else ""
-                )
-                x_graf = _x_oposto(stickers[0]["x"] if stickers else 540, 560)
-                camadas.append(
-                    "          <ExplainerGraphic\n"
-                    f'            tipo="{grafico["tipo"]}"\n'
-                    f"            rotulos={{{json.dumps(rotulos, ensure_ascii=False)}}}"
-                    f"{valor_prop}\n"
-                    f"            x={{{x_graf}}}\n"
-                    "            y={720}\n"
-                    "            width={560}\n"
-                    "            enterFrame={0}\n"
-                    f'            palette="{paleta}"\n'
-                    "          />"
-                )
+                # Regra 12: o grafico entra no maior vazio; se nem a versao
+                # compacta cabe sem cobrir figura, ele nao entra.
+                escolhido = None
+                for largura_graf in (620, 520, 420, 380, 340):
+                    regiao = _maior_regiao_livre(
+                        stickers, largura_graf, largura_graf * 0.9,
+                    )
+                    if regiao is not None:
+                        escolhido = (largura_graf, regiao)
+                        break
+                if escolhido is not None:
+                    usa_grafico = True
+                    largura_graf, (x_graf, y_graf) = escolhido
+                    valor_prop = (
+                        f"\n            valor={{{json.dumps(valor, ensure_ascii=False)}}}"
+                        if valor is not None else ""
+                    )
+                    camadas.append(
+                        "          <ExplainerGraphic\n"
+                        f'            tipo="{grafico["tipo"]}"\n'
+                        f"            rotulos={{{json.dumps(rotulos, ensure_ascii=False)}}}"
+                        f"{valor_prop}\n"
+                        f"            x={{{int(round(x_graf))}}}\n"
+                        f"            y={{{int(round(y_graf))}}}\n"
+                        f"            width={{{largura_graf}}}\n"
+                        "            enterFrame={0}\n"
+                        f'            palette="{paleta}"\n'
+                        "          />"
+                    )
 
+            corpo_batida = "\n".join(camadas).replace("__ATO_DUR__", str(ato_dur))
             batidas_jsx.append(
                 f"        <Sequence from={{{b_rel}}} durationInFrames={{{b_dur}}}>\n"
-                + "\n".join(camadas)
+                + corpo_batida
                 + "\n        </Sequence>"
             )
             indice_global += 1

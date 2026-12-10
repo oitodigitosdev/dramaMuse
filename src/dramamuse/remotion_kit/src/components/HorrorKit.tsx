@@ -41,6 +41,16 @@ export const HEADER_BAND_BOTTOM = 360;
 export const CAPTION_BAND_TOP = 1570;
 export const STAGE_TOP = HEADER_BAND_BOTTOM + SAFE_MARGIN; // 424
 export const STAGE_BOTTOM = CAPTION_BAND_TOP - SAFE_MARGIN; // 1506
+export const STAGE_HEIGHT = STAGE_BOTTOM - STAGE_TOP; // 1082
+// Regra 9: o recorte principal ocupa de 55 a 70% da altura do palco.
+export const HERO_HEIGHT_MIN = 0.55;
+export const HERO_HEIGHT_MAX = 0.7;
+// Regra 11: camera global 1.00 -> 1.04 por ato; o fundo anda menos (1.00 -> 1.02).
+export const CAMERA_ZOOM_MAX = 1.04;
+export const BG_ZOOM_MAX = 1.02;
+// Regra 13: titulo de uma linha preenche de 60 a 80% da largura util.
+export const TITLE_TARGET_WIDTH = 0.72;
+export const TITLE_MIN_FONT = 44;
 // Toda cue de legenda fica 100% opaca a partir do quadro de inicio + 3.
 export const CAPTION_FADE_FRAMES = 3;
 // Titulo/cabecalho: entra por spring, fica ~1,5 s e sai (regra 2). A saida e
@@ -165,9 +175,10 @@ export type FaixaDoTitulo = {
 };
 
 /**
- * Titulo/cabecalho sempre dentro da faixa 250..360 (regra 1): fonte reduz ate
- * caber, no maximo 2 linhas, sem vazar da tela (regra 4). A fonte encolhe
- * tambem pela altura da faixa para as duas linhas nao invadirem o palco.
+ * Titulo/cabecalho sempre dentro da faixa 250..360 (regra 1). Regra 13: uma
+ * linha sempre que couber, com a fonte ajustada para preencher ~72% da largura
+ * util (entre 60 e 80%). Duas linhas so quando a fonte de uma linha cairia
+ * abaixo do minimo. Nunca vaza da tela (regra 4).
  */
 export function faixaDoTitulo(
   title: string,
@@ -177,31 +188,43 @@ export function faixaDoTitulo(
   const largura = STAGE_WIDTH - 2 * SAFE_MARGIN; // 952
   const altura = HEADER_BAND_BOTTOM - HEADER_BAND_TOP; // 110
   const limpo = title.trim().replace(/\s+/g, " ");
-  const fator = 0.62; // Bebas Neue condensada
+  // Bebas Neue condensada + letter-spacing de 6 px (~0,07 da fonte).
+  const fator = 0.62 + 0.07;
+  const larguraAlvo = largura * TITLE_TARGET_WIDTH;
+  const fonteDaLargura = (linha: string): number =>
+    Math.floor(larguraAlvo / Math.max(1, linha.length * fator));
   const cabeNaLinha = (linha: string, fonte: number): boolean =>
     linha.length * fonte * fator <= largura;
 
+  const fonteMaxima = limitar(Math.round(size * 1.12), TITLE_MIN_FONT, 110);
+  // Uma linha: a fonte que preenche a largura util alvo, limitada ao teto.
+  const fonteUmaLinha = Math.min(fonteMaxima, fonteDaLargura(limpo));
   let lines = [limpo];
-  let fontSize = limitar(Math.round(size * 1.12), 40, 110);
-  if (limpo && !cabeNaLinha(limpo, fontSize)) {
+  let fontSize = fonteUmaLinha;
+  if (limpo && !cabeNaLinha(limpo, fonteUmaLinha)) {
+    // A palavra unica e mais larga que a faixa: reduz ate caber.
+    fontSize = Math.max(1, Math.floor(largura / (limpo.length * fator)));
+  }
+  // Duas linhas so quando a fonte de uma linha fica abaixo do minimo.
+  if (limpo && fontSize < TITLE_MIN_FONT) {
     const palavras = limpo.split(" ");
     let melhor: { lines: string[]; fontSize: number } = {
       lines: [limpo],
-      fontSize: Math.floor(largura / (limpo.length * fator)),
+      fontSize,
     };
     for (let corte = 1; corte < palavras.length; corte += 1) {
       const primeira = palavras.slice(0, corte).join(" ");
       const segunda = palavras.slice(corte).join(" ");
       const maior = Math.max(primeira.length, segunda.length);
-      const fonte = Math.floor(largura / (maior * fator));
-      if (fonte > melhor.fontSize) {
+      const fonte = Math.floor(larguraAlvo / Math.max(1, maior * fator));
+      if (fonte > melhor.fontSize && cabeNaLinha(primeira, fonte) && cabeNaLinha(segunda, fonte)) {
         melhor = { lines: [primeira, segunda], fontSize: fonte };
       }
     }
     lines = melhor.lines;
     fontSize = melhor.fontSize;
   }
-  // Duas linhas em 0,92 de line-height precisam caber nos 110 px da faixa.
+  // Uma linha em 0,92 de line-height precisa caber nos 110 px da faixa.
   const porAltura = Math.floor(altura / (0.92 * lines.length));
   fontSize = limitar(Math.min(fontSize, porAltura), 34, 110);
   const alturaTexto = fontSize * 0.92 * lines.length;
@@ -269,7 +292,7 @@ export const Stage: React.FC<{
 }> = ({
   palette = "noir",
   bgImage,
-  bgOpacity = 0.42,
+  bgOpacity = 1,
   rings = false,
   shakeAtFrames = [],
   children,
@@ -287,14 +310,17 @@ export const Stage: React.FC<{
   let shakeY = 0;
   for (const sf of shakeAtFrames) {
     const dt = frame - sf;
-    if (dt >= 0 && dt <= 8) {
-      const decay = 1 - dt / 8;
-      shakeX += Math.sin(dt * 4.7) * 14 * decay;
-      shakeY += Math.cos(dt * 5.3) * 10 * decay;
+    // Regra 11: o impacto da virada e amortecido em no maximo 6 quadros.
+    if (dt >= 0 && dt <= 6) {
+      const decay = 1 - dt / 6;
+      shakeX += Math.sin(dt * 4.7) * 12 * decay;
+      shakeY += Math.cos(dt * 5.3) * 9 * decay;
     }
   }
 
-  const bgScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [1.02, 1.12], {
+  // Regra 11: camera global lenta (1.00 -> 1.02 no fundo). Os recortes usam
+  // 1.00 -> 1.04 (CAMERA_ZOOM_MAX), entao o fundo anda menos: paralaxe leve.
+  const bgScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [1.0, BG_ZOOM_MAX], {
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.quad),
   });
@@ -334,12 +360,13 @@ export const Stage: React.FC<{
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            opacity: palette === "paper" ? Math.min(bgOpacity, 0.42) : bgOpacity,
+            opacity: palette === "paper" ? Math.min(bgOpacity, 0.8) : bgOpacity,
             transform: `scale(${bgScale})`,
+            // Regra 11: fundo desfocado 2-4 px e escurecido atras do sujeito.
             filter:
               palette === "paper"
-                ? "sepia(0.45) contrast(1.18) brightness(0.68)"
-                : "contrast(1.18) brightness(0.72)",
+                ? "blur(3px) sepia(0.45) contrast(1.18) brightness(1.0)"
+                : "blur(3px) contrast(1.18) brightness(1.35)",
           }}
         />
       )}
@@ -369,6 +396,15 @@ export const Stage: React.FC<{
         </svg>
       )}
 
+      {/* Regra 11: luz de palco suave atras do sujeito, antes das camadas. */}
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          background:
+            "radial-gradient(circle at 50% 46%, rgba(255,226,190,0.26) 0%, rgba(255,226,190,0.14) 42%, rgba(255,226,190,0.04) 62%, transparent 78%)",
+        }}
+      />
+
       {children}
 
       <AbsoluteFill
@@ -376,8 +412,8 @@ export const Stage: React.FC<{
           pointerEvents: "none",
           background:
             palette === "paper"
-              ? "radial-gradient(circle at 50% 45%, transparent 36%, rgba(12,9,6,0.68) 100%)"
-              : "radial-gradient(circle at 50% 45%, transparent 32%, rgba(0,0,0,0.78) 100%)",
+              ? "radial-gradient(circle at 50% 45%, transparent 22%, rgba(12,9,6,0.88) 70%, rgba(12,9,6,0.94) 100%)"
+              : "radial-gradient(circle at 50% 45%, transparent 22%, rgba(0,0,0,0.88) 70%, rgba(0,0,0,0.94) 100%)",
         }}
       />
     </AbsoluteFill>
@@ -395,6 +431,19 @@ export const CutoutSticker: React.FC<{
   rotateDeg?: number;
   floatAmp?: number;
   zIndex?: number;
+  /** Regra 9: segundo plano da dupla — menor, mais alto, desfocado e escuro. */
+  background?: boolean;
+  blurPx?: number;
+  darken?: number;
+  /** Regra 10: continuidade entre batidas (FLIP de posicao e escala). */
+  continuous?: boolean;
+  fromX?: number;
+  fromY?: number;
+  fromWidth?: number;
+  fromHeight?: number;
+  /** Regra 11: camera global por ato e inicio relativo da batida no ato. */
+  cameraFrames?: number;
+  cameraStart?: number;
 }> = ({
   src,
   x,
@@ -406,6 +455,16 @@ export const CutoutSticker: React.FC<{
   rotateDeg = 0,
   floatAmp = 8,
   zIndex = 5,
+  background = false,
+  blurPx = 2.2,
+  darken = 0.72,
+  continuous = false,
+  fromX,
+  fromY,
+  fromWidth,
+  fromHeight,
+  cameraFrames,
+  cameraStart = 0,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -423,17 +482,21 @@ export const CutoutSticker: React.FC<{
   let offsetY = 0;
   let scale = 1;
 
-  if (from === "bottom") offsetY = interpolate(progress, [0, 1], [240, 0]);
-  if (from === "left") offsetX = interpolate(progress, [0, 1], [-400, 0]);
-  if (from === "right") offsetX = interpolate(progress, [0, 1], [400, 0]);
-  if (from === "scale") scale = interpolate(progress, [0, 1], [0.55, 1]);
+  if (!continuous) {
+    if (from === "bottom") offsetY = interpolate(progress, [0, 1], [160, 0]);
+    if (from === "left") offsetX = interpolate(progress, [0, 1], [-240, 0]);
+    if (from === "right") offsetX = interpolate(progress, [0, 1], [240, 0]);
+    if (from === "scale") scale = interpolate(progress, [0, 1], [0.62, 1]);
+  }
 
   const floatY = Math.sin(localFrame * 0.08) * floatAmp;
   const subtleRot = rotateDeg + Math.sin(localFrame * 0.045) * 1.4;
-  const opacity = interpolate(localFrame, [0, 5], [0, 1], {
-    extrapolateRight: "clamp",
-    easing: Easing.out(Easing.cubic),
-  });
+  const opacity = continuous
+    ? 1
+    : interpolate(localFrame, [0, 5], [0, 1], {
+        extrapolateRight: "clamp",
+        easing: Easing.out(Easing.cubic),
+      });
 
   // Regra 1: a caixa inteira (largura E altura) fica na zona do palco. A
   // altura vem do manifesto quando o montador conhece o asset; sem ela o kit
@@ -442,18 +505,57 @@ export const CutoutSticker: React.FC<{
   const caixa = posicaoDoRecorte(x, width);
   const vertical = posicaoVerticalDoRecorte(y, caixa.width, height);
 
+  // Regra 10: FLIP curto — o recorte que continua comeca na caixa da batida
+  // anterior e anima posicao e escala ate a caixa nova, sem corte.
+  let left = caixa.left;
+  let top = vertical.top;
+  let larguraAtual = caixa.width;
+  if (continuous && fromX !== undefined && fromWidth !== undefined) {
+    const caixaAnterior = posicaoDoRecorte(fromX, fromWidth);
+    const verticalAnterior = posicaoVerticalDoRecorte(
+      fromY ?? y,
+      caixaAnterior.width,
+      fromHeight ?? height,
+    );
+    const flip = spring({
+      frame: localFrame,
+      fps,
+      config: { damping: 22, stiffness: 210, mass: 0.6 },
+    });
+    left = interpolate(flip, [0, 1], [caixaAnterior.left, caixa.left]);
+    top = interpolate(flip, [0, 1], [verticalAnterior.top, vertical.top]);
+    larguraAtual = interpolate(flip, [0, 1], [caixaAnterior.width, caixa.width]);
+  }
+
+  // Regra 11: aproximacao lenta por ato (1.00 -> 1.04); o fundo usa 1.02.
+  const zoom = cameraFrames && cameraFrames > 0
+    ? interpolate(cameraStart + localFrame, [0, cameraFrames], [1, CAMERA_ZOOM_MAX], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+        easing: Easing.out(Easing.quad),
+      })
+    : 1;
+
+  // Regra 11: luz de recorte vermelha sutil atras do heroi; o segundo plano
+  // fica desfocado e escurecido. Regra 3: sombra de contato suave.
+  const filtros = [
+    background
+      ? `blur(${blurPx}px) brightness(${darken})`
+      : "drop-shadow(0 0 16px rgba(201,42,42,0.34))",
+    "drop-shadow(0px 10px 18px rgba(0, 0, 0, 0.38))",
+  ];
+
   return (
     <div
       style={{
         position: "absolute",
-        left: caixa.left,
-        top: vertical.top,
-        width: caixa.width,
+        left,
+        top,
+        width: larguraAtual,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
-        transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale}) rotate(${subtleRot}deg)`,
-        // Sombra de contato suave (regra 3), nunca a sombra dura deslocada.
-        filter: "drop-shadow(0px 10px 18px rgba(0, 0, 0, 0.38))",
+        transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale * zoom}) rotate(${subtleRot}deg)`,
+        filter: filtros.join(" "),
       }}
     >
       <Img
@@ -496,9 +598,8 @@ export const KineticTitle: React.FC<{
   if (local < 0 || local > hold + TITLE_EXIT_FRAMES) return null;
 
   const p = spring({ frame: local, fps, config: { damping: 16, stiffness: 150 } });
-  const ty = interpolate(p, [0, 1], [34, 0], {
-    easing: Easing.out(Easing.cubic),
-  });
+  // Regra 13: entrada por mascara (revelacao de baixo para cima), nunca fade.
+  const alturaRevelada = (1 - p) * 100;
   const saida = interpolate(local, [hold, hold + TITLE_EXIT_FRAMES], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -526,8 +627,9 @@ export const KineticTitle: React.FC<{
         right: SAFE_MARGIN,
         textAlign: "center",
         zIndex: 12,
-        opacity: p * (1 - saida),
-        transform: `translateY(${ty}px)`,
+        opacity: 1 - saida,
+        // Revelacao de baixo para cima: a mascara abre de baixo para cima.
+        clipPath: `inset(0 0 ${Math.max(0, alturaRevelada)}% 0)`,
       }}
     >
       <div
@@ -931,7 +1033,7 @@ export const ExplainerGraphic: React.FC<{
   const local = frame - enterFrame;
   if (local < 0) return null;
 
-  const resolvedWidth = Math.max(width, 620);
+  const resolvedWidth = Math.max(width, 320);
   const ink = inkColor || (palette === "paper" ? "#E8DCC6" : "#F2EAD8");
   const progress = interpolate(local, [0, Math.max(18, fps)], [0, 1], {
     extrapolateLeft: "clamp",
@@ -1298,17 +1400,24 @@ export const SyncedCaptions: React.FC<{
   const words = active.text.split(/\s+/).filter(Boolean);
   const hlSet = new Set(highlightWords.map((w) => w.toLowerCase()));
 
-  // Garante pelo menos 1 palavra destacada em carmesim (#C92A2A) por cue para ritmo e verificador
-  const hasMatch = words.some((w) => hlSet.has(w.replace(/[^a-zA-Z0-9']/g, "").toLowerCase()));
-  let fallbackIdx = -1;
-  if (!hasMatch && words.length > 0) {
-    fallbackIdx = words.reduce(
-      (best, w, idx) => (w.length >= words[best].length ? idx : best),
-      0,
-    );
-  }
-
   const local = frame - active.startFrame;
+  // Regra 14: a palavra falada acende uma de cada vez, com o fundo vermelho
+  // deslizando para a seguinte (sem piscar o grupo inteiro). O tempo por
+  // palavra e proporcional ao espaco que ela ocupa na cue.
+  const duracaoCue = Math.max(1, active.endFrame - active.startFrame);
+  const pesos = words.map((w) => Math.max(1, w.length));
+  const pesoTotal = pesos.reduce((soma, peso) => soma + peso, 0);
+  const iniciosPalavras: number[] = [];
+  let acumulado = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    iniciosPalavras.push(acumulado);
+    acumulado += (pesos[i] / pesoTotal) * duracaoCue;
+  }
+  let indicePalavraFalada = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    if (local >= iniciosPalavras[i]) indicePalavraFalada = i;
+  }
+  const palavraAtiva = words.length > 0 ? indicePalavraFalada : -1;
   // Causa da legenda apagada: o fade de entrada de 3 quadros era aplicado a
   // TODA cue, entao cues de 1-3 quadros (o SRT dividido por tempo gera "Wings."
   // e "a tongue slides down.") nunca chegavam em 1. Cue curta nao tem fade; cue
@@ -1341,16 +1450,17 @@ export const SyncedCaptions: React.FC<{
       <div
         style={{
           display: "inline-block",
-          padding: "14px 26px",
-          borderRadius: 12,
-          backgroundColor: "rgba(8,8,12,0.84)",
-          border: "1px solid rgba(255,255,255,0.08)",
+          // Regra 14: sem pilula — so texto off-white com sombra suave e
+          // contorno fino, sem caixa preta arredondada.
+          padding: "8px 4px",
           fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
           fontSize: faixa.fontSize,
           fontWeight: 800,
           lineHeight: 1.2,
           color: "#FAF6EE",
-          boxShadow: "0 12px 30px rgba(0,0,0,0.48)",
+          textShadow: "0 2px 10px rgba(0,0,0,0.92), 0 1px 2px rgba(0,0,0,0.9)",
+          WebkitTextStroke: "1px rgba(0,0,0,0.55)",
+          paintOrder: "stroke fill",
           whiteSpace: "normal",
         }}
       >
@@ -1358,20 +1468,36 @@ export const SyncedCaptions: React.FC<{
           <div key={`linha-${indiceLinha}`}>
             {linha.split(/\s+/).filter(Boolean).map((w) => {
               const i = indicePalavra++;
-              const clean = w.replace(/[^a-zA-Z0-9']/g, "").toLowerCase();
-              const isHl = hlSet.has(clean) || i === fallbackIdx;
+              const ativa = i === palavraAtiva;
+              // O fundo vermelho desliza da esquerda para a direita ao acender.
+              const progressoPalavra = ativa
+                ? limitar((local - iniciosPalavras[i]) / 3, 0, 1)
+                : 0;
               return (
                 <span
                   key={`${w}-${i}`}
                   style={{
-                    backgroundColor: isHl ? "#C92A2A" : "transparent",
-                    color: isHl ? "#FFFFFF" : "inherit",
-                    padding: isHl ? "2px 10px" : "0 4px",
-                    borderRadius: 6,
-                    marginRight: 6,
+                    position: "relative",
                     display: "inline-block",
+                    color: ativa ? "#FFFFFF" : "inherit",
+                    padding: "2px 8px",
+                    marginRight: 4,
+                    zIndex: 0,
                   }}
                 >
+                  {ativa && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        zIndex: -1,
+                        backgroundColor: "#C92A2A",
+                        borderRadius: 4,
+                        transform: `scaleX(${progressoPalavra})`,
+                        transformOrigin: "left center",
+                      }}
+                    />
+                  )}
                   {w}
                 </span>
               );

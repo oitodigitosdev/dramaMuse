@@ -1157,7 +1157,7 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     # legenda: fade so na entrada e no maximo 3 quadros
     assert "duracao > CAPTION_FADE_FRAMES" in kit
     assert "width = 800" in kit
-    assert "Math.max(width, 620)" in kit
+    assert "Math.max(width, 320)" in kit
     assert "textoValor || rotulos[0]" in kit
     assert "zIndex: 22" in kit
 
@@ -3074,8 +3074,9 @@ def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_pat
     assert 'valor={"00:00"}' in tsx
     assert 'text={"NALE BA"}' in tsx
     assert 'quote={"the rule"}' in tsx
-    # Finale usa recorte grande (>= 820)
-    assert "width={860}" in tsx
+    # Finale repete a composicao do primeiro plano (regra 12), com escala hero.
+    assert "continuous={true}" in tsx
+    assert "cameraFrames=" in tsx
     # Carimbo e documento aparecem depois dos cutouts da batida
     assert tsx.index("assets/sujeito_1.png") < tsx.index("<ChalkStamp")
     assert tsx.index("assets/sujeito_3.png") < tsx.index("<DocumentCard")

@@ -359,3 +359,277 @@ def test_tsx_deterministico_entrega_camadas_coerentes():
     assert "<DocumentCard" not in tsx
     # regra 1: o recorte recebe height explicito para o clamp vertical
     assert "height={" in tsx
+
+
+# --- regra 9: escala de heroi e profundidade da dupla ----------------------
+
+def _plano_um_ato(batidas: list[dict]) -> dict:
+    return {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 240, "paleta": "noir",
+            "fundo_id": None, "titulo": "", "batidas": batidas,
+        }],
+    }
+
+
+def test_heroi_ocupa_de_55_a_70_por_cento_da_altura_do_palco():
+    faixa = remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    dimensoes = {"a": (512, 640), "b": (512, 512)}
+    casos = [
+        _batida("a", composicao="solo_close"),
+        _batida("a", composicao="entrada_lateral", entrada="slide"),
+        _batida("a", ["b"], composicao="lado_a_lado"),
+        _batida("a", ["b"], composicao="objeto_frente"),
+        _batida("a", ["b", "a"], composicao="trio"),
+        _batida("a", composicao="solo_close", escala="apoio"),
+    ]
+    for batida in casos:
+        stickers = remotion_m4._layout_batida(
+            batida, {"a": "assets/a.png", "b": "assets/b.png"},
+            indice_global=0, eh_fecho=False, dimensoes=dimensoes,
+        )
+        principal = stickers[0]
+        fracao = principal["height"] / faixa
+        assert 0.55 - 1e-9 <= fracao <= 0.70 + 1e-9, (
+            f"heroi em {fracao:.2f} do palco ({batida['composicao']})"
+        )
+    # com um asset tipico a area coberta pelo heroi passa do piso de 0,30
+    stickers = remotion_m4._layout_batida(
+        _batida("a", composicao="solo_close"), {"a": "assets/a.png"},
+        indice_global=0, eh_fecho=False, dimensoes={"a": (800, 1000)},
+    )
+    assert remotion_m4._ocupacao_palco(stickers) >= 0.30
+
+
+def test_dupla_tem_profundidade_segundo_plano_menor_mais_alto_e_apagado():
+    dimensoes = {"a": (512, 640), "b": (512, 640)}
+    stickers = remotion_m4._layout_batida(
+        _batida("a", ["b"], composicao="lado_a_lado"),
+        {"a": "assets/a.png", "b": "assets/b.png"},
+        indice_global=0, eh_fecho=False, dimensoes=dimensoes,
+    )
+    principal, segundo = stickers[0], stickers[1]
+    assert segundo["height"] < principal["height"] * 0.8
+    # "mais alto" na tela = centro com y menor
+    assert segundo["y"] < principal["y"]
+    assert segundo.get("background") is True
+    assert segundo.get("blurPx", 0) >= 1.5
+    assert segundo.get("darken", 1) < 1
+
+
+# --- regra 12: cartao na maior regiao livre, ou fora ----------------------
+
+def test_cartao_vai_para_regiao_livre_sem_cobrir_recorte():
+    dimensoes = {"a": (512, 640), "b": (512, 640)}
+    stickers = remotion_m4._layout_batida(
+        _batida("a", ["b"], composicao="lado_a_lado"),
+        {"a": "assets/a.png", "b": "assets/b.png"},
+        indice_global=0, eh_fecho=False, dimensoes=dimensoes,
+    )
+    regiao = remotion_m4._maior_regiao_livre(stickers, 620, 250)
+    assert regiao is not None
+    x_card, y_card = regiao
+    cartao = remotion_m4._caixa_elemento(x_card, y_card, 620, 250)
+    for sticker in stickers:
+        caixa = remotion_m4._caixa_elemento(
+            sticker["x"], sticker["y"], sticker["width"], sticker["height"],
+        )
+        assert remotion_m4._sobreposicao_fracao(cartao, caixa) == 0.0
+
+
+def test_cartao_omitido_quando_palco_nao_tem_regiao_livre(monkeypatch):
+    plano = _plano_um_ato([
+        _batida("a", documento="CASE — the quote / sub"),
+    ])
+    # Sem regiao livre, nem cartao nem grafico entram (regra 12).
+    monkeypatch.setattr(remotion_m4, "_maior_regiao_livre", lambda *a, **k: None)
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=240)
+    assert "<DocumentCard" not in tsx
+    assert "<CutoutSticker" in tsx
+
+
+def test_maior_regiao_livre_devolve_none_quando_recorte_cobre_o_palco():
+    cobertura = [{
+        "_id": "x",
+        "x": remotion_m4.WIDTH / 2,
+        "y": (remotion_m4.FAIXA_PALCO_TOPO + remotion_m4.FAIXA_PALCO_BASE) / 2,
+        "width": remotion_m4.WIDTH - 2 * remotion_m4.MARGEM_X_RECORTE,
+        "height": remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO,
+    }]
+    assert remotion_m4._maior_regiao_livre(cobertura, 620, 300) is None
+
+
+# --- regra 10: continuidade do recorte entre batidas ----------------------
+
+CUTOUT_RE = re.compile(r"<CutoutSticker\n(.*?)\n\s*/>", re.S)
+
+
+def _campos_cutout(bloco: str) -> dict[str, float]:
+    campos = {}
+    for nome in ("x", "y", "width", "height"):
+        achado = re.search(rf"\b{nome}=\{{(-?[\d.]+)\}}", bloco)
+        assert achado, f"{nome} ausente no CutoutSticker"
+        campos[nome] = float(achado.group(1))
+    return campos
+
+
+def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    segundo = _batida(
+        "a", inicio_frame=120, fim_frame=240, composicao="solo_close",
+    )
+    plano = _plano_um_ato([primeiro, segundo])
+    plano["atos"][0]["fim_frame"] = 240
+    dimensoes = {"a": (512, 640)}
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=240)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert len(blocos) == 2
+    antes = _campos_cutout(blocos[0])
+    depois = _campos_cutout(blocos[1])
+    assert "continuous={true}" not in blocos[0]
+    assert "continuous={true}" in blocos[1]
+    assert f"fromX={{{antes['x']:.0f}}}" in blocos[1] or (
+        f"fromX={{{antes['x']}}}" in blocos[1]
+    )
+    assert f"fromWidth={{{antes['width']:.0f}}}" in blocos[1] or (
+        f"fromWidth={{{antes['width']}}}" in blocos[1]
+    )
+    # valores numericos do FLIP batem com a caixa anterior
+    for campo in ("x", "y", "width", "height"):
+        achado = re.search(rf"from{campo.capitalize()}=\{{(-?[\d.]+)\}}", blocos[1])
+        assert achado and float(achado.group(1)) == antes[campo]
+
+
+def test_fecho_repete_a_composicao_do_primeiro_plano():
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    fecho = _batida(
+        "a", inicio_frame=120, fim_frame=240,
+        composicao="solo_close", entrada="zoom",
+    )
+    plano = _plano_um_ato([primeiro, fecho])
+    plano["atos"][0]["fim_frame"] = 240
+    tsx = remotion_m4.gerar_tsx_deterministico(
+        plano, [], total_frames=240,
+    )
+    blocos = CUTOUT_RE.findall(tsx)
+    assert _campos_cutout(blocos[0]) == _campos_cutout(blocos[-1])
+
+
+def test_nenhuma_batida_fica_sem_recorte_por_mais_de_12_quadros():
+    batidas = [
+        _batida("a", inicio_frame=0, fim_frame=60),
+        _batida("a", inicio_frame=60, fim_frame=140, composicao="lado_a_lado", apoio=["b"]),
+        _batida("a", inicio_frame=140, fim_frame=240, composicao="entrada_lateral"),
+    ]
+    plano = _plano_um_ato(batidas)
+    plano["recortes"].append({"id": "b", "ameaca": False})
+    assets = [
+        {"id": "a", "kind": "cutout", "file": "assets/a.png", "w": 512, "h": 640},
+        {"id": "b", "kind": "cutout", "file": "assets/b.png", "w": 512, "h": 640},
+    ]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=240)
+    # todo trecho do plano com recorte emite pelo menos um cutout visivel
+    sequencias = re.findall(
+        r"<Sequence from=\{\d+\} durationInFrames=\{\d+\}>(.*?)</Sequence>",
+        tsx, re.S,
+    )
+    com_recorte = [s for s in sequencias if "<CutoutSticker" in s]
+    assert len(com_recorte) == len(batidas)
+    # as entradas nunca comecam depois do quadro 0 da batida (sem buraco de fundo)
+    assert len(re.findall(r"enterFrame=\{0\}", tsx)) >= len(batidas)
+    # nenhuma animacao de entrada leva mais de 12 quadros para entrar em cena
+    kit = KIT.read_text(encoding="utf-8")
+    assert "[-240, 0]" in kit and "[240, 0]" in kit
+
+
+# --- regra 13: titulo em uma linha e entrada por mascara ------------------
+
+def test_titulo_uma_linha_com_fonte_ajustada_e_mascara():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "TITLE_TARGET_WIDTH = 0.72" in kit
+    assert "TITLE_MIN_FONT = 44" in kit
+    assert "Duas linhas so quando a fonte de uma linha fica abaixo do minimo" in kit
+    inicio = kit.index("export function faixaDoTitulo")
+    fim = kit.index("/** Legenda dentro da faixa dela")
+    funcao = kit[inicio:fim]
+    assert "larguraAlvo = largura * TITLE_TARGET_WIDTH" in funcao
+    assert "fontSize < TITLE_MIN_FONT" in funcao
+    # entrada por revelacao de baixo para cima, nao por fade
+    titulo = kit[kit.index("export const KineticTitle"):kit.index("export const DocumentCard")]
+    assert "clipPath" in titulo and "alturaRevelada" in titulo
+    assert "opacity: p * (1 - saida)" not in titulo
+
+
+# --- regra 11: fundo desfocado, camera e impacto curto --------------------
+
+def test_kit_aplica_profundidade_camera_e_impacto_de_6_quadros():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "blur(3px)" in kit
+    assert "CAMERA_ZOOM_MAX = 1.04" in kit
+    assert "BG_ZOOM_MAX = 1.02" in kit
+    assert "dt <= 6" in kit
+    assert "drop-shadow(0 0 16px rgba(201,42,42,0.34))" in kit
+    plano = _plano_um_ato([_batida("a", inicio_frame=0, fim_frame=120)])
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=120)
+    assert "cameraFrames={240}" in tsx
+    assert "cameraStart={0}" in tsx
+
+
+# --- regra 14: legenda sem pilula, com fundo vermelho deslizante ----------
+
+def test_legenda_sem_pilula_e_destaque_deslizante():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "rgba(8,8,12,0.84)" not in kit
+    assert "WebkitTextStroke" in kit
+    assert "palavraAtiva" in kit
+    assert "scaleX(" in kit
+    legenda = kit[kit.index("export const SyncedCaptions"):]
+    assert "borderRadius: 12" not in legenda
+    assert "backgroundColor: \"rgba(8,8,12,0.84)\"" not in legenda
+
+
+# --- regra 15: abertura morfologica na metade de baixo --------------------
+
+def test_abertura_corta_escorrido_fino_sem_apagar_o_corpo():
+    mascara = Image.new("L", (160, 160), 0)
+    # corpo largo na parte de cima
+    for x in range(40, 120):
+        for y in range(20, 100):
+            mascara.putpixel((x, y), 255)
+    # escorrido fino (5 px de largura) descendo pela metade de baixo
+    for x in range(78, 83):
+        for y in range(100, 155):
+            mascara.putpixel((x, y), 255)
+    assert mascara.getpixel((80, 140)) == 255
+    aberta = remotion_m4._abertura_metade_inferior(mascara, largura_px=6)
+    # o escorrido some e o corpo continua
+    assert aberta.getpixel((80, 140)) == 0
+    assert aberta.getpixel((80, 60)) == 255
+    # a limpeza de alfa usa a abertura antes do blur/contorno
+    kit_py = Path(remotion_m4.__file__).read_text(encoding="utf-8")
+    inicio = kit_py.index("def _limpar_mascara_alfa")
+    fim = kit_py.index("def recortar_sticker")
+    assert "_abertura_metade_inferior" in kit_py[inicio:fim]
+    assert "_remover_ilhas_alfa" in kit_py[inicio:fim]
+
+
+def test_ilhas_soltas_da_mascara_somem():
+    mascara = Image.new("L", (200, 200), 0)
+    for x in range(20, 160):
+        for y in range(20, 160):
+            mascara.putpixel((x, y), 255)
+    # ilha solta de 12x12 px, como os pingos que sobram na borda
+    for x in range(182, 194):
+        for y in range(182, 194):
+            mascara.putpixel((x, y), 255)
+    limpa = remotion_m4._remover_ilhas_alfa(mascara)
+    assert limpa.getpixel((188, 188)) == 0
+    assert limpa.getpixel((80, 80)) == 255
