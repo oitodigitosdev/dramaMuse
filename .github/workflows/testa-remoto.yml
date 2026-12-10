@@ -1,0 +1,398 @@
+name: testa remoto
+
+run-name: testa remoto
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Identificador do trabalho ([A-Za-z0-9_-]{8,64})
+        required: true
+        type: string
+      timeout_min:
+        description: Tempo máximo do comando, em minutos (1 a 120)
+        required: false
+        default: 30
+        type: number
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: testa-${{ inputs.id }}
+  cancel-in-progress: false
+
+# Erros de infraestrutura recuperáveis retornam rc=255 no pacote cifrado.
+# Se não houver como cifrar, transferir ou anexar a saída, o run falha.
+# O cliente deve verificar a conclusão do run e o rc.txt do pacote recebido.
+jobs:
+  baixar:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      valido: ${{ steps.validar.outputs.valido }}
+    steps:
+      - name: Validar entradas
+        id: validar
+        env:
+          ID: ${{ inputs.id }}
+          TIMEOUT_MIN: ${{ inputs.timeout_min }}
+        run: |
+          if ! [[ $ID =~ ^[A-Za-z0-9_-]{8,64}$ ]]; then
+            echo 'id inválido' >&2
+            exit 1
+          fi
+          if ! [[ $TIMEOUT_MIN =~ ^[1-9][0-9]{0,2}$ ]] || (( TIMEOUT_MIN > 120 )); then
+            echo 'timeout_min inválido' >&2
+            exit 1
+          fi
+          echo 'valido=true' >> "$GITHUB_OUTPUT"
+
+      - name: Baixar entrada cifrada da release rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ID: ${{ inputs.id }}
+        run: |
+          tag="testa-$ID"
+          if ! {
+            [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]] &&
+              gh release download "$tag" -p entrada.tar.zst.enc -D "$RUNNER_TEMP"
+          } >/dev/null 2>&1; then
+            echo 'Entrada cifrada indisponível na release rascunho.' >&2
+            exit 1
+          fi
+
+      - name: Transferir entrada cifrada
+        uses: actions/upload-artifact@v4
+        with:
+          name: entrada-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/entrada.tar.zst.enc
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  executar:
+    needs: baixar
+    if: always() && needs.baixar.outputs.valido == 'true'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 135
+    steps:
+      - name: Receber entrada cifrada
+        if: needs.baixar.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: entrada-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Validar certificado público de saída
+        id: certificado
+        if: always()
+        env:
+          TESTA_CHAVE_PUBLICA: ${{ vars.TESTA_CHAVE_PUBLICA || secrets.TESTA_CHAVE_PUBLICA }}
+        run: |
+          umask 077
+          if ! {
+            test -n "$TESTA_CHAVE_PUBLICA" &&
+              printf '%s\n' "$TESTA_CHAVE_PUBLICA" > "$RUNNER_TEMP/testa.pem" &&
+              openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+                -recip "$RUNNER_TEMP/testa.pem" -in /dev/null -out /dev/null
+          } >/dev/null 2>&1; then
+            echo 'Certificado de saída ausente ou inválido.' >&2
+            exit 1
+          fi
+
+      - name: Decifrar entrada
+        id: decifrar
+        if: needs.baixar.result == 'success'
+        env:
+          TESTA_CHAVE: ${{ secrets.TESTA_CHAVE }}
+        run: |
+          if [[ -z $TESTA_CHAVE ]]; then
+            echo 'Chave de entrada ausente.' >&2
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/saida"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -pass env:TESTA_CHAVE -in "$RUNNER_TEMP/entrada.tar.zst.enc" \
+            -out "$RUNNER_TEMP/entrada.tar.zst" 2> "$RUNNER_TEMP/saida/infra.log"
+
+      - name: Preparar isolamento e extrair a árvore
+        id: preparar
+        if: steps.decifrar.outcome == 'success'
+        run: |
+          tree="$RUNNER_TEMP/arvore"
+          {
+            mkdir -p "$tree" "$RUNNER_TEMP/testa-home"
+            sudo apt-get update
+            sudo apt-get install -y apparmor-profiles bubblewrap ffmpeg zstd
+            tar --zstd -xf "$RUNNER_TEMP/entrada.tar.zst" -C "$tree"
+            rm -f "$RUNNER_TEMP/entrada.tar.zst"
+
+            cat > "$RUNNER_TEMP/testa-caminhos.sh" <<'SH'
+          dentro() {
+            local resolvido
+            [[ -n $1 && $1 != /* && /$1/ != */../* ]] || return 1
+            IFS= read -r -d '' resolvido < <(realpath -ez -- "$tree/$1") || return 1
+            [[ $resolvido == "$tree" || $resolvido == "$tree/"* ]] || return 1
+            printf '%s\0' "$resolvido"
+          }
+
+          controle() {
+            local alvo
+            IFS= read -r -d '' alvo < <(dentro ".testa/$1") && [[ -f $alvo ]] || return 1
+            printf '%s\0' "$alvo"
+          }
+
+          ler_controle() {
+            local alvo
+            IFS= read -r -d '' alvo < <(controle "$1") || return 1
+            sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$alvo"
+          }
+
+          coletar() {
+            local lista=$1 traz p resolvido link
+            : > "$lista" || return 1
+            [[ -e $tree/.testa/traz || -L $tree/.testa/traz ]] || return 0
+            IFS= read -r -d '' traz < <(controle traz) || return 1
+            while IFS= read -r p || [[ -n $p ]]; do
+              p=$(sed 's/^[[:space:]]*//;s/[[:space:]]*$//' <<< "$p") || return 1
+              [[ -n $p ]] || continue
+              while [[ $p == ./* ]]; do p=${p#./}; done
+              # Os logs do executor ocupam estes nomes na raiz do pacote.
+              case "${p%%/*}" in
+                ''|.|..|saida.log|infra.log|rc.txt|npm.log|pip.log) return 1 ;;
+              esac
+              [[ /$p/ != */../* ]] || return 1
+              IFS= read -r -d '' resolvido < <(realpath -mz -- "$tree/$p") || return 1
+              [[ $resolvido == "$tree/"* ]] || return 1
+              [[ -e $tree/$p || -L $tree/$p ]] || continue
+              dentro "$p" >/dev/null || return 1
+              find -P "$tree/$p" -type l -print0 > "$RUNNER_TEMP/testa-links" || return 1
+              while IFS= read -r -d '' link; do
+                dentro "${link#"$tree/"}" >/dev/null || return 1
+              done < "$RUNNER_TEMP/testa-links"
+              printf '%s\0' "$p" >> "$lista" || return 1
+            done < "$traz"
+          }
+          SH
+
+            # shellcheck source=/dev/null
+            source "$RUNNER_TEMP/testa-caminhos.sh"
+            for nome in comando.sh cwd node python traz; do
+              if [[ $nome == comando.sh || -e $tree/.testa/$nome || -L $tree/.testa/$nome ]]; then
+                controle "$nome" >/dev/null || { echo 'Arquivo de controle inválido.'; exit 1; }
+                case "$nome" in
+                  node|python) printf '%s=true\n' "$nome" >> "$GITHUB_OUTPUT" ;;
+                esac
+              fi
+            done
+          } >> "$RUNNER_TEMP/saida/infra.log" 2>&1
+
+      - name: Preparar Node
+        if: steps.preparar.outputs.node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Preparar Python
+        if: steps.preparar.outputs.python == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependências e executar comando
+        if: steps.preparar.outcome == 'success'
+        env:
+          TIMEOUT_MIN: ${{ inputs.timeout_min }}
+        run: |
+          tree="$RUNNER_TEMP/arvore"
+          saida="$RUNNER_TEMP/saida"
+          {
+            # shellcheck source=/dev/null
+            source "$RUNNER_TEMP/testa-caminhos.sh"
+
+            cwd=.
+            if [[ -e $tree/.testa/cwd || -L $tree/.testa/cwd ]]; then
+              cwd=$(ler_controle cwd)
+            fi
+            cwd_rel=${cwd:-.}
+            IFS= read -r -d '' cwd < <(dentro "$cwd_rel") && [[ -d $cwd ]] || exit 1
+            controle comando.sh >/dev/null || exit 1
+
+            node=
+            python=
+            if [[ -e $tree/.testa/node || -L $tree/.testa/node ]]; then
+              node=$(ler_controle node)
+              IFS= read -r -d '' node < <(dentro "${node:-.}") && [[ -d $node ]] || exit 1
+            fi
+            if [[ -e $tree/.testa/python || -L $tree/.testa/python ]]; then
+              python=$(ler_controle python)
+              IFS= read -r -d '' python < <(dentro "$python") && [[ -f $python ]] || exit 1
+            fi
+
+            # O sandbox só recebe a árvore, um HOME próprio e ferramentas somente leitura.
+            # As dependências precisam de rede, mas ficam sem processos, ambiente e disco do runner.
+            sandbox() {
+              local dir=$1
+              shift
+              bwrap --unshare-all --share-net --die-with-parent --new-session \
+                --cap-drop ALL --clearenv \
+                --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin \
+                --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+                --ro-bind /etc/ssl /etc/ssl --ro-bind /etc/fonts /etc/fonts \
+                --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/hosts /etc/hosts \
+                --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+                --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf \
+                --ro-bind-try "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}" "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}" \
+                --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm \
+                --bind "$tree" "$tree" --bind "$RUNNER_TEMP/testa-home" /home/testa \
+                --setenv HOME /home/testa --setenv PATH "$PATH" --setenv CI true \
+                --setenv LANG C.UTF-8 --setenv LD_LIBRARY_PATH "${LD_LIBRARY_PATH:-}" \
+                --chdir "$dir" -- "$@"
+            }
+
+            if ! coletar "$RUNNER_TEMP/testa-lista"; then
+              echo 'Lista de saídas inválida.'
+              exit 1
+            fi
+
+            if [[ -n $node ]]; then
+              sandbox "$node" bash -e -c '
+                npm ci
+                if [[ -f package-lock.json ]] && grep -q remotion package-lock.json; then
+                  npx remotion browser ensure
+                fi
+              ' > "$saida/npm.log" 2>&1
+            fi
+            if [[ -n $python ]]; then
+              sandbox "$tree" bash -e -c '
+                python -m venv "$HOME/venv"
+                "$HOME/venv/bin/python" -m pip install -r "$1"
+              ' bash "$python" > "$saida/pip.log" 2>&1
+            fi
+
+            # As instalações podem alterar a árvore. Valide de novo antes de executá-la.
+            IFS= read -r -d '' cwd < <(dentro "$cwd_rel") && [[ -d $cwd ]] || exit 1
+            IFS= read -r -d '' comando < <(controle comando.sh) || exit 1
+
+            # Só o wrapper escreve o status no stdout. O host captura os logs à parte.
+            rc=255
+            if sandbox "$cwd" bash -c '
+              if [[ -d $HOME/venv/bin ]]; then
+                export PATH="$HOME/venv/bin:$PATH"
+              fi
+              rc=0
+              timeout --kill-after=10s "$1" bash "$2" >&2 || rc=$?
+              echo "$rc"
+            ' bash "${TIMEOUT_MIN}m" "$comando" > "$saida/rc.tmp" 2> "$saida/saida.log"; then
+              IFS= read -r -n 4 rc < "$saida/rc.tmp"
+              [[ $rc =~ ^[0-9]{1,3}$ ]] || exit 1
+            fi
+            rm -f "$saida/rc.tmp"
+            printf '%s\n' "$rc" > "$saida/rc.txt"
+          } >> "$saida/infra.log" 2>&1
+
+      - name: Empacotar e cifrar saída
+        id: cifrar
+        if: always() && steps.certificado.outcome == 'success'
+        run: |
+          tree="$RUNNER_TEMP/arvore"
+          saida="$RUNNER_TEMP/saida"
+          lista="$RUNNER_TEMP/testa-lista"
+          arquivo="$RUNNER_TEMP/saida.tar"
+          diagnostico="$RUNNER_TEMP/testa-empacotar.log"
+          if ! {
+            mkdir -p "$saida" &&
+              touch "$saida/saida.log" "$saida/infra.log"
+          } > "$diagnostico" 2>&1; then
+            echo 'Não foi possível preparar a saída.' >&2
+            exit 1
+          fi
+          if [[ ! -f $saida/rc.txt ]]; then
+            printf '255\n' > "$saida/rc.txt"
+            printf 'Erro de infraestrutura antes de concluir o comando.\n' >> "$saida/infra.log"
+          fi
+
+          logs=(rc.txt saida.log infra.log)
+          for log in npm.log pip.log; do
+            if [[ -f $saida/$log ]]; then logs+=("$log"); fi
+          done
+
+          empacotar() {
+            if [[ $(cat "$saida/rc.txt") == 255 ]]; then
+              tar -cf "$arquivo" -C "$saida" -- "${logs[@]}"
+              return
+            fi
+            # shellcheck source=/dev/null
+            source "$RUNNER_TEMP/testa-caminhos.sh" &&
+              coletar "$lista" &&
+              tar -cf "$arquivo" -C "$tree" --null --verbatim-files-from -T "$lista" &&
+              tar -rf "$arquivo" -C "$saida" -- "${logs[@]}"
+          }
+
+          if ! { empacotar && zstd -q -f "$arquivo" -o "$arquivo.zst"; } > "$diagnostico" 2>&1; then
+            printf '255\n' > "$saida/rc.txt"
+            printf 'Erro de infraestrutura ao empacotar a saída.\n' >> "$saida/infra.log"
+            cat "$diagnostico" >> "$saida/infra.log"
+            if ! {
+              tar -cf "$arquivo" -C "$saida" -- rc.txt infra.log &&
+                zstd -q -f "$arquivo" -o "$arquivo.zst"
+            } > "$diagnostico" 2>&1; then
+              echo 'Não foi possível empacotar a saída.' >&2
+              exit 1
+            fi
+          fi
+          if ! {
+            openssl cms -encrypt -binary -stream -aes-256-gcm -outform DER \
+                -recip "$RUNNER_TEMP/testa.pem" -in "$arquivo.zst" \
+                -out "$RUNNER_TEMP/saida.tar.zst.enc.tmp"
+          } >/dev/null 2>&1; then
+            echo 'Não foi possível cifrar a saída.' >&2
+            exit 1
+          fi
+          mv "$RUNNER_TEMP/saida.tar.zst.enc.tmp" "$RUNNER_TEMP/saida.tar.zst.enc"
+
+      - name: Transferir saída cifrada
+        if: always() && steps.cifrar.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: saida-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/saida.tar.zst.enc
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publicar:
+    needs: [baixar, executar]
+    if: always() && needs.baixar.outputs.valido == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Receber saída cifrada
+        uses: actions/download-artifact@v4
+        with:
+          name: saida-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Anexar saída cifrada à release rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ID: ${{ inputs.id }}
+        run: |
+          tag="testa-$ID"
+          if ! {
+            [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]] &&
+              gh release upload "$tag" "$RUNNER_TEMP/saida.tar.zst.enc" --clobber
+          } >/dev/null 2>&1; then
+            echo 'Falha ao anexar a saída cifrada à release rascunho.' >&2
+            exit 1
+          fi
