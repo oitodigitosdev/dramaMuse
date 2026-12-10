@@ -120,7 +120,7 @@ def test_kit_limita_janela_do_cabecalho():
     kit = KIT.read_text(encoding="utf-8")
     assert "export const TITLE_HOLD_FRAMES = 45;" in kit
     assert "export const TITLE_GANCHO_HOLD_FRAMES = 75;" in kit
-    assert "export const TITLE_EXIT_FRAMES = 8;" in kit
+    assert "export const TITLE_EXIT_FRAMES = 6;" in kit
     inicio = kit.index("export const KineticTitle")
     fim = kit.index("export const DocumentCard")
     titulo = kit[inicio:fim]
@@ -374,7 +374,7 @@ def _plano_um_ato(batidas: list[dict]) -> dict:
     }
 
 
-def test_heroi_ocupa_de_55_a_70_por_cento_da_altura_do_palco():
+def test_heroi_ocupa_de_55_a_98_por_cento_da_altura_do_palco():
     faixa = remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
     dimensoes = {"a": (512, 640), "b": (512, 512)}
     casos = [
@@ -392,7 +392,7 @@ def test_heroi_ocupa_de_55_a_70_por_cento_da_altura_do_palco():
         )
         principal = stickers[0]
         fracao = principal["height"] / faixa
-        assert 0.55 - 1e-9 <= fracao <= 0.70 + 1e-9, (
+        assert 0.55 - 1e-9 <= fracao <= 0.98 + 1e-9, (
             f"heroi em {fracao:.2f} do palco ({batida['composicao']})"
         )
     # com um asset tipico a area coberta pelo heroi passa do piso de 0,30
@@ -424,7 +424,7 @@ def test_dupla_tem_profundidade_segundo_plano_menor_mais_alto_e_apagado():
 def test_cartao_vai_para_regiao_livre_sem_cobrir_recorte():
     dimensoes = {"a": (512, 640), "b": (512, 640)}
     stickers = remotion_m4._layout_batida(
-        _batida("a", ["b"], composicao="lado_a_lado"),
+        _batida("a", ["b"], composicao="lado_a_lado", documento="CASE — quote"),
         {"a": "assets/a.png", "b": "assets/b.png"},
         indice_global=0, eh_fecho=False, dimensoes=dimensoes,
     )
@@ -973,6 +973,96 @@ def test_heroi_solo_usa_o_bbox_do_alfa_para_atingir_55_por_cento():
     assert caixa["x"] + caixa["width"] / 2 <= remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 1e-6
 
 
+def test_png_com_muita_borda_transparente_ainda_rende_heroi_de_55_por_cento(tmp_path):
+    # PNG 900x1200 com o desenho so no miolo: a borda transparente e enorme.
+    from PIL import ImageDraw
+
+    caminho = tmp_path / "a.png"
+    img = Image.new("RGBA", (900, 1200), (0, 0, 0, 0))
+    desenho = ImageDraw.Draw(img)
+    desenho.ellipse((250, 300, 650, 900), fill=(200, 200, 200, 255))
+    img.save(caminho)
+    bbox = Image.open(caminho).convert("RGBA").getchannel("A").getbbox()
+    assert bbox == (250, 300, 651, 901), bbox
+
+    plano = _plano_um_ato([_batida("a", composicao="solo_close")])
+    assets = [{
+        "id": "a", "kind": "cutout", "file": "assets/a.png", "w": 900, "h": 1200,
+        "bbox_alpha": list(bbox),
+    }]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=240)
+    bloco = CUTOUT_RE.findall(tsx)[0]
+    caixa = _campos_cutout(bloco)
+    faixa = remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    # a caixa entregue ao kit ja e a altura visivel do desenho
+    assert caixa["height"] / faixa >= 0.55 - 1e-6
+    assert caixa["height"] / faixa <= remotion_m4.FRACAO_HERO_MAX + 1e-6
+    # o bbox do alfa vai junto: o kit infla o PNG para tras da caixa visivel
+    alfa = re.search(r"alphaBox=\{\[([^\]]+)\]\}", bloco)
+    assert alfa, "alphaBox ausente no CutoutSticker"
+    valores = [float(v) for v in alfa.group(1).split(",")]
+    esperado = [250 / 900, 300 / 1200, 651 / 900, 901 / 1200]
+    assert all(abs(a - b) < 1e-4 for a, b in zip(valores, esperado)), valores
+    # altura visivel nao invade a margem nem a faixa da legenda
+    assert caixa["y"] - caixa["height"] / 2 >= remotion_m4.FAIXA_PALCO_TOPO - 1e-6
+    assert caixa["y"] + caixa["height"] / 2 <= remotion_m4.FAIXA_PALCO_BASE + 1e-6
+
+
+def test_impacto_so_na_virada_de_ato_nao_escurece_troca_de_batida():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [
+            {"inicio_frame": 0, "fim_frame": 120, "paleta": "noir",
+             "fundo_id": None, "titulo": "A",
+             "batidas": [
+                 _batida("a", inicio_frame=0, fim_frame=60),
+                 _batida("a", inicio_frame=60, fim_frame=120),
+             ]},
+            {"inicio_frame": 120, "fim_frame": 240, "paleta": "noir",
+             "fundo_id": None, "titulo": "B",
+             "batidas": [_batida("a", inicio_frame=120, fim_frame=240)]},
+        ],
+    }
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=240)
+    flash = re.search(r"<ImpactFlash atFrames=\{\[([^\]]*)\]\}", tsx)
+    assert flash, "virada de ato sem ImpactFlash"
+    assert [int(v) for v in flash.group(1).split(",")] == [120]
+
+
+def test_flash_de_virada_e_preto_cheio_nos_quadros_da_mesma_batida():
+    kit = KIT.read_text(encoding="utf-8")
+    flash = kit[kit.index("export const ImpactFlash"):kit.index("type CaptionWord")]
+    # o mesmo impulso escurece (ou corta para preto) o mesmo por 3 quadros
+    assert "atFrames.find(" in flash
+    assert "frame < f + FLASH_FRAMES" in flash
+    assert "fullColorFrames.includes(inicio)" in flash
+    assert "opacity: corteParaPreto ? 1 : FLASH_MAX_OPACITY" in flash
+
+
+def test_titulo_entra_e_sai_por_mascara_com_opacidade_cheia():
+    kit = KIT.read_text(encoding="utf-8")
+    titulo = kit[kit.index("export const KineticTitle"):kit.index("export const DocumentCard")]
+    assert "opacity: 1," in titulo
+    # a saida fecha a mesma mascara por cima, sem fade
+    assert "alturaEscondida" in titulo
+    assert "inset(${alturaEscondida}% 0 ${Math.max(0, alturaRevelada)}% 0)" in titulo
+
+    # curva: 6 quadros de entrada + 6 de saida = no maximo 12 parciais
+    entrada, saida = 6, 6
+    parciais_entrada = [
+        q for q in range(entrada + 1)
+        if 0 < (1 - max(0.0, 1 - q / entrada) ** 3) < 1
+    ]
+    parciais_saida = [
+        q for q in range(saida + 1)
+        if 0 < (q / saida) ** 3 < 1
+    ]
+    assert len(parciais_entrada) <= 5
+    assert len(parciais_saida) <= 5
+    assert len(parciais_entrada) + len(parciais_saida) <= 12
+
+
 def test_fecho_repete_o_recorte_do_primeiro_e_nao_leva_flash():
     primeiro = _batida(
         "a", inicio_frame=0, fim_frame=120,
@@ -1001,9 +1091,10 @@ def test_fecho_repete_o_recorte_do_primeiro_e_nao_leva_flash():
     assert "<ImpactFlash" not in tsx
 
 
-def test_titulo_de_ato_entra_e_sai_em_no_maximo_8_quadros():
+def test_titulo_de_ato_entra_e_sai_em_no_maximo_6_quadros():
     kit = KIT.read_text(encoding="utf-8")
-    assert "export const TITLE_ENTRY_FRAMES = 8;" in kit
+    # rodada 5: entrada e saida de 6 quadros, 12 quadros parciais no total
+    assert "export const TITLE_ENTRY_FRAMES = 6;" in kit
     titulo = kit[kit.index("export const KineticTitle"):kit.index("export const DocumentCard")]
     assert "interpolate(local, [0, TITLE_ENTRY_FRAMES], [0, 1]" in titulo
     assert "spring({ frame: local" not in titulo

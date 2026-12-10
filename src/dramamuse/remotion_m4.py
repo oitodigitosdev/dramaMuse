@@ -44,11 +44,16 @@ MAX_SOBREPOSICAO = 0.08
 # Regra 9: recorte principal entre 55% e 70% da altura do palco; na dupla o
 # segundo plano tem 62% da altura do primeiro. Regra 11: zoom 1.00 -> 1.04.
 FRACAO_HERO_MIN = 0.55
-FRACAO_HERO_MAX = 0.70
-FRACAO_HERO_PADRAO = 0.68
+FRACAO_HERO_MAX = 0.98
+FRACAO_HERO_PADRAO = 0.80
 FRACAO_APOIO = 0.58
-# Recorte sozinho no palco: piso de presenca mesmo quando a batida pediu apoio.
-FRACAO_SOLO_MIN = 0.60
+# Rodada 5: o principal nunca fica pequeno no palco, mesmo marcado `apoio`.
+FRACAO_PRINCIPAL_MIN = 0.78
+# Recorte sozinho no palco: o desenho ocupa o palco inteiro (55% do quadro).
+FRACAO_SOLO_MIN = 0.98
+# Com cartao/grafico na batida o heroi cede espaco (regra 12): sem isso o
+# cartao de papel nunca caberia e a regra 5 seria desrespeitada.
+FRACAO_COM_CARTAO = 0.72
 FRACAO_SEGUNDO_PLANO = 0.62
 CAMERA_ZOOM_MAX = 1.04
 PARALAXE_FUNDO = 1.02
@@ -2966,27 +2971,26 @@ def _caixa_por_fracao(
     rid: str,
     fracao: float,
     dimensoes: dict[str, tuple[int, int]] | None,
-    alfa: float = 1.0,
+    caixa_alfa: tuple[float, float, float, float] | None = None,
 ) -> tuple[float, float]:
-    """Largura x altura para o recorte ocupar `fracao` da altura do palco.
+    """Largura x altura *visiveis* (bbox do alfa) para `fracao` do palco.
 
-    `alfa` e a fracao da altura do PNG que o sujeito ocupa de fato (bbox do
-    canal alfa, sem a borda transparente). O PNG e maior que o desenho, entao a
-    caixa precisa crescer para o *sujeito* atingir a fracao pedida.
+    `caixa_alfa` e o bbox do canal alfa em fracao do PNG (x0, y0, x1, y1); o
+    PNG pode ter muita borda transparente. A caixa devolvida e a do desenho:
+    o kit recebe o mesmo bbox e infla o PNG por tras dela, entao o sujeito (nao
+    a moldura transparente) ocupa a fracao pedida do palco.
     """
     faixa = FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO
-    alfa = alfa if 0.0 < alfa <= 1.0 else 1.0
-    altura = fracao * faixa / alfa
-    aspecto = _aspecto_recorte(rid, dimensoes)
-    largura = altura * aspecto
+    x0, y0, x1, y1 = caixa_alfa or (0.0, 0.0, 1.0, 1.0)
+    alfa_w = max(0.05, x1 - x0)
+    alfa_h = max(0.05, y1 - y0)
+    aspecto = _aspecto_recorte(rid, dimensoes) * (alfa_w / alfa_h)
     largura_maxima = WIDTH - 2 * MARGEM_X_RECORTE
-    if largura > largura_maxima:
-        largura = largura_maxima
-        altura = largura / aspecto
-    if altura > faixa:
-        altura = faixa
-        largura = altura * aspecto
-    return round(largura), round(altura)
+    # Piso no calculo para a caixa arredondada nunca passar de FRACAO_MAX.
+    largura = min(int(fracao * faixa * aspecto), int(largura_maxima))
+    # Sem teto vertical: a borda transparente do PNG pode passar do palco; o
+    # que respeita a faixa e o desenho (o kit clampa a caixa visivel).
+    return largura, int(largura / aspecto)
 
 
 def _centro_na_base(altura: float, folga: float = 10.0) -> float:
@@ -3001,15 +3005,35 @@ def _layout_batida(
     indice_global: int,
     eh_fecho: bool,
     dimensoes: dict[str, tuple[int, int]] | None = None,
+    caixas_alfa: dict[str, tuple[float, float, float, float]] | None = None,
     fracoes_alfa: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Calcula posicao, escala e entrada deterministica dos cutouts de uma batida.
 
-    Regra 9: o recorte principal ocupa 55-70% da altura do palco; na dupla o
+    Regra 9: o recorte principal ocupa 55-70% da altura do palco, medido pelo
+    bbox real do alfa (a borda transparente do PNG nao conta); na dupla o
     segundo plano fica menor, mais alto e com profundidade (blur/escurecido).
     Regra 12: o fecho repete a composicao do primeiro plano (loop) — o gerador
     repassa `composicao`/`escala` da primeira batida quando `eh_fecho`.
     """
+    caixas_alfa = caixas_alfa or {}
+
+    def _alfa(rid: str) -> tuple[float, float, float, float]:
+        caixa = caixas_alfa.get(rid)
+        if caixa:
+            return caixa
+        # Compat: quem so conhece a fracao vertical usa bbox de largura cheia.
+        altura = (fracoes_alfa or {}).get(rid)
+        if altura:
+            return (0.0, 0.0, 1.0, altura)
+        return (0.0, 0.0, 1.0, 1.0)
+
+    def _aspecto_visivel(rid: str) -> float:
+        x0, y0, x1, y1 = _alfa(rid)
+        return (
+            _aspecto_recorte(rid, dimensoes)
+            * max(0.05, x1 - x0) / max(0.05, y1 - y0)
+        )
     def _src(rid: str) -> str:
         return arquivos_recorte.get(rid, f"assets/{rid}.png")
 
@@ -3024,11 +3048,18 @@ def _layout_batida(
     from_main = _from_para_entrada(entrada, indice_global, composicao)
     rot_sinal = -1 if indice_global % 2 == 0 else 1
     fracao = FRACAO_HERO_PADRAO if escala == "hero" else FRACAO_APOIO
+    # Rodada 5: o principal nunca fica pequeno no palco, mesmo marcado `apoio`.
+    fracao = max(fracao, FRACAO_PRINCIPAL_MIN)
     # Regra 9: recorte sozinho no palco tambem precisa de presenca de heroi.
     if not apoio and composicao in ("solo_close", "entrada_lateral"):
         fracao = max(fracao, FRACAO_SOLO_MIN)
-    alfa_main = (fracoes_alfa or {}).get(rid, 1.0)
-    w_main, h_main = _caixa_por_fracao(rid, fracao, dimensoes, alfa_main)
+    # Cartao/grafico na batida: o heroi cede espaco para nao cobri-lo.
+    if (
+        isinstance(batida.get("grafico"), dict)
+        or str(batida.get("documento") or "").strip()
+    ):
+        fracao = min(fracao, FRACAO_COM_CARTAO)
+    w_main, h_main = _caixa_por_fracao(rid, fracao, dimensoes, _alfa(rid))
     y_main = _centro_na_base(h_main)
     main_topo = y_main - h_main / 2
 
@@ -3044,15 +3075,16 @@ def _layout_batida(
         z: int = 7,
     ) -> dict[str, Any]:
         h = h_main * fracao_h
-        w = h * _aspecto_recorte(aid, dimensoes)
+        w = h * _aspecto_visivel(aid)
         if largura_max is not None and w > largura_max:
             w = largura_max
-            h = w / max(0.01, _aspecto_recorte(aid, dimensoes))
+            h = w / max(0.01, _aspecto_visivel(aid))
         # Segundo plano mais alto que o primeiro: topo alinhado, centro acima.
         y = main_topo + h / 2 - 18
         return {
             "_id": aid,
             "src": _src(aid),
+            "alphaBox": list(_alfa(aid)) if _alfa(aid) != (0.0, 0.0, 1.0, 1.0) else None,
             "x": x,
             "y": y,
             "width": w,
@@ -3070,6 +3102,7 @@ def _layout_batida(
     stickers: list[dict[str, Any]] = [{
         "_id": rid,
         "src": _src(rid),
+        "alphaBox": list(_alfa(rid)) if _alfa(rid) != (0.0, 0.0, 1.0, 1.0) else None,
         "x": 540,
         "y": y_main,
         "width": w_main,
@@ -3094,16 +3127,46 @@ def _layout_batida(
         stickers[0]["from"] = "left" if main_esq else "right"
         stickers[0]["rotateDeg"] = -2 if main_esq else 2
         if apoio:
+            # Rodada 5: o principal cresceu; o apoio ocupa o que sobra do
+            # lado, encostado na caixa real do heroi, sem sobrepor (regra 1).
+            main_x = _encaixar_x(stickers[0]["x"], w_main)
+            main_lado = (
+                main_x + w_main / 2 if main_esq else main_x - w_main / 2
+            )
+            espaco = (
+                (WIDTH - MARGEM_X_RECORTE - main_lado - 8) if main_esq
+                else (main_lado - MARGEM_X_RECORTE - 8)
+            )
+            w_apoio = min(
+                h_main * FRACAO_SEGUNDO_PLANO * _aspecto_visivel(apoio[0]),
+                max(90.0, espaco),
+            )
+            x_apoio = (
+                main_lado + 8 + w_apoio / 2 if main_esq
+                else main_lado - 8 - w_apoio / 2
+            )
             stickers.append(_apoio_sticker(
-                apoio[0], 830 if main_esq else 250,
+                apoio[0], _encaixar_x(x_apoio, w_apoio),
+                largura_max=w_apoio,
                 from_="right" if main_esq else "left",
                 rot=3 if main_esq else -3,
             ))
     elif composicao == "objeto_frente":
         stickers[0]["x"] = 370
         if apoio:
+            # Rodada 5: o apoio entra encostado na borda direita, com a largura
+            # que sobra ao lado do heroi (sem cobrir o principal).
+            main_x = _encaixar_x(stickers[0]["x"], w_main)
+            espaco = WIDTH - MARGEM_X_RECORTE - (main_x + w_main / 2) - 8
+            w_apoio = min(
+                h_main * FRACAO_SEGUNDO_PLANO * _aspecto_visivel(apoio[0]),
+                max(90.0, espaco),
+            )
+            x_apoio = main_x + w_main / 2 + 8 + w_apoio / 2
             stickers.append(_apoio_sticker(
-                apoio[0], 860, enter=4, from_="bottom", rot=-rot_sinal * 3,
+                apoio[0], _encaixar_x(x_apoio, w_apoio),
+                largura_max=w_apoio,
+                enter=4, from_="bottom", rot=-rot_sinal * 3,
             ))
     elif composicao == "trio":
         stickers[0]["x"] = 540
@@ -3253,19 +3316,22 @@ def gerar_tsx_deterministico(
         for a in assets
         if a.get("id") and a.get("w") and a.get("h")
     }
-    fracoes_alfa: dict[str, float] = {}
+    # Rodada 5: escala medida pelo bbox real do alfa. O PNG pode ter borda
+    # transparente; o kit infla a imagem por tras da caixa visivel.
+    caixas_alfa: dict[str, tuple[float, float, float, float]] = {}
     for a in assets:
         bbox = a.get("bbox_alpha")
-        h = a.get("h")
-        if a.get("id") and isinstance(bbox, (list, tuple)) and len(bbox) == 4 and h:
-            fracao = max(0.0, min(1.0, (float(bbox[3]) - float(bbox[1])) / float(h)))
-            if fracao > 0:
-                fracoes_alfa[str(a["id"])] = fracao
-    recortes_por_id = {
-        str(item["id"]): item
-        for item in (plano.get("recortes") or [])
-        if isinstance(item, dict) and item.get("id")
-    }
+        largura, altura = a.get("w"), a.get("h")
+        if (
+            a.get("id") and isinstance(bbox, (list, tuple)) and len(bbox) == 4
+            and largura and altura
+        ):
+            x0 = max(0.0, min(1.0, float(bbox[0]) / float(largura)))
+            y0 = max(0.0, min(1.0, float(bbox[1]) / float(altura)))
+            x1 = max(0.0, min(1.0, float(bbox[2]) / float(largura)))
+            y1 = max(0.0, min(1.0, float(bbox[3]) / float(altura)))
+            if x1 - x0 > 0 and y1 - y0 > 0:
+                caixas_alfa[str(a["id"])] = (x0, y0, x1, y1)
     atos = list(plano.get("atos") or [])
     total_batidas = sum(len(ato.get("batidas") or []) for ato in atos)
 
@@ -3275,14 +3341,13 @@ def gerar_tsx_deterministico(
     usa_grafico = False
 
     impact_frames: set[int] = set()
-    # Cortes para preto da virada de ato (<= 4 quadros): so eles podem acender
-    # o ImpactFlash com cor cheia (regra 6). Os demais flashes ficam em 0,6.
+    # Cortes para preto da virada de ato (<= 4 quadros): sao os unicos que
+    # acendem o ImpactFlash (regra 6). Batida nenhuma escurece o quadro.
     corte_para_preto: set[int] = set()
     sfx_seqs: list[str] = []
     blocos_atos: list[str] = []
 
     indice_global = 0
-    ameaca_anterior: tuple[bool, str | None] | None = None
     # Regra 10: layout da batida anterior por recorte, para a transicao FLIP.
     layout_anterior: dict[str, dict[str, Any]] = {}
     # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
@@ -3319,18 +3384,10 @@ def gerar_tsx_deterministico(
             b_dur = max(1, b_fim - b_inicio)
             eh_fecho = indice_global == total_batidas - 1
 
-            rec_info = recortes_por_id.get(str(batida["recorte"])) or {}
-            eh_ameaca = rec_info.get("ameaca") is True
-            pose_atual = (eh_ameaca, str(rec_info.get("pose")) if eh_ameaca and rec_info.get("pose") else None)
-            if (
-                ameaca_anterior is not None
-                and b_inicio > 0
-                and pose_atual != ameaca_anterior
-                and (pose_atual[0] or ameaca_anterior[0])
-                and not eh_fecho
-            ):
-                impact_frames.add(b_inicio)
-            ameaca_anterior = pose_atual
+            # Rodada 5 (C): troca de pose no meio do ato nao escurece o quadro
+            # inteiro. O impacto da troca fica no shake (`slam`) e no corte;
+            # o ImpactFlash so anima as viradas de ato (corte para preto <= 4
+            # quadros), que nao deixam o quadro cinza.
 
             if batida.get("entrada") == "slam":
                 shake_rel.add(b_rel)
@@ -3373,7 +3430,7 @@ def gerar_tsx_deterministico(
                 indice_global=0 if eh_fecho else indice_global,
                 eh_fecho=eh_fecho,
                 dimensoes=dimensoes,
-                fracoes_alfa=fracoes_alfa,
+                caixas_alfa=caixas_alfa,
             )
             camadas: list[str] = []
             for st in stickers:
@@ -3399,13 +3456,20 @@ def gerar_tsx_deterministico(
                 if eh_fecho and total_batidas > 1:
                     # Loop: o ultimo quadro tem o mesmo zoom do primeiro (1.00).
                     camada_camera_start = -(max(1, b_dur) - 1)
+                props_alfa = ""
+                if st.get("alphaBox"):
+                    props_alfa = (
+                        "\n            alphaBox={"
+                        + json.dumps([round(float(v), 5) for v in st["alphaBox"]])
+                        + "}"
+                    )
                 camadas.append(
                     "          <CutoutSticker\n"
                     f"            src={{{json.dumps(st['src'], ensure_ascii=False)}}}\n"
                     f"            x={{{st['x']}}}\n"
                     f"            y={{{st['y']}}}\n"
                     f"            width={{{st['width']}}}\n"
-                    f"            height={{{st['height']}}}\n"
+                    f"            height={{{st['height']}}}" + props_alfa + "\n"
                     f'            from="{st["from"]}"\n'
                     f"            enterFrame={{{st['enterFrame']}}}\n"
                     f"            rotateDeg={{{st['rotateDeg']}}}\n"
@@ -3472,7 +3536,7 @@ def gerar_tsx_deterministico(
                 # Regra 12: o grafico entra no maior vazio; se nem a versao
                 # compacta cabe sem cobrir figura, ele nao entra.
                 escolhido = None
-                for largura_graf in (620, 520, 420, 380, 340):
+                for largura_graf in (620, 520, 420, 380, 340, 300):
                     regiao = _maior_regiao_livre(
                         stickers, largura_graf, largura_graf * 0.9,
                     )

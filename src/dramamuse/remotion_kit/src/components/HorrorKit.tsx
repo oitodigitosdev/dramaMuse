@@ -68,10 +68,11 @@ const CAPTION_SLIDE_FRAMES = 3;
 // mais rapida que a entrada e nenhum cabecalho sobrevive ao gancho (>2,5 s).
 export const TITLE_HOLD_FRAMES = 45;
 export const TITLE_GANCHO_HOLD_FRAMES = 75;
-export const TITLE_EXIT_FRAMES = 8;
-// Rodada 4: a revelacao do titulo tambem fecha em 8 quadros (antes o spring
-// levava ~15); titulo nunca fica parcialmente visivel por mais de 8 quadros.
-export const TITLE_ENTRY_FRAMES = 8;
+// Rodada 5: entrada e saida em 6 quadros cada (no maximo 12 quadros
+// parcialmente visiveis no total). A saida e por mascara, com opacidade 1:
+// o titulo nunca fica cinza/meio transparente na virada.
+export const TITLE_EXIT_FRAMES = 6;
+export const TITLE_ENTRY_FRAMES = 6;
 // Flash: opacidade maxima 0,6 fora do corte para preto (regra 6).
 export const FLASH_MAX_OPACITY = 0.6;
 export const FLASH_FRAMES = 3;
@@ -656,6 +657,12 @@ export const CutoutSticker: React.FC<{
   /** Regra 11: camera global por ato e inicio relativo da batida no ato. */
   cameraFrames?: number;
   cameraStart?: number;
+  /**
+   * Rodada 5: bbox do alfa em fracao do PNG (x0, y0, x1, y1). `width`/`height`
+   * sao a caixa *visivel*; a imagem real e inflada por tras dela, entao a
+   * borda transparente do PNG nao engole a escala do heroi.
+   */
+  alphaBox?: [number, number, number, number];
 }> = ({
   src,
   x,
@@ -677,9 +684,15 @@ export const CutoutSticker: React.FC<{
   fromHeight,
   cameraFrames,
   cameraStart = 0,
+  alphaBox,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const [alfaX0, alfaY0, alfaX1, alfaY1] = alphaBox ?? [0, 0, 1, 1];
+  const alfaW = Math.max(0.05, alfaX1 - alfaX0);
+  const alfaH = Math.max(0.05, alfaY1 - alfaY0);
+  const comAlfa =
+    Boolean(alphaBox) && (alfaX0 > 0 || alfaY0 > 0 || alfaX1 < 1 || alfaY1 < 1);
 
   const localFrame = frame - enterFrame;
   if (localFrame < 0) return null;
@@ -714,7 +727,9 @@ export const CutoutSticker: React.FC<{
     x, width, height, Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX,
   );
   const vertical = posicaoVerticalDoRecorte(y, caixa.width, height);
-  const alturaBase = height && height > 0 ? height : caixa.width * 1.25;
+  const alturaBase = vertical.height && vertical.height > 0
+    ? vertical.height
+    : caixa.width * 1.25;
   const rad = ((Math.abs(rotateDeg) + 1.6) * Math.PI) / 180;
   const meiaLargura = (
     (caixa.width * Math.cos(rad) + alturaBase * Math.sin(rad)) * CAMERA_ZOOM_MAX
@@ -788,23 +803,48 @@ export const CutoutSticker: React.FC<{
     "drop-shadow(0px 10px 18px rgba(0, 0, 0, 0.38))",
   ];
 
+  // Rodada 5: `width`/`height` sao a caixa visivel (bbox do alfa). A imagem
+  // real entra inflada por tras dela (padding transparente do PNG) e o FLIP
+  // escala as duas coisas junto.
+  const escalaCaixa = larguraAtual / Math.max(1, caixa.width);
+  const larguraVisivel = larguraAtual;
+  const alturaVisivel = alturaBase * escalaCaixa;
+  const larguraImagem = larguraVisivel / alfaW;
+  const alturaImagem = alturaVisivel / alfaH;
+
   return (
     <div
       style={{
         position: "absolute",
         left,
         top,
-        width: larguraAtual,
+        width: larguraVisivel,
+        height: comAlfa ? alturaVisivel : undefined,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale * zoom}) rotate(${subtleRot}deg)`,
         filter: filtros.join(" "),
       }}
     >
-      <Img
-        src={staticFile(src)}
-        style={{ width: "100%", height: "auto", display: "block" }}
-      />
+      {comAlfa ? (
+        <Img
+          src={staticFile(src)}
+          style={{
+            position: "absolute",
+            left: -alfaX0 * larguraImagem,
+            top: -alfaY0 * alturaImagem,
+            width: larguraImagem,
+            height: alturaImagem,
+            maxWidth: "none",
+            display: "block",
+          }}
+        />
+      ) : (
+        <Img
+          src={staticFile(src)}
+          style={{ width: "100%", height: "auto", display: "block" }}
+        />
+      )}
     </div>
   );
 };
@@ -846,14 +886,15 @@ export const KineticTitle: React.FC<{
     easing: Easing.out(Easing.cubic),
   });
   // Regra 13: entrada por mascara (revelacao de baixo para cima), nunca fade.
-  // Rodada 4: a revelacao fecha em 8 quadros; o spring antigo levava ~15 e
-  // deixava o titulo meio transparente sobre a batida seguinte.
+  // Rodada 5: a saida tambem e por mascara (fecha de cima para baixo) e a
+  // opacidade fica 1 do inicio ao fim; o texto sai inteiro, sem ficar cinza.
   const alturaRevelada = (1 - p) * 100;
   const saida = interpolate(local, [hold, hold + TITLE_EXIT_FRAMES], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: Easing.in(Easing.cubic),
   });
+  const alturaEscondida = saida * 100;
   const lineDraw = interpolate(local, [0, TITLE_ENTRY_FRAMES], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -876,9 +917,9 @@ export const KineticTitle: React.FC<{
         right: SAFE_MARGIN,
         textAlign: "center",
         zIndex: 12,
-        opacity: 1 - saida,
-        // Revelacao de baixo para cima: a mascara abre de baixo para cima.
-        clipPath: `inset(0 0 ${Math.max(0, alturaRevelada)}% 0)`,
+        // Opacidade sempre 1: entra e sai por mascara, nunca por fade.
+        opacity: 1,
+        clipPath: `inset(${alturaEscondida}% 0 ${Math.max(0, alturaRevelada)}% 0)`,
       }}
     >
       <div
@@ -1647,13 +1688,15 @@ export const ImpactFlash: React.FC<{
   fullColorFrames?: number[];
 }> = ({ atFrames, color = "#000000", fullColorFrames = [] }) => {
   const frame = useCurrentFrame();
-  const active = atFrames.some(
-    (f) => frame >= f && frame <= f + FLASH_FRAMES - 1,
+  const inicio = atFrames.find(
+    (f) => frame >= f && frame < f + FLASH_FRAMES,
   );
-  if (!active) return null;
-  // Fora do corte para preto o flash nunca passa de 0,6 de opacidade; no
-  // corte para preto (<= 4 quadros) ele pode ser cheio, sempre em preto.
-  const corteParaPreto = fullColorFrames.includes(frame);
+  if (inicio === undefined) return null;
+  // Rodada 5: o quadros da mesma batida de flash compartilham o mesmo tipo.
+  // Antes so o primeiro quadro era cheio e os outros dois caíam para 0,6,
+  // deixando o quadro inteiro cinza (titulo e legenda apagados). O corte para
+  // preto vale para os 3 quadros (<= 4, regra 6); fora dele, 0,6 no maximo.
+  const corteParaPreto = fullColorFrames.includes(inicio);
   return (
     <AbsoluteFill
       style={{
