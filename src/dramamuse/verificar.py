@@ -118,13 +118,19 @@ def _quadro(mp4: str, t: float) -> Image.Image:
 
 def _checar_legenda_visivel(quadro: Image.Image) -> bool:
     """Karaoke visivel na faixa da legenda: amarelo (&H0000FFFF) ou carmim da
-    enfase (&H003333FF). Contar as duas cores evita reprovar justamente o
-    evento em que a palavra de impacto esta so com a terceira cor."""
+    enfase. Contar as duas cores evita reprovar justamente o evento em que a
+    palavra de impacto esta so com a terceira cor.
+
+    Rodada 6: o destaque do kit Remotion e o carmim #B32626 (179,38,38), um
+    ponto abaixo do limite antigo de 180 no canal R; a comparacao com > 180
+    reprovava legendas visiveis nele. O limite do vermelho desce para 160,
+    mantendo a especificidade (G e B baixos) e sem aceitar tons de fundo.
+    """
     w, h = quadro.size
     px = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1]))).tobytes()
     visiveis = sum(1 for i in range(0, len(px), 3)
                    if (px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
-                   or (px[i] > 180 and px[i + 1] < 90 and px[i + 2] < 90))
+                   or (px[i] > 160 and px[i + 1] < 90 and px[i + 2] < 90))
     return visiveis >= MIN_PIXELS_LEGENDA
 
 

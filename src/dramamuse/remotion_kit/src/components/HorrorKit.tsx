@@ -1243,10 +1243,17 @@ export const ChalkStamp: React.FC<{
       : 0;
 
   // Faixa propria logo abaixo do titulo: a caixa fica inteira dentro de
-  // [64, 1016], a fonte encolhe para o texto caber e o topo nunca sai de
-  // 250..360 (o carimbo nao cai mais na cara de um recorte).
+  // [64, 1016], a fonte encolhe para o texto caber.
   const faixa = faixaDoCarimbo(text, x, width);
-  const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);
+  // Rodada 6: o clamp era só do topo, então o texto descia até ~430 px e
+  // encostava na cabeça do recorte grande. Agora a caixa inteira fecha dentro
+  // de 250..360: o topo recua pela altura do texto.
+  const alturaTexto = faixa.fontSize * 0.98 * faixa.lines.length;
+  const topo = limitar(
+    y,
+    STAMP_BAND_TOP,
+    Math.max(STAMP_BAND_TOP, STAMP_BAND_BOTTOM - alturaTexto),
+  );
 
   return (
     <div

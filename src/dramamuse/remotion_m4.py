@@ -41,6 +41,12 @@ FAIXA_PALCO_TOPO = FAIXA_CABECALHO_BASE + MARGEM_SEGURA  # 424
 FAIXA_PALCO_BASE = 1570 - MARGEM_SEGURA  # 1506
 MARGEM_X_RECORTE = 24
 MAX_SOBREPOSICAO = 0.08
+# Rodada 6: enquanto o cabecalho (titulo de ato ou carimbo) esta visivel, a
+# caixa visivel do recorte nao invade a faixa do titulo. O recorte desce/reduz
+# no maximo o necessario e mantem 24 px de folga abaixo da faixa (regra 1/2).
+FOLGA_TITULO_RECORTE = 24
+TITULO_ENTRADA_QUADROS = 6
+TITULO_SAIDA_QUADROS = 6
 # Regra 9: recorte principal entre 55% e 70% da altura do palco; na dupla o
 # segundo plano tem 62% da altura do primeiro. Regra 11: zoom 1.00 -> 1.04.
 FRACAO_HERO_MIN = 0.55
@@ -65,7 +71,7 @@ FLASH_MAX_OPACIDADE = 0.6
 FLASH_FRAMES = 3
 RENDERER_PADRAO = "remotion_m4"
 RENDERERS_VALIDOS = ("remotion_m4", "ffmpeg")
-REMOTION_MODO_PADRAO = "llm"
+REMOTION_MODO_PADRAO = "deterministico"
 REMOTION_MODOS_VALIDOS = ("deterministico", "llm")
 RECORTES_PROVEDOR_PADRAO = "runware"
 RECORTES_PROVEDORES_VALIDOS = ("runware", "minimax")
@@ -117,7 +123,13 @@ def renderer_ativo() -> str:
 
 
 def remotion_modo_ativo() -> str:
-    """Modo de geracao do Episode.tsx via DRAMAMUSE_REMOTION_MODO (padrao: llm)."""
+    """Modo de geracao do Episode.tsx via DRAMAMUSE_REMOTION_MODO (padrao: deterministico).
+
+    Rodada 6: o caminho de producao passa a ser o deterministico ("o modelo
+    dirige, o kit executa"): o modelo so escreve o plano_visual e o kit decide
+    posicao, tamanho e animacao. O modo `llm` (modelo escrevendo o TSX) so roda
+    com DRAMAMUSE_REMOTION_MODO=llm explicito.
+    """
     bruto = os.getenv("DRAMAMUSE_REMOTION_MODO", "").strip().lower()
     if not bruto:
         return REMOTION_MODO_PADRAO
@@ -2998,6 +3010,30 @@ def _centro_na_base(altura: float, folga: float = 10.0) -> float:
     return FAIXA_PALCO_BASE - altura / 2 - folga
 
 
+def _reservar_faixa_titulo(
+    stickers: list[dict[str, Any]], topo_minimo: float,
+) -> None:
+    """Regra 2 (rodada 6): o recorte nao invade a faixa do cabecalho.
+
+    Enquanto o titulo de ato ou o carimbo esta visivel, a caixa visivel do
+    recorte (bbox do alfa) tem de ficar abaixo de `topo_minimo`. A base do
+    recorte continua apoiada no chao do palco: reduz largura e altura juntas
+    (sem distorcer o desenho) ate o topo caber. Nunca mexe na margem lateral
+    nem passa da faixa da legenda, entao a regra 1 segue intacta.
+    """
+    for sticker in stickers:
+        base = sticker["y"] + sticker["height"] / 2
+        excesso = topo_minimo - (sticker["y"] - sticker["height"] / 2)
+        if excesso <= 0:
+            continue
+        altura = max(1.0, sticker["height"] - excesso)
+        proporcao = altura / sticker["height"]
+        sticker["height"] = altura
+        sticker["width"] = sticker["width"] * proporcao
+        sticker["y"] = base - altura / 2
+        sticker["x"] = _encaixar_x(sticker["x"], sticker["width"])
+
+
 def _layout_batida(
     batida: dict[str, Any],
     arquivos_recorte: dict[str, str],
@@ -3007,6 +3043,7 @@ def _layout_batida(
     dimensoes: dict[str, tuple[int, int]] | None = None,
     caixas_alfa: dict[str, tuple[float, float, float, float]] | None = None,
     fracoes_alfa: dict[str, float] | None = None,
+    topo_minimo: float | None = None,
 ) -> list[dict[str, Any]]:
     """Calcula posicao, escala e entrada deterministica dos cutouts de uma batida.
 
@@ -3191,7 +3228,10 @@ def _layout_batida(
     else:
         stickers[0]["x"] = 540
 
-    return _finalizar_layout(stickers, dimensoes)
+    stickers = _finalizar_layout(stickers, dimensoes)
+    if topo_minimo is not None:
+        _reservar_faixa_titulo(stickers, topo_minimo)
+    return stickers
 
 
 def _ocupacao_palco(stickers: list[dict[str, Any]]) -> float:
@@ -3374,6 +3414,20 @@ def gerar_tsx_deterministico(
             impact_frames.add(ato_inicio)
             corte_para_preto.add(ato_inicio)
 
+        # Regra 2: o cabecalho (titulo de ato ou carimbo) ocupa 250..360. Enquanto
+        # ele esta visivel, os recortes reservam a faixa + 24 px.
+        titulo = str(ato.get("titulo") or "").strip()
+        primeira_batida = (ato.get("batidas") or [{}])[0]
+        carimbo_no_inicio = bool(primeira_batida.get("carimbo"))
+        hold_titulo = (
+            TITULO_GANCHO_HOLD_FRAMES if ato_inicio == 0 else TITULO_HOLD_FRAMES
+        )
+        janela_titulo_fim = (
+            hold_titulo + TITULO_ENTRADA_QUADROS + TITULO_SAIDA_QUADROS
+        )
+        mostra_titulo = bool(titulo) and not carimbo_no_inicio
+        topo_cabecalho = FAIXA_CABECALHO_BASE + FOLGA_TITULO_RECORTE
+
         shake_rel: set[int] = set()
         batidas_jsx: list[str] = []
 
@@ -3383,6 +3437,15 @@ def gerar_tsx_deterministico(
             b_rel = max(0, b_inicio - ato_inicio)
             b_dur = max(1, b_fim - b_inicio)
             eh_fecho = indice_global == total_batidas - 1
+            # Titulo do ato visivel nos primeiros quadros; carimbo da batida
+            # visivel do inicio ao fim da batida. Ambos reservam o cabecalho.
+            cabecalho_visivel = mostra_titulo and b_rel < janela_titulo_fim
+            if (
+                not cabecalho_visivel
+                and isinstance(batida.get("carimbo"), str)
+                and batida["carimbo"].strip()
+            ):
+                cabecalho_visivel = True
 
             # Rodada 5 (C): troca de pose no meio do ato nao escurece o quadro
             # inteiro. O impacto da troca fica no shake (`slam`) e no corte;
@@ -3431,6 +3494,7 @@ def gerar_tsx_deterministico(
                 eh_fecho=eh_fecho,
                 dimensoes=dimensoes,
                 caixas_alfa=caixas_alfa,
+                topo_minimo=topo_cabecalho if cabecalho_visivel else None,
             )
             camadas: list[str] = []
             for st in stickers:
@@ -3571,23 +3635,19 @@ def gerar_tsx_deterministico(
             )
             indice_global += 1
 
-        titulo = str(ato.get("titulo") or "").strip()
         titulo_jsx = ""
         # Regra 2: titulo so no gancho (<= 2,5 s) e cabecalho de ato so na
         # virada, com janela de ~1,5 s. Nunca junto do carimbo (mesma faixa).
-        primeira_batida = (ato.get("batidas") or [{}])[0]
-        carimbo_no_inicio = bool(primeira_batida.get("carimbo"))
-        if titulo and not carimbo_no_inicio:
+        if mostra_titulo:
             usa_title = True
             tam = 84 if len(titulo) > 22 else (96 if len(titulo) > 16 else 110)
-            hold = TITULO_GANCHO_HOLD_FRAMES if ato_inicio == 0 else TITULO_HOLD_FRAMES
             titulo_jsx = (
                 "        <KineticTitle\n"
                 f"          title={{{json.dumps(titulo, ensure_ascii=False)}}}\n"
                 "          y={250}\n"
                 f"          size={{{tam}}}\n"
                 "          enterFrame={0}\n"
-                f"          holdFrames={{{hold}}}\n"
+                f"          holdFrames={{{hold_titulo}}}\n"
                 "        />\n"
             )
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -1145,7 +1146,8 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     assert "LARGURA_POR_CARACTERE = 0.74" in kit
     assert "Math.floor(caixa / (limpo.length * fator))" in kit
     assert "y = 330," in kit
-    assert "const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);" in kit
+    # Rodada 6: a caixa inteira fica em 250..360 (o texto nao desce mais ate o recorte).
+    assert "STAMP_BAND_BOTTOM - alturaTexto" in kit
     assert "faixa.lines.map" in kit
     # recorte, card e grafico: posicao final dentro da area segura horizontal
     assert "export function posicaoDoRecorte" in kit
@@ -3013,15 +3015,17 @@ def test_revisar_visual_redimensiona_stills_para_540x960_jpeg(tmp_path, monkeypa
 
 # --- modo deterministico ----------------------------------------------------
 
-def test_remotion_modo_ativo_padrao_llm_e_invalido(monkeypatch):
+def test_remotion_modo_ativo_padrao_deterministico_e_llm_so_explicito(monkeypatch):
+    # Rodada 6: "o modelo dirige, o kit executa" — o padrao de producao e o
+    # deterministico; o `llm` so roda quando pedido explicitamente.
     monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
-    assert remotion_m4.remotion_modo_ativo() == "llm"
+    assert remotion_m4.remotion_modo_ativo() == "deterministico"
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "  DETERMINISTICO  ")
+    assert remotion_m4.remotion_modo_ativo() == "deterministico"
 
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "  LLM  ")
     assert remotion_m4.remotion_modo_ativo() == "llm"
-
-    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "deterministico")
-    assert remotion_m4.remotion_modo_ativo() == "deterministico"
 
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "modo_inexistente")
     with pytest.raises(ValueError, match="DRAMAMUSE_REMOTION_MODO invalido"):
@@ -3109,6 +3113,52 @@ def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_pat
         (work_dir / "src/Episode.tsx").write_text(tsx, encoding="utf-8")
         res = remotion_m4._rodar_tsc(work_dir)
         assert res.returncode == 0, f"tsc falhou:\n{res.stdout}\n{res.stderr}"
+
+
+def test_layout_solo_098_com_titulo_visivel_respeita_a_faixa_do_titulo():
+    # Caixas reais de um episodio (702x868, bbox do alfa 8..694 x 8..860):
+    # solo_close em escala hero da 0,98 do palco. Com o titulo visivel, a caixa
+    # visivel tem de ficar abaixo de 360 + 24.
+    dims = {"heroi": (702, 868)}
+    alfa = {"heroi": (8 / 702, 8 / 868, 694 / 702, 860 / 868)}
+    batida = {
+        "inicio_frame": 0, "fim_frame": 45, "recorte": "heroi", "apoio": [],
+        "escala": "hero", "entrada": "slam", "composicao": "solo_close",
+    }
+    topo = remotion_m4.FAIXA_CABECALHO_BASE + remotion_m4.FOLGA_TITULO_RECORTE
+    com_titulo = remotion_m4._layout_batida(
+        batida, {"heroi": "assets/heroi.png"}, indice_global=0, eh_fecho=False,
+        dimensoes=dims, caixas_alfa=alfa, topo_minimo=topo,
+    )
+    principal = com_titulo[0]
+    assert principal["y"] - principal["height"] / 2 >= topo
+
+    sem_titulo = remotion_m4._layout_batida(
+        batida, {"heroi": "assets/heroi.png"}, indice_global=0, eh_fecho=False,
+        dimensoes=dims, caixas_alfa=alfa,
+    )
+    # Fora da janela do titulo o heroi continua com a presenca cheia.
+    assert abs(principal["height"] - sem_titulo[0]["height"]) <= 1
+    assert sem_titulo[0]["height"] >= 0.97 * (
+        remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    )
+
+
+def test_reserva_faixa_titulo_reduz_recorte_que_invadiria_o_cabecalho():
+    stickers = [{"x": 540, "y": 500, "width": 600, "height": 1000, "zIndex": 12}]
+    remotion_m4._reservar_faixa_titulo(stickers, 384.0)
+    sticker = stickers[0]
+    base = sticker["y"] + sticker["height"] / 2
+    assert sticker["y"] - sticker["height"] / 2 >= 384.0
+    # A base continua apoiada no chao do palco e a proporcao do desenho e mantida.
+    assert base == pytest.approx(1000.0)
+    assert sticker["width"] == pytest.approx(600 * sticker["height"] / 1000)
+
+
+def test_horror_kit_fecha_a_caixa_do_carimbo_dentro_da_faixa():
+    kit = (remotion_m4.KIT_DIR / "src/components/HorrorKit.tsx").read_text(encoding="utf-8")
+    assert "const alturaTexto = faixa.fontSize * 0.98 * faixa.lines.length;" in kit
+    assert "STAMP_BAND_BOTTOM - alturaTexto" in kit
 
 
 def test_montar_remotion_m4_modo_deterministico_zero_chamadas_m4_tsx_e_revisao(
@@ -3214,6 +3264,98 @@ def test_montar_remotion_m4_modo_deterministico_zero_chamadas_m4_tsx_e_revisao(
     root_tsx = (tmp_path / "remotion/src/Root.tsx").read_text(encoding="utf-8")
     assert '<Frame0Cover src="assets/capa.jpg" />' in root_tsx
     assert "<SyncedCaptions cues={captionsData} />" in root_tsx
+
+
+def test_montar_remotion_m4_padrao_deterministico_usa_ass_alpha_e_fundo_do_vizinho(
+    tmp_path, monkeypatch,
+):
+    """Caminho de producao (sem DRAMAMUSE_REMOTION_MODO): deterministico.
+
+    Prova que o pipeline passa o `legendas.ass` (cues por palavra), entrega o
+    `bbox_alpha` dos recortes ao kit e reaproveita o fundo do ato vizinho no ato
+    paper — as regras das rodadas 1-5 chegam inteiras ao render de producao.
+    """
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    capa = pasta / "capa.jpg"
+    Image.new("RGB", (96, 96), (20, 10, 8)).save(capa)
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:01,500\nhello dark world\n", encoding="utf-8",
+    )
+    (pasta / "legendas.ass").write_text(
+        "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+        "Format: Layer, Start, End, Style, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:01.50,Default,{\\k50}hello "
+        "{\\k50}dark {\\k50}world\n",
+        encoding="utf-8",
+    )
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "hello dark world"}]}
+
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("modo padrao deterministico nao chama o M4"),
+    )
+    monkeypatch.setattr(
+        remotion_m4,
+        "_carregar_ou_gerar_plano",
+        lambda *a, **k: (_plano_valido(total_frames=360), None),
+    )
+    monkeypatch.setattr(
+        remotion_m4,
+        "preparar_assets_plano_visual",
+        lambda *a, **k: (
+            [
+                {
+                    "id": f"sujeito_{i}", "kind": "cutout",
+                    "file": f"assets/sujeito_{i}.png", "w": 512, "h": 512,
+                    "bbox_alpha": [8, 8, 504, 504],
+                }
+                for i in range(5)
+            ]
+            + [
+                {"id": "rua", "kind": "bg", "file": "assets/rua.png", "w": 1080, "h": 1920},
+                {"id": "quarto", "kind": "bg", "file": "assets/quarto.png", "w": 1080, "h": 1920},
+            ],
+            0,
+        ),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "_rodar_tsc",
+        lambda work: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc", "render_duracao_s": 1.0}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+    monkeypatch.setattr(
+        remotion_m4, "finalizar_mp4_com_audio",
+        lambda origem, destino, **kwargs: (open(destino, "wb").write(b"mp4"), destino)[1],
+    )
+
+    meta = remotion_m4.montar_remotion_m4(
+        str(pasta), roteiro, [str(capa)], str(audio), str(srt),
+        str(pasta / "short.mp4"), capa=str(capa), duracao_s=12.0,
+    )
+
+    assert meta["remotion_modo"] == "deterministico"
+    cues = json.loads((tmp_path / "remotion/src/captions.json").read_text(encoding="utf-8"))
+    assert cues and all("words" in cue for cue in cues), "ASS nao chegou as cues"
+    tsx = (pasta / "remotion_episode.tsx").read_text(encoding="utf-8")
+    assert "alphaBox={" in tsx, "bbox_alpha nao chegou ao kit"
+    # Ato paper sem fundo_id herda o fundo do vizinho (regra 4/12).
+    assert tsx.count('bgImage={"assets/rua.png"}') >= 2
+    assert not list(pasta.glob("remotion_m4_raw-geracao-*.txt"))
 
 
 def test_verificar_render_remotion_aprova_modo_deterministico_sem_geracao_llm(tmp_path):

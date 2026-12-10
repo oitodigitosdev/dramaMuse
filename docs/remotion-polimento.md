@@ -4,6 +4,15 @@ Status: em prova (09/12/2026). A dinâmica do Remotion fica como está: recortes
 carimbos, documentos, gráficos e legenda sincronizada. O que muda é o acabamento, para o
 resultado parar de parecer amador. O render legado de tela cheia em ffmpeg não é o padrão.
 
+## Modo de produção (rodada 6)
+
+O modo determinístico é o **padrão** desde a rodada 6 (`REMOTION_MODO_PADRAO =
+"deterministico"`): "o modelo dirige, o kit executa". O modelo só escreve o
+`plano_visual`; o kit posiciona, dimensiona e anima, então o acabamento não
+depende do TSX que o modelo inventa (e uma falha do M4/tsc cai no mesmo
+caminho). O modo `llm` (modelo escrevendo o `Episode.tsx`) só roda com
+`DRAMAMUSE_REMOTION_MODO=llm` explícito.
+
 ## Veredito do Marcos (09/12) e o que os quadros mostram
 
 Os quadros foram lidos no `avulso-2026-12-08-noite`, que já saiu com o código atual de produção.
@@ -105,3 +114,12 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
     piscar.
 15. **Borda do recorte.** Abertura morfológica vertical na metade de baixo da máscara para
     cortar escorridos finos (largura ≤ 6 px, altura ≥ 15 px) antes do contorno.
+
+## Rodada 6 (10/12): faixa do título reservada
+
+16. **Faixa do título é intocável.** Enquanto o cabeçalho está visível (título de ato
+    ou carimbo na janela de ~1,5 s), a caixa visível do recorte — o `bbox_alpha` do
+    alfa — fica abaixo de 360 + 24 px. O kit reduz o recorte mantendo a base no chão
+    do palco; a margem de 24 px e a faixa da legenda continuam valendo. O
+    `ChalkStamp` também passou a fechar a caixa dentro de 250–360 (antes o topo era
+    clampado, mas o texto descia até ~430 px e encostava na cabeça do herói).
