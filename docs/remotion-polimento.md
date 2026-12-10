@@ -123,3 +123,32 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
     do palco; a margem de 24 px e a faixa da legenda continuam valendo. O
     `ChalkStamp` também passou a fechar a caixa dentro de 250–360 (antes o topo era
     clampado, mas o texto descia até ~430 px e encostava na cabeça do herói).
+
+## Rodada 7 (10/12): ritmo de corte, apoio grande e fundo preso sob os pés
+
+17. **Ritmo de corte no kit.** O `--verificar` mede `cortes_por_min` (mínimo 12,
+    referência aprovada 17) e `maior_intervalo_sem_corte_s` (máximo 12 s) com
+    `scdet`. Os limiares **não** mudam: o kit é que corta mais. `agendar_cortes`
+    percorre o tempo todo e, a cada `INTERVALO_MAX_SEM_CORTE_S` (1,8 s), escolhe
+    a melhor palavra da legenda (tempos do ASS) dentro de uma janela, preferindo
+    palavras que o plano enfatiza (título, carimbo, documento) e palavras
+    longas/substantivos. Cada corte é um reenquadramento seco do mesmo recorte:
+    punch-in no rosto (1,45x), troca de lado (1,35x, 140 px) ou close de detalhe
+    — este último recorta o próprio PNG (`alphaBox` fechado no rosto) e escala;
+    entra já na caixa nova (`reframe`/FLIP de si mesmo), sem flash e sem
+    escurecer o quadro. Um corte de 12% de escala não chegava ao `scdet=10`
+    (score 4–10); por isso o reenquadramento é forte. Cortes não caem na janela
+    do cabeçalho (regra 16) nem colados na virada de batida. O corte de virada
+    de ato continua.
+18. **Apoio nunca em miniatura.** Nenhum recorte de apoio visível fica com altura
+    menor que 22% do palco (`ALTURA_MINIMA_APOIO`). Se o espaço ao lado do herói
+    não comporta, o herói cede largura (base no chão) até caber; se nem no piso
+    do herói (regra 9) couber, o apoio não entra naquela batida. Vale para
+    `lado_a_lado`, `objeto_frente` e `trio`.
+19. **Fundo branco preso sob o sujeito.** O flood-fill do alfa só pega o branco
+    alcançável pela borda. As pernas e a sombra do chão podem fechar um bolsão de
+    fundo claro embaixo do sujeito, que ficava opaco e aparecia como uma mancha
+    branca sob os pés. A limpeza de alfa agora devolve esse bolsão ao fundo
+    quando ele é grande, largo e se abre na parte de baixo do desenho; detalhes
+    claros pequenos (olho, dente, brilho) e buracos do meio do corpo continuam
+    opacos. Sombra clara pintada no desenho não é mexida.

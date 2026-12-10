@@ -1131,3 +1131,165 @@ def test_fundo_com_moldura_clara_e_aparado_antes_do_render(tmp_path):
     assert aparado.size == (200 - 2 * borda, 300 - 2 * borda)
     canto = aparado.getpixel((0, 0))
     assert max(canto) < 60, canto
+
+
+# --- rodada 7 (A): ritmo de corte ancorado nas palavras -------------------
+
+def _palavras_por_segundo(inicio_frame: int, fim_frame: int, passo: int = 12):
+    return [
+        {"text": f"palavra{indice}", "startFrame": frame, "endFrame": frame + 8}
+        for indice, frame in enumerate(range(inicio_frame, fim_frame, passo))
+    ]
+
+
+def test_agendar_cortes_ancora_em_palavras_e_respeita_espacamento():
+    palavras = _palavras_por_segundo(0, 900)
+    cortes = remotion_m4.agendar_cortes(0, 900, palavras)
+    inicios = {palavra["startFrame"] for palavra in palavras}
+    assert cortes, "nenhum corte agendado para 30 s de fala continua"
+    assert all(corte in inicios for corte in cortes)
+    # ritmo: nenhum vazio maior que o intervalo maximo (mais a meia janela de
+    # procura) e nenhum corte colado no anterior
+    maximo = (
+        remotion_m4.INTERVALO_MAX_SEM_CORTE_S
+        + remotion_m4.INTERVALO_MAX_SEM_CORTE_S * 0.35
+    ) * remotion_m4.FPS
+    minimo = remotion_m4.ESPACAMENTO_MIN_CORTE_S * remotion_m4.FPS
+    pontos = [0, *cortes, 900]
+    intervalos = [b - a for a, b in zip(pontos, pontos[1:])]
+    assert max(intervalos) <= maximo + remotion_m4.FPS
+    assert min(intervalos) >= minimo
+    # densidade minima do portao (>= 12 cortes/min em 30 s = 6 cortes)
+    assert len(cortes) >= 6
+
+
+def test_agendar_cortes_prefere_palavra_enfatizada_do_plano():
+    # alvo em 60 quadros (2 s): as duas palavras estao na janela e a enfase
+    # do plano decide, mesmo com a outra um pouco mais perto do alvo.
+    palavras = [
+        {"text": "bleached", "startFrame": 58, "endFrame": 70},
+        {"text": "e", "startFrame": 61, "endFrame": 70},
+    ]
+    cortes = remotion_m4.agendar_cortes(
+        0, 200, palavras, intervalo_max_s=2.0,
+        enfatizadas=frozenset({"bleached"}),
+    )
+    assert 58 in cortes
+
+
+def test_tsx_corta_batida_longa_com_reenquadro_seco_sem_flash():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 300, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [_batida("a", inicio_frame=0, fim_frame=300)],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 300)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 300, captions)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert len(blocos) > 1, "batida de 10 s sem nenhum corte seco"
+    assert tsx.count("<Sequence") == len(blocos) + 1  # + a Sequence do ato
+    # corte seco: o recorte do corte entra na caixa nova (FLIP de si mesmo,
+    # sem animacao de entrada) e sem flash/escurecimento
+    for bloco in blocos[1:]:
+        assert "reframe={true}" in bloco
+        assert "continuous={true}" in bloco
+        campos = _campos_cutout(bloco)
+        for campo in ("x", "y", "width", "height"):
+            achado = re.search(rf"from{campo.capitalize()}=\{{(-?[\d.]+)\}}", bloco)
+            assert achado and float(achado.group(1)) == campos[campo]
+    assert "<ImpactFlash" not in tsx
+    assert "opacity={0." not in tsx
+
+
+# --- rodada 7 (B): apoio nunca em miniatura -------------------------------
+
+def test_apoio_nao_entra_menor_que_22_por_cento_do_palco():
+    # apoio muito largo: no espaco lateral ele ficaria com poucos pixels de
+    # altura (a "figurinha" da 09-manha). Nao entra.
+    dimensoes = {"a": (512, 1024), "largo": (2048, 256)}
+    stickers = remotion_m4._layout_batida(
+        _batida("a", ["largo"], composicao="lado_a_lado"),
+        {"a": "assets/a.png", "largo": "assets/largo.png"},
+        indice_global=0, eh_fecho=False, dimensoes=dimensoes,
+    )
+    faixa = remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    assert [sticker["_id"] for sticker in stickers] == ["a"]
+    assert stickers[0]["height"] >= remotion_m4.FRACAO_HERO_MIN * faixa
+
+
+def test_apoio_que_cabe_entra_com_altura_minima_e_heroi_cede():
+    dimensoes = {"a": (512, 640), "b": (512, 640)}
+    stickers = remotion_m4._layout_batida(
+        _batida("a", ["b"], composicao="lado_a_lado"),
+        {"a": "assets/a.png", "b": "assets/b.png"},
+        indice_global=0, eh_fecho=False, dimensoes=dimensoes,
+    )
+    faixa = remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    assert len(stickers) == 2
+    apoio = stickers[1]
+    assert apoio["height"] >= remotion_m4.ALTURA_MINIMA_APOIO
+    assert apoio["height"] <= faixa * 0.62 + 1
+    # o heroi continua com presenca de heroi (regra 9)
+    assert stickers[0]["height"] >= remotion_m4.FRACAO_HERO_MIN * faixa
+
+
+# --- rodada 7 (C): fundo branco preso sob os pes --------------------------
+
+def _sujeito_com_fundo_preso(destino: Path) -> None:
+    """Pernas e sombra de chao fecham um bolsao de fundo branco embaixo."""
+    img = Image.new("RGB", (200, 200), (255, 255, 255))
+    for x in range(40, 160):          # tronco
+        for y in range(20, 120):
+            img.putpixel((x, y), (25, 15, 10))
+    for x in range(50, 80):           # perna esquerda
+        for y in range(120, 175):
+            img.putpixel((x, y), (25, 15, 10))
+    for x in range(120, 150):         # perna direita
+        for y in range(120, 175):
+            img.putpixel((x, y), (25, 15, 10))
+    for x in range(40, 160):          # sombra do chao (linha fina)
+        for y in range(175, 181):
+            img.putpixel((x, y), (60, 55, 50))
+    for x in range(92, 100):          # detalhe claro INTERNO (deve ficar)
+        for y in range(60, 68):
+            img.putpixel((x, y), (255, 255, 255))
+    img.save(destino)
+
+
+def _branco_opaco(rgba: Image.Image) -> int:
+    largura, altura = rgba.size
+    pixels = rgba.load()
+    total = 0
+    for y in range(altura):
+        for x in range(largura):
+            r, g, b, a = pixels[x, y]
+            if a > 200 and min(r, g, b) >= 250:
+                total += 1
+    return total
+
+
+def test_recortar_sticker_remove_fundo_branco_preso_sob_os_pes(tmp_path):
+    origem = tmp_path / "bruto.png"
+    destino = tmp_path / "sticker.png"
+    _sujeito_com_fundo_preso(origem)
+    remotion_m4.recortar_sticker(origem, destino)
+    with Image.open(destino) as im:
+        rgba = im.convert("RGBA")
+        branco = _branco_opaco(rgba)
+    # so o detalhe interno (8x8) continua branco opaco
+    assert 20 <= branco <= 200, branco
+
+
+def test_buraco_de_fundo_pequeno_ou_no_meio_continua_opaco(tmp_path):
+    origem = tmp_path / "bruto.png"
+    _sujeito_com_furo(origem)
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(origem, destino)
+    with Image.open(destino) as im:
+        rgba = im.convert("RGBA")
+    largura, altura = rgba.size
+    assert rgba.getpixel((largura // 2, altura // 2))[3] == 255

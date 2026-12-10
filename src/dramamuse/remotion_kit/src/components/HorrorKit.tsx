@@ -195,6 +195,7 @@ export function posicaoDoRecorte(
   height?: number,
   rotateDeg = 0,
   zoom = 1,
+  limitarCaixa = true,
 ): { left: number; width: number } {
   const larguraMaxima = STAGE_WIDTH - 2 * CUTOUT_MARGIN_X; // 1032
   const caixa = limitar(width, 80, larguraMaxima);
@@ -205,11 +206,15 @@ export function posicaoDoRecorte(
   const rad = (Math.abs(rotateDeg) * Math.PI) / 180;
   const bboxLargura = (caixa * Math.cos(rad) + altura * Math.sin(rad)) * zoom;
   const meia = bboxLargura / 2;
-  const centro = limitar(
-    x,
-    CUTOUT_MARGIN_X + meia,
-    STAGE_WIDTH - CUTOUT_MARGIN_X - meia,
-  );
+  // Rodada 7: o corte seco de reenquadramento (punch-in) pode sangrar para fora
+  // da zona do palco; nesse caso o Python ja limitou a caixa ao quadro.
+  const centro = limitarCaixa
+    ? limitar(
+        x,
+        CUTOUT_MARGIN_X + meia,
+        STAGE_WIDTH - CUTOUT_MARGIN_X - meia,
+      )
+    : x;
   return { left: centro, width: caixa };
 }
 
@@ -658,6 +663,11 @@ export const CutoutSticker: React.FC<{
   cameraFrames?: number;
   cameraStart?: number;
   /**
+   * Rodada 7: corte seco de reenquadramento. A caixa ja vem fechada pelo
+   * Python e pode sangrar a zona do palco (punch-in); o kit nao re-clampa.
+   */
+  reframe?: boolean;
+  /**
    * Rodada 5: bbox do alfa em fracao do PNG (x0, y0, x1, y1). `width`/`height`
    * sao a caixa *visivel*; a imagem real e inflada por tras dela, entao a
    * borda transparente do PNG nao engole a escala do heroi.
@@ -685,6 +695,7 @@ export const CutoutSticker: React.FC<{
   cameraFrames,
   cameraStart = 0,
   alphaBox,
+  reframe = false,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -724,9 +735,14 @@ export const CutoutSticker: React.FC<{
   // camera entram na conta: o canto do retangulo rotacionado nunca cruza a
   // margem de 24 px.
   const caixa = posicaoDoRecorte(
-    x, width, height, Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX,
+    x, width, height, Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX, !reframe,
   );
-  const vertical = posicaoVerticalDoRecorte(y, caixa.width, height);
+  const vertical = reframe
+    ? {
+        top: y,
+        height: height && height > 0 ? height : caixa.width * 1.25,
+      }
+    : posicaoVerticalDoRecorte(y, caixa.width, height);
   const alturaBase = vertical.height && vertical.height > 0
     ? vertical.height
     : caixa.width * 1.25;
