@@ -48,16 +48,30 @@ export const HERO_HEIGHT_MAX = 0.7;
 // Regra 11: camera global 1.00 -> 1.04 por ato; o fundo anda menos (1.00 -> 1.02).
 export const CAMERA_ZOOM_MAX = 1.04;
 export const BG_ZOOM_MAX = 1.02;
+// Rodada 4: o fundo tem de cobrir 100% do quadro. O blur do fundo espalha o
+// desfoque ~3 sigma para fora do elemento; com o fundo colado no quadro, o
+// fringe transparente aparecia como moldura cinza de ~20-30 px. O fundo e
+// desenhado num retangulo maior que o quadro (margem abaixo), entao o fringe
+// cai fora da area visivel mesmo com o blur no maximo e a camera em 1.00.
+const BG_BLUR_PX = 3;
+const BG_MARGEM_PX = Math.ceil(BG_BLUR_PX * 3) + 10; // 19 px
 // Regra 13: titulo de uma linha preenche de 60 a 80% da largura util.
 export const TITLE_TARGET_WIDTH = 0.72;
 export const TITLE_MIN_FONT = 44;
 // Toda cue de legenda fica 100% opaca a partir do quadro de inicio + 3.
 export const CAPTION_FADE_FRAMES = 3;
+// Rodada 4: a caixa do destaque chega na palavra nova em no maximo 3 quadros
+// (interpolacao com easing out) e fica parada o resto da palavra. O spring
+// antigo levava ~15 quadros e deixava a caixa entre duas palavras nos stills.
+const CAPTION_SLIDE_FRAMES = 3;
 // Titulo/cabecalho: entra por spring, fica ~1,5 s e sai (regra 2). A saida e
 // mais rapida que a entrada e nenhum cabecalho sobrevive ao gancho (>2,5 s).
 export const TITLE_HOLD_FRAMES = 45;
 export const TITLE_GANCHO_HOLD_FRAMES = 75;
 export const TITLE_EXIT_FRAMES = 8;
+// Rodada 4: a revelacao do titulo tambem fecha em 8 quadros (antes o spring
+// levava ~15); titulo nunca fica parcialmente visivel por mais de 8 quadros.
+export const TITLE_ENTRY_FRAMES = 8;
 // Flash: opacidade maxima 0,6 fora do corte para preto (regra 6).
 export const FLASH_MAX_OPACITY = 0.6;
 export const FLASH_FRAMES = 3;
@@ -371,7 +385,22 @@ const PaperGrain: React.FC<{ opacity?: number }> = ({ opacity = 1 }) => {
           />
           <feColorMatrix type="saturate" values="0" />
           <feComponentTransfer>
-            <feFuncA type="table" tableValues="0 0.9" />
+            <feFuncA type="table" tableValues="0 1" />
+          </feComponentTransfer>
+        </filter>
+        {/* Rodada 4: fibra longa em escala de papel (o grao fino sozinho nao
+            aparecia em 1080x1920). */}
+        <filter id={`fibra-${uid}`} x="0" y="0" width="100%" height="100%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.008 0.5"
+            numOctaves="4"
+            seed="7"
+            stitchTiles="stitch"
+          />
+          <feColorMatrix type="saturate" values="0" />
+          <feComponentTransfer>
+            <feFuncA type="table" tableValues="0 0.55" />
           </feComponentTransfer>
         </filter>
         <filter id={`mancha-${uid}`} x="-20%" y="-20%" width="140%" height="140%">
@@ -384,29 +413,55 @@ const PaperGrain: React.FC<{ opacity?: number }> = ({ opacity = 1 }) => {
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(38)"
         >
-          <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(236,222,192,0.12)" strokeWidth="1.3" />
+          <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(236,222,192,0.3)" strokeWidth="1.5" />
         </pattern>
       </defs>
       <rect
         width="1080"
         height="1920"
         filter={`url(#grao-${uid})`}
-        opacity={0.55 * opacity}
+        opacity={Math.min(1, opacity)}
         style={{ mixBlendMode: "overlay" }}
+      />
+      <rect
+        width="1080"
+        height="1920"
+        filter={`url(#fibra-${uid})`}
+        opacity={0.62 * opacity}
+        style={{ mixBlendMode: "multiply" }}
       />
       <rect width="1080" height="1920" fill={`url(#hachura-${uid})`} opacity={0.9} />
       <g filter={`url(#mancha-${uid})`} opacity={0.9 * opacity}>
         <ellipse cx="210" cy="520" rx="300" ry="420" fill="rgba(214,190,150,0.20)" />
         <ellipse cx="900" cy="1450" rx="340" ry="380" fill="rgba(198,172,132,0.16)" />
         <ellipse cx="560" cy="980" rx="420" ry="260" fill="rgba(70,52,34,0.18)" />
+        <ellipse cx="120" cy="1640" rx="260" ry="220" fill="rgba(233,214,178,0.13)" />
+        <ellipse cx="980" cy="180" rx="230" ry="200" fill="rgba(90,68,42,0.16)" />
       </g>
-      <rect
-        width="1080"
-        height="1920"
-        fill="none"
-        stroke="rgba(32,24,16,0.55)"
-        strokeWidth="90"
-      />
+      {/* Marcas de tinta irregulares na borda: dao o envelhecimento sem virar
+          moldura uniforme (a moldura de 90 px saiu na rodada 4). */}
+      <g opacity={0.55 * opacity} fill="none" strokeLinecap="round">
+        <path
+          d="M0 120 Q 26 420 8 760 T 14 1180 Q 10 1420 0 1600"
+          stroke="rgba(24,17,10,0.55)"
+          strokeWidth="20"
+        />
+        <path
+          d="M1080 260 Q 1058 560 1074 860 T 1066 1320 Q 1072 1580 1080 1740"
+          stroke="rgba(24,17,10,0.5)"
+          strokeWidth="16"
+        />
+        <path
+          d="M60 0 Q 420 18 760 4 T 1020 0"
+          stroke="rgba(20,14,8,0.45)"
+          strokeWidth="14"
+        />
+        <path
+          d="M120 1920 Q 480 1898 820 1914 T 1080 1906"
+          stroke="rgba(20,14,8,0.5)"
+          strokeWidth="18"
+        />
+      </g>
     </svg>
   );
 };
@@ -453,6 +508,7 @@ export const Stage: React.FC<{
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.quad),
   });
+  const papel = palette === "paper";
   const papelProcedural = palette === "paper" && !bgImage;
 
   return (
@@ -494,24 +550,38 @@ export const Stage: React.FC<{
       )}
 
       {bgImage && (
-        <Img
-          src={staticFile(bgImage)}
+        // Rodada 4: retangulo maior que o quadro; o fringe do blur cai fora.
+        <div
           style={{
             position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            opacity: palette === "paper" ? Math.min(bgOpacity, 0.8) : bgOpacity,
-            transform: `scale(${bgScale})`,
-            // Regra 11: fundo desfocado 2-4 px e escurecido atras do sujeito.
-            filter:
-              palette === "paper"
-                ? "blur(3px) sepia(0.45) contrast(1.18) brightness(1.0)"
-                : "blur(3px) contrast(1.18) brightness(1.35)",
+            inset: `-${BG_MARGEM_PX}px`,
+            overflow: "hidden",
           }}
-        />
+        >
+          <Img
+            src={staticFile(bgImage)}
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: palette === "paper" ? Math.min(bgOpacity, 0.72) : bgOpacity,
+              transform: `scale(${Math.max(1, bgScale)})`,
+              // Regra 11: fundo desfocado 2-4 px e escurecido atras do sujeito.
+              // No ato paper o fundo reaproveitado vira papel: sepia, dessaturado,
+              // escurecido, com o grao por cima (logo abaixo).
+              filter:
+                palette === "paper"
+                  ? `blur(${BG_BLUR_PX}px) sepia(0.62) saturate(0.5) contrast(1.12) brightness(0.56)`
+                  : `blur(${BG_BLUR_PX}px) contrast(1.18) brightness(1.35)`,
+            }}
+          />
+        </div>
       )}
+
+      {/* Grao de papel sempre no ato paper: cobre tambem o fundo reaproveitado. */}
+      {papel && <PaperGrain opacity={papelProcedural ? 1 : 0.85} />}
 
       {rings && !papelProcedural && (
         <svg
@@ -770,15 +840,21 @@ export const KineticTitle: React.FC<{
   const hold = Math.max(1, holdFrames);
   if (local < 0 || local > hold + TITLE_EXIT_FRAMES) return null;
 
-  const p = spring({ frame: local, fps, config: { damping: 16, stiffness: 150 } });
+  const p = interpolate(local, [0, TITLE_ENTRY_FRAMES], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
   // Regra 13: entrada por mascara (revelacao de baixo para cima), nunca fade.
+  // Rodada 4: a revelacao fecha em 8 quadros; o spring antigo levava ~15 e
+  // deixava o titulo meio transparente sobre a batida seguinte.
   const alturaRevelada = (1 - p) * 100;
   const saida = interpolate(local, [hold, hold + TITLE_EXIT_FRAMES], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: Easing.in(Easing.cubic),
   });
-  const lineDraw = interpolate(local, [4, 20], [1, 0], {
+  const lineDraw = interpolate(local, [0, TITLE_ENTRY_FRAMES], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.quad),
@@ -936,6 +1012,8 @@ export const DocumentCard: React.FC<{
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.cubic),
   });
+  // Rodada 4: sem label e sem quote o cartao de papel entrava vazio; nao entra.
+  if (!label.trim() && !quote.trim()) return null;
   const caixa = posicaoDoRecorte(x, width);
   // Regra 1/5: o card inteiro fica no palco; altura estimada pelo texto.
   const linhasEstimadas = Math.max(1, Math.ceil(quote.length / 28));
@@ -1302,6 +1380,22 @@ export const ExplainerGraphic: React.FC<{
   });
 
   const textoValor = valor === null || valor === undefined ? "" : String(valor);
+  // Cartao sem conteudo nunca entra: evita a moldura de papel vazia.
+  if (
+    (tipo === "diagrama" || tipo === "linha_do_tempo") && rotulos.length === 0
+  ) {
+    return null;
+  }
+  if (tipo === "contagem" && rotulos.length === 0 && textoValor === "") {
+    return null;
+  }
+  // A moldura so aparece depois que o conteudo ja esta visivel; sem isso o
+  // primeiro quadro da batida mostrava um retangulo cinza sem texto/desenho.
+  const prontidao = interpolate(local, [0, 8], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
   const numeros = rotulos
     .map((r) => parseInt(r.replace(/[^0-9]/g, ""), 10))
     .filter((n) => Number.isFinite(n));
@@ -1386,16 +1480,33 @@ export const ExplainerGraphic: React.FC<{
     );
   } else if (tipo === "linha_do_tempo") {
     const n = Math.max(1, rotulos.length);
+    // Rodada 4: o `valor` (ex. NIGHT) nunca era desenhado e a batida ficava
+    // com um cartao de papel quase vazio. Ele vira o titulo do grafico.
+    const linhaBase = textoValor ? 100 : 70;
+    const linhaTexto = textoValor ? 154 : 124;
     conteudo = (
-      <svg width="100%" viewBox="0 0 400 190" style={{ overflow: "visible" }}>
-        <line x1={30} y1={70} x2={370} y2={70} stroke={ink} strokeWidth={3.5} {...desenho(340)} />
+      <svg width="100%" viewBox={`0 0 400 ${textoValor ? 230 : 190}`} style={{ overflow: "visible" }}>
+        {textoValor && (
+          <text
+            x={200}
+            y={46}
+            textAnchor="middle"
+            fill={accentColor}
+            fontSize={52}
+            fontFamily={fonteCondensada}
+            letterSpacing={3}
+          >
+            {textoValor}
+          </text>
+        )}
+        <line x1={30} y1={linhaBase} x2={370} y2={linhaBase} stroke={ink} strokeWidth={3.5} {...desenho(340)} />
         {rotulos.map((rotulo, i) => {
           const px = n === 1 ? 200 : 40 + (i * 320) / (n - 1);
           const entradaItem = interpolate(local, [i * 7, i * 7 + 14], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
           return (
             <g key={`${rotulo}-${i}`} opacity={entradaItem}>
-              <circle cx={px} cy={70} r={9} fill={i === n - 1 ? accentColor : ink} />
-              <text x={px} y={124} textAnchor="middle" fill={ink} fontSize={24} fontFamily={fonteCondensada} letterSpacing={1.5}>
+              <circle cx={px} cy={linhaBase} r={9} fill={i === n - 1 ? accentColor : ink} />
+              <text x={px} y={linhaTexto} textAnchor="middle" fill={ink} fontSize={24} fontFamily={fonteCondensada} letterSpacing={1.5}>
                 {rotulo}
               </text>
             </g>
@@ -1485,6 +1596,18 @@ export const ExplainerGraphic: React.FC<{
     );
   }
 
+  // Rodada 4: cartao/grafico sem conteudo visivel nao entra. Era o caso da
+  // batida de "Fog on the water.": o grafico de linha do tempo desenhava so a
+  // linha e os rotulos, e o `valor` ficava de fora — um retangulo de papel
+  // cinza ao lado da velha.
+  const temConteudo =
+    tipo === "relogio" || tipo === "contagem" || tipo === "mapa"
+      ? true
+      : tipo === "linha_do_tempo"
+        ? Boolean(textoValor) || rotulos.some((r) => String(r).trim())
+        : rotulos.some((r) => String(r).trim());
+  if (!temConteudo) return null;
+
   const caixa = posicaoDoRecorte(x, resolvedWidth);
   // Regra 5: grafico inteiro dentro da zona do palco.
   const vertical = posicaoVerticalDoRecorte(y, caixa.width, caixa.width * 0.9);
@@ -1500,7 +1623,7 @@ export const ExplainerGraphic: React.FC<{
         boxSizing: "border-box",
         transform: `translate(-50%, -50%) translateY(${offsetY}px) rotate(${inclinacao}deg)`,
         zIndex: 22,
-        opacity,
+        opacity: opacity * prontidao,
         backgroundColor: "#E9DDC2",
         border: "1px solid rgba(33,25,18,0.42)",
         borderRadius: 2,
@@ -1562,7 +1685,6 @@ export const SyncedCaptions: React.FC<{
   highlightWords?: string[];
 }> = ({ cues, darkThemeAtFrame, highlightWords = [] }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
   const caixaRef = useRef<HTMLDivElement | null>(null);
   const fundoRef = useRef<HTMLSpanElement | null>(null);
   void darkThemeAtFrame;
@@ -1619,17 +1741,14 @@ export const SyncedCaptions: React.FC<{
   // Regra 4: a fonte reduz e o texto quebra em no maximo 2 linhas antes de
   // vazar da faixa da legenda. Os grupos ja chegam presos a frase (regra 7).
   const faixa = faixaDaLegenda(active.text);
-  // Regra 14: uma unica caixa vermelha do tamanho da palavra atual desliza
-  // (spring curto) da caixa da palavra anterior. A medida vem do layout real
-  // das palavras (inline-block); o useLayoutEffect aplica a caixa direto no
-  // DOM, porque o Remotion fotografa o quadro antes de um setState.
+  // Regra 14/rodada 4: uma unica caixa vermelha do tamanho da palavra atual
+  // chega da caixa da palavra anterior em ATE 3 quadros (easing out) e fica
+  // parada o resto do tempo dela. A medida vem do layout real das palavras
+  // (inline-block); o useLayoutEffect aplica a caixa direto no DOM, porque o
+  // Remotion fotografa o quadro antes de um setState.
   const quadrosNaPalavra = frame - inicioDaPalavra(palavraAtiva);
-  const deslize = spring({
-    frame: Math.max(0, quadrosNaPalavra),
-    fps,
-    config: { damping: 26, stiffness: 380, mass: 0.45 },
-  });
-  const progresso = limitar(deslize, 0, 1);
+  const t = limitar(quadrosNaPalavra / CAPTION_SLIDE_FRAMES, 0, 1);
+  const progresso = 1 - Math.pow(1 - t, 3); // easeOutCubic: 3 quadros e pronto
   const temAnterior = palavraAtiva > 0;
 
   useLayoutEffect(() => {

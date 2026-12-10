@@ -483,12 +483,17 @@ def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
     segundo = _batida(
         "a", inicio_frame=120, fim_frame=240, composicao="solo_close",
     )
-    plano = _plano_um_ato([primeiro, segundo])
-    plano["atos"][0]["fim_frame"] = 240
+    # terceira batida so para a segunda nao ser o fecho (o fecho repete o
+    # enquadramento do primeiro plano e nao faz FLIP)
+    terceiro = _batida(
+        "a", inicio_frame=240, fim_frame=360, composicao="solo_close",
+    )
+    plano = _plano_um_ato([primeiro, segundo, terceiro])
+    plano["atos"][0]["fim_frame"] = 360
     dimensoes = {"a": (512, 640)}
-    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=240)
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=360)
     blocos = CUTOUT_RE.findall(tsx)
-    assert len(blocos) == 2
+    assert len(blocos) == 3
     antes = _campos_cutout(blocos[0])
     depois = _campos_cutout(blocos[1])
     assert "continuous={true}" not in blocos[0]
@@ -574,7 +579,8 @@ def test_titulo_uma_linha_com_fonte_ajustada_e_mascara():
 
 def test_kit_aplica_profundidade_camera_e_impacto_de_6_quadros():
     kit = KIT.read_text(encoding="utf-8")
-    assert "blur(3px)" in kit
+    assert "blur(${BG_BLUR_PX}px)" in kit
+    assert "const BG_BLUR_PX = 3;" in kit
     assert "CAMERA_ZOOM_MAX = 1.04" in kit
     assert "BG_ZOOM_MAX = 1.02" in kit
     assert "dt <= 6" in kit
@@ -831,3 +837,206 @@ def test_fecho_ultimo_plano_tem_recorte_e_mesma_composicao():
     assert _campos_cutout(blocos[-1]) == _campos_cutout(blocos[0])
     despacho = remotion_m4._from_para_entrada("slide", 0, "entrada_lateral")
     assert f'from="{despacho}"' in blocos[-1]
+
+
+# --- rodada 4: fundo sem moldura, cartao com conteudo, papel visivel --------
+
+
+def test_fundo_cobre_o_quadro_apesar_do_blur_e_da_camera():
+    kit = KIT.read_text(encoding="utf-8")
+    blur = int(re.search(r"const BG_BLUR_PX = (\d+);", kit).group(1))
+    margem = int(
+        re.search(
+            r"const BG_MARGEM_PX = Math\.ceil\(BG_BLUR_PX \* 3\) \+ (\d+);",
+            kit,
+        ).group(1)
+    )
+    # o fringe do blur chega a ~3 sigma; a margem tem de ser maior que ele
+    assert blur >= 2 and blur <= 4
+    assert margem >= 3 * blur
+    # o fundo e desenhado num retangulo maior que o quadro, com clip
+    fundo = kit[kit.index("{bgImage && ("):kit.index("{rings && !papelProcedural && (")]
+    assert "inset: `-${BG_MARGEM_PX}px`" in fundo
+    assert 'overflow: "hidden"' in fundo
+    assert "Math.max(1, bgScale)" in fundo
+    assert f"blur(${{BG_BLUR_PX}}px)" in fundo
+
+
+def test_cartao_sem_conteudo_visivel_nao_entra():
+    kit = KIT.read_text(encoding="utf-8")
+    grafico = kit[kit.index("export const ExplainerGraphic"):kit.index("export const ImpactFlash")]
+    # o valor do grafico de linha do tempo e desenhado (era o cartao vazio do
+    # "Fog on the water.")
+    assert 'tipo === "linha_do_tempo"' in grafico
+    assert "fill={accentColor}" in grafico and "fontSize={52}" in grafico
+    assert "Boolean(textoValor) || rotulos.some((r) => String(r).trim())" in grafico
+    assert "if (!temConteudo) return null;" in grafico
+    documento = kit[kit.index("export const DocumentCard"):kit.index("export const EvidenceTag")]
+    assert "if (!label.trim() && !quote.trim()) return null;" in documento
+
+
+def test_ato_paper_textura_visivel_e_sem_moldura():
+    kit = KIT.read_text(encoding="utf-8")
+    papel = kit[kit.index("const PaperGrain"):kit.index("export const Stage")]
+    # a moldura uniforme de 90 px (borda escura) saiu
+    assert 'strokeWidth="90"' not in papel
+    assert "strokeWidth=\"90\"" not in kit
+    # grao, fibra, hachura e manchas fortes o bastante para 1080x1920
+    assert "filter={`url(#grao-${uid})`}" in papel
+    assert "opacity={Math.min(1, opacity)}" in papel
+    assert "filter={`url(#fibra-${uid})`}" in papel
+    assert 'stroke="rgba(236,222,192,0.3)"' in papel
+    assert "rgba(214,190,150,0.20)" in papel
+    # marcas de tinta irregulares nas bordas, sem retangulo fechado
+    assert papel.count("strokeLinecap=\"round\"") >= 1
+    assert "<path" in papel
+
+
+def test_caixa_da_legenda_chega_em_tres_quadros_e_para():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "const CAPTION_SLIDE_FRAMES = 3;" in kit
+    legenda = kit[kit.index("export const SyncedCaptions"):]
+    assert "quadrosNaPalavra / CAPTION_SLIDE_FRAMES" in legenda
+    assert "1 - Math.pow(1 - t, 3)" in legenda
+    # o spring antigo levava ~15 quadros e deixava a caixa entre duas palavras
+    assert "config: { damping: 26, stiffness: 380, mass: 0.45 }" not in legenda
+
+    def progresso(quadros: int) -> float:
+        t = min(1.0, max(0.0, quadros / 3))
+        return 1 - (1 - t) ** 3
+
+    assert progresso(0) == 0
+    assert progresso(3) == 1 and progresso(4) == 1 and progresso(30) == 1
+
+
+# --- rodada 4 (A-E): ato paper com cenario, cartao, heroi, loop e titulo ----
+
+def _plano_paper_entre_noir() -> dict:
+    return {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [
+            {
+                "inicio_frame": 0, "fim_frame": 120, "paleta": "noir",
+                "fundo_id": "stream", "titulo": "A",
+                "batidas": [_batida("a", inicio_frame=0, fim_frame=120)],
+            },
+            {
+                "inicio_frame": 120, "fim_frame": 240, "paleta": "paper",
+                "fundo_id": None, "titulo": "B",
+                "batidas": [_batida("a", inicio_frame=120, fim_frame=240)],
+            },
+        ],
+    }
+
+
+def test_ato_paper_sem_fundo_reaproveita_o_bg_do_vizinho():
+    plano = _plano_paper_entre_noir()
+    assets = [
+        {"id": "a", "kind": "cutout", "file": "assets/a.png", "w": 512, "h": 640},
+        {"id": "stream", "kind": "bg", "file": "assets/stream.png", "w": 768, "h": 1344},
+    ]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=240)
+    ato_paper = tsx.split('<Stage palette="paper"')[1].split("</Stage>")[0]
+    assert 'bgImage={"assets/stream.png"}' in ato_paper
+    # o fundo reaproveitado nao acende os aneis procedurais
+    assert "rings" not in tsx.split('<Stage palette="paper"')[1].split(">")[0]
+
+
+def test_kit_trata_o_fundo_reaproveitado_como_papel_e_grao_por_cima():
+    kit = KIT.read_text(encoding="utf-8")
+    stage = kit[kit.index("export const Stage"):kit.index("export const CutoutSticker")]
+    assert "sepia(0.62)" in stage and "saturate(0.5)" in stage
+    assert "brightness(0.56)" in stage
+    assert "{papel && <PaperGrain opacity={papelProcedural ? 1 : 0.85} />}" in stage
+    # grao/vinheta depois da imagem de fundo, na ordem do palco
+    assert stage.index("{bgImage && (") < stage.index("{papel && <PaperGrain")
+
+
+def test_heroi_solo_usa_o_bbox_do_alfa_para_atingir_55_por_cento():
+    plano = _plano_um_ato([_batida("a", composicao="solo_close")])
+    # PNG 800x1000 com o sujeito ocupando 85% da altura (borda transparente)
+    assets = [{
+        "id": "a", "kind": "cutout", "file": "assets/a.png", "w": 800, "h": 1000,
+        "bbox_alpha": [0, 75, 800, 925],
+    }]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=240)
+    bloco = CUTOUT_RE.findall(tsx)[0]
+    caixa = _campos_cutout(bloco)
+    faixa = remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    fracao_alfa = (925 - 75) / 1000
+    # a caixa cresce para o desenho (bbox do alfa) cumprir o piso de heroi
+    assert caixa["height"] * fracao_alfa >= 0.55 * faixa - 1e-6
+    # e a caixa real nao invade a margem de 24 px
+    assert caixa["width"] <= remotion_m4.WIDTH - 2 * remotion_m4.MARGEM_X_RECORTE
+    assert caixa["x"] - caixa["width"] / 2 >= remotion_m4.MARGEM_X_RECORTE - 1e-6
+    assert caixa["x"] + caixa["width"] / 2 <= remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 1e-6
+
+
+def test_fecho_repete_o_recorte_do_primeiro_e_nao_leva_flash():
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    fecho = _batida(
+        "b", inicio_frame=120, fim_frame=240,
+        composicao="solo_close", entrada="zoom",
+    )
+    primeiro["ameaca"] = False
+    plano = _plano_um_ato([primeiro, fecho])
+    plano["recortes"].extend([
+        {"id": "a", "ameaca": True, "pose": "revelacao"},
+        {"id": "b", "ameaca": True, "pose": "ataque"},
+    ])
+    assets = [
+        {"id": "a", "kind": "cutout", "file": "assets/a.png", "w": 512, "h": 640},
+        {"id": "b", "kind": "cutout", "file": "assets/b.png", "w": 512, "h": 640},
+    ]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=240)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert len(blocos) == 2
+    assert 'src={"assets/a.png"}' in blocos[-1]
+    assert _campos_cutout(blocos[-1]) == _campos_cutout(blocos[0])
+    # a troca de pose no fecho nao acende flash no ultimo plano
+    assert "<ImpactFlash" not in tsx
+
+
+def test_titulo_de_ato_entra_e_sai_em_no_maximo_8_quadros():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "export const TITLE_ENTRY_FRAMES = 8;" in kit
+    titulo = kit[kit.index("export const KineticTitle"):kit.index("export const DocumentCard")]
+    assert "interpolate(local, [0, TITLE_ENTRY_FRAMES], [0, 1]" in titulo
+    assert "spring({ frame: local" not in titulo
+    assert "local > hold + TITLE_EXIT_FRAMES" in titulo
+
+
+def test_grafico_nao_mostra_moldura_antes_do_conteudo():
+    kit = KIT.read_text(encoding="utf-8")
+    grafico = kit[kit.index("export const ExplainerGraphic"):kit.index("export const ImpactFlash")]
+    assert "const prontidao = interpolate(local, [0, 8], [0, 1]" in grafico
+    assert "opacity: opacity * prontidao" in grafico
+    assert 'rotulos.length === 0' in grafico
+
+
+def test_fundo_com_moldura_clara_e_aparado_antes_do_render(tmp_path):
+    from PIL import Image as _Image
+
+    caminho = tmp_path / "fundo-borda.png"
+    base = _Image.new("RGB", (200, 300), (18, 16, 14))
+    borda = 12
+    for x in range(200):
+        for y in range(borda):
+            base.putpixel((x, y), (205, 204, 200))
+            base.putpixel((x, 299 - y), (205, 204, 200))
+    for y in range(300):
+        for x in range(borda):
+            base.putpixel((x, y), (205, 204, 200))
+            base.putpixel((199 - x, y), (205, 204, 200))
+    base.save(caminho)
+
+    with _Image.open(caminho) as im:
+        aparado = remotion_m4._aparar_borda_clara(im)
+
+    assert aparado.size == (200 - 2 * borda, 300 - 2 * borda)
+    canto = aparado.getpixel((0, 0))
+    assert max(canto) < 60, canto

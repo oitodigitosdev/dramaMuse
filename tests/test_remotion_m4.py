@@ -2894,7 +2894,8 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
     resumo = remotion_m4._resumo_api_horror_kit(codigo)
 
     assert len(codigo) > 25_000
-    assert 1_500 <= len(resumo) <= 5_500
+    # Rodada 4: o kit ganhou a cobertura do fundo e as guardas de cartao.
+    assert 1_500 <= len(resumo) <= 6_000
     for simbolo in (
         "export type Palette",
         "export const CUTOUT_Z_MAX = 20;",

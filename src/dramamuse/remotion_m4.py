@@ -47,6 +47,8 @@ FRACAO_HERO_MIN = 0.55
 FRACAO_HERO_MAX = 0.70
 FRACAO_HERO_PADRAO = 0.68
 FRACAO_APOIO = 0.58
+# Recorte sozinho no palco: piso de presenca mesmo quando a batida pediu apoio.
+FRACAO_SOLO_MIN = 0.60
 FRACAO_SEGUNDO_PLANO = 0.62
 CAMERA_ZOOM_MAX = 1.04
 PARALAXE_FUNDO = 1.02
@@ -1059,6 +1061,45 @@ def _composicoes_por_apoio(n_apoio: int) -> tuple[str, ...]:
     return ("trio",)
 
 
+def _aparar_borda_clara(im: Image.Image, largura_max: int = 64) -> Image.Image:
+    """Corta a moldura clara (~200 de luminancia) que o gerador de fundo embute.
+
+    Rodada 4: os fundos vinham com uma borda clara e uniforme de ~20 px. Depois
+    do blur e da vinheta ela virava a moldura cinza visivel em volta do video.
+    So corta linhas/colunas quase uniformes e claras, para nao mexer em fundo
+    que nao tenha moldura.
+    """
+    from PIL import ImageStat
+
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    cinza = rgb.convert("L")
+
+    def _linha_clara(y: int) -> bool:
+        stat = ImageStat.Stat(cinza.crop((0, y, w, y + 1)))
+        return stat.mean[0] > 150 and stat.stddev[0] < 25
+
+    def _coluna_clara(x: int) -> bool:
+        stat = ImageStat.Stat(cinza.crop((x, 0, x + 1, h)))
+        return stat.mean[0] > 150 and stat.stddev[0] < 25
+
+    topo = 0
+    while topo < largura_max and topo < h // 4 and _linha_clara(topo):
+        topo += 1
+    base = h
+    while h - base < largura_max and h - base < h // 4 and _linha_clara(base - 1):
+        base -= 1
+    esq = 0
+    while esq < largura_max and esq < w // 4 and _coluna_clara(esq):
+        esq += 1
+    direita = w
+    while w - direita < largura_max and w - direita < w // 4 and _coluna_clara(direita - 1):
+        direita -= 1
+    if (topo, base, esq, direita) == (0, h, 0, w):
+        return rgb
+    return rgb.crop((esq, topo, direita, base))
+
+
 def preparar_assets_plano_visual(
     pasta: str | Path,
     plano: dict[str, Any],
@@ -1137,12 +1178,16 @@ def preparar_assets_plano_visual(
             continue
         dst = assets_dir / f"{aid}.png"
         w, h = recortar_sticker(raw, dst, borda_px=6)
+        # bbox real do alfa (o PNG tem 8 px de folga): a escala do heroi e
+        # medida pelo desenho, nao pela caixa com transparencia.
+        bbox_alfa = Image.open(dst).convert("RGBA").getchannel("A").getbbox()
         manifest.append({
             "id": aid,
             "kind": "cutout",
             "file": f"assets/{aid}.png",
             "w": w,
             "h": h,
+            "bbox_alpha": list(bbox_alfa) if bbox_alfa else [0, 0, w, h],
         })
         validos.append(item)
 
@@ -1328,7 +1373,7 @@ def preparar_assets_plano_visual(
             continue
         dst = assets_dir / f"{aid}.png"
         with Image.open(raw) as im:
-            rgb = im.convert("RGB")
+            rgb = _aparar_borda_clara(im)
             rgb.save(dst, "PNG")
             w, h = rgb.size
         manifest.append({
@@ -2921,10 +2966,17 @@ def _caixa_por_fracao(
     rid: str,
     fracao: float,
     dimensoes: dict[str, tuple[int, int]] | None,
+    alfa: float = 1.0,
 ) -> tuple[float, float]:
-    """Largura x altura para o recorte ocupar `fracao` da altura do palco."""
+    """Largura x altura para o recorte ocupar `fracao` da altura do palco.
+
+    `alfa` e a fracao da altura do PNG que o sujeito ocupa de fato (bbox do
+    canal alfa, sem a borda transparente). O PNG e maior que o desenho, entao a
+    caixa precisa crescer para o *sujeito* atingir a fracao pedida.
+    """
     faixa = FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO
-    altura = fracao * faixa
+    alfa = alfa if 0.0 < alfa <= 1.0 else 1.0
+    altura = fracao * faixa / alfa
     aspecto = _aspecto_recorte(rid, dimensoes)
     largura = altura * aspecto
     largura_maxima = WIDTH - 2 * MARGEM_X_RECORTE
@@ -2949,6 +3001,7 @@ def _layout_batida(
     indice_global: int,
     eh_fecho: bool,
     dimensoes: dict[str, tuple[int, int]] | None = None,
+    fracoes_alfa: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Calcula posicao, escala e entrada deterministica dos cutouts de uma batida.
 
@@ -2971,7 +3024,11 @@ def _layout_batida(
     from_main = _from_para_entrada(entrada, indice_global, composicao)
     rot_sinal = -1 if indice_global % 2 == 0 else 1
     fracao = FRACAO_HERO_PADRAO if escala == "hero" else FRACAO_APOIO
-    w_main, h_main = _caixa_por_fracao(rid, fracao, dimensoes)
+    # Regra 9: recorte sozinho no palco tambem precisa de presenca de heroi.
+    if not apoio and composicao in ("solo_close", "entrada_lateral"):
+        fracao = max(fracao, FRACAO_SOLO_MIN)
+    alfa_main = (fracoes_alfa or {}).get(rid, 1.0)
+    w_main, h_main = _caixa_por_fracao(rid, fracao, dimensoes, alfa_main)
     y_main = _centro_na_base(h_main)
     main_topo = y_main - h_main / 2
 
@@ -3164,6 +3221,17 @@ def _maior_regiao_livre(
     return cx, cy
 
 
+def _fundo_do_vizinho(atos: list[dict[str, Any]], indice: int) -> str | None:
+    """Id do fundo do ato vizinho mais proximo (para o ato paper sem fundo)."""
+    for distancia in range(1, len(atos)):
+        for vizinho in (indice - distancia, indice + distancia):
+            if 0 <= vizinho < len(atos):
+                fid = atos[vizinho].get("fundo_id")
+                if isinstance(fid, str) and fid:
+                    return fid
+    return None
+
+
 def gerar_tsx_deterministico(
     plano: dict[str, Any],
     assets: list[dict[str, Any]],
@@ -3185,6 +3253,14 @@ def gerar_tsx_deterministico(
         for a in assets
         if a.get("id") and a.get("w") and a.get("h")
     }
+    fracoes_alfa: dict[str, float] = {}
+    for a in assets:
+        bbox = a.get("bbox_alpha")
+        h = a.get("h")
+        if a.get("id") and isinstance(bbox, (list, tuple)) and len(bbox) == 4 and h:
+            fracao = max(0.0, min(1.0, (float(bbox[3]) - float(bbox[1])) / float(h)))
+            if fracao > 0:
+                fracoes_alfa[str(a["id"])] = fracao
     recortes_por_id = {
         str(item["id"]): item
         for item in (plano.get("recortes") or [])
@@ -3214,12 +3290,17 @@ def gerar_tsx_deterministico(
         (atos[0].get("batidas") or [None])[0] if atos else None
     )
 
-    for ato in atos:
+    for indice_ato, ato in enumerate(atos):
         ato_inicio = int(ato["inicio_frame"])
         ato_fim = int(ato["fim_frame"])
         ato_dur = max(1, ato_fim - ato_inicio)
         paleta = str(ato.get("paleta") or "noir")
         fundo_id = ato.get("fundo_id")
+        # Ato paper sem fundo_id: reaproveita o fundo do ato vizinho mais
+        # proximo com tratamento de papel (sepiado, desfocado, escurecido e com
+        # grao por cima). Sem isso o palco ficava um gradiente marrom vazio.
+        if paleta == "paper" and not fundo_id:
+            fundo_id = _fundo_do_vizinho(atos, indice_ato)
         bg_image: str | None = None
         if isinstance(fundo_id, str) and fundo_id:
             bg_image = arquivos_fundo.get(fundo_id) if assets else f"assets/{fundo_id}.png"
@@ -3246,6 +3327,7 @@ def gerar_tsx_deterministico(
                 and b_inicio > 0
                 and pose_atual != ameaca_anterior
                 and (pose_atual[0] or ameaca_anterior[0])
+                and not eh_fecho
             ):
                 impact_frames.add(b_inicio)
             ameaca_anterior = pose_atual
@@ -3269,13 +3351,20 @@ def gerar_tsx_deterministico(
                         f"      </Sequence>"
                     )
 
+            recorte_trocado_no_fecho = False
             batida_layout = batida
             if eh_fecho and isinstance(primeira_batida_plano, dict):
-                # Regra 12: fecha repetindo a composicao do primeiro plano.
+                # Regra 12: fecha repetindo o enquadramento do primeiro plano
+                # (mesmo recorte, composicao, escala e apoio).
+                recorte_fecho = primeira_batida_plano.get("recorte") or batida.get("recorte")
+                recorte_trocado_no_fecho = recorte_fecho != batida.get("recorte")
                 batida_layout = {
                     **batida,
+                    "recorte": recorte_fecho,
+                    "apoio": primeira_batida_plano.get("apoio") or [],
                     "composicao": primeira_batida_plano.get("composicao") or batida.get("composicao"),
                     "escala": primeira_batida_plano.get("escala") or "hero",
+                    "entrada": primeira_batida_plano.get("entrada") or batida.get("entrada"),
                 }
             stickers = _layout_batida(
                 batida_layout,
@@ -3284,12 +3373,13 @@ def gerar_tsx_deterministico(
                 indice_global=0 if eh_fecho else indice_global,
                 eh_fecho=eh_fecho,
                 dimensoes=dimensoes,
+                fracoes_alfa=fracoes_alfa,
             )
             camadas: list[str] = []
             for st in stickers:
                 continuacao = layout_anterior.get(str(st["_id"]))
                 props_continuacao = ""
-                if continuacao is not None:
+                if continuacao is not None and not recorte_trocado_no_fecho:
                     # Regra 10: FLIP a partir da caixa da batida anterior.
                     props_continuacao = (
                         "\n            continuous={true}"
@@ -3305,6 +3395,10 @@ def gerar_tsx_deterministico(
                         f"\n            blurPx={{{st.get('blurPx', 2.2)}}}"
                         f"\n            darken={{{st.get('darken', 0.72)}}}"
                     )
+                camada_camera_start = b_rel
+                if eh_fecho and total_batidas > 1:
+                    # Loop: o ultimo quadro tem o mesmo zoom do primeiro (1.00).
+                    camada_camera_start = -(max(1, b_dur) - 1)
                 camadas.append(
                     "          <CutoutSticker\n"
                     f"            src={{{json.dumps(st['src'], ensure_ascii=False)}}}\n"
@@ -3319,7 +3413,7 @@ def gerar_tsx_deterministico(
                     f"            zIndex={{{st['zIndex']}}}"
                     f"{props_plano}{props_continuacao}\n"
                     "            cameraFrames={__ATO_DUR__}\n"
-                    f"            cameraStart={{{b_rel}}}\n"
+                    f"            cameraStart={{{camada_camera_start}}}\n"
                     "          />"
                 )
             layout_anterior = {str(st["_id"]): st for st in stickers}
