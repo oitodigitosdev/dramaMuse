@@ -1,0 +1,278 @@
+name: testa remoto
+
+run-name: testa ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Identificador do trabalho ([A-Za-z0-9_-]{8,64})
+        required: true
+        type: string
+      timeout_min:
+        description: Tempo máximo do comando, em minutos (1 a 120)
+        required: false
+        default: 30
+        type: number
+
+permissions:
+  contents: write
+
+concurrency:
+  group: testa-${{ inputs.id }}
+  cancel-in-progress: false
+
+jobs:
+  testa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 135
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Validar entradas
+        id: validar
+        env:
+          ID: ${{ inputs.id }}
+          TIMEOUT_MIN: ${{ inputs.timeout_min }}
+        run: |
+          set -eu
+          if ! printf '%s' "$ID" | grep -Eq '^[A-Za-z0-9_-]{8,64}$'; then
+            echo "id invalido" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$TIMEOUT_MIN" | grep -Eq '^[0-9]{1,3}$'; then
+            echo "timeout_min invalido" >&2
+            exit 1
+          fi
+          if [ "$TIMEOUT_MIN" -lt 1 ] || [ "$TIMEOUT_MIN" -gt 120 ]; then
+            echo "timeout_min fora da faixa 1-120" >&2
+            exit 1
+          fi
+
+      - name: Baixar, decifrar e extrair a arvore
+        id: preparar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTA_CHAVE: ${{ secrets.TESTA_CHAVE }}
+          ID: ${{ inputs.id }}
+        run: |
+          set +x
+          set -eu
+          validar_rel() {
+            case "$1" in
+              /*) return 1 ;;
+            esac
+            case "/$1/" in
+              */../*) return 1 ;;
+            esac
+            return 0
+          }
+          ARVORE="$RUNNER_TEMP/arvore"
+          rm -rf "$ARVORE"
+          mkdir -p "$ARVORE" "$RUNNER_TEMP/trabalho"
+          cd "$RUNNER_TEMP/trabalho"
+          gh release download "testa-$ID" -p entrada.tar.zst.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -pass env:TESTA_CHAVE \
+            -in entrada.tar.zst.enc -out entrada.tar.zst
+          zstd -d -q -f entrada.tar.zst -o entrada.tar
+          tar -xf entrada.tar -C "$ARVORE"
+          rm -f entrada.tar.zst entrada.tar entrada.tar.zst.enc
+          test -f "$ARVORE/.testa/comando.sh"
+
+          limpar() {
+            printf '%s\n' "$1" | head -n1 | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+          }
+
+          CWD="."
+          if [ -f "$ARVORE/.testa/cwd" ]; then
+            CWD="$(limpar "$(cat "$ARVORE/.testa/cwd")")"
+            [ -n "$CWD" ] || CWD="."
+          fi
+          validar_rel "$CWD" || { echo "cwd invalido" >&2; exit 1; }
+          echo "cwd=$CWD" >> "$GITHUB_OUTPUT"
+
+          NODE="false"
+          NODE_DIR=""
+          if [ -f "$ARVORE/.testa/node" ]; then
+            NODE_DIR="$(limpar "$(cat "$ARVORE/.testa/node")")"
+            [ -n "$NODE_DIR" ] || NODE_DIR="."
+            validar_rel "$NODE_DIR" || { echo "node invalido" >&2; exit 1; }
+            NODE="true"
+          fi
+          echo "node=$NODE" >> "$GITHUB_OUTPUT"
+          echo "node_dir=$NODE_DIR" >> "$GITHUB_OUTPUT"
+
+          PYTHON="false"
+          PYTHON_REQ=""
+          if [ -f "$ARVORE/.testa/python" ]; then
+            PYTHON_REQ="$(limpar "$(cat "$ARVORE/.testa/python")")"
+            [ -n "$PYTHON_REQ" ] || { echo "python vazio" >&2; exit 1; }
+            validar_rel "$PYTHON_REQ" || { echo "python invalido" >&2; exit 1; }
+            PYTHON="true"
+          fi
+          echo "python=$PYTHON" >> "$GITHUB_OUTPUT"
+          echo "python_req=$PYTHON_REQ" >> "$GITHUB_OUTPUT"
+
+      - name: Instalar ffmpeg
+        env:
+          SAIDA: ${{ runner.temp }}/saida
+        run: |
+          set +x
+          set -eu
+          mkdir -p "$SAIDA"
+          if ! { sudo apt-get update && sudo apt-get install -y ffmpeg zstd; } >/dev/null 2>&1; then
+            printf '%s\n' 'instalacao do sistema falhou' > "$SAIDA/instalacao_falhou"
+            exit 1
+          fi
+
+      - name: Preparar Node do cliente
+        if: steps.preparar.outputs.node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependencias Node do cliente
+        if: steps.preparar.outputs.node == 'true'
+        env:
+          NODE_DIR: ${{ steps.preparar.outputs.node_dir }}
+          SAIDA: ${{ runner.temp }}/saida
+        run: |
+          set +e
+          set +x
+          mkdir -p "$SAIDA"
+          cd "$RUNNER_TEMP/arvore/$NODE_DIR" || exit 1
+          npm ci > "$SAIDA/npm.log" 2>&1
+          rc=$?
+          if [ "$rc" -eq 0 ] && [ -f package-lock.json ] && grep -q 'remotion' package-lock.json; then
+            npx remotion browser ensure >> "$SAIDA/npm.log" 2>&1
+            rc=$?
+          fi
+          if [ "$rc" -ne 0 ]; then
+            printf '%s\n' 'instalacao node falhou' > "$SAIDA/instalacao_falhou"
+            exit 1
+          fi
+
+      - name: Preparar Python do cliente
+        if: steps.preparar.outputs.python == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias Python do cliente
+        if: steps.preparar.outputs.python == 'true'
+        env:
+          PYTHON_REQ: ${{ steps.preparar.outputs.python_req }}
+          SAIDA: ${{ runner.temp }}/saida
+        run: |
+          set +e
+          set +x
+          mkdir -p "$SAIDA"
+          python -m pip install -r "$RUNNER_TEMP/arvore/$PYTHON_REQ" > "$SAIDA/pip.log" 2>&1
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf '%s\n' 'instalacao python falhou' > "$SAIDA/instalacao_falhou"
+            exit 1
+          fi
+
+      - name: Executar comando do cliente
+        if: always() && steps.validar.outcome == 'success'
+        env:
+          TIMEOUT_MIN: ${{ inputs.timeout_min }}
+          ARVORE: ${{ runner.temp }}/arvore
+          SAIDA: ${{ runner.temp }}/saida
+          CWD: ${{ steps.preparar.outputs.cwd }}
+          PREPARAR_OUTCOME: ${{ steps.preparar.outcome }}
+        run: |
+          set +e
+          set +x
+          mkdir -p "$SAIDA"
+          if [ "${PREPARAR_OUTCOME:-}" != "success" ]; then
+            printf '%s\n' 'erro de infraestrutura: preparacao da arvore falhou' > "$SAIDA/saida.log"
+            printf '255\n' > "$SAIDA/rc.txt"
+            echo "rc=255"
+            exit 0
+          fi
+          if [ -f "$SAIDA/instalacao_falhou" ]; then
+            printf '%s\n' 'erro de infraestrutura: instalação de dependências falhou' > "$SAIDA/saida.log"
+            printf '255\n' > "$SAIDA/rc.txt"
+            echo "rc=255"
+            exit 0
+          fi
+          if [ ! -f "$ARVORE/.testa/comando.sh" ]; then
+            printf '%s\n' 'erro de infraestrutura: arvore de entrada indisponivel' > "$SAIDA/saida.log"
+            printf '255\n' > "$SAIDA/rc.txt"
+            echo "rc=255"
+            exit 0
+          fi
+          (
+            cd "$ARVORE/${CWD:-.}" || exit 255
+            timeout "${TIMEOUT_MIN}m" bash "$ARVORE/.testa/comando.sh"
+          ) > "$SAIDA/saida.log" 2>&1
+          rc=$?
+          printf '%s\n' "$rc" > "$SAIDA/rc.txt"
+          echo "rc=$rc"
+          exit 0
+
+      - name: Cifrar e enviar a saida
+        if: always() && steps.validar.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTA_CHAVE: ${{ secrets.TESTA_CHAVE }}
+          ID: ${{ inputs.id }}
+          ARVORE: ${{ runner.temp }}/arvore
+          SAIDA: ${{ runner.temp }}/saida
+        run: |
+          set +x
+          set -eu
+          validar_rel() {
+            case "$1" in
+              /*) return 1 ;;
+            esac
+            case "/$1/" in
+              */../*) return 1 ;;
+            esac
+            return 0
+          }
+          mkdir -p "$SAIDA"
+          if [ ! -f "$SAIDA/saida.log" ]; then
+            printf '%s\n' 'erro de infraestrutura: sem saida do comando' > "$SAIDA/saida.log"
+          fi
+          if [ ! -f "$SAIDA/rc.txt" ]; then
+            printf '255\n' > "$SAIDA/rc.txt"
+          fi
+
+          PACOTE="$RUNNER_TEMP/pacote"
+          rm -rf "$PACOTE"
+          mkdir -p "$PACOTE"
+          cp "$SAIDA/saida.log" "$PACOTE/saida.log"
+          cp "$SAIDA/rc.txt" "$PACOTE/rc.txt"
+          LISTA="$RUNNER_TEMP/pacote-lista.txt"
+          printf '%s\n' 'saida.log' 'rc.txt' > "$LISTA"
+          for extra in npm.log pip.log; do
+            if [ -f "$SAIDA/$extra" ]; then
+              cp "$SAIDA/$extra" "$PACOTE/$extra"
+              printf '%s\n' "$extra" >> "$LISTA"
+            fi
+          done
+          if [ -f "$ARVORE/.testa/traz" ]; then
+            while IFS= read -r p || [ -n "$p" ]; do
+              p="$(printf '%s' "$p" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -n "$p" ] || continue
+              if ! validar_rel "$p"; then
+                continue
+              fi
+              if [ -e "$ARVORE/$p" ]; then
+                mkdir -p "$PACOTE/$(dirname "$p")"
+                cp -a "$ARVORE/$p" "$PACOTE/$p"
+                printf '%s\n' "$p" >> "$LISTA"
+              fi
+            done < "$ARVORE/.testa/traz"
+          fi
+
+          tar -C "$PACOTE" -cf "$RUNNER_TEMP/saida.tar" -T "$LISTA"
+          zstd -q -f "$RUNNER_TEMP/saida.tar" -o "$RUNNER_TEMP/saida.tar.zst"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -pass env:TESTA_CHAVE \
+            -in "$RUNNER_TEMP/saida.tar.zst" -out "$RUNNER_TEMP/saida.tar.zst.enc"
+          gh release upload "testa-$ID" "$RUNNER_TEMP/saida.tar.zst.enc" --clobber
