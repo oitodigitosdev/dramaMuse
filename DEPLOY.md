@@ -50,6 +50,8 @@ Para tornar o repositório público, siga esta ordem.
 Em um repositório público, o workflow de um PR de fork aprovado pode executar
 código em qualquer runner próprio ainda disponível para o repositório.
 
+O Instabox está desligado por padrão como executor do render Remotion desde 10/12/2026, reservado a outros projetos; só entra com `DRAMAMUSE_REMOTION_INSTABOX=1` (ou `DRAMAMUSE_REMOTION_EXECUTOR=instabox`).
+
 O deploy continua na VPS, com lock e testes locais de instalação (dispensa autorização à parte só no caminho aprovado em `AGENTS.md`).
 Trocar o executor da CI não instala releases, wrapper ou cron.
 
