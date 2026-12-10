@@ -25,19 +25,17 @@ concurrency:
   group: testa-${{ inputs.id }}
   cancel-in-progress: false
 
-# Erros de infraestrutura recuperáveis retornam rc=255 no pacote cifrado.
+# Erros de infraestrutura recuperáveis retornam rc=255 e infra_falhou no pacote cifrado.
 # Se não houver como cifrar, transferir ou anexar a saída, o run falha.
-# O cliente deve verificar a conclusão do run e o rc.txt do pacote recebido.
+# O cliente deve verificar a conclusão do run, rc.txt e infra_falhou.
+# Os nomes dos artifacts são fixos para reexecuções parciais do mesmo run.
 jobs:
   baixar:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    outputs:
-      valido: ${{ steps.validar.outputs.valido }}
     steps:
       - name: Validar entradas
-        id: validar
         env:
           ID: ${{ inputs.id }}
           TIMEOUT_MIN: ${{ inputs.timeout_min }}
@@ -50,7 +48,6 @@ jobs:
             echo 'timeout_min inválido' >&2
             exit 1
           fi
-          echo 'valido=true' >> "$GITHUB_OUTPUT"
 
       - name: Baixar entrada cifrada da release rascunho
         env:
@@ -67,27 +64,43 @@ jobs:
             exit 1
           fi
 
+      - name: Verificar cifra antes da transferência
+        env:
+          TESTA_CHAVE: ${{ secrets.TESTA_CHAVE }}
+        run: |
+          entrada="$RUNNER_TEMP/entrada.tar.zst.enc"
+          if ! {
+            [[ -n $TESTA_CHAVE ]] &&
+              cmp -s -n 8 "$entrada" <(printf 'Salted__') &&
+              openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+                -pass env:TESTA_CHAVE -in "$entrada" | zstd -qt
+          } >/dev/null 2>&1; then
+            echo 'Entrada recusada: cifra inválida ou chave de entrada ausente ou incorreta.' >&2
+            exit 1
+          fi
+
       - name: Transferir entrada cifrada
         uses: actions/upload-artifact@v4
         with:
-          name: entrada-${{ github.run_attempt }}
+          name: entrada
           path: ${{ runner.temp }}/entrada.tar.zst.enc
+          overwrite: true
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
   executar:
     needs: baixar
-    if: always() && needs.baixar.outputs.valido == 'true'
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 135
+    outputs:
+      artifact_id: ${{ steps.transferir.outputs.artifact-id }}
     steps:
       - name: Receber entrada cifrada
-        if: needs.baixar.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: entrada-${{ github.run_attempt }}
+          name: entrada
           path: ${{ runner.temp }}
 
       - name: Validar certificado público de saída
@@ -109,7 +122,6 @@ jobs:
 
       - name: Decifrar entrada
         id: decifrar
-        if: needs.baixar.result == 'success'
         env:
           TESTA_CHAVE: ${{ secrets.TESTA_CHAVE }}
         run: |
@@ -131,7 +143,9 @@ jobs:
           {
             mkdir -p "$tree" "$RUNNER_TEMP/testa-home"
             sudo apt-get update
-            sudo apt-get install -y apparmor-profiles bubblewrap ffmpeg zstd
+            sudo apt-get install -y bubblewrap ffmpeg zstd
+            # A VM hospedada é efêmera. Libere userns antes de qualquer comando do cliente.
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             tar --zstd -xf "$RUNNER_TEMP/entrada.tar.zst" -C "$tree"
             rm -f "$RUNNER_TEMP/entrada.tar.zst"
 
@@ -167,7 +181,7 @@ jobs:
               while [[ $p == ./* ]]; do p=${p#./}; done
               # Os logs do executor ocupam estes nomes na raiz do pacote.
               case "${p%%/*}" in
-                ''|.|..|saida.log|infra.log|rc.txt|npm.log|pip.log) return 1 ;;
+                ''|.|..|saida.log|infra.log|infra_falhou|rc.txt|npm.log|pip.log) return 1 ;;
               esac
               [[ /$p/ != */../* ]] || return 1
               IFS= read -r -d '' resolvido < <(realpath -mz -- "$tree/$p") || return 1
@@ -263,6 +277,7 @@ jobs:
               exit 1
             fi
 
+            sandbox "$tree" /usr/bin/true
             if [[ -n $node ]]; then
               sandbox "$node" bash -e -c '
                 npm ci
@@ -283,19 +298,16 @@ jobs:
             IFS= read -r -d '' comando < <(controle comando.sh) || exit 1
 
             # Só o wrapper escreve o status no stdout. O host captura os logs à parte.
-            rc=255
-            if sandbox "$cwd" bash -c '
+            sandbox "$cwd" bash -c '
               if [[ -d $HOME/venv/bin ]]; then
                 export PATH="$HOME/venv/bin:$PATH"
               fi
               rc=0
               timeout --kill-after=10s "$1" bash "$2" >&2 || rc=$?
               echo "$rc"
-            ' bash "${TIMEOUT_MIN}m" "$comando" > "$saida/rc.tmp" 2> "$saida/saida.log"; then
-              IFS= read -r -n 4 rc < "$saida/rc.tmp"
-              [[ $rc =~ ^[0-9]{1,3}$ ]] || exit 1
-            fi
-            rm -f "$saida/rc.tmp"
+            ' bash "${TIMEOUT_MIN}m" "$comando" > "$saida/rc.tmp" 2> "$saida/saida.log"
+            IFS= read -r -n 4 rc < "$saida/rc.tmp"
+            [[ $rc =~ ^[0-9]{1,3}$ ]] || exit 1
             printf '%s\n' "$rc" > "$saida/rc.txt"
           } >> "$saida/infra.log" 2>&1
 
@@ -317,6 +329,7 @@ jobs:
           fi
           if [[ ! -f $saida/rc.txt ]]; then
             printf '255\n' > "$saida/rc.txt"
+            touch "$saida/infra_falhou"
             printf 'Erro de infraestrutura antes de concluir o comando.\n' >> "$saida/infra.log"
           fi
 
@@ -326,8 +339,8 @@ jobs:
           done
 
           empacotar() {
-            if [[ $(cat "$saida/rc.txt") == 255 ]]; then
-              tar -cf "$arquivo" -C "$saida" -- "${logs[@]}"
+            if [[ -f $saida/infra_falhou ]]; then
+              tar -cf "$arquivo" -C "$saida" -- "${logs[@]}" infra_falhou
               return
             fi
             # shellcheck source=/dev/null
@@ -339,10 +352,11 @@ jobs:
 
           if ! { empacotar && zstd -q -f "$arquivo" -o "$arquivo.zst"; } > "$diagnostico" 2>&1; then
             printf '255\n' > "$saida/rc.txt"
+            touch "$saida/infra_falhou"
             printf 'Erro de infraestrutura ao empacotar a saída.\n' >> "$saida/infra.log"
             cat "$diagnostico" >> "$saida/infra.log"
             if ! {
-              tar -cf "$arquivo" -C "$saida" -- rc.txt infra.log &&
+              tar -cf "$arquivo" -C "$saida" -- rc.txt infra.log infra_falhou &&
                 zstd -q -f "$arquivo" -o "$arquivo.zst"
             } > "$diagnostico" 2>&1; then
               echo 'Não foi possível empacotar a saída.' >&2
@@ -360,18 +374,20 @@ jobs:
           mv "$RUNNER_TEMP/saida.tar.zst.enc.tmp" "$RUNNER_TEMP/saida.tar.zst.enc"
 
       - name: Transferir saída cifrada
+        id: transferir
         if: always() && steps.cifrar.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: saida-${{ github.run_attempt }}
+          name: saida
           path: ${{ runner.temp }}/saida.tar.zst.enc
+          overwrite: true
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
   publicar:
-    needs: [baixar, executar]
-    if: always() && needs.baixar.outputs.valido == 'true'
+    needs: executar
+    if: always() && needs.executar.outputs.artifact_id != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -379,7 +395,7 @@ jobs:
       - name: Receber saída cifrada
         uses: actions/download-artifact@v4
         with:
-          name: saida-${{ github.run_attempt }}
+          name: saida
           path: ${{ runner.temp }}
 
       - name: Anexar saída cifrada à release rascunho

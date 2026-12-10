@@ -4,6 +4,7 @@
 # baixa/decifra a saida, confere e limpa release e tag.
 # O workflow precisa existir na branch padrão main antes do primeiro dispatch.
 # --ref ou TESTA_REF seleciona a versão a executar (padrão: main).
+# --rc-255 comprova que a saída do comando é devolvida mesmo com esse status.
 # Gere o par localmente com TESTA_CHAVE_PRIVADA=/caminho/chave.pem e
 # --gerar-chaves /caminho/certificado.pem. Configure só o certificado PEM
 # em TESTA_CHAVE_PUBLICA (variável ou secret do repositório).
@@ -24,12 +25,25 @@ if [[ ${1:-} == --gerar-chaves && $# == 2 ]]; then
 fi
 
 REF=${TESTA_REF:-main}
-if [[ ${1:-} == --ref && $# == 2 && -n $2 ]]; then
-  REF=$2
-elif (( $# != 0 )); then
-  echo "Uso: $0 [--ref BRANCH] ou $0 --gerar-chaves CERTIFICADO" >&2
+RC_ESPERADO=0
+while (( $# )); do
+  case $1 in
+    --ref)
+      if [[ -n ${2:-} ]]; then
+        REF=$2
+        shift 2
+        continue
+      fi
+      ;;
+    --rc-255)
+      RC_ESPERADO=255
+      shift
+      continue
+      ;;
+  esac
+  echo "Uso: $0 [--ref BRANCH] [--rc-255] ou $0 --gerar-chaves CERTIFICADO" >&2
   exit 2
-fi
+done
 
 : "${TESTA_CHAVE:?defina TESTA_CHAVE no ambiente}"
 for cmd in gh openssl zstd tar; do
@@ -55,7 +69,7 @@ trap limpar EXIT
 
 ARVORE="$TRAB/arvore"
 mkdir -p "$ARVORE/.testa"
-printf '%s\n' 'echo ok > ./-out.txt' > "$ARVORE/.testa/comando.sh"
+printf 'echo ok > ./-out.txt\nexit %s\n' "$RC_ESPERADO" > "$ARVORE/.testa/comando.sh"
 printf '%s\n' '.' > "$ARVORE/.testa/cwd"
 printf '%s\n' '-out.txt' > "$ARVORE/.testa/traz"
 
@@ -90,8 +104,13 @@ mkdir -p "$EXTRACAO"
 tar -xf "$SAIDA/saida.tar" -C "$EXTRACAO"
 
 RC="$(cat "$EXTRACAO/rc.txt")"
-if [ "$RC" != "0" ]; then
-  echo "rc=$RC" >&2
+if [[ -f $EXTRACAO/infra_falhou ]]; then
+  echo "Erro de infraestrutura (rc=$RC)." >&2
+  cat "$EXTRACAO/infra.log" >&2
+  exit 1
+fi
+if [[ $RC != "$RC_ESPERADO" ]]; then
+  echo "rc=$RC, esperado $RC_ESPERADO" >&2
   cat "$EXTRACAO/saida.log" >&2
   exit 1
 fi
