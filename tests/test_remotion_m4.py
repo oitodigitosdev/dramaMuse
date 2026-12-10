@@ -1149,8 +1149,10 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     assert "faixa.lines.map" in kit
     # recorte, card e grafico: posicao final dentro da area segura horizontal
     assert "export function posicaoDoRecorte" in kit
-    assert kit.count("const caixa = posicaoDoRecorte(x, width);") >= 2
+    assert "const caixa = posicaoDoRecorte(x, width);" in kit
     assert "const caixa = posicaoDoRecorte(x, resolvedWidth);" in kit
+    # recorte: caixa rotacionada/zoom entra no clamp da margem
+    assert "Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX" in kit
     assert kit.count('boxSizing: "border-box"') >= 2
     # card acima dos recortes, abaixo do carimbo
     assert "zIndex: DOCUMENT_Z" in kit

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId, useLayoutEffect, useRef } from "react";
 import {
   AbsoluteFill,
   Easing,
@@ -71,6 +71,45 @@ const ESPACO_LETRA_RELATIVO = 0.1;
 const FONTE_MINIMA_CARIMBO = 40;
 const FONTE_MAXIMA_CARIMBO = 104;
 
+// Avanco real da BebasNeue-Regular (unidades/1000, medido no TTF oficial do
+// kit). O titulo usa caixa alta (textTransform), entao a tabela cobre A-Z,
+// digitos e pontuacao. O antigo 0,62 por caractere superestimava a fonte e
+// deixava "THE WASHERWOMAN" em ~46% da largura util em vez de 60-80%.
+const LETRA_BEBAS: Record<string, number> = {
+  A: 0.401, B: 0.404, C: 0.383, D: 0.406, E: 0.363, F: 0.344,
+  G: 0.391, H: 0.420, I: 0.192, J: 0.265, K: 0.414, L: 0.344,
+  M: 0.538, N: 0.427, O: 0.400, P: 0.386, Q: 0.400, R: 0.403,
+  S: 0.372, T: 0.364, U: 0.402, V: 0.382, W: 0.557, X: 0.406,
+  Y: 0.394, Z: 0.362,
+  "0": 0.400, "1": 0.400, "2": 0.400, "3": 0.400, "4": 0.400,
+  "5": 0.400, "6": 0.400, "7": 0.400, "8": 0.400, "9": 0.400,
+  " ": 0.160, ".": 0.188, ",": 0.188, ":": 0.188, ";": 0.188,
+  "!": 0.210, "?": 0.363, "-": 0.270, "—": 0.500, "'": 0.160,
+};
+const ESPACO_TITULO_PX = 6;
+const LARGURA_FALLBACK_BEBAS = 0.400;
+
+/** Soma dos avancos da BebasNeue (em unidades de 1/1000 da fonte). */
+function unidadesBebas(texto: string): number {
+  let total = 0;
+  for (const caractere of texto.toUpperCase()) {
+    total += LETRA_BEBAS[caractere] ?? (
+      caractere === " " ? LETRA_BEBAS[" "] : LARGURA_FALLBACK_BEBAS
+    );
+  }
+  return total;
+}
+
+/** Largura real estimada do titulo na BebasNeue, com o espaco entre letras. */
+function larguraTituloBebas(
+  texto: string,
+  fontSize: number,
+  letterSpacing = ESPACO_TITULO_PX,
+): number {
+  const limpo = texto.trim();
+  return unidadesBebas(limpo) * fontSize + Math.max(0, limpo.length - 1) * letterSpacing;
+}
+
 export const limitar = (valor: number, minimo: number, maximo: number): number =>
   Math.min(Math.max(valor, minimo), maximo);
 
@@ -138,13 +177,23 @@ export function faixaDoCarimbo(
 export function posicaoDoRecorte(
   x: number,
   width: number,
+  height?: number,
+  rotateDeg = 0,
+  zoom = 1,
 ): { left: number; width: number } {
   const larguraMaxima = STAGE_WIDTH - 2 * CUTOUT_MARGIN_X; // 1032
   const caixa = limitar(width, 80, larguraMaxima);
+  const altura = height && height > 0 ? height : caixa * 1.25;
+  // A caixa que o espectador ve e a do retangulo rotacionado e ampliado pela
+  // camera. Clampar so a largura crua deixava o canto esquerdo sair da margem
+  // quando o recorte tinha 2-4 graus de inclinacao.
+  const rad = (Math.abs(rotateDeg) * Math.PI) / 180;
+  const bboxLargura = (caixa * Math.cos(rad) + altura * Math.sin(rad)) * zoom;
+  const meia = bboxLargura / 2;
   const centro = limitar(
     x,
-    CUTOUT_MARGIN_X + caixa / 2,
-    STAGE_WIDTH - CUTOUT_MARGIN_X - caixa / 2,
+    CUTOUT_MARGIN_X + meia,
+    STAGE_WIDTH - CUTOUT_MARGIN_X - meia,
   );
   return { left: centro, width: caixa };
 }
@@ -188,13 +237,18 @@ export function faixaDoTitulo(
   const largura = STAGE_WIDTH - 2 * SAFE_MARGIN; // 952
   const altura = HEADER_BAND_BOTTOM - HEADER_BAND_TOP; // 110
   const limpo = title.trim().replace(/\s+/g, " ");
-  // Bebas Neue condensada + letter-spacing de 6 px (~0,07 da fonte).
-  const fator = 0.62 + 0.07;
+  // Regra 13: a fonte cresce ate o texto medir ~72% da largura util. A medida
+  // usa os avancos reais da BebasNeue (LETRA_BEBAS) + 6 px entre letras; o
+  // fator generico antigo (0,62) deixava o titulo em ~46%.
   const larguraAlvo = largura * TITLE_TARGET_WIDTH;
-  const fonteDaLargura = (linha: string): number =>
-    Math.floor(larguraAlvo / Math.max(1, linha.length * fator));
+  const fonteDaLargura = (linha: string): number => {
+    const espacos = Math.max(0, linha.length - 1) * ESPACO_TITULO_PX;
+    return Math.floor(
+      (larguraAlvo - espacos) / Math.max(0.001, unidadesBebas(linha)),
+    );
+  };
   const cabeNaLinha = (linha: string, fonte: number): boolean =>
-    linha.length * fonte * fator <= largura;
+    larguraTituloBebas(linha, fonte) <= largura;
 
   const fonteMaxima = limitar(Math.round(size * 1.12), TITLE_MIN_FONT, 110);
   // Uma linha: a fonte que preenche a largura util alvo, limitada ao teto.
@@ -203,7 +257,10 @@ export function faixaDoTitulo(
   let fontSize = fonteUmaLinha;
   if (limpo && !cabeNaLinha(limpo, fonteUmaLinha)) {
     // A palavra unica e mais larga que a faixa: reduz ate caber.
-    fontSize = Math.max(1, Math.floor(largura / (limpo.length * fator)));
+    fontSize = Math.max(
+      1,
+      Math.floor(largura / Math.max(0.001, unidadesBebas(limpo))),
+    );
   }
   // Duas linhas so quando a fonte de uma linha fica abaixo do minimo.
   if (limpo && fontSize < TITLE_MIN_FONT) {
@@ -215,9 +272,15 @@ export function faixaDoTitulo(
     for (let corte = 1; corte < palavras.length; corte += 1) {
       const primeira = palavras.slice(0, corte).join(" ");
       const segunda = palavras.slice(corte).join(" ");
-      const maior = Math.max(primeira.length, segunda.length);
-      const fonte = Math.floor(larguraAlvo / Math.max(1, maior * fator));
-      if (fonte > melhor.fontSize && cabeNaLinha(primeira, fonte) && cabeNaLinha(segunda, fonte)) {
+      const fonte = Math.min(
+        fonteDaLargura(primeira),
+        fonteDaLargura(segunda),
+      );
+      if (
+        fonte > melhor.fontSize
+        && cabeNaLinha(primeira, fonte)
+        && cabeNaLinha(segunda, fonte)
+      ) {
         melhor = { lines: [primeira, segunda], fontSize: fonte };
       }
     }
@@ -282,6 +345,72 @@ export const Frame0Cover: React.FC<{ src: string }> = ({ src }) => {
   );
 };
 
+/**
+ * Papel/gravura procedural para o ato `paper` sem fundo_id (regra 11/13). O
+ * ato antes ficava um gradiente marrom chapado com aneis; aqui entram grao de
+ * feTurbulence, hachura diagonal e manchas de papel, sem asset novo.
+ */
+const PaperGrain: React.FC<{ opacity?: number }> = ({ opacity = 1 }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  return (
+    <svg
+      width="1080"
+      height="1920"
+      viewBox="0 0 1080 1920"
+      style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+      aria-hidden
+    >
+      <defs>
+        <filter id={`grao-${uid}`} x="0" y="0" width="100%" height="100%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.72"
+            numOctaves="3"
+            seed="11"
+            stitchTiles="stitch"
+          />
+          <feColorMatrix type="saturate" values="0" />
+          <feComponentTransfer>
+            <feFuncA type="table" tableValues="0 0.9" />
+          </feComponentTransfer>
+        </filter>
+        <filter id={`mancha-${uid}`} x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="42" />
+        </filter>
+        <pattern
+          id={`hachura-${uid}`}
+          width="6"
+          height="6"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(38)"
+        >
+          <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(236,222,192,0.12)" strokeWidth="1.3" />
+        </pattern>
+      </defs>
+      <rect
+        width="1080"
+        height="1920"
+        filter={`url(#grao-${uid})`}
+        opacity={0.55 * opacity}
+        style={{ mixBlendMode: "overlay" }}
+      />
+      <rect width="1080" height="1920" fill={`url(#hachura-${uid})`} opacity={0.9} />
+      <g filter={`url(#mancha-${uid})`} opacity={0.9 * opacity}>
+        <ellipse cx="210" cy="520" rx="300" ry="420" fill="rgba(214,190,150,0.20)" />
+        <ellipse cx="900" cy="1450" rx="340" ry="380" fill="rgba(198,172,132,0.16)" />
+        <ellipse cx="560" cy="980" rx="420" ry="260" fill="rgba(70,52,34,0.18)" />
+      </g>
+      <rect
+        width="1080"
+        height="1920"
+        fill="none"
+        stroke="rgba(32,24,16,0.55)"
+        strokeWidth="90"
+      />
+    </svg>
+  );
+};
+
 export const Stage: React.FC<{
   palette?: Palette;
   bgImage?: string;
@@ -324,6 +453,7 @@ export const Stage: React.FC<{
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.quad),
   });
+  const papelProcedural = palette === "paper" && !bgImage;
 
   return (
     <AbsoluteFill
@@ -351,6 +481,18 @@ export const Stage: React.FC<{
           font-style: normal;
         }
       `}</style>
+      {papelProcedural && (
+        <>
+          <AbsoluteFill
+            style={{
+              background:
+                "radial-gradient(circle at 42% 34%, #4B3D2D 0%, #352C22 42%, #221C16 78%, #17120E 100%)",
+            }}
+          />
+          <PaperGrain />
+        </>
+      )}
+
       {bgImage && (
         <Img
           src={staticFile(bgImage)}
@@ -371,7 +513,7 @@ export const Stage: React.FC<{
         />
       )}
 
-      {rings && (
+      {rings && !papelProcedural && (
         <svg
           width="1080"
           height="1920"
@@ -412,7 +554,7 @@ export const Stage: React.FC<{
           pointerEvents: "none",
           background:
             palette === "paper"
-              ? "radial-gradient(circle at 50% 45%, transparent 22%, rgba(12,9,6,0.88) 70%, rgba(12,9,6,0.94) 100%)"
+              ? "radial-gradient(circle at 50% 45%, transparent 22%, rgba(12,9,6,0.72) 70%, rgba(12,9,6,0.86) 100%)"
               : "radial-gradient(circle at 50% 45%, transparent 22%, rgba(0,0,0,0.88) 70%, rgba(0,0,0,0.94) 100%)",
         }}
       />
@@ -482,28 +624,56 @@ export const CutoutSticker: React.FC<{
   let offsetY = 0;
   let scale = 1;
 
-  if (!continuous) {
-    if (from === "bottom") offsetY = interpolate(progress, [0, 1], [160, 0]);
-    if (from === "left") offsetX = interpolate(progress, [0, 1], [-240, 0]);
-    if (from === "right") offsetX = interpolate(progress, [0, 1], [240, 0]);
-    if (from === "scale") scale = interpolate(progress, [0, 1], [0.62, 1]);
-  }
-
   const floatY = Math.sin(localFrame * 0.08) * floatAmp;
   const subtleRot = rotateDeg + Math.sin(localFrame * 0.045) * 1.4;
+  // Regra 6: o recorte nunca nasce invisivel no primeiro quadro da batida
+  // (o filtro do contact sheet cai justamente ali e lia "plano vazio").
   const opacity = continuous
     ? 1
-    : interpolate(localFrame, [0, 5], [0, 1], {
+    : interpolate(localFrame, [0, 2], [0.86, 1], {
         extrapolateRight: "clamp",
         easing: Easing.out(Easing.cubic),
       });
 
   // Regra 1: a caixa inteira (largura E altura) fica na zona do palco. A
   // altura vem do manifesto quando o montador conhece o asset; sem ela o kit
-  // estima 1,25x a largura. A entrada animada pode comecar fora do quadro, a
-  // posicao final nunca.
-  const caixa = posicaoDoRecorte(x, width);
+  // estima 1,25x a largura. A inclinacao (inclusive o wobble) e o zoom da
+  // camera entram na conta: o canto do retangulo rotacionado nunca cruza a
+  // margem de 24 px.
+  const caixa = posicaoDoRecorte(
+    x, width, height, Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX,
+  );
   const vertical = posicaoVerticalDoRecorte(y, caixa.width, height);
+  const alturaBase = height && height > 0 ? height : caixa.width * 1.25;
+  const rad = ((Math.abs(rotateDeg) + 1.6) * Math.PI) / 180;
+  const meiaLargura = (
+    (caixa.width * Math.cos(rad) + alturaBase * Math.sin(rad)) * CAMERA_ZOOM_MAX
+  ) / 2;
+  const meiaAltura = (
+    (caixa.width * Math.sin(rad) + alturaBase * Math.cos(rad)) * CAMERA_ZOOM_MAX
+  ) / 2;
+  // Folga real entre a caixa final e a borda. A entrada so anda o que cabe;
+  // nunca comeca fora da tela (era o corte na esquerda do 1o plano).
+  const folgaEsq = Math.max(0, caixa.left - meiaLargura - CUTOUT_MARGIN_X);
+  const folgaDir = Math.max(
+    0, STAGE_WIDTH - CUTOUT_MARGIN_X - (caixa.left + meiaLargura),
+  );
+  const folgaBaixo = Math.max(
+    0, STAGE_BOTTOM - (vertical.top + meiaAltura),
+  );
+
+  if (!continuous) {
+    if (from === "bottom") {
+      offsetY = interpolate(progress, [0, 1], [Math.min(150, folgaBaixo), 0]);
+    }
+    if (from === "left") {
+      offsetX = interpolate(progress, [0, 1], [-Math.min(180, folgaEsq), 0]);
+    }
+    if (from === "right") {
+      offsetX = interpolate(progress, [0, 1], [Math.min(180, folgaDir), 0]);
+    }
+    if (from === "scale") scale = interpolate(progress, [0, 1], [0.62, 1]);
+  }
 
   // Regra 10: FLIP curto — o recorte que continua comeca na caixa da batida
   // anterior e anima posicao e escala ate a caixa nova, sem corte.
@@ -511,7 +681,10 @@ export const CutoutSticker: React.FC<{
   let top = vertical.top;
   let larguraAtual = caixa.width;
   if (continuous && fromX !== undefined && fromWidth !== undefined) {
-    const caixaAnterior = posicaoDoRecorte(fromX, fromWidth);
+    const caixaAnterior = posicaoDoRecorte(
+      fromX, fromWidth, fromHeight ?? height,
+      Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX,
+    );
     const verticalAnterior = posicaoVerticalDoRecorte(
       fromY ?? y,
       caixaAnterior.width,
@@ -671,6 +844,66 @@ export const KineticTitle: React.FC<{
   );
 };
 
+/**
+ * Textura de papel envelhecido usada nos cartoes (regra 5): grao + fibra
+ * diagonal + um leve tom de mancha. Fica atras do conteudo e nao captura
+ * ponteiro.
+ */
+const CardPaper: React.FC<{ opacity?: number }> = ({ opacity = 1 }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  return (
+    <svg
+      width="100%"
+      height="100%"
+      viewBox="0 0 600 400"
+      preserveAspectRatio="none"
+      style={{
+        position: "absolute",
+        inset: 0,
+        zIndex: 0,
+        pointerEvents: "none",
+        opacity,
+      }}
+      aria-hidden
+    >
+      <defs>
+        <filter id={`papel-${uid}`} x="0" y="0" width="100%" height="100%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.85"
+            numOctaves="3"
+            seed="5"
+            stitchTiles="stitch"
+          />
+          <feColorMatrix type="saturate" values="0" />
+          <feComponentTransfer>
+            <feFuncA type="table" tableValues="0 0.5" />
+          </feComponentTransfer>
+        </filter>
+        <pattern
+          id={`fibra-${uid}`}
+          width="6"
+          height="6"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(24)"
+        >
+          <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(92,70,44,0.08)" strokeWidth="0.8" />
+        </pattern>
+      </defs>
+      <rect width="600" height="400" fill={`url(#fibra-${uid})`} />
+      <rect
+        width="600"
+        height="400"
+        filter={`url(#papel-${uid})`}
+        opacity="0.34"
+        style={{ mixBlendMode: "multiply" }}
+      />
+      <ellipse cx="470" cy="330" rx="170" ry="120" fill="rgba(120,86,44,0.10)" />
+      <ellipse cx="90" cy="60" rx="140" ry="90" fill="rgba(120,86,44,0.07)" />
+    </svg>
+  );
+};
+
 export const DocumentCard: React.FC<{
   label: string;
   quote: string;
@@ -688,9 +921,8 @@ export const DocumentCard: React.FC<{
   x = 540,
   y = 1180,
   width = 760,
-  rotateDeg = -1.5,
+  rotateDeg,
   enterFrame = 0,
-  dark = true,
 }) => {
   const frame = useCurrentFrame();
   const local = frame - enterFrame;
@@ -709,6 +941,7 @@ export const DocumentCard: React.FC<{
   const linhasEstimadas = Math.max(1, Math.ceil(quote.length / 28));
   const alturaEstimada = 150 + linhasEstimadas * 50;
   const vertical = posicaoVerticalDoRecorte(y, caixa.width, alturaEstimada);
+  const inclinacao = rotateDeg ?? (x < STAGE_WIDTH / 2 ? -1.8 : 1.6);
 
   return (
     <div
@@ -720,52 +953,65 @@ export const DocumentCard: React.FC<{
         boxSizing: "border-box",
         zIndex: DOCUMENT_Z,
         opacity: entrada,
-        transform: `translate(-50%, -50%) rotate(${rotateDeg}deg)`,
-        backgroundColor: dark ? "#161317" : "#E5DCC8",
-        border: dark ? "2px solid rgba(201,42,42,0.62)" : "2px solid rgba(30,24,18,0.28)",
-        padding: "28px 34px",
-        boxShadow: "0 20px 44px rgba(0,0,0,0.48)",
+        // Papel envelhecido, levemente torto e com sombra de contato (regra 5).
+        transform: `translate(-50%, -50%) rotate(${inclinacao}deg)`,
+        backgroundColor: "#E9DDC2",
+        border: "1px solid rgba(33,25,18,0.42)",
+        borderRadius: 2,
+        padding: "24px 30px 26px",
+        boxShadow:
+          "0 22px 38px rgba(0,0,0,0.60), 0 4px 9px rgba(0,0,0,0.36), inset 0 0 46px rgba(104,76,38,0.18)",
+        overflow: "hidden",
       }}
     >
-      <div
-        style={{
-          fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-          fontSize: 22,
-          fontWeight: 800,
-          letterSpacing: 4,
-          color: "#C92A2A",
-          textTransform: "uppercase",
-          marginBottom: 10,
-        }}
-      >
-        {label}
-      </div>
-      <div
-        style={{
-          // Regra 4: uma das duas familias do video (sem serifada).
-          fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-          fontWeight: 800,
-          fontSize: 36,
-          lineHeight: 1.24,
-          color: dark ? "#F5EFE0" : "#181512",
-        }}
-      >
-        {quote}
-      </div>
-      {sublabel && (
+      <CardPaper />
+      <div style={{ position: "relative", zIndex: 1 }}>
+        <span
+          style={{
+            display: "inline-block",
+            fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+            fontSize: 15,
+            fontWeight: 800,
+            letterSpacing: 4,
+            color: "#A22222",
+            textTransform: "uppercase",
+            border: "2px solid rgba(162,34,34,0.82)",
+            padding: "3px 9px",
+            transform: "rotate(-2.2deg)",
+            marginBottom: 10,
+          }}
+        >
+          {label}
+        </span>
         <div
           style={{
-            marginTop: 14,
-            fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-            fontSize: 19,
-            letterSpacing: 3,
-            color: dark ? "#A59B8D" : "#5D5548",
+            fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
+            fontWeight: 400,
+            fontSize: 42,
+            lineHeight: 1.06,
+            letterSpacing: 1,
+            color: "#1B1510",
             textTransform: "uppercase",
           }}
         >
-          {sublabel}
+          {quote}
         </div>
-      )}
+        {sublabel && (
+          <div
+            style={{
+              marginTop: 12,
+              fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
+              fontSize: 15,
+              fontWeight: 800,
+              letterSpacing: 3,
+              color: "#5A4630",
+              textTransform: "uppercase",
+            }}
+          >
+            {sublabel}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -1024,8 +1270,8 @@ export const ExplainerGraphic: React.FC<{
   y = 660,
   width = 800,
   enterFrame = 0,
-  palette = "noir",
-  accentColor = "#C92A2A",
+  palette: _palette = "noir",
+  accentColor = "#A22222",
   inkColor,
 }) => {
   const frame = useCurrentFrame();
@@ -1034,7 +1280,8 @@ export const ExplainerGraphic: React.FC<{
   if (local < 0) return null;
 
   const resolvedWidth = Math.max(width, 320);
-  const ink = inkColor || (palette === "paper" ? "#E8DCC6" : "#F2EAD8");
+  // Regra 5: tinta escura sobre papel envelhecido, nao widget de interface.
+  const ink = inkColor || "#1B1510";
   const progress = interpolate(local, [0, Math.max(18, fps)], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -1058,6 +1305,7 @@ export const ExplainerGraphic: React.FC<{
   const numeros = rotulos
     .map((r) => parseInt(r.replace(/[^0-9]/g, ""), 10))
     .filter((n) => Number.isFinite(n));
+  const fonteCondensada = "'BebasNeueCustom', 'Arial Black', sans-serif";
 
   let conteudo: React.ReactNode = null;
 
@@ -1075,15 +1323,7 @@ export const ExplainerGraphic: React.FC<{
     const circunferencia = 2 * Math.PI * 80;
     conteudo = (
       <svg width="100%" viewBox="0 0 200 200" style={{ overflow: "visible" }}>
-        <circle
-          cx={100}
-          cy={100}
-          r={80}
-          fill="none"
-          stroke={ink}
-          strokeWidth={6}
-          {...desenho(circunferencia)}
-        />
+        <circle cx={100} cy={100} r={80} fill="none" stroke={ink} strokeWidth={4} {...desenho(circunferencia)} />
         {Array.from({ length: 12 }).map((_, i) => {
           const a = (i * 30 - 90) * (Math.PI / 180);
           return (
@@ -1094,7 +1334,7 @@ export const ExplainerGraphic: React.FC<{
               x2={100 + 76 * Math.cos(a)}
               y2={100 + 76 * Math.sin(a)}
               stroke={ink}
-              strokeWidth={3.5}
+              strokeWidth={2.6}
               opacity={progress}
             />
           );
@@ -1105,7 +1345,7 @@ export const ExplainerGraphic: React.FC<{
           x2={100 + 42 * Math.cos(rad(anguloHora))}
           y2={100 + 42 * Math.sin(rad(anguloHora))}
           stroke={ink}
-          strokeWidth={9}
+          strokeWidth={7}
           strokeLinecap="round"
           opacity={progress}
         />
@@ -1115,21 +1355,13 @@ export const ExplainerGraphic: React.FC<{
           x2={100 + 62 * Math.cos(rad(anguloMinuto))}
           y2={100 + 62 * Math.sin(rad(anguloMinuto))}
           stroke={accentColor}
-          strokeWidth={6}
+          strokeWidth={4.5}
           strokeLinecap="round"
           opacity={progress}
         />
-        <circle cx={100} cy={100} r={8} fill={accentColor} opacity={progress} />
+        <circle cx={100} cy={100} r={6} fill={accentColor} opacity={progress} />
         {textoValor && (
-          <text
-            x={100}
-            y={174}
-            textAnchor="middle"
-            fill={ink}
-            fontSize={30}
-            fontFamily="'BebasNeueCustom', 'Arial Black', sans-serif"
-            letterSpacing={2}
-          >
+          <text x={100} y={178} textAnchor="middle" fill={ink} fontSize={26} fontFamily={fonteCondensada} letterSpacing={2}>
             {textoValor}
           </text>
         )}
@@ -1142,29 +1374,11 @@ export const ExplainerGraphic: React.FC<{
     const atual = Math.round(alvo * progress);
     conteudo = (
       <div style={{ textAlign: "center" }}>
-        <div
-          style={{
-            fontFamily: "'BebasNeueCustom', 'Arial Black', sans-serif",
-            fontSize: 184,
-            lineHeight: 0.9,
-            color: ink,
-            letterSpacing: 4,
-          }}
-        >
+        <div style={{ fontFamily: fonteCondensada, fontSize: 172, lineHeight: 0.9, color: ink, letterSpacing: 4 }}>
           {atual}
         </div>
         {rotulos.length > 0 && (
-          <div
-            style={{
-              marginTop: 10,
-              fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-              fontSize: 34,
-              fontWeight: 800,
-              letterSpacing: 5,
-              textTransform: "uppercase",
-              color: accentColor,
-            }}
-          >
+          <div style={{ marginTop: 6, fontFamily: fonteCondensada, fontSize: 30, letterSpacing: 3, textTransform: "uppercase", color: accentColor, transform: "rotate(-1.4deg)" }}>
             {rotulos[0]}
           </div>
         )}
@@ -1174,35 +1388,14 @@ export const ExplainerGraphic: React.FC<{
     const n = Math.max(1, rotulos.length);
     conteudo = (
       <svg width="100%" viewBox="0 0 400 190" style={{ overflow: "visible" }}>
-        <line
-          x1={30}
-          y1={70}
-          x2={370}
-          y2={70}
-          stroke={ink}
-          strokeWidth={5}
-          {...desenho(340)}
-        />
+        <line x1={30} y1={70} x2={370} y2={70} stroke={ink} strokeWidth={3.5} {...desenho(340)} />
         {rotulos.map((rotulo, i) => {
           const px = n === 1 ? 200 : 40 + (i * 320) / (n - 1);
-          const entradaItem = interpolate(
-            local,
-            [i * 7, i * 7 + 14],
-            [0, 1],
-            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-          );
+          const entradaItem = interpolate(local, [i * 7, i * 7 + 14], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
           return (
             <g key={`${rotulo}-${i}`} opacity={entradaItem}>
-              <circle cx={px} cy={70} r={12} fill={i === n - 1 ? accentColor : ink} />
-              <text
-                x={px}
-                y={124}
-                textAnchor="middle"
-                fill={ink}
-                fontSize={26}
-                fontWeight={800}
-                fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
-              >
+              <circle cx={px} cy={70} r={9} fill={i === n - 1 ? accentColor : ink} />
+              <text x={px} y={124} textAnchor="middle" fill={ink} fontSize={24} fontFamily={fonteCondensada} letterSpacing={1.5}>
                 {rotulo}
               </text>
             </g>
@@ -1211,110 +1404,81 @@ export const ExplainerGraphic: React.FC<{
       </svg>
     );
   } else if (tipo === "mapa") {
-    const escalaPino = 1 + Math.sin(local * 0.18) * 0.12;
-    const labelMapa = textoValor || rotulos[0];
+    // Bussola desenhada a traco de tinta (o cartao 56oN).
+    const valorMapa = textoValor || rotulos[0] || "56°N";
+    const circunferencia = 2 * Math.PI * 82;
     conteudo = (
-      <svg width="100%" viewBox="0 0 220 200" style={{ overflow: "visible" }}>
-        <path
-          d="M 34 96 C 22 60 52 28 96 26 C 146 24 190 52 188 98 C 186 146 146 174 100 176 C 54 178 20 146 34 96 Z"
-          fill="none"
-          stroke={ink}
-          strokeWidth={5}
-          {...desenho(560)}
-        />
-        <path
-          d="M 62 110 C 82 92 102 118 124 100 C 142 86 158 104 166 118"
-          fill="none"
-          stroke={accentColor}
-          strokeWidth={3.5}
-          strokeDasharray="8 8"
-          opacity={progress}
-        />
-        <g transform={`translate(118 92) scale(${escalaPino})`}>
-          <circle cx={0} cy={0} r={20} fill={accentColor} opacity={0.35} />
-          <circle cx={0} cy={0} r={9} fill={accentColor} opacity={progress} />
-        </g>
-        {labelMapa && (
-          <text
-            x={110}
-            y={166}
-            textAnchor="middle"
-            fill={ink}
-            fontSize={28}
-            fontWeight={800}
-            fontFamily="'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif"
-          >
-            {labelMapa}
-          </text>
-        )}
-      </svg>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+        <svg width="100%" viewBox="0 0 220 228" style={{ overflow: "visible" }}>
+          <circle cx={110} cy={106} r={82} fill="none" stroke={ink} strokeWidth={3} {...desenho(circunferencia)} />
+          <circle cx={110} cy={106} r={68} fill="none" stroke="rgba(27,21,16,0.45)" strokeWidth={1.6} strokeDasharray="3 7" opacity={progress} />
+          {Array.from({ length: 12 }).map((_, i) => {
+            const a = (i * 30 - 90) * (Math.PI / 180);
+            return (
+              <line
+                key={i}
+                x1={110 + 74 * Math.cos(a)}
+                y1={106 + 74 * Math.sin(a)}
+                x2={110 + 82 * Math.cos(a)}
+                y2={106 + 82 * Math.sin(a)}
+                stroke={ink}
+                strokeWidth={i % 3 === 0 ? 2.6 : 1.4}
+                opacity={progress}
+              />
+            );
+          })}
+          <path
+            d="M110 48 L124 120 L110 104 L96 120 Z"
+            fill={accentColor}
+            opacity={progress}
+            transform="rotate(18 110 106)"
+          />
+          <path
+            d="M 46 148 A 82 82 0 0 1 174 64"
+            fill="none"
+            stroke={accentColor}
+            strokeWidth={2.4}
+            strokeDasharray="5 7"
+            opacity={progress * 0.9}
+          />
+          <circle cx={110} cy={106} r={5} fill={ink} />
+          <text x={110} y={24} textAnchor="middle" fill={ink} fontSize={22} fontFamily={fonteCondensada} letterSpacing={2}>N</text>
+          <text x={110} y={222} textAnchor="middle" fill={ink} fontSize={30} fontFamily={fonteCondensada} letterSpacing={2}>{valorMapa}</text>
+        </svg>
+      </div>
     );
   } else {
-    const itens = rotulos.slice(0, 4);
+    // Diagrama desenhado: caixas de tinta ligadas por uma seta.
+    const itens = rotulos.slice(0, 3);
     conteudo = (
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 28, justifyContent: "center" }}>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
         {itens.map((rotulo, i) => {
-          const entradaItem = interpolate(
-            local,
-            [i * 6, i * 6 + 12],
-            [0, 1],
-            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-          );
+          const entradaItem = interpolate(local, [i * 8, i * 8 + 14], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
           return (
-            <div
-              key={`${rotulo}-${i}`}
-              style={{
-                width: 170,
-                textAlign: "center",
-                opacity: entradaItem,
-                transform: `translateY(${(1 - entradaItem) * 24}px)`,
-              }}
-            >
-              <svg width={78} height={78} viewBox="0 0 64 64" style={{ overflow: "visible" }}>
-                <circle
-                  cx={32}
-                  cy={32}
-                  r={24}
-                  fill="none"
-                  stroke={accentColor}
-                  strokeWidth={4.5}
-                  {...desenho(151)}
-                />
-                <line
-                  x1={32}
-                  y1={16}
-                  x2={32}
-                  y2={40}
-                  stroke={ink}
-                  strokeWidth={4.5}
-                  strokeLinecap="round"
-                  opacity={entradaItem}
-                />
-                <line
-                  x1={20}
-                  y1={40}
-                  x2={44}
-                  y2={40}
-                  stroke={ink}
-                  strokeWidth={4.5}
-                  strokeLinecap="round"
-                  opacity={entradaItem}
-                />
-              </svg>
+            <React.Fragment key={`${rotulo}-${i}`}>
+              {i > 0 && (
+                <svg width={36} height={30} viewBox="0 0 36 30" opacity={entradaItem}>
+                  <path d="M18 2 L18 20" stroke={ink} strokeWidth={2.6} strokeLinecap="round" />
+                  <path d="M11 18 L18 27 L25 18" fill="none" stroke={accentColor} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
               <div
                 style={{
-                  marginTop: 8,
-                  fontFamily: "'MontserratExtraBoldCustom', 'Helvetica Neue', Arial, sans-serif",
-                  fontSize: 24,
-                  fontWeight: 800,
+                  border: "2px solid rgba(27,21,16,0.88)",
+                  padding: "7px 16px",
+                  fontFamily: fonteCondensada,
+                  fontSize: 30,
                   letterSpacing: 2,
+                  lineHeight: 1,
                   textTransform: "uppercase",
                   color: ink,
+                  transform: `rotate(${i % 2 === 0 ? -0.9 : 0.8}deg)`,
+                  opacity: entradaItem,
                 }}
               >
                 {rotulo}
               </div>
-            </div>
+            </React.Fragment>
           );
         })}
       </div>
@@ -1324,6 +1488,7 @@ export const ExplainerGraphic: React.FC<{
   const caixa = posicaoDoRecorte(x, resolvedWidth);
   // Regra 5: grafico inteiro dentro da zona do palco.
   const vertical = posicaoVerticalDoRecorte(y, caixa.width, caixa.width * 0.9);
+  const inclinacao = x < STAGE_WIDTH / 2 ? 1.4 : -1.5;
 
   return (
     <div
@@ -1333,19 +1498,21 @@ export const ExplainerGraphic: React.FC<{
         top: vertical.top,
         width: caixa.width,
         boxSizing: "border-box",
-        transform: `translate(-50%, -50%) translateY(${offsetY}px)`,
+        transform: `translate(-50%, -50%) translateY(${offsetY}px) rotate(${inclinacao}deg)`,
         zIndex: 22,
         opacity,
-        backgroundColor: palette === "paper" ? "rgba(26, 22, 18, 0.88)" : "rgba(18, 15, 20, 0.88)",
-        border: "2px solid rgba(201, 42, 42, 0.65)",
-        borderRadius: 14,
-        padding: "28px 34px",
-        boxShadow: "0 20px 44px rgba(0, 0, 0, 0.56)",
-        filter: "drop-shadow(0 10px 18px rgba(0,0,0,0.75))",
+        backgroundColor: "#E9DDC2",
+        border: "1px solid rgba(33,25,18,0.42)",
+        borderRadius: 2,
+        padding: "22px 26px",
+        boxShadow:
+          "0 22px 38px rgba(0, 0, 0, 0.62), 0 4px 9px rgba(0,0,0,0.36), inset 0 0 46px rgba(104,76,38,0.18)",
+        overflow: "hidden",
         pointerEvents: "none",
       }}
     >
-      {conteudo}
+      <CardPaper />
+      <div style={{ position: "relative", zIndex: 1 }}>{conteudo}</div>
     </div>
   );
 };
@@ -1375,10 +1542,18 @@ export const ImpactFlash: React.FC<{
   );
 };
 
+type CaptionWord = {
+  text: string;
+  startFrame: number;
+  endFrame: number;
+};
+
 export type CaptionCue = {
   startFrame: number;
   endFrame: number;
   text: string;
+  /** Tempos reais do provedor (ASS \k). Sem eles a legenda cai no proporcional. */
+  words?: CaptionWord[];
 };
 
 export const SyncedCaptions: React.FC<{
@@ -1387,41 +1562,52 @@ export const SyncedCaptions: React.FC<{
   highlightWords?: string[];
 }> = ({ cues, darkThemeAtFrame, highlightWords = [] }) => {
   const frame = useCurrentFrame();
-  if (frame === 0) return null;
+  const { fps } = useVideoConfig();
+  const caixaRef = useRef<HTMLDivElement | null>(null);
+  const fundoRef = useRef<HTMLSpanElement | null>(null);
+  void darkThemeAtFrame;
+  void highlightWords;
+
   // Sobreposicao de cues: fica a cue mais recente que cobre o quadro (a antiga
   // nao volta a aparecer nem encolhe a nova).
-  let active: CaptionCue | undefined;
+  let ativa: CaptionCue | undefined;
   for (const cue of cues) {
-    if (frame >= cue.startFrame && frame <= cue.endFrame) active = cue;
+    if (frame >= cue.startFrame && frame <= cue.endFrame) ativa = cue;
   }
-  if (!active) return null;
+  const escondida = frame === 0 || ativa === undefined;
+  const active: CaptionCue = ativa ?? { startFrame: 0, endFrame: 0, text: "" };
 
-  void darkThemeAtFrame;
-  const words = active.text.split(/\s+/).filter(Boolean);
-  const hlSet = new Set(highlightWords.map((w) => w.toLowerCase()));
+  const palavras = active.text.split(/\s+/).filter(Boolean);
+  const palavraBase = palavras.length > 0 ? palavras : [""];
 
-  const local = frame - active.startFrame;
-  // Regra 14: a palavra falada acende uma de cada vez, com o fundo vermelho
-  // deslizando para a seguinte (sem piscar o grupo inteiro). O tempo por
-  // palavra e proporcional ao espaco que ela ocupa na cue.
+  // Regra 7/14: quando o ASS traz o \k por palavra, o inicio de cada palavra e
+  // o tempo real do provedor. So sem ele o destaque se distribui pelo tamanho
+  // das palavras (fallback do SRT).
   const duracaoCue = Math.max(1, active.endFrame - active.startFrame);
-  const pesos = words.map((w) => Math.max(1, w.length));
+  const pesos = palavraBase.map((w) => Math.max(1, w.length));
   const pesoTotal = pesos.reduce((soma, peso) => soma + peso, 0);
-  const iniciosPalavras: number[] = [];
+  const iniciosProporcionais: number[] = [];
   let acumulado = 0;
-  for (let i = 0; i < words.length; i += 1) {
-    iniciosPalavras.push(acumulado);
+  for (let i = 0; i < palavraBase.length; i += 1) {
+    iniciosProporcionais.push(acumulado);
     acumulado += (pesos[i] / pesoTotal) * duracaoCue;
   }
-  let indicePalavraFalada = 0;
-  for (let i = 0; i < words.length; i += 1) {
-    if (local >= iniciosPalavras[i]) indicePalavraFalada = i;
+  const palavrasTempo = active.words && active.words.length === palavraBase.length
+    ? active.words
+    : null;
+  const inicioDaPalavra = (indice: number): number => palavrasTempo
+    ? palavrasTempo[indice].startFrame
+    : active.startFrame + iniciosProporcionais[indice];
+
+  let palavraAtiva = 0;
+  for (let i = 0; i < palavraBase.length; i += 1) {
+    if (frame >= inicioDaPalavra(i)) palavraAtiva = i;
   }
-  const palavraAtiva = words.length > 0 ? indicePalavraFalada : -1;
+
   // Causa da legenda apagada: o fade de entrada de 3 quadros era aplicado a
-  // TODA cue, entao cues de 1-3 quadros (o SRT dividido por tempo gera "Wings."
-  // e "a tongue slides down.") nunca chegavam em 1. Cue curta nao tem fade; cue
-  // longa fica 100% opaca a partir de inicio + 3.
+  // TODA cue, entao cues de 1-3 quadros nunca chegavam em 1. Cue curta nao tem
+  // fade; cue longa fica 100% opaca a partir de inicio + 3.
+  const local = frame - active.startFrame;
   const duracao = active.endFrame - active.startFrame;
   const op = duracao > CAPTION_FADE_FRAMES
     ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.4, 1], {
@@ -1433,8 +1619,52 @@ export const SyncedCaptions: React.FC<{
   // Regra 4: a fonte reduz e o texto quebra em no maximo 2 linhas antes de
   // vazar da faixa da legenda. Os grupos ja chegam presos a frase (regra 7).
   const faixa = faixaDaLegenda(active.text);
-  let indicePalavra = 0;
+  // Regra 14: uma unica caixa vermelha do tamanho da palavra atual desliza
+  // (spring curto) da caixa da palavra anterior. A medida vem do layout real
+  // das palavras (inline-block); o useLayoutEffect aplica a caixa direto no
+  // DOM, porque o Remotion fotografa o quadro antes de um setState.
+  const quadrosNaPalavra = frame - inicioDaPalavra(palavraAtiva);
+  const deslize = spring({
+    frame: Math.max(0, quadrosNaPalavra),
+    fps,
+    config: { damping: 26, stiffness: 380, mass: 0.45 },
+  });
+  const progresso = limitar(deslize, 0, 1);
+  const temAnterior = palavraAtiva > 0;
 
+  useLayoutEffect(() => {
+    const fundo = fundoRef.current;
+    const base = caixaRef.current;
+    if (!fundo || !base) return;
+    const baseRect = base.getBoundingClientRect();
+    const medir = (indice: number) => {
+      const elemento = base.querySelector<HTMLElement>(`[data-palavra="${indice}"]`);
+      if (!elemento) return null;
+      const r = elemento.getBoundingClientRect();
+      return {
+        left: r.left - baseRect.left,
+        top: r.top - baseRect.top,
+        width: r.width,
+        height: r.height,
+      };
+    };
+    const atual = medir(palavraAtiva);
+    const anterior = temAnterior ? medir(palavraAtiva - 1) : atual;
+    if (!atual || !anterior) {
+      fundo.style.opacity = "0";
+      return;
+    }
+    const p = temAnterior ? progresso : 1;
+    fundo.style.opacity = "1";
+    fundo.style.left = `${anterior.left + (atual.left - anterior.left) * p}px`;
+    fundo.style.top = `${anterior.top + (atual.top - anterior.top) * p}px`;
+    fundo.style.width = `${anterior.width + (atual.width - anterior.width) * p}px`;
+    fundo.style.height = `${anterior.height + (atual.height - anterior.height) * p}px`;
+  });
+
+  if (escondida) return null;
+
+  let indicePalavra = 0;
   return (
     <div
       style={{
@@ -1448,7 +1678,9 @@ export const SyncedCaptions: React.FC<{
       }}
     >
       <div
+        ref={caixaRef}
         style={{
+          position: "relative",
           display: "inline-block",
           // Regra 14: sem pilula — so texto off-white com sombra suave e
           // contorno fino, sem caixa preta arredondada.
@@ -1464,40 +1696,40 @@ export const SyncedCaptions: React.FC<{
           whiteSpace: "normal",
         }}
       >
+        <span
+          ref={fundoRef}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: 0,
+            height: 0,
+            opacity: 0,
+            backgroundColor: "#B32626",
+            borderRadius: 4,
+            zIndex: 0,
+            boxShadow: "0 2px 9px rgba(0,0,0,0.42)",
+            pointerEvents: "none",
+          }}
+        />
         {faixa.lines.map((linha, indiceLinha) => (
-          <div key={`linha-${indiceLinha}`}>
+          <div key={`linha-${indiceLinha}`} style={{ position: "relative", zIndex: 1 }}>
             {linha.split(/\s+/).filter(Boolean).map((w) => {
               const i = indicePalavra++;
-              const ativa = i === palavraAtiva;
-              // O fundo vermelho desliza da esquerda para a direita ao acender.
-              const progressoPalavra = ativa
-                ? limitar((local - iniciosPalavras[i]) / 3, 0, 1)
-                : 0;
+              const atual = i === palavraAtiva;
               return (
                 <span
                   key={`${w}-${i}`}
+                  data-palavra={i}
                   style={{
                     position: "relative",
                     display: "inline-block",
-                    color: ativa ? "#FFFFFF" : "inherit",
+                    color: atual ? "#FFFFFF" : "inherit",
                     padding: "2px 8px",
                     marginRight: 4,
-                    zIndex: 0,
+                    zIndex: 1,
                   }}
                 >
-                  {ativa && (
-                    <span
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        zIndex: -1,
-                        backgroundColor: "#C92A2A",
-                        borderRadius: 4,
-                        transform: `scaleX(${progressoPalavra})`,
-                        transformOrigin: "left center",
-                      }}
-                    />
-                  )}
                   {w}
                 </span>
               );

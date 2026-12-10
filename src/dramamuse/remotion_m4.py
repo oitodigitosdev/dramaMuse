@@ -421,13 +421,239 @@ def _separar_cues_por_frase(
     return saida
 
 
+def _segundos_do_ass(ts: str) -> float:
+    h, m, s = ts.strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def _segmentos_karaoke(texto_ass: str) -> list[tuple[float, float, str]]:
+    """Fatia o texto ASS em (inicio_cs, fim_cs, texto) pelos tags \\k.
+
+    O karaoke do provedor conta centesimos de segundo por palavra (e pelos
+    espacos entre elas). Tags sem texto (o \\N entre dois \\k) tambem avancam o
+    relogio, senao a palavra seguinte anda para tras.
+    """
+    partes = re.split(r"(\{[^}]*\})", texto_ass)
+    segmentos: list[tuple[float, float, str]] = []
+    cursor_cs = 0.0
+    pendente: float | None = None
+
+    def _somar_pendente() -> None:
+        nonlocal cursor_cs, pendente
+        if pendente is not None:
+            cursor_cs += pendente
+            pendente = None
+
+    for parte in partes:
+        if parte.startswith("{") and parte.endswith("}"):
+            for achado in re.finditer(r"\\k(?:f|o)?(\d+)", parte):
+                _somar_pendente()
+                pendente = float(achado.group(1))
+            continue
+        visivel = parte.replace("\\N", " ").replace("\\n", " ")
+        if not visivel:
+            continue
+        if visivel.strip():
+            duracao = pendente or 0.0
+            segmentos.append((cursor_cs, cursor_cs + duracao, visivel))
+            cursor_cs += duracao
+            pendente = None
+        else:
+            # Espaco entre palavras: consome o \\k do proprio espaco.
+            _somar_pendente()
+    _somar_pendente()
+    return segmentos
+
+
+def _palavras_do_ass(caminho: str | Path, fps: int = FPS) -> list[dict[str, Any]]:
+    """Palavras da camada 0 do ASS com inicio/fim reais do karaoke."""
+    palavras: list[dict[str, Any]] = []
+    indice_linha = 0
+    for linha in Path(caminho).read_text(encoding="utf-8").splitlines():
+        if not linha.startswith("Dialogue:"):
+            continue
+        campos = linha.split(",", 4)
+        if len(campos) < 5 or campos[0].strip() != "Dialogue: 0":
+            continue
+        indice_linha += 1
+        inicio_s = _segundos_do_ass(campos[1])
+        fim_s = _segundos_do_ass(campos[2])
+        texto_ass = campos[4]
+        for ini_cs, fim_cs, texto in _segmentos_karaoke(texto_ass):
+            pedacos = texto.split()
+            if not pedacos:
+                continue
+            total = max(1, len(texto))
+            for pedaco in pedacos:
+                pos = texto.find(pedaco)
+                if pos < 0:
+                    pos = 0
+                ini_palavra = inicio_s + (ini_cs + (fim_cs - ini_cs) * pos / total) / 100
+                fim_palavra = inicio_s + (
+                    ini_cs + (fim_cs - ini_cs) * (pos + len(pedaco)) / total
+                ) / 100
+                palavras.append({
+                    "text": pedaco,
+                    "startSec": max(inicio_s, min(fim_s, ini_palavra)),
+                    "endSec": max(inicio_s, min(fim_s, max(ini_palavra, fim_palavra))),
+                    "startFrame": int(round(max(inicio_s, ini_palavra) * fps)),
+                    "endFrame": int(round(max(inicio_s, min(fim_s, fim_palavra)) * fps)),
+                    "linha": indice_linha,
+                })
+    return palavras
+
+
+def _palavras_do_srt(srt_path: str) -> int:
+    """Conta as palavras visiveis do SRT (sem indice nem tempo)."""
+    if not os.path.isfile(srt_path):
+        return 0
+    texto = Path(srt_path).read_text(encoding="utf-8")
+    total = 0
+    for bloco in re.split(r"\n\s*\n", texto.strip()):
+        linhas = [ln.strip() for ln in bloco.splitlines() if ln.strip()]
+        if len(linhas) < 3:
+            continue
+        total += len(" ".join(linhas[2:]).split())
+    return total
+
+
+def converter_ass_para_cues(
+    ass_path: str,
+    *,
+    fps: int = FPS,
+    duracao_s: float | None = None,
+    texto_referencia: str | None = None,
+) -> list[dict[str, Any]]:
+    """Cues com inicio/fim por palavra a partir do karaoke do ASS (camada 0)."""
+    if not os.path.isfile(ass_path):
+        return []
+    palavras = _palavras_do_ass(ass_path, fps)
+    if not palavras:
+        return []
+
+    # O texto do ASS vem sem pontuacao; o roteiro devolve . ! ? por palavra.
+    tokens_ref = texto_referencia.split() if texto_referencia else []
+    if tokens_ref and len(tokens_ref) == len(palavras):
+        for palavra, referencia in zip(palavras, tokens_ref, strict=True):
+            limpa = palavra["text"].rstrip(".,!?;:—")
+            pontuacao = referencia[len(referencia.rstrip(".,!?;:—")):]
+            palavra["text"] = (limpa or palavra["text"]) + pontuacao
+
+    if duracao_s is not None:
+        limite = int(round(duracao_s * fps))
+        palavras = [p for p in palavras if p["startFrame"] <= limite]
+    if not palavras:
+        return []
+    ultimo_frame = max(p["endFrame"] for p in palavras)
+    if duracao_s is not None:
+        ultimo_frame = min(ultimo_frame, int(round(duracao_s * fps)))
+
+    # A palavra fica acesa ate a proxima comecar (os \k dos espacos viram
+    # buracos de 1-2 quadros). Em pausa longa ou fim de frase, para no fim do
+    # karaoke original.
+    limite_gap = int(round(0.45 * fps))
+    for indice, palavra in enumerate(palavras):
+        if palavra["text"].rstrip().endswith((".", "!", "?")):
+            continue
+        if indice + 1 < len(palavras):
+            proximo = palavras[indice + 1]["startFrame"]
+            if palavra["startFrame"] <= proximo <= palavra["endFrame"] + limite_gap:
+                palavra["endFrame"] = proximo
+    palavras[-1]["endFrame"] = min(palavras[-1]["endFrame"], ultimo_frame)
+    for indice, palavra in enumerate(palavras[:-1]):
+        if palavra["endFrame"] > palavras[indice + 1]["startFrame"]:
+            palavra["endFrame"] = palavras[indice + 1]["startFrame"]
+    for palavra in palavras:
+        if palavra["endFrame"] <= palavra["startFrame"]:
+            palavra["endFrame"] = palavra["startFrame"] + 1
+
+    # 1) blocos por linha Dialogue; 2) corte em . ! ?; 3) emenda blocos
+    # vizinhos que nao terminam frase e ainda cabem na cue.
+    blocos: list[list[dict[str, Any]]] = []
+    linha_atual: int | None = None
+    bloco: list[dict[str, Any]] = []
+    for palavra in palavras:
+        if linha_atual is not None and palavra["linha"] != linha_atual:
+            if bloco:
+                blocos.append(bloco)
+            bloco = []
+        linha_atual = palavra["linha"]
+        bloco.append(palavra)
+    if bloco:
+        blocos.append(bloco)
+
+    pedacos: list[list[dict[str, Any]]] = []
+    for bloco in blocos:
+        atual: list[dict[str, Any]] = []
+        for palavra in bloco:
+            atual.append(palavra)
+            if palavra["text"].rstrip().endswith((".", "!", "?")):
+                pedacos.append(atual)
+                atual = []
+        if atual:
+            pedacos.append(atual)
+
+    agrupados: list[list[dict[str, Any]]] = []
+    for pedaco in pedacos:
+        if agrupados:
+            anterior = agrupados[-1]
+            junto = [*anterior, *pedaco]
+            texto_junto = " ".join(p["text"] for p in junto)
+            fecha_frase = anterior[-1]["text"].rstrip().endswith((".", "!", "?"))
+            if (
+                not fecha_frase
+                and len(junto) <= MAX_CUE_PALAVRAS
+                and len(texto_junto) <= MAX_CUE_CARACTERES
+            ):
+                agrupados[-1] = junto
+                continue
+        agrupados.append(list(pedaco))
+
+    cues: list[dict[str, Any]] = []
+    for grupo in agrupados:
+        cues.append({
+            "startFrame": grupo[0]["startFrame"],
+            "endFrame": grupo[-1]["endFrame"],
+            "startSec": round(grupo[0]["startFrame"] / fps, 3),
+            "endSec": round(grupo[-1]["endFrame"] / fps, 3),
+            "text": " ".join(p["text"] for p in grupo),
+            "words": [
+                {
+                    "text": p["text"],
+                    "startFrame": p["startFrame"],
+                    "endFrame": p["endFrame"],
+                }
+                for p in grupo
+            ],
+        })
+    return cues
+
+
 def converter_srt_para_cues(
     srt_path: str,
     duracao_s: float | None = None,
     fps: int = FPS,
     texto_referencia: str | None = None,
+    ass_path: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Converte legendas.srt em lista de cues com frames exatos para o Remotion."""
+    """Converte legendas.srt/legendas.ass em cues com frames exatos.
+
+    Quando o ASS do provedor existe e as palavras batem com o SRT, os tempos
+    por palavra vem do karaoke (\\k). Sem ASS (ou com contagem divergente), cai
+    no caminho antigo: SRT com o destaque proporcional ao tamanho da palavra.
+    """
+    if ass_path and os.path.isfile(ass_path):
+        total_ass = len(_palavras_do_ass(ass_path, fps))
+        total_srt = _palavras_do_srt(srt_path)
+        if total_ass > 0 and total_ass == total_srt:
+            cues_ass = converter_ass_para_cues(
+                ass_path,
+                fps=fps,
+                duracao_s=duracao_s,
+                texto_referencia=texto_referencia,
+            )
+            if cues_ass:
+                return cues_ass
     if not os.path.isfile(srt_path):
         return []
 
@@ -3301,9 +3527,11 @@ def montar_remotion_m4(
             )
 
         gerar_sfx_procedurais(cache_root / "public/sfx", dur)
+        ass_irmao = os.path.splitext(srt)[0] + ".ass"
         captions = converter_srt_para_cues(
             srt, duracao_s=dur, fps=FPS,
             texto_referencia=_texto_do_roteiro(roteiro),
+            ass_path=ass_irmao if os.path.isfile(ass_irmao) else None,
         )
         (cache_root / "src/captions.json").write_text(
             json.dumps(captions, ensure_ascii=False, indent=2), encoding="utf-8",

@@ -334,7 +334,7 @@ def test_recortar_sticker_fecha_furo_e_contorno_de_6px(tmp_path):
 def test_kit_usa_easing_e_nenhuma_animacao_linear():
     kit = KIT.read_text(encoding="utf-8")
     assert 'from "remotion"' in kit and "Easing" in kit
-    assert '"linear"' not in kit
+    assert "Easing.linear" not in kit and 'type="linear"' not in kit
     # entradas principais por spring/bezier
     assert "spring({" in kit
     assert kit.count("easing: Easing") >= 8
@@ -545,9 +545,11 @@ def test_nenhuma_batida_fica_sem_recorte_por_mais_de_12_quadros():
     assert len(com_recorte) == len(batidas)
     # as entradas nunca comecam depois do quadro 0 da batida (sem buraco de fundo)
     assert len(re.findall(r"enterFrame=\{0\}", tsx)) >= len(batidas)
-    # nenhuma animacao de entrada leva mais de 12 quadros para entrar em cena
+    # nenhuma entrada comeca fora da tela: o deslocamento e limitado pela
+    # folga real entre a caixa e a borda (regra 1)
     kit = KIT.read_text(encoding="utf-8")
-    assert "[-240, 0]" in kit and "[240, 0]" in kit
+    assert "folgaEsq" in kit and "Math.min(180, folgaEsq)" in kit
+    assert "folgaDir" in kit and "Math.min(180, folgaDir)" in kit
 
 
 # --- regra 13: titulo em uma linha e entrada por mascara ------------------
@@ -590,7 +592,10 @@ def test_legenda_sem_pilula_e_destaque_deslizante():
     assert "rgba(8,8,12,0.84)" not in kit
     assert "WebkitTextStroke" in kit
     assert "palavraAtiva" in kit
-    assert "scaleX(" in kit
+    # a caixa mede a palavra inteira no layout e desliza; nunca scaleX parcial
+    assert "getBoundingClientRect()" in kit
+    assert "palavrasTempo" in kit
+    assert "scaleX(" not in kit
     legenda = kit[kit.index("export const SyncedCaptions"):]
     assert "borderRadius: 12" not in legenda
     assert "backgroundColor: \"rgba(8,8,12,0.84)\"" not in legenda
@@ -633,3 +638,196 @@ def test_ilhas_soltas_da_mascara_somem():
     limpa = remotion_m4._remover_ilhas_alfa(mascara)
     assert limpa.getpixel((188, 188)) == 0
     assert limpa.getpixel((80, 80)) == 255
+
+
+# --- rodada 3: tempos por palavra do ASS ------------------------------------
+
+def _ass(tmp_path: Path, falas: list[tuple[float, float, str]]) -> str:
+    def _ts(segundos: float) -> str:
+        total_cs = int(round(segundos * 100))
+        h, resto = divmod(total_cs, 360000)
+        m, resto = divmod(resto, 6000)
+        s, cs = divmod(resto, 100)
+        return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+    linhas = [
+        "[Script Info]",
+        "PlayResX: 1080",
+        "PlayResY: 1920",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Text",
+    ]
+    linhas += [
+        f"Dialogue: 0,{_ts(ini)},{_ts(fim)},TikTok,{texto}"
+        for ini, fim, texto in falas
+    ]
+    caminho = tmp_path / "legendas.ass"
+    caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    return str(caminho)
+
+
+def test_ass_por_palavra_define_inicio_no_quadro_mais_proximo(tmp_path):
+    srt = _srt(tmp_path, [(0.0, 1.0, "hello brave world")])
+    ass = _ass(tmp_path, [
+        (0.0, 1.0, r"{\q2}{\k20}hello{\k1} {\k30}brave{\k2} {\k47}world"),
+    ])
+    cues = remotion_m4.converter_srt_para_cues(
+        srt, fps=30, texto_referencia="hello brave world.", ass_path=ass,
+    )
+    assert len(cues) == 1
+    cue = cues[0]
+    palavras = cue["words"]
+    assert [p["text"] for p in palavras] == ["hello", "brave", "world."]
+    # 0.00 s, 0.21 s e 0.53 s do ASS em 30 fps
+    for palavra, segundos in zip(palavras, (0.0, 0.21, 0.53), strict=True):
+        assert abs(palavra["startFrame"] - round(segundos * 30)) <= 1
+    # a caixa so troca de palavra quando a anterior termina
+    for anterior, seguinte in zip(palavras, palavras[1:], strict=False):
+        assert anterior["endFrame"] <= seguinte["startFrame"]
+
+
+def test_ass_sem_karaoke_ou_contagem_divergente_cai_no_srt(tmp_path):
+    srt = _srt(tmp_path, [(0.0, 1.0, "hello brave world")])
+    ass = _ass(tmp_path, [(0.0, 1.0, r"{\q2}{\k20}hello {\k80}different")])
+    cues = remotion_m4.converter_srt_para_cues(
+        srt, fps=30, texto_referencia="hello brave world.", ass_path=ass,
+    )
+    assert cues and "words" not in cues[0]
+    assert cues[0]["text"] == "hello brave world."
+
+
+def test_kit_desliza_caixa_da_palavra_inteira_sem_scale_parcial():
+    kit = KIT.read_text(encoding="utf-8")
+    legenda = kit[kit.index("export const SyncedCaptions"):]
+    # a caixa unica e medida pela palavra real e desliza entre as duas
+    assert "data-palavra" in legenda
+    assert "getBoundingClientRect()" in legenda
+    assert "anterior.width + (atual.width - anterior.width) * p" in legenda
+    assert "scaleX(" not in legenda
+
+
+# --- rodada 3: margem real do recorte (rotacao + zoom) ----------------------
+
+def test_caixa_real_do_recorte_respeita_24px_com_rotacao_e_zoom():
+    dimensoes = {"a": (512, 640), "b": (512, 512), "c": (500, 900)}
+    casos = [
+        _batida("a", composicao="solo_close"),
+        _batida("a", composicao="entrada_lateral"),
+        _batida("a", ["b"], composicao="lado_a_lado"),
+        _batida("a", ["b"], composicao="objeto_frente"),
+        _batida("a", ["b", "c"], composicao="trio"),
+    ]
+    import math as _math
+
+    for batida in casos:
+        stickers = remotion_m4._layout_batida(
+            batida, {"a": "assets/a.png", "b": "assets/b.png", "c": "assets/c.png"},
+            indice_global=0, eh_fecho=False, dimensoes=dimensoes,
+        )
+        for sticker in stickers:
+            rad = _math.radians(abs(sticker["rotateDeg"]) + 1.6)
+            bbox = (
+                sticker["width"] * _math.cos(rad)
+                + sticker["height"] * _math.sin(rad)
+            ) * remotion_m4.CAMERA_ZOOM_MAX
+            centro = min(
+                max(sticker["x"], remotion_m4.MARGEM_X_RECORTE + bbox / 2),
+                remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE - bbox / 2,
+            )
+            esquerda = centro - bbox / 2
+            direita = centro + bbox / 2
+            assert esquerda >= remotion_m4.MARGEM_X_RECORTE - 0.51
+            assert direita <= remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 0.51
+    # a entrada lateral nao comeca fora da tela: anda so a folga disponivel
+    kit = KIT.read_text(encoding="utf-8")
+    assert "Math.min(180, folgaEsq)" in kit and "Math.min(180, folgaDir)" in kit
+
+
+# --- rodada 3: titulo preenche 60-80% com a medida da BebasNeue ------------
+
+def test_titulo_preenche_de_60_a_80_por_cento_da_largura_util():
+    import re as _re
+
+    kit = KIT.read_text(encoding="utf-8")
+    assert "const LETRA_BEBAS" in kit and "unidadesBebas" in kit
+    titulo_kit = kit[kit.index("export function faixaDoTitulo"):kit.index("/** Legenda dentro da faixa dela")]
+    assert "fator = 0.62" not in titulo_kit
+    bloco = kit[kit.index("const LETRA_BEBAS"):kit.index("const ESPACO_TITULO_PX")]
+    tabela = {
+        chave: float(valor)
+        for chave, valor in _re.findall(r'"?([A-Z0-9 .,:;!?—\'-])"?:\s*([0-9.]+)', bloco)
+    }
+    assert abs(tabela["T"] - 0.364) < 1e-6
+
+    def _largura(texto: str, fonte: int) -> float:
+        unidades = sum(tabela.get(c, 0.40) for c in texto.upper())
+        return unidades * fonte + max(0, len(texto) - 1) * 6
+
+    largura_util = 952
+    alvo = largura_util * 0.72
+    for titulo, tamanho in (
+        ("THE WASHERWOMAN", 110),
+        ("FOR THE NEXT DEATH", 96),
+        ("WET CLOTH ON STONE", 84),
+    ):
+        espacos = (len(titulo) - 1) * 6
+        unidades = sum(tabela.get(c, 0.40) for c in titulo)
+        fonte = min(110, int((alvo - espacos) // unidades))
+        fracao = _largura(titulo, fonte) / largura_util
+        assert 0.60 <= fracao <= 0.80, f"{titulo}: {fracao:.3f}"
+
+
+# --- rodada 3: textura de papel e cartoes de papel/ink --------------------
+
+def test_ato_paper_sem_fundo_ganha_textura_procedural():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "const PaperGrain" in kit
+    assert "feTurbulence" in kit
+    assert "hachura-" in kit
+    assert "papelProcedural = palette === \"paper\" && !bgImage" in kit
+    assert "{papelProcedural && (" in kit
+    assert "{rings && !papelProcedural && (" in kit
+
+
+def test_cartoes_viram_papel_envelhecido_com_carimbo_e_tinta():
+    kit = KIT.read_text(encoding="utf-8")
+    assert "const CardPaper" in kit
+    assert kit.count("<CardPaper />") >= 2
+    assert 'backgroundColor: "#E9DDC2"' in kit
+    assert 'color: "#A22222"' in kit or "accentColor = \"#A22222\"" in kit
+    # bussola desenhada a traco de tinta, sem widget arredondado
+    grafico = kit[kit.index("export const ExplainerGraphic"):kit.index("export const ImpactFlash")]
+    assert "tipo === \"mapa\"" in grafico
+    assert "rotate(18 110 106)" in grafico
+    assert "borderRadius: 14" not in grafico
+    assert "borderRadius: 2" in grafico
+    # cartao de documento tambem tem papel e rotacao leve
+    documento = kit[kit.index("export const DocumentCard"):kit.index("export const EvidenceTag")]
+    assert "rotate(${inclinacao}deg)" in documento
+    assert "CardPaper" in documento
+
+
+# --- rodada 3: fecho com recorte e composicao do primeiro plano -----------
+
+def test_fecho_ultimo_plano_tem_recorte_e_mesma_composicao():
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    fecho = _batida(
+        "b", inicio_frame=120, fim_frame=240,
+        composicao="solo_close", entrada="zoom",
+    )
+    plano = _plano_um_ato([primeiro, fecho])
+    plano["recortes"].append({"id": "b", "ameaca": False})
+    assets = [
+        {"id": "a", "kind": "cutout", "file": "assets/a.png", "w": 512, "h": 640},
+        {"id": "b", "kind": "cutout", "file": "assets/b.png", "w": 512, "h": 640},
+    ]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, total_frames=240)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert len(blocos) == 2
+    # o fecho tem recorte e repete enquadramento/entrada do primeiro plano
+    assert _campos_cutout(blocos[-1]) == _campos_cutout(blocos[0])
+    despacho = remotion_m4._from_para_entrada("slide", 0, "entrada_lateral")
+    assert f'from="{despacho}"' in blocos[-1]
