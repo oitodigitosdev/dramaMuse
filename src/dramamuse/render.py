@@ -31,8 +31,8 @@ ARGS_COR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709",
                   "-color_trc", "bt709"]
 # O aac nativo do ffmpeg 7, depois do loudnorm e sem -ar, escolhe 96 kHz.
 # Sem +faststart o moov fica depois do mdat. Os dois impedem o playback no chat.
-ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
-                  *ARGS_COR_BT709]
+ARGS_MP4_MUX = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"]
+ARGS_MP4_FINAL = [*ARGS_MP4_MUX, *ARGS_COR_BT709]
 # Fade-in curto da trilha: o som entra no frame 0 junto com o gancho (era 1 s).
 FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).

@@ -519,6 +519,15 @@ def _md5_video(caminho: Path) -> str:
     return r.stdout.strip()
 
 
+def _cor_video(caminho: Path) -> dict:
+    resultado = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=color_range,color_space,color_transfer,color_primaries",
+         "-of", "json", str(caminho)],
+        capture_output=True, text=True, check=True)
+    return json.loads(resultado.stdout)["streams"][0]
+
+
 def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     from dramamuse.contrato import perfil
     from dramamuse.verificar import _lufs
@@ -529,15 +538,20 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
          "-f", "lavfi", "-i", "color=c=0x202020:s=160x284:r=30:d=3",
          "-f", "lavfi", "-i", "aevalsrc=0.02*sin(2*PI*220*t):s=48000:d=3",
          "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast",
-         "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-shortest",
+         "-pix_fmt", "yuv420p", "-colorspace", "bt470bg",
+         "-color_primaries", "bt470bg", "-color_trc", "gamma28",
+         "-c:a", "aac", "-ar", "48000", "-shortest",
          str(mp4)], check=True)
 
     contrato = perfil("en_folclore")
     assert _lufs(str(mp4)) < contrato.lufs[0]  # mix do piloto ~-19,5 LUFS
     video_antes = _md5_video(mp4)
+    cor_antes = _cor_video(mp4)
+    assert cor_antes["color_space"] == "bt470bg"
 
     animado.normalizar_loudness(mp4, contrato)
 
     medido = _lufs(str(mp4))
     assert contrato.lufs[0] <= medido <= contrato.lufs[1]
-    assert _md5_video(mp4) == video_antes  # vídeo idêntico: áudio só reencodado
+    assert _md5_video(mp4) == video_antes
+    assert _cor_video(mp4) == cor_antes

@@ -637,7 +637,7 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(caminho),
              "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filtro,
-             *render.ARGS_MP4_FINAL, str(tmp)],
+             *render.ARGS_MP4_MUX, str(tmp)],
             check=True, capture_output=True, text=True)
         os.replace(tmp, caminho)
     finally:
