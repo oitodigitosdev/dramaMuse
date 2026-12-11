@@ -142,6 +142,20 @@ jobs:
           tree="$RUNNER_TEMP/arvore"
           {
             mkdir -p "$tree" "$RUNNER_TEMP/testa-home"
+            # O runner traz fonte apt da Microsoft pré-configurada; ela não é
+            # usada aqui (bubblewrap/ffmpeg/zstd vêm do Ubuntu) e um 403 dela
+            # derruba o update inteiro. Mesma regra de scripts/ci_instala_ffmpeg.sh:
+            # arquivo que só aponta host não-Ubuntu sai do caminho e volta no exit.
+            fontes_salvas=$(mktemp -d)
+            for fonte in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$fonte" ] || continue
+              hosts=$(sed -E 's/#.*$//' "$fonte" | grep -Eio 'https?://[^/[:space:]]+' | sed -E 's#^https?://##I' | tr '[:upper:]' '[:lower:]' || true)
+              [ -n "$hosts" ] || continue
+              if ! grep -Eq '(^|\.)(ubuntu\.com|canonical\.com)$' <<<"$hosts"; then
+                sudo mv -- "$fonte" "$fontes_salvas/"
+              fi
+            done
+            trap 'sudo mv -- "$fontes_salvas"/* /etc/apt/sources.list.d/ 2>/dev/null || true' EXIT
             sudo apt-get update
             sudo apt-get install -y bubblewrap ffmpeg zstd
             # A VM hospedada é efêmera. Libere userns antes de qualquer comando do cliente.
