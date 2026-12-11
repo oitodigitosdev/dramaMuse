@@ -217,7 +217,10 @@ def test_renderizar_animado_so_props_offline(tmp_path, monkeypatch):
     monkeypatch.setenv(animado.ENV_SO_PROPS, "1")
     # pastas vazias (donas do pipeline); o piloto cai nos placeholders
     monkeypatch.setenv(animado.ENV_MASCOTE_DIR, str(tmp_path / "mascote"))
-    monkeypatch.setenv(animado.ENV_SFX_DIR, str(tmp_path / "sfx"))
+    sfx = tmp_path / "sfx"
+    sfx.mkdir()
+    (sfx / "whistle_7.mp3").write_bytes(b"sem sidecar")
+    monkeypatch.setenv(animado.ENV_SFX_DIR, str(sfx))
 
     resultado = animado.renderizar_animado(
         str(tmp_path), _roteiro(), dry_run=True)
@@ -235,4 +238,183 @@ def test_renderizar_animado_so_props_offline(tmp_path, monkeypatch):
     assert Path(minimo["template"]).is_absolute()
 
     assert (tmp_path / "t2" / "props_recortes.json").is_file()
+    assert (tmp_path / "legendas.srt").is_file()
+    from dramamuse.verificar import _eventos_srt
+    assert _eventos_srt(str(tmp_path / "legendas.srt"))
+    # SFX real sem proveniência não entra; fica registrado em fontes_audio
+    # (a pasta licenciada existe vazia para o piloto não usar a padrão de produção)
+    assert list((tmp_path / "t2" / "sfx_licenciado").iterdir()) == []
+    assert any("ignorado" in linha and "whistle_7.mp3" in linha
+               for linha in resultado["fontes_audio"])
     assert not (tmp_path / "short.mp4").exists()
+
+
+def test_mascote_ausente_falha_antes_de_gastar(tmp_path, monkeypatch):
+    chamadas: list[str] = []
+    monkeypatch.setattr(
+        animado.PILOTO, "executar",
+        lambda *a, **k: chamadas.append("piloto") or {})
+    monkeypatch.setenv(animado.ENV_MASCOTE_DIR, str(tmp_path / "mascote-vazio"))
+    monkeypatch.delenv(animado.ENV_SO_PROPS, raising=False)
+
+    with pytest.raises(recuperacao.Permanente, match="mascote do T2"):
+        animado.renderizar_animado(str(tmp_path), _roteiro(), dry_run=False)
+    assert chamadas == []
+
+
+@pytest.mark.parametrize("falha", [False, True])
+def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, falha):
+    from dramamuse import remotion_executor
+    import tempfile
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(animado.ENV_SO_PROPS, raising=False)
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_EXECUTOR", "local")
+    monkeypatch.setattr(remotion_executor, "pc_ligado", lambda: False)
+    monkeypatch.setattr(remotion_executor, "instabox_disponivel", lambda: False)
+
+    def fake_executar(caminho, saida, **kwargs):
+        assert kwargs["so_props"] is True
+        assert Path(kwargs["sfx_dir"]).name == "sfx_licenciado"
+        t2 = Path(saida)
+        (t2 / "audio").mkdir(parents=True, exist_ok=True)
+        (t2 / "audio" / "mix.mp3").write_bytes(b"mix")
+        (t2 / "img").mkdir(parents=True, exist_ok=True)
+        (t2 / "img" / "monstro.png").write_bytes(b"png")
+        props = t2 / "props_recortes.json"
+        props.write_text(json.dumps({"cenas": [{"ini": 0.0, "fim": 1.5}],
+                                     "palavras": [{"t": "Hi", "ini": 0.0, "fim": 0.8}]}))
+        (t2 / "fontes_audio.txt").write_text("MÚSICA: x\n", encoding="utf-8")
+        return {"narracao": {"duracao_s": 1.5,
+                             "palavras": [{"t": "Hi", "ini": 0.0, "fim": 0.8}]},
+                "roteiro": {"cenas": [{"id": "c1"}], "assets": [{"id": "a"}]},
+                "imagens": {"geradas": 1, "reusadas": 0}, "renders": {},
+                "props": {"recortes": props}}
+
+    monkeypatch.setattr(animado.PILOTO, "executar", fake_executar)
+    chamadas = []
+
+    def rodar(cmd, *, cwd, **kwargs):
+        kit = Path(cwd)
+        chamadas.append(kit)
+        assert not kit.is_relative_to(tmp_path / "out")
+        assert (kit / "src" / "piloto" / "index.ts").is_file()
+        assert (kit / "public" / "piloto" / "mix.mp3").read_bytes() == b"mix"
+        if cmd[:2] == ["npm", "ci"]:
+            (kit / "node_modules").mkdir()
+            return
+        assert "--props=public/piloto/props.json" in cmd
+        assert (kit / "public/piloto/props.json").is_file()
+        assert (kit / "node_modules").is_dir()
+        saida = Path(cmd[cmd.index("PilotoRecortes") + 1])
+        assert saida == tmp_path / "out/t2/piloto_recortes.mp4"
+        if falha:
+            raise RuntimeError("render interrompido")
+        (kit / saida).write_bytes(b"mp4")
+
+    monkeypatch.setattr(remotion_executor, "rodar_comando", rodar)
+    pasta_trabalho = Path.home() / "agentes-tmp"
+    pasta_trabalho.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=pasta_trabalho) as raiz:
+        monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", raiz)
+        if falha:
+            with pytest.raises(RuntimeError, match="render interrompido"):
+                animado.renderizar_animado("out", _roteiro(), dry_run=True)
+        else:
+            resultado = animado.renderizar_animado("out", _roteiro(), dry_run=True)
+            assert resultado["mp4"] == "short.mp4"
+            assert Path("out/short.mp4").read_bytes() == b"mp4"
+        assert len(chamadas) == 2
+        assert chamadas[0] == chamadas[1]
+        assert not list(Path(raiz).iterdir())
+    assert not Path("out/t2/kit").exists()
+
+
+@pytest.mark.parametrize(("texto", "esperado"), [
+    ("one two three four five six", ["one two three", "four five six"]),
+    ("one two, three four five six", ["one two,", "three four five", "six"]),
+])
+def test_srt_agrupa_palavras_como_legenda_tsx(tmp_path, texto, esperado):
+    from dramamuse.verificar import _eventos_srt
+
+    props = tmp_path / "props.json"
+    palavras = [{"t": token, "ini": i * 0.5, "fim": i * 0.5 + 0.4}
+                for i, token in enumerate(texto.split())]
+    props.write_text(json.dumps({"cenas": [{"ini": 0.0, "fim": 3.0}],
+                                 "palavras": palavras}))
+    srt = animado._escrever_legendas(tmp_path, {"props": {"recortes": props}})
+    eventos = _eventos_srt(srt)
+    assert [fala for _, _, fala in eventos] == esperado
+    assert eventos[0][0] == 0.0
+    assert eventos[-1][1] == 3.0
+    assert [fim for _, fim, _ in eventos[:-1]] == [ini for ini, _, _ in eventos[1:]]
+
+
+def test_sfx_fontes_sidecar_formato_e_filtro(tmp_path):
+    # sidecar versionado do repo: vazio e válido (até alguém preencher)
+    assert animado.carregar_sfx_fontes() == {}
+    dados = {
+        "schema": 1,
+        "fontes": {
+            "whistle_7.mp3": {"pagina": "https://exemplo/p/1",
+                              "autor": "Fulano", "licenca": "Pixabay"},
+            "bark_4.mp3": {"pagina": "https://exemplo/p/2"},
+        },
+    }
+    caminho = tmp_path / "sfx_fontes.json"
+    caminho.write_text(json.dumps(dados), encoding="utf-8")
+    fontes = animado.carregar_sfx_fontes(caminho)
+    assert list(fontes) == ["whistle_7.mp3"]
+
+    origem = tmp_path / "sfx"
+    origem.mkdir()
+    (origem / "whistle_7.mp3").write_bytes(b"1")
+    (origem / "bark_4.mp3").write_bytes(b"2")
+    pasta, ignorados = animado._preparar_sfx_licenciado(
+        origem, fontes, tmp_path / "licenciado")
+    assert pasta == tmp_path / "licenciado"
+    assert [p.name for p in pasta.iterdir()] == ["whistle_7.mp3"]
+    assert ignorados == ["bark_4.mp3"]
+
+
+def test_imagens_do_t2_acumulam_custo_e_nao_caem_no_minimax(tmp_path, monkeypatch):
+    from dramamuse import minimax, remotion_m4
+
+    chamadas: dict = {"runware": 0, "minimax": 0}
+
+    def runware(prompt, destino, aspect, custo=None):
+        chamadas["runware"] += 1
+        assert custo is custo_runware
+        Path(destino).write_bytes(b"png")
+
+    def minimax_imagem(*a, **k):
+        chamadas["minimax"] += 1
+        raise AssertionError("MiniMax não pode ser chamado no T2")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", runware)
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", minimax_imagem)
+    monkeypatch.setattr(remotion_m4, "recortes_provedor_ativo", lambda: "runware")
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ["k"])
+    monkeypatch.delenv(animado.ENV_SO_PROPS, raising=False)
+
+    custo_runware = {"teto_usd": 1.0, "real_usd": 0.0, "estimado_usd": 0.0,
+                     "imagens": {}}
+
+    def fake_executar(caminho, saida, **kwargs):
+        t2 = Path(saida)
+        assert kwargs["gerar_imagem"]("p", t2 / "a.png", "1:1") is True
+        (t2 / "audio").mkdir(parents=True, exist_ok=True)
+        (t2 / "audio" / "mix.mp3").write_bytes(b"mix")
+        (t2 / "img").mkdir(parents=True, exist_ok=True)
+        (t2 / "props_recortes.json").write_text("{}", encoding="utf-8")
+        return {"narracao": {"palavras": [], "duracao_s": 1.0},
+                "roteiro": {}, "imagens": {}, "renders": {},
+                "props": {"recortes": t2 / "props_recortes.json"}}
+
+    monkeypatch.setattr(animado.PILOTO, "executar", fake_executar)
+    monkeypatch.setenv(animado.ENV_SO_PROPS, "1")
+    resultado = animado.renderizar_animado(
+        str(tmp_path), _roteiro(), dry_run=True, custo_runware=custo_runware)
+
+    assert chamadas == {"runware": 1, "minimax": 0}
+    assert resultado["custo_runware"] is custo_runware

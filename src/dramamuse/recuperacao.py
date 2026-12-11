@@ -615,10 +615,11 @@ def retomar(origem: str, staging: str) -> dict | None:
         os.makedirs(os.path.join(staging, CANDIDATAS), exist_ok=True)
         shutil.copy2(src, os.path.join(staging, CANDIDATAS, os.path.basename(src)))
     # T2 Animado guarda roteiro mínimo e mídia paga do piloto em `t2/`: a
-    # retomada precisa trazer a pasta inteira para não repagar TTS/imagens.
+    # retomada traz a mídia, inclusive de stagings anteriores com um kit local.
     origem_t2 = os.path.join(origem, "t2")
     if os.path.isdir(origem_t2):
-        shutil.copytree(origem_t2, os.path.join(staging, "t2"), dirs_exist_ok=True)
+        shutil.copytree(origem_t2, os.path.join(staging, "t2"), dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("kit", "node_modules"))
     salvar(staging, estado)
     return estado
 

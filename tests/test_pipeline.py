@@ -636,6 +636,84 @@ def test_template_animado_nao_roda_etapas_do_t1(tmp_path, monkeypatch):
     assert (pasta / "post.md").is_file()
 
 
+def test_animado_sem_mascote_para_antes_do_llm(tmp_path, monkeypatch):
+    from dramamuse import recuperacao as rec
+    from unittest.mock import Mock
+
+    _preparar_t2(monkeypatch, tmp_path)
+    monkeypatch.setattr(pipeline.custo, "preflight", lambda *a, **k: None)
+    gerar_roteiro = Mock()
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro", gerar_roteiro)
+    with pytest.raises(rec.Permanente, match="mascote do T2 ausente"):
+        pipeline.rodar_tema("tema", str(tmp_path / "out"))
+    gerar_roteiro.assert_not_called()
+
+
+@pytest.mark.parametrize(("env", "teto_usd", "esperado"), [
+    (None, None, 1.0),
+    ("0.25", None, 0.25),
+    ("0.25", 0.0, 0.0),
+])
+def test_animado_orcamento_runware_e_permanente_sem_tentativa(
+        tmp_path, monkeypatch, env, teto_usd, esperado):
+    from dramamuse import recuperacao as rec, remotion_m4
+    from dramamuse.templates import animado
+
+    _preparar_t2(monkeypatch, tmp_path)
+    if env is None:
+        monkeypatch.delenv("DRAMAMUSE_T2_TETO_USD", raising=False)
+    else:
+        monkeypatch.setenv("DRAMAMUSE_T2_TETO_USD", env)
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro", lambda *a, **k: _roteiro_en())
+    monkeypatch.setattr(remotion_m4, "recortes_provedor_ativo", lambda: "runware")
+    monkeypatch.setattr(pipeline.minimax, "chaves_runware", lambda: ["offline"])
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax",
+                        lambda *a, **k: pytest.fail("MiniMax chamado"))
+    rodadas = []
+    gerar_runware = remotion_m4._gerar_imagem_runware
+
+    def esgotar(prompt, destino, aspect, *, custo):
+        assert custo["teto_usd"] == esperado
+        custo["real_usd"] = esperado
+        return gerar_runware(prompt, destino, aspect, custo=custo)
+
+    def piloto(caminho, *, saida, gerar_imagem, **kwargs):
+        rodadas.append(1)
+        roteiro = {"assets": [{"id": "fundo", "tipo": "fundo", "sujeito": "rua"}]}
+        animado.PILOTO.preparar_imagens(roteiro, Path(saida), False, gerar_imagem=gerar_imagem)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", esgotar)
+    monkeypatch.setattr(animado.PILOTO, "executar", piloto)
+    out = tmp_path / "out"
+    with pytest.raises(rec.Permanente, match="T2 animado: orçamento esgotado.*Runware"):
+        pipeline.rodar_tema("tema", str(out), dry_run=True, teto_usd=teto_usd)
+    assert rodadas == [1]
+    estado = rec.carregar(str(out / "tema"))
+    assert estado["tentativas"]["t2"] == 0
+    assert estado["custo_runware"]["teto_usd"] == esperado
+    assert not (out / "tema/short.mp4").exists()
+
+
+def test_manter_staging_t2_considera_tentativa_e_midia_paga(tmp_path):
+    staging = tmp_path / ".ep.staging-x"
+    staging.mkdir()
+    # sem marcador: staging vazio pode sair
+    assert pipeline._estado_justifica_manter_staging({}, str(staging), False) is False
+    # tentativa do T2 no sidecar já basta para preservar
+    assert pipeline._estado_justifica_manter_staging(
+        {"tentativas": {"t2": 1}}, str(staging), False) is True
+    # mídia paga do piloto no t2/ também basta (TTS real no cache de tempos)
+    t2 = staging / "t2"
+    (t2 / "audio").mkdir(parents=True)
+    (t2 / "audio" / "tempos.json").write_text("{}", encoding="utf-8")
+    assert pipeline._estado_justifica_manter_staging({}, str(staging), False) is True
+    # imagens reais no cache do piloto contam mesmo sem tempos
+    (t2 / "audio" / "tempos.json").unlink()
+    (t2 / "img" / "_cache_real").mkdir(parents=True)
+    (t2 / "img" / "_cache_real" / "a.png").write_bytes(b"png")
+    assert pipeline._estado_justifica_manter_staging({}, str(staging), False) is True
+
+
 def test_template_animado_retomada_reusa_roteiro_minimo_preservado(tmp_path, monkeypatch):
     """Falha do piloto preserva roteiro/template/t2; a próxima rodada retoma
     sem chamar o LLM do roteiro nem o Jev e reaproveita o roteiro mínimo."""

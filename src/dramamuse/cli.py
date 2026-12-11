@@ -253,6 +253,8 @@ def _modelar(args) -> None:
         if salvo is not None:
             roteiro = salvo
         else:
+            if not args.dry_run:
+                pipeline.exigir_mascote_antes_de_modelar(tema, args.out)
             texto = modelado.texto_da_referencia(ref)
             salvas = modelado.trocas_salvas(
                 ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(

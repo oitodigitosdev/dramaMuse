@@ -139,8 +139,8 @@ def _contar_episodios(
     return por_turno, total
 
 
-def escolher(out_dir: str, pasta_episodio: str) -> str:
-    """Decide o template do episodio e registra em `<pasta_episodio>/template.json`.
+def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> str:
+    """Decide o template e, se solicitado, registra em `template.json`.
 
     `out_dir` e o diretorio dos episodios (pai de `pasta_episodio`); so serve
     para contar quantas vezes a rotacao recente escolheu cada template.
@@ -148,6 +148,11 @@ def escolher(out_dir: str, pasta_episodio: str) -> str:
     retomada = _ler_retomada(pasta_episodio)
     if retomada is not None:
         return retomada
+
+    def registrar(template_id: str, origem: str) -> str:
+        if persistir:
+            _gravar(pasta_episodio, template_id, origem)
+        return template_id
 
     fixo = (os.environ.get("DRAMAMUSE_TEMPLATE") or "").strip()
     if fixo:
@@ -157,8 +162,7 @@ def escolher(out_dir: str, pasta_episodio: str) -> str:
             raise ValueError(f"template {template.id} não está ativo "
                              f"(status {template.status}); "
                              f"DRAMAMUSE_TEMPLATE exige um template ativo")
-        _gravar(pasta_episodio, template.id, "fixo")
-        return template.id
+        return registrar(template.id, "fixo")
 
     rotacao = (os.environ.get("DRAMAMUSE_TEMPLATES_ROTACAO") or "").strip()
     if rotacao:
@@ -176,15 +180,12 @@ def escolher(out_dir: str, pasta_episodio: str) -> str:
                 candidatos.append(template.id)
         if len(candidatos) < 2:
             escolhido = candidatos[0] if candidatos else PADRAO
-            _gravar(pasta_episodio, escolhido, "rotacao_unica" if candidatos else "padrao")
-            return escolhido
+            return registrar(escolhido, "rotacao_unica" if candidatos else "padrao")
         nome = os.path.basename(os.path.normpath(pasta_episodio))
         slug = nome[1:].split(".staging-", 1)[0] if nome.startswith(".") else nome
         por_turno, total = _contar_episodios(out_dir, slug, candidatos)
         # Em empate nas duas contagens, min preserva a ordem da variavel.
         escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
-        _gravar(pasta_episodio, escolhido, "rotacao")
-        return escolhido
+        return registrar(escolhido, "rotacao")
 
-    _gravar(pasta_episodio, PADRAO, "padrao")
-    return PADRAO
+    return registrar(PADRAO, "padrao")
