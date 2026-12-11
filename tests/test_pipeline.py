@@ -636,29 +636,99 @@ def test_template_animado_nao_roda_etapas_do_t1(tmp_path, monkeypatch):
     assert (pasta / "post.md").is_file()
 
 
-def test_template_animado_retomada_reusa_roteiro_sem_t1(tmp_path, monkeypatch):
-    """Retomada do T2: adota o staging orfao, reusa roteiro.json e nao chama
-    nem o LLM do roteiro nem as etapas do T1."""
+def test_template_animado_retomada_reusa_roteiro_minimo_preservado(tmp_path, monkeypatch):
+    """Falha do piloto preserva roteiro/template/t2; a próxima rodada retoma
+    sem chamar o LLM do roteiro nem o Jev e reaproveita o roteiro mínimo."""
     from dramamuse import recuperacao as rec
+    from dramamuse import temas
+    from dramamuse.templates import animado
 
-    chamadas = _preparar_t2(monkeypatch, tmp_path)
+    chamadas_t1 = _preparar_t2(monkeypatch, tmp_path)
+    roteiros: list[str] = []
+    real_gerar = pipeline.llm.gerar_roteiro
+
+    def gerar(*args, **kwargs):
+        roteiros.append("gerar")
+        return real_gerar(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro", gerar)
+    jev: list[str] = []
+    real_julgar = temas.julgar_roteiro
+
+    def julgar(roteiro, *args, **kwargs):
+        jev.append("jev")
+        return real_julgar(roteiro, *args, **kwargs)
+
+    monkeypatch.setattr(temas, "julgar_roteiro", julgar)
+
+    real_executar = animado.PILOTO.executar
+
+    def cai(*args, **kwargs):
+        raise RuntimeError("piloto caiu")
+
+    monkeypatch.setattr(animado.PILOTO, "executar", cai)
+
+    saida = tmp_path / "out"
+    with pytest.raises(RuntimeError, match="piloto caiu"):
+        pipeline.rodar_tema("tema", str(saida), dry_run=True)
+
+    destino = saida / "tema"
+    # O staging incompleto FOI guardado pelo próprio pipeline (sidecar + t2/).
+    assert (destino / "roteiro.json").is_file()
+    assert (destino / "template.json").is_file()
+    assert (destino / rec.ARQUIVO).is_file()
+    assert (destino / "t2" / "roteiro_minimo.json").is_file()
+    assert chamadas_t1 == []
+    assert roteiros == ["gerar"] and jev == ["jev"]
+
+    # Sentinela no roteiro mínimo preservado: só sobrevive se a retomada relê
+    # o arquivo salvo em vez de remontar (o dry-run até remontaria por código).
+    caminho_minimo = destino / "t2" / "roteiro_minimo.json"
+    minimo = json.loads(caminho_minimo.read_text(encoding="utf-8"))
+    minimo["teste_reuso"] = "preservado"
+    caminho_minimo.write_text(json.dumps(minimo), encoding="utf-8")
+
+    monkeypatch.setattr(animado.PILOTO, "executar", real_executar)
+    roteiros.clear()
+    jev.clear()
+
+    episodio = pipeline.rodar_tema("tema", str(saida), dry_run=True)
+
+    assert roteiros == [] and jev == [], "retomada não pode repagar roteiro/Jev"
+    reusado = json.loads(
+        (Path(episodio["pasta"]) / "t2" / "roteiro_minimo.json").read_text(encoding="utf-8"))
+    assert reusado["teste_reuso"] == "preservado"
+    assert chamadas_t1 == []
+
+
+def test_template_animado_falhas_repetidas_param_no_teto_sem_avancar(tmp_path, monkeypatch):
+    """Falha do piloto conta tentativa em `t2`; no teto levanta Esgotada, não
+    avança para promoção e a rodada seguinte não tenta de novo."""
+    from dramamuse import recuperacao as rec
+    from dramamuse.templates import animado
+
+    _preparar_t2(monkeypatch, tmp_path)
     monkeypatch.setattr(pipeline.llm, "gerar_roteiro",
-                        lambda *a, **k: (_ for _ in ()).throw(
-                            AssertionError("roteiro deveria vir da retomada")))
-    out = tmp_path / "out"
-    orfao = out / ".tema.staging-antigo"
-    orfao.mkdir(parents=True)
-    (orfao / "roteiro.json").write_text(json.dumps(_roteiro_en()), encoding="utf-8")
-    (orfao / "template.json").write_text(
-        json.dumps({"template": "animado", "origem": "fixo"}), encoding="utf-8")
-    rec.salvar(str(orfao), rec.novo())
+                        lambda *a, **k: json.loads(json.dumps(_roteiro_en())))
+    tentativas: list[int] = []
 
-    episodio = pipeline.rodar_tema("tema", str(out), dry_run=True)
-    pasta = Path(episodio["pasta"])
-    assert pipeline.ler_manifesto(str(pasta))["template"] == "animado"
-    assert chamadas == []
-    assert (pasta / "t2" / "roteiro_minimo.json").is_file()
-    assert not (pasta / "narracao.mp3").exists()
+    def cai(*args, **kwargs):
+        tentativas.append(1)
+        raise RuntimeError("piloto caiu")
+
+    monkeypatch.setattr(animado.PILOTO, "executar", cai)
+    saida = tmp_path / "out"
+
+    with pytest.raises(RuntimeError, match="tentativa 1/2"):
+        pipeline.rodar_tema("tema", str(saida), dry_run=True)
+    with pytest.raises(rec.Esgotada, match="etapa t2"):
+        pipeline.rodar_tema("tema", str(saida), dry_run=True)
+    assert not list((saida / "tema").glob("short.mp4"))
+
+    # Terceira rodada: esgotada no sidecar, para antes de chamar o piloto.
+    with pytest.raises(rec.Esgotada, match="etapa t2"):
+        pipeline.rodar_tema("tema", str(saida), dry_run=True)
+    assert len(tentativas) == rec.TETO["t2"]
 
 
 def test_todo_id_do_registro_tem_caminho_no_pipeline():

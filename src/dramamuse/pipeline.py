@@ -1075,6 +1075,36 @@ def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
 TEMPLATES_TRATADOS = ("dossie", "animado")
 
 
+def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
+                             humor: str = "", ct, dry_run: bool) -> dict:
+    """Aciona o piloto do T2 com o checkpoint de recuperação do episódio.
+
+    O sidecar (`recuperacao.json`) já foi criado/atualizado antes da chamada:
+    uma falha aqui conta tentativa na etapa `t2` e o staging é preservado pelo
+    tratador de `rodar_tema`, então a próxima rodada retoma o `t2/` sem repagar
+    roteiro, Jev, TTS nem imagens. No teto, levanta `Esgotada`; o episódio não
+    avança nem publica.
+    """
+    from . import recuperacao as rec
+
+    estado = rec.carregar(pasta)
+    if estado.get("esgotada"):
+        raise rec.Esgotada(rec.mensagem_esgotada(pasta, estado))
+    try:
+        return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
+                               ct=ct, dry_run=dry_run)
+    except (rec.Esgotada, rec.Permanente, custo.OrcamentoEsgotado):
+        raise
+    except Exception as erro:
+        mensagem = redigir(str(erro))
+    # Fora do `except`: `registrar_falha` pode levantar `Esgotada` sem encadear
+    # a causa crua do piloto (que pode carregar segredo).
+    estado = rec.registrar_falha(pasta, "t2", mensagem)
+    raise RuntimeError(
+        f"T2 animado: tentativa {estado['tentativas']['t2']}/"
+        f"{estado['teto']['t2']} falhou: {mensagem}") from None
+
+
 def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
                     humor: str = "", ct, dry_run: bool) -> dict:
     """T2 Animado: o piloto faz narracao, imagens, mix e legenda proprios.
@@ -1083,9 +1113,10 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
     O prologo do pipeline (roteiro, Jev, trilha + credito) roda igual ao T1: a
     trilha ja escolhida e validada viaja ao piloto em `roteiro_minimo.json`
     (`musica_faixa`, que o piloto respeita no mix) e o credito sai no manifesto
-    e no post.md como no dossie. A retomada do T2 NAO usa `recuperacao.py`
-    (checkpoint por etapa do T1): o roteiro aprovado em `roteiro.json` basta e
-    o piloto refaz/reaproveita o proprio cache em `<pasta>/t2`.
+    e no post.md como no dossie. A retomada usa o checkpoint do episodio: o
+    sidecar e a pasta `t2/` (roteiro minimo + midia paga) sao preservados e
+    copiados de volta pelo `recuperacao.py`; `montar_minimo` reusa o roteiro
+    minimo salvo quando as falas batem, sem nova chamada de LLM.
     """
     from .templates import animado
 
@@ -1344,11 +1375,19 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
 
     _escolher_trilha(roteiro)
 
-    # Desvio do T2: o piloto assume do roteiro aprovado em diante. A trilha ja
-    # escolhida e validada acima vai junto (credito no manifesto/post).
+    # Desvio do T2: o piloto assume do roteiro aprovado em diante. O estado do
+    # episódio é registrado como no T1 (sidecar + trilha + insumos) ANTES da
+    # chamada paga, para que uma falha do piloto preserve `roteiro.json`,
+    # `template.json` e a pasta `t2/` e a próxima rodada retome sem repagar.
+    # A trilha já escolhida e validada acima vai junto (credito no manifesto/post).
     if template == "animado":
-        return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
-                               ct=ct, dry_run=dry_run)
+        falas_t2, insumos_t2 = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz,
+                                                dry_run=dry_run)
+        rec.atualizar_insumos(pasta, falas_t2, insumos_t2)
+        if trilha is not None and rec.trilha_registrada(pasta) is None:
+            rec.registrar_trilha(pasta, trilha)
+        return _render_animado_com_teto(pasta, roteiro, trilha=trilha, humor=humor,
+                                        ct=ct, dry_run=dry_run)
 
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")

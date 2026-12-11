@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from dramamuse import llm
+from dramamuse import recuperacao
 from dramamuse.templates import animado
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -120,7 +121,7 @@ def test_reprovacao_ganha_uma_correcao(monkeypatch):
     assert _falas(minimo) == _falas(roteiro)
 
 
-def test_reprovacao_dupla_levanta_value_error(monkeypatch):
+def test_reprovacao_dupla_levanta_permanente(monkeypatch):
     valido = _minimo_para_llm()
     invalido = json.loads(json.dumps(valido))
     invalido["cenas"][0]["fundo"] = "bg_que_nao_existe"
@@ -131,13 +132,13 @@ def test_reprovacao_dupla_levanta_value_error(monkeypatch):
         return json.dumps(invalido)
 
     monkeypatch.setattr(llm, "completar", completar)
-    with pytest.raises(ValueError):
+    with pytest.raises(recuperacao.Permanente):
         animado.montar_minimo(_roteiro(), dry_run=False)
     # duas tentativas, nunca uma terceira
     assert len(chamadas) == 2
 
 
-def test_falas_divergentes_levantam_value_error(monkeypatch):
+def test_falas_divergentes_levantam_permanente(monkeypatch):
     roteiro = _roteiro()
     divergente = _minimo_para_llm()
     divergente["cenas"][1]["fala"] = "Something entirely different."
@@ -148,9 +149,49 @@ def test_falas_divergentes_levantam_value_error(monkeypatch):
         return json.dumps(divergente)
 
     monkeypatch.setattr(llm, "completar", completar)
-    with pytest.raises(ValueError):
+    with pytest.raises(recuperacao.Permanente):
         animado.montar_minimo(roteiro, dry_run=False)
     assert len(chamadas) == 2
+
+
+def test_montar_minimo_reusa_roteiro_minimo_salvo_quando_falas_batem(tmp_path, monkeypatch):
+    roteiro = _roteiro()
+    salvo = animado.montar_minimo(roteiro, dry_run=True)
+    pasta_t2 = tmp_path / "t2"
+    pasta_t2.mkdir()
+    (pasta_t2 / "roteiro_minimo.json").write_text(
+        json.dumps(salvo), encoding="utf-8")
+
+    def proibido(mensagens):
+        raise AssertionError("LLM não deveria ser chamado na retomada")
+
+    monkeypatch.setattr(llm, "completar", proibido)
+    reusado = animado.montar_minimo(roteiro, dry_run=False, pasta=str(tmp_path))
+
+    assert _falas(reusado) == _falas(roteiro)
+    assert reusado["cenas"] == salvo["cenas"]
+
+
+def test_montar_minimo_ignora_salvo_com_falas_de_outro_roteiro(tmp_path, monkeypatch):
+    salvo = animado.montar_minimo(_roteiro(), dry_run=True)
+    pasta_t2 = tmp_path / "t2"
+    pasta_t2.mkdir()
+    (pasta_t2 / "roteiro_minimo.json").write_text(
+        json.dumps(salvo), encoding="utf-8")
+
+    novo = _roteiro()
+    novo["cenas"][0]["fala"] = "A completely different opening line."
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return json.dumps(animado._minimo_dry_run(novo))
+
+    monkeypatch.setattr(llm, "completar", completar)
+    minimo = animado.montar_minimo(novo, dry_run=False, pasta=str(tmp_path))
+
+    assert len(chamadas) == 1
+    assert _falas(minimo) == _falas(novo)
 
 
 def test_fala_longa_pode_ser_dividida_sem_mudar_palavras(monkeypatch):

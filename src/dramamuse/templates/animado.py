@@ -292,14 +292,40 @@ def _minimo_dry_run(roteiro: dict) -> dict:
 # --------------------------------------------------------------------------
 # API
 # --------------------------------------------------------------------------
-def montar_minimo(roteiro: dict, *, dry_run: bool) -> dict:
+def _minimo_salvo(pasta, roteiro: dict, falas_roteiro: str) -> dict | None:
+    """Mínimo já gravado em `<pasta>/t2` que ainda serve para o roteiro atual.
+
+    Reaproveitar evita a chamada de LLM em toda rodada de retomada. O arquivo
+    só vale quando a concatenação das falas bate com o roteiro EN; qualquer
+    divergência (ou arquivo corrompido) devolve None e o chamador remonta."""
+    if pasta is None:
+        return None
+    caminho = Path(pasta) / "t2" / "roteiro_minimo.json"
+    if not caminho.is_file():
+        return None
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        if not isinstance(dados, dict):
+            return None
+        return _preparar_minimo(dados, roteiro, falas_roteiro)
+    except (OSError, ValueError):
+        return None
+
+
+def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None) -> dict:
     """Roteiro mínimo do T2 a partir do roteiro EN (`titulo` + `cenas[].fala`).
 
-    Sem dry-run pede o JSON ao LLM e valida; uma reprovação ganha uma segunda
-    tentativa com o erro devolvido, e a segunda reprovação levanta ValueError.
+    Com `pasta`, reusa `<pasta>/t2/roteiro_minimo.json` quando as falas ainda
+    batem com o roteiro atual (retomada não chama o LLM de novo). Sem
+    dry-run pede o JSON ao LLM e valida; uma reprovação ganha uma segunda
+    tentativa com o erro devolvido, e a segunda reprovação levanta
+    `recuperacao.Permanente` (falha de contrato, não transitória).
     Com dry_run monta um mínimo determinístico que passa na mesma validação.
     """
     falas_roteiro = _falas_do_roteiro(roteiro)
+    salvo = _minimo_salvo(pasta, roteiro, falas_roteiro)
+    if salvo is not None:
+        return salvo
     if dry_run:
         return _minimo_dry_run(roteiro)
 
@@ -325,7 +351,8 @@ def montar_minimo(roteiro: dict, *, dry_run: bool) -> dict:
                     "corrected minimal JSON object only, keeping the scene lines "
                     "exactly as in the English script.")},
             ]
-    raise ValueError(
+    from .. import recuperacao as rec
+    raise rec.Permanente(
         f"roteiro mínimo reprovado após 2 tentativas: {ultimo_erro}") from ultimo_erro
 
 
@@ -387,9 +414,11 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     t2 = pasta_saida / "t2"
     t2.mkdir(parents=True, exist_ok=True)
 
-    minimo = montar_minimo(roteiro, dry_run=dry_run)
+    minimo = montar_minimo(roteiro, dry_run=dry_run, pasta=pasta_saida)
     if trilha:
         minimo["musica_faixa"] = os.path.basename(trilha)
+    else:
+        minimo.pop("musica_faixa", None)
     caminho_minimo = t2 / "roteiro_minimo.json"
     caminho_minimo.write_text(
         json.dumps(minimo, ensure_ascii=False, indent=2), encoding="utf-8")
