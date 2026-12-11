@@ -163,18 +163,19 @@ def tentativa(monkeypatch):
         except BaseException:
             tentativa = arquivos(stage)
             dados.update(tentativa)
-            falhas.append((stage, canonico, antes, tentativa.get("template.json")))
+            falhas.append((stage, canonico, antes, tentativa))
             raise
 
     monkeypatch.setattr(pipeline, "_gerar_episodio", observar)
     yield dados
-    for stage, canonico, antes, template in falhas:
+    for stage, canonico, antes, tentativa in falhas:
         assert not stage.exists()
         depois = arquivos(canonico)
         assert "publicacao.json" not in depois
-        if "template.json" in depois and depois["template.json"] != antes.get("template.json"):
-            assert depois["template.json"] == template
-            antes["template.json"] = template
+        for nome in ("template.json", "roteiro_template.json"):
+            if nome in depois and depois[nome] != antes.get(nome):
+                assert depois[nome] == tentativa[nome]
+                antes[nome] = tentativa[nome]
         permitidos = {"recuperacao.json", "roteiro.json", "post.md", "narracao.mp3",
                       "narracao.json", "legendas.srt", "legendas.ass", "manifesto.json"}
 
