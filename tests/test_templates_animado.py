@@ -249,6 +249,24 @@ def test_renderizar_animado_so_props_offline(tmp_path, monkeypatch):
     assert not (tmp_path / "short.mp4").exists()
 
 
+def test_metricas_e_props_registram_o_provedor_efetivo():
+    narracao = {"duracao_s": 1.0, "palavras": [], "cenas": [],
+                "provedor_tts": "edge", "voz_tts": "en-US-ChristopherNeural",
+                "fallback_tts": "gemini 429", "ppm": 150.0}
+    metricas = animado._metricas({
+        "narracao": narracao, "roteiro": {"cenas": [], "assets": []}})
+    assert metricas["provedor_tts"] == "edge"
+    assert metricas["voz_tts"] == "en-US-ChristopherNeural"
+    assert metricas["fallback_tts"] == "gemini 429"
+    assert metricas["ppm"] == 150.0
+
+    props = animado.PILOTO.montar_props(
+        {"cenas": [], "assets": []}, narracao, "recortes")
+    assert props["tts"] == {"provedor": "edge",
+                            "voz": "en-US-ChristopherNeural",
+                            "fallback": "gemini 429"}
+
+
 def test_mascote_ausente_falha_antes_de_gastar(tmp_path, monkeypatch):
     chamadas: list[str] = []
     monkeypatch.setattr(

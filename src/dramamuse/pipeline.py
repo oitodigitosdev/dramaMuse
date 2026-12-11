@@ -1147,6 +1147,15 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
                  "credito": cred if cred else None,
                  "duracao_narracao_s": round(dur, 2),
                  "requests_provedores": custo.contagens()}
+    if metricas.get("provedor_tts"):
+        # Provedor efetivo da narração do T2 (gemini ou edge por fallback).
+        manifesto["provedor_tts"] = metricas["provedor_tts"]
+        manifesto["voz_tts"] = metricas.get("voz_tts")
+        if metricas.get("fallback_tts"):
+            manifesto["fallback_tts"] = metricas["fallback_tts"]
+    if metricas.get("ppm") is not None:
+        # Ritmo final da narração (palavras/min), a mesma medida do log.
+        manifesto["ppm"] = metricas["ppm"]
     if custo_runware is not None:
         manifesto["custo_runware"] = custo_runware
         from . import recuperacao as rec
