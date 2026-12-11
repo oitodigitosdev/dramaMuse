@@ -1144,8 +1144,15 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         # cartela final da capa (capa.cartela_final): video mais longo, sem fala nem tomada
         cartela = float(manifesto.get("cartela_final_s") or 0) if manifesto else 0.0
         total_tomadas += cartela if contrato.tomadas and not remotion and not t2 else 0.0
-        # T2 mede a legenda queimada so quando existe `legendas.srt` do T1;
-        # sem ele a checagem nao se aplica (o piloto queima a legenda dele).
+        # T2 exige `legendas.srt` (o adaptador exporta as marcas do piloto):
+        # sem o arquivo/sem eventos o episodio reprova, com ele a legenda
+        # queimada e medida nos quadros como no T1.
+        if t2:
+            checagens.append(Checagem(
+                "legendas_srt", bool(eventos),
+                f"{len(eventos)} eventos em legendas.srt" if eventos
+                else "legendas.srt ausente ou sem eventos",
+                "legendas.srt com eventos"))
         legendas = ([] if t2 and not eventos
                     else [_checar_legendas(mp4, eventos, remotion=remotion or t2)])
         checagens += [

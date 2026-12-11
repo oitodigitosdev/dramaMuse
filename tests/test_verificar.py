@@ -110,11 +110,12 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     return str(pasta)
 
 
-def _episodio_t2(pasta, dur=40.0, perfil="en_folclore"):
+def _episodio_t2(pasta, dur=40.0, perfil="en_folclore", legendas=True):
     """Episodio T2 sintetico: mp4 com ffmpeg, manifesto `remotion_t2`.
 
-    Sem tomadas, imagens `imagem-NN.png` nem legendas ASS/SRT: esses artefatos
-    sao do T1 e o T2 nao os entrega.
+    Sem tomadas, imagens `imagem-NN.png` nem legendas ASS: esses artefatos sao
+    do T1. Com `legendas=True`, grava `legendas.srt` e uma faixa amarela na
+    zona da legenda, como o piloto queima a legenda.
     """
     from dramamuse.artifacts import record_render_rights
 
@@ -136,12 +137,20 @@ def _episodio_t2(pasta, dur=40.0, perfil="en_folclore"):
          "-f", "lavfi", "-i", f"color=c=0x2a2230:s=1080x1920:r=30:d={dur}",
          "-f", "lavfi", "-i", f"aevalsrc=0.3*sin(2*PI*220*t):s=44100:d={dur}",
          "-filter_complex",
-         "[0:v]noise=alls=12:allf=t[v];[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]",
+         ("[0:v]noise=alls=12:allf=t,"
+          "drawbox=x=0:y=1500:w=1080:h=60:color=0xffff00@1:t=fill[v];"
+          "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]" if legendas else
+          "[0:v]noise=alls=12:allf=t[v];[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]"),
          "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
          "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
          "-movflags", "+faststart", "-t", str(dur),
          os.path.join(pasta, "short.mp4")], check=True)
     record_render_rights(pasta, None)
+    if legendas:
+        with open(os.path.join(pasta, "legendas.srt"), "w", encoding="utf-8") as f:
+            f.write("1\n00:00:00,500 --> 00:00:06,000\nPalavra palavra\n\n"
+                    "2\n00:00:06,500 --> 00:00:12,000\nPalavra palavra\n\n"
+                    f"3\n00:00:12,500 --> 00:00:{dur - 1:05.3f}\nPalavra palavra\n\n")
     with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
         f.write("# onibus\n\ndescricao\n")
     manifesto = {"perfil": perfil, "renderer": "remotion_t2",
@@ -164,6 +173,14 @@ def test_episodio_t2_aprovado_sem_artefatos_do_t1(tmp_path):
     # a midia geral continua medida
     for presente in ("duracao", "resolucao", "audio_hz", "loudness", "faststart"):
         assert presente in nomes
+
+
+def test_episodio_t2_sem_legendas_srt_reprova(tmp_path):
+    pasta = _episodio_t2(tmp_path / "ep", legendas=False)
+    rel = verificar(pasta)
+    assert rel["ok"] is False
+    checagens = {c["nome"]: c for c in rel["checagens"]}
+    assert checagens["legendas_srt"]["ok"] is False
 
 
 def test_episodio_t2_com_duracao_fora_reprova(tmp_path):

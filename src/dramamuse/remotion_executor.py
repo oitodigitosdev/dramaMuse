@@ -346,14 +346,23 @@ def script_preparar_deps_pc(deps_sh: str, ws_sh: str, lock: str) -> str:
 
 def _cmd_render(
     concorrencia: int, saida: str, browser_executable: str | None = None,
+    entry: str = "src/index.ts", composicao: str = "DramaMuseEpisode",
+    props: str | None = None,
 ) -> list[str]:
+    """Comando do render; `entry`/`composicao`/`props` trocam o kit (T2).
+
+    Os padroes sao exatamente o render do T1, entao nenhum chamador antigo
+    muda de comportamento.
+    """
     crf = os.getenv("DRAMAMUSE_REMOTION_CRF", "23").strip() or "23"
     cmd = [
         "npx", "--no-install", "remotion", "render",
-        "src/index.ts", "DramaMuseEpisode", saida,
+        entry, composicao, saida,
         f"--concurrency={concorrencia}", "--log=error",
         "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}",
     ]
+    if props:
+        cmd.append(f"--props={props}")
     # So o PC precisa disto: quando o Chrome Headless Shell do Remotion nao
     # esta utilizavel, o Chromium do sistema (ou `DRAMAMUSE_REMOTION_PC_BROWSER`)
     # entra como fallback.
@@ -456,13 +465,18 @@ def _mp4_no_pc(ws_sh: str, nome: str, env: dict[str, str]) -> bool:
     return proc.returncode == 0
 
 
-def render_pc(work_dir: Path, saida: Path, timeout_s: int) -> int:
+def render_pc(
+    work_dir: Path, saida: Path, timeout_s: int, *,
+    entry: str = "src/index.ts", composicao: str = "DramaMuseEpisode",
+    props: str | None = None,
+) -> int:
     """Renderiza no PC ligado e devolve o mp4; retorna a concorrencia usada."""
     env = _ambiente_ssh()
     tentativa = uuid.uuid4().hex
     ws, ws_sh = f"{PC_WORKSPACE}/{tentativa}", f"{PC_WORKSPACE_SH}/{tentativa}"
     try:
-        return _render_pc(work_dir, saida, timeout_s, env, ws, ws_sh)
+        return _render_pc(work_dir, saida, timeout_s, env, ws, ws_sh,
+                          entry=entry, composicao=composicao, props=props)
     finally:
         try:
             _pc(f"rm -rf -- {ws_sh}", env, timeout=30, o_que="limpar workspace do PC")
@@ -491,6 +505,8 @@ def _exigir_slice_pc(env: dict[str, str]) -> None:
 
 def _render_pc(
     work_dir: Path, saida: Path, timeout_s: int, env: dict[str, str], ws: str, ws_sh: str,
+    *, entry: str = "src/index.ts", composicao: str = "DramaMuseEpisode",
+    props: str | None = None,
 ) -> int:
     _exigir_slice_pc(env)
     rsync = ["rsync", "-a", "-e", shlex.join(_ssh_pc())]
@@ -525,7 +541,9 @@ def _render_pc(
     # `headless` = binario proprio do Remotion ja utilizavel: sem flag.
     if browser == HEADLESS:
         browser = ""
-    cmd = shlex.join(_cmd_render(conc, f"out/{saida.name}", browser or None))
+    cmd = shlex.join(_cmd_render(
+        conc, f"out/{saida.name}", browser or None,
+        entry=entry, composicao=composicao, props=props))
     dentro = f"cd {ws_sh} && mkdir -p out && timeout -k 10s {timeout_s}s {cmd}"
     render = _pc(
         comando_em_slice(dentro), env,
@@ -627,7 +645,11 @@ GARANTIR_FERRAMENTAS = (
 )
 
 
-def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
+def render_instabox(
+    work_dir: Path, saida: Path, timeout_s: int, *,
+    entry: str = "src/index.ts", composicao: str = "DramaMuseEpisode",
+    props: str | None = None,
+) -> int:
     """Renderiza numa sandbox efemera; a sandbox e apagada mesmo com erro."""
     env = ambiente_render()
     for nome_var in ("INSTABOX_API_KEY", "INSTABOX_API_URL", "INSTABOX_SERVER"):
@@ -671,7 +693,9 @@ def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
             _ib(nome, script_instalar(raiz, lock), env,
                 timeout=TIMEOUT_NPM_S, o_que="npm ci na sandbox")
 
-        cmd = " ".join(shlex.quote(a) for a in _cmd_render(conc, f"out/{saida.name}"))
+        cmd = " ".join(shlex.quote(a) for a in _cmd_render(
+            conc, f"out/{saida.name}",
+            entry=entry, composicao=composicao, props=props))
         _ib_render(nome, f"cd {raiz} && mkdir -p out && {cmd}",
                    env, timeout_s=timeout_s)
         rodar_comando(["instabox", "pull", nome, f"{INSTABOX_WORKSPACE}/out/{saida.name}",
@@ -693,14 +717,31 @@ def render_instabox(work_dir: Path, saida: Path, timeout_s: int) -> int:
 
 # --- VPS local -------------------------------------------------------------
 
-def render_local(work_dir: Path, saida: Path, timeout_s: int) -> int:
-    """Renderiza na VPS com prioridade baixa (o caminho de antes)."""
+def render_local(
+    work_dir: Path, saida: Path, timeout_s: int, *,
+    entry: str = "src/index.ts", composicao: str = "DramaMuseEpisode",
+    props: str | None = None, preparar_deps: bool = False,
+) -> int:
+    """Renderiza na VPS com prioridade baixa (o caminho de antes).
+
+    `preparar_deps` (T2) instala o `node_modules` no workspace quando o
+    carimbo do lock nao confere. O T1 ja prepara o workspace antes e deixa o
+    padrao `False`, entao o caminho do T1 nao muda.
+    """
+    if preparar_deps:
+        lock = _sha256_package_lock()
+        if not kit_instalado(work_dir, lock):
+            rodar_comando(
+                ["npm", "ci", "--no-audit", "--no-fund"], cwd=str(work_dir),
+                timeout=TIMEOUT_NPM_S, o_que="npm ci no workspace do render",
+            )
+            gravar_carimbo(work_dir, lock)
     bruto = os.getenv("DRAMAMUSE_REMOTION_CONCURRENCY", "2").strip() or "2"
     try:
         conc = max(1, int(bruto))
     except ValueError:
         conc = 2
-    cmd = _cmd_render(conc, str(saida))
+    cmd = _cmd_render(conc, str(saida), entry=entry, composicao=composicao, props=props)
     if shutil.which("nice"):
         cmd = ["nice", "-n", "15", *cmd]
     cmd = ["timeout", "-k", "10s", f"{timeout_s}s", *cmd]
@@ -727,10 +768,17 @@ def executar_render(
     env: Mapping[str, str] | None = None,
     pc_ligado_fn: Callable[[], bool] | None = None,
     instabox_fn: Callable[[], bool] | None = None,
+    entry: str = "src/index.ts",
+    composicao: str = "DramaMuseEpisode",
+    props: str | None = None,
+    preparar_deps: bool = False,
 ) -> dict[str, Any]:
     """Tenta os executores em ordem; falha remota cai no proximo, local por ultimo.
 
-    Devolve `render_executor`, `render_duracao_s` e `render_concurrency`.
+    `entry`/`composicao`/`props`/`preparar_deps` servem ao kit do T2
+    (`src/piloto/index.ts`, `PilotoRecortes`); os padroes sao o T1 e nao mudam
+    o render do dossie. Devolve `render_executor`, `render_duracao_s` e
+    `render_concurrency`.
     """
     env = os.environ if env is None else env
     limite = timeout_s if timeout_s is not None else timeout_render_s(env)
@@ -743,7 +791,18 @@ def executar_render(
         t0 = time.monotonic()
         try:
             saida.unlink(missing_ok=True)
-            conc = _EXECUTORES[nome](work_dir, saida, limite)
+            # Kwargs só quando fogem do T1: fakes/monkeypatches antigos com a
+            # assinatura de três argumentos seguem funcionando.
+            extra: dict[str, Any] = {}
+            if entry != "src/index.ts":
+                extra["entry"] = entry
+            if composicao != "DramaMuseEpisode":
+                extra["composicao"] = composicao
+            if props is not None:
+                extra["props"] = props
+            if nome == "local" and preparar_deps:
+                extra["preparar_deps"] = True
+            conc = _EXECUTORES[nome](work_dir, saida, limite, **extra)
         except Exception as exc:  # noqa: BLE001 - qualquer falha passa a vez
             motivo = redigir(str(exc))
             erros.append(f"{nome}: {motivo}")

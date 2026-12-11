@@ -636,6 +636,26 @@ def test_template_animado_nao_roda_etapas_do_t1(tmp_path, monkeypatch):
     assert (pasta / "post.md").is_file()
 
 
+def test_manter_staging_t2_considera_tentativa_e_midia_paga(tmp_path):
+    staging = tmp_path / ".ep.staging-x"
+    staging.mkdir()
+    # sem marcador: staging vazio pode sair
+    assert pipeline._estado_justifica_manter_staging({}, str(staging), False) is False
+    # tentativa do T2 no sidecar já basta para preservar
+    assert pipeline._estado_justifica_manter_staging(
+        {"tentativas": {"t2": 1}}, str(staging), False) is True
+    # mídia paga do piloto no t2/ também basta (TTS real no cache de tempos)
+    t2 = staging / "t2"
+    (t2 / "audio").mkdir(parents=True)
+    (t2 / "audio" / "tempos.json").write_text("{}", encoding="utf-8")
+    assert pipeline._estado_justifica_manter_staging({}, str(staging), False) is True
+    # imagens reais no cache do piloto contam mesmo sem tempos
+    (t2 / "audio" / "tempos.json").unlink()
+    (t2 / "img" / "_cache_real").mkdir(parents=True)
+    (t2 / "img" / "_cache_real" / "a.png").write_bytes(b"png")
+    assert pipeline._estado_justifica_manter_staging({}, str(staging), False) is True
+
+
 def test_template_animado_retomada_reusa_roteiro_minimo_preservado(tmp_path, monkeypatch):
     """Falha do piloto preserva roteiro/template/t2; a próxima rodada retoma
     sem chamar o LLM do roteiro nem o Jev e reaproveita o roteiro mínimo."""

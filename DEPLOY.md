@@ -135,6 +135,33 @@ troca do link e o rollback (voltar o link ou restaurar o backup
 `*.antes-link-*`) exigem autorização. Não altere o crontab nem execute o wrapper para testar em
 dados reais.
 
+## Mascote e SFX do T2 na VPS
+
+As pastas do T2 ficam fora da release e do repo, por isso o deploy não as
+troca nem as versiona:
+
+| Conteúdo | Padrão | Conteúdo esperado |
+|---|---|---|
+| Mascote | `/root/piloto-mascote` | as 9 poses de `MASCOTES_IMAGENS` no piloto: `parado_curioso.png`, `parado_medo.png`, `pavor.png`, `andando.png`, `correndo.png`, `lanterna.png`, `encolhido.png`, `alivio.png`, `grito.png` |
+| SFX reais | `/root/piloto-sfx/px` | mp3 do Pixabay; a proveniência vem de `src/dramamuse/templates/sfx_fontes.json` no repo |
+
+`DRAMAMUSE_T2_MASCOTE_DIR` e `DRAMAMUSE_T2_SFX_DIR` sobrescrevem as pastas. Fora
+do `--dry-run`, o adaptador falha antes do TTS/imagens quando falta qualquer
+pose do mascote. SFX real sem entrada válida (página, autor, licença) no
+sidecar não é usado: o episódio cai no banco sintetizado e a `fontes_audio`
+registra o arquivo ignorado.
+
+Conferir na VPS (só leitura):
+
+```bash
+ls /root/piloto-mascote/*.png | wc -l    # >= 9 poses configuradas
+ls /root/piloto-sfx/px/*.mp3 | wc -l     # 0 é válido: só banco sintetizado
+python3 -c "from dramamuse.templates import animado; print(sorted(animado.carregar_sfx_fontes()))"
+```
+
+O `--verificar` do T2 exige `legendas.srt` na pasta do episódio (o adaptador
+exporta das marcas do piloto); ausente reprova.
+
 ## Hospedagem do vídeo na publicação
 
 O passo de publicar sobe o mp4 pelo host escolhido em `DRAMAMUSE_HOST`: `cloudinary` (padrão) usa `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` e `CLOUDINARY_API_SECRET`; `s3` usa o extra `s3` e as `DRAMAMUSE_S3_*`. Qualquer outro valor aborta antes do upload. `DRAMAMUSE_CLOUDINARY_TIMEOUT_S` (padrão 600) limita o tempo total do upload e da conferência no Cloudinary. Os valores ficam no `.env` e em `chaves`; os nomes, aqui.

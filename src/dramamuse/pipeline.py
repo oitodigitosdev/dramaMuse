@@ -908,15 +908,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if (not dry_run and not pronto and rec._destino_concluido(destino)
                 and os.path.isfile(rec.caminho(staging))):
             try:
-                est_stg = rec.carregar(staging)
-                manter_staging = bool(
-                    est_stg.get("concluidas")
-                    or est_stg.get("imagens_parciais")
-                    or est_stg.get("falas_parciais")
-                    or est_stg.get("falas_candidatas")
-                    or est_stg.get("esgotada")
-                    or houve_custo
-                )
+                manter_staging = _estado_justifica_manter_staging(
+                    rec.carregar(staging), staging, houve_custo)
             except RuntimeError:
                 manter_staging = False
         if not manter_staging:
@@ -1076,7 +1069,8 @@ TEMPLATES_TRATADOS = ("dossie", "animado")
 
 
 def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
-                             humor: str = "", ct, dry_run: bool) -> dict:
+                             humor: str = "", ct, dry_run: bool,
+                             custo_runware: dict | None = None) -> dict:
     """Aciona o piloto do T2 com o checkpoint de recuperação do episódio.
 
     O sidecar (`recuperacao.json`) já foi criado/atualizado antes da chamada:
@@ -1092,7 +1086,8 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
         raise rec.Esgotada(rec.mensagem_esgotada(pasta, estado))
     try:
         return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
-                               ct=ct, dry_run=dry_run)
+                               ct=ct, dry_run=dry_run,
+                               custo_runware=custo_runware)
     except (rec.Esgotada, rec.Permanente, custo.OrcamentoEsgotado):
         raise
     except Exception as erro:
@@ -1106,7 +1101,8 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
 
 
 def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
-                    humor: str = "", ct, dry_run: bool) -> dict:
+                    humor: str = "", ct, dry_run: bool,
+                    custo_runware: dict | None = None) -> dict:
     """T2 Animado: o piloto faz narracao, imagens, mix e legenda proprios.
 
     Nao roda o TTS Gemini, as imagens Runware nem as legendas ASS/ffmpeg do T1.
@@ -1120,8 +1116,9 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
     """
     from .templates import animado
 
-    rend = dict(animado.renderizar_animado(pasta, roteiro, trilha=trilha,
-                                           dry_run=dry_run) or {})
+    rend = dict(animado.renderizar_animado(
+        pasta, roteiro, trilha=trilha, dry_run=dry_run,
+        custo_runware=custo_runware) or {})
     metricas = rend.get("metricas") or {}
     dur = float(metricas.get("duracao_s") or 0.0)
     post = escrever_post(pasta, roteiro.get("metadados") or {}, dur, trilha=trilha,
@@ -1132,6 +1129,12 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
                  "credito": cred if cred else None,
                  "duracao_narracao_s": round(dur, 2),
                  "requests_provedores": custo.contagens()}
+    if custo_runware is not None:
+        manifesto["custo_runware"] = custo_runware
+        from . import recuperacao as rec
+        estado = rec.carregar(pasta)
+        estado["custo_runware"] = custo_runware
+        rec.salvar(pasta, estado)
     if rend.get("mp4"):
         _gravar_render(pasta, rend, manifesto, trilha)
     else:
@@ -1143,6 +1146,36 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
             "mp4": os.path.join(pasta, "short.mp4") if rend.get("mp4") else None,
             "srt": None, "post": post, "dur": dur,
             "cenas": len(roteiro.get("cenas") or []), "trilha": trilha}
+
+
+def _tem_midia_paga_t2(staging: str) -> bool:
+    """Marca de mídia paga do piloto T2 (TTS real ou imagens no cache real)."""
+    t2 = os.path.join(staging, "t2")
+    if os.path.isfile(os.path.join(t2, "audio", "tempos.json")):
+        return True
+    cache = os.path.join(t2, "img", "_cache_real")
+    for _, _, arquivos in os.walk(cache):
+        if arquivos:
+            return True
+    return False
+
+
+def _estado_justifica_manter_staging(
+    estado: dict, staging: str, houve_custo: bool,
+) -> bool:
+    """Staging com etapa paga (T1 ou T2), esgotamento ou custo não pode sumir."""
+    tentativas = estado.get("tentativas")
+    tentativas = tentativas if isinstance(tentativas, dict) else {}
+    return bool(
+        estado.get("concluidas")
+        or estado.get("imagens_parciais")
+        or estado.get("falas_parciais")
+        or estado.get("falas_candidatas")
+        or estado.get("esgotada")
+        or tentativas.get("t2")
+        or _tem_midia_paga_t2(staging)
+        or houve_custo
+    )
 
 
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
@@ -1164,9 +1197,9 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             f"template {template} ainda não tem adaptador no pipeline")
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
-    # T2 retomada: o checkpoint por etapa (`recuperacao.py`) e do T1 e nao se
-    # aplica ao animado; o roteiro aprovado em `roteiro.json` basta e o piloto
-    # refaz/reaproveita o proprio cache em `<pasta>/t2`.
+    # T2 retomada: usa o mesmo checkpoint do T1 (`recuperacao.py`), com a
+    # etapa `t2` contada no teto pelo `_render_animado_com_teto`; o roteiro
+    # aprovado em `roteiro.json` e o cache em `<pasta>/t2` evitam repagar.
     retomando = os.path.isfile(roteiro_path) and (
         os.path.isfile(rec.caminho(pasta)) or template == "animado")
 
@@ -1387,7 +1420,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if trilha is not None and rec.trilha_registrada(pasta) is None:
             rec.registrar_trilha(pasta, trilha)
         return _render_animado_com_teto(pasta, roteiro, trilha=trilha, humor=humor,
-                                        ct=ct, dry_run=dry_run)
+                                        ct=ct, dry_run=dry_run,
+                                        custo_runware=custo_runware)
 
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")

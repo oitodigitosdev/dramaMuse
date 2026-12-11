@@ -497,7 +497,9 @@ _DIMENSOES_RUNWARE: dict[str, tuple[int, int]] = {
 }
 
 
-def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
+def _gerar_imagem_runware(
+    prompt: str, destino: Path, aspect: str, custo: dict | None = None,
+) -> None:
     """Chama o Runware (runware:400@2 por padrao) para recortes/fundos em xilogravura."""
     from . import minimax
 
@@ -508,6 +510,7 @@ def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
     width, height = _DIMENSOES_RUNWARE.get(aspect, (768, 1344))
     minimax._gerar_runware(
         prompt, str(destino), key=chaves, model=model, width=width, height=height,
+        custo=custo,
     )
 
 
@@ -525,22 +528,42 @@ def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
     minimax._gerar_minimax(prompt, str(destino), base, model, key, aspect=aspect)
 
 
-def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
-    """Tenta gerar no provedor ativo (Runware por padrao com fallback MiniMax)."""
+def _tentar_gerar_imagem(
+    prompt: str, destino: Path, aspect: str, *,
+    custo: dict | None = None, permitir_minimax: bool = True,
+) -> bool:
+    """Tenta gerar no provedor ativo (Runware por padrao com fallback MiniMax).
+
+    `custo` acumula o gasto Runware (mesmo formato de `custo_runware` do T1).
+    `permitir_minimax=False` desliga o fallback pago do MiniMax: o T2 so usa
+    MiniMax com ok explicito do Marcos, entao sem Runware a imagem nao sai.
+    """
     from . import minimax
 
     provedor = recortes_provedor_ativo()
     if provedor == "runware" and minimax.chaves_runware():
         try:
-            _gerar_imagem_runware(prompt, destino, aspect)
+            if custo is None:
+                _gerar_imagem_runware(prompt, destino, aspect)
+            else:
+                _gerar_imagem_runware(prompt, destino, aspect, custo=custo)
             return True
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
+            if not permitir_minimax:
+                print(
+                    f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
+                    "fallback MiniMax desligado neste caminho.",
+                    flush=True,
+                )
+                return False
             print(
                 f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
                 "tentando MiniMax.",
                 flush=True,
             )
+    if not permitir_minimax:
+        return False
     try:
         _gerar_imagem_minimax(prompt, destino, aspect)
         return True

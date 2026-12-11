@@ -2391,6 +2391,16 @@ def test_rodar_falha_traz_comando_e_ultimas_linhas(monkeypatch):
 def test_cmd_render_usa_no_install():
     cmd = rex._cmd_render(4, "out/raw.mp4")
     assert cmd[:4] == ["npx", "--no-install", "remotion", "render"]
+    # os padrões são o render do T1 (nenhuma mudança de comando)
+    assert cmd[4:6] == ["src/index.ts", "DramaMuseEpisode"]
+
+
+def test_cmd_render_t2_usa_composicao_do_piloto():
+    cmd = rex._cmd_render(
+        2, "out/t2.mp4", entry="src/piloto/index.ts",
+        composicao="PilotoRecortes", props="public/piloto/props.json")
+    assert cmd[4:6] == ["src/piloto/index.ts", "PilotoRecortes"]
+    assert "--props=public/piloto/props.json" in cmd
 
 
 def test_render_pc_isola_e_limpa_cada_tentativa(tmp_path, monkeypatch):
@@ -3467,6 +3477,29 @@ def test_tentar_gerar_imagem_usa_runware_com_fallback_minimax(
     monkeypatch.setenv("DRAMAMUSE_RECORTES_PROVEDOR", "minimax")
     assert remotion_m4._tentar_gerar_imagem("p", destino, "1:1") is True
     assert chamadas == ["minimax"]
+
+
+def test_tentar_gerar_imagem_sem_minimax_nao_cai_no_pago(tmp_path, monkeypatch):
+    from dramamuse import minimax
+
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    chamadas: list[str] = []
+
+    def falha_runware(p, d, a, **k):
+        chamadas.append("runware")
+        raise RuntimeError("runware fora")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", falha_runware)
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: chamadas.append("minimax"))
+    destino = tmp_path / "asset.png"
+
+    assert remotion_m4._tentar_gerar_imagem(
+        "p", destino, "1:1", permitir_minimax=False) is False
+    assert chamadas == ["runware"]
+    assert not destino.exists()
 
 
 def test_verificar_render_remotion_aprova_deterministico_fallback(tmp_path):
