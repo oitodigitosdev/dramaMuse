@@ -306,6 +306,8 @@ def resolver_planos(cena_props: dict, planos: list[dict], intensidade: float,
         deitado = bool(item is not None and item.get("deitado"))
         z0 = zoom_no_instante(enq, mov, intensidade, 0.0)
         z1 = zoom_no_instante(enq, mov, intensidade, 1.0)
+        if enq == "geral" and plano.get("quadro_inteiro"):
+            z0 = z1 = ZOOM_ENQUADRAMENTO["geral"]
         if item is not None and enq in ENQUADRAMENTOS_COM_ROSTO and not deitado:
             ajuste = _resolver_rosto(item, z0, z1)
             cabe = (ajuste is not None and

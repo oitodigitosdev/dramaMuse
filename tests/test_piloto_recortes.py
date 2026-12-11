@@ -511,6 +511,58 @@ def _ids_do_monstro(roteiro):
             if a.get("papel") == "monstro" and not a["id"].endswith("_rosto")}
 
 
+def _minimo_com_monstro(nomes: list[str], ficha: dict | None,
+                        fala: str) -> dict:
+    corpo = {"id": "bicho_corpo", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a creature in the dark", "nomes": nomes}
+    if ficha is not None:
+        corpo["ficha"] = ficha
+    return {
+        "titulo": "Teste",
+        "assets": [
+            {"id": "mata", "tipo": "fundo", "papel": "fundo",
+             "sujeito": "dark woods", "tipo_fundo": "mata"},
+            corpo,
+        ],
+        "cenas": [{"id": "c01", "fala": fala, "fundo": "mata",
+                   "presentes": ["bicho_corpo"],
+                   "mascote": {"pose": "parado", "expressao": "medo"}}],
+    }
+
+
+def test_ficha_usa_o_nome_do_monstro_e_nunca_o_id():
+    minimo = _minimo_com_monstro(
+        ["horse", "Nuckelavee"], None, "The Nuckelavee came for them.")
+    rico = piloto.gerar_roteiro_rico(minimo, piloto.carregar_template(TEMPLATE))
+    insercao = rico["cenas"][0]["insercao"]
+    assert insercao is not None
+    assert insercao["titulo"] == "NUCKELAVEE"
+    assert "BICHO" not in insercao["titulo"]
+    assert "CORPO" not in insercao["titulo"]
+
+
+def test_ficha_sem_nome_confiavel_nao_mostra_id():
+    minimo = _minimo_com_monstro(
+        ["horse", "creature", "it"], None, "The horse came for them.")
+    rico = piloto.gerar_roteiro_rico(minimo, piloto.carregar_template(TEMPLATE))
+    assert rico["cenas"][0]["insercao"] is None
+    assert piloto._nome_de_exibicao(
+        {"id": "bicho_corpo", "nomes": ["horse", "it"]},
+        piloto.carregar_template(TEMPLATE)) is None
+
+
+def test_ficha_rejeita_id_explicito_e_procura_nome():
+    minimo = _minimo_com_monstro(
+        ["Bicho_Corpo", "Nuckelavee"], {"titulo": " BICHO CORPO ", "subtitulo": "bicho-corpo",
+         "linhas": ["Asset BICHO_CORPO", "Island folklore"]},
+        "The Nuckelavee came for them.")
+    rico = piloto.gerar_roteiro_rico(minimo, piloto.carregar_template(TEMPLATE))
+    ficha = rico["cenas"][0]["insercao"]
+    assert ficha["titulo"] == "NUCKELAVEE"
+    assert ficha["subtitulo"] is None
+    assert ficha["linhas"] == ["Island folklore"]
+
+
 @pytest.mark.parametrize("fixture", ["dry_minimo", "dry_lechuza"])
 def test_monstro_so_em_silhueta_antes_da_revelacao(fixture, request):
     _, props, resultado = request.getfixturevalue(fixture)
@@ -1486,6 +1538,91 @@ def test_efeito_com_alvo_fica_em_quadro(fixture, request):
     _, props, _ = request.getfixturevalue(fixture)
     for cena in props["cenas"]:
         assert qa._erro_efeito_alvo(cena) is None
+
+
+def _cena_com_efeito(alvo: dict, *, enquadramento="close") -> dict:
+    """Cena mínima com um efeito de alvo e um plano inicial no mascote."""
+    mascote = {"x": 0.2, "y": 0.9, "altura": 0.32, "aspecto": 0.5,
+               "expressao": "neutro", "pose": "parado", "olhando": "frente"}
+    cena = {
+        "id": "c99", "ini": 0.0, "fim": 4.0, "composicao_auto": True,
+        "camera": {"mov": "parada", "intensidade": 0.5},
+        "camadas": [alvo], "mascote": mascote,
+        "efeitos": [{"tipo": "pulsa_olhos", "t": 2.0, "alvo": alvo["id"]}],
+    }
+    brutos = [{"ini": 0.0, "fim": 4.0, "enquadramento": enquadramento,
+               "alvo": "mascote", "mov": "parada"}]
+    cena["planos"] = piloto._enq.resolver_planos(cena, brutos, 0.5)
+    cena["planos"] = piloto._ajustar_planos_para_efeitos(
+        cena, brutos, cena["planos"], 0.5)
+    return cena
+
+
+def test_diretor_mira_o_alvo_parcialmente_fora_em_vez_de_falhar():
+    # Caixa de objeto que entra um pouco no quadro: o geral (zoom 1) ainda
+    # mostra >=60%, então o diretor troca o plano e o QA passa.
+    alvo = {"id": "osso", "asset": "osso", "papel": "objeto", "plano": "frente",
+            "x": 0.75, "y": 1.0, "altura": 0.4, "aspecto": 1.0, "z": 0}
+    cena = _cena_com_efeito(alvo)
+    assert piloto._cobertura_maxima(alvo) >= 0.60
+    assert any(p.get("alvo") == "osso" and p["enquadramento"] in ("medio", "geral")
+               for p in cena["planos"])
+    assert qa._erro_efeito_alvo(cena) is None
+    assert qa.validar_props({"cenas": [cena], "fps": 30}) == []
+
+
+def test_diretor_remove_efeito_que_nenhum_plano_consegue_mostrar():
+    # Alvo quase todo fora do quadro: nenhum enquadramento mostra 60%. Em vez
+    # de emitir e falhar no QA, o efeito sai das props.
+    alvo = {"id": "osso", "asset": "osso", "papel": "objeto", "plano": "frente",
+            "x": 0.95, "y": 1.0, "altura": 0.6, "aspecto": 1.0, "z": 0}
+    cena = _cena_com_efeito(alvo)
+    assert piloto._cobertura_maxima(alvo) < 0.60
+    assert not [e for e in cena["efeitos"] if e.get("alvo")]
+    assert qa.validar_props({"cenas": [cena], "fps": 30}) == []
+
+
+@pytest.mark.parametrize("aspecto", [1.7, 2.06, 2.0825])
+def test_diretor_preserva_efeito_com_alvo_mais_largo_que_o_quadro(aspecto):
+    alvo = {"id": "osso", "papel": "objeto", "plano": "frente",
+            "x": 0.5, "y": 0.9, "altura": 0.45, "aspecto": aspecto, "z": 1}
+    cena = _cena_com_efeito(alvo)
+    assert cena["efeitos"] == [{"tipo": "pulsa_olhos", "t": 2.0, "alvo": "osso"}]
+    assert qa.validar_props({"cenas": [cena], "fps": 30}) == []
+
+
+def test_amostra_nuckelavee_encaixa_o_rosto_e_o_efeito():
+    # Cena pequena derivada da amostra real de 11/12: corpo do monstro com
+    # altura 1,05 e aspecto 0,989 ficava 1,84 de largura e cortava o rosto.
+    cena = json.loads(
+        (RAIZ / "tests" / "fixtures" / "cena_nuckelavee_amostra.json")
+        .read_text(encoding="utf-8"))
+    brutos = [{"ini": cena["ini"], "fim": cena["fim"],
+               "enquadramento": "geral", "alvo": None, "mov": "push_in"}]
+    piloto._encaixar_faces_no_quadro(cena)
+    cena["planos"] = piloto._enq.resolver_planos(cena, brutos, 0.5)
+    cena["planos"] = piloto._ajustar_planos_para_efeitos(
+        cena, brutos, cena["planos"], 0.5)
+    assert qa.validar_props({"cenas": [cena], "fps": 30}) == []
+    assert qa.avisos_props({"cenas": [cena]}) == []
+    # o pulso continua, agora com o alvo em quadro
+    assert [e for e in cena["efeitos"] if e.get("alvo") == "nuckelavee_corpo"]
+
+
+
+def test_diretor_encaixa_monstro_sem_cruzar_o_rosto_do_personagem():
+    cena = json.loads(
+        (RAIZ / "tests" / "fixtures" / "cena_nuckelavee_amostra.json")
+        .read_text(encoding="utf-8"))
+    monstro = cena["camadas"][0]
+    personagem = {"id": "ewan", "papel": "personagem", "plano": "meio",
+                  "x": 0.3226, "y": 0.96, "altura": 0.6, "aspecto": 0.5674, "z": 0}
+    cena["camadas"].append(personagem)
+    piloto._encaixar_faces_no_quadro(cena)
+    assert piloto.avisos_cruzamento(cena) == []
+    assert piloto._enq.visibilidade_rosto(monstro, 1.0, 0.5, piloto._enq.ANCORA_Y) >= 0.85
+    assert monstro["altura"] > 0.5
+    assert not piloto._cobre_rosto(piloto._enq.caixa_no_quadro(personagem), monstro)
 
 
 @pytest.mark.parametrize("fixture", ["dry_minimo", "dry_lechuza"])
