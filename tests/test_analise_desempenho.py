@@ -612,3 +612,211 @@ def test_relatorio_exclui_dossies_fora_da_rotacao_da_comparacao(tmp_path):
     assert "| tiktok | dossie |" not in tabela
     assert "Amostra pequena por template (<6 posts)" in tabela
     assert "outro template em tiktok (0)" in tabela
+
+
+def test_roteiro_e_roteiro_rotacao_nas_caracteristicas(tmp_path):
+    out_dir = tmp_path / "out"
+    pasta = out_dir / "ep"
+    pasta.mkdir(parents=True, exist_ok=True)
+    _gravar(pasta / "roteiro.json", _roteiro())
+    _gravar(pasta / "manifesto.json", _manifesto())
+
+    # Sem `roteiro_template.json` (episodio antigo): padrao "espelho".
+    carac = MODULO.caracteristicas_do_episodio("ep", out_dir)
+    assert carac["roteiro"] == "espelho"
+    assert carac["roteiro_rotacao"] is None
+
+    _gravar(pasta / "roteiro_template.json",
+            {"template": "ficha", "versao": 1, "variantes": {}, "origem": "rotacao"})
+    carac = MODULO.caracteristicas_do_episodio("ep", out_dir)
+    assert carac["roteiro"] == "ficha"
+    assert carac["roteiro_rotacao"] == "ficha"
+
+    # Fora da rotacao o roteiro conta no grupo geral, mas nao na comparacao.
+    _gravar(pasta / "roteiro_template.json",
+            {"template": "ficha", "versao": 1, "variantes": {}, "origem": "fixo"})
+    carac = MODULO.caracteristicas_do_episodio("ep", out_dir)
+    assert carac["roteiro"] == "ficha"
+    assert carac["roteiro_rotacao"] is None
+
+
+def test_medianas_por_grupo_inclui_roteiro():
+    assert "roteiro" in MODULO.CATEGORICAS
+    assert "roteiro_rotacao" in MODULO.CATEGORICAS
+    episodios = [
+        {
+            "episodio": "ep-1",
+            "caracteristicas": {"roteiro": "espelho", "roteiro_rotacao": None},
+            "redes": {"tiktok": {"views": 100, "watch_medio_s": 10.0,
+                                 "retencao": 0.1}},
+        },
+        {
+            "episodio": "ep-2",
+            "caracteristicas": {"roteiro": "sobreviva", "roteiro_rotacao": "sobreviva"},
+            "redes": {"tiktok": {"views": 300, "watch_medio_s": 20.0,
+                                 "retencao": 0.2}},
+        },
+    ]
+    grupos = MODULO.medianas_por_grupo(episodios)
+    assert grupos["tiktok"]["roteiro"]["espelho"]["n"] == 1
+    assert grupos["tiktok"]["roteiro"]["espelho"]["mediana_views"] == 100.0
+    assert grupos["tiktok"]["roteiro"]["sobreviva"]["mediana_views"] == 300.0
+    assert grupos["tiktok"]["roteiro_rotacao"]["sobreviva"]["n"] == 1
+
+
+def _ep_roteiro(nome, roteiro, *, views=1000, watch=10.0, retencao=None,
+                rede="tiktok", rotacao=True, variantes=None,
+                comentarios=None, shares=None):
+    if retencao is None:
+        retencao = watch / 100.0
+    met = {"views": views, "watch_medio_s": watch, "retencao": retencao}
+    if comentarios is not None:
+        met["comentarios"] = comentarios
+    if shares is not None:
+        met["shares"] = shares
+    return {
+        "episodio": nome,
+        "caracteristicas": {
+            "roteiro": roteiro,
+            "roteiro_rotacao": roteiro if rotacao else None,
+            "duracao_s": 100.0,
+            "roteiro_variantes": variantes or {},
+        },
+        "redes": {rede: met},
+    }
+
+
+def _md_por_roteiro(episodios):
+    return MODULO.montar_md({
+        "lido_em": LIDO,
+        "min_horas": 48.0,
+        "n_episodios": len(episodios),
+        "episodios": episodios,
+        "correlacoes": {},
+        "grupos": MODULO.medianas_por_grupo(episodios),
+        "por_roteiro": MODULO.medianas_por_roteiro(episodios),
+    })
+
+
+def test_taxas_por_1k_medianas_por_post():
+    episodios = [
+        _ep_roteiro("ep-1", "espelho", views=1000, watch=10.0, retencao=0.20,
+                    comentarios=10, shares=10),
+        _ep_roteiro("ep-2", "espelho", views=2000, watch=12.0, retencao=0.24,
+                    comentarios=30, shares=20),
+    ]
+    grupos = MODULO.medianas_por_grupo(episodios, ("roteiro_rotacao",))
+    grupo = grupos["tiktok"]["roteiro_rotacao"]["espelho"]
+    # 10/1000*1000=10 e 30/2000*1000=15 -> mediana 12,5.
+    assert grupo["comentarios_1k"] == pytest.approx(12.5)
+    # 10/1000*1000=10 e 20/2000*1000=10 -> mediana 10.
+    assert grupo["shares_1k"] == pytest.approx(10.0)
+
+
+def test_taxas_por_1k_ignoram_post_sem_views():
+    episodios = [
+        _ep_roteiro("ep-1", "espelho", views=1000, comentarios=5, shares=2),
+        _ep_roteiro("ep-2", "espelho", views=None, comentarios=99, shares=99),
+    ]
+    for ep in episodios:
+        ep["redes"]["tiktok"].pop("retencao")
+        if ep["redes"]["tiktok"]["views"] is None:
+            ep["redes"]["tiktok"]["watch_medio_s"] = None
+    grupo = MODULO.medianas_por_grupo(
+        episodios, ("roteiro_rotacao",))["tiktok"]["roteiro_rotacao"]["espelho"]
+    assert grupo["comentarios_1k"] == pytest.approx(5.0)
+    assert grupo["shares_1k"] == pytest.approx(2.0)
+
+
+def test_secao_por_template_mostra_taxas_por_1k():
+    episodios = [
+        _ep_roteiro("ep-1", "dossie", views=1000, watch=10.0, retencao=0.20,
+                    comentarios=10, shares=10),
+        _ep_roteiro("ep-2", "dossie", views=2000, watch=12.0, retencao=0.24,
+                    comentarios=30, shares=20),
+    ]
+    for ep in episodios:
+        ep["caracteristicas"]["template_rotacao"] = "dossie"
+    md = _md_por_roteiro(episodios)
+    assert "coment./1k views" in md
+    assert "| tiktok | dossie | 2 | 1500 | 11 s | 22% | 12,5 | 10 |" in md
+
+
+def test_situacao_base_e_coletando():
+    episodios = [
+        # Espelho com origem rotacao conta como base.
+        _ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20),
+        _ep_roteiro("s1", "sobreviva", watch=18.0, retencao=0.18),
+    ]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert tabela["tiktok"]["espelho"]["situacao"] == "base"
+    assert tabela["tiktok"]["sobreviva"]["situacao"] == "coletando"
+
+
+def test_espelho_padrao_sem_rotacao_nao_entra_na_base():
+    episodios = [
+        # Episodio antigo sem roteiro_template.json: roteiro_rotacao None.
+        _ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20, rotacao=False),
+        _ep_roteiro("s1", "sobreviva", watch=18.0, retencao=0.18),
+    ]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert "espelho" not in tabela["tiktok"]
+    assert tabela["tiktok"]["sobreviva"]["situacao"] == "sem base"
+
+
+def test_situacao_cortar_pior_que_metade_do_espelho():
+    episodios = [_ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20)]
+    episodios += [_ep_roteiro(f"t{i}", "top5", watch=5.0, retencao=0.05)
+                  for i in range(3)]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert tabela["tiktok"]["top5"]["situacao"] == "cortar"
+
+
+def test_situacao_candidato_com_amostra_suficiente_aguarda_base():
+    episodios = [_ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20)]
+    episodios += [_ep_roteiro(f"d{i}", "duelo", watch=22.0, retencao=0.40)
+                  for i in range(MODULO.EXPERIMENTO_MIN_POSTS)]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert tabela["tiktok"]["duelo"]["situacao"] == "continuar"
+
+
+def test_situacao_lider_melhor_retencao_com_watch_acima_do_espelho():
+    episodios = [_ep_roteiro(f"e{i}", "espelho", watch=20.0, retencao=0.20)
+                 for i in range(6)]
+    episodios += [_ep_roteiro(f"d{i}", "duelo", watch=22.0, retencao=0.40)
+                  for i in range(6)]
+    episodios += [_ep_roteiro(f"s{i}", "sobreviva", watch=21.0, retencao=0.30)
+                  for i in range(6)]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert tabela["tiktok"]["duelo"]["situacao"] == "lider"
+    assert tabela["tiktok"]["sobreviva"]["situacao"] == "continuar"
+
+
+def test_situacao_sem_base_quando_espelho_nao_tem_dados_na_rede():
+    episodios = [
+        _ep_roteiro("s1", "sobreviva", watch=18.0, retencao=0.18),
+        _ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20, rede="youtube"),
+    ]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert tabela["tiktok"]["sobreviva"]["situacao"] == "sem base"
+    assert tabela["youtube"]["espelho"]["situacao"] == "base"
+
+
+def test_tabela_variantes_por_roteiro():
+    episodios = [
+        _ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20),
+        _ep_roteiro("s1", "sobreviva", retencao=0.30,
+                    variantes={"gancho": "would_you"}),
+        _ep_roteiro("s2", "sobreviva", retencao=0.10,
+                    variantes={"gancho": "would_you"}),
+        _ep_roteiro("s3", "sobreviva", retencao=0.20,
+                    variantes={"gancho": "atlas"}),
+    ]
+    md = _md_por_roteiro(episodios)
+    assert "## Por roteiro" in md
+    assert "| rede | roteiro | n |" in md
+    assert "| tiktok | sobreviva | 3 |" in md
+    assert "### Variantes" in md
+    assert "| sobreviva | gancho | would_you | 2 | 20% |" in md
+    assert "| sobreviva | gancho | atlas | 1 | 20% |" in md
+    assert "Só vale depois que um roteiro vencer." in md

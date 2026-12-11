@@ -1,0 +1,90 @@
+[
+  {
+    "id": "espelho",
+    "nome": "R0 Espelho do Viral",
+    "status": "ativo",
+    "versao": 1,
+    "duracao_s": null,
+    "videos_compativeis": ["dossie", "animado"],
+    "batidas": ["historia do viral coletado, so nomes trocados"],
+    "variantes": {},
+    "metrica_extra": null
+  },
+  {
+    "id": "sobreviva",
+    "nome": "R1 Você Sobreviveria?",
+    "status": "piloto",
+    "versao": 1,
+    "duracao_s": [55, 75],
+    "videos_compativeis": ["dossie", "ficha", "atlas"],
+    "batidas": [
+      "gancho 0-3s com a criatura na tela: would_you = Would you survive this? One of the monsters has escaped: the X of [lugar] / atlas = In [pais], if you hear [sinal]...",
+      "aparencia em 2-3 tracos concretos e onde vive",
+      "como caca: 1 detalhe sensorial e o sinal de que esta perto; se couber, imita alguem de confianca",
+      "regra de sobrevivencia com protecao ritual: If you hear X, do Y. Never Z.",
+      "fecho: pergunta (Would you have survived?) ou ordem em CAPS"
+    ],
+    "variantes": {
+      "gancho": ["would_you", "atlas"],
+      "fecho": ["pergunta", "ordem"]
+    },
+    "metrica_extra": "comentarios"
+  },
+  {
+    "id": "top5",
+    "nome": "R2 Top 5 Lendas",
+    "status": "piloto",
+    "versao": 1,
+    "duracao_s": [90, 100],
+    "videos_compativeis": ["dossie", "animado"],
+    "batidas": [
+      "gancho 0-3s: 5 Brazilian legends that... com mosaico das criaturas no frame 0",
+      "5 cards de 15-18s em ordem crescente de medo: nome e lugar, 1 traco visual, detalhe mortal, regra de protecao",
+      "ultimo card e o mais forte",
+      "fecho: Which one would you not survive?"
+    ],
+    "variantes": {
+      "gancho": ["afirmacao", "pergunta"]
+    },
+    "metrica_extra": "comentarios"
+  },
+  {
+    "id": "duelo",
+    "nome": "R3 Duelo de Lendas",
+    "status": "piloto",
+    "versao": 1,
+    "duracao_s": [85, 100],
+    "videos_compativeis": ["dossie", "animado"],
+    "batidas": [
+      "X vs Y. Who wins? com as duas criaturas no frame 0 (de preferencia brasileira vs famosa de fora)",
+      "round 1 X: poder, como caca, fraqueza tradicional",
+      "round 2 Y: as mesmas tres batidas",
+      "choque em 3 batidas de acao explorando as fraquezas",
+      "veredito com virada decidido pela fraqueza do folclore",
+      "fecho: Who do you think wins?"
+    ],
+    "variantes": {},
+    "metrica_extra": "comentarios"
+  },
+  {
+    "id": "pesadelo",
+    "nome": "R4 Pesadelo Vivido",
+    "status": "piloto",
+    "versao": 1,
+    "duracao_s": [130, 190],
+    "videos_compativeis": ["animado"],
+    "batidas": [
+      "0-5s: criatura visivel + In [lugar], [quem] learn(s) one rule: [regra]",
+      "lore 5-30s: 2-3 tracos, o que faz, protecao tradicional",
+      "encontro 30s-2:30: regra quebrada, perigo imita voz conhecida, adulto protege com o ritual",
+      "fuga 2:30-2:50: protecao funciona por pouco, sinal fisico",
+      "ultimos 5s: a ameaca volta hoje, perto de quem conta; frase curta, sem pergunta"
+    ],
+    "variantes": {
+      "abertura": ["direta", "serie"],
+      "pessoa": ["primeira", "segunda"],
+      "ritmo": ["atmosferico", "rapido"]
+    },
+    "metrica_extra": "shares"
+  }
+]

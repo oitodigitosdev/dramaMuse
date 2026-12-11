@@ -85,14 +85,17 @@ def _ler_retomada(pasta_episodio: str) -> str | None:
         return None
 
 
-def _gravar(pasta_episodio: str, template_id: str, origem: str) -> None:
-    """Grava `template.json` de forma atomica (tmp + os.replace)."""
+def _gravar(pasta_episodio: str, dados: dict, *, arquivo: str = ARQUIVO) -> None:
+    """Grava o JSON da escolha de forma atomica (tmp + os.replace).
+
+    `arquivo` permite reusar a mesma gravacao para o registro de roteiro
+    (`roteiro_template.json`), que guarda mais campos alem de template/origem.
+    """
     os.makedirs(pasta_episodio, exist_ok=True)
-    destino = os.path.join(pasta_episodio, ARQUIVO)
+    destino = os.path.join(pasta_episodio, arquivo)
     tmp = destino + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"template": template_id, "origem": origem}, f,
-                  ensure_ascii=False, indent=2)
+        json.dump(dados, f, ensure_ascii=False, indent=2)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, destino)
@@ -104,9 +107,14 @@ def _turno(slug: str) -> str | None:
 
 
 def _contar_episodios(
-    out_dir: str, slug: str, candidatos: list[str],
+    out_dir: str, slug: str, candidatos: list[str], *,
+    arquivo: str = ARQUIVO, chave: str = "template",
 ) -> tuple[Counter[str], Counter[str]]:
-    """Conta escolhas da rotacao no turno do episodio e no total."""
+    """Conta escolhas da rotacao no turno do episodio e no total.
+
+    `arquivo`/`chave` permitem contar o registro de roteiro
+    (`roteiro_template.json`, chave "template") com a mesma logica.
+    """
     turno = _turno(slug)
     por_turno: Counter[str] = Counter()
     total: Counter[str] = Counter()
@@ -119,7 +127,7 @@ def _contar_episodios(
         if (entrada.name == slug or entrada.name != slugify(entrada.name)
                 or not entrada.is_dir(follow_symlinks=False)):
             continue
-        caminho = os.path.join(entrada.path, ARQUIVO)
+        caminho = os.path.join(entrada.path, arquivo)
         try:
             if os.path.getmtime(caminho) < limite:
                 continue
@@ -131,7 +139,7 @@ def _contar_episodios(
             continue
         if dados.get("origem") != "rotacao":
             continue
-        template = dados.get("template")
+        template = dados.get(chave)
         if template in candidatos:
             total[template] += 1
             if _turno(entrada.name) == turno:
@@ -151,7 +159,7 @@ def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> st
 
     def registrar(template_id: str, origem: str) -> str:
         if persistir:
-            _gravar(pasta_episodio, template_id, origem)
+            _gravar(pasta_episodio, {"template": template_id, "origem": origem})
         return template_id
 
     fixo = (os.environ.get("DRAMAMUSE_TEMPLATE") or "").strip()

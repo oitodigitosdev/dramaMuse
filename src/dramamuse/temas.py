@@ -109,6 +109,16 @@ CORTE_QUALIDADE_ROTEIRO = 8.0
 MAPEAMENTO_NOTA_JEV_ANTERIOR = "mapear_nota_0_a_10-v1"
 MAPEAMENTO_NOTA_JEV = "mapear_nota_0_a_10-v2"
 
+# Chaves de topo que ficam fora do `roteiro_sha256`: `jev` e o proprio recibo e
+# `roteiro_template` e metadado de experimento, nao conteudo do roteiro. Sem
+# isso, um episodio antigo retomado ganha a chave e o recibo deixa de bater.
+CHAVES_FORA_DO_RECIBO = frozenset({"jev", "roteiro_template"})
+
+
+def roteiro_para_recibo(roteiro: dict) -> dict:
+    """Roteiro sem as chaves que nao entram no hash do recibo Jev."""
+    return {k: v for k, v in roteiro.items() if k not in CHAVES_FORA_DO_RECIBO}
+
 
 def nota_julgada(nota: float) -> float:
     """Nota na mesma casa do log (1 decimal). O corte usa este valor, nao o float cru.
@@ -334,7 +344,7 @@ def _vinculo_jev_para(roteiro: dict, dry_run: bool = False, *,
     base = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/")
     vinculo = {
         "schema": "dramamuse.jev.v1",
-        "roteiro_sha256": _sha256_json({k: v for k, v in roteiro.items() if k != "jev"}),
+        "roteiro_sha256": _sha256_json(roteiro_para_recibo(roteiro)),
         "estado_sha256": _sha256_json(estado),
         "regras_sha256": _sha256_json(regras),
         "modelo": os.getenv("TYPESAFE_MODELO", MODELO_JEV_PADRAO),
@@ -351,7 +361,8 @@ def vinculo_jev(roteiro: dict, dry_run: bool = False, *,
                 continuidade: str = "", contrato=None) -> dict:
     """Identidade local, nao assinatura: so o registro top-level Jev fica fora.
 
-    O roteiro entra cru, menos `jev`. Regras, design e continuidade entram no
+    O roteiro entra cru, menos `CHAVES_FORA_DO_RECIBO` (recibo `jev` e o
+    metadado `roteiro_template`). Regras, design e continuidade entram no
     estado e no hash. Nao e um veredito deterministico do modelo.
     """
     return _vinculo_jev_para(
