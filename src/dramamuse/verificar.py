@@ -23,7 +23,7 @@ import textwrap
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageStat, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat, UnidentifiedImageError
 
 from .abertura import checar_abertura
 from .legenda import termos_de_prompt
@@ -121,11 +121,18 @@ def _checar_legenda_visivel(quadro: Image.Image) -> bool:
     enfase (&H003333FF). Contar as duas cores evita reprovar justamente o
     evento em que a palavra de impacto esta so com a terceira cor."""
     w, h = quadro.size
-    px = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1]))).tobytes()
-    visiveis = sum(1 for i in range(0, len(px), 3)
-                   if (px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
-                   or (px[i] > 180 and px[i + 1] < 90 and px[i + 2] < 90))
-    return visiveis >= MIN_PIXELS_LEGENDA
+    faixa = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1])))
+    r, g, b = faixa.split()
+    # Mesmos limiares por canal do predicado legado (r>180, g>160, b<90 para o
+    # amarelo; r>180, g<90, b<90 para o carmim). `point` vira mascara 0/255 e
+    # `multiply` faz o AND por pixel; `histogram()[255]` conta os aprovados.
+    r_alto = r.point(lambda v: 255 if v > 180 else 0)
+    g_alto = g.point(lambda v: 255 if v > 160 else 0)
+    g_baixo = g.point(lambda v: 255 if v < 90 else 0)
+    b_baixo = b.point(lambda v: 255 if v < 90 else 0)
+    amarelos = ImageChops.multiply(r_alto, ImageChops.multiply(g_alto, b_baixo)).histogram()[255]
+    carmins = ImageChops.multiply(r_alto, ImageChops.multiply(g_baixo, b_baixo)).histogram()[255]
+    return amarelos + carmins >= MIN_PIXELS_LEGENDA
 
 
 def _checar_legenda_visivel_t2(quadro: Image.Image) -> bool:
@@ -295,12 +302,20 @@ MAIOR_INTERVALO_SEM_CORTE_MAX_S = 12.0
 ESTAGNACAO_MAX_S = 2.5
 
 
-def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
+def _checar_slideshow_remotion(
+    pasta: str,
+    duracao_s_hint: float | None = None,
+    dimensoes_hint: tuple[int, int] | None = None,
+) -> list[Checagem]:
     """Reprova o render que parece slideshow: card pequeno, palco vazio, parado."""
     from . import medir_render
 
     try:
-        metricas = medir_render.metricas_do_portao(Path(pasta) / "short.mp4")
+        metricas = medir_render.metricas_do_portao(
+            Path(pasta) / "short.mp4",
+            duracao_s_hint=duracao_s_hint,
+            dimensoes_hint=dimensoes_hint,
+        )
     except (subprocess.CalledProcessError, OSError, ValueError, ZeroDivisionError) as exc:
         return [Checagem(
             "render_slideshow",
@@ -1205,7 +1220,17 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         elif t2:
             checagens.append(_checar_brilho_frame0(mp4))
         if remotion:
-            checagens.extend(_checar_slideshow_remotion(pasta))
+            duracao_s_hint = dur if math.isfinite(dur) and dur > 0 else None
+            largura, altura = v.get("width"), v.get("height")
+            dimensoes_hint = (
+                (largura, altura)
+                if (isinstance(largura, int) and isinstance(altura, int)
+                    and not isinstance(largura, bool) and not isinstance(altura, bool)
+                    and largura > 0 and altura > 0)
+                else None
+            )
+            checagens.extend(_checar_slideshow_remotion(
+                pasta, duracao_s_hint, dimensoes_hint))
     elif remotion and short_sha is not None:
         checagens += [
             _checar_ass(pasta), _checar_credito(pasta, manifesto, False),

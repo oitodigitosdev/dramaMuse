@@ -2075,7 +2075,7 @@ def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, mon
         check=True,
     )
 
-    def _falhar(_video):
+    def _falhar(_video, duracao_s_hint=None, dimensoes_hint=None):
         raise erro
 
     monkeypatch.setattr(medir_render, "metricas_do_portao", _falhar)
@@ -2086,6 +2086,114 @@ def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, mon
     assert checks["render_slideshow"]["ok"] is False
     assert checks["render_slideshow"]["estado"] == "NOT_MEASURED"
     assert f"não medido ({type(erro).__name__})" in checks["render_slideshow"]["valor"]
+
+
+_FFMPEG_PRESENTE = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+
+
+def _metricas_portao_ok() -> dict:
+    return {
+        "fracao_quadros_com_card": 0.0,
+        "ocupacao_mediana": 0.5,
+        "cortes_por_min": 20.0,
+        "maior_intervalo_sem_corte_s": 5.0,
+        "estagnacao_max_s": 1.0,
+    }
+
+
+def _episodio_remotion_minimo(tmp_path, info=None, monkeypatch=None) -> None:
+    (tmp_path / "roteiro.json").write_text('{"cenas":[]}', encoding="utf-8")
+    artifacts.atomic_json(tmp_path / "manifesto.json", {
+        "perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+        "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"],
+    })
+    (tmp_path / "remotion_episode.tsx").write_text("export const Episode = () => null;", encoding="utf-8")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=270x480:r=8:d=1",
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-shortest", str(tmp_path / "short.mp4")],
+        check=True,
+    )
+    if info is not None and monkeypatch is not None:
+        monkeypatch.setattr(verificar, "_ffprobe", lambda _mp4: info)
+
+
+def _info_ffprobe(duracao: str, largura, altura) -> dict:
+    return {
+        "format": {"duration": duracao},
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264", "width": largura,
+             "height": altura, "r_frame_rate": "8/1"},
+            {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000"},
+        ],
+    }
+
+
+@pytest.mark.skipif(not _FFMPEG_PRESENTE, reason="ffmpeg/ffprobe ausentes")
+def test_verificar_remotion_repasse_hints_do_portao(tmp_path, monkeypatch):
+    """`_medir` entrega duracao e dimensoes medidas ao portao de slideshow."""
+    from dramamuse import medir_render
+
+    _episodio_remotion_minimo(tmp_path)
+    vistos = []
+
+    def _capturar(_video, duracao_s_hint=None, dimensoes_hint=None):
+        vistos.append((duracao_s_hint, dimensoes_hint))
+        return _metricas_portao_ok()
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _capturar)
+    verificar._medir(str(tmp_path), gerar_prova=False)
+    assert len(vistos) == 1
+    duracao_s_hint, dimensoes_hint = vistos[0]
+    assert duracao_s_hint == pytest.approx(1.0, abs=0.05)
+    assert dimensoes_hint == (270, 480)
+
+
+@pytest.mark.skipif(not _FFMPEG_PRESENTE, reason="ffmpeg/ffprobe ausentes")
+@pytest.mark.parametrize(("duracao", "largura", "altura", "esperado"), [
+    ("nan", 270, 480, (None, (270, 480))),
+    ("1.0", 0, 480, (1.0, None)),
+    ("nan", None, 480, (None, None)),
+    ("inf", 270, 0, (None, None)),
+])
+def test_verificar_remotion_hints_none_independentes(tmp_path, monkeypatch,
+                                                    duracao, largura, altura, esperado):
+    """Duracao e dimensoes invalidas viram None cada uma por si."""
+    from dramamuse import medir_render
+
+    _episodio_remotion_minimo(
+        tmp_path, info=_info_ffprobe(duracao, largura, altura), monkeypatch=monkeypatch)
+    vistos = []
+
+    def _capturar(_video, duracao_s_hint=None, dimensoes_hint=None):
+        vistos.append((duracao_s_hint, dimensoes_hint))
+        return _metricas_portao_ok()
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _capturar)
+    verificar._medir(str(tmp_path), gerar_prova=False)
+    assert len(vistos) == 1
+    duracao_s_hint, dimensoes_hint = vistos[0]
+    if esperado[0] is None:
+        assert duracao_s_hint is None
+    else:
+        assert duracao_s_hint == pytest.approx(esperado[0])
+    assert dimensoes_hint == esperado[1]
+
+
+def test_checar_slideshow_remotion_sem_info_nao_passa_hints(tmp_path, monkeypatch):
+    """Chamada direta sem info (caminho fora de `_medir`) usa os defaults None."""
+    from dramamuse import medir_render
+
+    vistos = []
+
+    def _capturar(_video, duracao_s_hint=None, dimensoes_hint=None):
+        vistos.append((duracao_s_hint, dimensoes_hint))
+        return _metricas_portao_ok()
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _capturar)
+    verificar._checar_slideshow_remotion(str(tmp_path))
+    assert vistos == [(None, None)]
 
 
 @pytest.mark.parametrize("falhas", [
