@@ -548,11 +548,13 @@ def _tentar_gerar_imagem(
             else:
                 _gerar_imagem_runware(prompt, destino, aspect, custo=custo)
             return True
+        except orcamento.OrcamentoEsgotado:
+            # Teto atingido nao e falha do provedor: nunca vira fallback pago.
+            destino.unlink(missing_ok=True)
+            raise
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
             if not permitir_minimax:
-                if isinstance(exc, orcamento.OrcamentoEsgotado):
-                    raise
                 print(
                     f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
                     "fallback MiniMax desligado neste caminho.",
@@ -569,6 +571,9 @@ def _tentar_gerar_imagem(
     try:
         _gerar_imagem_minimax(prompt, destino, aspect)
         return True
+    except orcamento.OrcamentoEsgotado:
+        destino.unlink(missing_ok=True)
+        raise
     except RuntimeError:
         destino.unlink(missing_ok=True)
         return False
@@ -595,19 +600,46 @@ def _composicoes_por_apoio(n_apoio: int) -> tuple[str, ...]:
     return ("trio",)
 
 
+def _persistir_custo_runware(pasta: str | Path, custo: dict | None) -> None:
+    """Grava `custo_runware` no checkpoint depois de cada tentativa (inclusive falha).
+
+    A tentativa que falhou no Runware pode ter custado: sem persistir, a retomada
+    recomeçaria a contagem e o teto do episódio seria furado. Carrega o
+    `recuperacao.json` existente (ou cria um novo quando ausente) e salva o
+    custo; se a leitura ou a gravacao falhar, a falha vira `Permanente` para
+    ninguem seguir gastando sem teto contabilizado.
+    """
+    if custo is None:
+        return
+    from . import recuperacao
+
+    try:
+        estado = recuperacao.carregar(str(pasta))
+        estado["custo_runware"] = custo
+        recuperacao.salvar(str(pasta), estado)
+    except (OSError, ValueError, RuntimeError) as exc:
+        motivo = redigir(str(exc)) or type(exc).__name__
+        raise recuperacao.Permanente(
+            f"falha ao persistir custo Runware no checkpoint: {motivo}"
+        ) from exc
+
+
 def preparar_assets_plano_visual(
     pasta: str | Path,
     plano: dict[str, Any],
     public_dir: Path,
     *,
     capa: str | None = None,
+    custo: dict | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Gera/reaproveita recortes e fundos do plano visual e monta o manifest.
 
     O bruto fica na pasta do episodio (`recorte-<id>.png` / `fundo-<id>.png`):
     se ja existe, nao chama a API de novo. Cada recorte sem borda clara e
     gerado outra vez UMA vez; se insistir, e descartado (nunca vira card).
-    Devolve (manifest, n_imagens_minimax).
+    `custo` e o mesmo `custo_runware` da capa: cada recorte, repeticao de borda
+    e fundo acumula ali (contra o teto) e o checkpoint e atualizado a cada
+    tentativa. Devolve (manifest, n_imagens_minimax).
     """
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
@@ -615,6 +647,14 @@ def preparar_assets_plano_visual(
     if assets_dir.exists():
         shutil.rmtree(assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
+
+    def _gerar(prompt: str, raw: Path, aspect: str) -> bool:
+        # Persiste o custo da tentativa (sucesso ou falha) antes de seguir para
+        # a proxima: a retomada conta o gasto mesmo se o render cair depois.
+        try:
+            return _tentar_gerar_imagem(prompt, raw, aspect, custo=custo)
+        finally:
+            _persistir_custo_runware(pasta, custo)
 
     manifest: list[dict[str, Any]] = []
     if capa and os.path.isfile(capa):
@@ -651,20 +691,20 @@ def preparar_assets_plano_visual(
             # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
             # unica segunda tentativa com a versao mais contida.
             chamadas += 1
-            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+            if not _gerar(prompt, raw, item["aspect"]):
                 prompt = suave
                 chamadas += 1
-                if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                if not _gerar(prompt, raw, item["aspect"]):
                     prompt = ""
         if prompt and raw.is_file() and not borda_clara(raw):
             # A tentativa extra por borda nao clara continua valendo,
             # limitada ao teto de 3 chamadas por recorte.
             raw.unlink(missing_ok=True)
             chamadas += 1
-            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+            if not _gerar(prompt, raw, item["aspect"]):
                 if prompt != suave and chamadas < 3:
                     chamadas += 1
-                    _tentar_gerar_imagem(suave, raw, item["aspect"])
+                    _gerar(suave, raw, item["aspect"])
         n_imagens += chamadas
         if not raw.is_file() or not borda_clara(raw):
             raw.unlink(missing_ok=True)
@@ -853,7 +893,7 @@ def preparar_assets_plano_visual(
             # de novo, o episodio segue sem ele.
             for tentativa in range(2):
                 n_imagens += 1
-                if _tentar_gerar_imagem(prompt, raw, "9:16"):
+                if _gerar(prompt, raw, "9:16"):
                     break
                 if tentativa == 1:
                     sem_fundo.add(aid)
@@ -2750,6 +2790,7 @@ def montar_remotion_m4(
     capa: str | None = None,
     duracao_s: float | None = None,
     dry_run: bool = False,
+    custo_runware: dict | None = None,
 ) -> dict[str, Any]:
     """Renderiza `destino` usando Remotion + MiniMax-M4 e devolve metadados do render."""
     if dry_run:
@@ -2789,7 +2830,7 @@ def montar_remotion_m4(
             pasta, roteiro, captions, total_frames, key,
         )
         assets, n_imagens = preparar_assets_plano_visual(
-            pasta, plano, cache_root / "public", capa=capa,
+            pasta, plano, cache_root / "public", capa=capa, custo=custo_runware,
         )
         if not assets:
             raise RuntimeError("remotion_m4 sem assets validos para renderizar")

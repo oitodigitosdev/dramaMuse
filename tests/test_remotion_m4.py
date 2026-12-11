@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import fnmatch
+import io
 import json
 import shlex
 import shutil
@@ -12,13 +13,14 @@ import zipfile
 from types import SimpleNamespace
 
 import pytest
+import requests
 from PIL import Image
 
 from dramamuse import remotion_m4
 from dramamuse import remotion_executor as rex
 from dramamuse.pipeline import escolher_render_short
 from dramamuse.contrato import EN_FOLCLORE
-from dramamuse import artifacts, recuperacao, verificar
+from dramamuse import artifacts, custo, minimax, recuperacao, verificar
 
 
 def _run_fake(*args, **kwargs):
@@ -3699,3 +3701,132 @@ def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
     assert manifesto["recortes_provedor"] == "runware"
     assert manifesto["remotion_fallback_motivo"] == "motivo teste"
+
+
+# --- custo Runware dos assets do plano visual dentro do teto da capa ----------
+
+def _resposta_http(corpo=None, content=b"", status=200):
+    r = requests.Response()
+    r.status_code = status
+    r.url = "https://fixture.invalid"
+    r.json = lambda: corpo
+    r._content = content
+    return r
+
+
+def _png_sujeito(tamanho: int = 96) -> bytes:
+    img = Image.new("RGB", (tamanho, tamanho), (255, 255, 255))
+    for x in range(tamanho // 4, 3 * tamanho // 4):
+        for y in range(tamanho // 4, 3 * tamanho // 4):
+            img.putpixel((x, y), (30, 18, 12))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_recortes_e_fundos_acumulam_o_custo_runware_sem_duplicar(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    custo_runware = {
+        "teto_usd": 1.0, "real_usd": 0.02, "estimado_usd": 0.0,
+        "maior_custo_usd": 0.02,
+        "imagens": {"imagem-01.png": {"real_usd": 0.02, "estimado_usd": 0.0}},
+    }
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0]["positivePrompt"])
+        return _resposta_http({"data": [{
+            "imageURL": "https://fixture.invalid/asset.png", "cost": 0.01,
+        }]})
+
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _resposta_http(
+        content=_png_sujeito()))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: pytest.fail("MiniMax pago nao pode ser chamado"),
+    )
+
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=custo_runware,
+    )
+
+    # 5 recortes + 2 fundos, cada um uma chamada Runware.
+    assert n_imagens == len(pedidos) == 7
+    assert custo_runware["real_usd"] == pytest.approx(0.02 + 7 * 0.01)
+    assert len(custo_runware["imagens"]) == 8, "capa + assets sem duplicar"
+    assert "imagem-01.png" in custo_runware["imagens"]
+    assert {item["id"] for item in manifest} >= {"sujeito_0", "rua", "quarto"}
+
+
+def test_teto_runware_estourado_apos_a_capa_nao_cai_no_minimax(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    custo_runware = {
+        "teto_usd": 0.03, "real_usd": 0.02, "estimado_usd": 0.0,
+        "maior_custo_usd": 0.02,
+        "imagens": {"imagem-01.png": {"real_usd": 0.02, "estimado_usd": 0.0}},
+    }
+
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave-fixture",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    chamadas: list[str] = []
+
+    def _proibido(*a, **k):
+        chamadas.append("minimax")
+        pytest.fail("OrcamentoEsgotado virou fallback pago MiniMax")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", _proibido)
+
+    with pytest.raises(custo.OrcamentoEsgotado):
+        remotion_m4.preparar_assets_plano_visual(
+            pasta, plano, tmp_path / "public", capa=None, custo=custo_runware,
+        )
+
+    assert chamadas == []
+    # A falha tambem fica registrada no checkpoint para a retomada.
+    estado = recuperacao.carregar(str(pasta))
+    assert estado["custo_runware"] == custo_runware
+
+
+def test_tentar_gerar_imagem_propaga_orcamento_esgotado_sem_fallback_pago(tmp_path, monkeypatch):
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave-fixture",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+
+    def _estoura(*a, **k):
+        raise custo.OrcamentoEsgotado("teto atingido")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", _estoura)
+    chamadas: list[str] = []
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: chamadas.append("minimax"),
+    )
+    destino = tmp_path / "asset.png"
+
+    with pytest.raises(custo.OrcamentoEsgotado):
+        remotion_m4._tentar_gerar_imagem("p", destino, "1:1")
+    assert chamadas == []
+    assert not destino.exists()
+
+
+def test_escolher_render_short_propaga_orcamento_esgotado_sem_ffmpeg(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+    chamadas: list[str] = []
+
+    def _estoura():
+        raise custo.OrcamentoEsgotado("teto atingido no remotion")
+
+    with pytest.raises(custo.OrcamentoEsgotado):
+        escolher_render_short(
+            dry_run=False,
+            tentar_remotion=_estoura,
+            tentar_ffmpeg=lambda: chamadas.append("ffmpeg"),
+        )
+    assert chamadas == []

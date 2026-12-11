@@ -637,9 +637,12 @@ def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> d
 
     Qualquer falha do remotion_m4 (sem chave, sem node, erro HTTP, tsc, render,
     timeout) vira aviso e cai no caminho ffmpeg, sem derrubar o episodio. A funcao
-    e pequena para ser testada sem rodar o episodio inteiro.
+    e pequena para ser testada sem rodar o episodio inteiro. `OrcamentoEsgotado`
+    nao e falha de renderer: sobe sem fallback, senao o teto Runware viraria
+    gasto pago (MiniMax ou imagens do ffmpeg). `Permanente` (ex.: falha ao
+    persistir o custo no checkpoint) tambem sobe sem fallback.
     """
-    from . import remotion_m4
+    from . import recuperacao, remotion_m4
 
     if dry_run or remotion_m4.renderer_ativo() != "remotion_m4":
         meta = dict(tentar_ffmpeg() or {})
@@ -649,6 +652,8 @@ def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> d
         meta = dict(tentar_remotion() or {})
         meta.setdefault("renderer", "remotion_m4")
         return meta
+    except (custo.OrcamentoEsgotado, recuperacao.Permanente):
+        raise
     except Exception as exc:
         motivo = redigir(str(exc)) or type(exc).__name__
         print(f"Aviso: remotion_m4 falhou ({type(exc).__name__}: {motivo}); "
@@ -689,6 +694,8 @@ def _fallback_por_reprovacao(pasta: str, rend: dict, tentar_ffmpeg) -> dict:
           flush=True)
     try:
         fallback = tentar_ffmpeg()
+    except custo.OrcamentoEsgotado:
+        raise
     except Exception as exc:
         raise recuperacao.Permanente(redigir(f"fallback ffmpeg falhou: {exc}")) from None
     custo_m4 = {campo: rend[campo] for campo in ("m4_usage", "custo_m4_usd")
@@ -1793,6 +1800,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             return remotion_m4.montar_remotion_m4(
                 pasta, roteiro, imagens, audio, srt, destino,
                 bgm=trilha, capa=capa_jpg, duracao_s=sum(durs), dry_run=dry_run,
+                custo_runware=custo_runware,
             )
 
         rend = escolher_render_short(
