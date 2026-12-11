@@ -1,0 +1,99 @@
+{
+  "pais": "Philippines",
+  "pais_exibicao": "THE PHILIPPINES",
+  "bandeira": {
+    "faixas": [
+      "#0038a8",
+      "#ce1126"
+    ],
+    "orientacao": "h"
+  },
+  "sinal": "the tik-tik of the aswang",
+  "ordem": "RUN AND NEVER LOOK BACK",
+  "silhuetas": [
+    {
+      "id": "tiktik",
+      "sujeito": "a tall gaunt bird-like woman with long thin stalks for legs, folded wings on her back and a long sharp beak"
+    },
+    {
+      "id": "casa",
+      "sujeito": "a small rural Filipino stilt house with a nipa thatch roof and a narrow bamboo ladder"
+    },
+    {
+      "id": "arvore",
+      "sujeito": "a gnarled old mango tree with a wide crooked crown"
+    },
+    {
+      "id": "cachorro",
+      "sujeito": "a thin village dog standing alert with raised ears"
+    },
+    {
+      "id": "mae",
+      "sujeito": "a woman standing still with a baby wrapped in a cloth on her chest"
+    }
+  ],
+  "falas": [
+    {
+      "tipo": "abertura",
+      "fala": "In the Philippines, when the rice fields go black and the last jeepney leaves, old people lower their voices and warn you before you walk home alone.",
+      "silhuetas": [
+        "casa",
+        "arvore"
+      ]
+    },
+    {
+      "tipo": "sinal",
+      "fala": "If you ever hear the tik-tik of an aswang, do not measure how far it sounds. The tik-tik is never far. When its call sounds faint, it is right beside you, breathing behind your neck.",
+      "silhuetas": [
+        "tiktik",
+        "cachorro"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "Long before the churches came, the tiktik was a woman from the barrio who made a bargain for a perfect voice. The voice stayed young. The rest of her did not.",
+      "silhuetas": [
+        "mae"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "At night she unfolds. Her back splits into wings, her legs turn into long thin stalks, and her shadow reaches the roof of the house while her body is still in the yard.",
+      "silhuetas": [
+        "tiktik",
+        "casa"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "She does not drink blood like the stories say. She keeps what the living forget: a breath, a name, the sound of a mother calling her son in from the rain.",
+      "silhuetas": [
+        "mae",
+        "casa"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "The house dog knows first. It stops barking, flattens to the floor, and trembles at the ceiling, where something quietly counts the people inside.",
+      "silhuetas": [
+        "cachorro",
+        "casa"
+      ]
+    },
+    {
+      "tipo": "ordem",
+      "fala": "Run and never look back. Run and never look back. If you turn, she comes in.",
+      "silhuetas": [
+        "tiktik"
+      ]
+    },
+    {
+      "tipo": "fecho",
+      "fala": "Because a tiktik only needs one moment, the moment you turn your head. Walk. Do not answer. And never, ever whistle back.",
+      "silhuetas": [
+        "tiktik",
+        "casa"
+      ]
+    }
+  ]
+}
