@@ -142,19 +142,26 @@ def test_reprovacao_dupla_levanta_permanente(monkeypatch):
     assert len(chamadas) == 2
 
 
-def test_llm_sem_mascote_ganha_retry_e_depois_permanente(monkeypatch):
-    """Roteiro sem o mascote é reprovado; esgotado o retry, vira Permanente."""
-    sem_mascote = _minimo_para_llm()
-    for cena in sem_mascote["cenas"]:
-        cena.pop("mascote", None)
+@pytest.mark.parametrize(("cenas_com_mascote", "erro"), [
+    ((), "mascote.*ausente na abertura"),
+    ((1, 2), "mascote.*ausente na abertura"),
+    ((0,), "mínimo é 2"),
+])
+def test_llm_fora_da_regra_do_mascote_ganha_retry_e_depois_permanente(
+    monkeypatch, cenas_com_mascote, erro,
+):
+    invalido = _minimo_para_llm()
+    for indice, cena in enumerate(invalido["cenas"]):
+        if indice not in cenas_com_mascote:
+            cena.pop("mascote")
     chamadas = []
 
     def completar(mensagens):
         chamadas.append(mensagens)
-        return json.dumps(sem_mascote)
+        return json.dumps(invalido)
 
     monkeypatch.setattr(llm, "completar", completar)
-    with pytest.raises(recuperacao.Permanente, match="mascote"):
+    with pytest.raises(recuperacao.Permanente, match=erro):
         animado.montar_minimo(_roteiro(), dry_run=False)
     assert len(chamadas) == 2
     # o erro devolvido ao LLM explica a regra do mascote
@@ -163,11 +170,12 @@ def test_llm_sem_mascote_ganha_retry_e_depois_permanente(monkeypatch):
 
 def test_llm_com_mascote_e_aceito(monkeypatch):
     valido = _minimo_para_llm()
+    valido["cenas"][1]["mascote"] = None
     monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps(valido))
     minimo = animado.montar_minimo(_roteiro(), dry_run=False)
-    assert animado.PILOTO.minimo_de_cenas_com_mascote(
-        len(minimo["cenas"])) <= sum(
-            1 for c in minimo["cenas"] if isinstance(c.get("mascote"), dict))
+    assert [isinstance(c.get("mascote"), dict) for c in minimo["cenas"]] == [
+        True, False, True,
+    ]
 
 
 def test_roteiro_antigo_com_caminho_absoluto_morto_ainda_carrega(tmp_path, monkeypatch):

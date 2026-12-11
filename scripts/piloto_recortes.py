@@ -4252,9 +4252,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     if "template" in roteiro:
         _exigir(isinstance(roteiro["template"], str) and bool(roteiro["template"].strip()),
                 "template inválido: informe o caminho do arquivo")
-    template = aplicar_template(carregar_template(
-        roteiro.get("template"), base=Path(roteiro_caminho).resolve().parent))
     minimo = roteiro_e_minimo(roteiro)
+    caminho_template = roteiro.get("template", TEMPLATE_PADRAO if minimo else None)
+    template = aplicar_template(carregar_template(
+        caminho_template, base=Path(roteiro_caminho).resolve().parent))
     if minimo:
         roteiro = gerar_roteiro_rico(roteiro, template)
     validar_roteiro(roteiro)
