@@ -552,6 +552,10 @@ def _tentar_gerar_imagem(
             # Teto atingido nao e falha do provedor: nunca vira fallback pago.
             destino.unlink(missing_ok=True)
             raise
+        except minimax.DownloadImagemFalhou:
+            # O POST pago ja foi aceito: repetir no MiniMax pagaria duas vezes.
+            # A gravacao e atomica; o destino anterior valido deve sobreviver.
+            raise
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
             if not permitir_minimax:
@@ -573,6 +577,10 @@ def _tentar_gerar_imagem(
         return True
     except orcamento.OrcamentoEsgotado:
         destino.unlink(missing_ok=True)
+        raise
+    except minimax.DownloadImagemFalhou:
+        # O POST pago ja foi aceito: propagar como permanente, nao como falha omitida.
+        # A gravacao e atomica; o destino anterior valido deve sobreviver.
         raise
     except RuntimeError:
         destino.unlink(missing_ok=True)
