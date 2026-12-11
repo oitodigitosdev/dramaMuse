@@ -211,12 +211,10 @@ PREFIXO_FUNDO = (
     "no letters, vertical 9:16"
 )
 PREFIXO_RECORTE = (
-    "single isolated cartoon character on pure white background, in the exact "
-    "visual language of the channel mascot: a cartoon child mascot with an "
-    "oversized round head about one third of the total height, thick uniform "
-    "black outline, flat fill colors with one soft shadow shape, rounded simple "
-    "shapes, big expressive eyes, playful children's cartoon mascot style, no "
-    "text, no shadow on background"
+    "single isolated cartoon character on pure white background, in the same "
+    "art style as the series mascot: big head about one third of body height, "
+    "thick uniform black outline, flat colors with one shade, rounded shapes, "
+    "big expressive eyes, no text, no shadow on background"
 )
 PREFIXO_RECORTE_MONSTRO = (
     "single isolated creature on pure white background, dark children's cartoon "
@@ -238,12 +236,17 @@ NEGATIVO = "fully clothed, no nudity, no text, no letters"
 PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro")
 NOTA_MINIMA_ESTILO = 7.0
 TETO_QA_ESTILO = 12
+ESTADO_JUIZ_NOME = "qa_estilo.json"
+# Estimativa em dólares por imagem gerada, o mesmo valor de
+# `estilo_xilogravura.CUSTO_ESTIMADO_USD` (evita import pesado no caminho CLI):
+# usada só para checar o teto antes de reforçar o estilo quando o chamador não
+# passou o acumulador de custo do pipeline.
+CUSTO_IMAGEM_ESTIMADO_USD = 0.0008
 MASCOTE_REFERENCIA = "parado_curioso"
 REFORCO_ESTILO = (
-    "keep the exact channel mascot cartoon style: oversized round head about one "
-    "third of the height, thick uniform black outline, flat fill colors with one "
-    "soft shadow shape, rounded shapes, big expressive eyes; no realistic adult "
-    "proportions and no thin outlines"
+    "keep the series art style: big head about one third of body height, thick "
+    "uniform black outline, flat colors with one shade, rounded shapes, big "
+    "expressive eyes; no realistic adult proportions and no thin outlines"
 )
 REFORCO_ESTILO_MONSTRO = (
     "keep the creature terrifying but drawn with the mascot's thick uniform black "
@@ -1078,16 +1081,33 @@ def _resolver_mascote(figuras: list[dict], mascote: dict | None,
 
 
 NOMES_DO_NARRADOR = frozenset({"i", "me", "myself", "narrator", "protagonist"})
-_NARRADOR_NO_SUJEITO = re.compile(
-    r"\b(first[- ]person|narrator|protagonist|storyteller)\b"
-    r"|\bthe (boy|kid|child) (who )?(tells|narrates|telling|narrating)")
+# O narrador do T2 é o mascote: seu nome é o nome com que ele se apresenta nas
+# falas ("my name is X", "I'm X", "I am X", "call me X").
+_FALAS_DE_APRESENTACAO = re.compile(
+    r"\b(?:my name is|i['’]m|i am|call me)\s+([A-Za-z][\w'’\-]*)",
+    re.IGNORECASE,
+)
 
 
-def _asset_eh_narrador(asset: dict) -> bool:
+def _nomes_do_narrador(cenas) -> set[str]:
+    """Nomes com que o narrador se apresenta nas falas do roteiro."""
+    nomes: set[str] = set()
+    for cena in cenas or []:
+        if not isinstance(cena, dict):
+            continue
+        fala = str(cena.get("fala") or "")
+        nomes.update(_normalizar_palavra(m.group(1))
+                     for m in _FALAS_DE_APRESENTACAO.finditer(fala))
+    return {nome for nome in nomes if nome}
+
+
+def _asset_eh_narrador(asset: dict, nomes_narrador=frozenset()) -> bool:
     """Heurística: recorte de personagem que representa o narrador do T2.
 
-    No T2 quem narra em primeira pessoa é o mascote; um recorte de
-    "protagonista"/"narrador" (ou "I"/"me" em `nomes`) duplicaria o mascote.
+    No T2 quem narra em primeira pessoa é o mascote. Reprova só quando `nomes`
+    traz pronome de 1ª pessoa/narrador/protagonista, ou quando um nome do asset
+    é o nome com que o narrador se apresenta nas falas. Um coadjuvante descrito
+    como "storyteller"/"lantern" etc. passa: o sujeito do prompt não decide.
     """
     if asset.get("papel") != "personagem":
         return False
@@ -1095,8 +1115,40 @@ def _asset_eh_narrador(asset: dict) -> bool:
              if isinstance(n, str)}
     if nomes & NOMES_DO_NARRADOR:
         return True
-    sujeito = re.sub(r"\s+", " ", str(asset.get("sujeito") or "").lower())
-    return bool(_NARRADOR_NO_SUJEITO.search(sujeito))
+    return bool(nomes & set(nomes_narrador))
+
+
+def _remover_recortes_do_narrador(roteiro: dict) -> None:
+    """Remove assets que representam o narrador, com aviso (nunca derruba).
+
+    O narrador do T2 é sempre o mascote, qualquer que seja a idade dele no
+    roteiro de origem. Um recorte de narrador é retirado do mínimo e das cenas
+    que o citavam; os demais assets seguem.
+    """
+    assets = roteiro.get("assets")
+    cenas = roteiro.get("cenas")
+    if not isinstance(assets, list):
+        return
+    nomes_narrador = _nomes_do_narrador(cenas if isinstance(cenas, list) else [])
+    mantidos: list = []
+    removidos: set[str] = set()
+    for asset in assets:
+        if isinstance(asset, dict) and asset.get("tipo") == "recorte" \
+                and _asset_eh_narrador(asset, nomes_narrador):
+            removidos.add(str(asset.get("id")))
+            print(f"qa: aviso [narrador] asset {asset.get('id')!r} removido: o "
+                  "narrador do T2 é o mascote (nunca um recorte, em qualquer idade)",
+                  flush=True)
+            continue
+        mantidos.append(asset)
+    if not removidos:
+        return
+    roteiro["assets"] = mantidos
+    if isinstance(cenas, list):
+        for cena in cenas:
+            if isinstance(cena, dict) and isinstance(cena.get("presentes"), list):
+                cena["presentes"] = [aid for aid in cena["presentes"]
+                                     if aid not in removidos]
 
 
 def _validar_roteiro_minimo(roteiro: dict) -> None:
@@ -1106,6 +1158,8 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
     cenas = roteiro.get("cenas")
     _exigir(isinstance(assets, list) and assets, "roteiro sem `assets`")
     _exigir(isinstance(cenas, list) and cenas, "roteiro sem `cenas`")
+    _remover_recortes_do_narrador(roteiro)
+    assets = roteiro["assets"]
     ids: dict[str, dict] = {}
     for asset in assets:
         _exigir(isinstance(asset, dict), "asset precisa ser objeto")
@@ -1124,9 +1178,6 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
                     f"asset {aid}: fundo sem `tipo_fundo`")
         else:
             _exigir(asset["papel"] != "fundo", f"asset {aid}: recorte com papel `fundo`")
-            _exigir(not _asset_eh_narrador(asset),
-                    f"asset {aid}: o narrador do T2 é o mascote (menino de ~10 anos); "
-                    "não crie recorte de protagonista/narrador nem use I/me em `nomes`")
         poses = asset.get("poses")
         if poses is not None:
             _exigir(asset["tipo"] == "recorte",
@@ -3099,8 +3150,46 @@ def _referencia_mascote(mascote_dir: str | Path | None) -> Path | None:
     return None
 
 
+def _carregar_estado_juiz(caminho: Path | None) -> dict:
+    """Estado do juiz de estilo gravado na pasta do episódio (retomada)."""
+    vazio = {"chamadas": 0, "assets": {}}
+    if caminho is None:
+        return vazio
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return vazio
+    if not isinstance(dados, dict):
+        return vazio
+    chamadas = dados.get("chamadas")
+    if isinstance(chamadas, bool) or not isinstance(chamadas, int) or chamadas < 0:
+        chamadas = 0
+    assets = dados.get("assets")
+    return {"chamadas": chamadas,
+            "assets": assets if isinstance(assets, dict) else {}}
+
+
+def _salvar_estado_juiz(caminho: Path | None, estado: dict) -> None:
+    """Grava o estado (gravação atômica; falha de disco não derruba o render)."""
+    if caminho is None:
+        return
+    corpo = {"chamadas": int(estado.get("chamadas") or 0),
+             "assets": estado.get("assets") or {}}
+    temporario = caminho.with_name(caminho.name + ".tmp")
+    try:
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        temporario.write_text(
+            json.dumps(corpo, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temporario, caminho)
+    except OSError:
+        try:
+            temporario.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _consultar_juiz_estilo(juiz, imagem: Path, referencia: Path,
-                           estado: dict):
+                           estado: dict, caminho_estado: Path | None = None):
     """Uma chamada do juiz, com o teto do episódio e a falha nunca derrubando."""
     if estado["indisponivel"]:
         return None
@@ -3120,14 +3209,68 @@ def _consultar_juiz_estilo(juiz, imagem: Path, referencia: Path,
             f"juiz de estilo indisponível ({type(erro).__name__}); "
             "recortes sem checagem de estilo")
         return None
+    finally:
+        _salvar_estado_juiz(caminho_estado, estado)
+
+
+def _teto_usd_imagens(custo: dict | None) -> float:
+    """Teto em dólares do episódio: o acumulador do pipeline ou o env do T2."""
+    if isinstance(custo, dict):
+        teto = custo.get("teto_usd")
+        if (isinstance(teto, (int, float)) and not isinstance(teto, bool)
+                and math.isfinite(teto) and teto >= 0):
+            return float(teto)
+    try:
+        return float(os.getenv("DRAMAMUSE_T2_TETO_USD", "1.00"))
+    except ValueError:
+        return 1.00
+
+
+def _gasto_usd_imagens(orcamento: dict) -> tuple[float, float]:
+    """(gasto até agora, previsão da próxima imagem) em dólares."""
+    custo = orcamento.get("custo")
+    if isinstance(custo, dict):
+        def _num(valor) -> float:
+            return (float(valor) if isinstance(valor, (int, float))
+                    and not isinstance(valor, bool) and math.isfinite(valor)
+                    and valor >= 0 else 0.0)
+        gasto = _num(custo.get("real_usd")) + _num(custo.get("estimado_usd"))
+        previsao = max(CUSTO_IMAGEM_ESTIMADO_USD, _num(custo.get("maior_custo_usd")))
+        return gasto, previsao
+    return float(orcamento.get("gasto_estimado_usd") or 0.0), CUSTO_IMAGEM_ESTIMADO_USD
+
+
+def _cabe_reforco(orcamento: dict | None) -> bool:
+    """O reforço de estilo cabe no teto de imagens e no de dólares do episódio.
+
+    As imagens obrigatórias (uma por asset/pose do roteiro) são descontadas
+    antes: o reforço só acontece se ainda sobrar verba e cota depois delas.
+    """
+    if not isinstance(orcamento, dict):
+        return True
+    obrigatorias = int(orcamento.get("obrigatorias") or 0)
+    regeneradas = int(orcamento.get("regeneradas") or 0)
+    teto_imagens = int(orcamento.get("teto_imagens") or MAX_IMAGENS)
+    if obrigatorias + regeneradas + 1 > teto_imagens:
+        return False
+    gasto, previsao = _gasto_usd_imagens(orcamento)
+    return gasto + previsao <= _teto_usd_imagens(orcamento.get("custo")) + 1e-12
 
 
 def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
                           pose: str | None, gerar_imagem, juiz,
-                          estado: dict, mascote_dir: str | Path | None) -> None:
-    """Compara o recorte novo com o mascote; reprovação gera de novo uma vez."""
+                          estado: dict, mascote_dir: str | Path | None,
+                          *, orcamento: dict | None = None,
+                          caminho_estado: Path | None = None) -> dict:
+    """Compara o recorte novo com o mascote; reprovação gera de novo uma vez.
+
+    O reforço nunca derruba o episódio: recusa do provedor, erro ou orçamento
+    insuficiente mantêm a primeira imagem com aviso. Devolve o veredito
+    (`nota`, `regenerado`, `mantido`) para a pasta do episódio.
+    """
+    veredito = {"nota": None, "regenerado": False, "mantido": False}
     if juiz is None:
-        return
+        return veredito
     referencia = _referencia_mascote(mascote_dir)
     if referencia is None:
         if not estado["referencia_avisada"]:
@@ -3136,80 +3279,155 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
                 f"mascote de referência ausente em {mascote_dir or PASTA_MASCOTE_PADRAO}; "
                 "recortes sem checagem de estilo")
             estado["indisponivel"] = True
-        return
-    primeira = _consultar_juiz_estilo(juiz, caminho, referencia, estado)
+        return veredito
+    primeira = _consultar_juiz_estilo(juiz, caminho, referencia, estado,
+                                      caminho_estado)
     if primeira is None:
-        return
+        return veredito
     nota = _nota_do_juiz(primeira)
     if nota is None:
         estado["avisos"].append(
             f"recorte {asset['id']}: juiz de estilo devolveu nota inválida; "
             "mantido sem checagem")
-        return
+        veredito["mantido"] = True
+        return veredito
     if nota >= NOTA_MINIMA_ESTILO:
-        return
+        return {"nota": nota, "regenerado": False, "mantido": True}
+    if not _cabe_reforco(orcamento):
+        estado["avisos"].append(
+            f"recorte {asset['id']}: estilo {nota:g}/10, mas o reforço não cabe "
+            "no orçamento (imagens/dólares); primeira imagem mantida")
+        return {"nota": nota, "regenerado": False, "mantido": True}
     # Uma segunda geração com o prompt reforçado; a checagem seguinte conta
-    # no mesmo teto de chamadas.
+    # no mesmo teto de chamadas. Qualquer falha mantém a primeira imagem.
     temporario = caminho.with_name(f"{caminho.stem}.reforco.png")
-    _gerar_imagem_real(asset, temporario, raws, pose,
-                       gerar_imagem=gerar_imagem, reforco=_reforco_estilo(asset))
+    try:
+        _gerar_imagem_real(asset, temporario, raws, pose,
+                           gerar_imagem=gerar_imagem,
+                           reforco=_reforco_estilo(asset))
+    except Exception as erro:  # noqa: BLE001 - recusa/erro no reforço não derruba
+        temporario.unlink(missing_ok=True)
+        estado["avisos"].append(
+            f"recorte {asset['id']}: reforço de estilo falhou "
+            f"({type(erro).__name__}); primeira imagem mantida")
+        return {"nota": nota, "regenerado": False, "mantido": True}
     temporario.replace(caminho)
-    segunda = _consultar_juiz_estilo(juiz, caminho, referencia, estado)
+    if isinstance(orcamento, dict):
+        orcamento["regeneradas"] = int(orcamento.get("regeneradas") or 0) + 1
+        if not isinstance(orcamento.get("custo"), dict):
+            orcamento["gasto_estimado_usd"] = (
+                float(orcamento.get("gasto_estimado_usd") or 0.0)
+                + CUSTO_IMAGEM_ESTIMADO_USD)
+    segunda = _consultar_juiz_estilo(juiz, caminho, referencia, estado,
+                                     caminho_estado)
     if segunda is None:
         estado["avisos"].append(
             f"recorte {asset['id']}: gerado de novo com estilo reforçado, "
             "mas sem nova checagem do juiz")
-        return
-    nota = _nota_do_juiz(segunda)
-    if nota is None or nota < NOTA_MINIMA_ESTILO:
-        detalhe = "nota inválida" if nota is None else f"nota {nota:g}/10"
+        return {"nota": nota, "regenerado": True, "mantido": True}
+    nota_final = _nota_do_juiz(segunda)
+    if nota_final is None or nota_final < NOTA_MINIMA_ESTILO:
+        detalhe = "nota inválida" if nota_final is None else f"nota {nota_final:g}/10"
         estado["avisos"].append(
             f"recorte {asset['id']}: estilo abaixo do mínimo após reforço "
             f"({detalhe}, mínimo {NOTA_MINIMA_ESTILO:g}); mantido")
+        return {"nota": nota if nota_final is None else nota_final,
+                "regenerado": True, "mantido": True}
+    return {"nota": nota_final, "regenerado": True, "mantido": True}
 
 
 def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                      gerar_imagem: Callable[[str, Path, str], bool] | None = None,
                      juiz_estilo=None,
-                     mascote_dir: str | Path | None = None) -> dict:
+                     mascote_dir: str | Path | None = None,
+                     custo: dict | None = None) -> dict:
+    """Gera/reaproveita as imagens do episódio e aplica o juiz de estilo.
+
+    O estado do juiz (`qa_estilo.json` na pasta do episódio) guarda a nota por
+    asset, se o recorte foi regenerado e quantas chamadas já foram usadas; a
+    retomada reusa as imagens com veredito e soma as chamadas das execuções
+    anteriores no mesmo teto de `TETO_QA_ESTILO`. O reforço de estilo checa o
+    orçamento (`custo`, o acumulador Runware do pipeline) antes de gastar e
+    nunca derruba o episódio: sem verba/cota ou com recusa do provedor, a
+    primeira imagem fica. `custo` também recebe o gasto das regenerações.
+    """
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
     raws = cache / "_raw"
     raws.mkdir(parents=True, exist_ok=True)
-    estado = {"chamadas": 0, "avisos": [], "indisponivel": dry_run,
+    caminho_estado = None if dry_run else saida / ESTADO_JUIZ_NOME
+    salvo = _carregar_estado_juiz(caminho_estado)
+    estado = {"chamadas": int(salvo["chamadas"]), "assets": dict(salvo["assets"]),
+              "avisos": [], "indisponivel": dry_run,
               "teto_avisado": False, "referencia_avisada": False}
     if dry_run:
         estado["avisos"].append(
             "juiz de estilo indisponível no dry-run; recortes sem checagem")
-    geradas = reusadas = 0
-    for asset in roteiro["assets"]:
-        for nome, pose in nomes_das_imagens(asset):
-            nome_png = f"{nome}.png"
-            caminho = cache / nome_png
+    plano = [(asset, nome, pose)
+             for asset in roteiro["assets"]
+             for nome, pose in nomes_das_imagens(asset)]
+    # As imagens obrigatórias (uma por asset/pose) são descontadas do teto
+    # antes de qualquer reforço de estilo.
+    orcamento = {"teto_imagens": MAX_IMAGENS, "obrigatorias": len(plano),
+                 "regeneradas": 0, "gasto_estimado_usd": 0.0, "custo": custo}
+    geradas = reusadas = regeneradas = 0
+    for asset, nome, pose in plano:
+        nome_png = f"{nome}.png"
+        caminho = cache / nome_png
+        qa = (not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO
+              and juiz_estilo is not None)
+        if caminho.is_file() and (not qa or nome in estado["assets"]):
+            reusadas += 1
+            print(f"imagem {nome}: reaproveitada", flush=True)
+        else:
+            candidato = cache / f"{nome}.parcial.png"
+            gerada_agora = False
             if caminho.is_file():
-                reusadas += 1
-                print(f"imagem {nome}: reaproveitada", flush=True)
-            else:
-                temporario = cache / f"{nome}.parcial.png"
+                # Imagem no cache sem veredito (execução interrompida): valida a
+                # existente em vez de pagar outra igual.
+                shutil.copyfile(caminho, candidato)
+            elif not candidato.is_file():
                 if dry_run:
-                    _placeholder(asset, temporario)
+                    _placeholder(asset, candidato)
                 else:
-                    _gerar_imagem_real(asset, temporario, raws, pose, gerar_imagem=gerar_imagem)
-                temporario.replace(caminho)
-                if not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO:
-                    _qa_estilo_do_recorte(
-                        asset, caminho, raws, pose, gerar_imagem, juiz_estilo,
-                        estado, mascote_dir)
+                    _gerar_imagem_real(asset, candidato, raws, pose,
+                                       gerar_imagem=gerar_imagem)
                 geradas += 1
-                print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}", flush=True)
-            shutil.copyfile(caminho, pasta / nome_png)
+                gerada_agora = True
+                if custo is None:
+                    orcamento["gasto_estimado_usd"] += CUSTO_IMAGEM_ESTIMADO_USD
+            # A primeira imagem só vira cache definitivo depois do veredito.
+            if qa:
+                veredito = _qa_estilo_do_recorte(
+                    asset, candidato, raws, pose, gerar_imagem, juiz_estilo,
+                    estado, mascote_dir, orcamento=orcamento,
+                    caminho_estado=caminho_estado)
+                if veredito.get("regenerado"):
+                    regeneradas += 1
+                    geradas += 1
+                if veredito.get("mantido") or veredito.get("nota") is not None:
+                    estado["assets"][nome] = {
+                        "nota": veredito.get("nota"),
+                        "regenerado": bool(veredito.get("regenerado")),
+                        "mantido": True,
+                    }
+                    _salvar_estado_juiz(caminho_estado, estado)
+            if candidato != caminho:
+                candidato.replace(caminho)
+            if gerada_agora:
+                print(f"imagem {nome}: "
+                      f"{'placeholder' if dry_run else 'gerada'}", flush=True)
+            else:
+                print(f"imagem {nome}: reaproveitada", flush=True)
+        shutil.copyfile(caminho, pasta / nome_png)
     qa_estilo = {"chamadas": estado["chamadas"],
                  "avisos": list(estado["avisos"]),
                  "indisponivel": estado["indisponivel"]}
     for aviso in qa_estilo["avisos"]:
         print(f"qa: aviso [estilo] {aviso}", flush=True)
-    return {"geradas": geradas, "reusadas": reusadas, "qa_estilo": qa_estilo}
+    return {"geradas": geradas, "reusadas": reusadas,
+            "regeneradas": regeneradas, "qa_estilo": qa_estilo}
 
 
 def _existe(caminho: str | Path) -> bool:
@@ -4787,7 +5005,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0, *,
              gerar_imagem: Callable[[str, Path, str], bool] | None = None,
-             juiz_estilo=None) -> dict:
+             juiz_estilo=None, custo: dict | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
     if "template" in roteiro:
@@ -4825,7 +5043,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         roteiro, saida, dry_run, gerar_imagem=gerar_imagem,
         juiz_estilo=(juiz_estilo if (juiz_estilo is not None or dry_run)
                      else _juiz_estilo_padrao),
-        mascote_dir=mascote_dir)
+        mascote_dir=mascote_dir, custo=custo)
     aspectos_mascote = preparar_mascotes(saida, mascote_dir, dry_run)
     aspectos = _aspectos_assets(roteiro, saida)
     print(f"narração: {narracao['duracao_s']:.2f}s; imagens: "

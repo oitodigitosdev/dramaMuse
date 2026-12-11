@@ -53,6 +53,22 @@ SYSTEM_EN = (
     "Return only valid JSON."
 )
 
+# Variante do T2: o mascote é o narrador em 1ª pessoa (menino de ~10 anos), então
+# o sistema não pode exigir protagonista adulto nem "todos os humanos adultos".
+# O T1 continua com `SYSTEM_EN` byte a byte igual.
+SYSTEM_EN_ANIMADO = (
+    f'You write standalone English-language folklore horror shorts for "{capa.SERIE_PADRAO}". '
+    "Each story is complete and understandable on its own, with its own setting and creature. "
+    "The story is told in the first person by the narrator, a boy about 10 years old who "
+    "lives the events; adult characters (grandmother, father, neighbor) may appear only as "
+    "secondary characters. "
+    "No season, canon, callback, previous chapter or sequel hook. "
+    "Choose a culturally grounded folklore creature and setting appropriate to the brief. "
+    "Tell original fiction without claiming true events, real people or explicit years. "
+    "Night or before dawn. No gore, torture, hate or graphic violence. "
+    "Return only valid JSON."
+)
+
 REGRAS_GANCHO_EN = (
     "HOOK (first two seconds, judged): the first spoken sentence shows the wrong "
     "thing (the concrete threat or anomaly) or immediate danger with stakes, in at "
@@ -127,8 +143,11 @@ def _prompt_avulso(tema: str, ct, template_video: str | None = None) -> str:
         f"Aim for {ct.palavras[0]}-{ct.palavras[1]} words, about {ct.duracao_alvo_s:g}s; "
         "these are flexible references, never sacrifice coherence or natural narration. "
         f"Use {ct.cenas[0]}-{ct.cenas[1]} scenes, each with fala (English), estilo_voz and "
-        "exactly two imagens objects: ancora (0 to 1), descricao, personagens (adult ages), "
-        "enquadramento. Each image depicts its spoken beat; maintain character appearances "
+        "exactly two imagens objects: ancora (0 to 1), descricao, personagens ("
+        + ("adult ages for adult characters; the first-person narrator is the brand "
+           "mascot, a boy about 10, and is never described as a separate character"
+           if template_video == "animado" else "adult ages")
+        + "), enquadramento. Each image depicts its spoken beat; maintain character appearances "
         f"within this story. All descriptions start with {ESTILO}. "
         "Palette exclusively black, off-white and deep red; no photographic or amber palette. "
         "Other JSON fields: titulo, estrutura, criatura, local, gancho, tipo_twist, desfecho, "
@@ -193,6 +212,7 @@ REGRAS_ESTRUTURA = (
 REGRAS_ANTI_SLOP_EN = "NO AI CLICHES: never use " + _LISTA_SLOP + "."
 SYSTEM = f"{SYSTEM} {REGRAS_ESTRUTURA}"
 SYSTEM_EN = f"{SYSTEM_EN} {REGRAS_ANTI_SLOP_EN}"
+SYSTEM_EN_ANIMADO = f"{SYSTEM_EN_ANIMADO} {REGRAS_ANTI_SLOP_EN}"
 
 
 def _alvos(ct) -> tuple[int, int]:

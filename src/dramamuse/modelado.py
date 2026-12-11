@@ -368,6 +368,17 @@ IMAGES:
 {itens}
 """
 
+INSTRUCAO_NARRADOR_ANIMADO = (
+    "T2 ANIMATED NARRATOR (adaptation): this retelling is for the animated T2 "
+    "template, whose narrator is the channel mascot, a boy about 10 years old. "
+    "Keep the story structure and beats, but treat the narrator's age, family "
+    "relations and work as a 10-year-old's (mother, father, grandmother instead "
+    "of a spouse or an adult job) when choosing names and people. The transcript "
+    "is not rewritten here, so never return the narrator as an invented "
+    "character."
+)
+
+
 PROMPT_TROCAS = """You are preparing a folklore short story for a retelling.
 The text below is the transcript of the story. Identify ONLY proper names of people
 that the narrator certainly invented as characters, such as a neighbor, a friend,
@@ -952,22 +963,33 @@ def _grafias(dados: dict, texto: str, evidencia: str) -> list[dict]:
 
 def cultura_e_trocas(texto: str, dry_run: bool = False,
                      referencia_id: str = "", evidencia: str = "",
-                     descricao: str = "") -> dict:
+                     descricao: str = "", template_video: str | None = None) -> dict:
     """Cultura do viral e nomes de pessoas inventados viram nomes da nossa base.
 
     Uma chamada ao LLM da cadeia do repositorio; a escolha do substituto e
     deterministica pelo id da referencia. A mesma chamada devolve o titulo
     proprio e a frase curta de capa do episodio. Resposta invalida nao troca nada.
+
+    Com `template_video == "animado"`, o pedido tambem instrui o LLM a adaptar o
+    narrador ao menino de ~10 anos do T2 (idade, relacoes familiares e trabalho,
+    mantendo a estrutura). O modelado nao reescreve a transcricao: as trocas sao
+    por nome, entao o ajuste de casting vale para os nomes/pessoas devolvidos e a
+    regra visual do narrador fica no diretor do T2 (`templates/animado.py`).
     """
     vazio: dict = {"cultura": None, "trocas": [], "titulo": None, "capa": None,
                    "descricao": None}
     if dry_run or not str(texto or "").strip():
         return vazio
     culturas = ", ".join(sorted(base_de_nomes()))
+    conteudo = PROMPT_TROCAS.format(culturas=culturas, texto=texto,
+                                    evidencia=evidencia or "(none)")
+    if template_video == "animado":
+        conteudo = conteudo.replace(
+            "Reply with ONLY a JSON object",
+            INSTRUCAO_NARRADOR_ANIMADO + "\nReply with ONLY a JSON object", 1)
     resposta = llm.completar([{
         "role": "user",
-        "content": PROMPT_TROCAS.format(culturas=culturas, texto=texto,
-                                        evidencia=evidencia or "(none)"),
+        "content": conteudo,
     }], effort="low", max_tokens=8192)
     try:
         dados = _json_da_resposta(resposta)

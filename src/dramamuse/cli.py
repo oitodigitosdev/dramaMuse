@@ -256,11 +256,15 @@ def _modelar(args) -> None:
             if not args.dry_run:
                 pipeline.exigir_mascote_antes_de_modelar(tema, args.out)
             texto = modelado.texto_da_referencia(ref)
+            from .templates import registro as templates_registro
+            template_modelado = templates_registro.escolher(
+                args.out, os.path.join(args.out, slugify(tema)), persistir=False)
             salvas = modelado.trocas_salvas(
                 ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
                     texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
                     evidencia=modelado.evidencia_da_referencia(ref),
-                    descricao=str(ref.get("descricao") or "")), dry_run=args.dry_run)
+                    descricao=str(ref.get("descricao") or ""),
+                    template_video=template_modelado), dry_run=args.dry_run)
             trocas = salvas["trocas"]
             roteiro = modelado.montar_roteiro(ref, trocas, cultura=salvas["cultura"],
                                               titulo=salvas.get("titulo"),

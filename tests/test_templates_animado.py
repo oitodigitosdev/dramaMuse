@@ -568,10 +568,11 @@ def test_prompt_do_minimo_veda_recorte_do_narrador():
     assert "NARRATOR" in prompt
 
 
-def test_validacao_recusa_recorte_do_narrador_no_minimo():
+def test_validacao_remove_recorte_do_narrador_no_minimo(capsys):
     minimo = animado.montar_minimo(_roteiro(), dry_run=True)
     ego = {"id": "narrador", "tipo": "recorte", "papel": "personagem",
            "nomes": ["I", "me"], "sujeito": "a boy who tells the story"}
     minimo["assets"].append(ego)
-    with pytest.raises(ValueError, match="narrador"):
-        animado.PILOTO._validar_roteiro_minimo(minimo)
+    animado.PILOTO._validar_roteiro_minimo(minimo)
+    assert "narrador" not in [a["id"] for a in minimo["assets"]]
+    assert "removido" in capsys.readouterr().out

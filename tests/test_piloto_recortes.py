@@ -1859,10 +1859,12 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
                   "sujeito": "an old grandmother"}
     prompt = piloto.prompt_do_asset(personagem)
     assert prompt.startswith(piloto.PREFIXO_RECORTE)
-    for traco in ("oversized round head", "thick uniform black outline",
-                  "flat fill colors", "rounded simple shapes",
+    for traco in ("big head about one third", "thick uniform black outline",
+                  "flat colors with one shade", "rounded shapes",
                   "big expressive eyes", "mascot"):
         assert traco in prompt
+    # O prefixo descreve só o traço: não transforma a avó em criança.
+    assert "child" not in prompt
 
     monstro = {"id": "bicho", "tipo": "recorte", "papel": "monstro",
                "sujeito": "a tall shadow figure"}
@@ -1962,7 +1964,139 @@ def test_teto_de_chamadas_do_juiz_e_respeitado(tmp_path):
     assert any("teto" in a for a in estado["avisos"])
 
 
-def test_validacao_recusa_asset_que_representa_o_narrador():
+def _imagem_de_teste(destino, cor=(40, 80, 40)):
+    from PIL import Image
+    imagem = Image.new("RGB", (64, 64), (255, 255, 255))
+    imagem.paste(cor, (20, 20, 44, 44))
+    imagem.save(destino, "PNG")
+
+
+def test_reforco_de_estilo_nao_gasta_alem_do_orcamento(tmp_path):
+    """Sem cota de imagens ou de dólares, a primeira imagem fica com aviso."""
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    _imagem_de_teste(caminho)
+    geradas = []
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(prompt)
+        _imagem_de_teste(destino)
+        return True
+
+    def juiz(imagem, referencia):
+        return {"nota": 5}
+
+    # Cota de imagens: a única imagem obrigatória já ocupa o teto.
+    estado = _estado_qa()
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"}, caminho, raws, None, gerar, juiz,
+        estado, mascote_dir,
+        orcamento={"teto_imagens": 1, "obrigatorias": 1, "regeneradas": 0})
+    assert geradas == []
+    assert any("orçamento" in a for a in estado["avisos"])
+
+    # Cota em dólares: teto zero.
+    estado = _estado_qa()
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"}, caminho, raws, None, gerar, juiz,
+        estado, mascote_dir,
+        orcamento={"teto_imagens": piloto.MAX_IMAGENS, "obrigatorias": 1,
+                   "regeneradas": 0,
+                   "custo": {"teto_usd": 0.0, "real_usd": 0.0,
+                             "estimado_usd": 0.0}})
+    assert geradas == []
+    assert any("orçamento" in a for a in estado["avisos"])
+
+
+def test_reforco_recusado_pelo_provedor_mantem_a_primeira_imagem(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    _imagem_de_teste(caminho)
+    antes = caminho.read_bytes()
+    estado = _estado_qa()
+    geradas = []
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(prompt)
+        raise RuntimeError("Runware recusou")
+
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"}, caminho, raws, None, gerar,
+        lambda imagem, referencia: {"nota": 5}, estado, mascote_dir,
+        orcamento={"teto_imagens": piloto.MAX_IMAGENS, "obrigatorias": 1,
+                   "regeneradas": 0})
+    assert len(geradas) == 1
+    assert caminho.read_bytes() == antes
+    assert any("falhou" in a for a in estado["avisos"])
+
+
+def test_estado_do_juiz_persiste_e_retomada_soma_chamadas(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    saida = tmp_path / "ep"
+    saida.mkdir()
+    roteiro = {"assets": [{"id": "avo", "tipo": "recorte",
+                           "papel": "personagem",
+                           "sujeito": "an old grandmother"}], "cenas": []}
+    chamadas = []
+
+    def gerar(prompt, destino, aspect):
+        _imagem_de_teste(destino)
+        return True
+
+    def juiz(imagem, referencia):
+        chamadas.append(1)
+        return {"nota": 9}
+
+    r1 = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar, juiz_estilo=juiz,
+        mascote_dir=mascote_dir)
+    assert r1["geradas"] == 1 and r1["regeneradas"] == 0
+    assert chamadas == [1]
+    estado = json.loads((saida / piloto.ESTADO_JUIZ_NOME).read_text(encoding="utf-8"))
+    assert estado["chamadas"] == 1
+    assert estado["assets"]["avo"]["nota"] == 9
+
+    # Retomada: imagem com veredito é reusada sem chamar o juiz de novo.
+    r2 = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: pytest.fail("juiz chamado de novo"),
+        mascote_dir=mascote_dir)
+    assert r2["reusadas"] == 1 and r2["geradas"] == 0
+    assert r2["qa_estilo"]["chamadas"] == 1
+
+
+def test_teto_de_chamadas_do_juiz_soma_entre_execucoes(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    saida = tmp_path / "ep"
+    (saida).mkdir()
+    (saida / piloto.ESTADO_JUIZ_NOME).write_text(
+        json.dumps({"chamadas": piloto.TETO_QA_ESTILO, "assets": {}}),
+        encoding="utf-8")
+    roteiro = {"assets": [{"id": "avo", "tipo": "recorte",
+                           "papel": "personagem",
+                           "sujeito": "an old grandmother"}], "cenas": []}
+
+    def gerar(prompt, destino, aspect):
+        _imagem_de_teste(destino)
+        return True
+
+    resultado = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: pytest.fail("teto já consumido"),
+        mascote_dir=mascote_dir)
+    assert resultado["qa_estilo"]["chamadas"] == piloto.TETO_QA_ESTILO
+    assert any("teto" in a for a in resultado["qa_estilo"]["avisos"])
+    assert (saida / "img" / "avo.png").is_file()
+
+
+def test_validacao_remove_asset_que_representa_o_narrador(capsys):
     minimo = {
         "assets": [
             {"id": "bg", "tipo": "fundo", "papel": "fundo",
@@ -1975,16 +2109,45 @@ def test_validacao_recusa_asset_que_representa_o_narrador():
     }
     piloto._validar_roteiro_minimo(json.loads(json.dumps(minimo)))
 
+    # Pronome de 1ª pessoa em `nomes`: asset removido com aviso, sem derrubar.
     com_nome = json.loads(json.dumps(minimo))
     com_nome["assets"].append(
         {"id": "eu", "tipo": "recorte", "papel": "personagem",
          "nomes": ["I", "me"], "sujeito": "a young boy"})
-    with pytest.raises(ValueError, match="narrador"):
-        piloto._validar_roteiro_minimo(com_nome)
+    com_nome["cenas"][0]["presentes"] = ["eu"]
+    piloto._validar_roteiro_minimo(com_nome)
+    assert [a["id"] for a in com_nome["assets"]] == ["bg", "monstro"]
+    assert com_nome["cenas"][0]["presentes"] == []
+    assert "removido" in capsys.readouterr().out
 
-    no_sujeito = json.loads(json.dumps(minimo))
-    no_sujeito["assets"].append(
-        {"id": "narrador", "tipo": "recorte", "papel": "personagem",
-         "sujeito": "the narrator, a first-person storyteller"})
-    with pytest.raises(ValueError, match="narrador"):
-        piloto._validar_roteiro_minimo(no_sujeito)
+
+def test_heuristica_do_narrador_nao_rejeita_coadjuvante_storyteller(capsys):
+    """Coadjuvante descrito como storyteller passa; o narrador-por-nome cai."""
+    minimo = {
+        "assets": [
+            {"id": "bg", "tipo": "fundo", "papel": "fundo",
+             "tipo_fundo": "fazenda", "sujeito": "a farm at night"},
+            {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow figure"},
+            # Coadjuvante: a descrição cita "storyteller"/lantern, mas não é o narrador.
+            {"id": "avo", "tipo": "recorte", "papel": "personagem",
+             "nomes": ["grandmother", "lantern"],
+             "sujeito": "an old grandmother, a storyteller holding a lantern"},
+        ],
+        "cenas": [{"id": "c01", "fala": "I saw it.", "fundo": "bg",
+                   "presentes": ["avo"], "mascote": {"pose": "parado"}}],
+    }
+    piloto._validar_roteiro_minimo(minimo)
+    assert "avo" in [a["id"] for a in minimo["assets"]]
+
+    # "Daniel" é o nome com que o narrador se apresenta: removido (revisor).
+    com_daniel = json.loads(json.dumps(minimo))
+    com_daniel["cenas"][0]["fala"] = "My name is Daniel. I am thirty years old."
+    com_daniel["assets"].append(
+        {"id": "daniel", "tipo": "recorte", "papel": "personagem",
+         "nomes": ["Daniel"], "sujeito": "Daniel, a 30-year-old man"})
+    com_daniel["cenas"][0]["presentes"].append("daniel")
+    piloto._validar_roteiro_minimo(com_daniel)
+    assert "daniel" not in [a["id"] for a in com_daniel["assets"]]
+    assert "daniel" not in com_daniel["cenas"][0]["presentes"]
+    assert "removido" in capsys.readouterr().out

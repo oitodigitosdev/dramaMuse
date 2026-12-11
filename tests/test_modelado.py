@@ -956,6 +956,24 @@ def test_cultura_e_trocas_devolve_a_cultura(monkeypatch):
     assert [troca["de"] for troca in resultado["trocas"]] == ["Harjo"]
 
 
+def test_cultura_e_trocas_do_animado_instrui_o_narrador(monkeypatch):
+    pedidos = []
+
+    def completar(mensagens, **_kw):
+        pedidos.append(mensagens[0]["content"])
+        return '{"cultura": "indonesia_javanesa", "nomes_inventados": []}'
+
+    monkeypatch.setattr(llm, "completar", completar)
+    modelado.cultura_e_trocas("My name is Daniel. I worked at the mill.",
+                              False, template_video="animado")
+    assert modelado.INSTRUCAO_NARRADOR_ANIMADO in pedidos[0]
+    assert "boy about 10 years old" in pedidos[0]
+
+    modelado.cultura_e_trocas("My name is Daniel. I worked at the mill.",
+                              False, template_video="dossie")
+    assert modelado.INSTRUCAO_NARRADOR_ANIMADO not in pedidos[1]
+
+
 def test_trocas_de_nome_troca_so_pessoa_inventada(monkeypatch):
     texto = "My neighbor Pak Harjo warned us, but La Tunda took him anyway."
     respostas = []

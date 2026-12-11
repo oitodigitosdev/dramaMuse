@@ -39,6 +39,7 @@ from . import gasto_gemini
 from .llm_prompt import (
     SYSTEM as SYSTEM,
     SYSTEM_EN as SYSTEM_EN,
+    SYSTEM_EN_ANIMADO as SYSTEM_EN_ANIMADO,
     METALINGUAGEM_BANIDA as METALINGUAGEM_BANIDA,
     _sem_acento as _sem_acento,
     _MENOR_RE as _MENOR_RE,
@@ -447,8 +448,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(
-            tema, ct, template_video=template_video)
+        sistema = (SYSTEM_EN_ANIMADO if template_video == "animado"
+                   else SYSTEM_EN)
+        usuario = _prompt_usuario_en(tema, ct, template_video=template_video)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
