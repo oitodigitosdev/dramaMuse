@@ -43,6 +43,7 @@ narracao TTS, as imagens e a legenda proprias do T2.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -439,12 +440,52 @@ def _existe_arquivo(caminho: Path) -> bool:
         return False
 
 
+def _biblioteca_ativa():
+    """Módulo `dramamuse.biblioteca` quando a raiz existe; senão None."""
+    try:
+        from .. import biblioteca
+    except Exception:  # noqa: BLE001 - biblioteca ausente não derruba o T2
+        return None
+    try:
+        return biblioteca if biblioteca.disponivel() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pasta_mascote_biblioteca() -> str | None:
+    """Pasta `mascotes/mascote_menino` da biblioteca, com todas as poses."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return None
+    try:
+        entrada = biblioteca.obter("mascote_menino")
+    except Exception:  # noqa: BLE001
+        return None
+    if not entrada or entrada.get("tipo") != "mascote":
+        return None
+    base = entrada.get("arquivos") or {}
+    if "base" not in base:
+        return None
+    alvo = biblioteca.caminho(entrada)
+    if alvo is None:
+        return None
+    pasta = alvo.parent
+    if all(_existe_arquivo(pasta / f"{pose}.png") for pose in PILOTO.MASCOTES_IMAGENS):
+        return str(pasta)
+    return None
+
+
 def exigir_mascote(*, dry_run: bool) -> str | None:
-    """Valida as poses reais antes de qualquer etapa paga do T2."""
+    """Valida as poses reais antes de qualquer etapa paga do T2.
+
+    Precedência: `DRAMAMUSE_T2_MASCOTE_DIR`, depois a biblioteca
+    (`tipo=mascote`, id `mascote_menino`) e, por fim, a pasta padrão do piloto.
+    """
     mascote_dir = os.environ.get(ENV_MASCOTE_DIR) or None
+    da_biblioteca = _pasta_mascote_biblioteca()
     if dry_run:
-        return mascote_dir
-    pasta = Path(mascote_dir or PILOTO.PASTA_MASCOTE_PADRAO)
+        return mascote_dir or da_biblioteca
+    pasta = Path(mascote_dir or da_biblioteca or PILOTO.PASTA_MASCOTE_PADRAO)
     faltando = [nome for nome in PILOTO.MASCOTES_IMAGENS
                 if not _existe_arquivo(pasta / f"{nome}.png")]
     if faltando:
@@ -452,8 +493,9 @@ def exigir_mascote(*, dry_run: bool) -> str | None:
         raise rec.Permanente(
             f"mascote do T2 ausente em {pasta}: faltam {', '.join(faltando)}. "
             "Aponte DRAMAMUSE_T2_MASCOTE_DIR para a pasta com as "
-            f"{len(PILOTO.MASCOTES_IMAGENS)} poses ou publique o mascote na VPS")
-    return mascote_dir
+            f"{len(PILOTO.MASCOTES_IMAGENS)} poses, importe o mascote na "
+            "biblioteca ou publique o mascote na VPS")
+    return mascote_dir or da_biblioteca
 
 
 def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
@@ -467,12 +509,12 @@ def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
     try:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        dados = None
     if not isinstance(dados, dict) or dados.get("schema") != 1:
-        return {}
+        dados = {}
     fontes = dados.get("fontes")
     if not isinstance(fontes, dict):
-        return {}
+        fontes = {}
     validas: dict[str, dict] = {}
     for nome, info in fontes.items():
         if not isinstance(nome, str) or not nome.strip():
@@ -483,6 +525,25 @@ def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
                for campo in CAMPOS_SFX_FONTE):
             validas[nome.strip()] = {campo: info[campo].strip()
                                      for campo in CAMPOS_SFX_FONTE}
+    # A biblioteca também é proveniência: áudio só entra no catálogo com
+    # página, autor e licença. Vale pelo id e pelo nome do arquivo.
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is not None:
+        try:
+            entradas = biblioteca.carregar().values()
+        except Exception:  # noqa: BLE001 - catálogo ilegível: só o sidecar vale
+            entradas = ()
+        for entrada in entradas:
+            if entrada.get("tipo") not in ("sfx", "ambiente"):
+                continue
+            origem = entrada.get("origem") or {}
+            info = {campo: str(origem.get(campo) or "").strip()
+                    for campo in CAMPOS_SFX_FONTE}
+            if not all(info.values()):
+                continue
+            validas.setdefault(str(entrada.get("id")), info)
+            for relativo in (entrada.get("arquivos") or {}).values():
+                validas.setdefault(Path(str(relativo)).name, info)
     return validas
 
 
@@ -491,37 +552,106 @@ def _arquivos_de_audio_do_piloto() -> set[str]:
             | set(PILOTO.AMBIENTES_ARQUIVOS.values()))
 
 
+def _sha256(caminho: Path) -> str | None:
+    try:
+        h = hashlib.sha256()
+        with open(caminho, "rb") as arquivo:
+            for bloco in iter(lambda: arquivo.read(1 << 20), b""):
+                h.update(bloco)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def _sha_catalogo_por_arquivo(biblioteca) -> dict[str, str]:
+    """{nome do arquivo: sha256 do catálogo} para os áudios da biblioteca."""
+    if biblioteca is None:
+        return {}
+    try:
+        entradas = biblioteca.carregar().values()
+    except Exception:  # noqa: BLE001 - catálogo ilegível: só o sidecar vale
+        return {}
+    shas: dict[str, str] = {}
+    for entrada in entradas:
+        if entrada.get("tipo") not in ("sfx", "ambiente"):
+            continue
+        arquivos = entrada.get("arquivos") or {}
+        somas = entrada.get("sha256") or {}
+        for pose, relativo in arquivos.items():
+            esperado = somas.get(pose)
+            if isinstance(esperado, str) and esperado:
+                shas.setdefault(Path(str(relativo)).name, esperado)
+    return shas
+
+
 def _preparar_sfx_licenciado(
     sfx_dir: str | Path | None, fontes: dict[str, dict], destino: Path,
+    biblioteca=None,
 ) -> tuple[Path, list[str]]:
     """Pasta só com os SFX reais que têm proveniência; devolve (pasta, ignorados).
 
     A pasta devolvida existe sempre (pode estar vazia). Assim o piloto nunca cai
     na pasta padrão de produção por engano: sem sidecar válido, `sfx_dir` é uma
-    pasta vazia e o mix usa o banco sintetizado.
+    pasta vazia e o mix usa o banco sintetizado. A biblioteca entra como fonte
+    de proveniência e, para nome vindo do catálogo, o arquivo local só passa se
+    o sha256 bater: um arquivo homônimo diferente é ignorado e registrado.
     """
     if destino.exists():
         shutil.rmtree(destino)
     destino.mkdir(parents=True)
-    if not sfx_dir:
-        return destino, []
-    origem = Path(sfx_dir)
+    ignorados: list[str] = []
+    origem = Path(sfx_dir) if sfx_dir else None
     try:
-        if not origem.is_dir():
-            return destino, []
+        if origem is None or not origem.is_dir():
+            origem = None
     except OSError:
-        return destino, []
-    arquivos = _arquivos_de_audio_do_piloto()
-    usados = sorted(nome for nome in arquivos
-                    if nome in fontes and _existe_arquivo(origem / nome))
-    ignorados = sorted(nome for nome in arquivos
-                       if nome not in fontes and _existe_arquivo(origem / nome))
-    for nome in usados:
-        alvo = destino / nome
+        origem = None
+    biblioteca = biblioteca or _biblioteca_ativa()
+    shas_catalogo = _sha_catalogo_por_arquivo(biblioteca)
+    if origem is not None:
+        arquivos = _arquivos_de_audio_do_piloto()
+        presentes = sorted(nome for nome in arquivos
+                           if _existe_arquivo(origem / nome))
+        usados: list[str] = []
+        for nome in presentes:
+            if nome not in fontes:
+                ignorados.append(nome)
+                continue
+            esperado = shas_catalogo.get(nome)
+            if esperado is not None and _sha256(origem / nome) != esperado:
+                # Homônimo do catálogo com conteúdo diferente: sem proveniência.
+                ignorados.append(nome)
+                continue
+            usados.append(nome)
+        for nome in usados:
+            alvo = destino / nome
+            try:
+                os.symlink((origem / nome).resolve(), alvo)
+            except OSError:
+                shutil.copy2(origem / nome, alvo)
+    if biblioteca is not None:
         try:
-            os.symlink((origem / nome).resolve(), alvo)
-        except OSError:
-            shutil.copy2(origem / nome, alvo)
+            entradas = biblioteca.carregar().values()
+        except Exception:  # noqa: BLE001 - catálogo ilegível: segue o sidecar
+            entradas = ()
+        for entrada in entradas:
+            if entrada.get("tipo") not in ("sfx", "ambiente"):
+                continue
+            caminho = biblioteca.caminho(entrada)
+            if caminho is None or not _existe_arquivo(caminho):
+                continue
+            esperado = (entrada.get("sha256") or {}).get("base")
+            if not esperado or _sha256(caminho) != esperado:
+                # Arquivo alterado (ou sem sha no catálogo): não entra no mix.
+                ignorados.append(caminho.name)
+                continue
+            alvo = destino / caminho.name
+            if alvo.exists():
+                continue
+            try:
+                os.symlink(caminho.resolve(), alvo)
+            except OSError:
+                shutil.copy2(caminho, alvo)
     return destino, ignorados
 
 
@@ -537,9 +667,45 @@ def _registrar_sfx_ignorados(t2: Path, ignorados: list[str]) -> None:
         linhas.append("# Fontes de áudio do piloto")
     for nome in ignorados:
         linhas.append(
-            f"SFX: {nome} — ignorado (sem proveniência em sfx_fontes.json); "
-            "banco sintetizado em uso")
+            f"SFX: {nome} — ignorado (sem proveniência ou sha diferente do "
+            "catálogo); banco sintetizado em uso")
     caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
+def _ids_da_biblioteca_usados(resultado: dict, mascote_dir: str | None) -> list[str]:
+    """Ids do catálogo efetivamente usados: SFX, ambientes e o mascote."""
+    ids: list[str] = []
+    for cena in (resultado.get("roteiro") or {}).get("cenas") or []:
+        for entrada in cena.get("sfx") or []:
+            som = entrada.get("som") if isinstance(entrada, dict) else None
+            if isinstance(som, str) and som and som not in ids:
+                ids.append(som)
+        ambiente = cena.get("ambiente")
+        if isinstance(ambiente, str) and ambiente and ambiente not in ids:
+            ids.append(ambiente)
+    if mascote_dir and mascote_dir == _pasta_mascote_biblioteca():
+        ids.append("mascote_menino")
+    return ids
+
+
+def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None) -> None:
+    """Grava `usos.jsonl` dos assets da biblioteca usados no episódio."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return
+    episodio = pasta.name
+    for id_ in _ids_da_biblioteca_usados(resultado, mascote_dir):
+        try:
+            entrada = biblioteca.obter(id_)
+            if not entrada:
+                continue
+            validador = getattr(biblioteca, "arquivo_ok", None)
+            if validador is not None and not validador(entrada, "base"):
+                continue
+            biblioteca.registrar_uso(id_, episodio, TEMPLATE_NOME)
+        except Exception as erro:  # noqa: BLE001 - uso não pode derrubar o T2
+            print(f"aviso: falha ao registrar uso de {id_!r}: {erro}",
+                  file=sys.stderr, flush=True)
 
 
 def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
@@ -734,6 +900,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
         else:
             os.environ["DRAMAMUSE_MUSICA"] = musica_antes
     _registrar_sfx_ignorados(t2, sfx_ignorados)
+    if not dry_run:
+        _registrar_usos(pasta_saida, resultado, mascote_dir)
     _escrever_legendas(pasta_saida, resultado)
     metricas = _metricas(resultado)
     fontes_audio = _fontes_audio(t2)
