@@ -98,6 +98,11 @@ def slug(texto: str) -> str:
     return _slug(texto)
 
 
+def slug_episodio(valor) -> str:
+    """Chave de episódio em `usos.jsonl` (mesma no piloto e no T2)."""
+    return _slug(str(valor or "episodio"))
+
+
 def _termos(texto: str | list[str] | tuple[str, ...]) -> list[str]:
     if isinstance(texto, str):
         itens = [texto]
@@ -306,34 +311,56 @@ def usos_por_id(root: str | Path | None = None) -> dict[str, int]:
 
 
 def candidatos_recorte(termos=None, *, estilo: str = "t2_recorte", limite: int = 60,
-                       root: str | Path | None = None) -> list[dict]:
+                       root: str | Path | None = None,
+                       incluir_fundos: bool = True) -> list[dict]:
     """Lista resumida para o diretor do T2: casa com o roteiro, depois os mais usados.
 
-    Só entram `personagem` e `objeto` do `estilo` pedido (monstros são
-    `personagem` com `papel` monstro nas tags). O ranking do `buscar` vem
-    primeiro; o restante é completado pelos ids mais presentes em `usos.jsonl`.
+    Os recortes (`personagem` e `objeto` do `estilo` pedido; monstros são
+    `personagem` com `papel` monstro nas tags) vêm primeiro. Com
+    `incluir_fundos`, os `fundo` do mesmo estilo vêm no fim, no mesmo ranking:
+    o diretor recebe as duas listas e pode reaproveitar um fundo também.
     """
     limite = max(0, int(limite))
     usados = usos_por_id(root)
     saida: list[dict] = []
     vistos: set[str] = set()
+    tipos_recorte = ("personagem", "objeto")
     if termos:
-        for tipo in ("personagem", "objeto"):
+        for tipo in tipos_recorte:
             for entrada in buscar(tipo, termos, estilo=estilo, limite=limite, root=root):
                 if entrada["id"] in vistos:
                     continue
                 vistos.add(entrada["id"])
                 saida.append(entrada)
                 if len(saida) >= limite:
-                    return saida
+                    break
+            if len(saida) >= limite:
+                break
     resto = [entrada for entrada in carregar(root).values()
-             if entrada.get("tipo") in ("personagem", "objeto")
+             if entrada.get("tipo") in tipos_recorte
              and entrada.get("estilo") == estilo
              and str(entrada.get("id")) not in vistos]
     resto.sort(key=lambda entrada: (-usados.get(str(entrada.get("id")), 0),
                                     str(entrada.get("id"))))
     saida.extend(resto)
-    return saida[:limite]
+    saida = saida[:limite]
+    if not incluir_fundos:
+        return saida
+    vistos = {str(entrada.get("id")) for entrada in saida}
+    fundos: list[dict] = []
+    if termos:
+        fundos.extend(buscar("fundo", termos, estilo=estilo, limite=limite, root=root))
+    vistos_fundo = {str(entrada.get("id")) for entrada in fundos}
+    resto_fundo = [entrada for entrada in carregar(root).values()
+                   if entrada.get("tipo") == "fundo"
+                   and entrada.get("estilo") == estilo
+                   and str(entrada.get("id")) not in vistos_fundo]
+    resto_fundo.sort(key=lambda entrada: (-usados.get(str(entrada.get("id")), 0),
+                                          str(entrada.get("id"))))
+    fundos.extend(resto_fundo)
+    saida.extend(entrada for entrada in fundos
+                 if str(entrada.get("id")) not in vistos)
+    return saida
 
 
 # --------------------------------------------------------------------------
@@ -519,8 +546,9 @@ def adicionar_pose(id: str, pose: str, arquivo: str | Path, *,
                    root: str | Path | None = None) -> dict:
     """Anexa uma pose nova a um asset existente (nunca sobrescreve sha diferente).
 
-    Emergência: um asset reutilizado do T2 ganha poses que o episódio novo
-    gerou; o id é o mesmo, a pose é nova (`parada`, `corre`, ...).
+    Pose já existente com o mesmo conteúdo é no-op; com conteúdo diferente é
+    erro. `origem` e `qa` da entrada nunca são apagados pelo `entrada_extra`.
+    O T2 não usa mais este caminho: reuso incompleto gera um asset novo.
     """
     root = Path(root or raiz())
     origem = Path(arquivo)
@@ -545,22 +573,27 @@ def adicionar_pose(id: str, pose: str, arquivo: str | Path, *,
         sha = _sha(origem)
         arquivos = dict(entrada.get("arquivos") or {})
         shas = dict(entrada.get("sha256") or {})
-        if arquivos.get(pose) and shas.get(pose) == sha:
-            return entrada
+        if arquivos.get(pose):
+            if shas.get(pose) == sha:
+                return entrada
+            # Nunca sobrescreve uma pose existente com outro conteúdo.
+            raise ValueError(
+                f"{id}: pose {pose!r} já existe com sha diferente; nunca sobrescreve")
         destino = root / relativo
         if destino.exists() and _sha(destino) != sha:
             # Nunca sobrescreve: arquivo diferente com o mesmo nome de pose.
-            if tipo not in ("personagem", "mascote"):
-                raise ValueError(f"{id}: {relativo} já existe com sha diferente")
-            posicao = 2
-            while (root / f"{pasta}/{id}/{pose}_{posicao}{ext}").exists():
-                posicao += 1
-            relativo = f"{pasta}/{id}/{pose}_{posicao}{ext}"
-            destino = root / relativo
+            raise ValueError(f"{id}: {relativo} já existe com sha diferente")
         _copiar_atomico(origem, destino)
         atualizada = dict(entrada)
         if entrada_extra:
-            atualizada.update(entrada_extra)
+            for chave, valor in entrada_extra.items():
+                antigo = atualizada.get(chave)
+                if chave in ("qa", "origem") and isinstance(valor, dict) \
+                        and isinstance(antigo, dict):
+                    # Metadados da entrada nunca somem; o que já existia ganha.
+                    atualizada[chave] = {**valor, **antigo}
+                else:
+                    atualizada[chave] = valor
         arquivos[pose] = relativo
         shas[pose] = sha
         atualizada["arquivos"] = arquivos

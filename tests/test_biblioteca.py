@@ -414,7 +414,8 @@ def test_diretor_lista_biblioteca_t2_e_ignora_outro_estilo(lib, tmp_path, monkey
     assert "Library entries:" not in animado._prompt_usuario(roteiro)
 
 
-def test_asset_com_biblioteca_copia_arquivos_e_nao_gera(lib, tmp_path, monkeypatch):
+def test_reuso_incompleto_gera_tudo_novo_e_nao_anexa(lib, tmp_path, capsys):
+    """Entrada sem todas as poses pedidas: asset novo, nada anexado à entrada."""
     arquivos = _png_personagem("abuela", pasta=tmp_path)
     biblioteca.importar(arquivos, {
         "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
@@ -427,25 +428,64 @@ def test_asset_com_biblioteca_copia_arquivos_e_nao_gera(lib, tmp_path, monkeypat
     imagens = PILOTO.preparar_imagens(
         roteiro, tmp_path / "saida", dry_run=False, gerar_imagem=gerar)
 
-    # base e parada vêm da biblioteca; só `corre`, que não existe, é gerada
-    assert chamadas == ["abuela__reage.parcial.png"]
-    assert imagens["reutilizadas"] == 1
-    assert imagens["geradas"] == 1
-    assert (tmp_path / "saida" / "img" / "abuela__parada.png").read_bytes() == \
-        (lib / "personagens" / "abuela" / "parada.png").read_bytes()
-    assert imagens["usados"] == ["abuela"]
+    # falta `reage`: nada vem da biblioteca, as duas poses são geradas
+    assert sorted(chamadas) == ["abuela__parada.parcial.png",
+                                "abuela__reage.parcial.png"]
+    assert imagens["reutilizadas"] == 0
+    assert imagens["geradas"] == 2
+    assert imagens["usados"] == []
 
     novos = imagens["novos"]
-    assert {item["pose"] for item in novos} == {"reage"}
-    PILOTO._importar_novos_na_biblioteca(roteiro, novos, "ep-001")
+    assert {item["pose"] for item in novos} == {"parada", "reage"}
+    importados = PILOTO._importar_novos_na_biblioteca(roteiro, novos, "ep-001")
+    assert importados == ["abuela__ep_001"]
     entrada = biblioteca.obter("abuela")
-    assert "reage" in entrada["arquivos"]
+    assert set(entrada["arquivos"]) == {"base", "parada"}  # nada anexado
+    nova = biblioteca.obter("abuela__ep_001")
+    # `importar` cria a `base` apontando para a primeira pose do asset novo.
+    assert set(nova["arquivos"]) == {"base", "parada", "reage"}
+    assert nova["nomes"] == ["abuela"]
     assert biblioteca.verificar()["ok"] is True
+    assert "incompleta" in capsys.readouterr().err
 
-    PILOTO._registrar_usos_da_biblioteca(imagens["usados"], "ep-001")
-    usos = (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()
-    assert json.loads(usos[-1])["id"] == "abuela"
-    assert json.loads(usos[-1])["template"] == "animado"
+
+def test_reuso_completo_copia_todas_as_imagens_da_biblioteca(lib, tmp_path):
+    """Entrada com todas as imagens pedidas: copia inteira, sem gerar nada."""
+    arquivos = _png_personagem("abuela", pasta=tmp_path)
+    biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+    asset = _asset_biblioteca("abuela")
+    chamadas: list[str] = []
+    imagens = PILOTO.preparar_imagens(
+        {"assets": [asset], "cenas": []}, tmp_path / "saida", dry_run=False,
+        gerar_imagem=_rota_imagens(chamadas))
+
+    assert chamadas == []
+    assert imagens["reutilizadas"] == 1
+    assert imagens["geradas"] == 0
+    assert imagens["novos"] == []
+    assert imagens["usados"] == ["abuela"]
+    assert (tmp_path / "saida" / "img" / "abuela.png").read_bytes() == \
+        (lib / "personagens" / "abuela" / "base.png").read_bytes()
+
+
+def test_reuso_com_poses_completas_copia_cada_pose(lib, tmp_path):
+    arquivos = _png_personagem("abuela", pasta=tmp_path)
+    biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+    asset = _asset_biblioteca("abuela", poses={"parada": "calm"})
+    chamadas: list[str] = []
+    imagens = PILOTO.preparar_imagens(
+        {"assets": [asset], "cenas": []}, tmp_path / "saida", dry_run=False,
+        gerar_imagem=_rota_imagens(chamadas))
+
+    assert chamadas == []
+    assert imagens["reutilizadas"] == 1
+    assert imagens["geradas"] == 0
+    assert (tmp_path / "saida" / "img" / "abuela__parada.png").read_bytes() == \
+        (lib / "personagens" / "abuela" / "parada.png").read_bytes()
 
 
 def test_biblioteca_invalida_gera_normal_com_aviso(lib, tmp_path, capsys):
@@ -484,8 +524,8 @@ def test_recorte_novo_aprovado_entra_com_origem_e_criado_por(lib, tmp_path):
 
     importados = PILOTO._importar_novos_na_biblioteca(
         roteiro, imagens["novos"], "episodio-abc")
-    assert importados == ["monstro_silbon"]
-    entrada = biblioteca.obter("monstro_silbon")
+    assert importados == ["monstro_silbon__episodio_abc"]
+    entrada = biblioteca.obter("monstro_silbon__episodio_abc")
     assert entrada["tipo"] == "personagem"
     assert entrada["estilo"] == "t2_recorte"
     assert entrada["templates"] == ["animado"]
@@ -512,7 +552,7 @@ def test_falha_de_importacao_nao_derruba(lib, tmp_path, capsys):
     fonte = _png(tmp_path / "a.png")
     fonte.write_bytes(b"\x89PNG\r\n\x1a\nA")
     biblioteca.importar({"base": fonte}, {
-        "id": "monstro", "tipo": "personagem", "estilo": "t2_recorte",
+        "id": "monstro__ep", "tipo": "personagem", "estilo": "t2_recorte",
         "tags": ["monster"], "nomes": ["monstro"], "descricao": "existing"})
 
     asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
@@ -520,11 +560,11 @@ def test_falha_de_importacao_nao_derruba(lib, tmp_path, capsys):
     imagens = PILOTO.preparar_imagens(
         {"assets": [asset], "cenas": []}, tmp_path / "saida", dry_run=False,
         gerar_imagem=_rota_imagens([]))
-    # mesmo id com sha diferente: importar recusa, mas o episódio segue
+    # o id do episódio já existe com sha diferente: importar recusa, episódio segue
     assert PILOTO._importar_novos_na_biblioteca(
         {"assets": [asset]}, imagens["novos"], "ep") == []
     assert "não importou" in capsys.readouterr().err
-    assert biblioteca.obter("monstro")["descricao"] == "existing"
+    assert biblioteca.obter("monstro__ep")["descricao"] == "existing"
 
 
 def _abuela_na_biblioteca(lib, tmp_path):
@@ -577,7 +617,7 @@ def test_recorte_novo_precisa_estar_dentro_da_saida(lib, tmp_path, capsys):
     assert PILOTO._importar_novos_na_biblioteca(
         {"assets": [asset]},
         [{"asset": asset, "pose": None, "arquivo": dentro}],
-        "ep", saida=saida) == ["monstro"]
+        "ep", saida=saida) == ["monstro__ep"]
     assert biblioteca.verificar()["ok"] is True
 
 
@@ -808,7 +848,7 @@ def test_t2_registra_uso_dos_assets_da_biblioteca(lib, tmp_path, monkeypatch):
     animado._registrar_usos(tmp_path / "ep-01", resultado, None)
     usos = [json.loads(linha) for linha in
             (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()]
-    assert usos == [{"id": "bark", "episodio": "ep-01", "template": "animado",
+    assert usos == [{"id": "bark", "episodio": "ep_01", "template": "animado",
                      "quando": usos[0]["quando"]}]
 
 
@@ -869,8 +909,8 @@ def test_recorte_reprovado_no_juiz_nao_entra_na_biblioteca(lib, tmp_path, capsys
         {"assets": [asset]}, imagens["novos"], "ep", saida=saida)
     assert importados == []
     assert biblioteca.obter("monstro") is None
+    assert imagens["qa_estilo"]["reprovados"] == ["monstro"]
     assert "reprovada no juiz de estilo" in capsys.readouterr().err
-
 
 def test_recorte_aprovado_no_juiz_entra_com_a_nota(lib, tmp_path):
     lib.mkdir(parents=True, exist_ok=True)
@@ -884,8 +924,8 @@ def test_recorte_aprovado_no_juiz_entra_com_a_nota(lib, tmp_path):
         mascote_dir=mascote)
 
     assert PILOTO._importar_novos_na_biblioteca(
-        {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro"]
-    assert biblioteca.obter("monstro")["qa"]["nota"] == \
+        {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro__ep"]
+    assert biblioteca.obter("monstro__ep")["qa"]["nota"] == \
         "recorte novo do T2 com juiz de estilo 9/10"
 
 
@@ -906,8 +946,8 @@ def test_recorte_sem_juiz_entra_com_a_nota_sem_juiz(lib, tmp_path):
     assert imagens["qa_estilo"]["indisponivel"] is True
 
     assert PILOTO._importar_novos_na_biblioteca(
-        {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro"]
-    assert biblioteca.obter("monstro")["qa"]["nota"] == "sem juiz"
+        {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro__ep"]
+    assert biblioteca.obter("monstro__ep")["qa"]["nota"] == "sem juiz"
 
 
 def test_prompt_da_biblioteca_convive_com_o_narrador_mascote(lib, tmp_path, capsys):
@@ -941,3 +981,136 @@ def test_prompt_da_biblioteca_convive_com_o_narrador_mascote(lib, tmp_path, caps
     assert [a["id"] for a in minimo["assets"]] == ["avo"]
     assert minimo["cenas"][0]["presentes"] == ["avo"]
     assert "removido" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------
+# achados da revisão do PR #393 (8 itens, todos offline)
+# --------------------------------------------------------------------------
+def test_retomada_de_imagem_da_biblioteca_conta_como_reutilizada(lib, tmp_path):
+    """Item 4: a cópia da biblioteca no cache volta como reutilizada, não reusada."""
+    _abuela_na_biblioteca(lib, tmp_path)
+    roteiro = {"assets": [_asset_biblioteca("abuela")], "cenas": []}
+    saida = tmp_path / "ep"
+    r1 = PILOTO.preparar_imagens(roteiro, saida, dry_run=False,
+                                 gerar_imagem=_rota_imagens([]))
+    assert r1["reutilizadas"] == 1 and r1["usados"] == ["abuela"]
+
+    r2 = PILOTO.preparar_imagens(
+        roteiro, saida, dry_run=False,
+        gerar_imagem=lambda *a: pytest.fail("não podia gerar de novo"))
+    assert r2["reutilizadas"] == 1
+    assert r2["reusadas"] == 0
+    assert r2["novos"] == []
+    assert r2["usados"] == ["abuela"]
+
+    PILOTO._registrar_usos_da_biblioteca(r2["usados"], "ep")
+    usos = [json.loads(linha) for linha in
+            (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()]
+    assert [(u["id"], u["episodio"]) for u in usos] == [("abuela", "ep")]
+
+
+def test_retomada_importa_imagem_gerada_pelo_episodio(lib, tmp_path):
+    """Item 4 (doc): imagem gerada pelo episódio e recuperada do cache é nova."""
+    lib.mkdir(parents=True, exist_ok=True)
+    asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow", "nomes": []}
+    roteiro = {"assets": [asset], "cenas": []}
+    saida = tmp_path / "ep"
+    PILOTO.preparar_imagens(roteiro, saida, dry_run=False,
+                            gerar_imagem=_rota_imagens([]))
+    r2 = PILOTO.preparar_imagens(
+        roteiro, saida, dry_run=False,
+        gerar_imagem=lambda *a: pytest.fail("não podia gerar de novo"))
+    assert r2["reusadas"] == 1 and r2["reutilizadas"] == 0
+    assert {item["pose"] for item in r2["novos"]} == {None}
+    assert PILOTO._importar_novos_na_biblioteca(
+        roteiro, r2["novos"], "ep") == ["monstro__ep"]
+
+
+def test_validador_conta_so_as_imagens_geradas(lib, tmp_path):
+    """Item 2: reuso completo não soma no teto de imagens do roteiro."""
+    _abuela_na_biblioteca(lib, tmp_path)
+    fundos = [{"id": f"bg{i:02d}", "tipo": "fundo", "papel": "fundo",
+               "tipo_fundo": "planicie", "sujeito": f"field {i}"}
+              for i in range(15)]
+    monstro = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+               "sujeito": "a tall shadow"}
+    reuso = _asset_biblioteca("abuela")
+    cena = {"id": "c1", "fala": "It came in the field.", "fundo": "bg00",
+            "presentes": ["monstro"], "mascote": {"pose": "parado"}}
+    roteiro = {"assets": [reuso, monstro, *fundos], "cenas": [cena]}
+    # 15 fundos + 1 monstro = 16 imagens geradas; a abuela não conta.
+    PILOTO._validar_roteiro_minimo(roteiro)
+
+    # Sem o reuso, as 17 imagens passam do teto.
+    reuso.pop("biblioteca")
+    with pytest.raises(ValueError, match="17 imagens"):
+        PILOTO._validar_roteiro_minimo(roteiro)
+
+
+def test_adicionar_pose_nunca_sobrescreve_e_preserva_metadata(lib, tmp_path):
+    """Item 3: pose existente com outro sha é erro; qa/origem não somem."""
+    arquivos = _png_personagem("abuela", pasta=tmp_path)
+    biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman",
+        "qa": {"aprovado": True, "nota": "ok"}, "origem": {"fonte": "piloto"}})
+
+    nova = _png(tmp_path / "acao.png")
+    nova.write_bytes(b"\x89PNG\r\n\x1a\nacao")
+    atual = biblioteca.adicionar_pose(
+        "abuela", "acao", nova,
+        entrada_extra={"qa": {"aprovado": False}, "origem": {"fonte": "x"}})
+    assert "acao" in atual["arquivos"]
+    assert atual["qa"] == {"aprovado": True, "nota": "ok"}
+    assert atual["origem"] == {"fonte": "piloto"}
+
+    outra = _png(tmp_path / "outra.png")
+    outra.write_bytes(b"\x89PNG\r\n\x1a\noutra")
+    with pytest.raises(ValueError, match="sha diferente"):
+        biblioteca.adicionar_pose("abuela", "base", outra)
+
+
+def test_diretor_lista_fundos_separados_dos_recortes(lib, tmp_path):
+    """Item 8: `candidatos_recorte` inclui fundos e o prompt os separa."""
+    _abuela_na_biblioteca(lib, tmp_path)
+    biblioteca.importar({"base": _png(tmp_path / "bg.png")}, {
+        "id": "bg_floresta", "tipo": "fundo", "estilo": "t2_recorte",
+        "tags": ["forest"], "nomes": ["forest"], "descricao": "dark forest"})
+    itens = biblioteca.candidatos_recorte(["grandmother", "forest"], limite=10)
+    ids = [entrada["id"] for entrada in itens]
+    assert ids == ["abuela", "bg_floresta"]
+
+    prompt = animado._prompt_usuario(
+        {"titulo": "The Grandmother", "cenas": [{"fala": "The forest."}]})
+    assert "BACKGROUNDS" in prompt
+    assert "bg_floresta" in prompt
+    assert "`biblioteca` also works on a `fundo` asset" in prompt
+
+
+def test_importacao_so_depois_de_todos_os_qas(lib, tmp_path):
+    """Item 5: frame ou estilo reprovado adia importação e usos."""
+    lib.mkdir(parents=True, exist_ok=True)
+    asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow", "nomes": []}
+    roteiro = {"assets": [asset], "cenas": []}
+    saida = tmp_path / "saida"
+    cache = saida / "img" / "_cache_real"
+    cache.mkdir(parents=True)
+    arquivo = _png(cache / "monstro.png")
+    imagens = {"novos": [{"asset": asset, "pose": None, "arquivo": arquivo}],
+               "usados": [], "qa_estilo": {"reprovados": []}}
+
+    assert PILOTO._biblioteca_apos_qa(
+        roteiro, imagens, saida, "ep1", problemas=[], falha_frames=True) is False
+    assert PILOTO._biblioteca_apos_qa(
+        roteiro, imagens, saida, "ep2", problemas=[], falha_frames=False) is True
+    assert biblioteca.obter("monstro__ep1") is None
+    assert biblioteca.obter("monstro__ep2") is not None
+
+    imagens_reprovadas = dict(imagens)
+    imagens_reprovadas["qa_estilo"] = {"reprovados": ["monstro"]}
+    assert PILOTO._biblioteca_apos_qa(
+        roteiro, imagens_reprovadas, saida, "ep3",
+        problemas=[], falha_frames=False) is False
+    assert biblioteca.obter("monstro__ep3") is None

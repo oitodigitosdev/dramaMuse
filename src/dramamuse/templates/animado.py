@@ -141,9 +141,13 @@ def _regras() -> str:
         "`parada`; each value is a prompt suffix.\n"
         "- Optional asset keys: `segura`, `acoes` (verb list), `luz` {x, y}, "
         "`altura`, `y`, `chao`, `deitado`.\n"
-        "- Optional `biblioteca`: the id of an entry from the REUSABLE LIBRARY. "
-        "It reuses that image and does not count as a generated image; keep "
-        "`id`, `papel` and `nomes` of your own episode.\n"
+        "- Optional `biblioteca`: the id of an entry from the REUSABLE LIBRARY "
+        "(a recorte or a `fundo`). Reuse only when the entry already has EVERY "
+        "image your asset needs: `base` if the asset has no `poses`, each pose "
+        "you list if it has `poses`. A complete reuse does not count as a "
+        "generated image; keep `id`, `papel` and `nomes` of your own episode. "
+        "If any image is missing, do not reuse: create your own asset without "
+        "`biblioteca` and it is generated as a new entry of this episode.\n"
         "- Scene: `id` (unique string), `fala` (English line), `fundo` (id of a "
         "`fundo` asset), `presentes` (list of `recorte` ids, can be empty).\n"
         "- Optional scene keys: `momento` (one of: " + momentos + "), `mascote` "
@@ -165,8 +169,9 @@ def _regras() -> str:
         "characters.\n"
         "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
-        "- Image ceiling: each asset is one generated image, plus one per extra "
-        "pose in `poses`. The total must be <= " + str(MAX_IMAGENS) + " images. "
+        "- Image ceiling: each asset generates one image, plus one per extra "
+        "pose in `poses`; a complete `biblioteca` reuse generates none. The "
+        "total generated must be <= " + str(MAX_IMAGENS) + " images. "
         "Reuse assets across scenes instead of creating near-duplicates.\n"
         "- LINES ARE SACRED: every scene line must use exactly the words of the "
         "English script. You may split one long line into two scenes only if the "
@@ -199,6 +204,19 @@ def _entrada_eh_do_narrador(entrada: dict) -> bool:
     return bool(nomes & PILOTO.NOMES_DO_NARRADOR)
 
 
+def _linha_da_biblioteca(entrada: dict) -> str:
+    nomes = ", ".join(str(nome) for nome in (entrada.get("nomes") or []))
+    descricao = re.sub(r"\s+", " ", str(entrada.get("descricao") or "")).strip()
+    if len(descricao) > 120:
+        descricao = descricao[:117] + "..."
+    linha = f"- {entrada.get('id')}"
+    if nomes:
+        linha += f" | names: {nomes}"
+    if descricao:
+        linha += f" | {descricao}"
+    return linha
+
+
 def _resumo_da_biblioteca(roteiro: dict) -> str:
     """Bloco do prompt com os assets reutilizáveis do T2 (vazio sem biblioteca)."""
     biblioteca = _biblioteca_ativa()
@@ -210,34 +228,34 @@ def _resumo_da_biblioteca(roteiro: dict) -> str:
         return ""
     itens = [entrada for entrada in itens
              if not _entrada_eh_do_narrador(entrada)]
-    if not itens:
+    recortes = [entrada for entrada in itens if entrada.get("tipo") != "fundo"]
+    fundos = [entrada for entrada in itens if entrada.get("tipo") == "fundo"]
+    if not recortes and not fundos:
         return ""
-    linhas = []
-    for entrada in itens:
-        nomes = ", ".join(str(nome) for nome in (entrada.get("nomes") or []))
-        descricao = re.sub(r"\s+", " ", str(entrada.get("descricao") or "")).strip()
-        if len(descricao) > 120:
-            descricao = descricao[:117] + "..."
-        linha = f"- {entrada.get('id')}"
-        if nomes:
-            linha += f" | names: {nomes}"
-        if descricao:
-            linha += f" | {descricao}"
-        linhas.append(linha)
-    return (
+    corpo = (
         "REUSABLE LIBRARY (style `t2_recorte`; reuse an existing look when the "
         "story fits, create a new asset otherwise).\n"
         "To reuse one, keep your own `id`, `papel` and `nomes` on the minimal "
         "asset and add `\"biblioteca\": \"<library id>\"`. The image is copied "
-        "from the library instead of generated. Do not reuse an asset when the "
-        "story needs a different appearance. NEVER reuse a library entry for "
-        "the narrator/protagonist: the narrator is always the mascot (first "
-        "person); reused entries are only secondary characters, creatures and "
-        "objects.\n"
-        "Library entries:\n"
-        + "\n".join(linhas)
-        + "\n"
+        "from the library instead of generated and does not count towards the "
+        "image ceiling.\n"
+        "Reuse is all-or-nothing: the entry must already have EVERY image your "
+        "asset needs. Without `poses` it needs `base`; with `poses` it needs "
+        "each pose you list. If any is missing, do not reuse: keep your own "
+        "asset without `biblioteca` and it is generated as a new entry of this "
+        "episode. Do not reuse an asset when the story needs a different "
+        "appearance. NEVER reuse a library entry for the narrator/protagonist: "
+        "the narrator is always the mascot (first person); reused entries are "
+        "only secondary characters, creatures, objects and backgrounds.\n"
+        "Library entries:"
     )
+    linhas = ["RECORTES:"]
+    linhas.extend(_linha_da_biblioteca(entrada) for entrada in recortes)
+    if fundos:
+        linhas.append("BACKGROUNDS (tipo fundo; `biblioteca` also works on a "
+                      "`fundo` asset):")
+        linhas.extend(_linha_da_biblioteca(entrada) for entrada in fundos)
+    return corpo + "\n" + "\n".join(linhas) + "\n"
 
 
 def _prompt_usuario(roteiro: dict) -> str:
@@ -774,7 +792,8 @@ def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None) -> No
     biblioteca = _biblioteca_ativa()
     if biblioteca is None:
         return
-    episodio = pasta.name
+    # Mesma chave do piloto: (id, episódio) é um só entre os dois caminhos.
+    episodio = biblioteca.slug_episodio(pasta.name)
     for id_ in _ids_da_biblioteca_usados(resultado, mascote_dir):
         try:
             entrada = biblioteca.obter(id_)

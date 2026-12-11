@@ -74,31 +74,47 @@ biblioteca/
 ## Reuso de personagens, objetos e monstros no T2 (item 3)
 
 - **Prompt do diretor** (`templates/animado.py`): quando a biblioteca existe, o
-  prompt leva um bloco `REUSABLE LIBRARY` com até 60 entradas de
-  `personagem`/`objeto` de `estilo="t2_recorte"`. A ordem é: resultados de
+  prompt leva um bloco `REUSABLE LIBRARY` com até 60 recortes
+  (`personagem`/`objeto`) e os `fundo` de `estilo="t2_recorte"`, em seções
+  separadas (`RECORTES:` e `BACKGROUNDS:`). A ordem é: resultados de
   `biblioteca.buscar` com as palavras do roteiro (título + falas) e depois os
   ids mais usados em `usos.jsonl`. Cada linha mostra id, `nomes` e descrição
   curta. O diretor reutiliza marcando o asset do mínimo com
-  `"biblioteca": "<id>"`; `id`, `papel` e `nomes` continuam sendo do episódio.
-  Biblioteca vazia ou ausente: o prompt fica como antes.
+  `"biblioteca": "<id>"` (vale para recorte e para fundo); `id`, `papel` e
+  `nomes` continuam sendo do episódio. Biblioteca vazia ou ausente: o prompt
+  fica como antes.
 - **Validação do mínimo** (`scripts/piloto_recortes.py`): id inexistente, de
   outro `estilo` ou de tipo incompatível gera **aviso** e o asset é gerado
-  normalmente; nunca derruba o episódio.
-- **Imagens**: asset com `biblioteca` válido copia os arquivos da biblioteca
-  (pose `base` e as poses que existirem) para `img/` em vez de chamar o
-  Runware; poses que faltarem são geradas e depois anexadas ao **mesmo id**
-  (`adicionar_pose`). Cada reuso entra em `usos.jsonl` e o resumo do episódio
-  conta `imagens_reutilizadas` (essas custam zero; o `custo_runware` só vê o
-  que foi gerado).
-- **Fim do episódio**: com o QA de enquadramento ok (não há QA de estilo no
-  código hoje), cada recorte e fundo NOVOS gerados entram no catálogo com
-  `tipo=personagem|objeto` (`papel` monstro também é `personagem`),
-  `estilo="t2_recorte"`, `templates=["animado"]`, tags/nomes/descrição do
-  asset, `origem={fonte:"runware", prompt, modelo}` e `criado_por=<slug do
-  episódio>`. Fundos entram como `tipo=fundo` com tag do `tipo_fundo`. Falha de
-  importação (id repetido com sha diferente, catálogo ilegível) vira aviso.
-  Dry-run, placeholders e imagens reaproveitadas do cache do próprio episódio
-  não são importados como novos.
+  normalmente; nunca derruba o episódio. O teto de imagens conta só o que será
+  **gerado**: asset com reuso completo (todas as imagens pedidas) não soma.
+- **Reuso só vale por inteiro**: a entrada precisa ter TODAS as imagens que o
+  asset pede — `base` quando o asset não tem `poses`; cada pose listada em
+  `poses` quando tem. Faltando qualquer uma (ou com sha256 diferente), o asset
+  é gerado como **novo**, com id próprio do episódio
+  (`<slug do asset>__<slug do episódio>`, preservando `nomes`/tags para a
+  busca), e **nada** é anexado à entrada original; o aviso sai nos dois casos.
+  Esse id evita que um asset genérico (`monstro`, `menina`) fique preso ao
+  primeiro episódio.
+- **Imagens**: reuso completo copia os arquivos da biblioteca para `img/` em
+  vez de chamar o Runware, entra em `usos.jsonl` e conta em
+  `imagens_reutilizadas` (custo zero; o `custo_runware` só vê o que foi
+  gerado). A origem da cópia fica anotada no cache
+  (`_cache_real/<nome>.origem.json`): na retomada ela volta como reutilizada,
+  registra o uso de novo (idempotente) e **nunca** é reimportada como nova.
+- **Fim do episódio**: só depois de **todos** os QAs do episódio aprovados
+  (enquadramento, `qa_frames` e juiz de estilo) os recortes e fundos NOVOS
+  gerados entram no catálogo, com `tipo=personagem|objeto` (`papel` monstro
+  também é `personagem`), `estilo="t2_recorte"`, `templates=["animado"]`,
+  tags/nomes/descrição do asset, `origem={fonte:"runware", prompt, modelo}` e
+  `criado_por=<slug do episódio>`; fundos entram como `tipo=fundo` com tag do
+  `tipo_fundo`. Os `usos.jsonl` também só são gravados aí. Falha de importação
+  (id repetido com sha diferente, catálogo ilegível) vira aviso. Dry-run,
+  placeholders e imagens vindas da biblioteca não são importados como novos;
+  imagens **geradas pelo próprio episódio** e recuperadas do cache na retomada
+  **são** importadas como novas no fim.
+- `adicionar_pose` nunca sobrescreve: pose existente com o mesmo conteúdo é
+  no-op, com conteúdo diferente é erro, e `qa`/`origem` da entrada não são
+  apagados pelo `entrada_extra`. O T2 não usa mais esse caminho.
 
 ## Variante de template (T1 xilogravura) — fora deste PR
 
