@@ -555,3 +555,11 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     assert contrato.lufs[0] <= medido <= contrato.lufs[1]
     assert _md5_video(mp4) == video_antes
     assert _cor_video(mp4) == cor_antes
+
+
+def test_slug_do_episodio_ignora_a_pasta_de_staging():
+    assert animado._slug_do_episodio(Path("out/o-silbon")) == "o-silbon"
+    assert animado._slug_do_episodio(
+        Path("out/.o-silbon.staging-ab12cd")) == "o-silbon"
+    assert animado._slug_do_episodio(
+        Path("out/.o-silbon.staging-preflight")) == "o-silbon"

@@ -132,6 +132,28 @@ def _biblioteca_ativa():
         return None
 
 
+def _biblioteca_valida(asset: dict) -> dict | None:
+    """Entrada da biblioteca que o asset pode reutilizar (ou None).
+
+    Exige id existente, `estilo == "t2_recorte"` e tipo compatível: fundo para
+    `tipo: fundo`, personagem/objeto para recorte. Qualquer falha devolve None
+    e o asset é gerado normalmente.
+    """
+    biblioteca = _biblioteca_ativa()
+    id_ = asset.get("biblioteca")
+    if biblioteca is None or not isinstance(id_, str) or not id_.strip():
+        return None
+    try:
+        entrada = biblioteca.obter(id_)
+    except Exception:  # noqa: BLE001 - catálogo ilegível gera normalmente
+        return None
+    if not entrada or entrada.get("estilo") != "t2_recorte":
+        return None
+    if asset.get("tipo") == "fundo":
+        return entrada if entrada.get("tipo") == "fundo" else None
+    return entrada if entrada.get("tipo") in ("personagem", "objeto") else None
+
+
 def _fonte_do_catalogo(entrada: dict, nome: str) -> dict:
     origem = entrada.get("origem") or {}
     return {
@@ -1171,6 +1193,16 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
             _exigir(isinstance(acoes, list)
                     and all(isinstance(v, str) and v.strip() for v in acoes),
                     f"asset {aid}: `acoes` deve ser lista de verbos")
+        if asset.get("biblioteca") is not None:
+            # Reuso inválido nunca derruba: só avisa e o asset é gerado normalmente.
+            apontado = asset.get("biblioteca")
+            if not isinstance(apontado, str) or not apontado.strip():
+                print(f"aviso: asset {aid}: `biblioteca` inválida {apontado!r}; "
+                      "gerando imagem normalmente", file=sys.stderr, flush=True)
+            elif _biblioteca_ativa() is not None and _biblioteca_valida(asset) is None:
+                print(f"aviso: asset {aid}: biblioteca {apontado!r} inexistente ou "
+                      "de outro estilo; gerando imagem normalmente",
+                      file=sys.stderr, flush=True)
         ids[aid] = asset
     # Cada pose é uma imagem gerada: o teto conta as variantes, não os assets.
     total_imagens = sum(len(nomes_das_imagens(asset)) for asset in assets)
@@ -3156,6 +3188,23 @@ def nomes_das_imagens(asset: dict) -> list[tuple[str, str | None]]:
     return [(f"{asset['id']}__{pose}", pose) for pose in POSES_ASSET if pose in poses]
 
 
+def _arquivo_da_biblioteca(entrada: dict, pose: str | None) -> Path | None:
+    """Arquivo da pose na biblioteca (`base` quando o asset não tem poses)."""
+    try:
+        caminho = entrada.get("arquivos") or {}
+        relativo = caminho.get(pose or "base")
+    except Exception:  # noqa: BLE001
+        return None
+    if not relativo:
+        return None
+    from dramamuse import biblioteca
+    try:
+        arquivo = biblioteca.raiz() / str(relativo)
+    except Exception:  # noqa: BLE001
+        return None
+    return arquivo if _existe(arquivo) else None
+
+
 def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                      gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> dict:
     pasta = saida / "img"
@@ -3163,25 +3212,45 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
     raws = cache / "_raw"
     raws.mkdir(parents=True, exist_ok=True)
-    geradas = reusadas = 0
+    geradas = reusadas = da_biblioteca = 0
+    novas: list[dict] = []
+    usados: set[str] = set()
     for asset in roteiro["assets"]:
+        entrada_bib = None if dry_run else _biblioteca_valida(asset)
         for nome, pose in nomes_das_imagens(asset):
             nome_png = f"{nome}.png"
             caminho = cache / nome_png
             if caminho.is_file():
                 reusadas += 1
                 print(f"imagem {nome}: reaproveitada", flush=True)
+                if not dry_run:
+                    novas.append({"asset": asset, "pose": pose, "arquivo": caminho})
             else:
+                arquivo_bib = (_arquivo_da_biblioteca(entrada_bib, pose)
+                               if entrada_bib is not None else None)
                 temporario = cache / f"{nome}.parcial.png"
-                if dry_run:
+                if arquivo_bib is not None:
+                    shutil.copyfile(arquivo_bib, temporario)
+                elif dry_run:
                     _placeholder(asset, temporario)
                 else:
-                    _gerar_imagem_real(asset, temporario, raws, pose, gerar_imagem=gerar_imagem)
+                    _gerar_imagem_real(asset, temporario, raws, pose,
+                                       gerar_imagem=gerar_imagem)
                 temporario.replace(caminho)
-                geradas += 1
-                print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}", flush=True)
+                if arquivo_bib is not None:
+                    da_biblioteca += 1
+                    usados.add(str(entrada_bib["id"]))
+                    print(f"imagem {nome}: reutilizada da biblioteca "
+                          f"({entrada_bib['id']})", flush=True)
+                else:
+                    geradas += 1
+                    print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}",
+                          flush=True)
+                    if not dry_run:
+                        novas.append({"asset": asset, "pose": pose, "arquivo": caminho})
             shutil.copyfile(caminho, pasta / nome_png)
-    return {"geradas": geradas, "reusadas": reusadas}
+    return {"geradas": geradas, "reusadas": reusadas,
+            "reutilizadas": da_biblioteca, "novos": novas, "usados": sorted(usados)}
 
 
 def _existe(caminho: str | Path) -> bool:
@@ -3234,6 +3303,105 @@ def _placeholder_mascote(nome: str, destino: Path) -> None:
     desenho.multiline_text(((largura - (caixa[2] - caixa[0])) / 2, 120),
                            texto, font=fonte, fill=(20, 20, 20, 255), align="center")
     img.save(destino, "PNG")
+
+
+def _slug_episodio(episodio: str | None, saida: Path) -> str:
+    base = str(episodio or saida.name or "episodio")
+    try:
+        from dramamuse import biblioteca
+        return biblioteca.slug(base)
+    except Exception:  # noqa: BLE001
+        return re.sub(r"[^a-z0-9]+", "_", base.lower()).strip("_") or "episodio"
+
+
+def _tipo_de_biblioteca(asset: dict) -> str:
+    if asset.get("tipo") == "fundo":
+        return "fundo"
+    return "objeto" if asset.get("papel") == "objeto" else "personagem"
+
+
+def _tags_de_biblioteca(asset: dict) -> list[str]:
+    tags: list[str] = []
+    if asset.get("tipo") == "fundo" and asset.get("tipo_fundo"):
+        tags.append(str(asset["tipo_fundo"]))
+    tags.extend(str(nome) for nome in (asset.get("nomes") or []))
+    if asset.get("papel"):
+        tags.append(str(asset["papel"]))
+    try:
+        from dramamuse import biblioteca
+        saida: list[str] = []
+        for tag in tags:
+            normalizado = biblioteca.slug(tag)
+            if normalizado and normalizado not in saida:
+                saida.append(normalizado)
+        return saida
+    except Exception:  # noqa: BLE001
+        return tags
+
+
+def _registrar_usos_da_biblioteca(usados, episodio: str) -> None:
+    """Uma linha em `usos.jsonl` por asset reutilizado (nunca derruba)."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None or not usados:
+        return
+    for id_ in sorted(set(usados)):
+        try:
+            biblioteca.registrar_uso(id_, episodio, "animado")
+        except Exception as erro:  # noqa: BLE001
+            print(f"aviso: usos.jsonl: {id_}: {erro}", file=sys.stderr, flush=True)
+
+
+def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str) -> list[str]:
+    """Recortes/fundos NOVOS aprovados no QA entram no catálogo (falha = aviso)."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None or not novas:
+        return []
+    por_asset: dict[str, dict] = {}
+    for item in novas:
+        asset = item.get("asset") or {}
+        aid = asset.get("id")
+        arquivo = Path(item.get("arquivo") or "")
+        if not aid or not _existe(arquivo):
+            continue
+        pose = item.get("pose") or "base"
+        por_asset.setdefault(str(aid), {"asset": asset, "poses": {}})["poses"][pose] = arquivo
+    importados: list[str] = []
+    for aid, dados in por_asset.items():
+        asset = dados["asset"]
+        poses = dados["poses"]
+        entrada_bib = _biblioteca_valida(asset)
+        try:
+            if entrada_bib is not None:
+                # Reuso parcial: as poses que faltavam viram poses do mesmo id.
+                for pose, arquivo in poses.items():
+                    biblioteca.adicionar_pose(
+                        str(entrada_bib["id"]), pose, arquivo,
+                        entrada_extra={"qa": {"aprovado": True,
+                                              "nota": "pose nova do T2 (QA de enquadramento ok)"}})
+                continue
+            entrada = {
+                "id": biblioteca.slug(aid),
+                "tipo": _tipo_de_biblioteca(asset),
+                "estilo": "t2_recorte",
+                "templates": ["animado"],
+                "tags": _tags_de_biblioteca(asset),
+                "nomes": list(asset.get("nomes") or []),
+                "descricao": str(asset.get("sujeito") or aid),
+                "origem": {
+                    "fonte": "runware",
+                    "prompt": prompt_do_asset(asset),
+                    "modelo": os.getenv("RUNWARE_MODEL", "runware:400@2"),
+                },
+                "criado_por": episodio,
+                "qa": {"aprovado": True,
+                       "nota": "recorte novo do T2 com QA de enquadramento ok"},
+            }
+            biblioteca.importar(poses, entrada)
+            importados.append(entrada["id"])
+        except Exception as erro:  # noqa: BLE001 - biblioteca nunca derruba o episódio
+            print(f"aviso: biblioteca: {aid}: não importou ({erro})",
+                  file=sys.stderr, flush=True)
+    return importados
 
 
 def preparar_mascotes(saida: Path, mascote_dir: str | Path | None,
@@ -4752,6 +4920,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              mascote_dir: str | Path | None = None,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0, *,
+             episodio: str | None = None,
              gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
@@ -4790,8 +4959,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     aspectos_mascote = preparar_mascotes(saida, mascote_dir, dry_run)
     aspectos = _aspectos_assets(roteiro, saida)
     print(f"narração: {narracao['duracao_s']:.2f}s; imagens: "
-          f"{imagens['geradas']} gerada(s), {imagens['reusadas']} reaproveitada(s)",
-          flush=True)
+          f"{imagens['geradas']} gerada(s), {imagens['reusadas']} reaproveitada(s), "
+          f"{imagens.get('reutilizadas', 0)} da biblioteca", flush=True)
 
     props_paths: dict[str, Path] = {}
     for estilo in estilos:
@@ -4845,6 +5014,13 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
                 f"QA de enquadramento falhou em {len(problemas)} ponto(s)")
     else:
         print("qa: enquadramento ok (regras 1-4)", flush=True)
+        if not dry_run:
+            # Com o QA ok, o que foi gerado neste episódio vira biblioteca.
+            episodio_slug = _slug_episodio(episodio, saida)
+            usados = set(imagens.get("usados") or [])
+            usados.update(_importar_novos_na_biblioteca(
+                roteiro, imagens.get("novos") or [], episodio_slug))
+            _registrar_usos_da_biblioteca(usados, episodio_slug)
     if qa_frames:
         relatorio = _qa.qa_frames(
             json.loads(props_paths[estilos[0]].read_text(encoding="utf-8")),

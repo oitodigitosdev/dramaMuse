@@ -93,6 +93,11 @@ def _slug(texto: str) -> str:
     return base or "asset"
 
 
+def slug(texto: str) -> str:
+    """Id de catálogo a partir de um texto livre (`monstro` → `monstro`)."""
+    return _slug(texto)
+
+
 def _termos(texto: str | list[str] | tuple[str, ...]) -> list[str]:
     if isinstance(texto, str):
         itens = [texto]
@@ -209,6 +214,53 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
             pontuados.append((pontos, str(entrada.get("id")), entrada))
     pontuados.sort(key=lambda item: (-item[0], item[1]))
     return [entrada for _, _, entrada in pontuados[:max(0, int(limite))]]
+
+
+def usos_por_id(root: str | Path | None = None) -> dict[str, int]:
+    """Quantas linhas de `usos.jsonl` cada id acumula (370 usado > recém-criado)."""
+    contagem: dict[str, int] = {}
+    for linha in _linhas(_caminho(root, USOS)):
+        texto = linha.strip()
+        if not texto:
+            continue
+        try:
+            dados = json.loads(texto)
+        except ValueError:
+            continue
+        if isinstance(dados, dict) and isinstance(dados.get("id"), str):
+            contagem[dados["id"]] = contagem.get(dados["id"], 0) + 1
+    return contagem
+
+
+def candidatos_recorte(termos=None, *, estilo: str = "t2_recorte", limite: int = 60,
+                       root: str | Path | None = None) -> list[dict]:
+    """Lista resumida para o diretor do T2: casa com o roteiro, depois os mais usados.
+
+    Só entram `personagem` e `objeto` do `estilo` pedido (monstros são
+    `personagem` com `papel` monstro nas tags). O ranking do `buscar` vem
+    primeiro; o restante é completado pelos ids mais presentes em `usos.jsonl`.
+    """
+    limite = max(0, int(limite))
+    usados = usos_por_id(root)
+    saida: list[dict] = []
+    vistos: set[str] = set()
+    if termos:
+        for tipo in ("personagem", "objeto"):
+            for entrada in buscar(tipo, termos, estilo=estilo, limite=limite, root=root):
+                if entrada["id"] in vistos:
+                    continue
+                vistos.add(entrada["id"])
+                saida.append(entrada)
+                if len(saida) >= limite:
+                    return saida
+    resto = [entrada for entrada in carregar(root).values()
+             if entrada.get("tipo") in ("personagem", "objeto")
+             and entrada.get("estilo") == estilo
+             and str(entrada.get("id")) not in vistos]
+    resto.sort(key=lambda entrada: (-usados.get(str(entrada.get("id")), 0),
+                                    str(entrada.get("id"))))
+    saida.extend(resto)
+    return saida[:limite]
 
 
 # --------------------------------------------------------------------------
@@ -334,6 +386,85 @@ def importar(arquivos: dict[str, str | Path], entrada: dict,
         final["sha256"] = shas
         _pendurar_catalogo(root, final)
     return final
+
+
+def _reescrever_catalogo(root: Path, entradas: dict[str, dict]) -> None:
+    """Reescreve `catalogo.jsonl` inteiro de forma atômica (usado só ao anexar pose)."""
+    catalogo = root / CATALOGO
+    fd, nome = tempfile.mkstemp(prefix=".catalogo-", dir=str(root))
+    os.close(fd)
+    temporario = Path(nome)
+    try:
+        with open(temporario, "w", encoding="utf-8") as arquivo:
+            for id_ in sorted(entradas):
+                arquivo.write(json.dumps(entradas[id_], ensure_ascii=False,
+                                         sort_keys=True) + "\n")
+            arquivo.flush()
+            os.fsync(arquivo.fileno())
+        os.replace(temporario, catalogo)
+    finally:
+        if temporario.exists():
+            temporario.unlink()
+
+
+_PASTA_DO_TIPO = {"sfx": "sfx", "ambiente": "ambientes", "personagem": "personagens",
+                  "objeto": "objetos", "fundo": "fundos", "mascote": "mascotes"}
+
+
+def adicionar_pose(id: str, pose: str, arquivo: str | Path, *,
+                   entrada_extra: dict | None = None,
+                   root: str | Path | None = None) -> dict:
+    """Anexa uma pose nova a um asset existente (nunca sobrescreve sha diferente).
+
+    Emergência: um asset reutilizado do T2 ganha poses que o episódio novo
+    gerou; o id é o mesmo, a pose é nova (`parada`, `corre`, ...).
+    """
+    root = Path(root or raiz())
+    origem = Path(arquivo)
+    if not origem.is_file():
+        raise ValueError(f"{id}: arquivo {origem} não existe")
+    if not isinstance(pose, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_\-]*", pose):
+        raise ValueError(f"{id}: pose inválida {pose!r}")
+    with _trava(root):
+        entradas = carregar(root)
+        entrada = entradas.get(id)
+        if entrada is None:
+            raise ValueError(f"{id}: id não existe no catálogo")
+        tipo = entrada.get("tipo")
+        if tipo not in _PASTA_DO_TIPO:
+            raise ValueError(f"{id}: tipo inválido {tipo!r}")
+        if tipo in ("objeto", "fundo") and pose != "base":
+            raise ValueError(f"{id}: {tipo} só aceita a pose 'base'")
+        pasta = _PASTA_DO_TIPO[tipo]
+        ext = origem.suffix.lower() or ".png"
+        relativo = (f"{pasta}/{id}/{pose}{ext}" if tipo in ("personagem", "mascote")
+                    else f"{pasta}/{id}{ext}")
+        sha = _sha(origem)
+        arquivos = dict(entrada.get("arquivos") or {})
+        shas = dict(entrada.get("sha256") or {})
+        if arquivos.get(pose) and shas.get(pose) == sha:
+            return entrada
+        destino = root / relativo
+        if destino.exists() and _sha(destino) != sha:
+            # Nunca sobrescreve: arquivo diferente com o mesmo nome de pose.
+            if tipo not in ("personagem", "mascote"):
+                raise ValueError(f"{id}: {relativo} já existe com sha diferente")
+            posicao = 2
+            while (root / f"{pasta}/{id}/{pose}_{posicao}{ext}").exists():
+                posicao += 1
+            relativo = f"{pasta}/{id}/{pose}_{posicao}{ext}"
+            destino = root / relativo
+        _copiar_atomico(origem, destino)
+        atualizada = dict(entrada)
+        if entrada_extra:
+            atualizada.update(entrada_extra)
+        arquivos[pose] = relativo
+        shas[pose] = sha
+        atualizada["arquivos"] = arquivos
+        atualizada["sha256"] = shas
+        entradas[id] = atualizada
+        _reescrever_catalogo(root, entradas)
+    return atualizada
 
 
 def registrar_uso(id: str, episodio: str, template: str,

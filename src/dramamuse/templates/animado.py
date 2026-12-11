@@ -137,6 +137,9 @@ def _regras() -> str:
         "`parada`; each value is a prompt suffix.\n"
         "- Optional asset keys: `segura`, `acoes` (verb list), `luz` {x, y}, "
         "`altura`, `y`, `chao`, `deitado`.\n"
+        "- Optional `biblioteca`: the id of an entry from the REUSABLE LIBRARY. "
+        "It reuses that image and does not count as a generated image; keep "
+        "`id`, `papel` and `nomes` of your own episode.\n"
         "- Scene: `id` (unique string), `fala` (English line), `fundo` (id of a "
         "`fundo` asset), `presentes` (list of `recorte` ids, can be empty).\n"
         "- Optional scene keys: `momento` (one of: " + momentos + "), `mascote` "
@@ -160,6 +163,57 @@ def _regras() -> str:
     )
 
 
+def _termos_do_roteiro(roteiro: dict) -> list[str]:
+    """Palavras do roteiro (título + falas) que alimentam o ranking da biblioteca."""
+    textos = [str(roteiro.get("titulo") or "")]
+    for cena in roteiro.get("cenas") or []:
+        if isinstance(cena, dict):
+            textos.append(str(cena.get("fala") or ""))
+    palavras = [palavra.strip(".,!?;:\"'()[]{}").lower()
+                for palavra in " ".join(textos).split()]
+    vistos: list[str] = []
+    for palavra in palavras:
+        if len(palavra) >= 3 and palavra not in vistos:
+            vistos.append(palavra)
+    return vistos
+
+
+def _resumo_da_biblioteca(roteiro: dict) -> str:
+    """Bloco do prompt com os assets reutilizáveis do T2 (vazio sem biblioteca)."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return ""
+    try:
+        itens = biblioteca.candidatos_recorte(_termos_do_roteiro(roteiro), limite=60)
+    except Exception:  # noqa: BLE001 - catálogo ilegível não derruba o diretor
+        return ""
+    if not itens:
+        return ""
+    linhas = []
+    for entrada in itens:
+        nomes = ", ".join(str(nome) for nome in (entrada.get("nomes") or []))
+        descricao = re.sub(r"\s+", " ", str(entrada.get("descricao") or "")).strip()
+        if len(descricao) > 120:
+            descricao = descricao[:117] + "..."
+        linha = f"- {entrada.get('id')}"
+        if nomes:
+            linha += f" | names: {nomes}"
+        if descricao:
+            linha += f" | {descricao}"
+        linhas.append(linha)
+    return (
+        "REUSABLE LIBRARY (style `t2_recorte`; reuse an existing look when the "
+        "story fits, create a new asset otherwise).\n"
+        "To reuse one, keep your own `id`, `papel` and `nomes` on the minimal "
+        "asset and add `\"biblioteca\": \"<library id>\"`. The image is copied "
+        "from the library instead of generated. Do not reuse an asset when the "
+        "story needs a different appearance.\n"
+        "Library entries:\n"
+        + "\n".join(linhas)
+        + "\n"
+    )
+
+
 def _prompt_usuario(roteiro: dict) -> str:
     fonte = {
         "titulo": roteiro.get("titulo", ""),
@@ -169,6 +223,7 @@ def _prompt_usuario(roteiro: dict) -> str:
     return (
         "Convert the ENGLISH SCRIPT below into the minimal T2 script.\n\n"
         + _regras()
+        + _resumo_da_biblioteca(roteiro)
         + "\nSOLVED EXAMPLE (same shape as `piloto/silbon_minimo.json`, without "
         "the `template` field):\n"
         + json.dumps(_exemplo_resolvido(), ensure_ascii=False, indent=2)
@@ -399,6 +454,7 @@ def _metricas(resultado: dict) -> dict:
         "ppm": narracao.get("ppm"),
         "imagens_geradas": int(imagens.get("geradas") or 0),
         "imagens_reusadas": int(imagens.get("reusadas") or 0),
+        "imagens_reutilizadas": int(imagens.get("reutilizadas") or 0),
         "renderizado": bool(renders.get(ESTILO)),
     }
 
@@ -724,6 +780,18 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
     return str(caminho)
 
 
+def _slug_do_episodio(pasta: Path) -> str:
+    """Slug real do episódio mesmo quando a pasta é staging (`.slug.staging-xxx`)."""
+    nome = Path(pasta).name
+    if nome.startswith("."):
+        nome = nome[1:]
+    for marcador in (".staging-", ".staging"):
+        if marcador in nome:
+            nome = nome.split(marcador, 1)[0]
+            break
+    return nome or "episodio"
+
+
 def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
                        dry_run: bool, custo_runware: dict | None = None,
                        contrato=None) -> dict:
@@ -792,6 +860,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             estilos=(ESTILO,),
             mascote_dir=mascote_dir,
             sfx_dir=str(sfx_licenciado),
+            episodio=_slug_do_episodio(pasta_saida),
             gerar_imagem=_imagem_com_custo,
         )
     finally:

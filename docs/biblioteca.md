@@ -69,3 +69,43 @@ biblioteca/
   comportamento antigo (banco real/procedural) e registra o fallback em `fontes_audio.txt`.
 - No T2, o ambiente pela biblioteca é resolvido quando a cena não traz `ambiente`
   explícito (o caminho normal vem de `ambientes_por_fundo` → tags → `tipo=ambiente`).
+
+## Reuso de personagens, objetos e monstros no T2 (item 3)
+
+- **Prompt do diretor** (`templates/animado.py`): quando a biblioteca existe, o
+  prompt leva um bloco `REUSABLE LIBRARY` com até 60 entradas de
+  `personagem`/`objeto` de `estilo="t2_recorte"`. A ordem é: resultados de
+  `biblioteca.buscar` com as palavras do roteiro (título + falas) e depois os
+  ids mais usados em `usos.jsonl`. Cada linha mostra id, `nomes` e descrição
+  curta. O diretor reutiliza marcando o asset do mínimo com
+  `"biblioteca": "<id>"`; `id`, `papel` e `nomes` continuam sendo do episódio.
+  Biblioteca vazia ou ausente: o prompt fica como antes.
+- **Validação do mínimo** (`scripts/piloto_recortes.py`): id inexistente, de
+  outro `estilo` ou de tipo incompatível gera **aviso** e o asset é gerado
+  normalmente; nunca derruba o episódio.
+- **Imagens**: asset com `biblioteca` válido copia os arquivos da biblioteca
+  (pose `base` e as poses que existirem) para `img/` em vez de chamar o
+  Runware; poses que faltarem são geradas e depois anexadas ao **mesmo id**
+  (`adicionar_pose`). Cada reuso entra em `usos.jsonl` e o resumo do episódio
+  conta `imagens_reutilizadas` (essas custam zero; o `custo_runware` só vê o
+  que foi gerado).
+- **Fim do episódio**: com o QA de enquadramento ok (não há QA de estilo no
+  código hoje), cada recorte e fundo NOVOS gerados entram no catálogo com
+  `tipo=personagem|objeto` (`papel` monstro também é `personagem`),
+  `estilo="t2_recorte"`, `templates=["animado"]`, tags/nomes/descrição do
+  asset, `origem={fonte:"runware", prompt, modelo}` e `criado_por=<slug do
+  episódio>`. Fundos entram como `tipo=fundo` com tag do `tipo_fundo`. Falha de
+  importação (id repetido com sha diferente, catálogo ilegível) vira aviso.
+  Dry-run, placeholders e imagens reaproveitadas do cache do próprio episódio
+  não são importados como novos.
+
+## Variante de template (T1 xilogravura) — fora deste PR
+
+O mesmo personagem pode ter uma variante por template com **os mesmos
+`nomes`** e outro `estilo`: `abuela` (`t2_recorte`) e
+`abuela__xilogravura` (`xilogravura`). O diretor do T2 só vê `t2_recorte`
+(`buscar(..., estilo="t2_recorte")`), então não cruza estilos por acidente.
+Para o T1, o diretor daquele template cria a variante com os mesmos `nomes`,
+`tags` e `descricao`, `tipo` igual e `estilo="xilogravura"`, e usa
+`"biblioteca": "abuela__xilogravura"` no asset do mínimo dele. A
+implementação no T1 fica num PR próprio.
