@@ -565,7 +565,7 @@ def test_secao_por_template_compara_rede_e_avisa_amostra_pequena():
                                    ("animado", 900, 20.0)):
         episodios.append({
             "episodio": f"ep-{template}-{views}",
-            "caracteristicas": {"template": template, "duracao_s": 50.0},
+            "caracteristicas": {"template_rotacao": template, "duracao_s": 50.0},
             "redes": {"tiktok": {"views": views, "watch_medio_s": watch,
                                  "retencao": watch / 50.0}},
         })
@@ -583,3 +583,32 @@ def test_secao_por_template_compara_rede_e_avisa_amostra_pequena():
     assert "| tiktok | dossie | 2 | 200 | 11 s | 22% |" in md
     assert "| tiktok | animado | 1 | 900 | 20 s | 40% |" in md
     assert f"<{MODULO.EXPERIMENTO_MIN_POSTS} posts" in md
+
+
+def test_relatorio_exclui_dossies_fora_da_rotacao_da_comparacao(tmp_path):
+    posts = []
+    episodios = {}
+    for i in range(27):
+        nome = f"avulso-2026-11-{i + 1:02d}-manha"
+        if i < 21:
+            views = 100
+            manifesto = _manifesto()
+            if i == 20:
+                _gravar(tmp_path / "out" / nome / "template.json",
+                        {"template": "dossie", "origem": "rotacao_unica"})
+        else:
+            views = 900
+            manifesto = _manifesto(template="animado", duracao_narracao_s=50.0)
+            _gravar(tmp_path / "out" / nome / "template.json",
+                    {"template": "animado", "origem": "rotacao"})
+        posts.append(_post(nome, "tiktok", views=views, watch=20.0))
+        episodios[nome] = (_roteiro(), manifesto)
+
+    analise, md = _rodar(tmp_path, posts, episodios)
+
+    assert analise["grupos"]["tiktok"]["template"]["dossie"]["n"] == 21
+    tabela = md.split("## Por template", 1)[1]
+    assert "| tiktok | animado | 6 | 900 | 20 s | 40% |" in tabela
+    assert "| tiktok | dossie |" not in tabela
+    assert "Amostra pequena por template (<6 posts)" in tabela
+    assert "outro template em tiktok (0)" in tabela

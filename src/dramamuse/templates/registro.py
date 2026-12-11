@@ -8,15 +8,18 @@ episodio (retomada mantem) e para o campo `template` do `manifesto.json`.
 Ordem da escolha (`escolher`): retomada > fixo (`DRAMAMUSE_TEMPLATE`) >
 rotacao (`DRAMAMUSE_TEMPLATES_ROTACAO`) > padrao `dossie`. A rotacao so
 considera templates com status "ativo" e prefere o que tem menos escolhas
-recentes: so contam os episodios cujo `template.json` registra
-`origem == "rotacao"` nos ultimos 14 dias.
+no turno, com desempate pela contagem global e pela ordem configurada.
+So contam pastas canonicas com `origem == "rotacao"` nos ultimos 14 dias.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import json
 import os
 import time
+
+from ..utils import slugify
 
 ARQUIVO = "template.json"
 PADRAO = "dossie"
@@ -31,7 +34,7 @@ class Template:
     status: str
 
 
-# Ordem do registro: e a ordem dos ativos e o desempate da rotacao.
+# Ordem do registro: e a ordem dos ativos.
 REGISTRO = (
     Template("dossie", "T1 Dossiê", "ativo"),
     Template("animado", "T2 Animado", "piloto"),
@@ -83,24 +86,26 @@ def _gravar(pasta_episodio: str, template_id: str, origem: str) -> None:
     os.replace(tmp, destino)
 
 
-def _contar_episodios(out_dir: str, template_id: str, ignorar: str) -> int:
-    """Escolhas recentes deste template pela propria rotacao em `out_dir`.
+def _turno(slug: str) -> str | None:
+    _, separador, sufixo = slug.lower().rpartition("-")
+    return sufixo if separador and sufixo in ("manha", "noite") else None
 
-    Só conta `<pasta>/template.json` com `origem == "rotacao"` e mtime dentro da
-    janela. Episodios com origem "padrao"/"fixo", ou anteriores ao registro
-    (sem `template.json`), nao entram: a rotacao enxerga so as vezes em que ela
-    mesma decidiu, entao ligar a rotacao ja alterna desde o primeiro dia.
-    """
+
+def _contar_episodios(
+    out_dir: str, slug: str, candidatos: list[str],
+) -> tuple[Counter[str], Counter[str]]:
+    """Conta escolhas da rotacao no turno do episodio e no total."""
+    turno = _turno(slug)
+    por_turno: Counter[str] = Counter()
+    total: Counter[str] = Counter()
     limite = time.time() - JANELA_DIAS * 86400
     try:
         entradas = list(os.scandir(out_dir))
     except OSError:
-        return 0
-    total = 0
+        return por_turno, total
     for entrada in entradas:
-        if entrada.name.startswith(".") or not entrada.is_dir():
-            continue
-        if os.path.abspath(entrada.path) == ignorar:
+        if (entrada.name == slug or entrada.name != slugify(entrada.name)
+                or not entrada.is_dir(follow_symlinks=False)):
             continue
         caminho = os.path.join(entrada.path, ARQUIVO)
         try:
@@ -114,9 +119,12 @@ def _contar_episodios(out_dir: str, template_id: str, ignorar: str) -> int:
             continue
         if dados.get("origem") != "rotacao":
             continue
-        if dados.get("template") == template_id:
-            total += 1
-    return total
+        template = dados.get("template")
+        if template in candidatos:
+            total[template] += 1
+            if _turno(entrada.name) == turno:
+                por_turno[template] += 1
+    return por_turno, total
 
 
 def escolher(out_dir: str, pasta_episodio: str) -> str:
@@ -153,12 +161,15 @@ def escolher(out_dir: str, pasta_episodio: str) -> str:
                 continue
             if template.id not in candidatos:
                 candidatos.append(template.id)
-        if not candidatos:
-            candidatos = [PADRAO]
-        ignorar = os.path.abspath(pasta_episodio)
-        # `min` devolve o primeiro da lista no empate: a ordem da variavel decide.
-        escolhido = min(candidatos,
-                        key=lambda tid: _contar_episodios(out_dir, tid, ignorar))
+        if len(candidatos) < 2:
+            escolhido = candidatos[0] if candidatos else PADRAO
+            _gravar(pasta_episodio, escolhido, "rotacao_unica" if candidatos else "padrao")
+            return escolhido
+        nome = os.path.basename(os.path.normpath(pasta_episodio))
+        slug = nome[1:].split(".staging-", 1)[0] if nome.startswith(".") else nome
+        por_turno, total = _contar_episodios(out_dir, slug, candidatos)
+        # Em empate nas duas contagens, min preserva a ordem da variavel.
+        escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
         _gravar(pasta_episodio, escolhido, "rotacao")
         return escolhido
 

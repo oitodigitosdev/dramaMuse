@@ -10,7 +10,7 @@ Uso:
 
 Le o snapshot `*.json` mais recente pelo nome (ex.: `20261130T1226Z.json`),
 descarta posts publicados ha menos de `--min-horas` em relacao a `lido_em_brt`,
-junta `roteiro.json` e `manifesto.json` de cada episodio (somente leitura) e
+junta `roteiro.json`, `manifesto.json` e `template.json` de cada episodio e
 grava `analise.json` + `analise.md` em `--saida`.
 
 Nao usa rede nem API paga. O `ffprobe`, quando existe, so mede `short.mp4` como
@@ -222,6 +222,7 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
     n_imagens = sum(contagens_imagens) if contagens_imagens else None
 
     turno = _RE_TURNO.search(episodio)
+    escolha = _dict(_ler_json(pasta / "template.json"))
     return {
         "modo": _texto(roteiro.get("modo")) or "inventado",
         "titulo": _texto(roteiro.get("titulo")),
@@ -236,6 +237,9 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
         "provedor_tts": _texto(dados.get("provedor_tts")),
         "humor": _texto(dados.get("humor")),
         "template": _texto(dados.get("template")) or "dossie",
+        "template_rotacao": (
+            _texto(escolha.get("template")) if escolha.get("origem") == "rotacao" else None
+        ),
         "trilha": _texto(dados.get("trilha")),
     }
 
@@ -395,12 +399,14 @@ def _mediana(valores: list[float]) -> float | None:
     return median(valores) if valores else None
 
 
-def medianas_por_grupo(episodios: list[dict[str, Any]]) -> dict[str, Any]:
+def medianas_por_grupo(
+    episodios: list[dict[str, Any]], campos: tuple[str, ...] = CATEGORICAS,
+) -> dict[str, Any]:
     redes = sorted({rede for ep in episodios for rede in ep["redes"]})
     resultado: dict[str, Any] = {}
     for rede in redes:
         por_categoria: dict[str, Any] = {}
-        for campo in CATEGORICAS:
+        for campo in campos:
             grupos: dict[str, dict[str, Any]] = {}
             for ep in episodios:
                 met = _dict(_dict(ep.get("redes")).get(rede))
@@ -605,15 +611,15 @@ def _ordenar_por_tiktok(episodios: list[dict[str, Any]]) -> list[dict[str, Any]]
 
 
 def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
-    """Compara os templates so quando ha mais de um com dados em pelo menos uma rede."""
-    grupos = analise.get("grupos") or {}
-    por_rede: dict[str, dict[str, dict[str, Any]]] = {}
-    for rede, por_categoria in grupos.items():
-        do_template = (por_categoria or {}).get("template") or {}
-        if do_template:
-            por_rede[rede] = do_template
+    """Compara somente posts de episodios escolhidos pela rotacao."""
+    episodios = [
+        ep for ep in analise.get("episodios", [])
+        if _dict(ep.get("caracteristicas")).get("template_rotacao")
+    ]
+    grupos = medianas_por_grupo(episodios, ("template_rotacao",))
+    por_rede = {rede: categorias["template_rotacao"] for rede, categorias in grupos.items()}
     usados = {nome for do_template in por_rede.values() for nome in do_template}
-    if len(usados) < 2:
+    if not usados:
         return
 
     linhas.append("## Por template")
@@ -622,6 +628,10 @@ def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
     linhas.append("|---|---|---|---|---|---|")
     pequenos: list[str] = []
     for rede, do_template in sorted(por_rede.items()):
+        for nome in sorted(usados - do_template.keys()):
+            pequenos.append(f"{nome} em {rede} (0)")
+        if len(usados) == 1:
+            pequenos.append(f"outro template em {rede} (0)")
         for nome, dados in sorted(do_template.items()):
             n = dados.get("n") or 0
             linhas.append(
