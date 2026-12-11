@@ -250,15 +250,22 @@ def _modelar(args) -> None:
         tema = args.tema or str(ref.get("id") or "")
         salvo = pipeline.roteiro_salvo_na_retomada(
             tema, args.out, referencia_id=str(ref.get("id") or ""))
+        from .templates import registro as templates_registro
+        template_modelado = templates_registro.escolher(
+            args.out, os.path.join(args.out, slugify(tema)), persistir=False)
         if salvo is not None:
+            if (template_modelado == "animado"
+                    and modelado.falas_com_marca_de_adulto(salvo)):
+                identificador = str(ref.get("id") or "")
+                print(f"NARRADOR_ADULTO {identificador} — fala adulta em 1a pessoa "
+                      "no roteiro salvo; modelado recusado para o T2")
+                recusadas.add(identificador)
+                continue
             roteiro = salvo
         else:
             if not args.dry_run:
                 pipeline.exigir_mascote_antes_de_modelar(tema, args.out)
             texto = modelado.texto_da_referencia(ref)
-            from .templates import registro as templates_registro
-            template_modelado = templates_registro.escolher(
-                args.out, os.path.join(args.out, slugify(tema)), persistir=False)
             salvas = modelado.trocas_salvas(
                 ref, lambda ref=ref, texto=texto, template_modelado=template_modelado: modelado.cultura_e_trocas(
                     texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
@@ -270,16 +277,13 @@ def _modelar(args) -> None:
                                               titulo=salvas.get("titulo"),
                                               capa=salvas.get("capa"),
                                               descricao=salvas.get("descricao"))
-            if template_modelado == "animado":
-                try:
-                    roteiro = modelado.adaptar_narrador_animado(
-                        roteiro, dry_run=args.dry_run)
-                except modelado.NarradorAdulto as erro:
-                    identificador = str(ref.get("id") or "")
-                    print(f"NARRADOR_ADULTO {identificador} — {erro}; "
-                          "modelado recusado para o T2")
-                    recusadas.add(identificador)
-                    continue
+            if (template_modelado == "animado"
+                    and modelado.falas_com_marca_de_adulto(roteiro)):
+                identificador = str(ref.get("id") or "")
+                print(f"NARRADOR_ADULTO {identificador} — fala adulta em 1a pessoa; "
+                      "modelado recusado para o T2")
+                recusadas.add(identificador)
+                continue
             roteiro = modelado.reescrever_imagens(
                 roteiro, dry_run=args.dry_run, referencia=ref)
         try:
