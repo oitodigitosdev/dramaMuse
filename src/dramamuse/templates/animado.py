@@ -634,10 +634,14 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
     if contrato is None:
         contrato = perfil_ativo()
     caminho = Path(caminho)
-    filtro = render._loudnorm_medido(str(caminho), alvo=alvo_loudness(contrato),
-                                     timeout=TIMEOUT_LOUDNORM_S)
     tmp = caminho.with_name(caminho.name + ".loudnorm.mp4")
     try:
+        # Uma tentativa interrompida pode ter deixado o parcial no lugar; a
+        # retomada não pode medi-lo nem mantê-lo se a nova tentativa estourar.
+        tmp.unlink(missing_ok=True)
+        filtro = render._loudnorm_medido(
+            str(caminho), alvo=alvo_loudness(contrato),
+            timeout=TIMEOUT_LOUDNORM_S)
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(caminho),
              "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filtro,

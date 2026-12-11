@@ -534,7 +534,13 @@ def test_normalizar_loudness_passa_timeout_ao_ffmpeg(tmp_path, monkeypatch):
 
     mp4 = tmp_path / "mix.mp4"
     mp4.write_bytes(b"nao importa")
-    monkeypatch.setattr(render, "_loudnorm_medido", lambda *a, **k: "loudnorm=I=-14")
+    medicoes = []
+
+    def fake_medido(caminho, **kw):
+        medicoes.append(kw)
+        return "loudnorm=I=-14"
+
+    monkeypatch.setattr(render, "_loudnorm_medido", fake_medido)
     chamadas = []
 
     def fake_run(cmd, **kw):
@@ -545,6 +551,8 @@ def test_normalizar_loudness_passa_timeout_ao_ffmpeg(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
     animado.normalizar_loudness(mp4)
 
+    assert medicoes, "normalizar_loudness nao mediu o loudness"
+    assert medicoes[0].get("timeout") == animado.TIMEOUT_LOUDNORM_S
     assert chamadas, "normalizar_loudness nao chamou subprocess.run"
     assert chamadas[0].get("timeout") == animado.TIMEOUT_LOUDNORM_S
 
@@ -555,7 +563,13 @@ def test_normalizar_loudness_timeout_apaga_temporario(tmp_path, monkeypatch):
 
     mp4 = tmp_path / "mix.mp4"
     mp4.write_bytes(b"nao importa")
-    monkeypatch.setattr(render, "_loudnorm_medido", lambda *a, **k: "loudnorm=I=-14")
+    medicoes = []
+
+    def fake_medido(caminho, **kw):
+        medicoes.append(kw)
+        return "loudnorm=I=-14"
+
+    monkeypatch.setattr(render, "_loudnorm_medido", fake_medido)
     tmp = mp4.with_name(mp4.name + ".loudnorm.mp4")
 
     def fake_run(cmd, **kw):
@@ -566,7 +580,29 @@ def test_normalizar_loudness_timeout_apaga_temporario(tmp_path, monkeypatch):
     with pytest.raises(TimeoutError, match="normalização de loudness"):
         animado.normalizar_loudness(mp4)
 
+    assert medicoes[0].get("timeout") == animado.TIMEOUT_LOUDNORM_S
     assert not tmp.exists(), "o temporario .loudnorm.mp4 deveria ter sido apagado"
+
+
+def test_normalizar_loudness_timeout_na_medicao_apaga_parcial(
+        tmp_path, monkeypatch):
+    """Parcial de uma tentativa anterior não sobrevive a um novo timeout."""
+    from dramamuse import render
+
+    mp4 = tmp_path / "mix.mp4"
+    mp4.write_bytes(b"nao importa")
+    tmp = mp4.with_name(mp4.name + ".loudnorm.mp4")
+    tmp.write_bytes(b"parcial de tentativa interrompida")
+
+    def fake_medido(caminho, **kw):
+        assert not tmp.exists(), "o parcial deveria sumir antes da medição"
+        raise TimeoutError("medição estourou")
+
+    monkeypatch.setattr(render, "_loudnorm_medido", fake_medido)
+    with pytest.raises(TimeoutError):
+        animado.normalizar_loudness(mp4)
+
+    assert not tmp.exists(), "o parcial deveria ter sido apagado"
 
 
 def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
