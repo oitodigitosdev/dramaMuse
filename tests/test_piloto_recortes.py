@@ -169,6 +169,8 @@ def test_dry_run_so_props_cobre_a_duracao_sem_buracos(dry):
     assert resultado["renders"] == {}
     assert resultado["mix"]["palavras_por_minuto"] > 0
     assert 140 <= resultado["mix"]["palavras_por_minuto"] <= 155
+    tempos = json.loads((saida / "audio" / "tempos-dry.json").read_text())
+    assert tempos["_meta"]["ppm"] == props_a["tts"]["ppm"] == resultado["mix"]["palavras_por_minuto"]
     assert props_recortes["cenas"] == props_a["cenas"]
 
 
@@ -837,7 +839,7 @@ def test_dry_run_na_mesma_saida_nao_contamina_a_rodada_real(monkeypatch, tmp_pat
 
     chamadas_audio, chamadas_img = [], []
 
-    def sintetizar_falso(fala, destino, voz, template):
+    def sintetizar_falso(fala, destino, voz, template, *, orcamento=None):
         chamadas_audio.append(fala)
         piloto._silencio_mp3(destino, 2.0)
         return piloto.distribuir_palavras(fala, 2.0), 2.0, 1.0
@@ -880,7 +882,7 @@ def test_dry_run_na_mesma_saida_nao_contamina_a_rodada_real(monkeypatch, tmp_pat
 def test_cache_por_fala_reaproveita_a_mesma_voz_e_invalida_na_troca(monkeypatch, tmp_path):
     chamadas = []
 
-    def sintetizar_falso(fala, destino, voz, template):
+    def sintetizar_falso(fala, destino, voz, template, *, orcamento=None):
         chamadas.append((fala, voz))
         piloto._silencio_mp3(destino, 1.0)
         return piloto.distribuir_palavras(fala, 1.0), 1.0, 1.0
@@ -900,6 +902,193 @@ def test_cache_por_fala_reaproveita_a_mesma_voz_e_invalida_na_troca(monkeypatch,
     outra_voz["voz"]["gemini"]["voz"] = "Puck"
     piloto.preparar_narracao(roteiro, saida, dry_run=False, template=outra_voz)
     assert len(chamadas) == 2
+
+
+# --------------------------------------------------------------------------
+# fallback do episódio inteiro para o Edge quando o Gemini falha (429)
+# --------------------------------------------------------------------------
+def _template_edge() -> dict:
+    edge = json.loads(json.dumps(TEMPLATE_GEMINI))
+    edge["voz"]["provedor"] = "edge"
+    return edge
+
+
+def _fake_por_provedor(chamadas, falhar_a_partir_de=None):
+    """Fala falsa: gemini pode falhar (429) depois de N sínteses; edge sempre
+    entrega um MP3 de 1 s. Sem rede."""
+    estado = {"gemini": 0}
+
+    def sintetizar(fala, destino, voz, template, *, orcamento=None):
+        provedor = template["voz"]["provedor"]
+        chamadas.append((provedor, fala))
+        if provedor == "gemini":
+            estado["gemini"] += 1
+            if (falhar_a_partir_de is not None
+                    and estado["gemini"] >= falhar_a_partir_de):
+                raise _erro_http(429)
+        piloto._silencio_mp3(destino, 1.0)
+        return piloto.distribuir_palavras(fala, 1.0), 1.0, 1.0
+
+    return sintetizar
+
+
+def _roteiro_tres() -> dict:
+    return {"cenas": [{"id": "s01", "fala": "one"},
+                      {"id": "s02", "fala": "two"},
+                      {"id": "s03", "fala": "three"}]}
+
+
+def test_gemini_429_sempre_cai_com_episodio_inteiro_no_edge(monkeypatch, tmp_path, capsys):
+    chamadas = []
+    monkeypatch.setattr(piloto, "_sintetizar_cena",
+                        _fake_por_provedor(chamadas, falhar_a_partir_de=1))
+
+    narracao = piloto.preparar_narracao(
+        _roteiro_tres(), tmp_path / "saida", dry_run=False, template=TEMPLATE_GEMINI)
+
+    assert narracao["provedor_tts"] == "edge"
+    assert narracao["voz_tts"] == TEMPLATE_GEMINI["voz"]["voz"]
+    assert narracao["fallback_tts"] == "gemini 429"
+    # todas as cenas na voz Edge, nenhuma voz gemini na narração
+    assert [p for p, _ in chamadas] == ["gemini", "edge", "edge", "edge"]
+    saida = capsys.readouterr().out
+    assert "episodio inteiro no fallback edge" in saida
+    assert "todas refeitas no Edge" in saida
+
+    audio = tmp_path / "saida" / "audio"
+    arquivos = sorted(audio.glob("fala-*.mp3"))
+    assert len(arquivos) == 3
+    templates_edge = _template_edge()
+    esperadas = {piloto._assinatura_da_fala(c["fala"], templates_edge,
+                                            narracao["voz_tts"])
+                 for c in _roteiro_tres()["cenas"]}
+    assert {p.stem.split("-", 2)[2] for p in arquivos} == esperadas
+
+    meta = json.loads((audio / "tempos.json").read_text(encoding="utf-8"))["_meta"]
+    assert meta["provedor_tts"] == "edge"
+    assert meta["voz"] == TEMPLATE_GEMINI["voz"]["voz"]
+    assert meta["fallback_tts"] == "gemini 429"
+    assert meta["ppm"] == narracao["ppm"]
+
+
+def test_gemini_falha_na_terceira_fala_refaz_todas_no_edge(monkeypatch, tmp_path):
+    chamadas = []
+    monkeypatch.setattr(piloto, "_sintetizar_cena",
+                        _fake_por_provedor(chamadas, falhar_a_partir_de=3))
+    monkeypatch.setattr(piloto.time, "sleep", lambda s: None)
+
+    narracao = piloto.preparar_narracao(
+        _roteiro_tres(), tmp_path / "saida", dry_run=False, template=TEMPLATE_GEMINI)
+
+    assert narracao["provedor_tts"] == "edge"
+    assert narracao["fallback_tts"] == "gemini 429"
+    # 2 falas Gemini boas feitas e descartadas; as 3 refeitas no Edge
+    assert [p for p, _ in chamadas] == [
+        "gemini", "gemini", "gemini", "edge", "edge", "edge"]
+    audio = tmp_path / "saida" / "audio"
+    templates_edge = _template_edge()
+    esperadas = {piloto._assinatura_da_fala(c["fala"], templates_edge,
+                                            narracao["voz_tts"])
+                 for c in _roteiro_tres()["cenas"]}
+    # nenhum arquivo Gemini sobra no episódio: só as assinaturas Edge
+    assert {p.stem.split("-", 2)[2] for p in audio.glob("fala-*.mp3")} == esperadas
+
+
+def test_gemini_ok_segue_gemini(monkeypatch, tmp_path, capsys):
+    chamadas = []
+    monkeypatch.setattr(piloto, "_sintetizar_cena", _fake_por_provedor(chamadas))
+    monkeypatch.setattr(piloto.time, "sleep", lambda s: None)
+
+    narracao = piloto.preparar_narracao(
+        _roteiro_tres(), tmp_path / "saida", dry_run=False, template=TEMPLATE_GEMINI)
+
+    assert narracao["provedor_tts"] == "gemini"
+    assert narracao["voz_tts"] == "Zephyr"
+    assert narracao["fallback_tts"] is None
+    assert [p for p, _ in chamadas] == ["gemini"] * 3
+    assert "fallback edge" not in capsys.readouterr().out
+    meta = json.loads(
+        (tmp_path / "saida" / "audio" / "tempos.json").read_text(encoding="utf-8"))
+    assert meta["_meta"]["provedor_tts"] == "gemini"
+    assert meta["_meta"]["voz"] == "Zephyr"
+    assert meta["_meta"]["fallback_tts"] is None
+    # O padding do MP3 varia entre versões do ffmpeg.
+    ppm = round(3 * 60 / piloto._duracao(narracao["audio"]), 1)
+    assert meta["_meta"]["ppm"] == narracao["ppm"] == ppm
+
+
+def test_assinatura_da_fala_separa_edge_de_gemini():
+    gemini = piloto._assinatura_da_fala("one two", TEMPLATE_GEMINI)
+    edge = piloto._assinatura_da_fala(
+        "one two", _template_edge(), TEMPLATE_GEMINI["voz"]["voz"])
+    assert gemini != edge
+
+
+def test_reutiliza_fala_gemini_gravada_antes_da_calibracao_edge(monkeypatch, tmp_path):
+    from dramamuse import tts_gemini
+
+    fala = "one"
+    insumos = {
+        "provedor": "gemini", "voz": "Zephyr", "estilo": "hushed and scared",
+        "modelo": tts_gemini.modelo_ativo(), "texto": fala, "dry_run": False,
+    }
+    assinatura = piloto._hash(json.dumps(insumos, ensure_ascii=False, sort_keys=True))
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    piloto._silencio_mp3(audio / f"fala-01-{assinatura}.mp3", 1.0)
+
+    def sintetizar(*args, **kwargs):
+        pytest.fail("Tentou sintetizar uma fala Gemini já gravada")
+
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar)
+    narracao = piloto.preparar_narracao(
+        {"cenas": [{"id": "s01", "fala": fala}]}, tmp_path, False, TEMPLATE_GEMINI)
+    assert narracao["provedor_tts"] == "gemini"
+
+
+def test_erro_no_ajuste_edge_nao_poe_audio_incompleto_no_cache(monkeypatch, tmp_path):
+    chamadas = []
+
+    def sintetizar(fala, destino, voz, template, *, orcamento=None):
+        provedor = template["voz"]["provedor"]
+        chamadas.append((provedor, fala))
+        if provedor == "gemini" and fala != "one":
+            raise _erro_http(429)
+        piloto._silencio_mp3(destino, 1.0)
+        if provedor == "edge":
+            raise RuntimeError("falha ao ajustar o ritmo")
+        return piloto.distribuir_palavras(fala, 1.0), 1.0, 1.0
+
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar)
+    monkeypatch.setattr(piloto.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="falha ao ajustar o ritmo"):
+        piloto.preparar_narracao(_roteiro_tres(), tmp_path, False, TEMPLATE_GEMINI)
+
+    assinatura = piloto._assinatura_da_fala("one", TEMPLATE_GEMINI)
+    arquivos = sorted(p.name for p in (tmp_path / "audio").glob("fala-*.mp3"))
+    assert arquivos == [f"fala-01-{assinatura}.mp3"]
+    assert chamadas == [("gemini", "one"), ("gemini", "two"), ("edge", "one")]
+
+
+def test_espera_do_gemini_para_no_orcamento_e_cai_para_o_edge(monkeypatch, tmp_path):
+    from dramamuse import tts_gemini
+
+    esperas = []
+
+    def sempre_429(fala, destino, estilo=None, voz=None):
+        raise _erro_http(429)
+
+    monkeypatch.setattr(tts_gemini, "sintetizar", sempre_429)
+    monkeypatch.setattr(piloto.time, "sleep", lambda s: esperas.append(s))
+
+    orcamento = [float(piloto.ESPERA_GEMINI_MAX_S)]
+    with pytest.raises(requests.HTTPError):
+        piloto._sintetizar_gemini("one two", tmp_path / "fala.wav", None, None,
+                                  orcamento=orcamento)
+    # 20+40+60 = 120 s: a 4ª espera não cabe no orçamento do episódio
+    assert esperas == [20, 40, 60]
+    assert sum(esperas) == piloto.ESPERA_GEMINI_MAX_S == 120
+    assert orcamento == [0.0]
 
 
 # --------------------------------------------------------------------------
@@ -939,7 +1128,7 @@ def test_fala_wav_24k_vira_o_formato_padrao(tmp_path):
 def test_narracao_tem_a_soma_das_falas(tmp_path, monkeypatch):
     duracoes = {"one": 1.0, "two three": 1.5}
 
-    def sintetizar_falso(fala, destino, voz, template):
+    def sintetizar_falso(fala, destino, voz, template, *, orcamento=None):
         bruto = destino.with_name(destino.stem + ".24k.wav")
         _wav_tom(bruto, duracoes[fala], taxa=24000)
         piloto._padronizar_fala(bruto, destino)
@@ -961,7 +1150,7 @@ def test_narracao_tem_a_soma_das_falas(tmp_path, monkeypatch):
 
 
 def test_narracao_falha_quando_a_concat_perde_fala(tmp_path, monkeypatch):
-    def sintetizar_falso(fala, destino, voz, template):
+    def sintetizar_falso(fala, destino, voz, template, *, orcamento=None):
         bruto = destino.with_name(destino.stem + ".24k.wav")
         _wav_tom(bruto, 1.0, taxa=24000)
         piloto._padronizar_fala(bruto, destino)
@@ -1002,6 +1191,136 @@ def test_calibrar_ritmo_acelera_mede_e_guarda_o_atempo(tmp_path):
     assert atempo == 1.25
     # 3,0 s / 1,25 = 2,4 s; fala acelerada dentro do teto
     assert piloto._duracao(audio) == pytest.approx(2.4, abs=0.1)
+
+
+def test_atempo_desacelera_so_quando_pedido_e_respeita_o_piso():
+    meta = (145, 155)
+    # Gemini (padrão): acima da meta continua sem mexer
+    assert piloto._fator_atempo(180, meta) == 1.0
+    # Edge: desacelera até o meio da faixa, com piso de 0,85
+    assert piloto._fator_atempo(160, meta, desacelerar=True) == pytest.approx(
+        150 / 160, rel=1e-4)
+    assert piloto._fator_atempo(180, meta, desacelerar=True) == piloto.ATEMPO_MIN == 0.85
+    assert piloto._fator_atempo(150, meta, desacelerar=True) == 1.0
+
+
+def test_rate_para_meta_calcula_o_mais_lento_e_limita_em_35():
+    meta = (145, 155)
+    # 187 ppm a -15%: base a 0% = 220 ppm; 150 ppm pede ~ -32%
+    assert piloto._rate_para_meta(187.0, -15, meta) == -32
+    # dentro da meta devolve o rate atual (não ressintetiza)
+    assert piloto._rate_para_meta(150.0, -15, meta) == -15
+    assert piloto._rate_para_meta(140.0, -15, meta) == -15
+    # nunca passa do piso nem acelera
+    assert piloto._rate_para_meta(400.0, -15, meta) == piloto.RATE_MIN == -35
+    # rate de template já além do piso fica no piso, não passa de -35
+    assert piloto._rate_para_meta(187.0, -40, meta) == piloto.RATE_MIN == -35
+
+
+def _edge_falso(ppm_rate0: float, chamadas: list[int]):
+    """Edge simulado: duração controlada por ppm(rate) = base * (1 + rate/100)."""
+    def sintetizar(texto, destino, voz, dry_run, ritmo=0, *args, **kwargs):
+        chamadas.append(ritmo)
+        dur = len(texto.split()) * 60.0 / (ppm_rate0 * (1 + ritmo / 100.0))
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+             f"sine=frequency=440:sample_rate=44100:duration={dur:.3f}",
+             "-ac", "1", "-c:a", "libmp3lame", "-b:a", "128k", str(destino)],
+            check=True,
+        )
+        marcas = piloto.distribuir_palavras(texto, dur)
+        return [{"inicio": 0.0, "fim": dur, "palavras": marcas}], dur
+    return sintetizar
+
+
+def _template_edge_ritmo(ritmo=-15):
+    template = json.loads(json.dumps(TEMPLATE_GEMINI))
+    template["voz"].update({"provedor": "edge", "ritmo": ritmo,
+                            "ritmo_alvo_ppm": [145, 155]})
+    return template
+
+
+FALA_30 = " ".join(f"w{i}" for i in range(30))
+
+
+def test_edge_acima_da_meta_ressintetiza_uma_vez_e_entra_na_faixa(tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    chamadas: list[int] = []
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(220.0, chamadas))
+    template = _template_edge_ritmo()
+    destino = tmp_path / "fala.mp3"
+
+    palavras, dur, atempo = piloto._sintetizar_cena(
+        FALA_30, destino, "en-US-ChristopherNeural", template)
+
+    # a -15% dá 187 ppm; ressintetiza a -32% e cai para ~150 ppm
+    assert chamadas == [-15, -32]
+    assert piloto._medir_ppm(FALA_30, destino) == pytest.approx(150, abs=2.5)
+    assert atempo == 1.0  # a ressíntese bastou; sem atempo extra
+    assert len(palavras) == 30
+
+
+def test_edge_dentro_da_meta_nao_mexe(tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    chamadas: list[int] = []
+    # base 176,5 a -15% = 150 ppm, no meio da faixa
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(176.5, chamadas))
+    destino = tmp_path / "fala.mp3"
+
+    _, _, atempo = piloto._sintetizar_cena(
+        FALA_30, destino, "en-US-ChristopherNeural", _template_edge_ritmo())
+
+    assert chamadas == [-15]
+    assert atempo == 1.0
+    assert piloto._medir_ppm(FALA_30, destino) == pytest.approx(150, abs=2.5)
+
+
+def test_edge_usa_o_ritmo_do_template_e_nao_o_global(tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    chamadas: list[int] = []
+    # base 220 a -30% = 154 ppm, já na meta: a primeira síntese usa o template
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(220.0, chamadas))
+    monkeypatch.setattr(piloto, "RITMO_PILOTO", -15)
+    destino = tmp_path / "fala.mp3"
+
+    piloto._sintetizar_cena(FALA_30, destino, "en-US-ChristopherNeural",
+                            _template_edge_ritmo(-30))
+
+    assert chamadas == [-30]
+
+
+def test_edge_abaixo_da_meta_acelera_como_hoje(tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    chamadas: list[int] = []
+    # base 165 a -15% = 140 ppm, abaixo da meta: acelera com atempo
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(165.0, chamadas))
+    destino = tmp_path / "fala.mp3"
+
+    _, _, atempo = piloto._sintetizar_cena(
+        FALA_30, destino, "en-US-ChristopherNeural", _template_edge_ritmo())
+
+    assert chamadas == [-15]  # sem ressíntese
+    assert atempo > 1.0
+    assert 145 <= piloto._medir_ppm(FALA_30, destino) <= 155
+
+
+def test_edge_no_piso_desacelera_audio_e_marcas_juntos(tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    chamadas: list[int] = []
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(300.0, chamadas))
+    destino = tmp_path / "fala.mp3"
+
+    palavras, dur, atempo = piloto._sintetizar_cena(
+        FALA_30, destino, "en-US-ChristopherNeural", _template_edge_ritmo())
+
+    assert chamadas == [-15, -35]
+    assert atempo == 0.85
+    assert palavras[-1]["end_ms"] / 1000 == pytest.approx(dur, abs=0.08)
 
 
 # --------------------------------------------------------------------------

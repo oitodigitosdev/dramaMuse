@@ -30,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -59,6 +60,10 @@ PAUSA_CENAS_S = 0.35
 # (429/500/503), no máximo 5 novas tentativas depois da primeira.
 ESPERAS_GEMINI_S = (20, 40, 60, 60, 60)
 STATUS_GEMINI_TRANSITORIOS = (429, 500, 503)
+# Orçamento de espera do Gemini por episódio do T2: somadas as esperas entre
+# tentativas, passando disso o episódio inteiro cai para a voz Edge do template
+# (como o T1), em vez de derrubar o episódio com 429.
+ESPERA_GEMINI_MAX_S = 120
 PAUSA_ENTRE_FALAS_GEMINI_S = 4
 PALAVRAS_POR_MINUTO_DRY = 155  # espelha a meta do piloto (140-155)
 RITMO_PILOTO = -15  # Edge TTS mais lento: virais ficam em 140-155 palavras/min
@@ -70,6 +75,14 @@ SR = 44100
 BITRATE_FALA = "128k"
 # Aceleração máxima do `atempo` para chegar à meta de ritmo (preserva o tom).
 ATEMPO_MAX = 1.25
+# Desaceleração máxima do `atempo` (>= 0,85) quando a fala Edge, já
+# ressintetizada no rate mais lento, ainda passa da meta.
+ATEMPO_MIN = 0.85
+# Rate mínimo do Edge na ressíntese corretiva (mais lento que isso fica arrastado).
+RATE_MIN = -35
+# Versão da calibração de ritmo: entra na assinatura da fala para invalidar
+# áudios em cache sintetizados antes de o piloto corrigir para baixo.
+CALIBRACAO_RITMO = "v3-desacelera-com-marcas"
 # A narração concatenada pode divergir no máximo isto da soma das falas + pausas.
 TOLERANCIA_NARRACAO_S = 0.3
 GANHO_MUSICA = 1.0       # cama contínua; os -20 dB sob a voz vêm do ducking
@@ -1608,17 +1621,24 @@ def _status_http(erro: Exception) -> int | None:
 
 
 def _sintetizar_gemini(fala: str, destino: Path, estilo: str | None,
-                       voz: str | None) -> None:
+                       voz: str | None, *,
+                       orcamento: list[float] | None = None) -> None:
     """Chama o Gemini com retry nos 429/500/503; outros erros sobem na hora.
 
     `tts_gemini.sintetizar` faz uma tentativa só de propósito: o retry mora
-    aqui. O log da espera não repete a chave nem o corpo do pedido."""
+    aqui. O log da espera não repete a chave nem o corpo do pedido.
+    `orcamento` (lista de 1 posição) é o tempo de espera do episódio: sem saldo
+    para a próxima espera, o erro sobe e o chamador cai para o Edge."""
     from dramamuse import tts_gemini
 
     ultimo: Exception | None = None
     status: int | None = None
     for tentativa, espera in enumerate((0, *ESPERAS_GEMINI_S)):
         if espera:
+            if orcamento is not None:
+                if espera > orcamento[0]:
+                    break
+                orcamento[0] -= espera
             print(f"tts gemini: HTTP {status} na fala; aguardando {espera} s "
                   f"antes da tentativa {tentativa + 1}", flush=True)
             time.sleep(espera)
@@ -1634,6 +1654,17 @@ def _sintetizar_gemini(fala: str, destino: Path, estilo: str | None,
     raise ultimo
 
 
+def _voz_gemini(voz_cfg: dict) -> str:
+    from dramamuse import tts_gemini
+
+    return str((voz_cfg.get("gemini") or {}).get("voz") or tts_gemini.voz_ativa())
+
+
+def _ritmo_edge(voz_cfg: dict) -> int:
+    ritmo = voz_cfg.get("ritmo")
+    return int(ritmo) if _numero(ritmo) else RITMO_PILOTO
+
+
 def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
                         *, dry_run: bool = False) -> str:
     """Hash do insumo da fala: provedor, voz, estilo, modelo e texto.
@@ -1642,24 +1673,27 @@ def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
     do cache e o nome do `fala-NN`: a fala antiga deixa de ser reaproveitada."""
     voz_cfg = template.get("voz") or {}
     provedor = str(voz_cfg.get("provedor") or "edge")
-    gemini = voz_cfg.get("gemini") or {}
     modelo = str(voz_cfg.get("modelo") or "")
     if provedor == "gemini":
         from dramamuse import tts_gemini
 
-        voz = str(gemini.get("voz") or tts_gemini.voz_ativa())
+        voz = _voz_gemini(voz_cfg)
         modelo = tts_gemini.modelo_ativo()
     else:
         voz = voz_edge or str(voz_cfg.get("voz") or "")
-    base = json.dumps({
+    insumos = {
         "provedor": provedor,
         "voz": voz,
         "estilo": str(voz_cfg.get("estilo") or ""),
         "modelo": modelo,
         "texto": fala,
         "dry_run": dry_run,
-    }, ensure_ascii=False, sort_keys=True)
-    return _hash(base)
+    }
+    if provedor != "gemini" and not dry_run:
+        insumos.update(ritmo=_ritmo_edge(voz_cfg),
+                       ritmo_alvo_ppm=voz_cfg.get("ritmo_alvo_ppm"),
+                       calibracao=CALIBRACAO_RITMO)
+    return _hash(json.dumps(insumos, ensure_ascii=False, sort_keys=True))
 
 
 def _duracao(caminho: str | Path) -> float:
@@ -1754,24 +1788,50 @@ def _medir_ppm(fala: str, caminho: str | Path) -> float:
     return palavras * 60.0 / dur if dur > 0 else 0.0
 
 
-def _fator_atempo(ppm: float, meta) -> float:
-    """Aceleração necessária para chegar à meta, limitada a `ATEMPO_MAX`.
+def _fator_atempo(ppm: float, meta, *, desacelerar: bool = False) -> float:
+    """Fator de `atempo` necessário para chegar à meta, limitado ao teto/piso.
 
-    Abaixo da meta acelera até o meio da faixa (preserva o tom via `atempo`);
-    dentro da faixa ou acima devolve 1,0 (nunca desacelera)."""
+    Abaixo da meta acelera até o meio da faixa (preserva o tom via `atempo`).
+    Acima da meta só desacelera quando `desacelerar` está ligado (voz Edge,
+    depois da ressíntese); o Gemini segue sem mexer. Dentro da faixa devolve 1,0."""
     try:
         lo, hi = float(meta[0]), float(meta[1])
     except (TypeError, ValueError, IndexError):
         lo, hi = 145.0, 155.0
-    if ppm <= 0 or ppm >= lo:
+    if ppm <= 0:
         return 1.0
+    if ppm < lo:
+        alvo = (lo + hi) / 2
+        return round(max(1.0, min(ATEMPO_MAX, alvo / ppm)), 4)
+    if ppm > hi and desacelerar:
+        alvo = (lo + hi) / 2
+        return round(max(ATEMPO_MIN, min(1.0, alvo / ppm)), 4)
+    return 1.0
+
+
+def _rate_para_meta(ppm: float, rate: int, meta) -> int:
+    """Rate mais lento do Edge que leva a fala medida ao meio da meta.
+
+    O Edge escala a duração com a velocidade (1 + rate/100), então o ppm é
+    proporcional a essa velocidade. Clampa em `RATE_MIN` e no próprio rate
+    (só desacelera até o piso)."""
+    try:
+        lo, hi = float(meta[0]), float(meta[1])
+    except (TypeError, ValueError, IndexError):
+        lo, hi = 145.0, 155.0
+    if ppm <= hi or ppm <= 0:
+        return rate
+    base = ppm / (1 + rate / 100.0)  # ppm estimado a rate 0
+    if base <= 0:
+        return rate
     alvo = (lo + hi) / 2
-    return round(max(1.0, min(ATEMPO_MAX, alvo / ppm)), 4)
+    novo = round((alvo / base - 1) * 100)
+    return max(RATE_MIN, min(rate, novo))
 
 
 def _aplicar_atempo(caminho: str | Path, fator: float) -> None:
     """Aplica `atempo` com reencode no formato padrão; tom preservado."""
-    if fator <= 1.0:
+    if abs(fator - 1.0) < 1e-9:
         return
     caminho = Path(caminho)
     temporario = caminho.with_name(f".{caminho.stem}.atempo{caminho.suffix}")
@@ -1787,10 +1847,13 @@ def _aplicar_atempo(caminho: str | Path, fator: float) -> None:
         temporario.unlink(missing_ok=True)
 
 
-def _calibrar_ritmo(fala: str, caminho: str | Path, template: dict) -> float:
-    """Acelera a fala abaixo da meta de palavras/min; devolve o atempo usado.
+def _calibrar_ritmo(fala: str, caminho: str | Path, template: dict, *,
+                    desacelerar: bool = False) -> float:
+    """Ajusta a fala à meta de palavras/min; devolve o atempo usado.
 
-    A medeção usa a duração sem silêncio de borda. O `atempo` roda antes do
+    Abaixo da meta acelera (como sempre); acima só desacelera quando
+    `desacelerar` está ligado (fala Edge já ressintetizada mais devagar).
+    A medição usa a duração sem silêncio de borda. O `atempo` roda antes do
     alinhamento (Whisper) para as marcas baterem com o áudio final."""
     meta = (template.get("voz") or {}).get("ritmo_alvo_ppm") or [145, 155]
     try:
@@ -1800,12 +1863,17 @@ def _calibrar_ritmo(fala: str, caminho: str | Path, template: dict) -> float:
     antes = _medir_ppm(fala, caminho)
     if antes <= 0:
         return 1.0
-    atempo = _fator_atempo(antes, (lo, hi))
-    if atempo > 1.0:
+    atempo = _fator_atempo(antes, (lo, hi), desacelerar=desacelerar)
+    if abs(atempo - 1.0) > 1e-9:
         _aplicar_atempo(caminho, atempo)
         depois = _medir_ppm(fala, caminho)
-        print(f"ritmo: {antes:.0f} palavras/min antes; atempo {atempo:.3f}; "
-              f"{depois:.0f} depois (meta {lo:.0f}-{hi:.0f})", flush=True)
+        sentido = "acelera" if atempo > 1.0 else "desacelera"
+        print(f"ritmo: {antes:.0f} palavras/min antes; atempo {atempo:.3f} "
+              f"({sentido}); {depois:.0f} depois (meta {lo:.0f}-{hi:.0f})",
+              flush=True)
+    elif antes > hi and desacelerar:
+        print(f"ritmo: {antes:.0f} palavras/min acima da meta "
+              f"{lo:.0f}-{hi:.0f}; no piso do atempo {ATEMPO_MIN:.2f}", flush=True)
     elif antes > hi:
         print(f"ritmo: {antes:.0f} palavras/min acima da meta "
               f"{lo:.0f}-{hi:.0f}; não desacelera", flush=True)
@@ -1832,7 +1900,8 @@ def distribuir_palavras(fala: str, dur_s: float) -> list[dict]:
 
 
 def _sintetizar_cena(fala: str, destino: Path, voz: str,
-                     template: dict | None = None) -> tuple[list[dict], float, float]:
+                     template: dict | None = None, *,
+                     orcamento: list[float] | None = None) -> tuple[list[dict], float, float]:
     """Uma fala na voz do template (Edge com ritmo ou Gemini + alinhamento).
 
     Todo provedor entrega a fala no formato padrão (MP3 mono 44,1 kHz 128k) e
@@ -1853,6 +1922,7 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
                 fala, bruto,
                 estilo=voz_cfg.get("estilo") or None,
                 voz=gemini.get("voz") or None,
+                orcamento=orcamento,
             )
             _padronizar_fala(bruto, destino)
         finally:
@@ -1866,13 +1936,34 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
 
     from dramamuse import tts
 
-    sentencas, dur = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
-        fala, str(destino), voz, False, RITMO_PILOTO,
+    rate = _ritmo_edge(voz_cfg)
+    sentencas, _ = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
+        fala, str(destino), voz, False, rate,
     )
     _padronizar_fala(destino)
-    atempo = _calibrar_ritmo(fala, destino, template)
+    # O rate do template (ex.: -15) sozinho não garante a meta: nestas falas de
+    # 30-44 palavras o Edge saiu a 165-195 ppm. Se passou da meta, ressintetiza
+    # UMA vez no rate mais lento calculado pela medida. Tom preservado (edge-tts).
+    meta = voz_cfg.get("ritmo_alvo_ppm") or [145, 155]
+    antes = _medir_ppm(fala, destino)
+    novo_rate = _rate_para_meta(antes, rate, meta)
+    if novo_rate < rate:
+        print(f"ritmo: {antes:.0f} palavras/min acima da meta; "
+              f"ressintetizando no Edge a {novo_rate:+d}% (era {rate:+d}%)",
+              flush=True)
+        sentencas, _ = tts._sintetizar_um(  # noqa: SLF001
+            fala, str(destino), voz, False, novo_rate,
+        )
+        _padronizar_fala(destino)
+    atempo = _calibrar_ritmo(fala, destino, template, desacelerar=True)
     dur = _duracao(destino)
     palavras = [p for sentenca in sentencas for p in sentenca["palavras"]]
+    if atempo != 1.0:
+        palavras = [
+            {**p, "start_ms": round(p["start_ms"] / atempo),
+             "end_ms": round(p["end_ms"] / atempo)}
+            for p in palavras
+        ]
     return palavras, float(dur), atempo
 
 
@@ -1911,6 +2002,30 @@ def _concatenar_narracao(lista: Path, destino: Path) -> None:
     )
 
 
+class _FalhaSintese(RuntimeError):
+    """Erro do provedor de voz numa cena; dispara o fallback para o Edge."""
+
+    def __init__(self, erro: Exception):
+        super().__init__(str(erro))
+        self.erro = erro
+
+
+def _template_para_provedor(template: dict, provedor: str) -> dict:
+    """Cópia do template com a voz do provedor efetivo (gemini ou edge).
+
+    A troca vale só para a narração deste episódio: o template em disco e a voz
+    padrão continuam os mesmos. Provedor fora de gemini/edge (dry-run) devolve
+    o template intacto."""
+    if provedor not in ("gemini", "edge"):
+        return template
+    atual = str((template.get("voz") or {}).get("provedor") or "edge")
+    if atual == provedor:
+        return template
+    novo = json.loads(json.dumps(template))
+    novo.setdefault("voz", {})["provedor"] = provedor
+    return novo
+
+
 def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
                       template: dict | None = None) -> dict:
     template = template if template is not None else template_atual()
@@ -1927,68 +2042,137 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
             "pausa_entre_falas_s", PAUSA_ENTRE_FALAS_GEMINI_S)
         if _numero(valor) and valor >= 0:
             pausa_entre_falas = float(valor)
-    ja_sintetizou_gemini = False
+    # Orçamento de espera do Gemini no episódio inteiro; sem saldo, cai no Edge.
+    orcamento_espera = [float(ESPERA_GEMINI_MAX_S)]
 
-    durs: list[float] = []
-    durs_validacao: list[float] = []
-    marcas_por_cena: list[list[dict]] = []
-    arquivos: list[Path] = []
-    novo_cache: dict = {}
-    for i, cena in enumerate(roteiro["cenas"], 1):
-        cid = cena["id"]
-        fala = cena["fala"]
-        assinatura = _assinatura_da_fala(fala, template, voz, dry_run=dry_run)
-        destino = pasta / f"fala-{i:02d}-{assinatura}.mp3"
-        entrada = cache.get(assinatura) if isinstance(cache.get(assinatura), dict) else None
+    def _rodar(provedor_efetivo: str,
+               novos: list[Path] | None = None) -> dict:
+        """Sintetiza todas as cenas na voz de um provedor só.
 
-        if destino.is_file() and entrada and entrada.get("palavras"):
-            palavras = [dict(p) for p in entrada["palavras"]]
-            atempo = float(entrada.get("atempo") or 1.0)
-            print(f"áudio {cid}: reaproveitado ({destino.name})", flush=True)
-        elif destino.is_file():
-            # Áudio já existe mas o cache de tempos sumiu: reaproveita o arquivo
-            # e estima as marcas pela duração medida (sem rede).
-            dur = _duracao(destino)
-            palavras = distribuir_palavras(fala, dur)
-            atempo = 1.0
-            print(f"áudio {cid}: reaproveitado sem tempos; marcas estimadas", flush=True)
-        else:
-            if dry_run:
-                dur_estimada = max(1.0, len(fala.split()) * 60.0 / PALAVRAS_POR_MINUTO_DRY)
-                _silencio_mp3(destino, dur_estimada)
-                palavras = distribuir_palavras(fala, dur_estimada)
+        Chamado de novo em `edge` quando o Gemini falha: as falas do provedor
+        anterior não entram no cache nem na narração. `novos` (opcional) recebe
+        os arquivos criados nesta rodada para o chamador descartá-los."""
+        template_uso = _template_para_provedor(template, provedor_efetivo)
+        pausa = pausa_entre_falas if provedor_efetivo == "gemini" else 0.0
+        ja_sintetizou_gemini = False
+        durs: list[float] = []
+        durs_validacao: list[float] = []
+        marcas_por_cena: list[list[dict]] = []
+        arquivos: list[Path] = []
+        novos = novos if novos is not None else []
+        novo_cache: dict = {}
+        for i, cena in enumerate(roteiro["cenas"], 1):
+            cid = cena["id"]
+            fala = cena["fala"]
+            assinatura = _assinatura_da_fala(fala, template_uso, voz, dry_run=dry_run)
+            destino = pasta / f"fala-{i:02d}-{assinatura}.mp3"
+            entrada = (cache.get(assinatura)
+                       if isinstance(cache.get(assinatura), dict) else None)
+
+            if destino.is_file() and entrada and entrada.get("palavras"):
+                palavras = [dict(p) for p in entrada["palavras"]]
+                atempo = float(entrada.get("atempo") or 1.0)
+                print(f"áudio {cid}: reaproveitado ({destino.name})", flush=True)
+            elif destino.is_file():
+                # Áudio já existe mas o cache de tempos sumiu: reaproveita o arquivo
+                # e estima as marcas pela duração medida (sem rede).
+                dur = _duracao(destino)
+                palavras = distribuir_palavras(fala, dur)
                 atempo = 1.0
+                print(f"áudio {cid}: reaproveitado sem tempos; marcas estimadas", flush=True)
             else:
-                if provedor == "gemini" and ja_sintetizou_gemini and pausa_entre_falas > 0:
-                    time.sleep(pausa_entre_falas)
-                palavras, _, atempo = _sintetizar_cena(fala, destino, voz, template)
-                if provedor == "gemini":
-                    ja_sintetizou_gemini = True
-            print(f"áudio {cid}: sintetizado", flush=True)
+                if dry_run:
+                    dur_estimada = max(1.0, len(fala.split()) * 60.0 / PALAVRAS_POR_MINUTO_DRY)
+                    _silencio_mp3(destino, dur_estimada)
+                    palavras = distribuir_palavras(fala, dur_estimada)
+                    atempo = 1.0
+                else:
+                    if provedor_efetivo == "gemini" and ja_sintetizou_gemini and pausa > 0:
+                        time.sleep(pausa)
+                    # Só o áudio calibrado e alinhado pode ser reutilizado.
+                    with tempfile.TemporaryDirectory(dir=pasta, prefix=".sintese-") as temp:
+                        parcial = Path(temp) / destino.name
+                        try:
+                            palavras, _, atempo = _sintetizar_cena(
+                                fala, parcial, voz, template_uso,
+                                orcamento=orcamento_espera)
+                        except Exception as erro:  # noqa: BLE001 - só a síntese dispara o fallback
+                            raise _FalhaSintese(erro) from erro
+                        parcial.replace(destino)
+                    if provedor_efetivo == "gemini":
+                        ja_sintetizou_gemini = True
+                    novos.append(destino)
+                print(f"áudio {cid}: sintetizado", flush=True)
 
-        dur = _duracao(destino)
-        # Marcas presas dentro do arquivo, nunca sobrepostas.
-        anterior = 0
-        normalizadas = []
-        for marca in palavras:
-            ini = max(0, min(int(marca["start_ms"]), int(dur * 1000) - 1))
-            fim = min(max(int(marca["end_ms"]), ini + 1), int(dur * 1000))
-            ini = max(ini, anterior)
-            if ini >= int(dur * 1000):
-                ini = max(0, int(dur * 1000) - 1)
-            fim = max(fim, ini + 1)
-            normalizadas.append({"word": marca["word"], "start_ms": ini, "end_ms": fim})
-            anterior = fim
-        durs.append(dur)
-        durs_validacao.append(_duracao_decodificada(destino))
-        arquivos.append(destino)
-        marcas_por_cena.append(normalizadas)
-        novo_cache[assinatura] = {
-            "fala_sha": assinatura,
-            "dur": dur,
-            "atempo": atempo,
-            "palavras": normalizadas,
+            dur = _duracao(destino)
+            # Marcas presas dentro do arquivo, nunca sobrepostas.
+            anterior = 0
+            normalizadas = []
+            for marca in palavras:
+                ini = max(0, min(int(marca["start_ms"]), int(dur * 1000) - 1))
+                fim = min(max(int(marca["end_ms"]), ini + 1), int(dur * 1000))
+                ini = max(ini, anterior)
+                if ini >= int(dur * 1000):
+                    ini = max(0, int(dur * 1000) - 1)
+                fim = max(fim, ini + 1)
+                normalizadas.append({"word": marca["word"], "start_ms": ini, "end_ms": fim})
+                anterior = fim
+            durs.append(dur)
+            durs_validacao.append(_duracao_decodificada(destino))
+            arquivos.append(destino)
+            marcas_por_cena.append(normalizadas)
+            novo_cache[assinatura] = {
+                "fala_sha": assinatura,
+                "dur": dur,
+                "atempo": atempo,
+                "palavras": normalizadas,
+            }
+        return {
+            "durs": durs, "durs_validacao": durs_validacao,
+            "marcas_por_cena": marcas_por_cena, "arquivos": arquivos,
+            "novo_cache": novo_cache,
         }
+
+    fallback_tts: str | None = None
+    if dry_run:
+        provedor_efetivo = "dry"
+        estado = _rodar("dry")
+    elif provedor == "gemini":
+        novos_gemini: list[Path] = []
+        try:
+            estado = _rodar("gemini", novos_gemini)
+            provedor_efetivo = "gemini"
+        except _FalhaSintese as falha:
+            from dramamuse import tts as _tts
+
+            erro = falha.erro
+            status = _status_http(erro)
+            fallback_tts = f"gemini {status}" if status else type(erro).__name__
+            print(f"Aviso: Gemini TTS falhou ({type(erro).__name__}: "
+                  f"{_tts.redigir(str(erro))[:120]}); "
+                  "episodio inteiro no fallback edge", flush=True)
+            try:
+                estado = _rodar("edge")
+            except _FalhaSintese as falha_edge:
+                raise falha_edge.erro from None
+            # Preserva as falas completas do Gemini se o Edge também falhar.
+            for arquivo in novos_gemini:
+                arquivo.unlink(missing_ok=True)
+            print(f"narração: {len(novos_gemini)} fala(s) Gemini descartada(s); "
+                  f"todas refeitas no Edge ({voz})", flush=True)
+            provedor_efetivo = "edge"
+    else:
+        provedor_efetivo = provedor
+        try:
+            estado = _rodar(provedor_efetivo)
+        except _FalhaSintese as falha:
+            raise falha.erro from None
+
+    durs = estado["durs"]
+    durs_validacao = estado["durs_validacao"]
+    marcas_por_cena = estado["marcas_por_cena"]
+    arquivos = estado["arquivos"]
+    novo_cache = estado["novo_cache"]
 
     silencio = pasta / "silencio-0.35.mp3"
     if not silencio.is_file():
@@ -2035,6 +2219,18 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
                       "palavras": palavras_cena})
         palavras_absolutas.extend(palavras_cena)
 
+    # Telemetria: provedor efetivo e ritmo final (ppm) auditáveis no mesmo
+    # arquivo dos tempos. A chave `_meta` não é assinatura de fala.
+    ppm = round(len(palavras_absolutas) * 60.0 / total, 1) if total > 0 else 0.0
+    voz_efetiva = None if dry_run else voz
+    if provedor_efetivo == "gemini":
+        voz_efetiva = _voz_gemini(voz_cfg)
+    novo_cache["_meta"] = {
+        "provedor_tts": provedor_efetivo,
+        "voz": voz_efetiva,
+        "fallback_tts": fallback_tts,
+        "ppm": ppm,
+    }
     cache_path.write_text(
         json.dumps(novo_cache, ensure_ascii=False, indent=2), encoding="utf-8",
     )
@@ -2043,6 +2239,10 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
         "duracao_s": total,
         "palavras": palavras_absolutas,
         "cenas": cenas,
+        "provedor_tts": provedor_efetivo,
+        "voz_tts": voz_efetiva,
+        "fallback_tts": fallback_tts,
+        "ppm": ppm,
     }
 
 
@@ -2575,7 +2775,8 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     _rodar(comando, "mix final")
 
     n_palavras = sum(len(tempo["palavras"]) for tempo in narracao["cenas"])
-    wpm = n_palavras / total * 60.0 if total > 0 else 0.0
+    dur_narracao = float(narracao["duracao_s"])
+    wpm = n_palavras / dur_narracao * 60.0 if dur_narracao > 0 else 0.0
     print(f"mix: {destino} ({_duracao(destino):.2f}s; música "
           f"{Path(faixa).name if faixa else 'sintetizada'}; "
           f"{len(posicoes)} sfx)", flush=True)
@@ -4090,6 +4291,15 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         "palavras": narracao["palavras"],
         "cenas": cenas,
     }
+    if narracao.get("provedor_tts"):
+        # Provedor efetivo da narração (o template pedir gemini não basta: um
+        # 429 pode ter caído para o Edge). Fica no props para a telemetria.
+        props["tts"] = {
+            "provedor": narracao["provedor_tts"],
+            "voz": narracao.get("voz_tts"),
+            "fallback": narracao.get("fallback_tts"),
+            "ppm": narracao.get("ppm"),
+        }
     if cenas and float(cenas[-1].get("loop_s") or 0.0) > 0:
         # Loop exato: os últimos `loop_s` repetem o 1º quadro do vídeo, congelado
         # (o kit desenha a 1ª cena no frame 0 por cima do fim).

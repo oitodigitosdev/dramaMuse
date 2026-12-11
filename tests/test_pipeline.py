@@ -625,6 +625,8 @@ def test_template_animado_nao_roda_etapas_do_t1(tmp_path, monkeypatch):
     assert chamadas == []
     assert manifesto["template"] == "animado"
     assert manifesto["renderer"] == "remotion_t2"
+    # telemetria da voz efetiva do T2 (dry-run narra sem provedor pago)
+    assert manifesto["provedor_tts"] == "dry"
     assert episodio["mp4"] is None  # amostra --so-props: sem render de video
     assert json.loads((pasta / "template.json").read_text()) == {
         "template": "animado", "origem": "fixo"}
