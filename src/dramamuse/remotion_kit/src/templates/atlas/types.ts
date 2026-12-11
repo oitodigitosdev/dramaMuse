@@ -44,7 +44,7 @@ export type AtlasProps = {
   sinal: string;
   /** A ordem final, sempre em CAIXA ALTA. */
   ordem: string;
-  /** MP3 da narracao em `public/` (ex.: `atlas/narracao.mp3`). */
+  /** MP3 da narracao em `public/` (ex.: `atlas/voz.mp3`). */
   narracao_mp3: string;
   palavras: PalavraAtlas[];
   silhuetas: Silhueta[];
@@ -62,7 +62,7 @@ export const defaultProps: AtlasProps = {
   bandeira: { faixas: ["#0038a8", "#ce1126"], orientacao: "h" },
   sinal: "the tik-tik call",
   ordem: "RUN AND NEVER LOOK BACK",
-  narracao_mp3: "atlas/narracao.mp3",
+  narracao_mp3: "atlas/voz.mp3",
   palavras: [
     { palavra: "In", inicio_s: 0, fim_s: 0.4 },
     { palavra: "the", inicio_s: 0.4, fim_s: 0.8 },

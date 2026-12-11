@@ -178,7 +178,7 @@ def test_dry_run_so_props_para_antes_do_kit(dry):
     assert (saida / "audio" / "narracao.mp3").is_file()
     assert resumo["renderizado"] is False
     assert not (saida / "kit").exists(), "--so-props nao pode montar o kit"
-    assert props["narracao_mp3"] == "atlas/narracao.mp3"
+    assert props["narracao_mp3"] == "atlas/voz.mp3"
     assert (props["largura"], props["altura"], props["fps"]) == (1080, 1920, 30)
 
 
@@ -414,7 +414,7 @@ def test_montar_kit_publica_audio_e_silhuetas(dry, tmp_path, monkeypatch):
     kit = atlas.montar_kit(saida, atlas._kit_preparado())
     assert atlas._composicao_existe(kit)
     assert (kit / "node_modules").readlink() == origem / "node_modules"
-    assert (kit / "public" / "atlas" / "narracao.mp3").read_bytes() == (saida / "audio" / "narracao.mp3").read_bytes()
+    assert (kit / "public" / props["narracao_mp3"]).read_bytes() == (saida / "audio" / "narracao.mp3").read_bytes()
     for silhueta in props["silhuetas"]:
         nome = Path(silhueta["imagem"]).name
         assert (kit / "public" / "atlas" / "img" / nome).read_bytes() == (saida / "img" / nome).read_bytes()

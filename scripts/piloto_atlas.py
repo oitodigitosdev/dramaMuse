@@ -55,6 +55,7 @@ ORIENTACOES_VALIDAS = ("h", "v")
 COR_FAIXA = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID_SILHUETA = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
 COMPOSICAO = "AtlasT4"
+AUDIO_PUBLICO = "atlas/voz.mp3"
 
 # Layout deterministico das silhuetas no quadro (base no chao, centro em x).
 XS_SILHUETA = (0.5, 0.3, 0.7, 0.17, 0.83, 0.4, 0.6)
@@ -429,7 +430,7 @@ def montar_props(roteiro: dict, narracao: dict, silhuetas: list[dict]) -> dict:
         },
         "sinal": roteiro["sinal"].strip(),
         "ordem": roteiro["ordem"].strip().upper(),
-        "narracao_mp3": "atlas/narracao.mp3",
+        "narracao_mp3": AUDIO_PUBLICO,
         "palavras": narracao["palavras"],
         "silhuetas": silhuetas,
         "cenas": cenas,
@@ -461,7 +462,7 @@ def montar_kit(saida: Path, origem: Path) -> Path:
     public.mkdir(parents=True, exist_ok=True)
     for png in sorted((saida / "img").glob("*.png")):
         shutil.copy2(png, public / png.name)
-    shutil.copy2(saida / "audio" / "narracao.mp3", destino / "public" / "atlas" / "narracao.mp3")
+    shutil.copy2(saida / "audio" / "narracao.mp3", destino / "public" / AUDIO_PUBLICO)
     return destino
 
 
