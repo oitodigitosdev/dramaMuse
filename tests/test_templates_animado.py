@@ -29,7 +29,7 @@ def _roteiro() -> dict:
 def _minimo_para_llm() -> dict:
     """Mínimo do dry-run sem os campos que o adaptador readiciona."""
     minimo = animado.montar_minimo(_roteiro(), dry_run=True)
-    for chave in ("template", "perfil", "formato"):
+    for chave in ("perfil", "formato"):
         minimo.pop(chave)
     return minimo
 
@@ -45,9 +45,11 @@ def test_dry_run_monta_minimo_valido_e_preserva_as_falas():
     animado.PILOTO._validar_roteiro_minimo(minimo)
     assert minimo["formato"] == "minimo"
     assert minimo["perfil"] == "en_folclore"
-    assert Path(minimo["template"]).is_absolute()
-    assert Path(minimo["template"]).name == "template_animado.json"
+    # portátil: sem caminho de template (o piloto usa o padrão do repo)
+    assert "template" not in minimo
     assert minimo["titulo"] == "The Night Bus"
+    # o mascote (marca do T2) abre e aparece em todas as cenas do dry-run
+    assert all(isinstance(c["mascote"], dict) for c in minimo["cenas"])
 
     # uma cena por fala, palavras intactas
     assert [c["fala"] for c in minimo["cenas"]] == [
@@ -89,10 +91,12 @@ def test_parse_tolerante_a_cercas(monkeypatch):
     # as constantes do piloto entram no prompt
     assert "gancho" in chamadas[0][1]["content"]
     assert str(animado.MAX_IMAGENS) in chamadas[0][1]["content"]
+    # a regra do mascote vem da fonte única do piloto
+    assert "IS THE BRAND" in chamadas[0][1]["content"]
+    assert str(animado.PILOTO.MASCOTE_MINIMO_FRACAO) in chamadas[0][1]["content"]
 
     animado.PILOTO._validar_roteiro_minimo(minimo)
-    assert minimo["template"] == str(
-        (RAIZ / "piloto" / "template_animado.json").resolve())
+    assert "template" not in minimo
     assert minimo["formato"] == "minimo"
     assert minimo["perfil"] == "en_folclore"
     assert _falas(minimo) == _falas(roteiro)
@@ -136,6 +140,53 @@ def test_reprovacao_dupla_levanta_permanente(monkeypatch):
         animado.montar_minimo(_roteiro(), dry_run=False)
     # duas tentativas, nunca uma terceira
     assert len(chamadas) == 2
+
+
+def test_llm_sem_mascote_ganha_retry_e_depois_permanente(monkeypatch):
+    """Roteiro sem o mascote é reprovado; esgotado o retry, vira Permanente."""
+    sem_mascote = _minimo_para_llm()
+    for cena in sem_mascote["cenas"]:
+        cena.pop("mascote", None)
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return json.dumps(sem_mascote)
+
+    monkeypatch.setattr(llm, "completar", completar)
+    with pytest.raises(recuperacao.Permanente, match="mascote"):
+        animado.montar_minimo(_roteiro(), dry_run=False)
+    assert len(chamadas) == 2
+    # o erro devolvido ao LLM explica a regra do mascote
+    assert "mascote" in chamadas[1][3]["content"]
+
+
+def test_llm_com_mascote_e_aceito(monkeypatch):
+    valido = _minimo_para_llm()
+    monkeypatch.setattr(llm, "completar", lambda mensagens: json.dumps(valido))
+    minimo = animado.montar_minimo(_roteiro(), dry_run=False)
+    assert animado.PILOTO.minimo_de_cenas_com_mascote(
+        len(minimo["cenas"])) <= sum(
+            1 for c in minimo["cenas"] if isinstance(c.get("mascote"), dict))
+
+
+def test_roteiro_antigo_com_caminho_absoluto_morto_ainda_carrega(tmp_path, monkeypatch):
+    """Retomada de artefato antigo: template absoluto inexistente cai no padrão."""
+    antigo = animado.montar_minimo(_roteiro(), dry_run=True)
+    antigo["template"] = "/tmp/dm-snap-que-sumiu/piloto/template_animado.json"
+    pasta_t2 = tmp_path / "t2"
+    pasta_t2.mkdir()
+    (pasta_t2 / "roteiro_minimo.json").write_text(
+        json.dumps(antigo), encoding="utf-8")
+
+    def proibido(mensagens):
+        raise AssertionError("LLM não deveria ser chamado com mínimo salvo válido")
+
+    monkeypatch.setattr(llm, "completar", proibido)
+    reusado = animado.montar_minimo(_roteiro(), dry_run=False, pasta=str(tmp_path))
+
+    assert _falas(reusado) == _falas(_roteiro())
+    assert "template" not in reusado
 
 
 def test_falas_divergentes_levantam_permanente(monkeypatch):
@@ -231,11 +282,15 @@ def test_renderizar_animado_so_props_offline(tmp_path, monkeypatch):
     assert resultado["metricas"]["cenas"] == 3
     assert resultado["metricas"]["duracao_s"] > 0
 
-    minimo = json.loads(
-        (tmp_path / "t2" / "roteiro_minimo.json").read_text(encoding="utf-8"))
+    texto_minimo = (tmp_path / "t2" / "roteiro_minimo.json").read_text(encoding="utf-8")
+    minimo = json.loads(texto_minimo)
     animado.PILOTO._validar_roteiro_minimo(minimo)
     assert _falas(minimo) == _falas(_roteiro())
-    assert Path(minimo["template"]).is_absolute()
+    # portátil: nem o template nem qualquer caminho absoluto no artefato
+    assert "template" not in minimo
+    assert f'"{RAIZ}' not in texto_minimo
+    assert str(tmp_path) not in texto_minimo
+    assert all(isinstance(c["mascote"], dict) for c in minimo["cenas"])
 
     assert (tmp_path / "t2" / "props_recortes.json").is_file()
     assert (tmp_path / "legendas.srt").is_file()
