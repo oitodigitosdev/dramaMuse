@@ -100,6 +100,12 @@ FADE_MUSICA_IN_S = 1.5
 FADE_MUSICA_OUT_S = 2.0
 TRANSAO_MUSICA_S = 0.6   # silêncio dramático entra/sai em 0,6 s
 AMBIENTES_VALIDOS = (None, "grilos", "chuva", "vento")
+# Tag em inglês do catálogo → ambiente sintetizado legado (sem biblioteca).
+AMBIENTES_LEGADOS = {
+    "crickets night": "grilos",
+    "city night": "chuva",
+    "wind": "vento",
+}
 SFX_VALIDOS = ("whistle", "whistle_far", "thump", "bones", "bark", "whip", "heartbeat")
 
 # SFX reais (Pixabay Content License) e o corte máximo de cada um.
@@ -193,14 +199,24 @@ def _ambiente_valido(ambiente) -> bool:
 
 
 def _ambiente_de_biblioteca(tag, biblioteca):
-    """`tipo_fundo` → tags → id do ambiente na biblioteca (senão o nome legado)."""
-    if not tag or biblioteca is None:
+    """`tipo_fundo` → tags em inglês → id do ambiente na biblioteca.
+
+    O mapa do template traz tags no formato do catálogo (`forest night`,
+    `crickets night`): cada palavra vira um termo da busca. Sem resultado, usa
+    o nome legado sintetizado (`crickets night` → grilos) quando existe, senão
+    devolve a tag original (o chamador ainda tenta o próprio `tipo_fundo`).
+    """
+    if not tag:
         return tag
+    legado = AMBIENTES_LEGADOS.get(str(tag).strip().lower())
+    if biblioteca is None:
+        return legado or tag
     try:
-        achados = biblioteca.buscar("ambiente", [str(tag)], template="animado")
+        achados = biblioteca.buscar("ambiente", str(tag).split(),
+                                    template="animado")
     except Exception:  # noqa: BLE001
-        return tag
-    return str(achados[0]["id"]) if achados else tag
+        return legado or tag
+    return str(achados[0]["id"]) if achados else (legado or tag)
 
 
 # Mascote em imagem: nome do PNG por pose/expressão (poses de lado olham à direita).
@@ -2508,13 +2524,44 @@ def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Pa
     return banco, fontes
 
 
+def _substituto_de_biblioteca(som: str, entrada: dict, biblioteca) -> dict | None:
+    """Próximo SFX válido com as mesmas tags (arquivo em falta já é descartado)."""
+    termos = [str(t) for t in entrada.get("tags") or [] if str(t).strip()]
+    if not termos:
+        return None
+    try:
+        achados = biblioteca.buscar("sfx", termos, template="animado")
+    except Exception:  # noqa: BLE001 - catálogo ilegível: só o fallback
+        return None
+    for candidato in achados:
+        if candidato.get("id") != som and candidato.get("tipo") == "sfx":
+            return candidato
+    return None
+
+
+def _fallback_sintetico(entrada: dict, sinteticos: dict[str, Path]) -> Path | None:
+    """Som sintético mais próximo pelas tags (`whip`→whip, `dog`→bark); senão thump."""
+    tags = {str(t).strip().lower() for t in entrada.get("tags") or []}
+    for nome in SFX_VALIDOS:
+        if nome in tags and nome in sinteticos:
+            return sinteticos[nome]
+    return sinteticos.get("thump") or next(iter(sinteticos.values()), None)
+
+
 def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
                              biblioteca) -> tuple[dict[str, Path], list[dict]]:
-    """SFX pedidos pelas cenas que existem na biblioteca (normalizados como os reais)."""
+    """SFX pedidos pelas cenas que existem na biblioteca (normalizados como os reais).
+
+    Se o arquivo do catálogo sumiu (ou o sha mudou) entre o roteiro e o mix, a
+    cena não fica muda: usa o próximo candidato válido com as mesmas tags e,
+    sem candidato, o banco sintético para aquele gatilho. A fonte registrada é
+    a que tocou de fato (substituto ou fallback sintetizado).
+    """
     banco: dict[str, Path] = {}
     fontes: list[dict] = []
     if biblioteca is None:
         return banco, fontes
+    sinteticos: dict[str, Path] | None = None
     pedidos = {
         entrada.get("som")
         for cena in roteiro.get("cenas") or []
@@ -2532,16 +2579,36 @@ def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
         except AttributeError:  # stub antigo: confere só a existência
             alvo = biblioteca.caminho(entrada)
             valido = bool(alvo and _existe(alvo))
-        if not valido:
-            relativo = (entrada.get("arquivos") or {}).get("base")
-            fontes.append({
-                "nome": Path(str(relativo or som)).name,
-                "licenca": "arquivo ausente ou sha diferente na biblioteca; "
-                           "banco sintetizado em uso",
-            })
-            continue
         origem = biblioteca.caminho(entrada)
-        if origem is None or not _existe(origem):
+        if not valido or origem is None or not _existe(origem):
+            substituto = _substituto_de_biblioteca(som, entrada, biblioteca)
+            origem_sub = biblioteca.caminho(substituto) if substituto else None
+            if (substituto is not None and origem_sub is not None
+                    and _existe(origem_sub)):
+                pasta.mkdir(parents=True, exist_ok=True)
+                destino = pasta / f"{som}.wav"
+                _preparar_sfx(origem_sub, destino,
+                              float(substituto.get("duracao_s") or 6.0), som)
+                banco[som] = destino
+                fonte = _fonte_do_catalogo(substituto, Path(origem_sub).name)
+                fonte["licenca"] = (
+                    f"{fonte.get('licenca') or LICENCA_PIXABAY} — substituto de "
+                    f"{som} (arquivo original ausente ou com sha diferente)")
+                fontes.append(fonte)
+                continue
+            if sinteticos is None:
+                sinteticos = _gerar_sfx_banco(pasta.parent / "sfx_procedural")
+            escolha = _fallback_sintetico(entrada, sinteticos)
+            if escolha is not None:
+                pasta.mkdir(parents=True, exist_ok=True)
+                destino = pasta / f"{som}.wav"
+                shutil.copy2(escolha, destino)
+                banco[som] = destino
+                fontes.append({
+                    "nome": f"{som}.wav",
+                    "licenca": "fallback sintetizado localmente (catálogo sem "
+                               "arquivo válido)",
+                })
             continue
         pasta.mkdir(parents=True, exist_ok=True)
         destino = pasta / f"{som}.wav"

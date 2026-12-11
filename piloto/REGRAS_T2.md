@@ -18,7 +18,7 @@ formato mínimo).
 | `voz` | `provedor` (`edge` ou `gemini`), `voz`, `ritmo`, `estilo`. Padrão: Edge `en-US-ChristopherNeural`, ritmo `-15`. Com `provedor: gemini`, o áudio sai de `dramamuse.tts_gemini` com a voz de `voz.gemini.voz` e o modelo efetivo de `GEMINI_TTS_MODELO` (ou o padrão do provedor). As palavras vêm do Whisper (`dramamuse.alinhamento.alinhar_palavras`); sem Whisper, cai na distribuição estimada. O template seleciona o provedor. |
 | `musica` | `pasta`, `faixa` padrão, `volume`, `ducking` (sidechain sob a voz), fades e transição. |
 | `sfx` | `pasta`, `licenca`, `mapa` som → arquivo + corte máximo, `ambientes`, `normalizacao` (LUFS/TP/LRA/silêncio/fade), `volumes_db`, `gatilhos`, `som_distante` e `som_do_objeto`. |
-| `ambientes_por_fundo` | ambiente padrão por `tipo_fundo` (`planicie`/`cerca`/`fazenda`/`quintal` → grilos; `cidade` → chuva). A cena pode sobrescrever com `ambiente`; `"nenhum"` desliga. |
+| `ambientes_por_fundo` | ambiente padrão por `tipo_fundo`, em tags do catálogo (`planicie`/`cerca`/`fazenda`/`quintal` → `crickets night`; `cidade` → `city night`; `arvores`/`floresta` → `forest night`; `rio` → `river water`; `caverna` → `cave drips`; `casa`/`interior` → `empty house room tone`; `pantano` → `swamp frogs night`; `amanhecer` → `wind`). A cena pode sobrescrever com `ambiente`; `"nenhum"` desliga. |
 | `particulas_por_fundo` | partículas padrão por `tipo_fundo`. |
 | `grama_por_fundo` | `tipo_fundo` de exterior com grama (`planicie`/`cerca`/`fazenda`/`amanhecer`): `grama_frente` automática. |
 | `reflexo_por_fundo` | `tipo_fundo` molhado (`cidade`): sombra de contato forte + reflexo da figura no asfalto (sem grama). |

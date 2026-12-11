@@ -443,9 +443,9 @@ def test_s12_mantem_rastros_e_flashes_com_sfx_da_biblioteca(lib, tmp_path):
     assert tipos.count("flash") == 2
 
 
-def test_ambiente_por_tipo_de_fundo_sem_mapa_usa_o_catalogo(lib, tmp_path):
+def test_ambiente_por_tipo_de_fundo_usa_tags_do_catalogo(lib, tmp_path):
     _catalogo_audio_manual(lib, "amb_floresta_noite", "ambientes/floresta.wav",
-                           b"f", tags=("floresta",))
+                           b"f", tags=("forest", "night"))
     entrada = biblioteca.obter("amb_floresta_noite")
     entrada["tipo"] = "ambiente"
     (lib / biblioteca.CATALOGO).write_text(json.dumps(entrada) + "\n",
@@ -464,6 +464,80 @@ def test_ambiente_por_tipo_de_fundo_sem_mapa_usa_o_catalogo(lib, tmp_path):
     rico = PILOTO.gerar_roteiro_rico(
         minimo, PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO))
     assert rico["cenas"][0]["ambiente"] == "amb_floresta_noite"
+
+
+def test_ambiente_acha_por_pedaco_do_id_mas_sfx_nao(lib, tmp_path):
+    """Id `amb_floresta_noite` casa `floresta`; `latido_cao` não casa `cao` em SFX."""
+    _catalogo_audio_manual(lib, "amb_floresta_noite", "ambientes/floresta.wav",
+                           b"f", tags=("ambience",))
+    entrada = biblioteca.obter("amb_floresta_noite")
+    entrada["tipo"] = "ambiente"
+    (lib / biblioteca.CATALOGO).write_text(json.dumps(entrada) + "\n",
+                                           encoding="utf-8")
+    _catalogo_audio_manual(lib, "latido_cao", "sfx/latido.wav", b"l",
+                           tags=("dog",))
+    assert [e["id"] for e in biblioteca.buscar("ambiente", ["floresta"])] \
+        == ["amb_floresta_noite"]
+    # o pedaço do id não vale para SFX: som incompatível não pode casar
+    assert biblioteca.buscar("sfx", ["cao"]) == []
+
+
+AMBIENTES_REAIS = RAIZ / "tests" / "fixtures" / "ambientes_manifesto.jsonl"
+
+
+def _catalogo_dos_ambientes_reais(lib: Path) -> list[dict]:
+    """Lê o manifesto REAL (só as linhas tipo=ambiente) e cria áudio falso."""
+    import hashlib
+    linhas = [json.loads(linha) for linha in
+              AMBIENTES_REAIS.read_text(encoding="utf-8").splitlines()
+              if linha.strip()]
+    for dados in linhas:
+        relativo = f"ambientes/{dados['id']}.mp3"
+        conteudo = f"audio ficticio {dados['id']}".encode()
+        arquivo = lib / relativo
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_bytes(conteudo)
+        entrada = {
+            "id": dados["id"], "tipo": "ambiente", "estilo": "neutro",
+            "templates": ["animado", "dossie"], "tags": dados["tags"],
+            "nomes": [], "descricao": dados.get("titulo") or "",
+            "duracao_s": dados.get("duracao_s"),
+            "origem": {"fonte": "pixabay", "pagina": dados["pagina"],
+                       "autor": dados["autor"], "licenca": dados["licenca"]},
+            "arquivos": {"base": relativo},
+            "sha256": {"base": hashlib.sha256(conteudo).hexdigest()},
+        }
+        with open(lib / biblioteca.CATALOGO, "a", encoding="utf-8") as cat:
+            cat.write(json.dumps(entrada) + "\n")
+    return linhas
+
+
+def test_todo_tipo_fundo_do_mapa_acha_ambiente_no_catalogo_real(lib):
+    manifestos = _catalogo_dos_ambientes_reais(lib)
+    assert len(manifestos) == 9
+    mapa = PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO)["ambientes_por_fundo"]
+    # cobre os tipos citados na revisão; cada um precisa achar um ambiente real
+    for tipo_fundo in ("arvores", "floresta", "rio", "caverna", "casa",
+                       "interior", "pantano", "amanhecer", "cidade",
+                       "planicie", "cerca", "fazenda", "quintal"):
+        tag = mapa[tipo_fundo]
+        achado = PILOTO._ambiente_de_biblioteca(tag, biblioteca)
+        entrada = biblioteca.obter(achado)
+        assert entrada is not None and entrada["tipo"] == "ambiente", \
+            (tipo_fundo, tag, achado)
+    # o mapeamento usa tags que existem no catálogo, não só pedaços do mapa
+    for tipo_fundo, tag in mapa.items():
+        achado = PILOTO._ambiente_de_biblioteca(tag, biblioteca)
+        assert achado != tag, (tipo_fundo, tag)
+
+
+def test_adaptador_t2_ignora_audio_do_catalogo_com_sha_alterado(lib, tmp_path):
+    _catalogo_audio_manual(lib, "chicote", "sfx/chicote.wav", b"original")
+    (lib / "sfx" / "chicote.wav").write_bytes(b"adulterado")
+    pasta, ignorados = animado._preparar_sfx_licenciado(
+        None, {}, tmp_path / "licenciado", biblioteca=biblioteca)
+    assert list(pasta.iterdir()) == []
+    assert ignorados == ["chicote.wav"]
 
 
 def test_t2_registra_uso_dos_assets_da_biblioteca(lib, tmp_path, monkeypatch):

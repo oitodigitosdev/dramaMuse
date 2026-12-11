@@ -4,6 +4,7 @@ Tudo roda em `--dry-run`: nenhuma chamada paga nem de rede.
 """
 import importlib.util
 from itertools import pairwise
+import hashlib
 import json
 import shutil
 import subprocess
@@ -12,6 +13,8 @@ from pathlib import Path
 
 import pytest
 import requests
+
+from dramamuse import biblioteca
 
 RAIZ = Path(__file__).resolve().parents[1]
 SCRIPT = RAIZ / "scripts" / "piloto_recortes.py"
@@ -245,6 +248,74 @@ def test_sfx_dir_vazio_cai_no_procedural(tmp_path):
     assert (procedural / "whistle_far.wav").is_file()
     fontes = (tmp_path / "saida" / "fontes_audio.txt").read_text(encoding="utf-8")
     assert "MÚSICA" in fontes
+
+
+def _catalogo_sfx_teste(lib: Path, id_: str, conteudo: bytes,
+                        tags=("whip", "crack")) -> dict:
+    relativo = f"sfx/{id_}.wav"
+    arquivo = lib / relativo
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_bytes(conteudo)
+    return {
+        "id": id_, "tipo": "sfx", "estilo": "neutro",
+        "templates": ["animado", "dossie"], "tags": list(tags), "nomes": [],
+        "descricao": id_,
+        "origem": {"fonte": "pixabay", "pagina": "https://exemplo/sfx",
+                   "autor": "Fulano", "licenca": "Pixabay Content License"},
+        "arquivos": {"base": relativo},
+        "sha256": {"base": hashlib.sha256(conteudo).hexdigest()},
+    }
+
+
+def _gravar_catalogo(lib: Path, *entradas: dict) -> None:
+    lib.mkdir(parents=True, exist_ok=True)
+    (lib / biblioteca.CATALOGO).write_text(
+        "".join(json.dumps(e) + "\n" for e in entradas), encoding="utf-8")
+
+
+def test_sfx_sumido_do_catalogo_usa_proximo_candidato(tmp_path, monkeypatch):
+    lib = tmp_path / "biblioteca"
+    monkeypatch.setenv(biblioteca.ENV_RAIZ, str(lib))
+    original = _catalogo_sfx_teste(lib, "chicote", b"a")
+    reserva = _catalogo_sfx_teste(lib, "chicote_b", b"b")
+    _gravar_catalogo(lib, original, reserva)
+    (lib / "sfx" / "chicote.wav").unlink()  # sumiu entre o roteiro e o mix
+    monkeypatch.setattr(piloto, "_preparar_sfx",
+                        lambda origem, destino, max_s, nome: shutil.copy2(origem, destino))
+
+    roteiro = {"cenas": [{"sfx": [{"som": "chicote"}]}]}
+    banco, fontes = piloto._preparar_sfx_biblioteca(
+        roteiro, tmp_path / "audio" / "sfx_biblioteca", biblioteca)
+
+    assert list(banco) == ["chicote"] and banco["chicote"].is_file()
+    assert fontes and fontes[0]["nome"] == "chicote_b.wav"
+    assert "substituto de chicote" in fontes[0]["licenca"]
+
+
+def test_sfx_sumido_sem_candidato_usa_fallback_sintetico(tmp_path, monkeypatch):
+    lib = tmp_path / "biblioteca"
+    monkeypatch.setenv(biblioteca.ENV_RAIZ, str(lib))
+    original = _catalogo_sfx_teste(lib, "chicote", b"a")
+    _gravar_catalogo(lib, original)
+    (lib / "sfx" / "chicote.wav").unlink()
+
+    def banco_falso(pasta: Path) -> dict[str, Path]:
+        pasta.mkdir(parents=True, exist_ok=True)
+        alvo = pasta / "whip.wav"
+        alvo.write_bytes(b"sintetico")
+        return {"whip": alvo, "thump": alvo}
+
+    monkeypatch.setattr(piloto, "_gerar_sfx_banco", banco_falso)
+
+    roteiro = {"cenas": [{"sfx": [{"som": "chicote"}]}]}
+    banco, fontes = piloto._preparar_sfx_biblioteca(
+        roteiro, tmp_path / "audio" / "sfx_biblioteca", biblioteca)
+
+    assert list(banco) == ["chicote"]
+    assert banco["chicote"].read_bytes() == b"sintetico"
+    linha = piloto._linha_fonte("SFX", fontes[0])
+    assert "fallback sintetizado" in linha
+    assert "banco sintetizado em uso" not in linha
 
 
 @pytest.mark.parametrize("expandir_poses", [False, True])
@@ -724,8 +795,8 @@ def test_template_traz_os_padroes_da_serie():
     assert config["musica"]["faixa"] == "dark-ambient-scp-unseen-presence.mp3"
     assert config["sfx"]["gatilhos"]["whistled"] == "whistle"
     assert config["sfx"]["gatilhos"]["barking"] == "bark"
-    assert config["ambientes_por_fundo"]["fazenda"] == "grilos"
-    assert config["ambientes_por_fundo"]["cidade"] == "chuva"
+    assert config["ambientes_por_fundo"]["fazenda"] == "crickets night"
+    assert config["ambientes_por_fundo"]["cidade"] == "city night"
     assert config["ritmo"]["plano_min_s"] == 2.5
     assert config["ritmo"]["plano_max_s"] == 4.5
     assert config["ritmo"]["max_preto"] == 2

@@ -38,7 +38,7 @@ biblioteca/
 
 ## Módulo `src/dramamuse/biblioteca.py`
 - `raiz()`, `carregar()` (linha corrompida é ignorada com aviso), `obter(id)`.
-- `buscar(tipo, termos, *, estilo=None, template=None, contexto=None, limite=5)`: ranking determinístico token a token por tags/nomes/descrição/id; `contexto` (palavras da frase) desempata e far/distant/away/miles puxam tags `distant/far` (sem essas palavras, o candidato distante é penalizado). Ignora candidato com arquivo ausente ou sha diferente e tenta o próximo; sem candidato válido, o T2 cai no banco sintético e registra o motivo em `fontes_audio.txt`.
+- `buscar(tipo, termos, *, estilo=None, template=None, contexto=None, limite=5)`: ranking determinístico token a token por tags/nomes/descrição/id; para `ambiente` o termo também casa pedaço do id separado por `_` (`floresta` em `amb_floresta_noite`), sempre abaixo de tag/nome (em SFX o pedaço do id não vale, para não trazer som incompatível como `cao` em `latido_cao`). `contexto` (palavras da frase) desempata e far/distant/away/miles puxam tags `distant/far` (sem essas palavras, o candidato distante é penalizado). Ignora candidato com arquivo ausente ou sha diferente e tenta o próximo; sem candidato válido, o T2 cai no banco sintético e registra o motivo em `fontes_audio.txt`.
 - `importar(arquivos: dict[pose, Path], entrada: dict)`: valida, copia para a pasta do tipo, calcula sha256, grava no catálogo com trava (`fcntl.flock`) e escrita atômica. Id repetido com sha igual é no-op; com sha diferente é erro (nunca sobrescreve).
 - `registrar_uso(id, episodio, template)`.
 - `verificar()`: todo arquivo existe, fica dentro da raiz e bate o sha; todo áudio tem proveniência; linha corrompida do catálogo é erro.

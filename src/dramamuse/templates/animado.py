@@ -637,6 +637,11 @@ def _preparar_sfx_licenciado(
             caminho = biblioteca.caminho(entrada)
             if caminho is None or not _existe_arquivo(caminho):
                 continue
+            esperado = (entrada.get("sha256") or {}).get("base")
+            if not esperado or _sha256(caminho) != esperado:
+                # Arquivo alterado (ou sem sha no catálogo): não entra no mix.
+                ignorados.append(caminho.name)
+                continue
             alvo = destino / caminho.name
             if alvo.exists():
                 continue

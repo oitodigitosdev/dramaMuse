@@ -248,7 +248,12 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
         tags = _termos(entrada.get("tags") or [])
         nomes = _termos(entrada.get("nomes") or [])
         descricao = _termos(entrada.get("descricao") or "")
-        id_ = _termos(str(entrada.get("id") or ""))
+        id_texto = str(entrada.get("id") or "")
+        id_ = _termos(id_texto)
+        # Pedaços do id (`amb_floresta_noite` → amb/floresta/noite). Só vale
+        # para ambiente: em SFX o casamento por pedaço traria som incompatível
+        # (ex.: `cao` em `latido_cao`). A tag continua valendo mais que o id.
+        pedacos_id = set(_slug(id_texto).split("_")) if tipo == "ambiente" else set()
         if not consulta:
             pontuados.append((0, 0, str(entrada.get("id")), entrada))
             continue
@@ -257,6 +262,8 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
             if termo in tags or termo in nomes:
                 pontos += 3
             elif termo in id_:
+                pontos += 2
+            elif termo in pedacos_id:
                 pontos += 2
             elif termo in descricao:
                 pontos += 1

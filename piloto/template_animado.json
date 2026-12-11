@@ -197,19 +197,19 @@
     }
   },
   "ambientes_por_fundo": {
-    "planicie": "grilos",
-    "cerca": "grilos",
-    "fazenda": "grilos",
-    "quintal": "grilos",
-    "cidade": "chuva",
-    "arvores": "floresta",
-    "floresta": "floresta",
-    "rio": "rio",
-    "pantano": "pantano",
-    "caverna": "caverna",
-    "casa": "interior",
-    "interior": "interior",
-    "amanhecer": "passaros"
+    "planicie": "crickets night",
+    "cerca": "crickets night",
+    "fazenda": "crickets night",
+    "quintal": "crickets night",
+    "cidade": "city night",
+    "arvores": "forest night",
+    "floresta": "forest night",
+    "rio": "river water",
+    "pantano": "swamp frogs night",
+    "caverna": "cave drips",
+    "casa": "empty house room tone",
+    "interior": "empty house room tone",
+    "amanhecer": "wind"
   },
   "particulas_por_fundo": {
     "planicie": "vagalumes",
