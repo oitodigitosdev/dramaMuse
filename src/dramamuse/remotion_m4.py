@@ -2328,7 +2328,7 @@ def _aplicar_edits_simultaneos(original: str, edits: list[tuple[str, str]]) -> s
             )
         intervalos.append((inicio, inicio + len(before), after))
     intervalos.sort(key=lambda item: item[0])
-    for (_, fim_anterior, _), (inicio, _, _) in zip(intervalos, intervalos[1:]):
+    for (_, fim_anterior, _), (inicio, _, _) in zip(intervalos, intervalos[1:], strict=False):
         if inicio < fim_anterior:
             raise _ErroEdits("intervalos de edit se sobrepoem")
     partes: list[str] = []
