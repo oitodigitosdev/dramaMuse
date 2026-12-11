@@ -1,9 +1,10 @@
 """Registro de templates de video e a escolha do template de cada episodio.
 
 O template e o desenho visual do short: `dossie` (T1, o render Remotion/ffmpeg
-que ja existe) e `animado` (T2, piloto de recortes animados, ainda sem
-adaptador no pipeline). O id escolhido vai para `template.json` na pasta do
-episodio (retomada mantem) e para o campo `template` do `manifesto.json`.
+que ja existe) e `animado` (T2, piloto de recortes animados; o adaptador do
+pipeline fica em `pipeline._render_animado`). O id escolhido vai para
+`template.json` na pasta do episodio (retomada mantem) e para o campo `template`
+do `manifesto.json`.
 
 Ordem da escolha (`escolher`): retomada > fixo (`DRAMAMUSE_TEMPLATE`) >
 rotacao (`DRAMAMUSE_TEMPLATES_ROTACAO`) > padrao `dossie`. A rotacao so
@@ -25,6 +26,17 @@ ARQUIVO = "template.json"
 PADRAO = "dossie"
 JANELA_DIAS = 14
 STATUS_VALIDOS = ("piloto", "ativo", "aposentado")
+ENV_PILOTO = "DRAMAMUSE_TEMPLATES_PILOTO"
+
+
+def _aceita_piloto() -> bool:
+    """`DRAMAMUSE_TEMPLATES_PILOTO=1` libera template "piloto" no `fixo`.
+
+    Serve para gerar amostras pelo pipeline (um episodio com
+    `DRAMAMUSE_TEMPLATE=animado`) sem ativar o template na rotacao: `ativos()`
+    e a rotacao continuam so com status "ativo".
+    """
+    return os.environ.get(ENV_PILOTO) == "1"
 
 
 @dataclass(frozen=True)
@@ -140,7 +152,8 @@ def escolher(out_dir: str, pasta_episodio: str) -> str:
     fixo = (os.environ.get("DRAMAMUSE_TEMPLATE") or "").strip()
     if fixo:
         template = obter(fixo)
-        if template.status != "ativo":
+        if template.status != "ativo" and not (
+                template.status == "piloto" and _aceita_piloto()):
             raise ValueError(f"template {template.id} não está ativo "
                              f"(status {template.status}); "
                              f"DRAMAMUSE_TEMPLATE exige um template ativo")

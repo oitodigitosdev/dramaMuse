@@ -643,13 +643,15 @@ def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> d
         return meta
 
 
-def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) -> str:
+def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None,
+                   *, vincular_arquivo: bool = True) -> str:
     from . import artifacts, capa, manifesto as manifesto_mod
 
     mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
-    # O offset da capa precisa ficar vinculado aos bytes do render escolhido.
-    capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
-    artifacts.record_render_rights(pasta, trilha)
+    if vincular_arquivo:
+        # O offset da capa precisa ficar vinculado aos bytes do render escolhido.
+        capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
+        artifacts.record_render_rights(pasta, trilha)
     # O dict devolvido pelo renderer e a fonte unica dos metadados do render:
     # toda chave dele entra no manifesto (menos `mp4`), sem lista paralela onde
     # um campo novo pode ser esquecido. Valor None nao vai; renderer padrao ffmpeg.
@@ -954,10 +956,17 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.limpar_orfaos_pos_promocao(out_dir, slug)
     finally:
         os.close(trava_staging)
+
+    def _no_destino(chave: str) -> str | None:
+        # O T2 em modo amostra (`DRAMAMUSE_T2_SO_PROPS=1`) nao gera mp4/srt;
+        # o caminho so existe quando o render devolveu o arquivo.
+        valor = resultado.get(chave)
+        return os.path.join(destino, os.path.basename(valor)) if valor else None
+
     return {**resultado, "pasta": destino,
-            "mp4": os.path.join(destino, os.path.basename(resultado["mp4"])),
-            "srt": os.path.join(destino, os.path.basename(resultado["srt"])),
-            "post": os.path.join(destino, os.path.basename(resultado["post"]))}
+            "mp4": _no_destino("mp4"),
+            "srt": _no_destino("srt"),
+            "post": _no_destino("post")}
 
 
 def _saida_tts(n: dict) -> dict:
@@ -1059,6 +1068,52 @@ def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
     return origem
 
 
+# Templates com caminho no pipeline: `dossie` segue o miolo daqui e `animado`
+# desvia para `_render_animado` logo depois do prologo comum (roteiro, Jev,
+# trilha). O teste de despacho garante que todo id do registro esta nesta lista;
+# um id novo no registro sem tratamento reprova o teste, nao o job.
+TEMPLATES_TRATADOS = ("dossie", "animado")
+
+
+def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
+                    humor: str = "", ct, dry_run: bool) -> dict:
+    """T2 Animado: o piloto faz narracao, imagens, mix e legenda proprios.
+
+    Nao roda o TTS Gemini, as imagens Runware nem as legendas ASS/ffmpeg do T1.
+    O prologo do pipeline (roteiro, Jev, trilha + credito) roda igual ao T1: a
+    trilha ja escolhida e validada viaja ao piloto em `roteiro_minimo.json`
+    (`musica_faixa`, que o piloto respeita no mix) e o credito sai no manifesto
+    e no post.md como no dossie. A retomada do T2 NAO usa `recuperacao.py`
+    (checkpoint por etapa do T1): o roteiro aprovado em `roteiro.json` basta e
+    o piloto refaz/reaproveita o proprio cache em `<pasta>/t2`.
+    """
+    from .templates import animado
+
+    rend = dict(animado.renderizar_animado(pasta, roteiro, trilha=trilha,
+                                           dry_run=dry_run) or {})
+    metricas = rend.get("metricas") or {}
+    dur = float(metricas.get("duracao_s") or 0.0)
+    post = escrever_post(pasta, roteiro.get("metadados") or {}, dur, trilha=trilha,
+                         ct=ct, jev=roteiro.get("jev"))
+    cred = musica.credito(trilha)
+    manifesto = {"perfil": ct.nome, "template": animado.TEMPLATE_NOME, "humor": humor,
+                 "trilha": os.path.basename(trilha) if trilha else None,
+                 "credito": cred if cred else None,
+                 "duracao_narracao_s": round(dur, 2),
+                 "requests_provedores": custo.contagens()}
+    if rend.get("mp4"):
+        _gravar_render(pasta, rend, manifesto, trilha)
+    else:
+        # Amostra offline (`DRAMAMUSE_T2_SO_PROPS=1`): sem MP4 nao ha capa nem
+        # direitos a vincular; o manifesto sai pelo mesmo `_gravar_render`,
+        # so sem o arquivo.
+        _gravar_render(pasta, rend, manifesto, trilha, vincular_arquivo=False)
+    return {"pasta": pasta,
+            "mp4": os.path.join(pasta, "short.mp4") if rend.get("mp4") else None,
+            "srt": None, "post": post, "dur": dur,
+            "cenas": len(roteiro.get("cenas") or []), "trilha": trilha}
+
+
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
@@ -1073,12 +1128,16 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     # (TTS/imagens) para falhar cedo quando o id nao tem adaptador.
     template = templates_registro.escolher(
         os.path.dirname(os.path.abspath(pasta)), pasta)
-    if template != "dossie":
+    if template not in TEMPLATES_TRATADOS:
         raise NotImplementedError(
             f"template {template} ainda não tem adaptador no pipeline")
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
-    retomando = os.path.isfile(rec.caminho(pasta)) and os.path.isfile(roteiro_path)
+    # T2 retomada: o checkpoint por etapa (`recuperacao.py`) e do T1 e nao se
+    # aplica ao animado; o roteiro aprovado em `roteiro.json` basta e o piloto
+    # refaz/reaproveita o proprio cache em `<pasta>/t2`.
+    retomando = os.path.isfile(roteiro_path) and (
+        os.path.isfile(rec.caminho(pasta)) or template == "animado")
 
     narracao: dict = {}
 
@@ -1284,6 +1343,12 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
     _escolher_trilha(roteiro)
+
+    # Desvio do T2: o piloto assume do roteiro aprovado em diante. A trilha ja
+    # escolhida e validada acima vai junto (credito no manifesto/post).
+    if template == "animado":
+        return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
+                               ct=ct, dry_run=dry_run)
 
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")

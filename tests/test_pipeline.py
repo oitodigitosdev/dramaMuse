@@ -1,5 +1,6 @@
 import pytest
 """Pipeline ponta a ponta em dry-run, com video curto para o teste ser rapido."""
+import json
 import os
 from pathlib import Path
 
@@ -537,18 +538,23 @@ def test_dry_run_grava_template_dossie(tmp_path, monkeypatch):
     monkeypatch.delenv("DRAMAMUSE_TEMPLATE", raising=False)
     monkeypatch.delenv("DRAMAMUSE_TEMPLATES_ROTACAO", raising=False)
 
+    chamadas_t1 = []
+
     def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10,
                    estilos=None, estilos_edge=None):
+        chamadas_t1.append("tts")
         durs = [6.6] * len(falas)
         sentencas = [{"inicio": i * 6.6, "fim": (i + 1) * 6.6, "palavras": [],
                       "ritmo": ritmo} for i in range(len(falas))]
         return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "dry"}
 
     def imagem(prompt, destino, dry_run=False, **kwargs):
+        chamadas_t1.append("imagem")
         Path(destino).write_bytes(b"png")
         return "placeholder"
 
     def montar(imagens, audio, ass, saida, **kwargs):
+        chamadas_t1.append("render")
         Path(saida).write_bytes(b"short")
         return saida
 
@@ -566,5 +572,170 @@ def test_dry_run_grava_template_dossie(tmp_path, monkeypatch):
     pasta = Path(episodio["pasta"])
     manifesto = pipeline.ler_manifesto(str(pasta))
     assert manifesto["template"] == "dossie"
+    # O dossie continua rodando TTS, imagens e render do T1.
+    assert chamadas_t1[0] == "tts"
+    assert "imagem" in chamadas_t1
+    assert chamadas_t1[-1] == "render"
     assert json.loads((pasta / "template.json").read_text()) == {
         "template": "dossie", "origem": "padrao"}
+
+
+def _roteiro_en(cenas: int = 6) -> dict:
+    falas = [" ".join(["word"] * 18) + "." for _ in range(cenas)]
+    return {"titulo": "The Night Bus",
+            "cenas": [{"fala": fala} for fala in falas],
+            "metadados": {"titulo_post": "The Night Bus"}}
+
+def _preparar_t2(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_PILOTO", "1")
+    monkeypatch.setenv("DRAMAMUSE_T2_SO_PROPS", "1")
+    monkeypatch.delenv("DRAMAMUSE_TEMPLATES_ROTACAO", raising=False)
+    from dramamuse import musica, tts
+    from dramamuse.templates import animado
+
+    monkeypatch.setenv(animado.ENV_MASCOTE_DIR, str(tmp_path / "mascote"))
+    monkeypatch.setenv(animado.ENV_SFX_DIR, str(tmp_path / "sfx"))
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+
+    chamadas = []
+
+    def proibido(*args, **kwargs):
+        chamadas.append("t1")
+        raise AssertionError("etapa do T1 nao deveria rodar no template animado")
+
+    monkeypatch.setattr(pipeline, "narrar", proibido)
+    monkeypatch.setattr(tts, "sintetizar_cenas", proibido)
+    monkeypatch.setattr(pipeline.minimax, "gerar_imagem", proibido)
+    return chamadas
+
+
+def test_template_animado_nao_roda_etapas_do_t1(tmp_path, monkeypatch):
+    """`animado` + flag do piloto: sem TTS/Runware do T1, manifesto T2."""
+    chamadas = _preparar_t2(monkeypatch, tmp_path)
+    roteiro = _roteiro_en()
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro",
+                        lambda *a, **k: json.loads(json.dumps(roteiro)))
+
+    episodio = pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
+    pasta = Path(episodio["pasta"])
+    manifesto = pipeline.ler_manifesto(str(pasta))
+
+    assert chamadas == []
+    assert manifesto["template"] == "animado"
+    assert manifesto["renderer"] == "remotion_t2"
+    assert episodio["mp4"] is None  # amostra --so-props: sem render de video
+    assert json.loads((pasta / "template.json").read_text()) == {
+        "template": "animado", "origem": "fixo"}
+    assert (pasta / "t2" / "roteiro_minimo.json").is_file()
+    # nenhum artefato do T1 foi gerado
+    assert not (pasta / "narracao.mp3").exists()
+    assert not list(pasta.glob("cena-*.png"))
+    assert not list(pasta.glob("imagem-*.png"))
+    assert (pasta / "post.md").is_file()
+
+
+def test_template_animado_retomada_reusa_roteiro_sem_t1(tmp_path, monkeypatch):
+    """Retomada do T2: adota o staging orfao, reusa roteiro.json e nao chama
+    nem o LLM do roteiro nem as etapas do T1."""
+    from dramamuse import recuperacao as rec
+
+    chamadas = _preparar_t2(monkeypatch, tmp_path)
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("roteiro deveria vir da retomada")))
+    out = tmp_path / "out"
+    orfao = out / ".tema.staging-antigo"
+    orfao.mkdir(parents=True)
+    (orfao / "roteiro.json").write_text(json.dumps(_roteiro_en()), encoding="utf-8")
+    (orfao / "template.json").write_text(
+        json.dumps({"template": "animado", "origem": "fixo"}), encoding="utf-8")
+    rec.salvar(str(orfao), rec.novo())
+
+    episodio = pipeline.rodar_tema("tema", str(out), dry_run=True)
+    pasta = Path(episodio["pasta"])
+    assert pipeline.ler_manifesto(str(pasta))["template"] == "animado"
+    assert chamadas == []
+    assert (pasta / "t2" / "roteiro_minimo.json").is_file()
+    assert not (pasta / "narracao.mp3").exists()
+
+
+def test_todo_id_do_registro_tem_caminho_no_pipeline():
+    """`dossie` fica no miolo normal e `animado` no desvio; id novo reprova."""
+    from dramamuse.templates import registro
+
+    assert list(pipeline.TEMPLATES_TRATADOS) == [t.id for t in registro.REGISTRO]
+    assert callable(pipeline._render_animado)
+    # O caminho normal do dossie tem teste proprio: test_dry_run_grava_template_dossie.
+    assert "dossie" in pipeline.TEMPLATES_TRATADOS
+
+
+def test_template_novo_no_registro_sem_tratamento_falha_cedo(tmp_path, monkeypatch):
+    from dramamuse.templates import registro
+
+    monkeypatch.setattr(
+        registro, "REGISTRO",
+        registro.REGISTRO + (registro.Template("novo", "T9 Novo", "piloto"),))
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "novo")
+    monkeypatch.setenv(registro.ENV_PILOTO, "1")
+    monkeypatch.delenv("DRAMAMUSE_TEMPLATES_ROTACAO", raising=False)
+    with pytest.raises(NotImplementedError):
+        pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
+
+
+def _faixa_com_credito(pasta: Path) -> str:
+    """WAV decodificável (o piloto mixa de verdade) + sidecar CC-BY válido."""
+    import wave
+
+    pasta.mkdir(parents=True, exist_ok=True)
+    faixa = pasta / "trilha-t2.wav"
+    with wave.open(str(faixa), "wb") as arq:
+        arq.setnchannels(1)
+        arq.setsampwidth(2)
+        arq.setframerate(44100)
+        arq.writeframes(b"\x00\x00" * 44100 * 2)
+    (pasta / "trilha-t2.credito.txt").write_text(
+        "Trilha T2 — Marcos Teste\nhttps://example.com/trilha-t2\nCC-BY 4.0\n",
+        encoding="utf-8")
+    return str(faixa)
+
+
+def test_animado_usa_a_trilha_do_prologo_e_registra_o_credito(tmp_path, monkeypatch):
+    """O desvio do T2 não perde a trilha: o piloto mixa a faixa do prólogo."""
+    _preparar_t2(monkeypatch, tmp_path)
+    from dramamuse import musica
+
+    faixa = _faixa_com_credito(tmp_path / "musica")
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: faixa)
+    roteiro = _roteiro_en()
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro",
+                        lambda *a, **k: json.loads(json.dumps(roteiro)))
+
+    episodio = pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
+    pasta = Path(episodio["pasta"])
+    minimo = json.loads((pasta / "t2" / "roteiro_minimo.json").read_text())
+    assert minimo["musica_faixa"] == os.path.basename(faixa)
+    manifesto = pipeline.ler_manifesto(str(pasta))
+    assert manifesto["trilha"] == os.path.basename(faixa)
+    assert manifesto["credito"] == musica.credito(faixa)
+    assert "Marcos Teste" in (pasta / "post.md").read_text(encoding="utf-8")
+    assert episodio["trilha"] == faixa
+    # auditoria dos SFX/ambientes do piloto
+    assert manifesto["fontes_audio"]
+
+
+def test_animado_recusa_trilha_sem_credito_antes_do_t2(tmp_path, monkeypatch):
+    _preparar_t2(monkeypatch, tmp_path)
+    from dramamuse import musica
+    from dramamuse import recuperacao as rec
+
+    faixa = _faixa_com_credito(tmp_path / "musica")
+    (tmp_path / "musica" / "trilha-t2.credito.txt").unlink()  # sem evidência
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: faixa)
+    monkeypatch.setattr(pipeline.llm, "gerar_roteiro",
+                        lambda *a, **k: json.loads(json.dumps(_roteiro_en())))
+
+    with pytest.raises(rec.Permanente):
+        pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
+    assert not list((tmp_path / "out").glob("*/t2"))
