@@ -1228,15 +1228,18 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         gradacao.limpar(temp_gradacao)
 
 
-def _loudnorm_medido(caminho: str) -> str:
+def _loudnorm_medido(caminho: str, *, alvo: float = -14.0) -> str:
     """Loudnorm de dois passos: mede o resultado da passada 1 e aplica os valores
     medidos na passada final (a passada unica erra o alvo em conteudo com trechos
-    quietos, ex. trilha legada com um trecho mudo)."""
+    quietos, ex. trilha legada com um trecho mudo).
+
+    `alvo` e o LUFS alvo; o T1 usa o padrao -14 e o T2 animado passa o alvo do
+    contrato (`contrato.lufs`) sem fixar numero no adaptador."""
     import json as _json
     import math
 
     r = _executar(["ffmpeg", "-nostats", "-i", caminho, "-vn", "-af",
-                        "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+                        f"loudnorm=I={alvo:g}:TP=-1.5:LRA=11:print_format=json",
                         "-f", "null", "-"], capture_output=True, text=True)
     try:
         texto = r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1]
@@ -1251,9 +1254,9 @@ def _loudnorm_medido(caminho: str) -> str:
             ("measured_I", "input_i"), ("measured_TP", "input_tp"),
             ("measured_LRA", "input_lra"), ("measured_thresh", "input_thresh"),
             ("offset", "target_offset")))
-        return f"loudnorm=I=-14:TP=-1.5:LRA=11:{valores}:linear=true"
+        return f"loudnorm=I={alvo:g}:TP=-1.5:LRA=11:{valores}:linear=true"
     except (ValueError, KeyError, TypeError, OverflowError):  # medida indisponivel: cai na passada unica
-        return "loudnorm=I=-14:TP=-1.5:LRA=11"
+        return f"loudnorm=I={alvo:g}:TP=-1.5:LRA=11"
 
 
 def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,

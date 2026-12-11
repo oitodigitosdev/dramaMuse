@@ -1137,7 +1137,7 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
 
     rend = dict(animado.renderizar_animado(
         pasta, roteiro, trilha=trilha, dry_run=dry_run,
-        custo_runware=custo_runware) or {})
+        custo_runware=custo_runware, contrato=ct) or {})
     metricas = rend.get("metricas") or {}
     dur = float(metricas.get("duracao_s") or 0.0)
     post = escrever_post(pasta, roteiro.get("metadados") or {}, dur, trilha=trilha,

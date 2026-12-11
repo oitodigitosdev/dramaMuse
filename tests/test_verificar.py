@@ -211,6 +211,33 @@ def test_episodio_t2_com_duracao_fora_reprova(tmp_path):
     assert falhas == ["duracao"]
 
 
+def test_episodio_t2_sem_legendas_ass_nao_reprova_gancho(tmp_path):
+    # O T2 nao gera legendas.ass nem cartela de gancho: a checagem do T1 e pulada
+    # com motivo claro, mesmo com `gancho_tela` no roteiro.
+    pasta = _episodio_t2(tmp_path / "ep")
+    caminho = os.path.join(pasta, "roteiro.json")
+    with open(caminho, encoding="utf-8") as f:
+        roteiro = json.load(f)
+    roteiro["gancho_tela"] = {"texto": "O onibus da meia-noite"}
+    roteiro["jev"]["vinculo"] = temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+    assert not os.path.exists(os.path.join(pasta, "legendas.ass"))
+    rel = verificar(pasta)
+    check = next(c for c in rel["checagens"] if c["nome"] == "gancho_tela")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert "T2" in check["valor"]
+    assert rel["ok"] is True
+
+
+def test_t1_sem_legendas_ass_continua_reprovando_gancho(tmp_path):
+    from dramamuse.verificar import _checar_gancho
+
+    check = _checar_gancho(str(tmp_path), "The wrong mouth drinks")
+    assert check.ok is False and check.estado == "FAIL"
+    assert "sem legendas.ass" in check.valor
+
+
 @pytest.fixture(scope="module")
 def episodio_bom(tmp_path_factory):
     return _episodio(tmp_path_factory.mktemp("bom") / "ep")
