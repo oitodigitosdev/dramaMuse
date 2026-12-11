@@ -99,8 +99,21 @@ def slug(texto: str) -> str:
 
 
 def slug_episodio(valor) -> str:
-    """Chave de episódio em `usos.jsonl` (mesma no piloto e no T2)."""
-    return _slug(str(valor or "episodio"))
+    """Chave de episódio em `usos.jsonl` (a mesma no piloto e no T2).
+
+    O T2 roda dentro da pasta de staging (`.<slug>.staging-xxxx`, ver
+    `pipeline`), mas a chave é a do episódio: descarta o ponto inicial e o
+    sufixo de staging antes de normalizar. Assim o piloto e o T2 gravam o
+    mesmo `episodio` e o par (id, episódio) não duplica em `usos.jsonl`.
+    """
+    nome = Path(str(valor or "episodio")).name
+    if nome.startswith("."):
+        nome = nome[1:]
+    for marcador in (".staging-", ".staging"):
+        if marcador in nome:
+            nome = nome.split(marcador, 1)[0]
+            break
+    return _slug(nome or "episodio")
 
 
 def _termos(texto: str | list[str] | tuple[str, ...]) -> list[str]:

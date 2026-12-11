@@ -925,15 +925,15 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
 
 
 def _slug_do_episodio(pasta: Path) -> str:
-    """Slug real do episódio mesmo quando a pasta é staging (`.slug.staging-xxx`)."""
-    nome = Path(pasta).name
-    if nome.startswith("."):
-        nome = nome[1:]
-    for marcador in (".staging-", ".staging"):
-        if marcador in nome:
-            nome = nome.split(marcador, 1)[0]
-            break
-    return nome or "episodio"
+    """Slug real do episódio mesmo quando a pasta é staging (`.slug.staging-xxx`).
+
+    A regra mora em `biblioteca.slug_episodio`, a mesma chave que o piloto grava
+    em `usos.jsonl`; o T2 roda dentro da pasta de staging e precisa da chave do
+    episódio, não da pasta.
+    """
+    from .. import biblioteca
+
+    return biblioteca.slug_episodio(Path(pasta).name)
 
 
 def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,

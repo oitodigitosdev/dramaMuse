@@ -510,6 +510,29 @@ def test_biblioteca_invalida_gera_normal_com_aviso(lib, tmp_path, capsys):
     assert biblioteca.carregar() == {}
 
 
+def test_aviso_de_entrada_incompleta_sai_uma_vez_por_execucao(lib, tmp_path, capsys):
+    """Validação e preparar_imagens não repetem o aviso do mesmo asset."""
+    biblioteca.importar(_png_personagem("abuela", pasta=tmp_path), {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+    # a entrada só tem base/parada; o asset pede também `reage`
+    asset = _asset_biblioteca("abuela", poses={"parada": "calm",
+                                               "reage": "recoiling"})
+    monstro = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+               "sujeito": "tall shadow in the field", "nomes": []}
+    fundo = {"id": "x", "tipo": "fundo", "papel": "fundo", "tipo_fundo": "planicie",
+             "sujeito": "night field"}
+    roteiro = {"assets": [asset, monstro, fundo], "cenas": [
+        {"id": "c1", "fala": "It came.", "fundo": "x", "presentes": []}]}
+    roteiro["cenas"][0]["mascote"] = {"pose": "parado"}
+
+    PILOTO._validar_roteiro_minimo(roteiro)
+    PILOTO.preparar_imagens(roteiro, tmp_path / "saida", dry_run=False,
+                            gerar_imagem=_rota_imagens([]))
+
+    assert capsys.readouterr().err.count("entrada incompleta") == 1
+
+
 def test_recorte_novo_aprovado_entra_com_origem_e_criado_por(lib, tmp_path):
     lib.mkdir(parents=True, exist_ok=True)
     asset = {
@@ -850,6 +873,30 @@ def test_t2_registra_uso_dos_assets_da_biblioteca(lib, tmp_path, monkeypatch):
             (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()]
     assert usos == [{"id": "bark", "episodio": "ep_01", "template": "animado",
                      "quando": usos[0]["quando"]}]
+
+
+def test_t2_e_piloto_gravam_a_mesma_chave_na_pasta_de_staging(lib, tmp_path):
+    """T2 roda em `.slug.staging-xxxx`; piloto e T2 gravam o episódio, não a pasta."""
+    _catalogo_audio_manual(lib, "bark", "sfx/bark.wav", b"b")
+    pasta = tmp_path / "out" / ".o-silbon.staging-ab12cd"
+    resultado = {"roteiro": {"cenas": [
+        {"id": "c01", "sfx": [{"som": "bark"}], "ambiente": None},
+    ]}}
+    # T2: chave vem da pasta de staging, já sem ponto/sufixo.
+    assert animado._slug_do_episodio(pasta) == "o_silbon"
+    animado._registrar_usos(pasta, resultado, None)
+    # Piloto: recebe o slug do episódio (como no executar) e normaliza de novo.
+    PILOTO._registrar_usos_da_biblioteca(
+        {"bark"}, PILOTO._slug_episodio(animado._slug_do_episodio(pasta), pasta))
+    usos = [json.loads(linha) for linha in
+            (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()]
+    assert [(u["id"], u["episodio"]) for u in usos] == [("bark", "o_silbon")]
+
+
+def test_slug_episodio_remove_ponto_e_sufixo_de_staging():
+    assert biblioteca.slug_episodio(".o-silbon.staging-ab12cd") == "o_silbon"
+    assert biblioteca.slug_episodio("o-silbon") == "o_silbon"
+    assert biblioteca.slug_episodio(".O Silbón.staging") == "o_silbon"
 
 
 # --------------------------------------------------------------------------

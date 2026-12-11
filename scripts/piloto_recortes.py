@@ -148,14 +148,16 @@ def _poses_pedidas(asset: dict) -> list[str]:
     return [pose for pose in POSES_ASSET if pose in poses]
 
 
-def _biblioteca_valida(asset: dict) -> dict | None:
+def _biblioteca_valida(asset: dict, *, avisar: bool = True) -> dict | None:
     """Entrada da biblioteca que o asset pode reutilizar por inteiro (ou None).
 
     Exige id existente, `estilo == "t2_recorte"`, tipo compatível e **todas** as
     imagens que o asset pede: `base` quando não tem poses, cada pose pedida
     quando tem. Faltando uma pose, com sha diferente ou tipo incompatível, a
     entrada não serve: o asset é gerado como NOVO (nada é anexado à entrada) e
-    o aviso sai aqui.
+    o aviso sai aqui. A validação do roteiro chama com `avisar=False` (só conta
+    imagens): o aviso de entrada incompleta sai uma vez por asset, em
+    `preparar_imagens`.
     """
     biblioteca = _biblioteca_ativa()
     id_ = asset.get("biblioteca")
@@ -196,14 +198,15 @@ def _biblioteca_valida(asset: dict) -> dict | None:
         if not ok:
             alteradas.append(pose)
     if faltando or alteradas:
-        detalhes = []
-        if faltando:
-            detalhes.append(f"faltam {', '.join(faltando)}")
-        if alteradas:
-            detalhes.append(f"sha256 diferente em {', '.join(alteradas)}")
-        print(f"aviso: biblioteca {id_}: entrada incompleta ({'; '.join(detalhes)}); "
-              f"asset {aid} gerado como novo, nada anexado à entrada",
-              file=sys.stderr, flush=True)
+        if avisar:
+            detalhes = []
+            if faltando:
+                detalhes.append(f"faltam {', '.join(faltando)}")
+            if alteradas:
+                detalhes.append(f"sha256 diferente em {', '.join(alteradas)}")
+            print(f"aviso: biblioteca {id_}: entrada incompleta "
+                  f"({'; '.join(detalhes)}); asset {aid} gerado como novo, nada "
+                  "anexado à entrada", file=sys.stderr, flush=True)
         return None
     return entrada
 
@@ -1416,7 +1419,7 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
     # Cada pose é uma imagem gerada: o teto conta as variantes, não os assets.
     # Reuso por inteiro (entrada com todas as imagens pedidas) não gera nada.
     total_imagens = sum(len(nomes_das_imagens(asset)) for asset in assets
-                        if _biblioteca_valida(asset) is None)
+                        if _biblioteca_valida(asset, avisar=False) is None)
     _exigir(total_imagens <= MAX_IMAGENS,
             f"roteiro pede {total_imagens} imagens; o teto do piloto é {MAX_IMAGENS}")
     _exigir(any(a["papel"] == "monstro" for a in assets),
