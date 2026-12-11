@@ -1,8 +1,9 @@
 """Registro de templates de video e a escolha do template de cada episodio.
 
 O template e o desenho visual do short: `dossie` (T1, o render Remotion/ffmpeg
-que ja existe) e `animado` (T2, piloto de recortes animados; o adaptador do
-pipeline fica em `pipeline._render_animado`). O id escolhido vai para
+que ja existe) e `animado` (T2, recortes animados; o adaptador do pipeline fica
+em `pipeline._render_animado`). Os dois estao "ativo" e entram na rotacao. O id
+escolhido vai para
 `template.json` na pasta do episodio (retomada mantem) e para o campo `template`
 do `manifesto.json`.
 
@@ -33,8 +34,8 @@ def _aceita_piloto() -> bool:
     """`DRAMAMUSE_TEMPLATES_PILOTO=1` libera template "piloto" no `fixo`.
 
     Serve para gerar amostras pelo pipeline (um episodio com
-    `DRAMAMUSE_TEMPLATE=animado`) sem ativar o template na rotacao: `ativos()`
-    e a rotacao continuam so com status "ativo".
+    `DRAMAMUSE_TEMPLATE=<template piloto>`) sem ativar o template na rotacao:
+    `ativos()` e a rotacao continuam so com status "ativo".
     """
     return os.environ.get(ENV_PILOTO) == "1"
 
@@ -49,7 +50,7 @@ class Template:
 # Ordem do registro: e a ordem dos ativos.
 REGISTRO = (
     Template("dossie", "T1 Dossiê", "ativo"),
-    Template("animado", "T2 Animado", "piloto"),
+    Template("animado", "T2 Animado", "ativo"),
 )
 
 
