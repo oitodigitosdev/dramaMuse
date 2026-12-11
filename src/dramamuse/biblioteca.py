@@ -93,6 +93,29 @@ def _slug(texto: str) -> str:
     return base or "asset"
 
 
+def slug(texto: str) -> str:
+    """Id de catálogo a partir de um texto livre (`monstro` → `monstro`)."""
+    return _slug(texto)
+
+
+def slug_episodio(valor) -> str:
+    """Chave de episódio em `usos.jsonl` (a mesma no piloto e no T2).
+
+    O T2 roda dentro da pasta de staging (`.<slug>.staging-xxxx`, ver
+    `pipeline`), mas a chave é a do episódio: descarta o ponto inicial e o
+    sufixo de staging antes de normalizar. Assim o piloto e o T2 gravam o
+    mesmo `episodio` e o par (id, episódio) não duplica em `usos.jsonl`.
+    """
+    nome = Path(str(valor or "episodio")).name
+    if nome.startswith("."):
+        nome = nome[1:]
+    for marcador in (".staging-", ".staging"):
+        if marcador in nome:
+            nome = nome.split(marcador, 1)[0]
+            break
+    return _slug(nome or "episodio")
+
+
 def _termos(texto: str | list[str] | tuple[str, ...]) -> list[str]:
     if isinstance(texto, str):
         itens = [texto]
@@ -284,6 +307,75 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
     return [entrada for _, _, _, _, entrada in pontuados[:max(0, int(limite))]]
 
 
+def usos_por_id(root: str | Path | None = None) -> dict[str, int]:
+    """Quantas linhas de `usos.jsonl` cada id acumula (370 usado > recém-criado)."""
+    contagem: dict[str, int] = {}
+    for linha in _linhas(_caminho(root, USOS)):
+        texto = linha.strip()
+        if not texto:
+            continue
+        try:
+            dados = json.loads(texto)
+        except ValueError:
+            continue
+        if isinstance(dados, dict) and isinstance(dados.get("id"), str):
+            contagem[dados["id"]] = contagem.get(dados["id"], 0) + 1
+    return contagem
+
+
+def candidatos_recorte(termos=None, *, estilo: str = "t2_recorte", limite: int = 60,
+                       root: str | Path | None = None,
+                       incluir_fundos: bool = True) -> list[dict]:
+    """Lista resumida para o diretor do T2: casa com o roteiro, depois os mais usados.
+
+    Os recortes (`personagem` e `objeto` do `estilo` pedido; monstros são
+    `personagem` com `papel` monstro nas tags) vêm primeiro. Com
+    `incluir_fundos`, os `fundo` do mesmo estilo vêm no fim, no mesmo ranking:
+    o diretor recebe as duas listas e pode reaproveitar um fundo também.
+    """
+    limite = max(0, int(limite))
+    usados = usos_por_id(root)
+    saida: list[dict] = []
+    vistos: set[str] = set()
+    tipos_recorte = ("personagem", "objeto")
+    if termos:
+        for tipo in tipos_recorte:
+            for entrada in buscar(tipo, termos, estilo=estilo, limite=limite, root=root):
+                if entrada["id"] in vistos:
+                    continue
+                vistos.add(entrada["id"])
+                saida.append(entrada)
+                if len(saida) >= limite:
+                    break
+            if len(saida) >= limite:
+                break
+    resto = [entrada for entrada in carregar(root).values()
+             if entrada.get("tipo") in tipos_recorte
+             and entrada.get("estilo") == estilo
+             and str(entrada.get("id")) not in vistos]
+    resto.sort(key=lambda entrada: (-usados.get(str(entrada.get("id")), 0),
+                                    str(entrada.get("id"))))
+    saida.extend(resto)
+    saida = saida[:limite]
+    if not incluir_fundos:
+        return saida
+    vistos = {str(entrada.get("id")) for entrada in saida}
+    fundos: list[dict] = []
+    if termos:
+        fundos.extend(buscar("fundo", termos, estilo=estilo, limite=limite, root=root))
+    vistos_fundo = {str(entrada.get("id")) for entrada in fundos}
+    resto_fundo = [entrada for entrada in carregar(root).values()
+                   if entrada.get("tipo") == "fundo"
+                   and entrada.get("estilo") == estilo
+                   and str(entrada.get("id")) not in vistos_fundo]
+    resto_fundo.sort(key=lambda entrada: (-usados.get(str(entrada.get("id")), 0),
+                                          str(entrada.get("id"))))
+    fundos.extend(resto_fundo)
+    saida.extend(entrada for entrada in fundos
+                 if str(entrada.get("id")) not in vistos)
+    return saida
+
+
 # --------------------------------------------------------------------------
 # importação
 # --------------------------------------------------------------------------
@@ -439,12 +531,114 @@ def importar(arquivos: dict[str, str | Path], entrada: dict,
     return final
 
 
+def _reescrever_catalogo(root: Path, entradas: dict[str, dict]) -> None:
+    """Reescreve `catalogo.jsonl` inteiro de forma atômica (usado só ao anexar pose)."""
+    catalogo = root / CATALOGO
+    fd, nome = tempfile.mkstemp(prefix=".catalogo-", dir=str(root))
+    os.close(fd)
+    temporario = Path(nome)
+    try:
+        with open(temporario, "w", encoding="utf-8") as arquivo:
+            for id_ in sorted(entradas):
+                arquivo.write(json.dumps(entradas[id_], ensure_ascii=False,
+                                         sort_keys=True) + "\n")
+            arquivo.flush()
+            os.fsync(arquivo.fileno())
+        os.replace(temporario, catalogo)
+    finally:
+        if temporario.exists():
+            temporario.unlink()
+
+
+_PASTA_DO_TIPO = {"sfx": "sfx", "ambiente": "ambientes", "personagem": "personagens",
+                  "objeto": "objetos", "fundo": "fundos", "mascote": "mascotes"}
+
+
+def adicionar_pose(id: str, pose: str, arquivo: str | Path, *,
+                   entrada_extra: dict | None = None,
+                   root: str | Path | None = None) -> dict:
+    """Anexa uma pose nova a um asset existente (nunca sobrescreve sha diferente).
+
+    Pose já existente com o mesmo conteúdo é no-op; com conteúdo diferente é
+    erro. `origem` e `qa` da entrada nunca são apagados pelo `entrada_extra`.
+    O T2 não usa mais este caminho: reuso incompleto gera um asset novo.
+    """
+    root = Path(root or raiz())
+    origem = Path(arquivo)
+    if not origem.is_file():
+        raise ValueError(f"{id}: arquivo {origem} não existe")
+    if not isinstance(pose, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_\-]*", pose):
+        raise ValueError(f"{id}: pose inválida {pose!r}")
+    with _trava(root):
+        entradas = carregar(root)
+        entrada = entradas.get(id)
+        if entrada is None:
+            raise ValueError(f"{id}: id não existe no catálogo")
+        tipo = entrada.get("tipo")
+        if tipo not in _PASTA_DO_TIPO:
+            raise ValueError(f"{id}: tipo inválido {tipo!r}")
+        if tipo in ("objeto", "fundo") and pose != "base":
+            raise ValueError(f"{id}: {tipo} só aceita a pose 'base'")
+        pasta = _PASTA_DO_TIPO[tipo]
+        ext = origem.suffix.lower() or ".png"
+        relativo = (f"{pasta}/{id}/{pose}{ext}" if tipo in ("personagem", "mascote")
+                    else f"{pasta}/{id}{ext}")
+        sha = _sha(origem)
+        arquivos = dict(entrada.get("arquivos") or {})
+        shas = dict(entrada.get("sha256") or {})
+        if arquivos.get(pose):
+            if shas.get(pose) == sha:
+                return entrada
+            # Nunca sobrescreve uma pose existente com outro conteúdo.
+            raise ValueError(
+                f"{id}: pose {pose!r} já existe com sha diferente; nunca sobrescreve")
+        destino = root / relativo
+        if destino.exists() and _sha(destino) != sha:
+            # Nunca sobrescreve: arquivo diferente com o mesmo nome de pose.
+            raise ValueError(f"{id}: {relativo} já existe com sha diferente")
+        _copiar_atomico(origem, destino)
+        atualizada = dict(entrada)
+        if entrada_extra:
+            for chave, valor in entrada_extra.items():
+                antigo = atualizada.get(chave)
+                if chave in ("qa", "origem") and isinstance(valor, dict) \
+                        and isinstance(antigo, dict):
+                    # Metadados da entrada nunca somem; o que já existia ganha.
+                    atualizada[chave] = {**valor, **antigo}
+                else:
+                    atualizada[chave] = valor
+        arquivos[pose] = relativo
+        shas[pose] = sha
+        atualizada["arquivos"] = arquivos
+        atualizada["sha256"] = shas
+        entradas[id] = atualizada
+        _reescrever_catalogo(root, entradas)
+    return atualizada
+
+
 def registrar_uso(id: str, episodio: str, template: str,
-                  root: str | Path | None = None) -> dict:
-    """Uma linha em `usos.jsonl` por asset usado num episódio."""
+                  root: str | Path | None = None) -> dict | None:
+    """Uma linha em `usos.jsonl` por asset e episódio (repetir é no-op).
+
+    O T2 registra o uso por caminhos diferentes (imagens no piloto, SFX,
+    ambiente e mascote no adaptador) e a retomada pode chamar de novo: o par
+    (id, episodio) já registrado não é escrito outra vez. Devolve a linha nova
+    ou None quando nada foi gravado.
+    """
     root = Path(root or raiz())
     linha = {"id": id, "episodio": episodio, "template": template, "quando": _agora()}
     with _trava(root):
+        for antiga in _linhas(_caminho(root, USOS)):
+            texto = antiga.strip()
+            if not texto:
+                continue
+            try:
+                dados = json.loads(texto)
+            except ValueError:
+                continue
+            if (isinstance(dados, dict) and dados.get("id") == id
+                    and dados.get("episodio") == episodio):
+                return None
         with open(root / USOS, "a", encoding="utf-8") as arquivo:
             arquivo.write(json.dumps(linha, ensure_ascii=False, sort_keys=True) + "\n")
             arquivo.flush()

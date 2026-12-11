@@ -141,6 +141,13 @@ def _regras() -> str:
         "`parada`; each value is a prompt suffix.\n"
         "- Optional asset keys: `segura`, `acoes` (verb list), `luz` {x, y}, "
         "`altura`, `y`, `chao`, `deitado`.\n"
+        "- Optional `biblioteca`: the id of an entry from the REUSABLE LIBRARY "
+        "(a recorte or a `fundo`). Reuse only when the entry already has EVERY "
+        "image your asset needs: `base` if the asset has no `poses`, each pose "
+        "you list if it has `poses`. A complete reuse does not count as a "
+        "generated image; keep `id`, `papel` and `nomes` of your own episode. "
+        "If any image is missing, do not reuse: create your own asset without "
+        "`biblioteca` and it is generated as a new entry of this episode.\n"
         "- Scene: `id` (unique string), `fala` (English line), `fundo` (id of a "
         "`fundo` asset), `presentes` (list of `recorte` ids, can be empty).\n"
         "- Optional scene keys: `momento` (one of: " + momentos + "), `mascote` "
@@ -162,8 +169,9 @@ def _regras() -> str:
         "characters.\n"
         "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
-        "- Image ceiling: each asset is one generated image, plus one per extra "
-        "pose in `poses`. The total must be <= " + str(MAX_IMAGENS) + " images. "
+        "- Image ceiling: each asset generates one image, plus one per extra "
+        "pose in `poses`; a complete `biblioteca` reuse generates none. The "
+        "total generated must be <= " + str(MAX_IMAGENS) + " images. "
         "Reuse assets across scenes instead of creating near-duplicates.\n"
         "- LINES ARE SACRED: every scene line must use exactly the words of the "
         "English script. You may split one long line into two scenes only if the "
@@ -172,6 +180,82 @@ def _regras() -> str:
         "- The monster `_rosto` asset (if any) must not be listed in `presentes`; "
         "it enters the final scene by itself.\n"
     )
+
+
+def _termos_do_roteiro(roteiro: dict) -> list[str]:
+    """Palavras do roteiro (título + falas) que alimentam o ranking da biblioteca."""
+    textos = [str(roteiro.get("titulo") or "")]
+    for cena in roteiro.get("cenas") or []:
+        if isinstance(cena, dict):
+            textos.append(str(cena.get("fala") or ""))
+    palavras = [palavra.strip(".,!?;:\"'()[]{}").lower()
+                for palavra in " ".join(textos).split()]
+    vistos: list[str] = []
+    for palavra in palavras:
+        if len(palavra) >= 3 and palavra not in vistos:
+            vistos.append(palavra)
+    return vistos
+
+
+def _entrada_eh_do_narrador(entrada: dict) -> bool:
+    """Entrada da biblioteca que representa o narrador (nunca é reaproveitável)."""
+    nomes = {PILOTO._normalizar_palavra(nome)
+             for nome in entrada.get("nomes") or [] if isinstance(nome, str)}
+    return bool(nomes & PILOTO.NOMES_DO_NARRADOR)
+
+
+def _linha_da_biblioteca(entrada: dict) -> str:
+    nomes = ", ".join(str(nome) for nome in (entrada.get("nomes") or []))
+    descricao = re.sub(r"\s+", " ", str(entrada.get("descricao") or "")).strip()
+    if len(descricao) > 120:
+        descricao = descricao[:117] + "..."
+    linha = f"- {entrada.get('id')}"
+    if nomes:
+        linha += f" | names: {nomes}"
+    if descricao:
+        linha += f" | {descricao}"
+    return linha
+
+
+def _resumo_da_biblioteca(roteiro: dict) -> str:
+    """Bloco do prompt com os assets reutilizáveis do T2 (vazio sem biblioteca)."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return ""
+    try:
+        itens = biblioteca.candidatos_recorte(_termos_do_roteiro(roteiro), limite=60)
+    except Exception:  # noqa: BLE001 - catálogo ilegível não derruba o diretor
+        return ""
+    itens = [entrada for entrada in itens
+             if not _entrada_eh_do_narrador(entrada)]
+    recortes = [entrada for entrada in itens if entrada.get("tipo") != "fundo"]
+    fundos = [entrada for entrada in itens if entrada.get("tipo") == "fundo"]
+    if not recortes and not fundos:
+        return ""
+    corpo = (
+        "REUSABLE LIBRARY (style `t2_recorte`; reuse an existing look when the "
+        "story fits, create a new asset otherwise).\n"
+        "To reuse one, keep your own `id`, `papel` and `nomes` on the minimal "
+        "asset and add `\"biblioteca\": \"<library id>\"`. The image is copied "
+        "from the library instead of generated and does not count towards the "
+        "image ceiling.\n"
+        "Reuse is all-or-nothing: the entry must already have EVERY image your "
+        "asset needs. Without `poses` it needs `base`; with `poses` it needs "
+        "each pose you list. If any is missing, do not reuse: keep your own "
+        "asset without `biblioteca` and it is generated as a new entry of this "
+        "episode. Do not reuse an asset when the story needs a different "
+        "appearance. NEVER reuse a library entry for the narrator/protagonist: "
+        "the narrator is always the mascot (first person); reused entries are "
+        "only secondary characters, creatures, objects and backgrounds.\n"
+        "Library entries:"
+    )
+    linhas = ["RECORTES:"]
+    linhas.extend(_linha_da_biblioteca(entrada) for entrada in recortes)
+    if fundos:
+        linhas.append("BACKGROUNDS (tipo fundo; `biblioteca` also works on a "
+                      "`fundo` asset):")
+        linhas.extend(_linha_da_biblioteca(entrada) for entrada in fundos)
+    return corpo + "\n" + "\n".join(linhas) + "\n"
 
 
 def _prompt_usuario(roteiro: dict) -> str:
@@ -183,6 +267,7 @@ def _prompt_usuario(roteiro: dict) -> str:
     return (
         "Convert the ENGLISH SCRIPT below into the minimal T2 script.\n\n"
         + _regras()
+        + _resumo_da_biblioteca(roteiro)
         + "\nSOLVED EXAMPLE (same shape as `piloto/silbon_minimo.json`, without "
         "the `template` field):\n"
         + json.dumps(_exemplo_resolvido(), ensure_ascii=False, indent=2)
@@ -413,6 +498,7 @@ def _metricas(resultado: dict) -> dict:
         "ppm": narracao.get("ppm"),
         "imagens_geradas": int(imagens.get("geradas") or 0),
         "imagens_reusadas": int(imagens.get("reusadas") or 0),
+        "imagens_reutilizadas": int(imagens.get("reutilizadas") or 0),
         "imagens_regeneradas": int(imagens.get("regeneradas") or 0),
         "imagens_custo_estimado_usd": round(
             int(imagens.get("geradas") or 0) * PILOTO.CUSTO_IMAGEM_ESTIMADO_USD, 6),
@@ -706,7 +792,8 @@ def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None) -> No
     biblioteca = _biblioteca_ativa()
     if biblioteca is None:
         return
-    episodio = pasta.name
+    # Mesma chave do piloto: (id, episódio) é um só entre os dois caminhos.
+    episodio = biblioteca.slug_episodio(pasta.name)
     for id_ in _ids_da_biblioteca_usados(resultado, mascote_dir):
         try:
             entrada = biblioteca.obter(id_)
@@ -837,6 +924,18 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
     return str(caminho)
 
 
+def _slug_do_episodio(pasta: Path) -> str:
+    """Slug real do episódio mesmo quando a pasta é staging (`.slug.staging-xxx`).
+
+    A regra mora em `biblioteca.slug_episodio`, a mesma chave que o piloto grava
+    em `usos.jsonl`; o T2 roda dentro da pasta de staging e precisa da chave do
+    episódio, não da pasta.
+    """
+    from .. import biblioteca
+
+    return biblioteca.slug_episodio(Path(pasta).name)
+
+
 def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
                        dry_run: bool, custo_runware: dict | None = None,
                        contrato=None) -> dict:
@@ -905,6 +1004,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             estilos=(ESTILO,),
             mascote_dir=mascote_dir,
             sfx_dir=str(sfx_licenciado),
+            episodio=_slug_do_episodio(pasta_saida),
             gerar_imagem=_imagem_com_custo,
             custo=custo_runware,
         )

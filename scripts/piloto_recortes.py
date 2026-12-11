@@ -140,6 +140,77 @@ def _biblioteca_ativa():
         return None
 
 
+def _poses_pedidas(asset: dict) -> list[str]:
+    """Imagens que o asset precisa do catálogo (`base` ou todas as poses)."""
+    poses = asset.get("poses") or {}
+    if not poses:
+        return ["base"]
+    return [pose for pose in POSES_ASSET if pose in poses]
+
+
+def _biblioteca_valida(asset: dict, *, avisar: bool = True) -> dict | None:
+    """Entrada da biblioteca que o asset pode reutilizar por inteiro (ou None).
+
+    Exige id existente, `estilo == "t2_recorte"`, tipo compatível e **todas** as
+    imagens que o asset pede: `base` quando não tem poses, cada pose pedida
+    quando tem. Faltando uma pose, com sha diferente ou tipo incompatível, a
+    entrada não serve: o asset é gerado como NOVO (nada é anexado à entrada) e
+    o aviso sai aqui. A validação do roteiro chama com `avisar=False` (só conta
+    imagens): o aviso de entrada incompleta sai uma vez por asset, em
+    `preparar_imagens`.
+    """
+    biblioteca = _biblioteca_ativa()
+    id_ = asset.get("biblioteca")
+    if biblioteca is None or not isinstance(id_, str) or not id_.strip():
+        return None
+    aid = asset.get("id")
+    try:
+        entrada = biblioteca.obter(id_)
+    except Exception:  # noqa: BLE001 - catálogo ilegível gera normalmente
+        return None
+    if not entrada:
+        print(f"aviso: biblioteca {id_}: id inexistente; asset {aid} gerado "
+              "como novo", file=sys.stderr, flush=True)
+        return None
+    if entrada.get("estilo") != "t2_recorte":
+        print(f"aviso: biblioteca {id_}: estilo {entrada.get('estilo')!r} != "
+              f"t2_recorte; asset {aid} gerado como novo", file=sys.stderr, flush=True)
+        return None
+    if asset.get("tipo") == "fundo":
+        compativel = entrada.get("tipo") == "fundo"
+    else:
+        compativel = entrada.get("tipo") in ("personagem", "objeto")
+    if not compativel:
+        print(f"aviso: biblioteca {id_}: tipo {entrada.get('tipo')!r} incompatível "
+              f"com {asset.get('tipo')!r}; asset {aid} gerado como novo",
+              file=sys.stderr, flush=True)
+        return None
+    faltando: list[str] = []
+    alteradas: list[str] = []
+    for pose in _poses_pedidas(asset):
+        if not (entrada.get("arquivos") or {}).get(pose):
+            faltando.append(pose)
+            continue
+        try:
+            ok = biblioteca.arquivo_ok(entrada, pose)
+        except Exception:  # noqa: BLE001 - arquivo ilegível conta como alterado
+            ok = False
+        if not ok:
+            alteradas.append(pose)
+    if faltando or alteradas:
+        if avisar:
+            detalhes = []
+            if faltando:
+                detalhes.append(f"faltam {', '.join(faltando)}")
+            if alteradas:
+                detalhes.append(f"sha256 diferente em {', '.join(alteradas)}")
+            print(f"aviso: biblioteca {id_}: entrada incompleta "
+                  f"({'; '.join(detalhes)}); asset {aid} gerado como novo, nada "
+                  "anexado à entrada", file=sys.stderr, flush=True)
+        return None
+    return entrada
+
+
 def _fonte_do_catalogo(entrada: dict, nome: str) -> dict:
     origem = entrada.get("origem") or {}
     return {
@@ -1338,9 +1409,17 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
             _exigir(isinstance(acoes, list)
                     and all(isinstance(v, str) and v.strip() for v in acoes),
                     f"asset {aid}: `acoes` deve ser lista de verbos")
+        if asset.get("biblioteca") is not None:
+            # Reuso inválido nunca derruba: só avisa e o asset é gerado normalmente.
+            apontado = asset.get("biblioteca")
+            if not isinstance(apontado, str) or not apontado.strip():
+                print(f"aviso: asset {aid}: `biblioteca` inválida {apontado!r}; "
+                      "gerando imagem normalmente", file=sys.stderr, flush=True)
         ids[aid] = asset
     # Cada pose é uma imagem gerada: o teto conta as variantes, não os assets.
-    total_imagens = sum(len(nomes_das_imagens(asset)) for asset in assets)
+    # Reuso por inteiro (entrada com todas as imagens pedidas) não gera nada.
+    total_imagens = sum(len(nomes_das_imagens(asset)) for asset in assets
+                        if _biblioteca_valida(asset, avisar=False) is None)
     _exigir(total_imagens <= MAX_IMAGENS,
             f"roteiro pede {total_imagens} imagens; o teto do piloto é {MAX_IMAGENS}")
     _exigir(any(a["papel"] == "monstro" for a in assets),
@@ -3418,6 +3497,34 @@ def nomes_das_imagens(asset: dict) -> list[tuple[str, str | None]]:
     return [(f"{asset['id']}__{pose}", pose) for pose in POSES_ASSET if pose in poses]
 
 
+def _arquivo_da_biblioteca(entrada: dict, pose: str | None) -> Path | None:
+    """Arquivo da pose na biblioteca (`base` quando o asset não tem poses).
+
+    Só aceita o caminho seguro de `biblioteca.caminho` e exige o sha256 do
+    catálogo (`arquivo_ok`): arquivo ausente, fora da raiz ou alterado devolve
+    None com aviso. O reuso só acontece com a entrada completa
+    (`_biblioteca_valida`): pose faltando já barra o asset antes daqui.
+    """
+    from dramamuse import biblioteca
+    try:
+        relativo = (entrada.get("arquivos") or {}).get(pose or "base")
+    except Exception:  # noqa: BLE001
+        return None
+    if not relativo:
+        return None
+    try:
+        alvo = biblioteca.caminho(entrada, pose or "base")
+        if alvo is None:
+            raise ValueError(f"caminho fora da biblioteca: {relativo}")
+        if not biblioteca.arquivo_ok(entrada, pose or "base"):
+            raise ValueError(f"{relativo}: ausente ou sha256 diferente")
+    except Exception as erro:  # noqa: BLE001 - gera normalmente com aviso
+        print(f"aviso: biblioteca {entrada.get('id')}: {erro}; "
+              "imagem gerada normalmente", file=sys.stderr, flush=True)
+        return None
+    return alvo
+
+
 def _nota_do_juiz(resultado) -> float | None:
     valor = resultado.get("nota") if isinstance(resultado, dict) else resultado
     try:
@@ -3637,12 +3744,42 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
     return {"nota": nota_final, "regenerado": True, "mantido": True}
 
 
+MARCADOR_ORIGEM_SUFIXO = ".origem.json"
+
+
+def _marcar_origem_biblioteca(cache: Path, nome: str, id_biblioteca: str) -> None:
+    """Grava ao lado do PNG do cache de onde ele veio (retomada)."""
+    alvo = cache / f"{nome}{MARCADOR_ORIGEM_SUFIXO}"
+    try:
+        alvo.write_text(json.dumps({"biblioteca": id_biblioteca}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _origem_biblioteca_do_cache(cache: Path, nome: str) -> str | None:
+    """Id da biblioteca anotado ao lado do PNG do cache (ou None)."""
+    alvo = cache / f"{nome}{MARCADOR_ORIGEM_SUFIXO}"
+    try:
+        dados = json.loads(alvo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    valor = dados.get("biblioteca") if isinstance(dados, dict) else None
+    return valor if isinstance(valor, str) and valor.strip() else None
+
+
 def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                      gerar_imagem: Callable[[str, Path, str], bool] | None = None,
                      juiz_estilo=None,
                      mascote_dir: str | Path | None = None,
                      custo: dict | None = None) -> dict:
     """Gera/reaproveita as imagens do episódio e aplica o juiz de estilo.
+
+    Reuso da biblioteca só vale por inteiro (`_biblioteca_valida`): a entrada
+    precisa ter todas as imagens que o asset pede; faltando uma, o asset é
+    gerado como novo. A origem da imagem vinda da biblioteca fica anotada ao
+    lado do PNG do cache: na retomada ela conta como reutilizada, registra o
+    uso e nunca é importada como nova. Imagem gerada pelo próprio episódio e
+    recuperada do cache continua indo para a importação no fim.
 
     O estado do juiz (`qa_estilo.json` na pasta do episódio) guarda a nota por
     asset, se o recorte foi regenerado e quantas chamadas já foram usadas; a
@@ -3669,36 +3806,103 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
     plano = [(asset, nome, pose)
              for asset in roteiro["assets"]
              for nome, pose in nomes_das_imagens(asset)]
+    # Biblioteca: entrada e arquivo de cada pose resolvidos uma vez. O reuso
+    # só vale por INTEIRO: `_biblioteca_valida` exige todas as imagens que o
+    # asset pede. Faltando uma, o asset é gerado como novo (nada é anexado à
+    # entrada). A imagem reaproveitada já foi aprovada no catálogo: não passa
+    # pelo juiz nem conta como gerada/regenerada no orçamento.
+    entradas_bib: dict[int, dict | None] = {}
+    arquivos_bib: dict[str, Path | None] = {}
+    for asset in roteiro["assets"]:
+        chave = id(asset)
+        if chave not in entradas_bib:
+            entradas_bib[chave] = None if dry_run else _biblioteca_valida(asset)
+        entrada_bib = entradas_bib[chave]
+        caminhos: dict[str, Path | None] = {}
+        for nome, pose in nomes_das_imagens(asset):
+            caminhos[nome] = (_arquivo_da_biblioteca(entrada_bib, pose)
+                              if entrada_bib is not None else None)
+        if entrada_bib is not None and any(c is None for c in caminhos.values()):
+            # Segurança: caminho/sha falhou depois da checagem; gera tudo novo.
+            print(f"aviso: biblioteca {entrada_bib.get('id')}: imagem ilegível; "
+                  f"asset {asset.get('id')} gerado como novo, nada anexado",
+                  file=sys.stderr, flush=True)
+            entradas_bib[chave] = None
+            caminhos = {nome: None for nome in caminhos}
+        arquivos_bib.update(caminhos)
     # As imagens obrigatórias (uma por asset/pose) são descontadas do teto
     # antes de qualquer reforço de estilo. `regeneradas` vem do qa_estilo.json
     # para a retomada somar os reforços já feitos no mesmo teto.
     regeneradas_total = int(estado.get("regeneradas") or 0)
-    orcamento = {"teto_imagens": MAX_IMAGENS, "obrigatorias": len(plano),
+    orcamento = {"teto_imagens": MAX_IMAGENS,
+                 "obrigatorias": sum(1 for _, nome, _ in plano
+                                     if arquivos_bib.get(nome) is None),
                  "regeneradas": regeneradas_total, "gasto_estimado_usd": 0.0,
                  "custo": custo}
-    geradas = reusadas = regeneradas = 0
+    geradas = reusadas = regeneradas = da_biblioteca = 0
+    novas: list[dict] = []
+    usados: set[str] = set()
 
-    def _precisa_gerar(asset: dict, nome: str) -> bool:
-        caminho = cache / f"{nome}.png"
-        qa = (not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO
-              and juiz_estilo is not None)
-        if caminho.is_file() and (not qa or nome in estado["assets"]):
+    def _precisa_gerar(nome: str) -> bool:
+        if arquivos_bib.get(nome) is not None:
             return False
-        return not (cache / f"{nome}.parcial.png").is_file()
+        return not ((cache / f"{nome}.png").is_file()
+                    or (cache / f"{nome}.parcial.png").is_file())
+
+    def _item_novo(asset: dict, nome: str, pose: str | None,
+                   arquivo: Path, qa: bool) -> dict:
+        item = {"asset": asset, "pose": pose, "arquivo": arquivo}
+        if qa:
+            veredito = estado["assets"].get(nome) or {}
+            item["qa_estilo"] = {"nota": veredito.get("nota")}
+        return item
 
     for posicao, (asset, nome, pose) in enumerate(plano):
         # Obrigatórias que ainda faltam gerar: o reforço não pode consumir a
         # verba delas (só reservar a próxima geração era insuficiente).
         orcamento["obrigatorias_restantes"] = sum(
-            1 for asset_restante, nome_restante, _ in plano[posicao + 1:]
-            if _precisa_gerar(asset_restante, nome_restante))
+            1 for _, nome_restante, _ in plano[posicao + 1:]
+            if _precisa_gerar(nome_restante))
         nome_png = f"{nome}.png"
         caminho = cache / nome_png
+        arquivo_bib = arquivos_bib.get(nome)
+        entrada_bib = entradas_bib.get(id(asset))
         qa = (not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO
               and juiz_estilo is not None)
-        if caminho.is_file() and (not qa or nome in estado["assets"]):
-            reusadas += 1
-            print(f"imagem {nome}: reaproveitada", flush=True)
+        origem_cache = (_origem_biblioteca_do_cache(cache, nome)
+                        if caminho.is_file() else None)
+        if (caminho.is_file()
+                and (origem_cache is not None or not qa
+                     or nome in estado["assets"] or arquivo_bib is not None)):
+            if origem_cache is None and arquivo_bib is not None:
+                origem_cache = str(entrada_bib["id"])
+                if not dry_run:
+                    _marcar_origem_biblioteca(cache, nome, origem_cache)
+            if origem_cache is not None:
+                # Veio da biblioteca numa execução anterior: nunca é importada
+                # como nova; conta como reutilizada e registra o uso.
+                da_biblioteca += 1
+                usados.add(origem_cache)
+                print(f"imagem {nome}: reutilizada da biblioteca "
+                      f"({origem_cache})", flush=True)
+            else:
+                reusadas += 1
+                print(f"imagem {nome}: reaproveitada", flush=True)
+                if not dry_run:
+                    # Gerada numa execução anterior ainda não importada: a
+                    # retomada devolve para a importação com o veredito salvo.
+                    novas.append(_item_novo(asset, nome, pose, caminho, qa))
+        elif arquivo_bib is not None:
+            # Reuso da biblioteca: a imagem já foi aprovada no catálogo.
+            candidato = cache / f"{nome}.parcial.png"
+            shutil.copyfile(arquivo_bib, candidato)
+            candidato.replace(caminho)
+            da_biblioteca += 1
+            usados.add(str(entrada_bib["id"]))
+            if not dry_run:
+                _marcar_origem_biblioteca(cache, nome, str(entrada_bib["id"]))
+            print(f"imagem {nome}: reutilizada da biblioteca "
+                  f"({entrada_bib['id']})", flush=True)
         else:
             candidato = cache / f"{nome}.parcial.png"
             gerada_agora = False
@@ -3742,15 +3946,25 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                       f"{'placeholder' if dry_run else 'gerada'}", flush=True)
             else:
                 print(f"imagem {nome}: reaproveitada", flush=True)
+            if not dry_run:
+                novas.append(_item_novo(asset, nome, pose, caminho, qa))
         shutil.copyfile(caminho, pasta / nome_png)
     qa_estilo = {"chamadas": estado["chamadas"],
                  "regeneradas": int(estado.get("regeneradas") or 0),
                  "avisos": list(estado["avisos"]),
-                 "indisponivel": estado["indisponivel"]}
+                 "indisponivel": estado["indisponivel"],
+                 "reprovados": sorted(
+                     nome for nome, veredito in estado["assets"].items()
+                     if nome in {nome_plano for _, nome_plano, _ in plano}
+                     and isinstance(veredito, dict)
+                     and isinstance(veredito.get("nota"), (int, float))
+                     and not isinstance(veredito["nota"], bool)
+                     and veredito["nota"] < NOTA_MINIMA_ESTILO)}
     for aviso in qa_estilo["avisos"]:
         print(f"qa: aviso [estilo] {aviso}", flush=True)
     return {"geradas": geradas, "reusadas": reusadas,
-            "regeneradas": regeneradas, "qa_estilo": qa_estilo}
+            "reutilizadas": da_biblioteca, "regeneradas": regeneradas,
+            "novos": novas, "usados": sorted(usados), "qa_estilo": qa_estilo}
 
 
 def _existe(caminho: str | Path) -> bool:
@@ -3803,6 +4017,179 @@ def _placeholder_mascote(nome: str, destino: Path) -> None:
     desenho.multiline_text(((largura - (caixa[2] - caixa[0])) / 2, 120),
                            texto, font=fonte, fill=(20, 20, 20, 255), align="center")
     img.save(destino, "PNG")
+
+
+def _slug_episodio(episodio: str | None, saida: Path) -> str:
+    base = str(episodio or saida.name or "episodio")
+    try:
+        from dramamuse import biblioteca
+        return biblioteca.slug_episodio(base)
+    except Exception:  # noqa: BLE001
+        return re.sub(r"[^a-z0-9]+", "_", base.lower()).strip("_") or "episodio"
+
+
+def _tipo_de_biblioteca(asset: dict) -> str:
+    if asset.get("tipo") == "fundo":
+        return "fundo"
+    return "objeto" if asset.get("papel") == "objeto" else "personagem"
+
+
+def _tags_de_biblioteca(asset: dict) -> list[str]:
+    tags: list[str] = []
+    if asset.get("tipo") == "fundo" and asset.get("tipo_fundo"):
+        tags.append(str(asset["tipo_fundo"]))
+    tags.extend(str(nome) for nome in (asset.get("nomes") or []))
+    if asset.get("papel"):
+        tags.append(str(asset["papel"]))
+    try:
+        from dramamuse import biblioteca
+        saida: list[str] = []
+        for tag in tags:
+            normalizado = biblioteca.slug(tag)
+            if normalizado and normalizado not in saida:
+                saida.append(normalizado)
+        return saida
+    except Exception:  # noqa: BLE001
+        return tags
+
+
+def _registrar_usos_da_biblioteca(usados, episodio: str) -> None:
+    """Uma linha em `usos.jsonl` por asset reutilizado (nunca derruba)."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None or not usados:
+        return
+    for id_ in sorted(set(usados)):
+        try:
+            biblioteca.registrar_uso(id_, episodio, "animado")
+        except Exception as erro:  # noqa: BLE001
+            print(f"aviso: usos.jsonl: {id_}: {erro}", file=sys.stderr, flush=True)
+
+
+def _juiz_aprovou(qa_estilo) -> bool:
+    """O juiz de estilo não reprovou o recorte (sem juiz conta como aprovado)."""
+    if not isinstance(qa_estilo, dict):
+        return True
+    nota = _nota_do_juiz(qa_estilo)
+    return nota is None or nota >= NOTA_MINIMA_ESTILO
+
+
+def _qa_estilo_aprovado(qa_estilo) -> bool:
+    """Nenhum recorte ficou abaixo do mínimo de estilo (sem juiz = aprovado)."""
+    if not isinstance(qa_estilo, dict):
+        return True
+    return not qa_estilo.get("reprovados")
+
+
+def _biblioteca_apos_qa(roteiro: dict, imagens: dict, saida: Path, episodio: str,
+                        *, problemas, falha_frames) -> bool:
+    """Importa os novos e registra usos só com TODOS os QAs do episódio ok."""
+    if problemas or falha_frames or not _qa_estilo_aprovado(
+            imagens.get("qa_estilo")):
+        print("biblioteca: importação e usos adiados; o QA do episódio não "
+              "aprovou tudo", flush=True)
+        return False
+    usados = set(imagens.get("usados") or [])
+    usados.update(_importar_novos_na_biblioteca(
+        roteiro, imagens.get("novos") or [], episodio, saida=saida))
+    _registrar_usos_da_biblioteca(usados, episodio)
+    return True
+
+
+def _qa_da_importacao(qa_por_pose: dict, tipo: str) -> dict:
+    """`qa` do catálogo a partir do veredito do juiz (sem juiz vira aviso)."""
+    julgados = [qa for qa in qa_por_pose.values() if isinstance(qa, dict)]
+    if tipo == "fundo" or not julgados:
+        return {"aprovado": True,
+                "nota": "recorte novo do T2 com QA de enquadramento ok"}
+    notas = [nota for nota in (_nota_do_juiz(qa) for qa in julgados)
+             if nota is not None]
+    if len(notas) < len(julgados) or not notas:
+        return {"aprovado": True, "nota": "sem juiz"}
+    return {"aprovado": True,
+            "nota": f"recorte novo do T2 com juiz de estilo {min(notas):g}/10"}
+
+
+def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str,
+                                  saida: Path | None = None) -> list[str]:
+    """Recortes/fundos NOVOS aprovados no QA entram no catálogo (falha = aviso).
+
+    Passa pela mesma validação da importação normal (`biblioteca.importar`):
+    id, tipo e estilo conferidos por `_validar_entrada`, nunca sobrescreve sha
+    diferente e a cópia é atômica. O id é sempre o do episódio
+    (`<slug do asset>__<slug do episódio>`), para ids genéricos (`monstro`,
+    `menina`) não ficarem presos ao primeiro episódio; `nomes`/tags continuam
+    alimentando a busca. Nada é anexado a uma entrada da biblioteca: reuso
+    incompleto gera asset novo, com id próprio.
+    Com `saida`, o arquivo gerado precisa estar dentro de `<saida>/img` (mesma
+    regra de caminho seguro da leitura): caminho fora da pasta do episódio vira
+    aviso e o asset não é importado. Recorte novo só entra se o juiz de estilo
+    não reprovou no fim (nota final >= `NOTA_MINIMA_ESTILO`); sem juiz, entra
+    com aviso e `qa.nota` = "sem juiz".
+    """
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None or not novas:
+        return []
+    pasta_img = (Path(saida) / "img").resolve() if saida is not None else None
+    por_asset: dict[str, dict] = {}
+    for item in novas:
+        asset = item.get("asset") or {}
+        aid = asset.get("id")
+        arquivo = Path(item.get("arquivo") or "")
+        if not aid or not _existe(arquivo):
+            continue
+        if pasta_img is not None:
+            try:
+                arquivo.resolve().relative_to(pasta_img)
+            except (OSError, ValueError):
+                print(f"aviso: biblioteca: {aid}: {arquivo} fora de {pasta_img}; "
+                      "não importado", file=sys.stderr, flush=True)
+                continue
+        pose = item.get("pose") or "base"
+        dados = por_asset.setdefault(str(aid),
+                                     {"asset": asset, "poses": {}, "qa": {}})
+        dados["poses"][pose] = arquivo
+        dados["qa"][pose] = item.get("qa_estilo")
+    importados: list[str] = []
+    for aid, dados in por_asset.items():
+        asset = dados["asset"]
+        qa_por_pose = dados.get("qa") or {}
+        poses = {}
+        for pose, arquivo in dados["poses"].items():
+            if _juiz_aprovou(qa_por_pose.get(pose)):
+                poses[pose] = arquivo
+                continue
+            nota = _nota_do_juiz(qa_por_pose.get(pose))
+            print(f"aviso: biblioteca: {aid}: pose {pose} reprovada no juiz de "
+                  f"estilo (nota {nota:g} < {NOTA_MINIMA_ESTILO:g}); "
+                  "não importada", file=sys.stderr, flush=True)
+        if not poses:
+            continue
+        tipo_bib = _tipo_de_biblioteca(asset)
+        entrada = {
+            "id": f"{biblioteca.slug(aid)}__{biblioteca.slug(episodio)}",
+            "tipo": tipo_bib,
+            "estilo": "t2_recorte",
+            "templates": ["animado"],
+            "tags": _tags_de_biblioteca(asset),
+            "nomes": list(asset.get("nomes") or []),
+            "descricao": str(asset.get("sujeito") or aid),
+            "origem": {
+                "fonte": "runware",
+                "prompt": prompt_do_asset(asset),
+                "modelo": os.getenv("RUNWARE_MODEL", "runware:400@2"),
+            },
+            "criado_por": episodio,
+            "qa": _qa_da_importacao(qa_por_pose, tipo_bib),
+        }
+        try:
+            # Mesma validação da importação normal, antes de copiar qualquer coisa.
+            biblioteca._validar_entrada(entrada)
+            biblioteca.importar(poses, entrada)
+            importados.append(entrada["id"])
+        except Exception as erro:  # noqa: BLE001 - biblioteca nunca derruba o episódio
+            print(f"aviso: biblioteca: {aid}: não importou ({erro})",
+                  file=sys.stderr, flush=True)
+    return importados
 
 
 def preparar_mascotes(saida: Path, mascote_dir: str | Path | None,
@@ -5327,6 +5714,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              mascote_dir: str | Path | None = None,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0, *,
+             episodio: str | None = None,
              gerar_imagem: Callable[[str, Path, str], bool] | None = None,
              juiz_estilo=None, custo: dict | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
@@ -5370,8 +5758,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     aspectos_mascote = preparar_mascotes(saida, mascote_dir, dry_run)
     aspectos = _aspectos_assets(roteiro, saida)
     print(f"narração: {narracao['duracao_s']:.2f}s; imagens: "
-          f"{imagens['geradas']} gerada(s), {imagens['reusadas']} reaproveitada(s)",
-          flush=True)
+          f"{imagens['geradas']} gerada(s), {imagens['reusadas']} reaproveitada(s), "
+          f"{imagens.get('reutilizadas', 0)} da biblioteca", flush=True)
 
     props_paths: dict[str, Path] = {}
     for estilo in estilos:
@@ -5426,6 +5814,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
                 f"QA de enquadramento falhou em {len(problemas)} ponto(s)")
     else:
         print("qa: enquadramento ok (regras 1-4)", flush=True)
+    falha_frames = False
     if qa_frames:
         relatorio = _qa.qa_frames(
             json.loads(props_paths[estilos[0]].read_text(encoding="utf-8")),
@@ -5435,9 +5824,17 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
               f"{relatorio['com_erro']} com erro; folha {relatorio['folha']}",
               flush=True)
         resultado["qa_frames"] = relatorio
-        if relatorio["erros"] and not qa_aviso:
+        falha_frames = bool(relatorio["erros"])
+        if falha_frames and not qa_aviso:
             raise RuntimeError(
                 f"QA de frames falhou em {relatorio['com_erro']} still(s)")
+
+    # Só com TODOS os QAs do episódio aprovados (enquadramento, frames e juiz
+    # de estilo) o que foi gerado vira biblioteca e os usos são registrados.
+    if not dry_run:
+        _biblioteca_apos_qa(roteiro, imagens, saida,
+                            _slug_episodio(episodio, saida),
+                            problemas=problemas, falha_frames=falha_frames)
 
     if so_props:
         return resultado

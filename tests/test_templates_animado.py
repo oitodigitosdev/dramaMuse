@@ -634,6 +634,14 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     assert _cor_video(mp4) == cor_antes
 
 
+def test_slug_do_episodio_ignora_a_pasta_de_staging():
+    assert animado._slug_do_episodio(Path("out/o-silbon")) == "o_silbon"
+    assert animado._slug_do_episodio(
+        Path("out/.o-silbon.staging-ab12cd")) == "o_silbon"
+    assert animado._slug_do_episodio(
+        Path("out/.o-silbon.staging-preflight")) == "o_silbon"
+
+
 def test_prompt_do_minimo_veda_recorte_do_narrador():
     regras = animado._regras()
     assert "NARRATOR" in regras

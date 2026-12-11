@@ -70,3 +70,59 @@ biblioteca/
   comportamento antigo (banco real/procedural) e registra o fallback em `fontes_audio.txt`.
 - No T2, o ambiente pela biblioteca é resolvido quando a cena não traz `ambiente`
   explícito (o caminho normal vem de `ambientes_por_fundo` → tags → `tipo=ambiente`).
+
+## Reuso de personagens, objetos e monstros no T2 (item 3)
+
+- **Prompt do diretor** (`templates/animado.py`): quando a biblioteca existe, o
+  prompt leva um bloco `REUSABLE LIBRARY` com até 60 recortes
+  (`personagem`/`objeto`) e os `fundo` de `estilo="t2_recorte"`, em seções
+  separadas (`RECORTES:` e `BACKGROUNDS:`). A ordem é: resultados de
+  `biblioteca.buscar` com as palavras do roteiro (título + falas) e depois os
+  ids mais usados em `usos.jsonl`. Cada linha mostra id, `nomes` e descrição
+  curta. O diretor reutiliza marcando o asset do mínimo com
+  `"biblioteca": "<id>"` (vale para recorte e para fundo); `id`, `papel` e
+  `nomes` continuam sendo do episódio. Biblioteca vazia ou ausente: o prompt
+  fica como antes.
+- **Validação do mínimo** (`scripts/piloto_recortes.py`): id inexistente, de
+  outro `estilo` ou de tipo incompatível gera **aviso** e o asset é gerado
+  normalmente; nunca derruba o episódio. O teto de imagens conta só o que será
+  **gerado**: asset com reuso completo (todas as imagens pedidas) não soma.
+- **Reuso só vale por inteiro**: a entrada precisa ter TODAS as imagens que o
+  asset pede — `base` quando o asset não tem `poses`; cada pose listada em
+  `poses` quando tem. Faltando qualquer uma (ou com sha256 diferente), o asset
+  é gerado como **novo**, com id próprio do episódio
+  (`<slug do asset>__<slug do episódio>`, preservando `nomes`/tags para a
+  busca), e **nada** é anexado à entrada original; o aviso sai nos dois casos.
+  Esse id evita que um asset genérico (`monstro`, `menina`) fique preso ao
+  primeiro episódio.
+- **Imagens**: reuso completo copia os arquivos da biblioteca para `img/` em
+  vez de chamar o Runware, entra em `usos.jsonl` e conta em
+  `imagens_reutilizadas` (custo zero; o `custo_runware` só vê o que foi
+  gerado). A origem da cópia fica anotada no cache
+  (`_cache_real/<nome>.origem.json`): na retomada ela volta como reutilizada,
+  registra o uso de novo (idempotente) e **nunca** é reimportada como nova.
+- **Fim do episódio**: só depois de **todos** os QAs do episódio aprovados
+  (enquadramento, `qa_frames` e juiz de estilo) os recortes e fundos NOVOS
+  gerados entram no catálogo, com `tipo=personagem|objeto` (`papel` monstro
+  também é `personagem`), `estilo="t2_recorte"`, `templates=["animado"]`,
+  tags/nomes/descrição do asset, `origem={fonte:"runware", prompt, modelo}` e
+  `criado_por=<slug do episódio>`; fundos entram como `tipo=fundo` com tag do
+  `tipo_fundo`. Os `usos.jsonl` também só são gravados aí. Falha de importação
+  (id repetido com sha diferente, catálogo ilegível) vira aviso. Dry-run,
+  placeholders e imagens vindas da biblioteca não são importados como novos;
+  imagens **geradas pelo próprio episódio** e recuperadas do cache na retomada
+  **são** importadas como novas no fim.
+- `adicionar_pose` nunca sobrescreve: pose existente com o mesmo conteúdo é
+  no-op, com conteúdo diferente é erro, e `qa`/`origem` da entrada não são
+  apagados pelo `entrada_extra`. O T2 não usa mais esse caminho.
+
+## Variante de template (T1 xilogravura) — fora deste PR
+
+O mesmo personagem pode ter uma variante por template com **os mesmos
+`nomes`** e outro `estilo`: `abuela` (`t2_recorte`) e
+`abuela__xilogravura` (`xilogravura`). O diretor do T2 só vê `t2_recorte`
+(`buscar(..., estilo="t2_recorte")`), então não cruza estilos por acidente.
+Para o T1, o diretor daquele template cria a variante com os mesmos `nomes`,
+`tags` e `descricao`, `tipo` igual e `estilo="xilogravura"`, e usa
+`"biblioteca": "abuela__xilogravura"` no asset do mínimo dele. A
+implementação no T1 fica num PR próprio.
