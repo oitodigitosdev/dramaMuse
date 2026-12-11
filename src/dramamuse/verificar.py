@@ -1215,9 +1215,10 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
             checagens.append(_checar_primeira_fala(pasta, manifesto))
     gancho = roteiro.get("gancho_tela")
     texto_gancho = str((gancho.get("texto") if isinstance(gancho, dict) else gancho) or "").strip()
-    if t2:
+    if t2 and texto_gancho:
         # O T2 nao gera legendas.ass nem desenha cartela de gancho no MP4: a
         # checagem de evento "Gancho" no ASS e do T1 e nao tem o que medir aqui.
+        # Sem texto de gancho, nenhuma checagem entra (igual ao T1 sem gancho).
         checagens.append(Checagem(
             "gancho_tela", True,
             "T2 não gera legendas.ass nem cartela de gancho",

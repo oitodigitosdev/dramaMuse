@@ -528,6 +528,47 @@ def _cor_video(caminho: Path) -> dict:
     return json.loads(resultado.stdout)["streams"][0]
 
 
+def test_normalizar_loudness_passa_timeout_ao_ffmpeg(tmp_path, monkeypatch):
+    """O passe final do loudnorm do T2 roda o ffmpeg com um teto de tempo finito."""
+    from dramamuse import render
+
+    mp4 = tmp_path / "mix.mp4"
+    mp4.write_bytes(b"nao importa")
+    monkeypatch.setattr(render, "_loudnorm_medido", lambda *a, **k: "loudnorm=I=-14")
+    chamadas = []
+
+    def fake_run(cmd, **kw):
+        chamadas.append(kw)
+        Path(cmd[-1]).write_bytes(b"saida")  # o ffmpeg gravaria o temporario
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    animado.normalizar_loudness(mp4)
+
+    assert chamadas, "normalizar_loudness nao chamou subprocess.run"
+    assert chamadas[0].get("timeout") == animado.TIMEOUT_LOUDNORM_S
+
+
+def test_normalizar_loudness_timeout_apaga_temporario(tmp_path, monkeypatch):
+    """TimeoutExpired apaga o `.loudnorm.mp4` parcial e sobe erro claro em pt-BR."""
+    from dramamuse import render
+
+    mp4 = tmp_path / "mix.mp4"
+    mp4.write_bytes(b"nao importa")
+    monkeypatch.setattr(render, "_loudnorm_medido", lambda *a, **k: "loudnorm=I=-14")
+    tmp = mp4.with_name(mp4.name + ".loudnorm.mp4")
+
+    def fake_run(cmd, **kw):
+        tmp.write_bytes(b"parcial")  # ffmpeg travado deixou o arquivo pela metade
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(TimeoutError, match="normalização de loudness"):
+        animado.normalizar_loudness(mp4)
+
+    assert not tmp.exists(), "o temporario .loudnorm.mp4 deveria ter sido apagado"
+
+
 def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     from dramamuse.contrato import perfil
     from dramamuse.verificar import _lufs
