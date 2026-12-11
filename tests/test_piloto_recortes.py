@@ -305,6 +305,20 @@ def test_template_explicito_invalido_falha_antes_de_gerar(tmp_path, conteudo, er
     assert not saida.exists()
 
 
+def test_roteiro_minimo_exige_template_padrao_antes_de_gerar(tmp_path, monkeypatch):
+    roteiro = piloto.carregar_roteiro(MINIMO_TETO)
+    roteiro.pop("template", None)
+    roteiro["cenas"] = roteiro["cenas"][:1]
+    caminho = tmp_path / "roteiro.json"
+    caminho.write_text(json.dumps(roteiro), encoding="utf-8")
+    monkeypatch.setattr(piloto, "TEMPLATE_PADRAO", tmp_path / "template_ausente.json")
+    saida = tmp_path / "saida"
+
+    with pytest.raises(ValueError, match="template ausente"):
+        piloto.executar(caminho, saida, dry_run=True, so_props=True)
+    assert not saida.exists()
+
+
 @pytest.mark.parametrize("valor", [float("nan"), float("inf"), float("-inf")])
 def test_numeros_nao_finitos_no_roteiro_e_na_config(valor):
     roteiro = piloto.carregar_roteiro(ROTEIRO)

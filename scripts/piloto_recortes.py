@@ -48,6 +48,14 @@ TEMPLATE_PADRAO = _RAIZ / "piloto" / "template_animado.json"
 _TEMPLATE: dict = {}
 PAPEIS_VALIDOS = ("monstro", "personagem", "animal", "objeto", "fundo")
 MOMENTOS_VALIDOS = ("gancho", "normal", "tensao", "revelacao", "pausa", "fim")
+# O mascote é a marca do T2: precisa abrir o episódio e aparecer em pelo menos
+# metade das cenas (arredondada para cima), como no exemplo silbon (14 de 17).
+MASCOTE_MINIMO_FRACAO = 0.5
+
+
+def minimo_de_cenas_com_mascote(total: int) -> int:
+    """Regra única (prompt e validação) de quantas cenas exigem o mascote."""
+    return max(1, math.ceil(total * MASCOTE_MINIMO_FRACAO))
 
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
@@ -1061,6 +1069,13 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
             if mascote.get("olhando") is not None:
                 _exigir(mascote["olhando"] in OLHARES_VALIDOS,
                         f"cena {cid}: olhar inválido")
+    com_mascote = sum(1 for cena in cenas if isinstance(cena.get("mascote"), dict))
+    exigido = minimo_de_cenas_com_mascote(len(cenas))
+    _exigir(isinstance(cenas[0].get("mascote"), dict),
+            f"cena {cenas[0]['id']}: `mascote` ausente na abertura (é a marca do T2)")
+    _exigir(com_mascote >= exigido,
+            f"roteiro mínimo com mascote em {com_mascote} de {len(cenas)} cenas; "
+            f"o mínimo é {exigido} (abertura + metade das cenas, arredondada para cima)")
 
 
 def _indice_revelacao(minimo: dict, monstro: dict, config: dict) -> int:
@@ -4447,9 +4462,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     if "template" in roteiro:
         _exigir(isinstance(roteiro["template"], str) and bool(roteiro["template"].strip()),
                 "template inválido: informe o caminho do arquivo")
-    template = aplicar_template(carregar_template(
-        roteiro.get("template"), base=Path(roteiro_caminho).resolve().parent))
     minimo = roteiro_e_minimo(roteiro)
+    caminho_template = roteiro.get("template", TEMPLATE_PADRAO if minimo else None)
+    template = aplicar_template(carregar_template(
+        caminho_template, base=Path(roteiro_caminho).resolve().parent))
     if minimo:
         roteiro = gerar_roteiro_rico(roteiro, template)
     validar_roteiro(roteiro)

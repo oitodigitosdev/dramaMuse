@@ -8,8 +8,10 @@ cenas com `fundo`/`presentes`/`momento`. O pipeline, por sua vez, já produz o
 - `montar_minimo`: pede ao LLM o roteiro mínimo a partir do roteiro EN,
   valida com `_validar_roteiro_minimo`, exige que a concatenação das falas seja
   a mesma do roteiro EN (dividir uma fala longa em duas cenas é permitido;
-  reescrever não) e devolve o mínimo pronto para o piloto;
-- `renderizar_animado`: grava `<pasta>/t2/roteiro_minimo.json`, chama
+  reescrever não) e devolve o mínimo pronto para o piloto. O mascote (marca do
+  T2) é obrigatório na abertura e em metade das cenas, regra do piloto;
+- `renderizar_animado`: grava `<pasta>/t2/roteiro_minimo.json` (sem caminho
+  absoluto: o template fica por conta do padrão do repo), chama
   `executar(...)` do piloto em `--so-props` (narração, imagens, mix, props),
   exporta `<pasta>/legendas.srt` das marcas de palavra e renderiza com o
   executor do T1 (`remotion_executor.executar_render`, composição
@@ -52,7 +54,6 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[3]
 CAMINHO_PILOTO = RAIZ / "scripts" / "piloto_recortes.py"
-CAMINHO_TEMPLATE = RAIZ / "piloto" / "template_animado.json"
 CAMINHO_EXEMPLO = RAIZ / "piloto" / "silbon_minimo.json"
 
 ESTILO = "recortes"
@@ -138,6 +139,10 @@ def _regras() -> str:
         "- Optional scene keys: `momento` (one of: " + momentos + "), `mascote` "
         "(null or {\"pose\" in (" + poses + "), \"expressao\" in ("
         + expressoes + "), \"olhando\" in (" + olhares + ")}), `ambiente`.\n"
+        "- The mascot IS THE BRAND of this template: the first scene MUST carry "
+        "a `mascote` object and at least " + str(PILOTO.MASCOTE_MINIMO_FRACAO)
+        + " of the scenes (rounded up, minimum one) must carry it too. Do not "
+        "leave every `mascote` null.\n"
         "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
         "- Image ceiling: each asset is one generated image, plus one per extra "
@@ -231,7 +236,11 @@ def _falas_do_minimo(minimo: dict) -> str:
 def _preparar_minimo(dados: dict, roteiro: dict, falas_roteiro: str) -> dict:
     """Valida o JSON do LLM e devolve o mínimo completo (sem mutar `dados`)."""
     minimo = copy.deepcopy(dados)
-    minimo["template"] = str(CAMINHO_TEMPLATE.resolve())
+    # Caminho portátil: o mínimo não grava template absoluto nem relativo. O
+    # piloto usa `TEMPLATE_PADRAO` (relativo à raiz do repo, achado pelo próprio
+    # script), então retomada em outra máquina não quebra. Um `template` antigo
+    # (absoluto e possivelmente morto) é descartado aqui e cai no padrão.
+    minimo.pop("template", None)
     minimo["perfil"] = PERFIL
     minimo["formato"] = FORMATO
     minimo["titulo"] = str(roteiro.get("titulo") or "")
@@ -284,6 +293,8 @@ def _minimo_dry_run(roteiro: dict) -> dict:
             "fala": fala,
             "fundo": "bg_geral",
             "presentes": [],
+            # O mascote é a marca do T2: aparece em todas as cenas no dry-run.
+            "mascote": {"pose": "parado", "expressao": "medo"},
         }
         if i == 1:
             cena["momento"] = "gancho"
@@ -292,7 +303,6 @@ def _minimo_dry_run(roteiro: dict) -> dict:
         cenas.append(cena)
 
     minimo = {
-        "template": str(CAMINHO_TEMPLATE.resolve()),
         "perfil": PERFIL,
         "formato": FORMATO,
         "titulo": str(roteiro.get("titulo") or ""),
@@ -633,6 +643,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     sfx_origem = os.environ.get(ENV_SFX_DIR) or PILOTO.PASTA_SFX_PADRAO
 
     minimo = montar_minimo(roteiro, dry_run=dry_run, pasta=pasta_saida)
+    # Nada de caminho absoluto no artefato: a retomada em outra máquina vale.
+    minimo.pop("template", None)
     if trilha:
         minimo["musica_faixa"] = os.path.basename(trilha)
     else:

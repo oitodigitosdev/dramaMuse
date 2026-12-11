@@ -36,7 +36,6 @@ formato mínimo).
 
 ```json
 {
-  "template": "template_animado.json",
   "formato": "minimo",
   "assets": [
     {"id": "lechuza_corpo", "tipo": "recorte", "papel": "monstro",
@@ -45,7 +44,7 @@ formato mínimo).
      "tipo_fundo": "quintal", "luz": {"x": 0.82, "y": 0.6}, "sujeito": "..."}
   ],
   "cenas": [
-    {"id": "l01", "fala": "...", "fundo": "bg_casa", "presentes": [],
+    {"id": "l01", "fala": "...", "fundo": "bg_quintal", "presentes": [],
      "mascote": {"pose": "parado", "expressao": "medo"}, "momento": "gancho"}
   ]
 }
@@ -58,11 +57,15 @@ formato mínimo).
 - Opcionais de asset (âncora, não direção de cena): `segura` (objeto na mão,
   ex. `"chicote"`), `ficha` (título/subtítulo/linhas da ficha), `poses` (ver v6),
   `acoes`, `luz`, `altura`, `y`, `chao`, `deitado`, `anim`, `mao`, `plano`.
-- Cena: `fala`, `fundo`, `presentes` (ids das camadas) e, opcionalmente,
-  `mascote` (pose/expressão/olhar; `null` esconde) e `momento`
-  (`gancho`|`normal`|`tensao`|`revelacao`|`pausa`|`fim`). `ambiente` é a única
-  sobrescrita de som permitida. Sem `mascote`, ele entra com pose/expressão do
-  momento.
+- Cada cena define `fala`, `fundo` e `presentes` (ids das camadas). `momento` é
+  opcional (`gancho`|`normal`|`tensao`|`revelacao`|`pausa`|`fim`).
+  `ambiente` é a única sobrescrita de som permitida.
+- A primeira cena e pelo menos metade das cenas, arredondada para cima,
+  devem ter um objeto `mascote`. O template fornece pose e expressão quando
+  faltam no objeto. Com `null` ou sem o campo, o mascote fica fora da cena.
+- O pipeline usa `piloto/template_animado.json` do checkout e salva o roteiro
+  mínimo sem o campo `template`. No piloto avulso, um `template` relativo é
+  resolvido a partir da pasta do roteiro.
 - O asset do monstro com sufixo `_rosto` não se lista em `presentes`: ele entra
   sozinho na cena `fim`.
 
