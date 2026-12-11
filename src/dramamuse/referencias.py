@@ -97,6 +97,10 @@ class SemConfiguracao(RuntimeError):
     """Falta treg ou GEMINI_API_KEY; a coleta nao pode gastar nem baixar nada."""
 
 
+class VideoMuitoGrande(RuntimeError):
+    """O mp4 passou de `TAMANHO_MAX_VIDEO`; o download e abortado e limpo."""
+
+
 @dataclass(frozen=True)
 class Executor:
     """Chamadas externas da coleta, todas substituiveis nos testes."""
@@ -208,6 +212,11 @@ def _resolver_estoque_min(estoque_min: int | None = None) -> int:
 
 
 # --- funcoes puras: busca, custo e filtros -----------------------------------
+
+def _video_url_valida(valor) -> bool:
+    """`video_url` precisa ser texto nao vazio; nula, vazia ou so espacos descarta."""
+    return isinstance(valor, str) and bool(valor.strip())
+
 
 def _dicionario(valor) -> dict:
     return valor if isinstance(valor, dict) else {}
@@ -584,14 +593,25 @@ def chamar_treg(comando: str, dados: dict,
 
 
 def baixar_video(url: str, destino: str) -> None:
-    """Baixa o mp4 do CDN; o link assinado nunca entra em mensagem de erro."""
+    """Baixa o mp4 do CDN, abortando e limpando se passar de `TAMANHO_MAX_VIDEO`.
+
+    O link assinado nunca entra em mensagem de erro. Falhas no meio do stream
+    tambem removem o arquivo parcial.
+    """
     parcial = destino + ".part"
+    baixado = 0
     try:
         with requests.get(url, headers={"User-Agent": USER_AGENT}, stream=True,
                           timeout=TIMEOUT_DOWNLOAD_S) as resposta:
             verificar_http(resposta)
             with open(parcial, "wb") as arquivo:
                 for pedaco in resposta.iter_content(65536):
+                    if not pedaco:
+                        continue
+                    baixado += len(pedaco)
+                    if baixado > TAMANHO_MAX_VIDEO:
+                        raise VideoMuitoGrande(
+                            f"video passou de {TAMANHO_MAX_VIDEO} bytes")
                     arquivo.write(pedaco)
         os.replace(parcial, destino)
     finally:
@@ -780,8 +800,6 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
             return None, "idioma", custo, avisos
     elif not texto_em_ingles(texto_falado):
         return None, "idioma", custo, avisos
-    if not candidato.get("video_url"):
-        return None, "download", custo, avisos
 
     staging: str | None = None
     promovido = False
@@ -790,6 +808,8 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         video = os.path.join(staging, "video.mp4")
         try:
             executor.baixar(candidato["video_url"], video)
+        except VideoMuitoGrande:
+            return None, "tamanho", custo, avisos
         except Exception as exc:  # link assinado nunca vai para a mensagem
             avisos.append(f"download {aweme_id} falhou ({type(exc).__name__})")
             return None, "download", custo, avisos
@@ -828,18 +848,30 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
             shutil.rmtree(staging, ignore_errors=True)
 
 
+def _validar_teto_usd(teto_usd) -> None:
+    """Rejeita teto nan/inf/negativo antes de qualquer efeito pago."""
+    if isinstance(teto_usd, bool) or not isinstance(teto_usd, (int, float)):
+        raise ValueError("teto_usd invalido (use numero finito >= 0)")
+    valor = float(teto_usd)
+    if not math.isfinite(valor) or valor < 0:
+        raise ValueError("teto_usd invalido (use numero finito >= 0)")
+
+
 def _teto_atingido(custo: float, teto_usd: float) -> bool:
     return custo >= teto_usd or math.isclose(custo, teto_usd, rel_tol=0.0, abs_tol=1e-9)
 
 
 def coletar(raiz: str | None = None, termos: list[str] | None = None,
             limite: int = LIMITE_PADRAO, min_views: int = VIEWS_MIN_PADRAO,
-            teto_usd: float = TETO_USD_PADRAO,
+            teto_usd: float | None = TETO_USD_PADRAO,
             executor: Executor | None = None,
             estoque_min: int | None = None,
             forcar: bool = False,
             out_dir: str | None = None) -> dict:
     """Coleta ate `limite` referencias novas; devolve o resumo da execucao."""
+    if teto_usd is None:
+        teto_usd = TETO_USD_PADRAO
+    _validar_teto_usd(teto_usd)
     piso = _resolver_estoque_min(estoque_min)
     livres = contar_livres(raiz, out_dir=out_dir)
     if piso > 0 and not forcar and livres >= piso:
@@ -901,6 +933,10 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
             motivo = motivo_descarte(candidato, base, min_views=min_views)
             if motivo:
                 descartar(motivo)
+                continue
+            if not _video_url_valida(candidato.get("video_url")):
+                # Antes de vistos/rmtree/captions: um mesmo ID valido depois ainda entra.
+                descartar("download")
                 continue
             aweme_id = str(candidato["id"])
             if aweme_id in vistos:
