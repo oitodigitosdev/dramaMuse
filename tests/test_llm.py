@@ -768,3 +768,18 @@ def test_completar_aceita_effort_e_max_tokens_opcionais(monkeypatch):
         llm.completar([{"role": "user", "content": "oi"}], effort="ultra")
     with pytest.raises(ValueError, match="max_tokens exige inteiro positivo"):
         llm.completar([{"role": "user", "content": "oi"}], max_tokens=0)
+
+
+def test_prompt_do_roteiro_animado_pede_narrador_crianca():
+    from dramamuse.contrato import perfil
+    ct = perfil("en_folclore")
+    animado = llm._prompt_usuario_en("tema", ct, template_video="animado")
+    assert "T2 ANIMATED NARRATOR" in animado
+    assert "first person" in animado
+    assert "boy about 10 years old" in animado
+    assert "adult the protagonist" in animado
+
+    dossie = llm._prompt_usuario_en("tema", ct, template_video="dossie")
+    assert "T2 ANIMATED NARRATOR" not in dossie
+    padrao = llm._prompt_usuario_en("tema", ct)
+    assert "T2 ANIMATED NARRATOR" not in padrao

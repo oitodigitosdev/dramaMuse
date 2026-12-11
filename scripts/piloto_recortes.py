@@ -211,11 +211,50 @@ PREFIXO_FUNDO = (
     "no letters, vertical 9:16"
 )
 PREFIXO_RECORTE = (
-    "single isolated object or creature on pure white background, flat 2D vector "
-    "cartoon, thick clean dark outline, simple shapes, no text, no shadow on background"
+    "single isolated cartoon character on pure white background, in the exact "
+    "visual language of the channel mascot: a cartoon child mascot with an "
+    "oversized round head about one third of the total height, thick uniform "
+    "black outline, flat fill colors with one soft shadow shape, rounded simple "
+    "shapes, big expressive eyes, playful children's cartoon mascot style, no "
+    "text, no shadow on background"
+)
+PREFIXO_RECORTE_MONSTRO = (
+    "single isolated creature on pure white background, dark children's cartoon "
+    "style with the same thick uniform black outline as the channel mascot, flat "
+    "fill colors with one soft shadow shape, rounded simple shapes and big "
+    "expressive eyes, keeps the horror terror mood and looks creepy and "
+    "menacing, but drawn in the same visual language as the cartoon mascot, no "
+    "text, no shadow on background"
+)
+PREFIXO_RECORTE_OBJETO = (
+    "single isolated object on pure white background, flat 2D cartoon with thick "
+    "uniform black outline and flat fill colors with one soft shadow shape, "
+    "rounded simple shapes, same visual language as the channel mascot, no text, "
+    "no shadow on background"
 )
 # Sempre acrescentado ao prompt, venha ele do fundo ou do recorte.
 NEGATIVO = "fully clothed, no nudity, no text, no letters"
+# QA de estilo dos recortes novos contra o mascote (juiz de visão barato).
+PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro")
+NOTA_MINIMA_ESTILO = 7.0
+TETO_QA_ESTILO = 12
+MASCOTE_REFERENCIA = "parado_curioso"
+REFORCO_ESTILO = (
+    "keep the exact channel mascot cartoon style: oversized round head about one "
+    "third of the height, thick uniform black outline, flat fill colors with one "
+    "soft shadow shape, rounded shapes, big expressive eyes; no realistic adult "
+    "proportions and no thin outlines"
+)
+REFORCO_ESTILO_MONSTRO = (
+    "keep the creature terrifying but drawn with the mascot's thick uniform black "
+    "outline, flat fill colors with one soft shadow shape and rounded simple "
+    "shapes; no realistic rendering and no thin outlines"
+)
+REFORCO_ESTILO_OBJETO = (
+    "keep the mascot's thick uniform black outline, flat fill colors with one "
+    "soft shadow shape and rounded simple shapes; no realistic rendering and no "
+    "thin outlines"
+)
 
 
 # --------------------------------------------------------------------------
@@ -582,6 +621,7 @@ def aplicar_template(config: dict | None) -> dict:
     """Leva a config para os globais do script (os padrões do código são o fallback)."""
     global _TEMPLATE
     global RITMO_PILOTO, PREFIXO_FUNDO, PREFIXO_RECORTE, NEGATIVO
+    global PREFIXO_RECORTE_MONSTRO, PREFIXO_RECORTE_OBJETO
     global PASTA_MUSICA_PADRAO, PASTA_MASCOTE_PADRAO, PASTA_SFX_PADRAO
     global SFX_ARQUIVOS, AMBIENTES_ARQUIVOS, SFX_VALIDOS, AMBIENTES_VALIDOS
     global LICENCA_PIXABAY, GANHO_MUSICA, FADE_MUSICA_IN_S, FADE_MUSICA_OUT_S
@@ -605,6 +645,10 @@ def aplicar_template(config: dict | None) -> dict:
     estilo = config.get("prompt_estilo") or {}
     PREFIXO_FUNDO = str(estilo.get("fundo") or PREFIXO_FUNDO)
     PREFIXO_RECORTE = str(estilo.get("recorte") or PREFIXO_RECORTE)
+    PREFIXO_RECORTE_MONSTRO = str(
+        estilo.get("recorte_monstro") or PREFIXO_RECORTE_MONSTRO)
+    PREFIXO_RECORTE_OBJETO = str(
+        estilo.get("recorte_objeto") or PREFIXO_RECORTE_OBJETO)
     NEGATIVO = str(estilo.get("negativo") or NEGATIVO)
 
     musica = config.get("musica") or {}
@@ -1033,6 +1077,28 @@ def _resolver_mascote(figuras: list[dict], mascote: dict | None,
 
 
 
+NOMES_DO_NARRADOR = frozenset({"i", "me", "myself", "narrator", "protagonist"})
+_NARRADOR_NO_SUJEITO = re.compile(
+    r"\b(first[- ]person|narrator|protagonist|storyteller)\b"
+    r"|\bthe (boy|kid|child) (who )?(tells|narrates|telling|narrating)")
+
+
+def _asset_eh_narrador(asset: dict) -> bool:
+    """Heurística: recorte de personagem que representa o narrador do T2.
+
+    No T2 quem narra em primeira pessoa é o mascote; um recorte de
+    "protagonista"/"narrador" (ou "I"/"me" em `nomes`) duplicaria o mascote.
+    """
+    if asset.get("papel") != "personagem":
+        return False
+    nomes = {_normalizar_palavra(n) for n in asset.get("nomes") or []
+             if isinstance(n, str)}
+    if nomes & NOMES_DO_NARRADOR:
+        return True
+    sujeito = re.sub(r"\s+", " ", str(asset.get("sujeito") or "").lower())
+    return bool(_NARRADOR_NO_SUJEITO.search(sujeito))
+
+
 def _validar_roteiro_minimo(roteiro: dict) -> None:
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
     _validar_numeros_finitos(roteiro, "roteiro")
@@ -1058,6 +1124,9 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
                     f"asset {aid}: fundo sem `tipo_fundo`")
         else:
             _exigir(asset["papel"] != "fundo", f"asset {aid}: recorte com papel `fundo`")
+            _exigir(not _asset_eh_narrador(asset),
+                    f"asset {aid}: o narrador do T2 é o mascote (menino de ~10 anos); "
+                    "não crie recorte de protagonista/narrador nem use I/me em `nomes`")
         poses = asset.get("poses")
         if poses is not None:
             _exigir(asset["tipo"] == "recorte",
@@ -2862,14 +2931,39 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
 # --------------------------------------------------------------------------
 # imagens
 # --------------------------------------------------------------------------
-def prompt_do_asset(asset: dict, pose: str | None = None) -> str:
-    prefixo = PREFIXO_FUNDO if asset["tipo"] == "fundo" else PREFIXO_RECORTE
+def _prefixo_do_asset(asset: dict) -> str:
+    """Prefixo de imagem por papel: o mascote define o traço dos recortes."""
+    if asset["tipo"] == "fundo":
+        return PREFIXO_FUNDO
+    papel = asset.get("papel")
+    if papel == "monstro":
+        return PREFIXO_RECORTE_MONSTRO
+    if papel == "objeto":
+        return PREFIXO_RECORTE_OBJETO
+    return PREFIXO_RECORTE
+
+
+def _reforco_estilo(asset: dict) -> str:
+    """Reforço do prompt quando o juiz reprova o estilo do recorte."""
+    papel = asset.get("papel")
+    if papel == "monstro":
+        return REFORCO_ESTILO_MONSTRO
+    if papel == "objeto":
+        return REFORCO_ESTILO_OBJETO
+    return REFORCO_ESTILO
+
+
+def prompt_do_asset(asset: dict, pose: str | None = None,
+                    reforco: str = "") -> str:
+    prefixo = _prefixo_do_asset(asset)
     sujeito = asset["sujeito"].strip()
     if pose:
         sufixo = (asset.get("poses") or {}).get(pose)
         if isinstance(sufixo, str) and sufixo.strip():
             # Mesmo sujeito base + o sufixo da pose.
             sujeito = f"{sujeito}, {sufixo.strip()}"
+    if reforco:
+        sujeito = f"{sujeito}, {reforco.strip()}"
     return f"{prefixo}, {sujeito}, {NEGATIVO}"
 
 
@@ -2961,12 +3055,13 @@ def _placeholder(asset: dict, destino: Path) -> None:
 
 def _gerar_imagem_real(asset: dict, destino: Path, raws: Path,
                        pose: str | None = None, *,
-                       gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> None:
+                       gerar_imagem: Callable[[str, Path, str], bool] | None = None,
+                       reforco: str = "") -> None:
     from dramamuse import remotion_m4
 
     gerar = gerar_imagem if gerar_imagem is not None else remotion_m4._tentar_gerar_imagem
     raw = raws / f"{destino.stem}.png"
-    if not gerar(prompt_do_asset(asset, pose), raw, _aspecto_do_asset(asset)):
+    if not gerar(prompt_do_asset(asset, pose, reforco), raw, _aspecto_do_asset(asset)):
         raise RuntimeError(f"provedor de imagem recusou o asset {asset['id']!r}")
     if asset["tipo"] == "fundo":
         with Image.open(raw) as imagem:
@@ -2984,13 +3079,109 @@ def nomes_das_imagens(asset: dict) -> list[tuple[str, str | None]]:
     return [(f"{asset['id']}__{pose}", pose) for pose in POSES_ASSET if pose in poses]
 
 
+def _nota_do_juiz(resultado) -> float | None:
+    valor = resultado.get("nota") if isinstance(resultado, dict) else resultado
+    try:
+        nota = float(valor)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(nota):
+        return None
+    return max(0.0, min(10.0, nota))
+
+
+def _referencia_mascote(mascote_dir: str | Path | None) -> Path | None:
+    pasta = Path(mascote_dir) if mascote_dir else Path(PASTA_MASCOTE_PADRAO)
+    for nome in (MASCOTE_REFERENCIA, *MASCOTES_IMAGENS):
+        alvo = pasta / f"{nome}.png"
+        if _existe(alvo):
+            return alvo
+    return None
+
+
+def _consultar_juiz_estilo(juiz, imagem: Path, referencia: Path,
+                           estado: dict):
+    """Uma chamada do juiz, com o teto do episódio e a falha nunca derrubando."""
+    if estado["indisponivel"]:
+        return None
+    if estado["chamadas"] >= TETO_QA_ESTILO:
+        if not estado["teto_avisado"]:
+            estado["avisos"].append(
+                f"teto de {TETO_QA_ESTILO} chamadas do juiz de estilo atingido; "
+                "recortes restantes sem checagem")
+            estado["teto_avisado"] = True
+        return None
+    estado["chamadas"] += 1
+    try:
+        return juiz(imagem, referencia)
+    except Exception as erro:  # noqa: BLE001 - juiz indisponível nunca derruba
+        estado["indisponivel"] = True
+        estado["avisos"].append(
+            f"juiz de estilo indisponível ({type(erro).__name__}); "
+            "recortes sem checagem de estilo")
+        return None
+
+
+def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
+                          pose: str | None, gerar_imagem, juiz,
+                          estado: dict, mascote_dir: str | Path | None) -> None:
+    """Compara o recorte novo com o mascote; reprovação gera de novo uma vez."""
+    if juiz is None:
+        return
+    referencia = _referencia_mascote(mascote_dir)
+    if referencia is None:
+        if not estado["referencia_avisada"]:
+            estado["referencia_avisada"] = True
+            estado["avisos"].append(
+                f"mascote de referência ausente em {mascote_dir or PASTA_MASCOTE_PADRAO}; "
+                "recortes sem checagem de estilo")
+            estado["indisponivel"] = True
+        return
+    primeira = _consultar_juiz_estilo(juiz, caminho, referencia, estado)
+    if primeira is None:
+        return
+    nota = _nota_do_juiz(primeira)
+    if nota is None:
+        estado["avisos"].append(
+            f"recorte {asset['id']}: juiz de estilo devolveu nota inválida; "
+            "mantido sem checagem")
+        return
+    if nota >= NOTA_MINIMA_ESTILO:
+        return
+    # Uma segunda geração com o prompt reforçado; a checagem seguinte conta
+    # no mesmo teto de chamadas.
+    temporario = caminho.with_name(f"{caminho.stem}.reforco.png")
+    _gerar_imagem_real(asset, temporario, raws, pose,
+                       gerar_imagem=gerar_imagem, reforco=_reforco_estilo(asset))
+    temporario.replace(caminho)
+    segunda = _consultar_juiz_estilo(juiz, caminho, referencia, estado)
+    if segunda is None:
+        estado["avisos"].append(
+            f"recorte {asset['id']}: gerado de novo com estilo reforçado, "
+            "mas sem nova checagem do juiz")
+        return
+    nota = _nota_do_juiz(segunda)
+    if nota is None or nota < NOTA_MINIMA_ESTILO:
+        detalhe = "nota inválida" if nota is None else f"nota {nota:g}/10"
+        estado["avisos"].append(
+            f"recorte {asset['id']}: estilo abaixo do mínimo após reforço "
+            f"({detalhe}, mínimo {NOTA_MINIMA_ESTILO:g}); mantido")
+
+
 def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
-                     gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> dict:
+                     gerar_imagem: Callable[[str, Path, str], bool] | None = None,
+                     juiz_estilo=None,
+                     mascote_dir: str | Path | None = None) -> dict:
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
     raws = cache / "_raw"
     raws.mkdir(parents=True, exist_ok=True)
+    estado = {"chamadas": 0, "avisos": [], "indisponivel": dry_run,
+              "teto_avisado": False, "referencia_avisada": False}
+    if dry_run:
+        estado["avisos"].append(
+            "juiz de estilo indisponível no dry-run; recortes sem checagem")
     geradas = reusadas = 0
     for asset in roteiro["assets"]:
         for nome, pose in nomes_das_imagens(asset):
@@ -3006,10 +3197,19 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                 else:
                     _gerar_imagem_real(asset, temporario, raws, pose, gerar_imagem=gerar_imagem)
                 temporario.replace(caminho)
+                if not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO:
+                    _qa_estilo_do_recorte(
+                        asset, caminho, raws, pose, gerar_imagem, juiz_estilo,
+                        estado, mascote_dir)
                 geradas += 1
                 print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}", flush=True)
             shutil.copyfile(caminho, pasta / nome_png)
-    return {"geradas": geradas, "reusadas": reusadas}
+    qa_estilo = {"chamadas": estado["chamadas"],
+                 "avisos": list(estado["avisos"]),
+                 "indisponivel": estado["indisponivel"]}
+    for aviso in qa_estilo["avisos"]:
+        print(f"qa: aviso [estilo] {aviso}", flush=True)
+    return {"geradas": geradas, "reusadas": reusadas, "qa_estilo": qa_estilo}
 
 
 def _existe(caminho: str | Path) -> bool:
@@ -4572,6 +4772,12 @@ def _carregar_ambiente() -> None:
     utils.carregar_dotenv(str(env) if env.is_file() else None)
 
 
+def _juiz_estilo_padrao(imagem: str | Path, referencia: str | Path):
+    """Juiz de visão barato do repo (Gemini) para comparar recorte e mascote."""
+    from dramamuse.qa_estilo import avaliar
+    return avaliar(imagem, referencia)
+
+
 def executar(roteiro_caminho: str | Path, saida: str | Path,
              dry_run: bool = False, so_props: bool = False,
              estilos: tuple[str, ...] = ("recortes", "silhueta"),
@@ -4580,7 +4786,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              mascote_dir: str | Path | None = None,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0, *,
-             gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> dict:
+             gerar_imagem: Callable[[str, Path, str], bool] | None = None,
+             juiz_estilo=None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
     if "template" in roteiro:
@@ -4614,7 +4821,11 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     mix = preparar_mix(roteiro, narracao, saida, sfx_dir=sfx_dir,
                        template=template, cauda_s=cauda_s)
     narracao["audio"] = mix["audio"]
-    imagens = preparar_imagens(roteiro, saida, dry_run, gerar_imagem=gerar_imagem)
+    imagens = preparar_imagens(
+        roteiro, saida, dry_run, gerar_imagem=gerar_imagem,
+        juiz_estilo=(juiz_estilo if (juiz_estilo is not None or dry_run)
+                     else _juiz_estilo_padrao),
+        mascote_dir=mascote_dir)
     aspectos_mascote = preparar_mascotes(saida, mascote_dir, dry_run)
     aspectos = _aspectos_assets(roteiro, saida)
     print(f"narração: {narracao['duracao_s']:.2f}s; imagens: "
@@ -4655,7 +4866,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
                   f"v{template.get('versao', '?')}", flush=True)
 
     resultado = {"props": props_paths, "narracao": narracao, "imagens": imagens,
-                 "mix": mix, "renders": {}, "roteiro": roteiro, "template": template}
+                 "mix": mix, "renders": {}, "roteiro": roteiro, "template": template,
+                 "qa_estilo": imagens.get("qa_estilo")}
 
     # QA de enquadramento em todo episódio (regras 1-4; frames opcionais).
     import qa_enquadramento as _qa

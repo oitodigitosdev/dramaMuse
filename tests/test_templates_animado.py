@@ -555,3 +555,23 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     assert contrato.lufs[0] <= medido <= contrato.lufs[1]
     assert _md5_video(mp4) == video_antes
     assert _cor_video(mp4) == cor_antes
+
+
+def test_prompt_do_minimo_veda_recorte_do_narrador():
+    regras = animado._regras()
+    assert "NARRATOR" in regras
+    assert "first person" in regras
+    assert "mascot" in regras
+    assert "protagonist" in regras
+    assert "never create" in regras.lower()
+    prompt = animado._prompt_usuario(_roteiro())
+    assert "NARRATOR" in prompt
+
+
+def test_validacao_recusa_recorte_do_narrador_no_minimo():
+    minimo = animado.montar_minimo(_roteiro(), dry_run=True)
+    ego = {"id": "narrador", "tipo": "recorte", "papel": "personagem",
+           "nomes": ["I", "me"], "sujeito": "a boy who tells the story"}
+    minimo["assets"].append(ego)
+    with pytest.raises(ValueError, match="narrador"):
+        animado.PILOTO._validar_roteiro_minimo(minimo)

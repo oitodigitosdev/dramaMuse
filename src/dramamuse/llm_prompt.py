@@ -90,7 +90,19 @@ def regras_gancho_en(*, sobrevivencia: bool | None = None) -> str:
     return REGRAS_GANCHO_SOBREVIVENCIA_EN if ativo else REGRAS_GANCHO_EN
 
 
-def _prompt_avulso(tema: str, ct) -> str:
+REGRAS_NARRADOR_ANIMADO = (
+    "T2 ANIMATED NARRATOR (overrides the default adult-protagonist guidance): "
+    "the story is told in the first person by the narrator, a boy about 10 years "
+    "old in a green hoodie. He is the protagonist who lives every beat; never "
+    "make an adult the protagonist, and adults (grandmother, father, neighbor) "
+    "may appear only as secondary characters. Keep the first-person voice ('I', "
+    "'my') throughout. Do not state his age and never use child/boy/kid/teen "
+    "words in the spoken lines or image descriptions: the T2 visuals already use "
+    "the brand mascot. "
+)
+
+
+def _prompt_avulso(tema: str, ct, template_video: str | None = None) -> str:
     from .estilo_xilogravura import ESTILO
     return (
         f"Write one new standalone story. Brief or job identity: {tema}. "
@@ -106,7 +118,8 @@ def _prompt_avulso(tema: str, ct) -> str:
         "dumps, colon reveals, announcing the scare, suddenly as a shortcut, mechanical "
         "first/second/third repetition, literal mirrored endings, abstract adjectives without "
         "physical action, or a hook that assumes a previous viewer. "
-        f"{regras_gancho_en()}"
+        + (REGRAS_NARRADOR_ANIMADO if template_video == "animado" else "")
+        + f"{regras_gancho_en()}"
         "Frame-zero hook text (gancho_tela.texto) is a complete, self-contained phrase or "
         "clause, no spoiler, up to six words, never ending on a function word (article, "
         "preposition, conjunction or open contraction). Put a physical action in every scene. "
@@ -215,9 +228,9 @@ def _prompt_usuario(tema: str, ct) -> str:
     )
 
 
-def _prompt_usuario_en(tema: str, ct) -> str:
+def _prompt_usuario_en(tema: str, ct, template_video: str | None = None) -> str:
     """Pedido do roteiro EN independente (2 imagens por cena e ancora)."""
-    return _prompt_avulso(tema, ct)
+    return _prompt_avulso(tema, ct, template_video=template_video)
 
 
 def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:

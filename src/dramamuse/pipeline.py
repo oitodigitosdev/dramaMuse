@@ -1426,7 +1426,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     else:
         # Sem `medir` aqui — a sintese so roda depois do corte >= 8.
         roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
-                                    antes_de_medir=antes_de_medir)
+                                    antes_de_medir=antes_de_medir,
+                                    template_video=template)
         gravar(roteiro)
         roteiro_novo = True
     if eh_modelado(roteiro):

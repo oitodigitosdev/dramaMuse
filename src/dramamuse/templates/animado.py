@@ -146,6 +146,13 @@ def _regras() -> str:
         "a `mascote` object and at least " + str(PILOTO.MASCOTE_MINIMO_FRACAO)
         + " of the scenes (rounded up, minimum one) must carry it too. Do not "
         "leave every `mascote` null.\n"
+        "- NARRATOR: the story is told in the first person by the mascot itself, "
+        "a boy about 10 years old in a green hoodie; he is the protagonist who "
+        "lives the story, not an observer. NEVER create a `recorte` asset for the "
+        "narrator/protagonist/'I'/'me' (no `nomes` with I/me/narrator/protagonist "
+        "and no `sujeito` describing the narrator as a separate character). "
+        "Adults (grandmother, father, neighbor) may appear only as secondary "
+        "characters.\n"
         "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
         "- Image ceiling: each asset is one generated image, plus one per extra "

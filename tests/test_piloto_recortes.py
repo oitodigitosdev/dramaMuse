@@ -57,8 +57,7 @@ def test_prompt_sempre_leva_o_negativo():
     for asset in roteiro["assets"]:
         prompt = piloto.prompt_do_asset(asset)
         assert piloto.NEGATIVO in prompt
-        prefixo = (piloto.PREFIXO_FUNDO if asset["tipo"] == "fundo"
-                   else piloto.PREFIXO_RECORTE)
+        prefixo = piloto._prefixo_do_asset(asset)
         assert prompt.startswith(prefixo)
 
 
@@ -1850,3 +1849,142 @@ def test_caixa_no_quadro_bate_com_o_still_real(tmp_path):
     tolerancia = 0.02 * 1920
     for medido, calc in zip(caixa_medida, esperado, strict=True):
         assert abs(medido - calc) <= tolerancia, (caixa_medida, esperado)
+
+
+# --------------------------------------------------------------------------
+# estilo dos recortes do T2 e juiz de visão
+# --------------------------------------------------------------------------
+def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
+    personagem = {"id": "avo", "tipo": "recorte", "papel": "personagem",
+                  "sujeito": "an old grandmother"}
+    prompt = piloto.prompt_do_asset(personagem)
+    assert prompt.startswith(piloto.PREFIXO_RECORTE)
+    for traco in ("oversized round head", "thick uniform black outline",
+                  "flat fill colors", "rounded simple shapes",
+                  "big expressive eyes", "mascot"):
+        assert traco in prompt
+
+    monstro = {"id": "bicho", "tipo": "recorte", "papel": "monstro",
+               "sujeito": "a tall shadow figure"}
+    prompt_monstro = piloto.prompt_do_asset(monstro)
+    assert prompt_monstro.startswith(piloto.PREFIXO_RECORTE_MONSTRO)
+    assert "terror" in prompt_monstro
+    assert "thick uniform black outline" in prompt_monstro
+    assert "flat fill colors" in prompt_monstro
+
+    objeto = {"id": "saco", "tipo": "recorte", "papel": "objeto",
+              "sujeito": "a small burlap sack"}
+    prompt_objeto = piloto.prompt_do_asset(objeto)
+    assert prompt_objeto.startswith(piloto.PREFIXO_RECORTE_OBJETO)
+    assert "thick uniform black outline" in prompt_objeto
+    assert "flat fill colors" in prompt_objeto
+
+
+def _estado_qa() -> dict:
+    return {"chamadas": 0, "avisos": [], "indisponivel": False,
+            "teto_avisado": False, "referencia_avisada": False}
+
+
+def _mascote_de_teste(pasta: Path) -> Path:
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"{piloto.MASCOTE_REFERENCIA}.png").write_bytes(b"png")
+    return pasta
+
+
+def test_juiz_nota_baixa_gera_de_novo_uma_vez(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    caminho.write_bytes(b"png")
+    estado = _estado_qa()
+    geradas = []
+    notas = []
+    asset = {"id": "avo", "tipo": "recorte", "papel": "personagem",
+             "sujeito": "an old grandmother"}
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(prompt)
+        from PIL import Image
+        imagem = Image.new("RGB", (64, 64), (255, 255, 255))
+        imagem.paste((40, 80, 40), (20, 20, 44, 44))
+        imagem.save(destino, "PNG")
+        return True
+
+    def juiz(imagem, referencia):
+        notas.append(imagem)
+        return {"nota": 5}
+
+    piloto._qa_estilo_do_recorte(asset, caminho, raws, None, gerar, juiz,
+                                 estado, mascote_dir)
+    assert len(geradas) == 1
+    assert "thick uniform black outline" in geradas[0]
+    assert len(notas) == 2
+    assert any("abaixo do mínimo após reforço" in a for a in estado["avisos"])
+
+
+def test_juiz_indisponivel_segue_com_aviso(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    caminho.write_bytes(b"png")
+    estado = _estado_qa()
+
+    def juiz(imagem, referencia):
+        raise RuntimeError("offline")
+
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"},
+        caminho, raws, None, lambda *a: True, juiz, estado, mascote_dir)
+    assert estado["indisponivel"] is True
+    assert any("indisponível" in a for a in estado["avisos"])
+
+
+def test_teto_de_chamadas_do_juiz_e_respeitado(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    caminho = tmp_path / "avo.png"
+    caminho.write_bytes(b"png")
+    estado = _estado_qa()
+    estado["chamadas"] = piloto.TETO_QA_ESTILO
+    chamadas = []
+
+    def juiz(imagem, referencia):
+        chamadas.append(1)
+        return {"nota": 10}
+
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"},
+        caminho, tmp_path, None, lambda *a: True, juiz, estado, mascote_dir)
+    assert chamadas == []
+    assert any("teto" in a for a in estado["avisos"])
+
+
+def test_validacao_recusa_asset_que_representa_o_narrador():
+    minimo = {
+        "assets": [
+            {"id": "bg", "tipo": "fundo", "papel": "fundo",
+             "tipo_fundo": "fazenda", "sujeito": "a farm at night"},
+            {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow figure"},
+        ],
+        "cenas": [{"id": "c01", "fala": "I saw it.", "fundo": "bg",
+                   "presentes": [], "mascote": {"pose": "parado"}}],
+    }
+    piloto._validar_roteiro_minimo(json.loads(json.dumps(minimo)))
+
+    com_nome = json.loads(json.dumps(minimo))
+    com_nome["assets"].append(
+        {"id": "eu", "tipo": "recorte", "papel": "personagem",
+         "nomes": ["I", "me"], "sujeito": "a young boy"})
+    with pytest.raises(ValueError, match="narrador"):
+        piloto._validar_roteiro_minimo(com_nome)
+
+    no_sujeito = json.loads(json.dumps(minimo))
+    no_sujeito["assets"].append(
+        {"id": "narrador", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "the narrator, a first-person storyteller"})
+    with pytest.raises(ValueError, match="narrador"):
+        piloto._validar_roteiro_minimo(no_sujeito)
