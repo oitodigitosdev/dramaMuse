@@ -276,7 +276,7 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
 
     def resolver_compatibilidade(template: TemplateRoteiro, origem: str,
                                  variantes: dict | None = None) -> dict:
-        if _compativel(template, template_video):
+        if not template_video or _compativel(template, template_video):
             return registrar(template, origem, variantes)
         substituto = _primeiro_compativel(template_video)
         if substituto is None:
@@ -314,16 +314,15 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
                 print(f"Aviso: roteiro {template.id} não está ativo "
                       f"(status {template.status}); ignorado na rotação")
                 continue
-            if template.id not in candidatos:
+            if _compativel(template, template_video) and template.id not in candidatos:
                 candidatos.append(template.id)
-        if len(candidatos) < 2:
-            escolhido = obter(candidatos[0]) if candidatos else obter(PADRAO)
-            return resolver_compatibilidade(
-                escolhido, "rotacao_unica" if candidatos else "padrao")
-        por_turno, total = video_registro._contar_episodios(
-            out_dir, slug, candidatos, arquivo=ARQUIVO, chave="template")
-        # Em empate nas duas contagens, min preserva a ordem da variavel.
-        escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
-        return resolver_compatibilidade(obter(escolhido), "rotacao")
+        if len(candidatos) == 1:
+            return registrar(obter(candidatos[0]), "rotacao_unica")
+        if candidatos:
+            por_turno, total = video_registro._contar_episodios(
+                out_dir, slug, candidatos, arquivo=ARQUIVO, chave="template")
+            # Em empate nas duas contagens, min preserva a ordem da variavel.
+            escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
+            return registrar(obter(escolhido), "rotacao")
 
     return resolver_compatibilidade(obter(PADRAO), "padrao")

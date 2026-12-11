@@ -1411,6 +1411,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
         roteiro = _normalizar_roteiro(roteiro, tema)
         _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
+        if roteiro.get("roteiro_template") != roteiro_template_info:
+            gravar(roteiro)
         roteiro_novo = False
     else:
         # Sem `medir` aqui — a sintese so roda depois do corte >= 8.
@@ -1418,7 +1420,6 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                                     antes_de_medir=antes_de_medir)
         gravar(roteiro)
         roteiro_novo = True
-    roteiro["roteiro_template"] = roteiro_template_info
     if eh_modelado(roteiro):
         ct = para_roteiro(roteiro)
     if roteiro_novo and not dry_run:

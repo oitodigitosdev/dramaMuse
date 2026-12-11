@@ -528,11 +528,12 @@ def medianas_por_roteiro(episodios: list[dict[str, Any]]) -> dict[str, Any]:
     for rede, categorias in grupos.items():
         do_roteiro = categorias.get("roteiro_rotacao", {})
         base = do_roteiro.get(ROTEIRO_BASE)
+        base_suficiente = base is not None and base["n"] >= EXPERIMENTO_MIN_POSTS
         base_watch = _numero(base.get("mediana_watch")) if base else None
         base_retencao = _numero(base.get("mediana_retencao")) if base else None
         elegiveis = {
             nome for nome, dados in do_roteiro.items()
-            if nome != ROTEIRO_BASE
+            if base_suficiente and nome != ROTEIRO_BASE
             and (dados.get("n") or 0) >= EXPERIMENTO_MIN_POSTS
             and base_watch is not None
             and (_numero(dados.get("mediana_watch")) or -1.0) > base_watch

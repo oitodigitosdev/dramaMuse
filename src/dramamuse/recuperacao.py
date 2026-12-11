@@ -600,7 +600,7 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
-             "template.json",
+             "template.json", "roteiro_template.json",
              "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json",
              "plano_visual.json"]
     for nome in nomes:

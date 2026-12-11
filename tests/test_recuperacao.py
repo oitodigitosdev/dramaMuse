@@ -500,7 +500,8 @@ def test_falha_de_imagem_invalida_render(tmp_path):
     assert "render" not in estado["concluidas"]
 
 
-def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
+@pytest.mark.parametrize("com_rotacao", [False, True])
+def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path, com_rotacao):
     """Roteiro EN na forma que o app grava (imagens/estilo_voz por cena) e recibo
     Jev valido: retomar nao pode invalidar o recibo so por normalizar.
 
@@ -508,9 +509,12 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
     {"fala", "prompt_imagem"} — perdia `imagens` e `estilo_voz` — e o vinculo do
     recibo virava obsoleto; o episodio ja pago ficava preso sem retomar."""
     from dramamuse import temas
+    from dramamuse.roteiros import registro
 
     monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-offline")
+    monkeypatch.delenv(registro.ENV_FIXO, raising=False)
+    monkeypatch.delenv(registro.ENV_ROTACAO, raising=False)
     cenas = [
         {"fala": " ".join(["night"] * 47),
          "prompt_imagem": f"scene {i}",
@@ -537,6 +541,10 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
 
     pasta = tmp_path / "s01e12-season-outline"
     pasta.mkdir()
+    template_esperado = {"template": "espelho", "versao": 1, "variantes": {}}
+    escolha_esperada = {**template_esperado, "origem": "rotacao" if com_rotacao else "padrao"}
+    if com_rotacao:
+        (pasta / registro.ARQUIVO).write_text(json.dumps(escolha_esperada), encoding="utf-8")
     (pasta / "roteiro.json").write_text(json.dumps(roteiro, ensure_ascii=False),
                                         encoding="utf-8")
     recuperacao.salvar(str(pasta), recuperacao.novo())
@@ -597,6 +605,12 @@ def test_retomada_de_roteiro_en_preserva_o_recibo_jev(monkeypatch, tmp_path):
     res = pipeline.rodar_tema("s01e12 season outline", str(tmp_path))
     assert os.path.isfile(res["mp4"])
     assert upstream == {"llm": 0, "tts": 0, "imagem": 0, "jev": 0}, upstream
+    escolha = json.loads((pasta / registro.ARQUIVO).read_text(encoding="utf-8"))
+    gravado = json.loads((pasta / "roteiro.json").read_text(encoding="utf-8"))
+    assert escolha == escolha_esperada
+    assert gravado["roteiro_template"] == template_esperado
+    assert gravado["jev"] == roteiro["jev"]
+    assert temas.recibo_jev_valido(gravado["jev"], gravado, continuidade=contexto)
 
 
 def _roteiro_retomada(n_cenas: int, palavras: int) -> dict:

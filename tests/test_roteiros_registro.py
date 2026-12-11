@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -154,6 +155,27 @@ def test_rotacao_equilibra_por_turno(tmp_path, monkeypatch, dois_ativos):
     assert escolha["template"] == "sobreviva"
     assert escolha["origem"] == "rotacao"
     assert _gravado(pasta)["template"] == "sobreviva"
+
+
+@pytest.mark.parametrize(
+    ("rotacao", "esperados"),
+    [
+        ("pesadelo,top5,espelho", [("top5", "rotacao"), ("espelho", "rotacao")] * 2),
+        ("pesadelo,top5", [("top5", "rotacao_unica")]),
+        ("pesadelo", [("espelho", "padrao")]),
+    ],
+)
+def test_rotacao_ignora_incompativeis(tmp_path, monkeypatch, rotacao, esperados):
+    _limpar_env(monkeypatch)
+    monkeypatch.setattr(registro, "CATALOGO", tuple(
+        replace(registro.obter(nome), status="ativo")
+        for nome in ("pesadelo", "top5", "espelho")
+    ))
+    monkeypatch.setenv(registro.ENV_ROTACAO, rotacao)
+    for dia, (template, origem) in enumerate(esperados, start=1):
+        pasta = tmp_path / f"avulso-2026-12-{dia:02d}-manha"
+        escolha = registro.escolher(str(tmp_path), str(pasta), "dossie")
+        assert (escolha["template"], escolha["origem"]) == (template, origem)
 
 
 def test_retomada_mantem_a_escolha(tmp_path, monkeypatch):

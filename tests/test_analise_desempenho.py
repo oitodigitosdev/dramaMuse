@@ -765,12 +765,19 @@ def test_espelho_padrao_sem_rotacao_nao_entra_na_base():
 
 
 def test_situacao_cortar_pior_que_metade_do_espelho():
-    episodios = [_ep_roteiro(f"e{i}", "espelho", watch=20.0, retencao=0.20)
-                 for i in range(3)]
+    episodios = [_ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20)]
     episodios += [_ep_roteiro(f"t{i}", "top5", watch=5.0, retencao=0.05)
                   for i in range(3)]
     tabela = MODULO.medianas_por_roteiro(episodios)
     assert tabela["tiktok"]["top5"]["situacao"] == "cortar"
+
+
+def test_situacao_candidato_com_amostra_suficiente_aguarda_base():
+    episodios = [_ep_roteiro("e1", "espelho", watch=20.0, retencao=0.20)]
+    episodios += [_ep_roteiro(f"d{i}", "duelo", watch=22.0, retencao=0.40)
+                  for i in range(MODULO.EXPERIMENTO_MIN_POSTS)]
+    tabela = MODULO.medianas_por_roteiro(episodios)
+    assert tabela["tiktok"]["duelo"]["situacao"] == "continuar"
 
 
 def test_situacao_lider_melhor_retencao_com_watch_acima_do_espelho():
