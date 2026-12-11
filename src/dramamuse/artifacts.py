@@ -74,10 +74,12 @@ DONOS: dict[str, tuple[str, ...]] = {
     "run.json": ("custo.Orcamento.gravar",),
     # O render grava, ja com a capa do frame 0 na passada final, e a cartela
     # final (legado) emenda o fim: etapas distintas que reescrevem o mesmo video.
+    # T2: o piloto grava o proprio mp4 e o adaptador o entrega como short.mp4.
     "short.mp4": (
         "render.montar",
         "render.montar_tomadas",
         "capa._cartela_final",
+        "templates.animado.renderizar_animado",
     ),
     "temporada.json": (),  # legado da serie: so leitura
     "trocas.json": ("modelado.trocas_salvas",),

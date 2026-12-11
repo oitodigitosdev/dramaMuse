@@ -12,6 +12,7 @@ from dramamuse.templates import registro
 def _limpar_env(monkeypatch):
     monkeypatch.delenv("DRAMAMUSE_TEMPLATE", raising=False)
     monkeypatch.delenv("DRAMAMUSE_TEMPLATES_ROTACAO", raising=False)
+    monkeypatch.delenv(registro.ENV_PILOTO, raising=False)
 
 
 def _episodio(out_dir, nome, *, template="dossie", origem="rotacao", dias_atras=0.0):
@@ -68,6 +69,30 @@ def test_template_fixo_piloto_erro(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="não está ativo"):
         registro.escolher(str(tmp_path / "out"), str(pasta))
     assert not (pasta / "template.json").exists()
+
+
+def test_template_fixo_piloto_aceito_com_flag(tmp_path, monkeypatch):
+    """`DRAMAMUSE_TEMPLATES_PILOTO=1` libera amostras do T2 no pipeline.
+
+    O template continua "piloto": nao entra em `ativos()` nem na rotacao.
+    """
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")
+    monkeypatch.setenv(registro.ENV_PILOTO, "1")
+    pasta = tmp_path / "out" / "ep"
+    assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "animado"
+    assert _gravado(pasta) == {"template": "animado", "origem": "fixo"}
+    assert registro.ativos() == ["dossie"]
+    assert registro.obter("animado").status == "piloto"
+
+
+def test_flag_piloto_nao_ativa_na_rotacao(tmp_path, monkeypatch):
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv(registro.ENV_PILOTO, "1")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    pasta = tmp_path / "out" / "ep"
+    assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "dossie"
+    assert _gravado(pasta) == {"template": "dossie", "origem": "rotacao_unica"}
 
 
 def test_template_desconhecido_erro(tmp_path, monkeypatch):

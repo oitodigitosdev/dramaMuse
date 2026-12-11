@@ -110,6 +110,72 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     return str(pasta)
 
 
+def _episodio_t2(pasta, dur=40.0, perfil="en_folclore"):
+    """Episodio T2 sintetico: mp4 com ffmpeg, manifesto `remotion_t2`.
+
+    Sem tomadas, imagens `imagem-NN.png` nem legendas ASS/SRT: esses artefatos
+    sao do T1 e o T2 nao os entrega.
+    """
+    from dramamuse.artifacts import record_render_rights
+
+    pasta = os.path.abspath(str(pasta))
+    os.makedirs(pasta, exist_ok=True)
+    palavras = 18
+    falas = [" ".join(["palavra"] * palavras) + "." for _ in range(CENAS)]
+    falas[0] = falas[1] = ("Palavra palavra palavra. "
+                           + " ".join(["palavra"] * (palavras - 3)) + ".")
+    roteiro = {"titulo": "t", "cenas": [{"fala": f} for f in falas],
+               "metadados": {"titulo_post": "O onibus da meia-noite"},
+               "id": ID_EN}
+    roteiro["jev"] = {"nota": 9.0, "corte": 8.0, "aprovado": True,
+                      "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
+    with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", f"color=c=0x2a2230:s=1080x1920:r=30:d={dur}",
+         "-f", "lavfi", "-i", f"aevalsrc=0.3*sin(2*PI*220*t):s=44100:d={dur}",
+         "-filter_complex",
+         "[0:v]noise=alls=12:allf=t[v];[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]",
+         "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
+         "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
+         "-movflags", "+faststart", "-t", str(dur),
+         os.path.join(pasta, "short.mp4")], check=True)
+    record_render_rights(pasta, None)
+    with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
+        f.write("# onibus\n\ndescricao\n")
+    manifesto = {"perfil": perfil, "renderer": "remotion_t2",
+                 "template": "animado", "trilha": None}
+    with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
+        json.dump(manifesto, f)
+    return pasta
+
+
+def test_episodio_t2_aprovado_sem_artefatos_do_t1(tmp_path):
+    pasta = _episodio_t2(tmp_path / "ep")
+    rel = verificar(pasta)
+    assert rel["motivos"] == []
+    assert rel["ok"] is True
+    nomes = {c["nome"] for c in rel["checagens"]}
+    # as checagens do T1 dependentes de tomadas/TSX/ASS ficam de fora
+    for ausente in ("tomadas", "render_remotion", "assets_remotion",
+                    "legendas_ass", "titulo_fora_do_frame0", "imagens"):
+        assert ausente not in nomes
+    # a midia geral continua medida
+    for presente in ("duracao", "resolucao", "audio_hz", "loudness", "faststart"):
+        assert presente in nomes
+
+
+def test_episodio_t2_com_duracao_fora_reprova(tmp_path):
+    # O perfil EN e flexivel por desenho; o contrato estrito do pt_40s prova que
+    # a checagem de duracao continua valendo no renderer T2.
+    pasta = _episodio_t2(tmp_path / "ep", dur=33.0, perfil="pt_40s")
+    rel = verificar(pasta)
+    assert rel["ok"] is False
+    falhas = [c["nome"] for c in rel["checagens"] if not c["ok"]]
+    assert falhas == ["duracao"]
+
+
 @pytest.fixture(scope="module")
 def episodio_bom(tmp_path_factory):
     return _episodio(tmp_path_factory.mktemp("bom") / "ep")

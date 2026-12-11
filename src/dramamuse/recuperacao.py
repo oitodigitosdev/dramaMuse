@@ -29,7 +29,11 @@ ARQUIVO = "recuperacao.json"
 # insumo atual e só as descarta quando o TTS conclui.
 CANDIDATAS = "falas_candidatas"
 ETAPAS = ("tts", "imagens", "legendas", "render")
+# `t2` é a etapa única do template animado: o piloto faz TTS, imagens e render
+# numa passada só, então o checkpoint conta tentativas do render inteiro.
+# Fica fora de ETAPAS (não tem artefato próprio em ARTEFATOS nem dependentes).
 TETO = {etapa: (6 if etapa == "imagens" else 2) for etapa in ETAPAS}
+TETO["t2"] = 2
 ESPERA_S = {"tts": 30, "imagens": 60}
 _dormir = time.sleep
 DEPENDENTES = {
@@ -81,7 +85,7 @@ def novo() -> dict:
     return {
         "schema": SCHEMA,
         "policy": POLICY,
-        "tentativas": {etapa: 0 for etapa in ETAPAS},
+        "tentativas": {etapa: 0 for etapa in TETO},
         "teto": dict(TETO),
         "concluidas": [],
         "esgotada": None,
@@ -109,6 +113,11 @@ def carregar(pasta: str) -> dict:
                     and dados["tentativas"]["imagens"] < TETO["imagens"]):
                 dados["esgotada"] = None
         dados["policy"] = POLICY
+    # Sidecar antigo pode não ter a etapa `t2` (template animado): completa sem
+    # apagar o que já foi contado.
+    for etapa, valor in TETO.items():
+        dados["teto"].setdefault(etapa, valor)
+        dados["tentativas"].setdefault(etapa, 0)
     return dados
 
 
@@ -605,6 +614,11 @@ def retomar(origem: str, staging: str) -> dict | None:
     for src in glob.glob(os.path.join(origem, CANDIDATAS, "*.wav")):
         os.makedirs(os.path.join(staging, CANDIDATAS), exist_ok=True)
         shutil.copy2(src, os.path.join(staging, CANDIDATAS, os.path.basename(src)))
+    # T2 Animado guarda roteiro mínimo e mídia paga do piloto em `t2/`: a
+    # retomada precisa trazer a pasta inteira para não repagar TTS/imagens.
+    origem_t2 = os.path.join(origem, "t2")
+    if os.path.isdir(origem_t2):
+        shutil.copytree(origem_t2, os.path.join(staging, "t2"), dirs_exist_ok=True)
     salvar(staging, estado)
     return estado
 
