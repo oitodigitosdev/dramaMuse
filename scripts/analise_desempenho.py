@@ -38,12 +38,13 @@ from typing import Any, Sequence
 
 METRICAS = ("views", "watch_medio_s", "retencao")
 CARACTERISTICAS_NUMERICAS = ("duracao_s", "palavras", "n_cenas", "n_imagens")
-CATEGORICAS = ("modo", "turno", "humor", "template")
+CATEGORICAS = ("modo", "turno", "humor", "template", "roteiro", "roteiro_rotacao")
 MIN_AMOSTRA_CORRELACAO = 5
 MIN_AMOSTRA_AVISO = 10
 TRUNCAR_FRASE = 80
 EARLY_STOPPING_MIN_POSTS = 3
 EXPERIMENTO_MIN_POSTS = 6
+ROTEIRO_BASE = "espelho"
 FASE1_META_WATCH_S = 12.0
 FASE1_META_RETENCAO = 0.35
 FASE1_META_VIEWS = 1000
@@ -223,6 +224,9 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
 
     turno = _RE_TURNO.search(episodio)
     escolha = _dict(_ler_json(pasta / "template.json"))
+    escolha_roteiro = _dict(_ler_json(pasta / "roteiro_template.json"))
+    variantes_roteiro = escolha_roteiro.get("variantes")
+    variantes_roteiro = variantes_roteiro if isinstance(variantes_roteiro, dict) else {}
     return {
         "modo": _texto(roteiro.get("modo")) or "inventado",
         "titulo": _texto(roteiro.get("titulo")),
@@ -240,6 +244,12 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
         "template_rotacao": (
             _texto(escolha.get("template")) if escolha.get("origem") == "rotacao" else None
         ),
+        "roteiro": _texto(escolha_roteiro.get("template")) or "espelho",
+        "roteiro_rotacao": (
+            _texto(escolha_roteiro.get("template"))
+            if escolha_roteiro.get("origem") == "rotacao" else None
+        ),
+        "roteiro_variantes": variantes_roteiro,
         "trilha": _texto(dados.get("trilha")),
     }
 
@@ -399,6 +409,19 @@ def _mediana(valores: list[float]) -> float | None:
     return median(valores) if valores else None
 
 
+def taxas_por_1k(met: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Comentarios e compartilhamentos por 1k views; post sem views fica de fora."""
+    views = _numero(met.get("views"))
+    if views is None or views <= 0:
+        return None, None
+    comentarios = _numero(met.get("comentarios"))
+    shares = _numero(met.get("shares"))
+    return (
+        comentarios / views * 1000 if comentarios is not None else None,
+        shares / views * 1000 if shares is not None else None,
+    )
+
+
 def medianas_por_grupo(
     episodios: list[dict[str, Any]], campos: tuple[str, ...] = CATEGORICAS,
 ) -> dict[str, Any]:
@@ -415,7 +438,8 @@ def medianas_por_grupo(
                 carac = _dict(ep.get("caracteristicas"))
                 valor = _texto(carac.get(campo)) or "desconhecido"
                 grupo = grupos.setdefault(
-                    valor, {"n": 0, "views": [], "watch": [], "retencao": []})
+                    valor, {"n": 0, "views": [], "watch": [], "retencao": [],
+                            "comentarios_1k": [], "shares_1k": []})
                 grupo["n"] += 1
                 views = _numero(met.get("views"))
                 watch = _numero(met.get("watch_medio_s"))
@@ -426,17 +450,108 @@ def medianas_por_grupo(
                     grupo["watch"].append(watch)
                 if retencao is not None:
                     grupo["retencao"].append(retencao)
+                com_1k, sha_1k = taxas_por_1k(met)
+                if com_1k is not None:
+                    grupo["comentarios_1k"].append(com_1k)
+                if sha_1k is not None:
+                    grupo["shares_1k"].append(sha_1k)
             por_categoria[campo] = {
                 nome: {
                     "n": dados["n"],
                     "mediana_views": _mediana(dados["views"]),
                     "mediana_watch": _mediana(dados["watch"]),
                     "mediana_retencao": _mediana(dados["retencao"]),
+                    "comentarios_1k": _mediana(dados["comentarios_1k"]),
+                    "shares_1k": _mediana(dados["shares_1k"]),
                 }
                 for nome, dados in sorted(grupos.items())
             }
         if por_categoria:
             resultado[rede] = por_categoria
+    return resultado
+
+
+def _situacao_do_roteiro(
+    nome: str,
+    dados: dict[str, Any],
+    *,
+    tem_base: bool,
+    base_watch: float | None,
+    base_retencao: float | None,
+    lider: str | None,
+) -> str:
+    """base/coletando/cortar/lider/continuar/sem base, rede a rede."""
+    if nome == ROTEIRO_BASE:
+        return "base"
+    n = dados.get("n") or 0
+    if not tem_base:
+        return "sem base"
+    retencao = _numero(dados.get("mediana_retencao"))
+    watch = _numero(dados.get("mediana_watch"))
+    cortar = (
+        n >= EARLY_STOPPING_MIN_POSTS
+        and retencao is not None and watch is not None
+        and base_retencao is not None and base_watch is not None
+        and retencao < base_retencao / 2 and watch < base_watch / 2
+    )
+    if cortar:
+        return "cortar"
+    if n < EXPERIMENTO_MIN_POSTS:
+        return "coletando"
+    if nome == lider:
+        return "lider"
+    return "continuar"
+
+
+def medianas_por_roteiro(episodios: list[dict[str, Any]]) -> dict[str, Any]:
+    """Medianas e situacao por roteiro escolhido na rotacao, com o espelho de base.
+
+    Entram apenas os episodios cujo `roteiro_template.json` veio da rotacao
+    (origem == "rotacao"), inclusive o espelho quando a rede o rotacionou.
+    Episodios antigos sem `roteiro_template.json` caem no padrao "espelho", mas
+    nao entram na base: comparariam periodos diferentes. Se o espelho nao tiver
+    origem de rotacao em uma rede, os demais ficam "sem base".
+    """
+    filtrados: list[dict[str, Any]] = []
+    for ep in episodios:
+        carac = _dict(ep.get("caracteristicas"))
+        roteiro = _texto(carac.get("roteiro_rotacao"))
+        if not roteiro:
+            continue
+        filtrados.append({
+            **ep,
+            "caracteristicas": {**carac, "roteiro_rotacao": roteiro},
+        })
+
+    grupos = medianas_por_grupo(filtrados, ("roteiro_rotacao",))
+    resultado: dict[str, Any] = {}
+    for rede, categorias in grupos.items():
+        do_roteiro = categorias.get("roteiro_rotacao", {})
+        base = do_roteiro.get(ROTEIRO_BASE)
+        base_watch = _numero(base.get("mediana_watch")) if base else None
+        base_retencao = _numero(base.get("mediana_retencao")) if base else None
+        elegiveis = {
+            nome for nome, dados in do_roteiro.items()
+            if nome != ROTEIRO_BASE
+            and (dados.get("n") or 0) >= EXPERIMENTO_MIN_POSTS
+            and base_watch is not None
+            and (_numero(dados.get("mediana_watch")) or -1.0) > base_watch
+            and _numero(dados.get("mediana_retencao")) is not None
+        }
+        lider = max(
+            elegiveis,
+            key=lambda nome: _numero(do_roteiro[nome].get("mediana_retencao")) or 0.0,
+            default=None,
+        )
+        resultado[rede] = {
+            nome: {
+                **dados,
+                "situacao": _situacao_do_roteiro(
+                    nome, dados, tem_base=base is not None,
+                    base_watch=base_watch, base_retencao=base_retencao, lider=lider),
+            }
+            for nome, dados in sorted(do_roteiro.items())
+        }
     return resultado
 
 
@@ -466,6 +581,7 @@ def analisar(metricas_dir: Path, out_dir: Path, min_horas: float) -> dict[str, A
         "episodios": episodios,
         "correlacoes": correlacoes(episodios),
         "grupos": medianas_por_grupo(episodios),
+        "por_roteiro": medianas_por_roteiro(episodios),
     }
 
 
@@ -624,8 +740,10 @@ def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
 
     linhas.append("## Por template")
     linhas.append("")
-    linhas.append("| rede | template | n | mediana views | mediana watch | mediana retenção |")
-    linhas.append("|---|---|---|---|---|---|")
+    linhas.append(
+        "| rede | template | n | mediana views | mediana watch | mediana retenção "
+        "| coment./1k views | compart./1k views |")
+    linhas.append("|---|---|---|---|---|---|---|---|")
     pequenos: list[str] = []
     for rede, do_template in sorted(por_rede.items()):
         for nome in sorted(usados - do_template.keys()):
@@ -638,7 +756,9 @@ def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
                 f"| {_celula(rede)} | {_celula(nome)} | {n} | "
                 f"{_fmt_numero(dados.get('mediana_views'))} | "
                 f"{_fmt_segundos(dados.get('mediana_watch'))} | "
-                f"{_fmt_pct(dados.get('mediana_retencao'))} |"
+                f"{_fmt_pct(dados.get('mediana_retencao'))} | "
+                f"{_fmt_numero(dados.get('comentarios_1k'))} | "
+                f"{_fmt_numero(dados.get('shares_1k'))} |"
             )
             if n < EXPERIMENTO_MIN_POSTS:
                 pequenos.append(f"{nome} em {rede} ({n})")
@@ -650,6 +770,69 @@ def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
             + ". Trate como pista, não conclusão."
         )
         linhas.append("")
+
+
+def _secao_por_roteiro(linhas: list[str], analise: dict[str, Any]) -> None:
+    """Compara os roteiros da rotacao contra o espelho de base, rede a rede."""
+    por_rede = analise.get("por_roteiro") or {}
+    if not por_rede:
+        return
+
+    linhas.append("## Por roteiro")
+    linhas.append("")
+    linhas.append(
+        "| rede | roteiro | n | mediana views | mediana watch | mediana retenção "
+        "| coment./1k views | compart./1k views | situação |")
+    linhas.append("|---|---|---|---|---|---|---|---|---|")
+    for rede, do_roteiro in sorted(por_rede.items()):
+        for nome, dados in sorted(do_roteiro.items()):
+            n = dados.get("n") or 0
+            linhas.append(
+                f"| {_celula(rede)} | {_celula(nome)} | {n} | "
+                f"{_fmt_numero(dados.get('mediana_views'))} | "
+                f"{_fmt_segundos(dados.get('mediana_watch'))} | "
+                f"{_fmt_pct(dados.get('mediana_retencao'))} | "
+                f"{_fmt_numero(dados.get('comentarios_1k'))} | "
+                f"{_fmt_numero(dados.get('shares_1k'))} | "
+                f"{_celula(dados.get('situacao'))} |"
+            )
+    linhas.append("")
+    _secao_variantes(linhas, analise.get("episodios", []))
+
+
+def _secao_variantes(linhas: list[str], episodios: list[dict[str, Any]]) -> None:
+    """Retencao por opcao de variante escolhida no `roteiro_template.json`."""
+    grupos: dict[tuple[str, str, str], list[float]] = {}
+    for ep in episodios:
+        carac = _dict(ep.get("caracteristicas"))
+        roteiro = carac.get("roteiro_rotacao")
+        if not roteiro:
+            continue
+        variantes = _dict(carac.get("roteiro_variantes"))
+        retencoes = [
+            retencao
+            for met in _dict(ep.get("redes")).values()
+            if (retencao := _numero(_dict(met).get("retencao"))) is not None
+        ]
+        for slot, opcao in variantes.items():
+            if not isinstance(opcao, str) or not opcao.strip():
+                continue
+            grupos.setdefault((roteiro, slot, opcao.strip()), []).extend(retencoes)
+    if not grupos:
+        return
+
+    linhas.append("### Variantes")
+    linhas.append("")
+    linhas.append("| roteiro | slot | opção | n | mediana retenção |")
+    linhas.append("|---|---|---|---|---|")
+    for (roteiro, slot, opcao), valores in sorted(grupos.items()):
+        linhas.append(
+            f"| {_celula(roteiro)} | {_celula(slot)} | {_celula(opcao)} | "
+            f"{len(valores)} | {_fmt_pct(_mediana(valores))} |"
+        )
+    linhas.append("")
+    linhas.append("Só vale depois que um roteiro vencer.")
+    linhas.append("")
 
 
 def montar_md(analise: dict[str, Any]) -> str:
@@ -725,6 +908,7 @@ def montar_md(analise: dict[str, Any]) -> str:
     linhas.append("")
 
     _secao_por_template(linhas, analise)
+    _secao_por_roteiro(linhas, analise)
 
     exp = analise.get("experimento")
     if isinstance(exp, dict):

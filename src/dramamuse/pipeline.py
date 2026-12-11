@@ -26,6 +26,7 @@ from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .manifesto import ler_manifesto as ler_manifesto
 from .templates import registro as templates_registro
+from .roteiros import registro as roteiros_registro
 from .utils import redigir, slugify
 
 
@@ -1145,6 +1146,7 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
     manifesto = {"perfil": ct.nome, "template": animado.TEMPLATE_NOME, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,
                  "credito": cred if cred else None,
+                 "roteiro_template": roteiro.get("roteiro_template"),
                  "duracao_narracao_s": round(dur, 2),
                  "requests_provedores": custo.contagens()}
     if custo_runware is not None:
@@ -1214,6 +1216,17 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     if template not in TEMPLATES_TRATADOS:
         raise NotImplementedError(
             f"template {template} ainda não tem adaptador no pipeline")
+    roteiro_template = roteiros_registro.escolher(
+        os.path.dirname(os.path.abspath(pasta)), pasta, template)
+    if roteiro_template["template"] != roteiros_registro.PADRAO:
+        raise NotImplementedError(
+            f"template de roteiro {roteiro_template['template']} ainda nao "
+            f"tem gerador no pipeline")
+    roteiro_template_info = {
+        "template": roteiro_template["template"],
+        "versao": roteiro_template["versao"],
+        "variantes": roteiro_template["variantes"],
+    }
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
     if template == "animado":
@@ -1242,6 +1255,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     narracao: dict = {}
 
     def gravar(dados: dict) -> None:
+        dados["roteiro_template"] = roteiro_template_info
         gravar_roteiro(pasta, dados)
 
     correcoes = {"n": 0}
@@ -1404,6 +1418,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                                     antes_de_medir=antes_de_medir)
         gravar(roteiro)
         roteiro_novo = True
+    roteiro["roteiro_template"] = roteiro_template_info
     if eh_modelado(roteiro):
         ct = para_roteiro(roteiro)
     if roteiro_novo and not dry_run:
@@ -1702,6 +1717,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     manifesto = {"perfil": ct.nome, "template": template, "imagens": origens, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,
                  "credito": cred if cred else None,
+                 "roteiro_template": roteiro.get("roteiro_template"),
                  "ritmo": f"{narracao['ritmo']:+d}%",
                  "duracao_narracao_s": round(sum(durs), 2),
                  "pausas_cortadas_s": round(

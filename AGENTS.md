@@ -9,7 +9,7 @@
 
 | template | status | onde | escolha |
 |---|---|---|---|
-| `dossie` (T1 Dossiê) | ativo | `src/dramamuse/templates/registro.py` (render Remotion/ffmpeg atual) | padrão; `DRAMAMUSE_TEMPLATE` fixa, `DRAMAMUSE_TEMPLATES_ROTACAO` alterna (só templates `ativo`) |
+| `dossie` (T1 Dossiê) | ativo | `src/dramamuse/templates/registro.py` (render Remotion/ffmpeg atual) | padrão; `DRAMAMUSE_TEMPLATE` fixa, `DRAMAMUSE_TEMPLATES_ROTACAO` alterna (só templates `ativo`); roteiro: `DRAMAMUSE_ROTEIRO` fixa, `DRAMAMUSE_ROTEIROS_ROTACAO` alterna, `DRAMAMUSE_ROTEIROS_PILOTO=1` libera piloto no fixo |
 | `animado` (T2 Animado) | piloto | `scripts/piloto_recortes.py` (ainda sem adaptador no pipeline) | fora da rotação até virar `ativo` |
 
 `template.json` na pasta do episódio guarda a escolha (retomada mantém).
@@ -17,3 +17,12 @@ Com dois ou mais candidatos ativos, a rotação prioriza o template menos escolh
 nos últimos 14 dias. Em empate, usa a contagem global e depois a ordem da variável.
 A seção “Por template” do relatório usa as escolhas com origem `rotacao` em `template.json`.
 Os grupos gerais usam o campo `template` do `manifesto.json`.
+
+## Templates de roteiro
+
+O catálogo `src/dramamuse/roteiros/catalogo.json` guarda os roteiros (R0 Espelho do Viral,
+R1 Você Sobreviveria?, R2 Top 5 Lendas, R3 Duelo de Lendas, R4 Pesadelo Vivido). O padrão é
+`espelho`; `DRAMAMUSE_ROTEIRO` fixa, `DRAMAMUSE_ROTEIROS_ROTACAO` alterna e
+`DRAMAMUSE_ROTEIROS_PILOTO=1` libera um piloto no fixo. A escolha fica em
+`roteiro_template.json` (retomada mantém) e a seção “Por roteiro” do relatório cruza as
+escolhas de `origem == "rotacao"` com o espelho de base.
