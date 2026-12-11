@@ -260,7 +260,7 @@ def _modelar(args) -> None:
             template_modelado = templates_registro.escolher(
                 args.out, os.path.join(args.out, slugify(tema)), persistir=False)
             salvas = modelado.trocas_salvas(
-                ref, lambda ref=ref, texto=texto: modelado.cultura_e_trocas(
+                ref, lambda ref=ref, texto=texto, template_modelado=template_modelado: modelado.cultura_e_trocas(
                     texto, args.dry_run, referencia_id=str(ref.get("id") or ""),
                     evidencia=modelado.evidencia_da_referencia(ref),
                     descricao=str(ref.get("descricao") or ""),
@@ -270,6 +270,16 @@ def _modelar(args) -> None:
                                               titulo=salvas.get("titulo"),
                                               capa=salvas.get("capa"),
                                               descricao=salvas.get("descricao"))
+            if template_modelado == "animado":
+                try:
+                    roteiro = modelado.adaptar_narrador_animado(
+                        roteiro, dry_run=args.dry_run)
+                except modelado.NarradorAdulto as erro:
+                    identificador = str(ref.get("id") or "")
+                    print(f"NARRADOR_ADULTO {identificador} — {erro}; "
+                          "modelado recusado para o T2")
+                    recusadas.add(identificador)
+                    continue
             roteiro = modelado.reescrever_imagens(
                 roteiro, dry_run=args.dry_run, referencia=ref)
         try:

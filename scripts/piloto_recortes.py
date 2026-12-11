@@ -1081,10 +1081,27 @@ def _resolver_mascote(figuras: list[dict], mascote: dict | None,
 
 
 NOMES_DO_NARRADOR = frozenset({"i", "me", "myself", "narrator", "protagonist"})
-# O narrador do T2 é o mascote: seu nome é o nome com que ele se apresenta nas
-# falas ("my name is X", "I'm X", "I am X", "call me X").
+# Palavras comuns que, depois de "I'm"/"I am", nao sao nome de narrador:
+# "I'm sure" virava o nome "Sure" (falso positivo do revisor).
+_PALAVRAS_NAO_NOME = frozenset({
+    "sure", "sorry", "fine", "okay", "ok", "alone", "here", "there", "home",
+    "scared", "afraid", "tired", "hungry", "done", "coming", "going", "not",
+    "so", "very", "really", "still", "just", "glad", "happy", "sad", "mad",
+    "ready", "back", "out", "in", "up", "down", "on", "off", "all", "the",
+    "a", "an", "it", "that", "this", "where", "when", "what", "who", "why",
+    "how", "now", "then", "too", "also", "never", "always", "already",
+    "finally", "good", "bad", "old", "young", "new", "late", "early",
+})
+# O narrador do T2 e o mascote: seu nome e o nome com que ele se apresenta nas
+# falas ("my name is X", "call me X", "I'm X," / "I am X."). A palavra depois de
+# "I'm"/"I am" precisa ser capitalizada e seguida de pontuacao de fim de
+# apresentacao, e nao pode ser palavra comum.
 _FALAS_DE_APRESENTACAO = re.compile(
-    r"\b(?:my name is|i['’]m|i am|call me)\s+([A-Za-z][\w'’\-]*)",
+    r"\b(?i:my name is|call me)\s+([A-Z][\w'’\-]*)"
+    r"|\b(?i:I['’]m|I am)\s+([A-Z][\w'’\-]*)(?=[,.;:!?])"
+)
+_SUJEITO_DO_NARRADOR = re.compile(
+    r"\b(?:narrator|protagonist|the one telling|who tells this story)\b",
     re.IGNORECASE,
 )
 
@@ -1096,18 +1113,21 @@ def _nomes_do_narrador(cenas) -> set[str]:
         if not isinstance(cena, dict):
             continue
         fala = str(cena.get("fala") or "")
-        nomes.update(_normalizar_palavra(m.group(1))
-                     for m in _FALAS_DE_APRESENTACAO.finditer(fala))
-    return {nome for nome in nomes if nome}
+        for achado in _FALAS_DE_APRESENTACAO.finditer(fala):
+            nome = _normalizar_palavra(achado.group(1) or achado.group(2) or "")
+            if nome and nome not in _PALAVRAS_NAO_NOME:
+                nomes.add(nome)
+    return nomes
 
 
 def _asset_eh_narrador(asset: dict, nomes_narrador=frozenset()) -> bool:
     """Heurística: recorte de personagem que representa o narrador do T2.
 
-    No T2 quem narra em primeira pessoa é o mascote. Reprova só quando `nomes`
-    traz pronome de 1ª pessoa/narrador/protagonista, ou quando um nome do asset
-    é o nome com que o narrador se apresenta nas falas. Um coadjuvante descrito
-    como "storyteller"/"lantern" etc. passa: o sujeito do prompt não decide.
+    No T2 quem narra em primeira pessoa é o mascote. Reprova quando `nomes`
+    traz pronome de 1ª pessoa/narrador/protagonista, quando um nome do asset
+    é o nome com que o narrador se apresenta nas falas, ou quando o `sujeito`
+    diz narrator/protagonist/"the one telling"/"who tells this story". Um
+    coadjuvante descrito como "storyteller"/"lantern" etc. passa.
     """
     if asset.get("papel") != "personagem":
         return False
@@ -1115,7 +1135,10 @@ def _asset_eh_narrador(asset: dict, nomes_narrador=frozenset()) -> bool:
              if isinstance(n, str)}
     if nomes & NOMES_DO_NARRADOR:
         return True
-    return bool(nomes & set(nomes_narrador))
+    if nomes & set(nomes_narrador):
+        return True
+    sujeito = str(asset.get("sujeito") or "")
+    return bool(_SUJEITO_DO_NARRADOR.search(sujeito))
 
 
 def _remover_recortes_do_narrador(roteiro: dict) -> None:
@@ -3152,7 +3175,7 @@ def _referencia_mascote(mascote_dir: str | Path | None) -> Path | None:
 
 def _carregar_estado_juiz(caminho: Path | None) -> dict:
     """Estado do juiz de estilo gravado na pasta do episódio (retomada)."""
-    vazio = {"chamadas": 0, "assets": {}}
+    vazio = {"chamadas": 0, "assets": {}, "regeneradas": 0}
     if caminho is None:
         return vazio
     try:
@@ -3164,9 +3187,14 @@ def _carregar_estado_juiz(caminho: Path | None) -> dict:
     chamadas = dados.get("chamadas")
     if isinstance(chamadas, bool) or not isinstance(chamadas, int) or chamadas < 0:
         chamadas = 0
+    regeneradas = dados.get("regeneradas")
+    if (isinstance(regeneradas, bool) or not isinstance(regeneradas, int)
+            or regeneradas < 0):
+        regeneradas = 0
     assets = dados.get("assets")
     return {"chamadas": chamadas,
-            "assets": assets if isinstance(assets, dict) else {}}
+            "assets": assets if isinstance(assets, dict) else {},
+            "regeneradas": regeneradas}
 
 
 def _salvar_estado_juiz(caminho: Path | None, estado: dict) -> None:
@@ -3174,6 +3202,7 @@ def _salvar_estado_juiz(caminho: Path | None, estado: dict) -> None:
     if caminho is None:
         return
     corpo = {"chamadas": int(estado.get("chamadas") or 0),
+             "regeneradas": int(estado.get("regeneradas") or 0),
              "assets": estado.get("assets") or {}}
     temporario = caminho.with_name(caminho.name + ".tmp")
     try:
@@ -3244,7 +3273,10 @@ def _cabe_reforco(orcamento: dict | None) -> bool:
     """O reforço de estilo cabe no teto de imagens e no de dólares do episódio.
 
     As imagens obrigatórias (uma por asset/pose do roteiro) são descontadas
-    antes: o reforço só acontece se ainda sobrar verba e cota depois delas.
+    antes: o reforço só acontece se, além de sobrar cota, o custo dele mais o
+    custo das obrigatórias que ainda faltam couber na verba restante. Reservar
+    só a próxima geração deixava o reforço gastar a verba da obrigatória
+    seguinte (caso do revisor: US$ 0,0016 para duas obrigatórias de US$ 0,0008).
     """
     if not isinstance(orcamento, dict):
         return True
@@ -3254,7 +3286,9 @@ def _cabe_reforco(orcamento: dict | None) -> bool:
     if obrigatorias + regeneradas + 1 > teto_imagens:
         return False
     gasto, previsao = _gasto_usd_imagens(orcamento)
-    return gasto + previsao <= _teto_usd_imagens(orcamento.get("custo")) + 1e-12
+    verba_restante = _teto_usd_imagens(orcamento.get("custo")) - gasto
+    obrigatorias_restantes = max(0, int(orcamento.get("obrigatorias_restantes") or 0))
+    return previsao * (1 + obrigatorias_restantes) <= verba_restante + 1e-12
 
 
 def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
@@ -3312,12 +3346,14 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
             f"({type(erro).__name__}); primeira imagem mantida")
         return {"nota": nota, "regenerado": False, "mantido": True}
     temporario.replace(caminho)
+    estado["regeneradas"] = int(estado.get("regeneradas") or 0) + 1
     if isinstance(orcamento, dict):
         orcamento["regeneradas"] = int(orcamento.get("regeneradas") or 0) + 1
         if not isinstance(orcamento.get("custo"), dict):
             orcamento["gasto_estimado_usd"] = (
                 float(orcamento.get("gasto_estimado_usd") or 0.0)
                 + CUSTO_IMAGEM_ESTIMADO_USD)
+    _salvar_estado_juiz(caminho_estado, estado)
     segunda = _consultar_juiz_estilo(juiz, caminho, referencia, estado,
                                      caminho_estado)
     if segunda is None:
@@ -3359,6 +3395,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
     caminho_estado = None if dry_run else saida / ESTADO_JUIZ_NOME
     salvo = _carregar_estado_juiz(caminho_estado)
     estado = {"chamadas": int(salvo["chamadas"]), "assets": dict(salvo["assets"]),
+              "regeneradas": int(salvo["regeneradas"]),
               "avisos": [], "indisponivel": dry_run,
               "teto_avisado": False, "referencia_avisada": False}
     if dry_run:
@@ -3368,11 +3405,28 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
              for asset in roteiro["assets"]
              for nome, pose in nomes_das_imagens(asset)]
     # As imagens obrigatórias (uma por asset/pose) são descontadas do teto
-    # antes de qualquer reforço de estilo.
+    # antes de qualquer reforço de estilo. `regeneradas` vem do qa_estilo.json
+    # para a retomada somar os reforços já feitos no mesmo teto.
+    regeneradas_total = int(estado.get("regeneradas") or 0)
     orcamento = {"teto_imagens": MAX_IMAGENS, "obrigatorias": len(plano),
-                 "regeneradas": 0, "gasto_estimado_usd": 0.0, "custo": custo}
+                 "regeneradas": regeneradas_total, "gasto_estimado_usd": 0.0,
+                 "custo": custo}
     geradas = reusadas = regeneradas = 0
-    for asset, nome, pose in plano:
+
+    def _precisa_gerar(asset: dict, nome: str) -> bool:
+        caminho = cache / f"{nome}.png"
+        qa = (not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO
+              and juiz_estilo is not None)
+        if caminho.is_file() and (not qa or nome in estado["assets"]):
+            return False
+        return not (cache / f"{nome}.parcial.png").is_file()
+
+    for posicao, (asset, nome, pose) in enumerate(plano):
+        # Obrigatórias que ainda faltam gerar: o reforço não pode consumir a
+        # verba delas (só reservar a próxima geração era insuficiente).
+        orcamento["obrigatorias_restantes"] = sum(
+            1 for asset_restante, nome_restante, _ in plano[posicao + 1:]
+            if _precisa_gerar(asset_restante, nome_restante))
         nome_png = f"{nome}.png"
         caminho = cache / nome_png
         qa = (not dry_run and asset.get("papel") in PAPEIS_QA_ESTILO
@@ -3397,7 +3451,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                 gerada_agora = True
                 if custo is None:
                     orcamento["gasto_estimado_usd"] += CUSTO_IMAGEM_ESTIMADO_USD
-            # A primeira imagem só vira cache definitivo depois do veredito.
+            veredito = None
             if qa:
                 veredito = _qa_estilo_do_recorte(
                     asset, candidato, raws, pose, gerar_imagem, juiz_estilo,
@@ -3406,15 +3460,18 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                 if veredito.get("regenerado"):
                     regeneradas += 1
                     geradas += 1
-                if veredito.get("mantido") or veredito.get("nota") is not None:
-                    estado["assets"][nome] = {
-                        "nota": veredito.get("nota"),
-                        "regenerado": bool(veredito.get("regenerado")),
-                        "mantido": True,
-                    }
-                    _salvar_estado_juiz(caminho_estado, estado)
+            # Troca o PNG definitivo ANTES de gravar o veredito: uma
+            # interrupção entre os dois passos não deixa a retomada reusar uma
+            # imagem antiga com a nota da substituta (sem veredito, ela refaz).
             if candidato != caminho:
                 candidato.replace(caminho)
+            if qa and (veredito.get("mantido") or veredito.get("nota") is not None):
+                estado["assets"][nome] = {
+                    "nota": veredito.get("nota"),
+                    "regenerado": bool(veredito.get("regenerado")),
+                    "mantido": True,
+                }
+                _salvar_estado_juiz(caminho_estado, estado)
             if gerada_agora:
                 print(f"imagem {nome}: "
                       f"{'placeholder' if dry_run else 'gerada'}", flush=True)
@@ -3422,6 +3479,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                 print(f"imagem {nome}: reaproveitada", flush=True)
         shutil.copyfile(caminho, pasta / nome_png)
     qa_estilo = {"chamadas": estado["chamadas"],
+                 "regeneradas": int(estado.get("regeneradas") or 0),
                  "avisos": list(estado["avisos"]),
                  "indisponivel": estado["indisponivel"]}
     for aviso in qa_estilo["avisos"]:

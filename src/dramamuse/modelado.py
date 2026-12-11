@@ -379,6 +379,99 @@ INSTRUCAO_NARRADOR_ANIMADO = (
 )
 
 
+# Marcas de vida adulta que nao podem sair da boca do mascote (menino de ~10
+# anos) nas falas em 1a pessoa do T2. O validador e deterministico: roda depois
+# da adaptacao e recusa o modelado se sobrar qualquer marca.
+_MARCAS_ADULTO = tuple(re.compile(padrao) for padrao in (
+    r"\bmy (?:wife|husband|spouse|fiancee|fiance|girlfriend|boyfriend)\b",
+    r"\bmy (?:son|daughter|kids|children|child)\b",
+    r"\bmy (?:job|boss|coworkers?|colleagues?|shift|salary|paycheck|mortgage|"
+    r"rent|landlord|car|truck|office|retirement|pension)\b",
+    r"\bat (?:my )?work\b",
+    r"\bi (?:drove|commute|commuted|got fired|got promoted|retired)\b",
+    r"\bmortgage\b",
+    r"\bon my way to work\b",
+))
+_FALA_EM_PRIMEIRA_PESSOA = re.compile(
+    r"(?<!\w)(?:I|I['’]m|I['’]ve|I['’]d|I['’]ll|my|me|mine|myself)(?!\w)",
+)
+
+
+def marcas_de_adulto(fala: str) -> list[str]:
+    """Marcas de vida adulta numa fala em 1a pessoa (vazio se nao houver)."""
+    texto = str(fala or "")
+    if not _FALA_EM_PRIMEIRA_PESSOA.search(texto):
+        return []
+    achados = [
+        achado.group(0).lower()
+        for padrao in _MARCAS_ADULTO
+        for achado in padrao.finditer(texto)
+    ]
+    return list(dict.fromkeys(achados))
+
+
+class NarradorAdulto(ValueError):
+    """O T2 nao pode narrar com marca de adulto; o modelado e recusado."""
+
+
+PROMPT_ADAPTAR_NARRADOR = """You adapt the spoken lines of a folklore retelling to
+the narrator of an animated channel: a boy about 10 years old in a green hoodie.
+The story keeps its structure and beats. Rewrite ONLY the lines that use adult
+life (a wife or husband, a job, a boss, a son or daughter, driving, a mortgage)
+as the life of a 10-year-old: mother, grandmother, school, homework, bicycle,
+neighbourhood. Do not add new information and keep every other line byte for
+byte as it is. Keep first-person voice and never state his age. Return only a
+JSON object {{"falas": [...]}} with exactly the same number of entries, in the
+same order, one adapted line per input line.
+
+Lines:
+{linhas}
+"""
+
+
+def adaptar_narrador_animado(roteiro: dict, *, dry_run: bool = False) -> dict:
+    """Reescreve so as falas adultas em 1a pessoa para a vida do mascote.
+
+    Sem marca adulta devolve o roteiro intacto. Depois da reescrita o validador
+    deterministico roda de novo; se sobrar marca (LLM nao adaptou, resposta
+    invalida ou falha), levanta `NarradorAdulto` para o turno recusar o modelado
+    em vez de entregar fala adulta ao mascote. O dry-run nao chama modelo.
+    """
+    cenas = roteiro.get("cenas")
+    if not isinstance(cenas, list):
+        return roteiro
+    alvos = [indice for indice, cena in enumerate(cenas)
+             if isinstance(cena, dict)
+             and marcas_de_adulto(str(cena.get("fala") or ""))]
+    if not alvos or dry_run:
+        return roteiro
+    linhas = [str(cenas[indice].get("fala") or "") for indice in alvos]
+    numeradas = "\n".join(f"{posicao}. {linha}"
+                          for posicao, linha in enumerate(linhas, 1))
+    try:
+        resposta = llm.completar([{
+            "role": "user",
+            "content": PROMPT_ADAPTAR_NARRADOR.format(linhas=numeradas),
+        }], effort="low", max_tokens=4096)
+        dados = _json_da_resposta(resposta)
+    except Exception as erro:  # noqa: BLE001 - falha recusa o modelado, nao derruba
+        raise NarradorAdulto(
+            f"adaptacao do narrador do T2 falhou ({type(erro).__name__})") from None
+    novas = dados.get("falas") if isinstance(dados, dict) else None
+    if (not isinstance(novas, list) or len(novas) != len(linhas)
+            or any(not str(item or "").strip() for item in novas)):
+        raise NarradorAdulto("adaptacao do narrador do T2 sem falas validas")
+    for indice, nova in zip(alvos, novas, strict=True):
+        cenas[indice]["fala"] = str(nova).strip()
+    restantes = [str(cenas[indice].get("fala") or "") for indice in alvos
+                 if marcas_de_adulto(str(cenas[indice].get("fala") or ""))]
+    if restantes:
+        raise NarradorAdulto(
+            "fala adulta sobrou na adaptacao do narrador do T2: "
+            + repr(restantes[0][:80]))
+    return roteiro
+
+
 PROMPT_TROCAS = """You are preparing a folklore short story for a retelling.
 The text below is the transcript of the story. Identify ONLY proper names of people
 that the narrator certainly invented as characters, such as a neighbor, a friend,

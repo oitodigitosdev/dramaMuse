@@ -974,6 +974,62 @@ def test_cultura_e_trocas_do_animado_instrui_o_narrador(monkeypatch):
     assert modelado.INSTRUCAO_NARRADOR_ANIMADO not in pedidos[1]
 
 
+def _roteiro_com_fala_adulta() -> dict:
+    return {"modo": "modelado", "trocas_de_nome": [], "cenas": [
+        {"fala": "My wife called me from the basement while I was at work.",
+         "estilo_voz": "x", "imagens": []},
+        {"fala": "I ran home but the door was open.",
+         "estilo_voz": "x", "imagens": []},
+    ]}
+
+
+def test_marcas_de_adulto_so_em_fala_de_primeira_pessoa():
+    assert modelado.marcas_de_adulto(
+        "My wife called me from the basement while I was at work.")
+    assert modelado.marcas_de_adulto(
+        "I drove to the mortgage office after my boss called.") 
+    # Sem primeira pessoa nao e o narrador falando da propria vida adulta.
+    assert modelado.marcas_de_adulto("At work, nobody heard the screams.") == []
+    assert modelado.marcas_de_adulto("Something waits in the dark.") == []
+
+
+def test_adaptar_narrador_animado_reescreve_so_a_fala_adulta(monkeypatch):
+    pedidos = []
+
+    def completar(mensagens, **_kw):
+        pedidos.append(mensagens[0]["content"])
+        return json.dumps({"falas": [
+            "Mom called me from the basement while I was at school."]})
+
+    monkeypatch.setattr(llm, "completar", completar)
+    roteiro = _roteiro_com_fala_adulta()
+    resultado = modelado.adaptar_narrador_animado(roteiro)
+    assert resultado["cenas"][0]["fala"].startswith("Mom called me")
+    assert resultado["cenas"][1]["fala"] == "I ran home but the door was open."
+    assert "My wife called me" in pedidos[0]
+
+
+def test_adaptar_narrador_animado_recusa_se_sobrar_marca(monkeypatch):
+    monkeypatch.setattr(llm, "completar", lambda *a, **k: json.dumps({"falas": [
+        "My wife still called me from the basement while I was at work."]}))
+    with pytest.raises(modelado.NarradorAdulto, match="fala adulta"):
+        modelado.adaptar_narrador_animado(_roteiro_com_fala_adulta())
+
+
+def test_adaptar_narrador_animado_recusa_resposta_sem_as_falas(monkeypatch):
+    monkeypatch.setattr(llm, "completar",
+                        lambda *a, **k: json.dumps({"falas": []}))
+    with pytest.raises(modelado.NarradorAdulto):
+        modelado.adaptar_narrador_animado(_roteiro_com_fala_adulta())
+
+
+def test_adaptar_narrador_animado_sem_marca_nao_chama_llm(monkeypatch):
+    monkeypatch.setattr(llm, "completar",
+                        lambda *a, **k: pytest.fail("nao deveria chamar LLM"))
+    roteiro = {"cenas": [{"fala": "Something waited in the dark."}]}
+    assert modelado.adaptar_narrador_animado(roteiro) is roteiro
+
+
 def test_trocas_de_nome_troca_so_pessoa_inventada(monkeypatch):
     texto = "My neighbor Pak Harjo warned us, but La Tunda took him anyway."
     respostas = []
@@ -1311,6 +1367,53 @@ def test_cli_modelar_sem_referencia_cai_no_avulso(tmp_path, monkeypatch, capsys)
     assert "SEM_REFERENCIA: gerando avulso inventado" in capsys.readouterr().out
     assert chamadas[0][0] == ("tema-x", str(tmp_path / "out"))
     assert "roteiro_avulso" not in chamadas[0][1]
+
+
+def test_cli_modelado_t1_nao_adapta_o_narrador(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "dossie")
+    adaptar = Mock()
+    monkeypatch.setattr(modelado, "adaptar_narrador_animado", adaptar)
+    monkeypatch.setattr(pipeline, "rodar_tema", lambda *a, **k: None)
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    adaptar.assert_not_called()
+
+
+def test_cli_modelado_animado_recusa_narrador_adulto_e_cai_no_avulso(
+        tmp_path, monkeypatch, capsys):
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_PILOTO", "1")
+    monkeypatch.setattr(pipeline, "exigir_mascote_antes_de_modelar",
+                        lambda *a, **k: None)
+    monkeypatch.setattr(modelado, "cultura_e_trocas", lambda *a, **k: {
+        "cultura": "americana", "trocas": [], "titulo": None,
+        "capa": None, "descricao": None})
+
+    def recusa(*args, **kwargs):
+        raise modelado.NarradorAdulto("fala adulta sobrou")
+
+    monkeypatch.setattr(modelado, "adaptar_narrador_animado", recusa)
+    chamadas = []
+    monkeypatch.setattr(pipeline, "rodar_tema",
+                        lambda *a, **k: chamadas.append((a, k)))
+
+    _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out",
+                       str(tmp_path / "out"), "--dry-run"])
+
+    saida = capsys.readouterr().out
+    assert "SEM_REFERENCIA: gerando avulso inventado" in saida
+    assert "NARRADOR_ADULTO" in saida
+    assert chamadas and "roteiro_avulso" not in chamadas[0][1]
 
 
 def test_cli_modelar_recusa_referencia_ja_usada(tmp_path, monkeypatch):
