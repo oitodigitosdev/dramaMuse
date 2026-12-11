@@ -2897,7 +2897,8 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
 
     assert len(codigo) > 25_000
     # Rodada 4: o kit ganhou a cobertura do fundo e as guardas de cartao.
-    assert 1_500 <= len(resumo) <= 6_000
+    # Rodada 8: o corte de espelho acrescentou ~20 caracteres ao resumo.
+    assert 1_500 <= len(resumo) <= 6_600
     for simbolo in (
         "export type Palette",
         "export const CUTOUT_Z_MAX = 20;",

@@ -478,6 +478,8 @@ export const Stage: React.FC<{
   bgOpacity?: number;
   rings?: boolean;
   shakeAtFrames?: number[];
+  /** Cortes secos (relativos ao ato): a camera do fundo pula, sem flash. */
+  bgCuts?: number[];
   children: React.ReactNode;
 }> = ({
   palette = "noir",
@@ -485,6 +487,7 @@ export const Stage: React.FC<{
   bgOpacity = 1,
   rings = false,
   shakeAtFrames = [],
+  bgCuts = [],
   children,
 }) => {
   const frame = useCurrentFrame();
@@ -514,6 +517,16 @@ export const Stage: React.FC<{
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.quad),
   });
+  // Corte de camera do fundo: alterna entre o enquadramento normal e um
+  // punch-in deslocado. O fundo cobre o quadro nos dois estados.
+  // Rodada 9: o salto de camera do fundo e forte (2,0x + pan) para o corte
+  // aparecer no `scdet` mesmo com o heroi quase de ponta a ponta. Continua
+  // sendo camera: nao ha flash nem escurecimento.
+  const bgCutIdx = bgCuts.reduce((n, f) => n + (frame >= f ? 1 : 0), 0);
+  const bgCutAtivo = bgCutIdx % 2 === 1;
+  const bgCutScale = bgCutAtivo ? 2.6 : 1.0;
+  const bgCutX = bgCutAtivo ? -260 : 0;
+  const bgCutY = bgCutAtivo ? 170 : 0;
   const papel = palette === "paper";
   const papelProcedural = palette === "paper" && !bgImage;
 
@@ -573,14 +586,14 @@ export const Stage: React.FC<{
               height: "100%",
               objectFit: "cover",
               opacity: palette === "paper" ? Math.min(bgOpacity, 0.72) : bgOpacity,
-              transform: `scale(${Math.max(1, bgScale)})`,
+              transform: `translate(${bgCutX}px, ${bgCutY}px) scale(${Math.max(1, bgScale) * bgCutScale})`,
               // Regra 11: fundo desfocado 2-4 px e escurecido atras do sujeito.
               // No ato paper o fundo reaproveitado vira papel: sepia, dessaturado,
               // escurecido, com o grao por cima (logo abaixo).
               filter:
                 palette === "paper"
-                  ? `blur(${BG_BLUR_PX}px) sepia(0.62) saturate(0.5) contrast(1.12) brightness(0.56)`
-                  : `blur(${BG_BLUR_PX}px) contrast(1.18) brightness(1.35)`,
+                  ? `blur(${BG_BLUR_PX}px) sepia(0.62) saturate(0.5) contrast(${bgCutAtivo ? 1.3 : 1.12}) brightness(${bgCutAtivo ? 0.7 : 0.56})`
+                  : `blur(${BG_BLUR_PX}px) contrast(${bgCutAtivo ? 1.35 : 1.18}) brightness(${bgCutAtivo ? 1.6 : 1.35})`,
             }}
           />
         </div>
@@ -638,6 +651,41 @@ export const Stage: React.FC<{
   );
 };
 
+/**
+ * Rodada 9: close de detalhe do FUNDO do ato. O PNG do fundo entra ampliado em
+ * tela cheia, atras da legenda (que o root desenha por cima), por ~1 s, sem
+ * figura. E o corte que muda o quadro inteiro, entao o `scdet` do `--verificar`
+ * conta a entrada e a saida. Nao e flash: e um enquadramento fechado do fundo.
+ */
+export const BackgroundClose: React.FC<{
+  src: string;
+  zoom?: number;
+  /** Foco do recorte em percentual (0..100) da largura/altura da imagem. */
+  focusX?: number;
+  focusY?: number;
+}> = ({ src, zoom = 2.4, focusX = 50, focusY = 42 }) => (
+  <AbsoluteFill style={{ overflow: "hidden", backgroundColor: "#050507" }}>
+    <Img
+      src={staticFile(src)}
+      style={{
+        position: "absolute",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        objectFit: "cover",
+        transform: `scale(${zoom})`,
+        transformOrigin: `${focusX}% ${focusY}%`,
+        // Sem vinheta propria: a do Stage ja cobre o quadro e a moldura
+        // retangular extra fazia o medidor ler o close como "card".
+        // Rodada 9: contraste/luz mais altos para a troca com a cena anterior
+        // passar do `scdet=10` (o close do 07-noite marcava 9,66 e nao era
+        // contado como corte).
+        filter: "contrast(1.55) brightness(1.65) saturate(1.1)",
+      }}
+    />
+  </AbsoluteFill>
+);
+
 export const CutoutSticker: React.FC<{
   src: string;
   x: number;
@@ -673,6 +721,7 @@ export const CutoutSticker: React.FC<{
    * borda transparente do PNG nao engole a escala do heroi.
    */
   alphaBox?: [number, number, number, number];
+  espelhado?: boolean;
 }> = ({
   src,
   x,
@@ -696,6 +745,7 @@ export const CutoutSticker: React.FC<{
   cameraStart = 0,
   alphaBox,
   reframe = false,
+  espelhado = false,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -836,6 +886,11 @@ export const CutoutSticker: React.FC<{
         top,
         width: larguraVisivel,
         height: comAlfa ? alturaVisivel : undefined,
+        // Rodada 8: a imagem inflada atras do alphaBox so pode aparecer dentro
+        // da caixa visivel. Sem o corte, o close de detalhe (alphaBox fechado
+        // no rosto) mostrava a figura inteira ampliada por fora da caixa e
+        // invadia a legenda.
+        overflow: comAlfa ? "hidden" : undefined,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale * zoom}) rotate(${subtleRot}deg)`,
@@ -847,18 +902,24 @@ export const CutoutSticker: React.FC<{
           src={staticFile(src)}
           style={{
             position: "absolute",
-            left: -alfaX0 * larguraImagem,
+            left: -(espelhado ? 1 - alfaX1 : alfaX0) * larguraImagem,
             top: -alfaY0 * alturaImagem,
             width: larguraImagem,
             height: alturaImagem,
             maxWidth: "none",
             display: "block",
+            transform: espelhado ? "matrix(-1, 0, 0, 1, 0, 0)" : undefined,
           }}
         />
       ) : (
         <Img
           src={staticFile(src)}
-          style={{ width: "100%", height: "auto", display: "block" }}
+          style={{
+            width: "100%",
+            height: "auto",
+            display: "block",
+            transform: espelhado ? "matrix(-1, 0, 0, 1, 0, 0)" : undefined,
+          }}
         />
       )}
     </div>

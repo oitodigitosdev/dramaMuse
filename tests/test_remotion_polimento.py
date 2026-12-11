@@ -947,7 +947,8 @@ def test_kit_trata_o_fundo_reaproveitado_como_papel_e_grao_por_cima():
     kit = KIT.read_text(encoding="utf-8")
     stage = kit[kit.index("export const Stage"):kit.index("export const CutoutSticker")]
     assert "sepia(0.62)" in stage and "saturate(0.5)" in stage
-    assert "brightness(0.56)" in stage
+    # Rodada 9: o papel escurece mais no corte de camera do fundo.
+    assert "brightness(" in stage and "0.56" in stage and "0.7" in stage
     assert "{papel && <PaperGrain opacity={papelProcedural ? 1 : 0.85} />}" in stage
     # grao/vinheta depois da imagem de fundo, na ordem do palco
     assert stage.index("{bgImage && (") < stage.index("{papel && <PaperGrain")
@@ -1158,9 +1159,11 @@ def test_agendar_cortes_ancora_em_palavras_e_respeita_espacamento():
     pontos = [0, *cortes, 900]
     intervalos = [b - a for a, b in zip(pontos, pontos[1:])]
     assert max(intervalos) <= maximo + remotion_m4.FPS
-    assert min(intervalos) >= minimo
-    # densidade minima do portao (>= 12 cortes/min em 30 s = 6 cortes)
-    assert len(cortes) >= 6
+    # o ultimo trecho e o resto do video (pode ser menor que o espacamento)
+    assert min(intervalos[:-1]) >= minimo
+    # Cada corte agendado vira close do fundo (2 deteccoes no scdet); 3 cortes
+    # em 30 s ja viram >= 12/min no video somadas as viradas de ato.
+    assert len(cortes) >= 3
 
 
 def test_agendar_cortes_prefere_palavra_enfatizada_do_plano():
@@ -1171,7 +1174,7 @@ def test_agendar_cortes_prefere_palavra_enfatizada_do_plano():
         {"text": "e", "startFrame": 61, "endFrame": 70},
     ]
     cortes = remotion_m4.agendar_cortes(
-        0, 200, palavras, intervalo_max_s=2.0,
+        0, 200, palavras, intervalo_max_s=2.0, espacamento_min_s=1.0,
         enfatizadas=frozenset({"bleached"}),
     )
     assert 58 in cortes
@@ -1293,3 +1296,307 @@ def test_buraco_de_fundo_pequeno_ou_no_meio_continua_opaco(tmp_path):
         rgba = im.convert("RGBA")
     largura, altura = rgba.size
     assert rgba.getpixel((largura // 2, altura // 2))[3] == 255
+
+
+# --- rodada 8 (A): reenquadro respeita zonas e nao cobre cartao -----------
+
+def _sticker_reenquadro(**extra):
+    dados = {
+        "_id": "a",
+        "src": "assets/a.png",
+        "x": 540.0,
+        "y": 1000.0,
+        "width": 600.0,
+        "height": 900.0,
+        "alphaBox": [0.10, 0.05, 0.90, 0.95],
+        "rotateDeg": -2.0,
+        "zIndex": 5,
+        "from": "bottom",
+        "enterFrame": 0,
+        "floatAmp": 8.0,
+    }
+    dados.update(extra)
+    return dados
+
+
+def _caixa_reframe(sticker):
+    return remotion_m4._caixa_visivel(sticker)
+
+
+def test_reenquadro_respeita_zonas_para_punch_lado_e_detalhe():
+    sticker = _sticker_reenquadro()
+    topo = remotion_m4.FAIXA_CABECALHO_BASE + remotion_m4.FOLGA_TITULO_RECORTE
+    for variante in ("punch", "lado", "detalhe"):
+        caixa = remotion_m4._reenquadrar_sticker(
+            sticker, variante, topo_minimo=topo,
+        )
+        assert caixa is not None, variante
+        esquerda, cima, direita, base = _caixa_reframe(caixa)
+        # nunca entra na faixa da legenda
+        assert base <= remotion_m4.FAIXA_PALCO_BASE + 0.01, variante
+        # respeita a faixa do cabecalho quando ha titulo/carimbo
+        assert cima >= topo - 0.01, variante
+        # margem de 24 px (o close de detalhe e sangria declarada)
+        if variante == "detalhe":
+            assert esquerda >= -0.01 and direita <= remotion_m4.WIDTH + 0.01
+        else:
+            assert esquerda >= remotion_m4.MARGEM_X_RECORTE - 0.01, variante
+            assert direita <= (
+                remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 0.01
+            ), variante
+
+
+def test_reenquadro_com_cartao_e_legenda_para_cada_variante():
+    sticker = _sticker_reenquadro()
+    topo = remotion_m4.FAIXA_CABECALHO_BASE + remotion_m4.FOLGA_TITULO_RECORTE
+    cartao = (0.0, 250.0, 420.0, 900.0)
+    for variante in ("punch", "lado", "detalhe"):
+        caixa = remotion_m4._reenquadrar_sticker(
+            sticker, variante, topo_minimo=topo, evitar=[cartao],
+        )
+        # ou a variante nao cabe (corte nao acontece), ou sai das zonas e
+        # nunca fica sob o cartao
+        if caixa is None:
+            continue
+        visivel = _caixa_reframe(caixa)
+        assert not remotion_m4._colide_com(visivel, [cartao]), variante
+        assert visivel[1] >= topo - 0.01, variante
+        assert visivel[3] <= remotion_m4.FAIXA_PALCO_BASE + 0.01, variante
+
+
+def test_reenquadro_sem_cabecalho_ainda_nao_entra_na_legenda():
+    sticker = _sticker_reenquadro(y=1400.0)
+    for variante in ("punch", "lado", "detalhe"):
+        caixa = remotion_m4._reenquadrar_sticker(sticker, variante)
+        esquerda, cima, _direita, base = _caixa_reframe(caixa)
+        assert base <= remotion_m4.FAIXA_PALCO_BASE + 0.01
+        assert cima >= remotion_m4.TOPO_MAXIMO_REENQUADRO - 0.01
+
+
+def test_reenquadro_escolhe_outra_variante_quando_cartao_colide():
+    sticker = _sticker_reenquadro()
+    card = (0.0, 250.0, 200.0, 400.0)
+    # o punch, centrado, cobriria o cartao; o lado desloca para a direita.
+    escolha = remotion_m4._reenquadrar_ou_nada(
+        sticker, "punch", topo_minimo=remotion_m4.TOPO_MAXIMO_REENQUADRO,
+        evitar=[card],
+    )
+    assert escolha is not None
+    caixa, _variante = escolha
+    assert not remotion_m4._colide_com(_caixa_reframe(caixa), [card])
+
+
+def test_reenquadro_nao_acontece_quando_nenhuma_variante_cabe():
+    sticker = _sticker_reenquadro()
+    palco_inteiro = ((
+        0.0, float(remotion_m4.TOPO_MAXIMO_REENQUADRO),
+        float(remotion_m4.WIDTH), float(remotion_m4.FAIXA_PALCO_BASE),
+    ),)
+    assert remotion_m4._reenquadrar_ou_nada(
+        sticker, "punch", topo_minimo=remotion_m4.TOPO_MAXIMO_REENQUADRO,
+        evitar=list(palco_inteiro),
+    ) is None
+
+
+def test_reenquadro_espelho_desloca_e_nunca_encolhe_o_heroi():
+    sticker = _sticker_reenquadro(x=280.0)
+    caixa = remotion_m4._reenquadrar_sticker(sticker, "espelho")
+    assert caixa is not None
+    assert caixa["espelhado"] is True
+    base = _caixa_reframe(sticker)
+    nova = _caixa_reframe(caixa)
+    # sai do lugar (nao e um espelho parado) e a altura nao diminui
+    assert abs(nova[0] - base[0]) >= 40.0
+    assert (nova[3] - nova[1]) >= (base[3] - base[1]) - 0.01
+    assert nova[0] >= remotion_m4.MARGEM_X_RECORTE - 1.01
+    assert nova[2] <= remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 1.01
+    assert nova[3] <= remotion_m4.FAIXA_PALCO_BASE + 0.01
+    assert nova[1] >= remotion_m4.TOPO_MAXIMO_REENQUADRO - 0.01
+
+
+def test_cortes_seguidos_trocam_de_variante_para_nao_repetir_caixa():
+    sticker = _sticker_reenquadro()
+    topo = remotion_m4.TOPO_MAXIMO_REENQUADRO
+    primeiro = remotion_m4._reenquadrar_ou_nada(
+        sticker, "espelho", topo_minimo=topo, evitar=None,
+    )
+    assert primeiro is not None
+    segundo = remotion_m4._reenquadrar_ou_nada(
+        sticker, "espelho", topo_minimo=topo, evitar=None,
+        anterior=primeiro[0],
+    )
+    assert segundo is not None
+    a = _caixa_reframe(primeiro[0])
+    b = _caixa_reframe(segundo[0])
+    assert any(abs(x - y) >= 6 for x, y in zip(a, b)), (a, b)
+
+
+def test_tsx_reenquadro_nao_cobre_cartao_nem_legenda():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg1"}],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 300, "paleta": "noir",
+            "fundo_id": "bg1", "titulo": "",
+            "batidas": [_batida(
+                "a", inicio_frame=0, fim_frame=300,
+                documento="CASE FILE — short quote / sub",
+            )],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 300)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 300, captions)
+    card = re.search(r"<DocumentCard\n(.*?)\n\s*/>", tsx, re.S)
+    assert card, "cartao nao entrou na batida"
+    bloco_card = card.group(1)
+    x_card = float(re.search(r"x=\{(-?[\d.]+)\}", bloco_card).group(1))
+    y_card = float(re.search(r"y=\{(-?[\d.]+)\}", bloco_card).group(1))
+    largura_card = float(
+        re.search(r"width=\{(-?[\d.]+)\}", bloco_card).group(1)
+    )
+    # altura do cartao de papel (DocumentCard): 150 + linhas * 50
+    linhas = max(1, -(-len("short quote") // 28))
+    altura_card = 150 + linhas * 50
+    caixa_card = remotion_m4._caixa_elemento(
+        x_card, y_card, largura_card, altura_card,
+    )
+    reframes = [
+        bloco for bloco in CUTOUT_RE.findall(tsx) if "reframe={true}" in bloco
+    ]
+    # Rodada 9: com fundo disponivel o corte pode ser close do fundo (sem
+    # figura, logo sem risco de cobrir o cartao). Se houver reenquadro, ele
+    # tambem tem de respeitar zonas e cartao.
+    assert reframes or "<BackgroundClose" in tsx, "nenhum corte na batida"
+    for bloco in reframes:
+        campos = _campos_cutout(bloco)
+        caixa = remotion_m4._caixa_elemento(
+            campos["x"], campos["y"], campos["width"], campos["height"],
+        )
+        assert caixa[3] <= remotion_m4.FAIXA_PALCO_BASE + 0.01
+        assert caixa[1] >= remotion_m4.TOPO_MAXIMO_REENQUADRO - 0.01
+        assert not remotion_m4._colide_com(caixa, [caixa_card])
+
+
+# --- rodada 8 (B): ritmo entre 16 e 24 cortes/min -------------------------
+
+def test_agendar_cortes_fica_na_faixa_de_ritmo_aprovada():
+    quadro = 30 * 60  # 60 s de fala continua
+    palavras = _palavras_por_segundo(0, quadro)
+    cortes = remotion_m4.agendar_cortes(0, quadro, palavras)
+    assert cortes, "nenhum corte em 60 s de fala continua"
+    cortes_por_min = len(cortes) / (quadro / remotion_m4.FPS) * 60
+    # Rodada 9: cada corte agendado vira close do fundo (2 deteccoes no scdet:
+    # entrada e saida, tambem no espelho). Como as transicoes de ato somam
+    # ~5/min, o agendador fica em ~7-13/min para a medida final cair na faixa
+    # 14-24/min.
+    assert 7.0 <= cortes_por_min <= 16.0, cortes_por_min
+    pontos = [0, *cortes, quadro]
+    maior_vazio = max(b - a for a, b in zip(pontos, pontos[1:]))
+    # o alvo da rodada e <= 8 s; o agendador fica bem abaixo disso
+    assert maior_vazio <= 8 * remotion_m4.FPS
+
+
+# --- rodada 9: close do fundo, espelho deslocado e cartao curado -----------
+
+def test_tsx_corte_usa_close_do_fundo_e_espelho_deslocado():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg1"}],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": "bg1", "titulo": "",
+            "batidas": [_batida("a", inicio_frame=0, fim_frame=600)],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 600, captions)
+    # o close do fundo aparece em tela cheia e o componente e importado
+    assert "<BackgroundClose" in tsx
+    assert "BackgroundClose" in tsx.split("from \"./components/HorrorKit\"")[0]
+    # o outro tipo de corte e o espelho com deslocamento, nunca recuo
+    assert "espelhado={true}" in tsx
+    assert "recuo" not in tsx
+    assert "<ImpactFlash" not in tsx
+
+
+def test_close_do_fundo_escolhe_a_metade_texturizada(tmp_path):
+    # Fundo sintetico: metade esquerda preta, metade direita texturizada e
+    # clara. O close tem de escolher a janela da direita; um fundo todo escuro
+    # nao pode fechar (lista vazia = sem close nessa batida).
+    fundo = Image.new("L", (720, 1280), 0)
+    textura = Image.effect_noise((360, 1280), 50).point(
+        lambda valor: 140 + valor // 2,
+    )
+    fundo.paste(textura, (360, 0))
+    caminho = tmp_path / "fundo.png"
+    fundo.save(caminho)
+
+    janelas = remotion_m4._janelas_fundo(caminho)
+    assert janelas, "close nao achou a metade texturizada"
+    assert all(foco_x >= 50 for _zoom, foco_x, _foco_y in janelas)
+
+    escuro = tmp_path / "escuro.png"
+    Image.new("L", (720, 1280), 6).save(escuro)
+    assert remotion_m4._janelas_fundo(escuro) == []
+
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg"}],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": "bg", "titulo": "",
+            "batidas": [_batida("a", inicio_frame=0, fim_frame=600)],
+        }],
+    }
+    assets = [
+        {"id": "a", "kind": "cutout", "file": "assets/a.png"},
+        {
+            "id": "bg", "kind": "bg", "file": "assets/bg.png",
+            "path": str(caminho), "w": 720, "h": 1280,
+        },
+    ]
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, 600, captions)
+    assert "<BackgroundClose" in tsx
+
+    # Fundo todo escuro: nenhuma janela serve, entao a batida nao fecha o
+    # fundo — o corte interno cai no espelho existente.
+    escuros = [
+        assets[0],
+        {
+            "id": "bg", "kind": "bg", "file": "assets/bg.png",
+            "path": str(escuro), "w": 720, "h": 1280,
+        },
+    ]
+    tsx_escuro = remotion_m4.gerar_tsx_deterministico(
+        plano, escuros, 600, captions,
+    )
+    assert "<BackgroundClose" not in tsx_escuro
+    assert "espelhado={true}" in tsx_escuro
+    focos = [int(v) for v in re.findall(r"focusX=\{(\d+)\}", tsx)]
+    assert focos and all(foco >= 50 for foco in focos)
+
+
+def test_cartao_tem_duracao_maxima_e_espacamento():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 120, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=60,
+                        documento="CASE A — lorem ipsum / sub"),
+                _batida("a", inicio_frame=60, fim_frame=120,
+                        documento="CASE B — dolor sit amet / sub"),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 120)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 120, captions)
+    cards = re.findall(r"<DocumentCard", tsx)
+    assert len(cards) == 1, "dois cartoes em menos de 7 s"
+    assert (
+        f"durationInFrames={{{remotion_m4.CARD_DURACAO_MAX_FRAMES}}}"
+        in tsx
+    )

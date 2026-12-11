@@ -152,3 +152,42 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
     quando ele é grande, largo e se abre na parte de baixo do desenho; detalhes
     claros pequenos (olho, dente, brilho) e buracos do meio do corpo continuam
     opacos. Sombra clara pintada no desenho não é mexida.
+
+## Rodada 9 (10/12): corte com mudança visual grande
+
+20. **Corte que o verificador enxerga.** Reenquadros que só respeitam as zonas
+    mudam pouca área e o `scdet` (threshold 10) do `--verificar` não os conta
+    (rodada 8: até 18 s sem corte). O ciclo de corte passou a ser:
+    - **close de detalhe do fundo do ato**: o PNG do fundo entra ampliado
+      (2,6–3,6x, foco variável) em tela cheia atrás da legenda, por ~1 s, sem
+      figura; entrada e saída trocam o quadro inteiro;
+    - **espelho + deslocamento grande do herói**, com a mesma altura (encolher
+      o herói é proibido), sobre um close do fundo atrás dele: espelhar um
+      desenho simétrico sozinho não mudava o suficiente (score 6,7 < 10), então
+      é a troca do fundo que garante o corte. Entrada e saída do close trocam o
+      quadro inteiro.
+    A variante `recuo` saiu. Nada de flash nem escurecimento. O agendador
+    continua ancorado nas palavras do ASS; a taxa foi recalibrada para o novo
+    ciclo (alvo medido: 14–24 cortes/min, maior intervalo <= 8 s).
+21. **Cartão com tempo de tela curado.** Cada cartão fica no máximo
+    `CARD_DURACAO_MAX_FRAMES` (1,0 s) na tela e dois cartões não aparecem a
+    menos de `CARD_ESPACAMENTO_MIN_S` (9 s). Sem isso o 07-noite passava de 29%
+    dos quadros com cartão (o portão aceita <= 20%).
+
+## Rodada 10 (11/12): cartão mais curto e close do fundo medido na imagem
+
+22. **Cartão ainda mais curto.** Com 1,0 s por cartão o 07-noite media 0,21 de
+    `card_reduzido` (portão <= 0,20). O teto caiu para 20 quadros (0,67 s) e o
+    espaçamento entre cartões subiu para 12 s, mirando <= 0,17 nos três eps.
+    Com 10 s o 07-noite ainda media 0,21: o medidor amostra 1 quadro a cada 3 s
+    e também conta painéis retangulares do plano (gráfico e porta de madeira).
+    Nada mais do cartão mudou (posição, conteúdo, entrada).
+23. **Close do fundo escolhe a janela pela imagem.** O foco do
+    `BackgroundClose` era um ciclo fixo de percentuais e caía em região escura
+    (07-noite: YAVG ~8/255 entre 7,2 s e 8,1 s e perto de 19,5 s). Agora o
+    gerador mede em PIL cada janela possível (os mesmos zooms do close,
+    `objectFit: cover` e origem no foco) e só aceita janelas com luminância
+    média >= 0,18 e bordas >= 0,05, ordenando por luz + detalhe. Se nenhuma
+    janela servir, a batida não usa close do fundo: cai no espelho existente.
+    O manifest do fundo ganhou o `path` real para a medição; sem arquivo
+    legível (testes de layout) o ciclo legado continua valendo.

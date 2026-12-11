@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Iterator, TypeGuard
 
 import requests
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageStat
 
 from .remotion_executor import rodar_comando
 from .utils import executar_http, redigir, sem_bearer, verificar_http
@@ -109,25 +109,60 @@ GRAFICOS_VALIDOS = ("relogio", "contagem", "linha_do_tempo", "mapa", "diagrama")
 BATIDA_MIN_FRAMES = 15
 BATIDA_MAX_FRAMES = 120
 MAX_APOIO = 2
-# Rodada 7 (A): ritmo de corte. O portao do `--verificar` exige >= 12 cortes/min
-# e nenhum trecho sem corte acima de 12 s (referencia aprovada: 17 cortes/min).
-# O kit agenda cortes secos de reenquadramento ancorados no inicio de palavras
-# da legenda (tempos do ASS): punch-in no rosto, troca de lado e close de
-# detalhe. Os limiares do verificador NAO mudam; quem corta mais e o kit.
-INTERVALO_MAX_SEM_CORTE_S = 1.8
+# Rodada 9 (A): o corte tem de mudar o quadro o bastante para o `scdet=10` do
+# `--verificar` contar. Reenquadros que so respeitam as zonas mudavam pouca area
+# (rodada 8: 18 s sem corte). O ciclo agora e dominado pelo CLOSE DO FUNDO do
+# ato (PNG ampliado em tela cheia, ~1 s, sem figura): entrada e saida trocam o
+# quadro inteiro. O outro tipo e espelho + deslocamento grande do heroi, com a
+# mesma altura (encolher o heroi e proibido). Nada de flash nem escurecimento.
+INTERVALO_MAX_SEM_CORTE_S = 7.6
 MARGEM_CORTE_BATIDA = 4
-ESPACAMENTO_MIN_CORTE_S = 1.1
-# Variantes de reenquadramento em ciclo; todas sao corte seco (sem flash nem
-# escurecimento: o quadro nunca fica cinza nem branco).
-REENQUADRAMENTOS = ("punch", "lado", "detalhe")
-_ESCALA_REENQUADRO = {"punch": 1.45, "lado": 1.35, "detalhe": 1.0}
+ESPACAMENTO_MIN_CORTE_S = 4.4
+# Tipos de corte em ciclo. TODOS trocam o quadro inteiro por um close do fundo
+# do ato (entrada e saida contam no `scdet`); no espelho o heroi permanece,
+# espelhado e deslocado, por cima do fundo aproximado. Assim nenhum corte
+# depende de o desenho ser assimetrico (a rodada 9 media 6,7 num saco
+# simetrico espelhado e o trecho ficava sem corte).
+TIPOS_CORTE = ("fundo", "espelho")
+# Close de detalhe do fundo: duracao (~1 s), zoom e ponto de foco (percentual).
+BG_CLOSE_DUR_FRAMES = 30
+_BG_CLOSE_ZOOMS = (3.0, 3.6, 2.6)
+# Rodada 10: o foco do close sai da imagem, nao de um ciclo fixo. Uma janela
+# escura (YAVG ~8/255) aparecia no 07-noite; agora o kit mede as janelas do
+# fundo e so fecha na regiao com luz e detalhe, ou nao fecha.
+FUNDO_JANELA_LUZ_MIN = 0.18
+FUNDO_JANELA_BORDAS_MIN = 0.05
+_FUNDO_ANALISE_LARGURA = 216
+# Focos legados (fundo sem arquivo legivel, ex.: testes de layout).
+_BG_CLOSE_FOCOS = ((28, 34), (72, 38), (46, 66), (62, 24))
+# Espelho + deslocamento grande: centro vai para o lado oposto do quadro; a
+# caixa continua fechada nas zonas. A altura pode crescer, nunca diminuir.
+ESPELHO_ESCALA = 1.2
+# Cartao: duracao maxima por cartao e espacamento minimo entre cartoes. Sem
+# isso o 07-noite ficava 29% do video com cartao (limiar do portao: 20%).
+CARD_DURACAO_MAX_FRAMES = 20
+CARD_ESPACAMENTO_MIN_S = 12.0
+# Variantes de reenquadramento; todas sao corte seco. `recuo` saiu (encolher o
+# heroi viola a regra 9). O ciclo de corte usa `espelho`; punch/lado ficam como
+# fallback quando o espelho nao cabe nas zonas.
+REENQUADRAMENTOS = ("espelho", "punch", "lado")
+_ESCALA_REENQUADRO = {"punch": 1.6, "lado": 1.5, "detalhe": 1.0}
 _DESLOCAMENTO_Y_REENQUADRO = {"punch": 0.06, "lado": 0.04, "detalhe": 0.0}
-_DESLOCAMENTO_X_LADO = 140.0
-# Recorte de detalhe (close): fracao do bbox visivel usada como quadro.
-_DETALHE_FAIXA = (0.12, 0.02, 0.88, 0.46)
-_DETALHE_ALTURA = 900.0
+_DESLOCAMENTO_X_LADO = 220.0
+# Recorte de detalhe (close): fracao do bbox visivel usada como quadro. A faixa
+# pega cabeca e tronco (nao so o rosto): o desenho entra grande no quadro e o
+# `scdet=10` enxerga o corte. `_DETALHE_ALTURA` e o teto; a zona sempre fecha.
+_DETALHE_FAIXA = (0.10, 0.02, 0.90, 0.72)
+_DETALHE_ALTURA = 1100.0
+# Rodada 8 (A): a caixa reenquadrada passa pelo MESMO clamp do layout normal.
+# Margem de 24 px nas laterais (exceto o close de detalhe, declarado sangria,
+# que ainda nunca corta o rosto), nunca entra na faixa da legenda (base em
+# FAIXA_PALCO_BASE) e respeita a faixa do cabecalho quando ha titulo/carimbo.
 TOPO_MAXIMO_REENQUADRO = FAIXA_CABECALHO_TOPO
-BASE_MAXIMA_REENQUADRO = 1780.0
+BASE_MAXIMA_REENQUADRO = FAIXA_PALCO_BASE
+# Fundo (bbox do alfa) da caixa reenquadrada nao pode ficar sob cartao, grafico
+# ou carimbo. Tolerancia de 1 px para arredondamento.
+FOLGA_COLISAO_REFORCO = 1.0
 # Rodada 7 (B): nenhum recorte de apoio entra menor que 22% do palco.
 FRACAO_MINIMA_APOIO = 0.22
 ALTURA_MINIMA_APOIO = FRACAO_MINIMA_APOIO * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
@@ -1475,6 +1510,8 @@ def preparar_assets_plano_visual(
             "id": aid,
             "kind": "bg",
             "file": f"assets/{aid}.png",
+            # Caminho real para o gerador medir a janela do close (rodada 10).
+            "path": str(dst),
             "w": w,
             "h": h,
         })
@@ -3208,23 +3245,140 @@ def _intervalos_de_corte(atos: list[dict[str, Any]]) -> list[tuple[int, int]]:
     return intervalos
 
 
+def _caixa_visivel(sticker: dict[str, Any]) -> tuple[float, float, float, float]:
+    """Caixa visivel (bbox do alfa) do recorte renderizado, em pixels."""
+    return _caixa_elemento(
+        float(sticker["x"]), float(sticker["y"]),
+        float(sticker["width"]), float(sticker["height"]),
+    )
+
+
+def _colide_com(
+    caixa: tuple[float, float, float, float],
+    evitar: list[tuple[float, float, float, float]] | None,
+) -> bool:
+    """True se a caixa visivel encosta em cartao/grafico/carimbo/outro recorte."""
+    for outra in evitar or ():
+        largura = min(caixa[2], outra[2]) - max(caixa[0], outra[0])
+        altura = min(caixa[3], outra[3]) - max(caixa[1], outra[1])
+        if largura > FOLGA_COLISAO_REFORCO and altura > FOLGA_COLISAO_REFORCO:
+            return True
+    return False
+
+
+def _afastar_das_caixas(
+    caixa: tuple[float, float, float, float],
+    largura: float,
+    evitar: list[tuple[float, float, float, float]] | None,
+    *,
+    margem_x: float = MARGEM_X_RECORTE,
+) -> float | None:
+    """Empurra a caixa no eixo X para fora do cartao/grafico/carimbo.
+
+    Devolve o novo centro ou `None` se nao ha posicao segura dentro da margem.
+    """
+    evitar = list(evitar or ())
+    if not _colide_com(caixa, evitar):
+        return (caixa[0] + caixa[2]) / 2
+    meia = largura / 2
+    centro = (caixa[0] + caixa[2]) / 2
+    for _ in range(4):
+        conflito = next(
+            (
+                outra for outra in evitar
+                if min(caixa[2], outra[2]) - max(caixa[0], outra[0])
+                > FOLGA_COLISAO_REFORCO
+                and min(caixa[3], outra[3]) - max(caixa[1], outra[1])
+                > FOLGA_COLISAO_REFORCO
+            ),
+            None,
+        )
+        if conflito is None:
+            return centro
+        candidatos = [
+            conflito[2] + FOLGA_COLISAO_REFORCO + meia,
+            conflito[0] - FOLGA_COLISAO_REFORCO - meia,
+        ]
+        validos = [
+            valor for valor in candidatos
+            if margem_x + meia - 0.01 <= valor <= WIDTH - margem_x - meia + 0.01
+        ]
+        if not validos:
+            return None
+        centro = min(validos, key=lambda valor: abs(valor - centro))
+        caixa = _caixa_elemento(
+            centro, (caixa[1] + caixa[3]) / 2, largura, caixa[3] - caixa[1],
+        )
+    return centro if not _colide_com(caixa, evitar) else None
+
+
+def _ajustar_y_rotacao(
+    caixa: dict[str, Any], topo_minimo: float,
+) -> bool:
+    """Fecha o centro vertical considerando a rotacao do retangulo.
+
+    O kit gira o recorte em volta do centro; sem esta folga o canto de uma
+    caixa larga sobe ~40 px e entra na faixa do cabecalho mesmo com o centro
+    abaixo dela. Devolve False se nem a caixa mais alta couber nas faixas.
+    """
+    largura = float(caixa["width"])
+    altura = float(caixa["height"])
+    rad = (abs(float(caixa.get("rotateDeg") or 0)) + 1.6) * math.pi / 180
+    meia_altura = (largura * math.sin(rad) + altura * math.cos(rad)) / 2
+    minimo = topo_minimo + meia_altura
+    maximo = BASE_MAXIMA_REENQUADRO - meia_altura
+    if minimo - 0.01 > maximo:
+        return False
+    caixa["y"] = round(min(max(float(caixa["y"]), minimo), maximo), 2)
+    return True
+
+
+def _limitar_por_zona(
+    largura: float, altura: float, topo_minimo: float, *,
+    margem_x: float = MARGEM_X_RECORTE,
+    rotate_deg: float = 0.0,
+) -> tuple[float, float]:
+    """Reduz a caixa ate caber entre a faixa do cabecalho e o palco (regra 1).
+
+    A base nunca entra na faixa da legenda (`FAIXA_PALCO_BASE`) e a lateral
+    respeita `margem_x` (24 px; o close de detalhe e sangria declarada). A
+    contagem usa o retangulo rotacionado: o canto inclinado sobe/desce mais que
+    a caixa reta e nao pode cruzar as faixas.
+    """
+    rad = (abs(float(rotate_deg)) + 1.6) * math.pi / 180
+    largura_efetiva = largura * math.cos(rad) + altura * math.sin(rad)
+    altura_efetiva = largura * math.sin(rad) + altura * math.cos(rad)
+    largura_maxima = WIDTH - 2 * margem_x
+    altura_maxima = max(1.0, BASE_MAXIMA_REENQUADRO - topo_minimo)
+    escala = min(1.0, largura_maxima / max(1.0, largura_efetiva),
+                 altura_maxima / max(1.0, altura_efetiva))
+    return largura * escala, altura * escala
+
+
 def _reenquadrar_sticker(
     sticker: dict[str, Any],
     variante: str,
     topo_minimo: float = TOPO_MAXIMO_REENQUADRO,
-) -> dict[str, Any]:
+    evitar: list[tuple[float, float, float, float]] | None = None,
+) -> dict[str, Any] | None:
     """Caixa do mesmo recorte para o corte seco: punch-in, lado ou detalhe.
 
     Muda a escala, o centro e (no "lado") o sinal da inclinacao; o corte e
     instantaneo no TSX, entao o espectador ve um reenquadramento e nao uma
     animacao. Nada de flash ou escurecimento.
+
+    Rodada 8 (A): a caixa passa pelo clamp das zonas do layout normal. Se a
+    caixa visivel encostar em cartao/grafico/carimbo (`evitar`) ou nao couber
+    no palco, devolve `None` — quem chama tenta outra variante ou nao corta.
     """
+    topo_minimo = max(float(topo_minimo), float(TOPO_MAXIMO_REENQUADRO))
     novo = dict(sticker)
     if variante == "detalhe":
         # Close de detalhe recortado do fundo: o proprio PNG vira um quadro
         # fechado no rosto/detalhe (alphaBox recortado), entao o corte troca a
         # area clara da figura pelo fundo escuro de antes — mudanca grande de
-        # quadro sem flash nem escurecimento.
+        # quadro sem flash nem escurecimento. E a unica variante com sangria
+        # lateral declarada (margem 0), mas o recorte nunca sai das faixas.
         alfa = sticker.get("alphaBox") or [0.0, 0.0, 1.0, 1.0]
         ax0, ay0, ax1, ay1 = (float(v) for v in alfa)
         vis_w, vis_h = max(0.05, ax1 - ax0), max(0.05, ay1 - ay0)
@@ -3237,20 +3391,107 @@ def _reenquadrar_sticker(
             float(sticker["width"]) * (fx1 - fx0)
             / max(1.0, float(sticker["height"]) * (fy1 - fy0))
         )
+        largura = _DETALHE_ALTURA * aspecto
         altura = _DETALHE_ALTURA
-        largura = altura * aspecto
-        if largura > WIDTH * 0.92:
-            largura = WIDTH * 0.92
-            altura = largura / max(0.05, aspecto)
+        largura, altura = _limitar_por_zona(
+            largura, altura, topo_minimo, margem_x=0.0,
+            rotate_deg=float(novo.get("rotateDeg") or 0),
+        )
         novo["alphaBox"] = [round(corte_x0, 5), round(corte_y0, 5),
                            round(corte_x1, 5), round(corte_y1, 5)]
-        novo.update({"x": WIDTH / 2, "y": 250 + altura / 2,
+        novo.update({
+            "x": round(WIDTH / 2, 2),
+            "y": round(topo_minimo + altura / 2, 2),
+            "width": round(largura, 2),
+            "height": round(altura, 2),
+        })
+        caixa = _caixa_visivel(novo)
+        if _colide_com(caixa, evitar):
+            x_novo = _afastar_das_caixas(
+                caixa, largura, evitar, margem_x=0.0,
+            )
+            if x_novo is not None:
+                novo["x"] = round(x_novo, 2)
+            if _colide_com(_caixa_visivel(novo), evitar):
+                # O detalhe e um quadro fechado do rosto: em vez de desistir,
+                # desce para a maior faixa livre abaixo do cartao/carimbo.
+                topo_livre = max(
+                    (
+                        outra[3] + FOLGA_COLISAO_REFORCO + 8
+                        for outra in (evitar or ())
+                        if outra[3] < BASE_MAXIMA_REENQUADRO
+                    ),
+                    default=topo_minimo,
+                )
+                topo_livre = max(topo_livre, topo_minimo)
+                disponivel = BASE_MAXIMA_REENQUADRO - topo_livre
+                if disponivel < 320:
+                    return None
+                altura_livre = min(altura, disponivel)
+                largura_livre = altura_livre * aspecto
+                largura_livre, altura_livre = _limitar_por_zona(
+                    largura_livre, altura_livre, topo_livre, margem_x=0.0,
+                    rotate_deg=float(novo.get("rotateDeg") or 0),
+                )
+                novo.update({
+                    "x": round(WIDTH / 2, 2),
+                    "y": round(topo_livre + altura_livre / 2, 2),
+                    "width": round(largura_livre, 2),
+                    "height": round(altura_livre, 2),
+                })
+        if not _ajustar_y_rotacao(novo, topo_minimo):
+            return None
+        if _colide_com(_caixa_visivel(novo), evitar):
+            return None
+        return novo
+    if variante == "espelho":
+        # Rodada 9: espelho + deslocamento grande. O centro vai para o lado
+        # oposto do quadro (nunca encosta na margem) e a altura pode ate
+        # crescer um pouco; encolher o heroi e proibido.
+        largura = float(sticker["width"]) * ESPELHO_ESCALA
+        altura = float(sticker["height"]) * ESPELHO_ESCALA
+        largura, altura = _limitar_por_zona(
+            largura, altura, topo_minimo,
+            rotate_deg=float(sticker.get("rotateDeg") or 0),
+        )
+        # Espelho em torno do centro nao deslocava um heroi ja centralizado (a
+        # rodada 9 media 8,4 s sem corte num trecho desses). Agora o alvo e o
+        # lado oposto de verdade: se o deslocamento ficaria pequeno, empurra
+        # para uma das laterais (0,26 / 0,74 da largura).
+        alvo = WIDTH - float(sticker["x"])
+        if abs(alvo - float(sticker["x"])) < 240:
+            alvo = WIDTH * (
+                0.74 if float(sticker["x"]) <= WIDTH / 2 else 0.26
+            )
+        x = _encaixar_x(alvo, largura)
+        y = min(
+            max(float(sticker["y"]), topo_minimo + altura / 2),
+            BASE_MAXIMA_REENQUADRO - altura / 2,
+        )
+        novo["espelhado"] = not bool(sticker.get("espelhado"))
+        novo.update({"x": round(x, 2), "y": round(y, 2),
                      "width": round(largura, 2), "height": round(altura, 2)})
+        if not _ajustar_y_rotacao(novo, topo_minimo):
+            return None
+        caixa = _caixa_visivel(novo)
+        if _colide_com(caixa, evitar):
+            x_novo = _afastar_das_caixas(caixa, largura, evitar)
+            if x_novo is None:
+                return None
+            novo["x"] = round(x_novo, 2)
+            if _colide_com(_caixa_visivel(novo), evitar):
+                return None
         return novo
     escala = _ESCALA_REENQUADRO.get(variante, 1.2)
     desloc_y = _DESLOCAMENTO_Y_REENQUADRO.get(variante, 0.1)
     largura = float(sticker["width"]) * escala
     altura = float(sticker["height"]) * escala
+    inclinacao_final = abs(float(sticker.get("rotateDeg") or 0)) + (
+        2.0 if variante == "lado" else 0.0
+    )
+    largura, altura = _limitar_por_zona(
+        largura, altura, topo_minimo, rotate_deg=inclinacao_final,
+    )
     x = float(sticker["x"])
     y = float(sticker["y"]) - float(sticker["height"]) * desloc_y
     if variante == "lado":
@@ -3258,24 +3499,75 @@ def _reenquadrar_sticker(
         novo["rotateDeg"] = -float(sticker.get("rotateDeg") or 0) + (
             2 if x < WIDTH / 2 else -2
         )
-    # A caixa visivel pode sangrar um pouco, mas nunca sai do quadro.
-    alfa = sticker.get("alphaBox") or [0.0, 0.0, 1.0, 1.0]
-    alfa_w = max(0.05, float(alfa[2]) - float(alfa[0]))
-    meia_moldura = (largura / alfa_w) / 2
-    folga_x = max(0.0, WIDTH * 0.04 - (meia_moldura - largura / 2))
-    x = min(
-        max(x, meia_moldura - folga_x),
-        WIDTH - meia_moldura + folga_x,
-    )
-    topo = y - altura / 2
-    if topo < topo_minimo:
-        y += topo_minimo - topo
-    base = y + altura / 2
-    if base > BASE_MAXIMA_REENQUADRO:
-        y -= base - BASE_MAXIMA_REENQUADRO
+    # Largura efetiva do retangulo rotacionado (o `reframe` pula o clamp de
+    # rotacao do kit) para a margem de 24 px valer tambem nos cantos.
+    inclinacao = (abs(float(novo.get("rotateDeg") or 0)) + 1.6) * math.pi / 180
+    largura_efetiva = largura * math.cos(inclinacao) + altura * math.sin(inclinacao)
+    x = _encaixar_x(x, largura_efetiva)
+    # Centro entre a faixa do cabecalho (topo_minimo) e o palco (nunca legenda).
+    y = min(max(y, topo_minimo + altura / 2), BASE_MAXIMA_REENQUADRO - altura / 2)
     novo.update({"x": round(x, 2), "y": round(y, 2),
                  "width": round(largura, 2), "height": round(altura, 2)})
+    if not _ajustar_y_rotacao(novo, topo_minimo):
+        return None
+    caixa = _caixa_visivel(novo)
+    if _colide_com(caixa, evitar):
+        x_novo = _afastar_das_caixas(caixa, largura, evitar)
+        if x_novo is None:
+            return None
+        novo["x"] = round(x_novo, 2)
+        if _colide_com(_caixa_visivel(novo), evitar):
+            return None
     return novo
+
+
+def _reenquadrar_ou_nada(
+    sticker: dict[str, Any],
+    variante: str,
+    *,
+    topo_minimo: float,
+    evitar: list[tuple[float, float, float, float]] | None,
+    anterior: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], str] | None:
+    """Primeira variante segura a partir da desejada; `None` = nao corta."""
+    inicio = REENQUADRAMENTOS.index(variante) if variante in REENQUADRAMENTOS else 0
+    caixa_anterior = _caixa_visivel(anterior) if anterior else None
+    fallback = REENQUADRAMENTOS
+    for passo in range(len(fallback)):
+        tentativa = fallback[(inicio + passo) % len(fallback)]
+        caixa = _reenquadrar_sticker(
+            sticker, tentativa, topo_minimo=topo_minimo, evitar=evitar,
+        )
+        if caixa is None:
+            continue
+        # Dois cortes seguidos com a mesma caixa seriam um nao-corte.
+        if caixa_anterior is not None:
+            nova = _caixa_visivel(caixa)
+            if (abs(nova[0] - caixa_anterior[0]) < 6
+                    and abs(nova[2] - caixa_anterior[2]) < 6
+                    and abs(nova[1] - caixa_anterior[1]) < 6
+                    and abs(nova[3] - caixa_anterior[3]) < 6):
+                continue
+        # Punch e lado so valem se a mudanca for grande o bastante para o
+        # `scdet` (threshold 10) enxergar: sem isso o trecho fica sem corte e
+        # estoura o intervalo maximo do `--verificar`.
+        if tentativa == "punch":
+            if caixa["height"] < 1.25 * float(sticker["height"]):
+                continue
+        elif tentativa == "lado":
+            if abs(caixa["x"] - float(sticker["x"])) < 0.09 * WIDTH:
+                continue
+        elif tentativa == "detalhe":
+            # Close de detalhe so vale grande: empurrado para baixo de um
+            # cartao ele vira uma miniatura flutuante (defeito da rodada 7).
+            # Se a area util nao chega a um close, tenta punch/lado.
+            area_palco = WIDTH * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
+            if float(caixa["height"]) < 0.45 * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO):
+                continue
+            if float(caixa["width"]) * float(caixa["height"]) < 0.30 * area_palco:
+                continue
+        return caixa, tentativa
+    return None
 
 
 def _jsx_reenquadro(
@@ -3293,19 +3585,71 @@ def _jsx_reenquadro(
             + json.dumps([round(float(v), 5) for v in sticker["alphaBox"]])
             + "}"
         )
+    props_espelho = (
+        "\n            espelhado={true}" if sticker.get("espelhado") else ""
+    )
     return (
         "          <CutoutSticker\n"
         f"            src={{{json.dumps(sticker['src'], ensure_ascii=False)}}}\n"
         f"            x={{{sticker['x']}}}\n"
         f"            y={{{sticker['y']}}}\n"
         f"            width={{{sticker['width']}}}\n"
-        f"            height={{{sticker['height']}}}" + props_alfa + "\n"
+        f"            height={{{sticker['height']}}}" + props_alfa + props_espelho + "\n"
         f'            from="{sticker["from"]}"\n'
         "            enterFrame={0}\n"
         f"            rotateDeg={{{float(sticker.get('rotateDeg') or 0)}}}\n"
         f"            floatAmp={{{sticker.get('floatAmp', 8)}}}\n"
         f"            zIndex={{{z_index}}}\n"
         "            reframe={true}\n"
+        "            continuous={true}\n"
+        f"            fromX={{{sticker['x']}}}\n"
+        f"            fromY={{{sticker['y']}}}\n"
+        f"            fromWidth={{{sticker['width']}}}\n"
+        f"            fromHeight={{{sticker['height']}}}\n"
+        f"            cameraFrames={{{camera_frames}}}\n"
+        f"            cameraStart={{{camera_start}}}\n"
+        "          />"
+    )
+
+
+def _jsx_cutout_segmento(
+    sticker: dict[str, Any],
+    *,
+    camera_frames: str,
+    camera_start: int,
+    reframe: bool = False,
+) -> str:
+    """CutoutSticker de um trecho de batida: entra ja pronto (sem animacao)."""
+    props_alfa = ""
+    if sticker.get("alphaBox"):
+        props_alfa = (
+            "\n            alphaBox={"
+            + json.dumps([round(float(v), 5) for v in sticker["alphaBox"]])
+            + "}"
+        )
+    props_plano = ""
+    if sticker.get("background"):
+        props_plano = (
+            "\n            background={true}"
+            f"\n            blurPx={{{sticker.get('blurPx', 2.2)}}}"
+            f"\n            darken={{{sticker.get('darken', 0.72)}}}"
+        )
+    props_espelho = (
+        "\n            espelhado={true}" if sticker.get("espelhado") else ""
+    )
+    props_reframe = "\n            reframe={true}" if reframe else ""
+    return (
+        "          <CutoutSticker\n"
+        f"            src={{{json.dumps(sticker['src'], ensure_ascii=False)}}}\n"
+        f"            x={{{sticker['x']}}}\n"
+        f"            y={{{sticker['y']}}}\n"
+        f"            width={{{sticker['width']}}}\n"
+        f"            height={{{sticker['height']}}}" + props_alfa + props_espelho + "\n"
+        f'            from="{sticker["from"]}"\n'
+        "            enterFrame={0}\n"
+        f"            rotateDeg={{{float(sticker.get('rotateDeg') or 0)}}}\n"
+        f"            floatAmp={{{sticker.get('floatAmp', 8)}}}\n"
+        f"            zIndex={{{sticker['zIndex']}}}" + props_plano + props_reframe + "\n"
         "            continuous={true}\n"
         f"            fromX={{{sticker['x']}}}\n"
         f"            fromY={{{sticker['y']}}}\n"
@@ -3746,6 +4090,100 @@ def _fundo_do_vizinho(atos: list[dict[str, Any]], indice: int) -> str | None:
     return None
 
 
+def _cortar_cover(im: Image.Image) -> Image.Image:
+    """Recorte central no aspecto do video (o mesmo do `objectFit: cover`)."""
+    largura, altura = im.size
+    alvo = WIDTH / HEIGHT
+    if largura / altura > alvo:
+        nova_largura = max(1, int(round(altura * alvo)))
+        esquerda = (largura - nova_largura) // 2
+        return im.crop((esquerda, 0, esquerda + nova_largura, altura))
+    nova_altura = max(1, int(round(largura / alvo)))
+    topo = (altura - nova_altura) // 2
+    return im.crop((0, topo, largura, topo + nova_altura))
+
+
+def _janelas_fundo(
+    caminho: str | Path | None,
+) -> list[tuple[float, int, int]] | None:
+    """Janelas do fundo que servem para o close (zoom, foco X, foco Y).
+
+    Mede, em PIL, cada recorte possivel do fundo no mesmo enquadramento do
+    `BackgroundClose` (`objectFit: cover` + `scale(zoom)` com origem no foco).
+    Aceita so janelas com luminancia media >= `FUNDO_JANELA_LUZ_MIN` e bordas
+    acima de `FUNDO_JANELA_BORDAS_MIN`; ordena por luz + detalhe. Lista vazia
+    = nenhuma janela serve (nao fechar o fundo nessa batida). `None` = arquivo
+    ilegivel: usa o ciclo legado de focos (testes de layout sem assets).
+    """
+    if not caminho:
+        return None
+    arquivo = Path(caminho)
+    if not arquivo.is_file():
+        return None
+    try:
+        with Image.open(arquivo) as bruta:
+            imagem = bruta.convert("L")
+    except Exception:  # noqa: BLE001 - asset quebrado cai no ciclo legado
+        return None
+    imagem = _cortar_cover(imagem)
+    largura, altura = imagem.size
+    if largura > _FUNDO_ANALISE_LARGURA:
+        escala = _FUNDO_ANALISE_LARGURA / largura
+        imagem = imagem.resize(
+            (_FUNDO_ANALISE_LARGURA, max(1, int(round(altura * escala)))),
+            Image.Resampling.LANCZOS,
+        )
+        largura, altura = imagem.size
+    candidatas: list[tuple[float, float, int, int]] = []
+    for zoom in _BG_CLOSE_ZOOMS:
+        jan_largura = max(1, int(round(largura / zoom)))
+        jan_altura = max(1, int(round(altura / zoom)))
+        for foco_x in range(10, 101, 10):
+            for foco_y in range(10, 101, 10):
+                x0 = int(round(foco_x / 100 * (largura - jan_largura)))
+                y0 = int(round(foco_y / 100 * (altura - jan_altura)))
+                janela = imagem.crop(
+                    (x0, y0, x0 + jan_largura, y0 + jan_altura),
+                )
+                media = ImageStat.Stat(janela).mean[0] / 255
+                if media < FUNDO_JANELA_LUZ_MIN:
+                    continue
+                bordas = ImageStat.Stat(
+                    janela.filter(ImageFilter.FIND_EDGES),
+                ).mean[0] / 255
+                if bordas < FUNDO_JANELA_BORDAS_MIN:
+                    continue
+                candidatas.append(
+                    (media + 1.5 * bordas, zoom, foco_x, foco_y),
+                )
+    candidatas.sort(reverse=True)
+    vistas: set[tuple[float, int, int]] = set()
+    saida: list[tuple[float, int, int]] = []
+    for _, zoom, foco_x, foco_y in candidatas:
+        chave = (zoom, foco_x, foco_y)
+        if chave in vistas:
+            continue
+        vistas.add(chave)
+        saida.append(chave)
+        if len(saida) >= 6:
+            break
+    return saida
+
+
+def _close_do_fundo(
+    janelas: list[tuple[float, int, int]] | None,
+    indice: int,
+) -> tuple[float, int, int]:
+    """Zoom e foco do close: janela medida ou ciclo legado (sem asset)."""
+    if janelas:
+        return janelas[indice % len(janelas)]
+    return (
+        _BG_CLOSE_ZOOMS[indice % len(_BG_CLOSE_ZOOMS)],
+        _BG_CLOSE_FOCOS[indice % len(_BG_CLOSE_FOCOS)][0],
+        _BG_CLOSE_FOCOS[indice % len(_BG_CLOSE_FOCOS)][1],
+    )
+
+
 def gerar_tsx_deterministico(
     plano: dict[str, Any],
     assets: list[dict[str, Any]],
@@ -3768,6 +4206,26 @@ def gerar_tsx_deterministico(
         for a in assets
         if a.get("kind") == "bg" and a.get("id") and a.get("file")
     }
+    # Caminho real do PNG do fundo para medir as janelas do close. O manifest
+    # de producao traz `path`; sem ele (testes de layout) o helper devolve None
+    # e o ciclo legado de focos continua valendo.
+    caminhos_fundo = {
+        str(a["id"]): str(a.get("path") or a["file"])
+        for a in assets
+        if a.get("kind") == "bg" and a.get("id") and a.get("file")
+    }
+    janelas_fundo_cache: dict[
+        str, list[tuple[float, int, int]] | None
+    ] = {}
+
+    def _janelas_do_fundo(fundo_id: str | None):
+        if not fundo_id:
+            return None
+        if fundo_id not in janelas_fundo_cache:
+            janelas_fundo_cache[fundo_id] = _janelas_fundo(
+                caminhos_fundo.get(fundo_id),
+            )
+        return janelas_fundo_cache[fundo_id]
     dimensoes = {
         str(a["id"]): (int(a["w"]), int(a["h"]))
         for a in assets
@@ -3802,11 +4260,14 @@ def gerar_tsx_deterministico(
         if palavras_corte else []
     )
     indice_corte = 0
+    # Rodada 9: ultimo cartao mostrado (frame absoluto) para espacar os cartoes.
+    ultimo_cartao_frame: int | None = None
 
     usa_title = False
     usa_doc = False
     usa_stamp = False
     usa_grafico = False
+    usa_bg_close = False
 
     impact_frames: set[int] = set()
     # Cortes para preto da virada de ato (<= 4 quadros): sao os unicos que
@@ -3816,6 +4277,8 @@ def gerar_tsx_deterministico(
     blocos_atos: list[str] = []
 
     indice_global = 0
+    # Variedade dos closes do fundo (zoom/foco alternados).
+    indice_fundo = 0
     # Regra 10: layout da batida anterior por recorte, para a transicao FLIP.
     layout_anterior: dict[str, dict[str, Any]] = {}
     # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
@@ -3835,8 +4298,12 @@ def gerar_tsx_deterministico(
         if paleta == "paper" and not fundo_id:
             fundo_id = _fundo_do_vizinho(atos, indice_ato)
         bg_image: str | None = None
+        bg_janelas = None
         if isinstance(fundo_id, str) and fundo_id:
             bg_image = arquivos_fundo.get(fundo_id) if assets else f"assets/{fundo_id}.png"
+            bg_janelas = _janelas_do_fundo(fundo_id)
+        # Lista vazia = nenhuma janela do fundo serve: nao fecha o fundo.
+        bg_close_ok = bool(bg_image) and bg_janelas != []
 
         if ato_inicio > 0:
             impact_frames.add(ato_inicio)
@@ -3981,14 +4448,27 @@ def gerar_tsx_deterministico(
             tem_grafico_batida = isinstance(grafico, dict) and (
                 grafico.get("tipo") in GRAFICOS_VALIDOS
             )
+            # Rodada 8 (A): caixas reais de cartao/grafico/carimbo. O reenquadro
+            # nunca fica sob elas: colidiu, troca de variante ou nao corta
+            # (regra 5/12). Recortes de apoio nao entram: eles se sobrepoem ao
+            # heroi de proposito (profundidade) e nao sao "conteudo" da regra.
+            caixas_conteudo: list[tuple[float, float, float, float]] = []
+            cartao_jsx: str | None = None
             documento = batida.get("documento")
             # Regra 5/12: no maximo um cartao/grafico por batida, posicionado
             # na maior regiao livre calculada a partir das caixas reais dos
             # recortes. Sem regiao livre que caiba, o cartao nao entra.
+            # Rodada 9: cartao curto e espacado (o 07-noite tinha 29% do video
+            # com cartao; o portao aceita <= 20%).
+            espacamento_cartao = CARD_ESPACAMENTO_MIN_S * FPS
             if (
                 isinstance(documento, str)
                 and documento.strip()
                 and not tem_grafico_batida
+                and (
+                    ultimo_cartao_frame is None
+                    or b_inicio - ultimo_cartao_frame >= espacamento_cartao
+                )
             ):
                 label, quote, sublabel = _dividir_documento(documento)
                 linhas_card = max(1, math.ceil(len(quote) / 28))
@@ -3997,11 +4477,14 @@ def gerar_tsx_deterministico(
                 if regiao is not None:
                     usa_doc = True
                     x_card, y_card = regiao
+                    caixas_conteudo.append(_caixa_elemento(
+                        float(x_card), float(y_card), 620.0, float(altura_card),
+                    ))
                     sub_prop = (
                         f"\n            sublabel={{{json.dumps(sublabel, ensure_ascii=False)}}}"
                         if sublabel else ""
                     )
-                    camadas_conteudo.append(
+                    cartao_jsx = (
                         "          <DocumentCard\n"
                         f"            label={{{json.dumps(label, ensure_ascii=False)}}}\n"
                         f"            quote={{{json.dumps(quote, ensure_ascii=False)}}}"
@@ -4012,10 +4495,22 @@ def gerar_tsx_deterministico(
                         "            enterFrame={4}\n"
                         "          />"
                     )
+                    if b_dur > CARD_DURACAO_MAX_FRAMES:
+                        cartao_jsx = (
+                            "          <Sequence from={0}"
+                            f" durationInFrames={{{CARD_DURACAO_MAX_FRAMES}}}>\n"
+                            + cartao_jsx
+                            + "\n          </Sequence>"
+                        )
+                    ultimo_cartao_frame = b_inicio
 
             carimbo = batida.get("carimbo")
             if isinstance(carimbo, str) and carimbo.strip():
                 usa_stamp = True
+                caixas_conteudo.append(
+                    (0.0, float(FAIXA_CABECALHO_TOPO),
+                     float(WIDTH), float(FAIXA_CABECALHO_BASE)),
+                )
                 camadas_conteudo.append(
                     "          <ChalkStamp\n"
                     f"            text={{{json.dumps(carimbo.strip(), ensure_ascii=False)}}}\n"
@@ -4041,6 +4536,10 @@ def gerar_tsx_deterministico(
                 if escolhido is not None:
                     usa_grafico = True
                     largura_graf, (x_graf, y_graf) = escolhido
+                    caixas_conteudo.append(_caixa_elemento(
+                        float(x_graf), float(y_graf),
+                        float(largura_graf), float(largura_graf) * 0.9,
+                    ))
                     valor_prop = (
                         f"\n            valor={{{json.dumps(valor, ensure_ascii=False)}}}"
                         if valor is not None else ""
@@ -4058,13 +4557,18 @@ def gerar_tsx_deterministico(
                         "          />"
                     )
 
+            # Cartao entra depois dos demais conteudos, com o mesmo tratamento
+            # de entrada; o corpo da batida inclui ele.
+            conteudo_visual = camadas_conteudo + (
+                [cartao_jsx] if cartao_jsx else []
+            )
             corpo_batida = "\n".join(
-                camadas + camadas_conteudo,
+                camadas + conteudo_visual,
             ).replace("__ATO_DUR__", str(ato_dur))
-            # Rodada 7 (A): cortes secos de reenquadramento dentro da batida,
-            # no inicio de palavras da legenda. O cartao/carimbo/grafico fica
-            # parado no ar; so o recorte reenquadra. Sob o titulo do ato o
-            # corte espera a janela do cabecalho fechar (regra 16).
+            # Rodada 9: cortes secos no inicio de palavras da legenda. Cada
+            # corte alterna close do FUNDO do ato (tela cheia, sem figura) e
+            # espelho+deslocamento grande do heroi. Na batida com carimbo o
+            # carimbo continua desenhado por cima do close (nao pisca).
             cortes_batida = []
             if cortes_globais:
                 cortes_batida = [
@@ -4073,56 +4577,170 @@ def gerar_tsx_deterministico(
                     <= frame
                     <= b_fim - MARGEM_CORTE_BATIDA
                 ]
-            # O conteudo fixo nao re-anima no corte: entra ja pronto.
+            # O conteudo fixo nao re-anima no corte: entra ja pronto. O cartao
+            # so aparece no primeiro trecho (duracao curada acima).
             conteudo_parado = [
                 re.sub(r"enterFrame=\{-?\d+\}", "enterFrame={-1000}", bloco)
                 for bloco in camadas_conteudo
             ]
-            if cortes_batida:
-                primeiro = cortes_batida[0]
-                batidas_jsx.append(
-                    f"        <Sequence from={{{b_rel}}}"
-                    f" durationInFrames={{{primeiro - b_inicio}}}>\n"
-                    + corpo_batida
-                    + "\n        </Sequence>"
+            topo_reframe = (
+                FAIXA_CABECALHO_BASE + FOLGA_TITULO_RECORTE
+                if cabecalho_visivel else TOPO_MAXIMO_REENQUADRO
+            )
+            # Trechos da batida: (inicio, fim, tipo, stickers). `None` = layout
+            # base da batida; uma lista troca o recorte no trecho.
+            segmentos: list[
+                tuple[int, int, str, list[dict[str, Any]] | None]
+            ] = []
+            cursor = b_inicio
+            override: list[dict[str, Any]] | None = None
+            for frame_corte in cortes_batida:
+                if frame_corte - cursor < MARGEM_CORTE_BATIDA:
+                    continue
+                tipo = TIPOS_CORTE[indice_corte % len(TIPOS_CORTE)]
+                if tipo == "fundo":
+                    # Perto da borda da batida o close comeca mais cedo (em
+                    # vez de ser descartado), com no minimo 12 quadros.
+                    inicio_close = min(
+                        frame_corte,
+                        b_fim - MARGEM_CORTE_BATIDA - BG_CLOSE_DUR_FRAMES,
+                    )
+                    inicio_close = max(
+                        inicio_close, cursor + MARGEM_CORTE_BATIDA,
+                    )
+                    dur_close = min(
+                        BG_CLOSE_DUR_FRAMES,
+                        b_fim - MARGEM_CORTE_BATIDA - inicio_close,
+                    )
+                    fecha = inicio_close + dur_close
+                    if bg_close_ok and dur_close >= 12 and inicio_close > cursor:
+                        segmentos.append((cursor, inicio_close, "hero", override))
+                        segmentos.append((inicio_close, fecha, "fundo", None))
+                        cursor = fecha
+                        override = None
+                        indice_corte += 1
+                        continue
+                    tipo = "espelho"
+                # Espelho + deslocamento grande: so entra se a caixa cabe nas
+                # zonas e nao encosta em cartao/grafico/carimbo.
+                escolha = _reenquadrar_ou_nada(
+                    stickers[0], "espelho",
+                    topo_minimo=topo_reframe,
+                    evitar=caixas_conteudo,
                 )
-                for posicao, frame_corte in enumerate(cortes_batida):
-                    proximo = (
-                        cortes_batida[posicao + 1]
-                        if posicao + 1 < len(cortes_batida) else b_fim
+                if escolha is None:
+                    # Espelho nao cabe: fecha o fundo no lugar (comecando mais
+                    # cedo se precisar), para o trecho nao ficar sem corte.
+                    inicio_close = min(
+                        frame_corte,
+                        b_fim - MARGEM_CORTE_BATIDA - BG_CLOSE_DUR_FRAMES,
                     )
-                    variante = REENQUADRAMENTOS[
-                        indice_corte % len(REENQUADRAMENTOS)
-                    ]
-                    indice_corte += 1
-                    sticker_corte = _reenquadrar_sticker(
-                        stickers[0], variante,
-                        topo_minimo=(
-                            FAIXA_CABECALHO_BASE + FOLGA_TITULO_RECORTE
-                            if cabecalho_visivel else TOPO_MAXIMO_REENQUADRO
-                        ),
+                    inicio_close = max(
+                        inicio_close, cursor + MARGEM_CORTE_BATIDA,
                     )
-                    batidas_jsx.append(
-                        f"        <Sequence from={{{frame_corte - ato_inicio}}}"
-                        f" durationInFrames={{{proximo - frame_corte}}}>\n"
-                        + _jsx_reenquadro(
-                            sticker_corte,
-                            camera_frames="__ATO_DUR__",
-                            camera_start=frame_corte - ato_inicio,
-                            z_index=stickers[0]["zIndex"],
-                        ).replace("__ATO_DUR__", str(ato_dur))
-                        + (
-                            "\n" + "\n".join(conteudo_parado)
-                            if conteudo_parado else ""
-                        )
-                        + "\n        </Sequence>"
+                    dur_close = min(
+                        BG_CLOSE_DUR_FRAMES,
+                        b_fim - MARGEM_CORTE_BATIDA - inicio_close,
                     )
-            else:
+                    fecha = inicio_close + dur_close
+                    if bg_close_ok and dur_close >= 12 and inicio_close > cursor:
+                        segmentos.append((cursor, inicio_close, "hero", override))
+                        segmentos.append((inicio_close, fecha, "fundo", None))
+                        cursor = fecha
+                        override = None
+                        indice_corte += 1
+                    continue
+                segmentos.append((cursor, frame_corte, "hero", override))
+                override = [escolha[0]]
+                cursor = frame_corte
+                indice_corte += 1
+            segmentos.append((cursor, b_fim, "hero", override))
+
+            if len(segmentos) == 1:
+                # Sem corte interno: batida inteira de uma vez.
                 batidas_jsx.append(
                     f"        <Sequence from={{{b_rel}}} durationInFrames={{{b_dur}}}>\n"
                     + corpo_batida
                     + "\n        </Sequence>"
                 )
+            else:
+                # Primeiro trecho: layout completo (com FLIP e entrada).
+                s0, e0, tipo0, _ = segmentos[0]
+                if e0 > s0:
+                    batidas_jsx.append(
+                        f"        <Sequence from={{{s0 - ato_inicio}}}"
+                        f" durationInFrames={{{e0 - s0}}}>\n"
+                        + corpo_batida
+                        + "\n        </Sequence>"
+                    )
+                for inicio_seg, fim_seg, tipo_seg, payload in segmentos[1:]:
+                    if fim_seg <= inicio_seg:
+                        continue
+                    dur_seg = fim_seg - inicio_seg
+                    if tipo_seg == "fundo":
+                        usa_bg_close = True
+                        idx_fundo = indice_fundo
+                        indice_fundo += 1
+                        zoom, foco_x, foco_y = _close_do_fundo(
+                            bg_janelas, idx_fundo,
+                        )
+                        bloco = (
+                            "          <BackgroundClose\n"
+                            f"            src={{{json.dumps(bg_image, ensure_ascii=False)}}}\n"
+                            f"            zoom={{{zoom}}}\n"
+                            f"            focusX={{{foco_x}}}\n"
+                            f"            focusY={{{foco_y}}}\n"
+                            "          />"
+                        )
+                        # Carimbo/grafico seguem por cima do close (o carimbo
+                        # da batida nao pode piscar); cartao nao entra aqui.
+                        if conteudo_parado:
+                            bloco += "\n" + "\n".join(conteudo_parado)
+                    else:
+                        stickers_seg = (
+                            payload if payload is not None else stickers
+                        )
+                        # Corte de espelho: o heroi continua em cena, mas o
+                        # FUNDO salta para um close ampliado do ato. E a troca
+                        # de fundo que garante a mudanca de quadro inteira no
+                        # `scdet` (espelhar um desenho simetrico nao mudava
+                        # nada). Entrada e saida do close trocam o quadro.
+                        # So o corte de ESPELHO (payload de reenquadro) ganha
+                        # o close atras; o trecho de heroi que sucede um close
+                        # de fundo volta ao fundo normal do Stage.
+                        bloco_fundo = ""
+                        if payload is not None and bg_close_ok:
+                            usa_bg_close = True
+                            idx_fundo = indice_fundo
+                            indice_fundo += 1
+                            zoom, foco_x, foco_y = _close_do_fundo(
+                                bg_janelas, idx_fundo,
+                            )
+                            bloco_fundo = (
+                                "          <BackgroundClose\n"
+                                f"            src={{{json.dumps(bg_image, ensure_ascii=False)}}}\n"
+                                f"            zoom={{{zoom}}}\n"
+                                f"            focusX={{{foco_x}}}\n"
+                                f"            focusY={{{foco_y}}}\n"
+                                "          />\n"
+                            )
+                        bloco = bloco_fundo + "\n".join(
+                            _jsx_cutout_segmento(
+                                st,
+                                camera_frames="__ATO_DUR__",
+                                camera_start=inicio_seg - ato_inicio,
+                                reframe=payload is not None,
+                            )
+                            for st in stickers_seg
+                        ).replace("__ATO_DUR__", str(ato_dur))
+                        if conteudo_parado:
+                            bloco += "\n" + "\n".join(conteudo_parado)
+                    batidas_jsx.append(
+                        f"        <Sequence from={{{inicio_seg - ato_inicio}}}"
+                        f" durationInFrames={{{dur_seg}}}>\n"
+                        + bloco
+                        + "\n        </Sequence>"
+                    )
             indice_global += 1
 
         titulo_jsx = ""
@@ -4160,6 +4778,8 @@ def gerar_tsx_deterministico(
 
     usa_impact = bool(impact_frames)
     kit_imports = ["Stage", "CutoutSticker"]
+    if usa_bg_close:
+        kit_imports.append("BackgroundClose")
     if usa_title:
         kit_imports.append("KineticTitle")
     if usa_doc:
