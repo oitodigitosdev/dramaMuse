@@ -9,9 +9,12 @@ Fluxo:
   1. valida o roteiro (`pais`, `bandeira`, `sinal`, `ordem`, `silhuetas`, `falas`);
   2. narra cada fala e leva as marcas de palavra para tempos absolutos;
   3. gera/reaproveita as silhuetas (PNG preto em fundo transparente);
-  4. monta `props.json` e copia o kit para `<saida>/kit`;
-  5. sem `--so-props`, roda o `npx remotion render` da composicao `AtlasT4`.
+  4. monta `props.json`;
+  5. sem `--so-props`, copia o kit para `<saida>/kit` e renderiza `AtlasT4`.
 
+Prepare o kit com `npm ci --prefix src/dramamuse/remotion_kit`. Execute o
+piloto com render via `testa`, com Remotion e navegador ja preparados:
+`testa -- .venv/bin/python scripts/piloto_atlas.py --roteiro piloto/atlas_exemplo.json --saida out/atlas --dry-run`.
 `--dry-run` nao faz chamada paga nem de rede: a narracao vira silencio com
 tempos estimados a 155 palavras/min e as silhuetas viram placeholders Pillow.
 Nada aqui toca em producao: a saida e sempre a pasta `--saida`.
@@ -25,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 _RAIZ = Path(__file__).resolve().parents[1]
@@ -44,9 +48,12 @@ BITRATE_FALA = "128k"
 # Short de 60-90 s: 155 palavras/min bota 150-220 palavras em ~58-85 s.
 MIN_PALAVRAS = 140
 MAX_PALAVRAS = 230
+MIN_DURACAO_S = 60
+MAX_DURACAO_S = 90
 TIPOS_VALIDOS = ("abertura", "sinal", "lenda", "ordem", "fecho")
 ORIENTACOES_VALIDAS = ("h", "v")
 COR_FAIXA = re.compile(r"^#[0-9a-fA-F]{6}$")
+ID_SILHUETA = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
 COMPOSICAO = "AtlasT4"
 
 # Layout deterministico das silhuetas no quadro (base no chao, centro em x).
@@ -128,7 +135,9 @@ def validar_roteiro(roteiro: dict) -> None:
     for silhueta in silhuetas:
         _exigir(isinstance(silhueta, dict), "silhueta precisa ser objeto")
         sid = silhueta.get("id")
-        _exigir(isinstance(sid, str) and sid.strip(), "silhueta sem `id`")
+        _exigir(isinstance(sid, str) and len(sid) <= 64 and ID_SILHUETA.fullmatch(sid),
+                f"silhueta com `id` invalido: {sid!r}; use ate 64 letras minusculas, "
+                "digitos, hifens e sublinhados")
         _exigir(sid not in ids, f"silhueta repetida: {sid!r}")
         _exigir(isinstance(silhueta.get("sujeito"), str) and silhueta["sujeito"].strip(),
                 f"silhueta {sid}: `sujeito` vazio")
@@ -167,6 +176,12 @@ def validar_roteiro(roteiro: dict) -> None:
         f["fala"] for f in falas if f["tipo"] == "ordem").split()}
     faltando = [p for p in ordem.split() if _normalizar_palavra(p) not in normalizada]
     _exigir(not faltando, f"a narracao da `ordem` nao diz: {' '.join(faltando)!r}")
+
+    abertura = " ".join(re.findall(r"\w+", falas[0]["fala"].casefold()))
+    for campo in ("pais", "sinal", "ordem"):
+        trecho = " ".join(re.findall(r"\w+", roteiro[campo].casefold()))
+        _exigir(bool(trecho) and f" {trecho} " in f" {abertura} ",
+                f"a abertura precisa dizer `{campo}`: {roteiro[campo]!r}")
 
 
 # --------------------------------------------------------------------------
@@ -288,7 +303,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
             duracao += dur + PAUSA_CENAS_S
         total = round(max(0.1, duracao - PAUSA_CENAS_S), 3)
         _silencio_mp3(narracao, total)
-        return {"duracao_s": _duracao(narracao), "cenas": cenas, "palavras": palavras}
+        return {"duracao_s": total, "cenas": cenas, "palavras": palavras}
 
     partes: list[Path] = []
     deslocamento = 0.0
@@ -300,11 +315,10 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
         partes.append(destino)
         duracoes.append(_duracao(destino))
     _concatenar_narracao(partes, narracao, PAUSA_CENAS_S)
-    for i, fala in enumerate(roteiro["falas"]):
-        dur = duracoes[i]
+    for dur, marcas in zip(duracoes, marcas_por_cena, strict=True):
         cenas.append({"inicio_s": round(deslocamento, 3),
                       "fim_s": round(deslocamento + dur, 3)})
-        for marca in marcas_por_cena[i]:
+        for marca in marcas:
             inicio = deslocamento + marca.get("start_ms", 0) / 1000
             fim = deslocamento + marca.get("end_ms", marca.get("start_ms", 0)) / 1000
             palavras.append({
@@ -343,18 +357,19 @@ def _placeholder_silhueta(silhueta: dict, destino: Path) -> None:
     img.save(destino, "PNG")
 
 
-def _gerar_silhueta_real(silhueta: dict, destino: Path, raws: Path) -> None:
+def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path) -> None:
     """Silhueta preta em fundo branco + recorte (mesma funcao do piloto do T2)."""
     from dramamuse import remotion_m4
 
     raw = raws / f"{destino.stem}.png"
-    prompt = f"{PREFIXO_SILHUETA.format(sujeito=str(silhueta['sujeito']).strip())}, {NEGATIVO}"
-    if not remotion_m4._tentar_gerar_imagem(  # noqa: SLF001 - helper do pipeline
-        prompt, raw, "1:1",
-    ):
-        raise RuntimeError(f"provedor de imagem recusou a silhueta {silhueta['id']!r}")
-    remotion_m4.recortar_sticker(raw, destino, borda_px=1)
-    raw.unlink(missing_ok=True)
+    try:
+        if not remotion_m4._tentar_gerar_imagem(prompt, raw, "1:1"):
+            raise RuntimeError(f"provedor de imagem recusou a silhueta {sid!r}")
+        if not remotion_m4.borda_clara(raw):
+            raise ValueError(f"silhueta {sid!r} sem borda clara para recorte")
+        remotion_m4.recortar_sticker(raw, destino, borda_px=1)
+    finally:
+        raw.unlink(missing_ok=True)
 
 
 def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool) -> list[dict]:
@@ -366,17 +381,20 @@ def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool) -> list[dict]:
     raws.mkdir(parents=True, exist_ok=True)
     props: list[dict] = []
     for i, silhueta in enumerate(roteiro["silhuetas"]):
-        caminho = cache / f"{silhueta['id']}.png"
+        sid = silhueta["id"]
+        prompt = f"{PREFIXO_SILHUETA.format(sujeito=silhueta['sujeito'].strip())}, {NEGATIVO}"
+        chave = sid if dry_run else f"{sid}-{hashlib.sha256(prompt.encode()).hexdigest()}"
+        caminho = cache / f"{chave}.png"
         if not caminho.is_file():
-            temporario = cache / f"{silhueta['id']}.parcial.png"
+            temporario = cache / f"{chave}.parcial.png"
             if dry_run:
                 _placeholder_silhueta(silhueta, temporario)
             else:
-                _gerar_silhueta_real(silhueta, temporario, raws)
+                _gerar_silhueta_real(sid, prompt, temporario, raws)
             temporario.replace(caminho)
-        shutil.copyfile(caminho, pasta / f"{silhueta['id']}.png")
+        shutil.copyfile(caminho, pasta / f"{sid}.png")
         props.append({
-            "imagem": f"atlas/img/{silhueta['id']}.png",
+            "imagem": f"atlas/img/{sid}.png",
             "x": XS_SILHUETA[i % len(XS_SILHUETA)],
             "altura": ALTURAS_SILHUETA[i % len(ALTURAS_SILHUETA)],
         })
@@ -398,7 +416,7 @@ def montar_props(roteiro: dict, narracao: dict, silhuetas: list[dict]) -> dict:
         })
     # A pausa entre falas continua na cena anterior: nunca ha quadro preto entre
     # duas cenas, e a ultima termina na duracao exata da narracao.
-    for atual, seguinte in zip(cenas, cenas[1:]):
+    for atual, seguinte in pairwise(cenas):
         atual["fim_s"] = seguinte["inicio_s"]
     if cenas:
         cenas[-1]["fim_s"] = narracao["duracao_s"]
@@ -422,22 +440,23 @@ def montar_props(roteiro: dict, narracao: dict, silhuetas: list[dict]) -> dict:
     }
 
 
-def montar_kit(saida: Path) -> Path:
-    """Copia o kit (sem node_modules) e liga o node_modules do checkout."""
+def _kit_preparado() -> Path:
     from dramamuse import remotion_m4
 
-    origem = Path(remotion_m4.KIT_DIR)
-    nodemodules = origem / "node_modules"
-    if not nodemodules.is_dir():
-        print("kit: npm ci na origem", flush=True)
-        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=origem, check=True)
+    origem = Path(remotion_m4.KIT_DIR).resolve()
+    if not (origem / "node_modules").is_dir():
+        raise FileNotFoundError(f'kit sem node_modules; prepare com npm ci --prefix "{origem}"')
+    return origem
+
+
+def montar_kit(saida: Path, origem: Path) -> Path:
+    """Copia o kit e liga o node_modules preparado no checkout."""
     destino = saida / "kit"
     if destino.exists():
         shutil.rmtree(destino)
     shutil.copytree(origem, destino, ignore=shutil.ignore_patterns(
         "node_modules", ".remotion", "out"))
-    if nodemodules.is_dir():
-        (destino / "node_modules").symlink_to(nodemodules, target_is_directory=True)
+    (destino / "node_modules").symlink_to(origem / "node_modules", target_is_directory=True)
     public = destino / "public" / "atlas" / "img"
     public.mkdir(parents=True, exist_ok=True)
     for png in sorted((saida / "img").glob("*.png")):
@@ -460,7 +479,7 @@ def comando_render(saida: Path, props: Path, concorrencia: int = 2,
                    browser_executable: str | None = None) -> list[str]:
     mp4 = saida / "atlas.mp4"
     comando = [
-        "npx", "remotion", "render", "src/templates/atlas/index.ts", COMPOSICAO,
+        "npx", "--no-install", "remotion", "render", "src/templates/atlas/index.ts", COMPOSICAO,
         str(mp4), f"--props={props}", f"--concurrency={concorrencia}",
         "--codec=h264", "--pixel-format=yuv420p", "--crf=20",
     ]
@@ -488,11 +507,16 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              browser_executable: str | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
     validar_roteiro(roteiro)
+    origem_kit = None if so_props else _kit_preparado()
 
     saida = Path(saida).resolve()
     saida.mkdir(parents=True, exist_ok=True)
 
     narracao = preparar_narracao(roteiro, saida, dry_run)
+    duracao = narracao["duracao_s"]
+    medida = "estimada" if dry_run else "medida"
+    _exigir(MIN_DURACAO_S <= duracao <= MAX_DURACAO_S,
+            f"narracao {medida} em {duracao:.3f} s; o Atlas exige 60-90 s")
     silhuetas = preparar_silhuetas(roteiro, saida, dry_run)
     props = montar_props(roteiro, narracao, silhuetas)
     caminho_props = saida / "props.json"
@@ -508,10 +532,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         "silhuetas": len(props["silhuetas"]),
         "renderizado": False,
     }
-    if so_props:
+    if origem_kit is None:
         return resumo
 
-    kit = montar_kit(saida)
+    kit = montar_kit(saida, origem_kit)
     resumo["renderizado"] = renderizar(kit, saida, caminho_props, concorrencia,
                                        browser_executable)
     return resumo

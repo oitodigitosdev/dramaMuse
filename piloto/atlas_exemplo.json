@@ -8,8 +8,8 @@
     ],
     "orientacao": "h"
   },
-  "sinal": "the tik-tik of the aswang",
-  "ordem": "RUN AND NEVER LOOK BACK",
+  "sinal": "the tik-tik grow faint",
+  "ordem": "DO NOT OPEN THE WINDOW",
   "silhuetas": [
     {
       "id": "tiktik",
@@ -35,7 +35,7 @@
   "falas": [
     {
       "tipo": "abertura",
-      "fala": "In the Philippines, when the rice fields go black and the last jeepney leaves, old people lower their voices and warn you before you walk home alone.",
+      "fala": "In the Philippines, if you hear the tik-tik grow faint, DO NOT OPEN THE WINDOW. It knows whose voice will make you unlatch it.",
       "silhuetas": [
         "casa",
         "arvore"
@@ -43,7 +43,7 @@
     },
     {
       "tipo": "sinal",
-      "fala": "If you ever hear the tik-tik of an aswang, do not measure how far it sounds. The tik-tik is never far. When its call sounds faint, it is right beside you, breathing behind your neck.",
+      "fala": "You hear the aswang across the rice fields. Its tik-tik gets softer with every step, until a fingernail taps the bamboo beside your ear.",
       "silhuetas": [
         "tiktik",
         "cachorro"
@@ -51,7 +51,7 @@
     },
     {
       "tipo": "lenda",
-      "fala": "Long before the churches came, the tiktik was a woman from the barrio who made a bargain for a perfect voice. The voice stayed young. The rest of her did not.",
+      "fala": "The tiktik was a woman from the barrio who made a bargain for a perfect voice. The voice stayed young. The rest of her did not.",
       "silhuetas": [
         "mae"
       ]
@@ -82,14 +82,14 @@
     },
     {
       "tipo": "ordem",
-      "fala": "Run and never look back. Run and never look back. If you turn, she comes in.",
+      "fala": "Then your mother asks you to let in some air. Do not open the window. Keep your hand on the latch until the voice stops.",
       "silhuetas": [
         "tiktik"
       ]
     },
     {
       "tipo": "fecho",
-      "fala": "Because a tiktik only needs one moment, the moment you turn your head. Walk. Do not answer. And never, ever whistle back.",
+      "fala": "The bamboo goes quiet. Your mother calls again from her bed. Then the thing above the ceiling answers her in your voice.",
       "silhuetas": [
         "tiktik",
         "casa"

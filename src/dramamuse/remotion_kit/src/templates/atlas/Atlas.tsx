@@ -13,6 +13,7 @@ import { Atenuacao } from "./Atmosfera";
 import { Bandeira } from "./Bandeira";
 import { Camera } from "./Camera";
 import { Ceu } from "./Ceu";
+import { intervalosDasCenas } from "./frames.mjs";
 import { Legenda } from "./Legenda";
 import { Ordem } from "./Ordem";
 import { Particulas } from "./Particulas";
@@ -160,12 +161,12 @@ const Fecho: React.FC<{ progresso: number; frame: number; dur: number; fps: numb
 
 const CenaAtlas: React.FC<{
   cena: CenaCfg;
+  dur: number;
   silhuetas: Silhueta[];
   props: AtlasProps;
-}> = ({ cena, silhuetas, props }) => {
+}> = ({ cena, dur, silhuetas, props }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const dur = Math.max(1, Math.round((cena.fim_s - cena.inicio_s) * fps));
   const progresso = Math.min(1, frame / Math.max(1, dur - 1));
   const local_s = frame / fps;
   const tipo: TipoCena = cena.tipo;
@@ -201,19 +202,20 @@ const CenaAtlas: React.FC<{
 };
 
 export const Atlas: React.FC<AtlasProps> = (props) => {
-  const { fps } = useVideoConfig();
+  const { fps, durationInFrames } = useVideoConfig();
   const cenas = props.cenas ?? [];
   const silhuetas = props.silhuetas ?? [];
+  const intervalos = intervalosDasCenas(cenas, fps, durationInFrames);
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#080204" }}>
       {props.narracao_mp3 ? <Audio src={staticFile(props.narracao_mp3)} /> : null}
       {cenas.map((cena, i) => {
-        const from = Math.round(cena.inicio_s * fps);
-        const duracao = Math.max(1, Math.round((cena.fim_s - cena.inicio_s) * fps));
+        const { inicio, duracao } = intervalos[i];
+        if (duracao <= 0) return null;
         return (
-          <Sequence key={`${cena.tipo}-${i}`} from={from} durationInFrames={duracao} name={`${cena.tipo}-${i}`}>
-            <CenaAtlas cena={cena} silhuetas={silhuetas} props={props} />
+          <Sequence key={`${cena.tipo}-${i}`} from={inicio} durationInFrames={duracao} name={`${cena.tipo}-${i}`}>
+            <CenaAtlas cena={cena} dur={duracao} silhuetas={silhuetas} props={props} />
           </Sequence>
         );
       })}
