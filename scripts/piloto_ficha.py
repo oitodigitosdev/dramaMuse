@@ -3,7 +3,9 @@
 Transforma um roteiro curto de folclore em narração, placeholders/imagens,
 props JSON para a composição Remotion `<kit>/src/templates/ficha` e, sem
 `--so-props`, no mp4 do piloto. Nada aqui toca em produção: a saída é sempre a
-pasta `--saida`.
+pasta `--saida`. Para renderizar, prepare o kit com
+`npm ci --prefix src/dramamuse/remotion_kit --no-audit --no-fund` no executor e
+chame o piloto via `testa`. Com `--so-props`, o kit não é necessário.
 
 `--dry-run` não faz chamada de rede nem paga: as imagens viram placeholders com
 Pillow e a narração vira silêncio com tempos estimados a 155 palavras/min.
@@ -19,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -27,6 +30,7 @@ _RAIZ = Path(__file__).resolve().parents[1]
 if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 
+NOME_AUDIO = "voz-ficha.mp3"
 FPS = 30
 LARGURA = 1080
 ALTURA = 1920
@@ -58,6 +62,10 @@ class ErroRoteiro(ValueError):
     """Roteiro de entrada inválido."""
 
 
+class ErroKit(RuntimeError):
+    """Dependências do kit de render ausentes."""
+
+
 # --------------------------------------------------------------------------
 # roteiro
 # --------------------------------------------------------------------------
@@ -66,8 +74,10 @@ def carregar_roteiro(caminho: str | Path) -> dict:
         dados = json.loads(Path(caminho).read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ErroRoteiro(f"roteiro não encontrado: {caminho}") from exc
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise ErroRoteiro(f"roteiro não é JSON válido: {exc}") from exc
+    except OSError as exc:
+        raise ErroRoteiro(f"não foi possível ler o roteiro: {exc}") from exc
     return dados
 
 
@@ -187,7 +197,7 @@ def _sintetizar_fala(fala: str, destino: Path, voz: str) -> tuple[float, list[di
     from dramamuse import tts
 
     sentencas, _ = tts._sintetizar_um(  # noqa: SLF001 - helper do piloto T2
-        fala, str(destino), voz, False, RITMO_EDGE,
+        fala, str(destino), voz, False, RITMO_EDGE, boundary="WordBoundary",
     )
     _padronizar_fala(destino)
     dur = _duracao(destino)
@@ -256,7 +266,7 @@ def preparar_narracao(roteiro: dict, saida: Path,
             _silencio_mp3(pausa_mp3, pausa)
             partes.append(pausa_mp3)
 
-    narracao = audio / "narracao.mp3"
+    narracao = audio / NOME_AUDIO
     _concatenar(partes, narracao)
     return {
         "audio": narracao,
@@ -361,8 +371,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
-    raws = cache / "_raw"
-    raws.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
     criatura = roteiro["criatura"]
     assets = (
         ("criatura", criatura["sujeito_imagem"], "recorte"),
@@ -370,17 +379,21 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
     )
     geradas = 0
     for nome, sujeito, tipo in assets:
-        caminho = cache / f"{nome}.png"
+        chave = hashlib.sha256(prompt_do_asset(sujeito, tipo).encode()).hexdigest()
+        caminho = cache / f"{nome}-{chave}.png"
         if not caminho.is_file():
-            temporario = cache / f"{nome}.parcial.png"
-            if dry_run:
-                if tipo == "fundo":
+            with tempfile.TemporaryDirectory(dir=cache) as pasta_temporaria:
+                trabalho = Path(pasta_temporaria)
+                temporario = trabalho / f"{nome}.png"
+                if not dry_run:
+                    raws = trabalho / "raw"
+                    raws.mkdir()
+                    _gerar_imagem_real(sujeito, tipo, temporario, raws)
+                elif tipo == "fundo":
                     _placeholder_fundo(nome, temporario)
                 else:
                     _placeholder_criatura(nome, temporario)
-            else:
-                _gerar_imagem_real(sujeito, tipo, temporario, raws)
-            temporario.replace(caminho)
+                temporario.replace(caminho)
             geradas += 1
         shutil.copyfile(caminho, pasta / f"{nome}.png")
     return {"geradas": geradas}
@@ -401,7 +414,7 @@ def montar_props(roteiro: dict, narracao: dict) -> dict:
         },
         "regra": roteiro["regra"],
         "pergunta": roteiro["pergunta"],
-        "narracao_mp3": "ficha/narracao.mp3",
+        "narracao_mp3": f"ficha/{NOME_AUDIO}",
         "palavras": narracao["palavras"],
         "imagens": {
             "criatura": "ficha/img/criatura.png",
@@ -439,14 +452,21 @@ def validar_props(props: dict) -> None:
 # --------------------------------------------------------------------------
 # kit e render
 # --------------------------------------------------------------------------
-def montar_kit(saida: Path) -> Path:
-    """Copia o kit (sem node_modules) e liga o node_modules do repositório."""
+def _kit_preparado() -> Path:
     from dramamuse import remotion_m4
 
     origem = Path(remotion_m4.KIT_DIR)
-    if not (origem / "node_modules").is_dir():
-        print("kit: npm ci na origem", flush=True)
-        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=origem, check=True)
+    if not (origem / "node_modules" / ".bin" / "remotion").is_file():
+        raise ErroKit(
+            "dependências do kit ausentes. Na raiz do repo, execute "
+            "'npm ci --prefix src/dramamuse/remotion_kit --no-audit --no-fund' "
+            "no executor do render."
+        )
+    return origem
+
+
+def montar_kit(saida: Path, origem: Path) -> Path:
+    """Copia o kit e liga o node_modules preparado no executor."""
     destino = saida / "kit"
     if destino.exists():
         shutil.rmtree(destino)
@@ -460,7 +480,7 @@ def montar_kit(saida: Path) -> Path:
     (public / "img").mkdir(parents=True, exist_ok=True)
     for png in sorted((saida / "img").glob("*.png")):
         shutil.copy2(png, public / "img" / png.name)
-    shutil.copy2(saida / "audio" / "narracao.mp3", public / "narracao.mp3")
+    shutil.copy2(saida / "audio" / NOME_AUDIO, public / NOME_AUDIO)
     return destino
 
 
@@ -477,7 +497,8 @@ def renderizar(kit: Path, saida: Path, props: Path, concorrencia: int = 2,
         return False
     mp4 = Path(saida).resolve() / "ficha.mp4"
     comando = [
-        "npx", "remotion", "render", "src/templates/ficha/index.ts", "Ficha",
+        str(kit.resolve() / "node_modules" / ".bin" / "remotion"), "render",
+        "src/templates/ficha/index.ts", "Ficha",
         str(mp4), f"--props={Path(props).resolve()}", f"--concurrency={concorrencia}",
         "--codec=h264", "--pixel-format=yuv420p", "--crf=20",
     ]
@@ -506,6 +527,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              browser_executable: str | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
     validar_roteiro(roteiro)
+    origem_kit = None if so_props else _kit_preparado()
     if not dry_run:
         _carregar_ambiente()
 
@@ -534,10 +556,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         "imagens": imagens,
         "render": None,
     }
-    if so_props:
+    if origem_kit is None:
         return resultado
 
-    kit = montar_kit(saida)
+    kit = montar_kit(saida, origem_kit)
     resultado["render"] = renderizar(
         kit, saida, caminho_props, concorrencia=max(1, concorrencia),
         browser_executable=browser_executable)
@@ -553,19 +575,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--so-props", action="store_true",
                         help="para depois de gravar os props (não renderiza)")
     parser.add_argument("--concorrencia", type=int, default=2,
-                        help="concorrência do npx remotion render (padrão 2)")
+                        help="concorrência do render Remotion (padrão 2)")
     parser.add_argument("--browser-executable", default=None,
                         help="navegador do Remotion (sem ele o render falha "
                              "com 'No browser found')")
     args = parser.parse_args(argv)
 
-    executar(
-        args.roteiro, args.saida,
-        dry_run=args.dry_run,
-        so_props=args.so_props,
-        concorrencia=max(1, args.concorrencia),
-        browser_executable=args.browser_executable,
-    )
+    try:
+        executar(
+            args.roteiro, args.saida,
+            dry_run=args.dry_run,
+            so_props=args.so_props,
+            concorrencia=max(1, args.concorrencia),
+            browser_executable=args.browser_executable,
+        )
+    except (ErroRoteiro, ErroKit) as exc:
+        parser.error(str(exc))
     return 0
 
 

@@ -68,7 +68,7 @@ export const defaultProps: FichaProps = {
   },
   regra: "Never answer a call from the water at night.",
   pergunta: "Would you open the door?",
-  narracao_mp3: "ficha/narracao.mp3",
+  narracao_mp3: "ficha/voz-ficha.mp3",
   palavras: palavrasExemplo,
   imagens: {
     criatura: "ficha/img/criatura.png",

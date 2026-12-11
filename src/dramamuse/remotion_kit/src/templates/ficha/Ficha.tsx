@@ -11,6 +11,7 @@ import {
 import { Cena } from "./Cena";
 import { Grao, Vinheta } from "./Estilo";
 import { Legenda } from "./Legenda";
+import { quadroNoLimite } from "./tempo";
 import type { FichaProps } from "./types";
 
 /** Template T3 "ficha": narrativa de monster file em 9:16, 30 fps. */
@@ -33,8 +34,8 @@ export const Ficha: React.FC<FichaProps> = (props) => {
       {props.narracao_mp3 ? <Audio src={staticFile(props.narracao_mp3)} /> : null}
 
       {props.cenas.map((cena, i) => {
-        const from = Math.round(cena.inicio_s * fps);
-        const fim = Math.round(cena.fim_s * fps);
+        const from = quadroNoLimite(cena.inicio_s, fps);
+        const fim = quadroNoLimite(cena.fim_s, fps);
         const duracao = fim - from;
         if (duracao <= 0) return null;
         return (
