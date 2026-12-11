@@ -10,7 +10,7 @@
 | template | status | onde | escolha |
 |---|---|---|---|
 | `dossie` (T1 Dossiê) | ativo | `src/dramamuse/templates/registro.py` (render Remotion/ffmpeg atual) | padrão; `DRAMAMUSE_TEMPLATE` fixa, `DRAMAMUSE_TEMPLATES_ROTACAO` alterna (só templates `ativo`); roteiro: `DRAMAMUSE_ROTEIRO` fixa, `DRAMAMUSE_ROTEIROS_ROTACAO` alterna, `DRAMAMUSE_ROTEIROS_PILOTO=1` libera piloto no fixo |
-| `animado` (T2 Animado) | piloto | `scripts/piloto_recortes.py` (ainda sem adaptador no pipeline) | fora da rotação até virar `ativo` |
+| `animado` (T2 Animado) | ativo | `src/dramamuse/templates/animado.py` + `scripts/piloto_recortes.py` | entra na rotação como `dossie`; mesmas variáveis (`DRAMAMUSE_TEMPLATE`/`DRAMAMUSE_TEMPLATES_ROTACAO`) |
 
 `template.json` na pasta do episódio guarda a escolha (retomada mantém).
 Com dois ou mais candidatos ativos, a rotação prioriza o template menos escolhido no turno

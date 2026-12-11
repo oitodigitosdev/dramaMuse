@@ -6,6 +6,7 @@ import time
 import pytest
 
 from dramamuse import pipeline
+from dramamuse.roteiros import registro as roteiros_registro
 from dramamuse.templates import registro
 
 
@@ -40,10 +41,22 @@ def dois_ativos(monkeypatch):
     ))
 
 
+@pytest.fixture
+def com_piloto_ficticio(monkeypatch):
+    """Registro real + um piloto fictício para exercitar a regra de piloto.
+
+    `animado` virou "ativo" (entra na rotação); a regra de piloto continua
+    coberta por este template que não existe na produção.
+    """
+    monkeypatch.setattr(registro, "REGISTRO", registro.REGISTRO + (
+        registro.Template("amostra", "T9 Amostra", "piloto"),
+    ))
+
+
 def test_registro_ordem_e_ativos():
     assert [t.id for t in registro.REGISTRO] == ["dossie", "animado"]
-    assert registro.ativos() == ["dossie"]
-    assert registro.obter("animado").status == "piloto"
+    assert registro.ativos() == ["dossie", "animado"]
+    assert registro.obter("animado").status == "ativo"
 
 
 def test_padrao_e_dossie(tmp_path, monkeypatch):
@@ -62,34 +75,36 @@ def test_template_fixo_valido(tmp_path, monkeypatch):
     assert _gravado(pasta) == {"template": "dossie", "origem": "fixo"}
 
 
-def test_template_fixo_piloto_erro(tmp_path, monkeypatch):
+def test_template_fixo_piloto_erro(tmp_path, monkeypatch, com_piloto_ficticio):
     _limpar_env(monkeypatch)
-    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "amostra")
     pasta = tmp_path / "out" / "ep"
     with pytest.raises(ValueError, match="não está ativo"):
         registro.escolher(str(tmp_path / "out"), str(pasta))
     assert not (pasta / "template.json").exists()
 
 
-def test_template_fixo_piloto_aceito_com_flag(tmp_path, monkeypatch):
-    """`DRAMAMUSE_TEMPLATES_PILOTO=1` libera amostras do T2 no pipeline.
+def test_template_fixo_piloto_aceito_com_flag(
+        tmp_path, monkeypatch, com_piloto_ficticio):
+    """`DRAMAMUSE_TEMPLATES_PILOTO=1` libera amostras de um piloto no pipeline.
 
     O template continua "piloto": nao entra em `ativos()` nem na rotacao.
     """
     _limpar_env(monkeypatch)
-    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "amostra")
     monkeypatch.setenv(registro.ENV_PILOTO, "1")
     pasta = tmp_path / "out" / "ep"
-    assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "animado"
-    assert _gravado(pasta) == {"template": "animado", "origem": "fixo"}
-    assert registro.ativos() == ["dossie"]
-    assert registro.obter("animado").status == "piloto"
+    assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "amostra"
+    assert _gravado(pasta) == {"template": "amostra", "origem": "fixo"}
+    assert registro.ativos() == ["dossie", "animado"]
+    assert registro.obter("amostra").status == "piloto"
 
 
-def test_flag_piloto_nao_ativa_na_rotacao(tmp_path, monkeypatch):
+def test_flag_piloto_nao_ativa_na_rotacao(
+        tmp_path, monkeypatch, com_piloto_ficticio):
     _limpar_env(monkeypatch)
     monkeypatch.setenv(registro.ENV_PILOTO, "1")
-    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,amostra")
     pasta = tmp_path / "out" / "ep"
     assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "dossie"
     assert _gravado(pasta) == {"template": "dossie", "origem": "rotacao_unica"}
@@ -115,6 +130,35 @@ def test_rotacao_escolhe_o_de_menos_escolhas_da_rotacao(tmp_path, monkeypatch, d
     assert _gravado(pasta) == {"template": "animado", "origem": "rotacao"}
 
 
+def test_rotacao_real_escolhe_o_de_menos_escolhas_nos_dois_sentidos(
+        tmp_path, monkeypatch):
+    """`animado` ativo na rotação real: vence quem tem menos escolhas recentes."""
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    assert registro.ativos() == ["dossie", "animado"]
+
+    out_dir = tmp_path / "out"
+    _episodio(out_dir, "avulso-2026-12-01-manha", template="dossie")
+    _episodio(out_dir, "avulso-2026-12-02-manha", template="dossie")
+    pasta = out_dir / "avulso-2026-12-03-manha"
+    assert registro.escolher(str(out_dir), str(pasta)) == "animado"
+    assert _gravado(pasta) == {"template": "animado", "origem": "rotacao"}
+
+    out_dir_inverso = tmp_path / "out-inverso"
+    _episodio(out_dir_inverso, "avulso-2026-12-01-manha", template="animado")
+    _episodio(out_dir_inverso, "avulso-2026-12-02-manha", template="animado")
+    pasta = out_dir_inverso / "avulso-2026-12-03-manha"
+    assert registro.escolher(str(out_dir_inverso), str(pasta)) == "dossie"
+    assert _gravado(pasta) == {"template": "dossie", "origem": "rotacao"}
+
+
+def test_animado_tem_roteiro_ativo_compativel():
+    """O T2 só entra na rotação se houver roteiro ativo compatível."""
+    ativos = set(roteiros_registro.ativos())
+    compativeis = set(roteiros_registro.compativeis("animado"))
+    assert ativos & compativeis
+
+
 @pytest.mark.parametrize("origem", ["padrao", "fixo", "rotacao_unica"])
 def test_so_escolhas_do_experimento_contam_na_rotacao(
         tmp_path, monkeypatch, dois_ativos, origem):
@@ -135,9 +179,10 @@ def test_rotacao_empate_usa_a_ordem_da_variavel(tmp_path, monkeypatch, dois_ativ
     assert registro.escolher(str(tmp_path / "out"), str(tmp_path / "out" / "ep")) == "animado"
 
 
-def test_rotacao_ignora_nao_ativos_e_cai_em_dossie(tmp_path, monkeypatch, capsys):
+def test_rotacao_ignora_nao_ativos_e_cai_em_dossie(
+        tmp_path, monkeypatch, capsys, com_piloto_ficticio):
     _limpar_env(monkeypatch)
-    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "amostra")
     pasta = tmp_path / "out" / "ep"
     assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "dossie"
     assert _gravado(pasta)["origem"] == "padrao"
@@ -146,7 +191,7 @@ def test_rotacao_ignora_nao_ativos_e_cai_em_dossie(tmp_path, monkeypatch, capsys
 
 def test_retomada_respeita_template_json(tmp_path, monkeypatch):
     _limpar_env(monkeypatch)
-    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")  # invalido, mas a retomada vem antes
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "inexistente")  # a retomada vem antes
     pasta = tmp_path / "out" / "ep"
     pasta.mkdir(parents=True)
     (pasta / "template.json").write_text(
@@ -156,10 +201,12 @@ def test_retomada_respeita_template_json(tmp_path, monkeypatch):
     assert _gravado(pasta) == {"template": "animado", "origem": "fixo"}
 
 
-def test_candidato_unico_nao_desbalanceia_o_experimento(tmp_path, monkeypatch):
+def test_candidato_unico_nao_desbalanceia_o_experimento(
+        tmp_path, monkeypatch, com_piloto_ficticio):
     _limpar_env(monkeypatch)
     out_dir = tmp_path / "out"
-    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado,dossie")
+    # `amostra` e piloto: so `dossie` e candidato mesmo repetido na variavel.
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,amostra,dossie")
     pasta = out_dir / "avulso-2026-12-01-manha"
     assert registro.escolher(str(out_dir), str(pasta)) == "dossie"
     assert _gravado(pasta) == {"template": "dossie", "origem": "rotacao_unica"}
@@ -167,6 +214,7 @@ def test_candidato_unico_nao_desbalanceia_o_experimento(tmp_path, monkeypatch):
     monkeypatch.setattr(registro, "REGISTRO", (
         registro.obter("dossie"), registro.Template("animado", "T2 Animado", "ativo"),
     ))
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado,dossie")
     pasta = out_dir / "avulso-2026-12-02-manha"
     assert registro.escolher(str(out_dir), str(pasta)) == "dossie"
     assert _gravado(pasta) == {"template": "dossie", "origem": "rotacao"}

@@ -505,13 +505,17 @@ def test_imagens_paralelas_preservam_ordem_e_humor(
 
 @mark.parametrize("valor, erro", [
     ("inexistente", "desconhecido"),
-    ("animado", "não está ativo"),
+    ("amostra", "não está ativo"),
 ])
 def test_template_fixo_invalido_falha_antes_do_tts(tmp_path, monkeypatch, valor, erro):
     """A escolha do template vem antes de qualquer etapa paga: env ruim recusa
     o episodio sem chamar o TTS (nem imagem, nem roteiro)."""
     from dramamuse import tts
+    from dramamuse.templates import registro
 
+    # `animado` virou "ativo"; a regra de piloto fica com um template fictício.
+    monkeypatch.setattr(registro, "REGISTRO", registro.REGISTRO + (
+        registro.Template("amostra", "T9 Amostra", "piloto"),))
     monkeypatch.setenv("DRAMAMUSE_TEMPLATE", valor)
     chamadas = []
 
