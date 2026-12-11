@@ -43,6 +43,7 @@ narracao TTS, as imagens e a legenda proprias do T2.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -69,6 +70,9 @@ ENV_MASCOTE_DIR = "DRAMAMUSE_T2_MASCOTE_DIR"
 ENV_SFX_DIR = "DRAMAMUSE_T2_SFX_DIR"
 CAMINHO_SFX_FONTES = Path(__file__).with_name("sfx_fontes.json")
 CAMPOS_SFX_FONTE = ("pagina", "autor", "licenca")
+# Teto de cada ffmpeg do ajuste de loudness do T2 (s): um ffmpeg travado nao
+# pode prender o turno do job para sempre.
+TIMEOUT_LOUDNORM_S = 600.0
 
 
 def _carregar_piloto():
@@ -518,7 +522,10 @@ def _pasta_mascote_biblioteca() -> str | None:
     base = entrada.get("arquivos") or {}
     if "base" not in base:
         return None
-    pasta = (biblioteca.raiz() / str(base["base"])).parent
+    alvo = biblioteca.caminho(entrada)
+    if alvo is None:
+        return None
+    pasta = alvo.parent
     if all(_existe_arquivo(pasta / f"{pose}.png") for pose in PILOTO.MASCOTES_IMAGENS):
         return str(pasta)
     return None
@@ -601,6 +608,38 @@ def _arquivos_de_audio_do_piloto() -> set[str]:
             | set(PILOTO.AMBIENTES_ARQUIVOS.values()))
 
 
+def _sha256(caminho: Path) -> str | None:
+    try:
+        h = hashlib.sha256()
+        with open(caminho, "rb") as arquivo:
+            for bloco in iter(lambda: arquivo.read(1 << 20), b""):
+                h.update(bloco)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def _sha_catalogo_por_arquivo(biblioteca) -> dict[str, str]:
+    """{nome do arquivo: sha256 do catálogo} para os áudios da biblioteca."""
+    if biblioteca is None:
+        return {}
+    try:
+        entradas = biblioteca.carregar().values()
+    except Exception:  # noqa: BLE001 - catálogo ilegível: só o sidecar vale
+        return {}
+    shas: dict[str, str] = {}
+    for entrada in entradas:
+        if entrada.get("tipo") not in ("sfx", "ambiente"):
+            continue
+        arquivos = entrada.get("arquivos") or {}
+        somas = entrada.get("sha256") or {}
+        for pose, relativo in arquivos.items():
+            esperado = somas.get(pose)
+            if isinstance(esperado, str) and esperado:
+                shas.setdefault(Path(str(relativo)).name, esperado)
+    return shas
+
+
 def _preparar_sfx_licenciado(
     sfx_dir: str | Path | None, fontes: dict[str, dict], destino: Path,
     biblioteca=None,
@@ -610,7 +649,8 @@ def _preparar_sfx_licenciado(
     A pasta devolvida existe sempre (pode estar vazia). Assim o piloto nunca cai
     na pasta padrão de produção por engano: sem sidecar válido, `sfx_dir` é uma
     pasta vazia e o mix usa o banco sintetizado. A biblioteca entra como fonte
-    de proveniência (o catálogo guarda página/autor/licença).
+    de proveniência e, para nome vindo do catálogo, o arquivo local só passa se
+    o sha256 bater: um arquivo homônimo diferente é ignorado e registrado.
     """
     if destino.exists():
         shutil.rmtree(destino)
@@ -622,19 +662,29 @@ def _preparar_sfx_licenciado(
             origem = None
     except OSError:
         origem = None
+    biblioteca = biblioteca or _biblioteca_ativa()
+    shas_catalogo = _sha_catalogo_por_arquivo(biblioteca)
     if origem is not None:
         arquivos = _arquivos_de_audio_do_piloto()
-        usados = sorted(nome for nome in arquivos
-                        if nome in fontes and _existe_arquivo(origem / nome))
-        ignorados = sorted(nome for nome in arquivos
-                           if nome not in fontes and _existe_arquivo(origem / nome))
+        presentes = sorted(nome for nome in arquivos
+                           if _existe_arquivo(origem / nome))
+        usados: list[str] = []
+        for nome in presentes:
+            if nome not in fontes:
+                ignorados.append(nome)
+                continue
+            esperado = shas_catalogo.get(nome)
+            if esperado is not None and _sha256(origem / nome) != esperado:
+                # Homônimo do catálogo com conteúdo diferente: sem proveniência.
+                ignorados.append(nome)
+                continue
+            usados.append(nome)
         for nome in usados:
             alvo = destino / nome
             try:
                 os.symlink((origem / nome).resolve(), alvo)
             except OSError:
                 shutil.copy2(origem / nome, alvo)
-    biblioteca = biblioteca or _biblioteca_ativa()
     if biblioteca is not None:
         try:
             entradas = biblioteca.carregar().values()
@@ -645,6 +695,11 @@ def _preparar_sfx_licenciado(
                 continue
             caminho = biblioteca.caminho(entrada)
             if caminho is None or not _existe_arquivo(caminho):
+                continue
+            esperado = (entrada.get("sha256") or {}).get("base")
+            if not esperado or _sha256(caminho) != esperado:
+                # Arquivo alterado (ou sem sha no catálogo): não entra no mix.
+                ignorados.append(caminho.name)
                 continue
             alvo = destino / caminho.name
             if alvo.exists():
@@ -668,9 +723,45 @@ def _registrar_sfx_ignorados(t2: Path, ignorados: list[str]) -> None:
         linhas.append("# Fontes de áudio do piloto")
     for nome in ignorados:
         linhas.append(
-            f"SFX: {nome} — ignorado (sem proveniência em sfx_fontes.json); "
-            "banco sintetizado em uso")
+            f"SFX: {nome} — ignorado (sem proveniência ou sha diferente do "
+            "catálogo); banco sintetizado em uso")
     caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
+def _ids_da_biblioteca_usados(resultado: dict, mascote_dir: str | None) -> list[str]:
+    """Ids do catálogo efetivamente usados: SFX, ambientes e o mascote."""
+    ids: list[str] = []
+    for cena in (resultado.get("roteiro") or {}).get("cenas") or []:
+        for entrada in cena.get("sfx") or []:
+            som = entrada.get("som") if isinstance(entrada, dict) else None
+            if isinstance(som, str) and som and som not in ids:
+                ids.append(som)
+        ambiente = cena.get("ambiente")
+        if isinstance(ambiente, str) and ambiente and ambiente not in ids:
+            ids.append(ambiente)
+    if mascote_dir and mascote_dir == _pasta_mascote_biblioteca():
+        ids.append("mascote_menino")
+    return ids
+
+
+def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None) -> None:
+    """Grava `usos.jsonl` dos assets da biblioteca usados no episódio."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return
+    episodio = pasta.name
+    for id_ in _ids_da_biblioteca_usados(resultado, mascote_dir):
+        try:
+            entrada = biblioteca.obter(id_)
+            if not entrada:
+                continue
+            validador = getattr(biblioteca, "arquivo_ok", None)
+            if validador is not None and not validador(entrada, "base"):
+                continue
+            biblioteca.registrar_uso(id_, episodio, TEMPLATE_NOME)
+        except Exception as erro:  # noqa: BLE001 - uso não pode derrubar o T2
+            print(f"aviso: falha ao registrar uso de {id_!r}: {erro}",
+                  file=sys.stderr, flush=True)
 
 
 def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
@@ -765,15 +856,24 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
     if contrato is None:
         contrato = perfil_ativo()
     caminho = Path(caminho)
-    filtro = render._loudnorm_medido(str(caminho), alvo=alvo_loudness(contrato))
     tmp = caminho.with_name(caminho.name + ".loudnorm.mp4")
     try:
+        # Uma tentativa interrompida pode ter deixado o parcial no lugar; a
+        # retomada não pode medi-lo nem mantê-lo se a nova tentativa estourar.
+        tmp.unlink(missing_ok=True)
+        filtro = render._loudnorm_medido(
+            str(caminho), alvo=alvo_loudness(contrato),
+            timeout=TIMEOUT_LOUDNORM_S)
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(caminho),
              "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filtro,
              *render.ARGS_MP4_MUX, str(tmp)],
-            check=True, capture_output=True, text=True)
+            check=True, capture_output=True, text=True, timeout=TIMEOUT_LOUDNORM_S)
         os.replace(tmp, caminho)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(
+            f"ffmpeg de normalização de loudness do T2 estourou "
+            f"{TIMEOUT_LOUDNORM_S:g}s") from exc
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -869,6 +969,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
         else:
             os.environ["DRAMAMUSE_MUSICA"] = musica_antes
     _registrar_sfx_ignorados(t2, sfx_ignorados)
+    if not dry_run:
+        _registrar_usos(pasta_saida, resultado, mascote_dir)
     _escrever_legendas(pasta_saida, resultado)
     metricas = _metricas(resultado)
     fontes_audio = _fontes_audio(t2)

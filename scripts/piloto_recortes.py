@@ -100,6 +100,14 @@ FADE_MUSICA_IN_S = 1.5
 FADE_MUSICA_OUT_S = 2.0
 TRANSAO_MUSICA_S = 0.6   # silêncio dramático entra/sai em 0,6 s
 AMBIENTES_VALIDOS = (None, "grilos", "chuva", "vento")
+# Tag em inglês do catálogo → ambiente sintetizado legado (sem biblioteca).
+AMBIENTES_LEGADOS = {
+    "crickets night": "grilos",
+    "crickets insects night": "grilos",
+    "city night": "chuva",
+    "wind": "vento",
+    "wind howling": "vento",
+}
 SFX_VALIDOS = ("whistle", "whistle_far", "thump", "bones", "bark", "whip", "heartbeat")
 
 # SFX reais (Pixabay Content License) e o corte máximo de cada um.
@@ -164,22 +172,23 @@ def _fonte_do_catalogo(entrada: dict, nome: str) -> dict:
     }
 
 
-def _som_de_biblioteca(tag: str, biblioteca) -> str | None:
+def _som_de_biblioteca(tag: str, biblioteca, contexto=None) -> str | None:
     if biblioteca is None:
         return None
     try:
-        achados = biblioteca.buscar("sfx", [tag], template="animado")
+        achados = biblioteca.buscar("sfx", [tag], template="animado",
+                                    contexto=contexto)
     except Exception:  # noqa: BLE001 - catálogo ilegível cai no comportamento atual
         return None
     return str(achados[0]["id"]) if achados else None
 
 
-def _resolver_som_sfx(tag, biblioteca) -> str | None:
+def _resolver_som_sfx(tag, biblioteca, contexto=None) -> str | None:
     """Tag do gatilho → id na biblioteca ou o nome legado do `SFX_ARQUIVOS`."""
     alvo = str(tag or "")
     if not alvo:
         return None
-    som = _som_de_biblioteca(alvo, biblioteca)
+    som = _som_de_biblioteca(alvo, biblioteca, contexto=contexto)
     if som:
         return som
     if alvo in SFX_ARQUIVOS or alvo in SFX_VALIDOS:
@@ -214,14 +223,24 @@ def _ambiente_valido(ambiente) -> bool:
 
 
 def _ambiente_de_biblioteca(tag, biblioteca):
-    """`tipo_fundo` → tags → id do ambiente na biblioteca (senão o nome legado)."""
-    if not tag or biblioteca is None:
+    """`tipo_fundo` → tags em inglês → id do ambiente na biblioteca.
+
+    O mapa do template traz tags no formato do catálogo (`forest night`,
+    `crickets night`): cada palavra vira um termo da busca. Sem resultado, usa
+    o nome legado sintetizado (`crickets night` → grilos) quando existe, senão
+    devolve a tag original (o chamador ainda tenta o próprio `tipo_fundo`).
+    """
+    if not tag:
         return tag
+    legado = AMBIENTES_LEGADOS.get(str(tag).strip().lower())
+    if biblioteca is None:
+        return legado or tag
     try:
-        achados = biblioteca.buscar("ambiente", [str(tag)], template="animado")
+        achados = biblioteca.buscar("ambiente", str(tag).split(),
+                                    template="animado")
     except Exception:  # noqa: BLE001
-        return tag
-    return str(achados[0]["id"]) if achados else tag
+        return legado or tag
+    return str(achados[0]["id"]) if achados else (legado or tag)
 
 
 # Mascote em imagem: nome do PNG por pose/expressão (poses de lado olham à direita).
@@ -905,6 +924,9 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
 
     tokens = fala.split()
     frases = _frase_de_cada_palavra(fala)
+    por_frase: dict[int, list[str]] = {}
+    for pos, token in enumerate(tokens):
+        por_frase.setdefault(frases[pos], []).append(token)
     entradas: list[dict] = []
     contagem: dict[str, int] = {}
     for i, token in enumerate(tokens):
@@ -912,7 +934,8 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
         alvo = gatilhos.get(normalizado)
         if not alvo:
             continue
-        som = _resolver_som_sfx(alvo, biblioteca)
+        contexto = por_frase.get(frases[i]) or [token]
+        som = _resolver_som_sfx(alvo, biblioteca, contexto=contexto)
         if not som:
             continue
         contagem[normalizado] = contagem.get(normalizado, 0) + 1
@@ -925,6 +948,7 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
                 som = som_distante
         entradas.append({
             "som": som,
+            "gatilho": str(alvo),
             "na_palavra": token,
             "ocorrencia": contagem[normalizado],
         })
@@ -1532,27 +1556,28 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
         volumes = (config.get("sfx") or {}).get("volumes_db") or {}
         for entrada in sfx:
             som = entrada["som"]
+            canon = entrada.get("gatilho") or som
             dono = None
-            if som == "whip":
+            if canon == "whip":
                 objeto = som_do_objeto.get("whip")
                 dono = next((pid for pid in presentes
                              if assets[pid].get("segura") == objeto), None)
-            elif som == "bark":
+            elif canon == "bark":
                 dono = next((pid for pid in presentes
                              if assets[pid]["papel"] == "animal"), None)
-            if som == "whip" and dono:
+            if canon == "whip" and dono:
                 efeitos.append({"tipo": "rastro_chicote", "na_palavra": entrada["na_palavra"],
                                 "alvo": dono})
                 efeitos.append({"tipo": "flash", "na_palavra": entrada["na_palavra"],
                                 "ocorrencia": entrada["ocorrencia"]})
-            elif som == "bark" and dono:
+            elif canon == "bark" and dono:
                 for camada in camadas:
                     if camada["id"] == dono:
                         camada["anim"] = "treme"
-            elif som == "thump":
+            elif canon == "thump":
                 efeitos.append({"tipo": "tremor", "na_palavra": entrada["na_palavra"],
                                 "ocorrencia": entrada["ocorrencia"]})
-            elif som == "whistle":
+            elif canon == "whistle":
                 visivel = next((c for c in camadas if c["id"] == corpo["id"]
                                 and not c.get("silhueta")), None)
                 if visivel is not None:
@@ -1560,14 +1585,14 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                                     "na_palavra": entrada["na_palavra"],
                                     "ocorrencia": entrada["ocorrencia"],
                                     "alvo": corpo["id"]})
-            if volumes.get(som) is not None:
-                entrada["volume_db"] = volumes[som]
+            if volumes.get(canon) is not None:
+                entrada["volume_db"] = volumes[canon]
 
         if indice == idx_revelacao:
             efeitos.insert(0, {"tipo": "tremor", "em": 0.0})
             alvo_pulso = None
             for entrada in sfx:
-                if entrada["som"] in ("whistle", "whistle_far"):
+                if (entrada.get("gatilho") or entrada["som"]) == "whistle":
                     alvo_pulso = entrada["na_palavra"]
                     break
             if alvo_pulso is None:
@@ -1654,8 +1679,12 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
         if ambiente == "nenhum":
             ambiente = None
         elif ambiente is None and momento != "pausa":
-            ambiente = ambientes_por_fundo.get(fundo.get("tipo_fundo"))
+            tipo_fundo = fundo.get("tipo_fundo")
+            ambiente = ambientes_por_fundo.get(tipo_fundo)
             ambiente = _ambiente_de_biblioteca(ambiente, biblioteca)
+            if not _ambiente_valido(ambiente) and tipo_fundo:
+                # Tipo de fundo sem entrada no mapa: tenta o próprio nome no catálogo.
+                ambiente = _ambiente_de_biblioteca(tipo_fundo, biblioteca)
         particulas = cena.get("particulas")
         if particulas is None:
             particulas = particulas_por_fundo.get(fundo.get("tipo_fundo"), "nenhuma")
@@ -1750,7 +1779,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                 nova["camadas"].append(face)
                 alvo = None
                 for entrada in sfx:
-                    if entrada["som"] in ("whistle", "whistle_far"):
+                    if (entrada.get("gatilho") or entrada["som"]) == "whistle":
                         alvo = entrada["na_palavra"]
                         break
                 if alvo:
@@ -2529,13 +2558,44 @@ def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Pa
     return banco, fontes
 
 
+def _substituto_de_biblioteca(som: str, entrada: dict, biblioteca) -> dict | None:
+    """Próximo SFX válido com as mesmas tags (arquivo em falta já é descartado)."""
+    termos = [str(t) for t in entrada.get("tags") or [] if str(t).strip()]
+    if not termos:
+        return None
+    try:
+        achados = biblioteca.buscar("sfx", termos, template="animado")
+    except Exception:  # noqa: BLE001 - catálogo ilegível: só o fallback
+        return None
+    for candidato in achados:
+        if candidato.get("id") != som and candidato.get("tipo") == "sfx":
+            return candidato
+    return None
+
+
+def _fallback_sintetico(entrada: dict, sinteticos: dict[str, Path]) -> Path | None:
+    """Som sintético mais próximo pelas tags (`whip`→whip, `dog`→bark); senão thump."""
+    tags = {str(t).strip().lower() for t in entrada.get("tags") or []}
+    for nome in SFX_VALIDOS:
+        if nome in tags and nome in sinteticos:
+            return sinteticos[nome]
+    return sinteticos.get("thump") or next(iter(sinteticos.values()), None)
+
+
 def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
                              biblioteca) -> tuple[dict[str, Path], list[dict]]:
-    """SFX pedidos pelas cenas que existem na biblioteca (normalizados como os reais)."""
+    """SFX pedidos pelas cenas que existem na biblioteca (normalizados como os reais).
+
+    Se o arquivo do catálogo sumiu (ou o sha mudou) entre o roteiro e o mix, a
+    cena não fica muda: usa o próximo candidato válido com as mesmas tags e,
+    sem candidato, o banco sintético para aquele gatilho. A fonte registrada é
+    a que tocou de fato (substituto ou fallback sintetizado).
+    """
     banco: dict[str, Path] = {}
     fontes: list[dict] = []
     if biblioteca is None:
         return banco, fontes
+    sinteticos: dict[str, Path] | None = None
     pedidos = {
         entrada.get("som")
         for cena in roteiro.get("cenas") or []
@@ -2548,8 +2608,41 @@ def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
             continue
         if not entrada or entrada.get("tipo") != "sfx":
             continue
+        try:
+            valido = biblioteca.arquivo_ok(entrada)
+        except AttributeError:  # stub antigo: confere só a existência
+            alvo = biblioteca.caminho(entrada)
+            valido = bool(alvo and _existe(alvo))
         origem = biblioteca.caminho(entrada)
-        if origem is None or not _existe(origem):
+        if not valido or origem is None or not _existe(origem):
+            substituto = _substituto_de_biblioteca(som, entrada, biblioteca)
+            origem_sub = biblioteca.caminho(substituto) if substituto else None
+            if (substituto is not None and origem_sub is not None
+                    and _existe(origem_sub)):
+                pasta.mkdir(parents=True, exist_ok=True)
+                destino = pasta / f"{som}.wav"
+                _preparar_sfx(origem_sub, destino,
+                              float(substituto.get("duracao_s") or 6.0), som)
+                banco[som] = destino
+                fonte = _fonte_do_catalogo(substituto, Path(origem_sub).name)
+                fonte["licenca"] = (
+                    f"{fonte.get('licenca') or LICENCA_PIXABAY} — substituto de "
+                    f"{som} (arquivo original ausente ou com sha diferente)")
+                fontes.append(fonte)
+                continue
+            if sinteticos is None:
+                sinteticos = _gerar_sfx_banco(pasta.parent / "sfx_procedural")
+            escolha = _fallback_sintetico(entrada, sinteticos)
+            if escolha is not None:
+                pasta.mkdir(parents=True, exist_ok=True)
+                destino = pasta / f"{som}.wav"
+                shutil.copy2(escolha, destino)
+                banco[som] = destino
+                fontes.append({
+                    "nome": f"{som}.wav",
+                    "licenca": "fallback sintetizado localmente (catálogo sem "
+                               "arquivo válido)",
+                })
             continue
         pasta.mkdir(parents=True, exist_ok=True)
         destino = pasta / f"{som}.wav"
@@ -3189,20 +3282,31 @@ def nomes_das_imagens(asset: dict) -> list[tuple[str, str | None]]:
 
 
 def _arquivo_da_biblioteca(entrada: dict, pose: str | None) -> Path | None:
-    """Arquivo da pose na biblioteca (`base` quando o asset não tem poses)."""
+    """Arquivo da pose na biblioteca (`base` quando o asset não tem poses).
+
+    Só aceita o caminho seguro de `biblioteca.caminho` e exige o sha256 do
+    catálogo (`arquivo_ok`): arquivo ausente, fora da raiz ou alterado devolve
+    None com aviso e o asset é gerado normalmente. Pose que o asset simplesmente
+    não tem devolve None em silêncio (é o caso de gerar e anexar depois).
+    """
+    from dramamuse import biblioteca
     try:
-        caminho = entrada.get("arquivos") or {}
-        relativo = caminho.get(pose or "base")
+        relativo = (entrada.get("arquivos") or {}).get(pose or "base")
     except Exception:  # noqa: BLE001
         return None
     if not relativo:
         return None
-    from dramamuse import biblioteca
     try:
-        arquivo = biblioteca.raiz() / str(relativo)
-    except Exception:  # noqa: BLE001
+        alvo = biblioteca.caminho(entrada, pose or "base")
+        if alvo is None:
+            raise ValueError(f"caminho fora da biblioteca: {relativo}")
+        if not biblioteca.arquivo_ok(entrada, pose or "base"):
+            raise ValueError(f"{relativo}: ausente ou sha256 diferente")
+    except Exception as erro:  # noqa: BLE001 - gera normalmente com aviso
+        print(f"aviso: biblioteca {entrada.get('id')}: {erro}; "
+              "imagem gerada normalmente", file=sys.stderr, flush=True)
         return None
-    return arquivo if _existe(arquivo) else None
+    return alvo
 
 
 def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
@@ -3351,11 +3455,21 @@ def _registrar_usos_da_biblioteca(usados, episodio: str) -> None:
             print(f"aviso: usos.jsonl: {id_}: {erro}", file=sys.stderr, flush=True)
 
 
-def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str) -> list[str]:
-    """Recortes/fundos NOVOS aprovados no QA entram no catálogo (falha = aviso)."""
+def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str,
+                                  saida: Path | None = None) -> list[str]:
+    """Recortes/fundos NOVOS aprovados no QA entram no catálogo (falha = aviso).
+
+    Passa pela mesma validação da importação normal (`biblioteca.importar` /
+    `adicionar_pose`): id, tipo e estilo conferidos por `_validar_entrada`,
+    nunca sobrescreve sha diferente e a cópia é atômica. Com `saida`, o arquivo
+    gerado precisa estar dentro de `<saida>/img` (mesma regra de caminho
+    seguro da leitura): caminho fora da pasta do episódio vira aviso e o asset
+    não é importado.
+    """
     biblioteca = _biblioteca_ativa()
     if biblioteca is None or not novas:
         return []
+    pasta_img = (Path(saida) / "img").resolve() if saida is not None else None
     por_asset: dict[str, dict] = {}
     for item in novas:
         asset = item.get("asset") or {}
@@ -3363,6 +3477,13 @@ def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str) -> list[s
         arquivo = Path(item.get("arquivo") or "")
         if not aid or not _existe(arquivo):
             continue
+        if pasta_img is not None:
+            try:
+                arquivo.resolve().relative_to(pasta_img)
+            except (OSError, ValueError):
+                print(f"aviso: biblioteca: {aid}: {arquivo} fora de {pasta_img}; "
+                      "não importado", file=sys.stderr, flush=True)
+                continue
         pose = item.get("pose") or "base"
         por_asset.setdefault(str(aid), {"asset": asset, "poses": {}})["poses"][pose] = arquivo
     importados: list[str] = []
@@ -3396,6 +3517,8 @@ def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str) -> list[s
                 "qa": {"aprovado": True,
                        "nota": "recorte novo do T2 com QA de enquadramento ok"},
             }
+            # Mesma validação da importação normal, antes de copiar qualquer coisa.
+            biblioteca._validar_entrada(entrada)
             biblioteca.importar(poses, entrada)
             importados.append(entrada["id"])
         except Exception as erro:  # noqa: BLE001 - biblioteca nunca derruba o episódio
@@ -5019,7 +5142,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
             episodio_slug = _slug_episodio(episodio, saida)
             usados = set(imagens.get("usados") or [])
             usados.update(_importar_novos_na_biblioteca(
-                roteiro, imagens.get("novos") or [], episodio_slug))
+                roteiro, imagens.get("novos") or [], episodio_slug, saida=saida))
             _registrar_usos_da_biblioteca(usados, episodio_slug)
     if qa_frames:
         relatorio = _qa.qa_frames(
