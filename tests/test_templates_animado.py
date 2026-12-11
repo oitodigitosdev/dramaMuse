@@ -640,3 +640,24 @@ def test_slug_do_episodio_ignora_a_pasta_de_staging():
         Path("out/.o-silbon.staging-ab12cd")) == "o-silbon"
     assert animado._slug_do_episodio(
         Path("out/.o-silbon.staging-preflight")) == "o-silbon"
+
+
+def test_prompt_do_minimo_veda_recorte_do_narrador():
+    regras = animado._regras()
+    assert "NARRATOR" in regras
+    assert "first person" in regras
+    assert "mascot" in regras
+    assert "protagonist" in regras
+    assert "never create" in regras.lower()
+    prompt = animado._prompt_usuario(_roteiro())
+    assert "NARRATOR" in prompt
+
+
+def test_validacao_remove_recorte_do_narrador_no_minimo(capsys):
+    minimo = animado.montar_minimo(_roteiro(), dry_run=True)
+    ego = {"id": "narrador", "tipo": "recorte", "papel": "personagem",
+           "nomes": ["I", "me"], "sujeito": "a boy who tells the story"}
+    minimo["assets"].append(ego)
+    animado.PILOTO._validar_roteiro_minimo(minimo)
+    assert "narrador" not in [a["id"] for a in minimo["assets"]]
+    assert "removido" in capsys.readouterr().out

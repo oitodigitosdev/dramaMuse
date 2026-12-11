@@ -810,3 +810,134 @@ def test_t2_registra_uso_dos_assets_da_biblioteca(lib, tmp_path, monkeypatch):
             (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()]
     assert usos == [{"id": "bark", "episodio": "ep-01", "template": "animado",
                      "quando": usos[0]["quando"]}]
+
+
+# --------------------------------------------------------------------------
+# integração com o juiz de estilo (#385): reuso aprovado, novo filtrado
+# --------------------------------------------------------------------------
+def _mascote_de_teste(pasta: Path) -> Path:
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"{PILOTO.MASCOTE_REFERENCIA}.png").write_bytes(b"png")
+    return pasta
+
+
+def test_imagem_da_biblioteca_nao_passa_pelo_juiz_nem_conta_no_orcamento(
+        lib, tmp_path, monkeypatch):
+    """Reuso já aprovado: nem juiz, nem gerada/regenerada, nem cota de imagem."""
+    _abuela_na_biblioteca(lib, tmp_path)
+    # Sem contar a biblioteca como obrigatória sobra verba para 1 reforço;
+    # contando, o reforço do recorte novo não caberia.
+    monkeypatch.setenv("DRAMAMUSE_T2_TETO_USD", "0.0016")
+    mascote = _mascote_de_teste(tmp_path / "mascote")
+    novo = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+            "sujeito": "a tall shadow in the field", "nomes": []}
+    roteiro = {"assets": [novo, _asset_biblioteca("abuela")], "cenas": []}
+    chamadas: list[str] = []
+    juiz_chamadas: list[str] = []
+
+    def juiz(imagem, referencia):
+        juiz_chamadas.append(Path(imagem).name)
+        return {"nota": 5}
+
+    saida = tmp_path / "saida"
+    imagens = PILOTO.preparar_imagens(
+        roteiro, saida, dry_run=False, gerar_imagem=_rota_imagens(chamadas),
+        juiz_estilo=juiz, mascote_dir=mascote)
+
+    assert [Path(nome).name for nome in chamadas] == [
+        "monstro.parcial.png", "monstro.parcial.reforco.png"]
+    assert juiz_chamadas == ["monstro.parcial.png", "monstro.parcial.png"]
+    assert imagens["reutilizadas"] == 1
+    assert imagens["geradas"] == 2 and imagens["regeneradas"] == 1
+    assert imagens["qa_estilo"]["chamadas"] == 2
+    assert imagens["usados"] == ["abuela"]
+    assert {item["asset"]["id"] for item in imagens["novos"]} == {"monstro"}
+
+
+def test_recorte_reprovado_no_juiz_nao_entra_na_biblioteca(lib, tmp_path, capsys):
+    lib.mkdir(parents=True, exist_ok=True)
+    mascote = _mascote_de_teste(tmp_path / "mascote")
+    asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow", "nomes": []}
+    saida = tmp_path / "saida"
+    imagens = PILOTO.preparar_imagens(
+        {"assets": [asset], "cenas": []}, saida, dry_run=False,
+        gerar_imagem=_rota_imagens([]), juiz_estilo=lambda *a: {"nota": 4},
+        mascote_dir=mascote)
+
+    importados = PILOTO._importar_novos_na_biblioteca(
+        {"assets": [asset]}, imagens["novos"], "ep", saida=saida)
+    assert importados == []
+    assert biblioteca.obter("monstro") is None
+    assert "reprovada no juiz de estilo" in capsys.readouterr().err
+
+
+def test_recorte_aprovado_no_juiz_entra_com_a_nota(lib, tmp_path):
+    lib.mkdir(parents=True, exist_ok=True)
+    mascote = _mascote_de_teste(tmp_path / "mascote")
+    asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow", "nomes": []}
+    saida = tmp_path / "saida"
+    imagens = PILOTO.preparar_imagens(
+        {"assets": [asset], "cenas": []}, saida, dry_run=False,
+        gerar_imagem=_rota_imagens([]), juiz_estilo=lambda *a: {"nota": 9},
+        mascote_dir=mascote)
+
+    assert PILOTO._importar_novos_na_biblioteca(
+        {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro"]
+    assert biblioteca.obter("monstro")["qa"]["nota"] == \
+        "recorte novo do T2 com juiz de estilo 9/10"
+
+
+def test_recorte_sem_juiz_entra_com_a_nota_sem_juiz(lib, tmp_path):
+    lib.mkdir(parents=True, exist_ok=True)
+    mascote = _mascote_de_teste(tmp_path / "mascote")
+    asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow", "nomes": []}
+    saida = tmp_path / "saida"
+
+    def juiz(imagem, referencia):
+        raise RuntimeError("juiz sem visão")
+
+    imagens = PILOTO.preparar_imagens(
+        {"assets": [asset], "cenas": []}, saida, dry_run=False,
+        gerar_imagem=_rota_imagens([]), juiz_estilo=juiz,
+        mascote_dir=mascote)
+    assert imagens["qa_estilo"]["indisponivel"] is True
+
+    assert PILOTO._importar_novos_na_biblioteca(
+        {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro"]
+    assert biblioteca.obter("monstro")["qa"]["nota"] == "sem juiz"
+
+
+def test_prompt_da_biblioteca_convive_com_o_narrador_mascote(lib, tmp_path, capsys):
+    """A lista oferecida ao diretor nunca sugere o narrador; reuso narrador cai."""
+    arquivos = _png_personagem("garoto", pasta=tmp_path)
+    biblioteca.importar(arquivos, {
+        "id": "garoto", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["boy"], "nomes": ["I", "narrator"],
+        "descricao": "boy in a green hoodie"})
+    _abuela_na_biblioteca(lib, tmp_path)
+
+    roteiro = {"titulo": "The Boy at the Gate",
+               "cenas": [{"fala": "I ran to the gate."}]}
+    prompt = animado._prompt_usuario(roteiro)
+    assert "REUSABLE LIBRARY" in prompt
+    assert "abuela" in prompt
+    assert "garoto" not in prompt
+    assert "NEVER reuse a library entry for the narrator" in prompt
+    assert "NARRATOR" in prompt
+
+    # Mesmo que o diretor tente, o reuso do narrador é retirado do mínimo.
+    minimo = {"assets": [
+        {"id": "narrador", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "the narrator, a boy", "nomes": ["I"],
+         "biblioteca": "garoto"},
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "an old grandmother", "nomes": ["grandmother"]},
+    ], "cenas": [{"id": "c1", "fala": "I ran.", "fundo": "x",
+                  "presentes": ["narrador", "avo"]}]}
+    PILOTO._remover_recortes_do_narrador(minimo)
+    assert [a["id"] for a in minimo["assets"]] == ["avo"]
+    assert minimo["cenas"][0]["presentes"] == ["avo"]
+    assert "removido" in capsys.readouterr().out

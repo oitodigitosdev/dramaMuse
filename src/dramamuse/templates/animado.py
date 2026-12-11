@@ -153,6 +153,16 @@ def _regras() -> str:
         "a `mascote` object and at least " + str(PILOTO.MASCOTE_MINIMO_FRACAO)
         + " of the scenes (rounded up, minimum one) must carry it too. Do not "
         "leave every `mascote` null.\n"
+        "- NARRATOR (universal rule, whatever the source script says): the story "
+        "is told in the first person, and whoever says 'I'/'me'/'my' is ALWAYS "
+        "represented by the mascot, a boy about 10 years old in a green hoodie; "
+        "he is the protagonist who lives the story, not an observer. NEVER create "
+        "a `recorte` asset for the narrator/protagonist/'I'/'me' at any age (no "
+        "`nomes` with I/me/myself/narrator/protagonist and no `sujeito` "
+        "describing the narrator as a separate character), even when the English "
+        "script calls the narrator an adult or gives him a name. Adults "
+        "(grandmother, father, neighbor) may appear only as secondary "
+        "characters.\n"
         "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
         "- Image ceiling: each asset is one generated image, plus one per extra "
@@ -182,6 +192,13 @@ def _termos_do_roteiro(roteiro: dict) -> list[str]:
     return vistos
 
 
+def _entrada_eh_do_narrador(entrada: dict) -> bool:
+    """Entrada da biblioteca que representa o narrador (nunca é reaproveitável)."""
+    nomes = {PILOTO._normalizar_palavra(nome)
+             for nome in entrada.get("nomes") or [] if isinstance(nome, str)}
+    return bool(nomes & PILOTO.NOMES_DO_NARRADOR)
+
+
 def _resumo_da_biblioteca(roteiro: dict) -> str:
     """Bloco do prompt com os assets reutilizáveis do T2 (vazio sem biblioteca)."""
     biblioteca = _biblioteca_ativa()
@@ -191,6 +208,8 @@ def _resumo_da_biblioteca(roteiro: dict) -> str:
         itens = biblioteca.candidatos_recorte(_termos_do_roteiro(roteiro), limite=60)
     except Exception:  # noqa: BLE001 - catálogo ilegível não derruba o diretor
         return ""
+    itens = [entrada for entrada in itens
+             if not _entrada_eh_do_narrador(entrada)]
     if not itens:
         return ""
     linhas = []
@@ -211,7 +230,10 @@ def _resumo_da_biblioteca(roteiro: dict) -> str:
         "To reuse one, keep your own `id`, `papel` and `nomes` on the minimal "
         "asset and add `\"biblioteca\": \"<library id>\"`. The image is copied "
         "from the library instead of generated. Do not reuse an asset when the "
-        "story needs a different appearance.\n"
+        "story needs a different appearance. NEVER reuse a library entry for "
+        "the narrator/protagonist: the narrator is always the mascot (first "
+        "person); reused entries are only secondary characters, creatures and "
+        "objects.\n"
         "Library entries:\n"
         + "\n".join(linhas)
         + "\n"
@@ -459,6 +481,9 @@ def _metricas(resultado: dict) -> dict:
         "imagens_geradas": int(imagens.get("geradas") or 0),
         "imagens_reusadas": int(imagens.get("reusadas") or 0),
         "imagens_reutilizadas": int(imagens.get("reutilizadas") or 0),
+        "imagens_regeneradas": int(imagens.get("regeneradas") or 0),
+        "imagens_custo_estimado_usd": round(
+            int(imagens.get("geradas") or 0) * PILOTO.CUSTO_IMAGEM_ESTIMADO_USD, 6),
         "renderizado": bool(renders.get(ESTILO)),
     }
 
@@ -962,6 +987,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             sfx_dir=str(sfx_licenciado),
             episodio=_slug_do_episodio(pasta_saida),
             gerar_imagem=_imagem_com_custo,
+            custo=custo_runware,
         )
     finally:
         if musica_antes is None:

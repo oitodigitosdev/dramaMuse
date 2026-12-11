@@ -283,7 +283,9 @@
   },
   "prompt_estilo": {
     "fundo": "flat 2D vector illustration, simple geometric shapes, clean flat colors, subtle paper texture, night, muted dark blue and green palette with one warm light, minimalist cartoon background, no characters, no people, no text, no letters, vertical 9:16",
-    "recorte": "single isolated object or creature on pure white background, flat 2D vector cartoon, thick clean dark outline, simple shapes, no text, no shadow on background",
+    "recorte": "single isolated cartoon character on pure white background, in the same art style as the series mascot: big head about one third of body height, thick uniform black outline, flat colors with one shade, rounded shapes, big expressive eyes, no text, no shadow on background",
+    "recorte_monstro": "single isolated creature on pure white background, dark children's cartoon style with the same thick uniform black outline as the channel mascot, flat fill colors with one soft shadow shape, rounded simple shapes and big expressive eyes, keeps the horror terror mood and looks creepy and menacing, but drawn in the same visual language as the cartoon mascot, no text, no shadow on background",
+    "recorte_objeto": "single isolated object on pure white background, flat 2D cartoon with thick uniform black outline and flat fill colors with one soft shadow shape, rounded simple shapes, same visual language as the channel mascot, no text, no shadow on background",
     "negativo": "fully clothed, no nudity, no text, no letters"
   },
   "ritmo": {

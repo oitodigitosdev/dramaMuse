@@ -60,8 +60,7 @@ def test_prompt_sempre_leva_o_negativo():
     for asset in roteiro["assets"]:
         prompt = piloto.prompt_do_asset(asset)
         assert piloto.NEGATIVO in prompt
-        prefixo = (piloto.PREFIXO_FUNDO if asset["tipo"] == "fundo"
-                   else piloto.PREFIXO_RECORTE)
+        prefixo = piloto._prefixo_do_asset(asset)
         assert prompt.startswith(prefixo)
 
 
@@ -1921,3 +1920,458 @@ def test_caixa_no_quadro_bate_com_o_still_real(tmp_path):
     tolerancia = 0.02 * 1920
     for medido, calc in zip(caixa_medida, esperado, strict=True):
         assert abs(medido - calc) <= tolerancia, (caixa_medida, esperado)
+
+
+# --------------------------------------------------------------------------
+# estilo dos recortes do T2 e juiz de visão
+# --------------------------------------------------------------------------
+def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
+    personagem = {"id": "avo", "tipo": "recorte", "papel": "personagem",
+                  "sujeito": "an old grandmother"}
+    prompt = piloto.prompt_do_asset(personagem)
+    assert prompt.startswith(piloto.PREFIXO_RECORTE)
+    for traco in ("big head about one third", "thick uniform black outline",
+                  "flat colors with one shade", "rounded shapes",
+                  "big expressive eyes", "mascot"):
+        assert traco in prompt
+    # O prefixo descreve só o traço: não transforma a avó em criança.
+    assert "child" not in prompt
+
+    monstro = {"id": "bicho", "tipo": "recorte", "papel": "monstro",
+               "sujeito": "a tall shadow figure"}
+    prompt_monstro = piloto.prompt_do_asset(monstro)
+    assert prompt_monstro.startswith(piloto.PREFIXO_RECORTE_MONSTRO)
+    assert "terror" in prompt_monstro
+    assert "thick uniform black outline" in prompt_monstro
+    assert "flat fill colors" in prompt_monstro
+
+    objeto = {"id": "saco", "tipo": "recorte", "papel": "objeto",
+              "sujeito": "a small burlap sack"}
+    prompt_objeto = piloto.prompt_do_asset(objeto)
+    assert prompt_objeto.startswith(piloto.PREFIXO_RECORTE_OBJETO)
+    assert "thick uniform black outline" in prompt_objeto
+    assert "flat fill colors" in prompt_objeto
+
+
+def _estado_qa() -> dict:
+    return {"chamadas": 0, "avisos": [], "indisponivel": False,
+            "teto_avisado": False, "referencia_avisada": False}
+
+
+def _mascote_de_teste(pasta: Path) -> Path:
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"{piloto.MASCOTE_REFERENCIA}.png").write_bytes(b"png")
+    return pasta
+
+
+def test_juiz_nota_baixa_gera_de_novo_uma_vez(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    caminho.write_bytes(b"png")
+    estado = _estado_qa()
+    geradas = []
+    notas = []
+    asset = {"id": "avo", "tipo": "recorte", "papel": "personagem",
+             "sujeito": "an old grandmother"}
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(prompt)
+        from PIL import Image
+        imagem = Image.new("RGB", (64, 64), (255, 255, 255))
+        imagem.paste((40, 80, 40), (20, 20, 44, 44))
+        imagem.save(destino, "PNG")
+        return True
+
+    def juiz(imagem, referencia):
+        notas.append(imagem)
+        return {"nota": 5}
+
+    piloto._qa_estilo_do_recorte(asset, caminho, raws, None, gerar, juiz,
+                                 estado, mascote_dir)
+    assert len(geradas) == 1
+    assert "thick uniform black outline" in geradas[0]
+    assert len(notas) == 2
+    assert any("abaixo do mínimo após reforço" in a for a in estado["avisos"])
+
+
+def test_juiz_indisponivel_segue_com_aviso(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    caminho.write_bytes(b"png")
+    estado = _estado_qa()
+
+    def juiz(imagem, referencia):
+        raise RuntimeError("offline")
+
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"},
+        caminho, raws, None, lambda *a: True, juiz, estado, mascote_dir)
+    assert estado["indisponivel"] is True
+    assert any("indisponível" in a for a in estado["avisos"])
+
+
+def test_teto_de_chamadas_do_juiz_e_respeitado(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    caminho = tmp_path / "avo.png"
+    caminho.write_bytes(b"png")
+    estado = _estado_qa()
+    estado["chamadas"] = piloto.TETO_QA_ESTILO
+    chamadas = []
+
+    def juiz(imagem, referencia):
+        chamadas.append(1)
+        return {"nota": 10}
+
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"},
+        caminho, tmp_path, None, lambda *a: True, juiz, estado, mascote_dir)
+    assert chamadas == []
+    assert any("teto" in a for a in estado["avisos"])
+
+
+def _imagem_de_teste(destino, cor=(40, 80, 40)):
+    from PIL import Image
+    imagem = Image.new("RGB", (64, 64), (255, 255, 255))
+    imagem.paste(cor, (20, 20, 44, 44))
+    imagem.save(destino, "PNG")
+
+
+def test_reforco_de_estilo_nao_gasta_alem_do_orcamento(tmp_path):
+    """Sem cota de imagens ou de dólares, a primeira imagem fica com aviso."""
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    _imagem_de_teste(caminho)
+    geradas = []
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(prompt)
+        _imagem_de_teste(destino)
+        return True
+
+    def juiz(imagem, referencia):
+        return {"nota": 5}
+
+    # Cota de imagens: a única imagem obrigatória já ocupa o teto.
+    estado = _estado_qa()
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"}, caminho, raws, None, gerar, juiz,
+        estado, mascote_dir,
+        orcamento={"teto_imagens": 1, "obrigatorias": 1, "regeneradas": 0})
+    assert geradas == []
+    assert any("orçamento" in a for a in estado["avisos"])
+
+    # Cota em dólares: teto zero.
+    estado = _estado_qa()
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"}, caminho, raws, None, gerar, juiz,
+        estado, mascote_dir,
+        orcamento={"teto_imagens": piloto.MAX_IMAGENS, "obrigatorias": 1,
+                   "regeneradas": 0,
+                   "custo": {"teto_usd": 0.0, "real_usd": 0.0,
+                             "estimado_usd": 0.0}})
+    assert geradas == []
+    assert any("orçamento" in a for a in estado["avisos"])
+
+
+def test_reforco_nao_consome_a_verba_das_obrigatorias_restantes(tmp_path, monkeypatch):
+    """Caso do revisor: US$ 0,0016 para duas obrigatorias de US$ 0,0008.
+
+    O reforco da primeira nao pode gastar a verba da segunda: ele e pulado e as
+    duas obrigatorias saem.
+    """
+    monkeypatch.setenv("DRAMAMUSE_T2_TETO_USD", "0.0016")
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    saida = tmp_path / "ep"
+    saida.mkdir()
+    roteiro = {"assets": [
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "an old grandmother"},
+        {"id": "vizinho", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a neighbor"},
+    ], "cenas": []}
+    geradas = []
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(destino.name)
+        _imagem_de_teste(destino)
+        return True
+
+    resultado = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: {"nota": 5}, mascote_dir=mascote_dir)
+
+    assert len(geradas) == 2, "as duas obrigatorias saem"
+    assert resultado["regeneradas"] == 0, "o reforco e pulado"
+    assert resultado["geradas"] == 2
+    assert (saida / "img" / "avo.png").is_file()
+    assert (saida / "img" / "vizinho.png").is_file()
+    assert any("orçamento" in a for a in resultado["qa_estilo"]["avisos"])
+
+
+def test_retomada_nao_reusa_imagem_antiga_com_a_nota_da_substituta(tmp_path, monkeypatch):
+    """Interrupcao entre trocar o PNG e gravar o veredito: a retomada refaz o QA.
+
+    O PNG definitivo ja e a substituta (a troca vem antes da gravacao); sem
+    veredito gravado a retomada valida a imagem de novo em vez de anexar a nota
+    da substituta a imagem reprovada.
+    """
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    saida = tmp_path / "ep"
+    saida.mkdir()
+    roteiro = {"assets": [{"id": "avo", "tipo": "recorte", "papel": "personagem",
+                           "sujeito": "an old grandmother"}], "cenas": []}
+    notas = []
+
+    def gerar(prompt, destino, aspect):
+        cor = (38, 74, 206) if "no realistic adult proportions" in prompt \
+            else (255, 255, 255)
+        _imagem_de_teste(destino, cor)
+        return True
+
+    def juiz(imagem, referencia):
+        notas.append(imagem)
+        return {"nota": 5 if len(notas) == 1 else 9}
+
+    real_salvar = piloto._salvar_estado_juiz
+
+    def salvar_que_cai(caminho, estado):
+        if "avo" in (estado.get("assets") or {}):
+            raise RuntimeError("queda entre a troca do PNG e o veredito")
+        return real_salvar(caminho, estado)
+
+    monkeypatch.setattr(piloto, "_salvar_estado_juiz", salvar_que_cai)
+    with pytest.raises(RuntimeError, match="queda"):
+        piloto.preparar_imagens(roteiro, saida, False, gerar_imagem=gerar,
+                                juiz_estilo=juiz, mascote_dir=mascote_dir)
+    monkeypatch.setattr(piloto, "_salvar_estado_juiz", real_salvar)
+
+    from PIL import Image
+    cache = saida / "img" / "_cache_real" / "avo.png"
+    with Image.open(cache) as imagem:
+        rgba = imagem.convert("RGBA")
+        pixels = [rgba.getpixel((x, y)) for x in range(rgba.width)
+                  for y in range(rgba.height)]
+    assert any(
+        b > 150 and b > r + 40 and a > 0 for r, _g, b, a in pixels
+    ), "o PNG definitivo ja e a substituta"
+
+    # Retomada: sem veredito no estado, valida de novo e grava a nota da imagem certa.
+    resultado = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: {"nota": 9}, mascote_dir=mascote_dir)
+    assert resultado["geradas"] == 0 and resultado["regeneradas"] == 0
+    estado = json.loads((saida / piloto.ESTADO_JUIZ_NOME).read_text(encoding="utf-8"))
+    assert estado["assets"]["avo"]["nota"] == 9
+    assert estado["regeneradas"] == 1
+
+
+def test_reforcos_persistem_na_retomada_e_contam_no_teto(tmp_path, monkeypatch):
+    """O numero de reforcos vai ao qa_estilo.json e soma no teto da retomada."""
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    roteiro = {"assets": [{"id": "avo", "tipo": "recorte", "papel": "personagem",
+                           "sujeito": "an old grandmother"}], "cenas": []}
+
+    def gerar(prompt, destino, aspect):
+        _imagem_de_teste(destino)
+        return True
+
+    notas = iter([5, 5])
+    saida = tmp_path / "ep1"
+    saida.mkdir()
+    piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: {"nota": next(notas)}, mascote_dir=mascote_dir)
+    estado = json.loads((saida / piloto.ESTADO_JUIZ_NOME).read_text(encoding="utf-8"))
+    assert estado["regeneradas"] == 1
+
+    # Retomada com 15 reforcos ja feitos: cota 16 = 1 obrigatoria + 15 + 1 > 16.
+    saida2 = tmp_path / "ep2"
+    saida2.mkdir()
+    (saida2 / piloto.ESTADO_JUIZ_NOME).write_text(json.dumps(
+        {"chamadas": 0, "regeneradas": 15, "assets": {}}), encoding="utf-8")
+    resultado = piloto.preparar_imagens(
+        roteiro, saida2, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: {"nota": 5}, mascote_dir=mascote_dir)
+    assert resultado["regeneradas"] == 0
+    assert resultado["qa_estilo"]["regeneradas"] == 15
+    assert any("orçamento" in a for a in resultado["qa_estilo"]["avisos"])
+
+
+def test_reforco_recusado_pelo_provedor_mantem_a_primeira_imagem(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    caminho = tmp_path / "avo.png"
+    _imagem_de_teste(caminho)
+    antes = caminho.read_bytes()
+    estado = _estado_qa()
+    geradas = []
+
+    def gerar(prompt, destino, aspect):
+        geradas.append(prompt)
+        raise RuntimeError("Runware recusou")
+
+    piloto._qa_estilo_do_recorte(
+        {"id": "avo", "tipo": "recorte", "papel": "personagem",
+         "sujeito": "a grandmother"}, caminho, raws, None, gerar,
+        lambda imagem, referencia: {"nota": 5}, estado, mascote_dir,
+        orcamento={"teto_imagens": piloto.MAX_IMAGENS, "obrigatorias": 1,
+                   "regeneradas": 0})
+    assert len(geradas) == 1
+    assert caminho.read_bytes() == antes
+    assert any("falhou" in a for a in estado["avisos"])
+
+
+def test_estado_do_juiz_persiste_e_retomada_soma_chamadas(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    saida = tmp_path / "ep"
+    saida.mkdir()
+    roteiro = {"assets": [{"id": "avo", "tipo": "recorte",
+                           "papel": "personagem",
+                           "sujeito": "an old grandmother"}], "cenas": []}
+    chamadas = []
+
+    def gerar(prompt, destino, aspect):
+        _imagem_de_teste(destino)
+        return True
+
+    def juiz(imagem, referencia):
+        chamadas.append(1)
+        return {"nota": 9}
+
+    r1 = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar, juiz_estilo=juiz,
+        mascote_dir=mascote_dir)
+    assert r1["geradas"] == 1 and r1["regeneradas"] == 0
+    assert chamadas == [1]
+    estado = json.loads((saida / piloto.ESTADO_JUIZ_NOME).read_text(encoding="utf-8"))
+    assert estado["chamadas"] == 1
+    assert estado["assets"]["avo"]["nota"] == 9
+
+    # Retomada: imagem com veredito é reusada sem chamar o juiz de novo.
+    r2 = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: pytest.fail("juiz chamado de novo"),
+        mascote_dir=mascote_dir)
+    assert r2["reusadas"] == 1 and r2["geradas"] == 0
+    assert r2["qa_estilo"]["chamadas"] == 1
+
+
+def test_teto_de_chamadas_do_juiz_soma_entre_execucoes(tmp_path):
+    mascote_dir = _mascote_de_teste(tmp_path / "mascote")
+    saida = tmp_path / "ep"
+    (saida).mkdir()
+    (saida / piloto.ESTADO_JUIZ_NOME).write_text(
+        json.dumps({"chamadas": piloto.TETO_QA_ESTILO, "assets": {}}),
+        encoding="utf-8")
+    roteiro = {"assets": [{"id": "avo", "tipo": "recorte",
+                           "papel": "personagem",
+                           "sujeito": "an old grandmother"}], "cenas": []}
+
+    def gerar(prompt, destino, aspect):
+        _imagem_de_teste(destino)
+        return True
+
+    resultado = piloto.preparar_imagens(
+        roteiro, saida, False, gerar_imagem=gerar,
+        juiz_estilo=lambda *a: pytest.fail("teto já consumido"),
+        mascote_dir=mascote_dir)
+    assert resultado["qa_estilo"]["chamadas"] == piloto.TETO_QA_ESTILO
+    assert any("teto" in a for a in resultado["qa_estilo"]["avisos"])
+    assert (saida / "img" / "avo.png").is_file()
+
+
+def test_narrador_nao_confunde_im_sure_com_nome():
+    """"I'm sure" nao e autoapresentacao: Sure nao vira nome do narrador."""
+    cenas = [{"fala": "I'm sure it was there."},
+             {"fala": "I am home now."},
+             {"fala": "I'm sorry, I ran."}]
+    assert piloto._nomes_do_narrador(cenas) == set()
+
+
+def test_narrador_reconhece_as_formas_reais_de_autoapresentacao():
+    cenas = [{"fala": "My name is Daniel. I am thirty years old."},
+             {"fala": "Call me Ana, everyone does."},
+             {"fala": "I'm Tobias, and this is my story."},
+             {"fala": "I am Marcos."}]
+    assert piloto._nomes_do_narrador(cenas) == {"daniel", "ana", "tobias",
+                                                "marcos"}
+
+
+def test_asset_com_sujeito_de_narrador_e_reprovado():
+    base = {"tipo": "recorte", "papel": "personagem", "nomes": []}
+    for sujeito in ("Daniel, the narrator of this story",
+                    "the protagonist walking home",
+                    "the one telling the tale",
+                    "an old man who tells this story"):
+        assert piloto._asset_eh_narrador({**base, "sujeito": sujeito}), sujeito
+    # Coadjuvante que conta historias continua passando.
+    assert not piloto._asset_eh_narrador({
+        **base, "sujeito": "an old grandmother, a storyteller holding a lantern"})
+
+
+def test_validacao_remove_asset_que_representa_o_narrador(capsys):
+    minimo = {
+        "assets": [
+            {"id": "bg", "tipo": "fundo", "papel": "fundo",
+             "tipo_fundo": "fazenda", "sujeito": "a farm at night"},
+            {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow figure"},
+        ],
+        "cenas": [{"id": "c01", "fala": "I saw it.", "fundo": "bg",
+                   "presentes": [], "mascote": {"pose": "parado"}}],
+    }
+    piloto._validar_roteiro_minimo(json.loads(json.dumps(minimo)))
+
+    # Pronome de 1ª pessoa em `nomes`: asset removido com aviso, sem derrubar.
+    com_nome = json.loads(json.dumps(minimo))
+    com_nome["assets"].append(
+        {"id": "eu", "tipo": "recorte", "papel": "personagem",
+         "nomes": ["I", "me"], "sujeito": "a young boy"})
+    com_nome["cenas"][0]["presentes"] = ["eu"]
+    piloto._validar_roteiro_minimo(com_nome)
+    assert [a["id"] for a in com_nome["assets"]] == ["bg", "monstro"]
+    assert com_nome["cenas"][0]["presentes"] == []
+    assert "removido" in capsys.readouterr().out
+
+
+def test_heuristica_do_narrador_nao_rejeita_coadjuvante_storyteller(capsys):
+    """Coadjuvante descrito como storyteller passa; o narrador-por-nome cai."""
+    minimo = {
+        "assets": [
+            {"id": "bg", "tipo": "fundo", "papel": "fundo",
+             "tipo_fundo": "fazenda", "sujeito": "a farm at night"},
+            {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow figure"},
+            # Coadjuvante: a descrição cita "storyteller"/lantern, mas não é o narrador.
+            {"id": "avo", "tipo": "recorte", "papel": "personagem",
+             "nomes": ["grandmother", "lantern"],
+             "sujeito": "an old grandmother, a storyteller holding a lantern"},
+        ],
+        "cenas": [{"id": "c01", "fala": "I saw it.", "fundo": "bg",
+                   "presentes": ["avo"], "mascote": {"pose": "parado"}}],
+    }
+    piloto._validar_roteiro_minimo(minimo)
+    assert "avo" in [a["id"] for a in minimo["assets"]]
+
+    # "Daniel" é o nome com que o narrador se apresenta: removido (revisor).
+    com_daniel = json.loads(json.dumps(minimo))
+    com_daniel["cenas"][0]["fala"] = "My name is Daniel. I am thirty years old."
+    com_daniel["assets"].append(
+        {"id": "daniel", "tipo": "recorte", "papel": "personagem",
+         "nomes": ["Daniel"], "sujeito": "Daniel, a 30-year-old man"})
+    com_daniel["cenas"][0]["presentes"].append("daniel")
+    piloto._validar_roteiro_minimo(com_daniel)
+    assert "daniel" not in [a["id"] for a in com_daniel["assets"]]
+    assert "daniel" not in com_daniel["cenas"][0]["presentes"]
+    assert "removido" in capsys.readouterr().out

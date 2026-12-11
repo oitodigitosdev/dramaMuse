@@ -257,6 +257,14 @@ def _mudou_modo_ou_referencia(novo: dict, salvo: dict) -> bool:
     return eh_modelado(novo) and _id_da_referencia(novo) != _id_da_referencia(salvo)
 
 
+def _t2_modelado_adulto(template: str | None, roteiro: dict) -> bool:
+    """O T2 (animado) nao reusa modelado com fala em 1a pessoa de vida adulta."""
+    if template != "animado" or not eh_modelado(roteiro):
+        return False
+    from . import modelado as modelado_mod
+    return bool(modelado_mod.falas_com_marca_de_adulto(roteiro))
+
+
 def roteiro_salvo_na_retomada(tema: str, out_dir: str,
                               referencia_id: str | None = None) -> dict | None:
     """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
@@ -1385,7 +1393,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if retomando and os.path.exists(roteiro_path):
             with open(roteiro_path, encoding="utf-8") as f:
                 salvo = json.load(f)
-            if _mesma_referencia_modelada(roteiro, salvo):
+            if (_mesma_referencia_modelada(roteiro, salvo)
+                    and not _t2_modelado_adulto(template, salvo)):
                 # Regra 12: o recibo vincula o roteiro como o app gravou; a forma
                 # remontada pela release nova nao pode invalidar a voz ja paga.
                 referencia = _referencia_do_roteiro(salvo)
@@ -1394,7 +1403,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     modelado.conferir_literal(referencia, salvo)
                 roteiro = salvo
                 _exigir_recibo_vigente(pasta, roteiro, dry_run)
-            elif _mudou_modo_ou_referencia(roteiro, salvo):
+            elif (_mudou_modo_ou_referencia(roteiro, salvo)
+                    or _t2_modelado_adulto(template, salvo)):
                 # Troca de modo (inventado <-> modelado) ou de referencia modelada:
                 # julga o roteiro novo do zero sem copiar o recibo antigo; `atualizar_insumos`
                 # invalida e apaga a midia dos insumos anteriores preservando o custo gasto.
@@ -1415,18 +1425,29 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     elif (reaproveitar or retomando) and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = json.load(f)
-        # O normalizador preserva os campos da cena: RAW e efetivo ficam
-        # equivalentes e o recibo Jev vale nos dois.
-        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-        roteiro = _normalizar_roteiro(roteiro, tema)
-        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
-        if roteiro.get("roteiro_template") != roteiro_template_info:
+        if _t2_modelado_adulto(template, roteiro):
+            # T2 nao reabre um modelado recusado por fala adulta: gera inventado.
+            print("NARRADOR_ADULTO — roteiro modelado salvo tem fala adulta em 1a "
+                  "pessoa; T2 gera roteiro inventado", flush=True)
+            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
+                                        antes_de_medir=antes_de_medir,
+                                        template_video=template)
             gravar(roteiro)
-        roteiro_novo = False
+            roteiro_novo = True
+        else:
+            # O normalizador preserva os campos da cena: RAW e efetivo ficam
+            # equivalentes e o recibo Jev vale nos dois.
+            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+            roteiro = _normalizar_roteiro(roteiro, tema)
+            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
+            if roteiro.get("roteiro_template") != roteiro_template_info:
+                gravar(roteiro)
+            roteiro_novo = False
     else:
         # Sem `medir` aqui — a sintese so roda depois do corte >= 8.
         roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
-                                    antes_de_medir=antes_de_medir)
+                                    antes_de_medir=antes_de_medir,
+                                    template_video=template)
         gravar(roteiro)
         roteiro_novo = True
     if eh_modelado(roteiro):
