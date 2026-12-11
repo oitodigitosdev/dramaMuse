@@ -48,9 +48,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from ..contrato import perfil_ativo
 
 RAIZ = Path(__file__).resolve().parents[3]
 CAMINHO_PILOTO = RAIZ / "scripts" / "piloto_recortes.py"
@@ -610,8 +613,42 @@ def _renderizar_pelo_executor(t2: Path, destino: Path) -> dict:
         )
 
 
+def alvo_loudness(contrato) -> float:
+    """Ponto médio da faixa de loudness do contrato (em LUFS)."""
+    minimo, maximo = contrato.lufs
+    return (minimo + maximo) / 2
+
+
+def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
+    """Normaliza o áudio do MP4 para o alvo do contrato sem reencodar o vídeo.
+
+    O piloto mixa por volta de -19,5 LUFS e o contrato EN pede -16 a -13 (`contrato.lufs`).
+    Usa a mesma medida de dois passos do T1 (`render._loudnorm_medido`) com
+    `-c:v copy`: o stream de vídeo sai idêntico e só o áudio AAC é reencodado.
+    """
+    from .. import render
+
+    if contrato is None:
+        contrato = perfil_ativo()
+    caminho = Path(caminho)
+    filtro = render._loudnorm_medido(str(caminho), alvo=alvo_loudness(contrato))
+    tmp = caminho.with_name(caminho.name + ".loudnorm.mp4")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(caminho),
+             "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filtro,
+             *render.ARGS_MP4_MUX, str(tmp)],
+            check=True, capture_output=True, text=True)
+        os.replace(tmp, caminho)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return str(caminho)
+
+
 def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
-                       dry_run: bool, custo_runware: dict | None = None) -> dict:
+                       dry_run: bool, custo_runware: dict | None = None,
+                       contrato=None) -> dict:
     """Grava o mínimo em `<pasta>/t2` e roda o piloto; devolve o `short.mp4`.
 
     `trilha` é a faixa já escolhida e com crédito validado pelo prólogo do
@@ -624,7 +661,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     é exportada das marcas de palavra em `<pasta>/legendas.srt`. Com
     `DRAMAMUSE_T2_SO_PROPS=1` para depois das props e devolve
     `{"so_props": True, ...}`. `custo_runware`, quando passado, acumula o gasto
-    Runware e desliga o fallback pago do MiniMax.
+    Runware e desliga o fallback pago do MiniMax. `contrato` define o alvo de
+    loudness do áudio final (senão `perfil_ativo()`).
     """
     from .. import remotion_m4
 
@@ -712,5 +750,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     if not origem.is_file():
         raise RuntimeError(
             f"o render do T2 não gerou {origem} (composição ausente no kit?)")
+    # O piloto mixa perto de -19,5 LUFS; o contrato EN pede -16 a -13. Normaliza
+    # o áudio no próprio render antes de gravar o short.mp4 (vídeo em copy).
+    normalizar_loudness(origem, contrato)
     shutil.copy2(origem, destino)
     return resultado_t2

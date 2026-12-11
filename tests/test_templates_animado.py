@@ -4,6 +4,7 @@ Tudo offline: o dry-run monta o mínimo por código e o piloto usa placeholders.
 Nenhuma chamada de LLM real, nenhum render de vídeo, nenhum Node.
 """
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -374,6 +375,13 @@ def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, fa
 
     monkeypatch.setattr(animado.PILOTO, "executar", fake_executar)
     chamadas = []
+    normalizadas = []
+
+    def normalizar(caminho, contrato=None):
+        normalizadas.append(caminho)
+        return str(caminho)
+
+    monkeypatch.setattr(animado, "normalizar_loudness", normalizar)
 
     def rodar(cmd, *, cwd, **kwargs):
         kit = Path(cwd)
@@ -405,6 +413,7 @@ def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, fa
             resultado = animado.renderizar_animado("out", _roteiro(), dry_run=True)
             assert resultado["mp4"] == "short.mp4"
             assert Path("out/short.mp4").read_bytes() == b"mp4"
+            assert Path(normalizadas[0]) == Path("out/t2/piloto_recortes.mp4")
         assert len(chamadas) == 2
         assert chamadas[0] == chamadas[1]
         assert not list(Path(raiz).iterdir())
@@ -499,3 +508,50 @@ def test_imagens_do_t2_acumulam_custo_e_nao_caem_no_minimax(tmp_path, monkeypatc
 
     assert chamadas == {"runware": 1, "minimax": 0}
     assert resultado["custo_runware"] is custo_runware
+
+
+def _md5_video(caminho: Path) -> str:
+    """MD5 dos pacotes do stream de vídeo (prova de `-c:v copy`)."""
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(caminho), "-map", "0:v:0",
+         "-c", "copy", "-f", "md5", "-"],
+        capture_output=True, text=True, check=True)
+    return r.stdout.strip()
+
+
+def _cor_video(caminho: Path) -> dict:
+    resultado = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=color_range,color_space,color_transfer,color_primaries",
+         "-of", "json", str(caminho)],
+        capture_output=True, text=True, check=True)
+    return json.loads(resultado.stdout)["streams"][0]
+
+
+def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
+    from dramamuse.contrato import perfil
+    from dramamuse.verificar import _lufs
+
+    mp4 = tmp_path / "mix-baixo.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", "color=c=0x202020:s=160x284:r=30:d=3",
+         "-f", "lavfi", "-i", "aevalsrc=0.02*sin(2*PI*220*t):s=48000:d=3",
+         "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast",
+         "-pix_fmt", "yuv420p", "-colorspace", "bt470bg",
+         "-color_primaries", "bt470bg", "-color_trc", "gamma28",
+         "-c:a", "aac", "-ar", "48000", "-shortest",
+         str(mp4)], check=True)
+
+    contrato = perfil("en_folclore")
+    assert _lufs(str(mp4)) < contrato.lufs[0]  # mix do piloto ~-19,5 LUFS
+    video_antes = _md5_video(mp4)
+    cor_antes = _cor_video(mp4)
+    assert cor_antes["color_space"] == "bt470bg"
+
+    animado.normalizar_loudness(mp4, contrato)
+
+    medido = _lufs(str(mp4))
+    assert contrato.lufs[0] <= medido <= contrato.lufs[1]
+    assert _md5_video(mp4) == video_antes
+    assert _cor_video(mp4) == cor_antes
