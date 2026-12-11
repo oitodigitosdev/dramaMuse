@@ -30,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -81,7 +82,7 @@ ATEMPO_MIN = 0.85
 RATE_MIN = -35
 # Versão da calibração de ritmo: entra na assinatura da fala para invalidar
 # áudios em cache sintetizados antes de o piloto corrigir para baixo.
-CALIBRACAO_RITMO = "v2-desacelera"
+CALIBRACAO_RITMO = "v3-desacelera-com-marcas"
 # A narração concatenada pode divergir no máximo isto da soma das falas + pausas.
 TOLERANCIA_NARRACAO_S = 0.3
 GANHO_MUSICA = 1.0       # cama contínua; os -20 dB sob a voz vêm do ducking
@@ -1653,6 +1654,17 @@ def _sintetizar_gemini(fala: str, destino: Path, estilo: str | None,
     raise ultimo
 
 
+def _voz_gemini(voz_cfg: dict) -> str:
+    from dramamuse import tts_gemini
+
+    return str((voz_cfg.get("gemini") or {}).get("voz") or tts_gemini.voz_ativa())
+
+
+def _ritmo_edge(voz_cfg: dict) -> int:
+    ritmo = voz_cfg.get("ritmo")
+    return int(ritmo) if _numero(ritmo) else RITMO_PILOTO
+
+
 def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
                         *, dry_run: bool = False) -> str:
     """Hash do insumo da fala: provedor, voz, estilo, modelo e texto.
@@ -1661,29 +1673,27 @@ def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
     do cache e o nome do `fala-NN`: a fala antiga deixa de ser reaproveitada."""
     voz_cfg = template.get("voz") or {}
     provedor = str(voz_cfg.get("provedor") or "edge")
-    gemini = voz_cfg.get("gemini") or {}
     modelo = str(voz_cfg.get("modelo") or "")
     if provedor == "gemini":
         from dramamuse import tts_gemini
 
-        voz = str(gemini.get("voz") or tts_gemini.voz_ativa())
+        voz = _voz_gemini(voz_cfg)
         modelo = tts_gemini.modelo_ativo()
     else:
         voz = voz_edge or str(voz_cfg.get("voz") or "")
-    base = json.dumps({
+    insumos = {
         "provedor": provedor,
         "voz": voz,
         "estilo": str(voz_cfg.get("estilo") or ""),
         "modelo": modelo,
-        # Edge: rate do template e a versão da calibração entram na assinatura
-        # para o cache antigo (mais rápido, sem desaceleração) não ser reusado.
-        "ritmo": (int(voz_cfg["ritmo"]) if _numero(voz_cfg.get("ritmo"))
-                  else RITMO_PILOTO) if provedor != "gemini" else None,
-        "calibracao": CALIBRACAO_RITMO if provedor != "gemini" else None,
         "texto": fala,
         "dry_run": dry_run,
-    }, ensure_ascii=False, sort_keys=True)
-    return _hash(base)
+    }
+    if provedor != "gemini" and not dry_run:
+        insumos.update(ritmo=_ritmo_edge(voz_cfg),
+                       ritmo_alvo_ppm=voz_cfg.get("ritmo_alvo_ppm"),
+                       calibracao=CALIBRACAO_RITMO)
+    return _hash(json.dumps(insumos, ensure_ascii=False, sort_keys=True))
 
 
 def _duracao(caminho: str | Path) -> float:
@@ -1843,7 +1853,7 @@ def _calibrar_ritmo(fala: str, caminho: str | Path, template: dict, *,
 
     Abaixo da meta acelera (como sempre); acima só desacelera quando
     `desacelerar` está ligado (fala Edge já ressintetizada mais devagar).
-    A medeção usa a duração sem silêncio de borda. O `atempo` roda antes do
+    A medição usa a duração sem silêncio de borda. O `atempo` roda antes do
     alinhamento (Whisper) para as marcas baterem com o áudio final."""
     meta = (template.get("voz") or {}).get("ritmo_alvo_ppm") or [145, 155]
     try:
@@ -1926,9 +1936,8 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
 
     from dramamuse import tts
 
-    rate = (int(voz_cfg["ritmo"]) if _numero(voz_cfg.get("ritmo"))
-            else RITMO_PILOTO)
-    sentencas, dur = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
+    rate = _ritmo_edge(voz_cfg)
+    sentencas, _ = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
         fala, str(destino), voz, False, rate,
     )
     _padronizar_fala(destino)
@@ -1942,13 +1951,19 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
         print(f"ritmo: {antes:.0f} palavras/min acima da meta; "
               f"ressintetizando no Edge a {novo_rate:+d}% (era {rate:+d}%)",
               flush=True)
-        sentencas, dur = tts._sintetizar_um(  # noqa: SLF001
+        sentencas, _ = tts._sintetizar_um(  # noqa: SLF001
             fala, str(destino), voz, False, novo_rate,
         )
         _padronizar_fala(destino)
     atempo = _calibrar_ritmo(fala, destino, template, desacelerar=True)
     dur = _duracao(destino)
     palavras = [p for sentenca in sentencas for p in sentenca["palavras"]]
+    if atempo != 1.0:
+        palavras = [
+            {**p, "start_ms": round(p["start_ms"] / atempo),
+             "end_ms": round(p["end_ms"] / atempo)}
+            for p in palavras
+        ]
     return palavras, float(dur), atempo
 
 
@@ -1972,23 +1987,6 @@ def _carregar_cache(caminho: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return dados if isinstance(dados, dict) else {}
-
-
-def _anotar_ppm_tempos(pasta: Path, ppm: float) -> None:
-    """Grava o ppm final do episódio em `_meta` do cache de tempos.
-
-    O mix roda depois da narração, então é aí que o valor final existe; vale
-    para `tempos.json` (real) e `tempos-dry.json` (amostra offline)."""
-    for nome in ("tempos.json", "tempos-dry.json"):
-        caminho = Path(pasta) / nome
-        if not caminho.is_file():
-            continue
-        dados = _carregar_cache(caminho)
-        if not dados:
-            continue
-        dados.setdefault("_meta", {})["ppm"] = round(float(ppm), 1)
-        caminho.write_text(
-            json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _concatenar_narracao(lista: Path, destino: Path) -> None:
@@ -2091,12 +2089,16 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
                 else:
                     if provedor_efetivo == "gemini" and ja_sintetizou_gemini and pausa > 0:
                         time.sleep(pausa)
-                    try:
-                        palavras, _, atempo = _sintetizar_cena(
-                            fala, destino, voz, template_uso,
-                            orcamento=orcamento_espera)
-                    except Exception as erro:  # noqa: BLE001 - só a síntese dispara o fallback
-                        raise _FalhaSintese(erro) from erro
+                    # Só o áudio calibrado e alinhado pode ser reutilizado.
+                    with tempfile.TemporaryDirectory(dir=pasta, prefix=".sintese-") as temp:
+                        parcial = Path(temp) / destino.name
+                        try:
+                            palavras, _, atempo = _sintetizar_cena(
+                                fala, parcial, voz, template_uso,
+                                orcamento=orcamento_espera)
+                        except Exception as erro:  # noqa: BLE001 - só a síntese dispara o fallback
+                            raise _FalhaSintese(erro) from erro
+                        parcial.replace(destino)
                     if provedor_efetivo == "gemini":
                         ja_sintetizou_gemini = True
                     novos.append(destino)
@@ -2149,23 +2151,22 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
             print(f"Aviso: Gemini TTS falhou ({type(erro).__name__}: "
                   f"{_tts.redigir(str(erro))[:120]}); "
                   "episodio inteiro no fallback edge", flush=True)
-            # Nunca mistura vozes: as falas Gemini parciais deste episódio são
-            # descartadas e todas as cenas são refeitas na voz Edge do template.
-            for arquivo in novos_gemini:
-                Path(arquivo).unlink(missing_ok=True)
-            print(f"narração: {len(novos_gemini)} fala(s) Gemini descartada(s); "
-                  f"todas refeitas no Edge ({voz})", flush=True)
             try:
                 estado = _rodar("edge")
             except _FalhaSintese as falha_edge:
-                raise falha_edge.erro
+                raise falha_edge.erro from None
+            # Preserva as falas completas do Gemini se o Edge também falhar.
+            for arquivo in novos_gemini:
+                arquivo.unlink(missing_ok=True)
+            print(f"narração: {len(novos_gemini)} fala(s) Gemini descartada(s); "
+                  f"todas refeitas no Edge ({voz})", flush=True)
             provedor_efetivo = "edge"
     else:
         provedor_efetivo = provedor
         try:
             estado = _rodar(provedor_efetivo)
         except _FalhaSintese as falha:
-            raise falha.erro
+            raise falha.erro from None
 
     durs = estado["durs"]
     durs_validacao = estado["durs_validacao"]
@@ -2221,9 +2222,12 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
     # Telemetria: provedor efetivo e ritmo final (ppm) auditáveis no mesmo
     # arquivo dos tempos. A chave `_meta` não é assinatura de fala.
     ppm = round(len(palavras_absolutas) * 60.0 / total, 1) if total > 0 else 0.0
+    voz_efetiva = None if dry_run else voz
+    if provedor_efetivo == "gemini":
+        voz_efetiva = _voz_gemini(voz_cfg)
     novo_cache["_meta"] = {
         "provedor_tts": provedor_efetivo,
-        "voz": None if dry_run else voz,
+        "voz": voz_efetiva,
         "fallback_tts": fallback_tts,
         "ppm": ppm,
     }
@@ -2236,7 +2240,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
         "palavras": palavras_absolutas,
         "cenas": cenas,
         "provedor_tts": provedor_efetivo,
-        "voz_tts": None if dry_run else voz,
+        "voz_tts": voz_efetiva,
         "fallback_tts": fallback_tts,
         "ppm": ppm,
     }
@@ -2771,10 +2775,8 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     _rodar(comando, "mix final")
 
     n_palavras = sum(len(tempo["palavras"]) for tempo in narracao["cenas"])
-    wpm = n_palavras / total * 60.0 if total > 0 else 0.0
-    # Telemetria: o ppm final do episódio (o mesmo do log abaixo) também fica
-    # em `_meta.ppm` do tempos.json, ao lado do provedor de voz efetivo.
-    _anotar_ppm_tempos(pasta, wpm)
+    dur_narracao = float(narracao["duracao_s"])
+    wpm = n_palavras / dur_narracao * 60.0 if dur_narracao > 0 else 0.0
     print(f"mix: {destino} ({_duracao(destino):.2f}s; música "
           f"{Path(faixa).name if faixa else 'sintetizada'}; "
           f"{len(posicoes)} sfx)", flush=True)
@@ -4296,6 +4298,7 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
             "provedor": narracao["provedor_tts"],
             "voz": narracao.get("voz_tts"),
             "fallback": narracao.get("fallback_tts"),
+            "ppm": narracao.get("ppm"),
         }
     if cenas and float(cenas[-1].get("loop_s") or 0.0) > 0:
         # Loop exato: os últimos `loop_s` repetem o 1º quadro do vídeo, congelado
@@ -4471,8 +4474,6 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     mix = preparar_mix(roteiro, narracao, saida, sfx_dir=sfx_dir,
                        template=template, cauda_s=cauda_s)
     narracao["audio"] = mix["audio"]
-    # ppm do episódio (mesma medida do log/mix) para a telemetria do manifesto.
-    narracao["ppm"] = mix.get("palavras_por_minuto")
     imagens = preparar_imagens(roteiro, saida, dry_run, gerar_imagem=gerar_imagem)
     aspectos_mascote = preparar_mascotes(saida, mascote_dir, dry_run)
     aspectos = _aspectos_assets(roteiro, saida)

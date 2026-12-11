@@ -169,6 +169,8 @@ def test_dry_run_so_props_cobre_a_duracao_sem_buracos(dry):
     assert resultado["renders"] == {}
     assert resultado["mix"]["palavras_por_minuto"] > 0
     assert 140 <= resultado["mix"]["palavras_por_minuto"] <= 155
+    tempos = json.loads((saida / "audio" / "tempos-dry.json").read_text())
+    assert tempos["_meta"]["ppm"] == props_a["tts"]["ppm"] == resultado["mix"]["palavras_por_minuto"]
     assert props_recortes["cenas"] == props_a["cenas"]
 
 
@@ -1001,15 +1003,18 @@ def test_gemini_ok_segue_gemini(monkeypatch, tmp_path, capsys):
         _roteiro_tres(), tmp_path / "saida", dry_run=False, template=TEMPLATE_GEMINI)
 
     assert narracao["provedor_tts"] == "gemini"
+    assert narracao["voz_tts"] == "Zephyr"
     assert narracao["fallback_tts"] is None
     assert [p for p, _ in chamadas] == ["gemini"] * 3
     assert "fallback edge" not in capsys.readouterr().out
     meta = json.loads(
         (tmp_path / "saida" / "audio" / "tempos.json").read_text(encoding="utf-8"))
     assert meta["_meta"]["provedor_tts"] == "gemini"
+    assert meta["_meta"]["voz"] == "Zephyr"
     assert meta["_meta"]["fallback_tts"] is None
-    # ppm do episódio (3 palavras em 3 falas de 1 s + 2 pausas de 0,35 s)
-    assert meta["_meta"]["ppm"] == narracao["ppm"] == pytest.approx(48.6, abs=0.1)
+    # O padding do MP3 varia entre versões do ffmpeg.
+    ppm = round(3 * 60 / piloto._duracao(narracao["audio"]), 1)
+    assert meta["_meta"]["ppm"] == narracao["ppm"] == ppm
 
 
 def test_assinatura_da_fala_separa_edge_de_gemini():
@@ -1017,6 +1022,52 @@ def test_assinatura_da_fala_separa_edge_de_gemini():
     edge = piloto._assinatura_da_fala(
         "one two", _template_edge(), TEMPLATE_GEMINI["voz"]["voz"])
     assert gemini != edge
+
+
+def test_reutiliza_fala_gemini_gravada_antes_da_calibracao_edge(monkeypatch, tmp_path):
+    from dramamuse import tts_gemini
+
+    fala = "one"
+    insumos = {
+        "provedor": "gemini", "voz": "Zephyr", "estilo": "hushed and scared",
+        "modelo": tts_gemini.modelo_ativo(), "texto": fala, "dry_run": False,
+    }
+    assinatura = piloto._hash(json.dumps(insumos, ensure_ascii=False, sort_keys=True))
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    piloto._silencio_mp3(audio / f"fala-01-{assinatura}.mp3", 1.0)
+
+    def sintetizar(*args, **kwargs):
+        pytest.fail("Tentou sintetizar uma fala Gemini já gravada")
+
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar)
+    narracao = piloto.preparar_narracao(
+        {"cenas": [{"id": "s01", "fala": fala}]}, tmp_path, False, TEMPLATE_GEMINI)
+    assert narracao["provedor_tts"] == "gemini"
+
+
+def test_erro_no_ajuste_edge_nao_poe_audio_incompleto_no_cache(monkeypatch, tmp_path):
+    chamadas = []
+
+    def sintetizar(fala, destino, voz, template, *, orcamento=None):
+        provedor = template["voz"]["provedor"]
+        chamadas.append((provedor, fala))
+        if provedor == "gemini" and fala != "one":
+            raise _erro_http(429)
+        piloto._silencio_mp3(destino, 1.0)
+        if provedor == "edge":
+            raise RuntimeError("falha ao ajustar o ritmo")
+        return piloto.distribuir_palavras(fala, 1.0), 1.0, 1.0
+
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar)
+    monkeypatch.setattr(piloto.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="falha ao ajustar o ritmo"):
+        piloto.preparar_narracao(_roteiro_tres(), tmp_path, False, TEMPLATE_GEMINI)
+
+    assinatura = piloto._assinatura_da_fala("one", TEMPLATE_GEMINI)
+    arquivos = sorted(p.name for p in (tmp_path / "audio").glob("fala-*.mp3"))
+    assert arquivos == [f"fala-01-{assinatura}.mp3"]
+    assert chamadas == [("gemini", "one"), ("gemini", "two"), ("edge", "one")]
 
 
 def test_espera_do_gemini_para_no_orcamento_e_cai_para_o_edge(monkeypatch, tmp_path):
@@ -1255,6 +1306,21 @@ def test_edge_abaixo_da_meta_acelera_como_hoje(tmp_path, monkeypatch):
     assert chamadas == [-15]  # sem ressíntese
     assert atempo > 1.0
     assert 145 <= piloto._medir_ppm(FALA_30, destino) <= 155
+
+
+def test_edge_no_piso_desacelera_audio_e_marcas_juntos(tmp_path, monkeypatch):
+    from dramamuse import tts
+
+    chamadas: list[int] = []
+    monkeypatch.setattr(tts, "_sintetizar_um", _edge_falso(300.0, chamadas))
+    destino = tmp_path / "fala.mp3"
+
+    palavras, dur, atempo = piloto._sintetizar_cena(
+        FALA_30, destino, "en-US-ChristopherNeural", _template_edge_ritmo())
+
+    assert chamadas == [-15, -35]
+    assert atempo == 0.85
+    assert palavras[-1]["end_ms"] / 1000 == pytest.approx(dur, abs=0.08)
 
 
 # --------------------------------------------------------------------------

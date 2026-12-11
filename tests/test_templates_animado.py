@@ -264,7 +264,7 @@ def test_metricas_e_props_registram_o_provedor_efetivo():
         {"cenas": [], "assets": []}, narracao, "recortes")
     assert props["tts"] == {"provedor": "edge",
                             "voz": "en-US-ChristopherNeural",
-                            "fallback": "gemini 429"}
+                            "fallback": "gemini 429", "ppm": 150.0}
 
 
 def test_mascote_ausente_falha_antes_de_gastar(tmp_path, monkeypatch):
