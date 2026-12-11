@@ -150,6 +150,16 @@ def _regras() -> str:
         "a `mascote` object and at least " + str(PILOTO.MASCOTE_MINIMO_FRACAO)
         + " of the scenes (rounded up, minimum one) must carry it too. Do not "
         "leave every `mascote` null.\n"
+        "- NARRATOR (universal rule, whatever the source script says): the story "
+        "is told in the first person, and whoever says 'I'/'me'/'my' is ALWAYS "
+        "represented by the mascot, a boy about 10 years old in a green hoodie; "
+        "he is the protagonist who lives the story, not an observer. NEVER create "
+        "a `recorte` asset for the narrator/protagonist/'I'/'me' at any age (no "
+        "`nomes` with I/me/myself/narrator/protagonist and no `sujeito` "
+        "describing the narrator as a separate character), even when the English "
+        "script calls the narrator an adult or gives him a name. Adults "
+        "(grandmother, father, neighbor) may appear only as secondary "
+        "characters.\n"
         "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
         "- Image ceiling: each asset is one generated image, plus one per extra "
@@ -403,6 +413,9 @@ def _metricas(resultado: dict) -> dict:
         "ppm": narracao.get("ppm"),
         "imagens_geradas": int(imagens.get("geradas") or 0),
         "imagens_reusadas": int(imagens.get("reusadas") or 0),
+        "imagens_regeneradas": int(imagens.get("regeneradas") or 0),
+        "imagens_custo_estimado_usd": round(
+            int(imagens.get("geradas") or 0) * PILOTO.CUSTO_IMAGEM_ESTIMADO_USD, 6),
         "renderizado": bool(renders.get(ESTILO)),
     }
 
@@ -893,6 +906,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             mascote_dir=mascote_dir,
             sfx_dir=str(sfx_licenciado),
             gerar_imagem=_imagem_com_custo,
+            custo=custo_runware,
         )
     finally:
         if musica_antes is None:
