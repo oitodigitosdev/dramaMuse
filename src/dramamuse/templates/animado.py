@@ -436,12 +436,49 @@ def _existe_arquivo(caminho: Path) -> bool:
         return False
 
 
+def _biblioteca_ativa():
+    """Módulo `dramamuse.biblioteca` quando a raiz existe; senão None."""
+    try:
+        from .. import biblioteca
+    except Exception:  # noqa: BLE001 - biblioteca ausente não derruba o T2
+        return None
+    try:
+        return biblioteca if biblioteca.disponivel() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pasta_mascote_biblioteca() -> str | None:
+    """Pasta `mascotes/mascote_menino` da biblioteca, com todas as poses."""
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return None
+    try:
+        entrada = biblioteca.obter("mascote_menino")
+    except Exception:  # noqa: BLE001
+        return None
+    if not entrada or entrada.get("tipo") != "mascote":
+        return None
+    base = entrada.get("arquivos") or {}
+    if "base" not in base:
+        return None
+    pasta = (biblioteca.raiz() / str(base["base"])).parent
+    if all(_existe_arquivo(pasta / f"{pose}.png") for pose in PILOTO.MASCOTES_IMAGENS):
+        return str(pasta)
+    return None
+
+
 def exigir_mascote(*, dry_run: bool) -> str | None:
-    """Valida as poses reais antes de qualquer etapa paga do T2."""
+    """Valida as poses reais antes de qualquer etapa paga do T2.
+
+    Precedência: `DRAMAMUSE_T2_MASCOTE_DIR`, depois a biblioteca
+    (`tipo=mascote`, id `mascote_menino`) e, por fim, a pasta padrão do piloto.
+    """
     mascote_dir = os.environ.get(ENV_MASCOTE_DIR) or None
+    da_biblioteca = _pasta_mascote_biblioteca()
     if dry_run:
-        return mascote_dir
-    pasta = Path(mascote_dir or PILOTO.PASTA_MASCOTE_PADRAO)
+        return mascote_dir or da_biblioteca
+    pasta = Path(mascote_dir or da_biblioteca or PILOTO.PASTA_MASCOTE_PADRAO)
     faltando = [nome for nome in PILOTO.MASCOTES_IMAGENS
                 if not _existe_arquivo(pasta / f"{nome}.png")]
     if faltando:
@@ -449,8 +486,9 @@ def exigir_mascote(*, dry_run: bool) -> str | None:
         raise rec.Permanente(
             f"mascote do T2 ausente em {pasta}: faltam {', '.join(faltando)}. "
             "Aponte DRAMAMUSE_T2_MASCOTE_DIR para a pasta com as "
-            f"{len(PILOTO.MASCOTES_IMAGENS)} poses ou publique o mascote na VPS")
-    return mascote_dir
+            f"{len(PILOTO.MASCOTES_IMAGENS)} poses, importe o mascote na "
+            "biblioteca ou publique o mascote na VPS")
+    return mascote_dir or da_biblioteca
 
 
 def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
@@ -464,12 +502,12 @@ def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
     try:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        dados = None
     if not isinstance(dados, dict) or dados.get("schema") != 1:
-        return {}
+        dados = {}
     fontes = dados.get("fontes")
     if not isinstance(fontes, dict):
-        return {}
+        fontes = {}
     validas: dict[str, dict] = {}
     for nome, info in fontes.items():
         if not isinstance(nome, str) or not nome.strip():
@@ -480,6 +518,25 @@ def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
                for campo in CAMPOS_SFX_FONTE):
             validas[nome.strip()] = {campo: info[campo].strip()
                                      for campo in CAMPOS_SFX_FONTE}
+    # A biblioteca também é proveniência: áudio só entra no catálogo com
+    # página, autor e licença. Vale pelo id e pelo nome do arquivo.
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is not None:
+        try:
+            entradas = biblioteca.carregar().values()
+        except Exception:  # noqa: BLE001 - catálogo ilegível: só o sidecar vale
+            entradas = ()
+        for entrada in entradas:
+            if entrada.get("tipo") not in ("sfx", "ambiente"):
+                continue
+            origem = entrada.get("origem") or {}
+            info = {campo: str(origem.get(campo) or "").strip()
+                    for campo in CAMPOS_SFX_FONTE}
+            if not all(info.values()):
+                continue
+            validas.setdefault(str(entrada.get("id")), info)
+            for relativo in (entrada.get("arquivos") or {}).values():
+                validas.setdefault(Path(str(relativo)).name, info)
     return validas
 
 
@@ -490,35 +547,56 @@ def _arquivos_de_audio_do_piloto() -> set[str]:
 
 def _preparar_sfx_licenciado(
     sfx_dir: str | Path | None, fontes: dict[str, dict], destino: Path,
+    biblioteca=None,
 ) -> tuple[Path, list[str]]:
     """Pasta só com os SFX reais que têm proveniência; devolve (pasta, ignorados).
 
     A pasta devolvida existe sempre (pode estar vazia). Assim o piloto nunca cai
     na pasta padrão de produção por engano: sem sidecar válido, `sfx_dir` é uma
-    pasta vazia e o mix usa o banco sintetizado.
+    pasta vazia e o mix usa o banco sintetizado. A biblioteca entra como fonte
+    de proveniência (o catálogo guarda página/autor/licença).
     """
     if destino.exists():
         shutil.rmtree(destino)
     destino.mkdir(parents=True)
-    if not sfx_dir:
-        return destino, []
-    origem = Path(sfx_dir)
+    ignorados: list[str] = []
+    origem = Path(sfx_dir) if sfx_dir else None
     try:
-        if not origem.is_dir():
-            return destino, []
+        if origem is None or not origem.is_dir():
+            origem = None
     except OSError:
-        return destino, []
-    arquivos = _arquivos_de_audio_do_piloto()
-    usados = sorted(nome for nome in arquivos
-                    if nome in fontes and _existe_arquivo(origem / nome))
-    ignorados = sorted(nome for nome in arquivos
-                       if nome not in fontes and _existe_arquivo(origem / nome))
-    for nome in usados:
-        alvo = destino / nome
+        origem = None
+    if origem is not None:
+        arquivos = _arquivos_de_audio_do_piloto()
+        usados = sorted(nome for nome in arquivos
+                        if nome in fontes and _existe_arquivo(origem / nome))
+        ignorados = sorted(nome for nome in arquivos
+                           if nome not in fontes and _existe_arquivo(origem / nome))
+        for nome in usados:
+            alvo = destino / nome
+            try:
+                os.symlink((origem / nome).resolve(), alvo)
+            except OSError:
+                shutil.copy2(origem / nome, alvo)
+    biblioteca = biblioteca or _biblioteca_ativa()
+    if biblioteca is not None:
         try:
-            os.symlink((origem / nome).resolve(), alvo)
-        except OSError:
-            shutil.copy2(origem / nome, alvo)
+            entradas = biblioteca.carregar().values()
+        except Exception:  # noqa: BLE001 - catálogo ilegível: segue o sidecar
+            entradas = ()
+        for entrada in entradas:
+            if entrada.get("tipo") not in ("sfx", "ambiente"):
+                continue
+            caminho = biblioteca.caminho(entrada)
+            if caminho is None or not _existe_arquivo(caminho):
+                continue
+            alvo = destino / caminho.name
+            if alvo.exists():
+                continue
+            try:
+                os.symlink(caminho.resolve(), alvo)
+            except OSError:
+                shutil.copy2(caminho, alvo)
     return destino, ignorados
 
 

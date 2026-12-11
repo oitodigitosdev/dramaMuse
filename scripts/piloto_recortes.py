@@ -118,6 +118,90 @@ AMBIENTES_ARQUIVOS = {
 }
 LICENCA_PIXABAY = "Pixabay Content License"
 
+
+# -- biblioteca de assets (opcional: só entra quando a raiz existe) -----------
+def _biblioteca_ativa():
+    """Módulo `dramamuse.biblioteca` quando a pasta existe; senão None."""
+    try:
+        from dramamuse import biblioteca
+    except Exception:  # noqa: BLE001 - biblioteca ausente não derruba o piloto
+        return None
+    try:
+        return biblioteca if biblioteca.disponivel() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _fonte_do_catalogo(entrada: dict, nome: str) -> dict:
+    origem = entrada.get("origem") or {}
+    return {
+        "nome": nome,
+        "pagina": str(origem.get("pagina") or ""),
+        "autor": str(origem.get("autor") or ""),
+        "licenca": str(origem.get("licenca") or ""),
+    }
+
+
+def _som_de_biblioteca(tag: str, biblioteca) -> str | None:
+    if biblioteca is None:
+        return None
+    try:
+        achados = biblioteca.buscar("sfx", [tag], template="animado")
+    except Exception:  # noqa: BLE001 - catálogo ilegível cai no comportamento atual
+        return None
+    return str(achados[0]["id"]) if achados else None
+
+
+def _resolver_som_sfx(tag, biblioteca) -> str | None:
+    """Tag do gatilho → id na biblioteca ou o nome legado do `SFX_ARQUIVOS`."""
+    alvo = str(tag or "")
+    if not alvo:
+        return None
+    som = _som_de_biblioteca(alvo, biblioteca)
+    if som:
+        return som
+    if alvo in SFX_ARQUIVOS or alvo in SFX_VALIDOS:
+        return alvo
+    return None
+
+
+def _som_valido(som) -> bool:
+    if som in SFX_VALIDOS:
+        return True
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return False
+    try:
+        entrada = biblioteca.obter(str(som))
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(entrada and entrada.get("tipo") == "sfx")
+
+
+def _ambiente_valido(ambiente) -> bool:
+    if ambiente in AMBIENTES_VALIDOS:
+        return True
+    biblioteca = _biblioteca_ativa()
+    if biblioteca is None:
+        return False
+    try:
+        entrada = biblioteca.obter(str(ambiente))
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(entrada and entrada.get("tipo") == "ambiente")
+
+
+def _ambiente_de_biblioteca(tag, biblioteca):
+    """`tipo_fundo` → tags → id do ambiente na biblioteca (senão o nome legado)."""
+    if not tag or biblioteca is None:
+        return tag
+    try:
+        achados = biblioteca.buscar("ambiente", [str(tag)], template="animado")
+    except Exception:  # noqa: BLE001
+        return tag
+    return str(achados[0]["id"]) if achados else tag
+
+
 # Mascote em imagem: nome do PNG por pose/expressão (poses de lado olham à direita).
 MASCOTES_IMAGENS = (
     "parado_curioso", "parado_medo", "pavor", "andando", "correndo",
@@ -260,7 +344,7 @@ def _validar_sfx(cena_id: str, fala: str, sfx) -> None:
     for entrada in sfx:
         _exigir(isinstance(entrada, dict), f"cena {cena_id}: sfx não é objeto")
         som = entrada.get("som")
-        _exigir(som in SFX_VALIDOS, f"cena {cena_id}: sfx {som!r} inválido")
+        _exigir(_som_valido(som), f"cena {cena_id}: sfx {som!r} inválido")
         if entrada.get("em") is not None:
             # Som fora da grade de palavras (gancho em t=0, cauda do fim).
             _exigir(_numero(entrada["em"]) and entrada["em"] >= 0,
@@ -499,7 +583,7 @@ def validar_roteiro(roteiro: dict) -> None:
                 _validar_efeito(cid, cena["fala"], j, efeito)
 
         ambiente = cena.get("ambiente")
-        _exigir(ambiente in AMBIENTES_VALIDOS, f"cena {cid}: ambiente {ambiente!r} inválido")
+        _exigir(_ambiente_valido(ambiente), f"cena {cid}: ambiente {ambiente!r} inválido")
         if cena.get("musica") is not None:
             _exigir(_numero(cena["musica"]) and 0.0 <= cena["musica"] <= 1.0,
                     f"cena {cid}: `musica` deve ficar entre 0 e 1")
@@ -782,13 +866,20 @@ def _tem_verbo_queda(fala: str, config: dict) -> bool:
 
 
 def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
-    """Mapa palavra → som da fala, com o caso distante virando `whistle_far`."""
+    """Mapa palavra → som da fala, com o caso distante virando `whistle_far`.
+
+    Cada valor do `gatilhos` é uma tag: a biblioteca é consultada primeiro
+    (palavra → tags → `tipo=sfx`); sem resultado, vale o nome legado do
+    `SFX_ARQUIVOS` (banco real/procedural de sempre)."""
     sfx = config.get("sfx") or {}
     gatilhos = sfx.get("gatilhos") or {}
-    mapa = sfx.get("mapa") or {}
     distante = sfx.get("som_distante") or {}
     palavras_distantes = {_normalizar_palavra(p) for p in distante.get("palavras") or []}
     origem_distante = distante.get("som_origem")
+    biblioteca = _biblioteca_ativa()
+    origem_resolvida = (_resolver_som_sfx(origem_distante, biblioteca)
+                        if origem_distante else None)
+    som_distante = _resolver_som_sfx(distante.get("som"), biblioteca)
 
     tokens = fala.split()
     frases = _frase_de_cada_palavra(fala)
@@ -796,17 +887,20 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
     contagem: dict[str, int] = {}
     for i, token in enumerate(tokens):
         normalizado = _normalizar_palavra(token)
-        som = gatilhos.get(normalizado)
-        if not som or som not in mapa:
+        alvo = gatilhos.get(normalizado)
+        if not alvo:
+            continue
+        som = _resolver_som_sfx(alvo, biblioteca)
+        if not som:
             continue
         contagem[normalizado] = contagem.get(normalizado, 0) + 1
-        if som == origem_distante and distante.get("som"):
+        if som == origem_resolvida and som_distante:
             na_mesma_frase = any(
                 _normalizar_palavra(outro) in palavras_distantes
                 for pos, outro in enumerate(tokens) if frases[pos] == frases[i]
             )
             if na_mesma_frase:
-                som = str(distante["som"])
+                som = som_distante
         entradas.append({
             "som": som,
             "na_palavra": token,
@@ -1252,6 +1346,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
     gancho_cfg = config.get("gancho") or {}
     insercao_cfg = config.get("insercao") or {}
     som_do_objeto = (config.get("sfx") or {}).get("som_do_objeto") or {}
+    biblioteca = _biblioteca_ativa()
 
     rich_cenas: list[dict] = []
     anteriores: set[str] = set()
@@ -1528,6 +1623,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
             ambiente = None
         elif ambiente is None and momento != "pausa":
             ambiente = ambientes_por_fundo.get(fundo.get("tipo_fundo"))
+            ambiente = _ambiente_de_biblioteca(ambiente, biblioteca)
         particulas = cena.get("particulas")
         if particulas is None:
             particulas = particulas_por_fundo.get(fundo.get("tipo_fundo"), "nenhuma")
@@ -1557,7 +1653,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                 "intensidade": float(intensidades.get(momento, 0.5)),
             },
             "particulas": particulas,
-            "ambiente": ambiente if ambiente in AMBIENTES_VALIDOS else None,
+            "ambiente": ambiente if _ambiente_valido(ambiente) else None,
             "brilho": brilho,
             "insercao": insercao,
             "transicao_entrada": transicao,
@@ -2373,10 +2469,10 @@ def _preparar_sfx(origem: Path, destino: Path, max_s: float, nome: str) -> None:
     temporario.unlink(missing_ok=True)
 
 
-def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Path], list[str]]:
-    """Prepara os SFX do Pixabay; devolve também os arquivos-fonte usados."""
+def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Path], list[dict]]:
+    """Prepara os SFX do Pixabay; devolve também as fontes usadas."""
     banco: dict[str, Path] = {}
-    fontes: list[str] = []
+    fontes: list[dict] = []
     if not sfx_dir:
         return banco, fontes
     pasta.mkdir(parents=True, exist_ok=True)
@@ -2387,8 +2483,8 @@ def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Pa
         destino = pasta / f"{som}.wav"
         _preparar_sfx(origem, destino, max_s, som)
         banco[som] = destino
-        if arquivo not in fontes:
-            fontes.append(arquivo)
+        if arquivo not in {f["nome"] for f in fontes}:
+            fontes.append({"nome": arquivo, "licenca": LICENCA_PIXABAY})
     if "whistle" in banco:
         destino = pasta / "whistle_far.wav"
         _rodar(
@@ -2398,6 +2494,37 @@ def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Pa
             "sfx whistle_far",
         )
         banco["whistle_far"] = destino
+    return banco, fontes
+
+
+def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
+                             biblioteca) -> tuple[dict[str, Path], list[dict]]:
+    """SFX pedidos pelas cenas que existem na biblioteca (normalizados como os reais)."""
+    banco: dict[str, Path] = {}
+    fontes: list[dict] = []
+    if biblioteca is None:
+        return banco, fontes
+    pedidos = {
+        entrada.get("som")
+        for cena in roteiro.get("cenas") or []
+        for entrada in cena.get("sfx") or []
+    }
+    for som in sorted(pedido for pedido in pedidos if isinstance(pedido, str)):
+        try:
+            entrada = biblioteca.obter(som)
+        except Exception:  # noqa: BLE001 - catálogo ilegível cai no fallback
+            continue
+        if not entrada or entrada.get("tipo") != "sfx":
+            continue
+        origem = biblioteca.caminho(entrada)
+        if origem is None or not _existe(origem):
+            continue
+        pasta.mkdir(parents=True, exist_ok=True)
+        destino = pasta / f"{som}.wav"
+        max_s = float(entrada.get("duracao_s") or 6.0)
+        _preparar_sfx(origem, destino, max_s, som)
+        banco[som] = destino
+        fontes.append(_fonte_do_catalogo(entrada, Path(origem).name))
     return banco, fontes
 
 
@@ -2532,24 +2659,42 @@ def _gerar_sfx_banco(sfx_dir: Path) -> dict[str, Path]:
 
 
 def _gerar_ambiente(nome: str, dur: float, destino: Path,
-                    sfx_dir: Path | None = None) -> str | None:
-    """Ambiente real (Pixabay) em loop; sem o arquivo, cai no procedural.
+                    sfx_dir: Path | None = None,
+                    biblioteca=None) -> dict | None:
+    """Ambiente real (Pixabay ou biblioteca) em loop; sem arquivo, procedural.
 
-    Devolve o nome do arquivo-fonte usado, ou None no fallback procedural."""
+    Devolve a fonte usada (`{"nome", "pagina", "autor", "licenca"}`), ou None no
+    fallback procedural."""
     dur = max(0.6, dur)
-    fonte = AMBIENTES_ARQUIVOS.get(nome)
-    if sfx_dir and fonte and _existe(sfx_dir / fonte):
+
+    def _loop(fonte: Path, ganho: float) -> dict:
         fade_out = max(0.0, dur - 0.5)
         _rodar(
             ["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1",
-             "-i", str(sfx_dir / fonte), "-af",
+             "-i", str(fonte), "-af",
              f"atrim=0:{dur:.3f},asetpts=N/SR/TB,aresample={SR},"
              f"afade=t=in:st=0:d=0.5,afade=t=out:st={fade_out:.3f}:d=0.5,"
-             f"volume={GANHO_AMBIENTE_REAL:.4f}",
+             f"volume={ganho:.4f}",
              "-c:a", "pcm_s16le", str(destino)],
             f"ambiente {nome}",
         )
+        return {"nome": fonte.name}
+
+    arquivo = AMBIENTES_ARQUIVOS.get(nome)
+    if sfx_dir and arquivo and _existe(sfx_dir / arquivo):
+        fonte = _loop(sfx_dir / arquivo, GANHO_AMBIENTE_REAL)
+        fonte["licenca"] = LICENCA_PIXABAY
         return fonte
+    if biblioteca is not None:
+        try:
+            entrada = biblioteca.obter(nome)
+        except Exception:  # noqa: BLE001
+            entrada = None
+        if entrada and entrada.get("tipo") == "ambiente":
+            caminho = biblioteca.caminho(entrada)
+            if caminho is not None and _existe(caminho):
+                fonte = _loop(caminho, GANHO_AMBIENTE_REAL)
+                return _fonte_do_catalogo(entrada, Path(caminho).name)
     if nome == "grilos":
         expr = (
             "0.10*sin(2*PI*4200*t)*pow(abs(sin(2*PI*6.5*t)),8)"
@@ -2579,17 +2724,19 @@ def _gerar_ambiente(nome: str, dur: float, destino: Path,
 
 
 def _montar_ambientes(roteiro: dict, narracao: dict, pasta: Path, total: float,
-                      sfx_dir: Path | None = None) -> tuple[Path, list[str]]:
+                      sfx_dir: Path | None = None,
+                      biblioteca=None) -> tuple[Path, list[dict]]:
     por_id = {cena["id"]: cena for cena in roteiro["cenas"]}
     itens: list[tuple[Path, float]] = []
-    fontes: list[str] = []
+    fontes: list[dict] = []
     for tempo in narracao["cenas"]:
         nome = por_id[tempo["id"]].get("ambiente")
         if not nome:
             continue
         arquivo = pasta / f"amb-{tempo['id']}.wav"
-        fonte = _gerar_ambiente(nome, tempo["fim"] - tempo["ini"], arquivo, sfx_dir)
-        if fonte and fonte not in fontes:
+        fonte = _gerar_ambiente(nome, tempo["fim"] - tempo["ini"], arquivo,
+                                sfx_dir, biblioteca)
+        if fonte and fonte["nome"] not in {f["nome"] for f in fontes}:
             fontes.append(fonte)
         itens.append((arquivo, tempo["ini"]))
 
@@ -2747,14 +2894,25 @@ def _expr_volume_cenas(cenas: list[dict], valores: list[float]) -> str:
     return expr
 
 
-def _escrever_fontes_audio(saida: Path, fontes_sfx: list[str],
-                           fontes_amb: list[str], faixa: str | None,
-                           credito: str) -> None:
+def _linha_fonte(pref: str, fonte) -> str:
+    if isinstance(fonte, dict):
+        nome = fonte.get("nome") or "?"
+        licenca = fonte.get("licenca") or LICENCA_PIXABAY
+        detalhes = [f"{rotulo}: {fonte[campo]}"
+                    for rotulo, campo in (("autor", "autor"), ("página", "pagina"))
+                    if str(fonte.get(campo) or "").strip()]
+        extra = f" ({'; '.join(detalhes)})" if detalhes else ""
+        return f"{pref}: {nome} — {licenca}{extra}"
+    return f"{pref}: {fonte} — {LICENCA_PIXABAY}"
+
+
+def _escrever_fontes_audio(saida: Path, fontes_sfx: list, fontes_amb: list,
+                           faixa: str | None, credito: str) -> None:
     linhas = ["# Fontes de áudio do piloto", ""]
     for fonte in fontes_sfx:
-        linhas.append(f"SFX: {fonte} — {LICENCA_PIXABAY}")
+        linhas.append(_linha_fonte("SFX", fonte))
     for fonte in fontes_amb:
-        linhas.append(f"AMBIENTE: {fonte} — {LICENCA_PIXABAY}")
+        linhas.append(_linha_fonte("AMBIENTE", fonte))
     if faixa:
         linhas.append(f"MÚSICA: {Path(faixa).name} — {credito or 'crédito indisponível'}")
     else:
@@ -2775,6 +2933,15 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     fontes_sfx_dir = Path(sfx_dir) if sfx_dir else None
 
     banco, fontes_sfx = _preparar_sfx_reais(fontes_sfx_dir, pasta / "sfx")
+    biblioteca = _biblioteca_ativa()
+    banco_lib, fontes_lib = _preparar_sfx_biblioteca(
+        roteiro, pasta / "sfx_biblioteca", biblioteca)
+    for som, arquivo in banco_lib.items():
+        if som not in banco:
+            banco[som] = arquivo
+    for fonte in fontes_lib:
+        if fonte["nome"] not in {f["nome"] for f in fontes_sfx}:
+            fontes_sfx.append(fonte)
     faltando = [nome for nome in SFX_VALIDOS if nome not in banco]
     if faltando:
         print(f"sfx: sem arquivo real para {', '.join(faltando)}; "
@@ -2783,9 +2950,14 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
                       in _gerar_sfx_banco(pasta / "sfx_procedural").items()
                       if nome not in banco})
     ambientes, fontes_amb = _montar_ambientes(
-        roteiro, narracao, pasta, total, fontes_sfx_dir,
+        roteiro, narracao, pasta, total, fontes_sfx_dir, biblioteca,
     )
     posicoes = _posicoes_sfx(roteiro, narracao)
+    sem_banco = sorted({som for som, _, _ in posicoes if som not in banco})
+    if sem_banco:
+        print(f"sfx: {', '.join(sem_banco)} fora do banco; sem som na cena",
+              flush=True)
+        posicoes = [item for item in posicoes if item[0] in banco]
     if cauda_s > 0 and "whistle_far" in banco:
         # O vídeo termina com o assobio distante decaindo até o fim (loop).
         posicoes.append(("whistle_far", round(max(0.0, total - 2.5), 3), -10.0))
