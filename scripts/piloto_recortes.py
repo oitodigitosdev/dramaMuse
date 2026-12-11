@@ -3932,6 +3932,7 @@ def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
                 else:
                     bruto["enquadramento"] = "geral"
                     bruto["alvo"] = None
+                    bruto["quadro_inteiro"] = True
                 bruto["mov"] = "parada"
                 bruto.pop("respiro", None)
             else:

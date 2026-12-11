@@ -1249,7 +1249,7 @@ def test_diretor_remove_efeito_que_nenhum_plano_consegue_mostrar():
     assert qa.validar_props({"cenas": [cena], "fps": 30}) == []
 
 
-@pytest.mark.parametrize("aspecto", [1.7, 2.06])
+@pytest.mark.parametrize("aspecto", [1.7, 2.06, 2.0825])
 def test_diretor_preserva_efeito_com_alvo_mais_largo_que_o_quadro(aspecto):
     alvo = {"id": "osso", "papel": "objeto", "plano": "frente",
             "x": 0.5, "y": 0.9, "altura": 0.45, "aspecto": aspecto, "z": 1}
