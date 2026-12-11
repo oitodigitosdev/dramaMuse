@@ -101,7 +101,70 @@ def test_linha_corrompida_ignorada(lib, tmp_path):
     with open(lib / biblioteca.CATALOGO, "a", encoding="utf-8") as arquivo:
         arquivo.write("isto não é json\n")
     assert list(biblioteca.carregar()) == ["bark"]
-    assert biblioteca.verificar()["ok"] is True
+    resultado = biblioteca.verificar()
+    assert resultado["ok"] is False
+    assert any("corrompida" in p for p in resultado["problemas"])
+
+
+def test_append_depois_de_linha_truncada_nao_cola_entradas(lib, tmp_path):
+    fonte_a = _wav(tmp_path / "a.wav")
+    fonte_b = _wav(tmp_path / "b.wav", dur=0.4)
+    biblioteca.importar({"base": fonte_a}, _sfx_entry("bark"))
+    caminho = lib / biblioteca.CATALOGO
+    with open(caminho, "rb") as arquivo:
+        inteiro = arquivo.read()
+    # Simula a última linha truncada no meio, sem `\n`.
+    caminho.write_bytes(inteiro[: len(inteiro) // 2])
+
+    biblioteca.importar({"base": fonte_b}, _sfx_entry("latido"))
+    catalogo = biblioteca.carregar()
+    assert "latido" in catalogo
+    assert catalogo["latido"]["arquivos"] == {"base": "sfx/latido.wav"}
+    assert biblioteca.verificar()["ok"] is False
+    # o arquivo antigo fica isolado numa linha corrompida, não colado na nova
+    linhas = caminho.read_text(encoding="utf-8").splitlines()
+    assert any("latido" in linha and linha.strip().startswith("{")
+               for linha in linhas)
+
+
+def test_manifesto_recusa_caminho_absoluto_e_fora_da_pasta(lib, tmp_path):
+    pasta = tmp_path / "baixados"
+    pasta.mkdir()
+    fora = _wav(tmp_path / "fora.wav")
+    manifesto = tmp_path / "manifesto.jsonl"
+    base = {"titulo": "x", "pagina": "https://e", "autor": "A", "licenca": "Pixabay"}
+    manifesto.write_text(
+        json.dumps({"id": "abs", "arquivo": str(fora), **base}) + "\n"
+        + json.dumps({"id": "fora", "arquivo": "../fora.wav", **base}) + "\n",
+        encoding="utf-8")
+    with pytest.raises(ValueError, match="dentro de --pasta"):
+        biblioteca.importar_manifesto(manifesto, pasta)
+    assert not (lib / "sfx").exists()
+
+    link = pasta / "link.wav"
+    link.symlink_to(fora)
+    manifesto.write_text(
+        json.dumps({"id": "link", "arquivo": "link.wav", **base}) + "\n",
+        encoding="utf-8")
+    with pytest.raises(ValueError, match="dentro de --pasta"):
+        biblioteca.importar_manifesto(manifesto, pasta)
+
+
+def test_leitura_recusa_caminho_fora_da_raiz(lib, tmp_path):
+    import hashlib
+    fora = tmp_path / "fora.wav"
+    fora.write_bytes(b"fora")
+    sha = hashlib.sha256(b"fora").hexdigest()
+    catalogo = lib / biblioteca.CATALOGO
+    lib.mkdir(parents=True, exist_ok=True)
+    catalogo.write_text(json.dumps({
+        "id": "fuga", "tipo": "sfx", "estilo": "neutro",
+        "tags": ["fuga"], "nomes": [], "descricao": "",
+        "origem": {"pagina": "https://e", "autor": "A", "licenca": "Pixabay"},
+        "arquivos": {"base": "../fora.wav"}, "sha256": {"base": sha},
+    }) + "\n", encoding="utf-8")
+    assert biblioteca.caminho(biblioteca.obter("fuga")) is None
+    assert biblioteca.verificar()["ok"] is False
 
 
 def test_audio_sem_proveniencia_recusado(lib, tmp_path):
@@ -110,6 +173,12 @@ def test_audio_sem_proveniencia_recusado(lib, tmp_path):
     entrada["origem"] = {"fonte": "piloto", "pagina": "", "autor": "", "licenca": ""}
     with pytest.raises(ValueError, match="sem proveniência"):
         biblioteca.importar({"base": fonte}, entrada)
+
+
+def test_mixagem_nao_entra_como_sfx(lib, tmp_path):
+    fonte = _wav(tmp_path / "ambientes_silbon_mix.wav")
+    with pytest.raises(ValueError, match="mixagem"):
+        biblioteca.importar({"base": fonte}, _sfx_entry("ambientes_silbon_mix"))
 
 
 def test_importar_manifesto_de_duas_linhas(lib, tmp_path):
@@ -170,13 +239,9 @@ def test_importar_piloto_mapeia_a_estrutura(lib, tmp_path):
     assert "base_raw_0" not in mascote["arquivos"]
     assert mascote["arquivos"]["pavor"] == "mascotes/mascote_menino/pavor.png"
 
-    bark = catalogo["bark"]
-    assert bark["tipo"] == "sfx"
-    assert bark["origem"]["fonte"] == "piloto"
-    assert bark["origem"]["licenca"] == "Pixabay Content License"
-    assert bark["origem"]["pagina"] == biblioteca.NOTA_PILOTO
-    assert bark["origem"]["autor"] == "desconhecido"
-    assert "desconhecidos" in bark["qa"]["nota"]
+    bark_presente = "bark" in catalogo
+    whistle_presente = "whistle" in catalogo
+    assert not bark_presente and not whistle_presente
 
     abuela = catalogo["abuela"]
     assert abuela["tipo"] == "personagem"
@@ -276,3 +341,138 @@ def test_mascote_vem_da_biblioteca(lib, tmp_path, monkeypatch):
         _png(outro / f"{pose}.png")
     monkeypatch.setenv(animado.ENV_MASCOTE_DIR, str(outro))
     assert animado.exigir_mascote(dry_run=False) == str(outro)
+
+
+# --------------------------------------------------------------------------
+# achados da revisão (políticas novas)
+# --------------------------------------------------------------------------
+def _catalogo_audio_manual(lib: Path, id_: str, arquivo: str, conteudo: bytes,
+                           *, tags=("bark",), pagina="https://exemplo/sfx") -> dict:
+    import hashlib
+    destino = lib / arquivo
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(conteudo)
+    entrada = {
+        "id": id_, "tipo": "sfx", "estilo": "neutro",
+        "tags": list(tags), "nomes": [], "descricao": id_,
+        "origem": {"fonte": "pixabay", "pagina": pagina, "autor": "Fulano",
+                   "licenca": "Pixabay Content License"},
+        "arquivos": {"base": arquivo},
+        "sha256": {"base": hashlib.sha256(conteudo).hexdigest()},
+    }
+    (lib / biblioteca.CATALOGO).parent.mkdir(parents=True, exist_ok=True)
+    with open(lib / biblioteca.CATALOGO, "a", encoding="utf-8") as cat:
+        cat.write(json.dumps(entrada) + "\n")
+    return entrada
+
+
+def test_adaptador_nao_aceita_homonimo_com_sha_diferente(lib, tmp_path):
+    _catalogo_audio_manual(lib, "bark", "sfx/bark_4.mp3", b"original")
+    origem = tmp_path / "legado"
+    origem.mkdir()
+    (origem / "bark_4.mp3").write_bytes(b"outro arquivo")
+    fontes = animado.carregar_sfx_fontes()
+    assert "bark" in fontes
+    pasta, ignorados = animado._preparar_sfx_licenciado(
+        origem, fontes, tmp_path / "licenciado")
+    assert ignorados == ["bark_4.mp3"]
+    # o catálogo (sha correto) é a fonte; o arquivo local diferente não passa
+    assert (pasta / "bark_4.mp3").read_bytes() == b"original"
+
+
+def test_adaptador_aceita_homonimo_com_sha_igual(lib, tmp_path):
+    _catalogo_audio_manual(lib, "bark", "sfx/bark_4.mp3", b"original")
+    origem = tmp_path / "legado"
+    origem.mkdir()
+    (origem / "bark_4.mp3").write_bytes(b"original")
+    fontes = animado.carregar_sfx_fontes()
+    pasta, ignorados = animado._preparar_sfx_licenciado(
+        origem, fontes, tmp_path / "licenciado")
+    assert [p.name for p in pasta.iterdir()] == ["bark_4.mp3"]
+    assert ignorados == []
+
+
+def test_busca_ignora_arquivo_ausente_e_tenta_o_proximo(lib, tmp_path):
+    _catalogo_audio_manual(lib, "au_au", "sfx/au_au.wav", b"a")
+    _catalogo_audio_manual(lib, "latido", "sfx/latido.wav", b"b")
+    (lib / "sfx" / "au_au.wav").unlink()
+    achados = biblioteca.buscar("sfx", ["bark"], contexto=["barked"])
+    assert [e["id"] for e in achados] == ["latido"]
+
+
+def test_ranking_premia_distancia_so_quando_a_frase_pede(lib, tmp_path):
+    _catalogo_audio_manual(lib, "assobio", "sfx/assobio.wav", b"a",
+                           tags=("whistle",))
+    _catalogo_audio_manual(lib, "assobio_longe", "sfx/assobio_longe.wav", b"b",
+                           tags=("whistle", "distant"))
+    perto = biblioteca.buscar("sfx", ["whistle"],
+                              contexto="A whistle. Loud. Right next to my ear".split())
+    longe = biblioteca.buscar("sfx", ["whistle"],
+                              contexto="A whistle far away".split())
+    assert perto[0]["id"] == "assobio"
+    assert longe[0]["id"] == "assobio_longe"
+
+
+def test_glasses_nao_dispara_vidro_quebrando():
+    config = PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO)
+    assert "glasses" not in (config.get("sfx") or {}).get("gatilhos", {})
+    assert PILOTO._gatilhos_da_cena("She put on her glasses.", config) == []
+
+
+def test_gatilho_usa_id_da_biblioteca_mas_efeito_do_gatilho(lib, tmp_path):
+    _catalogo_audio_manual(lib, "chicote", "sfx/chicote.wav", b"w",
+                           tags=("whip", "crack"))
+    config = PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO)
+    entradas = PILOTO._gatilhos_da_cena("And the crack of a whip.", config)
+    whip = next(e for e in entradas if e["gatilho"] == "whip")
+    assert whip["som"] == "chicote"
+
+
+def test_s12_mantem_rastros_e_flashes_com_sfx_da_biblioteca(lib, tmp_path):
+    _catalogo_audio_manual(lib, "chicote", "sfx/chicote.wav", b"w",
+                           tags=("whip", "crack"))
+    minimo = json.loads(
+        (RAIZ / "piloto" / "silbon_minimo.json").read_text(encoding="utf-8"))
+    config = PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO)
+    rico = PILOTO.gerar_roteiro_rico(minimo, config)
+    s12 = next(c for c in rico["cenas"] if c["id"] == "s12")
+    assert {e["som"] for e in s12["sfx"]} >= {"chicote"}
+    tipos = [e["tipo"] for e in s12["efeitos"] if e["tipo"] in
+             ("rastro_chicote", "flash")]
+    assert tipos.count("rastro_chicote") == 2
+    assert tipos.count("flash") == 2
+
+
+def test_ambiente_por_tipo_de_fundo_sem_mapa_usa_o_catalogo(lib, tmp_path):
+    _catalogo_audio_manual(lib, "amb_floresta_noite", "ambientes/floresta.wav",
+                           b"f", tags=("floresta",))
+    entrada = biblioteca.obter("amb_floresta_noite")
+    entrada["tipo"] = "ambiente"
+    (lib / biblioteca.CATALOGO).write_text(json.dumps(entrada) + "\n",
+                                           encoding="utf-8")
+    minimo = {
+        "titulo": "T",
+        "assets": [
+            {"id": "bg", "tipo": "fundo", "papel": "fundo",
+             "tipo_fundo": "arvores", "sujeito": "woods"},
+            {"id": "m", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "creature"},
+        ],
+        "cenas": [{"id": "c01", "fala": "The woods.", "fundo": "bg",
+                   "presentes": ["m"], "mascote": {"pose": "parado"}}],
+    }
+    rico = PILOTO.gerar_roteiro_rico(
+        minimo, PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO))
+    assert rico["cenas"][0]["ambiente"] == "amb_floresta_noite"
+
+
+def test_t2_registra_uso_dos_assets_da_biblioteca(lib, tmp_path, monkeypatch):
+    _catalogo_audio_manual(lib, "bark", "sfx/bark.wav", b"b")
+    resultado = {"roteiro": {"cenas": [
+        {"id": "c01", "sfx": [{"som": "bark"}], "ambiente": None},
+    ]}}
+    animado._registrar_usos(tmp_path / "ep-01", resultado, None)
+    usos = [json.loads(linha) for linha in
+            (lib / biblioteca.USOS).read_text(encoding="utf-8").splitlines()]
+    assert usos == [{"id": "bark", "episodio": "ep-01", "template": "animado",
+                     "quando": usos[0]["quando"]}]

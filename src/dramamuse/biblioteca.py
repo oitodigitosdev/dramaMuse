@@ -113,6 +113,26 @@ def _linhas(caminho: Path) -> list[str]:
         return []
 
 
+def _dentro(base: Path, relativo) -> Path | None:
+    """Caminho resolvido dentro de `base`, ou None se for absoluto/`..`/symlink.
+
+    A checagem vale na importação (contra `--pasta`) e na leitura (contra a raiz
+    da biblioteca): `resolve()` segue symlinks e `relative_to` confere o destino.
+    """
+    if not isinstance(relativo, (str, os.PathLike)):
+        return None
+    bruto = Path(relativo)
+    if bruto.is_absolute() or ".." in bruto.parts:
+        return None
+    try:
+        base_res = base.resolve()
+        alvo = (base / bruto).resolve()
+        alvo.relative_to(base_res)
+    except (OSError, ValueError):
+        return None
+    return alvo
+
+
 @contextmanager
 def _trava(root: Path):
     """Trava exclusiva da biblioteca (fcntl.flock); cria a raiz se faltar."""
@@ -162,23 +182,59 @@ def listar(tipo: str | None = None, root: str | Path | None = None) -> list[dict
     return sorted(itens, key=lambda e: e.get("id", ""))
 
 
-def caminho(entrada: dict, pose: str = "base") -> Path | None:
-    """Caminho absoluto do arquivo da pose no disco da biblioteca."""
+def caminho(entrada: dict, pose: str = "base",
+            root: str | Path | None = None) -> Path | None:
+    """Caminho absoluto do arquivo da pose no disco da biblioteca.
+
+    Caminho absoluto, `..` ou symlink que saia da raiz devolve None: o catálogo
+    nunca lê fora da biblioteca.
+    """
     arquivos = entrada.get("arquivos") or {}
     relativo = arquivos.get(pose)
     if not relativo:
         return None
-    return raiz() / str(relativo)
+    return _dentro(Path(root or raiz()), str(relativo))
+
+
+def arquivo_ok(entrada: dict, pose: str = "base",
+               root: str | Path | None = None) -> bool:
+    """O arquivo da pose existe e o sha256 bate com o do catálogo?"""
+    alvo = caminho(entrada, pose, root)
+    if alvo is None or not alvo.is_file():
+        return False
+    esperado = (entrada.get("sha256") or {}).get(pose)
+    if not esperado:
+        return False
+    try:
+        return _sha(alvo) == esperado
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------
 # busca
 # --------------------------------------------------------------------------
+# Palavras da frase que pedem um som de longe; candidatos com tag de distância
+# são penalizados quando a frase não tem nenhuma delas.
+PALAVRAS_DISTANCIA = ("far", "distant", "away", "miles")
+TAGS_DISTANCIA = ("distant", "far")
+
+
 def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None = None,
-           limite: int = 5, root: str | Path | None = None) -> list[dict]:
-    """Ranking determinístico por sobreposição de tags/nomes/descrição."""
+           limite: int = 5, root: str | Path | None = None,
+           contexto=None, exigir_arquivo: bool = True) -> list[dict]:
+    """Ranking determinístico por sobreposição de tags/nomes/descrição.
+
+    `contexto` são as palavras da frase do gatilho: a sobreposição delas com as
+    tags desempata e palavras de distância (far/distant/away/miles) puxam as
+    tags `distant/far`; sem elas, esses candidatos são penalizados. Candidato
+    com arquivo ausente ou sha diferente é ignorado (tenta o próximo).
+    """
     consulta = _termos(termos)
-    pontuados: list[tuple[int, str, dict]] = []
+    ctx = _termos(contexto or [])
+    ctx_set = set(ctx)
+    quer_distante = bool(ctx_set & set(PALAVRAS_DISTANCIA))
+    pontuados: list[tuple[int, int, str, dict]] = []
     for entrada in carregar(root).values():
         if entrada.get("tipo") != tipo:
             continue
@@ -187,28 +243,31 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
         templates = entrada.get("templates")
         if template and isinstance(templates, list) and templates and template not in templates:
             continue
-        if not consulta:
-            pontuados.append((0, str(entrada.get("id")), entrada))
+        if exigir_arquivo and not arquivo_ok(entrada, root=root):
             continue
-        alvos = {
-            "tags": _termos(entrada.get("tags") or []),
-            "nomes": _termos(entrada.get("nomes") or []),
-            "descricao": _termos(entrada.get("descricao") or ""),
-            "id": _termos(str(entrada.get("id") or "")),
-        }
+        tags = _termos(entrada.get("tags") or [])
+        nomes = _termos(entrada.get("nomes") or [])
+        descricao = _termos(entrada.get("descricao") or "")
+        id_ = _termos(str(entrada.get("id") or ""))
+        if not consulta:
+            pontuados.append((0, 0, str(entrada.get("id")), entrada))
+            continue
         pontos = 0
         for termo in consulta:
-            if termo in alvos["tags"] or termo in alvos["nomes"]:
+            if termo in tags or termo in nomes:
                 pontos += 3
-            elif any(termo in item for item in alvos["tags"] + alvos["nomes"]
-                     + alvos["id"]):
+            elif termo in id_:
                 pontos += 2
-            elif any(termo in item for item in alvos["descricao"]):
+            elif termo in descricao:
                 pontos += 1
-        if pontos > 0:
-            pontuados.append((pontos, str(entrada.get("id")), entrada))
-    pontuados.sort(key=lambda item: (-item[0], item[1]))
-    return [entrada for _, _, entrada in pontuados[:max(0, int(limite))]]
+        if pontos <= 0:
+            continue
+        sobreposicao = sum(1 for termo in ctx_set if termo in tags or termo in nomes)
+        if set(tags) & set(TAGS_DISTANCIA) or set(nomes) & set(TAGS_DISTANCIA):
+            pontos += 3 if quer_distante else -3
+        pontuados.append((pontos, sobreposicao, str(entrada.get("id")), entrada))
+    pontuados.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    return [entrada for _, _, _, entrada in pontuados[:max(0, int(limite))]]
 
 
 # --------------------------------------------------------------------------
@@ -277,8 +336,35 @@ def _copiar_atomico(origem: Path, destino: Path) -> None:
             temporario.unlink()
 
 
+def _linhas_corrompidas(caminho: Path) -> list[tuple[int, str]]:
+    """Linhas do catálogo que não são um objeto JSON com `id` (número, motivo)."""
+    problemas: list[tuple[int, str]] = []
+    for numero, linha in enumerate(_linhas(caminho), 1):
+        texto = linha.strip()
+        if not texto:
+            continue
+        try:
+            entrada = json.loads(texto)
+        except ValueError:
+            problemas.append((numero, "JSON inválido"))
+            continue
+        if not isinstance(entrada, dict) or not isinstance(entrada.get("id"), str):
+            problemas.append((numero, "sem id"))
+    return problemas
+
+
 def _pendurar_catalogo(root: Path, entrada: dict) -> None:
     catalogo = root / CATALOGO
+    # Uma linha truncada sem `\n` faria a entrada nova colar nela; termina a
+    # linha antes do append (a linha ruim fica isolada e o `verificar()` a vê).
+    if catalogo.is_file() and catalogo.stat().st_size:
+        with open(catalogo, "rb") as leitura:
+            leitura.seek(-1, os.SEEK_END)
+            if leitura.read(1) != b"\n":
+                with open(catalogo, "a", encoding="utf-8") as arquivo:
+                    arquivo.write("\n")
+                    arquivo.flush()
+                    os.fsync(arquivo.fileno())
     with open(catalogo, "a", encoding="utf-8") as arquivo:
         arquivo.write(json.dumps(entrada, ensure_ascii=False, sort_keys=True) + "\n")
         arquivo.flush()
@@ -304,6 +390,9 @@ def importar(arquivos: dict[str, str | Path], entrada: dict,
     for pose, origem in fontes.items():
         if not origem.is_file():
             raise ValueError(f"{entrada['id']}: arquivo {origem} não existe")
+        if entrada["tipo"] == "sfx" and "mix" in origem.stem.lower():
+            raise ValueError(
+                f"{entrada['id']}: mixagem {origem.name} não entra como SFX")
     destinos = _destinos(entrada, fontes)
     shas = {pose: _sha(origem) for pose, origem in fontes.items()}
     if "base" in destinos and "base" not in shas:
@@ -350,9 +439,11 @@ def registrar_uso(id: str, episodio: str, template: str,
 
 
 def verificar(root: str | Path | None = None) -> dict:
-    """Todo arquivo existe e bate o sha; todo áudio tem proveniência."""
+    """Todo arquivo existe, fica na raiz e bate o sha; áudio tem proveniência."""
     root = Path(root or raiz())
     problemas: list[str] = []
+    for numero, motivo in _linhas_corrompidas(root / CATALOGO):
+        problemas.append(f"catálogo linha {numero} corrompida ({motivo})")
     entradas = carregar(root)
     for entrada in entradas.values():
         id_ = entrada.get("id")
@@ -366,7 +457,10 @@ def verificar(root: str | Path | None = None) -> dict:
         if set(arquivos) != set(shas):
             problemas.append(f"{id_}: arquivos e sha256 divergem")
         for pose, relativo in arquivos.items():
-            arquivo = root / str(relativo)
+            arquivo = _dentro(root, str(relativo))
+            if arquivo is None:
+                problemas.append(f"{id_}: caminho fora da biblioteca {relativo}")
+                continue
             if not arquivo.is_file():
                 problemas.append(f"{id_}: arquivo ausente {relativo}")
                 continue
@@ -423,6 +517,15 @@ def importar_manifesto(manifesto: str | Path, pasta: str | Path) -> list[str]:
         except ValueError as erro:
             raise ValueError(f"manifesto linha {numero}: JSON inválido") from erro
         id_ = _slug(dados.get("id") or Path(str(dados.get("arquivo"))).stem)
+        try:
+            bruto = dados["arquivo"]
+        except KeyError as erro:
+            raise ValueError(f"manifesto linha {numero}: sem `arquivo`") from erro
+        fonte = _dentro(base, bruto)
+        if fonte is None:
+            raise ValueError(
+                f"manifesto linha {numero}: arquivo {bruto!r} precisa ser relativo "
+                "e ficar dentro de --pasta")
         entrada = {
             "id": id_,
             "tipo": dados.get("tipo") or "sfx",
@@ -441,7 +544,11 @@ def importar_manifesto(manifesto: str | Path, pasta: str | Path) -> list[str]:
             "criado_por": "importacao",
             "qa": {"aprovado": True},
         }
-        importar({"base": base / str(dados["arquivo"])}, entrada)
+        if entrada["tipo"] == "sfx" and "mix" in Path(fonte).stem.lower():
+            print(f"biblioteca: {fonte.name} é mixagem; não entra como SFX",
+                  file=sys.stderr, flush=True)
+            continue
+        importar({"base": fonte}, entrada)
         importados.append(id_)
     return importados
 
@@ -470,24 +577,9 @@ def _arquivos_piloto(pasta: Path) -> dict[str, dict]:
             grupos["mascote_menino"]["arquivos"][_slug(png.stem)] = png
 
     audio_dir = pasta / "sfx-processados"
-    if audio_dir.is_dir():
-        for wav in sorted(audio_dir.glob("*.wav")):
-            id_ = _slug(wav.stem)
-            grupo(id_, "sfx", "neutro", tags=_termos(wav.stem) + ["piloto"])
-            entrada = grupos[id_]
-            entrada["arquivos"]["base"] = wav
-            entrada["duracao_s"] = _duracao_wav(wav)
-            entrada["origem"] = {
-                "fonte": "piloto",
-                "pagina": NOTA_PILOTO,
-                "autor": "desconhecido",
-                "licenca": "Pixabay Content License",
-            }
-            entrada["qa"] = {
-                "aprovado": True,
-                "nota": "proveniência do piloto El Silbón (2026-12-09): "
-                        "página/autor desconhecidos",
-            }
+    # Áudio do piloto NÃO entra: a política exige página E autor conhecidos, e
+    # os WAVs do piloto só têm "desconhecido". `importar_piloto` relata os
+    # pulados; o resto (mascote, personagens, objetos, fundos) entra normal.
 
     img_dir = pasta / "piloto-silbon-img"
     if img_dir.is_dir():
@@ -510,6 +602,14 @@ def _arquivos_piloto(pasta: Path) -> dict[str, dict]:
     return grupos
 
 
+def _audios_pulados_piloto(base: Path) -> list[Path]:
+    """WAVs do piloto que ficam de fora por falta de página/autor conhecidos."""
+    audio_dir = base / "sfx-processados"
+    if not audio_dir.is_dir():
+        return []
+    return sorted(audio_dir.glob("*.wav"))
+
+
 def importar_piloto(pasta: str | Path) -> list[str]:
     base = Path(pasta)
     if not base.is_dir():
@@ -519,6 +619,9 @@ def importar_piloto(pasta: str | Path) -> list[str]:
         arquivos = entrada.pop("arquivos")
         importar(arquivos, entrada)
         importados.append(id_)
+    for wav in _audios_pulados_piloto(base):
+        print(f"biblioteca: áudio pulado (sem página/autor próprios): {wav.name}",
+              file=sys.stderr, flush=True)
     return importados
 
 

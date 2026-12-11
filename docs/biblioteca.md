@@ -31,23 +31,25 @@ biblioteca/
  "duracao_s": 1.2, "criado_em": "ISO", "criado_por": "episodio ou importacao",
  "qa": {"aprovado": true, "nota": "..."}}
 ```
-- Áudio exige `origem.pagina`, `origem.autor`, `origem.licenca`: o catálogo é a proveniência e substitui `sfx_fontes.json`.
+- Áudio exige `origem.pagina`, `origem.autor` e `origem.licenca`: o catálogo é a proveniência e substitui `sfx_fontes.json`. **Página e autor precisam ser conhecidos**: áudio só com autor/página “desconhecido” (caso do piloto El Silbón) não entra como utilizável. Mixagens (`*_mix.wav`) nunca entram como SFX. `--importar-piloto` por isso importa só mascote, personagens, objetos e fundos, e relata os WAVs pulados.
+- **Segurança de caminhos**: `arquivo` do manifesto precisa ser relativo e resolver (inclusive symlink) dentro de `--pasta`; caminho absoluto, `..` ou symlink para fora é recusado. Na leitura, `caminho()`/`verificar()` só abrem arquivo que resolve dentro da raiz da biblioteca.
+- Id repetido com sha igual é no-op; com sha diferente é erro (nunca sobrescreve). O append no catálogo termina a última linha com `\n` antes de escrever, para uma linha truncada não colar na entrada nova. `verificar()` reporta linha corrompida como erro (`ok=false`).
 - `estilo` decide o compartilhamento: áudio é `neutro` e serve a todos os templates; imagem só é reutilizada por template do mesmo `estilo`. Um personagem pode ter variantes por estilo com os mesmos `nomes` (ex.: `abuela__t2_recorte` e `abuela__xilogravura`), o que dá coerência entre templates.
 
 ## Módulo `src/dramamuse/biblioteca.py`
 - `raiz()`, `carregar()` (linha corrompida é ignorada com aviso), `obter(id)`.
-- `buscar(tipo, termos, *, estilo=None, template=None, limite=5)`: ranking determinístico por sobreposição de tags/nomes/descrição.
+- `buscar(tipo, termos, *, estilo=None, template=None, contexto=None, limite=5)`: ranking determinístico token a token por tags/nomes/descrição/id; `contexto` (palavras da frase) desempata e far/distant/away/miles puxam tags `distant/far` (sem essas palavras, o candidato distante é penalizado). Ignora candidato com arquivo ausente ou sha diferente e tenta o próximo; sem candidato válido, o T2 cai no banco sintético e registra o motivo em `fontes_audio.txt`.
 - `importar(arquivos: dict[pose, Path], entrada: dict)`: valida, copia para a pasta do tipo, calcula sha256, grava no catálogo com trava (`fcntl.flock`) e escrita atômica. Id repetido com sha igual é no-op; com sha diferente é erro (nunca sobrescreve).
 - `registrar_uso(id, episodio, template)`.
-- `verificar()`: todo arquivo existe e bate o sha; todo áudio tem proveniência.
-- CLI `python -m dramamuse.biblioteca`: `--listar [--tipo T]`, `--verificar`, `--importar-manifesto <manifesto.jsonl> --pasta <dir>` (manifesto do downloader Pixabay: id, arquivo, titulo, pagina, autor, licenca, duracao_s, tags, tipo), `--importar-piloto <pasta>` (semeia a partir de uma pasta de piloto: `img/*.png` e `audio/sfx/*.wav` + `fontes_audio.txt`).
+- `verificar()`: todo arquivo existe, fica dentro da raiz e bate o sha; todo áudio tem proveniência; linha corrompida do catálogo é erro.
+- CLI `python -m dramamuse.biblioteca`: `--listar [--tipo T]`, `--verificar`, `--importar-manifesto <manifesto.jsonl> --pasta <dir>` (manifesto do downloader Pixabay: id, arquivo, titulo, pagina, autor, licenca, duracao_s, tags, tipo; `arquivo` relativo e dentro de `--pasta`), `--importar-piloto <pasta>` (semeia mascote, personagens, objetos e fundos; áudio do piloto não entra por falta de página/autor e é relatado).
 
 ## Uso no T2 (primeira integração)
-1. **SFX**: os `gatilhos` do template passam a mapear palavra → tags; cada gatilho busca `tipo=sfx`. Sem resultado, cai no banco sintético como hoje e registra o fallback em `fontes_audio.txt`. A proveniência do `fontes_audio.txt` vem do catálogo.
-2. **Ambiente**: `ambientes_por_fundo` mapeia `tipo_fundo` → tags (`crickets night`, `rain`, `wind`, `river`, `city night`, ...); busca `tipo=ambiente`. Todo episódio tem cama de ambiente quando a biblioteca tiver um compatível.
+1. **SFX**: os `gatilhos` do template mapeiam palavra inteira → tag; cada gatilho busca `tipo=sfx` com o contexto da frase. O efeito visual (rastro/flash do chicote, tremor, pulso dos olhos) e o volume vêm do **gatilho canônico** (`whip`, `bark`, `whistle`, ...), não do id do asset que tocou: trocar `whip` por `chicote` no catálogo não muda a cena. Sem resultado válido, cai no banco sintético como hoje e registra o fallback em `fontes_audio.txt`. A proveniência do `fontes_audio.txt` vem do catálogo; arquivo ausente ou com sha diferente do catálogo é ignorado.
+2. **Ambiente**: `ambientes_por_fundo` mapeia `tipo_fundo` → tags (`crickets night`, `rain`, `wind`, `river`, `city night`, ...); busca `tipo=ambiente`. O mapa cobre planicie, cerca, fazenda, quintal, cidade, arvores/floresta, rio, pantano, caverna, casa/interior e amanhecer; tipo sem entrada também é buscado no catálogo pelo próprio nome. Todo episódio tem cama de ambiente quando a biblioteca tiver um compatível.
 3. **Personagens/objetos/monstros**: o prompt do diretor (`templates/animado.py`) recebe a lista resumida da biblioteca com `estilo=t2_recorte` (id + nomes + descrição, no máximo ~60, priorizando os que casam com o roteiro). O diretor pode marcar um asset com `"biblioteca": "<id>"` para reutilizar sem gerar imagem. Asset novo gerado e aprovado no QA entra na biblioteca ao fim do episódio (`origem.fonte=runware`, prompt, modelo, seed, `criado_por=<slug>`).
 4. **Mascote**: vira `tipo=mascote` (`mascote_menino`); o template aponta para a biblioteca, e `DRAMAMUSE_T2_MASCOTE_DIR` continua como sobrescrita.
-5. Cada asset usado gera uma linha em `usos.jsonl`.
+5. Cada asset usado gera uma linha em `usos.jsonl`. O T2 registra ao fim do episódio (fora do dry-run) os SFX, ambientes e o mascote da biblioteca que tocaram; falha ao registrar vira aviso e não derruba o episódio.
 
 ## Fora deste PR
 - Integração do T1 (xilogravura) e dos T3+: o formato já comporta; entra depois.
@@ -58,9 +60,8 @@ biblioteca/
 - `--importar-piloto` importa todo `mascote/*.png` cujo nome não contém `_raw`. A pasta
   real do piloto tem, além das 9 poses canônicas, `base_0.png`, `base_1.png` e
   `teste_pavor.png`: elas entram como poses extras (`base_0`, `base_1`, `teste_pavor`).
-- Os ids de SFX importados do piloto vêm do nome do WAV (`bark`, `whistle`, `whistle_far`,
-  `bones`, `thump`, `whip`, `heartbeat`), não do arquivo original do Pixabay. Assim o
-  gatilho legado do template continua casando com o id do catálogo.
+- Os ids de SFX importados de um manifesto do Pixabay vêm do id/manifesto (`bark`, `whistle`, ...), não do arquivo original. O gatilho legado do template continua casando com o id do catálogo.
+- `--importar-piloto` não importa áudio: os WAVs do piloto não têm página nem autor próprios, então ficam de fora e são relatados. Só mascote, personagens, objetos e fundos entram.
 - Imagens da pasta do piloto: ids `abuela`, `cachorro` e `silbon*` viram `personagem`;
   `saco_ossos`, `osso`, `pegadas` e qualquer arquivo sem `__` fora dessa lista viram
   `objeto`; `bg_*` viram `fundo`. `cachorro_corre.png` (sem `__`) é um objeto próprio,

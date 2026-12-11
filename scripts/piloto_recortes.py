@@ -142,22 +142,23 @@ def _fonte_do_catalogo(entrada: dict, nome: str) -> dict:
     }
 
 
-def _som_de_biblioteca(tag: str, biblioteca) -> str | None:
+def _som_de_biblioteca(tag: str, biblioteca, contexto=None) -> str | None:
     if biblioteca is None:
         return None
     try:
-        achados = biblioteca.buscar("sfx", [tag], template="animado")
+        achados = biblioteca.buscar("sfx", [tag], template="animado",
+                                    contexto=contexto)
     except Exception:  # noqa: BLE001 - catálogo ilegível cai no comportamento atual
         return None
     return str(achados[0]["id"]) if achados else None
 
 
-def _resolver_som_sfx(tag, biblioteca) -> str | None:
+def _resolver_som_sfx(tag, biblioteca, contexto=None) -> str | None:
     """Tag do gatilho → id na biblioteca ou o nome legado do `SFX_ARQUIVOS`."""
     alvo = str(tag or "")
     if not alvo:
         return None
-    som = _som_de_biblioteca(alvo, biblioteca)
+    som = _som_de_biblioteca(alvo, biblioteca, contexto=contexto)
     if som:
         return som
     if alvo in SFX_ARQUIVOS or alvo in SFX_VALIDOS:
@@ -883,6 +884,9 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
 
     tokens = fala.split()
     frases = _frase_de_cada_palavra(fala)
+    por_frase: dict[int, list[str]] = {}
+    for pos, token in enumerate(tokens):
+        por_frase.setdefault(frases[pos], []).append(token)
     entradas: list[dict] = []
     contagem: dict[str, int] = {}
     for i, token in enumerate(tokens):
@@ -890,7 +894,8 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
         alvo = gatilhos.get(normalizado)
         if not alvo:
             continue
-        som = _resolver_som_sfx(alvo, biblioteca)
+        contexto = por_frase.get(frases[i]) or [token]
+        som = _resolver_som_sfx(alvo, biblioteca, contexto=contexto)
         if not som:
             continue
         contagem[normalizado] = contagem.get(normalizado, 0) + 1
@@ -903,6 +908,7 @@ def _gatilhos_da_cena(fala: str, config: dict) -> list[dict]:
                 som = som_distante
         entradas.append({
             "som": som,
+            "gatilho": str(alvo),
             "na_palavra": token,
             "ocorrencia": contagem[normalizado],
         })
@@ -1500,27 +1506,28 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
         volumes = (config.get("sfx") or {}).get("volumes_db") or {}
         for entrada in sfx:
             som = entrada["som"]
+            canon = entrada.get("gatilho") or som
             dono = None
-            if som == "whip":
+            if canon == "whip":
                 objeto = som_do_objeto.get("whip")
                 dono = next((pid for pid in presentes
                              if assets[pid].get("segura") == objeto), None)
-            elif som == "bark":
+            elif canon == "bark":
                 dono = next((pid for pid in presentes
                              if assets[pid]["papel"] == "animal"), None)
-            if som == "whip" and dono:
+            if canon == "whip" and dono:
                 efeitos.append({"tipo": "rastro_chicote", "na_palavra": entrada["na_palavra"],
                                 "alvo": dono})
                 efeitos.append({"tipo": "flash", "na_palavra": entrada["na_palavra"],
                                 "ocorrencia": entrada["ocorrencia"]})
-            elif som == "bark" and dono:
+            elif canon == "bark" and dono:
                 for camada in camadas:
                     if camada["id"] == dono:
                         camada["anim"] = "treme"
-            elif som == "thump":
+            elif canon == "thump":
                 efeitos.append({"tipo": "tremor", "na_palavra": entrada["na_palavra"],
                                 "ocorrencia": entrada["ocorrencia"]})
-            elif som == "whistle":
+            elif canon == "whistle":
                 visivel = next((c for c in camadas if c["id"] == corpo["id"]
                                 and not c.get("silhueta")), None)
                 if visivel is not None:
@@ -1528,14 +1535,14 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                                     "na_palavra": entrada["na_palavra"],
                                     "ocorrencia": entrada["ocorrencia"],
                                     "alvo": corpo["id"]})
-            if volumes.get(som) is not None:
-                entrada["volume_db"] = volumes[som]
+            if volumes.get(canon) is not None:
+                entrada["volume_db"] = volumes[canon]
 
         if indice == idx_revelacao:
             efeitos.insert(0, {"tipo": "tremor", "em": 0.0})
             alvo_pulso = None
             for entrada in sfx:
-                if entrada["som"] in ("whistle", "whistle_far"):
+                if (entrada.get("gatilho") or entrada["som"]) == "whistle":
                     alvo_pulso = entrada["na_palavra"]
                     break
             if alvo_pulso is None:
@@ -1622,8 +1629,12 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
         if ambiente == "nenhum":
             ambiente = None
         elif ambiente is None and momento != "pausa":
-            ambiente = ambientes_por_fundo.get(fundo.get("tipo_fundo"))
+            tipo_fundo = fundo.get("tipo_fundo")
+            ambiente = ambientes_por_fundo.get(tipo_fundo)
             ambiente = _ambiente_de_biblioteca(ambiente, biblioteca)
+            if not _ambiente_valido(ambiente) and tipo_fundo:
+                # Tipo de fundo sem entrada no mapa: tenta o próprio nome no catálogo.
+                ambiente = _ambiente_de_biblioteca(tipo_fundo, biblioteca)
         particulas = cena.get("particulas")
         if particulas is None:
             particulas = particulas_por_fundo.get(fundo.get("tipo_fundo"), "nenhuma")
@@ -1718,7 +1729,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                 nova["camadas"].append(face)
                 alvo = None
                 for entrada in sfx:
-                    if entrada["som"] in ("whistle", "whistle_far"):
+                    if (entrada.get("gatilho") or entrada["som"]) == "whistle":
                         alvo = entrada["na_palavra"]
                         break
                 if alvo:
@@ -2515,6 +2526,19 @@ def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
         except Exception:  # noqa: BLE001 - catálogo ilegível cai no fallback
             continue
         if not entrada or entrada.get("tipo") != "sfx":
+            continue
+        try:
+            valido = biblioteca.arquivo_ok(entrada)
+        except AttributeError:  # stub antigo: confere só a existência
+            alvo = biblioteca.caminho(entrada)
+            valido = bool(alvo and _existe(alvo))
+        if not valido:
+            relativo = (entrada.get("arquivos") or {}).get("base")
+            fontes.append({
+                "nome": Path(str(relativo or som)).name,
+                "licenca": "arquivo ausente ou sha diferente na biblioteca; "
+                           "banco sintetizado em uso",
+            })
             continue
         origem = biblioteca.caminho(entrada)
         if origem is None or not _existe(origem):

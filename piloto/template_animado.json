@@ -158,7 +158,6 @@
       "ticked": "clock",
       "tick": "clock",
       "glass": "glass",
-      "glasses": "glass",
       "crow": "crow",
       "crows": "crow",
       "howl": "howl",
@@ -186,8 +185,8 @@
       "palavras": [
         "far",
         "distant",
-        "distant",
-        "away"
+        "away",
+        "miles"
       ],
       "som_origem": "whistle",
       "som": "whistle_far"
@@ -202,7 +201,15 @@
     "cerca": "grilos",
     "fazenda": "grilos",
     "quintal": "grilos",
-    "cidade": "chuva"
+    "cidade": "chuva",
+    "arvores": "floresta",
+    "floresta": "floresta",
+    "rio": "rio",
+    "pantano": "pantano",
+    "caverna": "caverna",
+    "casa": "interior",
+    "interior": "interior",
+    "amanhecer": "passaros"
   },
   "particulas_por_fundo": {
     "planicie": "vagalumes",
