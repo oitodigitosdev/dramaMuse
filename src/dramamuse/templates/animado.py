@@ -524,7 +524,7 @@ def _registrar_sfx_ignorados(t2: Path, ignorados: list[str]) -> None:
 
 def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
     """Exporta os grupos e a janela de exibição de Legenda.tsx a partir das props."""
-    from ..subs import _ts
+    from .. import subs
 
     caminho_props = resultado["props"][ESTILO]
     props = json.loads(caminho_props.read_text(encoding="utf-8"))
@@ -555,11 +555,11 @@ def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
         destino.unlink(missing_ok=True)
         return None
 
-    with destino.open("w", encoding="utf-8") as arquivo:
-        for numero, (inicio, fim, grupo) in enumerate(eventos, 1):
-            texto = " ".join(p["t"] for p in grupo)
-            arquivo.write(f"{numero}\n{_ts(inicio)} --> {_ts(fim)}\n{texto}\n\n")
-    return str(destino)
+    frases = [
+        {"inicio": inicio, "fim": fim, "linhas": [[{"word": p["t"]} for p in grupo]]}
+        for inicio, fim, grupo in eventos
+    ]
+    return subs.escrever_srt(frases, str(destino), preagrupadas=True)
 
 
 def _montar_kit_piloto(t2: Path, kit: Path) -> None:
