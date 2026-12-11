@@ -285,12 +285,16 @@ def test_correlacoes_e_grupos_com_amostra_suficiente(tmp_path):
     assert analise["correlacoes"]["tiktok"]["views"]["duracao_s"]["n"] == 6
 
     grupos = analise["grupos"]["tiktok"]
-    assert grupos["modo"]["modelado"] == {
-        "n": 3, "mediana_views": 200.0, "mediana_watch": 11.0,
-    }
-    assert grupos["modo"]["inventado"] == {
-        "n": 3, "mediana_views": 500.0, "mediana_watch": 14.0,
-    }
+    modelado = grupos["modo"]["modelado"]
+    assert modelado["n"] == 3
+    assert modelado["mediana_views"] == 200.0
+    assert modelado["mediana_watch"] == 11.0
+    assert modelado["mediana_retencao"] == pytest.approx(11.0 / 70.0)
+    inventado = grupos["modo"]["inventado"]
+    assert inventado["n"] == 3
+    assert inventado["mediana_views"] == 500.0
+    assert inventado["mediana_watch"] == 14.0
+    assert inventado["mediana_retencao"] == pytest.approx(14.0 / 100.0)
     assert grupos["turno"]["manha"]["n"] == 3
     assert grupos["turno"]["noite"]["n"] == 3
     assert grupos["humor"]["relato_sobrenatural"]["n"] == 6
@@ -525,3 +529,86 @@ def test_avaliar_experimento_continua_com_sinal_positivo_e_valida_fase1():
     })
     assert "## Experimento em curso" in md
     assert "meta Fase 1 atingida: sim" in md
+
+
+def test_template_ausente_vira_dossie_e_agrupa_com_retencao(tmp_path):
+    posts = []
+    episodios = {}
+    for indice in range(4):
+        nome = f"avulso-2026-11-{10 + indice:02d}-manha"
+        posts.append(_post(nome, "tiktok", views=(indice + 1) * 100, watch=10.0))
+        episodios[nome] = (_roteiro(), _manifesto(duracao_narracao_s=50.0))
+    # Episodio com o campo do registro entra no mesmo grupo dos antigos (dossie).
+    posts.append(_post("avulso-2026-11-20-manha", "tiktok", views=900, watch=20.0))
+    episodios["avulso-2026-11-20-manha"] = (
+        _roteiro(), _manifesto(duracao_narracao_s=50.0, template="dossie"),
+    )
+
+    analise, md = _rodar(tmp_path, posts, episodios)
+    eps = _episodios(analise)
+
+    assert eps["avulso-2026-11-10-manha"]["caracteristicas"]["template"] == "dossie"
+    assert eps["avulso-2026-11-20-manha"]["caracteristicas"]["template"] == "dossie"
+
+    grupo = analise["grupos"]["tiktok"]["template"]["dossie"]
+    assert grupo["n"] == 5
+    assert grupo["mediana_views"] == pytest.approx(300.0)
+    assert grupo["mediana_watch"] == pytest.approx(10.0)
+    assert grupo["mediana_retencao"] == pytest.approx(0.2)
+    # Um so template com dados: a secao comparativa nao aparece.
+    assert "## Por template" not in md
+
+
+def test_secao_por_template_compara_rede_e_avisa_amostra_pequena():
+    episodios = []
+    for template, views, watch in (("dossie", 100, 10.0), ("dossie", 300, 12.0),
+                                   ("animado", 900, 20.0)):
+        episodios.append({
+            "episodio": f"ep-{template}-{views}",
+            "caracteristicas": {"template_rotacao": template, "duracao_s": 50.0},
+            "redes": {"tiktok": {"views": views, "watch_medio_s": watch,
+                                 "retencao": watch / 50.0}},
+        })
+    analise = {
+        "lido_em": LIDO,
+        "min_horas": 48.0,
+        "n_episodios": len(episodios),
+        "episodios": episodios,
+        "correlacoes": {},
+        "grupos": MODULO.medianas_por_grupo(episodios),
+    }
+    md = MODULO.montar_md(analise)
+
+    assert "## Por template" in md
+    assert "| tiktok | dossie | 2 | 200 | 11 s | 22% |" in md
+    assert "| tiktok | animado | 1 | 900 | 20 s | 40% |" in md
+    assert f"<{MODULO.EXPERIMENTO_MIN_POSTS} posts" in md
+
+
+def test_relatorio_exclui_dossies_fora_da_rotacao_da_comparacao(tmp_path):
+    posts = []
+    episodios = {}
+    for i in range(27):
+        nome = f"avulso-2026-11-{i + 1:02d}-manha"
+        if i < 21:
+            views = 100
+            manifesto = _manifesto()
+            if i == 20:
+                _gravar(tmp_path / "out" / nome / "template.json",
+                        {"template": "dossie", "origem": "rotacao_unica"})
+        else:
+            views = 900
+            manifesto = _manifesto(template="animado", duracao_narracao_s=50.0)
+            _gravar(tmp_path / "out" / nome / "template.json",
+                    {"template": "animado", "origem": "rotacao"})
+        posts.append(_post(nome, "tiktok", views=views, watch=20.0))
+        episodios[nome] = (_roteiro(), manifesto)
+
+    analise, md = _rodar(tmp_path, posts, episodios)
+
+    assert analise["grupos"]["tiktok"]["template"]["dossie"]["n"] == 21
+    tabela = md.split("## Por template", 1)[1]
+    assert "| tiktok | animado | 6 | 900 | 20 s | 40% |" in tabela
+    assert "| tiktok | dossie |" not in tabela
+    assert "Amostra pequena por template (<6 posts)" in tabela
+    assert "outro template em tiktok (0)" in tabela

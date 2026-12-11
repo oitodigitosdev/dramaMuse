@@ -124,6 +124,9 @@ def test_fallback_do_remotion_e_portao_final(
     assert not (pasta / "prova.jpg").exists()
     manifesto = pipeline.ler_manifesto(str(pasta))
     assert manifesto["renderer"] == renderer
+    # O template entra no manifesto antes do render; sem env, o padrao e dossie.
+    assert manifesto["template"] == "dossie"
+    assert json.loads((pasta / "template.json").read_text())["origem"] == "padrao"
     if renderer == "ffmpeg":
         motivo = ("quadro de legenda ilegivel" if "quadro_ilegivel" in falhas_remotion
                   else "loudness: medida de teste")
@@ -497,3 +500,71 @@ def test_imagens_paralelas_preservam_ordem_e_humor(
     nomes = [f"{prefixo}-{i:02d}.png" for i in range(1, quantidade + 1)]
     assert saidas == [{"imagens": nomes, "origens": nomes}]
     assert escolhido == [esperado]
+
+
+@mark.parametrize("valor, erro", [
+    ("inexistente", "desconhecido"),
+    ("animado", "não está ativo"),
+])
+def test_template_fixo_invalido_falha_antes_do_tts(tmp_path, monkeypatch, valor, erro):
+    """A escolha do template vem antes de qualquer etapa paga: env ruim recusa
+    o episodio sem chamar o TTS (nem imagem, nem roteiro)."""
+    from dramamuse import tts
+
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", valor)
+    chamadas = []
+
+    def sintetizar(*args, **kwargs):
+        chamadas.append("tts")
+        raise AssertionError("TTS nao deveria ser chamado")
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+
+    with pytest.raises(ValueError, match=erro):
+        pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
+
+    assert chamadas == []
+
+
+def test_dry_run_grava_template_dossie(tmp_path, monkeypatch):
+    """Sem env de template, o dry-run continua gravando "template": "dossie"."""
+    import json
+    from pathlib import Path
+
+    from dramamuse import capa, musica, render, tts
+
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "pt_40s")
+    monkeypatch.delenv("DRAMAMUSE_TEMPLATE", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_TEMPLATES_ROTACAO", raising=False)
+
+    def sintetizar(falas, pasta, voz=None, dry_run=False, ritmo=10,
+                   estilos=None, estilos_edge=None):
+        durs = [6.6] * len(falas)
+        sentencas = [{"inicio": i * 6.6, "fim": (i + 1) * 6.6, "palavras": [],
+                      "ritmo": ritmo} for i in range(len(falas))]
+        return "narracao.mp3", [], sentencas, durs, {"provedor_tts": "dry"}
+
+    def imagem(prompt, destino, dry_run=False, **kwargs):
+        Path(destino).write_bytes(b"png")
+        return "placeholder"
+
+    def montar(imagens, audio, ass, saida, **kwargs):
+        Path(saida).write_bytes(b"short")
+        return saida
+
+    def queimar(video_in, capa_jpg, video_out):
+        Path(video_out).write_bytes(Path(video_in).read_bytes())
+        return video_out
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", sintetizar)
+    monkeypatch.setattr(pipeline.minimax, "gerar_imagem", imagem)
+    monkeypatch.setattr(musica, "escolher", lambda *a, **k: None)
+    monkeypatch.setattr(render, "montar", montar)
+    monkeypatch.setattr(capa, "queimar_no_frame0", queimar)
+
+    episodio = pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
+    pasta = Path(episodio["pasta"])
+    manifesto = pipeline.ler_manifesto(str(pasta))
+    assert manifesto["template"] == "dossie"
+    assert json.loads((pasta / "template.json").read_text()) == {
+        "template": "dossie", "origem": "padrao"}

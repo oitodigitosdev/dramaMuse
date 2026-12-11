@@ -10,7 +10,7 @@ Uso:
 
 Le o snapshot `*.json` mais recente pelo nome (ex.: `20261130T1226Z.json`),
 descarta posts publicados ha menos de `--min-horas` em relacao a `lido_em_brt`,
-junta `roteiro.json` e `manifesto.json` de cada episodio (somente leitura) e
+junta `roteiro.json`, `manifesto.json` e `template.json` de cada episodio e
 grava `analise.json` + `analise.md` em `--saida`.
 
 Nao usa rede nem API paga. O `ffprobe`, quando existe, so mede `short.mp4` como
@@ -38,7 +38,7 @@ from typing import Any, Sequence
 
 METRICAS = ("views", "watch_medio_s", "retencao")
 CARACTERISTICAS_NUMERICAS = ("duracao_s", "palavras", "n_cenas", "n_imagens")
-CATEGORICAS = ("modo", "turno", "humor")
+CATEGORICAS = ("modo", "turno", "humor", "template")
 MIN_AMOSTRA_CORRELACAO = 5
 MIN_AMOSTRA_AVISO = 10
 TRUNCAR_FRASE = 80
@@ -222,6 +222,7 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
     n_imagens = sum(contagens_imagens) if contagens_imagens else None
 
     turno = _RE_TURNO.search(episodio)
+    escolha = _dict(_ler_json(pasta / "template.json"))
     return {
         "modo": _texto(roteiro.get("modo")) or "inventado",
         "titulo": _texto(roteiro.get("titulo")),
@@ -235,6 +236,10 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
         "duracao_s": duracao,
         "provedor_tts": _texto(dados.get("provedor_tts")),
         "humor": _texto(dados.get("humor")),
+        "template": _texto(dados.get("template")) or "dossie",
+        "template_rotacao": (
+            _texto(escolha.get("template")) if escolha.get("origem") == "rotacao" else None
+        ),
         "trilha": _texto(dados.get("trilha")),
     }
 
@@ -394,12 +399,14 @@ def _mediana(valores: list[float]) -> float | None:
     return median(valores) if valores else None
 
 
-def medianas_por_grupo(episodios: list[dict[str, Any]]) -> dict[str, Any]:
+def medianas_por_grupo(
+    episodios: list[dict[str, Any]], campos: tuple[str, ...] = CATEGORICAS,
+) -> dict[str, Any]:
     redes = sorted({rede for ep in episodios for rede in ep["redes"]})
     resultado: dict[str, Any] = {}
     for rede in redes:
         por_categoria: dict[str, Any] = {}
-        for campo in CATEGORICAS:
+        for campo in campos:
             grupos: dict[str, dict[str, Any]] = {}
             for ep in episodios:
                 met = _dict(_dict(ep.get("redes")).get(rede))
@@ -407,19 +414,24 @@ def medianas_por_grupo(episodios: list[dict[str, Any]]) -> dict[str, Any]:
                     continue
                 carac = _dict(ep.get("caracteristicas"))
                 valor = _texto(carac.get(campo)) or "desconhecido"
-                grupo = grupos.setdefault(valor, {"n": 0, "views": [], "watch": []})
+                grupo = grupos.setdefault(
+                    valor, {"n": 0, "views": [], "watch": [], "retencao": []})
                 grupo["n"] += 1
                 views = _numero(met.get("views"))
                 watch = _numero(met.get("watch_medio_s"))
+                retencao = _numero(met.get("retencao"))
                 if views is not None:
                     grupo["views"].append(views)
                 if watch is not None:
                     grupo["watch"].append(watch)
+                if retencao is not None:
+                    grupo["retencao"].append(retencao)
             por_categoria[campo] = {
                 nome: {
                     "n": dados["n"],
                     "mediana_views": _mediana(dados["views"]),
                     "mediana_watch": _mediana(dados["watch"]),
+                    "mediana_retencao": _mediana(dados["retencao"]),
                 }
                 for nome, dados in sorted(grupos.items())
             }
@@ -598,6 +610,48 @@ def _ordenar_por_tiktok(episodios: list[dict[str, Any]]) -> list[dict[str, Any]]
     return sorted(episodios, key=chave)
 
 
+def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
+    """Compara somente posts de episodios escolhidos pela rotacao."""
+    episodios = [
+        ep for ep in analise.get("episodios", [])
+        if _dict(ep.get("caracteristicas")).get("template_rotacao")
+    ]
+    grupos = medianas_por_grupo(episodios, ("template_rotacao",))
+    por_rede = {rede: categorias["template_rotacao"] for rede, categorias in grupos.items()}
+    usados = {nome for do_template in por_rede.values() for nome in do_template}
+    if not usados:
+        return
+
+    linhas.append("## Por template")
+    linhas.append("")
+    linhas.append("| rede | template | n | mediana views | mediana watch | mediana retenção |")
+    linhas.append("|---|---|---|---|---|---|")
+    pequenos: list[str] = []
+    for rede, do_template in sorted(por_rede.items()):
+        for nome in sorted(usados - do_template.keys()):
+            pequenos.append(f"{nome} em {rede} (0)")
+        if len(usados) == 1:
+            pequenos.append(f"outro template em {rede} (0)")
+        for nome, dados in sorted(do_template.items()):
+            n = dados.get("n") or 0
+            linhas.append(
+                f"| {_celula(rede)} | {_celula(nome)} | {n} | "
+                f"{_fmt_numero(dados.get('mediana_views'))} | "
+                f"{_fmt_segundos(dados.get('mediana_watch'))} | "
+                f"{_fmt_pct(dados.get('mediana_retencao'))} |"
+            )
+            if n < EXPERIMENTO_MIN_POSTS:
+                pequenos.append(f"{nome} em {rede} ({n})")
+    linhas.append("")
+    if pequenos:
+        linhas.append(
+            f"Amostra pequena por template (<{EXPERIMENTO_MIN_POSTS} posts): "
+            + ", ".join(pequenos)
+            + ". Trate como pista, não conclusão."
+        )
+        linhas.append("")
+
+
 def montar_md(analise: dict[str, Any]) -> str:
     linhas: list[str] = ["# Análise de desempenho — dramaMuse", ""]
     lido = analise.get("lido_em") or "—"
@@ -669,6 +723,8 @@ def montar_md(analise: dict[str, Any]) -> str:
     else:
         linhas.append("Sem grupos com métricas.")
     linhas.append("")
+
+    _secao_por_template(linhas, analise)
 
     exp = analise.get("experimento")
     if isinstance(exp, dict):

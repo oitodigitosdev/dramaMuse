@@ -25,6 +25,7 @@ from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .manifesto import ler_manifesto as ler_manifesto
+from .templates import registro as templates_registro
 from .utils import redigir, slugify
 
 
@@ -1067,6 +1068,14 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     from . import temas
 
     slug = slugify(tema)
+    # Template do episodio: retomada mantem o de template.json; senao fixo,
+    # rotacao ou o padrao "dossie". Decidido antes de qualquer etapa paga
+    # (TTS/imagens) para falhar cedo quando o id nao tem adaptador.
+    template = templates_registro.escolher(
+        os.path.dirname(os.path.abspath(pasta)), pasta)
+    if template != "dossie":
+        raise NotImplementedError(
+            f"template {template} ainda não tem adaptador no pipeline")
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
     retomando = os.path.isfile(rec.caminho(pasta)) and os.path.isfile(roteiro_path)
@@ -1516,7 +1525,7 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct,
                          jev=roteiro.get("jev"))
     cred = musica.credito(trilha)
-    manifesto = {"perfil": ct.nome, "imagens": origens, "humor": humor,
+    manifesto = {"perfil": ct.nome, "template": template, "imagens": origens, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,
                  "credito": cred if cred else None,
                  "ritmo": f"{narracao['ritmo']:+d}%",

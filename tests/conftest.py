@@ -161,16 +161,20 @@ def tentativa(monkeypatch):
         try:
             return gerar(pasta, *args, **kwargs)
         except BaseException:
-            dados.update(arquivos(stage))
-            falhas.append((stage, canonico, antes))
+            tentativa = arquivos(stage)
+            dados.update(tentativa)
+            falhas.append((stage, canonico, antes, tentativa.get("template.json")))
             raise
 
     monkeypatch.setattr(pipeline, "_gerar_episodio", observar)
     yield dados
-    for stage, canonico, antes in falhas:
+    for stage, canonico, antes, template in falhas:
         assert not stage.exists()
         depois = arquivos(canonico)
         assert "publicacao.json" not in depois
+        if "template.json" in depois and depois["template.json"] != antes.get("template.json"):
+            assert depois["template.json"] == template
+            antes["template.json"] = template
         permitidos = {"recuperacao.json", "roteiro.json", "post.md", "narracao.mp3",
                       "narracao.json", "legendas.srt", "legendas.ass", "manifesto.json"}
 
