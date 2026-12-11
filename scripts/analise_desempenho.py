@@ -38,7 +38,7 @@ from typing import Any, Sequence
 
 METRICAS = ("views", "watch_medio_s", "retencao")
 CARACTERISTICAS_NUMERICAS = ("duracao_s", "palavras", "n_cenas", "n_imagens")
-CATEGORICAS = ("modo", "turno", "humor")
+CATEGORICAS = ("modo", "turno", "humor", "template")
 MIN_AMOSTRA_CORRELACAO = 5
 MIN_AMOSTRA_AVISO = 10
 TRUNCAR_FRASE = 80
@@ -235,6 +235,7 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
         "duracao_s": duracao,
         "provedor_tts": _texto(dados.get("provedor_tts")),
         "humor": _texto(dados.get("humor")),
+        "template": _texto(dados.get("template")) or "dossie",
         "trilha": _texto(dados.get("trilha")),
     }
 
@@ -407,19 +408,24 @@ def medianas_por_grupo(episodios: list[dict[str, Any]]) -> dict[str, Any]:
                     continue
                 carac = _dict(ep.get("caracteristicas"))
                 valor = _texto(carac.get(campo)) or "desconhecido"
-                grupo = grupos.setdefault(valor, {"n": 0, "views": [], "watch": []})
+                grupo = grupos.setdefault(
+                    valor, {"n": 0, "views": [], "watch": [], "retencao": []})
                 grupo["n"] += 1
                 views = _numero(met.get("views"))
                 watch = _numero(met.get("watch_medio_s"))
+                retencao = _numero(met.get("retencao"))
                 if views is not None:
                     grupo["views"].append(views)
                 if watch is not None:
                     grupo["watch"].append(watch)
+                if retencao is not None:
+                    grupo["retencao"].append(retencao)
             por_categoria[campo] = {
                 nome: {
                     "n": dados["n"],
                     "mediana_views": _mediana(dados["views"]),
                     "mediana_watch": _mediana(dados["watch"]),
+                    "mediana_retencao": _mediana(dados["retencao"]),
                 }
                 for nome, dados in sorted(grupos.items())
             }
@@ -598,6 +604,44 @@ def _ordenar_por_tiktok(episodios: list[dict[str, Any]]) -> list[dict[str, Any]]
     return sorted(episodios, key=chave)
 
 
+def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
+    """Compara os templates so quando ha mais de um com dados em pelo menos uma rede."""
+    grupos = analise.get("grupos") or {}
+    por_rede: dict[str, dict[str, dict[str, Any]]] = {}
+    for rede, por_categoria in grupos.items():
+        do_template = (por_categoria or {}).get("template") or {}
+        if do_template:
+            por_rede[rede] = do_template
+    usados = {nome for do_template in por_rede.values() for nome in do_template}
+    if len(usados) < 2:
+        return
+
+    linhas.append("## Por template")
+    linhas.append("")
+    linhas.append("| rede | template | n | mediana views | mediana watch | mediana retenção |")
+    linhas.append("|---|---|---|---|---|---|")
+    pequenos: list[str] = []
+    for rede, do_template in sorted(por_rede.items()):
+        for nome, dados in sorted(do_template.items()):
+            n = dados.get("n") or 0
+            linhas.append(
+                f"| {_celula(rede)} | {_celula(nome)} | {n} | "
+                f"{_fmt_numero(dados.get('mediana_views'))} | "
+                f"{_fmt_segundos(dados.get('mediana_watch'))} | "
+                f"{_fmt_pct(dados.get('mediana_retencao'))} |"
+            )
+            if n < EXPERIMENTO_MIN_POSTS:
+                pequenos.append(f"{nome} em {rede} ({n})")
+    linhas.append("")
+    if pequenos:
+        linhas.append(
+            f"Amostra pequena por template (<{EXPERIMENTO_MIN_POSTS} posts): "
+            + ", ".join(pequenos)
+            + ". Trate como pista, não conclusão."
+        )
+        linhas.append("")
+
+
 def montar_md(analise: dict[str, Any]) -> str:
     linhas: list[str] = ["# Análise de desempenho — dramaMuse", ""]
     lido = analise.get("lido_em") or "—"
@@ -669,6 +713,8 @@ def montar_md(analise: dict[str, Any]) -> str:
     else:
         linhas.append("Sem grupos com métricas.")
     linhas.append("")
+
+    _secao_por_template(linhas, analise)
 
     exp = analise.get("experimento")
     if isinstance(exp, dict):
