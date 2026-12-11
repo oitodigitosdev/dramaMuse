@@ -128,6 +128,26 @@ def _checar_legenda_visivel(quadro: Image.Image) -> bool:
     return visiveis >= MIN_PIXELS_LEGENDA
 
 
+def _checar_legenda_visivel_t2(quadro: Image.Image) -> bool:
+    """Detecta o dourado da palavra ativa de Legenda.tsx mesmo após o encode.
+
+    O piloto centraliza a legenda a 86% ou sobe para 14% para liberar o rosto.
+    Cada faixa dá margem para a altura do texto e a quebra de linha.
+    """
+    w, h = quadro.size
+    minimo = max(1, round(200 * w * h / (1080 * 1920)))
+    for centro in (0.14, 0.86):
+        faixa = quadro.crop((0, int(h * (centro - 0.07)), w, int(h * (centro + 0.07))))
+        px = faixa.tobytes()
+        dourados = sum(
+            1 for r, g, b in zip(px[::3], px[1::3], px[2::3], strict=True)
+            if r >= 185 and b >= 85 and 10 <= r - g <= 50 and 49 <= g - b <= 113
+        )
+        if dourados >= minimo:
+            return True
+    return False
+
+
 def _eventos_srt(srt: str) -> list[tuple[float, float, str]]:
     def seg(ts: str) -> float:
         h, m, s = ts.replace(",", ".").split(":")
@@ -174,7 +194,7 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
 
 
 def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
-                     remotion: bool = False) -> Checagem:
+                     remotion: bool = False, t2: bool = False) -> Checagem:
     if not eventos:
         return Checagem("legendas_queimadas", False, "sem eventos de legenda",
                         "maioria com legenda", estado="NOT_MEASURED")
@@ -182,8 +202,9 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
         return Checagem("legendas_queimadas", False, "evento com duracao zero ou negativa",
                         "eventos com duracao positiva")
     amostra = eventos[::max(1, len(eventos) // 8)][:8]
+    detectar = _checar_legenda_visivel_t2 if t2 else _checar_legenda_visivel
     try:
-        vistos = sum(1 for ini, fim, _ in amostra if _checar_legenda_visivel(_quadro(mp4, (ini + fim) / 2)))
+        vistos = sum(1 for ini, fim, _ in amostra if detectar(_quadro(mp4, (ini + fim) / 2)))
     except (subprocess.CalledProcessError, UnidentifiedImageError):
         if not remotion:
             raise
@@ -1154,7 +1175,7 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                 else "legendas.srt ausente ou sem eventos",
                 "legendas.srt com eventos"))
         legendas = ([] if t2 and not eventos
-                    else [_checar_legendas(mp4, eventos, remotion=remotion or t2)])
+                    else [_checar_legendas(mp4, eventos, remotion=remotion or t2, t2=t2)])
         checagens += [
             Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),

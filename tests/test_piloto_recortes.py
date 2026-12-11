@@ -842,7 +842,8 @@ def test_dry_run_na_mesma_saida_nao_contamina_a_rodada_real(monkeypatch, tmp_pat
         piloto._silencio_mp3(destino, 2.0)
         return piloto.distribuir_palavras(fala, 2.0), 2.0, 1.0
 
-    def gerar_falso(asset, destino, raws, pose):
+    def gerar_falso(asset, destino, raws, pose, *, gerar_imagem):
+        assert gerar_imagem is None
         chamadas_img.append((asset["id"], pose))
         Image.new("RGB", (90, 160), "red").save(destino)
 

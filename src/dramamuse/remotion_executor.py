@@ -741,6 +741,7 @@ def render_local(
         conc = max(1, int(bruto))
     except ValueError:
         conc = 2
+    saida = saida.resolve()
     cmd = _cmd_render(conc, str(saida), entry=entry, composicao=composicao, props=props)
     if shutil.which("nice"):
         cmd = ["nice", "-n", "15", *cmd]

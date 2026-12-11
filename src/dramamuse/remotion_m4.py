@@ -538,7 +538,7 @@ def _tentar_gerar_imagem(
     `permitir_minimax=False` desliga o fallback pago do MiniMax: o T2 so usa
     MiniMax com ok explicito do Marcos, entao sem Runware a imagem nao sai.
     """
-    from . import minimax
+    from . import custo as orcamento, minimax
 
     provedor = recortes_provedor_ativo()
     if provedor == "runware" and minimax.chaves_runware():
@@ -551,6 +551,8 @@ def _tentar_gerar_imagem(
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
             if not permitir_minimax:
+                if isinstance(exc, orcamento.OrcamentoEsgotado):
+                    raise
                 print(
                     f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
                     "fallback MiniMax desligado neste caminho.",
@@ -2732,6 +2734,10 @@ def gerar_tsx_deterministico(
     )
 
 
+def raiz_workspace_remotion() -> Path:
+    return Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()
+
+
 def montar_remotion_m4(
     pasta: str,
     roteiro: dict[str, Any],
@@ -2757,7 +2763,7 @@ def montar_remotion_m4(
     dur = float(duracao_s) if duracao_s and duracao_s > 0 else _duracao_media(audio)
     total_frames = max(FPS, int(math.ceil(dur * FPS)))
     tem_capa = bool(capa and os.path.isfile(capa))
-    cache_root = Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()
+    cache_root = raiz_workspace_remotion()
 
     with _trava(cache_root):
         preparar_workspace_remotion(cache_root, total_frames, tem_capa=tem_capa)

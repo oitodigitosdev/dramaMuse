@@ -2589,3 +2589,19 @@ def test_atualizar_insumos_limpa_plano_visual_recortes_e_fundos_quando_roteiro_m
     recuperacao.atualizar_insumos(str(pasta), {"cenas": [{"fala": "v2"}]}, insumos)
     for nome in ARTEFATOS_REMOTION:
         assert not (pasta / nome).exists()
+
+
+def test_retomada_do_t2_copia_midia_sem_workspace_de_render(tmp_path):
+    origem = tmp_path / "ep"
+    staging = tmp_path / ".ep.staging-x"
+    arquivos = ("t2/audio/tempos.json", "t2/img/_cache_real/fundo.png",
+                "t2/kit/public/piloto/props.json", "t2/kit/node_modules/remotion",
+                "t2/node_modules/remotion")
+    for nome in arquivos:
+        arquivo = origem / nome
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_bytes(b"teste")
+    recuperacao.salvar(str(origem), recuperacao.carregar(str(origem)))
+
+    assert recuperacao.retomar(str(origem), str(staging)) is not None
+    assert sorted(str(p.relative_to(staging)) for p in (staging / "t2").rglob("*") if p.is_file()) == sorted(arquivos[:2])

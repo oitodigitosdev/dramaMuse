@@ -1263,6 +1263,24 @@ def test_cli_modelar_monta_roteiro_e_chama_o_pipeline(tmp_path, monkeypatch, cap
     assert "referencia: " in capsys.readouterr().out
 
 
+def test_cli_modelar_animado_sem_mascote_para_antes_do_llm(tmp_path, monkeypatch):
+    from dramamuse import recuperacao
+    from unittest.mock import Mock
+
+    raiz = tmp_path / "dados"
+    _criar_referencia(raiz, ID_TUNDA)
+    monkeypatch.setenv("DRAMAMUSE_DADOS", str(raiz))
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "animado")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_PILOTO", "1")
+    monkeypatch.setenv("DRAMAMUSE_T2_MASCOTE_DIR", str(tmp_path / "mascote-ausente"))
+    gerar_trocas = Mock()
+    monkeypatch.setattr(modelado, "cultura_e_trocas", gerar_trocas)
+    with pytest.raises(recuperacao.Permanente, match="mascote do T2 ausente"):
+        _cli(monkeypatch, ["--modelar", "--tema", "ep-viral", "--out", str(tmp_path / "out")])
+    gerar_trocas.assert_not_called()
+    assert not (tmp_path / "out").exists()
+
+
 def test_cli_modelar_sem_referencia_cai_no_avulso(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "vazio"))
     chamadas = []

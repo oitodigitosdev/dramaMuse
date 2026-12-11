@@ -146,10 +146,19 @@ troca nem as versiona:
 | SFX reais | `/root/piloto-sfx/px` | mp3 do Pixabay; a proveniência vem de `src/dramamuse/templates/sfx_fontes.json` no repo |
 
 `DRAMAMUSE_T2_MASCOTE_DIR` e `DRAMAMUSE_T2_SFX_DIR` sobrescrevem as pastas. Fora
-do `--dry-run`, o adaptador falha antes do TTS/imagens quando falta qualquer
-pose do mascote. SFX real sem entrada válida (página, autor, licença) no
+do `--dry-run`, o pipeline valida todas as poses do mascote antes de pedir o
+roteiro ao LLM. SFX real sem entrada válida (página, autor, licença) no
 sidecar não é usado: o episódio cai no banco sintetizado e a `fontes_audio`
 registra o arquivo ignorado.
+
+O T2 usa `--teto-usd` para as imagens Runware quando informado. Sem a opção
+(como no job do turno), usa `DRAMAMUSE_T2_TETO_USD`, com padrão de US$ 1.00.
+A retomada preserva o gasto acumulado e o menor teto aplicável. Atingir o
+orçamento encerra a geração do episódio sem contar tentativa do T2.
+
+O render do T2 usa um workspace temporário dentro de
+`DRAMAMUSE_REMOTION_DIR` (padrão `/var/tmp/dramamuse-remotion`) e o remove ao
+terminar. Configure essa raiz em disco, fora da pasta de episódios.
 
 Conferir na VPS (só leitura):
 

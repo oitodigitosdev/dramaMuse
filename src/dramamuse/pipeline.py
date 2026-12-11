@@ -287,6 +287,21 @@ def roteiro_salvo_na_retomada(tema: str, out_dir: str,
     return salvo
 
 
+def exigir_mascote_antes_de_modelar(tema: str, out_dir: str) -> None:
+    """Aplica o pré-requisito do T2 antes do LLM que prepara a referência viral."""
+    from . import recuperacao as rec
+
+    slug = slugify(tema)
+    destino = os.path.join(out_dir, slug)
+    pasta = None if _episodio_pronto(destino) else rec.pasta_retomada(out_dir, slug)
+    # Um episódio concluído não transfere seu template para um staging novo.
+    pasta = pasta or os.path.join(out_dir, f".{slug}.staging-preflight")
+    if templates_registro.escolher(out_dir, pasta, persistir=False) == "animado":
+        from .templates import animado
+
+        animado.exigir_mascote(dry_run=False)
+
+
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
                                  *, somente_cache: bool = False) -> None:
     """Gate do `--reaproveitar`, antes de TTS/imagem/publish.
@@ -887,7 +902,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         custo_restaurado = True
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
-                                    reaproveitar=reaproveitar, ct=ct, **extras)
+                                    reaproveitar=reaproveitar, ct=ct,
+                                    teto_usd=teto_usd, **extras)
     except BaseException as erro:
         from . import recuperacao as rec
         custos = extras["custo_runware"]
@@ -1088,7 +1104,9 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
         return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
                                ct=ct, dry_run=dry_run,
                                custo_runware=custo_runware)
-    except (rec.Esgotada, rec.Permanente, custo.OrcamentoEsgotado):
+    except custo.OrcamentoEsgotado as erro:
+        raise rec.Permanente(f"T2 animado: orçamento esgotado ({redigir(str(erro))})") from None
+    except (rec.Esgotada, rec.Permanente):
         raise
     except Exception as erro:
         mensagem = redigir(str(erro))
@@ -1182,7 +1200,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
                     reaproveitar: bool = False, ct=None,
-                    roteiro_avulso: dict | None = None, custo_runware: dict | None = None) -> dict:
+                    roteiro_avulso: dict | None = None, custo_runware: dict | None = None,
+                    teto_usd: float | None = None) -> dict:
     """O pipeline de um episodio em `pasta`: o destino, ou o staging do destino."""
     from . import temas
 
@@ -1197,6 +1216,23 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             f"template {template} ainda não tem adaptador no pipeline")
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
+    if template == "animado":
+        from .templates import animado
+
+        animado.exigir_mascote(dry_run=dry_run)
+        if teto_usd is None:
+            chave_teto = "DRAMAMUSE_T2_TETO_USD"
+            try:
+                teto_usd = float(os.getenv(chave_teto, "1.00"))
+            except ValueError:
+                raise rec.Permanente(f"{chave_teto} deve ser um número finito e não negativo") from None
+            if not math.isfinite(teto_usd) or teto_usd < 0:
+                raise rec.Permanente(f"{chave_teto} deve ser um número finito e não negativo")
+        if custo_runware is None:
+            custo_runware = {}
+        teto_anterior = custo_runware.get("teto_usd")
+        custo_runware["teto_usd"] = (
+            teto_usd if teto_anterior is None else min(teto_anterior, teto_usd))
     # T2 retomada: usa o mesmo checkpoint do T1 (`recuperacao.py`), com a
     # etapa `t2` contada no teto pelo `_render_animado_com_teto`; o roteiro
     # aprovado em `roteiro.json` e o cache em `<pasta>/t2` evitam repagar.

@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 _RAIZ = Path(__file__).resolve().parents[1]
@@ -2690,13 +2691,13 @@ def _placeholder(asset: dict, destino: Path) -> None:
 
 
 def _gerar_imagem_real(asset: dict, destino: Path, raws: Path,
-                       pose: str | None = None) -> None:
+                       pose: str | None = None, *,
+                       gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> None:
     from dramamuse import remotion_m4
 
+    gerar = gerar_imagem if gerar_imagem is not None else remotion_m4._tentar_gerar_imagem
     raw = raws / f"{destino.stem}.png"
-    if not remotion_m4._tentar_gerar_imagem(  # noqa: SLF001 - helper público do pipeline
-        prompt_do_asset(asset, pose), raw, _aspecto_do_asset(asset),
-    ):
+    if not gerar(prompt_do_asset(asset, pose), raw, _aspecto_do_asset(asset)):
         raise RuntimeError(f"provedor de imagem recusou o asset {asset['id']!r}")
     if asset["tipo"] == "fundo":
         with Image.open(raw) as imagem:
@@ -2714,7 +2715,8 @@ def nomes_das_imagens(asset: dict) -> list[tuple[str, str | None]]:
     return [(f"{asset['id']}__{pose}", pose) for pose in POSES_ASSET if pose in poses]
 
 
-def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
+def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
+                     gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> dict:
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
@@ -2733,7 +2735,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
                 if dry_run:
                     _placeholder(asset, temporario)
                 else:
-                    _gerar_imagem_real(asset, temporario, raws, pose)
+                    _gerar_imagem_real(asset, temporario, raws, pose, gerar_imagem=gerar_imagem)
                 temporario.replace(caminho)
                 geradas += 1
                 print(f"imagem {nome}: {'placeholder' if dry_run else 'gerada'}", flush=True)
@@ -4228,7 +4230,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              browser_executable: str | None = None,
              mascote_dir: str | Path | None = None,
              sfx_dir: str | Path | None = None,
-             qa_aviso: bool = False, qa_frames: int = 0) -> dict:
+             qa_aviso: bool = False, qa_frames: int = 0, *,
+             gerar_imagem: Callable[[str, Path, str], bool] | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
     if "template" in roteiro:
@@ -4261,7 +4264,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     mix = preparar_mix(roteiro, narracao, saida, sfx_dir=sfx_dir,
                        template=template, cauda_s=cauda_s)
     narracao["audio"] = mix["audio"]
-    imagens = preparar_imagens(roteiro, saida, dry_run)
+    imagens = preparar_imagens(roteiro, saida, dry_run, gerar_imagem=gerar_imagem)
     aspectos_mascote = preparar_mascotes(saida, mascote_dir, dry_run)
     aspectos = _aspectos_assets(roteiro, saida)
     print(f"narração: {narracao['duracao_s']:.2f}s; imagens: "

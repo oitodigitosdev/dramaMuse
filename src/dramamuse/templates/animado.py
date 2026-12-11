@@ -15,14 +15,16 @@ cenas com `fundo`/`presentes`/`momento`. O pipeline, por sua vez, já produz o
   executor do T1 (`remotion_executor.executar_render`, composição
   `PilotoRecortes`), copiando o mp4 para `<pasta>/short.mp4`.
 
-O kit do render é uma cópia do `remotion_kit` do repo em `<pasta>/t2/kit`;
-nenhum `npm ci` roda dentro da release (o executor instala no workspace/cache).
+O executor instala o kit em um workspace temporário em disco, que é
+removido ao fim do render.
 
 Variáveis de ambiente (usadas sobretudo nos testes/CI):
 
 - `DRAMAMUSE_T2_MASCOTE_DIR` / `DRAMAMUSE_T2_SFX_DIR`: sobrescrevem as pastas
   padrão (`/root/piloto-mascote` e `/root/piloto-sfx/px`) repassadas ao piloto;
 - `DRAMAMUSE_T2_SO_PROPS=1`: para depois das props (sem render de vídeo).
+- `DRAMAMUSE_T2_TETO_USD`: teto de imagens Runware quando o pipeline recebe
+  `teto_usd=None`, com padrão de US$ 1.00.
 
 Fora do dry-run o mascote precisa das poses em `MASCOTES_IMAGENS` antes de
 qualquer gasto; SFX real só entra com proveniência em `sfx_fontes.json`.
@@ -45,6 +47,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[3]
@@ -416,10 +419,11 @@ def _existe_arquivo(caminho: Path) -> bool:
         return False
 
 
-def _exigir_mascote(mascote_dir: str | Path | None, dry_run: bool) -> None:
-    """Fora do dry-run, sem as poses reais o T2 não pode gastar TTS/imagens."""
+def exigir_mascote(*, dry_run: bool) -> str | None:
+    """Valida as poses reais antes de qualquer etapa paga do T2."""
+    mascote_dir = os.environ.get(ENV_MASCOTE_DIR) or None
     if dry_run:
-        return
+        return mascote_dir
     pasta = Path(mascote_dir or PILOTO.PASTA_MASCOTE_PADRAO)
     faltando = [nome for nome in PILOTO.MASCOTES_IMAGENS
                 if not _existe_arquivo(pasta / f"{nome}.png")]
@@ -429,6 +433,7 @@ def _exigir_mascote(mascote_dir: str | Path | None, dry_run: bool) -> None:
             f"mascote do T2 ausente em {pasta}: faltam {', '.join(faltando)}. "
             "Aponte DRAMAMUSE_T2_MASCOTE_DIR para a pasta com as "
             f"{len(PILOTO.MASCOTES_IMAGENS)} poses ou publique o mascote na VPS")
+    return mascote_dir
 
 
 def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
@@ -518,32 +523,49 @@ def _registrar_sfx_ignorados(t2: Path, ignorados: list[str]) -> None:
 
 
 def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
-    """Exporta `<pasta>/legendas.srt` das marcas de palavra da narração T2."""
-    palavras = (resultado.get("narracao") or {}).get("palavras") or []
-    marcas = []
-    for palavra in palavras:
-        texto = str(palavra.get("t") or palavra.get("word") or "").strip()
-        if not texto:
-            continue
-        marcas.append({
-            "word": texto,
-            "start_ms": max(0, int(round(float(palavra.get("ini") or 0) * 1000))),
-            "end_ms": max(1, int(round(float(palavra.get("fim") or 0) * 1000))),
-        })
-    if not marcas:
+    """Exporta os grupos e a janela de exibição de Legenda.tsx a partir das props."""
+    from ..subs import _ts
+
+    caminho_props = resultado["props"][ESTILO]
+    props = json.loads(caminho_props.read_text(encoding="utf-8"))
+    grupos: list[list[dict]] = []
+    atual: list[dict] = []
+    for palavra in props.get("palavras", []):
+        atual.append(palavra)
+        if len(atual) == 3 or (len(atual) == 2 and re.search(r"[.!?,;:—–-]$", palavra["t"])):
+            grupos.append(atual)
+            atual = []
+    if atual:
+        grupos.append(atual)
+
+    eventos: list[tuple[float, float, list[dict]]] = []
+    for cena in props.get("cenas", []):
+        candidatos = [g for g in grupos if g[0]["ini"] < cena["fim"]
+                      and g[-1]["fim"] > cena["ini"]]
+        for i, grupo in enumerate(candidatos):
+            inicio = max(grupo[0]["ini"], cena["ini"])
+            fim = candidatos[i + 1][0]["ini"] if i + 1 < len(candidatos) else cena["fim"]
+            if fim <= inicio:
+                continue
+            if eventos and eventos[-1][1] == inicio and eventos[-1][2] is grupo:
+                inicio, _, _ = eventos.pop()
+            eventos.append((inicio, fim, grupo))
+    destino = pasta / "legendas.srt"
+    if not eventos:
+        destino.unlink(missing_ok=True)
         return None
-    from .. import subs
-    return subs.escrever_srt(subs.agrupar_frases(marcas),
-                             str(pasta / "legendas.srt"))
+
+    with destino.open("w", encoding="utf-8") as arquivo:
+        for numero, (inicio, fim, grupo) in enumerate(eventos, 1):
+            texto = " ".join(p["t"] for p in grupo)
+            arquivo.write(f"{numero}\n{_ts(inicio)} --> {_ts(fim)}\n{texto}\n\n")
+    return str(destino)
 
 
-def _montar_kit_piloto(t2: Path) -> Path:
-    """Cópia do kit do repo em `<t2>/kit`, com imagens, mix e props do piloto."""
+def _montar_kit_piloto(t2: Path, kit: Path) -> None:
+    """Copia o kit do repo, as imagens, o mix e as props para o workspace."""
     from .. import remotion_m4
 
-    kit = t2 / "kit"
-    if kit.exists():
-        shutil.rmtree(kit)
     shutil.copytree(
         remotion_m4.KIT_DIR, kit,
         ignore=shutil.ignore_patterns("node_modules", ".remotion"),
@@ -554,19 +576,24 @@ def _montar_kit_piloto(t2: Path) -> Path:
         shutil.copy2(png, public / "img" / png.name)
     shutil.copy2(t2 / "audio" / "mix.mp3", public / "mix.mp3")
     shutil.copy2(t2 / f"props_{ESTILO}.json", public / "props.json")
-    return kit
 
 
 def _renderizar_pelo_executor(t2: Path, destino: Path) -> dict:
     """Renderiza o kit do piloto pelo mesmo executor do T1 (sem npm ci no repo)."""
-    from .. import remotion_executor
+    from .. import remotion_executor, remotion_m4
 
-    kit = _montar_kit_piloto(t2)
-    return remotion_executor.executar_render(
-        kit, destino,
-        entry="src/piloto/index.ts", composicao="PilotoRecortes",
-        props="public/piloto/props.json", preparar_deps=True,
-    )
+    raiz = remotion_m4.raiz_workspace_remotion()
+    if raiz.is_relative_to("/tmp") or raiz.is_relative_to(t2.parent.resolve()):
+        raise RuntimeError("DRAMAMUSE_REMOTION_DIR deve ficar em disco, fora de /tmp e do episódio")
+    raiz.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=raiz, prefix="t2-") as temporario:
+        kit = Path(temporario) / "kit"
+        _montar_kit_piloto(t2, kit)
+        return remotion_executor.executar_render(
+            kit, destino,
+            entry="src/piloto/index.ts", composicao="PilotoRecortes",
+            props="public/piloto/props.json", preparar_deps=True,
+        )
 
 
 def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
@@ -598,11 +625,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     t2 = pasta_saida / "t2"
     t2.mkdir(parents=True, exist_ok=True)
 
-    mascote_dir = os.environ.get(ENV_MASCOTE_DIR) or None
+    mascote_dir = exigir_mascote(dry_run=dry_run)
     sfx_origem = os.environ.get(ENV_SFX_DIR) or PILOTO.PASTA_SFX_PADRAO
-    # Antes de montar o mínimo (LLM) e do TTS/imagens do piloto: sem as poses
-    # reais o T2 não gasta nada.
-    _exigir_mascote(mascote_dir, dry_run)
 
     minimo = montar_minimo(roteiro, dry_run=dry_run, pasta=pasta_saida)
     if trilha:
@@ -622,13 +646,11 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     # aponta para a biblioteca do pipeline e é restaurada ao sair.
     musica_antes = os.environ.get("DRAMAMUSE_MUSICA")
     os.environ["DRAMAMUSE_MUSICA"] = _pasta_musica(trilha)
-    imagem_antes = remotion_m4._tentar_gerar_imagem
 
-    def _imagem_com_custo(prompt, destino, aspect):
-        return imagem_antes(prompt, destino, aspect,
-                            custo=custo_runware, permitir_minimax=False)
+    def _imagem_com_custo(prompt: str, destino: Path, aspect: str) -> bool:
+        return remotion_m4._tentar_gerar_imagem(
+            prompt, destino, aspect, custo=custo_runware, permitir_minimax=False)
 
-    remotion_m4._tentar_gerar_imagem = _imagem_com_custo
     try:
         resultado = PILOTO.executar(
             caminho_minimo,
@@ -638,9 +660,9 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             estilos=(ESTILO,),
             mascote_dir=mascote_dir,
             sfx_dir=str(sfx_licenciado),
+            gerar_imagem=_imagem_com_custo,
         )
     finally:
-        remotion_m4._tentar_gerar_imagem = imagem_antes
         if musica_antes is None:
             os.environ.pop("DRAMAMUSE_MUSICA", None)
         else:

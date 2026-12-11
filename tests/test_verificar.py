@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from dramamuse import minimax, subs, temas
 from dramamuse.contrato import EN_FOLCLORE
@@ -138,7 +138,7 @@ def _episodio_t2(pasta, dur=40.0, perfil="en_folclore", legendas=True):
          "-f", "lavfi", "-i", f"aevalsrc=0.3*sin(2*PI*220*t):s=44100:d={dur}",
          "-filter_complex",
          ("[0:v]noise=alls=12:allf=t,"
-          "drawbox=x=0:y=1500:w=1080:h=60:color=0xffff00@1:t=fill[v];"
+          "drawbox=x=420:y=245:w=240:h=50:color=0xffe08a@1:t=fill[v];"
           "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]" if legendas else
           "[0:v]noise=alls=12:allf=t[v];[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]"),
          "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
@@ -158,6 +158,24 @@ def _episodio_t2(pasta, dur=40.0, perfil="en_folclore", legendas=True):
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
         json.dump(manifesto, f)
     return pasta
+
+
+@pytest.mark.parametrize(("centro", "cor", "visivel"), [
+    (0.14, "#ffe08a", True),
+    (0.86, "#ffe08a", True),
+    (0.86, "#c6b16c", True),  # dourado próximo ao medido no MP4
+    (0.86, "#ffff00", False),
+    (0.14, "#cd913c", False),  # laranja do cenário da amostra Remotion
+    (0.50, "#ffe08a", False),
+    (0.86, "#202020", False),
+])
+def test_detector_legenda_t2_em_frames_sinteticos(centro, cor, visivel):
+    from dramamuse.verificar import _checar_legenda_visivel_t2
+
+    quadro = Image.new("RGB", (1080, 1920), "#202020")
+    y = int(centro * quadro.height)
+    ImageDraw.Draw(quadro).rectangle((450, y - 20, 630, y + 20), fill=cor)
+    assert _checar_legenda_visivel_t2(quadro) is visivel
 
 
 def test_episodio_t2_aprovado_sem_artefatos_do_t1(tmp_path):

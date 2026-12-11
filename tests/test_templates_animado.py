@@ -262,15 +262,16 @@ def test_mascote_ausente_falha_antes_de_gastar(tmp_path, monkeypatch):
     assert chamadas == []
 
 
-def test_render_do_t2_usa_o_executor_e_nao_monta_kit_do_piloto(
-        tmp_path, monkeypatch):
+@pytest.mark.parametrize("falha", [False, True])
+def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, falha):
     from dramamuse import remotion_executor
+    import tempfile
 
-    def proibido_montar_kit(*a, **k):
-        raise AssertionError("o adaptador não pode chamar montar_kit (npm ci na release)")
-
-    monkeypatch.setattr(animado.PILOTO, "montar_kit", proibido_montar_kit)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(animado.ENV_SO_PROPS, raising=False)
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_EXECUTOR", "local")
+    monkeypatch.setattr(remotion_executor, "pc_ligado", lambda: False)
+    monkeypatch.setattr(remotion_executor, "instabox_disponivel", lambda: False)
 
     def fake_executar(caminho, saida, **kwargs):
         assert kwargs["so_props"] is True
@@ -280,36 +281,73 @@ def test_render_do_t2_usa_o_executor_e_nao_monta_kit_do_piloto(
         (t2 / "audio" / "mix.mp3").write_bytes(b"mix")
         (t2 / "img").mkdir(parents=True, exist_ok=True)
         (t2 / "img" / "monstro.png").write_bytes(b"png")
-        (t2 / "props_recortes.json").write_text("{}", encoding="utf-8")
+        props = t2 / "props_recortes.json"
+        props.write_text(json.dumps({"cenas": [{"ini": 0.0, "fim": 1.5}],
+                                     "palavras": [{"t": "Hi", "ini": 0.0, "fim": 0.8}]}))
         (t2 / "fontes_audio.txt").write_text("MÚSICA: x\n", encoding="utf-8")
         return {"narracao": {"duracao_s": 1.5,
                              "palavras": [{"t": "Hi", "ini": 0.0, "fim": 0.8}]},
                 "roteiro": {"cenas": [{"id": "c1"}], "assets": [{"id": "a"}]},
-                "imagens": {"geradas": 1, "reusadas": 0}, "renders": {}}
+                "imagens": {"geradas": 1, "reusadas": 0}, "renders": {},
+                "props": {"recortes": props}}
 
     monkeypatch.setattr(animado.PILOTO, "executar", fake_executar)
-    chamada: dict = {}
+    chamadas = []
 
-    def fake_render(work_dir, saida, **kwargs):
-        chamada.update({"work_dir": Path(work_dir), "saida": Path(saida),
-                        "kwargs": kwargs})
-        Path(saida).write_bytes(b"mp4")
-        return {"render_executor": "local"}
+    def rodar(cmd, *, cwd, **kwargs):
+        kit = Path(cwd)
+        chamadas.append(kit)
+        assert not kit.is_relative_to(tmp_path / "out")
+        assert (kit / "src" / "piloto" / "index.ts").is_file()
+        assert (kit / "public" / "piloto" / "mix.mp3").read_bytes() == b"mix"
+        if cmd[:2] == ["npm", "ci"]:
+            (kit / "node_modules").mkdir()
+            return
+        assert "--props=public/piloto/props.json" in cmd
+        assert (kit / "public/piloto/props.json").is_file()
+        assert (kit / "node_modules").is_dir()
+        saida = Path(cmd[cmd.index("PilotoRecortes") + 1])
+        assert saida == tmp_path / "out/t2/piloto_recortes.mp4"
+        if falha:
+            raise RuntimeError("render interrompido")
+        (kit / saida).write_bytes(b"mp4")
 
-    monkeypatch.setattr(remotion_executor, "executar_render", fake_render)
-    resultado = animado.renderizar_animado(str(tmp_path), _roteiro(), dry_run=True)
+    monkeypatch.setattr(remotion_executor, "rodar_comando", rodar)
+    pasta_trabalho = Path.home() / "agentes-tmp"
+    pasta_trabalho.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=pasta_trabalho) as raiz:
+        monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", raiz)
+        if falha:
+            with pytest.raises(RuntimeError, match="render interrompido"):
+                animado.renderizar_animado("out", _roteiro(), dry_run=True)
+        else:
+            resultado = animado.renderizar_animado("out", _roteiro(), dry_run=True)
+            assert resultado["mp4"] == "short.mp4"
+            assert Path("out/short.mp4").read_bytes() == b"mp4"
+        assert len(chamadas) == 2
+        assert chamadas[0] == chamadas[1]
+        assert not list(Path(raiz).iterdir())
+    assert not Path("out/t2/kit").exists()
 
-    assert resultado["mp4"] == "short.mp4"
-    assert (tmp_path / "short.mp4").read_bytes() == b"mp4"
-    assert chamada["kwargs"]["entry"] == "src/piloto/index.ts"
-    assert chamada["kwargs"]["composicao"] == "PilotoRecortes"
-    assert chamada["kwargs"]["props"] == "public/piloto/props.json"
-    assert chamada["kwargs"]["preparar_deps"] is True
-    kit = chamada["work_dir"]
-    assert (kit / "src" / "piloto" / "index.ts").is_file()
-    assert (kit / "public" / "piloto" / "props.json").is_file()
-    assert (kit / "public" / "piloto" / "mix.mp3").is_file()
-    assert not (kit / "node_modules").exists()
+
+@pytest.mark.parametrize(("texto", "esperado"), [
+    ("one two three four five six", ["one two three", "four five six"]),
+    ("one two, three four five six", ["one two,", "three four five", "six"]),
+])
+def test_srt_agrupa_palavras_como_legenda_tsx(tmp_path, texto, esperado):
+    from dramamuse.verificar import _eventos_srt
+
+    props = tmp_path / "props.json"
+    palavras = [{"t": token, "ini": i * 0.5, "fim": i * 0.5 + 0.4}
+                for i, token in enumerate(texto.split())]
+    props.write_text(json.dumps({"cenas": [{"ini": 0.0, "fim": 3.0}],
+                                 "palavras": palavras}))
+    srt = animado._escrever_legendas(tmp_path, {"props": {"recortes": props}})
+    eventos = _eventos_srt(srt)
+    assert [fala for _, _, fala in eventos] == esperado
+    assert eventos[0][0] == 0.0
+    assert eventos[-1][1] == 3.0
+    assert [fim for _, fim, _ in eventos[:-1]] == [ini for ini, _, _ in eventos[1:]]
 
 
 def test_sfx_fontes_sidecar_formato_e_filtro(tmp_path):
@@ -364,13 +402,14 @@ def test_imagens_do_t2_acumulam_custo_e_nao_caem_no_minimax(tmp_path, monkeypatc
 
     def fake_executar(caminho, saida, **kwargs):
         t2 = Path(saida)
-        assert remotion_m4._tentar_gerar_imagem("p", t2 / "a.png", "1:1") is True
+        assert kwargs["gerar_imagem"]("p", t2 / "a.png", "1:1") is True
         (t2 / "audio").mkdir(parents=True, exist_ok=True)
         (t2 / "audio" / "mix.mp3").write_bytes(b"mix")
         (t2 / "img").mkdir(parents=True, exist_ok=True)
         (t2 / "props_recortes.json").write_text("{}", encoding="utf-8")
         return {"narracao": {"palavras": [], "duracao_s": 1.0},
-                "roteiro": {}, "imagens": {}, "renders": {}}
+                "roteiro": {}, "imagens": {}, "renders": {},
+                "props": {"recortes": t2 / "props_recortes.json"}}
 
     monkeypatch.setattr(animado.PILOTO, "executar", fake_executar)
     monkeypatch.setenv(animado.ENV_SO_PROPS, "1")
