@@ -748,6 +748,20 @@ def converter_srt_para_cues(
     )
 
 
+def _recorte_fundo_modo() -> str:
+    """Modo da remocao de fundo dos recortes: birefnet (padrao) ou local."""
+    return os.getenv("DRAMAMUSE_RECORTE_FUNDO", "birefnet").strip().lower() or "birefnet"
+
+
+def _alfa_utilizavel(caminho: Path) -> bool:
+    """Cache do BiRefNet so vale se abre e tem sujeito visivel."""
+    try:
+        with Image.open(caminho) as imagem:
+            return imagem.convert("RGBA").getchannel("A").getbbox() is not None
+    except (OSError, ValueError):
+        return False
+
+
 def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
     """A borda da imagem e clara o bastante para o flood-fill do sticker?."""
     with Image.open(origem) as imagem:
@@ -935,17 +949,17 @@ def _remover_fundo_preso_sob_o_sujeito(
             bg[indice] = 1
 
 
-def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6) -> tuple[int, int]:
-    """Recorta um sujeito em fundo branco e devolve sticker RGBA com contorno off-white.
+def _mascara_do_alfa(origem: str | Path, tamanho: tuple[int, int]) -> Image.Image:
+    """Binariza o alfa do BiRefNet no limiar 128 preservando o anti-alias da borda."""
+    with Image.open(origem) as imagem:
+        alfa = imagem.convert("RGBA").getchannel("A")
+    if alfa.size != tamanho:
+        alfa = alfa.resize(tamanho, Image.LANCZOS)
+    return alfa.point(lambda v: 0 if v < 128 else v)
 
-    Mesmo `make_sticker` do piloto aprovado: flood-fill nas bordas (PIL puro,
-    preservando brancos internos), limpeza de alfa (regra 3: ilhas fora, furos
-    fechados, erosao de 1 px e borda suavizada) e contorno unico de 6 px em
-    (246,242,233,255), com 8 px de folga. Nao existe mais o ramo de card
-    emoldurado para cena cheia: imagem sem borda clara e recusada antes de
-    chegar aqui.
-    """
-    img = Image.open(origem).convert("RGBA")
+
+def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
+    """Flood-fill nas bordas claras: mascara L com brancos internos preservados."""
     w, h = img.size
     pix = img.load()
 
@@ -1009,7 +1023,27 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6)
                     bg[idx] = 1
 
     _remover_fundo_preso_sob_o_sujeito(bg, _claro, w, h)
-    fg_mask = Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
+    return Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
+
+
+def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
+                     mascara: str | Path | None = None) -> tuple[int, int]:
+    """Recorta um sujeito e devolve sticker RGBA com contorno off-white.
+
+    Mesmo `make_sticker` do piloto aprovado: flood-fill nas bordas (PIL puro,
+    preservando brancos internos), limpeza de alfa (regra 3: ilhas fora, furos
+    fechados, erosao de 1 px e borda suavizada) e contorno unico de 6 px em
+    (246,242,233,255), com 8 px de folga. Com `mascara` (PNG com alfa, ex.:
+    BiRefNet), o flood-fill e substituido por esse alfa ja limpo; o acabamento
+    e o mesmo. Nao existe mais o ramo de card emoldurado para cena cheia:
+    imagem sem borda clara e recusada antes de chegar aqui.
+    """
+    img = Image.open(origem).convert("RGBA")
+    w, h = img.size
+    if mascara is not None:
+        fg_mask = _mascara_do_alfa(mascara, (w, h))
+    else:
+        fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
     border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
     border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
@@ -1272,7 +1306,34 @@ def preparar_assets_plano_visual(
                   "descartado", flush=True)
             continue
         dst = assets_dir / f"{aid}.png"
-        w, h = recortar_sticker(raw, dst, borda_px=6)
+        mascara: Path | None = None
+        if _recorte_fundo_modo() != "local":
+            from . import minimax
+
+            chaves = minimax.chaves_runware()
+            if chaves:
+                alfa = pasta / f"recorte-{aid}-alfa.png"
+                atualizado = (alfa.is_file()
+                              and alfa.stat().st_mtime >= raw.stat().st_mtime
+                              and _alfa_utilizavel(alfa))
+                try:
+                    if not atualizado:
+                        alfa.unlink(missing_ok=True)
+                        minimax.remover_fundo_runware(raw, alfa, chaves)
+                    mascara = alfa
+                except Exception as exc:  # noqa: BLE001 - BiRefNet nunca derruba o episodio
+                    alfa.unlink(missing_ok=True)
+                    print(f"Aviso: remocao de fundo BiRefNet falhou para {aid} "
+                          f"({redigir(str(exc))[:160]}); usando o flood-fill de fundo branco.",
+                          flush=True)
+        try:
+            w, h = recortar_sticker(raw, dst, borda_px=6, mascara=mascara)
+        except (OSError, ValueError) as exc:
+            if mascara is None:
+                raise
+            print(f"Aviso: alfa de {aid} ilegivel ({redigir(str(exc))[:120]}); "
+                  "usando o flood-fill de fundo branco.", flush=True)
+            w, h = recortar_sticker(raw, dst, borda_px=6)
         # bbox real do alfa (o PNG tem 8 px de folga): a escala do heroi e
         # medida pelo desenho, nao pela caixa com transparencia.
         bbox_alfa = Image.open(dst).convert("RGBA").getchannel("A").getbbox()
