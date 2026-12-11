@@ -50,8 +50,19 @@ ARTEFATOS = {
 # pelo próprio recibo (`fala_reaproveitavel`) na hora de sintetizar.
 APAGAR_AO_INVALIDAR = {
     "tts": ("narracao.mp3",),
-    "render": ("short.mp4", "plano_visual.json", "recorte-*.png", "fundo-*.png"),
+    # Tudo que o render grava na pasta e que a retomada ou a etapa seguinte le
+    # de volta: o plano e os recortes/fundos sao reaproveitados pelo proprio
+    # render, e o `remotion_episode.tsx` e lido por `verificar`.
+    "render": ("short.mp4", "plano_visual.json", "recorte-*.png", "fundo-*.png",
+               "remotion_episode.tsx"),
 }
+# Arquivos do render que sao só registro: ninguem le de volta, servem para
+# diagnosticar uma falha sem repetir a chamada paga. Podem sobreviver a
+# invalidacao (as respostas cruas do M4 por etapa: plano, geracao, correcao e
+# revisao visual). `tests/test_remotion_m4.py` falha se o render escrever um
+# arquivo novo que nao esteja em ARTEFATOS["render"], APAGAR_AO_INVALIDAR
+# ["render"] ou aqui.
+DIAGNOSTICO_RENDER = ("remotion_m4_raw-*.txt",)
 
 
 class Esgotada(RuntimeError):

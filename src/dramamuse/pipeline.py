@@ -649,14 +649,13 @@ def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) 
     # O offset da capa precisa ficar vinculado aos bytes do render escolhido.
     capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
     artifacts.record_render_rights(pasta, trilha)
-    campos = ("tomadas", "renderer_fallback", "render_executor", "render_duracao_s",
-              "remotion_modo", "remotion_fallback_motivo", "recortes_provedor",
-              "m4_usage", "custo_m4_usd", "n_imagens_minimax")
-    manifesto_mod.criar(pasta, {
-        **manifesto,
-        "renderer": rend.get("renderer") or "ffmpeg",
-        **{campo: rend[campo] for campo in campos if rend.get(campo) is not None},
-    })
+    # O dict devolvido pelo renderer e a fonte unica dos metadados do render:
+    # toda chave dele entra no manifesto (menos `mp4`), sem lista paralela onde
+    # um campo novo pode ser esquecido. Valor None nao vai; renderer padrao ffmpeg.
+    metadados = {campo: valor for campo, valor in rend.items()
+                 if campo != "mp4" and valor is not None}
+    metadados["renderer"] = metadados.get("renderer") or "ffmpeg"
+    manifesto_mod.criar(pasta, {**manifesto, **metadados})
     return mp4
 
 
