@@ -676,6 +676,44 @@ def _nomes_do_asset(asset: dict, config: dict) -> set[str]:
     return nomes
 
 
+def _nome_proprio(asset: dict, config: dict) -> str | None:
+    """Nome próprio da lista `nomes` (não pronome, não palavra minúscula)."""
+    pronomes = {_normalizar_palavra(p) for p in config.get("pronomes") or []}
+    for nome in asset.get("nomes") or []:
+        if not isinstance(nome, str):
+            continue
+        nome = nome.strip()
+        normalizado = _normalizar_palavra(nome)
+        if not normalizado or normalizado in pronomes:
+            continue
+        if nome[:1].isupper():
+            return nome
+    return None
+
+
+def _nome_de_exibicao(asset: dict, config: dict) -> str | None:
+    """Nome legível do monstro para texto na tela; nunca o id do asset.
+
+    Prefere `ficha.titulo`; sem ele, um nome próprio da lista `nomes` (não um
+    pronome nem uma palavra genérica como "horse"). Sem nome confiável, devolve
+    None e quem chama decide não mostrar a ficha.
+    """
+    ficha = asset.get("ficha") or {}
+    titulo = ficha.get("titulo")
+    if isinstance(titulo, str) and titulo.strip():
+        return titulo.strip()
+    return _nome_proprio(asset, config)
+
+
+def _corpo_do_monstro(roteiro: dict) -> dict | None:
+    """Asset do corpo do monstro (o que não é o recorte do rosto)."""
+    monstros = [a for a in roteiro.get("assets") or []
+                if a.get("papel") == "monstro"]
+    if not monstros:
+        return None
+    return next((a for a in monstros if not a["id"].endswith("_rosto")), monstros[0])
+
+
 def _forma_casa(token: str, nomes: set[str]) -> bool:
     """O token é um dos nomes, com plural/possessivo simples."""
     normalizado = _normalizar_palavra(token)
@@ -1374,7 +1412,8 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
         insercao = None
         if not ficha_feita:
             mencao = _primeira_mencao(fala, nomes_monstro)
-            if mencao:
+            titulo_ficha = _nome_de_exibicao(corpo, config)
+            if mencao and titulo_ficha:
                 palavras = fala.split()
                 pos = next(i for i, t in enumerate(palavras) if _forma_casa(t, nomes_monstro))
                 if pos <= 0.7 * len(palavras):
@@ -1382,8 +1421,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                     sai = palavras[pos + janela] if pos + janela < len(palavras) else None
                     insercao = {
                         "tipo": "ficha",
-                        "titulo": (corpo.get("ficha") or {}).get("titulo")
-                        or corpo["id"].replace("_", " ").upper(),
+                        "titulo": titulo_ficha.upper(),
                         "subtitulo": (corpo.get("ficha") or {}).get("subtitulo"),
                         "linhas": list((corpo.get("ficha") or {}).get("linhas") or []),
                         "imagem": (rosto or corpo)["id"],
@@ -3764,6 +3802,55 @@ def _efeitos_com_alvo(cena_props: dict) -> list[dict]:
                 "rastro_chicote", "pulsa_olhos", "tremor")]
 
 
+def _cobertura_maxima(cena_props: dict, item: dict) -> float:
+    """Melhor fração do alvo que existe em algum plano: o quadro inteiro.
+
+    Zoom 1 é a janela máxima (o foco fica preso no centro), então é o teto de
+    cobertura. Abaixo do que o QA exige (60%), nenhum enquadramento salva o
+    efeito: o diretor remove o efeito em vez de emitir e falhar depois.
+    """
+    if item.get("papel") in ("personagem", "animal") or not item.get("papel"):
+        return _enq.visibilidade_maxima(item, 1.0)
+    x0, y0, x1, y1 = _enq.caixa_no_quadro(item)
+    largura = max(1.0 / _enq.LARGURA, (x1 - x0) * _enq.LARGURA)
+    altura = max(1.0 / _enq.ALTURA, (y1 - y0) * _enq.ALTURA)
+    dentro = (max(0.0, min(x1, 1.0) - max(x0, 0.0))
+              * max(0.0, min(y1, 1.0) - max(y0, 0.0)))
+    return (dentro * _enq.LARGURA * _enq.ALTURA / (largura * altura)
+            * min(1.0, _enq.LARGURA / largura)
+            * min(1.0, _enq.ALTURA / altura))
+
+
+def _encaixar_faces_no_quadro(cena_props: dict) -> None:
+    """Escala/reposiciona a figura cujo rosto ficaria entre 15% e 85% visível.
+
+    O QA trata esse meio-termo como erro e o diretor não pode emitir quadro que
+    ele mesmo reprova. Quando o rosto não cabe inteiro por causa do tamanho ou
+    da posição, reduz a altura e puxa a figura para dentro do quadro; a conta é
+    a mesma `caixa_no_quadro` do kit e do QA.
+    """
+    for _, item in _enq.faces_da_cena(cena_props):
+        if item.get("deitado") or item.get("silhueta"):
+            continue
+        vmax = _enq.visibilidade_maxima(item, 1.0)
+        if not (_enq.BANDA_ROSTO[0] + 1e-6 < vmax
+                < _enq.BANDA_ROSTO[1] - 1e-6):
+            continue
+        altura = float(item.get("altura", 0.3))
+        aspecto = float(item.get("aspecto", 1.0) or 1.0)
+        base = float(item.get("y", 0.9))
+        fator = aspecto * _enq.ALTURA / _enq.LARGURA
+        nova = min(altura,
+                   0.98 / max(1e-6, fator),
+                   max(0.02, base - 0.002))
+        altura = round(max(0.02, nova), 4)
+        largura = altura * fator
+        item["altura"] = altura
+        item["x"] = round(min(1 - largura / 2 - 0.002,
+                              max(largura / 2 + 0.002,
+                                  float(item.get("x", 0.5)))), 4)
+
+
 def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
                                  resolvidos: list[dict],
                                  intensidade: float) -> list[dict]:
@@ -3783,6 +3870,13 @@ def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
                 continue
             item = _enq._item_alvo(cena_props, efeito["alvo"])  # noqa: SLF001
             if item is None:
+                pendentes.discard(eid)
+                continue
+            if _cobertura_maxima(cena_props, item) < 0.60 - 1e-6:
+                # Nenhum plano mostra 60% do alvo: remove o efeito em vez de
+                # emitir um quadro que o QA reprova.
+                cena_props["efeitos"] = [
+                    e for e in cena_props.get("efeitos") or [] if e is not efeito]
                 pendentes.discard(eid)
                 continue
             momento = float(efeito["t"])
@@ -4038,6 +4132,9 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         }
         if cena.get("composicao_auto"):
             _ajustar_composicao(cena_props)
+            # Rosto que ficaria cortado entre 15% e 85% é encaixado no quadro
+            # antes de resolver os planos (o QA continua igual e bloqueando).
+            _encaixar_faces_no_quadro(cena_props)
             cena_props["legenda"] = {
                 "y": LEGENDA_ALTA_Y if _legenda_alta_props(cena_props) else LEGENDA_BAIXA_Y}
         if cena.get("gancho"):
@@ -4280,12 +4377,20 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
             json.dump(props, arquivo, ensure_ascii=False, indent=2, allow_nan=False)
         props_paths[estilo] = caminho
         stats = estatisticas_planos(props)
-        silbon = estatisticas_planos(props, ("s01", "s02", "s07b", "s08", "s11"))
+        corpo = _corpo_do_monstro(roteiro)
+        nome_monstro = (_nome_proprio(corpo, template)
+                        or _nome_de_exibicao(corpo, template)) if corpo else None
+        cenas_monstro = tuple(
+            cena["id"] for cena in roteiro["cenas"]
+            if corpo and any((camada.get("id") or camada.get("asset")) == corpo["id"]
+                             for camada in cena.get("camadas") or []))
+        silbon = (estatisticas_planos(props, cenas_monstro)
+                  if cenas_monstro else {"media": 0.0})
         print(f"props {estilo}: {caminho}", flush=True)
         print(f"planos {estilo}: {stats['total']} planos; média "
               f"{stats['media']:.2f}s; maior {stats['maior']:.2f}s", flush=True)
-        print(f"planos {estilo} com o Silbón: média {silbon['media']:.2f}s "
-              f"(meta ≤ 3,50s)", flush=True)
+        print(f"planos {estilo} com o {nome_monstro or 'monstro'}: média "
+              f"{silbon['media']:.2f}s (meta ≤ 3,50s)", flush=True)
         if minimo:
             metricas = metricas_do_diretor(props, roteiro)
             print(f"diretor {estilo}: {metricas['planos']} planos; média "
