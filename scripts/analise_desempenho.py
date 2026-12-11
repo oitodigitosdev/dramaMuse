@@ -539,9 +539,14 @@ def medianas_por_roteiro(episodios: list[dict[str, Any]]) -> dict[str, Any]:
             and (_numero(dados.get("mediana_watch")) or -1.0) > base_watch
             and _numero(dados.get("mediana_retencao")) is not None
         }
-        lider = max(
+        # Maior retencao, depois maior watch, depois primeiro nome em ordem alfabetica.
+        lider = min(
             elegiveis,
-            key=lambda nome: _numero(do_roteiro[nome].get("mediana_retencao")) or 0.0,
+            key=lambda nome: (
+                -(_numero(do_roteiro[nome].get("mediana_retencao")) or 0.0),
+                -(_numero(do_roteiro[nome].get("mediana_watch")) or 0.0),
+                nome,
+            ),
             default=None,
         )
         resultado[rede] = {

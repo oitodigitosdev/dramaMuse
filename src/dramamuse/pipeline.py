@@ -794,7 +794,7 @@ def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
 
 def _trazer_do_pronto(destino: str, staging: str) -> None:
     """Copia para o staging o que o `--reaproveitar` reusa do episodio pronto."""
-    for nome in ("roteiro.json", "manifesto.json"):
+    for nome in ("roteiro.json", roteiros_registro.ARQUIVO, "manifesto.json"):
         origem = os.path.join(destino, nome)
         if os.path.isfile(origem):
             shutil.copy2(origem, os.path.join(staging, nome))

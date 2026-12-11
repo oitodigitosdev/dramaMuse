@@ -167,6 +167,28 @@ def test_reaproveitar_episodio_pronto_le_a_versao_preservada(tmp_path, monkeypat
     assert list(tmp_path.glob(".*.staging-*")) == []
 
 
+def test_reaproveitar_episodio_pronto_preserva_escolha_de_roteiro(tmp_path, monkeypatch):
+    pasta = _pasta_pronta(tmp_path)
+    falas = [" ".join(["noite"] * 22)] * 6
+    (pasta / "roteiro.json").write_text(json.dumps(
+        {"titulo": "roteiro antigo", "cenas": [{"fala": f, "prompt_imagem": "p"} for f in falas]}),
+        encoding="utf-8")
+    escolha = {
+        "template": "espelho", "versao": 1, "variantes": {}, "origem": "rotacao",
+    }
+    arquivo = pasta / "roteiro_template.json"
+    arquivo.write_text(json.dumps(escolha), encoding="utf-8")
+    monkeypatch.delenv("DRAMAMUSE_ROTEIRO", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_ROTEIROS_ROTACAO", raising=False)
+    _sem_dependencia_do_ambiente(monkeypatch)
+    monkeypatch.setattr(tts, "sintetizar_cenas", _tts_falso())
+
+    pipeline.rodar_tema("tema", str(tmp_path), dry_run=True, reaproveitar=True)
+
+    assert (pasta / "short.mp4").read_bytes() == b"short novo"
+    assert json.loads(arquivo.read_text(encoding="utf-8")) == escolha
+
+
 def test_failed_render_preserves_even_unverified_canonical_episode(tmp_path, monkeypatch):
     """A failed private render preserves the canonical inputs."""
     pasta = tmp_path / "tema"

@@ -1,6 +1,7 @@
 """Comportamento de scripts/analise_desempenho.py (offline, fixtures em tmp_path)."""
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -790,6 +791,35 @@ def test_situacao_lider_melhor_retencao_com_watch_acima_do_espelho():
     tabela = MODULO.medianas_por_roteiro(episodios)
     assert tabela["tiktok"]["duelo"]["situacao"] == "lider"
     assert tabela["tiktok"]["sobreviva"]["situacao"] == "continuar"
+
+
+@pytest.mark.parametrize(("watch_sobreviva", "lider"), [(23.0, "sobreviva"), (22.0, "duelo")])
+def test_situacao_lider_desempata_por_watch_e_nome(watch_sobreviva, lider):
+    episodios = [
+        _ep_roteiro(f"{nome}-{i}", nome, watch=watch, retencao=retencao)
+        for nome, watch, retencao in [
+            ("espelho", 20.0, 0.20),
+            ("duelo", 22.0, 0.40),
+            ("sobreviva", watch_sobreviva, 0.40),
+        ]
+        for i in range(MODULO.EXPERIMENTO_MIN_POSTS)
+    ]
+    comando = """
+import json
+import runpy
+import sys
+
+medianas = runpy.run_path(sys.argv[1])["medianas_por_roteiro"]
+tabela = medianas(json.load(sys.stdin))["tiktok"]
+print(json.dumps([nome for nome, dados in tabela.items() if dados["situacao"] == "lider"]))
+"""
+    for seed in ("1", "2", "6", "7"):
+        resultado = subprocess.run(
+            [sys.executable, "-c", comando, str(SCRIPT)],
+            input=json.dumps(episodios), capture_output=True, text=True, check=True,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+        )
+        assert json.loads(resultado.stdout) == [lider], seed
 
 
 def test_situacao_sem_base_quando_espelho_nao_tem_dados_na_rede():
