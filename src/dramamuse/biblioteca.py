@@ -387,7 +387,7 @@ def importar(arquivos: dict[str, str | Path], entrada: dict,
     fontes = {pose: Path(caminho) for pose, caminho in (arquivos or {}).items()}
     if not fontes:
         raise ValueError(f"{entrada['id']}: nenhum arquivo para importar")
-    for pose, origem in fontes.items():
+    for origem in fontes.values():
         if not origem.is_file():
             raise ValueError(f"{entrada['id']}: arquivo {origem} não existe")
         if entrada["tipo"] == "sfx" and "mix" in origem.stem.lower():
@@ -576,7 +576,6 @@ def _arquivos_piloto(pasta: Path) -> dict[str, dict]:
                   tags=["mascote", "menino", "boy"])
             grupos["mascote_menino"]["arquivos"][_slug(png.stem)] = png
 
-    audio_dir = pasta / "sfx-processados"
     # Áudio do piloto NÃO entra: a política exige página E autor conhecidos, e
     # os WAVs do piloto só têm "desconhecido". `importar_piloto` relata os
     # pulados; o resto (mascote, personagens, objetos, fundos) entra normal.
