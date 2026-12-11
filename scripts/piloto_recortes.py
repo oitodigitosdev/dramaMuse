@@ -676,6 +676,15 @@ def _nomes_do_asset(asset: dict, config: dict) -> set[str]:
     return nomes
 
 
+def _texto_tem_id(texto: str, asset: dict) -> bool:
+    """Reconhece o id cru e a forma com espaços usada nas fichas antigas."""
+    palavras = " ".join(re.findall(r"[^\W_]+", texto.casefold()))
+    identificador = " ".join(re.findall(r"[^\W_]+", asset["id"].casefold()))
+    return bool(identificador) and (
+        palavras == identificador or
+        (" " in identificador and f" {identificador} " in f" {palavras} "))
+
+
 def _nome_proprio(asset: dict, config: dict) -> str | None:
     """Nome próprio da lista `nomes` (não pronome, não palavra minúscula)."""
     pronomes = {_normalizar_palavra(p) for p in config.get("pronomes") or []}
@@ -686,7 +695,7 @@ def _nome_proprio(asset: dict, config: dict) -> str | None:
         normalizado = _normalizar_palavra(nome)
         if not normalizado or normalizado in pronomes:
             continue
-        if nome[:1].isupper():
+        if nome[:1].isupper() and not _texto_tem_id(nome, asset):
             return nome
     return None
 
@@ -700,7 +709,7 @@ def _nome_de_exibicao(asset: dict, config: dict) -> str | None:
     """
     ficha = asset.get("ficha") or {}
     titulo = ficha.get("titulo")
-    if isinstance(titulo, str) and titulo.strip():
+    if isinstance(titulo, str) and titulo.strip() and not _texto_tem_id(titulo, asset):
         return titulo.strip()
     return _nome_proprio(asset, config)
 
@@ -1223,6 +1232,13 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
     preto_usados = 0
     prev_camera: str | None = None
     ficha_feita = False
+    titulo_ficha = _nome_de_exibicao(corpo, config)
+    ficha = corpo.get("ficha") or {}
+    subtitulo = ficha.get("subtitulo")
+    if isinstance(subtitulo, str) and _texto_tem_id(subtitulo, corpo):
+        subtitulo = None
+    linhas_ficha = [linha for linha in ficha.get("linhas") or []
+                    if not isinstance(linha, str) or not _texto_tem_id(linha, corpo)]
 
     for indice, cena in enumerate(cenas_min):
         cid = cena["id"]
@@ -1410,10 +1426,9 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
         # ficha do monstro na 1ª menção (fora do último terço da fala), até
         # 3,5 s e 60% de largura
         insercao = None
-        if not ficha_feita:
+        if titulo_ficha and not ficha_feita:
             mencao = _primeira_mencao(fala, nomes_monstro)
-            titulo_ficha = _nome_de_exibicao(corpo, config)
-            if mencao and titulo_ficha:
+            if mencao:
                 palavras = fala.split()
                 pos = next(i for i, t in enumerate(palavras) if _forma_casa(t, nomes_monstro))
                 if pos <= 0.7 * len(palavras):
@@ -1422,8 +1437,8 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                     insercao = {
                         "tipo": "ficha",
                         "titulo": titulo_ficha.upper(),
-                        "subtitulo": (corpo.get("ficha") or {}).get("subtitulo"),
-                        "linhas": list((corpo.get("ficha") or {}).get("linhas") or []),
+                        "subtitulo": subtitulo,
+                        "linhas": linhas_ficha,
                         "imagem": (rosto or corpo)["id"],
                         "ini": 0.3,
                         "fim": float(insercao_cfg.get("ficha_duracao_s") or 3.5),
@@ -3802,23 +3817,12 @@ def _efeitos_com_alvo(cena_props: dict) -> list[dict]:
                 "rastro_chicote", "pulsa_olhos", "tremor")]
 
 
-def _cobertura_maxima(cena_props: dict, item: dict) -> float:
-    """Melhor fração do alvo que existe em algum plano: o quadro inteiro.
-
-    Zoom 1 é a janela máxima (o foco fica preso no centro), então é o teto de
-    cobertura. Abaixo do que o QA exige (60%), nenhum enquadramento salva o
-    efeito: o diretor remove o efeito em vez de emitir e falhar depois.
-    """
+def _cobertura_maxima(item: dict) -> float:
+    """Fração do alvo visível no quadro inteiro, antes do zoom do plano."""
+    camera = (1.0, 0.5, _enq.ANCORA_Y)
     if item.get("papel") in ("personagem", "animal") or not item.get("papel"):
-        return _enq.visibilidade_maxima(item, 1.0)
-    x0, y0, x1, y1 = _enq.caixa_no_quadro(item)
-    largura = max(1.0 / _enq.LARGURA, (x1 - x0) * _enq.LARGURA)
-    altura = max(1.0 / _enq.ALTURA, (y1 - y0) * _enq.ALTURA)
-    dentro = (max(0.0, min(x1, 1.0) - max(x0, 0.0))
-              * max(0.0, min(y1, 1.0) - max(y0, 0.0)))
-    return (dentro * _enq.LARGURA * _enq.ALTURA / (largura * altura)
-            * min(1.0, _enq.LARGURA / largura)
-            * min(1.0, _enq.ALTURA / altura))
+        return _enq.visibilidade_rosto(item, *camera)
+    return _enq._cobertura_caixa(_enq._caixa(item), *camera)  # noqa: SLF001
 
 
 def _encaixar_faces_no_quadro(cena_props: dict) -> None:
@@ -3829,10 +3833,9 @@ def _encaixar_faces_no_quadro(cena_props: dict) -> None:
     da posição, reduz a altura e puxa a figura para dentro do quadro; a conta é
     a mesma `caixa_no_quadro` do kit e do QA.
     """
-    for _, item in _enq.faces_da_cena(cena_props):
-        if item.get("deitado") or item.get("silhueta"):
-            continue
-        vmax = _enq.visibilidade_maxima(item, 1.0)
+    faces = _enq.faces_da_cena(cena_props)
+    for _, item in faces:
+        vmax = _enq.visibilidade_rosto(item, 1.0, 0.5, _enq.ANCORA_Y)
         if not (_enq.BANDA_ROSTO[0] + 1e-6 < vmax
                 < _enq.BANDA_ROSTO[1] - 1e-6):
             continue
@@ -3849,6 +3852,27 @@ def _encaixar_faces_no_quadro(cena_props: dict) -> None:
         item["x"] = round(min(1 - largura / 2 - 0.002,
                               max(largura / 2 + 0.002,
                                   float(item.get("x", 0.5)))), 4)
+        if item.get("papel") == "monstro" and not item.get("chao"):
+            _separar_rosto_do_monstro(cena_props, item)
+
+
+def _separar_rosto_do_monstro(cena: dict, monstro: dict) -> None:
+    """Sobrepõe os corpos em profundidade quando a largura toma o quadro."""
+    caixa = _enq.caixa_no_quadro(monstro)
+    vizinhos = [outro for outro in [*cena["camadas"], cena.get("mascote")]
+                if outro and outro is not monstro and not outro.get("silhueta")]
+    cruzados = [outro for outro in vizinhos
+                if _cobre_rosto(caixa, outro)
+                or _cobre_rosto(_enq.caixa_no_quadro(outro), monstro)]
+    if not cruzados:
+        return
+    topo = min(_enq.caixa_no_quadro(outro)[1] for outro in cruzados)
+    altura = monstro["altura"]
+    base = min(monstro["y"], topo + 0.7 * altura - 0.015)
+    if base < altura + 0.002:
+        return  # não troca uma sobreposição por um rosto fora do quadro
+    monstro["y"] = round(base, 4)
+    monstro["z"] = min(monstro["z"], min(float(outro.get("z", 0)) for outro in cruzados) - 1)
 
 
 def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
@@ -3872,7 +3896,7 @@ def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
             if item is None:
                 pendentes.discard(eid)
                 continue
-            if _cobertura_maxima(cena_props, item) < 0.60 - 1e-6:
+            if _cobertura_maxima(item) < 0.60 - 1e-6:
                 # Nenhum plano mostra 60% do alvo: remove o efeito em vez de
                 # emitir um quadro que o QA reprova.
                 cena_props["efeitos"] = [
@@ -3911,10 +3935,12 @@ def _ajustar_planos_para_efeitos(cena_props: dict, brutos: list[dict],
                 bruto["mov"] = "parada"
                 bruto.pop("respiro", None)
             else:
-                bruto["fim"] = round(momento, 3)
+                # O punch do corte dura três frames. Abra o plano antes da ação.
+                corte = round(momento - 4 / FPS, 3)
+                bruto["fim"] = corte
                 bruto.pop("respiro", None)
                 brutos.insert(indice + 1, {
-                    "ini": round(momento, 3), "fim": round(fim, 3),
+                    "ini": corte, "fim": round(fim, 3),
                     "enquadramento": "medio", "alvo": efeito["alvo"],
                     "mov": "parada",
                 })
