@@ -18,7 +18,7 @@ from dramamuse import remotion_m4
 from dramamuse import remotion_executor as rex
 from dramamuse.pipeline import escolher_render_short
 from dramamuse.contrato import EN_FOLCLORE
-from dramamuse import artifacts, verificar
+from dramamuse import artifacts, recuperacao, verificar
 
 
 def _run_fake(*args, **kwargs):
@@ -2846,6 +2846,13 @@ def test_finalizar_mp4_limita_tamanho_apos_mix(tmp_path, monkeypatch, tamanho):
     assert list(tmp_path.glob("*.tmp.mp4")) == []
 
 
+_TSX_VALIDO_M4 = (
+    "```tsx\nexport const Episode: React.FC = () => {\n"
+    + "  // preenche o piso de tamanho do TSX exigido pelo renderer\n" * 6
+    + "  return null;\n};\n```"
+)
+
+
 @pytest.mark.parametrize(
     ("invalidas", "falhas_tsc"), [(0, 0), (1, 1), (3, 0), (0, 3)],
 )
@@ -2867,12 +2874,7 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
     monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "llm")
     monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
-    valido = (
-        "```tsx\nexport const Episode: React.FC = () => {\n"
-        + "  // preenche o piso de tamanho do TSX exigido pelo renderer\n" * 6
-        + "  return null;\n};\n```"
-    )
-    respostas = ["<think>raciocinio cortado"] * invalidas + [valido] * (falhas_tsc + 1)
+    respostas = ["<think>raciocinio cortado"] * invalidas + [_TSX_VALIDO_M4] * (falhas_tsc + 1)
     limites = []
     resultados_tsc = iter([1] * falhas_tsc + [0, 0])
 
@@ -2937,16 +2939,9 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
         assert (pasta / f"remotion_m4_raw-correcao-{numero}.txt").read_text() == respostas[numero]
 
 
-def test_render_remotion_classifica_todo_arquivo_que_escreve_na_pasta(tmp_path, monkeypatch):
-    """Todo arquivo que o render grava na pasta tem de estar classificado.
-
-    Se o render passar a gravar um arquivo novo, a retomada precisa saber se o
-    apaga (porque le de volta) ou se pode ficar (so registro). O teste roda o
-    render Remotion offline e confere o diff da pasta contra
-    `ARTEFATOS["render"]`, `APAGAR_AO_INVALIDAR["render"]` e `DIAGNOSTICO_RENDER`.
-    """
-    from dramamuse import recuperacao
-
+@pytest.mark.parametrize("modo", ["deterministico", "llm"])
+def test_render_remotion_classifica_todo_arquivo_que_escreve_na_pasta(tmp_path, monkeypatch, modo):
+    """Invalida o render e confere a remoção dos artefatos e a retenção dos diagnósticos."""
     pasta = tmp_path / "episodio"
     pasta.mkdir()
     imagens = []
@@ -2964,17 +2959,31 @@ def test_render_remotion_classifica_todo_arquivo_que_escreve_na_pasta(tmp_path, 
 
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
     monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
-    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "deterministico")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", modo)
+    monkeypatch.setenv("DRAMAMUSE_RECORTES_PROVEDOR", "minimax")
     monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
-    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: False)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: modo == "llm")
+    monkeypatch.setattr(remotion_m4, "_renderizar_stills", lambda *args: [Path(imagens[0])] * 4)
     monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    resultados_tsc = iter([1, 0] if modo == "llm" else [0])
     monkeypatch.setattr(remotion_m4, "_rodar_tsc", lambda work: SimpleNamespace(
-        returncode=0, stdout="", stderr=""))
-    monkeypatch.setattr(
-        remotion_m4, "_chamar_m4_api",
-        lambda *a, **k: (json.dumps(_plano_valido(360)),
-                         {"estimated_cost_usd": 0.0, "finish_reason": "stop"}),
-    )
+        returncode=next(resultados_tsc), stdout="diagnostico", stderr=""))
+
+    respostas = {
+        "plano_visual-1": "<think>raciocinio cortado",
+        "plano_visual-2": json.dumps(_plano_valido(360)),
+    }
+    if modo == "llm":
+        respostas.update({
+            "geracao-1": _TSX_VALIDO_M4,
+            "correcao-1": _TSX_VALIDO_M4,
+            "revisao_visual-1": "OK. Looks clean.",
+        })
+    respostas_m4 = iter(respostas.values())
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", lambda *a, **k: (
+        next(respostas_m4), {"estimated_cost_usd": 0.0, "finish_reason": "stop"},
+    ))
 
     def _gerar(prompt, destino, aspect):
         if destino.name.startswith("recorte-"):
@@ -2997,20 +3006,23 @@ def test_render_remotion_classifica_todo_arquivo_que_escreve_na_pasta(tmp_path, 
 
     monkeypatch.setattr(remotion_m4, "finalizar_mp4_com_audio", _finaliza)
 
-    remotion_m4.montar_remotion_m4(
+    meta = remotion_m4.montar_remotion_m4(
         str(pasta), roteiro, imagens, str(audio), str(srt),
         str(pasta / "short.mp4"), duracao_s=12.0,
     )
+    assert meta["remotion_modo"] == modo
 
-    novos = sorted({p.name for p in pasta.iterdir()} - antes)
-    assert "plano_visual.json" in novos
-    assert any(nome.startswith("recorte-") for nome in novos)
-    assert any(nome.startswith("fundo-") for nome in novos)
-    assert "remotion_episode.tsx" in novos
+    novos = {p.name for p in pasta.iterdir()} - antes
+    artefatos_render = {"short.mp4", "plano_visual.json", "remotion_episode.tsx"}
+    assert artefatos_render <= novos
+    for padrao in ("recorte-*.png", "fundo-*.png"):
+        imagens_render = fnmatch.filter(novos, padrao)
+        assert imagens_render, f"o render não gerou {padrao}"
+        artefatos_render.update(imagens_render)
     padroes = (*recuperacao.ARTEFATOS["render"],
                *recuperacao.APAGAR_AO_INVALIDAR["render"],
                *recuperacao.DIAGNOSTICO_RENDER)
-    for nome in novos:
+    for nome in sorted(novos):
         if any(fnmatch.fnmatch(nome, padrao) for padrao in padroes):
             continue
         pytest.fail(
@@ -3018,6 +3030,25 @@ def test_render_remotion_classifica_todo_arquivo_que_escreve_na_pasta(tmp_path, 
             "o padrão em recuperacao.APAGAR_AO_INVALIDAR['render'] (se a retomada "
             "pode lê-lo) ou em recuperacao.DIAGNOSTICO_RENDER (se é só registro)"
         )
+
+    diagnosticos = {
+        nome for nome in novos
+        if any(fnmatch.fnmatch(nome, padrao) for padrao in recuperacao.DIAGNOSTICO_RENDER)
+    }
+    for etapa, bruto in respostas.items():
+        nome = f"remotion_m4_raw-{etapa}.txt"
+        assert nome in diagnosticos
+        assert (pasta / nome).read_text(encoding="utf-8") == bruto
+
+    recuperacao.invalidar_dependentes(str(pasta), "imagens", recuperacao.novo())
+
+    restantes = {p.name for p in pasta.iterdir()}
+    assert artefatos_render.isdisjoint(restantes), (
+        f"artefatos do render sobreviveram à invalidação: {sorted(artefatos_render & restantes)}"
+    )
+    assert restantes == antes | diagnosticos
+    for etapa, bruto in respostas.items():
+        assert (pasta / f"remotion_m4_raw-{etapa}.txt").read_text(encoding="utf-8") == bruto
 
 
 def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
