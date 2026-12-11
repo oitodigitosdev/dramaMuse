@@ -103,8 +103,10 @@ AMBIENTES_VALIDOS = (None, "grilos", "chuva", "vento")
 # Tag em inglês do catálogo → ambiente sintetizado legado (sem biblioteca).
 AMBIENTES_LEGADOS = {
     "crickets night": "grilos",
+    "crickets insects night": "grilos",
     "city night": "chuva",
     "wind": "vento",
+    "wind howling": "vento",
 }
 SFX_VALIDOS = ("whistle", "whistle_far", "thump", "bones", "bark", "whip", "heartbeat")
 

@@ -795,7 +795,7 @@ def test_template_traz_os_padroes_da_serie():
     assert config["musica"]["faixa"] == "dark-ambient-scp-unseen-presence.mp3"
     assert config["sfx"]["gatilhos"]["whistled"] == "whistle"
     assert config["sfx"]["gatilhos"]["barking"] == "bark"
-    assert config["ambientes_por_fundo"]["fazenda"] == "crickets night"
+    assert config["ambientes_por_fundo"]["fazenda"] == "crickets insects night"
     assert config["ambientes_por_fundo"]["cidade"] == "city night"
     assert config["ritmo"]["plano_min_s"] == 2.5
     assert config["ritmo"]["plano_max_s"] == 4.5

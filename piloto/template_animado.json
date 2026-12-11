@@ -197,19 +197,19 @@
     }
   },
   "ambientes_por_fundo": {
-    "planicie": "crickets night",
-    "cerca": "crickets night",
-    "fazenda": "crickets night",
-    "quintal": "crickets night",
+    "planicie": "crickets insects night",
+    "cerca": "crickets insects night",
+    "fazenda": "crickets insects night",
+    "quintal": "crickets insects night",
     "cidade": "city night",
     "arvores": "forest night",
     "floresta": "forest night",
     "rio": "river water",
     "pantano": "swamp frogs night",
-    "caverna": "cave drips",
+    "caverna": "cave dripping",
     "casa": "empty house room tone",
     "interior": "empty house room tone",
-    "amanhecer": "wind"
+    "amanhecer": "wind howling"
   },
   "particulas_por_fundo": {
     "planicie": "vagalumes",

@@ -227,14 +227,17 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
 
     `contexto` são as palavras da frase do gatilho: a sobreposição delas com as
     tags desempata e palavras de distância (far/distant/away/miles) puxam as
-    tags `distant/far`; sem elas, esses candidatos são penalizados. Candidato
-    com arquivo ausente ou sha diferente é ignorado (tenta o próximo).
+    tags `distant/far`; sem elas, esses candidatos são penalizados. Em empate
+    de pontuação ganha o candidato mais específico (maior proporção das tags
+    casadas pelos termos) e só então o id. Candidato com arquivo ausente ou sha
+    diferente é ignorado (tenta o próximo).
     """
     consulta = _termos(termos)
+    consulta_set = set(consulta)
     ctx = _termos(contexto or [])
     ctx_set = set(ctx)
     quer_distante = bool(ctx_set & set(PALAVRAS_DISTANCIA))
-    pontuados: list[tuple[int, int, str, dict]] = []
+    pontuados: list[tuple[int, int, float, str, dict]] = []
     for entrada in carregar(root).values():
         if entrada.get("tipo") != tipo:
             continue
@@ -255,7 +258,7 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
         # (ex.: `cao` em `latido_cao`). A tag continua valendo mais que o id.
         pedacos_id = set(_slug(id_texto).split("_")) if tipo == "ambiente" else set()
         if not consulta:
-            pontuados.append((0, 0, str(entrada.get("id")), entrada))
+            pontuados.append((0, 0, 0.0, str(entrada.get("id")), entrada))
             continue
         pontos = 0
         for termo in consulta:
@@ -272,9 +275,13 @@ def buscar(tipo: str, termos, *, estilo: str | None = None, template: str | None
         sobreposicao = sum(1 for termo in ctx_set if termo in tags or termo in nomes)
         if set(tags) & set(TAGS_DISTANCIA) or set(nomes) & set(TAGS_DISTANCIA):
             pontos += 3 if quer_distante else -3
-        pontuados.append((pontos, sobreposicao, str(entrada.get("id")), entrada))
-    pontuados.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    return [entrada for _, _, _, entrada in pontuados[:max(0, int(limite))]]
+        # Candidato mais específico: das tags dele, quantas os termos casaram.
+        casadas = sum(1 for tag in tags if tag in consulta_set)
+        proporcao = (casadas / len(tags)) if tags else 0.0
+        pontuados.append((pontos, sobreposicao, proporcao,
+                          str(entrada.get("id")), entrada))
+    pontuados.sort(key=lambda item: (-item[0], -item[1], -item[2], item[3]))
+    return [entrada for _, _, _, _, entrada in pontuados[:max(0, int(limite))]]
 
 
 # --------------------------------------------------------------------------

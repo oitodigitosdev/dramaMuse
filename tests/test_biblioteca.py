@@ -512,23 +512,36 @@ def _catalogo_dos_ambientes_reais(lib: Path) -> list[dict]:
     return linhas
 
 
+TIPOS_FUNDO_ESPERADOS = {
+    "planicie": "amb_grilos_noite",
+    "cerca": "amb_grilos_noite",
+    "fazenda": "amb_grilos_noite",
+    "quintal": "amb_grilos_noite",
+    "amanhecer": "amb_vento_forte",
+    "cidade": "amb_cidade_noite",
+    "arvores": "amb_floresta_noite",
+    "floresta": "amb_floresta_noite",
+    "rio": "amb_rio",
+    "pantano": "amb_pantano_sapos",
+    "caverna": "amb_caverna_gotas",
+    "casa": "amb_casa_vazia",
+    "interior": "amb_casa_vazia",
+}
+
+
 def test_todo_tipo_fundo_do_mapa_acha_ambiente_no_catalogo_real(lib):
     manifestos = _catalogo_dos_ambientes_reais(lib)
     assert len(manifestos) == 9
     mapa = PILOTO.carregar_template(PILOTO.TEMPLATE_PADRAO)["ambientes_por_fundo"]
-    # cobre os tipos citados na revisão; cada um precisa achar um ambiente real
-    for tipo_fundo in ("arvores", "floresta", "rio", "caverna", "casa",
-                       "interior", "pantano", "amanhecer", "cidade",
-                       "planicie", "cerca", "fazenda", "quintal"):
+    assert set(mapa) == set(TIPOS_FUNDO_ESPERADOS)
+    # cada tipo de fundo acha o ambiente específico, não o primeiro no alfabeto
+    for tipo_fundo, esperado in TIPOS_FUNDO_ESPERADOS.items():
         tag = mapa[tipo_fundo]
         achado = PILOTO._ambiente_de_biblioteca(tag, biblioteca)
+        assert achado == esperado, (tipo_fundo, tag, achado)
         entrada = biblioteca.obter(achado)
         assert entrada is not None and entrada["tipo"] == "ambiente", \
             (tipo_fundo, tag, achado)
-    # o mapeamento usa tags que existem no catálogo, não só pedaços do mapa
-    for tipo_fundo, tag in mapa.items():
-        achado = PILOTO._ambiente_de_biblioteca(tag, biblioteca)
-        assert achado != tag, (tipo_fundo, tag)
 
 
 def test_adaptador_t2_ignora_audio_do_catalogo_com_sha_alterado(lib, tmp_path):
