@@ -230,6 +230,15 @@ def test_episodio_t2_sem_legendas_ass_nao_reprova_gancho(tmp_path):
     assert rel["ok"] is True
 
 
+def test_episodio_t2_sem_texto_de_gancho_nao_tem_checagem(tmp_path):
+    # T2 sem `texto_gancho` no roteiro: nenhuma checagem `gancho_tela` entra,
+    # igual ao T1 sem gancho (simetria com o ramo `elif texto_gancho`).
+    pasta = _episodio_t2(tmp_path / "ep")
+    rel = verificar(pasta)
+    assert not any(c["nome"] == "gancho_tela" for c in rel["checagens"])
+    assert rel["ok"] is True
+
+
 def test_t1_sem_legendas_ass_continua_reprovando_gancho(tmp_path):
     from dramamuse.verificar import _checar_gancho
 

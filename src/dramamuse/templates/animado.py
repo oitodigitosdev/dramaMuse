@@ -69,6 +69,9 @@ ENV_MASCOTE_DIR = "DRAMAMUSE_T2_MASCOTE_DIR"
 ENV_SFX_DIR = "DRAMAMUSE_T2_SFX_DIR"
 CAMINHO_SFX_FONTES = Path(__file__).with_name("sfx_fontes.json")
 CAMPOS_SFX_FONTE = ("pagina", "autor", "licenca")
+# Teto de cada ffmpeg do ajuste de loudness do T2 (s): um ffmpeg travado nao
+# pode prender o turno do job para sempre.
+TIMEOUT_LOUDNORM_S = 600.0
 
 
 def _carregar_piloto():
@@ -631,15 +634,24 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
     if contrato is None:
         contrato = perfil_ativo()
     caminho = Path(caminho)
-    filtro = render._loudnorm_medido(str(caminho), alvo=alvo_loudness(contrato))
     tmp = caminho.with_name(caminho.name + ".loudnorm.mp4")
     try:
+        # Uma tentativa interrompida pode ter deixado o parcial no lugar; a
+        # retomada não pode medi-lo nem mantê-lo se a nova tentativa estourar.
+        tmp.unlink(missing_ok=True)
+        filtro = render._loudnorm_medido(
+            str(caminho), alvo=alvo_loudness(contrato),
+            timeout=TIMEOUT_LOUDNORM_S)
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(caminho),
              "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filtro,
              *render.ARGS_MP4_MUX, str(tmp)],
-            check=True, capture_output=True, text=True)
+            check=True, capture_output=True, text=True, timeout=TIMEOUT_LOUDNORM_S)
         os.replace(tmp, caminho)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(
+            f"ffmpeg de normalização de loudness do T2 estourou "
+            f"{TIMEOUT_LOUDNORM_S:g}s") from exc
     finally:
         if tmp.exists():
             tmp.unlink()
