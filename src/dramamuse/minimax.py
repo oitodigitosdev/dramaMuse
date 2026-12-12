@@ -607,27 +607,26 @@ def _abrir_png_rgba(conteudo: bytes) -> Image.Image:
 def _post_pode_ter_sido_cobrado(erro: BaseException | None) -> bool:
     """True quando o POST saiu e o provedor pode ter recebido o pedido.
 
-    Falhas de preparacao (URL invalida, esquema ausente, timeout de conexao,
-    DNS) acontecem antes de qualquer byte chegar a Runware e nao podem ser
-    cobradas. Timeout de leitura, conexao caiu no meio do envio ou resposta
-    truncada deixam a duvida; sem excecao (resposta OK sem `cost`) tambem.
+    Seguro por padrao: depois que o POST foi tentado, qualquer desfecho
+    duvidoso conta como possivel cobranca. So ficam de fora as falhas que
+    comprovadamente acontecem antes do envio: erros de preparacao do requests
+    (URL invalida, esquema/cabecalho ausentes, timeout de conexao) e falha de
+    resolucao de nome (DNS). Resposta truncada, resposta sem `cost` e timeout
+    de leitura somam; sem excecao (resposta OK sem `cost`) tambem.
     """
     if erro is None:
         return True
-    if isinstance(erro, requests.exceptions.ConnectTimeout):
-        return False
-    if isinstance(erro, (requests.exceptions.InvalidURL,
+    if isinstance(erro, (requests.exceptions.ConnectTimeout,
+                         requests.exceptions.InvalidURL,
                          requests.exceptions.MissingSchema,
-                         requests.exceptions.InvalidSchema)):
+                         requests.exceptions.InvalidSchema,
+                         requests.exceptions.InvalidHeader,
+                         requests.exceptions.URLRequired)):
         return False
-    if isinstance(erro, requests.exceptions.Timeout):
-        # ReadTimeout e o caso classico: o pedido saiu e a resposta nao voltou.
-        return True
-    if isinstance(erro, requests.exceptions.ChunkedEncodingError):
-        return True
     if isinstance(erro, requests.exceptions.ConnectionError):
+        # Conexao caiu depois do envio deixa a duvida; DNS falhou antes de sair.
         return not _falha_de_resolucao(erro)
-    return False
+    return True
 
 
 def _falha_de_resolucao(erro: BaseException) -> bool:
@@ -682,8 +681,10 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
     with _SLOT_INFERENCIA_RUNWARE:
         resposta: requests.Response | None = None
         registrado = False
+        post_tentado = False
         erro_envio: BaseException | None = None
         try:
+            post_tentado = True
             resposta = _post_runware(
                 payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
             verificar_http(resposta)
@@ -703,12 +704,13 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
             raise
         finally:
             # O POST pode ter sido aceito e cobrado mesmo sem resposta
-            # conclusiva (timeout de leitura, conexao caiu depois do envio ou
-            # resposta OK sem `cost`): a estimativa entra antes de propagar a
-            # excecao para o teto do proximo POST enxergar o gasto possivel.
-            # Falha de preparacao (URL invalida, DNS, ConnectTimeout) nao
-            # chegou ao provedor e nao soma; resposta nao OK tambem nao.
-            if (not registrado and custo is not None
+            # conclusiva (timeout de leitura, conexao caiu depois do envio,
+            # resposta truncada ou resposta OK sem `cost`): a estimativa entra
+            # antes de propagar a excecao para o teto do proximo POST enxergar
+            # o gasto possivel. Falha de preparacao (URL invalida, DNS,
+            # ConnectTimeout) nao chegou ao provedor e nao soma; resposta nao
+            # OK tambem nao.
+            if (post_tentado and not registrado and custo is not None
                     and (resposta is None or resposta.ok)
                     and _post_pode_ter_sido_cobrado(erro_envio)):
                 _registrar_custo_runware(custo, None, destino)

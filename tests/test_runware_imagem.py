@@ -1399,6 +1399,35 @@ def test_remover_fundo_runware_falha_de_rede_soma_estimativa_e_barra_o_proximo_p
     assert conta["estimado_usd"] == pytest.approx(0.0006)
 
 
+def test_remover_fundo_runware_json_truncado_soma_estimativa_e_barra_o_proximo_post(
+        monkeypatch, tmp_path):
+    # HTTP 200 com corpo truncado levanta RuntimeError depois do POST: o
+    # provedor pode ter cobrado, entao a estimativa precisa entrar no teto.
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(url)
+        return resposta(content=b'{"data": [{"imageBase64Data": "abc')
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(RuntimeError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    assert conta["imagens"]["alfa.png"]["estimado_usd"] == pytest.approx(0.0006)
+    # A soma estimada passaria do teto: o segundo recorte nao faz outro POST.
+    assert minimax.remover_fundo_runware(
+        origem, tmp_path / "alfa-2.png", "runware-fixture", custo=conta) is None
+    assert len(pedidos) == 1
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+
+
 def test_remover_fundo_runware_url_invalida_nao_soma_estimativa(monkeypatch, tmp_path):
     # RUNWARE_BASE sem esquema falha no prepare do requests: o pedido nunca sai
     # e a Runware nao pode ter cobrado nada.
