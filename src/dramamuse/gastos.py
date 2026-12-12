@@ -290,7 +290,7 @@ def existe(pasta: str | Path) -> bool:
 
 def agregar(pasta: str | Path) -> dict[str, Any]:
     """Totais do episodio deduplicados por `id`, sem somar a mesma tentativa 2x."""
-    total = {
+    total: dict[str, Any] = {
         "tentativas": 0,
         "real_usd": 0.0,
         "estimado_usd": 0.0,
