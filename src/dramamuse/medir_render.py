@@ -36,10 +36,13 @@ Metricas:
 from __future__ import annotations
 
 import json
+import os
 import re
+import select
 import shutil
 import subprocess
 import sys
+import threading
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -48,6 +51,13 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
+
+# Teto de tempo por processo ffmpeg/ffprobe. Midia corrompida pode travar sem
+# emitir quadros; o timeout garante falha explicita em vez de bloqueio eterno.
+TIMEOUT_S = 900.0
+# stderr de video corrompido pode crescer sem limite: guarda so a cauda, sem
+# segurar o stderr inteiro em RAM (o stdout continua lido quadro a quadro).
+MAX_STDERR_BYTES = 64 * 1024
 
 FPS_MOVIMENTO = 4
 MOV_LARGURA, MOV_ALTURA = 135, 240
@@ -107,8 +117,78 @@ def _ffprobe(args: list[str]) -> str:
         capture_output=True,
         text=True,
         check=True,
+        timeout=TIMEOUT_S,
     )
     return saida.stdout.strip()
+
+
+def _validar_dimensoes(dimensoes_video: tuple[int, int]) -> tuple[int, int]:
+    largura, altura = dimensoes_video
+    if largura <= 0 or altura <= 0:
+        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
+    return int(largura), int(altura)
+
+
+def _drenar_stderr(stream, destino: bytearray) -> None:
+    """Consome stderr em paralelo para o pipe nao encher e travar o ffmpeg.
+
+    Guarda apenas a cauda limitada em `MAX_STDERR_BYTES`; o restante e descartado.
+    """
+    try:
+        while True:
+            bloco = stream.read(8192)
+            if not bloco:
+                return
+            destino.extend(bloco)
+            excesso = len(destino) - MAX_STDERR_BYTES
+            if excesso > 0:
+                del destino[:excesso]
+    except (OSError, ValueError):
+        return
+
+
+def _ler_bloco(stream, tamanho: int, timeout: float, cmd: list[str]) -> bytes:
+    """Le ate `tamanho` bytes esperando no maximo `timeout` por progresso.
+
+    A espera reinicia a cada bloco recebido: o tempo que o consumidor gasta
+    entre yields nao conta para o timeout, so a falta de dados do subprocesso
+    estoura. Le no maximo um quadro por vez em memoria, sem thread por quadro.
+    """
+    fd = stream.fileno()
+    dados = bytearray()
+    while len(dados) < tamanho:
+        prontos, _, _ = select.select([fd], [], [], timeout)
+        if not prontos:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        bloco = os.read(fd, tamanho - len(dados))
+        if not bloco:
+            break
+        dados.extend(bloco)
+    return bytes(dados)
+
+
+def _recolher_processo(processo: subprocess.Popen, espera: float = 5.0) -> None:
+    """Finaliza e recolhe (wait) o subprocesso, sem deixar zumbi nem pipe aberto."""
+    if processo.poll() is None:
+        try:
+            processo.terminate()
+            processo.wait(timeout=espera)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        processo.wait(timeout=espera)
+    except subprocess.TimeoutExpired:
+        try:
+            processo.kill()
+        except OSError:
+            pass
+        try:
+            processo.wait(timeout=espera)
+        except subprocess.TimeoutExpired:
+            pass
+    except OSError:
+        pass
 
 
 def duracao_s(video: Path) -> float:
@@ -153,22 +233,45 @@ def _quadros(
     )
     tamanho = largura * altura * canais
     assert processo.stdout is not None and processo.stderr is not None
+
+    stderr_bytes = bytearray()
+    drenagem = threading.Thread(
+        target=_drenar_stderr,
+        args=(processo.stderr, stderr_bytes),
+        daemon=True,
+    )
+    drenagem.start()
+
     concluido = False
     try:
         while True:
-            dados = processo.stdout.read(tamanho)
+            dados = _ler_bloco(processo.stdout, tamanho, TIMEOUT_S, cmd)
             if len(dados) < tamanho:
+                concluido = True
                 break
             yield Image.frombytes(modo, (largura, altura), dados)
-        concluido = True
     finally:
-        processo.stdout.close()
-        if not concluido and processo.poll() is None:
-            processo.terminate()
-        stderr = processo.stderr.read().decode("utf-8", errors="replace")
-        processo.stderr.close()
-        codigo = processo.wait()
-        if concluido and codigo != 0:
+        try:
+            processo.stdout.close()
+        except OSError:
+            pass
+        if concluido:
+            try:
+                codigo = processo.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                _recolher_processo(processo)
+                codigo = processo.returncode
+        else:
+            _recolher_processo(processo)
+            codigo = processo.returncode
+        drenagem.join(timeout=5.0)
+        try:
+            processo.stderr.close()
+        except OSError:
+            pass
+        stderr = bytes(stderr_bytes).decode("utf-8", errors="replace")
+        # nao mascara a excecao que ja esta saindo (timeout, GeneratorExit etc.)
+        if concluido and codigo != 0 and sys.exc_info()[0] is None:
             raise subprocess.CalledProcessError(codigo, cmd, stderr=stderr)
 
 
@@ -180,6 +283,7 @@ def congelados(video: Path, duracao: float | None = None) -> tuple[float, float]
         capture_output=True,
         text=True,
         check=True,
+        timeout=TIMEOUT_S,
     )
     inicios: list[float] = []
     duracoes: list[float] = []
@@ -230,6 +334,7 @@ def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
         capture_output=True,
         text=True,
         check=True,
+        timeout=TIMEOUT_S,
     )
     tempos = [float(m.group(1)) for m in _RE_SCD_TIME.finditer(processo.stderr)]
     # deteccoes em quadros vizinhos sao o mesmo corte
@@ -457,9 +562,15 @@ def _ocupacao(rgb: Image.Image, cor: tuple[int, int, int]) -> float:
     return distantes / total if total else 0.0
 
 
-def card_e_ocupacao(video: Path) -> tuple[float, float, float]:
+def card_e_ocupacao(
+    video: Path,
+    dimensoes_hint: tuple[int, int] | None = None,
+) -> tuple[float, float, float]:
     """(fracao_quadros_com_card, area_card_mediana, ocupacao_mediana)."""
-    largura, altura = dimensoes(video)
+    if dimensoes_hint is None:
+        largura, altura = dimensoes(video)
+    else:
+        largura, altura = _validar_dimensoes(dimensoes_hint)
     if largura <= 0 or altura <= 0:
         raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     altura_card = max(2, round(altura * CARD_LARGURA / largura))
@@ -531,9 +642,9 @@ def _card_ocupacao_estagnacao_picos(
     dimensoes_video: tuple[int, int] | None = None,
 ) -> tuple[float, float, float, float, float]:
     """Combina o decode de `card_e_ocupacao` e `estagnacao_e_picos` em uma passada."""
-    largura, altura = dimensoes(video) if dimensoes_video is None else dimensoes_video
-    if largura <= 0 or altura <= 0:
-        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
+    largura, altura = (
+        dimensoes(video) if dimensoes_video is None else _validar_dimensoes(dimensoes_video)
+    )
     altura_card = max(2, round(altura * CARD_LARGURA / largura))
     filtro = f"fps={FPS_MOVIMENTO},scale={CARD_LARGURA}:{altura_card},format=rgb24"
     passo_card = max(1, round(FPS_MOVIMENTO / FPS_CARD))
@@ -593,14 +704,20 @@ def _distancia_l1(a: list[float], b: list[float]) -> float:
     return sum(abs(x - y) for x, y in zip(a, b, strict=False)) / 2
 
 
-def fundo_repetido(video: Path) -> float:
+def fundo_repetido(
+    video: Path,
+    dimensoes_hint: tuple[int, int] | None = None,
+) -> float:
     """Maior fracao da duracao com a mesma assinatura de cor das bordas laterais.
 
     Amostra a 1 quadro/s; a assinatura de cada amostra e comparada com todas as
     outras e a referencia que mais repete (distancia L1 normalizada < 0.25) da a
     fracao. 1.0 = o fundo nao muda o video todo.
     """
-    largura, altura = dimensoes(video)
+    if dimensoes_hint is None:
+        largura, altura = dimensoes(video)
+    else:
+        largura, altura = _validar_dimensoes(dimensoes_hint)
     if largura <= 0 or altura <= 0:
         raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     largura_amostra = MOV_LARGURA
@@ -646,12 +763,13 @@ def metricas_do_portao(
 def medir(video: Path) -> dict:
     _exigir_ferramentas()
     duracao = duracao_s(video)
+    dimensoes_video = dimensoes(video)
     congelado_max, congelado_total = congelados(video, duracao)
     mov_mediana, mov_p10, quase_parado = movimento(video)
     total_cortes, por_min, maior_intervalo = cortes(video, duracao)
-    fracao_card, area_card, ocupacao = card_e_ocupacao(video)
+    fracao_card, area_card, ocupacao = card_e_ocupacao(video, dimensoes_hint=dimensoes_video)
     estagnacao, fracao_pico = estagnacao_e_picos(video)
-    fundo = fundo_repetido(video)
+    fundo = fundo_repetido(video, dimensoes_hint=dimensoes_video)
     return {
         "video": str(video),
         "duracao_s": round(duracao, 3),

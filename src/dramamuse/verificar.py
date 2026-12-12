@@ -316,7 +316,8 @@ def _checar_slideshow_remotion(
             duracao_s_hint=duracao_s_hint,
             dimensoes_hint=dimensoes_hint,
         )
-    except (subprocess.CalledProcessError, OSError, ValueError, ZeroDivisionError) as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError,
+            ValueError, ZeroDivisionError) as exc:
         return [Checagem(
             "render_slideshow",
             False,
