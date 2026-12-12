@@ -8,6 +8,8 @@ definido; senao o diretorio atual.
 A coleta e idempotente: pasta completa e pulada, pasta incompleta e refeita. O
 custo somado do treg (linhas `charged $X` do stderr) interrompe a busca quando
 atinge `teto_usd`; o Gemini do storyboard fica fora dessa soma. Nao publica nada.
+Um `NAO-APAGAR.md` na raiz, em `referencias/` ou na pasta da referencia impede a
+limpeza do `video.mp4` e a regravacao daquela pasta.
 
 As funcoes puras (parse da busca, parse do VTT, normalizacao do storyboard,
 filtros e idioma) ficam separadas das chamadas externas, que chegam por um
@@ -23,6 +25,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,10 +33,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
 import requests
 
-from . import gasto_gemini
+from . import gasto_gemini, limpeza
 from .utils import sem_bearer, verificar_http
 
 TERMOS_PADRAO = (
@@ -119,6 +123,67 @@ def raiz_padrao() -> str:
 
 def pasta_referencias(raiz: str | None = None) -> str:
     return os.path.join(raiz if raiz is not None else raiz_padrao(), "referencias")
+
+
+PROTECAO = "NAO-APAGAR.md"
+
+
+def _existe_sem_seguir(caminho: str) -> bool:
+    """True se o nome existe, mesmo symlink quebrado ou diretorio.
+
+    Usa `lstat` e nunca segue o ultimo componente. Erro de inspecao conta como
+    presente: na duvida, preserva.
+    """
+    try:
+        os.lstat(caminho)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _pasta_protegida(pasta: str) -> bool:
+    """`NAO-APAGAR.md` na pasta (arquivo, diretorio ou link) protege o conteudo."""
+    return _existe_sem_seguir(os.path.join(pasta, PROTECAO))
+
+
+def _diretorio_sem_seguir(caminho: str) -> bool:
+    try:
+        return stat.S_ISDIR(os.lstat(caminho).st_mode)
+    except OSError:
+        return False
+
+
+def _subarvore_protegida(caminho: str) -> bool:
+    """True se a arvore tem `NAO-APAGAR.md` em qualquer nivel ou inspecao falha.
+
+    Nao segue symlinks. Erro ao listar conta como protegida: na duvida preserva.
+    """
+    try:
+        info = os.lstat(caminho)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    if _pasta_protegida(caminho):
+        return True
+    try:
+        entradas = os.scandir(caminho)
+    except OSError:
+        return True
+    with entradas:
+        for entrada in entradas:
+            try:
+                if not entrada.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                return True
+            if _subarvore_protegida(entrada.path):
+                return True
+    return False
 
 
 def _ler_meta_se_completa(pasta: str) -> dict | None:
@@ -722,18 +787,43 @@ def _exigir_configuracao() -> None:
 
 def limpar_videos_antigos(raiz: str | None = None, dias: int = RETENCAO_VIDEO_DIAS,
                           agora: float | None = None) -> list[str]:
-    """Apaga os `video.mp4` mais velhos que `dias`; os JSON/VTT ficam."""
-    base = pasta_referencias(raiz)
-    if not os.path.isdir(base):
+    """Apaga os `video.mp4` mais velhos que `dias`; os JSON/VTT ficam.
+
+    `NAO-APAGAR.md` na raiz, em `referencias/` ou na pasta da referencia protege
+    tudo ali. A inspecao usa `lstat` (nunca segue symlink) e erro de leitura
+    preserva o video.
+    """
+    raiz_efetiva = raiz if raiz is not None else raiz_padrao()
+    base = pasta_referencias(raiz_efetiva)
+    if not (limpeza._componentes_sem_symlink(Path(raiz_efetiva))
+            and limpeza._componentes_sem_symlink(Path(base))):
+        return []
+    if not _diretorio_sem_seguir(base):
+        return []
+    if _pasta_protegida(raiz_efetiva) or _pasta_protegida(base):
+        return []
+    try:
+        nomes = os.listdir(base)
+    except OSError:
         return []
     limite = (time.time() if agora is None else agora) - dias * 86400
     removidos: list[str] = []
-    for nome in os.listdir(base):
-        video = os.path.join(base, nome, "video.mp4")
+    for nome in nomes:
+        pasta = os.path.join(base, nome)
+        video = os.path.join(pasta, "video.mp4")
         try:
-            if os.path.isfile(video) and os.path.getmtime(video) < limite:
-                os.unlink(video)
-                removidos.append(video)
+            info = os.lstat(video)
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_mtime >= limite:
+            continue
+        if not limpeza._componentes_sem_symlink(Path(pasta)):
+            continue
+        if _pasta_protegida(pasta) or _subarvore_protegida(pasta):
+            continue
+        try:
+            os.unlink(video)
+            removidos.append(video)
         except OSError:
             continue
     return removidos
@@ -836,8 +926,11 @@ def _processar_candidato(candidato: dict, termo: str, base: str,
         _gravar_referencia(staging, candidato, termo, transcricao, frases,
                            storyboard, duracao)
         destino = os.path.join(base, aweme_id)
-        if os.path.isdir(destino):
-            shutil.rmtree(destino)
+        if _existe_sem_seguir(destino):
+            avisos.append(
+                f"referencia {aweme_id} reapareceu durante o download; "
+                "preservada")
+            return None, "duplicado", custo, avisos
         os.replace(staging, destino)
         promovido = True
         return aweme_id, None, custo, avisos
@@ -895,6 +988,9 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
         executor = executor_padrao()
     base = pasta_referencias(raiz)
     os.makedirs(base, exist_ok=True)
+    raiz_efetiva = raiz if raiz is not None else raiz_padrao()
+    protegida_global = (_pasta_protegida(raiz_efetiva)
+                        or _pasta_protegida(base))
     videos_removidos = limpar_videos_antigos(raiz)
     descartados: dict[str, int] = {}
     avisos: list[str] = []
@@ -946,12 +1042,48 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
             vistos.add(aweme_id)
             pasta = os.path.join(base, aweme_id)
             try:
-                if os.path.isdir(pasta):
-                    shutil.rmtree(pasta)
+                info_pasta = os.lstat(pasta)
+            except FileNotFoundError:
+                info_pasta = None
             except OSError:
-                avisos.append(f"pasta incompleta {candidato['id']} nao pode ser refeita")
+                avisos.append(
+                    f"pasta incompleta {candidato['id']} nao pode ser inspecionada")
                 descartar("erro")
                 continue
+            if info_pasta is not None:
+                if not stat.S_ISDIR(info_pasta.st_mode):
+                    avisos.append(
+                        f"pasta incompleta {candidato['id']} preservada "
+                        "(nao e diretorio)")
+                    descartar("protegido")
+                    continue
+                if not (limpeza._componentes_sem_symlink(Path(raiz_efetiva))
+                        and limpeza._componentes_sem_symlink(Path(base))
+                        and limpeza._componentes_sem_symlink(Path(pasta))):
+                    avisos.append(
+                        f"pasta incompleta {candidato['id']} preservada "
+                        "(caminho com symlink)")
+                    descartar("protegido")
+                    continue
+                if protegida_global or _pasta_protegida(pasta):
+                    avisos.append(
+                        f"pasta incompleta {candidato['id']} protegida por "
+                        f"{PROTECAO}; preservada")
+                    descartar("protegido")
+                    continue
+                if _subarvore_protegida(pasta):
+                    avisos.append(
+                        f"pasta incompleta {candidato['id']} protegida por "
+                        f"{PROTECAO} em subpasta; preservada")
+                    descartar("protegido")
+                    continue
+                try:
+                    shutil.rmtree(pasta)
+                except OSError:
+                    avisos.append(
+                        f"pasta incompleta {candidato['id']} nao pode ser refeita")
+                    descartar("erro")
+                    continue
             novo_id, motivo, custo_candidato, avisos_candidato = _processar_candidato(
                 candidato, termo, base, executor)
             custo += custo_candidato
