@@ -1219,8 +1219,9 @@ def gerar_plano_visual(
         "\"linha_do_tempo\", \"mapa\", \"diagrama\", \"rotulos\": [1+ strings], "
         "\"valor\": string|int|null}. A beat with `grafico` uses `composicao` \"solo_close\" "
         "or \"entrada_lateral\" (no `apoio`), and has no `documento` and no `carimbo`.\n"
-        "- `carimbo` (ChalkStamp) sits in a free area (the top band below the title, or a "
-        "side lane), NEVER over a cutout, and is rendered after the beat's cutouts.\n"
+        "- `carimbo` (ChalkStamp) sits in a free area (the lane starting at y=360, below the "
+        "title's underline, or a side lane), NEVER over a cutout, and is rendered after the "
+        "beat's cutouts.\n"
         "- Use noir, paper and crimson at least once each across the acts.\n"
         "- SFX only boom, knock, whoosh or ring, inside the beat frame range.\n"
         "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
@@ -1768,9 +1769,10 @@ def _montar_prompts_m4(
         "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
-        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: it owns the "
-        "band y=250..360 right below the title (default y=330; the kit clamps it there and shrinks the font to fit "
-        "x=64..1016, so never place it elsewhere). On a beat with a `ChalkStamp`, NO cutout starts above "
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout and never inside the "
+        "title band: it owns the single lane starting at y=360, right below the title underline (the kit clamps "
+        "y to y=250..360, but its default y=330 would collide with the title underline, so always pass y={360} "
+        "explicitly; the font shrinks to fit x=64..1016). On a beat with a `ChalkStamp`, NO cutout starts above "
         "y=400: `CutoutSticker` `y` is the vertical center, so place cutouts low enough (`y` >= 820 for tall "
         "figures, top edge always >= 400) on every cutout of that beat (main and supports), and always render "
         "the stamp AFTER the beat's cutouts so its z-index stays above every sticker.\n"
@@ -1813,6 +1815,10 @@ def _montar_prompts_m4(
         "   f) Strong visual presence (occupancy >= 35%): prefer generous `hero` cutouts (near 740-780 px, "
         "and 820-940 px in the finale) and `apoio` at 480-560 px, avoiding big empty black areas.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
+        "9. LEGIBLE TITLES: the title band (top ~18% of the frame, y < 350) belongs to the `KineticTitle` alone, "
+        "including its crimson underline (it reaches ~y=346). Never draw cutouts, stickers, cards, stamps or "
+        "graphics over y < 350; keep the title bone-white on the dark stage with its underline fully visible. "
+        "If a beat element would climb into y < 350, push it down; a title covered by art is a defect, not a style.\n"
     )
 
     cenas_resumo = [
@@ -2165,11 +2171,31 @@ def _revisar_visual(
     work_dir: Path, episode_tsx: Path, key: str, total_frames: int, pasta: Path, n: int = 4,
 ) -> dict[str, Any]:
     """Manda 4 stills ao M4 e aplica o TSX corrigido so se ele passar no tsc."""
+    from . import prechecagem_visual
+
     stills = _renderizar_stills(work_dir, total_frames, n)
     if len(stills) != n:
         raise RuntimeError("revisao visual Remotion sem todos os quadros")
-    anterior = episode_tsx.read_bytes().decode("utf-8")
+    # Pre-checagem offline sobre os mesmos stills: so observacao. Se falhar,
+    # a revisao segue normalmente (fallback preservado).
+    medicoes: dict[str, Any] | None = None
+    try:
+        medicoes = prechecagem_visual.analisar_stills(stills)
+    except Exception as exc:  # noqa: BLE001 - pre-checagem nunca bloqueia a revisao
+        print(
+            f"Aviso: pre-checagem visual indisponivel ({type(exc).__name__}); seguindo.",
+            flush=True,
+        )
+    if medicoes is not None:
+        try:
+            prechecagem_visual.gravar_medicoes(pasta, medicoes)
+        except OSError:
+            pass
+    anteriores = episode_tsx.read_bytes()
+    anterior = anteriores.decode("utf-8")
     partes: list[dict[str, Any]] = [{"type": "text", "text": _prompt_revisao(anterior)}]
+    if medicoes is not None:
+        partes.append({"type": "text", "text": prechecagem_visual.texto_achados(medicoes)})
     for sf in stills:
         b64 = _codificar_still_revisao(sf)
         partes.append({"type": "text", "text": f"Frame: {sf.name}"})
@@ -2211,8 +2237,12 @@ def _revisar_visual(
             aplicou = False
         finally:
             if not aplicou:
-                episode_tsx.write_bytes(anterior.encode("utf-8"))
-    resultado = {**uso, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
+                episode_tsx.write_bytes(anteriores)
+    extra = (
+        {"prechecagem_visual": prechecagem_visual.resumo_medicoes(medicoes)}
+        if medicoes is not None else {}
+    )
+    resultado = {**uso, **extra, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
     if truncado:
         resultado["revisao_rejeitada"] = "finish_reason_length"
     elif rejeitado:

@@ -859,6 +859,11 @@ def test_prompt_do_diretor_fixa_a_faixa_do_carimbo_e_libera_o_recorte():
         captions, assets, plano, 360, "// kit", False,
     )
     assert "y=250..360" in sys_prompt
+    assert "y={360}" in sys_prompt
+    assert "y=330" in sys_prompt and "default y=330" in sys_prompt
+    assert "title band (top ~18% of the frame, y < 350)" in sys_prompt
+    assert "y < 290" not in sys_prompt
+    assert "y=290..360" not in sys_prompt
     assert "NO cutout starts above" in sys_prompt
     assert "`y` >= 820" in sys_prompt
     assert "top edge always >= 400" in sys_prompt
