@@ -266,3 +266,44 @@ def test_promocao_nao_conta_a_escolha_anterior_duas_vezes(
 
     proximo = tmp_path / "avulso-2026-12-07-manha"
     assert registro.escolher(str(tmp_path), str(proximo)) == "dossie"
+
+
+def test_rotacao_rele_json_reescrito_no_mesmo_processo(
+        tmp_path, monkeypatch, dois_ativos):
+    """O cache de leitura não pode servir a escolha antiga após a reescrita."""
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    out_dir = tmp_path / "out"
+    antigo = _episodio(out_dir, "ep-1", template="dossie")
+    novo = out_dir / "ep-2"
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "animado"
+
+    (antigo / "template.json").write_text(
+        json.dumps({"template": "animado", "origem": "rotacao"}), encoding="utf-8")
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "dossie"
+
+
+def test_rotacao_reavalia_janela_quando_o_mtime_muda(
+        tmp_path, monkeypatch, dois_ativos):
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    out_dir = tmp_path / "out"
+    antigo = _episodio(out_dir, "ep-1", template="dossie")
+    novo = out_dir / "ep-2"
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "animado"
+
+    velho = time.time() - 30 * 86400
+    os.utime(antigo / "template.json", (velho, velho))
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "dossie"
+
+
+def test_rotacao_ignora_pasta_de_nome_nao_canonico(
+        tmp_path, monkeypatch, dois_ativos):
+    """Só conta o que `slugify` devolveria igual: maiúscula/underscore ficam fora."""
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    out_dir = tmp_path / "out"
+    _episodio(out_dir, "EP-1", template="dossie")
+    _episodio(out_dir, "ep_2", template="dossie")
+    novo = out_dir / "ep-3"
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "dossie"

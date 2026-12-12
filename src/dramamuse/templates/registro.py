@@ -17,17 +17,28 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
+import re
 import time
-
-from ..utils import slugify
 
 ARQUIVO = "template.json"
 PADRAO = "dossie"
 JANELA_DIAS = 14
 STATUS_VALIDOS = ("piloto", "ativo", "aposentado")
 ENV_PILOTO = "DRAMAMUSE_TEMPLATES_PILOTO"
+
+# Pasta canonica e o nome que `slugify` devolve igual. O regex reconhece o
+# resultado de `slugify` sem rodar NFKD/encode/regex por pasta (milhares delas
+# nao rotacao): minusculas ascii, digitos e hifens simples, ate 50 caracteres.
+_NOME_CANONICO = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+_LIMITE_SLUG = 50
+
+
+def _canonico(nome: str) -> bool:
+    """Equivale a `nome == slugify(nome)`, sem normalizar o nome inteiro."""
+    return len(nome) <= _LIMITE_SLUG and _NOME_CANONICO.match(nome) is not None
 
 
 def _aceita_piloto() -> bool:
@@ -107,6 +118,26 @@ def _turno(slug: str) -> str | None:
     return sufixo if separador and sufixo in ("manha", "noite") else None
 
 
+@lru_cache(maxsize=65536)
+def _escolha_do_arquivo(
+    caminho: str, chave: str, _ino: int, _mtime_ns: int, _ctime_ns: int, _tamanho: int,
+) -> str | None:
+    """Template gravado no JSON, so quando `origem == "rotacao"`.
+
+    O cache chaveia o stat completo do arquivo (inode, mtime, ctime, tamanho):
+    qualquer gravacao, inclusive atomica (tmp + replace troca o inode), gera
+    chave nova, entao a leitura continua sendo a do arquivo atual. Numa mesma
+    execucao `escolher` roda varias vezes e cada gravacao so afeta o proprio
+    episodio, o que evita reparsear milhares de JSONs historicamente iguais.
+    """
+    with open(caminho, "rb") as f:
+        dados = json.loads(f.read().decode("utf-8"))
+    if not isinstance(dados, dict) or dados.get("origem") != "rotacao":
+        return None
+    template = dados.get(chave)
+    return template if isinstance(template, str) else None
+
+
 def _contar_episodios(
     out_dir: str, slug: str, candidatos: list[str], *,
     arquivo: str = ARQUIVO, chave: str = "template",
@@ -121,30 +152,30 @@ def _contar_episodios(
     total: Counter[str] = Counter()
     limite = time.time() - JANELA_DIAS * 86400
     try:
-        entradas = list(os.scandir(out_dir))
+        entradas = os.scandir(out_dir)
     except OSError:
         return por_turno, total
-    for entrada in entradas:
-        if (entrada.name == slug or entrada.name != slugify(entrada.name)
-                or not entrada.is_dir(follow_symlinks=False)):
-            continue
-        caminho = os.path.join(entrada.path, arquivo)
-        try:
-            if os.path.getmtime(caminho) < limite:
+    with entradas:
+        for entrada in entradas:
+            if (entrada.name == slug or not _canonico(entrada.name)
+                    or not entrada.is_dir(follow_symlinks=False)):
                 continue
-            with open(caminho, encoding="utf-8") as f:
-                dados = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(dados, dict):
-            continue
-        if dados.get("origem") != "rotacao":
-            continue
-        template = dados.get(chave)
-        if template in candidatos:
-            total[template] += 1
-            if _turno(entrada.name) == turno:
-                por_turno[template] += 1
+            caminho = os.path.join(entrada.path, arquivo)
+            try:
+                st = os.stat(caminho)
+            except OSError:
+                continue
+            if st.st_mtime < limite:
+                continue
+            try:
+                template = _escolha_do_arquivo(
+                    caminho, chave, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+            except (OSError, ValueError):
+                continue
+            if template in candidatos:
+                total[template] += 1
+                if _turno(entrada.name) == turno:
+                    por_turno[template] += 1
     return por_turno, total
 
 

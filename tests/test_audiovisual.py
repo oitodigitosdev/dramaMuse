@@ -311,6 +311,36 @@ def test_string_narracao_does_not_crash_or_pass(video):
     assert by_name["relacao_imagem_fala"].estado == "NOT_MEASURED"
 
 
+def test_lote_extrai_as_mesmas_miniaturas_do_caminho_antigo(video):
+    """O lote nao pode mudar um pixel: miniatura identica byte a byte."""
+    mp4 = str(video() / "short.mp4")
+    tempos = [0.8267, 1.2667, 1.7067]
+    antigas = [audiovisual._miniatura(audiovisual._quadro(mp4, t)) for t in tempos]
+    novas = audiovisual._miniaturas_lote(mp4, tempos)
+    assert [n.size for n in novas] == [(160, 96)] * len(tempos)
+    assert [n.mode for n in novas] == ["L"] * len(tempos)
+    assert [n.tobytes() for n in novas] == [a.tobytes() for a in antigas]
+
+
+def test_medir_com_lote_igual_ao_fallback(video, monkeypatch):
+    """Lote acelerado e extracao quadro a quadro dao o mesmo resultado."""
+    pasta = video()
+    manifesto = {"tomadas": [{"duracao_s": 1, "movimento": "zoom_in"},
+                             {"duracao_s": 1, "movimento": "estatico"}]}
+    checks_lote, det_lote = medir(str(pasta), {}, manifesto, [],
+                                  PoliticaAV(movimento_obrigatorio=True))
+
+    def falhar(*args, **kwargs):
+        raise RuntimeError("lote desligado no teste")
+
+    monkeypatch.setattr(audiovisual, "_miniaturas_lote", falhar)
+    checks_fb, det_fb = medir(str(pasta), {}, manifesto, [],
+                              PoliticaAV(movimento_obrigatorio=True))
+    assert det_lote["amostras_movimento"] == det_fb["amostras_movimento"]
+    assert [(c.nome, c.estado, c.ok, c.valor, c.obrigatoria) for c in checks_lote] == [
+        (c.nome, c.estado, c.ok, c.valor, c.obrigatoria) for c in checks_fb]
+
+
 def test_runtime_nao_nomeia_tesseract():
     raiz = Path(__file__).resolve().parents[1]
     alvos = [p for p in (raiz / "src").rglob("*.py") if p.is_file()]
