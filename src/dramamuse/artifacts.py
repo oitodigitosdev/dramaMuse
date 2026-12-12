@@ -20,7 +20,7 @@ from .contrato import perfil
 POLICY = "artifact-binding-v2"
 FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade.txt", "legendas.srt",
          "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json",
-         "remotion_episode.tsx", "plano_visual.json")
+         "remotion_episode.tsx", "plano_visual.json", "cortes_montagem.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
             "recorte-*.png", "fundo-*.png")
 # CoW reflink (Linux FICLONE) evita duplicar blocos em Btrfs/XFS mantendo
@@ -45,6 +45,7 @@ DONOS: dict[str, tuple[str, ...]] = {
     "capa.jpg": ("capa._salvar_capa",),
     "capa.json": ("capa.gravar_capa_json",),
     "continuidade.txt": (),  # legado da serie: so leitura
+    "cortes_montagem.json": ("remotion_m4.gravar_cortes_montagem",),
     "credito.txt": ("artifacts.gravar_credito",),
     "direitos.json": ("artifacts.record_render_rights",),
     "legendas.ass": ("subs.escrever_ass",),

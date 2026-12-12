@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import fnmatch
+import hashlib
 import json
 import shlex
 import shutil
@@ -857,6 +858,8 @@ def test_prompt_do_diretor_fixa_a_faixa_do_carimbo_e_libera_o_recorte():
         captions, assets, plano, 360, "// kit", False,
     )
     assert "y=250..360" in sys_prompt
+    assert "abaixoDoTitulo" in sys_prompt
+    assert "y=165" not in sys_prompt
     assert "NO cutout starts above" in sys_prompt
     assert "`y` >= 820" in sys_prompt
     assert "top edge always >= 400" in sys_prompt
@@ -1185,19 +1188,22 @@ def test_horror_kit_exporta_explainer_graphic_e_carimbo_acima():
     assert "LARGURA_POR_CARACTERE = 0.74" in kit
     assert "Math.floor(caixa / (limpo.length * fator))" in kit
     assert "y = 330," in kit
-    assert "const topo = limitar(y, STAMP_BAND_TOP, STAMP_BAND_BOTTOM);" in kit
+    # Rodada 6: a caixa inteira fica em 250..360 (o texto nao desce mais ate o recorte).
+    assert "STAMP_BAND_BOTTOM - alturaTexto" in kit
     assert "faixa.lines.map" in kit
     # recorte, card e grafico: posicao final dentro da area segura horizontal
     assert "export function posicaoDoRecorte" in kit
-    assert kit.count("const caixa = posicaoDoRecorte(x, width);") >= 2
+    assert "const caixa = posicaoDoRecorte(x, width);" in kit
     assert "const caixa = posicaoDoRecorte(x, resolvedWidth);" in kit
+    # recorte: caixa rotacionada/zoom entra no clamp da margem
+    assert "Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX" in kit
     assert kit.count('boxSizing: "border-box"') >= 2
     # card acima dos recortes, abaixo do carimbo
     assert "zIndex: DOCUMENT_Z" in kit
     # legenda: fade so na entrada e no maximo 3 quadros
     assert "duracao > CAPTION_FADE_FRAMES" in kit
     assert "width = 800" in kit
-    assert "Math.max(width, 620)" in kit
+    assert "Math.max(width, 320)" in kit
     assert "textoValor || rotulos[0]" in kit
     assert "zIndex: 22" in kit
 
@@ -2086,6 +2092,496 @@ def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, mon
     assert checks["render_slideshow"]["ok"] is False
     assert checks["render_slideshow"]["estado"] == "NOT_MEASURED"
     assert f"não medido ({type(erro).__name__})" in checks["render_slideshow"]["valor"]
+
+
+# --- rodada 12: cortes contados pelo registro de montagem -------------------
+
+def test_resumo_cortes_conta_as_bordas():
+    from dramamuse import medir_render
+
+    por_min, maior = medir_render._resumo_cortes([2.0, 10.0], 12.0)
+    assert por_min == pytest.approx(10.0)  # 2 cortes em 12 s
+    assert maior == pytest.approx(8.0)  # do corte de 2 s ao de 10 s
+
+    por_min, maior = medir_render._resumo_cortes([], 7.0)
+    assert por_min == 0.0
+    assert maior == pytest.approx(7.0)  # sem corte, o video inteiro
+
+    # corte perto do fim: o ultimo trecho (ultimo corte -> fim) entra no maximo
+    por_min, maior = medir_render._resumo_cortes([2.0, 11.5], 12.0)
+    assert maior == pytest.approx(9.5)
+
+
+def _video_e_registro(tmp_path, tempos, *, sha=None, arquivo=True, duracao=12.0):
+    from dramamuse import medir_render
+
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    video = pasta / "short.mp4"
+    video.write_bytes(b"mp4-final")
+    if arquivo:
+        registro = {
+            "fps": 30,
+            "duracao_s": duracao,
+            "sha256_short": sha or hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [
+                {"frame": int(round(t * 30)), "tempo_s": t, "tipo": "batida"}
+                for t in tempos
+            ],
+        }
+        (pasta / medir_render.CORTES_MONTAGEM).write_text(
+            json.dumps(registro), encoding="utf-8")
+    return video
+
+
+def test_cortes_da_montagem_usa_registro_com_sha_que_bate(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [5.0, 2.0, 5.0])
+    assert medir_render.cortes_da_montagem(video) == [2.0, 5.0]
+
+
+def test_cortes_da_montagem_ignora_sha_diferente(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0, 5.0], sha="0" * 64)
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_sem_arquivo_cai_no_detector(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0], arquivo=False)
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_recusa_registro_malformado(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0])
+    (tmp_path / "episodio" / medir_render.CORTES_MONTAGEM).write_text(
+        '{"sha256_short": "%s", "cortes": [{"tempo_s": "x"}]}'
+        % hashlib.sha256(video.read_bytes()).hexdigest(),
+        encoding="utf-8",
+    )
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_descarta_tempos_fora_da_duracao(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [0.0, 2.0, 10.0, 12.0, -1.0])
+    assert medir_render.cortes_da_montagem(video, 10.0) == [2.0]
+
+
+def test_cortes_da_montagem_sem_duracao_usa_a_do_registro(tmp_path):
+    from dramamuse import medir_render
+
+    # Registro de 10 s: os tempos 10 e 12 ficam fora de 0 < t < duracao.
+    video = _video_e_registro(tmp_path, [0.0, 2.0, 10.0, 12.0], duracao=10.0)
+    assert medir_render.cortes_da_montagem(video) == [2.0]
+
+
+def test_cortes_da_montagem_sem_duracao_no_registro_usa_ffprobe(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(
+        tmp_path, [2.0, 10.0], arquivo=False,
+    )
+    (video.parent / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "sha256_short": hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [
+                {"frame": 60, "tempo_s": 2.0, "tipo": "batida"},
+                {"frame": 300, "tempo_s": 10.0, "tipo": "batida"},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: 10.0)
+    assert medir_render.cortes_da_montagem(video) == [2.0]
+
+
+def test_cortes_da_montagem_sem_duracao_nenhuma_devolve_none(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0], arquivo=False)
+    (video.parent / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "sha256_short": hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [{"frame": 60, "tempo_s": 2.0, "tipo": "batida"}],
+        }),
+        encoding="utf-8",
+    )
+
+    def _sem_ffprobe(_video):
+        raise OSError("ffprobe ausente")
+
+    monkeypatch.setattr(medir_render, "duracao_s", _sem_ffprobe)
+    # Sem duracao validavel o registro e INVALIDO (nao e "zero cortes").
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_registro_valido_sem_cortes_devolve_vazio(tmp_path):
+    from dramamuse import medir_render
+
+    # Arquivo e sha conferem, duracao no registro, nenhum corte: [] e o
+    # resultado legitimo da montagem (zero cortes), diferente de registro
+    # invalido (None).
+    video = _video_e_registro(tmp_path, [], duracao=10.0)
+    assert medir_render.cortes_da_montagem(video) == []
+
+
+def _portao_sem_ffmpeg(
+    tmp_path, monkeypatch, *, registro, deteccoes=(2.0,), duracao=10.0,
+):
+    from dramamuse import medir_render
+
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"mp4")
+    chamadas: list[int] = []
+
+    def scdet(_video, threshold=10):
+        chamadas.append(threshold)
+        return list(deteccoes)
+
+    monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
+    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: duracao)
+    monkeypatch.setattr(
+        medir_render, "cortes_da_montagem", lambda *_a, **_k: registro,
+    )
+    monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
+    monkeypatch.setattr(
+        medir_render, "_card_ocupacao_estagnacao_picos",
+        lambda *_a, **_k: (0.0, 0.0, 0.5, 0.0, 0.0),
+    )
+    return video, chamadas
+
+
+def test_metricas_do_portao_confirma_com_scdet_mais_sensivel(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    video, chamadas = _portao_sem_ffmpeg(
+        tmp_path, monkeypatch, registro=[2.0, 5.0],
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    # O registro conta; a confirmacao roda o scdet mais sensivel que o fallback.
+    assert chamadas == [medir_render.CONFIRMACAO_SCDET_THRESHOLD]
+    assert metricas["cortes_fonte"] == "montagem"
+    assert metricas["cortes_registrados"] == 2
+    assert metricas["cortes_confirmados"] == 1  # so o corte de 2.0 s
+
+
+def test_metricas_do_portao_uma_deteccao_confirma_so_um_corte(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    # Tres cortes registrados a 0.1 s; uma unica deteccao no meio deles.
+    video, _ = _portao_sem_ffmpeg(
+        tmp_path, monkeypatch, registro=[2.0, 2.1, 2.2], deteccoes=[2.05],
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert metricas["cortes_registrados"] == 3
+    assert metricas["cortes_confirmados"] == 1
+
+
+def test_metricas_do_portao_sem_registro_mantem_scdet_10(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    video, chamadas = _portao_sem_ffmpeg(tmp_path, monkeypatch, registro=None)
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas == [10]  # comportamento antigo do fallback
+    assert metricas["cortes_fonte"] == "detector"
+
+
+def test_metricas_do_portao_registro_valido_sem_cortes_usa_a_montagem(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    # Registro valido com ZERO cortes: o portao usa o registro (montagem), nao
+    # cai no detector. 0 cortes/min e maior intervalo = duracao inteira.
+    video, chamadas = _portao_sem_ffmpeg(
+        tmp_path, monkeypatch, registro=[], deteccoes=[2.0], duracao=20.0,
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas == [medir_render.CONFIRMACAO_SCDET_THRESHOLD]
+    assert metricas["cortes_fonte"] == "montagem"
+    assert metricas["cortes_registrados"] == 0
+    assert metricas["cortes_confirmados"] == 0
+    assert metricas["cortes_por_min"] == 0.0
+    assert metricas["maior_intervalo_sem_corte_s"] == 20.0
+
+    # E reprova nos dois portoes de ritmo do --verificar.
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao", lambda _video: metricas,
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    assert checks["cortes_por_min"].ok is False
+    assert checks["maior_intervalo_sem_corte_s"].ok is False
+    assert "montagem" in checks["cortes_por_min"].valor
+
+
+def test_metricas_do_portao_registro_invalido_cai_no_detector(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    # Registro real com sha que NAO confere (render refeito): o
+    # `cortes_da_montagem` real devolve None e o portao real cai no detector,
+    # provando que ele foi chamado com o threshold do fallback.
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"mp4-final")
+    (tmp_path / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "duracao_s": 10.0,
+            "sha256_short": "0" * 64,
+            "cortes": [{"frame": 60, "tempo_s": 2.0, "tipo": "batida"}],
+        }),
+        encoding="utf-8",
+    )
+    chamadas_scdet: list[int] = []
+
+    def scdet(_video, threshold=10):
+        chamadas_scdet.append(threshold)
+        return [2.0]
+
+    monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
+    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: 10.0)
+    monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
+    monkeypatch.setattr(
+        medir_render, "_card_ocupacao_estagnacao_picos",
+        lambda *_a, **_k: (0.0, 0.0, 0.5, 0.0, 0.0),
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas_scdet == [10]
+    assert metricas["cortes_fonte"] == "detector"
+    assert metricas["cortes_registrados"] == 1
+
+
+def test_metricas_do_portao_sem_duracao_e_ffprobe_falhando_cai_no_detector(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    # Registro real com sha que confere, sem `duracao_s` e com o ffprobe
+    # falhando: o registro e invalido (None), entao o portao real chama o
+    # detector. O portao sempre calcula a duracao antes; o wrapper so forcá o
+    # caminho "sem duracao" do registro (a funcao real faz a validacao).
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"mp4-final")
+    (tmp_path / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "sha256_short": hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [{"frame": 60, "tempo_s": 2.0, "tipo": "batida"}],
+        }),
+        encoding="utf-8",
+    )
+    real = medir_render.cortes_da_montagem
+    chamadas_scdet: list[int] = []
+    chamadas_duracao: list[int] = []
+
+    def sem_duracao(_video, _duracao=None):
+        return real(_video, None)
+
+    def duracao_s_falha(_video):
+        chamadas_duracao.append(1)
+        if len(chamadas_duracao) == 1:
+            return 10.0
+        raise OSError("ffprobe ausente")
+
+    def scdet(_video, threshold=10):
+        chamadas_scdet.append(threshold)
+        return [2.0]
+
+    monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
+    monkeypatch.setattr(medir_render, "cortes_da_montagem", sem_duracao)
+    monkeypatch.setattr(medir_render, "duracao_s", duracao_s_falha)
+    monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
+    monkeypatch.setattr(
+        medir_render, "_card_ocupacao_estagnacao_picos",
+        lambda *_a, **_k: (0.0, 0.0, 0.5, 0.0, 0.0),
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas_scdet == [10]
+    assert metricas["cortes_fonte"] == "detector"
+
+
+def test_confirmar_cortes_emparelha_1_para_1_e_nao_perde_par_viavel():
+    from dramamuse import medir_render
+
+    # O guloso pelo vizinho mais proximo: a deteccao de 2.23 s casa com o
+    # corte de 2.45 s e a de 2.60 s fica sem par -> 1 confirmado. O maximo
+    # 1-para-1 casa 2.23 s com 2.0 s e 2.60 s com 2.45 s -> 2 confirmados,
+    # dentro do raio de 0,25 s.
+    assert medir_render.CONFIRMACAO_RAIO_S == pytest.approx(0.25)
+    assert medir_render._confirmar_cortes([2.0, 2.45], [2.23, 2.60]) == 2
+    # Uma deteccao continua confirmando so um corte.
+    assert medir_render._confirmar_cortes([2.0, 2.1, 2.2], [2.05]) == 1
+    # Fora do raio nao ha par.
+    assert medir_render._confirmar_cortes([2.0], [2.6]) == 0
+
+
+def _metricas_montagem(**troca):
+    base = {
+        "fracao_quadros_com_card": 0.0,
+        "ocupacao_mediana": 0.5,
+        "cortes_por_min": 20.0,
+        "maior_intervalo_sem_corte_s": 5.0,
+        "estagnacao_max_s": 1.0,
+        "cortes_fonte": "montagem",
+        "cortes_registrados": 10,
+        "cortes_confirmados": 5,
+    }
+    base.update(troca)
+    return base
+
+
+def test_verificar_slideshow_usa_montagem_e_mostra_fonte(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao",
+        lambda _video: _metricas_montagem(),
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    assert checks["cortes_por_min"].ok is True
+    assert "montagem" in checks["cortes_por_min"].valor
+    assert "5/10 confirmados" in checks["cortes_por_min"].valor
+    assert "montagem" in checks["maior_intervalo_sem_corte_s"].valor
+
+
+def test_verificar_slideshow_reprova_quando_detector_confirma_menos_de_25_por_cento(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao",
+        lambda _video: _metricas_montagem(cortes_confirmados=2),
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    # 2/10 < 25%: o registro nao corresponde ao video, mesmo com ritmo alto.
+    # Reprova os dois gates que dependem do registro.
+    assert checks["cortes_por_min"].ok is False
+    assert checks["maior_intervalo_sem_corte_s"].ok is False
+    assert "confirmacao do detector abaixo de 25%" in checks["cortes_por_min"].valor
+    assert "confirmacao do detector abaixo de 25%" in checks["maior_intervalo_sem_corte_s"].valor
+    assert checks["cortes_por_min"].esperado == ">= 12 e >= 25% confirmados"
+    assert checks["maior_intervalo_sem_corte_s"].esperado == "<= 12s e >= 25% confirmados"
+
+
+def test_verificar_slideshow_no_detector_diz_a_fonte(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao",
+        lambda _video: {
+            "fracao_quadros_com_card": 0.0,
+            "ocupacao_mediana": 0.5,
+            "cortes_por_min": 20.0,
+            "maior_intervalo_sem_corte_s": 5.0,
+            "estagnacao_max_s": 1.0,
+        },
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    assert checks["cortes_por_min"].ok is True
+    assert "detector" in checks["cortes_por_min"].valor
+    assert "detector" in checks["maior_intervalo_sem_corte_s"].valor
+
+
+def test_gravar_cortes_montagem_grava_sha_do_mp4_final(tmp_path):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    destino = pasta / "short.mp4"
+    destino.write_bytes(b"mp4-final-reescrito")
+
+    arquivo = remotion_m4.gravar_cortes_montagem(
+        str(pasta),
+        [
+            {"frame": 0, "tipo": "batida"},
+            {"frame": 45, "tipo": "punch"},
+            {"frame": 45, "tipo": "lado"},  # duplicata no mesmo frame: a 1a vence
+            {"frame": 60, "tipo": "virada"},
+        ],
+        destino,
+        fps=30,
+        duracao_s=2.0,
+    )
+    registro = json.loads(arquivo.read_text(encoding="utf-8"))
+    assert registro["sha256_short"] == hashlib.sha256(destino.read_bytes()).hexdigest()
+    assert registro["fps"] == 30
+    assert registro["duracao_s"] == 2.0
+    assert [c["frame"] for c in registro["cortes"]] == [45, 60]
+    assert registro["cortes"][0] == {"frame": 45, "tempo_s": 1.5, "tipo": "punch"}
+    assert registro["cortes"][1]["tipo"] == "virada"
+
+
+def test_regerar_cortes_montagem_recusa_episodio_montado_pelo_llm(tmp_path):
+    pasta = tmp_path / "episodio-llm"
+    pasta.mkdir()
+    (pasta / "short.mp4").write_bytes(b"mp4-do-llm")
+    (pasta / "plano_visual.json").write_text(json.dumps({"atos": []}), encoding="utf-8")
+    (pasta / "manifesto.json").write_text(
+        json.dumps({"remotion_modo": "llm"}), encoding="utf-8",
+    )
+    (pasta / "remotion_episode.tsx").write_text(
+        'import React from "react";\nexport const Episode: React.FC = () => null;\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="modo deterministico"):
+        remotion_m4.regerar_cortes_montagem(pasta)
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_modo_da_montagem_prioriza_marca_do_tsx_e_so_usa_registro_com_sha(
+    tmp_path,
+):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    # Sem nada: nao da para provar o modo.
+    assert remotion_m4._modo_da_montagem(pasta) is None
+    # Marca deixada pelo TSX deterministico vence o manifesto.
+    (pasta / "remotion_episode.tsx").write_text(
+        remotion_m4.MARCA_TSX_DETERMINISTICO
+        + '\nimport React from "react";\nexport const Episode: React.FC = () => null;\n',
+        encoding="utf-8",
+    )
+    assert remotion_m4._modo_da_montagem(pasta) == "deterministico"
+    (pasta / "manifesto.json").write_text(
+        json.dumps({"remotion_modo": "llm"}), encoding="utf-8",
+    )
+    # Manifesto llm + TSX deterministico: aceita o deterministico.
+    assert remotion_m4._modo_da_montagem(pasta) == "deterministico"
+    # TSX sem a marca (episodio do LLM): cai no manifesto.
+    (pasta / "remotion_episode.tsx").write_text(
+        'import React from "react";\nexport const Episode: React.FC = () => null;\n',
+        encoding="utf-8",
+    )
+    assert remotion_m4._modo_da_montagem(pasta) == "llm"
+    # Registro velho dizendo deterministico, mas com sha de outro render, nao
+    # decide o modo.
+    (pasta / "short.mp4").write_bytes(b"mp4-atual")
+    (pasta / "cortes_montagem.json").write_text(
+        json.dumps({"modo": "deterministico", "sha256_short": "0" * 64}),
+        encoding="utf-8",
+    )
+    (pasta / "manifesto.json").unlink()
+    assert remotion_m4._modo_da_montagem(pasta) is None
+    # Com o sha do short.mp4 batendo, o registro vale.
+    (pasta / "cortes_montagem.json").write_text(
+        json.dumps({
+            "modo": "deterministico",
+            "sha256_short": hashlib.sha256(b"mp4-atual").hexdigest(),
+        }),
+        encoding="utf-8",
+    )
+    assert remotion_m4._modo_da_montagem(pasta) == "deterministico"
 
 
 @pytest.mark.parametrize("falhas", [
@@ -3066,7 +3562,9 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
     resumo = remotion_m4._resumo_api_horror_kit(codigo)
 
     assert len(codigo) > 25_000
-    assert 1_500 <= len(resumo) <= 4_500
+    # Rodada 4: o kit ganhou a cobertura do fundo e as guardas de cartao.
+    # Rodada 8: o corte de espelho acrescentou ~20 caracteres ao resumo.
+    assert 1_500 <= len(resumo) <= 6_600
     for simbolo in (
         "export type Palette",
         "export const CUTOUT_Z_MAX = 20;",
@@ -3075,6 +3573,10 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
         "export type FaixaDoCarimbo",
         "export function faixaDoCarimbo(",
         "export function posicaoDoRecorte(",
+        "export function posicaoVerticalDoRecorte(",
+        "export function faixaDoTitulo(",
+        "export function faixaDaLegenda(",
+        "export const STAGE_TOP =",
         "export const Frame0Cover: React.FC<",
         "export const Stage: React.FC<",
         "export const CutoutSticker: React.FC<",
@@ -3180,15 +3682,17 @@ def test_revisar_visual_redimensiona_stills_para_540x960_jpeg(tmp_path, monkeypa
 
 # --- modo deterministico ----------------------------------------------------
 
-def test_remotion_modo_ativo_padrao_llm_e_invalido(monkeypatch):
+def test_remotion_modo_ativo_padrao_deterministico_e_llm_so_explicito(monkeypatch):
+    # Rodada 6: "o modelo dirige, o kit executa" — o padrao de producao e o
+    # deterministico; o `llm` so roda quando pedido explicitamente.
     monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
-    assert remotion_m4.remotion_modo_ativo() == "llm"
+    assert remotion_m4.remotion_modo_ativo() == "deterministico"
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "  DETERMINISTICO  ")
+    assert remotion_m4.remotion_modo_ativo() == "deterministico"
 
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "  LLM  ")
     assert remotion_m4.remotion_modo_ativo() == "llm"
-
-    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "deterministico")
-    assert remotion_m4.remotion_modo_ativo() == "deterministico"
 
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "modo_inexistente")
     with pytest.raises(ValueError, match="DRAMAMUSE_REMOTION_MODO invalido"):
@@ -3244,8 +3748,10 @@ def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_pat
     assert 'valor={"00:00"}' in tsx
     assert 'text={"NALE BA"}' in tsx
     assert 'quote={"the rule"}' in tsx
-    # Finale usa recorte grande (>= 820)
-    assert "width={860}" in tsx
+    # Finale repete a composicao do primeiro plano (regra 12), com escala hero.
+    # FLIP puro (`continuous=true`) so entra quando o enquadramento nao muda;
+    # o caminho dedicado esta em test_recorte_que_continua_anima_com_flip.
+    assert "cameraFrames=" in tsx
     # Carimbo e documento aparecem depois dos cutouts da batida
     assert tsx.index("assets/sujeito_1.png") < tsx.index("<ChalkStamp")
     assert tsx.index("assets/sujeito_3.png") < tsx.index("<DocumentCard")
@@ -3275,6 +3781,52 @@ def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_pat
         (work_dir / "src/Episode.tsx").write_text(tsx, encoding="utf-8")
         res = remotion_m4._rodar_tsc(work_dir)
         assert res.returncode == 0, f"tsc falhou:\n{res.stdout}\n{res.stderr}"
+
+
+def test_layout_solo_098_com_titulo_visivel_respeita_a_faixa_do_titulo():
+    # Caixas reais de um episodio (702x868, bbox do alfa 8..694 x 8..860):
+    # solo_close em escala hero da 0,98 do palco. Com o titulo visivel, a caixa
+    # visivel tem de ficar abaixo de 360 + 24.
+    dims = {"heroi": (702, 868)}
+    alfa = {"heroi": (8 / 702, 8 / 868, 694 / 702, 860 / 868)}
+    batida = {
+        "inicio_frame": 0, "fim_frame": 45, "recorte": "heroi", "apoio": [],
+        "escala": "hero", "entrada": "slam", "composicao": "solo_close",
+    }
+    topo = remotion_m4.FAIXA_CABECALHO_BASE + remotion_m4.FOLGA_TITULO_RECORTE
+    com_titulo = remotion_m4._layout_batida(
+        batida, {"heroi": "assets/heroi.png"}, indice_global=0, eh_fecho=False,
+        dimensoes=dims, caixas_alfa=alfa, topo_minimo=topo,
+    )
+    principal = com_titulo[0]
+    assert principal["y"] - principal["height"] / 2 >= topo
+
+    sem_titulo = remotion_m4._layout_batida(
+        batida, {"heroi": "assets/heroi.png"}, indice_global=0, eh_fecho=False,
+        dimensoes=dims, caixas_alfa=alfa,
+    )
+    # Fora da janela do titulo o heroi continua com a presenca cheia.
+    assert abs(principal["height"] - sem_titulo[0]["height"]) <= 1
+    assert sem_titulo[0]["height"] >= 0.97 * (
+        remotion_m4.FAIXA_PALCO_BASE - remotion_m4.FAIXA_PALCO_TOPO
+    )
+
+
+def test_reserva_faixa_titulo_reduz_recorte_que_invadiria_o_cabecalho():
+    stickers = [{"x": 540, "y": 500, "width": 600, "height": 1000, "zIndex": 12}]
+    remotion_m4._reservar_faixa_titulo(stickers, 384.0)
+    sticker = stickers[0]
+    base = sticker["y"] + sticker["height"] / 2
+    assert sticker["y"] - sticker["height"] / 2 >= 384.0
+    # A base continua apoiada no chao do palco e a proporcao do desenho e mantida.
+    assert base == pytest.approx(1000.0)
+    assert sticker["width"] == pytest.approx(600 * sticker["height"] / 1000)
+
+
+def test_horror_kit_fecha_a_caixa_do_carimbo_dentro_da_faixa():
+    kit = (remotion_m4.KIT_DIR / "src/components/HorrorKit.tsx").read_text(encoding="utf-8")
+    assert "const alturaTexto = faixa.fontSize * 0.98 * faixa.lines.length;" in kit
+    assert "STAMP_BAND_BOTTOM - alturaTexto" in kit
 
 
 def test_montar_remotion_m4_modo_deterministico_zero_chamadas_m4_tsx_e_revisao(
@@ -3380,6 +3932,98 @@ def test_montar_remotion_m4_modo_deterministico_zero_chamadas_m4_tsx_e_revisao(
     root_tsx = (tmp_path / "remotion/src/Root.tsx").read_text(encoding="utf-8")
     assert '<Frame0Cover src="assets/capa.jpg" />' in root_tsx
     assert "<SyncedCaptions cues={captionsData} />" in root_tsx
+
+
+def test_montar_remotion_m4_padrao_deterministico_usa_ass_alpha_e_fundo_do_vizinho(
+    tmp_path, monkeypatch,
+):
+    """Caminho de producao (sem DRAMAMUSE_REMOTION_MODO): deterministico.
+
+    Prova que o pipeline passa o `legendas.ass` (cues por palavra), entrega o
+    `bbox_alpha` dos recortes ao kit e reaproveita o fundo do ato vizinho no ato
+    paper — as regras das rodadas 1-5 chegam inteiras ao render de producao.
+    """
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    capa = pasta / "capa.jpg"
+    Image.new("RGB", (96, 96), (20, 10, 8)).save(capa)
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:01,500\nhello dark world\n", encoding="utf-8",
+    )
+    (pasta / "legendas.ass").write_text(
+        "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+        "Format: Layer, Start, End, Style, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:01.50,Default,{\\k50}hello "
+        "{\\k50}dark {\\k50}world\n",
+        encoding="utf-8",
+    )
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "hello dark world"}]}
+
+    monkeypatch.delenv("DRAMAMUSE_REMOTION_MODO", raising=False)
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    monkeypatch.setattr(
+        remotion_m4, "_chamar_m4_api",
+        lambda *a, **k: pytest.fail("modo padrao deterministico nao chama o M4"),
+    )
+    monkeypatch.setattr(
+        remotion_m4,
+        "_carregar_ou_gerar_plano",
+        lambda *a, **k: (_plano_valido(total_frames=360), None),
+    )
+    monkeypatch.setattr(
+        remotion_m4,
+        "preparar_assets_plano_visual",
+        lambda *a, **k: (
+            [
+                {
+                    "id": f"sujeito_{i}", "kind": "cutout",
+                    "file": f"assets/sujeito_{i}.png", "w": 512, "h": 512,
+                    "bbox_alpha": [8, 8, 504, 504],
+                }
+                for i in range(5)
+            ]
+            + [
+                {"id": "rua", "kind": "bg", "file": "assets/rua.png", "w": 1080, "h": 1920},
+                {"id": "quarto", "kind": "bg", "file": "assets/quarto.png", "w": 1080, "h": 1920},
+            ],
+            0,
+        ),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "_rodar_tsc",
+        lambda work: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc", "render_duracao_s": 1.0}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+    monkeypatch.setattr(
+        remotion_m4, "finalizar_mp4_com_audio",
+        lambda origem, destino, **kwargs: (open(destino, "wb").write(b"mp4"), destino)[1],
+    )
+
+    meta = remotion_m4.montar_remotion_m4(
+        str(pasta), roteiro, [str(capa)], str(audio), str(srt),
+        str(pasta / "short.mp4"), capa=str(capa), duracao_s=12.0,
+    )
+
+    assert meta["remotion_modo"] == "deterministico"
+    cues = json.loads((tmp_path / "remotion/src/captions.json").read_text(encoding="utf-8"))
+    assert cues and all("words" in cue for cue in cues), "ASS nao chegou as cues"
+    tsx = (pasta / "remotion_episode.tsx").read_text(encoding="utf-8")
+    assert "alphaBox={" in tsx, "bbox_alpha nao chegou ao kit"
+    # Ato paper sem fundo_id herda o fundo do vizinho (regra 4/12).
+    assert tsx.count('bgImage={"assets/rua.png"}') >= 2
+    assert not list(pasta.glob("remotion_m4_raw-geracao-*.txt"))
 
 
 def test_verificar_render_remotion_aprova_modo_deterministico_sem_geracao_llm(tmp_path):
@@ -3683,7 +4327,6 @@ def test_montar_remotion_m4_excecao_api_cai_em_deterministico_fallback_sem_usos(
 
 def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     from dramamuse import pipeline
-
     (tmp_path / "short.mp4").write_bytes(b"mp4-fixture")
     pipeline._gravar_render(
         str(tmp_path),
@@ -3699,3 +4342,114 @@ def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
     assert manifesto["recortes_provedor"] == "runware"
     assert manifesto["remotion_fallback_motivo"] == "motivo teste"
+
+
+# --- rodada 12: cortes_montagem.json no caminho de producao ----------------
+
+def _montar_offline_cortes(tmp_path, monkeypatch, *, modo, falha_api=False):
+    """montar_remotion_m4 com render/ffmpeg simulados; devolve pasta/eventos."""
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", modo)
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    monkeypatch.setattr(
+        remotion_m4, "_carregar_ou_gerar_plano",
+        lambda *a, **k: (_plano_valido(total_frames=60), None),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "preparar_assets_plano_visual",
+        lambda *a, **k: (
+            [
+                {"id": f"sujeito_{i}", "kind": "cutout",
+                 "file": f"assets/sujeito_{i}.png", "w": 512, "h": 512}
+                for i in range(5)
+            ]
+            + [{"id": "rua", "kind": "bg", "file": "assets/rua.png",
+                "w": 1080, "h": 1920}],
+            0,
+        ),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "_rodar_tsc",
+        lambda work: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: False)
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc"}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+
+    eventos: list[tuple[str, bool]] = []
+
+    def _finaliza(origem, destino, **kwargs):
+        eventos.append(("finalizar", (pasta / "cortes_montagem.json").exists()))
+        open(destino, "wb").write(b"mp4-final")
+        return destino
+
+    monkeypatch.setattr(remotion_m4, "finalizar_mp4_com_audio", _finaliza)
+
+    if modo == "llm":
+        if falha_api:
+            def _falha(*args, **kwargs):
+                raise RuntimeError("API fora do ar")
+
+            monkeypatch.setattr(remotion_m4, "_chamar_m4_api", _falha)
+        else:
+            monkeypatch.setattr(
+                remotion_m4, "_chamar_m4_api",
+                lambda *a, **k: (_TSX_VALIDO_M4, {"estimated_cost_usd": 0.0}),
+            )
+
+    meta = remotion_m4.montar_remotion_m4(
+        str(pasta), roteiro, [], str(audio), str(srt),
+        str(pasta / "short.mp4"), duracao_s=2.0,
+    )
+    return pasta, meta, eventos
+
+
+def test_montar_grava_cortes_depois_do_finalizar_com_sha_do_destino(tmp_path, monkeypatch):
+    pasta, meta, eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="deterministico",
+    )
+    assert meta["remotion_modo"] == "deterministico"
+    # O arquivo so aparece depois de finalizar_mp4_com_audio.
+    assert eventos == [("finalizar", False)]
+    registro = json.loads(
+        (pasta / "cortes_montagem.json").read_text(encoding="utf-8")
+    )
+    assert registro["cortes"]
+    assert registro["sha256_short"] == hashlib.sha256(b"mp4-final").hexdigest()
+    assert registro["duracao_s"] == 2.0
+
+
+def test_montar_llm_com_m4_ok_nao_grava_registro_de_cortes(tmp_path, monkeypatch):
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="llm",
+    )
+    assert meta["remotion_modo"] == "llm"
+    # Sem registro de montagem: o --verificar cai no detector (scdet).
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_montar_fallback_deterministico_grava_registro_de_cortes(tmp_path, monkeypatch):
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="llm", falha_api=True,
+    )
+    assert meta["remotion_modo"] == "deterministico_fallback"
+    registro = json.loads(
+        (pasta / "cortes_montagem.json").read_text(encoding="utf-8")
+    )
+    assert registro["cortes"]
+    assert registro["sha256_short"] == hashlib.sha256(b"mp4-final").hexdigest()

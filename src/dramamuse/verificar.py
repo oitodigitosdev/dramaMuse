@@ -118,13 +118,19 @@ def _quadro(mp4: str, t: float) -> Image.Image:
 
 def _checar_legenda_visivel(quadro: Image.Image) -> bool:
     """Karaoke visivel na faixa da legenda: amarelo (&H0000FFFF) ou carmim da
-    enfase (&H003333FF). Contar as duas cores evita reprovar justamente o
-    evento em que a palavra de impacto esta so com a terceira cor."""
+    enfase. Contar as duas cores evita reprovar justamente o evento em que a
+    palavra de impacto esta so com a terceira cor.
+
+    Rodada 6: o destaque do kit Remotion e o carmim #B32626 (179,38,38), um
+    ponto abaixo do limite antigo de 180 no canal R; a comparacao com > 180
+    reprovava legendas visiveis nele. O limite do vermelho desce para 160,
+    mantendo a especificidade (G e B baixos) e sem aceitar tons de fundo.
+    """
     w, h = quadro.size
     px = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1]))).tobytes()
     visiveis = sum(1 for i in range(0, len(px), 3)
                    if (px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
-                   or (px[i] > 180 and px[i + 1] < 90 and px[i + 2] < 90))
+                   or (px[i] > 160 and px[i + 1] < 90 and px[i + 2] < 90))
     return visiveis >= MIN_PIXELS_LEGENDA
 
 
@@ -309,6 +315,47 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
             "métricas do portão de slideshow medidas",
             estado="NOT_MEASURED",
         )]
+    # Rodada 12: com `cortes_montagem.json` conferido pelo sha, os cortes vem do
+    # registro da montagem; o scdet so confirma. Menos de 25% dos cortes
+    # registrados confirmados = registro que nao corresponde ao video.
+    fonte = str(metricas.get("cortes_fonte") or "detector")
+    registrados = int(metricas.get("cortes_registrados") or 0)
+    confirmados = int(metricas.get("cortes_confirmados") or 0)
+    confirmacao = (
+        fonte != "montagem"
+        or registrados == 0
+        or confirmados >= medir_render.CONFIRMACAO_MIN_FRACAO * registrados
+    )
+    if fonte == "montagem":
+        detalhe_cortes = (
+            f"{metricas['cortes_por_min']:.1f} cortes/min (montagem, "
+            f"{confirmados}/{registrados} confirmados pelo detector)"
+        )
+    else:
+        detalhe_cortes = f"{metricas['cortes_por_min']:.1f} cortes/min (detector)"
+    if not confirmacao:
+        detalhe_confirmacao = (
+            f"confirmacao do detector abaixo de "
+            f"{medir_render.CONFIRMACAO_MIN_FRACAO:.0%} "
+            f"({confirmados}/{registrados})"
+        )
+    else:
+        detalhe_confirmacao = None
+    esperado_cortes = f">= {CORTES_POR_MIN:g}"
+    esperado_intervalo = f"<= {MAIOR_INTERVALO_SEM_CORTE_MAX_S:g}s"
+    if fonte == "montagem":
+        esperado_cortes += (
+            f" e >= {medir_render.CONFIRMACAO_MIN_FRACAO:.0%} confirmados"
+        )
+        esperado_intervalo += (
+            f" e >= {medir_render.CONFIRMACAO_MIN_FRACAO:.0%} confirmados"
+        )
+    detalhe_intervalo = (
+        f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte ({fonte})"
+    )
+    if detalhe_confirmacao:
+        detalhe_cortes = f"{detalhe_cortes}; {detalhe_confirmacao}"
+        detalhe_intervalo = f"{detalhe_intervalo}; {detalhe_confirmacao}"
     return [
         Checagem("card_reduzido",
                  metricas["fracao_quadros_com_card"] <= CARD_REDUZIDO_MAX,
@@ -319,13 +366,14 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
                  f"{metricas['ocupacao_mediana']:.2f} de ocupacao",
                  f">= {OCUPACAO_PALCO_MIN:.2f}"),
         Checagem("cortes_por_min",
-                 metricas["cortes_por_min"] >= CORTES_POR_MIN,
-                 f"{metricas['cortes_por_min']:.1f} cortes/min",
-                 f">= {CORTES_POR_MIN:g}"),
+                 metricas["cortes_por_min"] >= CORTES_POR_MIN and confirmacao,
+                 detalhe_cortes,
+                 esperado_cortes),
         Checagem("maior_intervalo_sem_corte_s",
-                 metricas["maior_intervalo_sem_corte_s"] <= MAIOR_INTERVALO_SEM_CORTE_MAX_S,
-                 f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte",
-                 f"<= {MAIOR_INTERVALO_SEM_CORTE_MAX_S:g}s"),
+                 metricas["maior_intervalo_sem_corte_s"] <= MAIOR_INTERVALO_SEM_CORTE_MAX_S
+                 and confirmacao,
+                 detalhe_intervalo,
+                 esperado_intervalo),
         Checagem("estagnacao_max_s",
                  metricas["estagnacao_max_s"] <= ESTAGNACAO_MAX_S,
                  f"{metricas['estagnacao_max_s']:.1f}s parado",
