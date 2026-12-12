@@ -29,7 +29,11 @@ ARQUIVO = "recuperacao.json"
 # insumo atual e só as descarta quando o TTS conclui.
 CANDIDATAS = "falas_candidatas"
 ETAPAS = ("tts", "imagens", "legendas", "render")
+# `t2` é a etapa única do template animado: o piloto faz TTS, imagens e render
+# numa passada só, então o checkpoint conta tentativas do render inteiro.
+# Fica fora de ETAPAS (não tem artefato próprio em ARTEFATOS nem dependentes).
 TETO = {etapa: (6 if etapa == "imagens" else 2) for etapa in ETAPAS}
+TETO["t2"] = 2
 ESPERA_S = {"tts": 30, "imagens": 60}
 _dormir = time.sleep
 DEPENDENTES = {
@@ -50,8 +54,19 @@ ARTEFATOS = {
 # pelo próprio recibo (`fala_reaproveitavel`) na hora de sintetizar.
 APAGAR_AO_INVALIDAR = {
     "tts": ("narracao.mp3",),
-    "render": ("short.mp4", "plano_visual.json", "recorte-*.png", "fundo-*.png"),
+    # Tudo que o render grava na pasta e que a retomada ou a etapa seguinte le
+    # de volta: o plano e os recortes/fundos sao reaproveitados pelo proprio
+    # render, e o `remotion_episode.tsx` e lido por `verificar`.
+    "render": ("short.mp4", "plano_visual.json", "recorte-*.png", "fundo-*.png",
+               "remotion_episode.tsx", "prechecagem_visual.json"),
 }
+# Arquivos do render que sao só registro: ninguem le de volta, servem para
+# diagnosticar uma falha sem repetir a chamada paga. Podem sobreviver a
+# invalidacao (as respostas cruas do M4 por etapa: plano, geracao, correcao e
+# revisao visual). `tests/test_remotion_m4.py` falha se o render escrever um
+# arquivo novo que nao esteja em ARTEFATOS["render"], APAGAR_AO_INVALIDAR
+# ["render"] ou aqui.
+DIAGNOSTICO_RENDER = ("remotion_m4_raw-*.txt", "gastos.jsonl")
 
 
 class Esgotada(RuntimeError):
@@ -70,7 +85,7 @@ def novo() -> dict:
     return {
         "schema": SCHEMA,
         "policy": POLICY,
-        "tentativas": {etapa: 0 for etapa in ETAPAS},
+        "tentativas": {etapa: 0 for etapa in TETO},
         "teto": dict(TETO),
         "concluidas": [],
         "esgotada": None,
@@ -98,6 +113,11 @@ def carregar(pasta: str) -> dict:
                     and dados["tentativas"]["imagens"] < TETO["imagens"]):
                 dados["esgotada"] = None
         dados["policy"] = POLICY
+    # Sidecar antigo pode não ter a etapa `t2` (template animado): completa sem
+    # apagar o que já foi contado.
+    for etapa, valor in TETO.items():
+        dados["teto"].setdefault(etapa, valor)
+        dados["tentativas"].setdefault(etapa, 0)
     return dados
 
 
@@ -580,8 +600,9 @@ def retomar(origem: str, staging: str) -> dict | None:
     estado = carregar(origem)
     os.makedirs(staging, exist_ok=True)
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
+             "template.json", "roteiro_template.json",
              "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json",
-             "plano_visual.json"]
+             "plano_visual.json", "gastos.jsonl"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):
@@ -593,6 +614,12 @@ def retomar(origem: str, staging: str) -> dict | None:
     for src in glob.glob(os.path.join(origem, CANDIDATAS, "*.wav")):
         os.makedirs(os.path.join(staging, CANDIDATAS), exist_ok=True)
         shutil.copy2(src, os.path.join(staging, CANDIDATAS, os.path.basename(src)))
+    # T2 Animado guarda roteiro mínimo e mídia paga do piloto em `t2/`: a
+    # retomada traz a mídia, inclusive de stagings anteriores com um kit local.
+    origem_t2 = os.path.join(origem, "t2")
+    if os.path.isdir(origem_t2):
+        shutil.copytree(origem_t2, os.path.join(staging, "t2"), dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("kit", "node_modules"))
     salvar(staging, estado)
     return estado
 

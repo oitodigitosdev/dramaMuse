@@ -1,0 +1,1153 @@
+{
+  "titulo": "El Silbón — recortes animados",
+  "perfil": "en_folclore",
+  "musica_faixa": "dark-ambient-scp-unseen-presence.mp3",
+  "assets": [
+    {
+      "id": "bg_planicie",
+      "tipo": "fundo",
+      "sujeito": "Venezuelan plains at night, endless tall grass, a wooden fence line running into the distance, full moon low, a tiny farmhouse with one lit window far away"
+    },
+    {
+      "id": "bg_fazenda",
+      "tipo": "fundo",
+      "sujeito": "small rural farmhouse in the llanos at night, wooden porch with hammock, oil lamp on the porch, palm trees"
+    },
+    {
+      "id": "bg_cerca",
+      "tipo": "fundo",
+      "sujeito": "close view of an old wooden fence along a dark tree line at night, tall grass, fireflies"
+    },
+    {
+      "id": "bg_arvores",
+      "tipo": "fundo",
+      "sujeito": "dark dense tree line at night, very tall thin trunks, deep shadows, faint moonlight"
+    },
+    {
+      "id": "bg_amanhecer",
+      "tipo": "fundo",
+      "sujeito": "same plains at dawn, pale orange sky, the fence line, mist on the grass"
+    },
+    {
+      "id": "bg_cidade",
+      "tipo": "fundo",
+      "sujeito": "quiet city street at night in Latin America, closed shops, one streetlight, apartment windows, empty sidewalk"
+    },
+    {
+      "id": "silbon_corpo",
+      "tipo": "recorte",
+      "sujeito": "extremely tall thin gaunt man in a wide straw sombrero and torn dark clothes, long thin arms, carrying a burlap sack on his back, face hidden in shadow, two small glowing eyes"
+    },
+    {
+      "id": "silbon_rosto",
+      "tipo": "recorte",
+      "sujeito": "terrifying close-up of a gaunt corpse-like face only, grey dead skin stretched over the skull, hollow black eye sockets with tiny glowing yellow pupils, mouth closed with thin cracked lips pursed as if whistling, nothing in the mouth, no cigarette, no smoking, shadowed under a wide tattered straw sombrero, head and hat only, no body, horror"
+    },
+    {
+      "id": "saco_ossos",
+      "tipo": "recorte",
+      "sujeito": "an old brown burlap sack lying on the ground, tied at the top, long human bones sticking out of the opening, object only, no person, no clothes, no face"
+    },
+    {
+      "id": "cachorro",
+      "tipo": "recorte",
+      "sujeito": "a small scruffy brown mutt dog on all four legs, realistic dog anatomy, side view, animal only, no clothes, standing alert",
+      "acoes": [
+        "bark",
+        "barks",
+        "barked",
+        "barking"
+      ]
+    },
+    {
+      "id": "abuela",
+      "tipo": "recorte",
+      "sujeito": "elderly Venezuelan grandmother, white hair in a bun, stern face, brown shawl and long grey dress, full body standing, front view, standing, holding a long leather whip that hangs loosely down to the ground from her right hand, not coiled",
+      "acoes": [
+        "whip",
+        "cracked",
+        "crack",
+        "cracks",
+        "cracking",
+        "hung"
+      ],
+      "mao": {
+        "x": 0.86,
+        "y": 0.55
+      }
+    },
+    {
+      "id": "pegadas",
+      "tipo": "recorte",
+      "sujeito": "a trail of three huge bare human footprints pressed deep into wet muddy dirt, seen from directly above, top-down view, dark mud, no people, no legs"
+    },
+    {
+      "id": "osso",
+      "tipo": "recorte",
+      "sujeito": "a single old cracked human femur bone, isolated object, no background"
+    },
+    {
+      "id": "cachorro_corre",
+      "tipo": "recorte",
+      "sujeito": "a small scruffy brown mutt dog running fast on all four legs, side view, legs stretched, ears back, realistic dog anatomy, animal only, naked fur, no clothes, no shirt, no collar"
+    }
+  ],
+  "cenas": [
+    {
+      "id": "s01",
+      "fala": "On the plains of Venezuela, children learn one rule. If the whistle sounds close, you're safe. If it sounds far away... he's right behind you.",
+      "fundo": "bg_planicie",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "asset": "silbon_corpo",
+          "plano": "fundo_longe",
+          "x": 0.62,
+          "y": 0.95,
+          "altura": 0.7,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira",
+          "silhueta": true,
+          "aparece_na_palavra": "behind",
+          "z": -1
+        }
+      ],
+      "mascote": {
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "medo",
+        "pose": "parado",
+        "olhando": "frente"
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.6
+      },
+      "particulas": "vagalumes",
+      "brilho": {
+        "x": 0.66,
+        "y": 0.5,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "rule",
+        "whistle",
+        "behind"
+      ],
+      "ambiente": "grilos",
+      "sfx": [
+        {
+          "som": "whistle_far",
+          "na_palavra": "far"
+        }
+      ],
+      "planos": [
+        {
+          "enquadramento": "close",
+          "alvo": "mascote",
+          "mov": "push_in"
+        },
+        {
+          "na_palavra": "whistle",
+          "enquadramento": "geral",
+          "alvo": null,
+          "mov": "pull_out"
+        },
+        {
+          "na_palavra": "behind",
+          "enquadramento": "detalhe",
+          "alvo": "silbon_corpo",
+          "mov": "push_in"
+        }
+      ],
+      "efeitos": [
+        {
+          "tipo": "tremor",
+          "na_palavra": "behind"
+        }
+      ]
+    },
+    {
+      "id": "s02",
+      "fala": "They call him El Silbón. The Whistler. A man so tall his hat scrapes the treetops, carrying a sack of bones. His own father's bones.",
+      "fundo": "bg_arvores",
+      "camadas": [
+        {
+          "asset": "silbon_corpo",
+          "plano": "meio",
+          "x": 0.5,
+          "y": 0.92,
+          "altura": 0.95,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "respira"
+        },
+        {
+          "id": "saco_ossos",
+          "asset": "saco_ossos",
+          "plano": "meio",
+          "x": 0.68,
+          "y": 0.76,
+          "altura": 0.16,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "z": 1,
+          "chao": false
+        }
+      ],
+      "mascote": null,
+      "camera": {
+        "mov": "pull_out",
+        "intensidade": 0.5
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": {
+        "tipo": "ficha",
+        "titulo": "EL SILBÓN",
+        "subtitulo": "THE WHISTLER",
+        "linhas": [
+          "Venezuelan llanos",
+          "Threat level: EXTREME"
+        ],
+        "imagem": "silbon_rosto",
+        "ini": 1.0,
+        "fim": 6.5,
+        "aparece_na_palavra": "Silbón",
+        "sai_na_palavra": "tall",
+        "largura": 0.6
+      },
+      "palavras_chave": [
+        "Silbón",
+        "bones"
+      ],
+      "sfx": [
+        {
+          "som": "bones",
+          "na_palavra": "bones",
+          "ocorrencia": 1
+        }
+      ],
+      "planos": [
+        {
+          "enquadramento": "geral"
+        },
+        {
+          "na_palavra": "tall",
+          "enquadramento": "close",
+          "alvo": "silbon_corpo",
+          "mov": "push_in"
+        },
+        {
+          "na_palavra": "bones",
+          "enquadramento": "detalhe",
+          "alvo": "saco_ossos",
+          "mov": "push_in"
+        }
+      ]
+    },
+    {
+      "id": "s03",
+      "fala": "Only two things scare him. A barking dog. And the crack of a whip.",
+      "fundo": "bg_fazenda",
+      "camadas": [
+        {
+          "asset": "cachorro",
+          "plano": "frente",
+          "x": 0.24,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "treme"
+        },
+        {
+          "asset": "abuela",
+          "plano": "meio",
+          "x": 0.76,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          }
+        }
+      ],
+      "mascote": null,
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.4
+      },
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "dog",
+        "whip"
+      ],
+      "sfx": [
+        {
+          "som": "bark",
+          "na_palavra": "dog"
+        },
+        {
+          "som": "whip",
+          "na_palavra": "whip"
+        }
+      ],
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "na_palavra": "whip",
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "na_palavra": "whip"
+        }
+      ],
+      "transicao_entrada": "whip_dir",
+      "planos": [
+        {
+          "enquadramento": "geral"
+        },
+        {
+          "na_palavra": "whip",
+          "enquadramento": "close",
+          "alvo": "abuela",
+          "mov": "pan_dir"
+        }
+      ]
+    },
+    {
+      "id": "s04",
+      "fala": "When I was ten, I spent the summer at my grandmother's farm in the llanos. No lights for miles. Just grass, and a fence that ran into the dark.",
+      "fundo": "bg_fazenda",
+      "camadas": [
+        {
+          "asset": "abuela",
+          "plano": "meio",
+          "x": 0.72,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "nenhuma"
+        }
+      ],
+      "mascote": {
+        "x": 0.26,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "neutro",
+        "pose": "andando",
+        "olhando": "dir",
+        "entrada": "entra_esq"
+      },
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.5
+      },
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "grandmother",
+        "dark"
+      ],
+      "ambiente": "grilos"
+    },
+    {
+      "id": "s05",
+      "fala": "Abuela had one rule. Never walk the fence after sundown. And if you hear the whistle, don't count. And don't turn around.",
+      "fundo": "bg_fazenda",
+      "camadas": [
+        {
+          "asset": "abuela",
+          "plano": "meio",
+          "x": 0.5,
+          "y": 0.92,
+          "altura": 0.8,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "balanca"
+        }
+      ],
+      "mascote": null,
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.7
+      },
+      "particulas": "nenhuma",
+      "brilho": {
+        "x": 0.62,
+        "y": 0.55,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": {
+        "tipo": "bilhete",
+        "titulo": "Abuela's rule",
+        "subtitulo": null,
+        "linhas": [
+          "Never walk the fence after sundown.",
+          "Don't count.",
+          "Don't turn around."
+        ],
+        "imagem": null,
+        "ini": 1.5,
+        "fim": 7.0,
+        "largura": 0.62,
+        "aparece_na_palavra": "rule",
+        "linhas_na_palavra": [
+          "sundown",
+          "count",
+          "around"
+        ]
+      },
+      "palavras_chave": [
+        "fence",
+        "count",
+        "around"
+      ],
+      "ambiente": "grilos"
+    },
+    {
+      "id": "s06",
+      "fala": "One night, our dog Canelo ran off barking toward the trees. I grabbed the flashlight and went after him.",
+      "fundo": "bg_cerca",
+      "camadas": [
+        {
+          "asset": "cachorro",
+          "plano": "frente",
+          "x": 0.75,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "desliza_dir",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "sai_na_palavra": "trees"
+        },
+        {
+          "id": "cachorro_corre",
+          "asset": "cachorro_corre",
+          "plano": "frente",
+          "x": 0.85,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "entra_esq",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "aparece_na_palavra": "trees"
+        }
+      ],
+      "mascote": {
+        "x": 0.3,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "medo",
+        "pose": "lanterna",
+        "olhando": "dir"
+      },
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.6
+      },
+      "particulas": "vagalumes",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "Canelo",
+        "flashlight"
+      ],
+      "ambiente": "grilos",
+      "sfx": [
+        {
+          "som": "bark",
+          "na_palavra": "barking"
+        }
+      ],
+      "transicao_entrada": "whip_dir"
+    },
+    {
+      "id": "s07",
+      "fala": "Halfway down the fence, Canelo stopped barking.",
+      "fundo": "bg_cerca",
+      "camadas": [],
+      "mascote": {
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "medo",
+        "pose": "lanterna",
+        "olhando": "frente"
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.8
+      },
+      "particulas": "nenhuma",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "stopped"
+      ],
+      "ambiente": null,
+      "musica": 0,
+      "transicao_entrada": "preto"
+    },
+    {
+      "id": "s07b",
+      "fala": "The crickets went quiet. Then the frogs. My flashlight flickered, and in the beam, the grass on the other side of the fence was bending. Something tall was walking beside me. Matching my steps.",
+      "fundo": "bg_cerca",
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "asset": "silbon_corpo",
+          "plano": "fundo_longe",
+          "x": 0.85,
+          "y": 1.0,
+          "altura": 1.0,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira",
+          "silhueta": true,
+          "aparece_na_palavra": "bending",
+          "z": -1
+        }
+      ],
+      "mascote": {
+        "x": 0.35,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "pavor",
+        "pose": "lanterna",
+        "olhando": "dir"
+      },
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.3
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "quiet",
+        "tall",
+        "steps"
+      ],
+      "ambiente": null,
+      "musica": 0,
+      "sfx": [
+        {
+          "som": "heartbeat",
+          "na_palavra": "tall"
+        }
+      ],
+      "planos": [
+        {
+          "enquadramento": "geral"
+        },
+        {
+          "na_palavra": "tall",
+          "enquadramento": "close",
+          "alvo": "mascote",
+          "mov": "push_in"
+        }
+      ]
+    },
+    {
+      "id": "s08",
+      "fala": "Then I heard it. A whistle. Loud. Right next to my ear. I almost laughed. Close means far. Close means safe.",
+      "fundo": "bg_cerca",
+      "camadas": [
+        {
+          "asset": "silbon_corpo",
+          "plano": "frente",
+          "x": 0.85,
+          "y": 1.35,
+          "altura": 1.1,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "respira",
+          "olhos": {
+            "x": 0.5,
+            "y": 0.16
+          }
+        }
+      ],
+      "mascote": {
+        "x": 0.45,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "pavor",
+        "pose": "parado",
+        "olhando": "frente"
+      },
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 1.0
+      },
+      "particulas": "nenhuma",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "whistle",
+        "ear",
+        "safe"
+      ],
+      "ambiente": null,
+      "sfx": [
+        {
+          "som": "whistle",
+          "na_palavra": "whistle",
+          "volume_db": 0
+        }
+      ],
+      "transicao_entrada": "flash",
+      "efeitos": [
+        {
+          "tipo": "tremor",
+          "em": 0
+        },
+        {
+          "tipo": "pulsa_olhos",
+          "na_palavra": "whistle",
+          "alvo": "silbon_corpo"
+        }
+      ],
+      "planos": [
+        {
+          "enquadramento": "geral"
+        },
+        {
+          "na_palavra": "whistle",
+          "enquadramento": "detalhe",
+          "alvo": "silbon_corpo",
+          "mov": "punch_in"
+        }
+      ]
+    },
+    {
+      "id": "s09",
+      "fala": "I kept walking. Then the whistle came again. Soft. Tiny. Like it was miles away.",
+      "fundo": "bg_planicie",
+      "camadas": [],
+      "mascote": {
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "medo",
+        "pose": "andando",
+        "olhando": "esq"
+      },
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.4
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "again",
+        "miles"
+      ],
+      "ambiente": "vento",
+      "sfx": [
+        {
+          "som": "whistle_far",
+          "na_palavra": "again"
+        }
+      ],
+      "transicao_entrada": "whip_dir"
+    },
+    {
+      "id": "s10",
+      "fala": "Something dropped behind me. Thump. Thump. Bones, falling into a sack. One by one. And I was counting them.",
+      "fundo": "bg_arvores",
+      "camadas": [
+        {
+          "asset": "saco_ossos",
+          "plano": "frente",
+          "x": 0.7,
+          "y": 0.92,
+          "altura": 0.35,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "treme",
+          "aparece_na_palavra": "sack"
+        },
+        {
+          "id": "osso_1",
+          "asset": "osso",
+          "plano": "frente",
+          "x": 0.62,
+          "y": 0.9,
+          "altura": 0.1,
+          "entrada": "cai",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "z": 1,
+          "chao": false,
+          "aparece_na_palavra": "Thump",
+          "ocorrencia": 1
+        },
+        {
+          "id": "osso_2",
+          "asset": "osso",
+          "plano": "frente",
+          "x": 0.7,
+          "y": 0.9,
+          "altura": 0.1,
+          "entrada": "cai",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "z": 1,
+          "chao": false,
+          "aparece_na_palavra": "Thump",
+          "ocorrencia": 2
+        },
+        {
+          "id": "osso_3",
+          "asset": "osso",
+          "plano": "frente",
+          "x": 0.78,
+          "y": 0.9,
+          "altura": 0.1,
+          "entrada": "cai",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "z": 1,
+          "chao": false,
+          "aparece_na_palavra": "Bones",
+          "ocorrencia": 1
+        }
+      ],
+      "mascote": {
+        "x": 0.3,
+        "y": 0.9,
+        "altura": 0.3,
+        "expressao": "pavor",
+        "pose": "encolhido",
+        "olhando": "frente"
+      },
+      "camera": {
+        "mov": "tremor",
+        "intensidade": 1.0
+      },
+      "particulas": "poeira",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "behind",
+        "Bones",
+        "counting"
+      ],
+      "sfx": [
+        {
+          "som": "thump",
+          "na_palavra": "Thump",
+          "ocorrencia": 1
+        },
+        {
+          "som": "thump",
+          "na_palavra": "Thump",
+          "ocorrencia": 2
+        },
+        {
+          "som": "bones",
+          "na_palavra": "Bones"
+        }
+      ]
+    },
+    {
+      "id": "s11",
+      "fala": "I didn't turn around. I ran. The fence posts flew past me, and I could hear him breathing above me, higher than the posts.",
+      "fundo": "bg_cerca",
+      "camadas": [
+        {
+          "asset": "silbon_corpo",
+          "plano": "meio",
+          "x": 0.2,
+          "y": 0.92,
+          "altura": 1.2,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "balanca"
+        }
+      ],
+      "mascote": {
+        "x": 0.3,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "grito",
+        "pose": "correndo",
+        "olhando": "dir"
+      },
+      "camera": {
+        "mov": "tremor",
+        "intensidade": 0.4
+      },
+      "particulas": "folhas",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "ran",
+        "breathing",
+        "above"
+      ],
+      "ambiente": "vento",
+      "sfx": [
+        {
+          "som": "heartbeat",
+          "na_palavra": "ran"
+        }
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1b2e1f",
+      "transicao_entrada": "flash"
+    },
+    {
+      "id": "s12",
+      "fala": "Abuela was on the porch with the whip. She cracked it three times. Canelo burst out of the grass, barking like crazy. And the whistle stopped.",
+      "fundo": "bg_fazenda",
+      "camadas": [
+        {
+          "id": "abuela",
+          "asset": "abuela",
+          "plano": "meio",
+          "x": 0.76,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "balanca",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "z": -1
+        },
+        {
+          "id": "cachorro_corre",
+          "asset": "cachorro_corre",
+          "plano": "frente",
+          "x": 0.82,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "entra_dir",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "z": -1,
+          "aparece_na_palavra": "burst"
+        }
+      ],
+      "mascote": {
+        "x": 0.26,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "alivio",
+        "pose": "parado",
+        "olhando": "dir"
+      },
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 1.0
+      },
+      "particulas": "nenhuma",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": true
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "whip",
+        "three",
+        "stopped"
+      ],
+      "ambiente": "grilos",
+      "sfx": [
+        {
+          "som": "whip",
+          "na_palavra": "cracked",
+          "repetir": 3,
+          "intervalo_s": 0.45
+        },
+        {
+          "som": "bark",
+          "na_palavra": "barking"
+        }
+      ],
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "na_palavra": "cracked",
+          "alvo": "abuela",
+          "repetir": 3,
+          "intervalo_s": 0.45
+        },
+        {
+          "tipo": "flash",
+          "na_palavra": "cracked",
+          "repetir": 3,
+          "intervalo_s": 0.45
+        }
+      ],
+      "planos": [
+        {
+          "enquadramento": "geral"
+        },
+        {
+          "na_palavra": "whip",
+          "enquadramento": "close",
+          "alvo": "abuela",
+          "mov": "pan_dir"
+        },
+        {
+          "na_palavra": "burst",
+          "enquadramento": "medio",
+          "alvo": "mascote",
+          "mov": "punch_in"
+        }
+      ]
+    },
+    {
+      "id": "s13",
+      "fala": "In the morning, we found footprints by the fence. Each one longer than my arm.",
+      "fundo": "bg_amanhecer",
+      "camadas": [
+        {
+          "id": "pegadas",
+          "asset": "pegadas",
+          "plano": "frente",
+          "x": 0.55,
+          "y": 0.98,
+          "altura": 0.35,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "deitado": true,
+          "chao": false
+        }
+      ],
+      "mascote": {
+        "x": 0.2,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "pavor",
+        "pose": "parado",
+        "olhando": "dir"
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.4
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "footprints",
+        "arm"
+      ],
+      "ambiente": "vento"
+    },
+    {
+      "id": "s13b",
+      "fala": "Abuela didn't say a word. She hung the whip over my bed and made Canelo sleep at my door. Then she told me the rest. He doesn't come for the ones who run. He comes for the ones who count.",
+      "fundo": "bg_fazenda",
+      "camadas": [
+        {
+          "asset": "abuela",
+          "plano": "meio",
+          "x": 0.76,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "balanca",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "z": -1
+        },
+        {
+          "asset": "cachorro",
+          "plano": "frente",
+          "x": 0.12,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "sobe",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "z": -1
+        }
+      ],
+      "mascote": {
+        "x": 0.3,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "medo",
+        "pose": "parado",
+        "olhando": "frente"
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.5
+      },
+      "particulas": "nenhuma",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": true
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "whip",
+        "run",
+        "count"
+      ],
+      "ambiente": "vento",
+      "planos": [
+        {
+          "enquadramento": "detalhe",
+          "alvo": "abuela",
+          "mov": "push_in"
+        },
+        {
+          "na_palavra": "rest",
+          "enquadramento": "close",
+          "alvo": "abuela",
+          "mov": "push_in"
+        },
+        {
+          "na_palavra": "count",
+          "enquadramento": "close",
+          "alvo": "mascote",
+          "mov": "pull_out"
+        }
+      ]
+    },
+    {
+      "id": "s14",
+      "fala": "Abuela passed away last spring. I live in the city now. Tonight, walking home, I heard a whistle. Loud. Right next to my ear.",
+      "fundo": "bg_cidade",
+      "camadas": [],
+      "mascote": {
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "medo",
+        "pose": "andando",
+        "olhando": "dir"
+      },
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.3
+      },
+      "particulas": "chuva",
+      "brilho": {
+        "x": 0.7,
+        "y": 0.45,
+        "cor": "#ffd27a",
+        "raio": 0.14,
+        "pisca": false
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "city",
+        "whistle"
+      ],
+      "ambiente": "chuva",
+      "sfx": [
+        {
+          "som": "whistle",
+          "na_palavra": "whistle"
+        }
+      ],
+      "transicao_entrada": "preto"
+    },
+    {
+      "id": "s15",
+      "fala": "Close means far. That's what I keep telling myself. But there are no dogs on my street. And I just heard it again... very, very far away.",
+      "fundo": "bg_cidade",
+      "camadas": [
+        {
+          "id": "silbon_rosto",
+          "asset": "silbon_rosto",
+          "plano": "fundo_longe",
+          "x": 0.5,
+          "y": 0.5,
+          "altura": 0.55,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira",
+          "z": 1,
+          "chao": false,
+          "sobre_escuro": true
+        }
+      ],
+      "mascote": {
+        "x": 0.5,
+        "y": 0.9,
+        "altura": 0.32,
+        "expressao": "pavor",
+        "pose": "encolhido",
+        "olhando": "frente"
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 1.0
+      },
+      "particulas": "chuva",
+      "brilho": null,
+      "insercao": null,
+      "palavras_chave": [
+        "dogs",
+        "again",
+        "far"
+      ],
+      "ambiente": "chuva",
+      "sfx": [
+        {
+          "som": "whistle_far",
+          "na_palavra": "again"
+        },
+        {
+          "som": "whistle_far",
+          "na_palavra": "far"
+        }
+      ],
+      "vinheta_fecha": true,
+      "loop_s": 0.8,
+      "efeitos": [
+        {
+          "tipo": "pulsa_olhos",
+          "na_palavra": "far",
+          "alvo": "silbon_rosto"
+        }
+      ]
+    }
+  ]
+}

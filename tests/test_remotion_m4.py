@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import fnmatch
+import io
 import json
 import shlex
 import shutil
@@ -11,13 +13,14 @@ import zipfile
 from types import SimpleNamespace
 
 import pytest
+import requests
 from PIL import Image
 
 from dramamuse import remotion_m4
 from dramamuse import remotion_executor as rex
 from dramamuse.pipeline import escolher_render_short
 from dramamuse.contrato import EN_FOLCLORE
-from dramamuse import artifacts, verificar
+from dramamuse import artifacts, custo, minimax, recuperacao, verificar
 
 
 def _run_fake(*args, **kwargs):
@@ -422,6 +425,45 @@ def test_gravar_render_persiste_n_imagens_minimax_no_manifesto(tmp_path, n_image
     assert manifesto["n_imagens_minimax"] == n_imagens
 
 
+def test_gravar_render_leva_toda_chave_do_renderer_ao_manifesto(tmp_path):
+    from dramamuse import pipeline
+
+    (tmp_path / "short.mp4").write_bytes(b"mp4-fixture")
+    pipeline._gravar_render(
+        str(tmp_path),
+        {
+            "mp4": "short.mp4",
+            "renderer": "remotion_m4",
+            "campo_novo": 1,
+            "opcional_nulo": None,
+        },
+        {"perfil": EN_FOLCLORE.nome},
+        trilha=None,
+    )
+    manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
+    # o dict do renderer e a fonte unica: chave nova nao precisa de tupla paralela
+    assert manifesto["campo_novo"] == 1
+    assert manifesto["renderer"] == "remotion_m4"
+    assert manifesto["perfil"] == EN_FOLCLORE.nome
+    assert "mp4" not in manifesto
+    assert "opcional_nulo" not in manifesto
+
+
+def test_gravar_render_usa_ffmpeg_quando_renderer_falta(tmp_path):
+    from dramamuse import pipeline
+
+    (tmp_path / "short.mp4").write_bytes(b"mp4-fixture")
+    pipeline._gravar_render(
+        str(tmp_path),
+        {"mp4": "short.mp4", "tomadas": None},
+        {"perfil": EN_FOLCLORE.nome},
+        trilha=None,
+    )
+    manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
+    assert manifesto["renderer"] == "ffmpeg"
+    assert "tomadas" not in manifesto
+
+
 def test_reexecucao_usa_plano_e_recortes_da_pasta_sem_chamar_api(tmp_path, monkeypatch):
     pasta = tmp_path / "episodio"
     pasta.mkdir()
@@ -817,6 +859,11 @@ def test_prompt_do_diretor_fixa_a_faixa_do_carimbo_e_libera_o_recorte():
         captions, assets, plano, 360, "// kit", False,
     )
     assert "y=250..360" in sys_prompt
+    assert "y={360}" in sys_prompt
+    assert "y=330" in sys_prompt and "default y=330" in sys_prompt
+    assert "title band (top ~18% of the frame, y < 350)" in sys_prompt
+    assert "y < 290" not in sys_prompt
+    assert "y=290..360" not in sys_prompt
     assert "NO cutout starts above" in sys_prompt
     assert "`y` >= 820" in sys_prompt
     assert "top edge always >= 400" in sys_prompt
@@ -2035,7 +2082,7 @@ def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, mon
         check=True,
     )
 
-    def _falhar(_video):
+    def _falhar(_video, duracao_s_hint=None, dimensoes_hint=None):
         raise erro
 
     monkeypatch.setattr(medir_render, "metricas_do_portao", _falhar)
@@ -2046,6 +2093,114 @@ def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, mon
     assert checks["render_slideshow"]["ok"] is False
     assert checks["render_slideshow"]["estado"] == "NOT_MEASURED"
     assert f"não medido ({type(erro).__name__})" in checks["render_slideshow"]["valor"]
+
+
+_FFMPEG_PRESENTE = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+
+
+def _metricas_portao_ok() -> dict:
+    return {
+        "fracao_quadros_com_card": 0.0,
+        "ocupacao_mediana": 0.5,
+        "cortes_por_min": 20.0,
+        "maior_intervalo_sem_corte_s": 5.0,
+        "estagnacao_max_s": 1.0,
+    }
+
+
+def _episodio_remotion_minimo(tmp_path, info=None, monkeypatch=None) -> None:
+    (tmp_path / "roteiro.json").write_text('{"cenas":[]}', encoding="utf-8")
+    artifacts.atomic_json(tmp_path / "manifesto.json", {
+        "perfil": EN_FOLCLORE.nome, "renderer": "remotion_m4",
+        "m4_usage": [{"etapa": "geracao"}], "imagens": ["runware"],
+    })
+    (tmp_path / "remotion_episode.tsx").write_text("export const Episode = () => null;", encoding="utf-8")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=270x480:r=8:d=1",
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-shortest", str(tmp_path / "short.mp4")],
+        check=True,
+    )
+    if info is not None and monkeypatch is not None:
+        monkeypatch.setattr(verificar, "_ffprobe", lambda _mp4: info)
+
+
+def _info_ffprobe(duracao: str, largura, altura) -> dict:
+    return {
+        "format": {"duration": duracao},
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264", "width": largura,
+             "height": altura, "r_frame_rate": "8/1"},
+            {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000"},
+        ],
+    }
+
+
+@pytest.mark.skipif(not _FFMPEG_PRESENTE, reason="ffmpeg/ffprobe ausentes")
+def test_verificar_remotion_repasse_hints_do_portao(tmp_path, monkeypatch):
+    """`_medir` entrega duracao e dimensoes medidas ao portao de slideshow."""
+    from dramamuse import medir_render
+
+    _episodio_remotion_minimo(tmp_path)
+    vistos = []
+
+    def _capturar(_video, duracao_s_hint=None, dimensoes_hint=None):
+        vistos.append((duracao_s_hint, dimensoes_hint))
+        return _metricas_portao_ok()
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _capturar)
+    verificar._medir(str(tmp_path), gerar_prova=False)
+    assert len(vistos) == 1
+    duracao_s_hint, dimensoes_hint = vistos[0]
+    assert duracao_s_hint == pytest.approx(1.0, abs=0.05)
+    assert dimensoes_hint == (270, 480)
+
+
+@pytest.mark.skipif(not _FFMPEG_PRESENTE, reason="ffmpeg/ffprobe ausentes")
+@pytest.mark.parametrize(("duracao", "largura", "altura", "esperado"), [
+    ("nan", 270, 480, (None, (270, 480))),
+    ("1.0", 0, 480, (1.0, None)),
+    ("nan", None, 480, (None, None)),
+    ("inf", 270, 0, (None, None)),
+])
+def test_verificar_remotion_hints_none_independentes(tmp_path, monkeypatch,
+                                                    duracao, largura, altura, esperado):
+    """Duracao e dimensoes invalidas viram None cada uma por si."""
+    from dramamuse import medir_render
+
+    _episodio_remotion_minimo(
+        tmp_path, info=_info_ffprobe(duracao, largura, altura), monkeypatch=monkeypatch)
+    vistos = []
+
+    def _capturar(_video, duracao_s_hint=None, dimensoes_hint=None):
+        vistos.append((duracao_s_hint, dimensoes_hint))
+        return _metricas_portao_ok()
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _capturar)
+    verificar._medir(str(tmp_path), gerar_prova=False)
+    assert len(vistos) == 1
+    duracao_s_hint, dimensoes_hint = vistos[0]
+    if esperado[0] is None:
+        assert duracao_s_hint is None
+    else:
+        assert duracao_s_hint == pytest.approx(esperado[0])
+    assert dimensoes_hint == esperado[1]
+
+
+def test_checar_slideshow_remotion_sem_info_nao_passa_hints(tmp_path, monkeypatch):
+    """Chamada direta sem info (caminho fora de `_medir`) usa os defaults None."""
+    from dramamuse import medir_render
+
+    vistos = []
+
+    def _capturar(_video, duracao_s_hint=None, dimensoes_hint=None):
+        vistos.append((duracao_s_hint, dimensoes_hint))
+        return _metricas_portao_ok()
+
+    monkeypatch.setattr(medir_render, "metricas_do_portao", _capturar)
+    verificar._checar_slideshow_remotion(str(tmp_path))
+    assert vistos == [(None, None)]
 
 
 @pytest.mark.parametrize("falhas", [
@@ -2104,7 +2259,7 @@ def test_kit_esta_no_package_data():
         assert esperado in texto
 
 
-# --- executor do passo pesado (pc -> instabox -> local) ---------------------
+# --- executor do passo pesado (pc -> local; instabox opcional) --------------
 
 def test_pc_ligado_quando_a_porta_abre_sem_ler_resposta(monkeypatch):
     fechado = False
@@ -2141,12 +2296,19 @@ def test_pc_ligado_falso_em_recusa_ou_timeout(monkeypatch, erro):
     assert rex.pc_ligado(timeout=0.5) is False
 
 
-def test_ordem_de_escolha_pc_ligado_depois_instabox_depois_local():
-    assert rex.escolher_executores(True, True, {}) == ["pc", "instabox", "local"]
+def test_ordem_de_escolha_padrao_sem_instabox():
+    # Desde 10/12/2026 a sandbox so entra com `DRAMAMUSE_REMOTION_INSTABOX=1`.
+    assert rex.escolher_executores(True, True, {}) == ["pc", "local"]
+    assert rex.escolher_executores(False, True, {}) == ["local"]
+    assert rex.escolher_executores(
+        False, True, {"DRAMAMUSE_REMOTION_INSTABOX": "0"}) == ["local"]
 
 
-def test_ordem_de_escolha_pc_desligado_pula_para_o_instabox():
-    assert rex.escolher_executores(False, True, {}) == ["instabox", "local"]
+def test_ordem_de_escolha_instabox_ligado_explicitamente():
+    assert rex.escolher_executores(
+        True, True, {"DRAMAMUSE_REMOTION_INSTABOX": "1"}) == ["pc", "instabox", "local"]
+    assert rex.escolher_executores(
+        False, True, {"DRAMAMUSE_REMOTION_INSTABOX": "1"}) == ["instabox", "local"]
 
 
 def test_ordem_de_escolha_sem_instabox_usa_a_vps():
@@ -2159,6 +2321,9 @@ def test_ordem_de_escolha_forcada_por_env():
     for nome in rex.EXECUTORES:
         assert rex.escolher_executores(
             True, True, {"DRAMAMUSE_REMOTION_EXECUTOR": nome}) == [nome]
+    # `EXECUTOR=instabox` forca a sandbox mesmo com a variavel de ligar ausente.
+    assert rex.escolher_executores(
+        True, True, {"DRAMAMUSE_REMOTION_EXECUTOR": "instabox"}) == ["instabox"]
 
 
 def test_ordem_de_escolha_env_invalido_segue_auto():
@@ -2186,7 +2351,7 @@ def test_executar_render_cai_para_o_proximo_executor(tmp_path, monkeypatch):
     monkeypatch.setitem(rex._EXECUTORES, "local", _local_ok)
 
     meta = rex.executar_render(
-        tmp_path, saida, timeout_s=60, env={},
+        tmp_path, saida, timeout_s=60, env={"DRAMAMUSE_REMOTION_INSTABOX": "1"},
         pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
     )
     assert chamadas == ["pc", "instabox", "local"]
@@ -2341,6 +2506,16 @@ def test_rodar_falha_traz_comando_e_ultimas_linhas(monkeypatch):
 def test_cmd_render_usa_no_install():
     cmd = rex._cmd_render(4, "out/raw.mp4")
     assert cmd[:4] == ["npx", "--no-install", "remotion", "render"]
+    # os padrões são o render do T1 (nenhuma mudança de comando)
+    assert cmd[4:6] == ["src/index.ts", "DramaMuseEpisode"]
+
+
+def test_cmd_render_t2_usa_composicao_do_piloto():
+    cmd = rex._cmd_render(
+        2, "out/t2.mp4", entry="src/piloto/index.ts",
+        composicao="PilotoRecortes", props="public/piloto/props.json")
+    assert cmd[4:6] == ["src/piloto/index.ts", "PilotoRecortes"]
+    assert "--props=public/piloto/props.json" in cmd
 
 
 def test_render_pc_isola_e_limpa_cada_tentativa(tmp_path, monkeypatch):
@@ -2598,7 +2773,7 @@ def test_render_pc_sem_systemd_run_cai_para_o_proximo_executor(tmp_path, monkeyp
     monkeypatch.setitem(rex._EXECUTORES, "instabox", _instabox_ok)
 
     meta = rex.executar_render(
-        work, saida, timeout_s=60, env={},
+        work, saida, timeout_s=60, env={"DRAMAMUSE_REMOTION_INSTABOX": "1"},
         pc_ligado_fn=lambda: True, instabox_fn=lambda: True,
     )
     assert tentados == ["instabox"]
@@ -2796,6 +2971,13 @@ def test_finalizar_mp4_limita_tamanho_apos_mix(tmp_path, monkeypatch, tamanho):
     assert list(tmp_path.glob("*.tmp.mp4")) == []
 
 
+_TSX_VALIDO_M4 = (
+    "```tsx\nexport const Episode: React.FC = () => {\n"
+    + "  // preenche o piso de tamanho do TSX exigido pelo renderer\n" * 6
+    + "  return null;\n};\n```"
+)
+
+
 @pytest.mark.parametrize(
     ("invalidas", "falhas_tsc"), [(0, 0), (1, 1), (3, 0), (0, 3)],
 )
@@ -2817,12 +2999,7 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
     monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
     monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", "llm")
     monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
-    valido = (
-        "```tsx\nexport const Episode: React.FC = () => {\n"
-        + "  // preenche o piso de tamanho do TSX exigido pelo renderer\n" * 6
-        + "  return null;\n};\n```"
-    )
-    respostas = ["<think>raciocinio cortado"] * invalidas + [valido] * (falhas_tsc + 1)
+    respostas = ["<think>raciocinio cortado"] * invalidas + [_TSX_VALIDO_M4] * (falhas_tsc + 1)
     limites = []
     resultados_tsc = iter([1] * falhas_tsc + [0, 0])
 
@@ -2885,6 +3062,118 @@ def test_montar_remotion_m4_grava_executor_do_render(tmp_path, monkeypatch, inva
     assert (pasta / "remotion_m4_raw-geracao-1.txt").read_text() == respostas[0]
     for numero in range(1, total):
         assert (pasta / f"remotion_m4_raw-correcao-{numero}.txt").read_text() == respostas[numero]
+
+
+@pytest.mark.parametrize("modo", ["deterministico", "llm"])
+def test_render_remotion_classifica_todo_arquivo_que_escreve_na_pasta(tmp_path, monkeypatch, modo):
+    """Invalida o render e confere a remoção dos artefatos e a retenção dos diagnósticos."""
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    imagens = []
+    for i in range(2):
+        p = pasta / f"imagem-{i + 1:02d}.png"
+        Image.new("RGB", (96, 96), (20, 10, 8)).save(p)
+        imagens.append(str(p))
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
+    # Insumos das etapas anteriores nao contam como arquivos do render.
+    antes = {p.name for p in pasta.iterdir()}
+
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", modo)
+    monkeypatch.setenv("DRAMAMUSE_RECORTES_PROVEDOR", "minimax")
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: modo == "llm")
+    monkeypatch.setattr(remotion_m4, "_renderizar_stills", lambda *args: [Path(imagens[0])] * 4)
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    resultados_tsc = iter([1, 0] if modo == "llm" else [0])
+    monkeypatch.setattr(remotion_m4, "_rodar_tsc", lambda work: SimpleNamespace(
+        returncode=next(resultados_tsc), stdout="diagnostico", stderr=""))
+
+    respostas = {
+        "plano_visual-1": "<think>raciocinio cortado",
+        "plano_visual-2": json.dumps(_plano_valido(360)),
+    }
+    if modo == "llm":
+        respostas.update({
+            "geracao-1": _TSX_VALIDO_M4,
+            "correcao-1": _TSX_VALIDO_M4,
+            "revisao_visual-1": "OK. Looks clean.",
+        })
+    respostas_m4 = iter(respostas.values())
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", lambda *a, **k: (
+        next(respostas_m4), {"estimated_cost_usd": 0.0, "finish_reason": "stop"},
+    ))
+
+    def _gerar(prompt, destino, aspect):
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", _gerar)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc", "render_duracao_s": 1.0,
+                "render_concurrency": 2}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+
+    def _finaliza(origem, destino, **kwargs):
+        open(destino, "wb").write(b"mp4")
+        return destino
+
+    monkeypatch.setattr(remotion_m4, "finalizar_mp4_com_audio", _finaliza)
+
+    meta = remotion_m4.montar_remotion_m4(
+        str(pasta), roteiro, imagens, str(audio), str(srt),
+        str(pasta / "short.mp4"), duracao_s=12.0,
+    )
+    assert meta["remotion_modo"] == modo
+
+    novos = {p.name for p in pasta.iterdir()} - antes
+    artefatos_render = {"short.mp4", "plano_visual.json", "remotion_episode.tsx"}
+    assert artefatos_render <= novos
+    for padrao in ("recorte-*.png", "fundo-*.png"):
+        imagens_render = fnmatch.filter(novos, padrao)
+        assert imagens_render, f"o render não gerou {padrao}"
+        artefatos_render.update(imagens_render)
+    padroes = (*recuperacao.ARTEFATOS["render"],
+               *recuperacao.APAGAR_AO_INVALIDAR["render"],
+               *recuperacao.DIAGNOSTICO_RENDER)
+    for nome in sorted(novos):
+        if any(fnmatch.fnmatch(nome, padrao) for padrao in padroes):
+            continue
+        pytest.fail(
+            f"{nome} foi escrito pelo render mas não está classificado: adicione "
+            "o padrão em recuperacao.APAGAR_AO_INVALIDAR['render'] (se a retomada "
+            "pode lê-lo) ou em recuperacao.DIAGNOSTICO_RENDER (se é só registro)"
+        )
+
+    diagnosticos = {
+        nome for nome in novos
+        if any(fnmatch.fnmatch(nome, padrao) for padrao in recuperacao.DIAGNOSTICO_RENDER)
+    }
+    for etapa, bruto in respostas.items():
+        nome = f"remotion_m4_raw-{etapa}.txt"
+        assert nome in diagnosticos
+        assert (pasta / nome).read_text(encoding="utf-8") == bruto
+
+    recuperacao.invalidar_dependentes(str(pasta), "imagens", recuperacao.novo())
+
+    restantes = {p.name for p in pasta.iterdir()}
+    assert artefatos_render.isdisjoint(restantes), (
+        f"artefatos do render sobreviveram à invalidação: {sorted(artefatos_render & restantes)}"
+    )
+    assert restantes == antes | diagnosticos
+    for etapa, bruto in respostas.items():
+        assert (pasta / f"remotion_m4_raw-{etapa}.txt").read_text(encoding="utf-8") == bruto
 
 
 def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
@@ -3305,6 +3594,29 @@ def test_tentar_gerar_imagem_usa_runware_com_fallback_minimax(
     assert chamadas == ["minimax"]
 
 
+def test_tentar_gerar_imagem_sem_minimax_nao_cai_no_pago(tmp_path, monkeypatch):
+    from dramamuse import minimax
+
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    chamadas: list[str] = []
+
+    def falha_runware(p, d, a, **k):
+        chamadas.append("runware")
+        raise RuntimeError("runware fora")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", falha_runware)
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: chamadas.append("minimax"))
+    destino = tmp_path / "asset.png"
+
+    assert remotion_m4._tentar_gerar_imagem(
+        "p", destino, "1:1", permitir_minimax=False) is False
+    assert chamadas == ["runware"]
+    assert not destino.exists()
+
+
 def test_verificar_render_remotion_aprova_deterministico_fallback(tmp_path):
     pasta = tmp_path / "episodio"
     pasta.mkdir()
@@ -3502,3 +3814,132 @@ def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
     assert manifesto["recortes_provedor"] == "runware"
     assert manifesto["remotion_fallback_motivo"] == "motivo teste"
+
+
+# --- custo Runware dos assets do plano visual dentro do teto da capa ----------
+
+def _resposta_http(corpo=None, content=b"", status=200):
+    r = requests.Response()
+    r.status_code = status
+    r.url = "https://fixture.invalid"
+    r.json = lambda: corpo
+    r._content = content
+    return r
+
+
+def _png_sujeito(tamanho: int = 96) -> bytes:
+    img = Image.new("RGB", (tamanho, tamanho), (255, 255, 255))
+    for x in range(tamanho // 4, 3 * tamanho // 4):
+        for y in range(tamanho // 4, 3 * tamanho // 4):
+            img.putpixel((x, y), (30, 18, 12))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_recortes_e_fundos_acumulam_o_custo_runware_sem_duplicar(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    custo_runware = {
+        "teto_usd": 1.0, "real_usd": 0.02, "estimado_usd": 0.0,
+        "maior_custo_usd": 0.02,
+        "imagens": {"imagem-01.png": {"real_usd": 0.02, "estimado_usd": 0.0}},
+    }
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0]["positivePrompt"])
+        return _resposta_http({"data": [{
+            "imageURL": "https://fixture.invalid/asset.png", "cost": 0.01,
+        }]})
+
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _resposta_http(
+        content=_png_sujeito()))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: pytest.fail("MiniMax pago nao pode ser chamado"),
+    )
+
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=custo_runware,
+    )
+
+    # 5 recortes + 2 fundos, cada um uma chamada Runware.
+    assert n_imagens == len(pedidos) == 7
+    assert custo_runware["real_usd"] == pytest.approx(0.02 + 7 * 0.01)
+    assert len(custo_runware["imagens"]) == 8, "capa + assets sem duplicar"
+    assert "imagem-01.png" in custo_runware["imagens"]
+    assert {item["id"] for item in manifest} >= {"sujeito_0", "rua", "quarto"}
+
+
+def test_teto_runware_estourado_apos_a_capa_nao_cai_no_minimax(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    recuperacao.salvar(str(pasta), recuperacao.novo())
+    custo_runware = {
+        "teto_usd": 0.03, "real_usd": 0.02, "estimado_usd": 0.0,
+        "maior_custo_usd": 0.02,
+        "imagens": {"imagem-01.png": {"real_usd": 0.02, "estimado_usd": 0.0}},
+    }
+
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave-fixture",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    chamadas: list[str] = []
+
+    def _proibido(*a, **k):
+        chamadas.append("minimax")
+        pytest.fail("OrcamentoEsgotado virou fallback pago MiniMax")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", _proibido)
+
+    with pytest.raises(custo.OrcamentoEsgotado):
+        remotion_m4.preparar_assets_plano_visual(
+            pasta, plano, tmp_path / "public", capa=None, custo=custo_runware,
+        )
+
+    assert chamadas == []
+    # A falha tambem fica registrada no checkpoint para a retomada.
+    estado = recuperacao.carregar(str(pasta))
+    assert estado["custo_runware"] == custo_runware
+
+
+def test_tentar_gerar_imagem_propaga_orcamento_esgotado_sem_fallback_pago(tmp_path, monkeypatch):
+    monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave-fixture",))
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+
+    def _estoura(*a, **k):
+        raise custo.OrcamentoEsgotado("teto atingido")
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", _estoura)
+    chamadas: list[str] = []
+    monkeypatch.setattr(
+        remotion_m4, "_gerar_imagem_minimax",
+        lambda *a, **k: chamadas.append("minimax"),
+    )
+    destino = tmp_path / "asset.png"
+
+    with pytest.raises(custo.OrcamentoEsgotado):
+        remotion_m4._tentar_gerar_imagem("p", destino, "1:1")
+    assert chamadas == []
+    assert not destino.exists()
+
+
+def test_escolher_render_short_propaga_orcamento_esgotado_sem_ffmpeg(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDERER", raising=False)
+    chamadas: list[str] = []
+
+    def _estoura():
+        raise custo.OrcamentoEsgotado("teto atingido no remotion")
+
+    with pytest.raises(custo.OrcamentoEsgotado):
+        escolher_render_short(
+            dry_run=False,
+            tentar_remotion=_estoura,
+            tentar_ffmpeg=lambda: chamadas.append("ffmpeg"),
+        )
+    assert chamadas == []

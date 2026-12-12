@@ -768,3 +768,40 @@ def test_completar_aceita_effort_e_max_tokens_opcionais(monkeypatch):
         llm.completar([{"role": "user", "content": "oi"}], effort="ultra")
     with pytest.raises(ValueError, match="max_tokens exige inteiro positivo"):
         llm.completar([{"role": "user", "content": "oi"}], max_tokens=0)
+
+
+def test_prompt_do_roteiro_animado_pede_narrador_crianca():
+    from dramamuse.contrato import perfil
+    ct = perfil("en_folclore")
+    animado = llm._prompt_usuario_en("tema", ct, template_video="animado")
+    assert "T2 ANIMATED NARRATOR" in animado
+    assert "first person" in animado
+    assert "boy about 10 years old" in animado
+    assert "adult the protagonist" in animado
+
+    dossie = llm._prompt_usuario_en("tema", ct, template_video="dossie")
+    assert "T2 ANIMATED NARRATOR" not in dossie
+    padrao = llm._prompt_usuario_en("tema", ct)
+    assert "T2 ANIMATED NARRATOR" not in padrao
+
+
+def test_system_do_animado_nao_exige_protagonista_adulto():
+    from dramamuse import llm_prompt
+    from dramamuse.contrato import perfil
+
+    sistema = llm.SYSTEM_EN_ANIMADO
+    assert "adult protagonist" not in sistema
+    assert "All humans are adults" not in sistema
+    assert "boy about 10 years old" in sistema
+    # O T1 continua byte a byte com o sistema antigo.
+    assert llm_prompt.SYSTEM_EN != sistema
+    assert "All humans are adults" in llm_prompt.SYSTEM_EN
+    assert llm.SYSTEM_EN == llm_prompt.SYSTEM_EN
+
+    # O pedido de imagens não exige idade adulta para o narrador do T2.
+    ct = perfil("en_folclore")
+    prompt = llm._prompt_usuario_en("tema", ct, template_video="animado")
+    assert "adult ages for adult characters" in prompt
+    assert "never described as a separate character" in prompt
+    dossie = llm._prompt_usuario_en("tema", ct, template_video="dossie")
+    assert "personagens (adult ages)" in dossie

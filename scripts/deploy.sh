@@ -47,6 +47,31 @@ else
     OLD=
     CURRENT=
 fi
+# Antes de clonar, pergunte ao remoto qual e o main: se for o mesmo commit do
+# checkout ativo, limpo e com a CLI instalada, nao ha o que preparar. Qualquer
+# duvida (sem rede, timeout, saida estranha) cai no clone normal, que recheca.
+if [ -n "$CURRENT" ] && [ -x "$PROD/.venv/bin/dramamuse" ]; then
+    REMOTE_SHA=
+    if REMOTE_MAIN=$(timeout 30 git ls-remote "$REPO" refs/heads/main 2>/dev/null); then
+        while read -r sha ref rest; do
+            [ "$ref" = refs/heads/main ] || continue
+            REMOTE_SHA=$sha
+            break
+        done <<EOF
+$REMOTE_MAIN
+EOF
+    fi
+    case "$REMOTE_SHA" in
+        ''|*[!0-9a-f]*) REMOTE_SHA= ;;
+    esac
+    if [ "${#REMOTE_SHA}" -ne 40 ] && [ "${#REMOTE_SHA}" -ne 64 ]; then
+        REMOTE_SHA=
+    fi
+    if [ -n "$REMOTE_SHA" ] && [ "$REMOTE_SHA" = "$CURRENT" ]; then
+        printf 'already active %s\n' "$CURRENT"
+        exit 0
+    fi
+fi
 RELEASES="$PROD.releases"
 mkdir -p "$RELEASES"
 CANDIDATE=$(mktemp -d "$RELEASES/release-XXXXXXXX")
@@ -75,6 +100,7 @@ trap 'exit 130' HUP INT TERM
 
 git clone -q --no-hardlinks --no-checkout "$REPO" "$CANDIDATE"
 TARGET=$(git -C "$CANDIDATE" rev-parse refs/remotes/origin/main)
+# Rechecagem: o main pode ter voltado ou a consulta acima pode ter sido incerta.
 if [ "$CURRENT" = "$TARGET" ] && [ -x "$PROD/.venv/bin/dramamuse" ]; then
     printf 'already active %s\n' "$TARGET"
     exit 0

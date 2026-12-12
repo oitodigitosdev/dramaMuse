@@ -79,6 +79,13 @@ jobs:
         run: uv pip install --python .venv/bin/python ruff==0.17.1 mypy==2.4.0 shellcheck-py==0.11.0.1
       - name: Reject new static diagnostics offline
         run: sudo unshare --net -- env PATH="$PWD/.venv/bin:$PATH" bash scripts/check_static.sh
+      # Os shards rápidos e lentos baixam só o necessário (fetch-depth 1/2). Os
+      # testes que leem commits antigos (test_regras_repo e tests/formal) rodam
+      # aqui, onde o clone mantém o histórico completo; não basta o skip deles.
+      - name: Run the history-dependent regressions with full history
+        run: |
+          sudo unshare --net -- env PYTHONPATH=src .venv/bin/python -m pytest -q -n auto \
+            tests/test_regras_repo.py tests/formal
   rapido:
     timeout-minutes: 25
     strategy:
@@ -89,7 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

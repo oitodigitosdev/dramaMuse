@@ -474,6 +474,196 @@ def test_bundles_protege_bundle_id_de_publicacao_preparado(tmp_path):
     assert (protegido / "p.bin").exists() and not orfao.exists()
 
 
+# --- marcador NAO-APAGAR.md --------------------------------------------------
+
+def _marcar(caminho: Path, tipo: str = "arquivo") -> None:
+    if tipo == "arquivo":
+        _escrever(caminho, 5)
+    elif tipo == "diretorio":
+        caminho.mkdir()
+    elif tipo == "link-quebrado":
+        caminho.symlink_to(caminho.parent / "nao-existe")
+    else:  # pragma: no cover
+        raise AssertionError(tipo)
+
+
+@pytest.mark.parametrize("tipo", ["arquivo", "diretorio", "link-quebrado"])
+def test_marcador_na_raiz_bloqueia_toda_a_limpeza(tmp_path, tipo):
+    out = tmp_path / "out"
+    pasta = _episodio(out, "avulso-2026-10-13-manha", journal="no_ar",
+                      atualizado_em=ANTIGO.isoformat())
+    orfao = _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                    arquivos={"a.bin": 30})
+    _marcar(out / "NAO-APAGAR.md", tipo)
+
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+
+    assert resumo == {"episodios": 0, "arquivos": 0, "bytes_liberados": 0,
+                      "bundles_removidos": 0, "dry_run": False}
+    _assert_intacto(pasta)
+    assert (orfao / "a.bin").exists()
+
+
+@pytest.mark.parametrize("tipo", ["arquivo", "diretorio", "link-quebrado"])
+def test_marcador_no_episodio_preserva_o_episodio(tmp_path, tipo):
+    out = tmp_path / "out"
+    pasta = _episodio(out, "avulso-2026-10-14-manha", journal="no_ar",
+                      atualizado_em=ANTIGO.isoformat())
+    _marcar(pasta / "NAO-APAGAR.md", tipo)
+
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+
+    assert resumo["episodios"] == 0
+    assert resumo["arquivos"] == 0
+    _assert_intacto(pasta)
+
+
+@pytest.mark.parametrize("tipo", ["arquivo", "diretorio", "link-quebrado"])
+def test_marcador_em_bundles_preserva_bundles_mas_limpa_episodio(tmp_path, tipo):
+    out = tmp_path / "out"
+    pasta = _episodio(out, "avulso-2026-10-15-manha", journal="no_ar",
+                      atualizado_em=ANTIGO.isoformat())
+    orfao = _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                    arquivos={"a.bin": 30})
+    _marcar(out / ".bundles" / "NAO-APAGAR.md", tipo)
+
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+
+    assert resumo["episodios"] == 1
+    assert resumo["bundles_removidos"] == 0
+    assert resumo["bytes_liberados"] == _bytes_dos_removiveis()
+    _assert_removiveis_fora(pasta)
+    assert (orfao / "a.bin").exists()
+
+
+@pytest.mark.parametrize("tipo", ["arquivo", "diretorio", "link-quebrado"])
+def test_marcador_no_bundle_preserva_o_bundle_inteiro(tmp_path, tipo):
+    out = tmp_path / "out"
+    out.mkdir()
+    protegido = _bundle(out / ".bundles", "bundle-protegido", mtime=ANTIGO,
+                        arquivos={"a.bin": 100, "sub/b.bin": 50})
+    _marcar(protegido / "NAO-APAGAR.md", tipo)
+    _ajustar_mtime(protegido, ANTIGO)
+    orfao = _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                    arquivos={"o.bin": 40})
+
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+
+    assert resumo["bundles_removidos"] == 1
+    assert resumo["bytes_liberados"] == 40
+    assert (protegido / "a.bin").exists() and (protegido / "sub" / "b.bin").exists()
+    assert not orfao.exists()
+
+
+@pytest.mark.parametrize("tipo", ["arquivo", "diretorio", "link-quebrado"])
+def test_marcador_em_subpasta_do_bundle_preserva_tudo(tmp_path, tipo):
+    out = tmp_path / "out"
+    out.mkdir()
+    protegido = _bundle(out / ".bundles", "bundle-protegido", mtime=ANTIGO,
+                        arquivos={"a.bin": 10, "sub/b.bin": 20,
+                                  "sub/fundo/c.bin": 30})
+    _marcar(protegido / "sub" / "fundo" / "NAO-APAGAR.md", tipo)
+    _ajustar_mtime(protegido, ANTIGO)
+    orfao = _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                    arquivos={"o.bin": 60})
+
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+
+    assert resumo["bundles_removidos"] == 1
+    assert resumo["bytes_liberados"] == 60
+    assert (protegido / "a.bin").exists()
+    assert (protegido / "sub" / "b.bin").exists()
+    assert (protegido / "sub" / "fundo" / "c.bin").exists()
+    assert not orfao.exists()
+
+
+def test_erro_de_inspecao_preserva_o_candidato(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    out.mkdir()
+    protegido = _bundle(out / ".bundles", "bundle-erro", mtime=ANTIGO,
+                        arquivos={"a.bin": 100})
+    orfao = _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                    arquivos={"o.bin": 40})
+    scandir_real = os.scandir
+
+    def scandir_falho(caminho):
+        # shutil.rmtree pode passar um descritor (int) em vez de caminho.
+        if not isinstance(caminho, int) and Path(caminho) == protegido:
+            raise PermissionError("inspecao proibida")
+        return scandir_real(caminho)
+
+    monkeypatch.setattr(limpeza.os, "scandir", scandir_falho)
+
+    resumo = limpeza.limpar_antigos(out, agora=AGORA)
+
+    assert resumo["bundles_removidos"] == 1
+    assert resumo["bytes_liberados"] == 40
+    assert (protegido / "a.bin").exists()
+    assert not orfao.exists()
+
+
+def test_raiz_symlink_nao_e_seguida(tmp_path):
+    real = tmp_path / "real"
+    pasta = _episodio(real, "avulso-2026-10-16-manha", journal="no_ar",
+                      atualizado_em=ANTIGO.isoformat())
+    atalho = tmp_path / "out-link"
+    atalho.symlink_to(real, target_is_directory=True)
+
+    resumo = limpeza.limpar_antigos(atalho, agora=AGORA)
+
+    assert resumo["episodios"] == 0
+    _assert_intacto(pasta)
+
+
+def test_componente_symlink_do_caminho_nao_e_seguido(tmp_path):
+    base = tmp_path / "base"
+    out = base / "out"
+    pasta = _episodio(out, "avulso-2026-10-17-manha", journal="no_ar",
+                      atualizado_em=ANTIGO.isoformat())
+    atalho = tmp_path / "atalho"
+    atalho.symlink_to(base, target_is_directory=True)
+
+    resumo = limpeza.limpar_antigos(atalho / "out", agora=AGORA)
+
+    assert resumo["episodios"] == 0
+    _assert_intacto(pasta)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_ponto_no_diretorio_atual_equivale_ao_absoluto(tmp_path, monkeypatch, dry_run):
+    def montar(nome: str):
+        out = tmp_path / nome
+        pasta = _episodio(out, "avulso-2026-10-18-manha", journal="no_ar",
+                          atualizado_em=ANTIGO.isoformat())
+        _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                arquivos={"a.bin": 30})
+        protegido = _bundle(out / ".bundles", "bundle-protegido", mtime=ANTIGO,
+                            arquivos={"p.bin": 40})
+        _marcar(protegido / "NAO-APAGAR.md", "arquivo")
+        _ajustar_mtime(protegido, ANTIGO)
+        return out, pasta, protegido
+
+    out_ponto, pasta_ponto, protegido_ponto = montar("out-ponto")
+    out_abs, pasta_abs, protegido_abs = montar("out-abs")
+    monkeypatch.chdir(out_ponto)
+
+    resumo_ponto = limpeza.limpar_antigos(".", agora=AGORA, dry_run=dry_run)
+    resumo_abs = limpeza.limpar_antigos(out_abs, agora=AGORA, dry_run=dry_run)
+
+    assert resumo_ponto == resumo_abs
+    assert resumo_ponto["episodios"] == 1
+    assert resumo_ponto["bundles_removidos"] == 1
+    for pasta, protegido in ((pasta_ponto, protegido_ponto),
+                             (pasta_abs, protegido_abs)):
+        assert (protegido / "p.bin").exists()
+        assert (protegido / "NAO-APAGAR.md").exists()
+        if dry_run:
+            assert (pasta / "short.mp4").exists()
+        else:
+            assert not (pasta / "short.mp4").exists()
+            _assert_preservados(pasta)
+
+
 # --- argumentos e CLI --------------------------------------------------------
 
 @pytest.mark.parametrize("dias", [0, -5])

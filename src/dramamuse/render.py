@@ -31,8 +31,8 @@ ARGS_COR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709",
                   "-color_trc", "bt709"]
 # O aac nativo do ffmpeg 7, depois do loudnorm e sem -ar, escolhe 96 kHz.
 # Sem +faststart o moov fica depois do mdat. Os dois impedem o playback no chat.
-ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
-                  *ARGS_COR_BT709]
+ARGS_MP4_MUX = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"]
+ARGS_MP4_FINAL = [*ARGS_MP4_MUX, *ARGS_COR_BT709]
 # Fade-in curto da trilha: o som entra no frame 0 junto com o gancho (era 1 s).
 FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).
@@ -45,6 +45,9 @@ DROP_TRILHA_S = 0.20
 # Tres ffmpeg de segmento ao mesmo tempo: cabe nos vCPU da VPS e corta o tempo do
 # render sem competir com o TTS (que ja terminou quando o render comeca).
 MAX_WORKERS_RENDER = 3
+# Teto padrao de um ffmpeg do render/medicao (s). Um ffmpeg travado nao pode
+# prender o turno do job para sempre; o T2 pede um teto menor no loudnorm.
+TIMEOUT_FFMPEG_S = 1200.0
 # Banco de SFX CC0 sintetizado (determinista), versionado fora do pacote:
 # assets/sfx/ na raiz do checkout; `__file__` = .../src/dramamuse/render.py.
 PASTA_SFX = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
@@ -59,7 +62,7 @@ _DEADLINE = contextvars.ContextVar("render_deadline", default=None)
 def _limitar(funcao):
     @functools.wraps(funcao)
     def executar(*args, **kwargs):
-        limite = float(os.getenv("DRAMAMUSE_RENDER_TIMEOUT_S", "1200"))
+        limite = float(os.getenv("DRAMAMUSE_RENDER_TIMEOUT_S", str(TIMEOUT_FFMPEG_S)))
         if not math.isfinite(limite) or limite <= 0:
             raise ValueError("DRAMAMUSE_RENDER_TIMEOUT_S exige numero positivo finito")
         token = _DEADLINE.set(time.monotonic() + limite)
@@ -70,11 +73,20 @@ def _limitar(funcao):
     return executar
 
 
-def _executar(cmd, check=False, capture_output=False, text=False):
-    deadline = _DEADLINE.get()
-    restante = max(0, deadline - time.monotonic()) if deadline else 1200
+def _executar(cmd, check=False, capture_output=False, text=False, timeout=None):
+    # `timeout` explicito (s) vence o deadline do render; sem ele o T1 segue
+    # igual (deadline do `_limitar` ou o teto padrao de um ffmpeg).
+    if timeout is not None:
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout de ffmpeg exige numero positivo finito")
+        restante = timeout
+        motivo_timeout = f"ffmpeg ultrapassou o timeout de {timeout:g}s"
+    else:
+        deadline = _DEADLINE.get()
+        restante = max(0, deadline - time.monotonic()) if deadline else TIMEOUT_FFMPEG_S
+        motivo_timeout = "render ultrapassou timeout total"
     if restante <= 0:
-        raise TimeoutError("render ultrapassou timeout total")
+        raise TimeoutError(motivo_timeout)
     with subprocess.Popen(cmd, stdout=subprocess.PIPE if capture_output else None,
                           stderr=subprocess.PIPE if capture_output else None,
                           text=text, start_new_session=True) as processo:
@@ -83,7 +95,7 @@ def _executar(cmd, check=False, capture_output=False, text=False):
         except subprocess.TimeoutExpired:
             os.killpg(processo.pid, signal.SIGKILL)
             processo.communicate()
-            raise TimeoutError("render ultrapassou timeout total") from None
+            raise TimeoutError(motivo_timeout) from None
         resultado = subprocess.CompletedProcess(cmd, processo.returncode, stdout, stderr)
         if check:
             resultado.check_returncode()
@@ -1228,16 +1240,21 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         gradacao.limpar(temp_gradacao)
 
 
-def _loudnorm_medido(caminho: str) -> str:
+def _loudnorm_medido(caminho: str, *, alvo: float = -14.0,
+                     timeout: float | None = None) -> str:
     """Loudnorm de dois passos: mede o resultado da passada 1 e aplica os valores
     medidos na passada final (a passada unica erra o alvo em conteudo com trechos
-    quietos, ex. trilha legada com um trecho mudo)."""
+    quietos, ex. trilha legada com um trecho mudo).
+
+    `alvo` e o LUFS alvo; o T1 usa o padrao -14 e o T2 animado passa o alvo do
+    contrato (`contrato.lufs`) sem fixar numero no adaptador."""
     import json as _json
     import math
 
     r = _executar(["ffmpeg", "-nostats", "-i", caminho, "-vn", "-af",
-                        "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
-                        "-f", "null", "-"], capture_output=True, text=True)
+                        f"loudnorm=I={alvo:g}:TP=-1.5:LRA=11:print_format=json",
+                        "-f", "null", "-"], capture_output=True, text=True,
+                  **({"timeout": timeout} if timeout is not None else {}))
     try:
         texto = r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1]
         dados = _json.loads(texto)
@@ -1251,9 +1268,9 @@ def _loudnorm_medido(caminho: str) -> str:
             ("measured_I", "input_i"), ("measured_TP", "input_tp"),
             ("measured_LRA", "input_lra"), ("measured_thresh", "input_thresh"),
             ("offset", "target_offset")))
-        return f"loudnorm=I=-14:TP=-1.5:LRA=11:{valores}:linear=true"
+        return f"loudnorm=I={alvo:g}:TP=-1.5:LRA=11:{valores}:linear=true"
     except (ValueError, KeyError, TypeError, OverflowError):  # medida indisponivel: cai na passada unica
-        return "loudnorm=I=-14:TP=-1.5:LRA=11"
+        return f"loudnorm=I={alvo:g}:TP=-1.5:LRA=11"
 
 
 def _filtro_tomada(movimento: str, frames: int, com_fade: bool = False, *,

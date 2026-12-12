@@ -47,6 +47,7 @@ DONOS: dict[str, tuple[str, ...]] = {
     "continuidade.txt": (),  # legado da serie: so leitura
     "credito.txt": ("artifacts.gravar_credito",),
     "direitos.json": ("artifacts.record_render_rights",),
+    "gastos.jsonl": ("gastos._gravar", "recuperacao.retomar"),
     "legendas.ass": ("subs.escrever_ass",),
     "legendas.srt": ("subs.escrever_srt",),
     "manifesto.json": ("manifesto._gravar",),
@@ -57,6 +58,8 @@ DONOS: dict[str, tuple[str, ...]] = {
         "remotion_m4.preparar_assets_plano_visual",
     ),
     "post.md": ("pipeline.escrever_post",),
+    # Medicoes da pre-checagem visual dos stills (calibracao posterior com o MP4).
+    "prechecagem_visual.json": ("prechecagem_visual.gravar_medicoes",),
     "prova.jpg": ("verificar._gravar_prova",),
     "publicacao.json": ("journal_publicacao.Journal.save",),
     "publicacao.legacy-*.json": ("journal_publicacao.Journal.migrate",),
@@ -74,10 +77,12 @@ DONOS: dict[str, tuple[str, ...]] = {
     "run.json": ("custo.Orcamento.gravar",),
     # O render grava, ja com a capa do frame 0 na passada final, e a cartela
     # final (legado) emenda o fim: etapas distintas que reescrevem o mesmo video.
+    # T2: o piloto grava o proprio mp4 e o adaptador o entrega como short.mp4.
     "short.mp4": (
         "render.montar",
         "render.montar_tomadas",
         "capa._cartela_final",
+        "templates.animado.renderizar_animado",
     ),
     "temporada.json": (),  # legado da serie: so leitura
     "trocas.json": ("modelado.trocas_salvas",),

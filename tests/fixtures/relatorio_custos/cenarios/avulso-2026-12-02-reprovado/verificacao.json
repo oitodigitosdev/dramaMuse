@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "state": "rejected",
+  "ok": false,
+  "short_sha256": "32f510b1e0f63cebfce9c29b7342d7e3b5de932893d1f762bfb8af383ce1c359",
+  "checagens": [
+    {"nome": "ocupacao_palco", "ok": false, "valor": "0.20 de ocupacao", "esperado": ">= 0.30"},
+    {"nome": "loudness", "ok": true, "valor": "-14 LUFS", "esperado": "-14 LUFS"}
+  ],
+  "motivos": ["texto livre que nao deve aparecer no relatorio"]
+}

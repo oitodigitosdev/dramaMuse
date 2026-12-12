@@ -894,3 +894,165 @@ def test_cli_coletar_virais_forcar_e_pulo_por_estoque(tmp_path, monkeypatch, cap
     monkeypatch.setattr(sys, "argv", ["dramamuse", "--coletar-virais", "--forcar"])
     cli.main()
     assert recebido["forcar"] is True
+
+
+# --- video_url, streaming e teto ---------------------------------------------
+
+def _video(aweme_id: str, *, url="https://cdn.example/v.mp4",
+           views=500_000, duracao_ms=60_000) -> dict:
+    play_addr = {"url_list": [url]} if url is not None else {}
+    return {"aweme_info": {
+        "aweme_id": aweme_id,
+        "author": {"unique_id": "darkatlastales"},
+        "statistics": {"play_count": views},
+        "video": {"duration": duracao_ms, "play_addr": play_addr},
+        "create_time": 1_700_000_000,
+        "desc": "x",
+    }}
+
+
+def _busca_custom(*videos) -> str:
+    return json.dumps({"output": {"videos": list(videos)}})
+
+
+@pytest.mark.parametrize("valor", [None, "", "   ", 123, b"https://x"])
+def test_video_url_ausente_nula_vazia_ou_invalida(valor):
+    assert not referencias._video_url_valida(valor)
+
+
+def test_video_url_com_texto_e_valida():
+    assert referencias._video_url_valida("https://cdn.example/v.mp4")
+    assert referencias._video_url_valida("  https://cdn.example/v.mp4  ")
+
+
+def test_coleta_descarta_video_url_antes_de_captions_e_preserva_id_valido(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "DURACAO_MAX_S", 240.0)
+    chamadas: list = []
+    busca = _busca_custom(
+        _video("7708465641283456269", url=None),
+        _video("7708465641283456269"),
+    )
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"],
+        executor=_executor_falso(chamadas, busca=busca))
+    assert resumo["descartados"]["download"] == 1
+    assert resumo["novas"] == 1
+    captions = [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert len(captions) == 1
+    assert referencias.pasta_completa(
+        str(tmp_path / "referencias" / "7708465641283456269"))
+
+
+def test_coleta_nao_rmtree_pasta_quando_video_url_ausente(tmp_path):
+    pasta = tmp_path / "referencias" / "7708465641283456269"
+    pasta.mkdir(parents=True)
+    (pasta / "marca.txt").write_text("intacta", encoding="utf-8")
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"],
+        executor=_executor_falso([], busca=_busca_custom(
+            _video("7708465641283456269", url=None))))
+    assert resumo["descartados"]["download"] == 1
+    assert (pasta / "marca.txt").is_file()
+
+
+class _RespostaStream:
+    def __init__(self, pedacos, status=200):
+        self._pedacos = pedacos
+        self.status_code = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError("http invalido")
+
+    def iter_content(self, _tamanho):
+        for pedaco in self._pedacos:
+            if isinstance(pedaco, Exception):
+                raise pedaco
+            yield pedaco
+
+
+def test_baixar_video_streaming_grava_dentro_do_limite(tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "TAMANHO_MAX_VIDEO", 10)
+    monkeypatch.setattr(
+        referencias.requests, "get",
+        lambda *a, **k: _RespostaStream([b"12345", b"67890"]))
+    destino = tmp_path / "video.mp4"
+    referencias.baixar_video("https://cdn.example/v.mp4", str(destino))
+    assert destino.read_bytes() == b"1234567890"
+    assert not (tmp_path / "video.mp4.part").exists()
+
+
+def test_baixar_video_aborta_e_limpa_ao_passar_do_limite(tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "TAMANHO_MAX_VIDEO", 9)
+    monkeypatch.setattr(
+        referencias.requests, "get",
+        lambda *a, **k: _RespostaStream([b"12345", b"67890"]))
+    destino = tmp_path / "video.mp4"
+    with pytest.raises(referencias.VideoMuitoGrande):
+        referencias.baixar_video("https://cdn.example/v.mp4", str(destino))
+    assert not destino.exists()
+    assert not (tmp_path / "video.mp4.part").exists()
+
+
+def test_baixar_video_limpa_parcial_quando_o_stream_falha(tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "TAMANHO_MAX_VIDEO", 100)
+    monkeypatch.setattr(
+        referencias.requests, "get",
+        lambda *a, **k: _RespostaStream([b"abc", OSError("caiu")]))
+    destino = tmp_path / "video.mp4"
+    with pytest.raises(OSError):
+        referencias.baixar_video("https://cdn.example/v.mp4", str(destino))
+    assert not destino.exists()
+    assert not (tmp_path / "video.mp4.part").exists()
+
+
+def test_coleta_descarta_tamanho_quando_baixar_estoura_e_limpa_staging(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(referencias, "DURACAO_MAX_S", 240.0)
+    chamadas: list = []
+    base_exec = _executor_falso(chamadas, busca=_busca_uma())
+
+    def baixar_estoura(_url, _destino):
+        raise referencias.VideoMuitoGrande("grande demais")
+
+    executor = referencias.Executor(
+        treg=base_exec.treg, baixar=baixar_estoura,
+        storyboard=base_exec.storyboard, duracao=base_exec.duracao)
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["x"], executor=executor)
+    assert resumo["novas"] == 0
+    assert resumo["descartados"]["tamanho"] == 1
+    restos = [p.name for p in (tmp_path / "referencias").iterdir()]
+    assert restos == []
+
+
+@pytest.mark.parametrize("valor", [
+    float("nan"), float("inf"), float("-inf"), -0.01, "0.1", True,
+])
+def test_coleta_rejeita_teto_usd_invalido_antes_de_qualquer_efeito(
+        tmp_path, valor):
+    alvo = tmp_path / "nunca"
+    with pytest.raises(ValueError):
+        referencias.coletar(raiz=str(alvo), termos=["x"], teto_usd=valor,
+                            executor=_executor_proibido())
+    assert not alvo.exists()
+
+
+def test_coleta_teto_usd_none_usa_o_padrao_e_para_na_busca(tmp_path):
+    chamadas: list = []
+    executor = _executor_falso(
+        chamadas, busca='{"output": {"videos": []}}',
+        stderr_busca="treg: charged $0.4 · busca")
+    resumo = referencias.coletar(
+        raiz=str(tmp_path), termos=["um", "dois"], teto_usd=None,
+        executor=executor)
+    assert resumo["buscas"] == 1
+    assert resumo["custo_usd"] == pytest.approx(0.4)
+    assert chamadas == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]

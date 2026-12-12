@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from dramamuse import minimax, subs, temas
 from dramamuse.contrato import EN_FOLCLORE
@@ -108,6 +108,143 @@ def _episodio(pasta, dur=40.0, trilha=True, legenda=True, cenas=CENAS, palavras=
     with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
         json.dump(manifesto, f)
     return str(pasta)
+
+
+def _episodio_t2(pasta, dur=40.0, perfil="en_folclore", legendas=True):
+    """Episodio T2 sintetico: mp4 com ffmpeg, manifesto `remotion_t2`.
+
+    Sem tomadas, imagens `imagem-NN.png` nem legendas ASS: esses artefatos sao
+    do T1. Com `legendas=True`, grava `legendas.srt` e uma faixa amarela na
+    zona da legenda, como o piloto queima a legenda.
+    """
+    from dramamuse.artifacts import record_render_rights
+
+    pasta = os.path.abspath(str(pasta))
+    os.makedirs(pasta, exist_ok=True)
+    palavras = 18
+    falas = [" ".join(["palavra"] * palavras) + "." for _ in range(CENAS)]
+    falas[0] = falas[1] = ("Palavra palavra palavra. "
+                           + " ".join(["palavra"] * (palavras - 3)) + ".")
+    roteiro = {"titulo": "t", "cenas": [{"fala": f} for f in falas],
+               "metadados": {"titulo_post": "O onibus da meia-noite"},
+               "id": ID_EN}
+    roteiro["jev"] = {"nota": 9.0, "corte": 8.0, "aprovado": True,
+                      "vinculo": temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)}
+    with open(os.path.join(pasta, "roteiro.json"), "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", f"color=c=0x2a2230:s=1080x1920:r=30:d={dur}",
+         "-f", "lavfi", "-i", f"aevalsrc=0.3*sin(2*PI*220*t):s=44100:d={dur}",
+         "-filter_complex",
+         ("[0:v]noise=alls=12:allf=t,"
+          "drawbox=x=420:y=245:w=240:h=50:color=0xffe08a@1:t=fill[v];"
+          "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]" if legendas else
+          "[0:v]noise=alls=12:allf=t[v];[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]"),
+         "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast",
+         "-crf", "35", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
+         "-movflags", "+faststart", "-t", str(dur),
+         os.path.join(pasta, "short.mp4")], check=True)
+    record_render_rights(pasta, None)
+    if legendas:
+        with open(os.path.join(pasta, "legendas.srt"), "w", encoding="utf-8") as f:
+            f.write("1\n00:00:00,500 --> 00:00:06,000\nPalavra palavra\n\n"
+                    "2\n00:00:06,500 --> 00:00:12,000\nPalavra palavra\n\n"
+                    f"3\n00:00:12,500 --> 00:00:{dur - 1:05.3f}\nPalavra palavra\n\n")
+    with open(os.path.join(pasta, "post.md"), "w", encoding="utf-8") as f:
+        f.write("# onibus\n\ndescricao\n")
+    manifesto = {"perfil": perfil, "renderer": "remotion_t2",
+                 "template": "animado", "trilha": None}
+    with open(os.path.join(pasta, "manifesto.json"), "w", encoding="utf-8") as f:
+        json.dump(manifesto, f)
+    return pasta
+
+
+@pytest.mark.parametrize(("centro", "cor", "visivel"), [
+    (0.14, "#ffe08a", True),
+    (0.86, "#ffe08a", True),
+    (0.86, "#c6b16c", True),  # dourado próximo ao medido no MP4
+    (0.86, "#ffff00", False),
+    (0.14, "#cd913c", False),  # laranja do cenário da amostra Remotion
+    (0.50, "#ffe08a", False),
+    (0.86, "#202020", False),
+])
+def test_detector_legenda_t2_em_frames_sinteticos(centro, cor, visivel):
+    from dramamuse.verificar import _checar_legenda_visivel_t2
+
+    quadro = Image.new("RGB", (1080, 1920), "#202020")
+    y = int(centro * quadro.height)
+    ImageDraw.Draw(quadro).rectangle((450, y - 20, 630, y + 20), fill=cor)
+    assert _checar_legenda_visivel_t2(quadro) is visivel
+
+
+def test_episodio_t2_aprovado_sem_artefatos_do_t1(tmp_path):
+    pasta = _episodio_t2(tmp_path / "ep")
+    rel = verificar(pasta)
+    assert rel["motivos"] == []
+    assert rel["ok"] is True
+    nomes = {c["nome"] for c in rel["checagens"]}
+    # as checagens do T1 dependentes de tomadas/TSX/ASS ficam de fora
+    for ausente in ("tomadas", "render_remotion", "assets_remotion",
+                    "legendas_ass", "titulo_fora_do_frame0", "imagens"):
+        assert ausente not in nomes
+    # a midia geral continua medida
+    for presente in ("duracao", "resolucao", "audio_hz", "loudness", "faststart"):
+        assert presente in nomes
+
+
+def test_episodio_t2_sem_legendas_srt_reprova(tmp_path):
+    pasta = _episodio_t2(tmp_path / "ep", legendas=False)
+    rel = verificar(pasta)
+    assert rel["ok"] is False
+    checagens = {c["nome"]: c for c in rel["checagens"]}
+    assert checagens["legendas_srt"]["ok"] is False
+
+
+def test_episodio_t2_com_duracao_fora_reprova(tmp_path):
+    # O perfil EN e flexivel por desenho; o contrato estrito do pt_40s prova que
+    # a checagem de duracao continua valendo no renderer T2.
+    pasta = _episodio_t2(tmp_path / "ep", dur=33.0, perfil="pt_40s")
+    rel = verificar(pasta)
+    assert rel["ok"] is False
+    falhas = [c["nome"] for c in rel["checagens"] if not c["ok"]]
+    assert falhas == ["duracao"]
+
+
+def test_episodio_t2_sem_legendas_ass_nao_reprova_gancho(tmp_path):
+    # O T2 nao gera legendas.ass nem cartela de gancho: a checagem do T1 e pulada
+    # com motivo claro, mesmo com `gancho_tela` no roteiro.
+    pasta = _episodio_t2(tmp_path / "ep")
+    caminho = os.path.join(pasta, "roteiro.json")
+    with open(caminho, encoding="utf-8") as f:
+        roteiro = json.load(f)
+    roteiro["gancho_tela"] = {"texto": "O onibus da meia-noite"}
+    roteiro["jev"]["vinculo"] = temas.vinculo_jev(roteiro, contrato=EN_FOLCLORE)
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(roteiro, f)
+    assert not os.path.exists(os.path.join(pasta, "legendas.ass"))
+    rel = verificar(pasta)
+    check = next(c for c in rel["checagens"] if c["nome"] == "gancho_tela")
+    assert check["ok"] is True and check["estado"] == "PASS"
+    assert "T2" in check["valor"]
+    assert rel["ok"] is True
+
+
+def test_episodio_t2_sem_texto_de_gancho_nao_tem_checagem(tmp_path):
+    # T2 sem `texto_gancho` no roteiro: nenhuma checagem `gancho_tela` entra,
+    # igual ao T1 sem gancho (simetria com o ramo `elif texto_gancho`).
+    pasta = _episodio_t2(tmp_path / "ep")
+    rel = verificar(pasta)
+    assert not any(c["nome"] == "gancho_tela" for c in rel["checagens"])
+    assert rel["ok"] is True
+
+
+def test_t1_sem_legendas_ass_continua_reprovando_gancho(tmp_path):
+    from dramamuse.verificar import _checar_gancho
+
+    check = _checar_gancho(str(tmp_path), "The wrong mouth drinks")
+    assert check.ok is False and check.estado == "FAIL"
+    assert "sem legendas.ass" in check.valor
 
 
 @pytest.fixture(scope="module")
