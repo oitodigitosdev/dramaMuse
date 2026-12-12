@@ -27,19 +27,28 @@ export const IMPACT_Z = 40;
 export const STAGE_WIDTH = 1080;
 export const STAMP_MARGIN_X = 64;
 export const CUTOUT_MARGIN_X = 24;
-// Faixa propria do carimbo, logo abaixo do titulo (KineticTitle termina ~y=320
-// com kicker; a faixa 250..360 nunca chega na cara de um recorte).
+// Faixa propria do carimbo, logo abaixo do titulo. A faixa 250..360 nunca
+// chega na cara de um recorte.
 export const STAMP_BAND_TOP = 250;
 export const STAMP_BAND_BOTTOM = 360;
-// Quando titulo e carimbo aparecem na mesma cena, o carimbo desce e empilha
-// abaixo da faixa do titulo com um respiro, em vez de disputar 250..360.
-export const STAMP_STACK_GAP = 16;
-export const STAMP_STACK_TOP = 360 + STAMP_STACK_GAP; // base do cabecalho + respiro
 // Zonas fixas da tela (regra 1): cabecalho 250..360, palco e legenda embaixo.
 // Nada encosta na borda: 64 px de margem de seguranca em todas as faixas.
 export const SAFE_MARGIN = 64;
 export const HEADER_BAND_TOP = 250;
 export const HEADER_BAND_BOTTOM = 360;
+// Sublinhado do titulo: fica ABAIXO da faixa do cabecalho (marginTop + SVG de
+// 22 px). A caixa real do titulo, portanto, termina em
+// HEADER_BAND_BOTTOM + TITLE_UNDERLINE_GAP + TITLE_UNDERLINE_HEIGHT (388 px),
+// nao em 360. Quem empilha algo sob o titulo usa estas constantes.
+const TITLE_UNDERLINE_GAP = 6;
+const TITLE_UNDERLINE_HEIGHT = 22;
+// Altura que o sublinhado soma abaixo da faixa do cabecalho.
+const TITLE_BOX_EXTRA = TITLE_UNDERLINE_GAP + TITLE_UNDERLINE_HEIGHT;
+// Quando titulo e carimbo aparecem na mesma cena, o carimbo desce e empilha
+// abaixo da caixa real do titulo (com sublinhado) com um respiro, em vez de
+// disputar 250..360.
+export const STAMP_STACK_GAP = 16;
+export const STAMP_STACK_TOP = HEADER_BAND_BOTTOM + TITLE_BOX_EXTRA + STAMP_STACK_GAP;
 // O palco comeca abaixo do cabecalho e termina acima da faixa da legenda
 // (SyncedCaptions fica em bottom:245; a caixa tem ~90 px de altura).
 export const CAPTION_BAND_TOP = 1570;
@@ -993,9 +1002,9 @@ export const KineticTitle: React.FC<{
       {underline && (
         <svg
           width={underlineWidth}
-          height="22"
-          viewBox={`0 0 ${underlineWidth} 22`}
-          style={{ marginTop: 6, overflow: "visible" }}
+          height={TITLE_UNDERLINE_HEIGHT}
+          viewBox={`0 0 ${underlineWidth} ${TITLE_UNDERLINE_HEIGHT}`}
+          style={{ marginTop: TITLE_UNDERLINE_GAP, overflow: "visible" }}
         >
           <path
             d={`M 10 12 Q ${underlineWidth / 2} 4 ${underlineWidth - 10} 14`}

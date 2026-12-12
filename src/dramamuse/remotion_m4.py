@@ -133,6 +133,9 @@ CARD_ESPACAMENTO_MIN_S = 12.0
 # heroi viola a regra 9) e o close do fundo saiu na rodada 11. `punch` e o
 # close do rosto; lado/espelho deslocam o heroi.
 REENQUADRAMENTOS = ("punch", "lado", "espelho")
+# Marca no TSX deterministico: `regerar_cortes_montagem` so aceita refazer o
+# registro de um episodio que a montagem deterministica escreveu.
+MARCA_TSX_DETERMINISTICO = "// dramamuse: montagem deterministica"
 _ESCALA_REENQUADRO = {"lado": 1.5}
 _DESLOCAMENTO_Y_REENQUADRO = {"lado": 0.04}
 _DESLOCAMENTO_X_LADO = 220.0
@@ -1572,6 +1575,26 @@ def _extrair_tsx_opcional(texto: str) -> str | None:
     return None
 
 
+def _injetar_abaixo_do_titulo(tsx: str) -> str:
+    """Garante `abaixoDoTitulo` em todo `ChalkStamp` quando ha `KineticTitle`.
+
+    O TSX do LLM pode omitir a prop opcional; sem ela o carimbo fica na faixa
+    250..360 e cruza a caixa do titulo (que com o sublinhado chega a ~379 px).
+    Quando o arquivo tem titulo, todo carimbo empilha abaixo da caixa dele.
+    Idempotente: quem ja traz a prop nao muda.
+    """
+    if "<KineticTitle" not in tsx:
+        return tsx
+
+    def _acrescentar(achado: re.Match[str]) -> str:
+        tag = achado.group(0)
+        if "abaixoDoTitulo" in tag:
+            return tag
+        return tag.replace("<ChalkStamp", "<ChalkStamp\n            abaixoDoTitulo={true}", 1)
+
+    return re.sub(r"<ChalkStamp\b[^>]*", _acrescentar, tsx)
+
+
 def _chamar_m4_api(
     mensagens: list[dict[str, Any]],
     key: str,
@@ -2924,6 +2947,7 @@ def _revisar_visual(
     corrigido = _extrair_tsx_opcional(bruto)
     aplicou = False
     if corrigido and len(corrigido) >= 200:
+        corrigido = _injetar_abaixo_do_titulo(corrigido)
         episode_tsx.write_text(corrigido, encoding="utf-8")
         try:
             tsc = _rodar_tsc(work_dir)
@@ -3751,6 +3775,28 @@ def _reservar_faixa_titulo(
         sticker["x"] = _encaixar_x(sticker["x"], sticker["width"])
 
 
+def _assinatura_enquadramento(
+    stickers: list[dict[str, Any]] | None,
+) -> tuple[Any, ...] | None:
+    """Assinatura do enquadramento exibido: recorte, caixa e espelho do heroi.
+
+    Rodada 12: e o que decide se o inicio de uma batida e corte de verdade. O
+    FLIP continua so quando a assinatura nao muda em relacao ao ultimo trecho
+    exibido (o fim da batida anterior, ja com o ultimo reenquadro).
+    """
+    if not stickers:
+        return None
+    heroi = stickers[0]
+    return (
+        str(heroi.get("_id") or ""),
+        round(float(heroi.get("x") or 0.0), 2),
+        round(float(heroi.get("y") or 0.0), 2),
+        round(float(heroi.get("width") or 0.0), 2),
+        round(float(heroi.get("height") or 0.0), 2),
+        bool(heroi.get("espelhado")),
+    )
+
+
 def _layout_batida(
     batida: dict[str, Any],
     arquivos_recorte: dict[str, str],
@@ -4197,11 +4243,14 @@ def gerar_tsx_deterministico(
             cortes_montagem[frame] = tipo
 
     indice_global = 0
-    # Regra 10: layout da batida anterior por recorte, para a transicao FLIP.
-    layout_anterior: dict[str, dict[str, Any]] = {}
-    # Rodada 12: recorte da batida anterior. FLIP (mesmo recorte continuando)
-    # nao e corte; so o recorte novo entra no registro.
-    recorte_anterior: str | None = None
+    # Regra 10: stickers do ultimo trecho exibido (o fim da batida anterior,
+    # ja com o ultimo reenquadro). O FLIP parte desta caixa, nao da caixa-base
+    # da batida anterior (rodada 12: o FLIP antigo ignorava o ultimo trecho).
+    trecho_anterior: list[dict[str, Any]] | None = None
+    # Rodada 12: enquadramento efetivo do ultimo trecho exibido. Reenquadro
+    # (punch/lado/espelho) nao troca o recorte, mas muda a caixa; voltar para
+    # a caixa-base na batida seguinte e um corte real e entra no registro.
+    enquadramento_anterior: tuple[Any, ...] | None = None
     # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
     primeira_batida_plano = (
         (atos[0].get("batidas") or [None])[0] if atos else None
@@ -4320,16 +4369,10 @@ def gerar_tsx_deterministico(
                     "escala": primeira_batida_plano.get("escala") or "hero",
                     "entrada": primeira_batida_plano.get("entrada") or batida.get("entrada"),
                 }
-            # Rodada 12: a batida so e corte quando o enquadramento troca de
-            # fato. Mesmo recorte continuando anima com FLIP (continuous=true),
-            # regra 10 de docs/remotion-polimento.md.
-            recorte_efetivo = str(batida_layout.get("recorte") or "")
-            if (
-                recorte_efetivo != recorte_anterior
-                or recorte_trocado_no_fecho
-            ):
-                _registrar_corte(b_inicio, "batida")
-            recorte_anterior = recorte_efetivo
+            # Rodada 12: a batida so e corte quando o enquadramento efetivo
+            # (recorte, caixa x/y/largura/altura e espelho) muda em relacao ao
+            # ultimo trecho exibido. Mesmo enquadramento continuando anima com
+            # FLIP (continuous=true), regra 10.
             stickers = _layout_batida(
                 batida_layout,
                 arquivos_recorte,
@@ -4345,15 +4388,33 @@ def gerar_tsx_deterministico(
                 caixas_alfa=caixas_alfa,
                 topo_minimo=topo_cabecalho if cabecalho_visivel else None,
             )
+            enquadramento_atual = _assinatura_enquadramento(stickers)
+            mudou_enquadramento = (
+                enquadramento_anterior is not None
+                and enquadramento_atual != enquadramento_anterior
+            )
+            if enquadramento_anterior is None or mudou_enquadramento:
+                _registrar_corte(b_inicio, "batida")
             camadas: list[str] = []
             # Rodada 7 (A): cartao/carimbo/grafico sobrevivem ao corte de
             # reenquadramento (ficam parados enquanto o recorte corta).
             camadas_conteudo: list[str] = []
+            anterior_por_id = {
+                str(anterior["_id"]): anterior
+                for anterior in (trecho_anterior or ())
+            }
             for st in stickers:
-                continuacao = layout_anterior.get(str(st["_id"]))
+                continuacao = anterior_por_id.get(str(st["_id"]))
                 props_continuacao = ""
-                if continuacao is not None and not recorte_trocado_no_fecho:
-                    # Regra 10: FLIP a partir da caixa da batida anterior.
+                if (
+                    continuacao is not None
+                    and not mudou_enquadramento
+                    and not recorte_trocado_no_fecho
+                ):
+                    # Regra 10: FLIP puro, a partir da caixa do ultimo trecho
+                    # exibido. Se o enquadramento mudou, e corte seco: o
+                    # CutoutSticker entra na caixa nova sem animar do lugar
+                    # antigo.
                     props_continuacao = (
                         "\n            continuous={true}"
                         f"\n            fromX={{{continuacao['x']}}}"
@@ -4396,7 +4457,6 @@ def gerar_tsx_deterministico(
                     f"            cameraStart={{{camada_camera_start}}}\n"
                     "          />"
                 )
-            layout_anterior = {str(st["_id"]): st for st in stickers}
 
             grafico = batida.get("grafico")
             tem_grafico_batida = isinstance(grafico, dict) and (
@@ -4465,9 +4525,17 @@ def gerar_tsx_deterministico(
                     (0.0, float(FAIXA_CABECALHO_TOPO),
                      float(WIDTH), float(FAIXA_CABECALHO_BASE)),
                 )
+                # Titulo e carimbo na mesma cena: o carimbo empilha abaixo da
+                # caixa real do titulo (com sublinhado), nunca por cima dela.
+                props_abaixo = (
+                    "\n            abaixoDoTitulo={true}"
+                    if mostra_titulo and b_rel < janela_titulo_fim
+                    else ""
+                )
                 camadas_conteudo.append(
                     "          <ChalkStamp\n"
-                    f"            text={{{json.dumps(carimbo.strip(), ensure_ascii=False)}}}\n"
+                    f"            text={{{json.dumps(carimbo.strip(), ensure_ascii=False)}}}"
+                    f"{props_abaixo}\n"
                     "            y={330}\n"
                     "            width={900}\n"
                     "            enterFrame={4}\n"
@@ -4627,6 +4695,11 @@ def gerar_tsx_deterministico(
                         + bloco
                         + "\n        </Sequence>"
                     )
+            ultimo_payload = segmentos[-1][3]
+            trecho_anterior = (
+                list(ultimo_payload) if ultimo_payload is not None else stickers
+            )
+            enquadramento_anterior = _assinatura_enquadramento(trecho_anterior)
             indice_global += 1
 
         titulo_jsx = ""
@@ -4689,6 +4762,7 @@ def gerar_tsx_deterministico(
         )
 
     return (
+        MARCA_TSX_DETERMINISTICO + "\n"
         'import React from "react";\n'
         'import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";\n'
         f'import {{ {", ".join(kit_imports)} }} from "./components/HorrorKit";\n\n'
@@ -4710,6 +4784,7 @@ def gravar_cortes_montagem(
     *,
     fps: int = FPS,
     duracao_s: float,
+    modo: str = "deterministico",
 ) -> Path:
     """Grava `cortes_montagem.json` na pasta do episodio (rodada 12).
 
@@ -4718,6 +4793,10 @@ def gravar_cortes_montagem(
     em `destino`: o `--verificar` so usa o registro se ele bater com o
     `short.mp4` verificado, entao um fallback/capa que reescreva o video cai
     de volta no detector (scdet).
+
+    `modo` marca de onde veio o registro. So a montagem deterministica produz
+    os cortes registrados; o `regerar_cortes_montagem` recusa episodios de
+    outro modo para nunca gravar cortes do deterministico no MP4 do LLM.
     """
     registros: dict[int, str] = {}
     for item in cortes:
@@ -4730,6 +4809,7 @@ def gravar_cortes_montagem(
             {
                 "fps": fps,
                 "duracao_s": round(float(duracao_s), 3),
+                "modo": str(modo),
                 "sha256_short": _sha256_arquivo(Path(destino)),
                 "cortes": [
                     {"frame": frame, "tempo_s": round(frame / fps, 3), "tipo": tipo}
@@ -4780,6 +4860,43 @@ def _assets_do_disco(pasta: Path, plano: dict[str, Any]) -> list[dict[str, Any]]
     return assets
 
 
+def _modo_da_montagem(pasta: Path) -> str | None:
+    """Modo que montou o episodio: registro, manifesto ou o proprio TSX.
+
+    O `cortes_montagem.json` nasce com `modo`; episodios antigos nao tem o
+    campo e caem no `remotion_modo` do manifesto. O TSX deterministico carrega
+    `MARCA_TSX_DETERMINISTICO`; um TSX sem a marca e sem manifesto e ambíguo.
+    """
+    registro_path = pasta / "cortes_montagem.json"
+    if registro_path.is_file():
+        try:
+            registro = json.loads(registro_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            registro = None
+        if isinstance(registro, dict):
+            modo = registro.get("modo")
+            if isinstance(modo, str) and modo.strip():
+                return modo.strip()
+    manifesto_path = pasta / "manifesto.json"
+    if manifesto_path.is_file():
+        try:
+            manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifesto = None
+        if isinstance(manifesto, dict):
+            modo = manifesto.get("remotion_modo")
+            if isinstance(modo, str) and modo.strip():
+                return modo.strip()
+    tsx = pasta / "remotion_episode.tsx"
+    if tsx.is_file():
+        try:
+            if MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8"):
+                return "deterministico"
+        except OSError:
+            return None
+    return None
+
+
 def regerar_cortes_montagem(pasta: str | Path) -> Path:
     """Recalcula `cortes_montagem.json` de um episodio ja renderizado (rodada 12).
 
@@ -4787,11 +4904,21 @@ def regerar_cortes_montagem(pasta: str | Path) -> Path:
     SRT/ASS e `roteiro.json`) e roda `gerar_tsx_deterministico` so para coletar
     o registro. Mantem o `sha256_short` do `short.mp4` existente: nada e
     re-renderizado.
+
+    So vale para episodio montado no modo deterministico: o `short.mp4` do LLM
+    nao segue os cortes do gerador, e gravar o registro deterministico nele
+    seria mentira com o sha do video errado. Recusa com erro claro.
     """
     pasta = Path(pasta)
     video = pasta / "short.mp4"
     if not video.is_file():
         raise FileNotFoundError(f"short.mp4 ausente em {pasta}")
+    modo = _modo_da_montagem(pasta)
+    if modo not in ("deterministico", "deterministico_fallback"):
+        raise RuntimeError(
+            "regerar_cortes_montagem so aceita episodio montado no modo "
+            f"deterministico; {pasta} esta como {modo!r}"
+        )
     plano = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
     roteiro_path = pasta / "roteiro.json"
     roteiro = (
@@ -4939,7 +5066,7 @@ def montar_remotion_m4(
                     bruto, encoding="utf-8",
                 )
                 usos.append({**uso, "etapa": etapa})
-                tsx = _extrair_tsx(bruto)
+                tsx = _injetar_abaixo_do_titulo(_extrair_tsx(bruto))
                 if len(tsx) < 200 or "export const Episode" not in tsx:
                     erro = f"Invalid or incomplete TSX ({len(tsx)} chars)."
                 else:
@@ -4991,7 +5118,7 @@ def montar_remotion_m4(
         if cortes_registrados and os.path.isfile(destino):
             gravar_cortes_montagem(
                 pasta, cortes_registrados, destino,
-                fps=FPS, duracao_s=total_frames / FPS,
+                fps=FPS, duracao_s=total_frames / FPS, modo=modo_efetivo,
             )
 
     custo = round(sum(float(u.get("estimated_cost_usd") or 0.0) for u in usos), 5)

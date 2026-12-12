@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from dramamuse import remotion_m4
@@ -183,16 +184,72 @@ def test_kit_usa_no_maximo_duas_familias_e_sem_serifada():
     assert "faixaDaLegenda" in kit
 
 
+def _constante_do_kit(kit: str, nome: str):
+    """Valor numerico de uma constante do kit (resolve referencias a outras)."""
+    achado = re.search(
+        rf"^(?:export )?const {nome} = ([^;]+);", kit, flags=re.M,
+    )
+    assert achado, f"constante {nome} ausente no kit"
+    expressao = achado.group(1).strip()
+
+    def _trocar(ref: re.Match[str]) -> str:
+        return str(_constante_do_kit(kit, ref.group(0)))
+
+    return eval(
+        re.sub(r"\b[A-Z][A-Z0-9_]*\b", _trocar, expressao),
+        {"__builtins__": {}}, {},
+    )
+
+
+def _unidades_bebas(kit: str, texto: str) -> float:
+    """Soma dos avancos reais da BebasNeue (tabela LETRA_BEBAS do kit)."""
+    bloco = kit[kit.index("const LETRA_BEBAS"):]
+    bloco = bloco[: bloco.index("};")]
+    tabela = {
+        chave: float(valor)
+        for chave, valor in re.findall(r'"?(.)"?:\s*(\d\.\d+)', bloco)
+    }
+    fallback = float(re.search(r"LARGURA_FALLBACK_BEBAS = (\d\.\d+)", kit).group(1))
+    return sum(tabela.get(caractere.upper(), fallback) for caractere in texto)
+
+
+def _caixa_do_titulo(kit: str, texto: str, size: int = 110, y: int = 250):
+    """Caixa real (topo, base) do KineticTitle, com o sublinhado, pelo kit."""
+    largura_util = (
+        _constante_do_kit(kit, "STAGE_WIDTH") - 2 * _constante_do_kit(kit, "SAFE_MARGIN")
+    )
+    topo_faixa = _constante_do_kit(kit, "HEADER_BAND_TOP")
+    base_faixa = _constante_do_kit(kit, "HEADER_BAND_BOTTOM")
+    espaco = _constante_do_kit(kit, "ESPACO_TITULO_PX")
+    limpo = texto.strip()
+    alvo = largura_util * _constante_do_kit(kit, "TITLE_TARGET_WIDTH")
+    fonte_largura = int(
+        (alvo - max(0, len(limpo) - 1) * espaco) / _unidades_bebas(kit, limpo)
+    )
+    fonte_maxima = min(
+        max(round(size * 1.12), _constante_do_kit(kit, "TITLE_MIN_FONT")), 110,
+    )
+    fonte = min(fonte_maxima, fonte_largura)
+    fonte = max(34, min(fonte, int((base_faixa - topo_faixa) / 0.92)))
+    altura_texto = fonte * 0.92
+    topo = min(max(y, topo_faixa), base_faixa - altura_texto)
+    base = (
+        topo + altura_texto
+        + _constante_do_kit(kit, "TITLE_UNDERLINE_GAP")
+        + _constante_do_kit(kit, "TITLE_UNDERLINE_HEIGHT")
+    )
+    return topo, base
+
+
 def test_kit_empilha_carimbo_abaixo_do_titulo_sem_sobreposicao():
     kit = KIT.read_text(encoding="utf-8")
-    base_titulo = int(re.search(r"HEADER_BAND_BOTTOM = (\d+);", kit).group(1))
-    gap = int(re.search(r"STAMP_STACK_GAP = (\d+);", kit).group(1))
-    stack_top = int(
-        re.search(r"STAMP_STACK_TOP = (\d+) \+ STAMP_STACK_GAP", kit).group(1)
-    ) + gap
-    # O titulo sempre termina em <= base_titulo (250..360); com `abaixoDoTitulo`
-    # o carimbo comeca em stack_top, entao as caixas nunca se tocam.
-    assert stack_top > base_titulo
+    # Titulo "THE DOOR" em y=250: a caixa real (com sublinhado) chega a 379,2
+    # px, nao a 360. A faixa 250..360 antiga deixava o carimbo em 376, por cima.
+    _, base_titulo = _caixa_do_titulo(kit, "THE DOOR", size=110, y=250)
+    assert base_titulo == pytest.approx(379.2, abs=0.2)
+    assert _constante_do_kit(kit, "STAMP_STACK_TOP") >= base_titulo
+    # Sem `abaixoDoTitulo`, o clamp antigo (base 360) cruzava o titulo.
+    assert _constante_do_kit(kit, "STAMP_BAND_BOTTOM") + 16 < base_titulo
     assert "abaixoDoTitulo?: boolean;" in kit
     carimbo = kit[kit.index("export const ChalkStamp"):]
     trecho = carimbo[carimbo.index("const alturaTexto"):]
@@ -201,6 +258,61 @@ def test_kit_empilha_carimbo_abaixo_do_titulo_sem_sobreposicao():
     # Sem titulo (modo deterministico), a faixa e o clamp antigos continuam.
     assert "STAMP_BAND_TOP = 250;" in kit
     assert "STAMP_BAND_BOTTOM = 360;" in kit
+
+
+def test_tsx_do_llm_sem_abaixo_do_titulo_nao_cruza_a_caixa_do_titulo():
+    kit = KIT.read_text(encoding="utf-8")
+    topo_titulo, base_titulo = _caixa_do_titulo(kit, "THE DOOR", size=110, y=250)
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <KineticTitle title={\"THE DOOR\"} y={250} size={110} />\n"
+        "    <ChalkStamp\n"
+        "      text={\"NAO ABRA\"}\n"
+        "      y={330}\n"
+        "      width={900}\n"
+        "      enterFrame={4}\n"
+        "    />\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    assert "abaixoDoTitulo" not in tsx
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # O pos-processador injeta a prop: o carimbo empilha abaixo do titulo.
+    assert "abaixoDoTitulo={true}" in carimbo
+    topo_carimbo = _constante_do_kit(kit, "STAMP_STACK_TOP")
+    assert topo_carimbo >= base_titulo
+    assert topo_titulo < base_titulo
+    # Idempotente e sem titulo nao mexe.
+    assert remotion_m4._injetar_abaixo_do_titulo(corrigido) == corrigido
+    sem_titulo = tsx.replace(
+        '    <KineticTitle title={"THE DOOR"} y={250} size={110} />\n', "",
+    )
+    assert "abaixoDoTitulo" not in remotion_m4._injetar_abaixo_do_titulo(sem_titulo)
+
+
+def test_tsx_deterministico_empilha_carimbo_abaixo_do_titulo():
+    # Titulo do ato no gancho e carimbo numa batida seguinte dentro da janela:
+    # o gerador marca o carimbo para empilhar abaixo da caixa do titulo.
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 150, "paleta": "noir",
+            "fundo_id": None, "titulo": "THE DOOR",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=60),
+                _batida("a", inicio_frame=60, fim_frame=150, carimbo="NAO ABRA"),
+            ],
+        }],
+    }
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 150)
+    assert "<KineticTitle" in tsx and "<ChalkStamp" in tsx
+    carimbo = tsx[tsx.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    assert "abaixoDoTitulo={true}" in carimbo
 
 
 # --- regra 6: flash ---------------------------------------------------------
@@ -495,18 +607,12 @@ def _campos_cutout(bloco: str) -> dict[str, float]:
 
 
 def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
-    primeiro = _batida(
-        "a", inicio_frame=0, fim_frame=120,
-        composicao="entrada_lateral", entrada="slide",
-    )
-    segundo = _batida(
-        "a", inicio_frame=120, fim_frame=240, composicao="solo_close",
-    )
+    # Mesmo recorte E mesmo enquadramento: FLIP puro (continuous=true).
+    primeiro = _batida("a", inicio_frame=0, fim_frame=120)
+    segundo = _batida("a", inicio_frame=120, fim_frame=240)
     # terceira batida so para a segunda nao ser o fecho (o fecho repete o
     # enquadramento do primeiro plano e nao faz FLIP)
-    terceiro = _batida(
-        "a", inicio_frame=240, fim_frame=360, composicao="solo_close",
-    )
+    terceiro = _batida("a", inicio_frame=240, fim_frame=360)
     plano = _plano_um_ato([primeiro, segundo, terceiro])
     plano["atos"][0]["fim_frame"] = 360
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=360)
@@ -1607,15 +1713,16 @@ def test_tsx_registro_de_montagem_marca_virada_batida_e_reenquadro():
     assert len(frames) == len(set(frames)), "frame duplicado no registro"
     assert 0 not in frames, "frame 0 nao conta"
     assert {"frame": 300, "tipo": "virada"} in registro
-    # Batidas com o MESMO recorte continuam via FLIP (continuous=true): nao
-    # sao corte e nao entram no registro (regra 10).
-    assert {"frame": 150, "tipo": "batida"} not in registro
-    assert {"frame": 450, "tipo": "batida"} not in registro
+    # Rodada 12: a batida anterior terminou num reenquadro (punch/lado), entao
+    # a batida seguinte volta para a caixa-base: e troca real de enquadramento
+    # e entra no registro, mesmo com o mesmo recorte.
+    assert {"frame": 150, "tipo": "batida"} in registro
+    assert {"frame": 450, "tipo": "batida"} in registro
     tipos = {c["tipo"] for c in registro}
     assert tipos & set(remotion_m4.TIPOS_CORTE), "nenhum reenquadro registrado"
 
 
-def test_registro_de_batida_so_quando_o_recorte_troca():
+def test_registro_de_batida_so_quando_o_enquadramento_muda():
     plano = {
         "recortes": [{"id": "a", "ameaca": False}, {"id": "b", "ameaca": False}],
         "fundos": [],
@@ -1623,8 +1730,10 @@ def test_registro_de_batida_so_quando_o_recorte_troca():
             "inicio_frame": 0, "fim_frame": 480, "paleta": "noir",
             "fundo_id": None, "titulo": "",
             "batidas": [
+                # Mesma composicao: o enquadramento nao muda (FLIP puro).
                 _batida("a", inicio_frame=0, fim_frame=120),
                 _batida("a", inicio_frame=120, fim_frame=240),
+                # Recorte novo.
                 _batida("b", inicio_frame=240, fim_frame=360),
                 _batida("b", inicio_frame=360, fim_frame=480),
             ],
@@ -1635,10 +1744,49 @@ def test_registro_de_batida_so_quando_o_recorte_troca():
         plano, [], 480, registro_cortes=registro,
     )
     frames = [c["frame"] for c in registro]
-    # Mesmo recorte continuando: FLIP, nao corte.
-    assert 120 not in frames, "continuacao do recorte a virou corte"
+    # Mesmo recorte E mesma caixa: FLIP, nao corte.
+    assert 120 not in frames, "continuacao pura (FLIP) virou corte"
     # Recorte novo: corte de batida.
     assert {"frame": 240, "tipo": "batida"} in registro
+
+
+def test_batida_que_volta_a_caixa_base_depois_de_reenquadro_e_corte():
+    # Caso real: a batida termina num reenquadro "lado" de 924 px e a batida
+    # seguinte, com o MESMO recorte, volta para a caixa-base de 848 px no
+    # quadro 240. Antes o registro so olhava o id do recorte e perdia esse
+    # corte; o FLIP ainda partia da caixa-base da batida anterior.
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=240),
+                _batida("a", inicio_frame=240, fim_frame=420),
+                _batida("a", inicio_frame=420, fim_frame=600),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    registro: list[dict] = []
+    tsx = remotion_m4.gerar_tsx_deterministico(
+        plano, [], 600, captions, registro_cortes=registro,
+    )
+    assert {"frame": 240, "tipo": "batida"} in registro
+    blocos = CUTOUT_RE.findall(tsx)
+    larguras = [_campos_cutout(bloco)["width"] for bloco in blocos]
+    # O ultimo trecho exibido antes do quadro 240 e o reenquadro de ~924 px.
+    indice_base = next(
+        i for i, bloco in enumerate(blocos)
+        if "reframe={true}" not in bloco and _campos_cutout(bloco)["width"] < 900
+    )
+    assert round(larguras[indice_base - 1]) == 924
+    assert larguras[indice_base] == 848
+    # Troca real de enquadramento: corte seco, sem FLIP da caixa antiga.
+    bloco_base = blocos[indice_base]
+    assert "continuous={true}" not in bloco_base
+    assert "fromWidth" not in bloco_base
 
 
 def test_tsx_nenhuma_batida_gera_close_de_fundo_sem_figura():

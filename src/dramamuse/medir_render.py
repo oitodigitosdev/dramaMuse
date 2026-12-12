@@ -290,6 +290,25 @@ def _sha256(caminho: Path) -> str:
     return h.hexdigest()
 
 
+def _duracao_para_filtrar(
+    video: Path, registro: dict, duracao: float | None,
+) -> float | None:
+    """Duracao que corta o registro: a passada, a do proprio registro ou o ffprobe."""
+    if duracao is not None:
+        return float(duracao)
+    guardada = registro.get("duracao_s")
+    if (
+        isinstance(guardada, (int, float)) and not isinstance(guardada, bool)
+        and math.isfinite(float(guardada)) and float(guardada) > 0
+    ):
+        return float(guardada)
+    try:
+        medida = float(duracao_s(Path(video)))
+    except Exception:  # noqa: BLE001 - sem ffprobe, cai no filtro so por 0 < t
+        return None
+    return medida if math.isfinite(medida) and medida > 0 else None
+
+
 def cortes_da_montagem(
     video: Path, duracao: float | None = None,
 ) -> list[float] | None:
@@ -298,7 +317,9 @@ def cortes_da_montagem(
     Le `cortes_montagem.json` da pasta do video. Devolve None (e o chamador cai
     no scdet) quando o arquivo nao existe, esta malformado ou o `sha256_short`
     nao bate com o video verificado (render refeito, fallback ffmpeg ou capa
-    que reescreveu o MP4). Tempos fora de `0 < t < duracao` sao descartados.
+    que reescreveu o MP4). Tempos fora de `0 < t < duracao` sao sempre
+    descartados; sem `duracao`, usa a `duracao_s` do registro e, por fim, o
+    ffprobe do video.
     """
     arquivo = Path(video).parent / CORTES_MONTAGEM
     try:
@@ -319,6 +340,7 @@ def cortes_da_montagem(
     cortes = registro.get("cortes")
     if not isinstance(cortes, list):
         return None
+    limite = _duracao_para_filtrar(Path(video), registro, duracao)
     tempos: list[float] = []
     for item in cortes:
         try:
@@ -329,7 +351,7 @@ def cortes_da_montagem(
             return None
         if tempo <= 0:
             continue  # fora de 0 < t
-        if duracao is not None and tempo >= duracao:
+        if limite is not None and tempo >= limite:
             continue  # fora de t < duracao
         tempos.append(tempo)
     return sorted(set(tempos))
@@ -718,23 +740,29 @@ def _confirmar_cortes(
 ) -> int:
     """Quantos cortes registrados o detector confirma (1 deteccao = 1 corte).
 
-    Casamento guloso: cada deteccao confirma no maximo um corte registrado,
-    sempre o mais proximo ainda livre dentro de `raio`. Uma deteccao perto de
-    varios cortes registrados confirma so um deles.
+    Emparelhamento maximo 1-para-1 dentro de `raio`. As duas listas vao
+    ordenadas e um par viavel nunca "atrapalha" outro mais adiante, entao a
+    varredura de dois ponteiros que casa o par viavel mais cedo e otima em
+    intervalos. O guloso antigo pelo vizinho mais proximo podia gastar um corte
+    que outra deteccao so ela alcancava e confirmar menos do que o possivel.
     """
-    livres = sorted(registrados)
+    cortes = sorted(registrados)
+    deteccoes = sorted(detector)
     confirmados = 0
-    for tempo in sorted(detector):
-        melhor_indice = None
-        melhor_distancia = raio
-        for indice, corte in enumerate(livres):
-            distancia = abs(tempo - corte)
-            if distancia <= melhor_distancia:
-                melhor_distancia = distancia
-                melhor_indice = indice
-        if melhor_indice is not None:
-            livres.pop(melhor_indice)
+    i = j = 0
+    while i < len(cortes) and j < len(deteccoes):
+        tempo = deteccoes[j]
+        corte = cortes[i]
+        if tempo < corte - raio:
+            # Deteccao cedo demais: nenhum corte atual ou seguinte alcanca.
+            j += 1
+        elif tempo > corte + raio:
+            # Corte sem deteccao possivel: passa para o proximo corte.
+            i += 1
+        else:
             confirmados += 1
+            i += 1
+            j += 1
     return confirmados
 
 
