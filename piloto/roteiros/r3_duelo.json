@@ -1,0 +1,96 @@
+{
+  "formato": "r3",
+  "template": "duelo",
+  "titulo": "The Horseman Took the Wrong Trail",
+  "descricao": "A forest guardian against a headless rider, decided by the old weaknesses of each legend.",
+  "duelo": {
+    "x": {
+      "nome": "Curupira",
+      "poder": "the forest itself",
+      "caca": "a whistle that sounds like a friend",
+      "fraqueza": "iron",
+      "fraqueza_detalhe": "a knife at the trailhead makes him keep his distance"
+    },
+    "y": {
+      "nome": "the Headless Horseman",
+      "poder": "fear",
+      "caca": "hoofbeats behind you, always the same distance away",
+      "fraqueza": "running water",
+      "fraqueza_detalhe": "he cannot cross a stream"
+    }
+  },
+  "veredito": {
+    "vencedor": "Curupira",
+    "virada": "the fight happens on his ground"
+  },
+  "variantes": {},
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "Curupira vs the Headless Horseman. Who wins? At midnight a rider carrying a burning pumpkin crosses into the Amazon. The tracks ahead of him point straight back at his horse."
+    },
+    {
+      "beat": "round_x",
+      "texto": "Round one: Curupira. His power is the forest itself. His hunt begins with a whistle that sounds like a friend, and every trail bends back to him. His weakness is iron: a knife at the trailhead makes him keep his distance."
+    },
+    {
+      "beat": "round_y",
+      "texto": "Round two: the Headless Horseman. His power is fear. His hunt begins with hoofbeats behind you, always the same distance away. His weakness is running water: he cannot cross a stream."
+    },
+    {
+      "beat": "choque",
+      "texto": "The Horseman charges. Curupira whistles, and the road twists into a swamp fed by running water. The horse sinks to its chest, and the pumpkin goes out."
+    },
+    {
+      "beat": "choque",
+      "texto": "The Horseman throws his pumpkin at the whistle. It bursts against a tree. In the flash he sees Curupira backing away from the iron buckle on his saddle."
+    },
+    {
+      "beat": "choque",
+      "texto": "He unhooks the iron buckle and swings it low. Curupira jumps backward onto a narrow log. The rider follows the tracks at a gallop, straight toward running water."
+    },
+    {
+      "beat": "veredito",
+      "texto": "Curupira wins. The fight happens on his ground. Those backward footprints led away from the log, not onto it. The rider stops at the water. Behind him, the forest closes over the road."
+    },
+    {
+      "beat": "fecho",
+      "texto": "Who do you think wins?"
+    }
+  ],
+  "gancho_tela": "The rider took the bait",
+  "planos": [
+    [
+      "Curupira and the Headless Horseman facing each other at a crossroads",
+      "Backward tracks beneath a raised hoof"
+    ],
+    [
+      "Curupira whistling through his hands",
+      "An iron blade stuck upright at the trailhead"
+    ],
+    [
+      "A headless rider lifting a blazing pumpkin",
+      "A horse balking at a running stream"
+    ],
+    [
+      "Curupira folding the trail into a marsh",
+      "A horse sinking into black mud"
+    ],
+    [
+      "A shattered pumpkin against a tree",
+      "Fire glinting on the rider's iron buckle"
+    ],
+    [
+      "Curupira springing backwards off a log",
+      "Hooves following tracks toward white water"
+    ],
+    [
+      "Curupira waving from the dry bank",
+      "Roots closing across the road behind the rider"
+    ],
+    [
+      "Curupira and the rider separated by the river",
+      "A single set of reversed tracks on the far bank"
+    ]
+  ]
+}

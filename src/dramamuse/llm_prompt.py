@@ -118,33 +118,87 @@ REGRAS_NARRADOR_ANIMADO = (
 )
 
 
-def _prompt_avulso(tema: str, ct, template_video: str | None = None) -> str:
+def _instrucoes_formato(formato: dict) -> tuple[str, str]:
+    """Duracao/alvo de palavras e bloco de batidas/variantes de um roteiro piloto."""
+    from .roteiros import registro as roteiros_registro
+
+    duracao = formato.get("duracao_s")
+    alvo = roteiros_registro.alvo_palavras(formato)
+    if duracao and alvo:
+        lo, hi = duracao
+        instrucao = (
+            f"For this format aim for {alvo[0]}-{alvo[1]} words so the narration "
+            f"lands in its {lo:g}-{hi:g}s target, replacing the generic duration "
+            "reference. ")
+    elif duracao:
+        lo, hi = duracao
+        instrucao = (
+            f"For this format aim for a narration of {lo:g}-{hi:g}s, replacing the "
+            "generic duration reference. ")
+    else:
+        instrucao = ("This format has no extra duration reference; keep the "
+                     "flexible target above. ")
+    linhas = [f"FORMAT {formato['nome']} ({formato['template']} "
+              f"v{formato['versao']}):"]
+    if formato.get("batidas"):
+        batidas = " ".join(f"({i}) {b}"
+                           for i, b in enumerate(formato["batidas"], 1))
+        linhas.append("Follow these story beats in order: " + batidas)
+    if formato.get("variantes"):
+        variantes = ", ".join(f"{slot}={opcao}"
+                              for slot, opcao in formato["variantes"].items())
+        linhas.append("Use these chosen variants exactly: " + variantes + ".")
+    return instrucao, " ".join(linhas)
+
+
+def _prompt_avulso(tema: str, ct, template_video: str | None = None,
+                   formato: dict | None = None) -> str:
     from .estilo_xilogravura import ESTILO
+
+    if formato is not None:
+        duracao_alvo, bloco_formato = _instrucoes_formato(formato)
+    else:
+        duracao_alvo = (
+            f"Aim for {ct.palavras[0]}-{ct.palavras[1]} words, about "
+            f"{ct.duracao_alvo_s:g}s; these are flexible references, never "
+            "sacrifice coherence or natural narration. ")
+        bloco_formato = ""
+    narrador = REGRAS_NARRADOR_ANIMADO
+    rubrica = ct.regras.rubrica
+    if formato:
+        rubrica = ("Open with a physical threat. Put any series question, challenge or "
+                   "country introduction immediately after this first spoken sentence. "
+                   "Follow the chosen ending and viewpoint.")
+        narrador = ("The green hoodie mascot appears on screen. Do not mention age "
+                    "in narration. Other human characters are adults. ")
     return (
         f"Write one new standalone story. Brief or job identity: {tema}. "
         "If only an avulso date is provided, invent the premise, creature and location yourself. "
+        + (bloco_formato + " " if formato else (
         "Follow the researched Pontianak editorial template: one uncanny rule or concrete event "
         "in the opening; then a named protagonist and stakes; sensory manifestation; a failed "
         "physical attempt, repeated tension and worsening danger; a clue planted early and paid "
         "off in an earned twist near the final quarter, shown through action; an active choice "
         "with a cost; resolution and a new concrete present threat or ambiguity. "
-        "Keep possession of objects, geography, access, rules and cause/effect consistent. "
+        ))
+        + "Keep possession of objects, geography, access, rules and cause/effect consistent. "
         "Natural spoken prose with and/so/then/but transitions and varied sentence lengths. "
         "Avoid more than two isolated short sentences, encyclopedia definitions, exposition "
         "dumps, colon reveals, announcing the scare, suddenly as a shortcut, mechanical "
         "first/second/third repetition, literal mirrored endings, abstract adjectives without "
         "physical action, or a hook that assumes a previous viewer. "
-        + (REGRAS_NARRADOR_ANIMADO if template_video == "animado" else "")
+        + (narrador if template_video == "animado" else "")
         + f"{regras_gancho_en()}"
         "Frame-zero hook text (gancho_tela.texto) is a complete, self-contained phrase or "
         "clause, no spoiler, up to six words, never ending on a function word (article, "
         "preposition, conjunction or open contraction). Put a physical action in every scene. "
-        f"{ct.regras.rubrica} {REGRAS_ANTI_SLOP_EN} "
-        f"Aim for {ct.palavras[0]}-{ct.palavras[1]} words, about {ct.duracao_alvo_s:g}s; "
-        "these are flexible references, never sacrifice coherence or natural narration. "
+        f"{rubrica} {REGRAS_ANTI_SLOP_EN} "
+        f"{duracao_alvo}"
         f"Use {ct.cenas[0]}-{ct.cenas[1]} scenes, each with fala (English), estilo_voz and "
         "exactly two imagens objects: ancora (0 to 1), descricao, personagens ("
-        + ("adult ages for adult characters; the first-person narrator is the brand "
+        + ("adult characters apart from the brand mascot, who is never a separate asset"
+           if formato and template_video == "animado" else
+           "adult ages for adult characters; the first-person narrator is the brand "
            "mascot, a boy about 10, and is never described as a separate character"
            if template_video == "animado" else "adult ages")
         + "), enquadramento. Each image depicts its spoken beat; maintain character appearances "
@@ -248,9 +302,10 @@ def _prompt_usuario(tema: str, ct) -> str:
     )
 
 
-def _prompt_usuario_en(tema: str, ct, template_video: str | None = None) -> str:
+def _prompt_usuario_en(tema: str, ct, template_video: str | None = None,
+                       formato: dict | None = None) -> str:
     """Pedido do roteiro EN independente (2 imagens por cena e ancora)."""
-    return _prompt_avulso(tema, ct, template_video=template_video)
+    return _prompt_avulso(tema, ct, template_video=template_video, formato=formato)
 
 
 def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
@@ -420,3 +475,12 @@ def _modelo_local_en(tema: str) -> dict:
         },
         "humor_bgm": "noturno_neutro",
     }, tema)
+
+SYSTEM_EN_PILOTO = (
+    f'Write a standalone English folklore short for "{capa.SERIE_PADRAO}". '
+    "Use the requested story format, point of view and ending. Ground the "
+    "fiction in local folklore. No real people, true-event claims, explicit years, "
+    "gore, torture, hate or graphic violence. Set it at night or before dawn. "
+    "All humans except the animated brand mascot are adults. Return only valid JSON. "
+    + REGRAS_ANTI_SLOP_EN
+)

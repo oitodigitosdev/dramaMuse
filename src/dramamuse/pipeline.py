@@ -555,6 +555,19 @@ def _palavras(roteiro: dict) -> int:
     return sum(len(str(c.get("fala", "")).split()) for c in roteiro.get("cenas", []))
 
 
+def problemas_duracao_formato(dados: dict, formato: dict) -> list[str]:
+    """Roteiro gerado precisa caber na duracao alvo do formato piloto."""
+    alvo = roteiros_registro.alvo_palavras(formato)
+    if alvo is None:
+        return []
+    palavras = _palavras(dados)
+    if alvo[0] <= palavras <= alvo[1]:
+        return []
+    minimo, maximo = formato["duracao_s"]
+    return [f"duracao_formato: {palavras} palavras fora de {alvo[0]}-{alvo[1]} "
+            f"para {formato['template']} em {minimo:g}-{maximo:g}s"]
+
+
 def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
     """Fora da estimativa de duracao nao narra."""
     chec = ct.checar_duracao_estimada(_palavras(roteiro))
@@ -1249,17 +1262,36 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     if template not in TEMPLATES_TRATADOS:
         raise NotImplementedError(
             f"template {template} ainda não tem adaptador no pipeline")
+    avulso_exigido = None
+    if roteiro_avulso is not None and "roteiro_template" in roteiro_avulso:
+        avulso_exigido = roteiros_registro.validar_escolha(
+            roteiro_avulso.get("roteiro_template"), contexto="roteiro avulso")
     roteiro_template = roteiros_registro.escolher(
-        os.path.dirname(os.path.abspath(pasta)), pasta, template)
-    if roteiro_template["template"] != roteiros_registro.PADRAO:
+        os.path.dirname(os.path.abspath(pasta)), pasta, template,
+        exigido=avulso_exigido)
+    if roteiro_template["template"] != roteiros_registro.PADRAO and not ct.tomadas:
         raise NotImplementedError(
             f"template de roteiro {roteiro_template['template']} ainda nao "
-            f"tem gerador no pipeline")
+            f"tem gerador no perfil {ct.nome}")
+    if roteiro_template["template"] != roteiros_registro.PADRAO:
+        if roteiro_avulso is not None and avulso_exigido is None:
+            raise ValueError(
+                f"roteiro avulso sem roteiro_template: o template "
+                f"{roteiro_template['template']} exige a escolha explicita "
+                "(template, versao e variantes do catalogo)")
+        if dry_run and roteiro_avulso is None:
+            raise ValueError(
+                f"dry-run nao gera o roteiro {roteiro_template['template']} "
+                "generico: os pilotos exigem um roteiro avulso explicito "
+                "(--avulso) ou geracao real")
     roteiro_template_info = {
         "template": roteiro_template["template"],
         "versao": roteiro_template["versao"],
         "variantes": roteiro_template["variantes"],
     }
+    formato = (roteiros_registro.formato_para_prompt(roteiro_template_info)
+               if roteiro_template["template"] != roteiros_registro.PADRAO
+               else None)
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
     if template == "animado":
@@ -1288,6 +1320,12 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     narracao: dict = {}
 
     def gravar(dados: dict) -> None:
+        salvo = dados.get("roteiro_template")
+        if salvo is not None and salvo != roteiro_template_info:
+            raise ValueError(
+                "roteiro.json e roteiro_template.json conflitam em "
+                f"roteiro_template: roteiro={salvo!r} registro="
+                f"{roteiro_template_info!r}; a retomada nao e relabelada")
         dados["roteiro_template"] = roteiro_template_info
         gravar_roteiro(pasta, dados)
 
@@ -1327,6 +1365,8 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
         if gate_local:
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             problemas += abertura.checar_gancho_forte(dados)
+            if formato is not None:
+                problemas += problemas_duracao_formato(dados, formato)
             gancho = dados.get("gancho_tela")
             texto_gancho = (str(gancho.get("texto") or "").strip()
                             if isinstance(gancho, dict)
@@ -1402,7 +1442,10 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
         return _julgar_script(dados, True)
 
     if roteiro_avulso is not None:
-        roteiro = _normalizar_roteiro(dict(roteiro_avulso), tema)
+        base_avulso = dict(roteiro_avulso)
+        if avulso_exigido is not None:
+            base_avulso["roteiro_template"] = avulso_exigido
+        roteiro = _normalizar_roteiro(base_avulso, tema)
         if avulso:
             from .avulsos import marcar
             marcar(roteiro, tema)
@@ -1447,7 +1490,9 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
                   "pessoa; T2 gera roteiro inventado", flush=True)
             roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
                                         antes_de_medir=antes_de_medir,
-                                        template_video=template)
+                                        template_video=template,
+                                        roteiro_template=(roteiro_template_info
+                                                          if formato is not None else None))
             gravar(roteiro)
             roteiro_novo = True
         else:
@@ -1463,7 +1508,9 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
         # Sem `medir` aqui — a sintese so roda depois do corte >= 8.
         roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
                                     antes_de_medir=antes_de_medir,
-                                    template_video=template)
+                                    template_video=template,
+                                    roteiro_template=(roteiro_template_info
+                                                      if formato is not None else None))
         gravar(roteiro)
         roteiro_novo = True
     if eh_modelado(roteiro):

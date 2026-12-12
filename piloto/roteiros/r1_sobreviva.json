@@ -1,0 +1,61 @@
+{
+  "formato": "r1",
+  "template": "sobreviva",
+  "titulo": "The Fire Snake of the Cane Fields",
+  "descricao": "A blue fire snake hunts by warmth in the cane fields, and the old rule still keeps the farmers alive.",
+  "criatura": "the Fire Snake",
+  "local": "the cane fields",
+  "variantes": {
+    "gancho": "would_you",
+    "fecho": "pergunta"
+  },
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "Blue fire coils around your ankles. Would you survive this? One of the monsters has escaped. It's the Fire Snake of the cane fields. If you see blue light between the stalks, put your lantern out."
+    },
+    {
+      "beat": "aparencia",
+      "texto": "The Fire Snake stretches across the road. Its blue body is as long as a bus and thin as a whip. It has no eyes, only two cold spots that turn toward heat.\nBy day it sleeps under burnt cane; by night it climbs the stalks without bending them."
+    },
+    {
+      "beat": "caca",
+      "texto": "It hunts by warmth. A lantern, a cigarette, a fever, a nervous hand: anything warm draws it through the rows. The first sign is a crackle with no wind. The second is the smell of burnt sugar, close enough to taste."
+    },
+    {
+      "beat": "regra",
+      "texto": "If you hear the crackle, kill your light and stand still. Never run uphill. Never look at the blue glow, and never answer when it speaks in your mother's voice."
+    },
+    {
+      "beat": "fecho",
+      "texto": "At sunrise, there's a coil of black ash where you stood. The ground inside it is still warm. Would you have survived?"
+    }
+  ],
+  "gancho_tela": "The cane is burning",
+  "planos": [
+    [
+      "Fire Snake winding through burning cane by a field gate",
+      "Blue flame reflected in the glass of a lantern"
+    ],
+    [
+      "A long eyeless snake draped over charred cane",
+      "Two dark pits in its head turn toward a glowing ember"
+    ],
+    [
+      "Unbroken cane bending around the Fire Snake",
+      "A trail of ash following the farmer's warm hand"
+    ],
+    [
+      "A smoldering stalk beside the farmer's ear",
+      "Smoke curling from the sugar on his fingers"
+    ],
+    [
+      "A farmer closing the lantern shutter",
+      "A luminous coil passing his mud-caked boots"
+    ],
+    [
+      "A ring of black ash among cut stalks",
+      "A hand hovering over warm ground at dawn"
+    ]
+  ]
+}

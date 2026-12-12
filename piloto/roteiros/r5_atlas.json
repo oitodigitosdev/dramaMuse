@@ -1,0 +1,64 @@
+{
+  "formato": "r5",
+  "template": "sobreviva",
+  "titulo": "The Whistle in the Dust",
+  "descricao": "In Brazil, a bodiless whistle in the dust is the Saci learning your name, and the rule is never to answer.",
+  "criatura": "the Saci",
+  "local": "the backlands",
+  "pais": "Brazil",
+  "sinal": "a whistle spinning in the dust without a body",
+  "ordem": "DO NOT ANSWER WITH YOUR NAME",
+  "variantes": {
+    "gancho": "atlas",
+    "fecho": "ordem"
+  },
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "In Brazil, if you hear a whistle spinning in the dust without a body, DO NOT ANSWER WITH YOUR NAME. That is how the Saci of the backlands learns who you are."
+    },
+    {
+      "beat": "aparencia",
+      "texto": "A red cap spins just above the ground. Underneath it, a boy balances on one leg, grinning.\nYou smell tobacco and wet leaves. He lives inside the little whirlwinds that slip between the banana trees."
+    },
+    {
+      "beat": "caca",
+      "texto": "He follows the sound of your name. Say it once, and the whistle comes closer. Say it twice, and the dust begins to turn in a slow circle around your feet. The third time, you will hear your own voice answering from inside the wind."
+    },
+    {
+      "beat": "regra",
+      "texto": "If you hear the whistle start, toss a knotted rope into the dust. Never say your name. The Saci has to undo every knot before he can follow. You have until the last loop comes loose."
+    },
+    {
+      "beat": "fecho",
+      "texto": "THE LAST KNOT JUST CAME UNDONE. WALK HOME WITHOUT TURNING AROUND."
+    }
+  ],
+  "gancho_tela": "The dust knows your name",
+  "planos": [
+    [
+      "Saci emerging from a tight spiral of dust",
+      "A farm gate rattling in the wind"
+    ],
+    [
+      "A red cap floating above dry soil",
+      "A one-legged figure balancing beneath the cap"
+    ],
+    [
+      "A whirl of tobacco leaves near a barn",
+      "Two banana leaves enclosing a red cap"
+    ],
+    [
+      "Small circles of dust around a traveler's boots",
+      "A grinning mouth in the spinning dust"
+    ],
+    [
+      "A length of knotted rope landing in the dirt",
+      "Saci pulling at the final loop"
+    ],
+    [
+      "The last knot slipping free",
+      "A traveler walking toward a lit porch without looking back"
+    ]
+  ]
+}

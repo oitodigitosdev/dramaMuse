@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 
 from ..templates import registro as video_registro
@@ -67,6 +68,7 @@ def _duracao(valor, id_: str) -> tuple[float, float] | None:
     if (isinstance(minimo, bool) or isinstance(maximo, bool)
             or not isinstance(minimo, (int, float))
             or not isinstance(maximo, (int, float))
+            or not math.isfinite(minimo) or not math.isfinite(maximo)
             or minimo <= 0 or maximo < minimo):
         raise _erro(f"{id_}: duracao_s invalida")
     return (float(minimo), float(maximo))
@@ -183,6 +185,76 @@ def compativeis(template_video: str) -> list[str]:
             if template_video in template.videos_compativeis]
 
 
+def validar_escolha(dados, *, contexto: str = "roteiro_template") -> dict:
+    """Valida `{template, versao, variantes}` contra o catalogo e canoniza.
+
+    `template` e `versao` precisam existir no catalogo com a mesma versao; cada
+    variante fornecida precisa ser um slot conhecido e uma opcao valida. Slots
+    omitidos continuam omitidos: o registro guarda exatamente o que veio.
+    """
+    if not isinstance(dados, dict):
+        raise ValueError(
+            f"{contexto} deve ser um objeto com template, versao e variantes")
+    id_ = dados.get("template")
+    if not isinstance(id_, str) or not id_.strip():
+        raise ValueError(f"{contexto} sem template")
+    template = obter(id_.strip())
+    versao = dados.get("versao")
+    if (isinstance(versao, bool) or not isinstance(versao, int)
+            or versao != template.versao):
+        raise ValueError(
+            f"{contexto}: {template.id} exige versao {template.versao}, "
+            f"veio {versao!r}")
+    brutas = dados.get("variantes")
+    if brutas is None:
+        brutas = {}
+    if not isinstance(brutas, dict):
+        raise ValueError(f"{contexto}: variantes deve ser um objeto")
+    variantes: dict[str, str] = {}
+    for slot, opcao in brutas.items():
+        if slot not in template.variantes:
+            conhecidos = ", ".join(template.variantes) or "nenhum"
+            raise ValueError(
+                f"{contexto}: variante {slot!r} nao existe em {template.id}; "
+                f"slots validos: {conhecidos}")
+        if opcao not in template.variantes[slot]:
+            opcoes = ", ".join(template.variantes[slot])
+            raise ValueError(
+                f"{contexto}: variante {slot}={opcao!r} invalida em "
+                f"{template.id}; use {opcoes}")
+        variantes[slot] = opcao
+    return {"template": template.id, "versao": versao, "variantes": variantes}
+
+
+def formato_para_prompt(escolha) -> dict:
+    """Dados editoriais do catalogo para o prompt do roteiro avulso/piloto."""
+    canonica = validar_escolha(escolha)
+    template = obter(canonica["template"])
+    return {
+        "template": template.id,
+        "nome": template.nome,
+        "versao": template.versao,
+        "duracao_s": template.duracao_s,
+        "batidas": list(template.batidas),
+        "variantes": dict(canonica["variantes"]),
+    }
+
+
+def palavras_por_minuto(variantes: dict) -> int:
+    """Ritmo editorial para estimativas. A duração real depende da voz."""
+    return {"atmosferico": 80, "rapido": 140}.get(variantes.get("ritmo"), 155)
+
+
+def alvo_palavras(formato: dict) -> tuple[int, int] | None:
+    duracao = formato.get("duracao_s")
+    if not duracao:
+        return None
+    palavras_por_s = palavras_por_minuto(formato["variantes"]) / 60
+    minimo, maximo = duracao
+    return (max(1, math.ceil(minimo * palavras_por_s)),
+            max(1, math.floor(maximo * palavras_por_s)))
+
+
 def _aceita_piloto() -> bool:
     """`DRAMAMUSE_ROTEIROS_PILOTO=1` libera template "piloto" no `fixo`."""
     return os.environ.get(ENV_PILOTO) == "1"
@@ -252,17 +324,29 @@ def _primeiro_compativel(template_video: str) -> TemplateRoteiro | None:
 
 
 def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
-             *, persistir: bool = True) -> dict:
+             *, persistir: bool = True, exigido: dict | None = None) -> dict:
     """Decide o template de roteiro, as variantes e registra em disco.
 
     `out_dir` e o diretorio dos episodios (pai de `pasta_episodio`); so serve
     para contar quantas vezes a rotacao recente escolheu cada template.
-    Devolve `{"template", "versao", "variantes", "origem"}`.
+    `exigido` e a escolha declarada por um roteiro avulso: se o episodio ainda
+    nao tem registro, ela substitui as variantes sorteadas e fixa a origem
+    `avulso`; na retomada, precisa concordar exatamente com o arquivo em disco
+    (nada e relabelado). Devolve `{"template", "versao", "variantes", "origem"}`.
     """
+    alvo = validar_escolha(exigido, contexto="roteiro avulso") if exigido is not None else None
     slug = _slug(pasta_episodio)
 
     def registrar(template: TemplateRoteiro, origem: str,
                   variantes: dict | None = None) -> dict:
+        if alvo is not None:
+            if template.id != alvo["template"]:
+                raise ValueError(
+                    f"roteiro avulso exige o roteiro {alvo['template']}, mas a "
+                    f"escolha do episodio foi {template.id}; ajuste o modo "
+                    "explicito (DRAMAMUSE_ROTEIRO) antes de gerar")
+            variantes = alvo["variantes"]
+            origem = "avulso"
         dados = {
             "template": template.id,
             "versao": template.versao,
@@ -278,6 +362,10 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
                                  variantes: dict | None = None) -> dict:
         if not template_video or _compativel(template, template_video):
             return registrar(template, origem, variantes)
+        if alvo is not None:
+            raise ValueError(
+                f"roteiro avulso {template.id} nao e compativel com o template "
+                f"de video {template_video!r}")
         substituto = _primeiro_compativel(template_video)
         if substituto is None:
             raise ValueError(
@@ -287,6 +375,13 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
 
     retomada = _ler_retomada(pasta_episodio)
     if retomada is not None:
+        if alvo is not None:
+            for campo in ("template", "versao", "variantes"):
+                if alvo[campo] != retomada.get(campo):
+                    raise ValueError(
+                        f"roteiro_template em disco conflita com o roteiro "
+                        f"avulso em {campo}: disco={retomada.get(campo)!r} "
+                        f"avulso={alvo[campo]!r}; a retomada nao e relabelada")
         template = obter(retomada["template"])
         if _compativel(template, template_video):
             return retomada

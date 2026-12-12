@@ -73,3 +73,35 @@ Para contribuir, crie uma branch a partir de `origin/staging` e abra o pull requ
 A suíte padrão exclui os testes marcados como `slow`. Para validar mudanças de render com mídia real, rode também `.venv/bin/pytest -q -m slow`.
 
 Consulte o [código da CLI](src/dramamuse/cli.py), o [pipeline de geração](src/dramamuse/pipeline.py) e o [guia de CI, instalação e rollback](DEPLOY.md).
+
+## Pilotos offline
+
+Valide os cinco roteiros e exporte um deles para o CLI.
+
+```sh
+.venv/bin/python scripts/piloto_roteiros.py validar piloto/roteiros/*.json
+.venv/bin/python scripts/piloto_roteiros.py exportar piloto/roteiros/r5_atlas.json --saida out/r5.md
+testa --local -C "$PWD" -- env DRAMAMUSE_ROTEIROS_PILOTO=1 DRAMAMUSE_ROTEIRO=sobreviva DRAMAMUSE_TEMPLATE=dossie .venv/bin/dramamuse --avulso out/r5.md --dry-run --out out/teste-r5
+```
+
+| Roteiro | DRAMAMUSE_ROTEIRO | DRAMAMUSE_TEMPLATE |
+|---|---|---|
+| R1 Você sobreviveria? | sobreviva | dossie |
+| R2 Top 5 | top5 | dossie ou animado |
+| R3 Duelo | duelo | dossie ou animado |
+| R4 Pesadelo | pesadelo | animado |
+| R5 Atlas | sobreviva | dossie |
+
+R5 usa a variante de R1 com gancho `atlas` e fecho `ordem`.
+T1 Dossiê e T2 Animado usam o CLI. T3 Ficha, T4 Atlas e T5 Roleta têm entradas próprias.
+T5 usa a composição do T2 e mantém o sorteio em `roleta.json`. Use outra pasta para um novo sorteio.
+
+```sh
+.venv/bin/python scripts/piloto_ficha.py --dry-run --so-props --saida out/ficha
+.venv/bin/python scripts/piloto_atlas.py --roteiro piloto/atlas_exemplo.json --dry-run --so-props --saida out/atlas
+testa --local -C "$PWD" -- .venv/bin/python scripts/piloto_recortes.py --roteiro piloto/roleta_minimo.json --dry-run --so-props --saida out/roleta
+```
+
+O modo `--dry-run` gera material de teste que reprova na verificação para publicação.
+Para medir a montagem do T1 com FFmpeg, defina `DRAMAMUSE_SEGMENTOS_SEM_PERDA=1` no comando de geração.
+Essa opção usa mais disco temporário e preserva a configuração do encode final. O tempo depende das imagens e da máquina.
