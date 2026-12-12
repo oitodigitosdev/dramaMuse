@@ -150,3 +150,47 @@ def test_horario_valido_com_fuso_ainda_ocupa(tmp_path):
     _journal(tmp_path / "s01e21-gerado", {"operacoes": [{"intencao": {"schedule": HOJE}}]})
     ocupados = auto_agendar.horarios_ocupados(str(tmp_path))
     assert ocupados == {auto_agendar._horario_de(HOJE): ["s01e21-gerado"]}
+
+
+def test_pasta_de_episodio_com_link_quebrado_bloqueia(tmp_path):
+    """Pasta de episodio que e link quebrado nao pode sumir da varredura."""
+    out = tmp_path / "out"
+    out.mkdir()
+    os.symlink(tmp_path / "sumiu", out / "s01e21-gerado")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="s01e21-gerado"):
+        auto_agendar.horarios_ocupados(str(out))
+
+
+def test_pasta_de_episodio_em_link_valido_conta_reserva(tmp_path):
+    """Leitura aceita link valido: o journal dentro do link ocupa o horario."""
+    real = tmp_path / "real" / "s01e21-gerado"
+    _journal(real, {"operacoes": [{"intencao": {"schedule": HOJE}}]})
+    out = tmp_path / "out"
+    out.mkdir()
+    os.symlink(real, out / "s01e21-gerado")
+    assert auto_agendar.horarios_ocupados(str(out)) == {
+        auto_agendar._horario_de(HOJE): ["s01e21-gerado"]}
+
+
+def test_agendar_recusa_journal_em_link_quebrado(tmp_path):
+    """Historico por link quebrado nao agenda e nao grava marcador algum."""
+    out = tmp_path / "out"
+    pasta = out / "s01e21-gerado"
+    pasta.mkdir(parents=True)
+    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}),
+                                          encoding="utf-8")
+    os.symlink(tmp_path / "sumiu.json", pasta / "publicacao.json")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="link simbolico"):
+        auto_agendar.agendar(str(pasta), out=str(out), exigir_ligado=False)
+    assert not (pasta / "espera_marcos.json").exists()
+    assert not (out / "liberacoes.json").exists()
+
+
+def test_agendar_recusa_pasta_que_e_link_quebrado(tmp_path):
+    """Pasta do episodio como link quebrado nao tem id: agendar recusa."""
+    out = tmp_path / "out"
+    out.mkdir()
+    pasta = out / "s01e21-gerado"
+    os.symlink(tmp_path / "sumiu", pasta)
+    with pytest.raises(auto_agendar.RecusaAgenda, match="sem id"):
+        auto_agendar.agendar(str(pasta), out=str(out), exigir_ligado=False)

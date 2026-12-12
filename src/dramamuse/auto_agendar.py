@@ -24,6 +24,12 @@ Regras que este modulo garante:
 - **journal ilegivel bloqueia**: sem saber os horarios ocupados, nao agendo (recusa;
   erro de acesso e horario explicito invalido — sem fuso, numero legado, vazio —
   tambem bloqueiam, citando o registro);
+- **link simbolico**: a leitura (`horarios_ocupados`) aceita link que resolve — um
+  `publicacao.json` ou uma pasta de episodio com link valido conta a reserva
+  normalmente; link quebrado, do journal ou da propria pasta, recusa citando a
+  pasta, e nome solto que nao e pasta segue ignorado. Ja a escrita de historico
+  (`publicacao.json`/`publicacao-tentativa.json`) por link e recusada: gravar
+  atraves do link escreveria fora da pasta do episodio;
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
   sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
 - **agenda desligada por padrao**: so `DRAMAMUSE_AUTO_AGENDAR=1` (ou
@@ -408,6 +414,12 @@ def horarios_ocupados(out: str | None = None,
     seja ausencia) e recusa. Horario explicito invalido — numero legado, string
     vazia/so espacos, texto sem fuso — tambem recusa, citando a pasta do journal:
     nao da para supor que o horario esta livre.
+
+    Leitura e link simbolico: journal ou pasta de episodio com link valido conta
+    a reserva normalmente; link quebrado — do journal ou da propria pasta — recusa
+    citando a pasta; nome solto que nao e pasta continua livre. So a escrita de
+    historico recusa link (`_conferir_sem_historico`), para nao gravar fora da
+    pasta do episodio.
     """
     out = out or pasta_out()
     alvo = os.path.abspath(ignorar) if ignorar else None
@@ -430,6 +442,10 @@ def horarios_ocupados(out: str | None = None,
             if _link_simbolico(caminho):
                 raise RecusaAgenda(
                     f"journal de publicacao ilegivel em {pasta}: link simbolico "
+                    "quebrado; nada agendado") from None
+            if _link_simbolico(pasta) and not os.path.isdir(pasta):
+                raise RecusaAgenda(
+                    f"pasta de episodio ilegivel em {pasta}: link simbolico "
                     "quebrado; nada agendado") from None
             continue  # sem journal, ou um nome solto que nem e pasta
         except OSError as exc:
@@ -536,6 +552,13 @@ def _conferir_congelado(ident: str) -> int:
 
 
 def _conferir_sem_historico(pasta: str, ident: str, *, recusando: bool = False) -> None:
+    """Recusa quando ha historico de publicacao na pasta do episodio.
+
+    Marca em link simbolico — quebrado ou nao — recusa antes de qualquer leitura
+    ou escrita: o journal nao e confiavel, e gravar `recusado_marcos.json` pela
+    pasta seria aceitavel, mas retomar/reagendar via link escreveria fora da pasta
+    do episodio. So `horarios_ocupados` (leitura) aceita link valido.
+    """
     marcas = [nome for nome in MARCA_HISTORICO
               if _existe_sem_seguir(os.path.join(pasta, nome))]
     if not marcas:
