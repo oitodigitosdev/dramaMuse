@@ -72,6 +72,21 @@ def test_runware_post_usa_custo_real_da_resposta(tmp_path):
     assert recibo["duracao_s"] is not None
 
 
+def test_runware_removebackground_registra_unidade_propria(tmp_path):
+    corpo = {"data": [{"cost": 0.0006, "imageBase64Data": "x"}]}
+    with gastos.contexto(tmp_path, episodio="ep"):
+        utils.executar_http(
+            _post(Resposta(corpo)), "https://fixture.invalid/runware",
+            json=[{"taskType": "removeBackground"}], _servico="runware",
+        )
+    recibo = _recebido(tmp_path)[0]
+    assert recibo["unidades"] == {"remocao_fundo": 1}
+    assert recibo["custo_real_usd"] == pytest.approx(0.0006)
+    # O agregado separa remocao de fundo das imagens geradas.
+    total = gastos.agregar(tmp_path)
+    assert total["unidades"] == {"remocao_fundo": 1}
+
+
 def test_cada_post_tem_id_novo_mesmo_servico(tmp_path):
     with gastos.contexto(tmp_path, episodio="ep"):
         for _ in range(2):

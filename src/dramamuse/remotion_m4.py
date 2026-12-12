@@ -911,12 +911,16 @@ def _recorte_fundo_modo() -> str:
 
 
 def _alfa_utilizavel(caminho: Path) -> bool:
-    """Cache do BiRefNet so vale se abre e tem sujeito visivel."""
+    """Cache do BiRefNet so vale se abre e tem sujeito visivel no limiar da mascara."""
+    from . import minimax
+
     try:
         with Image.open(caminho) as imagem:
-            return imagem.convert("RGBA").getchannel("A").getbbox() is not None
+            alfa = imagem.convert("RGBA").getchannel("A")
     except (OSError, ValueError):
         return False
+    binaria = alfa.point(lambda v: 255 if v >= minimax.LIMIAR_ALFA_BG else 0)
+    return binaria.getbbox() is not None
 
 
 def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
@@ -1199,6 +1203,10 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
     w, h = img.size
     if mascara is not None:
         fg_mask = _mascara_do_alfa(mascara, (w, h))
+        if fg_mask.getbbox() is None:
+            # Mascara binarizada no limiar 128 saiu vazia: o chamador cai no
+            # flood-fill e apaga o cache -alfa.
+            raise ValueError("mascara de alfa vazia no limiar da remocao de fundo")
     else:
         fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
@@ -1515,6 +1523,11 @@ def preparar_assets_plano_visual(
         return True
 
     validos: list[dict[str, Any]] = []
+    # Disjuntor do BiRefNet no episodio: a primeira falha (rede, timeout,
+    # RunwareOcupada ou teto) desliga a remocao de fundo; os recortes seguintes
+    # vao direto para o flood-fill, com um unico aviso.
+    birefnet_ligado = True
+    birefnet_aviso_dado = False
     ids_ameacas_plano = {
         item["id"] for item in plano["recortes"] if item.get("ameaca") is True
     }
@@ -1599,7 +1612,7 @@ def preparar_assets_plano_visual(
             n_reuso += 1
         dst = assets_dir / f"{aid}.png"
         mascara: Path | None = None
-        if _recorte_fundo_modo() != "local":
+        if _recorte_fundo_modo() != "local" and birefnet_ligado:
             from . import minimax
 
             chaves = minimax.chaves_runware()
@@ -1608,30 +1621,44 @@ def preparar_assets_plano_visual(
                 atualizado = (alfa.is_file()
                               and alfa.stat().st_mtime >= raw.stat().st_mtime
                               and _alfa_utilizavel(alfa))
-                try:
-                    if not atualizado:
-                        alfa.unlink(missing_ok=True)
-                        try:
-                            minimax.remover_fundo_runware(raw, alfa, chaves, custo=custo)
-                        finally:
-                            # O BiRefNet pode ter cobrado mesmo falhando: o custo
-                            # entra no mesmo registro do episodio e vai para o
-                            # checkpoint antes de qualquer fallback.
-                            _persistir_custo_runware(pasta, custo)
+                if atualizado:
                     mascara = alfa
-                except recuperacao.Permanente:
-                    # Falha ao persistir custo: parar, nunca seguir pagando.
-                    raise
-                except Exception as exc:  # noqa: BLE001 - BiRefNet nunca derruba o episodio
+                else:
                     alfa.unlink(missing_ok=True)
-                    print(f"Aviso: remocao de fundo BiRefNet falhou para {aid} "
-                          f"({redigir(str(exc))[:160]}); usando o flood-fill de fundo branco.",
-                          flush=True)
+                    removido = None
+                    try:
+                        removido = minimax.remover_fundo_runware(raw, alfa, chaves, custo=custo)
+                    except recuperacao.Permanente:
+                        # Falha ao persistir custo: parar, nunca seguir pagando.
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - BiRefNet nunca derruba o episodio
+                        birefnet_ligado = False
+                        alfa.unlink(missing_ok=True)
+                        if not birefnet_aviso_dado:
+                            birefnet_aviso_dado = True
+                            print(f"Aviso: remocao de fundo BiRefNet falhou para {aid} "
+                                  f"({redigir(str(exc))[:160]}); usando o flood-fill de "
+                                  "fundo branco nos recortes deste episodio.",
+                                  flush=True)
+                    finally:
+                        # O BiRefNet pode ter cobrado mesmo falhando: o custo
+                        # entra no mesmo registro do episodio e vai para o
+                        # checkpoint antes de qualquer fallback.
+                        _persistir_custo_runware(pasta, custo)
+                    if removido is not None:
+                        mascara = alfa
+                    else:
+                        # Teto do episodio nao comporta a remocao: pular sem
+                        # erro e desligar no resto do episodio.
+                        birefnet_ligado = False
         try:
             w, h = recortar_sticker(raw, dst, borda_px=6, mascara=mascara)
         except (OSError, ValueError) as exc:
             if mascara is None:
                 raise
+            # Cache -alfa invalido (ex.: mascara vazia no limiar 128): apaga e
+            # refaz o recorte pelo flood-fill.
+            mascara.unlink(missing_ok=True)
             print(f"Aviso: alfa de {aid} ilegivel ({redigir(str(exc))[:120]}); "
                   "usando o flood-fill de fundo branco.", flush=True)
             w, h = recortar_sticker(raw, dst, borda_px=6)
