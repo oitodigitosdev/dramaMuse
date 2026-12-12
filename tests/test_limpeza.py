@@ -629,6 +629,41 @@ def test_componente_symlink_do_caminho_nao_e_seguido(tmp_path):
     _assert_intacto(pasta)
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_ponto_no_diretorio_atual_equivale_ao_absoluto(tmp_path, monkeypatch, dry_run):
+    def montar(nome: str):
+        out = tmp_path / nome
+        pasta = _episodio(out, "avulso-2026-10-18-manha", journal="no_ar",
+                          atualizado_em=ANTIGO.isoformat())
+        _bundle(out / ".bundles", "bundle-orfao", mtime=ANTIGO,
+                arquivos={"a.bin": 30})
+        protegido = _bundle(out / ".bundles", "bundle-protegido", mtime=ANTIGO,
+                            arquivos={"p.bin": 40})
+        _marcar(protegido / "NAO-APAGAR.md", "arquivo")
+        _ajustar_mtime(protegido, ANTIGO)
+        return out, pasta, protegido
+
+    out_ponto, pasta_ponto, protegido_ponto = montar("out-ponto")
+    out_abs, pasta_abs, protegido_abs = montar("out-abs")
+    monkeypatch.chdir(out_ponto)
+
+    resumo_ponto = limpeza.limpar_antigos(".", agora=AGORA, dry_run=dry_run)
+    resumo_abs = limpeza.limpar_antigos(out_abs, agora=AGORA, dry_run=dry_run)
+
+    assert resumo_ponto == resumo_abs
+    assert resumo_ponto["episodios"] == 1
+    assert resumo_ponto["bundles_removidos"] == 1
+    for pasta, protegido in ((pasta_ponto, protegido_ponto),
+                             (pasta_abs, protegido_abs)):
+        assert (protegido / "p.bin").exists()
+        assert (protegido / "NAO-APAGAR.md").exists()
+        if dry_run:
+            assert (pasta / "short.mp4").exists()
+        else:
+            assert not (pasta / "short.mp4").exists()
+            _assert_preservados(pasta)
+
+
 # --- argumentos e CLI --------------------------------------------------------
 
 @pytest.mark.parametrize("dias", [0, -5])

@@ -68,11 +68,12 @@ def _componentes_sem_symlink(caminho: Path) -> bool:
     """True se nenhum componente do caminho, inclusive a raiz, e symlink.
 
     Componente inexistente ou erro de inspecao devolve False (nao opera).
+    Caminho vazio (`Path(".")`) e o diretorio atual: aceita.
     """
     caminho = Path(caminho)
     partes = caminho.parts
     if not partes:
-        return False
+        return True
     atual = Path(partes[0]) if caminho.is_absolute() else Path()
     for parte in (partes[1:] if caminho.is_absolute() else partes):
         atual = atual / parte
@@ -350,11 +351,11 @@ def limpar_antigos(out: str | os.PathLike[str], *, dias: int = DIAS_PADRAO,
         "bundles_removidos": 0,
         "dry_run": bool(dry_run),
     }
+    if not _componentes_sem_symlink(raiz):
+        return resumo
     try:
         info_raiz = os.lstat(raiz)
     except OSError:
-        return resumo
-    if not _componentes_sem_symlink(raiz):
         return resumo
     if not stat.S_ISDIR(info_raiz.st_mode):
         return resumo
