@@ -1561,17 +1561,44 @@ def test_tsx_corta_batida_longa_com_reenquadro_seco_sem_flash():
     blocos = CUTOUT_RE.findall(tsx)
     assert len(blocos) > 1, "batida de 10 s sem nenhum corte seco"
     assert tsx.count("<Sequence") == len(blocos) + 1  # + a Sequence do ato
-    # corte seco: o recorte do corte entra na caixa nova (FLIP de si mesmo,
-    # sem animacao de entrada) e sem flash/escurecimento
+    # corte seco: o recorte do corte entra ja na caixa nova, SEM
+    # `continuous`/`from*` (o kit nao faz FLIP nem animacao de entrada) e sem
+    # flash/escurecimento
     for bloco in blocos[1:]:
         assert "reframe={true}" in bloco
-        assert "continuous={true}" in bloco
-        campos = _campos_cutout(bloco)
-        for campo in ("x", "y", "width", "height"):
-            achado = re.search(rf"from{campo.capitalize()}=\{{(-?[\d.]+)\}}", bloco)
-            assert achado and float(achado.group(1)) == campos[campo]
+        assert "continuous={true}" not in bloco
+        assert "fromX" not in bloco
+        assert "fromWidth" not in bloco
+        assert 'from="none"' in bloco
     assert "<ImpactFlash" not in tsx
     assert "opacity={0." not in tsx
+
+
+def test_tsx_de_punch_corta_seco_sem_continuous():
+    # O reenquadro punch (olho do heroi) tem de ser corte seco de verdade: sem
+    # `continuous={true}`, senao o kit anima o FLIP e o video desliza enquanto
+    # o cortes_montagem.json registra um corte instantaneo.
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 300, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [_batida("a", inicio_frame=0, fim_frame=300)],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 300)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 300, captions)
+    blocos = CUTOUT_RE.findall(tsx)
+    punchs = [
+        bloco for bloco in blocos
+        if "reframe={true}" in bloco and "alphaBox=" in bloco
+    ]
+    assert punchs, "nenhum punch emitido"
+    for bloco in punchs:
+        assert "continuous={true}" not in bloco
+        assert "fromX" not in bloco
+        assert 'from="none"' in bloco
 
 
 # --- rodada 7 (B): apoio nunca em miniatura -------------------------------
@@ -1750,6 +1777,29 @@ def test_reenquadro_escolhe_outra_variante_quando_cartao_colide():
     assert escolha is not None
     caixa, _variante = escolha
     assert not remotion_m4._colide_com(_caixa_reframe(caixa), [card])
+
+
+def test_punch_aceito_quando_so_o_alphabox_muda():
+    # Heroi que ja ocupa a faixa livre: o punch troca o alphaBox para
+    # [0, 0, 1, 0.62] (close do rosto), mas a caixa visivel fica praticamente
+    # igual a anterior. O bloqueio de caixa igual nao pode descartar esse
+    # punch: a troca do alphaBox ja e um corte real.
+    topo = remotion_m4.TOPO_MAXIMO_REENQUADRO
+    heroi = _sticker_reenquadro(
+        x=540.0, y=650.0, width=500.0, height=700.0, alphaBox=None,
+    )
+    alvo = remotion_m4._reenquadrar_sticker(heroi, "punch", topo_minimo=topo)
+    assert alvo is not None
+    assert alvo["alphaBox"] == [0.0, 0.0, 1.0, 0.62]
+    # `anterior` e exatamente a caixa que o punch produz: o teste de "mesma
+    # caixa" (< 6 px nas 4 bordas) dispara, mas o punch vale pelo alphaBox.
+    escolha = remotion_m4._reenquadrar_ou_nada(
+        heroi, "punch", topo_minimo=topo, evitar=None, anterior=alvo,
+    )
+    assert escolha is not None
+    caixa, variante = escolha
+    assert variante == "punch"
+    assert caixa["alphaBox"] == [0.0, 0.0, 1.0, 0.62]
 
 
 def test_reenquadro_nao_acontece_quando_nenhuma_variante_cabe():
@@ -2130,9 +2180,11 @@ def test_tsx_continuous_so_onde_a_lista_anima_flip():
             flips += 1
             assert "continuous={true}" in bloco
             assert _from_do_bloco(bloco) == trecho.flip_origem
-        elif "continuous={true}" in bloco:
-            # Reenquadro interno: `continuous` de si mesmo, from* == caixa.
-            assert _from_do_bloco(bloco) == caixa
+        elif trecho.reframe:
+            # Reenquadro interno: corte seco, sem `continuous`/`from*` (o kit
+            # entra direto na caixa nova).
+            assert "continuous={true}" not in bloco
+            assert _from_do_bloco(bloco) is None
         else:
             assert "continuous={true}" not in bloco
             assert _from_do_bloco(bloco) is None

@@ -4876,10 +4876,29 @@ def test_birefnet_teto_do_episodio_pula_sem_post(tmp_path, monkeypatch):
 
 # --- rodada 12: cortes_montagem.json no caminho de producao ----------------
 
-def _montar_offline_cortes(tmp_path, monkeypatch, *, modo, falha_api=False):
+def _montar_offline_cortes(
+    tmp_path, monkeypatch, *, modo, falha_api=False,
+    registro_antigo=False, sem_cortes=False,
+):
     """montar_remotion_m4 com render/ffmpeg simulados; devolve pasta/eventos."""
     pasta = tmp_path / "episodio"
     pasta.mkdir()
+    if registro_antigo:
+        (pasta / "cortes_montagem.json").write_text(
+            '{"modo": "deterministico", "cortes": [{"frame": 1}]}',
+            encoding="utf-8",
+        )
+    if sem_cortes:
+        # Render deterministico que nao registra corte nenhum (0 cortes).
+        original = remotion_m4.gerar_tsx_deterministico
+
+        def _sem_registro(*args, **kwargs):
+            kwargs.pop("registro_cortes", None)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(
+            remotion_m4, "gerar_tsx_deterministico", _sem_registro,
+        )
     audio = pasta / "narracao.mp3"
     audio.write_bytes(b"fake-mp3")
     srt = pasta / "legendas.srt"
@@ -4970,6 +4989,25 @@ def test_montar_llm_com_m4_ok_nao_grava_registro_de_cortes(tmp_path, monkeypatch
     )
     assert meta["remotion_modo"] == "llm"
     # Sem registro de montagem: o --verificar cai no detector (scdet).
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_montar_llm_apaga_registro_de_cortes_antigo(tmp_path, monkeypatch):
+    # Render que nao grava registro nao pode deixar o `cortes_montagem.json`
+    # de um render anterior na pasta: o --verificar mediria outro video.
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="llm", registro_antigo=True,
+    )
+    assert meta["remotion_modo"] == "llm"
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_montar_deterministico_sem_cortes_apaga_registro_antigo(tmp_path, monkeypatch):
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="deterministico",
+        registro_antigo=True, sem_cortes=True,
+    )
+    assert meta["remotion_modo"] == "deterministico"
     assert not (pasta / "cortes_montagem.json").exists()
 
 
