@@ -1779,11 +1779,10 @@ def test_reenquadro_escolhe_outra_variante_quando_cartao_colide():
     assert not remotion_m4._colide_com(_caixa_reframe(caixa), [card])
 
 
-def test_punch_aceito_quando_so_o_alphabox_muda():
-    # Heroi que ja ocupa a faixa livre: o punch troca o alphaBox para
-    # [0, 0, 1, 0.62] (close do rosto), mas a caixa visivel fica praticamente
-    # igual a anterior. O bloqueio de caixa igual nao pode descartar esse
-    # punch: a troca do alphaBox ja e um corte real.
+def test_punch_rejeitado_quando_anterior_ja_tem_o_mesmo_alphabox():
+    # Heroi que ja ocupa a faixa livre: o punch fecharia no mesmo alphaBox que
+    # o trecho anterior (close do rosto). Nesse caso o punch e um nao-corte e
+    # precisa ser rejeitado; outra variante pode assumir.
     topo = remotion_m4.TOPO_MAXIMO_REENQUADRO
     heroi = _sticker_reenquadro(
         x=540.0, y=650.0, width=500.0, height=700.0, alphaBox=None,
@@ -1791,10 +1790,27 @@ def test_punch_aceito_quando_so_o_alphabox_muda():
     alvo = remotion_m4._reenquadrar_sticker(heroi, "punch", topo_minimo=topo)
     assert alvo is not None
     assert alvo["alphaBox"] == [0.0, 0.0, 1.0, 0.62]
-    # `anterior` e exatamente a caixa que o punch produz: o teste de "mesma
-    # caixa" (< 6 px nas 4 bordas) dispara, mas o punch vale pelo alphaBox.
+    # `anterior` e exatamente o resultado do punch: mesmo alphaBox, entao o
+    # punch nao pode ser escolhido de novo.
     escolha = remotion_m4._reenquadrar_ou_nada(
         heroi, "punch", topo_minimo=topo, evitar=None, anterior=alvo,
+    )
+    assert escolha is None or escolha[1] != "punch"
+
+
+def test_punch_aceito_quando_alphabox_muda_em_relacao_ao_anterior():
+    # A troca do alphaBox (close do rosto) ja e um corte real, mesmo quando a
+    # caixa visivel fica praticamente igual a anterior.
+    topo = remotion_m4.TOPO_MAXIMO_REENQUADRO
+    heroi = _sticker_reenquadro(
+        x=540.0, y=650.0, width=500.0, height=700.0, alphaBox=None,
+    )
+    alvo = remotion_m4._reenquadrar_sticker(heroi, "punch", topo_minimo=topo)
+    assert alvo is not None
+    anterior = dict(alvo)
+    anterior["alphaBox"] = [0.0, 0.0, 0.4, 0.5]
+    escolha = remotion_m4._reenquadrar_ou_nada(
+        heroi, "punch", topo_minimo=topo, evitar=None, anterior=anterior,
     )
     assert escolha is not None
     caixa, variante = escolha
@@ -2190,6 +2206,145 @@ def test_tsx_continuous_so_onde_a_lista_anima_flip():
             assert _from_do_bloco(bloco) is None
     # O cenario tem dois FLIPs reais: 692 -> 848 (fecho) e 848 -> 692 (dupla).
     assert flips == 2
+
+
+def test_trecho_com_alphabox_diferente_conta_como_corte():
+    # Punch aceito so pela troca do alphaBox: a caixa visivel e a mesma, mas o
+    # enquadramento exibido muda. `cortes_dos_trechos` precisa registrar.
+    comuns = {
+        "ato_indice": 0, "ato_inicio": 0, "ato_dur": 120, "recorte_id": "a",
+    }
+    caixa = (540.0, 800.0, 500.0, 600.0)
+    primeiro = remotion_m4.Trecho(
+        frame_inicio=0, frame_fim=60, caixa=caixa, **comuns,
+    )
+    segundo = remotion_m4.Trecho(
+        frame_inicio=60, frame_fim=120, caixa=caixa,
+        continuidade=True, flip_origem=caixa,
+        alpha_box=(0.0, 0.0, 1.0, 0.62),
+        **comuns,
+    )
+    cortes = remotion_m4.cortes_dos_trechos([primeiro, segundo])
+    assert [(c["frame"], c["tipo"]) for c in cortes] == [(60, "batida")]
+
+
+# --- travas estruturais: props do kit x literais emitidos -------------------
+
+def _bloco_de_props(codigo: str, componente: str) -> str:
+    inicio = codigo.index(f"export const {componente}: React.FC<{{")
+    fim = codigo.index("}> = (", inicio)
+    return codigo[inicio:fim]
+
+
+def _uniao_da_prop(codigo: str, componente: str, prop: str) -> set[str]:
+    """Valores de string aceitos por `prop` na declaracao de props do kit."""
+    bloco = _bloco_de_props(codigo, componente)
+    achado = re.search(rf"\n\s*{prop}\??:\s*([^;]+);", bloco)
+    assert achado, f"{componente}.{prop} sem declaracao de props"
+    tipo = achado.group(1).strip()
+    if '"' not in tipo and "'" not in tipo:
+        alias = re.search(
+            rf"export type {re.escape(tipo)} =\s*(.*?);", codigo, re.S,
+        )
+        assert alias, f"tipo {tipo} de {componente}.{prop} nao encontrado no kit"
+        tipo = alias.group(1)
+    valores = set(re.findall(r'"([^"]+)"', tipo))
+    valores.update(re.findall(r"'([^']+)'", tipo))
+    return valores
+
+
+# Props de string literal que o gerador emite no TSX deterministico.
+_PROPS_LITERAIS_EMITIDAS = (
+    ("CutoutSticker", "from"),
+    ("Stage", "palette"),
+    ("ExplainerGraphic", "palette"),
+    ("ExplainerGraphic", "tipo"),
+)
+
+
+def _literais_emitidos(tsx: str, componente: str, prop: str) -> list[str]:
+    valores = []
+    for bloco in re.findall(rf"<{componente}\b([^>]*)>", tsx, re.S):
+        valores.extend(re.findall(rf'\b{prop}="([^"]*)"', bloco))
+    return valores
+
+
+def test_literais_emitidos_pelo_gerador_cabem_nas_unions_do_kit():
+    """Todo literal de prop emitido pertence a union declarada no HorrorKit.
+
+    Trava a regressao do `from="none"` no corte seco: o gerador pode emitir
+    `none` (entrada sem animacao) e o kit precisa aceitar; com `strict`, um
+    valor fora da union quebra o `tsc` de todo episodio.
+    """
+    codigo = KIT.read_text(encoding="utf-8")
+    recorte = {"id": "a", "ameaca": False}
+    # (1) tres batidas seguidas do mesmo recorte: punch/lado/espelho internos.
+    reenquadro = {
+        "recortes": [recorte],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=240),
+                _batida("a", inicio_frame=240, fim_frame=420),
+                _batida("a", inicio_frame=420, fim_frame=600),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    # (2) dupla com FLIP e um grafico (`tipo`/`palette` do ExplainerGraphic).
+    dupla = _plano_um_ato([
+        _batida("a", inicio_frame=0, fim_frame=120,
+                composicao="entrada_lateral", entrada="slide"),
+        _batida("a", inicio_frame=120, fim_frame=240,
+                composicao="lado_a_lado",
+                grafico={"tipo": "relogio", "rotulos": ["03:00"], "valor": "03:00"}),
+        _batida("a", inicio_frame=240, fim_frame=360,
+                composicao="lado_a_lado"),
+    ])
+    dupla["atos"][0]["fim_frame"] = 360
+    dupla["atos"][0]["paleta"] = "crimson"
+    captions_dupla = [{"words": _palavras_por_segundo(0, 360)}]
+    # (3) fecho (repete o primeiro plano) em outro ato, com palette paper.
+    fecho = {
+        "recortes": [recorte],
+        "fundos": [],
+        "atos": [
+            {
+                "inicio_frame": 0, "fim_frame": 120, "paleta": "noir",
+                "fundo_id": None, "titulo": "ABERTURA",
+                "batidas": [_batida("a", inicio_frame=0, fim_frame=120)],
+            },
+            {
+                "inicio_frame": 120, "fim_frame": 240, "paleta": "paper",
+                "fundo_id": None, "titulo": "FECHO",
+                "batidas": [_batida("a", inicio_frame=120, fim_frame=240)],
+            },
+        ],
+    }
+    captions_fecho = [{"words": _palavras_por_segundo(0, 240)}]
+
+    saidas = [
+        remotion_m4.gerar_tsx_deterministico(reenquadro, [], 600, captions),
+        remotion_m4.gerar_tsx_deterministico(dupla, [], 360, captions_dupla),
+        remotion_m4.gerar_tsx_deterministico(fecho, [], 240, captions_fecho),
+    ]
+    unions = {
+        (componente, prop): _uniao_da_prop(codigo, componente, prop)
+        for componente, prop in _PROPS_LITERAIS_EMITIDAS
+    }
+    vistos: dict[tuple[str, str], set[str]] = {}
+    for tsx in saidas:
+        for componente, prop in _PROPS_LITERAIS_EMITIDAS:
+            for valor in _literais_emitidos(tsx, componente, prop):
+                vistos.setdefault((componente, prop), set()).add(valor)
+                assert valor in unions[(componente, prop)], (
+                    f'{componente} recebe {prop}="{valor}", fora da union '
+                    f"{sorted(unions[(componente, prop)])}"
+                )
+    # O cenario de reenquadro precisa realmente exercitar `from="none"`.
+    assert "none" in vistos[("CutoutSticker", "from")]
 
 
 def test_trecho_com_from_sem_continuous_conta_como_corte():

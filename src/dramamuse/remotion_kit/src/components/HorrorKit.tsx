@@ -676,7 +676,11 @@ export const CutoutSticker: React.FC<{
   width: number;
   height?: number;
   enterFrame?: number;
-  from?: "bottom" | "left" | "right" | "scale";
+  /**
+   * Entrada animada do recorte. `"none"` desliga a animacao (o recorte entra
+   * seco na caixa final); o gerador usa isso no corte de reenquadramento.
+   */
+  from?: "bottom" | "left" | "right" | "scale" | "none";
   rotateDeg?: number;
   floatAmp?: number;
   zIndex?: number;

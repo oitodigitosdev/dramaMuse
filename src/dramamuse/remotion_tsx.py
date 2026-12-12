@@ -748,7 +748,10 @@ def _reenquadrar_ou_nada(
             # quando a caixa visivel quase nao muda porque o heroi ja ocupa a
             # faixa livre. Aceitar ANTES do bloqueio de caixa igual (o
             # comentario acima ja descrevia isso).
-            if not caixa.get("alphaBox") or caixa.get("alphaBox") == sticker.get("alphaBox"):
+            if (
+                not caixa.get("alphaBox")
+                or caixa.get("alphaBox") == (anterior or sticker).get("alphaBox")
+            ):
                 continue
             return caixa, tentativa
         # Dois cortes seguidos com a mesma caixa seriam um nao-corte.
@@ -1358,10 +1361,11 @@ class Trecho:
     recorte_id: str = ""
     caixa: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     espelhado: bool = False
+    alpha_box: tuple[float, float, float, float] | None = None
     virada: bool = False
 
     def assinatura(self) -> tuple[Any, ...]:
-        """(recorte, caixa arredondada x/y/w/h, espelho) do heroi exibido."""
+        """(recorte, caixa arredondada x/y/w/h, espelho, alphaBox) do heroi."""
         return (
             self.recorte_id,
             round(float(self.caixa[0]), 2),
@@ -1369,16 +1373,32 @@ class Trecho:
             round(float(self.caixa[2]), 2),
             round(float(self.caixa[3]), 2),
             bool(self.espelhado),
+            self.alpha_box,
         )
 
 
 def _dados_do_heroi(
     stickers: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None,
-) -> tuple[str, tuple[float, float, float, float], bool]:
-    """(recorte, caixa x/y/largura/altura, espelho) do heroi de um trecho."""
+) -> tuple[
+    str,
+    tuple[float, float, float, float],
+    bool,
+    tuple[float, float, float, float] | None,
+]:
+    """(recorte, caixa x/y/largura/altura, espelho, alphaBox) do heroi."""
     if not stickers:
-        return ("", (0.0, 0.0, 0.0, 0.0), False)
+        return ("", (0.0, 0.0, 0.0, 0.0), False, None)
     heroi = stickers[0]
+    alfa = heroi.get("alphaBox")
+    caixa_alfa: tuple[float, float, float, float] | None = (
+        (
+            round(float(alfa[0]), 5),
+            round(float(alfa[1]), 5),
+            round(float(alfa[2]), 5),
+            round(float(alfa[3]), 5),
+        )
+        if alfa else None
+    )
     return (
         str(heroi.get("_id") or ""),
         (
@@ -1388,6 +1408,7 @@ def _dados_do_heroi(
             round(float(heroi.get("height") or 0.0), 2),
         ),
         bool(heroi.get("espelhado")),
+        caixa_alfa,
     )
 
 
@@ -1991,7 +2012,9 @@ def _gerar_tsx_e_trechos(
                 ultima_variante = escolha[1]
             segmentos.append((cursor, b_fim, "hero", override))
 
-            recorte_heroi, caixa_heroi, espelho_heroi = _dados_do_heroi(stickers)
+            recorte_heroi, caixa_heroi, espelho_heroi, alfa_heroi = (
+                _dados_do_heroi(stickers)
+            )
             if len(segmentos) == 1:
                 # Sem corte interno: batida inteira de um trecho so.
                 trechos.append(Trecho(
@@ -2008,6 +2031,7 @@ def _gerar_tsx_e_trechos(
                     recorte_id=recorte_heroi,
                     caixa=caixa_heroi,
                     espelhado=espelho_heroi,
+                    alpha_box=alfa_heroi,
                     virada=primeiro_trecho_do_ato and ato_inicio > 0,
                 ))
                 primeiro_trecho_do_ato = False
@@ -2029,6 +2053,7 @@ def _gerar_tsx_e_trechos(
                         recorte_id=recorte_heroi,
                         caixa=caixa_heroi,
                         espelhado=espelho_heroi,
+                        alpha_box=alfa_heroi,
                         virada=primeiro_trecho_do_ato and ato_inicio > 0,
                     ))
                     primeiro_trecho_do_ato = False
@@ -2039,7 +2064,7 @@ def _gerar_tsx_e_trechos(
                         payload if payload is not None else stickers
                     )
                     tipo_seg = tipos_segmento.get(inicio_seg, "corte")
-                    rid_seg, caixa_seg, esp_seg = _dados_do_heroi(stickers_seg)
+                    rid_seg, caixa_seg, esp_seg, alfa_seg = _dados_do_heroi(stickers_seg)
                     trechos.append(Trecho(
                         ato_indice=indice_ato,
                         ato_inicio=ato_inicio,
@@ -2061,6 +2086,7 @@ def _gerar_tsx_e_trechos(
                         recorte_id=rid_seg,
                         caixa=caixa_seg,
                         espelhado=esp_seg,
+                        alpha_box=alfa_seg,
                         virada=primeiro_trecho_do_ato and ato_inicio > 0,
                     ))
                     primeiro_trecho_do_ato = False
