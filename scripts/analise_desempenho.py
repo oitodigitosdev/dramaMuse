@@ -38,7 +38,7 @@ from typing import Any, Sequence
 
 METRICAS = ("views", "watch_medio_s", "retencao")
 CARACTERISTICAS_NUMERICAS = ("duracao_s", "palavras", "n_cenas", "n_imagens")
-CATEGORICAS = ("modo", "turno", "humor", "template", "roteiro", "roteiro_rotacao")
+CATEGORICAS = ("modo", "turno", "humor", "template", "roteiro")
 MIN_AMOSTRA_CORRELACAO = 5
 MIN_AMOSTRA_AVISO = 10
 TRUNCAR_FRASE = 80

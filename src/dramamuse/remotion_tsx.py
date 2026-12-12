@@ -738,6 +738,22 @@ def _reenquadrar_ou_nada(
         )
         if caixa is None:
             continue
+        # Punch e lado so valem se a mudanca for grande o bastante para o
+        # `scdet` (threshold 10) enxergar: sem isso o trecho fica sem corte e
+        # estoura o intervalo maximo do `--verificar`. O punch fecha o bbox do
+        # alfa no rosto (zoom de conteudo), entao vale mesmo com a caixa visivel
+        # presa nas zonas; o lado precisa deslocar ou crescer de verdade.
+        if tentativa == "punch":
+            # A troca do alphaBox (close do rosto) ja e um corte real, mesmo
+            # quando a caixa visivel quase nao muda porque o heroi ja ocupa a
+            # faixa livre. Aceitar ANTES do bloqueio de caixa igual (o
+            # comentario acima ja descrevia isso).
+            if (
+                not caixa.get("alphaBox")
+                or caixa.get("alphaBox") == (anterior or sticker).get("alphaBox")
+            ):
+                continue
+            return caixa, tentativa
         # Dois cortes seguidos com a mesma caixa seriam um nao-corte.
         if caixa_anterior is not None:
             nova = _caixa_visivel(caixa)
@@ -746,17 +762,9 @@ def _reenquadrar_ou_nada(
                     and abs(nova[1] - caixa_anterior[1]) < 6
                     and abs(nova[3] - caixa_anterior[3]) < 6):
                 continue
-        # Punch e lado so valem se a mudanca for grande o bastante para o
-        # `scdet` (threshold 10) enxergar: sem isso o trecho fica sem corte e
-        # estoura o intervalo maximo do `--verificar`. O punch fecha o bbox do
-        # alfa no rosto (zoom de conteudo), entao vale mesmo com a caixa visivel
-        # presa nas zonas; o lado precisa deslocar ou crescer de verdade.
-        nova = _caixa_visivel(caixa)
-        referencia = _caixa_visivel(anterior) if anterior else _caixa_visivel(sticker)
-        if tentativa == "punch":
-            if not caixa.get("alphaBox") or caixa.get("alphaBox") == sticker.get("alphaBox"):
-                continue
-        elif tentativa == "lado":
+        if tentativa == "lado":
+            nova = _caixa_visivel(caixa)
+            referencia = _caixa_visivel(anterior) if anterior else _caixa_visivel(sticker)
             deslocou = abs(
                 (nova[0] + nova[2]) - (referencia[0] + referencia[2])
             ) >= 0.09 * WIDTH
@@ -835,6 +843,28 @@ def _jsx_cutout_segmento(
         "\n            espelhado={true}" if sticker.get("espelhado") else ""
     )
     props_reframe = "\n            reframe={true}" if reframe else ""
+    # Corte seco de verdade: o reenquadro (punch/lado/espelho) NAO leva
+    # `continuous`/`from*` nem animacao de entrada. O kit tratava o FLIP de si
+    # mesmo (from* == caixa nova) com a caixa anterior clampada e deslizava por
+    # spring, divergindo do cortes_montagem.json. Sem `continuous` o recorte
+    # nasce na caixa nova e o corte e instantaneo.
+    if reframe:
+        # `from="none"` desliga a animacao de entrada do kit (sem deslize nem
+        # zoom inicial); o trecho aparece direto na caixa nova.
+        props_entrada = (
+            '            from="none"\n'
+            "            enterFrame={0}\n"
+        )
+    else:
+        props_entrada = (
+            f'            from="{sticker["from"]}"\n'
+            "            enterFrame={0}\n"
+            "            continuous={true}\n"
+            f"            fromX={{{sticker['x']}}}\n"
+            f"            fromY={{{sticker['y']}}}\n"
+            f"            fromWidth={{{sticker['width']}}}\n"
+            f"            fromHeight={{{sticker['height']}}}\n"
+        )
     return (
         "          <CutoutSticker\n"
         f"            src={{{json.dumps(sticker['src'], ensure_ascii=False)}}}\n"
@@ -842,16 +872,10 @@ def _jsx_cutout_segmento(
         f"            y={{{sticker['y']}}}\n"
         f"            width={{{sticker['width']}}}\n"
         f"            height={{{sticker['height']}}}" + props_alfa + props_espelho + "\n"
-        f'            from="{sticker["from"]}"\n'
-        "            enterFrame={0}\n"
-        f"            rotateDeg={{{float(sticker.get('rotateDeg') or 0)}}}\n"
+        + props_entrada
+        + f"            rotateDeg={{{float(sticker.get('rotateDeg') or 0)}}}\n"
         f"            floatAmp={{{sticker.get('floatAmp', 8)}}}\n"
         f"            zIndex={{{sticker['zIndex']}}}" + props_plano + props_reframe + "\n"
-        "            continuous={true}\n"
-        f"            fromX={{{sticker['x']}}}\n"
-        f"            fromY={{{sticker['y']}}}\n"
-        f"            fromWidth={{{sticker['width']}}}\n"
-        f"            fromHeight={{{sticker['height']}}}\n"
         f"            cameraFrames={{{camera_frames}}}\n"
         f"            cameraStart={{{camera_start}}}\n"
         "          />"
@@ -1337,10 +1361,11 @@ class Trecho:
     recorte_id: str = ""
     caixa: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     espelhado: bool = False
+    alpha_box: tuple[float, float, float, float] | None = None
     virada: bool = False
 
     def assinatura(self) -> tuple[Any, ...]:
-        """(recorte, caixa arredondada x/y/w/h, espelho) do heroi exibido."""
+        """(recorte, caixa arredondada x/y/w/h, espelho, alphaBox) do heroi."""
         return (
             self.recorte_id,
             round(float(self.caixa[0]), 2),
@@ -1348,16 +1373,32 @@ class Trecho:
             round(float(self.caixa[2]), 2),
             round(float(self.caixa[3]), 2),
             bool(self.espelhado),
+            self.alpha_box,
         )
 
 
 def _dados_do_heroi(
     stickers: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None,
-) -> tuple[str, tuple[float, float, float, float], bool]:
-    """(recorte, caixa x/y/largura/altura, espelho) do heroi de um trecho."""
+) -> tuple[
+    str,
+    tuple[float, float, float, float],
+    bool,
+    tuple[float, float, float, float] | None,
+]:
+    """(recorte, caixa x/y/largura/altura, espelho, alphaBox) do heroi."""
     if not stickers:
-        return ("", (0.0, 0.0, 0.0, 0.0), False)
+        return ("", (0.0, 0.0, 0.0, 0.0), False, None)
     heroi = stickers[0]
+    alfa = heroi.get("alphaBox")
+    caixa_alfa: tuple[float, float, float, float] | None = (
+        (
+            round(float(alfa[0]), 5),
+            round(float(alfa[1]), 5),
+            round(float(alfa[2]), 5),
+            round(float(alfa[3]), 5),
+        )
+        if alfa else None
+    )
     return (
         str(heroi.get("_id") or ""),
         (
@@ -1367,6 +1408,7 @@ def _dados_do_heroi(
             round(float(heroi.get("height") or 0.0), 2),
         ),
         bool(heroi.get("espelhado")),
+        caixa_alfa,
     )
 
 
@@ -1970,7 +2012,9 @@ def _gerar_tsx_e_trechos(
                 ultima_variante = escolha[1]
             segmentos.append((cursor, b_fim, "hero", override))
 
-            recorte_heroi, caixa_heroi, espelho_heroi = _dados_do_heroi(stickers)
+            recorte_heroi, caixa_heroi, espelho_heroi, alfa_heroi = (
+                _dados_do_heroi(stickers)
+            )
             if len(segmentos) == 1:
                 # Sem corte interno: batida inteira de um trecho so.
                 trechos.append(Trecho(
@@ -1987,6 +2031,7 @@ def _gerar_tsx_e_trechos(
                     recorte_id=recorte_heroi,
                     caixa=caixa_heroi,
                     espelhado=espelho_heroi,
+                    alpha_box=alfa_heroi,
                     virada=primeiro_trecho_do_ato and ato_inicio > 0,
                 ))
                 primeiro_trecho_do_ato = False
@@ -2008,6 +2053,7 @@ def _gerar_tsx_e_trechos(
                         recorte_id=recorte_heroi,
                         caixa=caixa_heroi,
                         espelhado=espelho_heroi,
+                        alpha_box=alfa_heroi,
                         virada=primeiro_trecho_do_ato and ato_inicio > 0,
                     ))
                     primeiro_trecho_do_ato = False
@@ -2018,7 +2064,7 @@ def _gerar_tsx_e_trechos(
                         payload if payload is not None else stickers
                     )
                     tipo_seg = tipos_segmento.get(inicio_seg, "corte")
-                    rid_seg, caixa_seg, esp_seg = _dados_do_heroi(stickers_seg)
+                    rid_seg, caixa_seg, esp_seg, alfa_seg = _dados_do_heroi(stickers_seg)
                     trechos.append(Trecho(
                         ato_indice=indice_ato,
                         ato_inicio=ato_inicio,
@@ -2031,13 +2077,16 @@ def _gerar_tsx_e_trechos(
                         conteudo_parado=tuple(conteudo_parado),
                         reframe=payload is not None,
                         camera_start=inicio_seg - ato_inicio,
-                        # O bloco interno entra com `continuous` de si mesmo
-                        # (from* = caixa nova): nao anima, e corte seco.
+                        # O bloco interno NAO leva `continuous` no TSX: entra
+                        # seco na caixa nova. `continuidade`/`flip_origem`
+                        # ficam iguais a caixa para o registro derivar o corte
+                        # da mesma lista (from* sem continuous = corte seco).
                         continuidade=True,
                         flip_origem=caixa_seg,
                         recorte_id=rid_seg,
                         caixa=caixa_seg,
                         espelhado=esp_seg,
+                        alpha_box=alfa_seg,
                         virada=primeiro_trecho_do_ato and ato_inicio > 0,
                     ))
                     primeiro_trecho_do_ato = False
