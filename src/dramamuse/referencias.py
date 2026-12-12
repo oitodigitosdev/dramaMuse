@@ -37,7 +37,8 @@ from pathlib import Path
 
 import requests
 
-from . import gasto_gemini, limpeza
+from . import gasto_gemini
+from .caminhos import componentes_sem_symlink
 from .utils import sem_bearer, verificar_http
 
 TERMOS_PADRAO = (
@@ -795,8 +796,8 @@ def limpar_videos_antigos(raiz: str | None = None, dias: int = RETENCAO_VIDEO_DI
     """
     raiz_efetiva = raiz if raiz is not None else raiz_padrao()
     base = pasta_referencias(raiz_efetiva)
-    if not (limpeza._componentes_sem_symlink(Path(raiz_efetiva))
-            and limpeza._componentes_sem_symlink(Path(base))):
+    if not (componentes_sem_symlink(Path(raiz_efetiva))
+            and componentes_sem_symlink(Path(base))):
         return []
     if not _diretorio_sem_seguir(base):
         return []
@@ -817,7 +818,7 @@ def limpar_videos_antigos(raiz: str | None = None, dias: int = RETENCAO_VIDEO_DI
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_mtime >= limite:
             continue
-        if not limpeza._componentes_sem_symlink(Path(pasta)):
+        if not componentes_sem_symlink(Path(pasta)):
             continue
         if _pasta_protegida(pasta) or _subarvore_protegida(pasta):
             continue
@@ -1057,9 +1058,9 @@ def coletar(raiz: str | None = None, termos: list[str] | None = None,
                         "(nao e diretorio)")
                     descartar("protegido")
                     continue
-                if not (limpeza._componentes_sem_symlink(Path(raiz_efetiva))
-                        and limpeza._componentes_sem_symlink(Path(base))
-                        and limpeza._componentes_sem_symlink(Path(pasta))):
+                if not (componentes_sem_symlink(Path(raiz_efetiva))
+                        and componentes_sem_symlink(Path(base))
+                        and componentes_sem_symlink(Path(pasta))):
                     avisos.append(
                         f"pasta incompleta {candidato['id']} preservada "
                         "(caminho com symlink)")
