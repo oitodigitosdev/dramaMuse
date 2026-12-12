@@ -30,6 +30,13 @@ NOITE_AMANHA = "2026-10-25T21:00:00-03:00"
 DEPOIS = "2026-10-26T08:30:00-03:00"
 
 
+@pytest.fixture(autouse=True)
+def _relogio_antes_das_datas_fixas(monkeypatch):
+    from datetime import timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 def episodio(out: Path, nome: str, ok: bool = True,
              renderer: str = "remotion_m4") -> str:
     """Pasta de saida verificada (recibo de verdade) dentro de `out/`."""

@@ -306,6 +306,11 @@ def estado_publicacao(pasta: str) -> Resumo | None:
         return cast(Resumo, resumo)
 
 
+def _agora() -> datetime:
+    """Relogio do envio novo; os testes trocam por um instante fixo."""
+    return datetime.now(timezone.utc)
+
+
 def _valid_schedule(schedule):
     if schedule:
         try:
@@ -314,6 +319,17 @@ def _valid_schedule(schedule):
                 raise ValueError()
         except (TypeError, ValueError):
             raise RuntimeError("schedule must be ISO8601 with timezone") from None
+
+
+def _exigir_horario_futuro(schedule):
+    """Novo envio/agendamento exige instante estritamente futuro (fuso absoluto)."""
+    if not schedule:
+        return
+    _valid_schedule(schedule)
+    quando = datetime.fromisoformat(schedule.replace("Z", "+00:00"))
+    if quando <= _agora():
+        raise RuntimeError(f"horario {schedule} ja passou ou e agora; "
+                           "novo envio exige horario futuro")
 
 
 def _same_schedule(a, b):
@@ -540,7 +556,7 @@ def _observed_intention(post, channel, wire):
 def _montar_intencao(pasta, bundle, receipt, servicos, ids, token, agendar, rascunho):
     from . import artifacts
     schedule = agendar or (None if rascunho else proximo_horario_padrao())
-    _valid_schedule(schedule)
+    _exigir_horario_futuro(schedule)
     with open(bundle / "roteiro.json", encoding="utf-8") as f:
         meta = dict(json.load(f).get("metadados", {}))
     meta["credito"] = credito_do_episodio(str(bundle))
@@ -610,6 +626,8 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
             journal.prepare(intention)
         pending = [s for s in servicos if journal.operation["destinos"][s]["estado"]["tipo"] != "confirmado"]
         if pending:
+            # Retomada pendente: horario congelado no passado nao pode gerar envio novo.
+            _exigir_horario_futuro(intention["schedule"])
             if "hosted" not in journal.operation:
                 hosted = _host_verified(str(bundle / "short.mp4"), receipt["short_sha256"])
                 if not isinstance(hosted, HostedMedia) or hosted.video_sha256 != receipt["short_sha256"]:
@@ -621,6 +639,10 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
             for service in pending:
                 wire = json.loads(json.dumps(intention["templates"][service]))
                 wire["assets"][0]["video"]["url"] = hosted["url"]
+                # Horario pode vencer durante o upload ou entre redes: cada wire
+                # revalida o proprio dueAt antes de qualquer tentativa registrada,
+                # para nenhuma chamada sair e nada ficar incerto.
+                _exigir_horario_futuro(wire.get("dueAt"))
                 journal.attempting(service, wire)
                 response = None
                 try:
@@ -992,6 +1014,8 @@ def _agendar_rascunho_locked(pasta, journal, servicos, agendar):
             continue
         if observed.get("status") != "draft":
             raise RuntimeError("intencao: post existente nao e rascunho")
+        # Reconciliacao de post ja agendado acima fica permitida; edicao nova exige futuro.
+        _exigir_horario_futuro(agendar)
         due_at_wire = transition["dueAt"] if transition else agendar
         wire = _wire_edicao_agendamento(post_id, due_at_wire)
         dest["agendamento"] = {"dueAt": due_at_wire, "post_id": post_id,
