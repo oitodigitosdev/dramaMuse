@@ -95,6 +95,33 @@ def test_id_duplicado_sha_igual_e_noop_e_sha_diferente_erro(lib, tmp_path):
         biblioteca.importar({"base": outra}, _sfx_entry("latido_cao"))
 
 
+def test_reimportacao_identica_confere_arquivos_no_disco(lib, tmp_path):
+    """Item 7: reimportar não pode declarar íntegro um arquivo alterado/ausente."""
+    fonte = _wav(tmp_path / "a.wav")
+    biblioteca.importar({"base": fonte}, _sfx_entry("latido_cao"))
+    copia = lib / "sfx" / "latido_cao.wav"
+    catalogo = lib / biblioteca.CATALOGO
+
+    # íntegra: no-op sem duplicar o item
+    assert biblioteca.importar({"base": fonte}, _sfx_entry("latido_cao"))["id"] == \
+        "latido_cao"
+    assert len(catalogo.read_text(encoding="utf-8").splitlines()) == 1
+
+    # arquivo alterado no disco: aponta o problema sem sobrescrever
+    copia.write_bytes(copia.read_bytes() + b"alterado")
+    with pytest.raises(ValueError, match="sha diferente"):
+        biblioteca.importar({"base": fonte}, _sfx_entry("latido_cao"))
+    assert copia.read_bytes().endswith(b"alterado")
+    assert biblioteca.verificar()["ok"] is False
+
+    # arquivo ausente: aponta o problema sem recriar
+    copia.unlink()
+    with pytest.raises(ValueError, match="ausente"):
+        biblioteca.importar({"base": fonte}, _sfx_entry("latido_cao"))
+    assert not copia.exists()
+    assert biblioteca.verificar()["ok"] is False
+
+
 def test_linha_corrompida_ignorada(lib, tmp_path):
     fonte = _wav(tmp_path / "a.wav")
     biblioteca.importar({"base": fonte}, _sfx_entry("bark"))
@@ -1116,6 +1143,34 @@ def test_adicionar_pose_nunca_sobrescreve_e_preserva_metadata(lib, tmp_path):
     outra.write_bytes(b"\x89PNG\r\n\x1a\noutra")
     with pytest.raises(ValueError, match="sha diferente"):
         biblioteca.adicionar_pose("abuela", "base", outra)
+
+
+def test_adicionar_pose_bloqueia_catalogo_corrompido(lib, tmp_path):
+    """Item 8: linha corrompida não pode sumir na regravação ao anexar pose."""
+    arquivos = _png_personagem("abuela", pasta=tmp_path)
+    biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+    catalogo = lib / biblioteca.CATALOGO
+    with open(catalogo, "a", encoding="utf-8") as arquivo:
+        arquivo.write("linha incompleta sem json\n")
+    antes = catalogo.read_bytes()
+
+    nova = _png(tmp_path / "acao.png")
+    nova.write_bytes(b"\x89PNG\r\n\x1a\nacao")
+    with pytest.raises(ValueError, match="corrompido"):
+        biblioteca.adicionar_pose("abuela", "acao", nova)
+
+    # catálogo intacto byte por byte e nenhum arquivo novo para trás
+    assert catalogo.read_bytes() == antes
+    assert not (lib / "personagens" / "abuela" / "acao.png").exists()
+    assert biblioteca.verificar()["ok"] is False
+
+    # o caso normal continua funcionando depois de corrigir o catálogo
+    catalogo.write_bytes(antes.replace(b"linha incompleta sem json\n", b""))
+    atual = biblioteca.adicionar_pose("abuela", "acao", nova)
+    assert "acao" in atual["arquivos"]
+    assert (lib / "personagens" / "abuela" / "acao.png").is_file()
 
 
 def test_diretor_lista_fundos_separados_dos_recortes(lib, tmp_path):
