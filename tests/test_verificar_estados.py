@@ -202,6 +202,62 @@ def test_ass_evento_zero_reprova_no_app(episodio):
     assert any("ASS invalido: duracao" in m for m in rel["motivos"])
 
 
+def _detector_por_tempo(monkeypatch, tem_legenda):
+    """Simula o detector: guarda o t pedido e decide pela funcao `tem_legenda`."""
+    tempos = []
+
+    def quadro(_mp4, t):
+        tempos.append(t)
+        return Image.new("RGB", (10, 10))
+
+    monkeypatch.setattr(verificar, "_quadro", quadro)
+    monkeypatch.setattr(verificar, "_checar_legenda_visivel", lambda _q: tem_legenda(tempos[-1]))
+    return tempos
+
+
+@pytest.mark.parametrize("n", [1, 8, 15, 16])
+def test_amostra_de_legendas_cobre_primeiro_e_ultimo(monkeypatch, n):
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(n)]
+    tempos = _detector_por_tempo(monkeypatch, lambda _t: True)
+    c = verificar._checar_legendas("fixture.mp4", eventos)
+    assert c.ok is True, c.valor
+    assert len(tempos) == min(n, 8)
+    assert tempos[0] == pytest.approx((eventos[0][0] + eventos[0][1]) / 2)
+    assert tempos[-1] == pytest.approx((eventos[-1][0] + eventos[-1][1]) / 2)
+
+
+def test_legenda_so_no_trecho_final_aprova_e_e_amostrada(monkeypatch):
+    # 15 eventos de 1 s: o legado amostrava so os 8 primeiros e nao via o fim.
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(15)]
+    tempos = _detector_por_tempo(monkeypatch, lambda t: t >= 6.5)
+    c = verificar._checar_legendas("fixture.mp4", eventos)
+    assert (eventos[-1][0] + eventos[-1][1]) / 2 in tempos
+    assert c.ok is True, c.valor
+    assert c.valor == "5/8 quadros com legenda"
+
+
+def test_sem_legenda_no_trecho_final_reprova(monkeypatch):
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(15)]
+    _detector_por_tempo(monkeypatch, lambda t: t <= 3.5)
+    c = verificar._checar_legendas("fixture.mp4", eventos)
+    # So os 4 primeiros eventos tem legenda: 2/8 na amostra espalhada.
+    assert c.ok is False, c.valor
+    assert c.valor == "2/8 quadros com legenda"
+
+
+@pytest.mark.parametrize("vistos_ok", [4, 5])
+def test_maioria_estrita_4_de_8_reprova_5_de_8_aprova(monkeypatch, vistos_ok):
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(8)]
+    tempos = []
+    monkeypatch.setattr(verificar, "_quadro",
+                        lambda _mp4, t: tempos.append(t) or Image.new("RGB", (10, 10)))
+    limiar = (eventos[vistos_ok - 1][0] + eventos[vistos_ok - 1][1]) / 2
+    monkeypatch.setattr(verificar, "_checar_legenda_visivel", lambda _q: tempos[-1] <= limiar)
+    c = verificar._checar_legendas("fixture.mp4", eventos)
+    assert c.ok is (vistos_ok * 2 > len(eventos)), c.valor
+    assert c.valor == f"{vistos_ok}/8 quadros com legenda"
+
+
 def test_evento_zero_fora_da_amostra_tambem_reprova():
     eventos = [(float(i), float(i + 1), "word") for i in range(20)]
     eventos[1] = (1.0, 1.0, "word")
