@@ -8,7 +8,8 @@ import json
 import multiprocessing
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 import requests
@@ -117,7 +118,11 @@ def _agendado(out, nome="avulso-2026-11-21-manha", quando=FUTURO, perfil="en_fol
     if rascunho:
         publicar.publicar_episodio(str(pasta), rascunho=True)
     else:
-        publicar.publicar_episodio(str(pasta), agendar=quando)
+        # Historico: cria com o relogio uma hora antes do alvo, sem olhar o
+        # relogio real; a retirada depois usa o relogio real e ve o horario.
+        alvo = datetime.fromisoformat(quando.replace("Z", "+00:00"))
+        with patch.object(publicar, "_agora", lambda: alvo - timedelta(hours=1)):
+            publicar.publicar_episodio(str(pasta), agendar=quando)
     return pasta
 
 

@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from dramamuse import artifacts, publicar
 from dramamuse.journal_publicacao import Journal
@@ -274,8 +276,17 @@ def _confirmar(pasta: Path, *, agendar: str | None = S1, rascunho: bool = False,
                editorial: str = "agendado") -> BufferEspiao:
     buf = BufferEspiao(EstadoBuffer.vazio(("youtube",)), str(pasta))
     with _instalar_ambiente_modelo(pasta, buf):
-        publicar.publicar_episodio(str(pasta), servicos=["youtube"],
-                                   agendar=agendar, rascunho=rascunho)
+        if agendar:
+            # Historico: cria com o relogio uma hora antes do alvo, sem olhar o
+            # relogio real; assim o horario fica futuro na criacao e passado depois.
+            alvo = datetime.fromisoformat(agendar.replace("Z", "+00:00"))
+            with patch.object(publicar, "_agora",
+                              lambda: alvo - timedelta(hours=1)):
+                publicar.publicar_episodio(str(pasta), servicos=["youtube"],
+                                           agendar=agendar, rascunho=rascunho)
+        else:
+            publicar.publicar_episodio(str(pasta), servicos=["youtube"],
+                                       agendar=agendar, rascunho=rascunho)
     if editorial != "agendado":
         j = Journal(str(pasta))
         post = j.operation["destinos"]["youtube"]["estado"]["post"]
