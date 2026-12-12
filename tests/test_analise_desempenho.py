@@ -643,7 +643,7 @@ def test_roteiro_e_roteiro_rotacao_nas_caracteristicas(tmp_path):
 
 def test_medianas_por_grupo_inclui_roteiro():
     assert "roteiro" in MODULO.CATEGORICAS
-    assert "roteiro_rotacao" in MODULO.CATEGORICAS
+    assert "roteiro_rotacao" not in MODULO.CATEGORICAS
     episodios = [
         {
             "episodio": "ep-1",
@@ -662,7 +662,18 @@ def test_medianas_por_grupo_inclui_roteiro():
     assert grupos["tiktok"]["roteiro"]["espelho"]["n"] == 1
     assert grupos["tiktok"]["roteiro"]["espelho"]["mediana_views"] == 100.0
     assert grupos["tiktok"]["roteiro"]["sobreviva"]["mediana_views"] == 300.0
-    assert grupos["tiktok"]["roteiro_rotacao"]["sobreviva"]["n"] == 1
+    assert "roteiro_rotacao" not in grupos["tiktok"]
+
+
+def test_grupos_medianas_sem_roteiro_rotacao():
+    episodios = [
+        _ep_roteiro("ep-1", "espelho", rotacao=False),
+        _ep_roteiro("ep-2", "sobreviva", rotacao=True),
+    ]
+    md = _md_por_roteiro(episodios)
+    grupos = md.split("## Grupos (medianas)", 1)[1].split("## Por template", 1)[0]
+    assert "roteiro_rotacao" not in grupos
+    assert "## Por roteiro" in md
 
 
 def _ep_roteiro(nome, roteiro, *, views=1000, watch=10.0, retencao=None,

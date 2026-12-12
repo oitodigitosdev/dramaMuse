@@ -16,7 +16,7 @@ pastas canonicas com `origem == "rotacao"` nos ultimos 14 dias. A contagem e a
 gravacao reusam os helpers de `templates.registro`.
 
 Se o template escolhido nao for compativel com o template de video do episodio,
-cai para o primeiro ativo compativel (ou `espelho` quando compativel) e grava
+cai para o primeiro ativo compativel (ou `espelho` quando ativo e compativel) e grava
 `origem == "compatibilidade"`. Sem nenhum compativel, `escolher` levanta
 ValueError.
 """
@@ -246,7 +246,7 @@ def _primeiro_compativel(template_video: str) -> TemplateRoteiro | None:
         if template.status == "ativo":
             return template
     padrao = obter(PADRAO)
-    if template_video in padrao.videos_compativeis:
+    if padrao.status == "ativo" and template_video in padrao.videos_compativeis:
         return padrao
     return None
 
