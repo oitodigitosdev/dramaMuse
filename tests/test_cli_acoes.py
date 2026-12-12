@@ -91,6 +91,7 @@ def test_acoes_principais_conflitantes_recusam_sem_efeito(
 
 
 def test_combinacoes_validas_chegam_a_acao_certa(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
     ep = _episodio(tmp_path)
     chamadas: list[str] = []
     monkeypatch.setattr(cli, "carregar_dotenv", lambda: None)
