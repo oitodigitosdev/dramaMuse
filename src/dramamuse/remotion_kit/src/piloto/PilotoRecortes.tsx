@@ -1,6 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Sequence, staticFile, useVideoConfig } from "remotion";
 import { Cena } from "./Cena";
+import { Roleta } from "./Roleta";
 import type { CenaCfg, PilotoProps } from "./types";
 
 const FRAMES_WHIP = 8;
@@ -40,6 +41,16 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
           </Sequence>
         );
       })}
+
+      {props.roleta ? (
+        <Sequence
+          from={0}
+          durationInFrames={Math.max(1, Math.round(props.roleta.fim * fps))}
+          name="roleta-t5"
+        >
+          <Roleta roleta={props.roleta} />
+        </Sequence>
+      ) : null}
 
       {loopCena ? (
         // Loop exato: os últimos `loop_s` congelam o 1º quadro do vídeo (o close

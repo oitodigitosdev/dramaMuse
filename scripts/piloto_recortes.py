@@ -21,12 +21,15 @@ Pillow e o áudio vira silêncio com tempos estimados a 150 palavras/min.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import itertools
 import json
 import math
 import os
+import random
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -40,6 +43,8 @@ if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 if str(_RAIZ / "piloto") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "piloto"))
+
+from dramamuse.utils import linha_concat  # noqa: E402
 
 import enquadramento as _enq  # noqa: E402  (função única de enquadramento)
 
@@ -343,6 +348,12 @@ EXPRESSOES_VALIDAS = ("neutro", "medo", "pavor", "grito", "alivio", "curioso")
 POSES_VALIDAS = ("parado", "andando", "correndo", "encolhido", "lanterna")
 OLHARES_VALIDOS = ("esq", "dir", "frente")
 INSERCOES_VALIDAS = ("ficha", "bilhete")
+
+# T5 Roleta: abertura que sorteia a criatura da noite e revela antes do relato.
+ROLETA_ARQUIVO = "roleta.json"
+ROLETA_COR_PADRAO = "#e8b64c"
+ROLETA_REVELACAO_S = 2.2      # cartão da criatura depois do sorteio
+ROLETA_MIN_CRIATURAS = 2
 # Poses de asset de recorte: `papel` personagem/animal pode declarar `poses`.
 POSES_ASSET = ("parada", "acao", "reage")
 # Grama na frente automática por `tipo_fundo` (exterior com grama).
@@ -1363,6 +1374,185 @@ def _remover_recortes_do_narrador(roteiro: dict) -> None:
                                      if aid not in removidos]
 
 
+def _validar_roleta(roteiro: dict) -> None:
+    """Bloco opcional `roleta` do T5: pergunta + criaturas candidatas.
+
+    O sorteio troca o corpo do monstro pelo sujeito da criatura escolhida; por
+    isso o mínimo precisa de exatamente um asset de monstro (o corpo), sem
+    contar o `_rosto`.
+    """
+    roleta = roteiro.get("roleta")
+    if roleta is None:
+        return
+    _exigir(isinstance(roleta, dict), "`roleta` deve ser objeto")
+    pergunta = roleta.get("pergunta")
+    _exigir(isinstance(pergunta, str) and pergunta.strip(),
+            "roleta sem `pergunta`")
+    cenas = roteiro.get("cenas")
+    _exigir(isinstance(cenas, list) and cenas and isinstance(cenas[0], dict)
+            and cenas[0].get("fala") == pergunta and pergunta.rstrip().endswith("?"),
+            "a primeira fala deve ser a pergunta da roleta")
+    criaturas = roleta.get("criaturas")
+    _exigir(isinstance(criaturas, list) and len(criaturas) >= ROLETA_MIN_CRIATURAS,
+            f"roleta precisa de pelo menos {ROLETA_MIN_CRIATURAS} criaturas")
+    ids: list[str] = []
+    for i, criatura in enumerate(criaturas, 1):
+        _exigir(isinstance(criatura, dict), f"criatura {i} da roleta não é objeto")
+        cid = criatura.get("id")
+        _exigir(isinstance(cid, str) and cid.strip(), f"criatura {i} sem `id`")
+        _exigir(cid not in ids, f"criatura repetida na roleta: {cid!r}")
+        ids.append(cid)
+        for campo in ("nome", "sujeito"):
+            valor = criatura.get(campo)
+            _exigir(isinstance(valor, str) and valor.strip(),
+                    f"criatura {cid} sem `{campo}`")
+        nomes = criatura.get("nomes")
+        if nomes is not None:
+            _exigir(isinstance(nomes, list) and all(
+                isinstance(nome, str) and nome.strip() for nome in nomes),
+                f"criatura {cid}: `nomes` deve ser lista de textos")
+        if criatura.get("ficha") is not None:
+            _exigir(isinstance(criatura["ficha"], dict),
+                    f"criatura {cid}: `ficha` deve ser objeto")
+        if criatura.get("epiteto") is not None:
+            _exigir(isinstance(criatura["epiteto"], str),
+                    f"criatura {cid}: `epiteto` deve ser texto")
+    escolhida = roleta.get("escolhida")
+    if escolhida is not None:
+        _exigir(escolhida in ids,
+                f"roleta.escolhida {escolhida!r} não está em `criaturas`")
+    seed = roleta.get("seed")
+    if seed is not None:
+        _exigir(isinstance(seed, str) and seed.strip(),
+                "roleta.seed deve ser texto não vazio")
+    cor = roleta.get("cor")
+    if cor is not None:
+        _exigir(isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor),
+                "roleta.cor deve ser #RRGGBB")
+    monstros = [asset for asset in roteiro.get("assets") or []
+                if isinstance(asset, dict) and asset.get("papel") == "monstro"
+                and isinstance(asset.get("id"), str) and not asset["id"].endswith("_rosto")]
+    _exigir(len(monstros) == 1,
+            "roleta exige exatamente um asset de monstro (o corpo sorteado); "
+            f"encontrei {len(monstros)}")
+
+
+def _escolha_da_roleta(roleta: dict, anterior: str | None = None) -> str:
+    """Id da criatura: retomada > `escolhida` fixa > sorteio pela `seed`.
+
+    Sem seed o sorteio usa `secrets`; com seed é reproduzível entre máquinas
+    (`random.Random` sobre texto é estável), o que mantém o exemplo offline
+    determinístico nos testes.
+    """
+    ids = [criatura["id"] for criatura in roleta["criaturas"]]
+    if anterior is not None:
+        _exigir(anterior in ids, "criatura salva ausente na roleta atual")
+        return anterior
+    fixa = roleta.get("escolhida")
+    if fixa in ids:
+        return fixa
+    seed = roleta.get("seed")
+    if seed:
+        return random.Random(str(seed)).choice(ids)
+    return secrets.choice(ids)
+
+
+def _ler_escolha_salva(saida: Path) -> str | None:
+    """Escolha gravada por uma execução anterior da mesma pasta de saída."""
+    try:
+        dados = json.loads((saida / ROLETA_ARQUIVO).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    escolhida = dados.get("escolhida") if isinstance(dados, dict) else None
+    _exigir(isinstance(escolhida, str) and escolhida, "roleta.json sem criatura salva")
+    return escolhida
+
+
+def _gravar_escolha(saida: Path, roleta: dict, escolhida: str,
+                    retomada: bool) -> None:
+    """Grava `roleta.json` de forma atômica; a retomada mantém a criatura."""
+    dados = {
+        "escolhida": escolhida,
+        "origem": "retomada" if retomada else ("fixa" if roleta.get("escolhida") else "sorteio"),
+        "seed": roleta.get("seed"),
+        "criaturas": [criatura["id"] for criatura in roleta["criaturas"]],
+    }
+    destino = saida / ROLETA_ARQUIVO
+    tmp = destino.with_name(destino.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as arquivo:
+        json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+        arquivo.flush()
+        os.fsync(arquivo.fileno())
+    os.replace(tmp, destino)
+
+
+def _resolver_roleta(minimo: dict, saida: Path) -> tuple[dict, dict | None]:
+    """Sorteia a criatura da noite e aplica ao corpo do monstro do episódio.
+
+    Devolve o mínimo pronto para o diretor (corpo com sujeito/nomes/ficha da
+    criatura escolhida) e o bloco que o kit usa para animar a roleta. A escolha
+    vai para `<saida>/roleta.json`, então uma retomada nunca troca a criatura.
+    """
+    roleta = minimo.get("roleta")
+    if not isinstance(roleta, dict):
+        return minimo, None
+    _validar_roleta(minimo)
+    anterior = _ler_escolha_salva(saida)
+    escolhida = _escolha_da_roleta(roleta, anterior)
+    criatura = next(c for c in roleta["criaturas"] if c["id"] == escolhida)
+
+    resolvido = copy.deepcopy(minimo)
+    corpo = next(asset for asset in resolvido["assets"]
+                 if asset.get("papel") == "monstro"
+                 and not asset["id"].endswith("_rosto"))
+    corpo["sujeito"] = criatura["sujeito"]
+    corpo["nomes"] = list(criatura.get("nomes") or [criatura["nome"]])
+    if criatura.get("ficha"):
+        corpo["ficha"] = copy.deepcopy(criatura["ficha"])
+    else:
+        corpo.pop("ficha", None)
+
+    indice = next(i for i, c in enumerate(roleta["criaturas"])
+                  if c["id"] == escolhida)
+    bloco = {
+        "pergunta": roleta["pergunta"],
+        "cor": roleta.get("cor") or ROLETA_COR_PADRAO,
+        "criaturas": [
+            {"id": c["id"], "nome": c["nome"],
+             "epiteto": c.get("epiteto") or ""}
+            for c in roleta["criaturas"]
+        ],
+        "escolhida": {"id": criatura["id"], "nome": criatura["nome"],
+                      "epiteto": criatura.get("epiteto") or ""},
+        "indice": indice,
+        "asset": corpo["id"],
+    }
+    return resolvido, bloco
+
+
+def _props_roleta(bloco: dict, narracao: dict, duracao_s: float) -> dict:
+    """Timeline da abertura: o sorteio revela no fim da pergunta falada.
+
+    A pergunta é a primeira frase da narração; o cartão da criatura fica
+    `ROLETA_REVELACAO_S` depois da última palavra dela. Tudo em segundos
+    absolutos, como o resto das props.
+    """
+    palavras = narracao.get("palavras") or []
+    # O TTS pode remover a pontuação das marcas por palavra.
+    quantidade = len(bloco["pergunta"].split())
+    _exigir(len(palavras) >= quantidade, "faltam marcas para a pergunta da roleta")
+    revelar_em = round(float(palavras[quantidade - 1]["fim"]), 3)
+    _exigir(0 < revelar_em < duracao_s, "pergunta fora da duração da roleta")
+    fim = min(duracao_s, round(revelar_em + ROLETA_REVELACAO_S, 3))
+    return {
+        **bloco,
+        "ini": 0.0,
+        "revelar_em": revelar_em,
+        "fim": fim,
+        "imagem": f"piloto/img/{bloco['asset']}.png",
+    }
+
+
 def _validar_roteiro_minimo(roteiro: dict) -> None:
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
     _validar_numeros_finitos(roteiro, "roteiro")
@@ -1370,6 +1560,7 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
     cenas = roteiro.get("cenas")
     _exigir(isinstance(assets, list) and assets, "roteiro sem `assets`")
     _exigir(isinstance(cenas, list) and cenas, "roteiro sem `cenas`")
+    _validar_roleta(roteiro)
     _remover_recortes_do_narrador(roteiro)
     assets = roteiro["assets"]
     ids: dict[str, dict] = {}
@@ -2599,7 +2790,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
         linhas.append(str(arquivo.resolve()))
         if i < len(arquivos) - 1:
             linhas.append(str(silencio.resolve()))
-    lista.write_text("".join(f"file '{p}'\n" for p in linhas), encoding="utf-8")
+    lista.write_text("".join(linha_concat(p) for p in linhas), encoding="utf-8")
 
     final = pasta / "narracao.mp3"
     _concatenar_narracao(lista, final)
@@ -2680,7 +2871,7 @@ def _silencio_wav(destino: str | Path, dur: float) -> None:
 
 def _concatenar_wav(partes: list[Path], destino: Path) -> None:
     lista = destino.with_suffix(".concat.txt")
-    lista.write_text("".join(f"file '{p.resolve()}'\n" for p in partes), encoding="utf-8")
+    lista.write_text("".join(linha_concat(p) for p in partes), encoding="utf-8")
     _rodar(
         ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
          "-i", str(lista), "-c:a", "pcm_s16le", str(destino)],
@@ -5441,7 +5632,8 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
                  aspectos: dict[str, float] | None = None,
                  aspectos_mascote: dict[str, float] | None = None,
                  cauda_s: float = 0.0, saida: str | Path | None = None,
-                 config: dict | None = None) -> dict:
+                 config: dict | None = None,
+                 roleta: dict | None = None) -> dict:
     aspectos = aspectos or {}
     aspectos_mascote = aspectos_mascote or {}
     config = config if config is not None else template_atual()
@@ -5558,6 +5750,8 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         "palavras": narracao["palavras"],
         "cenas": cenas,
     }
+    if roleta:
+        props["roleta"] = _props_roleta(roleta, narracao, duracao)
     if narracao.get("provedor_tts"):
         # Provedor efetivo da narração (o template pedir gemini não basta: um
         # 429 pode ter caído para o Edge). Fica no props para a telemetria.
@@ -5722,7 +5916,14 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     if "template" in roteiro:
         _exigir(isinstance(roteiro["template"], str) and bool(roteiro["template"].strip()),
                 "template inválido: informe o caminho do arquivo")
+    saida = Path(saida).resolve()
     minimo = roteiro_e_minimo(roteiro)
+    roleta_props: dict | None = None
+    roleta = roteiro.get("roleta")
+    if roleta is not None:
+        _exigir(minimo, "roleta exige roteiro mínimo")
+        _exigir(isinstance(roleta, dict), "roleta deve ser objeto")
+        roteiro, roleta_props = _resolver_roleta(roteiro, saida)
     caminho_template = roteiro.get("template", TEMPLATE_PADRAO if minimo else None)
     template = aplicar_template(carregar_template(
         caminho_template, base=Path(roteiro_caminho).resolve().parent))
@@ -5735,8 +5936,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     mascote_dir = PASTA_MASCOTE_PADRAO if mascote_dir is None else mascote_dir
     sfx_dir = PASTA_SFX_PADRAO if sfx_dir is None else sfx_dir
 
-    saida = Path(saida).resolve()
     saida.mkdir(parents=True, exist_ok=True)
+    if roleta_props:
+        _gravar_escolha(saida, roleta, roleta_props["escolhida"]["id"],
+                        retomada=(saida / ROLETA_ARQUIVO).exists())
     print(f"roteiro: {roteiro.get('titulo', '')!r} "
           f"({len(roteiro['assets'])} assets, {len(roteiro['cenas'])} cenas)", flush=True)
 
@@ -5764,7 +5967,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     props_paths: dict[str, Path] = {}
     for estilo in estilos:
         props = montar_props(roteiro, narracao, estilo, aspectos, aspectos_mascote,
-                             cauda_s=cauda_s, saida=saida, config=template)
+                             cauda_s=cauda_s, saida=saida, config=template,
+                             roleta=roleta_props)
         caminho = saida / f"props_{estilo}.json"
         with caminho.open("w", encoding="utf-8") as arquivo:
             json.dump(props, arquivo, ensure_ascii=False, indent=2, allow_nan=False)

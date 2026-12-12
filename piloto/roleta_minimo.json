@@ -1,0 +1,148 @@
+{
+  "template": "template_animado.json",
+  "titulo": "Who Is It Tonight?",
+  "perfil": "en_folclore",
+  "formato": "minimo",
+  "roleta": {
+    "pergunta": "Who is it tonight?",
+    "seed": "t5-roleta-piloto",
+    "cor": "#e8b64c",
+    "criaturas": [
+      {
+        "id": "lechuza",
+        "nome": "La Lechuza",
+        "epiteto": "the owl witch",
+        "nomes": ["it", "owl", "she"],
+        "sujeito": "giant owl woman with a pale human face, huge black feathered wings, glowing yellow eyes, standing on a fence post at night, single isolated figure, 2D vector illustration",
+        "ficha": {
+          "titulo": "LA LECHUZA",
+          "subtitulo": "THE OWL WITCH",
+          "linhas": ["Mexican folklore", "She calls your name at night"]
+        }
+      },
+      {
+        "id": "silbon",
+        "nome": "El Silbón",
+        "epiteto": "the whistler",
+        "nomes": ["it", "whistler", "he"],
+        "sujeito": "extremely tall thin gaunt man in a wide straw hat and torn dark clothes, long thin arms, burlap sack on his back, face hidden in shadow, two small glowing eyes, single isolated figure, 2D vector illustration",
+        "ficha": {
+          "titulo": "EL SILBÓN",
+          "subtitulo": "THE WHISTLER",
+          "linhas": ["Venezuelan llanos", "His whistle sounds far when he is near"]
+        }
+      },
+      {
+        "id": "llorona",
+        "nome": "La Llorona",
+        "epiteto": "the weeping woman",
+        "nomes": ["it", "she"],
+        "sujeito": "tall woman in a soaked white funeral dress, long black hair covering her face, thin arms reaching forward, river mist at her feet, single isolated figure, 2D vector illustration",
+        "ficha": {
+          "titulo": "LA LLORONA",
+          "subtitulo": "THE WEEPING WOMAN",
+          "linhas": ["Latin American folklore", "You hear her cry before you see her"]
+        }
+      },
+      {
+        "id": "cadejo",
+        "nome": "El Cadejo",
+        "epiteto": "the black dog",
+        "nomes": ["it", "dog"],
+        "sujeito": "enormous black dog with burning red eyes, matted fur, long sharp claws, standing low on a dark road, single isolated figure, 2D vector illustration",
+        "ficha": {
+          "titulo": "EL CADEJO",
+          "subtitulo": "THE BLACK DOG",
+          "linhas": ["Central American folklore", "It walks behind you on empty roads"]
+        }
+      }
+    ]
+  },
+  "assets": [
+    {
+      "id": "bg_campo",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "planicie",
+      "luz": {"x": 0.78, "y": 0.5},
+      "sujeito": "empty country road at night, tall grass on both sides, wooden fence, full moon behind thin clouds, no characters"
+    },
+    {
+      "id": "bg_casa",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "casa",
+      "sujeito": "small bedroom at dawn, open window, rumpled bed, muddy footprints on the wooden floor, no characters"
+    },
+    {
+      "id": "criatura_noite",
+      "tipo": "recorte",
+      "papel": "monstro",
+      "nomes": ["it"],
+      "sujeito": "placeholder creature replaced by the roulette pick at render time",
+      "ficha": {
+        "titulo": "THE CREATURE",
+        "subtitulo": "TONIGHT'S PICK",
+        "linhas": ["Drawn tonight"]
+      }
+    }
+  ],
+  "cenas": [
+    {
+      "id": "r01",
+      "fala": "Who is it tonight?",
+      "fundo": "bg_campo",
+      "presentes": [],
+      "mascote": {"pose": "parado", "expressao": "curioso", "olhando": "frente"},
+      "momento": "gancho"
+    },
+    {
+      "id": "r02",
+      "fala": "You hear your mother calling from the field.",
+      "fundo": "bg_campo",
+      "presentes": [],
+      "mascote": {"pose": "parado", "expressao": "medo", "olhando": "frente"},
+      "momento": "normal"
+    },
+    {
+      "id": "r03",
+      "fala": "She taught you one rule. Never answer a familiar voice after dark.",
+      "fundo": "bg_campo",
+      "presentes": [],
+      "mascote": {"pose": "encolhido", "expressao": "curioso", "olhando": "esq"},
+      "momento": "tensao"
+    },
+    {
+      "id": "r04",
+      "fala": "You whisper her name. Something steps into the moonlight.",
+      "fundo": "bg_campo",
+      "presentes": ["criatura_noite"],
+      "mascote": {"pose": "encolhido", "expressao": "pavor", "olhando": "dir"},
+      "momento": "revelacao"
+    },
+    {
+      "id": "r05",
+      "fala": "You take one step back. It takes two slow steps toward you.",
+      "fundo": "bg_campo",
+      "presentes": ["criatura_noite"],
+      "mascote": {"pose": "andando", "expressao": "medo", "olhando": "dir"},
+      "momento": "normal"
+    },
+    {
+      "id": "r06",
+      "fala": "Your lantern dies in your hand. You hear its breath right beside your ear.",
+      "fundo": "bg_campo",
+      "presentes": ["criatura_noite"],
+      "mascote": {"pose": "lanterna", "expressao": "grito", "olhando": "dir"},
+      "momento": "tensao"
+    },
+    {
+      "id": "r07",
+      "fala": "At dawn your mother finds muddy tracks beside your bed. You hear yourself calling her from the field.",
+      "fundo": "bg_casa",
+      "presentes": [],
+      "mascote": {"pose": "parado", "expressao": "alivio", "olhando": "frente"},
+      "momento": "fim"
+    }
+  ]
+}
