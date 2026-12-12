@@ -1,7 +1,7 @@
-"""Uso de tokens de cada resposta valida do Gemini, uma linha JSON por chamada.
+"""Uso de tokens de cada resposta HTTP 2xx do Gemini, uma linha JSON por chamada.
 
 O roteiro, a cultura do viral e a descricao das imagens passam por
-`llm._chamar_gemini`; cada resposta valida vira uma linha em
+`llm._chamar_gemini`; cada resposta medida (mesmo com conteudo invalido) vira uma linha em
 `$DRAMAMUSE_DADOS/out/gasto-gemini.jsonl` (sem a variavel, `out/` do cwd) com
 horario UTC, modelo, effort e os contadores de `usageMetadata`. Sem chave,
 prompt ou texto. Falha de serializacao ou de escrita vira aviso no stderr:

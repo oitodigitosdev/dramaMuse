@@ -688,7 +688,8 @@ def pedir_storyboard(caminho: str, duracao_s: float, frases: list[dict],
                                  timeout=TIMEOUT_GEMINI_S)
     verificar_http(resposta)
     devolvido = resposta.json()
-    storyboard = _storyboard_da_resposta(devolvido)
+    # Mede antes do parser do storyboard: JSON invalido ou sem texto tambem gastou
+    # tokens. Uma unica gravacao, e erro de registro nunca derruba a coleta.
     try:
         gasto_gemini.registrar(
             modelo,
@@ -699,7 +700,7 @@ def pedir_storyboard(caminho: str, duracao_s: float, frases: list[dict],
         from .utils import redigir
         print(redigir(f"gasto-gemini: aviso, sem registro do storyboard "
                       f"({type(erro).__name__})"), file=sys.stderr, flush=True)
-    return storyboard
+    return _storyboard_da_resposta(devolvido)
 
 
 def executor_padrao() -> Executor:
