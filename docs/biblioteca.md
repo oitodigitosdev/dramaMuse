@@ -71,6 +71,21 @@ biblioteca/
 - No T2, o ambiente pela biblioteca é resolvido quando a cena não traz `ambiente`
   explícito (o caminho normal vem de `ambientes_por_fundo` → tags → `tipo=ambiente`).
 
+## Testes e CI (2026-12-12)
+
+- A suíte não lê os assets reais da máquina: `tests/conftest.py` (fixture autouse
+  `biblioteca_em_tmp_inexistente`) aponta `DRAMAMUSE_BIBLIOTECA` para uma raiz
+  temporária **inexistente**. Assim `biblioteca.disponivel()` é `False` e
+  `carregar()` devolve `{}` por padrão, no PC e no CI. Quem precisa de assets
+  define a env no próprio teste com `monkeypatch.setenv(biblioteca.ENV_RAIZ, ...)`
+  (o `tests/test_biblioteca.py` e o `tests/test_piloto_recortes.py` já fazem isso).
+- `.github/workflows/offline.yml`: os shards `rapido` baixam só o commit corrente
+  (`fetch-depth: 1`), os `slow` só o necessário para o `precisa_slow.py`
+  (`fetch-depth: 2`) e o job `estatica` mantém o clone completo
+  (`fetch-depth: 0`) porque roda explicitamente `tests/test_regras_repo.py` e
+  `tests/formal`, os testes que leem commits antigos com `git show`. O checkout
+  raso faria esses testes pularem, então a prova real mora no job estático.
+
 ## Reuso de personagens, objetos e monstros no T2 (item 3)
 
 - **Prompt do diretor** (`templates/animado.py`): quando a biblioteca existe, o
