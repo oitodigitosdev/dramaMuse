@@ -220,6 +220,20 @@ def test_compatibilidade_sem_candidato_falha(tmp_path, monkeypatch):
                           "atlas")
 
 
+def test_compatibilidade_padrao_aposentado_nao_serve(tmp_path, monkeypatch):
+    _limpar_env(monkeypatch)
+    monkeypatch.setattr(registro, "CATALOGO", (
+        registro.TemplateRoteiro("espelho", "R0", "aposentado", 1, None,
+                                 ("dossie",), ("b",), {}),
+        registro.TemplateRoteiro("atlas", "R5", "ativo", 1, None,
+                                 ("atlas",), ("b",), {}),
+    ))
+    monkeypatch.setenv(registro.ENV_FIXO, "atlas")
+    with pytest.raises(ValueError, match="compativel"):
+        registro.escolher(str(tmp_path / "out"), str(tmp_path / "out" / "ep"),
+                          "dossie")
+
+
 def test_variantes_deterministicas_pelo_slug(tmp_path, monkeypatch):
     _limpar_env(monkeypatch)
     monkeypatch.setenv(registro.ENV_FIXO, "sobreviva")
