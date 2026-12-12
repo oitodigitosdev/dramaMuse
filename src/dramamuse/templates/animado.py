@@ -517,6 +517,34 @@ def _video_final_valido(caminho: Path) -> bool:
         return False
 
 
+def _copiar_video_atomico(origem: Path, destino: Path) -> None:
+    """Publica `origem` em `destino` sem nunca deixar um `short.mp4` parcial.
+
+    A cópia vai para um temporário no MESMO diretório do destino, é validada e
+    só então substitui o destino com `os.replace` (troca atômica). Uma falha ou
+    cópia vazia deixa o vídeo anterior intacto e o temporário é sempre removido.
+    """
+    if not _video_final_valido(origem):
+        raise RuntimeError(
+            f"o render do T2 não gerou um vídeo final válido em {origem} "
+            "(arquivo ausente ou vazio)")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    descritor, caminho_tmp = tempfile.mkstemp(
+        dir=destino.parent, prefix=destino.name + ".", suffix=".tmp")
+    os.close(descritor)
+    tmp = Path(caminho_tmp)
+    try:
+        shutil.copy2(origem, tmp)
+        if not _video_final_valido(tmp):
+            raise RuntimeError(
+                f"a cópia do T2 gerou um vídeo final vazio em {tmp} "
+                "(arquivo vazio)")
+        os.replace(tmp, destino)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
 def _fontes_audio(t2: Path) -> list[str]:
     """Linhas de `<t2>/fontes_audio.txt`: de onde veio cada SFX/ambiente/faixa.
 
@@ -1063,11 +1091,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
         raise RuntimeError(
             f"a normalização do T2 não deixou um vídeo final válido em "
             f"{origem} (arquivo vazio)")
-    shutil.copy2(origem, destino)
-    if not _video_final_valido(destino):
-        raise RuntimeError(
-            f"a cópia do T2 não gerou um vídeo final válido em {destino} "
-            "(arquivo vazio)")
+    _copiar_video_atomico(origem, destino)
     # Só aqui o vídeo final existe de fato; a métrica segue para o manifesto.
     metricas["renderizado"] = True
     return resultado_t2

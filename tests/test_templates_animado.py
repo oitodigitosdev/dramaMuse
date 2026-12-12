@@ -412,28 +412,94 @@ def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, mo
     monkeypatch.setattr(remotion_executor, "rodar_comando", rodar)
     pasta_trabalho = Path.home() / "agentes-tmp"
     pasta_trabalho.mkdir(exist_ok=True)
+    # Vídeo anterior de uma rodada bem-sucedida: falha ou saída vazia do T2
+    # não pode destruí-lo nem deixar um short.mp4 parcial.
+    (tmp_path / "out").mkdir()
+    anterior = tmp_path / "out" / "short.mp4"
+    anterior.write_bytes(b"anterior")
     with tempfile.TemporaryDirectory(dir=pasta_trabalho) as raiz:
         monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", raiz)
         if modo == "falha":
             with pytest.raises(RuntimeError, match="render interrompido"):
                 animado.renderizar_animado("out", _roteiro(), dry_run=True)
-            assert not Path("out/short.mp4").exists()
+            assert anterior.read_bytes() == b"anterior"
         elif modo == "vazio":
             # Saída vazia não é vídeo final: falha e não chega ao short.mp4.
             with pytest.raises(RuntimeError, match="vídeo final válido"):
                 animado.renderizar_animado("out", _roteiro(), dry_run=True)
             assert normalizadas
-            assert not Path("out/short.mp4").exists()
+            assert anterior.read_bytes() == b"anterior"
         else:
             resultado = animado.renderizar_animado("out", _roteiro(), dry_run=True)
             assert resultado["mp4"] == "short.mp4"
             assert resultado["metricas"]["renderizado"] is True
             assert Path("out/short.mp4").read_bytes() == b"mp4"
             assert Path(normalizadas[0]) == Path("out/t2/piloto_recortes.mp4")
+        # cleanup: nenhum temporário de publicação fica para trás
+        assert not [p for p in (tmp_path / "out").iterdir()
+                    if p.name.startswith("short.mp4.")]
         assert len(chamadas) == 2
         assert chamadas[0] == chamadas[1]
         assert not list(Path(raiz).iterdir())
     assert not Path("out/t2/kit").exists()
+
+
+def test_publicacao_do_short_mp4_sucesso_e_troca_atomica(tmp_path):
+    origem = tmp_path / "t2" / "piloto_recortes.mp4"
+    origem.parent.mkdir()
+    origem.write_bytes(b"novo")
+    destino = tmp_path / "short.mp4"
+    destino.write_bytes(b"antigo")
+
+    animado._copiar_video_atomico(origem, destino)
+
+    assert destino.read_bytes() == b"novo"
+    # só o destino, nenhum temporário de publicação
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["short.mp4", "t2"]
+
+
+def test_publicacao_do_short_mp4_vazio_preserva_o_anterior(tmp_path):
+    origem = tmp_path / "piloto_recortes.mp4"
+    origem.write_bytes(b"")
+    destino = tmp_path / "short.mp4"
+    destino.write_bytes(b"antigo")
+
+    with pytest.raises(RuntimeError, match="vídeo final válido"):
+        animado._copiar_video_atomico(origem, destino)
+
+    assert destino.read_bytes() == b"antigo"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("short.mp4.")]
+
+
+def test_publicacao_do_short_mp4_copia_parcial_preserva_o_anterior(
+        tmp_path, monkeypatch):
+    origem = tmp_path / "piloto_recortes.mp4"
+    origem.write_bytes(b"novo")
+    destino = tmp_path / "short.mp4"
+    destino.write_bytes(b"antigo")
+
+    def copy2_quebrado(src, dst, **kwargs):
+        Path(dst).write_bytes(b"parc")  # metade da cópia antes de falhar
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(animado.shutil, "copy2", copy2_quebrado)
+    with pytest.raises(OSError, match="disco cheio"):
+        animado._copiar_video_atomico(origem, destino)
+
+    assert destino.read_bytes() == b"antigo"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("short.mp4.")]
+
+
+def test_publicacao_do_short_mp4_falha_sem_anterior_nao_cria_destino(tmp_path):
+    origem = tmp_path / "piloto_recortes.mp4"
+    origem.write_bytes(b"")
+    destino = tmp_path / "short.mp4"
+
+    with pytest.raises(RuntimeError, match="vídeo final válido"):
+        animado._copiar_video_atomico(origem, destino)
+
+    assert not destino.exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("short.mp4.")]
 
 
 @pytest.mark.parametrize(("texto", "esperado"), [
