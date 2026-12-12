@@ -224,14 +224,43 @@ def _indices_da_amostra(n: int) -> list[int]:
     return sorted(indices)
 
 
+def _eventos_com_fala(
+    eventos: list[tuple[float, float, str]], fim_fala: float | None,
+) -> list[tuple[float, float, str]]:
+    """Recorta os eventos no trecho falado, antes do fecho sem legenda.
+
+    O T1 pode ter a cartela final emendada depois do video falado. Quando o
+    ultimo cue do SRT ganha a duracao minima (`subs.MINIMO_CUE_CS`) ou passa
+    da fala, o meio do evento cai no fecho, onde nao existe legenda. Amostrar
+    antes do fecho preserva o ultimo evento com legenda sem inventar duracao:
+    o tempo amostrado e o meio da parte do evento que ainda esta na fala.
+    """
+    if fim_fala is None:
+        return eventos
+    na_fala: list[tuple[float, float, str]] = []
+    for ini, fim, texto in eventos:
+        visivel = min(fim, fim_fala)
+        if visivel <= ini:
+            continue
+        na_fala.append((ini, visivel, texto))
+    return na_fala
+
+
 def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
-                     remotion: bool = False, t2: bool = False) -> Checagem:
+                     remotion: bool = False, t2: bool = False,
+                     fim_fala: float | None = None) -> Checagem:
     if not eventos:
         return Checagem("legendas_queimadas", False, "sem eventos de legenda",
                         "maioria com legenda", estado="NOT_MEASURED")
     if any(fim <= ini for ini, fim, _ in eventos):
         return Checagem("legendas_queimadas", False, "evento com duracao zero ou negativa",
                         "eventos com duracao positiva")
+    eventos = _eventos_com_fala(eventos, fim_fala)
+    if not eventos:
+        return Checagem("legendas_queimadas", False,
+                        "eventos de legenda so no fecho, nenhum na fala",
+                        "pelo menos um evento de legenda na fala",
+                        estado="NOT_MEASURED")
     amostra = [eventos[i] for i in _indices_da_amostra(len(eventos))]
     detectar = _checar_legenda_visivel_t2 if t2 else _checar_legenda_visivel
     try:
@@ -1256,8 +1285,11 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                 f"{len(eventos)} eventos em legendas.srt" if eventos
                 else "legendas.srt ausente ou sem eventos",
                 "legendas.srt com eventos"))
+        # O fecho da cartela final nao tem legenda: amostra so o trecho falado.
+        fim_fala = dur - cartela if 0 < cartela < dur else None
         legendas = ([] if t2 and not eventos
-                    else [_checar_legendas(mp4, eventos, remotion=remotion or t2, t2=t2)])
+                    else [_checar_legendas(mp4, eventos, remotion=remotion or t2,
+                                           t2=t2, fim_fala=fim_fala)])
         checagens += [
             Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),
