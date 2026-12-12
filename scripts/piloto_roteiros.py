@@ -345,12 +345,14 @@ def validar_roteiro(roteiro: dict) -> dict:
         _validar_pesadelo(roteiro, variantes, formato_id)
 
     estimada = _validar_duracao(roteiro, template_id)
-    from dramamuse import abertura
+    from dramamuse import abertura, modelado
     dados = _abertura_e_cenas(roteiro)
-    _exigir(len(dados["gancho_tela"]["texto"].split()) <= abertura.MAX_PALAVRAS_GANCHO_TELA,
-            "abertura com gancho de tela longo demais")
     erros = (abertura.checar_abertura(dados, exigir_gancho_tela=True)
-             + abertura.checar_gancho_forte(dados))
+             + abertura.checar_gancho_forte(dados)
+             + abertura.problemas_abertura_piloto(dados))
+    problema = modelado.problema_capa_frase_inteira(dados["gancho_tela"]["texto"])
+    if problema:
+        erros.append(problema)
     if erros:
         raise ValueError(f"{formato_id}: abertura inválida: {erros}")
     return {
@@ -393,13 +395,13 @@ def _cenas(roteiro: dict) -> list[dict]:
                     "enquadramento": ("medium shot", "close-up")[i], "personagens": ""}
                    for i, descricao in enumerate(par)]
         cenas.append({"fala": fala, "beat": beat, "imagens": imagens,
-                      "estilo_voz": "quiet and urgent" if numero > 1 else "low and measured"})
+                      "estilo_voz": "measured suspense"})
     return cenas
 
 
 def _abertura_e_cenas(roteiro: dict) -> dict:
     cenas = _cenas(roteiro)
-    return {"cenas": cenas,
+    return {"cenas": cenas, "titulo": roteiro["titulo"],
             "gancho_tela": {"texto": _texto(roteiro, "gancho_tela"),
                             "imagem_frame0": cenas[0]["imagens"][0]["descricao"]}}
 
@@ -412,7 +414,6 @@ def montar_roteiro_json(roteiro: dict, origem: str = "") -> dict:
              for fala in roteiro["falas"]]
     dados = {
         "id": f"piloto-{resumo['formato']}-{_slug(roteiro['titulo'])}",
-        "titulo": roteiro["titulo"],
         "titulo_post": roteiro["titulo"],
         "descricao": roteiro.get("descricao") or roteiro["titulo"],
         "modo": "inventado",
@@ -425,7 +426,7 @@ def montar_roteiro_json(roteiro: dict, origem: str = "") -> dict:
         "humor_bgm": "noturno_neutro",
         "metadados": {"titulo_post": roteiro["titulo"], "descricao": roteiro.get("descricao") or roteiro["titulo"],
                       "hashtags": ["#folklore", "#horror", "#shorts"],
-                      "comentario_fixado": "Which detail gave it away?"},
+                      "comentario_fixado": roteiro.get("comentario_fixado") or "Which detail gave it away?"},
         "falas": falas,
         "palavras": resumo["palavras"],
         "duracao_estimada_s": resumo["duracao_estimada_s"],

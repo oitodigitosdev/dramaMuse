@@ -2,6 +2,7 @@
   "formato": "r1",
   "template": "sobreviva",
   "titulo": "The Fire Snake of the Cane Fields",
+  "comentario_fixado": "Why was the third ring around the bed?",
   "descricao": "A blue fire snake hunts by warmth in the cane fields, and the old rule still keeps the farmers alive.",
   "criatura": "the Fire Snake",
   "local": "the cane fields",
@@ -12,50 +13,50 @@
   "falas": [
     {
       "beat": "gancho",
-      "texto": "Blue fire coils around your ankles. Would you survive this? One of the monsters has escaped. It's the Fire Snake of the cane fields. If you see blue light between the stalks, put your lantern out."
+      "texto": "Fire tightens around your boots. Would you survive this? One of the monsters has escaped. It's the Fire Snake of the cane fields. You blow out your lantern. The flame on the ground turns toward your mouth."
     },
     {
       "beat": "aparencia",
-      "texto": "The Fire Snake stretches across the road. Its blue body is as long as a bus and thin as a whip. It has no eyes, only two cold spots that turn toward heat.\nBy day it sleeps under burnt cane; by night it climbs the stalks without bending them."
+      "texto": "The Fire Snake blocks the road. From a distance it looks like a length of rope someone dropped across the blackened cane.\nUp close you can see two pits where its eyes should be. Both point at the warm glass in your hand."
     },
     {
       "beat": "caca",
-      "texto": "It hunts by warmth. A lantern, a cigarette, a fever, a nervous hand: anything warm draws it through the rows. The first sign is a crackle with no wind. The second is the smell of burnt sugar, close enough to taste."
+      "texto": "It hunts by warmth. You set the lantern down. The coil around your boots loosens, just enough to pull one foot free. Then you hear a crackle behind your other heel. The air tastes of burnt sugar."
     },
     {
       "beat": "regra",
-      "texto": "If you hear the crackle, kill your light and stand still. Never run uphill. Never look at the blue glow, and never answer when it speaks in your mother's voice."
+      "texto": "If you hear that crackle, leave the lantern where it is. Never pick it up again. Back away while the glass is warm. You've got until the last of the heat leaves the glass."
     },
     {
       "beat": "fecho",
-      "texto": "At sunrise, there's a coil of black ash where you stood. The ground inside it is still warm. Would you have survived?"
+      "texto": "At sunrise the glass is cold. Two black rings circle the lantern. A third circles your bed. Would you have survived?"
     }
   ],
-  "gancho_tela": "The cane is burning",
+  "gancho_tela": "The fire follows your breath",
   "planos": [
     [
-      "Fire Snake winding through burning cane by a field gate",
-      "Blue flame reflected in the glass of a lantern"
+      "The Fire Snake coiled around a farmhand's boots, a single red ember inches from the laces, burnt cane bending behind him",
+      "Reflected fire curling toward a breath on lantern glass"
     ],
     [
-      "A long eyeless snake draped over charred cane",
-      "Two dark pits in its head turn toward a glowing ember"
+      "The eyeless snake draped across charred stalks",
+      "Two cold pits turning toward a glowing ember"
     ],
     [
-      "Unbroken cane bending around the Fire Snake",
-      "A trail of ash following the farmer's warm hand"
+      "Cane bending unbroken around the passing coil",
+      "Ash following a farmer's warm hand"
     ],
     [
       "A smoldering stalk beside the farmer's ear",
-      "Smoke curling from the sugar on his fingers"
+      "Smoke curling from sugar on his fingers"
     ],
     [
-      "A farmer closing the lantern shutter",
-      "A luminous coil passing his mud-caked boots"
+      "The farmer backing away from a dark lantern on the dirt",
+      "A luminous coil sliding past his mud-caked boots"
     ],
     [
       "A ring of black ash among cut stalks",
-      "A hand hovering over warm ground at dawn"
+      "A third ring of black ash encircling a bed at dawn"
     ]
   ]
 }

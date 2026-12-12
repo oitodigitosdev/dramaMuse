@@ -188,6 +188,19 @@ def _problemas_da_cena(numero: int, fala: str, titulo: list[str]) -> list[str]:
     return problemas
 
 
+def problemas_abertura_piloto(roteiro: dict) -> list[str]:
+    problemas = []
+    for numero, cena in enumerate((roteiro.get("cenas") or [])[:2], 1):
+        frase = primeira_frase(str(cena.get("fala") or ""))
+        if len(frase.split()) > MAX_PALAVRAS_FRASE:
+            problemas.append(f"cena {numero}: 1a frase excede {MAX_PALAVRAS_FRASE} palavras")
+    gancho = roteiro.get("gancho_tela")
+    texto = gancho.get("texto") if isinstance(gancho, dict) else gancho
+    if len(str(texto or "").split()) > MAX_PALAVRAS_GANCHO_TELA:
+        problemas.append("abertura com gancho de tela longo demais")
+    return problemas
+
+
 def checar_abertura(roteiro: dict, exigir_gancho_tela: bool = False) -> list[str]:
     cenas = roteiro.get("cenas") or []
     if not (isinstance(cenas, list) and cenas

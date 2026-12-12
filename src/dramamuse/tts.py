@@ -48,6 +48,7 @@ PAUSA_ENTRE_CENAS_MAX_S = 0.35  # respiro maximo no inicio das falas 2..n
 # OIT-73: cadencia do fallback edge por estilo de voz. O PT nao usa estilo por
 # cena; o EN usa quando o Gemini cai para o edge no episodio inteiro.
 _ESTILO_EDGE = {
+    "measured suspense": "-22%",
     "suspense": "+2%",
     "neutro": "+8%",
     "urgente": "+18%",
@@ -677,6 +678,32 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
     return partes, marcas, sentencas, durs
 
 
+def sincronizar_cenas(cenas: list[dict], palavras: list[dict], duracao: float) -> None:
+    """Compensa o padding acumulado dos MP3 no relógio do áudio concatenado."""
+    if not cenas or not cenas[-1]["fim_s"]:
+        return
+    fator = duracao / cenas[-1]["fim_s"]
+    for grupo in (cenas, palavras):
+        for item in grupo:
+            for limite in ("inicio_s", "fim_s"):
+                item[limite] = round(min(duracao, item[limite] * fator), 3)
+
+
+def _sincronizar_edge(sentencas: list[dict], durs: list[float], duracao: float) -> None:
+    """As marcas de _coletar são as mesmas referências guardadas nas sentenças."""
+    total = sum(durs)
+    if not total:
+        return
+    fator = duracao / total
+    durs[:] = [d * fator for d in durs]
+    for s in sentencas:
+        for limite in ("inicio", "fim"):
+            s[limite] = min(duracao, s[limite] * fator)
+        for palavra in s["palavras"]:
+            for limite in ("start_ms", "end_ms"):
+                palavra[limite] = min(round(duracao * 1000), round(palavra[limite] * fator))
+
+
 def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
     final = os.path.join(pasta, "narracao.mp3")
     lista = temporario = None
@@ -745,6 +772,8 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
             lambda i, _f: os.path.join(temporaria, f"fala-{i:02d}.mp3"),
             _um)
         audio = _concatenar(partes, pasta, dry_run=dry_run)
+        if not dry_run:
+            _sincronizar_edge(sentencas, durs, duracao_audio(audio))
         _instalar_edge(temporaria, pasta)
     finally:
         shutil.rmtree(temporaria, ignore_errors=True)

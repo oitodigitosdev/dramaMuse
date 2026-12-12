@@ -37,7 +37,7 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
         const extra = ehWhip(cenas[i + 1]) ? FRAMES_WHIP : 0;
         return (
           <Sequence key={cena.id ?? i} from={from} durationInFrames={duracao + extra} name={cena.id ?? `cena-${i}`}>
-            <Cena cena={cena} estilo={estilo} palavras={props.palavras ?? []} />
+            <Cena cena={cena} estilo={estilo} palavras={props.palavras ?? []} abertura={i === 0} />
           </Sequence>
         );
       })}
@@ -48,7 +48,7 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
           durationInFrames={Math.max(1, Math.round(props.roleta.fim * fps))}
           name="roleta-t5"
         >
-          <Roleta roleta={props.roleta} />
+          <Roleta roleta={props.roleta} episodio={props} />
         </Sequence>
       ) : null}
 
@@ -61,7 +61,8 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
           name="loop-final"
         >
           <Freeze frame={loopFrame}>
-            <Cena cena={{ ...loopCena, transicao: "corte" }} estilo={estilo} palavras={props.palavras ?? []} />
+            <Cena cena={{ ...loopCena, transicao: "corte" }} estilo={estilo} palavras={props.palavras ?? []} abertura />
+            {props.roleta ? <Roleta roleta={props.roleta} episodio={props} /> : null}
           </Freeze>
         </Sequence>
       ) : null}

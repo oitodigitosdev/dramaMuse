@@ -412,3 +412,18 @@ def test_exemplo_cabe_tambem_na_previa_offline(arquivo):
                       for cena in dados["cenas"])
     minimo, maximo = dados["piloto"]["duracao_alvo_s"]
     assert minimo <= duracao <= maximo
+
+
+def test_segunda_cena_com_frase_longa_falha():
+    roteiro = _exemplo("r5_atlas.json")
+    roteiro["falas"][1]["texto"] = roteiro["falas"][1]["texto"].replace(
+        "ground. Beneath", "ground and beneath")
+    with pytest.raises(ValueError, match="cena 2: 1a frase"):
+        piloto.validar_roteiro(roteiro)
+
+
+def test_capa_incompleta_falha():
+    roteiro = _exemplo("r1_sobreviva.json")
+    roteiro["gancho_tela"] = "The fire follows the"
+    with pytest.raises(ValueError, match="capa termina"):
+        piloto.validar_roteiro(roteiro)

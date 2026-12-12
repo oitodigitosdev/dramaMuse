@@ -174,7 +174,7 @@
   "cenas": [
     {
       "id": "s01",
-      "fala": "On the plains of Venezuela, children learn one rule. If the whistle sounds close, you're safe. If it sounds far away... he's right behind you.",
+      "fala": "The whistle faded. A hand closed over my flashlight. In Venezuela, we learn it backwards. Loud means safe. Faint means he's behind you.",
       "fundo": "bg_planicie",
       "presentes": [
         "silbon_corpo"

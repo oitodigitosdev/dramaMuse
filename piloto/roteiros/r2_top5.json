@@ -2,6 +2,7 @@
   "formato": "r2",
   "template": "top5",
   "titulo": "Five Brazilian Legends That Keep You Indoors",
+  "comentario_fixado": "Which track would you trust, the one coming or the one going?",
   "descricao": "Five Brazilian legends in rising order of fear, each with the old rule that still works.",
   "variantes": {
     "gancho": "afirmacao"
@@ -9,7 +10,7 @@
   "falas": [
     {
       "beat": "gancho",
-      "texto": "Five Brazilian legends. Five ways to get home alive. If you see footprints facing you, stop. The hunter is behind you. Look down again. A fresh heel mark has filled with rain beside your boot."
+      "texto": "Fresh footprints appear beside your boots. The toes point away, but each new print lands closer. Five Brazilian legends give you five chances to get home. You can smell the last one from across a river."
     },
     {
       "beat": "card",
@@ -21,7 +22,7 @@
         "protecao": "leave a pouch of tobacco at the trailhead",
         "medo": 1
       },
-      "texto": "Curupira walks through the Amazon rainforest with his feet turned backward. His tracks lead hunters deeper, never home. If you find a second set circling yours, leave a pouch of tobacco at the trailhead and wait for the whistling to fade."
+      "texto": "Curupira leaves those tracks. He walks the Amazon rainforest on feet turned backward. His tracks lead hunters deeper, never home. If a second set begins to circle yours, leave a pouch of tobacco at the trailhead and wait for the whistling to fade."
     },
     {
       "beat": "card",
@@ -33,7 +34,7 @@
         "protecao": "plug your ears with wax",
         "medo": 2
       },
-      "texto": "Iara, the river woman of the Amazon, combs her green hair on the rocks at dusk. Her song makes a man forget his family and step into water that looks shallow. Plug your ears with wax, or carry a comb of black wood and never answer her."
+      "texto": "Iara combs green hair on a rock in the Amazon at dusk. Her song makes a man forget his family and wade into water that looks shallow. Plug your ears with wax, and never answer when she calls your name."
     },
     {
       "beat": "card",
@@ -45,7 +46,7 @@
         "protecao": "kill your lantern and stand still",
         "medo": 3
       },
-      "texto": "Boitatá guards the cane fields of the Northeast after they burn. It is a snake of blue fire with no eyes, only heat. It follows any warm body through the rows. Kill your lantern and stand still until the crackle passes."
+      "texto": "Boitatá guards the cane fields of the Northeast once they have burned. It is a snake of blue fire with no eyes, and it follows any warm body through the rows. Kill your lantern and stand still until the crackle passes and the row goes dark."
     },
     {
       "beat": "card",
@@ -57,7 +58,7 @@
         "protecao": "kneel behind a stone wall",
         "medo": 4
       },
-      "texto": "On the roads of the interior, the Mula Sem Cabeça gallops with fire where her head should be. She was once a woman who loved a priest. Kneel behind a stone wall until the sound of hooves dies away."
+      "texto": "On the roads of the interior, the Mula Sem Cabeça gallops with fire where her head should be. She was once a woman who loved a priest. Kneel behind a stone wall until the hooves die away and the sparks go out."
     },
     {
       "beat": "card_final",
@@ -69,30 +70,30 @@
         "protecao": "climb a tree that leans",
         "medo": 5
       },
-      "texto": "In the deep Amazon, you smell the Mapinguari before you see it. It has one eye and a mouth in its belly. Roots snap under its feet. Climb a tree that leans across a creek. Stay above the water until sunrise."
+      "texto": "In the deep Amazon, you smell the Mapinguari before you see it. It has one eye and a mouth in its belly. Roots snap under its feet. Climb a tree that leans across a creek, and stay above the water until sunrise."
     },
     {
       "beat": "fecho",
       "texto": "Which one would you not survive?"
     }
   ],
-  "gancho_tela": "The tracks point backwards",
+  "gancho_tela": "The footprints are getting closer",
   "planos": [
     [
-      "Five Brazilian legends in a mosaic, Curupira, Iara, Boitatá, the headless mule and Mapinguari",
+      "Curupira's backward footprints in black mud. One enormous bare footprint next to a single leather boot, a red drop in the heel, two smaller tracks point the opposite way. Single scene from directly overhead",
       "Backward footprints coming out of dark trees"
     ],
     [
       "Curupira stepping backwards under giant ferns",
-      "A tobacco pouch on a mossy trail marker"
+      "A tobacco pouch set on a mossy trail marker"
     ],
     [
       "Iara combing wet hair on a black river rock",
-      "An adult traveler blocking his ears with wax"
+      "A traveler pressing wax into his ears"
     ],
     [
       "Boitatá winding through rows of burnt cane",
-      "A farmhand turning off a lantern"
+      "A farmhand shutting off a lantern"
     ],
     [
       "A headless mule with flames above its collar",

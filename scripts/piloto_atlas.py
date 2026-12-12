@@ -35,6 +35,7 @@ _RAIZ = Path(__file__).resolve().parents[1]
 if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 
+from dramamuse.tts import sincronizar_cenas  # noqa: E402
 from dramamuse.utils import linha_concat  # noqa: E402
 
 from PIL import Image, ImageDraw  # noqa: E402
@@ -353,6 +354,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
         deslocamento += dur + PAUSA_CENAS_S
     resultado = {"duracao_s": _duracao(narracao), "cenas": cenas, "palavras": palavras}
     _exigir_duracao(resultado["duracao_s"], "medida")
+    sincronizar_cenas(cenas, palavras, resultado["duracao_s"])
     return resultado
 
 

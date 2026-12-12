@@ -32,6 +32,8 @@ type CenaProps = {
   cena: CenaCfg;
   estilo: Estilo;
   palavras: Palavra[];
+  /** Cena que abre o vídeo: entra composta, sem pop/fade que amoleça o quadro 0. */
+  abertura?: boolean;
 };
 
 const W = 1080;
@@ -81,7 +83,9 @@ const calcularEntrada = (entrada: Entrada, frame: number): EntradaEstado => {
     case "sobe":
       return { opacidade: Math.min(1, linear * 2), tx: 0, ty: 170 * (1 - linear), escala: 1 };
     case "surge":
-      return { opacidade: linear, tx: 0, ty: 0, escala: 0.96 + 0.04 * linear };
+      // Fundo sempre visível no 1º quadro (um fade de 12 frames abria cada
+      // corte num preto lavado). A entrada vira um assentamento de zoom.
+      return { opacidade: 1, tx: 0, ty: 0, escala: 1.035 - 0.035 * linear };
     case "nenhuma":
     default:
       return { opacidade: 1, tx: 0, ty: 0, escala: 1 };
@@ -89,7 +93,15 @@ const calcularEntrada = (entrada: Entrada, frame: number): EntradaEstado => {
 };
 
 /** Entrada normalizada: `surge` some para figuras (nunca "fantasma"). */
-const entradaDeFigura = (entrada: Entrada | undefined, plano?: string): Entrada => {
+const entradaDeFigura = (
+  entrada: Entrada | undefined,
+  plano?: string,
+  abertura = false,
+): Entrada => {
+  // No quadro 0 da abertura, figuras com pop entram já no tamanho final.
+  if (abertura && plano !== "fundo_longe" && (!entrada || entrada === "pop")) {
+    return "nenhuma";
+  }
   if (!entrada) return plano === "fundo_longe" ? "surge" : "pop";
   if (entrada === "surge" && plano !== "fundo_longe") return "pop";
   return entrada;
@@ -274,7 +286,7 @@ const glowsDosOlhos = (alvo: string, cena: CenaCfg): GlowOlhos[] => {
   return brilho;
 };
 
-export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras }) => {
+export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = false }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const frames = Math.max(1, Math.round((cena.fim - cena.ini) * fps));
@@ -361,7 +373,8 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras }) => {
   };
 
   const renderizarCamada = (camada: Camada, i: number, sobreEscuro: boolean) => {
-    const entrada = entradaDeFigura(camada.entrada, camada.plano);
+    const aberturaFigura = abertura && inicioDaFigura(camada) <= 0;
+    const entrada = entradaDeFigura(camada.entrada, camada.plano, aberturaFigura);
     const estado = estadoComSaida(camada, entrada);
     if (!estado) return null;
     const anim = calcularAnim(camada.anim, frame - inicioDaFigura(camada), fps);
@@ -465,7 +478,7 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras }) => {
     const m = cena.mascote;
     const alturaPx = m.altura * H;
     const larguraPx = alturaPx * (m.aspecto ?? 220 / 320);
-    const entrada = entradaDeFigura(m.entrada, "meio");
+    const entrada = entradaDeFigura(m.entrada, "meio", abertura && inicioDaFigura(m) <= 0);
     const estado = estadoComSaida(m, entrada);
     if (!estado) return null;
     // Lanterna em cena de tensão: o feixe pisca e o mascote treme de leve.

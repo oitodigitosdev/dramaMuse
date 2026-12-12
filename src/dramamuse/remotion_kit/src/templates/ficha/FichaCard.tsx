@@ -83,10 +83,10 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
         position: "absolute",
         left: "50%",
         top: "50%",
-        width: "84%",
+        width: "86%",
         transform: `translate(-50%, -50%) translateY(${(1 - entrada) * 70}px) rotate(-0.6deg)`,
         opacity: entrada,
-        padding: "34px 38px 38px",
+        padding: "34px 38px 40px",
       }}
     >
       <div
@@ -102,8 +102,8 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
           style={{
             fontFamily: DISPLAY,
             fontWeight: 900,
-            fontSize: 26,
-            letterSpacing: "8px",
+            fontSize: 24,
+            letterSpacing: "9px",
             color: COR.vermelho,
           }}
         >
@@ -126,11 +126,11 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
           marginTop: 20,
           fontFamily: SERIF,
           fontWeight: 700,
-          fontSize: 78,
-          lineHeight: 0.98,
+          fontSize: 82,
+          lineHeight: 0.96,
           textTransform: "uppercase",
           color: COR.papel,
-          textShadow: "3px 3px 0 rgba(0,0,0,0.65)",
+          textShadow: "3px 3px 0 rgba(0,0,0,0.7)",
           wordBreak: "break-word",
         }}
       >
@@ -139,12 +139,15 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
 
       <div
         style={{
-          marginTop: 14,
+          marginTop: 16,
+          paddingTop: 14,
+          borderTop: `1px solid rgba(239,230,210,0.22)`,
           fontFamily: SERIF,
-          fontSize: 28,
-          lineHeight: 1.3,
+          fontStyle: "italic",
+          fontSize: 29,
+          lineHeight: 1.32,
           color: COR.papelFosco,
-          letterSpacing: "1px",
+          letterSpacing: "0.5px",
         }}
       >
         <span style={{ color: COR.vermelho, fontWeight: 700 }}>ORIGIN: </span>
@@ -156,10 +159,10 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
           style={{
             fontFamily: DISPLAY,
             fontWeight: 900,
-            fontSize: 26,
-            letterSpacing: "5px",
+            fontSize: 24,
+            letterSpacing: "7px",
             color: COR.vermelho,
-            marginBottom: 10,
+            marginBottom: 12,
           }}
         >
           THREAT LEVEL

@@ -148,6 +148,11 @@ def _instrucoes_formato(formato: dict) -> tuple[str, str]:
         variantes = ", ".join(f"{slot}={opcao}"
                               for slot, opcao in formato["variantes"].items())
         linhas.append("Use these chosen variants exactly: " + variantes + ".")
+    linhas.append(
+        "Open on a visible threat already in motion. Put any required question or "
+        "introduction after that first statement. Start each of the first two scenes "
+        "with at most ten words. Within seven seconds show a consequence. Bring that "
+        "same detail back in the ending with a changed meaning.")
     return instrucao, " ".join(linhas)
 
 

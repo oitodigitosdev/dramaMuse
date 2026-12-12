@@ -30,6 +30,7 @@ _RAIZ = Path(__file__).resolve().parents[1]
 if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 
+from dramamuse.tts import sincronizar_cenas  # noqa: E402
 from dramamuse.utils import linha_concat  # noqa: E402
 
 NOME_AUDIO = "voz-ficha.mp3"
@@ -41,7 +42,7 @@ PAUSA_CENAS_S = 0.35
 DURACAO_MINIMA_FALA_S = 0.8
 SR = 44100
 BITRATE_FALA = "128k"
-RITMO_EDGE = -15
+RITMO_EDGE = -28
 VOZ_EN_PADRAO = "en-US-ChristopherNeural"
 TIPOS_CENA = ("abertura", "ficha", "sinais", "regra", "pergunta")
 # Duração do short do formato (R1 "Você Sobreviveria?"): 55-75 s.
@@ -334,9 +335,11 @@ def preparar_narracao(roteiro: dict, saida: Path,
 
     narracao = audio / NOME_AUDIO
     _concatenar(partes, narracao)
+    duracao = round(_duracao(narracao), 3)
+    sincronizar_cenas(cenas, palavras, duracao)
     return {
         "audio": narracao,
-        "duracao_s": round(_duracao(narracao), 3),
+        "duracao_s": duracao,
         "cenas": cenas,
         "palavras": palavras,
     }

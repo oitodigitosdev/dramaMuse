@@ -2296,7 +2296,7 @@ def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
         "dry_run": dry_run,
     }
     if provedor != "gemini" and not dry_run:
-        insumos.update(ritmo=_ritmo_edge(voz_cfg),
+        insumos.update(boundary="WordBoundary", ritmo=_ritmo_edge(voz_cfg),
                        ritmo_alvo_ppm=voz_cfg.get("ritmo_alvo_ppm"),
                        calibracao=CALIBRACAO_RITMO)
     return _hash(json.dumps(insumos, ensure_ascii=False, sort_keys=True))
@@ -2544,7 +2544,7 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
 
     rate = _ritmo_edge(voz_cfg)
     sentencas, _ = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
-        fala, str(destino), voz, False, rate,
+        fala, str(destino), voz, False, rate, boundary="WordBoundary",
     )
     _padronizar_fala(destino)
     # O rate do template (ex.: -15) sozinho não garante a meta: nestas falas de
@@ -2558,7 +2558,7 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
               f"ressintetizando no Edge a {novo_rate:+d}% (era {rate:+d}%)",
               flush=True)
         sentencas, _ = tts._sintetizar_um(  # noqa: SLF001
-            fala, str(destino), voz, False, novo_rate,
+            fala, str(destino), voz, False, novo_rate, boundary="WordBoundary",
         )
         _padronizar_fala(destino)
     atempo = _calibrar_ritmo(fala, destino, template, desacelerar=True)
@@ -5553,7 +5553,11 @@ def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[
         atual = ini
         while fim - atual > teto + 1e-6:
             novo = {**plano, "ini": round(atual, 3), "fim": round(atual + teto, 3)}
-            novo.pop("respiro", None)
+            if novo.pop("respiro", False) and cena_props is not None:
+                # Volta ao plano geral antes do detalhe, sem prolongar o zoom vazio.
+                geral = {"ini": novo["ini"], "fim": novo["fim"], "mov": "parada",
+                         "enquadramento": "geral", "alvo": None}
+                novo = _enq.resolver_planos(cena_props, [geral], 0.0)[0]
             saida.append(novo)
             atual += teto
         saida.append({**plano, "ini": round(atual, 3), "fim": round(fim, 3)})
@@ -5570,8 +5574,8 @@ def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[
                     if cena_props is not None and alvo else None)
             visivel = (item is None or _enq.inicio_visivel(cena_props, item)
                        <= float(plano["ini"]) + 1e-6)
-            if visivel and (float(seguinte["fim"]) - float(plano["ini"])
-                            <= DURACAO_PLANO_MAX_S + 1e-6):
+            limite = RESPIRO_MAX_S if seguinte.get("respiro") else DURACAO_PLANO_MAX_S
+            if visivel and float(seguinte["fim"]) - float(plano["ini"]) <= limite + 1e-6:
                 final.append({**seguinte, "ini": plano["ini"]})
                 i += 2
                 continue

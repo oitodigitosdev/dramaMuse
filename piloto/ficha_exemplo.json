@@ -5,9 +5,9 @@
     "origem": "The deep waterholes of the Murray River, Australia",
     "ameaca": 4,
     "linhas": [
-      "Huge and dark, with fur like wet bark",
-      "A long horse-like head that rises above the water",
-      "Eyes that shine just before it pulls you under"
+      "Wet bark drifting upstream",
+      "Two eyes opening in the bark",
+      "The dog backs away from its bowl"
     ],
     "sujeito_imagem": "a huge dark swamp creature with wet bark-like fur, a long horse-like head and glowing red eyes, rising from black river water"
   },
@@ -15,25 +15,25 @@
   "falas": [
     {
       "tipo": "abertura",
-      "fala": "Would you survive the night? One of the monsters has escaped. Tonight it is the Bunyip of the Murray River."
+      "fala": "Your brother calls from the river. He's asleep beside you. Across the Murray, something clears its throat and tries again."
     },
     {
       "tipo": "ficha",
-      "fala": "Name: the Bunyip. Origin: the deep waterholes of the Murray River. Threat level: four out of five. It is older than the river itself. It is huge and dark, with fur like wet bark, a horse-like head, and eyes that shine above the water."
+      "fala": "That's the Bunyip. It waits in the deep waterholes of Australia. From the bank, all you see is a strip of wet bark drifting against the current. Then two eyes open and a long head rises out of the water."
     },
     {
       "tipo": "sinais",
-      "fala": "You will know it is near when the frogs go silent, the water turns black, and a low bellow rolls across the riverbank. Dogs refuse to drink, and the reeds bend against the wind."
+      "fala": "Watch the dog. He used to swim across for a stick. Tonight he backs away from his own bowl. The water in it is rippling to the sound of your name."
     },
     {
       "tipo": "regra",
-      "fala": "The rule is simple. Never answer a call from the water, and never stand alone on the bank. If you hear your own name from the river, walk backward to the fire and do not look back."
+      "fala": "Never answer a call from the water. Wake your brother with a hand on his shoulder. Walk backward together until you feel the heat of the campfire. Count the shadows on the tent."
     },
     {
       "tipo": "pergunta",
-      "fala": "The bellow is getting closer. Would you open the door?"
+      "fala": "You count three. Your brother squeezes your hand. The other hand squeezes back. Which one do you let go?"
     }
   ],
-  "regra": "Never answer a call from the water, and never stand alone on the bank.",
-  "pergunta": "Would you open the door?"
+  "regra": "Never answer a call from the water.",
+  "pergunta": "Which one do you let go?"
 }

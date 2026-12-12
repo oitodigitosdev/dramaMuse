@@ -1366,6 +1366,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
             problemas += abertura.checar_abertura(dados, exigir_gancho_tela=True)
             problemas += abertura.checar_gancho_forte(dados)
             if formato is not None:
+                problemas += abertura.problemas_abertura_piloto(dados)
                 problemas += problemas_duracao_formato(dados, formato)
             gancho = dados.get("gancho_tela")
             texto_gancho = (str(gancho.get("texto") or "").strip()

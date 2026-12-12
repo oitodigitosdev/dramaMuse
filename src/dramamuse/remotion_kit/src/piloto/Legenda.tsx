@@ -59,23 +59,32 @@ export const Legenda: React.FC<LegendaProps> = ({ palavras, cena, tempo, fps }) 
 
   if (!grupos.length) return null;
 
-  const indice = grupos.findIndex((g, i) => {
+  const encontrado = grupos.findIndex((g, i) => {
     const fim = Math.min(grupos[i + 1]?.inicio ?? cena.fim, cena.fim);
     return tempo >= g.inicio && tempo < fim;
   });
+  // Antes da primeira fala, a legenda já mostra o primeiro grupo: o 1º quadro
+  // do vídeo nunca fica sem texto (retenção).
+  const indice = encontrado >= 0 ? encontrado : tempo < grupos[0].inicio ? 0 : -1;
   if (indice < 0) return null;
 
   const grupo = grupos[indice];
-  const localFrames = (tempo - grupo.inicio) * fps;
-  const escala = interpolate(localFrames, [0, 4], [0.9, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: Easing.out(Easing.cubic),
-  });
-  const opacidade = interpolate(localFrames, [0, 3], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  // A cena que abre o vídeo entra com a legenda pronta e nítida no quadro 0.
+  const abreOVideo = cena.ini <= 1e-6;
+  const localFrames = Math.max(0, (tempo - grupo.inicio) * fps);
+  const escala = abreOVideo
+    ? 1
+    : interpolate(localFrames, [0, 4], [0.96, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+        easing: Easing.out(Easing.cubic),
+      });
+  const opacidade = abreOVideo
+    ? 1
+    : interpolate(localFrames, [0, 2], [0.35, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
 
   let indiceAtivo = -1;
   grupo.palavras.forEach((p, i) => {

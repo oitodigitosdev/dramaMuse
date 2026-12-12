@@ -1356,6 +1356,7 @@ def test_rate_para_meta_calcula_o_mais_lento_e_limita_em_35():
 def _edge_falso(ppm_rate0: float, chamadas: list[int]):
     """Edge simulado: duração controlada por ppm(rate) = base * (1 + rate/100)."""
     def sintetizar(texto, destino, voz, dry_run, ritmo=0, *args, **kwargs):
+        assert kwargs.get("boundary") == "WordBoundary"
         chamadas.append(ritmo)
         dur = len(texto.split()) * 60.0 / (ppm_rate0 * (1 + ritmo / 100.0))
         subprocess.run(
@@ -2375,3 +2376,13 @@ def test_heuristica_do_narrador_nao_rejeita_coadjuvante_storyteller(capsys):
     assert "daniel" not in [a["id"] for a in com_daniel["assets"]]
     assert "daniel" not in com_daniel["cenas"][0]["presentes"]
     assert "removido" in capsys.readouterr().out
+
+
+def test_respiro_estendido_volta_ao_geral_antes_do_detalhe():
+    cena = {"ini": 9.641, "fim": 19.932, "camadas": [], "mascote": None}
+    detalhe = {"ini": 13.091, "fim": 16.145, "respiro": True, "zoom": 2.6,
+               "enquadramento": "detalhe", "mov": "parada", "alvo": None}
+    geral, fim = piloto._limitar_planos([detalhe], cena)
+    assert geral["enquadramento"] == "geral" and geral["zoom"] < detalhe["zoom"]
+    assert geral["fim"] == fim["ini"] == 15.091
+    assert fim["respiro"] and fim["fim"] == detalhe["fim"]
