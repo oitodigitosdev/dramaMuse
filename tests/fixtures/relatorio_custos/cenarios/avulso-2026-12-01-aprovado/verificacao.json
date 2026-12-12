@@ -1,0 +1,10 @@
+{
+  "schema": 2,
+  "state": "approved",
+  "ok": true,
+  "short_sha256": "0feb05018a6e73b49f256b80f70d86c3292d31632f035648a2ee5f0d917c87e6",
+  "checagens": [
+    {"nome": "ocupacao_palco", "ok": true, "valor": "0.35 de ocupacao", "esperado": ">= 0.30"}
+  ],
+  "motivos": []
+}

@@ -1,0 +1,1 @@
+{"schema": 1, "id": "o1", "ts": "2026-12-03T10:00:00Z", "episodio": "avulso-2026-12-03-staging", "etapa": "imagens", "tentativa": 1, "provedor": "runware", "duracao_s": 8.0, "unidades": {"imagens": 1}, "custo_real_usd": 0.03, "custo_estimado_usd": 0.03, "custo_desconhecido": false, "status": "ok", "finish_reason": null, "motivo": null}
