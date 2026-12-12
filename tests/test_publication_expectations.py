@@ -10,6 +10,13 @@ SCHEDULE = '2026-10-10T18:00:00-03:00'
 WRONG = '2026-10-11T18:00:00-03:00'
 
 
+@pytest.fixture(autouse=True)
+def _relogio_antes_das_datas_fixas(monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 def draft(ready, monkeypatch):
     monkeypatch.setattr(publicar, 'criar_post', lambda *a: {'id': 'draft', 'status': 'draft'})
     publicar.publicar_episodio(ready, ['youtube'], rascunho=True)

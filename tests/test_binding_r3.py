@@ -6,6 +6,13 @@ import pytest
 from dramamuse import publicar, verificar
 
 
+@pytest.fixture(autouse=True)
+def _relogio_antes_das_datas_fixas(monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 def episode(tmp_path):
     (tmp_path / "short.mp4").write_bytes(b"video")
     (tmp_path / "roteiro.json").write_text(json.dumps({"metadados": {"descricao": "Original"}}))

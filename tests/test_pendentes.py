@@ -42,6 +42,8 @@ def ambiente(monkeypatch, tmp_path):
 def buffer(monkeypatch):
     """Buffer e host falsos, com os IDs exatos do perfil en_folclore."""
     falso = BufferAgenda()
+    # Relogio do envio fixo: HOJE (dez/2026) precisa continuar no futuro.
+    monkeypatch.setattr(publicar, "_agora", lambda: AGORA)
     monkeypatch.setattr(publicar, "_graphql", falso.graphql)
     monkeypatch.setattr(publicar, "_host_verified",
                         lambda path, sha: publicar.HostedMedia(

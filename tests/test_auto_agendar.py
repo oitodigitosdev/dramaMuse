@@ -30,6 +30,13 @@ NOITE_AMANHA = "2026-10-25T21:00:00-03:00"
 DEPOIS = "2026-10-26T08:30:00-03:00"
 
 
+@pytest.fixture(autouse=True)
+def _relogio_antes_das_datas_fixas(monkeypatch):
+    from datetime import timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 def episodio(out: Path, nome: str, ok: bool = True,
              renderer: str = "remotion_m4") -> str:
     """Pasta de saida verificada (recibo de verdade) dentro de `out/`."""
@@ -181,6 +188,64 @@ def test_journal_ilegivel_bloqueia_a_agenda(tmp_path):
     Path(pasta, "publicacao.json").write_text("{nao e json", encoding="utf-8")
     with pytest.raises(auto_agendar.RecusaAgenda, match="ilegivel"):
         auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=AGORA)
+
+
+def test_agenda_nova_ainda_sem_pasta_out_nao_bloqueia(tmp_path):
+    """Primeiro uso: a pasta de dados nem existe; nao e erro de leitura."""
+    assert auto_agendar.horarios_ocupados(str(tmp_path / "ainda-nao-existe")) == {}
+
+
+def test_erro_de_acesso_na_agenda_bloqueia(tmp_path, monkeypatch):
+    """Falha de leitura (permissao) nao pode parecer agenda vazia."""
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def listdir_sem_permissao(_caminho):
+        raise PermissionError("sem permissao")
+
+    monkeypatch.setattr(auto_agendar.os, "listdir", listdir_sem_permissao)
+    with pytest.raises(auto_agendar.RecusaAgenda, match="acesso"):
+        auto_agendar.proximo_slot_livre(out=str(out), agora=AGORA)
+
+
+def test_reserva_ativa_sem_fuso_bloqueia_e_aponta_o_registro(tmp_path):
+    pasta = episodio(tmp_path, "s01e21-gerado")
+    journal_legado(pasta, "2026-10-24T21:00:00")  # sem fuso
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="s01e21-gerado"):
+        auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=AGORA)
+
+
+def test_reserva_ativa_invalida_bloqueia(tmp_path):
+    pasta = episodio(tmp_path, "s01e21-gerado")
+    journal_legado(pasta, "amanha as 21h")
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="s01e21-gerado"):
+        auto_agendar.proximo_slot_livre(out=str(tmp_path), agora=AGORA)
+
+
+def test_rascunho_sem_data_nao_ocupa_horario(tmp_path):
+    pasta = tmp_path / "s01e21-gerado"
+    pasta.mkdir()
+    Path(pasta, "publicacao.json").write_text(json.dumps({"operacoes": [{
+        "intencao": {"schedule": None},
+        "destinos": {"youtube": {"estado": {"tipo": "preparado"}}}}]}),
+        encoding="utf-8")
+
+    assert auto_agendar.horarios_ocupados(str(tmp_path)) == {}
+    assert auto_agendar.proximo_slot_livre(out=str(tmp_path),
+                                           agora=AGORA).isoformat() == HOJE
+
+
+def test_retirada_concluida_nao_ocupa_horario(tmp_path):
+    pasta = tmp_path / "s01e21-gerado"
+    pasta.mkdir()
+    Path(pasta, "publicacao.json").write_text(json.dumps({"operacoes": [{
+        "intencao": {"schedule": HOJE},
+        "destinos": {"youtube": {"estado": {"tipo": "retirado"}}}}]}),
+        encoding="utf-8")
+
+    assert auto_agendar.horarios_ocupados(str(tmp_path)) == {}
 
 
 def test_slots_por_env_respeitam_a_ordem_cronologica(tmp_path, monkeypatch):
@@ -974,6 +1039,80 @@ def test_recusar_zera_contador_grava_recusa_e_nao_publica(tmp_path, buffer, monk
     dados = json.loads(Path(out, "liberacoes.json").read_text())
     assert dados["seguidas"] == 0
     assert dados["historico"][-1]["acao"] == "recusado"
+
+
+def test_recusar_recusa_com_agendamento_confirmado(tmp_path, buffer, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "0")
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="remotion_m4")
+    assert auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"],
+                                out=str(out))["ok"] is True
+    _liberacoes(out, 5)
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="historico de publicacao"):
+        auto_agendar.recusar(pasta, motivo="tarde demais", out=str(out))
+
+    assert not Path(pasta, "recusado_marcos.json").exists()
+    assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 5
+    assert auto_agendar.ler_liberacoes(str(out))["historico"] == []
+
+
+def test_recusar_recusa_com_envio_parcial(tmp_path, buffer):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    buffer.falhar.add("instagram")
+
+    with pytest.raises(RuntimeError, match="Buffer recusou"):
+        publicar.publicar_episodio(pasta, servicos=["youtube", "instagram"],
+                                   agendar=HOJE)
+    assert publicar.estado_publicacao(pasta) == "parcial"
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="historico de publicacao"):
+        auto_agendar.recusar(pasta, motivo="desisti", out=str(out))
+    assert not Path(pasta, "recusado_marcos.json").exists()
+    assert not (out / "liberacoes.json").exists()
+
+
+def test_recusar_recusa_com_estado_incerto(tmp_path, buffer):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    buffer.status = "error"
+
+    with pytest.raises(RuntimeError, match="resultado incerto"):
+        publicar.publicar_episodio(pasta, servicos=["youtube"], agendar=HOJE)
+    assert publicar.estado_publicacao(pasta) == "incerto"
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="historico de publicacao"):
+        auto_agendar.recusar(pasta, motivo="desisti", out=str(out))
+    assert not Path(pasta, "recusado_marcos.json").exists()
+
+
+def test_recusar_confere_historico_depois_de_liberacao_concluida(tmp_path, buffer):
+    """A recusa espera a trava; a liberacao termina antes e o journal ja existe."""
+    import threading
+
+    out = tmp_path / "out"
+    out.mkdir()
+    pasta = episodio(out, "s01e21-gerado")
+    resultado: list[BaseException] = []
+
+    def recusar_enquanto_espera():
+        try:
+            auto_agendar.recusar(pasta, motivo="atrasada", out=str(out))
+        except BaseException as exc:  # aparece no assert, nunca some
+            resultado.append(exc)
+
+    with auto_agendar._trava_agenda(str(out)):
+        thread = threading.Thread(target=recusar_enquanto_espera)
+        thread.start()
+        # A liberacao termina (journal agendado) enquanto a recusa aguarda a trava.
+        publicar.publicar_episodio(pasta, servicos=["youtube"], agendar=HOJE)
+    thread.join(30)
+
+    assert len(resultado) == 1
+    assert isinstance(resultado[0], auto_agendar.RecusaAgenda)
+    assert "historico de publicacao" in str(resultado[0])
+    assert not Path(pasta, "recusado_marcos.json").exists()
 
 
 def test_verificacao_reprovada_nao_cria_espera(tmp_path, buffer, monkeypatch):

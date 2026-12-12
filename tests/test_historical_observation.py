@@ -9,6 +9,13 @@ from test_publicar import _pasta_verificada
 from test_publication_expectations import draft, SCHEDULE, WRONG
 
 
+@pytest.fixture(autouse=True)
+def _relogio_antes_das_datas_fixas(monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 def lost_edit(ready, monkeypatch):
     remote = draft(ready, monkeypatch)
     monkeypatch.setattr(publicar, 'consultar_post', lambda *a: dict(remote))

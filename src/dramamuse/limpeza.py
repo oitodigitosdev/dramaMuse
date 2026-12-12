@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from . import congelados, journal_publicacao
+from .caminhos import componentes_sem_symlink as _componentes_sem_symlink
 
 DIAS_PADRAO = 30
 ESTADOS_ELEGIVEIS = frozenset({"no_ar", "retirado"})
@@ -62,28 +63,6 @@ def _existe_sem_seguir(caminho: Path) -> bool:
 
 def _tem_marcador(pasta: Path) -> bool:
     return _existe_sem_seguir(Path(pasta) / MARCADOR)
-
-
-def _componentes_sem_symlink(caminho: Path) -> bool:
-    """True se nenhum componente do caminho, inclusive a raiz, e symlink.
-
-    Componente inexistente ou erro de inspecao devolve False (nao opera).
-    Caminho vazio (`Path(".")`) e o diretorio atual: aceita.
-    """
-    caminho = Path(caminho)
-    partes = caminho.parts
-    if not partes:
-        return True
-    atual = Path(partes[0]) if caminho.is_absolute() else Path()
-    for parte in (partes[1:] if caminho.is_absolute() else partes):
-        atual = atual / parte
-        try:
-            info = os.lstat(atual)
-        except OSError:
-            return False
-        if stat.S_ISLNK(info.st_mode):
-            return False
-    return True
 
 
 def _listar(pasta: Path) -> list[os.DirEntry[str]] | None:
