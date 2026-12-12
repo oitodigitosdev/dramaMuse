@@ -564,6 +564,10 @@ def _tentar_gerar_imagem(
             # Teto atingido nao e falha do provedor: nunca vira fallback pago.
             destino.unlink(missing_ok=True)
             raise
+        except minimax.DownloadImagemFalhou:
+            # O POST pago ja foi aceito: repetir no MiniMax pagaria duas vezes.
+            # A gravacao e atomica; o destino anterior valido deve sobreviver.
+            raise
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
             if not permitir_minimax:
@@ -585,6 +589,10 @@ def _tentar_gerar_imagem(
         return True
     except orcamento.OrcamentoEsgotado:
         destino.unlink(missing_ok=True)
+        raise
+    except minimax.DownloadImagemFalhou:
+        # O POST pago ja foi aceito: propagar como permanente, nao como falha omitida.
+        # A gravacao e atomica; o destino anterior valido deve sobreviver.
         raise
     except RuntimeError:
         destino.unlink(missing_ok=True)
@@ -652,7 +660,12 @@ def preparar_assets_plano_visual(
     `custo` e o mesmo `custo_runware` da capa: cada recorte, repeticao de borda
     e fundo acumula ali (contra o teto) e o checkpoint e atualizado a cada
     tentativa. Devolve (manifest, n_imagens_minimax).
+    `DownloadImagemFalhou` de um asset opcional descarta so aquele item (sem
+    novo POST, prompt suave, retry de borda/fundo ou MiniMax); se o descarte
+    inviabilizar o minimo/poses obrigatorias, a falha permanente sobe.
     """
+    from . import minimax
+
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
     assets_dir = public_dir / "assets"
@@ -683,7 +696,7 @@ def preparar_assets_plano_visual(
         if isinstance(descricao_ameaca, str) and descricao_ameaca.strip()
         else ""
     )
-    for item in plano["recortes"]:
+    for posicao, item in enumerate(plano["recortes"]):
         aid = item["id"]
         eh_ameaca = item.get("ameaca") is True
         corpo_sujeito = (
@@ -699,24 +712,52 @@ def preparar_assets_plano_visual(
         prompt = f"{corpo_sujeito}, {RECORTE_STYLE}{sufixo_ameaca}"
         raw = pasta / f"recorte-{aid}.png"
         chamadas = 0
-        if not raw.is_file():
-            # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
-            # unica segunda tentativa com a versao mais contida.
-            chamadas += 1
-            if not _gerar(prompt, raw, item["aspect"]):
-                prompt = suave
+        try:
+            if not raw.is_file():
+                # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
+                # unica segunda tentativa com a versao mais contida.
                 chamadas += 1
                 if not _gerar(prompt, raw, item["aspect"]):
-                    prompt = ""
-        if prompt and raw.is_file() and not borda_clara(raw):
-            # A tentativa extra por borda nao clara continua valendo,
-            # limitada ao teto de 3 chamadas por recorte.
-            raw.unlink(missing_ok=True)
-            chamadas += 1
-            if not _gerar(prompt, raw, item["aspect"]):
-                if prompt != suave and chamadas < 3:
+                    prompt = suave
                     chamadas += 1
-                    _gerar(suave, raw, item["aspect"])
+                    if not _gerar(prompt, raw, item["aspect"]):
+                        prompt = ""
+            if prompt and raw.is_file() and not borda_clara(raw):
+                # A tentativa extra por borda nao clara continua valendo,
+                # limitada ao teto de 3 chamadas por recorte. O arquivo
+                # anterior fica no disco ate a gravacao atomica da nova
+                # imagem: se o download falhar, ele nao vira resultado novo.
+                chamadas += 1
+                if not _gerar(prompt, raw, item["aspect"]):
+                    if prompt != suave and chamadas < 3:
+                        chamadas += 1
+                        _gerar(suave, raw, item["aspect"])
+        except minimax.DownloadImagemFalhou:
+            # POST pago aceito e download perdido: repetir (suave, borda ou
+            # MiniMax) pagaria outra imagem. Descarta so este item e segue,
+            # desde que os restantes ainda consigam cumprir o plano.
+            n_imagens += chamadas
+            print(
+                f"Aviso: download do recorte {aid} falhou; descartando somente "
+                "este item, sem repetir a geração paga",
+                flush=True,
+            )
+            restantes = plano["recortes"][posicao + 1:]
+            candidatos_restantes = validos + restantes
+            ameacas_restantes = [
+                candidato for candidato in candidatos_restantes
+                if candidato.get("ameaca") is True
+            ]
+            poses_restantes = [candidato.get("pose") for candidato in ameacas_restantes]
+            if (
+                len(candidatos_restantes) < 4
+                or len(ameacas_restantes) < 2
+                or "revelacao" not in poses_restantes
+            ):
+                # O descarte inviabiliza minimo/poses: propaga a falha permanente
+                # para o chamador nao cair no ffmpeg (que gera imagens pagas).
+                raise
+            continue
         n_imagens += chamadas
         if not raw.is_file() or not borda_clara(raw):
             raw.unlink(missing_ok=True)
@@ -902,13 +943,23 @@ def preparar_assets_plano_visual(
         raw = pasta / f"fundo-{aid}.png"
         if not raw.is_file():
             # Fundo barrado pelo filtro: uma unica segunda tentativa; se falhar
-            # de novo, o episodio segue sem ele.
-            for tentativa in range(2):
-                n_imagens += 1
-                if _gerar(prompt, raw, "9:16"):
-                    break
-                if tentativa == 1:
-                    sem_fundo.add(aid)
+            # de novo, o episodio segue sem ele. Download perdido apos POST pago
+            # nao repete nada: descarta so este fundo e mantem o arquivo anterior.
+            try:
+                for tentativa in range(2):
+                    n_imagens += 1
+                    if _gerar(prompt, raw, "9:16"):
+                        break
+                    if tentativa == 1:
+                        sem_fundo.add(aid)
+            except minimax.DownloadImagemFalhou:
+                sem_fundo.add(aid)
+                print(
+                    f"Aviso: download do fundo {aid} falhou; seguindo sem ele, "
+                    "sem repetir a geração paga",
+                    flush=True,
+                )
+                continue
         if aid in sem_fundo or not raw.is_file():
             sem_fundo.add(aid)
             print(f"Aviso: fundo {aid} barrado nas duas gerações; seguindo sem ele",
