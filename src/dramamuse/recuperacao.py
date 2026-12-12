@@ -66,7 +66,7 @@ APAGAR_AO_INVALIDAR = {
 # revisao visual). `tests/test_remotion_m4.py` falha se o render escrever um
 # arquivo novo que nao esteja em ARTEFATOS["render"], APAGAR_AO_INVALIDAR
 # ["render"] ou aqui.
-DIAGNOSTICO_RENDER = ("remotion_m4_raw-*.txt",)
+DIAGNOSTICO_RENDER = ("remotion_m4_raw-*.txt", "gastos.jsonl")
 
 
 class Esgotada(RuntimeError):
@@ -602,7 +602,7 @@ def retomar(origem: str, staging: str) -> dict | None:
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
              "template.json", "roteiro_template.json",
              "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json",
-             "plano_visual.json"]
+             "plano_visual.json", "gastos.jsonl"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):

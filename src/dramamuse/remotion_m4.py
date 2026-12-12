@@ -30,6 +30,8 @@ from . import plano_visual, remotion_tsx
 from .remotion_executor import rodar_comando
 from .utils import executar_http, redigir, sem_bearer, verificar_http
 
+from . import gastos
+
 # A validacao pura do plano e as constantes do dominio vivem em `plano_visual`
 # e a composicao deterministica do `Episode.tsx` em `remotion_tsx`. Reexportados
 # aqui para nao quebrar clientes nem os mocks que miram este modulo.
@@ -1020,6 +1022,20 @@ def _extrair_tsx_opcional(texto: str) -> str | None:
     return None
 
 
+def _token_uso(valor: Any) -> int | None:
+    """Token valido; ausente/invalido vira desconhecido, nunca zero."""
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        return None
+    return valor
+
+
+def _primeira_escolha(escolhas: Any) -> dict[str, Any] | None:
+    """Primeira escolha quando a resposta e uma lista de objetos; senao None."""
+    if isinstance(escolhas, list) and escolhas and isinstance(escolhas[0], dict):
+        return escolhas[0]
+    return None
+
+
 def _chamar_m4_api(
     mensagens: list[dict[str, Any]],
     key: str,
@@ -1031,38 +1047,66 @@ def _chamar_m4_api(
     url = os.getenv("DRAMAMUSE_M4_URL", _M4_URL_PADRAO).strip() or _M4_URL_PADRAO
     model = os.getenv("DRAMAMUSE_M4_MODEL", _M4_MODEL_PADRAO).strip() or _M4_MODEL_PADRAO
     t0 = time.monotonic()
-    resp = executar_http(
-        requests.post,
-        url,
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "messages": mensagens,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "reasoning_effort": "low",
-        },
-        timeout=timeout,
-        _servico="minimax_m4",
-    )
-    verificar_http(resp)
-    data = resp.json()
+    try:
+        resp = executar_http(
+            requests.post,
+            url,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": mensagens,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "reasoning_effort": "low",
+            },
+            timeout=timeout,
+            _servico="minimax_m4",
+        )
+        verificar_http(resp)
+        data = resp.json()
+    except Exception as exc:  # noqa: BLE001 - a falha e registrada e propagada
+        etapa, tentativa, chave = gastos.rotulo_atual()
+        gastos.registrar_m4_falha(
+            etapa, exc, tentativa=tentativa, chave=chave,
+            duracao_s=time.monotonic() - t0,
+        )
+        raise
     dt = time.monotonic() - t0
 
-    usage = data.get("usage") or {}
-    in_tok = int(usage.get("prompt_tokens") or 0)
-    out_tok = int(usage.get("completion_tokens") or 0)
-    cost = (in_tok * _PRECO_M4_IN_M + out_tok * _PRECO_M4_OUT_M) / 1_000_000
-    escolha = (data.get("choices") or [{}])[0]
-    content = str((escolha.get("message") or {}).get("content") or "")
-    return content, {
-        "model": data.get("model", model),
+    dados = data if isinstance(data, dict) else {}
+    usage = dados.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    in_tok = _token_uso(usage.get("prompt_tokens"))
+    out_tok = _token_uso(usage.get("completion_tokens"))
+    # Sem usage valido o custo fica desconhecido (None), nao zero.
+    cost = (
+        round((in_tok * _PRECO_M4_IN_M + out_tok * _PRECO_M4_OUT_M) / 1_000_000, 5)
+        if in_tok is not None and out_tok is not None else None
+    )
+    # `choices` malformado nao pode impedir o recibo: extrai o que der e grava
+    # antes de devolver para o parser.
+    escolha = _primeira_escolha(dados.get("choices"))
+    content = ""
+    finish = None
+    if escolha is not None:
+        finish = escolha.get("finish_reason")
+        mensagem = escolha.get("message")
+        if isinstance(mensagem, dict) and isinstance(mensagem.get("content"), str):
+            content = mensagem["content"]
+    modelo = dados.get("model")
+    uso = {
+        "model": modelo if isinstance(modelo, str) else model,
         "elapsed_sec": round(dt, 2),
         "prompt_tokens": in_tok,
         "completion_tokens": out_tok,
-        "finish_reason": escolha.get("finish_reason"),
-        "estimated_cost_usd": round(cost, 5),
+        "finish_reason": finish if isinstance(finish, str) else None,
+        "estimated_cost_usd": cost,
     }
+    # O recibo sai aqui, antes do parser e do fallback: truncamento ou resposta
+    # invalida continua medido e a retomada nao repete a chamada paga.
+    etapa, tentativa, chave = gastos.rotulo_atual()
+    gastos.registrar_m4(etapa, uso, tentativa=tentativa, chave=chave)
+    return content, uso
 
 
 def _extrair_plano(texto: str) -> dict[str, Any]:
@@ -1208,12 +1252,14 @@ def gerar_plano_visual(
         f"### Voice Captions (frames):\n{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
         f"Return the JSON object now, with TOTAL = {total_frames}."
     )
-    bruto, uso = _chamar_m4_api(
-        [{"role": "system", "content": system_prompt},
-         {"role": "user", "content": user_prompt}],
-        key, temperature=0.3,
-        max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
-    )
+    with gastos.rotulo("plano_visual", tentativa=1):
+        bruto, uso = _chamar_m4_api(
+            [{"role": "system", "content": system_prompt},
+             {"role": "user", "content": user_prompt}],
+            key, temperature=0.3,
+            max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
+        )
+    recibo_id = gastos.ultimo_id()
     usos = [{**uso, "etapa": "plano_visual"}]
     mensagens = [
         {"role": "system", "content": system_prompt},
@@ -1228,6 +1274,10 @@ def gerar_plano_visual(
         (pasta / "remotion_m4_raw-plano_visual-1.txt").write_text(
             bruto, encoding="utf-8",
         )
+        gastos.registrar_m4(
+            "plano_visual", uso, tentativa=1, recibo_id=recibo_id,
+            status="falha", motivo="plano_invalido",
+        )
         mensagens.append({"role": "assistant", "content": bruto})
         mensagens.append({
             "role": "user",
@@ -1236,10 +1286,12 @@ def gerar_plano_visual(
                 "with the same shape and every required field. Do not include reasoning."
             ),
         })
-        bruto, uso = _chamar_m4_api(
-            mensagens, key, temperature=0.3,
-            max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
-        )
+        with gastos.rotulo("plano_visual", tentativa=2):
+            bruto, uso = _chamar_m4_api(
+                mensagens, key, temperature=0.3,
+                max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
+            )
+        recibo_id = gastos.ultimo_id()
         usos.append({**uso, "etapa": "plano_visual_correcao"})
         (pasta / "remotion_m4_raw-plano_visual-2.txt").write_text(
             bruto, encoding="utf-8",
@@ -1249,6 +1301,10 @@ def gerar_plano_visual(
             _validar_plano(plano, total_frames)
             _validar_exigencias_de_historia(plano)
         except RuntimeError as erro_final:
+            gastos.registrar_m4(
+                "plano_visual", uso, tentativa=2, recibo_id=recibo_id,
+                status="falha", motivo="plano_invalido",
+            )
             raise RuntimeError(
                 f"{erro_final} (finish_reason={uso.get('finish_reason')})"
             ) from None
@@ -2121,10 +2177,11 @@ def _revisar_visual(
             "type": "image_url",
             "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
         })
-    bruto, uso = _chamar_m4_api(
-        [{"role": "user", "content": partes}], key,
-        temperature=0.2, max_tokens=12000,
-    )
+    with gastos.rotulo("revisao_visual", tentativa=1):
+        bruto, uso = _chamar_m4_api(
+            [{"role": "user", "content": partes}], key,
+            temperature=0.2, max_tokens=12000,
+        )
     (pasta / "remotion_m4_raw-revisao_visual-1.txt").write_text(bruto, encoding="utf-8")
     aplicou = False
     truncado = uso.get("finish_reason") == "length"
@@ -2264,14 +2321,16 @@ def montar_remotion_m4(
                 etapa = "geracao" if tentativa == 0 else "correcao"
                 numero = max(1, tentativa)
                 try:
-                    bruto, uso = _chamar_m4_api(
-                        mensagens, key, max_tokens=24000,
-                    )
+                    with gastos.rotulo(etapa, tentativa=numero):
+                        bruto, uso = _chamar_m4_api(
+                            mensagens, key, max_tokens=24000,
+                        )
                 except Exception as exc:  # noqa: BLE001 - falha de API cai no deterministico
                     erro = f"{type(exc).__name__}: {exc}"
                     if tentativa == 2:
                         break
                     continue
+                recibo_id = gastos.ultimo_id()
                 (Path(pasta) / f"remotion_m4_raw-{etapa}-{numero}.txt").write_text(
                     bruto, encoding="utf-8",
                 )
@@ -2279,6 +2338,10 @@ def montar_remotion_m4(
                 tsx = _extrair_tsx(bruto)
                 if len(tsx) < 200 or "export const Episode" not in tsx:
                     erro = f"Invalid or incomplete TSX ({len(tsx)} chars)."
+                    gastos.registrar_m4(
+                        etapa, uso, tentativa=numero, recibo_id=recibo_id,
+                        status="falha", motivo="tsx_invalido",
+                    )
                 else:
                     episode_tsx.write_text(tsx, encoding="utf-8")
                     tsc = _rodar_tsc(cache_root)
@@ -2286,6 +2349,10 @@ def montar_remotion_m4(
                         m4_ok = True
                         break
                     erro = f"TypeScript failed tsc --noEmit:\n{(tsc.stdout + tsc.stderr)[:2000]}"
+                    gastos.registrar_m4(
+                        etapa, uso, tentativa=numero, recibo_id=recibo_id,
+                        status="falha", motivo="tsc_falhou",
+                    )
                     mensagens.append({"role": "assistant", "content": f"```tsx\n{tsx}```"})
 
                 if tentativa < 2:

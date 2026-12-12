@@ -660,7 +660,7 @@ def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> d
 
 def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None,
                    *, vincular_arquivo: bool = True) -> str:
-    from . import artifacts, capa, manifesto as manifesto_mod
+    from . import artifacts, capa, gastos, manifesto as manifesto_mod
 
     mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
     if vincular_arquivo:
@@ -673,6 +673,10 @@ def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None,
     metadados = {campo: valor for campo, valor in rend.items()
                  if campo != "mp4" and valor is not None}
     metadados["renderer"] = metadados.get("renderer") or "ffmpeg"
+    # Totais lidos do ledger na hora de gravar: depois do fallback o manifesto
+    # recebe o agregado deduplicado sem perder `m4_usage`/`custo_m4_usd`.
+    if gastos.existe(pasta):
+        metadados["gastos"] = gastos.agregar(pasta)
     manifesto_mod.criar(pasta, {**manifesto, **metadados})
     return mp4
 
@@ -1214,6 +1218,25 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     reaproveitar: bool = False, ct=None,
                     roteiro_avulso: dict | None = None, custo_runware: dict | None = None,
                     teto_usd: float | None = None) -> dict:
+    """Abre o contexto de gastos do episodio e roda o miolo do pipeline."""
+    from . import gastos
+
+    with gastos.contexto(pasta):
+        return _gerar_episodio_corpo(
+            pasta, tema, voz=voz, bgm=bgm, dry_run=dry_run,
+            duracao_max_teste=duracao_max_teste, reaproveitar=reaproveitar,
+            ct=ct, roteiro_avulso=roteiro_avulso, custo_runware=custo_runware,
+            teto_usd=teto_usd,
+        )
+
+
+def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
+                          bgm: str | None = None, dry_run: bool = False,
+                          duracao_max_teste: float | None = None,
+                          reaproveitar: bool = False, ct=None,
+                          roteiro_avulso: dict | None = None,
+                          custo_runware: dict | None = None,
+                          teto_usd: float | None = None) -> dict:
     """O pipeline de um episodio em `pasta`: o destino, ou o staging do destino."""
     from . import temas
 
