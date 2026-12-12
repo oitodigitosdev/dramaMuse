@@ -309,6 +309,38 @@ def _duracao_para_filtrar(
     return medida if math.isfinite(medida) and medida > 0 else None
 
 
+def _duracao_do_registro(video: Path) -> float | None:
+    """`duracao_s` guardada no `cortes_montagem.json`, so se o sha bater.
+
+    Usada quando o ffprobe do video falha no inicio das metricas do portao: a
+    montagem ainda pode filtrar/medir os cortes pela duracao que ela mesma
+    registrou. Registro de outro render (sha diferente) nao vale.
+    """
+    arquivo = Path(video).parent / CORTES_MONTAGEM
+    try:
+        with open(arquivo, encoding="utf-8") as f:
+            registro = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(registro, dict):
+        return None
+    sha = registro.get("sha256_short")
+    if not isinstance(sha, str) or not sha:
+        return None
+    try:
+        if _sha256(Path(video)) != sha:
+            return None
+    except OSError:
+        return None
+    guardada = registro.get("duracao_s")
+    if (
+        isinstance(guardada, (int, float)) and not isinstance(guardada, bool)
+        and math.isfinite(float(guardada)) and float(guardada) > 0
+    ):
+        return float(guardada)
+    return None
+
+
 def cortes_da_montagem(
     video: Path, duracao: float | None = None,
 ) -> list[float] | None:
@@ -787,7 +819,15 @@ def metricas_do_portao(
     pelo scdet (rodada 12).
     """
     _exigir_ferramentas()
-    duracao = duracao_s(video) if duracao_s_hint is None else float(duracao_s_hint)
+    if duracao_s_hint is not None:
+        duracao: float | None = float(duracao_s_hint)
+    else:
+        try:
+            duracao = float(duracao_s(video))
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            # ffprobe falhou no inicio: a montagem ainda usa a duracao que o
+            # proprio registro guardou, desde que o sha do video confira.
+            duracao = _duracao_do_registro(Path(video))
     registro = cortes_da_montagem(video, duracao)
     if registro is None:
         # Registro invalido (sem arquivo, sha diferente, malformado ou sem
@@ -804,6 +844,11 @@ def metricas_do_portao(
         tempos = registro
         registrados = len(registro)
         confirmados = _confirmar_cortes(registro, detector)
+    if duracao is None:
+        # Nem ffprobe nem registro deram duracao: o detector rodou, mas sem
+        # duracao nao ha intervalo honesto para reportar. O verificador trata
+        # como "nao medido" em vez de inventar numero.
+        raise ValueError("duracao do video indisponivel (ffprobe e registro)")
     por_min, maior_intervalo = _resumo_cortes(tempos, duracao)
     fracao_card, _, ocupacao, estagnacao, fracao_pico = _card_ocupacao_estagnacao_picos(
         video, dimensoes_video=dimensoes_hint,

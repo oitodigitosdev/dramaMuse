@@ -408,6 +408,35 @@ def test_tsx_do_llm_titulo_limitado_pelo_fim_da_sequence_pai():
     assert "abaixoDoTitulo" not in carimbo
 
 
+def test_tsx_do_llm_titulo_limitado_pelo_menor_fim_das_sequences_ancestrais():
+    # (c) Titulo numa Sequence interna que termina DEPOIS da externa: a janela
+    # acaba na externa (menor fim entre todas as ancestrais), e o carimbo da
+    # cena seguinte nao desce.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from={0} durationInFrames={60}>\n"
+        "      <Sequence from={0} durationInFrames={600}>\n"
+        "        <KineticTitle title={\"THE DOOR\"} y={250} holdFrames={600} />\n"
+        "      </Sequence>\n"
+        "    </Sequence>\n"
+        "    <Sequence from={100} durationInFrames={90}>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # Titulo visivel em 0..60 (fim da Sequence externa), carimbo em 100..190:
+    # sem sobreposicao, o carimbo fica como estava.
+    assert "abaixoDoTitulo" not in carimbo
+
+
 def test_tsx_do_llm_titulo_no_mesmo_frame_do_carimbo_empilha():
     # Contraponto: quando as janelas se tocam de verdade, o carimbo desce.
     tsx = (
@@ -1894,15 +1923,15 @@ def test_registro_de_batida_so_quando_o_enquadramento_muda():
     assert {"frame": 240, "tipo": "batida"} in registro
 
 
-def _cortes_do_tsx(plano, total_frames, captions=None, assets=None):
-    tsx = remotion_m4.gerar_tsx_deterministico(
+def _cortes_do_plano(plano, total_frames, captions=None, assets=None):
+    trechos = remotion_m4.plano_de_trechos(
         plano, assets or [], total_frames, captions,
     )
-    return [(c["frame"], c["tipo"]) for c in remotion_m4.cortes_do_tsx(tsx)]
+    return [(c["frame"], c["tipo"]) for c in remotion_m4.cortes_dos_trechos(trechos)]
 
 
-def test_invariante_cortes_do_tsx_bate_com_o_esperado_a_mao():
-    """`cortes_do_tsx` deriva do TSX o mesmo corte seco que o esperado a mao.
+def test_invariante_cortes_dos_trechos_bate_com_o_esperado_a_mao():
+    """O registro derivado da lista de trechos bate com o esperado a mao.
 
     O esperado de cada cenario e escrito aqui (nao e o proprio registro nem a
     funcao comparada com ela mesma): cada caso cobre um dos enquadramentos que
@@ -1934,7 +1963,7 @@ def test_invariante_cortes_do_tsx_bate_com_o_esperado_a_mao():
     assert round(_campos_cutout(blocos[1])["width"]) == 692
     assert round(_campos_cutout(blocos[2])["width"]) == 848
     assert "continuous={true}" in blocos[2]
-    assert _cortes_do_tsx(fecho_dupla, 360) == []
+    assert _cortes_do_plano(fecho_dupla, 360) == []
 
     # (2) Entrada em dupla 848 -> 692 no quadro 120: FLIP, sem corte.
     entrada_dupla = {
@@ -1959,7 +1988,7 @@ def test_invariante_cortes_do_tsx_bate_com_o_esperado_a_mao():
     assert round(_campos_cutout(blocos[0])["width"]) == 848
     assert round(_campos_cutout(blocos[1])["width"]) == 692
     assert "continuous={true}" in blocos[1]
-    assert 120 not in [frame for frame, _ in _cortes_do_tsx(entrada_dupla, 360)]
+    assert 120 not in [frame for frame, _ in _cortes_do_plano(entrada_dupla, 360)]
 
     # (3) Volta de um reenquadro (924 px) para a caixa-base (848 px) no quadro
     #     240: o ultimo trecho era reenquadro, entao e corte seco registrado.
@@ -1987,7 +2016,7 @@ def test_invariante_cortes_do_tsx_bate_com_o_esperado_a_mao():
         (432, "punch"),
         (540, "lado"),
     ]
-    assert _cortes_do_tsx(volta_reenquadro, 600, captions) == esperado_volta
+    assert _cortes_do_plano(volta_reenquadro, 600, captions) == esperado_volta
 
     # (4) Fecho com a revelacao da ameaca: recorte muda em 120 (corte de
     #     batida) e o fecho nao leva punch por cima da revelacao.
@@ -2015,9 +2044,85 @@ def test_invariante_cortes_do_tsx_bate_com_o_esperado_a_mao():
         (108, "punch"),
         (120, "batida"),  # p -> t: troca real de recorte
     ]
-    assert _cortes_do_tsx(
+    assert _cortes_do_plano(
         fecho_revelacao, 240, captions, assets,
     ) == esperado_revelacao
+
+
+def _from_do_bloco(bloco: str) -> tuple[float, float, float, float] | None:
+    valores = []
+    for nome in ("fromX", "fromY", "fromWidth", "fromHeight"):
+        achado = re.search(rf"\b{nome}=\{{(-?[\d.]+)\}}", bloco)
+        if not achado:
+            return None
+        valores.append(round(float(achado.group(1)), 2))
+    return (valores[0], valores[1], valores[2], valores[3])
+
+
+def test_tsx_continuous_so_onde_a_lista_anima_flip():
+    # Fonte unica: um CutoutSticker (heroi) por trecho da lista. Onde o trecho
+    # anima FLIP de verdade (`continuidade` com from* diferente da caixa nova)
+    # o TSX escreve `continuous={true}` e o from* da caixa anterior; nos demais
+    # o bloco entra seco ou, sendo reenquadro interno, anima de si mesmo.
+    fecho_dupla = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 360, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=120,
+                        composicao="entrada_lateral", entrada="slide"),
+                _batida("a", inicio_frame=120, fim_frame=240,
+                        composicao="lado_a_lado"),
+                _batida("a", inicio_frame=240, fim_frame=360),
+            ],
+        }],
+    }
+    trechos = remotion_m4.plano_de_trechos(fecho_dupla, [], 360)
+    tsx = remotion_m4.gerar_tsx_deterministico(fecho_dupla, [], 360)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert len(blocos) == len(trechos)
+    flips = 0
+    for trecho, bloco in zip(trechos, blocos, strict=True):
+        caixa = tuple(round(float(v), 2) for v in trecho.caixa)
+        anima = (
+            trecho.continuidade
+            and trecho.flip_origem is not None
+            and trecho.flip_origem != caixa
+        )
+        if anima:
+            flips += 1
+            assert "continuous={true}" in bloco
+            assert _from_do_bloco(bloco) == trecho.flip_origem
+        elif "continuous={true}" in bloco:
+            # Reenquadro interno: `continuous` de si mesmo, from* == caixa.
+            assert _from_do_bloco(bloco) == caixa
+        else:
+            assert "continuous={true}" not in bloco
+            assert _from_do_bloco(bloco) is None
+    # O cenario tem dois FLIPs reais: 692 -> 848 (fecho) e 848 -> 692 (dupla).
+    assert flips == 2
+
+
+def test_trecho_com_from_sem_continuous_conta_como_corte():
+    # O kit so faz FLIP com `continuous` ativo. Um trecho com `from*`
+    # preenchido mas `continuidade` desligada nao anima: corte seco.
+    comuns = {
+        "ato_indice": 0, "ato_inicio": 0, "ato_dur": 120, "recorte_id": "a",
+    }
+    primeiro = remotion_m4.Trecho(
+        frame_inicio=0, frame_fim=60, caixa=(540.0, 800.0, 500.0, 600.0),
+        **comuns,
+    )
+    segundo = remotion_m4.Trecho(
+        frame_inicio=60, frame_fim=120, caixa=(540.0, 780.0, 700.0, 840.0),
+        continuidade=False,
+        flip_origem=(540.0, 800.0, 500.0, 600.0),
+        **comuns,
+    )
+    cortes = remotion_m4.cortes_dos_trechos([primeiro, segundo])
+    assert [(c["frame"], c["tipo"]) for c in cortes] == [(60, "batida")]
 
 
 def test_batida_que_volta_a_caixa_base_depois_de_reenquadro_e_corte():
