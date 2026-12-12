@@ -676,7 +676,11 @@ export const CutoutSticker: React.FC<{
   width: number;
   height?: number;
   enterFrame?: number;
-  from?: "bottom" | "left" | "right" | "scale";
+  /**
+   * Entrada animada do recorte. `"none"` desliga a animacao (o recorte entra
+   * seco na caixa final); o gerador usa isso no corte de reenquadramento.
+   */
+  from?: "bottom" | "left" | "right" | "scale" | "none";
   rotateDeg?: number;
   floatAmp?: number;
   zIndex?: number;
@@ -755,7 +759,9 @@ export const CutoutSticker: React.FC<{
   const subtleRot = rotateDeg + Math.sin(localFrame * 0.045) * 1.4;
   // Regra 6: o recorte nunca nasce invisivel no primeiro quadro da batida
   // (o filtro do contact sheet cai justamente ali e lia "plano vazio").
-  const opacity = continuous
+  // `reframe` (punch/lado/espelho) e corte seco: nasce opaco, sem o fade de
+  // entrada de 2 quadros que denunciaria uma animacao.
+  const opacity = continuous || reframe
     ? 1
     : interpolate(localFrame, [0, 2], [0.86, 1], {
         extrapolateRight: "clamp",
@@ -815,15 +821,25 @@ export const CutoutSticker: React.FC<{
   let top = vertical.top;
   let larguraAtual = caixa.width;
   if (continuous && fromX !== undefined && fromWidth !== undefined) {
+    // O FLIP tem de medir a caixa anterior com a MESMA regra da caixa de
+    // destino (`reframe`/limitarCaixa). Antes, o reenquadro clampava a caixa
+    // anterior e a animava por spring, virando deslize em vez de corte seco.
     const caixaAnterior = posicaoDoRecorte(
       fromX, fromWidth, fromHeight ?? height,
-      Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX,
+      Math.abs(rotateDeg) + 1.6, CAMERA_ZOOM_MAX, !reframe,
     );
-    const verticalAnterior = posicaoVerticalDoRecorte(
-      fromY ?? y,
-      caixaAnterior.width,
-      fromHeight ?? height,
-    );
+    const verticalAnterior = reframe
+      ? {
+          top: fromY ?? y,
+          height: fromHeight && fromHeight > 0
+            ? fromHeight
+            : caixaAnterior.width * 1.25,
+        }
+      : posicaoVerticalDoRecorte(
+          fromY ?? y,
+          caixaAnterior.width,
+          fromHeight ?? height,
+        );
     const flip = spring({
       frame: localFrame,
       fps,

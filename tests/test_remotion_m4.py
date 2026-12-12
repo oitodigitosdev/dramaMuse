@@ -3749,7 +3749,8 @@ def test_resumo_api_horror_kit_enxuga_codigo_e_preserva_todas_as_exports():
     assert len(codigo) > 25_000
     # Rodada 4: o kit ganhou a cobertura do fundo e as guardas de cartao.
     # Rodada 8: o corte de espelho acrescentou ~20 caracteres ao resumo.
-    assert 1_500 <= len(resumo) <= 6_600
+    # O `from="none"` do corte seco documentado nas props soma ~170.
+    assert 1_500 <= len(resumo) <= 6_800
     for simbolo in (
         "export type Palette",
         "export const CUTOUT_Z_MAX = 20;",
@@ -3951,21 +3952,50 @@ def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_pat
     assert 'sublabel={"LAST TRANSMISSION"}' in tsx_piloto
     assert "<ChalkStamp" in tsx_piloto
 
-    # Se o kit local tiver node_modules/tsc instalado, valida compilacao estrita real
+    # Se o kit local tiver node_modules/tsc instalado, valida compilacao estrita
+    # real. Inclui um TSX COM legendas e reenquadros (punch/lado/espelho): era o
+    # caso que emitia `from="none"` fora da union do kit e quebrava o tsc.
+    captions = [{
+        "words": [
+            {"text": f"p{indice}", "startFrame": frame, "endFrame": frame + 8}
+            for indice, frame in enumerate(range(0, 600, 12))
+        ],
+    }]
+    plano_reenquadro = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida(0, 240, "a"),
+                _batida(240, 420, "a"),
+                _batida(420, 600, "a"),
+            ],
+        }],
+    }
+    tsx_reenquadro = remotion_m4.gerar_tsx_deterministico(
+        plano_reenquadro, [], total_frames=600, captions=captions,
+    )
+    assert 'from="none"' in tsx_reenquadro
+
     tsc_bin = remotion_m4.KIT_DIR / "node_modules/.bin/tsc"
     if tsc_bin.is_file():
-        work_dir = tmp_path / "tsc_check"
-        (work_dir / "src/components").mkdir(parents=True)
-        for rel in ("package.json", "tsconfig.json", "src/index.ts", "src/components/HorrorKit.tsx"):
-            shutil.copy2(remotion_m4.KIT_DIR / rel, work_dir / rel)
-        (work_dir / "node_modules").symlink_to(remotion_m4.KIT_DIR / "node_modules")
-        (work_dir / "src/captions.json").write_text("[]", encoding="utf-8")
-        (work_dir / "src/Root.tsx").write_text(
-            remotion_m4._root_tsx(360, tem_capa=True), encoding="utf-8",
-        )
-        (work_dir / "src/Episode.tsx").write_text(tsx, encoding="utf-8")
-        res = remotion_m4._rodar_tsc(work_dir)
-        assert res.returncode == 0, f"tsc falhou:\n{res.stdout}\n{res.stderr}"
+        for nome, conteudo in (("padrao", tsx), ("reenquadro", tsx_reenquadro)):
+            work_dir = tmp_path / f"tsc_check_{nome}"
+            (work_dir / "src/components").mkdir(parents=True)
+            for rel in ("package.json", "tsconfig.json", "src/index.ts", "src/components/HorrorKit.tsx"):
+                shutil.copy2(remotion_m4.KIT_DIR / rel, work_dir / rel)
+            (work_dir / "node_modules").symlink_to(remotion_m4.KIT_DIR / "node_modules")
+            (work_dir / "src/captions.json").write_text("[]", encoding="utf-8")
+            (work_dir / "src/Root.tsx").write_text(
+                remotion_m4._root_tsx(600, tem_capa=True), encoding="utf-8",
+            )
+            (work_dir / "src/Episode.tsx").write_text(conteudo, encoding="utf-8")
+            res = remotion_m4._rodar_tsc(work_dir)
+            assert res.returncode == 0, (
+                f"tsc falhou ({nome}):\n{res.stdout}\n{res.stderr}"
+            )
 
 
 def test_layout_solo_098_com_titulo_visivel_respeita_a_faixa_do_titulo():
@@ -4876,10 +4906,29 @@ def test_birefnet_teto_do_episodio_pula_sem_post(tmp_path, monkeypatch):
 
 # --- rodada 12: cortes_montagem.json no caminho de producao ----------------
 
-def _montar_offline_cortes(tmp_path, monkeypatch, *, modo, falha_api=False):
+def _montar_offline_cortes(
+    tmp_path, monkeypatch, *, modo, falha_api=False,
+    registro_antigo=False, sem_cortes=False,
+):
     """montar_remotion_m4 com render/ffmpeg simulados; devolve pasta/eventos."""
     pasta = tmp_path / "episodio"
     pasta.mkdir()
+    if registro_antigo:
+        (pasta / "cortes_montagem.json").write_text(
+            '{"modo": "deterministico", "cortes": [{"frame": 1}]}',
+            encoding="utf-8",
+        )
+    if sem_cortes:
+        # Render deterministico que nao registra corte nenhum (0 cortes).
+        original = remotion_m4.gerar_tsx_deterministico
+
+        def _sem_registro(*args, **kwargs):
+            kwargs.pop("registro_cortes", None)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(
+            remotion_m4, "gerar_tsx_deterministico", _sem_registro,
+        )
     audio = pasta / "narracao.mp3"
     audio.write_bytes(b"fake-mp3")
     srt = pasta / "legendas.srt"
@@ -4970,6 +5019,25 @@ def test_montar_llm_com_m4_ok_nao_grava_registro_de_cortes(tmp_path, monkeypatch
     )
     assert meta["remotion_modo"] == "llm"
     # Sem registro de montagem: o --verificar cai no detector (scdet).
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_montar_llm_apaga_registro_de_cortes_antigo(tmp_path, monkeypatch):
+    # Render que nao grava registro nao pode deixar o `cortes_montagem.json`
+    # de um render anterior na pasta: o --verificar mediria outro video.
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="llm", registro_antigo=True,
+    )
+    assert meta["remotion_modo"] == "llm"
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_montar_deterministico_sem_cortes_apaga_registro_antigo(tmp_path, monkeypatch):
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="deterministico",
+        registro_antigo=True, sem_cortes=True,
+    )
+    assert meta["remotion_modo"] == "deterministico"
     assert not (pasta / "cortes_montagem.json").exists()
 
 

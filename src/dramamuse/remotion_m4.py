@@ -3660,6 +3660,11 @@ def montar_remotion_m4(
                 pasta, cortes_registrados, destino,
                 fps=FPS, duracao_s=total_frames / FPS, modo=modo_efetivo,
             )
+        else:
+            # Render sem registro (modo llm ou deterministico com 0 cortes):
+            # apaga um `cortes_montagem.json` de um render anterior na pasta
+            # para o --verificar nunca medir cortes de outro video.
+            (Path(pasta) / "cortes_montagem.json").unlink(missing_ok=True)
 
     custo = round(sum(float(u.get("estimated_cost_usd") or 0.0) for u in usos), 5)
     meta_saida: dict[str, Any] = {
