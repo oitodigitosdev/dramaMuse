@@ -11,11 +11,13 @@ import socket
 import subprocess
 from itertools import pairwise
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image, ImageDraw
 
 from dramamuse import remotion_m4
+from dramamuse import tts
 
 RAIZ = Path(__file__).resolve().parents[1]
 SCRIPT = RAIZ / "scripts" / "piloto_atlas.py"
@@ -314,9 +316,74 @@ def test_estimativa_curta_falha_antes_das_imagens(tmp_path):
     caminho = tmp_path / "roteiro.json"
     caminho.write_text(json.dumps(roteiro), encoding="utf-8")
     saida = tmp_path / "atlas"
+    with pytest.raises(ValueError, match="narracao estimada"):
+        atlas.validar_roteiro(roteiro)
     with pytest.raises(ValueError, match=r"narracao estimada em 56\.\d+ s; .*60-90 s"):
         atlas.executar(caminho, saida, dry_run=True, so_props=True)
     assert not (saida / "img").exists()
+    # A simulação recusa antes de gravar a narração.
+    assert not (saida / "audio").exists()
+
+
+def test_estimativa_usa_a_pausa_entre_cenas():
+    roteiro = _roteiro()
+    estimativa = atlas.estimar_narracao(roteiro)
+    falas = roteiro["falas"]
+    soma = sum(max(1.0, len(f["fala"].split()) / atlas.PALAVRAS_POR_MINUTO_DRY * 60)
+               for f in falas)
+    esperado = soma + (len(falas) - 1) * atlas.PAUSA_CENAS_S
+    assert estimativa["duracao_s"] == pytest.approx(esperado, abs=1e-3)
+    assert estimativa["cenas"][-1]["fim_s"] == pytest.approx(esperado, abs=1e-3)
+
+
+def test_sintese_pede_word_boundary_e_preserva_tempos(tmp_path, monkeypatch):
+    marcas = [
+        {"word": "In", "start_ms": 80, "end_ms": 210},
+        {"word": "the", "start_ms": 240, "end_ms": 400},
+    ]
+    sintetizar = Mock(return_value=([{"palavras": marcas}], 1.2))
+    monkeypatch.setattr(tts, "_sintetizar_um", sintetizar)
+    monkeypatch.setattr(atlas, "_voz_edge", lambda: "voz")
+    monkeypatch.setattr(atlas, "_padronizar_fala", Mock())
+    destino = tmp_path / "fala.mp3"
+    assert atlas._sintetizar_edge("In the", destino) == marcas
+    sintetizar.assert_called_once_with(
+        "In the", str(destino), "voz", False, atlas.RITMO_PILOTO,
+        boundary="WordBoundary",
+    )
+
+
+def test_marcas_ausentes_caem_na_distribuicao(tmp_path, monkeypatch):
+    def sem_marcas(_fala, destino):
+        atlas._silencio_mp3(destino, 65.0)
+        return []
+
+    monkeypatch.setattr(atlas, "_sintetizar_edge", sem_marcas)
+    roteiro = {"falas": [{"fala": "one two three four"}]}
+    narracao = atlas.preparar_narracao(roteiro, tmp_path, dry_run=False)
+    assert [p["palavra"] for p in narracao["palavras"]] == [
+        "one", "two", "three", "four"]
+    assert narracao["duracao_s"] == pytest.approx(65.0, abs=0.2)
+
+
+def test_concatenar_aceita_apostrofo_no_caminho(tmp_path):
+    pasta = tmp_path / "o'brien"
+    pasta.mkdir()
+    partes = [pasta / "a.mp3", pasta / "b.mp3"]
+    for parte in partes:
+        atlas._silencio_mp3(parte, 1.0)
+    destino = pasta / "narracao.mp3"
+    atlas._concatenar_narracao(partes, destino, 0.0)
+    assert atlas._duracao(destino) == pytest.approx(2.0, abs=0.2)
+    assert not (pasta / "concat.txt").exists()
+
+
+def test_dry_run_com_apostrofo_no_caminho_de_saida(tmp_path):
+    saida = tmp_path / "o'brien" / "atlas"
+    resumo = atlas.executar(ROTEIRO, saida, dry_run=True, so_props=True)
+    assert Path(resumo["props"]).is_file()
+    assert (saida / "audio" / "narracao.mp3").is_file()
+    assert 60 <= resumo["duracao_s"] <= 90
 
 
 @pytest.mark.parametrize("segundos", [3, 12])

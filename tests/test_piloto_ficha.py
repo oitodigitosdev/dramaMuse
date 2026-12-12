@@ -255,7 +255,8 @@ def test_render_inclui_o_browser_quando_informado(tmp_path, monkeypatch):
                    for p in registro.do_render())
 
 
-def test_saida_relativa_poe_o_mp4_absoluto_dentro_da_saida(tmp_path, monkeypatch):
+def test_saida_relativa_poe_o_mp4_absoluto_dentro_da_saida(tmp_path, monkeypatch, dry):
+    monkeypatch.setattr(ficha, "preparar_narracao", lambda *_: dry[2]["narracao"])
     monkeypatch.chdir(tmp_path)
     kit = _kit_falso(tmp_path)
     monkeypatch.setattr(ficha, "_kit_preparado", lambda: kit)
@@ -471,3 +472,93 @@ def test_sintese_pede_e_preserva_tempos_de_cada_palavra(tmp_path, monkeypatch):
     sintetizar.assert_called_once_with(
         "Stay inside", str(destino), "voz", False, ficha.RITMO_EDGE, boundary="WordBoundary",
     )
+
+
+def _lancar_preparar_imagens(*_args, **_kwargs):
+    raise AssertionError("narração reprovada chegou às imagens")
+
+
+def test_estimativa_acima_da_faixa_recusa_antes_das_imagens(tmp_path, monkeypatch):
+    roteiro = copy.deepcopy(_roteiro())
+    roteiro["falas"][1]["fala"] += " " + " ".join(["word"] * 80)
+    caminho = tmp_path / "roteiro.json"
+    caminho.write_text(json.dumps(roteiro), encoding="utf-8")
+    monkeypatch.setattr(ficha, "preparar_imagens", _lancar_preparar_imagens)
+    with pytest.raises(ficha.ErroRoteiro, match=r"narração estimada em \d+\.\d+ s; .*55-75 s"):
+        ficha.executar(caminho, tmp_path / "saida", dry_run=True, so_props=True)
+    assert not (tmp_path / "saida" / "img").exists()
+
+
+def test_estimativa_abaixo_da_faixa_recusa_antes_das_imagens(tmp_path, monkeypatch):
+    roteiro = copy.deepcopy(_roteiro())
+    for fala in roteiro["falas"]:
+        fala["fala"] = "Short."
+    caminho = tmp_path / "roteiro.json"
+    caminho.write_text(json.dumps(roteiro), encoding="utf-8")
+    monkeypatch.setattr(ficha, "preparar_imagens", _lancar_preparar_imagens)
+    with pytest.raises(ficha.ErroRoteiro, match=r"narração estimada em \d+\.\d+ s; .*55-75 s"):
+        ficha.executar(caminho, tmp_path / "saida", dry_run=True, so_props=True)
+    assert not (tmp_path / "saida" / "img").exists()
+
+
+def test_duracao_medida_manda_antes_das_imagens(tmp_path, monkeypatch):
+    def sintetizar(fala, destino, _voz):
+        ficha._silencio_mp3(destino, 2.0)
+        return 2.0, ficha.distribuir_palavras(fala, 2.0)
+
+    monkeypatch.setattr(ficha, "_sintetizar_fala", sintetizar)
+    monkeypatch.setattr(ficha, "_carregar_ambiente", lambda: None)
+    monkeypatch.setattr(ficha, "preparar_imagens", _lancar_preparar_imagens)
+    with pytest.raises(ficha.ErroRoteiro, match=r"narração medida em \d+\.\d+ s; .*55-75 s"):
+        ficha.executar(ROTEIRO, tmp_path / "saida", so_props=True)
+
+
+def test_linhas_que_a_composicao_descartaria_sao_recusadas():
+    # FichaCard revela 1,6 s + 0,75 s por linha e 0,35 s de fade.
+    assert ficha.linhas_visiveis(0, 30.0) == 0
+    assert ficha.linhas_visiveis(3, 3.44) == 2
+    assert ficha.linhas_visiveis(3, 3.45) == 3
+    assert ficha.linhas_visiveis_sinais(3, 1.5) == 1
+    assert ficha.linhas_visiveis_sinais(3, 10.0) == 3
+
+    narracao = {
+        "duracao_s": 5.0,
+        "cenas": [
+            {"inicio_s": 0.0, "fim_s": 1.0, "tipo": "ficha"},
+            {"inicio_s": 1.0, "fim_s": 5.0, "tipo": "sinais"},
+        ],
+    }
+    with pytest.raises(ficha.ErroRoteiro, match=r"cena ficha de 1\.000 s mostra no máximo 0"):
+        ficha.validar_linhas_visiveis(_roteiro(), narracao)
+
+
+def test_linhas_do_exemplo_cabem_nas_cenas(dry):
+    _, _, resultado = dry
+    ficha.validar_linhas_visiveis(_roteiro(), resultado["narracao"])
+
+
+def test_concatenar_aceita_apostrofo_no_caminho(tmp_path):
+    pasta = tmp_path / "o'brien"
+    pasta.mkdir()
+    partes = [pasta / "a.mp3", pasta / "b.mp3"]
+    for parte in partes:
+        ficha._silencio_mp3(parte, 1.0)
+    destino = pasta / "voz-ficha.mp3"
+    ficha._concatenar(partes, destino)
+    assert ficha._duracao(destino) == pytest.approx(2.0, abs=0.2)
+
+
+def test_dry_run_com_apostrofo_no_caminho_de_saida(tmp_path):
+    saida = tmp_path / "o'brien" / "ficha"
+    resultado = ficha.executar(ROTEIRO, saida, dry_run=True, so_props=True)
+    assert (saida / "props_ficha.json").is_file()
+    assert (saida / "audio" / "voz-ficha.mp3").is_file()
+    assert 55 <= resultado["narracao"]["duracao_s"] <= 75
+
+
+@pytest.mark.parametrize("linhas", [["x"] * 6, ["x" * 65]])
+def test_ficha_recusa_excesso_de_texto(linhas):
+    roteiro = _roteiro()
+    roteiro["criatura"]["linhas"] = linhas
+    with pytest.raises(ficha.ErroRoteiro, match="linhas"):
+        ficha.validar_roteiro(roteiro)

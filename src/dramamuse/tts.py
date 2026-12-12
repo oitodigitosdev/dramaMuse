@@ -25,7 +25,7 @@ from typing import Literal
 from . import alinhamento, recuperacao, subs, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
-from .utils import AudioInvalido, redigir, validar_audio
+from .utils import AudioInvalido, linha_concat, redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -684,7 +684,7 @@ def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
         with tempfile.NamedTemporaryFile(mode="w", dir=pasta, suffix=".txt", delete=False) as f:
             lista = f.name
             for p in partes:
-                f.write(f"file '{os.path.abspath(p)}'\n")
+                f.write(linha_concat(p))
         with tempfile.NamedTemporaryFile(dir=pasta, suffix=".mp3", delete=False) as f:
             temporario = f.name
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-xerror", "-f", "concat", "-safe", "0",

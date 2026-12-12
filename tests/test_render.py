@@ -514,7 +514,9 @@ def test_fade_da_reviravolta_e_opt_in_no_filtro_da_tomada():
     assert render.FADEOUT_REVIRAVOLTA_S == 0.18
 
 
-def test_montar_tomadas_aplica_fade_so_no_primeiro_plano_da_cena_5(monkeypatch, tmp_path):
+@pytest.mark.parametrize("sem_perda", ["0", "1"])
+def test_montar_tomadas_aplica_fade_so_no_primeiro_plano_da_cena_5(monkeypatch, tmp_path, sem_perda):
+    monkeypatch.setenv("DRAMAMUSE_SEGMENTOS_SEM_PERDA", sem_perda)
     tomadas = []
     for cena in range(1, 6):
         for j in range(2):
@@ -523,7 +525,12 @@ def test_montar_tomadas_aplica_fade_so_no_primeiro_plano_da_cena_5(monkeypatch, 
     vistos = {}  # as tomadas renderizam em paralelo: a ordem de termino nao e a ordem
 
     def falso_executar(cmd, check=False, capture_output=False, text=False):
+        if cmd[-1] == str(tmp_path / "short.mp4"):
+            assert "ultrafast" not in cmd
         if "-frames:v" in cmd and "-vf" in cmd:
+            assert ("ultrafast" in cmd) == (sem_perda == "1")
+            if sem_perda == "1":
+                assert cmd[cmd.index("-crf") + 1] == "0"
             indice = int(os.path.basename(cmd[-1]).split(".seg")[1].split(".")[0])
             vistos[indice] = (cmd[cmd.index("-frames:v") + 1],
                               cmd[cmd.index("-vf") + 1])
