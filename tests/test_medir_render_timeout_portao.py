@@ -103,14 +103,16 @@ def test_metricas_do_portao_propaga_timeout_sem_mascarar(tmp_path, monkeypatch):
     monkeypatch.setattr(MODULO, "_ffprobe", lambda *a, **k: (_ for _ in ()).throw(
         AssertionError("ffprobe nao deveria ser chamado")
     ))
+    # Sem registro de montagem o portao cai no detector (`_tempos_scdet`), que
+    # estoura: o TimeoutExpired precisa subir sem virar outra excecao.
+    monkeypatch.setattr(MODULO, "cortes_da_montagem", lambda *a, **k: None)
     monkeypatch.setattr(
         MODULO,
-        "_card_ocupacao_estagnacao_picos",
+        "_tempos_scdet",
         lambda *a, **k: (_ for _ in ()).throw(
             subprocess.TimeoutExpired(["ffmpeg"], 900.0)
         ),
     )
-    monkeypatch.setattr(MODULO, "cortes", lambda *a, **k: (0, 0.0, 1.0))
 
     with pytest.raises(subprocess.TimeoutExpired):
         MODULO.metricas_do_portao(

@@ -24,9 +24,13 @@ from test_remotion_m4 import _plano_valido
 RAIZ = Path(__file__).resolve().parents[1]
 SRC = RAIZ / "src" / "dramamuse"
 
-# sha256 do TSX deterministico antes da extracao (mesmo plano + mesmo manifest).
-GOLDEN_PILOTO = "136b16d323a421deafccef3508bf8084749d9f0f172c07d39b839db89eefff89"
-GOLDEN_PLANO_COMPLETO = "46009b857951d631ed156b84c6a2e65abd5df9b80315cf5c2ffe837e429080c3"
+# sha256 do TSX deterministico depois do polimento T1 (lista de trechos como
+# fonte unica do TSX e do registro de cortes): a composicao mudou de proposito,
+# entao o golden acompanha o novo contrato. Antes da extracao era
+# 136b16d3.../46009b85...; `test_tsx_do_modulo_novo_e_igual_ao_reexportado`
+# garante que `remotion_tsx` e o reexportado seguem identicos.
+GOLDEN_PILOTO = "906b2037111ce27311bf3b62d13a91b89c5271cceb99d8822face9047c0df8ce"
+GOLDEN_PLANO_COMPLETO = "f09328001658fa4101032f4783cceeb2cfb8008d243be8f75e091ad30d9d4585"
 
 
 def _piloto() -> tuple[dict, int]:
@@ -192,23 +196,31 @@ def test_dividir_documento_contrato():
 
 def test_layout_batida_contrato_do_fecho_e_das_composicoes():
     arquivos = {"a": "assets/a.png", "b": "assets/b.png", "c": "assets/c.png"}
+    # Dimensoes reais: o layout do polimento mede a caixa pelo alfa/aspecto e
+    # recusa apoios que nao caberiam ao lado do heroi (trio com 1:1 nao cabe).
+    dimensoes = {"a": (512, 900), "b": (512, 512), "c": (500, 900)}
     base = {
         "inicio_frame": 0, "fim_frame": 30, "recorte": "a", "apoio": [],
         "escala": "hero", "entrada": "slam", "composicao": "solo_close",
     }
-    fecho = remotion_tsx._layout_batida(base, arquivos, indice_global=2, eh_fecho=True)
-    assert fecho == [{
-        "src": "assets/a.png", "x": 540, "y": 860, "width": 860, "from": "scale",
-        "enterFrame": 0, "rotateDeg": 0, "floatAmp": 10, "zIndex": 12,
-    }]
+    fecho = remotion_tsx._layout_batida(
+        base, arquivos, indice_global=2, eh_fecho=True, dimensoes=dimensoes,
+    )
+    assert len(fecho) == 1
+    assert fecho[0]["src"] == "assets/a.png"
+    assert fecho[0]["x"] == 540
+    assert fecho[0]["from"] == "scale"
+    assert fecho[0]["enterFrame"] == 0
+    assert fecho[0]["zIndex"] == 12
     trio = remotion_tsx._layout_batida(
         {**base, "composicao": "trio", "apoio": ["b", "c"], "entrada": "drift"},
-        arquivos, indice_global=1, eh_fecho=False,
+        arquivos, indice_global=1, eh_fecho=False, dimensoes=dimensoes,
     )
     assert [st["src"] for st in trio] == [
         "assets/a.png", "assets/b.png", "assets/c.png",
     ]
-    assert [st["zIndex"] for st in trio] == [11, 7, 7]
+    assert [st["zIndex"] for st in trio] == [12, 7, 7]
+    assert [st.get("from") for st in trio] == ["bottom", "left", "right"]
     assert remotion_tsx._from_para_entrada("slam", 0, "solo_close") == "scale"
     assert remotion_tsx._from_para_entrada("drift", 1, "entrada_lateral") == "right"
     assert remotion_tsx._from_para_entrada("drift", 0, "solo_close") == "bottom"

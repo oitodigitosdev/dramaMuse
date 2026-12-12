@@ -31,7 +31,7 @@ from . import plano_visual, remotion_tsx
 from .remotion_executor import rodar_comando
 from .utils import executar_http, redigir, sem_bearer, verificar_http
 
-from . import gastos
+from . import gastos, recuperacao
 
 # A validacao pura do plano e as constantes do dominio vivem em `plano_visual`
 # e a composicao deterministica do `Episode.tsx` em `remotion_tsx`. Reexportados
@@ -55,13 +55,86 @@ _dividir_documento = remotion_tsx._dividir_documento
 _from_para_entrada = remotion_tsx._from_para_entrada
 _layout_batida = remotion_tsx._layout_batida
 gerar_tsx_deterministico = remotion_tsx.gerar_tsx_deterministico
+_caixa_elemento = remotion_tsx._caixa_elemento
+_sobreposicao_fracao = remotion_tsx._sobreposicao_fracao
+_encaixar_x = remotion_tsx._encaixar_x
+_encaixar_y = remotion_tsx._encaixar_y
+_altura_do_sticker = remotion_tsx._altura_do_sticker
+_resolver_colisoes = remotion_tsx._resolver_colisoes
+_finalizar_layout = remotion_tsx._finalizar_layout
+_palavras_das_cues = remotion_tsx._palavras_das_cues
+_palavras_enfatizadas = remotion_tsx._palavras_enfatizadas
+_peso_palavra = remotion_tsx._peso_palavra
+agendar_cortes = remotion_tsx.agendar_cortes
+_intervalos_de_corte = remotion_tsx._intervalos_de_corte
+_caixa_visivel = remotion_tsx._caixa_visivel
+_colide_com = remotion_tsx._colide_com
+_afastar_das_caixas = remotion_tsx._afastar_das_caixas
+_ajustar_y_rotacao = remotion_tsx._ajustar_y_rotacao
+_limitar_por_zona = remotion_tsx._limitar_por_zona
+_reenquadrar_sticker = remotion_tsx._reenquadrar_sticker
+_reenquadrar_ou_nada = remotion_tsx._reenquadrar_ou_nada
+_jsx_reenquadro = remotion_tsx._jsx_reenquadro
+_jsx_cutout_segmento = remotion_tsx._jsx_cutout_segmento
+_x_oposto = remotion_tsx._x_oposto
+_aspecto_recorte = remotion_tsx._aspecto_recorte
+_caixa_por_fracao = remotion_tsx._caixa_por_fracao
+_centro_na_base = remotion_tsx._centro_na_base
+_reservar_faixa_titulo = remotion_tsx._reservar_faixa_titulo
+_assinatura_enquadramento = remotion_tsx._assinatura_enquadramento
+_ocupacao_palco = remotion_tsx._ocupacao_palco
+_maior_regiao_livre = remotion_tsx._maior_regiao_livre
+_fundo_do_vizinho = remotion_tsx._fundo_do_vizinho
+Trecho = remotion_tsx.Trecho
+_dados_do_heroi = remotion_tsx._dados_do_heroi
+_jsx_do_trecho = remotion_tsx._jsx_do_trecho
+_jsx_do_ato = remotion_tsx._jsx_do_ato
+cortes_dos_trechos = remotion_tsx.cortes_dos_trechos
+_gerar_tsx_e_trechos = remotion_tsx._gerar_tsx_e_trechos
 
 FPS = 30
 WIDTH = 1080
 HEIGHT = 1920
+# Zonas fixas do palco (espelham HorrorKit.tsx): margem de seguranca de 64 px,
+# cabecalho 250..360, legenda a partir de ~1570. Nenhum elemento atravessa.
+MARGEM_SEGURA = 64
+FAIXA_CABECALHO_TOPO = 250
+FAIXA_CABECALHO_BASE = 360
+FAIXA_PALCO_TOPO = FAIXA_CABECALHO_BASE + MARGEM_SEGURA  # 424
+FAIXA_PALCO_BASE = 1570 - MARGEM_SEGURA  # 1506
+MARGEM_X_RECORTE = 24
+MAX_SOBREPOSICAO = 0.08
+# Rodada 6: enquanto o cabecalho (titulo de ato ou carimbo) esta visivel, a
+# caixa visivel do recorte nao invade a faixa do titulo. O recorte desce/reduz
+# no maximo o necessario e mantem 24 px de folga abaixo da faixa (regra 1/2).
+FOLGA_TITULO_RECORTE = 24
+TITULO_ENTRADA_QUADROS = 6
+TITULO_SAIDA_QUADROS = 6
+# Regra 9: recorte principal entre 55% e 70% da altura do palco; na dupla o
+# segundo plano tem 62% da altura do primeiro. Regra 11: zoom 1.00 -> 1.04.
+FRACAO_HERO_MIN = 0.55
+FRACAO_HERO_MAX = 0.98
+FRACAO_HERO_PADRAO = 0.80
+FRACAO_APOIO = 0.58
+# Rodada 5: o principal nunca fica pequeno no palco, mesmo marcado `apoio`.
+FRACAO_PRINCIPAL_MIN = 0.78
+# Recorte sozinho no palco: o desenho ocupa o palco inteiro (55% do quadro).
+FRACAO_SOLO_MIN = 0.98
+# Com cartao/grafico na batida o heroi cede espaco (regra 12): sem isso o
+# cartao de papel nunca caberia e a regra 5 seria desrespeitada.
+FRACAO_COM_CARTAO = 0.72
+FRACAO_SEGUNDO_PLANO = 0.62
+CAMERA_ZOOM_MAX = 1.04
+PARALAXE_FUNDO = 1.02
+# Regra 15: escorridos finos da metade de baixo (largura <= 6 px).
+ABERTURA_ESCORRIDO_PX = 6
+TITULO_HOLD_FRAMES = 45
+TITULO_GANCHO_HOLD_FRAMES = 75
+FLASH_MAX_OPACIDADE = 0.6
+FLASH_FRAMES = 3
 RENDERER_PADRAO = "remotion_m4"
 RENDERERS_VALIDOS = ("remotion_m4", "ffmpeg")
-REMOTION_MODO_PADRAO = "llm"
+REMOTION_MODO_PADRAO = "deterministico"
 REMOTION_MODOS_VALIDOS = ("deterministico", "llm")
 RECORTES_PROVEDOR_PADRAO = "runware"
 RECORTES_PROVEDORES_VALIDOS = ("runware", "minimax")
@@ -88,6 +161,71 @@ FUNDO_SUFIXO = (
 AMEACA_SUFIXO_NEGATIVO = (
     "not cute, not anime, not a doll, no porcelain skin, no big round eyes, no childlike face"
 )
+SFX_VALIDOS = ("boom", "knock", "whoosh", "ring")
+PALETAS_VALIDAS = ("noir", "paper", "crimson")
+ESCALAS_VALIDAS = ("hero", "apoio")
+ENTRADAS_VALIDAS = ("slam", "slide", "drift", "zoom")
+POSES_VALIDAS = ("espreitando", "revelacao", "ataque", "close_rosto", "de_costas")
+POSES_OBRIGATORIAS = ("revelacao", "close_rosto")
+COMPOSICOES_VALIDAS = ("solo_close", "lado_a_lado", "entrada_lateral", "objeto_frente", "trio")
+GRAFICOS_VALIDOS = ("relogio", "contagem", "linha_do_tempo", "mapa", "diagrama")
+BATIDA_MIN_FRAMES = 15
+BATIDA_MAX_FRAMES = 120
+MAX_APOIO = 2
+# Rodada 11: o close do FUNDO em tela cheia saiu (ampliado virava textura
+# abstrata que nao contava historia). O corte agora e sempre sobre a FIGURA:
+# punch (close do proprio recorte ancorado no rosto/topo do bbox do alfa),
+# lado e espelho. Nada de flash nem escurecimento.
+INTERVALO_MAX_SEM_CORTE_S = 3.6
+MARGEM_CORTE_BATIDA = 4
+ESPACAMENTO_MIN_CORTE_S = 2.2
+# Tipos de corte em ciclo, alternados para nao repetir o mesmo reenquadro duas
+# vezes seguidas. `punch` corta o proprio PNG (alphaBox fechado no rosto) e
+# troca a area da figura por um close grande; `lado` desloca o heroi; `espelho`
+# inverte e desloca para o lado oposto. Todos mudam area suficiente para o
+# `scdet=10` do `--verificar` contar.
+TIPOS_CORTE = ("punch", "lado", "espelho")
+# Espelho + deslocamento grande: centro vai para o lado oposto do quadro; a
+# caixa continua fechada nas zonas. A altura pode crescer, nunca diminuir.
+ESPELHO_ESCALA = 1.2
+# Cartao: duracao maxima por cartao e espacamento minimo entre cartoes. Sem
+# isso o 07-noite ficava 29% do video com cartao (limiar do portao: 20%).
+CARD_DURACAO_MAX_FRAMES = 20
+CARD_ESPACAMENTO_MIN_S = 12.0
+# Variantes de reenquadramento; todas sao corte seco. `recuo` saiu (encolher o
+# heroi viola a regra 9) e o close do fundo saiu na rodada 11. `punch` e o
+# close do rosto; lado/espelho deslocam o heroi.
+REENQUADRAMENTOS = ("punch", "lado", "espelho")
+# Marca no TSX deterministico: `regerar_cortes_montagem` so aceita refazer o
+# registro de um episodio que a montagem deterministica escreveu.
+MARCA_TSX_DETERMINISTICO = "// dramamuse: montagem deterministica"
+_ESCALA_REENQUADRO = {"lado": 1.5}
+_DESLOCAMENTO_Y_REENQUADRO = {"lado": 0.04}
+_DESLOCAMENTO_X_LADO = 220.0
+# Punch (rodada 11): close do proprio recorte heroi, ancorado no topo do bbox
+# do alfa (rosto) e com o recorte permitido sair pela borda lateral. A caixa
+# visivel (fracao do bbox do alfa) pega cabeca e tronco; a escala fica em
+# ~1,45-1,7x a caixa do heroi para o `scdet=10` enxergar o corte. A faixa da
+# legenda e o cabecalho continuam intocaveis (nunca verticalmente).
+_PUNCH_FAIXA = (0.0, 0.0, 1.0, 0.62)
+_PUNCH_ESCALA = 1.6
+# Rodada 8 (A): a caixa reenquadrada passa pelo MESMO clamp do layout normal.
+# Margem de 24 px nas laterais (exceto o punch, declarado sangria lateral, que
+# nunca corta a faixa da legenda nem o cabecalho) e nunca entra na faixa da
+# legenda (base em FAIXA_PALCO_BASE) nem sobe para a faixa do cabecalho.
+TOPO_MAXIMO_REENQUADRO = FAIXA_CABECALHO_TOPO
+BASE_MAXIMA_REENQUADRO = FAIXA_PALCO_BASE
+# Fundo (bbox do alfa) da caixa reenquadrada nao pode ficar sob cartao, grafico
+# ou carimbo. Tolerancia de 1 px para arredondamento.
+FOLGA_COLISAO_REFORCO = 1.0
+# Rodada 7 (B): nenhum recorte de apoio entra menor que 22% do palco.
+FRACAO_MINIMA_APOIO = 0.22
+ALTURA_MINIMA_APOIO = FRACAO_MINIMA_APOIO * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
+# Rodada 7 (C): fundo branco preso sob o sujeito (entre as pernas/sombra) que o
+# flood-fill nao alcanca por estar cercado pelo desenho.
+FRACAO_MINIMA_BURACO_FUNDO = 0.006
+LARGURA_MINIMA_BURACO_FUNDO = 0.08
+ALTURA_MINIMA_BURACO_FUNDO = 0.72
 EXEMPLO_PILOTO = KIT_DIR / "exemplo_piloto.json"
 # Medicao real (piloto): plano visual de 85 s gastou 22900 tokens de saida e 232 s.
 _PLANO_MAX_TOKENS = 32000
@@ -101,7 +239,13 @@ def renderer_ativo() -> str:
 
 
 def remotion_modo_ativo() -> str:
-    """Modo de geracao do Episode.tsx via DRAMAMUSE_REMOTION_MODO (padrao: llm)."""
+    """Modo de geracao do Episode.tsx via DRAMAMUSE_REMOTION_MODO (padrao: deterministico).
+
+    Rodada 6: o caminho de producao passa a ser o deterministico ("o modelo
+    dirige, o kit executa"): o modelo so escreve o plano_visual e o kit decide
+    posicao, tamanho e animacao. O modo `llm` (modelo escrevendo o TSX) so roda
+    com DRAMAMUSE_REMOTION_MODO=llm explicito.
+    """
     bruto = os.getenv("DRAMAMUSE_REMOTION_MODO", "").strip().lower()
     if not bruto:
         return REMOTION_MODO_PADRAO
@@ -271,6 +415,9 @@ MAX_CUE_CARACTERES = 42
 MAX_CUE_CARACTERES_MOLE = 48
 MAX_GAP_CONTIGUO_S = 0.05  # subs.py deixa ~10 ms entre cues contiguas
 PONTUACAO_FIM = (".", "!", "?", ",", ";", ":", "—")
+# Pontuacao que fecha a frase: um grupo de legenda nunca atravessa estes sinais.
+PONTUACAO_FRASE = (".", "!", "?")
+_FIM_DE_FRASE = re.compile(r"[.!?]")
 _PALAVRAS_LIGACAO = frozenset({
     "the", "a", "an", "of", "for", "in", "on", "to", "and", "or", "but", "with",
     "at", "by", "from", "that", "is", "was", "were", "her", "his", "its", "their",
@@ -306,7 +453,25 @@ def _juntar_cues_partidas(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     )
                 )
             )
-            if contigua and not _termina_em_pontuacao(anterior["text"]) and cabe:
+            # Regra 7: nunca emenda duas frases ("Fog on the water Then you").
+            # Vence a fronteira de frase quando: (a) o texto junto tem um
+            # . ! ? interno; ou (b) a proxima cue comeca em maiuscula e a
+            # anterior nao termina numa palavra de ligacao (a frase nova comeca
+            # ali, mesmo que o SRT tenha omitido o ponto).
+            atravessa_frase = bool(_FIM_DE_FRASE.search(junto[:-1]))
+            proxima = cue["text"].strip()
+            comeca_frase = (
+                bool(proxima)
+                and proxima[0].isupper()
+                and _ultima_palavra(anterior["text"]) not in _PALAVRAS_LIGACAO
+            )
+            if (
+                contigua
+                and not atravessa_frase
+                and not comeca_frase
+                and not _termina_em_pontuacao(anterior["text"])
+                and cabe
+            ):
                 anterior["text"] = junto
                 anterior["endSec"] = max(anterior["endSec"], cue["endSec"])
                 anterior["endFrame"] = max(anterior["endFrame"], cue["endFrame"])
@@ -325,9 +490,11 @@ def _dividir_cue_longa(cue: dict[str, Any], fps: int) -> list[dict[str, Any]]:
     grupos: list[str] = []
     atual: list[str] = []
     for parte in partes:
+        anterior_fecha_frase = bool(atual) and _FIM_DE_FRASE.search(atual[-1])
         candidato = " ".join([*atual, parte])
         if atual and (
-            len(candidato.split()) > MAX_CUE_PALAVRAS
+            anterior_fecha_frase
+            or len(candidato.split()) > MAX_CUE_PALAVRAS
             or len(candidato) > MAX_CUE_CARACTERES
         ):
             grupos.append(" ".join(atual))
@@ -367,12 +534,329 @@ def _dividir_cue_longa(cue: dict[str, Any], fps: int) -> list[dict[str, Any]]:
     return saida
 
 
+def _texto_do_roteiro(roteiro: dict[str, Any] | None) -> str:
+    """Concatena as falas do roteiro (com pontuacao) para restaurar o SRT."""
+    if not isinstance(roteiro, dict):
+        return ""
+    falas = [
+        str(cena.get("fala") or "").strip()
+        for cena in (roteiro.get("cenas") or [])
+        if isinstance(cena, dict)
+    ]
+    return " ".join(fala for fala in falas if fala)
+
+
+def _restaurar_pontuacao(
+    cues: list[dict[str, Any]], texto_referencia: str | None,
+) -> list[dict[str, Any]]:
+    """Devolve ao SRT a pontuacao das falas quando a contagem de palavras bate.
+
+    O TTS entrega as cues sem . ! ? ("Fog on the water Then you"), o que
+    impede a regra 7 de enxergar a fronteira de frase. A narracao do roteiro
+    tem exatamente as mesmas palavras; quando as contagens coincidem, cada
+    palavra do SRT herda a pontuacao da palavra correspondente. Sem
+    coincidencia exata nada e alterado.
+    """
+    if not texto_referencia:
+        return cues
+    tokens_ref = texto_referencia.split()
+    total_srt = sum(len(cue["text"].split()) for cue in cues)
+    if not total_srt or total_srt != len(tokens_ref):
+        return cues
+    idx = 0
+    saida: list[dict[str, Any]] = []
+    for cue in cues:
+        palavras: list[str] = []
+        for palavra in cue["text"].split():
+            referencia = tokens_ref[idx]
+            idx += 1
+            limpa = palavra.rstrip(".,!?;:—")
+            pontuacao = referencia[len(referencia.rstrip(".,!?;:—")):]
+            palavras.append((limpa or palavra) + pontuacao)
+        saida.append({**cue, "text": " ".join(palavras)})
+    return saida
+
+
+def _separar_cues_por_frase(
+    cues: list[dict[str, Any]], fps: int,
+) -> list[dict[str, Any]]:
+    """Garante a regra 7: nenhum grupo de legenda atravessa . ! ?.
+
+    Depois de juntar/dividir, uma cue que ainda tenha uma fronteira de frase
+    interna e partida ali, com o tempo distribuido pelos caracteres. A palavra
+    acende no tempo do provedor porque o inicio de cada parte herda o frame
+    proporcional; a folga de 1 quadro do verificador segue respeitada.
+    """
+    saida: list[dict[str, Any]] = []
+    for cue in cues:
+        partes = [
+            parte
+            for parte in re.split(r"(?<=[.!?])\s+", cue["text"]) if parte
+        ]
+        if len(partes) <= 1:
+            saida.append(cue)
+            continue
+        inicio, fim = cue["startFrame"], cue["endFrame"]
+        total = fim - inicio
+        if total < len(partes):
+            saida.append(cue)
+            continue
+        total_caracteres = sum(len(parte) for parte in partes) or 1
+        cursor = inicio
+        acumulado = 0
+        for indice, parte in enumerate(partes):
+            acumulado += len(parte)
+            if indice == len(partes) - 1:
+                fim_parte = fim
+            else:
+                restantes = len(partes) - 1 - indice
+                fim_parte = inicio + int(round(total * acumulado / total_caracteres))
+                fim_parte = max(cursor + 1, min(fim_parte, fim - restantes))
+            saida.append({
+                **cue,
+                "text": parte,
+                "startFrame": cursor,
+                "endFrame": fim_parte,
+                "startSec": round(cursor / fps, 3),
+                "endSec": round(fim_parte / fps, 3),
+            })
+            cursor = fim_parte
+    return saida
+
+
+def _segundos_do_ass(ts: str) -> float:
+    h, m, s = ts.strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def _segmentos_karaoke(texto_ass: str) -> list[tuple[float, float, str]]:
+    """Fatia o texto ASS em (inicio_cs, fim_cs, texto) pelos tags \\k.
+
+    O karaoke do provedor conta centesimos de segundo por palavra (e pelos
+    espacos entre elas). Tags sem texto (o \\N entre dois \\k) tambem avancam o
+    relogio, senao a palavra seguinte anda para tras.
+    """
+    partes = re.split(r"(\{[^}]*\})", texto_ass)
+    segmentos: list[tuple[float, float, str]] = []
+    cursor_cs = 0.0
+    pendente: float | None = None
+
+    def _somar_pendente() -> None:
+        nonlocal cursor_cs, pendente
+        if pendente is not None:
+            cursor_cs += pendente
+            pendente = None
+
+    for parte in partes:
+        if parte.startswith("{") and parte.endswith("}"):
+            for achado in re.finditer(r"\\k(?:f|o)?(\d+)", parte):
+                _somar_pendente()
+                pendente = float(achado.group(1))
+            continue
+        visivel = parte.replace("\\N", " ").replace("\\n", " ")
+        if not visivel:
+            continue
+        if visivel.strip():
+            duracao = pendente or 0.0
+            segmentos.append((cursor_cs, cursor_cs + duracao, visivel))
+            cursor_cs += duracao
+            pendente = None
+        else:
+            # Espaco entre palavras: consome o \\k do proprio espaco.
+            _somar_pendente()
+    _somar_pendente()
+    return segmentos
+
+
+def _palavras_do_ass(caminho: str | Path, fps: int = FPS) -> list[dict[str, Any]]:
+    """Palavras da camada 0 do ASS com inicio/fim reais do karaoke."""
+    palavras: list[dict[str, Any]] = []
+    indice_linha = 0
+    for linha in Path(caminho).read_text(encoding="utf-8").splitlines():
+        if not linha.startswith("Dialogue:"):
+            continue
+        campos = linha.split(",", 4)
+        if len(campos) < 5 or campos[0].strip() != "Dialogue: 0":
+            continue
+        indice_linha += 1
+        inicio_s = _segundos_do_ass(campos[1])
+        fim_s = _segundos_do_ass(campos[2])
+        texto_ass = campos[4]
+        for ini_cs, fim_cs, texto in _segmentos_karaoke(texto_ass):
+            pedacos = texto.split()
+            if not pedacos:
+                continue
+            total = max(1, len(texto))
+            for pedaco in pedacos:
+                pos = texto.find(pedaco)
+                if pos < 0:
+                    pos = 0
+                ini_palavra = inicio_s + (ini_cs + (fim_cs - ini_cs) * pos / total) / 100
+                fim_palavra = inicio_s + (
+                    ini_cs + (fim_cs - ini_cs) * (pos + len(pedaco)) / total
+                ) / 100
+                palavras.append({
+                    "text": pedaco,
+                    "startSec": max(inicio_s, min(fim_s, ini_palavra)),
+                    "endSec": max(inicio_s, min(fim_s, max(ini_palavra, fim_palavra))),
+                    "startFrame": int(round(max(inicio_s, ini_palavra) * fps)),
+                    "endFrame": int(round(max(inicio_s, min(fim_s, fim_palavra)) * fps)),
+                    "linha": indice_linha,
+                })
+    return palavras
+
+
+def _palavras_do_srt(srt_path: str) -> int:
+    """Conta as palavras visiveis do SRT (sem indice nem tempo)."""
+    if not os.path.isfile(srt_path):
+        return 0
+    texto = Path(srt_path).read_text(encoding="utf-8")
+    total = 0
+    for bloco in re.split(r"\n\s*\n", texto.strip()):
+        linhas = [ln.strip() for ln in bloco.splitlines() if ln.strip()]
+        if len(linhas) < 3:
+            continue
+        total += len(" ".join(linhas[2:]).split())
+    return total
+
+
+def converter_ass_para_cues(
+    ass_path: str,
+    *,
+    fps: int = FPS,
+    duracao_s: float | None = None,
+    texto_referencia: str | None = None,
+) -> list[dict[str, Any]]:
+    """Cues com inicio/fim por palavra a partir do karaoke do ASS (camada 0)."""
+    if not os.path.isfile(ass_path):
+        return []
+    palavras = _palavras_do_ass(ass_path, fps)
+    if not palavras:
+        return []
+
+    # O texto do ASS vem sem pontuacao; o roteiro devolve . ! ? por palavra.
+    tokens_ref = texto_referencia.split() if texto_referencia else []
+    if tokens_ref and len(tokens_ref) == len(palavras):
+        for palavra, referencia in zip(palavras, tokens_ref, strict=True):
+            limpa = palavra["text"].rstrip(".,!?;:—")
+            pontuacao = referencia[len(referencia.rstrip(".,!?;:—")):]
+            palavra["text"] = (limpa or palavra["text"]) + pontuacao
+
+    if duracao_s is not None:
+        limite = int(round(duracao_s * fps))
+        palavras = [p for p in palavras if p["startFrame"] <= limite]
+    if not palavras:
+        return []
+    ultimo_frame = max(p["endFrame"] for p in palavras)
+    if duracao_s is not None:
+        ultimo_frame = min(ultimo_frame, int(round(duracao_s * fps)))
+
+    # A palavra fica acesa ate a proxima comecar (os \k dos espacos viram
+    # buracos de 1-2 quadros). Em pausa longa ou fim de frase, para no fim do
+    # karaoke original.
+    limite_gap = int(round(0.45 * fps))
+    for indice, palavra in enumerate(palavras):
+        if palavra["text"].rstrip().endswith((".", "!", "?")):
+            continue
+        if indice + 1 < len(palavras):
+            proximo = palavras[indice + 1]["startFrame"]
+            if palavra["startFrame"] <= proximo <= palavra["endFrame"] + limite_gap:
+                palavra["endFrame"] = proximo
+    palavras[-1]["endFrame"] = min(palavras[-1]["endFrame"], ultimo_frame)
+    for indice, palavra in enumerate(palavras[:-1]):
+        if palavra["endFrame"] > palavras[indice + 1]["startFrame"]:
+            palavra["endFrame"] = palavras[indice + 1]["startFrame"]
+    for palavra in palavras:
+        if palavra["endFrame"] <= palavra["startFrame"]:
+            palavra["endFrame"] = palavra["startFrame"] + 1
+
+    # 1) blocos por linha Dialogue; 2) corte em . ! ?; 3) emenda blocos
+    # vizinhos que nao terminam frase e ainda cabem na cue.
+    blocos: list[list[dict[str, Any]]] = []
+    linha_atual: int | None = None
+    bloco: list[dict[str, Any]] = []
+    for palavra in palavras:
+        if linha_atual is not None and palavra["linha"] != linha_atual:
+            if bloco:
+                blocos.append(bloco)
+            bloco = []
+        linha_atual = palavra["linha"]
+        bloco.append(palavra)
+    if bloco:
+        blocos.append(bloco)
+
+    pedacos: list[list[dict[str, Any]]] = []
+    for bloco in blocos:
+        atual: list[dict[str, Any]] = []
+        for palavra in bloco:
+            atual.append(palavra)
+            if palavra["text"].rstrip().endswith((".", "!", "?")):
+                pedacos.append(atual)
+                atual = []
+        if atual:
+            pedacos.append(atual)
+
+    agrupados: list[list[dict[str, Any]]] = []
+    for pedaco in pedacos:
+        if agrupados:
+            anterior = agrupados[-1]
+            junto = [*anterior, *pedaco]
+            texto_junto = " ".join(p["text"] for p in junto)
+            fecha_frase = anterior[-1]["text"].rstrip().endswith((".", "!", "?"))
+            if (
+                not fecha_frase
+                and len(junto) <= MAX_CUE_PALAVRAS
+                and len(texto_junto) <= MAX_CUE_CARACTERES
+            ):
+                agrupados[-1] = junto
+                continue
+        agrupados.append(list(pedaco))
+
+    cues: list[dict[str, Any]] = []
+    for grupo in agrupados:
+        cues.append({
+            "startFrame": grupo[0]["startFrame"],
+            "endFrame": grupo[-1]["endFrame"],
+            "startSec": round(grupo[0]["startFrame"] / fps, 3),
+            "endSec": round(grupo[-1]["endFrame"] / fps, 3),
+            "text": " ".join(p["text"] for p in grupo),
+            "words": [
+                {
+                    "text": p["text"],
+                    "startFrame": p["startFrame"],
+                    "endFrame": p["endFrame"],
+                }
+                for p in grupo
+            ],
+        })
+    return cues
+
+
 def converter_srt_para_cues(
     srt_path: str,
     duracao_s: float | None = None,
     fps: int = FPS,
+    texto_referencia: str | None = None,
+    ass_path: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Converte legendas.srt em lista de cues com frames exatos para o Remotion."""
+    """Converte legendas.srt/legendas.ass em cues com frames exatos.
+
+    Quando o ASS do provedor existe e as palavras batem com o SRT, os tempos
+    por palavra vem do karaoke (\\k). Sem ASS (ou com contagem divergente), cai
+    no caminho antigo: SRT com o destaque proporcional ao tamanho da palavra.
+    """
+    if ass_path and os.path.isfile(ass_path):
+        total_ass = len(_palavras_do_ass(ass_path, fps))
+        total_srt = _palavras_do_srt(srt_path)
+        if total_ass > 0 and total_ass == total_srt:
+            cues_ass = converter_ass_para_cues(
+                ass_path,
+                fps=fps,
+                duracao_s=duracao_s,
+                texto_referencia=texto_referencia,
+            )
+            if cues_ass:
+                return cues_ass
     if not os.path.isfile(srt_path):
         return []
 
@@ -407,11 +891,36 @@ def converter_srt_para_cues(
             "endFrame": int(round(s1 * fps)),
             "text": " ".join(linhas[2:]),
         })
-    return [
-        dividida
-        for cue in _juntar_cues_partidas(cues)
-        for dividida in _dividir_cue_longa(cue, fps)
-    ]
+    # Primeiro separa as frases que o SRT entregou coladas, depois reagrupa os
+    # fragmentos contiguos (agora sem atravessar . ! ?) e por fim parte as
+    # cues longas. A ultima passada e a trava final.
+    cues = _restaurar_pontuacao(cues, texto_referencia)
+    return _separar_cues_por_frase(
+        [
+            dividida
+            for cue in _juntar_cues_partidas(_separar_cues_por_frase(cues, fps))
+            for dividida in _dividir_cue_longa(cue, fps)
+        ],
+        fps,
+    )
+
+
+def _recorte_fundo_modo() -> str:
+    """Modo da remocao de fundo dos recortes: birefnet (padrao) ou local."""
+    return os.getenv("DRAMAMUSE_RECORTE_FUNDO", "birefnet").strip().lower() or "birefnet"
+
+
+def _alfa_utilizavel(caminho: Path) -> bool:
+    """Cache do BiRefNet so vale se abre e tem sujeito visivel no limiar da mascara."""
+    from . import minimax
+
+    try:
+        with Image.open(caminho) as imagem:
+            alfa = imagem.convert("RGBA").getchannel("A")
+    except (OSError, ValueError):
+        return False
+    binaria = alfa.point(lambda v: 255 if v >= minimax.LIMIAR_ALFA_BG else 0)
+    return binaria.getbbox() is not None
 
 
 def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
@@ -435,15 +944,183 @@ def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
     return claros >= borda_total * limiar
 
 
-def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 16) -> tuple[int, int]:
-    """Recorta um sujeito em fundo branco e devolve sticker RGBA com contorno off-white.
+def _abertura_metade_inferior(
+    mascara: Image.Image, largura_px: int = ABERTURA_ESCORRIDO_PX,
+) -> Image.Image:
+    """Regra 15: corta escorridos finos (largura <= 6 px, altura >= 15 px).
 
-    Mesmo `make_sticker` do piloto aprovado: flood-fill nas bordas (PIL puro,
-    preservando brancos internos), contorno de 16 px em (246,242,233,255) e
-    recorte com 8 px de folga. Nao existe mais o ramo de card emoldurado para
-    cena cheia: imagem sem borda clara e recusada antes de chegar aqui.
+    Aplica uma abertura morfologica na direcao horizontal (erosao seguida de
+    dilatacao com kernel do tamanho do escorrido) somente na metade de baixo da
+    mascara. Estruturas verticais estreitas — os pingos que escorrem da barra
+    do recorte — somem; o corpo do sujeito, mais largo que o kernel, volta
+    intacto. As linhas de cima ficam como estavam.
     """
-    img = Image.open(origem).convert("RGBA")
+    largura, altura = mascara.size
+    if largura <= 1 or altura <= 2:
+        return mascara
+    raio = max(1, largura_px // 2)
+    dados = mascara.tobytes()
+    inicio = altura // 2
+    erodida = bytearray(dados)
+
+    def _passar(
+        origem: bytes | bytearray,
+        destino: bytearray,
+        manter_se_todos: bool,
+    ) -> None:
+        for y in range(inicio, altura):
+            base = y * largura
+            prefixo = [0] * (largura + 1)
+            for x in range(largura):
+                prefixo[x + 1] = prefixo[x] + (1 if origem[base + x] >= 128 else 0)
+            for x in range(largura):
+                lo = max(0, x - raio)
+                hi = min(largura, x + raio + 1)
+                total = prefixo[hi] - prefixo[lo]
+                vidros = hi - lo
+                cheio = total == vidros
+                algum = total > 0
+                if manter_se_todos:
+                    destino[base + x] = 255 if cheio else 0
+                else:
+                    destino[base + x] = 255 if algum else 0
+
+    _passar(dados, erodida, manter_se_todos=True)
+    aberta = bytearray(dados)
+    _passar(erodida, aberta, manter_se_todos=False)
+    return Image.frombytes("L", (largura, altura), bytes(aberta))
+
+
+def _remover_ilhas_alfa(
+    mascara: Image.Image, fracao: float = 0.005, minimo: int = 200,
+) -> Image.Image:
+    """Regra 3: remove ilhas soltas de alfa (pingos/poeira) da mascara.
+
+    A abertura da regra 15 pode desconectar fragmentos que estavam ligados por
+    fios finos; sem esta passada eles virariam contornos flutuantes na borda de
+    baixo. O componente principal e qualquer parte com pelo menos 0,5% da area
+    dele ficam; o resto some.
+    """
+    largura, altura = mascara.size
+    dados = bytearray(mascara.tobytes())
+    visitado = bytearray(largura * altura)
+    componentes: list[list[int]] = []
+    for inicio in range(largura * altura):
+        if dados[inicio] < 128 or visitado[inicio]:
+            continue
+        fila: collections.deque[int] = collections.deque([inicio])
+        visitado[inicio] = 1
+        comp: list[int] = []
+        while fila:
+            atual = fila.popleft()
+            comp.append(atual)
+            cx, cy = atual % largura, atual // largura
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                if 0 <= nx < largura and 0 <= ny < altura:
+                    vizinho = ny * largura + nx
+                    if dados[vizinho] >= 128 and not visitado[vizinho]:
+                        visitado[vizinho] = 1
+                        fila.append(vizinho)
+        componentes.append(comp)
+    if len(componentes) <= 1:
+        return mascara
+    maior = max(len(c) for c in componentes)
+    limiar = max(minimo, int(maior * fracao))
+    for comp in componentes:
+        if len(comp) < limiar:
+            for indice in comp:
+                dados[indice] = 0
+    return Image.frombytes("L", (largura, altura), bytes(dados))
+
+
+def _limpar_mascara_alfa(mascara: Image.Image) -> Image.Image:
+    """Tratamento de alfa da regra 3: fecha furos, erode 1 px e suaviza a borda.
+
+    O flood-fill so marca como fundo o branco alcancavel pela borda, entao
+    brancos internos do sujeito ja ficam opacos (furos fechados). A erosao de
+    1 px tira o halo claro que sobra da imagem gerada, a abertura da metade de
+    baixo (regra 15) corta os escorridos finos e o blur de 1,2 px suaviza o
+    serrilhado antes do contorno.
+    """
+    sem_halo = mascara.filter(ImageFilter.MinFilter(3))  # erosao 1 px
+    limpa = _abertura_metade_inferior(sem_halo)
+    # Segunda abertura com kernel maior: os restos de barra do recorte que
+    # sobram acima de 6 px viram pingos de contorno na borda inferior.
+    limpa = _abertura_metade_inferior(limpa, largura_px=16)
+    # Mediana so na metade de baixo: arredonda os degraus largos da barra que
+    # a abertura horizontal nao corta, para o contorno nao virar pontilhado.
+    largura, altura = limpa.size
+    topo = limpa.crop((0, 0, largura, altura // 2))
+    baixo = limpa.crop((0, altura // 2, largura, altura))
+    baixo = baixo.filter(ImageFilter.MedianFilter(size=11))
+    limpa = Image.new("L", (largura, altura))
+    limpa.paste(topo, (0, 0))
+    limpa.paste(baixo, (0, altura // 2))
+    limpa = _remover_ilhas_alfa(limpa)
+    return limpa.filter(ImageFilter.GaussianBlur(radius=1.2))
+
+
+def _remover_fundo_preso_sob_o_sujeito(
+    bg: bytearray,
+    claro: "collections.abc.Callable[[int, int], bool]",
+    largura: int,
+    altura: int,
+) -> None:
+    """Rodada 7 (C): tira o fundo claro preso entre as pernas/sombra.
+
+    O flood-fill de `recortar_sticker` so marca o branco alcancavel pela borda.
+    Quando o desenho fecha um bolsao de fundo com as pernas e a sombra do chao,
+    esse branco fica opaco e aparece como uma mancha branca sob os pes. Aqui os
+    buracos claros GRANDES que se abrem na parte de baixo do desenho voltam a
+    ser fundo; detalhes claros pequenos da figura (olho, dente, brilho) e
+    buracos do meio do corpo continuam opacos.
+    """
+    total = largura * altura
+    visitado = bytearray(total)
+    minimo = max(400, int(FRACAO_MINIMA_BURACO_FUNDO * total))
+    for inicio in range(total):
+        if bg[inicio] or visitado[inicio]:
+            continue
+        x0, y0 = inicio % largura, inicio // largura
+        if not claro(x0, y0):
+            visitado[inicio] = 1
+            continue
+        fila: collections.deque[int] = collections.deque([inicio])
+        visitado[inicio] = 1
+        comp: list[int] = []
+        while fila:
+            atual = fila.popleft()
+            comp.append(atual)
+            cx, cy = atual % largura, atual // largura
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                if 0 <= nx < largura and 0 <= ny < altura:
+                    vizinho = ny * largura + nx
+                    if not bg[vizinho] and not visitado[vizinho] and claro(nx, ny):
+                        visitado[vizinho] = 1
+                        fila.append(vizinho)
+        xs = [indice % largura for indice in comp]
+        ys = [indice // largura for indice in comp]
+        if len(comp) < minimo:
+            continue
+        if max(ys) < altura * ALTURA_MINIMA_BURACO_FUNDO:
+            continue
+        if (max(xs) - min(xs) + 1) < largura * LARGURA_MINIMA_BURACO_FUNDO:
+            continue
+        for indice in comp:
+            bg[indice] = 1
+
+
+def _mascara_do_alfa(origem: str | Path, tamanho: tuple[int, int]) -> Image.Image:
+    """Binariza o alfa do BiRefNet no limiar 128 preservando o anti-alias da borda."""
+    with Image.open(origem) as imagem:
+        alfa = imagem.convert("RGBA").getchannel("A")
+    if alfa.size != tamanho:
+        alfa = alfa.resize(tamanho, Image.LANCZOS)
+    return alfa.point(lambda v: 0 if v < 128 else v)
+
+
+def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
+    """Flood-fill nas bordas claras: mascara L com brancos internos preservados."""
     w, h = img.size
     pix = img.load()
 
@@ -506,10 +1183,35 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 16
                 for idx in comp:
                     bg[idx] = 1
 
-    fg_mask = Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
-    fg_mask = fg_mask.filter(ImageFilter.GaussianBlur(radius=1.0))
+    _remover_fundo_preso_sob_o_sujeito(bg, _claro, w, h)
+    return Image.frombytes("L", (w, h), bytes(0 if b else 255 for b in bg))
+
+
+def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
+                     mascara: str | Path | None = None) -> tuple[int, int]:
+    """Recorta um sujeito e devolve sticker RGBA com contorno off-white.
+
+    Mesmo `make_sticker` do piloto aprovado: flood-fill nas bordas (PIL puro,
+    preservando brancos internos), limpeza de alfa (regra 3: ilhas fora, furos
+    fechados, erosao de 1 px e borda suavizada) e contorno unico de 6 px em
+    (246,242,233,255), com 8 px de folga. Com `mascara` (PNG com alfa, ex.:
+    BiRefNet), o flood-fill e substituido por esse alfa ja limpo; o acabamento
+    e o mesmo. Nao existe mais o ramo de card emoldurado para cena cheia:
+    imagem sem borda clara e recusada antes de chegar aqui.
+    """
+    img = Image.open(origem).convert("RGBA")
+    w, h = img.size
+    if mascara is not None:
+        fg_mask = _mascara_do_alfa(mascara, (w, h))
+        if fg_mask.getbbox() is None:
+            # Mascara binarizada no limiar 128 saiu vazia: o chamador cai no
+            # flood-fill e apaga o cache -alfa.
+            raise ValueError("mascara de alfa vazia no limiar da remocao de fundo")
+    else:
+        fg_mask = _mascara_fundo_branco(img)
+    fg_mask = _limpar_mascara_alfa(fg_mask)
     border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
-    border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=1.5))
+    border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
 
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     border_layer = Image.new("RGBA", (w, h), (246, 242, 233, 255))
@@ -694,6 +1396,45 @@ def _composicoes_por_apoio(n_apoio: int) -> tuple[str, ...]:
     return ("trio",)
 
 
+def _aparar_borda_clara(im: Image.Image, largura_max: int = 64) -> Image.Image:
+    """Corta a moldura clara (~200 de luminancia) que o gerador de fundo embute.
+
+    Rodada 4: os fundos vinham com uma borda clara e uniforme de ~20 px. Depois
+    do blur e da vinheta ela virava a moldura cinza visivel em volta do video.
+    So corta linhas/colunas quase uniformes e claras, para nao mexer em fundo
+    que nao tenha moldura.
+    """
+    from PIL import ImageStat
+
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    cinza = rgb.convert("L")
+
+    def _linha_clara(y: int) -> bool:
+        stat = ImageStat.Stat(cinza.crop((0, y, w, y + 1)))
+        return stat.mean[0] > 150 and stat.stddev[0] < 25
+
+    def _coluna_clara(x: int) -> bool:
+        stat = ImageStat.Stat(cinza.crop((x, 0, x + 1, h)))
+        return stat.mean[0] > 150 and stat.stddev[0] < 25
+
+    topo = 0
+    while topo < largura_max and topo < h // 4 and _linha_clara(topo):
+        topo += 1
+    base = h
+    while h - base < largura_max and h - base < h // 4 and _linha_clara(base - 1):
+        base -= 1
+    esq = 0
+    while esq < largura_max and esq < w // 4 and _coluna_clara(esq):
+        esq += 1
+    direita = w
+    while w - direita < largura_max and w - direita < w // 4 and _coluna_clara(direita - 1):
+        direita -= 1
+    if (topo, base, esq, direita) == (0, h, 0, w):
+        return rgb
+    return rgb.crop((esq, topo, direita, base))
+
+
 def _persistir_custo_runware(pasta: str | Path, custo: dict | None) -> None:
     """Grava `custo_runware` no checkpoint depois de cada tentativa (inclusive falha).
 
@@ -782,6 +1523,11 @@ def preparar_assets_plano_visual(
         return True
 
     validos: list[dict[str, Any]] = []
+    # Disjuntor do BiRefNet no episodio: a primeira falha (rede, timeout,
+    # RunwareOcupada ou teto) desliga a remocao de fundo; os recortes seguintes
+    # vao direto para o flood-fill, com um unico aviso.
+    birefnet_ligado = True
+    birefnet_aviso_dado = False
     ids_ameacas_plano = {
         item["id"] for item in plano["recortes"] if item.get("ameaca") is True
     }
@@ -865,13 +1611,67 @@ def preparar_assets_plano_visual(
         if reusou:
             n_reuso += 1
         dst = assets_dir / f"{aid}.png"
-        w, h = recortar_sticker(raw, dst, borda_px=16)
+        mascara: Path | None = None
+        if _recorte_fundo_modo() != "local" and birefnet_ligado:
+            from . import minimax
+
+            chaves = minimax.chaves_runware()
+            if chaves:
+                alfa = pasta / f"recorte-{aid}-alfa.png"
+                atualizado = (alfa.is_file()
+                              and alfa.stat().st_mtime >= raw.stat().st_mtime
+                              and _alfa_utilizavel(alfa))
+                if atualizado:
+                    mascara = alfa
+                else:
+                    alfa.unlink(missing_ok=True)
+                    removido = None
+                    try:
+                        removido = minimax.remover_fundo_runware(raw, alfa, chaves, custo=custo)
+                    except recuperacao.Permanente:
+                        # Falha ao persistir custo: parar, nunca seguir pagando.
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - BiRefNet nunca derruba o episodio
+                        birefnet_ligado = False
+                        alfa.unlink(missing_ok=True)
+                        if not birefnet_aviso_dado:
+                            birefnet_aviso_dado = True
+                            print(f"Aviso: remocao de fundo BiRefNet falhou para {aid} "
+                                  f"({redigir(str(exc))[:160]}); usando o flood-fill de "
+                                  "fundo branco nos recortes deste episodio.",
+                                  flush=True)
+                    finally:
+                        # O BiRefNet pode ter cobrado mesmo falhando: o custo
+                        # entra no mesmo registro do episodio e vai para o
+                        # checkpoint antes de qualquer fallback.
+                        _persistir_custo_runware(pasta, custo)
+                    if removido is not None:
+                        mascara = alfa
+                    else:
+                        # Teto do episodio nao comporta a remocao: pular sem
+                        # erro e desligar no resto do episodio.
+                        birefnet_ligado = False
+        try:
+            w, h = recortar_sticker(raw, dst, borda_px=6, mascara=mascara)
+        except (OSError, ValueError) as exc:
+            if mascara is None:
+                raise
+            # Cache -alfa invalido (ex.: mascara vazia no limiar 128): apaga e
+            # refaz o recorte pelo flood-fill.
+            mascara.unlink(missing_ok=True)
+            print(f"Aviso: alfa de {aid} ilegivel ({redigir(str(exc))[:120]}); "
+                  "usando o flood-fill de fundo branco.", flush=True)
+            w, h = recortar_sticker(raw, dst, borda_px=6)
+        # bbox real do alfa (o PNG tem 8 px de folga): a escala do heroi e
+        # medida pelo desenho, nao pela caixa com transparencia.
+        bbox_alfa = Image.open(dst).convert("RGBA").getchannel("A").getbbox()
         manifest.append({
             "id": aid,
             "kind": "cutout",
             "file": f"assets/{aid}.png",
             "w": w,
             "h": h,
+            "bbox_alpha": list(bbox_alfa) if bbox_alfa else [0, 0, w, h],
         })
         validos.append(item)
 
@@ -1068,13 +1868,15 @@ def preparar_assets_plano_visual(
             continue
         dst = assets_dir / f"{aid}.png"
         with Image.open(raw) as im:
-            rgb = im.convert("RGB")
+            rgb = _aparar_borda_clara(im)
             rgb.save(dst, "PNG")
             w, h = rgb.size
         manifest.append({
             "id": aid,
             "kind": "bg",
             "file": f"assets/{aid}.png",
+            # Caminho real para o gerador medir a janela do close (rodada 10).
+            "path": str(dst),
             "w": w,
             "h": h,
         })
@@ -1121,6 +1923,126 @@ def _extrair_tsx_opcional(texto: str) -> str | None:
         if linguagem.strip() in {"tsx", "typescript", "ts", ""} and "export const Episode" in corpo:
             return corpo.strip() + "\n"
     return None
+
+
+_RE_TAG_JANELA = re.compile(
+    r"<Sequence\b[^>]*>|</Sequence>|<ChalkStamp\b[^>]*>|<KineticTitle\b[^>]*>"
+)
+
+
+def _atributo_numerico(tag: str, nome: str) -> float | None:
+    """Valor de um atributo `{123}` do TSX; None quando e expressao/ausente.
+
+    Tolera espacos e quebras de linha em volta do `=` e das chaves
+    (`durationInFrames = { 60 }`), que o TSX do LLM pode trazer.
+    """
+    achado = re.search(
+        rf"\b{nome}\s*=\s*\{{\s*(-?\d+(?:\.\d+)?)\s*\}}", tag,
+    )
+    return float(achado.group(1)) if achado else None
+
+
+def _janelas_sobrepoem(
+    a: tuple[float, float | None], b: tuple[float, float | None],
+) -> bool:
+    inicio_a, fim_a = a
+    inicio_b, fim_b = b
+    fim_a = math.inf if fim_a is None else fim_a
+    fim_b = math.inf if fim_b is None else fim_b
+    return inicio_a < fim_b and inicio_b < fim_a
+
+
+_RE_ABAICO_FALSE = re.compile(
+    r"abaixoDoTitulo\s*=\s*\{\s*false\s*\}"
+)
+
+
+def _forcar_abaixo_do_titulo(tag: str) -> str:
+    # `={false}`, `= { false }` e ` = {false}` sao todos aceitos; a prop
+    # sozinha (`abaixoDoTitulo`) ja vale `true` no kit e fica como esta.
+    if _RE_ABAICO_FALSE.search(tag):
+        return _RE_ABAICO_FALSE.sub("abaixoDoTitulo={true}", tag, count=1)
+    if re.search(r"\babaixoDoTitulo\b", tag):
+        return tag
+    return tag.replace(
+        "<ChalkStamp", "<ChalkStamp\n            abaixoDoTitulo={true}", 1,
+    )
+
+
+def _injetar_abaixo_do_titulo(tsx: str) -> str:
+    """Empilha carimbo abaixo do titulo so quando as janelas se sobrepoem.
+
+    O TSX do LLM pode omitir a prop opcional ou trazer `abaixoDoTitulo={false}`;
+    sem ela o carimbo fica na faixa 250..360 e cruza a caixa do titulo (que com
+    o sublinhado chega a ~379 px). A injecao age apenas nos `ChalkStamp` cuja
+    janela de tempo (Sequence que o contem) se sobrepoe a um `KineticTitle`:
+    nesses, forca `true` mesmo se o TSX trouxer `={false}`. Carimbo de cena sem
+    titulo fica como esta (nao desce para a faixa dos recortes).
+    """
+    if "<KineticTitle" not in tsx:
+        return tsx
+
+    # Pilha de Sequences com inicio absoluto acumulado e duracao.
+    pilha: list[tuple[float, float | None]] = []
+    titulos: list[tuple[float, float | None]] = []
+    carimbos: list[tuple[float, float | None, re.Match[str]]] = []
+    for achado in _RE_TAG_JANELA.finditer(tsx):
+        tag = achado.group(0)
+        if tag.startswith("</Sequence"):
+            if pilha:
+                pilha.pop()
+            continue
+        if tag.startswith("<Sequence"):
+            base = pilha[-1][0] if pilha else 0.0
+            inicio = base + (_atributo_numerico(tag, "from") or 0.0)
+            dur = _atributo_numerico(tag, "durationInFrames")
+            pilha.append((inicio, dur))
+            continue
+        base = pilha[-1][0] if pilha else 0.0
+        # A janela do titulo nunca passa do MENOR fim entre TODAS as Sequences
+        # ancestrais (from + durationInFrames, offsets aninhados ja somados):
+        # um titulo numa Sequence interna que termina depois da externa fica
+        # limitado pela externa e nao desloca o carimbo da cena seguinte.
+        fim_pai: float | None = None
+        for inicio_ano, dur_ano in pilha:
+            if dur_ano is None:
+                continue
+            fim_ano = inicio_ano + dur_ano
+            fim_pai = fim_ano if fim_pai is None else min(fim_pai, fim_ano)
+        if tag.startswith("<KineticTitle"):
+            # Janela real do titulo: [enterFrame, enterFrame + hold + saida]
+            # dentro da Sequence pai, e nunca alem do fim dela (from +
+            # durationInFrames, com offsets aninhados ja somados em `base`).
+            # Sem isso o titulo de uma cena pintava a janela inteira do ato e
+            # deslocava o carimbo de uma cena seguinte que nao tem titulo.
+            enter = _atributo_numerico(tag, "enterFrame") or 0.0
+            hold = _atributo_numerico(tag, "holdFrames")
+            hold = TITULO_HOLD_FRAMES if hold is None else hold
+            inicio_titulo = base + enter
+            fim_titulo = inicio_titulo + max(1.0, hold) + TITULO_SAIDA_QUADROS
+            if fim_pai is not None:
+                fim_titulo = min(fim_titulo, fim_pai)
+            titulos.append((inicio_titulo, fim_titulo))
+        else:
+            carimbos.append((base, fim_pai, achado))
+
+    if not titulos or not carimbos:
+        return tsx
+
+    partes: list[str] = []
+    cursor = 0
+    for inicio, fim, achado in carimbos:
+        precisa = any(
+            _janelas_sobrepoem((inicio, fim), titulo) for titulo in titulos
+        )
+        partes.append(tsx[cursor:achado.start()])
+        partes.append(
+            _forcar_abaixo_do_titulo(achado.group(0)) if precisa
+            else achado.group(0)
+        )
+        cursor = achado.end()
+    partes.append(tsx[cursor:])
+    return "".join(partes)
 
 
 def _token_uso(valor: Any) -> int | None:
@@ -1855,7 +2777,8 @@ def _montar_prompts_m4(
         "   `sfx/whoosh.mp3` (15f), `sfx/ring.mp3` (66f). Never add the narration track.\n"
         f"{capa_regra}"
         "7. Beats & Layout (1080x1920):\n"
-        "   - Titles at `y={165}` to `y={195}`.\n"
+        "   - Titles are clamped by the kit to the header band `y=250..360` (pass `y={250}` or omit "
+        "`y`; never place a title above that band).\n"
         "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
         "from its first to its last frame: the stage is NEVER left without a cutout.\n"
         "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
@@ -1873,7 +2796,9 @@ def _montar_prompts_m4(
         "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout and never inside the "
         "title band: it owns the single lane starting at y=360, right below the title underline (the kit clamps "
         "y to y=250..360, but its default y=330 would collide with the title underline, so always pass y={360} "
-        "explicitly; the font shrinks to fit x=64..1016). On a beat with a `ChalkStamp`, NO cutout starts above "
+        "explicitly; the font shrinks to fit x=64..1016). When a beat also shows a `KineticTitle`, pass "
+        "`abaixoDoTitulo` to `ChalkStamp`: the kit stacks it below the title box (never overlapping it). "
+        "On a beat with a `ChalkStamp`, NO cutout starts above "
         "y=400: `CutoutSticker` `y` is the vertical center, so place cutouts low enough (`y` >= 820 for tall "
         "figures, top edge always >= 400) on every cutout of that beat (main and supports), and always render "
         "the stamp AFTER the beat's cutouts so its z-index stays above every sticker.\n"
@@ -2063,6 +2988,9 @@ def finalizar_mp4_com_audio(
                 "-i", remotion_mp4,
                 "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
                 "-c:v", "copy", *render.ARGS_MP4_FINAL,
+                # O loudnorm acrescenta ~0,1 s de padding no fim; corta no
+                # relogio do video para a duracao nao mudar.
+                "-t", f"{total:.3f}",
                 tmp_out,
             ]
         rodar_comando(cmd, timeout=600, o_que="mixar áudio do Remotion")
@@ -2330,6 +3258,7 @@ def _revisar_visual(
         and corrigido != anterior
         and (not legado or len(corrigido) >= 200)
     ):
+        corrigido = _injetar_abaixo_do_titulo(corrigido)
         episode_tsx.write_bytes(corrigido.encode("utf-8"))
         try:
             tsc = _rodar_tsc(work_dir)
@@ -2350,6 +3279,191 @@ def _revisar_visual(
         resultado["revisao_rejeitada"] = "edits_invalidos"
     return resultado
 
+
+def plano_de_trechos(
+    plano: dict[str, Any],
+    assets: list[dict[str, Any]],
+    total_frames: int,
+    captions: list[dict[str, Any]] | None = None,
+) -> list[Trecho]:
+    """Lista estruturada de trechos do episodio (fonte unica do TSX e dos cortes)."""
+    return _gerar_tsx_e_trechos(plano, assets, total_frames, captions)[1]
+
+
+def gravar_cortes_montagem(
+    pasta: str | Path,
+    cortes: list[dict[str, Any]],
+    destino: str | Path,
+    *,
+    fps: int = FPS,
+    duracao_s: float,
+    modo: str = "deterministico",
+) -> Path:
+    """Grava `cortes_montagem.json` na pasta do episodio (rodada 12).
+
+    `cortes` vem de `cortes_dos_trechos` sobre a lista de trechos que renderizou
+    o TSX (`{frame, tempo_s, tipo}`); o `tempo_s` e recalculado do frame dividido
+    pelo fps. O
+    `sha256_short` e lido do MP4 final ja escrito em `destino`: o `--verificar`
+    so usa o registro se ele bater com o `short.mp4` verificado, entao um
+    fallback/capa que reescreva o video cai de volta no detector (scdet).
+
+    `modo` marca de onde veio o registro. So a montagem deterministica produz
+    os cortes registrados; o `regerar_cortes_montagem` recusa episodios de
+    outro modo para nunca gravar cortes do deterministico no MP4 do LLM.
+    """
+    registros: dict[int, str] = {}
+    for item in cortes:
+        frame = int(item["frame"])
+        if frame > 0 and frame not in registros:
+            registros[frame] = str(item["tipo"])
+    arquivo = Path(pasta) / "cortes_montagem.json"
+    arquivo.write_text(
+        json.dumps(
+            {
+                "fps": fps,
+                "duracao_s": round(float(duracao_s), 3),
+                "modo": str(modo),
+                "sha256_short": _sha256_arquivo(Path(destino)),
+                "cortes": [
+                    {"frame": frame, "tempo_s": round(frame / fps, 3), "tipo": tipo}
+                    for frame, tipo in sorted(registros.items())
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return arquivo
+
+
+def _assets_do_disco(pasta: Path, plano: dict[str, Any]) -> list[dict[str, Any]]:
+    """Manifest minimo a partir dos PNGs ja gravados na pasta do episodio.
+
+    Usado so para recalcular o registro de cortes (a montagem ja foi
+    renderizada). O registro nao depende do recorte aparado, apenas dos ids.
+    """
+    assets: list[dict[str, Any]] = []
+    for item in plano.get("recortes") or []:
+        aid = item.get("id")
+        if not aid:
+            continue
+        arquivo = pasta / f"recorte-{aid}.png"
+        if not arquivo.is_file():
+            continue
+        with Image.open(arquivo) as img:
+            w, h = img.size
+        assets.append({
+            "id": str(aid), "kind": "cutout",
+            "file": f"assets/{aid}.png", "w": w, "h": h,
+        })
+    for item in plano.get("fundos") or []:
+        aid = item.get("id")
+        if not aid:
+            continue
+        arquivo = pasta / f"fundo-{aid}.png"
+        if not arquivo.is_file():
+            continue
+        with Image.open(arquivo) as img:
+            w, h = img.size
+        assets.append({
+            "id": str(aid), "kind": "bg",
+            "file": f"assets/{aid}.png", "path": str(arquivo), "w": w, "h": h,
+        })
+    return assets
+
+
+def _modo_da_montagem(pasta: Path) -> str | None:
+    """Modo que montou o episodio: marca do TSX, manifesto e registro validado.
+
+    A ordem importa: a marca no `remotion_episode.tsx` efetivamente renderizado
+    manda; depois o `remotion_modo` do manifesto; por ultimo o `modo` do
+    `cortes_montagem.json`, e so quando o `sha256_short` bate com o `short.mp4`
+    (registro velho de outro render nao pode decidir o modo).
+    """
+    tsx = pasta / "remotion_episode.tsx"
+    if tsx.is_file():
+        try:
+            if MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8"):
+                return "deterministico"
+        except OSError:
+            pass
+    manifesto_path = pasta / "manifesto.json"
+    if manifesto_path.is_file():
+        try:
+            manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifesto = None
+        if isinstance(manifesto, dict):
+            modo = manifesto.get("remotion_modo")
+            if isinstance(modo, str) and modo.strip():
+                return modo.strip()
+    registro_path = pasta / "cortes_montagem.json"
+    video = pasta / "short.mp4"
+    if registro_path.is_file() and video.is_file():
+        try:
+            registro = json.loads(registro_path.read_text(encoding="utf-8"))
+            sha = _sha256_arquivo(video)
+        except (OSError, ValueError):
+            return None
+        if isinstance(registro, dict):
+            modo = registro.get("modo")
+            registro_sha = registro.get("sha256_short")
+            if (
+                isinstance(modo, str) and modo.strip()
+                and isinstance(registro_sha, str) and registro_sha
+                and registro_sha == sha
+            ):
+                return modo.strip()
+    return None
+
+
+def regerar_cortes_montagem(pasta: str | Path) -> Path:
+    """Recalcula `cortes_montagem.json` de um episodio ja renderizado (rodada 12).
+
+    Reconstroi as mesmas entradas do gravador (`plano_visual.json`, captions do
+    SRT/ASS e `roteiro.json`) e roda `plano_de_trechos` so para coletar o
+    registro. Mantem o `sha256_short` do `short.mp4` existente: nada e
+    re-renderizado.
+
+    So vale para episodio montado no modo deterministico: o `short.mp4` do LLM
+    nao segue os cortes do gerador, e gravar o registro deterministico nele
+    seria mentira com o sha do video errado. Recusa com erro claro.
+    """
+    pasta = Path(pasta)
+    video = pasta / "short.mp4"
+    if not video.is_file():
+        raise FileNotFoundError(f"short.mp4 ausente em {pasta}")
+    modo = _modo_da_montagem(pasta)
+    if modo not in ("deterministico", "deterministico_fallback"):
+        raise RuntimeError(
+            "regerar_cortes_montagem so aceita episodio montado no modo "
+            f"deterministico; {pasta} esta como {modo!r}"
+        )
+    plano = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    roteiro_path = pasta / "roteiro.json"
+    roteiro = (
+        json.loads(roteiro_path.read_text(encoding="utf-8"))
+        if roteiro_path.is_file() else None
+    )
+    dur = _duracao_media(str(video))
+    total_frames = max(FPS, int(math.ceil(dur * FPS)))
+    ass = pasta / "legendas.ass"
+    captions = converter_srt_para_cues(
+        str(pasta / "legendas.srt"),
+        duracao_s=dur,
+        fps=FPS,
+        texto_referencia=_texto_do_roteiro(roteiro),
+        ass_path=str(ass) if ass.is_file() else None,
+    )
+    trechos = plano_de_trechos(
+        plano, _assets_do_disco(pasta, plano), total_frames, captions,
+    )
+    return gravar_cortes_montagem(
+        pasta, cortes_dos_trechos(trechos), video,
+        fps=FPS, duracao_s=total_frames / FPS,
+    )
 
 def raiz_workspace_remotion() -> Path:
     return Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()
@@ -2398,7 +3512,12 @@ def montar_remotion_m4(
             )
 
         gerar_sfx_procedurais(cache_root / "public/sfx", dur)
-        captions = converter_srt_para_cues(srt, duracao_s=dur, fps=FPS)
+        ass_irmao = os.path.splitext(srt)[0] + ".ass"
+        captions = converter_srt_para_cues(
+            srt, duracao_s=dur, fps=FPS,
+            texto_referencia=_texto_do_roteiro(roteiro),
+            ass_path=ass_irmao if os.path.isfile(ass_irmao) else None,
+        )
         (cache_root / "src/captions.json").write_text(
             json.dumps(captions, ensure_ascii=False, indent=2), encoding="utf-8",
         )
@@ -2416,10 +3535,15 @@ def montar_remotion_m4(
         episode_tsx = cache_root / "src/Episode.tsx"
         modo_efetivo = modo
         fallback_motivo: str | None = None
+        # Rodada 12: o deterministico registra os cortes que a montagem decide.
+        cortes_registrados: list[dict[str, Any]] = []
 
         def _render_deterministico(motivo_fb: str | None = None) -> None:
             nonlocal modo_efetivo, fallback_motivo
-            tsx_det = gerar_tsx_deterministico(plano, assets, total_frames)
+            tsx_det = gerar_tsx_deterministico(
+                plano, assets, total_frames, captions,
+                registro_cortes=cortes_registrados,
+            )
             episode_tsx.write_text(tsx_det, encoding="utf-8")
             tsc_det = _rodar_tsc(cache_root)
             if tsc_det.returncode != 0:
@@ -2466,7 +3590,7 @@ def montar_remotion_m4(
                     bruto, encoding="utf-8",
                 )
                 usos.append({**uso, "etapa": etapa})
-                tsx = _extrair_tsx(bruto)
+                tsx = _injetar_abaixo_do_titulo(_extrair_tsx(bruto))
                 if len(tsx) < 200 or "export const Episode" not in tsx:
                     erro = f"Invalid or incomplete TSX ({len(tsx)} chars)."
                     gastos.registrar_m4(
@@ -2521,6 +3645,13 @@ def montar_remotion_m4(
 
         finalizar_mp4_com_audio(raw_mp4, destino, bgm=bgm, total_s=dur)
         shutil.copy2(episode_tsx, os.path.join(pasta, "remotion_episode.tsx"))
+        # Registro da montagem depois que o MP4 final existe: o sha e do arquivo
+        # que o --verificar vai medir (rodada 12).
+        if cortes_registrados and os.path.isfile(destino):
+            gravar_cortes_montagem(
+                pasta, cortes_registrados, destino,
+                fps=FPS, duracao_s=total_frames / FPS, modo=modo_efetivo,
+            )
 
     custo = round(sum(float(u.get("estimated_cost_usd") or 0.0) for u in usos), 5)
     meta_saida: dict[str, Any] = {

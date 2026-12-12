@@ -27,7 +27,7 @@ def _legado(quadro: Image.Image) -> bool:
         1
         for i in range(0, len(px), 3)
         if (px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
-        or (px[i] > 180 and px[i + 1] < 90 and px[i + 2] < 90)
+        or (px[i] > 160 and px[i + 1] < 90 and px[i + 2] < 90)
     )
     return visiveis >= MIN_PIXELS_LEGENDA
 
@@ -55,10 +55,12 @@ def _y_fim(altura: int) -> int:
 
 
 def test_fronteira_canal_r():
+    # Amarelo: r>180. Carmim: r>160 (o #B32626 = 179,38,38 do polimento).
     assert _checar_legenda_visivel(_imagem_cheia((180, 255, 0))) is False
     assert _checar_legenda_visivel(_imagem_cheia((181, 255, 0))) is True
-    assert _checar_legenda_visivel(_imagem_cheia((180, 0, 0))) is False
-    assert _checar_legenda_visivel(_imagem_cheia((181, 0, 0))) is True
+    assert _checar_legenda_visivel(_imagem_cheia((160, 0, 0))) is False
+    assert _checar_legenda_visivel(_imagem_cheia((161, 0, 0))) is True
+    assert _checar_legenda_visivel(_imagem_cheia((179, 38, 38))) is True
 
 
 def test_fronteira_canal_g_amarelo():
@@ -144,7 +146,7 @@ def test_equivalencia_deterministica_contra_legado():
 
 
 def test_equivalencia_com_valores_nos_limiares():
-    limiares = (0, 89, 90, 160, 161, 180, 181, 255)
+    limiares = (0, 89, 90, 160, 161, 170, 179, 180, 181, 255)
     rng = random.Random(7)
     for _ in range(40):
         largura = rng.randrange(500, 520)

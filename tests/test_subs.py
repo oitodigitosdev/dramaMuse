@@ -151,6 +151,22 @@ def test_faixa_da_legenda_cobre_o_margin_v_novo_e_o_legado():
         assert verificar.FAIXA_LEGENDA[0] <= topo < base <= verificar.FAIXA_LEGENDA[1]
 
 
+def test_destaque_carmim_do_kit_passa_no_verificador_de_legenda():
+    """Rodada 6: o carmim #B32626 do destaque do kit e reconhecido como legenda."""
+    from PIL import Image, ImageDraw
+
+    from dramamuse import verificar
+
+    quadro = Image.new("RGB", (1080, 1920), (10, 10, 10))
+    desenho = ImageDraw.Draw(quadro)
+    desenho.rectangle((300, 1500, 700, 1650), fill=(179, 38, 38))
+    assert verificar._checar_legenda_visivel(quadro)
+    # Fundo escuro sem destaque nao pode passar.
+    assert not verificar._checar_legenda_visivel(
+        Image.new("RGB", (1080, 1920), (10, 10, 10)),
+    )
+
+
 def _marcas(texto):
     return [{"word": palavra, "start_ms": 300 * i, "end_ms": 300 * (i + 1)}
             for i, palavra in enumerate(texto.split())]

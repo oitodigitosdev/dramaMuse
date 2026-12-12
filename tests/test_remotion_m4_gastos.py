@@ -53,6 +53,8 @@ def test_contagem_opaca_usa_provedor_efetivo(monkeypatch):
 def test_preparar_atribui_runware_e_conta_reuso(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-runware")
     monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    # Estes testes medem a contagem/custo dos assets gerados, sem BiRefNet.
+    monkeypatch.setenv("DRAMAMUSE_RECORTE_FUNDO", "local")
 
     gerados: list[str] = []
 
@@ -99,6 +101,8 @@ def test_preparar_atribui_runware_e_conta_reuso(tmp_path, monkeypatch):
 def test_bruto_regenerado_por_borda_nao_conta_como_reuso(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNWARE_API_KEY", "fixture-runware")
     monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    # Estes testes medem a contagem/custo dos assets gerados, sem BiRefNet.
+    monkeypatch.setenv("DRAMAMUSE_RECORTE_FUNDO", "local")
 
     gerados: list[str] = []
 

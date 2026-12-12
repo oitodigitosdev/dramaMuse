@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import os
 import math
+import base64
+import io
 import re
 import tempfile
 import threading
 import time
 import uuid
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -325,6 +328,86 @@ def _diagnostico_runware(resposta: requests.Response) -> str:
     return " | ".join(partes)[:300]
 
 
+def _post_runware(payload: dict[str, Any], key: str | Sequence[str], *, timeout: int = 180,
+                  esperas: tuple[float, ...] = (5, 15, 30, 60, 60, 60)) -> requests.Response:
+    """Envia um payload Runware rotacionando contas e retentando a reserva.
+
+    Mesmo cliente, mesma cadencia de espera e mesmos avisos de `_gerar_runware`;
+    qualquer tarefa Runware (imagem, remocao de fundo) passa por aqui. `timeout`
+    e `esperas` permitem que a remocao de fundo opcional use um POST curto sem a
+    espera longa da reserva.
+    """
+    global _indice_runware
+    chaves = _chaves_da_conta(key)
+    if not chaves:
+        raise RuntimeError("RUNWARE_API_KEY ausente para a requisicao Runware")
+    total = len(chaves)
+    primeira = _indice_runware % total
+    inicio = _agora()
+    espera_acumulada = 0.0
+    resposta: requests.Response | None = None
+    for tentativa, espera in enumerate(esperas, 1):
+        limite = 3
+        resposta_ocupada: requests.Response | None = None
+        for passo in range(total):
+            indice = (primeira + passo) % total
+            resposta = None
+            resposta = executar_http(
+                requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
+                headers={"Authorization": f"Bearer {chaves[indice]}"}, json=[payload],
+                timeout=timeout, _servico="runware")
+            ocupada, concorrencia = _reserva_ocupada(resposta)
+            if not ocupada and resposta.ok:
+                _indice_runware = indice
+                break
+            if not ocupada and _prompt_recusado(resposta):
+                # Recusa do prompt e deterministica: trocar de conta ou esperar nao ajuda.
+                break
+            if not ocupada and passo + 1 >= total:
+                if total > 1:
+                    print(f"Runware conta {indice + 1} recusou (HTTP "
+                          f"{resposta.status_code})", flush=True)
+                if resposta_ocupada is not None:
+                    # Uma conta so ocupada nesta rodada: espera por ela em vez de falhar.
+                    ocupada, resposta = True, resposta_ocupada
+                break
+            if not ocupada:
+                # Conta com erro (ex.: 401) nao trava as outras nem vira a preferida.
+                print(f"Runware conta {indice + 1} recusou (HTTP "
+                      f"{resposta.status_code}); tentando a conta "
+                      f"{(indice + 1) % total + 1}", flush=True)
+                continue
+            resposta_ocupada = resposta
+            if not concorrencia:
+                # A rodada tolera o limite mais paciente entre as contas.
+                limite = 6
+            if passo + 1 < total:
+                print(f"Runware conta {indice + 1} ocupada; tentando a conta "
+                      f"{(indice + 1) % total + 1}", flush=True)
+        if not ocupada:
+            if tentativa > 1 and resposta is not None and resposta.ok:
+                # Mede a curva de liberacao da reserva (sem timestamp do job).
+                print(f"Runware liberou na tentativa {tentativa} apos "
+                      f"{_agora() - inicio:.1f}s", flush=True)
+            break
+        if tentativa >= limite:
+            raise RunwareOcupada(
+                f"Runware ocupada apos {tentativa} tentativas; "
+                f"{_diagnostico_runware(resposta)}", response=resposta)
+        if tentativa >= len(esperas):
+            # Sem proxima tentativa configurada (remocao de fundo opcional):
+            # devolve a resposta e deixa o chamador tratar o erro.
+            break
+        print(f"Runware temporariamente ocupada; aguardando {espera}s "
+              f"antes da tentativa {tentativa + 1}/{limite} "
+              f"(requisicoes em {_agora() - inicio - espera_acumulada:.1f}s; "
+              f"espera acumulada {espera_acumulada:.0f}s)", flush=True)
+        time.sleep(espera)
+        espera_acumulada += espera
+    assert resposta is not None
+    return resposta
+
+
 def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: str,
                    seed: int | None = None, custo: dict | None = None,
                    width: int = 768, height: int = 1344,
@@ -335,7 +418,6 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
     `key` aceita uma conta ou varias: a ocupada passa a vez para a proxima sem
     dormir, e a espera so acontece quando todas recusam na mesma rodada.
     """
-    global _indice_runware
     with _SLOT_INFERENCIA_RUNWARE:
         acumulador = custo is not None and "imagens" in custo
         if acumulador and custo is not None:
@@ -358,70 +440,9 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
         if referencia:
             payload["inputs"] = {"referenceImages": [referencia]}
         valor = None
-        chaves = _chaves_da_conta(key)
-        if not chaves:
-            raise RuntimeError("RUNWARE_API_KEY ausente para a requisicao Runware")
-        total = len(chaves)
-        primeira = _indice_runware % total
-        inicio = _agora()
-        espera_acumulada = 0.0
         resposta: requests.Response | None = None
         try:
-            for tentativa, espera in enumerate((5, 15, 30, 60, 60, 60), 1):
-                limite = 3
-                resposta_ocupada: requests.Response | None = None
-                for passo in range(total):
-                    indice = (primeira + passo) % total
-                    resposta = None
-                    resposta = executar_http(
-                        requests.post, os.getenv("RUNWARE_BASE", "https://api.runware.ai/v1"),
-                        headers={"Authorization": f"Bearer {chaves[indice]}"}, json=[payload],
-                        timeout=180, _servico="runware")
-                    ocupada, concorrencia = _reserva_ocupada(resposta)
-                    if not ocupada and resposta.ok:
-                        _indice_runware = indice
-                        break
-                    if not ocupada and _prompt_recusado(resposta):
-                        # Recusa do prompt e deterministica: trocar de conta ou esperar nao ajuda.
-                        break
-                    if not ocupada and passo + 1 >= total:
-                        if total > 1:
-                            print(f"Runware conta {indice + 1} recusou (HTTP "
-                                  f"{resposta.status_code})", flush=True)
-                        if resposta_ocupada is not None:
-                            # Uma conta so ocupada nesta rodada: espera por ela em vez de falhar.
-                            ocupada, resposta = True, resposta_ocupada
-                        break
-                    if not ocupada:
-                        # Conta com erro (ex.: 401) nao trava as outras nem vira a preferida.
-                        print(f"Runware conta {indice + 1} recusou (HTTP "
-                              f"{resposta.status_code}); tentando a conta "
-                              f"{(indice + 1) % total + 1}", flush=True)
-                        continue
-                    resposta_ocupada = resposta
-                    if not concorrencia:
-                        # A rodada tolera o limite mais paciente entre as contas.
-                        limite = 6
-                    if passo + 1 < total:
-                        print(f"Runware conta {indice + 1} ocupada; tentando a conta "
-                              f"{(indice + 1) % total + 1}", flush=True)
-                if not ocupada:
-                    if tentativa > 1 and resposta is not None and resposta.ok:
-                        # Mede a curva de liberacao da reserva (sem timestamp do job).
-                        print(f"Runware liberou na tentativa {tentativa} apos "
-                              f"{_agora() - inicio:.1f}s", flush=True)
-                    break
-                if tentativa >= limite:
-                    raise RunwareOcupada(
-                        f"Runware ocupada apos {tentativa} tentativas; "
-                        f"{_diagnostico_runware(resposta)}", response=resposta)
-                print(f"Runware temporariamente ocupada; aguardando {espera}s "
-                      f"antes da tentativa {tentativa + 1}/{limite} "
-                      f"(requisicoes em {_agora() - inicio - espera_acumulada:.1f}s; "
-                      f"espera acumulada {espera_acumulada:.0f}s)", flush=True)
-                time.sleep(espera)
-                espera_acumulada += espera
-            assert resposta is not None
+            resposta = _post_runware(payload, key)
             try:
                 item_custo = resposta.json()["data"][0]
                 candidato = item_custo.get("cost")
@@ -430,6 +451,10 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                     valor = float(candidato)
             except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 pass
+        except RunwareOcupada as erro:
+            # A recusa de reserva nao e cobrada: o recibo nao soma estimativa.
+            resposta = erro.response
+            raise
         except OrcamentoEsgotado:
             acumulador = False
             raise
@@ -465,6 +490,161 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
                     and math.isfinite(valor) and valor >= 0):
                 custo["usd"] = float(valor)
         return _baixar_imagem(url, "runware", destino)
+
+
+BG_MODEL_PADRAO = "runware:112@5"
+LIMIAR_ALFA_BG = 128
+COBERTURA_MAXIMA_BG = 0.97
+# A remocao de fundo e opcional: POST curto e sem espera longa de reserva.
+TEMPO_REMOCAO_FUNDO_S = 60
+CUSTO_ESTIMADO_REMOCAO_USD = 0.0006
+
+
+def custo_estimado_remocao_usd() -> float:
+    """Custo estimado de um removeBackground, sobrescrito por variavel de ambiente."""
+    bruto = os.getenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", "").strip()
+    try:
+        valor = float(bruto)
+    except ValueError:
+        return CUSTO_ESTIMADO_REMOCAO_USD
+    return valor if math.isfinite(valor) and valor >= 0 else CUSTO_ESTIMADO_REMOCAO_USD
+
+
+def _conteudo_imagem_runware(item: dict[str, Any]) -> bytes:
+    """Bytes do PNG devolvido pela Runware, em qualquer um dos formatos aceitos."""
+    uri = item.get("imageDataURI")
+    if isinstance(uri, str) and uri.startswith("data:") and "," in uri:
+        return base64.b64decode(uri.split(",", 1)[1])
+    dados = item.get("imageBase64Data")
+    if isinstance(dados, str) and dados:
+        return base64.b64decode(dados)
+    url = item.get("imageURL")
+    if isinstance(url, str) and url:
+        resposta = executar_http(requests.get, url, timeout=180, _servico="runware")
+        verificar_http(resposta)
+        return resposta.content
+    raise RuntimeError("Resposta Runware sem imagem de fundo removido")
+
+
+def _gravar_rgba(imagem: Image.Image, destino: str | Path) -> str:
+    """Grava o PNG RGBA de forma atomica, como `_gravar_imagem`."""
+    temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(destino)),
+                                         suffix=".part", delete=False) as f:
+            temporario = f.name
+            imagem.save(f, "PNG")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporario, destino)
+    finally:
+        if temporario and os.path.exists(temporario):
+            os.unlink(temporario)
+    return str(destino)
+
+
+def _registrar_custo_runware(custo: dict | None, valor: object, destino: str | Path,
+                             tarefa: str = "removeBackground") -> None:
+    """Registra o custo do recorte no mesmo formato do acumulador de `_gerar_runware`.
+
+    Sem `cost` valido na resposta OK, entra a estimativa (`CUSTO_ESTIMADO_REMOCAO_USD`)
+    em `estimado_usd`, como `_gerar_runware` faz. `tarefa` rotula a entrada por
+    imagem (ex.: "removeBackground") para separar a remocao de fundo das imagens
+    geradas por `imageInference` no custo do episodio.
+    """
+    if custo is None:
+        return
+    if (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+            and math.isfinite(valor) and valor >= 0):
+        real: float | None = float(valor)
+    else:
+        real = None
+    if "imagens" in custo:
+        if real is not None:
+            categoria, quantia = "real_usd", real
+            custo["maior_custo_usd"] = max(custo.get("maior_custo_usd", 0.0), quantia)
+        else:
+            categoria, quantia = "estimado_usd", custo_estimado_remocao_usd()
+        custo[categoria] = custo.get(categoria, 0.0) + quantia
+        por_imagem = custo["imagens"].setdefault(
+            os.path.basename(str(destino)), {"real_usd": 0.0, "estimado_usd": 0.0})
+        por_imagem[categoria] += quantia
+        if tarefa:
+            por_imagem["tarefa"] = tarefa
+    elif real is not None:
+        custo["usd"] = real
+
+
+def _abrir_png_rgba(conteudo: bytes) -> Image.Image:
+    """Decodifica o PNG do BiRefNet e exige canal alfa com sujeito visivel.
+
+    Presenca e cobertura do sujeito usam o mesmo `LIMIAR_ALFA_BG` da mascara,
+    para nao aceitar um alfa fraco (abaixo do limiar) como sujeito.
+    """
+    try:
+        with Image.open(io.BytesIO(conteudo)) as imagem:
+            tem_alfa = imagem.mode in ("RGBA", "LA", "PA") or "transparency" in imagem.info
+            if not tem_alfa:
+                raise RuntimeError("PNG sem alfa na remocao de fundo")
+            rgba = imagem.convert("RGBA")
+    except RuntimeError:
+        raise
+    except (OSError, ValueError) as erro:
+        raise RuntimeError(f"PNG invalido na remocao de fundo: {erro}") from None
+    alfa = rgba.getchannel("A")
+    binaria = alfa.point(lambda v: 255 if v >= LIMIAR_ALFA_BG else 0)
+    if binaria.getbbox() is None:
+        raise RuntimeError("alfa vazio na remocao de fundo")
+    largura, altura = rgba.size
+    cobertura = binaria.histogram()[255] / float(max(1, largura * altura))
+    if cobertura > COBERTURA_MAXIMA_BG:
+        raise RuntimeError(
+            f"alfa cobre {cobertura:.1%} do quadro na remocao de fundo (esperado < "
+            f"{COBERTURA_MAXIMA_BG:.0%})")
+    return rgba
+
+
+def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Sequence[str],
+                          custo: dict | None = None) -> str | None:
+    """Remove o fundo de um PNG com o BiRefNet da Runware e grava RGBA em `destino`.
+
+    Reaproveita a rotacao de contas de `_gerar_runware`; o modelo vem de
+    RUNWARE_BG_MODEL. A tarefa e opcional: usa POST curto (`TEMPO_REMOCAO_FUNDO_S`)
+    sem a espera longa da reserva. Pede `outputType: base64Data` (o parse de URL
+    e dataURI continua como reserva). Falha com RuntimeError quando a resposta nao
+    traz um PNG com alfa utilizavel, para o chamador cair no recorte local.
+    Quando o teto do episodio nao comporta a estimativa da remocao, devolve
+    `None` sem chamar a Runware (o chamador segue no flood-fill, sem erro).
+    """
+    if custo is not None and "imagens" in custo:
+        teto = custo.get("teto_usd")
+        if (teto is not None
+                and custo.get("real_usd", 0.0) + custo.get("estimado_usd", 0.0)
+                + custo_estimado_remocao_usd() > teto + 1e-12):
+            return None
+    modelo = os.getenv("RUNWARE_BG_MODEL", "").strip() or BG_MODEL_PADRAO
+    with open(origem, "rb") as arquivo:
+        dados = arquivo.read()
+    payload: dict[str, Any] = {
+        "taskType": "removeBackground", "taskUUID": str(uuid.uuid4()),
+        "model": modelo,
+        "inputs": {"image": "data:image/png;base64," + base64.b64encode(dados).decode("ascii")},
+        "outputFormat": "PNG", "outputType": "base64Data", "includeCost": True,
+    }
+    with _SLOT_INFERENCIA_RUNWARE:
+        resposta = _post_runware(payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
+        verificar_http(resposta)
+        try:
+            item = resposta.json()["data"][0]
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise RuntimeError(
+                f"Resposta Runware sem dados de fundo removido: "
+                f"{redigir(str(resposta.text))[:300]}") from None
+        if not isinstance(item, dict):
+            raise RuntimeError("Resposta Runware de fundo removido sem item de imagem")
+        _registrar_custo_runware(custo, item.get("cost"), destino)
+        imagem = _abrir_png_rgba(_conteudo_imagem_runware(item))
+    return _gravar_rgba(imagem, destino)
 
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
