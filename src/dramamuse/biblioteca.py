@@ -404,29 +404,59 @@ def _validar_entrada(entrada: dict) -> None:
                 "o catálogo é a prova de uso")
 
 
-def _conferir_arquivos_no_disco(entrada: dict, root: Path) -> None:
+def _conferir_arquivos_no_disco(entrada: dict, root: Path, *,
+                                recuperar: bool = False,
+                                fontes: dict[str, Path] | None = None) -> list[str]:
     """Reimportação idêntica só é no-op se os arquivos do catálogo batem no disco.
 
     Arquivo ausente ou com sha diferente é problema do catálogo: aponta e
     recusa, sem sobrescrever nada (o arquivo pode ter sido alterado de propósito).
+    Com `recuperar=True`, só o arquivo **ausente** é recriado a partir de uma
+    fonte cujo sha é exatamente o do catálogo; arquivo alterado, caminho
+    inseguro ou fonte que não confere continuam recusados. Devolve os caminhos
+    recuperados (vazio no caminho padrão).
     """
     id_ = entrada.get("id")
     arquivos = entrada.get("arquivos") or {}
     shas = entrada.get("sha256") or {}
     if set(arquivos) != set(shas):
         raise ValueError(f"{id_}: arquivos e sha256 do catálogo divergem")
+    fontes = fontes or {}
+    pendentes: list[tuple[Path, str, Path]] = []
     for pose, relativo in arquivos.items():
         alvo = _dentro(root, str(relativo))
         if alvo is None:
             raise ValueError(f"{id_}: caminho fora da biblioteca {relativo}")
-        if not alvo.is_file():
+        esperado = shas.get(pose)
+        if alvo.is_file():
+            if esperado != _sha(alvo):
+                raise ValueError(
+                    f"{id_}: {relativo} está com sha diferente no disco; "
+                    "confira o catálogo antes de reimportar")
+            continue
+        if not recuperar:
             raise ValueError(
                 f"{id_}: arquivo ausente {relativo}; confira o catálogo "
                 "antes de reimportar")
-        if shas.get(pose) != _sha(alvo):
+        if not esperado:
             raise ValueError(
-                f"{id_}: {relativo} está com sha diferente no disco; "
-                "confira o catálogo antes de reimportar")
+                f"{id_}: arquivo ausente {relativo} e sem sha no catálogo; "
+                "não é possível recuperar")
+        fonte = fontes.get(pose) or (
+            fontes[next(iter(fontes))] if fontes else None)
+        if fonte is None or not Path(fonte).is_file() or _sha(Path(fonte)) != esperado:
+            raise ValueError(
+                f"{id_}: arquivo ausente {relativo}, mas a fonte reimportada "
+                "não tem o sha do catálogo; nada foi recuperado")
+        pendentes.append((Path(fonte), relativo, alvo))
+    # Só copia depois de validar tudo: nenhum arquivo é recuperado pela metade.
+    recuperados: list[str] = []
+    for fonte, relativo, alvo in pendentes:
+        _copiar_atomico(fonte, alvo)
+        recuperados.append(relativo)
+        print(f"biblioteca: recuperado {relativo} (sha idêntico ao catálogo)",
+              file=sys.stderr, flush=True)
+    return recuperados
 
 
 def _destinos(entrada: dict, arquivos: dict[str, Path]) -> dict[str, str]:
@@ -503,8 +533,15 @@ def _pendurar_catalogo(root: Path, entrada: dict) -> None:
 
 
 def importar(arquivos: dict[str, str | Path], entrada: dict,
-             root: str | Path | None = None) -> dict:
-    """Copia as poses e grava a entrada no catálogo (trava + escrita atômica)."""
+             root: str | Path | None = None, *,
+             recuperar_ausentes: bool = False) -> dict:
+    """Copia as poses e grava a entrada no catálogo (trava + escrita atômica).
+
+    O padrão (`recuperar_ausentes=False`) recusa arquivo ausente ou alterado no
+    disco de uma entrada já existente. Com `recuperar_ausentes=True`, quando a
+    fonte é idêntica (mesmo sha256), só os arquivos **ausentes** são recriados;
+    arquivo alterado, caminho inseguro e fonte divergente continuam recusados.
+    """
     root = Path(root or raiz())
     entrada = dict(entrada or {})
     entrada.setdefault("estilo", "neutro")
@@ -534,7 +571,8 @@ def importar(arquivos: dict[str, str | Path], entrada: dict,
         atual = conhecidos.get(entrada["id"])
         if atual is not None:
             if atual.get("sha256") == shas:
-                _conferir_arquivos_no_disco(atual, root)
+                _conferir_arquivos_no_disco(
+                    atual, root, recuperar=recuperar_ausentes, fontes=fontes)
                 return atual
             raise ValueError(
                 f"{entrada['id']}: id já existe com sha diferente; "
@@ -746,28 +784,46 @@ def _entrada_audio(id_: str, pasta: Path, *, tags=None, duracao=None) -> dict:
     }
 
 
-def importar_manifesto(manifesto: str | Path, pasta: str | Path) -> list[str]:
-    """Manifesto JSONL do downloader: id, arquivo, titulo, pagina, autor, licenca..."""
+def importar_manifesto(manifesto: str | Path, pasta: str | Path, *,
+                       recuperar_ausentes: bool = False,
+                       falhas: list[str] | None = None) -> list[str]:
+    """Manifesto JSONL do downloader: id, arquivo, titulo, pagina, autor, licenca...
+
+    Item danificado (JSON inválido, linha sem `arquivo`, caminho inseguro,
+    arquivo ausente ou sha divergente) é relatado no stderr e em `falhas`, e
+    **não** impede os demais itens. A lista devolvida tem só os ids importados.
+    """
     base = Path(pasta)
     importados: list[str] = []
+    falhas = falhas if falhas is not None else []
+
+    def relatar(numero: int, motivo: str) -> None:
+        texto = f"manifesto linha {numero}: {motivo}"
+        falhas.append(texto)
+        print(f"biblioteca: {texto}", file=sys.stderr, flush=True)
+
     for numero, linha in enumerate(_linhas(Path(manifesto)), 1):
         texto = linha.strip()
         if not texto:
             continue
         try:
             dados = json.loads(texto)
-        except ValueError as erro:
-            raise ValueError(f"manifesto linha {numero}: JSON inválido") from erro
+        except ValueError:
+            relatar(numero, "JSON inválido")
+            continue
+        if not isinstance(dados, dict):
+            relatar(numero, "linha não é um objeto JSON")
+            continue
         id_ = _slug(dados.get("id") or Path(str(dados.get("arquivo"))).stem)
-        try:
-            bruto = dados["arquivo"]
-        except KeyError as erro:
-            raise ValueError(f"manifesto linha {numero}: sem `arquivo`") from erro
+        bruto = dados.get("arquivo")
+        if not bruto:
+            relatar(numero, f"{id_}: sem `arquivo`")
+            continue
         fonte = _dentro(base, bruto)
         if fonte is None:
-            raise ValueError(
-                f"manifesto linha {numero}: arquivo {bruto!r} precisa ser relativo "
-                "e ficar dentro de --pasta")
+            relatar(numero, f"arquivo {bruto!r} precisa ser relativo "
+                            "e ficar dentro de --pasta")
+            continue
         entrada = {
             "id": id_,
             "tipo": dados.get("tipo") or "sfx",
@@ -787,10 +843,17 @@ def importar_manifesto(manifesto: str | Path, pasta: str | Path) -> list[str]:
             "qa": {"aprovado": True},
         }
         if entrada["tipo"] == "sfx" and "mix" in Path(fonte).stem.lower():
+            # Mixagem é pulada de propósito (mesma regra do piloto): avisa sem
+            # contar falha, para o manifesto que só tem mixagens sair com 0.
             print(f"biblioteca: {fonte.name} é mixagem; não entra como SFX",
                   file=sys.stderr, flush=True)
             continue
-        importar({"base": fonte}, entrada)
+        try:
+            importar({"base": fonte}, entrada,
+                     recuperar_ausentes=recuperar_ausentes)
+        except (ValueError, OSError) as erro:
+            relatar(numero, str(erro))
+            continue
         importados.append(id_)
     return importados
 
@@ -851,14 +914,29 @@ def _audios_pulados_piloto(base: Path) -> list[Path]:
     return sorted(audio_dir.glob("*.wav"))
 
 
-def importar_piloto(pasta: str | Path) -> list[str]:
+def importar_piloto(pasta: str | Path, *,
+                    recuperar_ausentes: bool = False,
+                    falhas: list[str] | None = None) -> list[str]:
+    """Semeia a biblioteca a partir de uma pasta de piloto.
+
+    Item danificado é relatado no stderr e em `falhas`, e não impede os demais.
+    """
     base = Path(pasta)
     if not base.is_dir():
         raise ValueError(f"pasta do piloto não existe: {base}")
     importados: list[str] = []
+    falhas = falhas if falhas is not None else []
     for id_, entrada in sorted(_arquivos_piloto(base).items()):
         arquivos = entrada.pop("arquivos")
-        importar(arquivos, entrada)
+        try:
+            importar(arquivos, entrada,
+                     recuperar_ausentes=recuperar_ausentes)
+        except (ValueError, OSError) as erro:
+            detalhe = str(erro)
+            texto = detalhe if detalhe.startswith(f"{id_}:") else f"{id_}: {detalhe}"
+            falhas.append(texto)
+            print(f"biblioteca: não importou {texto}", file=sys.stderr, flush=True)
+            continue
         importados.append(id_)
     for wav in _audios_pulados_piloto(base):
         print(f"biblioteca: áudio pulado (sem página/autor próprios): {wav.name}",
@@ -883,6 +961,10 @@ def _montar_parser() -> argparse.ArgumentParser:
                       help="semeia a partir de uma pasta de piloto")
     parser.add_argument("--tipo", help="filtra --listar por tipo")
     parser.add_argument("--pasta", help="pasta base do --importar-manifesto")
+    parser.add_argument(
+        "--recuperar-ausentes", action="store_true",
+        help="reimporta recriando só arquivos ausentes cuja fonte tem o mesmo "
+             "sha256 do catálogo (nunca sobrescreve alterados)")
     return parser
 
 
@@ -906,12 +988,26 @@ def main(argv=None) -> int:
             if not args.pasta:
                 print("--importar-manifesto exige --pasta", file=sys.stderr)
                 return 2
-            ids = importar_manifesto(args.importar_manifesto, args.pasta)
+            falhas: list[str] = []
+            ids = importar_manifesto(
+                args.importar_manifesto, args.pasta,
+                recuperar_ausentes=args.recuperar_ausentes, falhas=falhas)
             print(f"importados: {len(ids)}")
+            if falhas:
+                print(f"falhas: {len(falhas)} (itens relatados acima)",
+                      file=sys.stderr)
+                return 1
             return 0
         if args.importar_piloto:
-            ids = importar_piloto(args.importar_piloto)
+            falhas = []
+            ids = importar_piloto(
+                args.importar_piloto,
+                recuperar_ausentes=args.recuperar_ausentes, falhas=falhas)
             print(f"importados: {len(ids)}")
+            if falhas:
+                print(f"falhas: {len(falhas)} (itens relatados acima)",
+                      file=sys.stderr)
+                return 1
             return 0
     except (ValueError, OSError) as erro:
         print(f"biblioteca: {erro}", file=sys.stderr)

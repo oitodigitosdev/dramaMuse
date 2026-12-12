@@ -554,6 +554,20 @@ def test_args_finais_carregam_bt709_alem_de_48k_e_faststart():
         assert render.ARGS_MP4_FINAL[render.ARGS_MP4_FINAL.index(chave) + 1] == valor
 
 
+def test_cadeia_de_video_marca_bt709_nos_quadros():
+    """No ffmpeg 9 os `-color_*` de saida nao chegam ao VUI; o setparams marca o quadro."""
+    assert render.FILTRO_COR_BT709 == (
+        "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+    assert render.marcar_bt709("null") == f"null,{render.FILTRO_COR_BT709}"
+    # caminho do T1 sem capa: a legenda queimada termina com a marcacao
+    filtro = render.marcar_bt709("ass=f=l.ass")
+    assert filtro.endswith("," + render.FILTRO_COR_BT709)
+    # caminho do T1 com capa: a marcacao vem depois do overlay
+    com_capa = render._filtro_final_com_capa("l.ass", 1)
+    assert (f"overlay=enable='lt(n,15)':format=auto,{render.FILTRO_COR_BT709}[v]"
+            in com_capa)
+
+
 def _cor_media(png):
     from PIL import Image, ImageStat
 

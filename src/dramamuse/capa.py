@@ -53,7 +53,7 @@ import subprocess
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageStat
 
-from .render import ARGS_COR_BT709
+from .render import ARGS_COR_BT709, FILTRO_COR_BT709
 
 LARGURA, ALTURA = 1080, 1920
 QUADRADO = (420, 1500)          # recorte 1:1 central (grid do Instagram)
@@ -357,7 +357,8 @@ def _cartela_final(pasta: str, segundos: float = CARTELA_S) -> dict:
     dur = _duracao(mp4)
     tmp = mp4 + ".cartela.mp4"
     filtro = (f"[1:v]scale={LARGURA}:{ALTURA},setsar=1,fps=30,format=yuv420p[c];"
-              f"[0:v]fps=30,format=yuv420p,setsar=1[v];[v][c]concat=n=2:v=1:a=0[vo];"
+              f"[0:v]fps=30,format=yuv420p,setsar=1[v];"
+              f"[v][c]concat=n=2:v=1:a=0,{FILTRO_COR_BT709}[vo];"
               f"[0:a]apad=pad_dur={segundos}[ao]")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", mp4, "-loop", "1", "-t", f"{segundos}",
                     "-i", capa, "-filter_complex", filtro, "-map", "[vo]", "-map", "[ao]",
@@ -658,7 +659,8 @@ def queimar_no_frame0(video_in: str, capa_jpg: str, video_out: str) -> str:
     filtro = (f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
               f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
               f"format=yuv420p[c];"
-              f"[0:v][c]overlay=enable='lt(n,{quadros})':format=auto[v]")
+              f"[0:v][c]overlay=enable='lt(n,{quadros})':format=auto,"
+              f"{FILTRO_COR_BT709}[v]")
     # A capa entra como UM frame (sem `-loop 1`): o overlay repete o quadro e o
     # grafo termina junto com o video de entrada, entao a duracao nao muda.
     comando = ["ffmpeg", "-y", "-v", "error", "-i", video_in,
