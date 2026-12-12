@@ -183,6 +183,26 @@ def test_kit_usa_no_maximo_duas_familias_e_sem_serifada():
     assert "faixaDaLegenda" in kit
 
 
+def test_kit_empilha_carimbo_abaixo_do_titulo_sem_sobreposicao():
+    kit = KIT.read_text(encoding="utf-8")
+    base_titulo = int(re.search(r"HEADER_BAND_BOTTOM = (\d+);", kit).group(1))
+    gap = int(re.search(r"STAMP_STACK_GAP = (\d+);", kit).group(1))
+    stack_top = int(
+        re.search(r"STAMP_STACK_TOP = (\d+) \+ STAMP_STACK_GAP", kit).group(1)
+    ) + gap
+    # O titulo sempre termina em <= base_titulo (250..360); com `abaixoDoTitulo`
+    # o carimbo comeca em stack_top, entao as caixas nunca se tocam.
+    assert stack_top > base_titulo
+    assert "abaixoDoTitulo?: boolean;" in kit
+    carimbo = kit[kit.index("export const ChalkStamp"):]
+    trecho = carimbo[carimbo.index("const alturaTexto"):]
+    trecho = trecho[:trecho.index("return (")]
+    assert "abaixoDoTitulo" in trecho and "STAMP_STACK_TOP" in trecho
+    # Sem titulo (modo deterministico), a faixa e o clamp antigos continuam.
+    assert "STAMP_BAND_TOP = 250;" in kit
+    assert "STAMP_BAND_BOTTOM = 360;" in kit
+
+
 # --- regra 6: flash ---------------------------------------------------------
 
 def test_kit_e_montagem_limitam_o_flash():
@@ -523,6 +543,41 @@ def test_fecho_repete_a_composicao_do_primeiro_plano():
     )
     blocos = CUTOUT_RE.findall(tsx)
     assert _campos_cutout(blocos[0]) == _campos_cutout(blocos[-1])
+
+
+def test_fecho_da_ameaca_nao_e_trocado_pelo_protagonista_nem_por_punch():
+    # Protagonista abre o video; a revelacao da ameaca (close_rosto) fecha o
+    # plano. Legendas disparam reenquadramento/punch ate a ultima batida.
+    plano = {
+        "recortes": [
+            {"id": "p", "ameaca": False},
+            {"id": "t", "ameaca": True, "pose": "close_rosto"},
+        ],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 240, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("p", inicio_frame=0, fim_frame=120),
+                _batida(
+                    "t", inicio_frame=120, fim_frame=240,
+                    composicao="solo_close", entrada="zoom",
+                ),
+            ],
+        }],
+    }
+    assets = [
+        {"id": "p", "kind": "cutout", "file": "assets/p.png", "w": 512, "h": 640},
+        {"id": "t", "kind": "cutout", "file": "assets/t.png", "w": 512, "h": 640},
+    ]
+    captions = [{"words": _palavras_por_segundo(0, 240)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, 240, captions)
+    blocos = CUTOUT_RE.findall(tsx)
+    # O ultimo trecho (fecho) continua sendo o recorte da ameaca, nao o
+    # protagonista da abertura, e nao foi reenquadrado por punch.
+    assert 'src={"assets/t.png"}' in blocos[-1]
+    assert 'src={"assets/p.png"}' not in blocos[-1]
+    assert "reframe={true}" not in blocos[-1]
 
 
 def test_nenhuma_batida_fica_sem_recorte_por_mais_de_12_quadros():

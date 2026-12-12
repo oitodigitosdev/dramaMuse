@@ -2607,7 +2607,8 @@ def _montar_prompts_m4(
         "   `sfx/whoosh.mp3` (15f), `sfx/ring.mp3` (66f). Never add the narration track.\n"
         f"{capa_regra}"
         "7. Beats & Layout (1080x1920):\n"
-        "   - Titles at `y={165}` to `y={195}`.\n"
+        "   - Titles are clamped by the kit to the header band `y=250..360` (pass `y={250}` or omit "
+        "`y`; never place a title above that band).\n"
         "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
         "from its first to its last frame: the stage is NEVER left without a cutout.\n"
         "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
@@ -2624,7 +2625,9 @@ def _montar_prompts_m4(
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
         "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: it owns the "
         "band y=250..360 right below the title (default y=330; the kit clamps it there and shrinks the font to fit "
-        "x=64..1016, so never place it elsewhere). On a beat with a `ChalkStamp`, NO cutout starts above "
+        "x=64..1016, so never place it elsewhere). When a beat also shows a `KineticTitle`, pass "
+        "`abaixoDoTitulo` to `ChalkStamp`: the kit stacks it at y>=376 below the title (never overlapping it). "
+        "On a beat with a `ChalkStamp`, NO cutout starts above "
         "y=400: `CutoutSticker` `y` is the vertical center, so place cutouts low enough (`y` >= 820 for tall "
         "figures, top edge always >= 400) on every cutout of that beat (main and supports), and always render "
         "the stamp AFTER the beat's cutouts so its z-index stays above every sticker.\n"
@@ -4203,6 +4206,16 @@ def gerar_tsx_deterministico(
     primeira_batida_plano = (
         (atos[0].get("batidas") or [None])[0] if atos else None
     )
+    # A revelacao final (ultima batida com a ameaca em revelacao/close_rosto)
+    # nunca e trocada pelo protagonista da abertura; sem isso o fecho perdia
+    # a cara da ameaca.
+    ids_revelacao = {
+        str(item.get("id"))
+        for item in (plano.get("recortes") or [])
+        if isinstance(item, dict)
+        and item.get("ameaca") is True
+        and item.get("pose") in ("revelacao", "close_rosto")
+    }
 
     for indice_ato, ato in enumerate(atos):
         ato_inicio = int(ato["inicio_frame"])
@@ -4283,7 +4296,18 @@ def gerar_tsx_deterministico(
 
             recorte_trocado_no_fecho = False
             batida_layout = batida
-            if eh_fecho and isinstance(primeira_batida_plano, dict):
+            # Fecho que mostra a ameaca (revelacao/close_rosto) e intocavel:
+            # nao repete o enquadramento da abertura nem perde o rosto da
+            # ameaca para o protagonista. O loop so vale para o fecho comum.
+            fecho_mostra_ameaca = (
+                eh_fecho
+                and str(batida.get("recorte") or "") in ids_revelacao
+            )
+            if (
+                eh_fecho
+                and not fecho_mostra_ameaca
+                and isinstance(primeira_batida_plano, dict)
+            ):
                 # Regra 12: fecha repetindo o enquadramento do primeiro plano
                 # (mesmo recorte, composicao, escala e apoio).
                 recorte_fecho = primeira_batida_plano.get("recorte") or batida.get("recorte")
@@ -4309,8 +4333,13 @@ def gerar_tsx_deterministico(
             stickers = _layout_batida(
                 batida_layout,
                 arquivos_recorte,
-                # O fecho usa o mesmo enquadramento (lado da entrada) do 1o plano.
-                indice_global=0 if eh_fecho else indice_global,
+                # O fecho usa o mesmo enquadramento (lado da entrada) do 1o plano,
+                # exceto quando o fecho e a propria revelacao da ameaca.
+                indice_global=(
+                    indice_global
+                    if fecho_mostra_ameaca
+                    else (0 if eh_fecho else indice_global)
+                ),
                 eh_fecho=eh_fecho,
                 dimensoes=dimensoes,
                 caixas_alfa=caixas_alfa,
@@ -4340,7 +4369,7 @@ def gerar_tsx_deterministico(
                         f"\n            darken={{{st.get('darken', 0.72)}}}"
                     )
                 camada_camera_start = b_rel
-                if eh_fecho and total_batidas > 1:
+                if eh_fecho and not fecho_mostra_ameaca and total_batidas > 1:
                     # Loop: o ultimo quadro tem o mesmo zoom do primeiro (1.00).
                     camada_camera_start = -(max(1, b_dur) - 1)
                 props_alfa = ""
@@ -4495,7 +4524,10 @@ def gerar_tsx_deterministico(
             # textura abstrata). Alterna punch (close do rosto), lado e espelho,
             # nunca repetindo o mesmo reenquadro duas vezes seguidas.
             cortes_batida = []
-            if cortes_globais:
+            # O fecho da ameaca nao recebe punch/reenquadro: a ultima batida
+            # fecha no enquadramento da revelacao, sem trocar a figura nem
+            # desfazer o fecho.
+            if cortes_globais and not fecho_mostra_ameaca:
                 cortes_batida = [
                     frame for frame in cortes_globais
                     if b_inicio + MARGEM_CORTE_BATIDA

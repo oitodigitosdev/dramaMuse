@@ -31,6 +31,10 @@ export const CUTOUT_MARGIN_X = 24;
 // com kicker; a faixa 250..360 nunca chega na cara de um recorte).
 export const STAMP_BAND_TOP = 250;
 export const STAMP_BAND_BOTTOM = 360;
+// Quando titulo e carimbo aparecem na mesma cena, o carimbo desce e empilha
+// abaixo da faixa do titulo com um respiro, em vez de disputar 250..360.
+export const STAMP_STACK_GAP = 16;
+export const STAMP_STACK_TOP = 360 + STAMP_STACK_GAP; // base do cabecalho + respiro
 // Zonas fixas da tela (regra 1): cabecalho 250..360, palco e legenda embaixo.
 // Nada encosta na borda: 64 px de margem de seguranca em todas as faixas.
 export const SAFE_MARGIN = 64;
@@ -1262,6 +1266,8 @@ export const ChalkStamp: React.FC<{
   enterFrame?: number;
   wipeFrame?: number;
   zIndex?: number;
+  /** Empilha o carimbo abaixo da faixa do titulo quando os dois coexistrem. */
+  abaixoDoTitulo?: boolean;
 }> = ({
   text,
   translation,
@@ -1271,6 +1277,7 @@ export const ChalkStamp: React.FC<{
   enterFrame = 0,
   wipeFrame,
   zIndex = STAMP_Z,
+  abaixoDoTitulo = false,
 }) => {
   const frame = useCurrentFrame();
   const local = frame - enterFrame;
@@ -1296,11 +1303,15 @@ export const ChalkStamp: React.FC<{
   // encostava na cabeça do recorte grande. Agora a caixa inteira fecha dentro
   // de 250..360: o topo recua pela altura do texto.
   const alturaTexto = faixa.fontSize * 0.98 * faixa.lines.length;
-  const topo = limitar(
-    y,
-    STAMP_BAND_TOP,
-    Math.max(STAMP_BAND_TOP, STAMP_BAND_BOTTOM - alturaTexto),
-  );
+  // Com titulo na mesma cena, o carimbo empilha abaixo da faixa do cabecalho
+  // (o titulo sempre termina em <= 360) para as caixas nunca se sobreporem.
+  const topo = abaixoDoTitulo
+    ? Math.max(STAMP_STACK_TOP, STAMP_BAND_BOTTOM)
+    : limitar(
+        y,
+        STAMP_BAND_TOP,
+        Math.max(STAMP_BAND_TOP, STAMP_BAND_BOTTOM - alturaTexto),
+      );
 
   return (
     <div
