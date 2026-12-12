@@ -46,6 +46,19 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _schedule_instant(valor) -> datetime:
+    """Instante ISO 8601 com fuso; sem comparar com o relogio (quem publica valida)."""
+    if not isinstance(valor, str) or not valor.strip():
+        raise RuntimeError('horario novo ilegivel; reprogramacao recusada')
+    try:
+        quando = datetime.fromisoformat(valor.replace('Z', '+00:00'))
+    except ValueError:
+        raise RuntimeError('horario novo ilegivel; reprogramacao recusada') from None
+    if quando.tzinfo is None:
+        raise RuntimeError('horario novo sem fuso; reprogramacao recusada')
+    return quando
+
+
 def _read(path: Path) -> dict:
     try:
         if path.is_symlink():
@@ -343,6 +356,77 @@ class Journal:
         op['intencao_sha256'] = artifacts.digest(intention)
         self.data['short_sha256'] = intention['short_sha256']
         self.data['bundle_id'] = intention['bundle_id']
+        self.save()
+
+    def reprogramar_pendentes(self, intention, motivo: str) -> None:
+        """Reprograma so os destinos pendentes de uma operacao parcial vencida.
+
+        Exige ao menos um destino `confirmado` (que fica intocado, inclusive no
+        wire/ID) e os demais estritamente `preparado`, sem tentativa, wire ou
+        transicao: nada foi tentado naquelas redes. A intencao anterior vai para
+        `intencoes_anteriores`; midia, recibo, perfis, organizacao, destinos e
+        canais congelados nao mudam. Nao transita estado de destino nenhum.
+        """
+        if not self.data or self.legacy or self.legacy_marker is not None:
+            raise RuntimeError(
+                'journal legado/sem operacao exige migracao antes de reprogramar; '
+                'ver journal_publicacao.TRANSICOES'
+            )
+        op = self.operation
+        anterior = op['intencao']
+        if anterior.get('legacy') or anterior.get('draft') or intention.get('draft'):
+            raise RuntimeError('reprogramacao de pendentes exige operacao nao draft')
+        for chave in ('short_sha256', 'bundle_id', 'receipt_sha256', 'perfil', 'organization'):
+            if not anterior.get(chave) or anterior.get(chave) != intention.get(chave):
+                raise RuntimeError(
+                    f'reprogramacao exige o mesmo {chave} da intencao congelada'
+                )
+        inventario_anterior = anterior.get('inventory_sha256')
+        if (isinstance(inventario_anterior, str) and inventario_anterior and
+                inventario_anterior != intention.get('inventory_sha256')):
+            raise RuntimeError('reprogramacao exige o mesmo inventario da intencao congelada')
+        if set(op['destinos']) != set(intention['destinations']):
+            raise RuntimeError('reprogramacao exige os mesmos destinos da intencao congelada')
+        confirmados = []
+        for service, dest in op['destinos'].items():
+            if dest['canal'] != intention['destinations'][service]:
+                raise RuntimeError('reprogramacao exige os mesmos canais da intencao congelada')
+            tipo = dest['estado']['tipo']
+            if tipo == 'confirmado':
+                confirmados.append(service)
+                continue
+            if (tipo != 'preparado' or dest.get('tentativas') or 'wire' in dest or
+                    'wire_sha256' in dest or 'agendamento' in dest):
+                raise RuntimeError(
+                    f'destino {service} nao esta estritamente preparado sem tentativa; '
+                    'reprogramacao recusada'
+                )
+        if not confirmados:
+            raise RuntimeError('reprogramacao de pendentes exige ao menos uma rede confirmada')
+        if len(confirmados) == len(op['destinos']):
+            raise RuntimeError('reprogramacao de pendentes exige rede ainda pendente')
+        novo = json.loads(json.dumps(intention))
+        if _schedule_instant(novo.get('schedule')) == _schedule_instant(anterior.get('schedule')):
+            raise RuntimeError('reprogramacao exige horario novo')
+        for service in confirmados:
+            # A rede confirmada mantem o wire congelado: o template dela nao muda.
+            novo['templates'][service] = json.loads(json.dumps(anterior['templates'][service]))
+        for service, dest in op['destinos'].items():
+            if service in confirmados:
+                continue
+            # Rede pendente: o conteudo aprovado fica igual; so o dueAt muda.
+            template = json.loads(json.dumps(anterior['templates'][service]))
+            template['dueAt'] = novo['schedule']
+            novo['templates'][service] = template
+        op.setdefault('intencoes_anteriores', []).append({
+            'intencao': anterior, 'intencao_sha256': op['intencao_sha256'],
+            'substituida_em': now(), 'motivo': motivo,
+            'receipt_sha256_novo': novo.get('receipt_sha256'),
+        })
+        op['intencao'] = novo
+        op['intencao_sha256'] = artifacts.digest(novo)
+        self.data['short_sha256'] = novo['short_sha256']
+        self.data['bundle_id'] = novo['bundle_id']
         self.save()
 
     def save(self):

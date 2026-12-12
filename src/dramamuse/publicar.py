@@ -423,6 +423,37 @@ def _nada_enviado(journal) -> bool:
     return bool(destinos) and all(d["estado"]["tipo"] == "preparado" for d in destinos.values())
 
 
+def _destino_estritamente_preparado(dest: dict) -> bool:
+    """Preparado sem tentativa, wire ou transicao: nada saiu para aquela rede."""
+    return (dest.get("estado", {}).get("tipo") == "preparado" and
+            not dest.get("tentativas") and "wire" not in dest and
+            "wire_sha256" not in dest and "agendamento" not in dest)
+
+
+def _parcial_reprogramavel(journal) -> bool:
+    """Uma rede confirmada e as demais estritamente preparadas, sem tentativa."""
+    if not journal.data or journal.legacy or journal.legacy_marker is not None:
+        return False
+    destinos = journal.operation["destinos"]
+    tipos = [d["estado"]["tipo"] for d in destinos.values()]
+    return ("confirmado" in tipos and "preparado" in tipos and
+            all(tipo == "confirmado" or _destino_estritamente_preparado(dest)
+                for tipo, dest in zip(tipos, destinos.values())))
+
+
+def _horario_vencido(schedule) -> bool:
+    """O horario congelado ja passou (ou e ilegivel/ausente): nao prova futuro."""
+    if not isinstance(schedule, str) or not schedule.strip():
+        return False
+    try:
+        quando = datetime.fromisoformat(schedule.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if quando.tzinfo is None:
+        return False
+    return quando <= _agora()
+
+
 def _apenas_jev_atualizado_v1_para_v2(pasta: str, intention: dict, receipt: dict,
                                       inventario_anterior: str) -> bool:
     """True so quando o bundle congelado e o novo diferem exclusivamente no
@@ -613,6 +644,16 @@ def publicar_episodio(pasta: str, servicos: tuple[str, ...] | list[str] | None =
                     rascunho if muda_horario else bool(intention["draft"])),
                     "re-vinculo ao recibo aprovado novo" if recibo_novo
                     else "horario novo antes de qualquer envio")
+                intention = journal.operation["intencao"]
+            elif (not intention["draft"] and not rascunho and agendar and muda_horario and
+                  _horario_vencido(intention["schedule"]) and _parcial_reprogramavel(journal)):
+                # Rede(s) confirmada(s) e demais estritamente preparadas quando o
+                # horario venceu entre elas: reprograma so as pendentes, sem tocar
+                # no wire/ID das confirmadas nem abrir novo envio.
+                journal.reprogramar_pendentes(
+                    _montar_intencao(pasta, bundle, receipt, servicos, ids, token,
+                                     agendar, False),
+                    "horario novo para redes pendentes depois de o horario vencer entre redes")
                 intention = journal.operation["intencao"]
             elif intention["draft"] != rascunho or muda_horario:
                 if intention["draft"] and not rascunho and agendar:

@@ -787,6 +787,155 @@ def test_agendar_rascunho_reconcilia_envio_ja_agendado_mesmo_com_horario_passado
     assert len(buffer.posts) == 1
 
 
+def _parcial_vencida(tmp_path, buffer, monkeypatch, quando="2026-01-02T12:05:00Z"):
+    """Publica a 1a rede e deixa o horario vencer antes das demais (sem tentativa nelas)."""
+    from datetime import datetime, timedelta
+
+    # Comeca um minuto antes do agendamento: a primeira rede ainda cabe no horario.
+    instante = datetime.fromisoformat(quando.replace("Z", "+00:00")) - timedelta(minutes=1)
+    relogio = {"agora": instante}
+    monkeypatch.setattr(publicar, "_agora", lambda: relogio["agora"])
+    real = publicar.criar_post
+
+    def criar_e_expirar(token, entrada):
+        post = real(token, entrada)
+        relogio["agora"] = instante + timedelta(minutes=1)
+        return post
+
+    monkeypatch.setattr(publicar, "criar_post", criar_e_expirar)
+    pasta = _pasta_verificada(tmp_path)
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(pasta, agendar=quando)
+    journal = json.loads((Path(pasta) / "publicacao.json").read_text(encoding="utf-8"))
+    assert journal["resumo"] == "parcial"
+    op = journal["operacoes"][0]
+    assert op["destinos"]["youtube"]["estado"]["tipo"] == "confirmado"
+    for servico in ("instagram", "tiktok"):
+        assert op["destinos"][servico]["estado"]["tipo"] == "preparado"
+        assert not op["destinos"][servico]["tentativas"]
+    return pasta, relogio
+
+
+def test_parcial_vencida_reprograma_so_pendentes_e_retoma_sem_duplicar(tmp_path, buffer, monkeypatch):
+    pasta, _ = _parcial_vencida(tmp_path, buffer, monkeypatch)
+    jpath = Path(pasta) / "publicacao.json"
+    antes = json.loads(jpath.read_text(encoding="utf-8"))
+    op_antes = antes["operacoes"][0]
+    confirmado_antes = json.loads(json.dumps(op_antes["destinos"]["youtube"]))
+    intencao_antes = op_antes["intencao"]
+    novo = "2026-01-02T12:30:00Z"
+
+    publicar_episodio(pasta, agendar=novo)
+
+    depois = json.loads(jpath.read_text(encoding="utf-8"))
+    op = depois["operacoes"][0]
+    assert depois["resumo"] == "agendado"
+    assert op["intencao"]["schedule"] == novo
+    for servico in ("instagram", "tiktok"):
+        dest = op["destinos"][servico]
+        assert dest["estado"]["tipo"] == "confirmado"
+        assert dest["wire"]["dueAt"] == novo
+    # Rede confirmada: wire, ID e estado intocados; midia/recibo/destinos preservados.
+    assert op["destinos"]["youtube"] == confirmado_antes
+    assert op["intencao"]["bundle_id"] == intencao_antes["bundle_id"]
+    assert op["intencao"]["receipt_sha256"] == intencao_antes["receipt_sha256"]
+    assert op["intencao"]["short_sha256"] == intencao_antes["short_sha256"]
+    assert depois["short_sha256"] == antes["short_sha256"]
+    assert op["intencoes_anteriores"][0]["intencao"] == intencao_antes
+    assert op["intencoes_anteriores"][0]["intencao_sha256"] == op_antes["intencao_sha256"]
+    assert op["intencoes_anteriores"][0]["motivo"]
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == [
+        "youtube", "instagram", "tiktok"]
+    assert buffer.uploads == 1
+
+    # Retomada depois de tudo confirmado: nao cria de novo, nem repetindo o horario.
+    publicar_episodio(pasta)
+    publicar_episodio(pasta, agendar=novo)
+    assert len(buffer.posts) == 3 and buffer.uploads == 1
+
+
+def test_parcial_vencida_sem_horario_novo_recusa_antes_de_reenviar(tmp_path, buffer, monkeypatch):
+    pasta, _ = _parcial_vencida(tmp_path, buffer, monkeypatch)
+    jpath = Path(pasta) / "publicacao.json"
+    antes = jpath.read_text(encoding="utf-8")
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(pasta)
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+    assert jpath.read_text(encoding="utf-8") == antes
+
+
+def test_parcial_vencida_recusa_novo_horario_passado_sem_alterar_journal(tmp_path, buffer, monkeypatch):
+    pasta, _ = _parcial_vencida(tmp_path, buffer, monkeypatch)
+    jpath = Path(pasta) / "publicacao.json"
+    antes = jpath.read_text(encoding="utf-8")
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(pasta, agendar="2026-01-02T12:00:00Z")
+    assert len(buffer.posts) == 1
+    assert jpath.read_text(encoding="utf-8") == antes
+
+
+def test_parcial_com_rede_incerta_recusa_reprogramar(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-02T12:00:00Z")
+    pasta = _pasta_verificada(tmp_path)
+    original = publicar.criar_post
+
+    def criar_com_incerto(token, entrada):
+        if next(iter(entrada["metadata"])) == "instagram":
+            raise TimeoutError("resposta perdida")
+        return original(token, entrada)
+
+    monkeypatch.setattr(publicar, "criar_post", criar_com_incerto)
+    with pytest.raises(RuntimeError, match="incerto"):
+        publicar_episodio(pasta, agendar="2026-01-02T12:05:00Z")
+    jpath = Path(pasta) / "publicacao.json"
+    antes = json.loads(jpath.read_text(encoding="utf-8"))
+    assert antes["resumo"] == "incerto"
+    posts = len(buffer.posts)
+
+    with pytest.raises(RuntimeError, match="intencao mudou|incerto"):
+        publicar_episodio(pasta, agendar="2026-01-02T12:30:00Z")
+    assert len(buffer.posts) == posts
+    depois = json.loads(jpath.read_text(encoding="utf-8"))
+    assert depois["operacoes"][0]["intencao"] == antes["operacoes"][0]["intencao"]
+    assert "intencoes_anteriores" not in depois["operacoes"][0]
+
+
+def test_parcial_com_rede_tentada_recusa_reprogramar(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-02T12:00:00Z")
+    pasta = _pasta_verificada(tmp_path)
+    buffer.falhar = {"instagram"}
+    with pytest.raises(RuntimeError, match="Buffer recusou"):
+        publicar_episodio(pasta, agendar="2026-01-02T12:05:00Z")
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube"]
+    jpath = Path(pasta) / "publicacao.json"
+    antes = json.loads(jpath.read_text(encoding="utf-8"))
+    op = antes["operacoes"][0]
+    assert op["destinos"]["instagram"]["tentativas"]
+
+    with pytest.raises(RuntimeError, match="intencao mudou"):
+        publicar_episodio(pasta, agendar="2026-01-02T12:30:00Z")
+    assert [next(iter(p["metadata"])) for p in buffer.posts] == ["youtube"]
+    depois = json.loads(jpath.read_text(encoding="utf-8"))
+    assert depois["operacoes"][0]["intencao"] == op["intencao"]
+    assert "intencoes_anteriores" not in depois["operacoes"][0]
+
+
+def test_parcial_com_rede_retirada_recusa_reprogramar(tmp_path, buffer, monkeypatch):
+    pasta, _ = _parcial_vencida(tmp_path, buffer, monkeypatch)
+    jpath = Path(pasta) / "publicacao.json"
+    dados = json.loads(jpath.read_text(encoding="utf-8"))
+    dados["operacoes"][0]["destinos"]["tiktok"]["estado"] = {
+        "tipo": "retirado", "post_id": "p-tiktok", "retirado_em": "2026-01-02T12:06:00Z",
+        "motivo": "teste"}
+    jpath.write_text(json.dumps(dados), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="retirada"):
+        publicar_episodio(pasta, agendar="2026-01-02T12:30:00Z")
+    assert len(buffer.posts) == 1
+    assert json.loads(jpath.read_text(encoding="utf-8"))["operacoes"][0]["intencao"] == \
+        dados["operacoes"][0]["intencao"]
+
+
 def test_thumbnail_ms_vale_no_instagram_e_tiktok_youtube_sem_capa():
     agendado = "2026-10-08T18:00:00-03:00"
     for servico in ("instagram", "tiktok"):
