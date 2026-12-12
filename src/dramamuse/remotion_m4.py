@@ -26,9 +26,10 @@ from typing import Any, Iterator, TypeGuard
 import requests
 from PIL import Image, ImageFilter
 
-from . import gastos
 from .remotion_executor import rodar_comando
 from .utils import executar_http, redigir, sem_bearer, verificar_http
+
+from . import gastos
 
 FPS = 30
 WIDTH = 1080
