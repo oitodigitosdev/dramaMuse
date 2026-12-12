@@ -1,0 +1,2 @@
+{"schema": 1, "id": "u1", "ts": "2026-12-05T10:00:00Z", "episodio": "avulso-2026-12-05-desconhecido", "etapa": "geracao", "tentativa": 1, "provedor": "minimax", "duracao_s": 3.0, "unidades": {}, "custo_real_usd": null, "custo_estimado_usd": null, "custo_desconhecido": true, "status": "falha", "finish_reason": null, "motivo": "erro_api", "prompt": "SEGREDO-QUE-NAO-PODE-VAZAR"}
+{linha quebrada que nao e json}
