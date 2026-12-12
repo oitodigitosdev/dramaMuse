@@ -295,6 +295,25 @@ def test_queimar_no_frame0_mantem_bt709_no_short_final(tmp_path):
                                     "color_transfer": "bt709"}
 
 
+def test_queimar_no_frame0_marca_bt709_nos_quadros(tmp_path, monkeypatch):
+    """No ffmpeg 9 so com o setparams o arquivo final sai com primaries/transfer."""
+    assert capa.FILTRO_COR_BT709 == (
+        "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+    chamadas = []
+
+    def falso_run(cmd, **kw):
+        chamadas.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(capa.subprocess, "run", falso_run)
+    video = tmp_path / "curto.mp4"
+    video.write_bytes(b"x")
+    capa.queimar_no_frame0(str(video), str(video), str(tmp_path / "sai.mp4"))
+    filtro = chamadas[-1][chamadas[-1].index("-filter_complex") + 1]
+    assert f"format=auto,{capa.FILTRO_COR_BT709}[v]" in filtro
+    assert chamadas[-1][-1] == str(tmp_path / "sai.mp4")
+
+
 @pytest.mark.slow
 def test_cartela_final_mantem_bt709_no_short_final(tmp_path):
     """A cartela legada tambem re-encoda o video final; as etiquetas continuam."""

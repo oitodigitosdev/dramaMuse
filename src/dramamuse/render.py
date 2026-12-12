@@ -33,6 +33,19 @@ ARGS_COR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709",
 # Sem +faststart o moov fica depois do mdat. Os dois impedem o playback no chat.
 ARGS_MP4_MUX = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart"]
 ARGS_MP4_FINAL = [*ARGS_MP4_MUX, *ARGS_COR_BT709]
+# No ffmpeg 9 os `-color_*` de saida deixam de chegar ao VUI do encoder quando
+# ha cadeia de filtro (o arquivo sai com primaries/transfer "unknown"). Marcar os
+# quadros no fim da cadeia de video garante as tres etiquetas no MP4 final; os
+# `-color_*` acima continuam valendo no ffmpeg 6/7 e informam o muxer.
+FILTRO_COR_BT709 = ("setparams=colorspace=bt709:color_primaries=bt709:"
+                    "color_trc=bt709")
+
+
+def marcar_bt709(filtro: str) -> str:
+    """Acrescenta a marcacao BT.709 no fim de uma cadeia de video do encode final."""
+    return f"{filtro},{FILTRO_COR_BT709}"
+
+
 # Fade-in curto da trilha: o som entra no frame 0 junto com o gancho (era 1 s).
 FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).
@@ -363,7 +376,8 @@ def _filtro_final_com_capa(ass: str, idx_capa: int) -> str:
         f"[0:v]{filtro_ass(ass)}[vleg];"
         f"[{idx_capa}:v]scale={W}:{H}:force_original_aspect_ratio=decrease,"
         f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[c];"
-        f"[vleg][c]overlay=enable='lt(n,{quadros})':format=auto[v]"
+        f"[vleg][c]overlay=enable='lt(n,{quadros})':format=auto,"
+        f"{FILTRO_COR_BT709}[v]"
     )
 
 
@@ -442,7 +456,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
             comando += ["-filter_complex", f"{video};{audio}",
                         "-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-vf", filtro_ass(ass)]
+            comando += ["-vf", marcar_bt709(filtro_ass(ass))]
             if grafo:
                 comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
             else:
@@ -1217,7 +1231,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
             comando += ["-filter_complex", f"{video};{audio}",
                         "-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-vf", filtro_ass(ass)]
+            comando += ["-vf", marcar_bt709(filtro_ass(ass))]
             if grafo:
                 comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
             else:
