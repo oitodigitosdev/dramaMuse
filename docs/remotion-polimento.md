@@ -191,3 +191,49 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
     janela servir, a batida não usa close do fundo: cai no espelho existente.
     O manifest do fundo ganhou o `path` real para a medição; sem arquivo
     legível (testes de layout) o ciclo legado continua valendo.
+
+## Rodada 11 (11/12): corte volta a ser sobre a figura
+
+24. **O close do fundo em tela cheia saiu.** O Marcos reprovou a imagem de
+    fundo ampliada ("aparece uma imagem de fundo nada a ver"): no 07-manhã
+    listras pretas sobre clarão, no 07-noite uma tábua vermelha gigante, no
+    09-manhã o vitral. Ampliado, o fundo vira textura abstrata e não conta
+    história. O `BackgroundClose` e toda a escolha de janela por luminância da
+    rodada 10 (medida em PIL) foram removidos; o fundo voltou a aparecer só
+    atrás das figuras, como no `Stage`.
+25. **Punch no rosto.** Para manter o ritmo de corte, o ciclo passou a
+    `("punch", "lado", "espelho")`. O `punch` fecha o `alphaBox` no
+    rosto/topo do bbox do alfa (fracção `0,62` da altura visível), com a caixa
+    visível a ~1,6x a do herói, ancorada logo abaixo do cabeçalho; pode sangrar
+    a borda lateral, mas nunca cobre a faixa da legenda nem o cabeçalho. Um
+    reenquadro nunca se repete duas vezes seguidas. Título, legenda, cartões
+    (rodada 10), agendador de cortes e o corte para preto da virada de ato não
+    mudaram.
+
+## Rodada 12 (11/12): o `--verificar` conta cortes pelo registro de montagem
+
+26. **Corte medido pelo que a montagem registrou.** Um reenquadramento da mesma
+    figura (punch/close, lado, espelho, troca de recorte, entrada de figura,
+    virada de ato) é um corte de verdade, mas o `scdet` não o enxerga porque a
+    imagem muda pouco. O render determinístico grava `cortes_montagem.json` na
+    pasta do episódio, ao lado do `short.mp4`, com:
+    - `cortes`: lista ordenada de `{frame, tempo_s, tipo}`, um por instante em
+      que o enquadramento muda (virada de ato, início de batida, reenquadro
+      agendado), sem duplicata no mesmo frame e sem o frame 0;
+    - `fps` e `duracao_s`;
+    - `sha256_short`: sha256 do MP4 final, lido depois que o arquivo existe (se
+      a capa/passada final reescreve o vídeo, o sha é do arquivo final).
+
+    O `--verificar` usa essa lista para `cortes_por_min` e
+    `maior_intervalo_sem_corte_s` (intervalos do início ao 1º corte e do último
+    corte ao fim) **só** quando o `sha256_short` bate com o `short.mp4`
+    verificado, e diz a fonte no valor ("montagem"). O `scdet` continua rodando
+    como confirmação: um corte registrado está confirmado quando o detector acha
+    uma detecção até 0,25 s dele; menos de 25% dos registrados confirmados
+    reprova (registro que não corresponde ao vídeo). A confirmação usa o scdet
+    em `threshold=8`: o `threshold=10` do fallback é cego aos cortes que o
+    registro existe para contar (reenquadro da mesma figura, batida com a mesma
+    luz), e o fallback de vídeo sem registro continua em 10. Sem arquivo, sha diferente
+    (render refeito, fallback ffmpeg) ou registro malformado, o comportamento é
+    o antigo (`scdet`, fonte "detector"). Os limites dos portões não mudam
+    (>= 12 cortes/min, <= 12 s).

@@ -652,40 +652,10 @@ export const Stage: React.FC<{
 };
 
 /**
- * Rodada 9: close de detalhe do FUNDO do ato. O PNG do fundo entra ampliado em
- * tela cheia, atras da legenda (que o root desenha por cima), por ~1 s, sem
- * figura. E o corte que muda o quadro inteiro, entao o `scdet` do `--verificar`
- * conta a entrada e a saida. Nao e flash: e um enquadramento fechado do fundo.
+ * Recorte heroi sobre o fundo do Stage. Rodada 11: o corte de ritmo e o punch
+ * do proprio recorte (`alphaBox` fechado no rosto via `reframe`), sem close do
+ * fundo em tela cheia. Entra ja na caixa nova, sem animacao.
  */
-export const BackgroundClose: React.FC<{
-  src: string;
-  zoom?: number;
-  /** Foco do recorte em percentual (0..100) da largura/altura da imagem. */
-  focusX?: number;
-  focusY?: number;
-}> = ({ src, zoom = 2.4, focusX = 50, focusY = 42 }) => (
-  <AbsoluteFill style={{ overflow: "hidden", backgroundColor: "#050507" }}>
-    <Img
-      src={staticFile(src)}
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        objectFit: "cover",
-        transform: `scale(${zoom})`,
-        transformOrigin: `${focusX}% ${focusY}%`,
-        // Sem vinheta propria: a do Stage ja cobre o quadro e a moldura
-        // retangular extra fazia o medidor ler o close como "card".
-        // Rodada 9: contraste/luz mais altos para a troca com a cena anterior
-        // passar do `scdet=10` (o close do 07-noite marcava 9,66 e nao era
-        // contado como corte).
-        filter: "contrast(1.55) brightness(1.65) saturate(1.1)",
-      }}
-    />
-  </AbsoluteFill>
-);
-
 export const CutoutSticker: React.FC<{
   src: string;
   x: number;
@@ -887,9 +857,9 @@ export const CutoutSticker: React.FC<{
         width: larguraVisivel,
         height: comAlfa ? alturaVisivel : undefined,
         // Rodada 8: a imagem inflada atras do alphaBox so pode aparecer dentro
-        // da caixa visivel. Sem o corte, o close de detalhe (alphaBox fechado
-        // no rosto) mostrava a figura inteira ampliada por fora da caixa e
-        // invadia a legenda.
+        // da caixa visivel. Sem o corte, o punch (alphaBox fechado no rosto)
+        // mostrava a figura inteira ampliada por fora da caixa e invadia a
+        // legenda.
         overflow: comAlfa ? "hidden" : undefined,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,

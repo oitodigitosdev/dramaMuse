@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import json
 import re
 import shlex
@@ -2050,6 +2051,216 @@ def test_verificar_remotion_reprova_quando_medicao_slideshow_falha(tmp_path, mon
     assert checks["render_slideshow"]["ok"] is False
     assert checks["render_slideshow"]["estado"] == "NOT_MEASURED"
     assert f"não medido ({type(erro).__name__})" in checks["render_slideshow"]["valor"]
+
+
+# --- rodada 12: cortes contados pelo registro de montagem -------------------
+
+def test_resumo_cortes_conta_as_bordas():
+    from dramamuse import medir_render
+
+    por_min, maior = medir_render._resumo_cortes([2.0, 10.0], 12.0)
+    assert por_min == pytest.approx(10.0)  # 2 cortes em 12 s
+    assert maior == pytest.approx(8.0)  # do corte de 2 s ao de 10 s
+
+    por_min, maior = medir_render._resumo_cortes([], 7.0)
+    assert por_min == 0.0
+    assert maior == pytest.approx(7.0)  # sem corte, o video inteiro
+
+    # corte perto do fim: o ultimo trecho (ultimo corte -> fim) entra no maximo
+    por_min, maior = medir_render._resumo_cortes([2.0, 11.5], 12.0)
+    assert maior == pytest.approx(9.5)
+
+
+def _video_e_registro(tmp_path, tempos, *, sha=None, arquivo=True):
+    from dramamuse import medir_render
+
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    video = pasta / "short.mp4"
+    video.write_bytes(b"mp4-final")
+    if arquivo:
+        registro = {
+            "fps": 30,
+            "duracao_s": 12.0,
+            "sha256_short": sha or hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [
+                {"frame": int(round(t * 30)), "tempo_s": t, "tipo": "batida"}
+                for t in tempos
+            ],
+        }
+        (pasta / medir_render.CORTES_MONTAGEM).write_text(
+            json.dumps(registro), encoding="utf-8")
+    return video
+
+
+def test_cortes_da_montagem_usa_registro_com_sha_que_bate(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [5.0, 2.0, 5.0])
+    assert medir_render.cortes_da_montagem(video) == [2.0, 5.0]
+
+
+def test_cortes_da_montagem_ignora_sha_diferente(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0, 5.0], sha="0" * 64)
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_sem_arquivo_cai_no_detector(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0], arquivo=False)
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_recusa_registro_malformado(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0])
+    (tmp_path / "episodio" / medir_render.CORTES_MONTAGEM).write_text(
+        '{"sha256_short": "%s", "cortes": [{"tempo_s": "x"}]}'
+        % hashlib.sha256(video.read_bytes()).hexdigest(),
+        encoding="utf-8",
+    )
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro):
+    from dramamuse import medir_render
+
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"mp4")
+    chamadas: list[int] = []
+
+    def scdet(_video, threshold=10):
+        chamadas.append(threshold)
+        return [2.0]
+
+    monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
+    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: 10.0)
+    monkeypatch.setattr(
+        medir_render, "cortes_da_montagem", lambda _video: registro,
+    )
+    monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
+    monkeypatch.setattr(
+        medir_render, "_card_ocupacao_estagnacao_picos",
+        lambda *_a, **_k: (0.0, 0.0, 0.5, 0.0, 0.0),
+    )
+    return video, chamadas
+
+
+def test_metricas_do_portao_confirma_com_scdet_mais_sensivel(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    video, chamadas = _portao_sem_ffmpeg(
+        tmp_path, monkeypatch, registro=[2.0, 5.0],
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    # O registro conta; a confirmacao roda o scdet mais sensivel que o fallback.
+    assert chamadas == [medir_render.CONFIRMACAO_SCDET_THRESHOLD]
+    assert metricas["cortes_fonte"] == "montagem"
+    assert metricas["cortes_registrados"] == 2
+    assert metricas["cortes_confirmados"] == 1  # so o corte de 2.0 s
+
+
+def test_metricas_do_portao_sem_registro_mantem_scdet_10(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    video, chamadas = _portao_sem_ffmpeg(tmp_path, monkeypatch, registro=None)
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas == [10]  # comportamento antigo do fallback
+    assert metricas["cortes_fonte"] == "detector"
+
+
+def _metricas_montagem(**troca):
+    base = {
+        "fracao_quadros_com_card": 0.0,
+        "ocupacao_mediana": 0.5,
+        "cortes_por_min": 20.0,
+        "maior_intervalo_sem_corte_s": 5.0,
+        "estagnacao_max_s": 1.0,
+        "cortes_fonte": "montagem",
+        "cortes_registrados": 10,
+        "cortes_confirmados": 5,
+    }
+    base.update(troca)
+    return base
+
+
+def test_verificar_slideshow_usa_montagem_e_mostra_fonte(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao",
+        lambda _video: _metricas_montagem(),
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    assert checks["cortes_por_min"].ok is True
+    assert "montagem" in checks["cortes_por_min"].valor
+    assert "5/10 confirmados" in checks["cortes_por_min"].valor
+    assert "montagem" in checks["maior_intervalo_sem_corte_s"].valor
+
+
+def test_verificar_slideshow_reprova_quando_detector_confirma_menos_de_25_por_cento(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao",
+        lambda _video: _metricas_montagem(cortes_confirmados=2),
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    # 2/10 < 25%: o registro nao corresponde ao video, mesmo com ritmo alto
+    assert checks["cortes_por_min"].ok is False
+    assert checks["cortes_por_min"].esperado == ">= 12"
+
+
+def test_verificar_slideshow_no_detector_diz_a_fonte(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao",
+        lambda _video: {
+            "fracao_quadros_com_card": 0.0,
+            "ocupacao_mediana": 0.5,
+            "cortes_por_min": 20.0,
+            "maior_intervalo_sem_corte_s": 5.0,
+            "estagnacao_max_s": 1.0,
+        },
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    assert checks["cortes_por_min"].ok is True
+    assert "detector" in checks["cortes_por_min"].valor
+    assert "detector" in checks["maior_intervalo_sem_corte_s"].valor
+
+
+def test_gravar_cortes_montagem_grava_sha_do_mp4_final(tmp_path):
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    destino = pasta / "short.mp4"
+    destino.write_bytes(b"mp4-final-reescrito")
+
+    arquivo = remotion_m4.gravar_cortes_montagem(
+        str(pasta),
+        [
+            {"frame": 0, "tipo": "batida"},
+            {"frame": 45, "tipo": "punch"},
+            {"frame": 45, "tipo": "lado"},  # duplicata no mesmo frame: a 1a vence
+            {"frame": 60, "tipo": "virada"},
+        ],
+        destino,
+        fps=30,
+        duracao_s=2.0,
+    )
+    registro = json.loads(arquivo.read_text(encoding="utf-8"))
+    assert registro["sha256_short"] == hashlib.sha256(destino.read_bytes()).hexdigest()
+    assert registro["fps"] == 30
+    assert registro["duracao_s"] == 2.0
+    assert [c["frame"] for c in registro["cortes"]] == [45, 60]
+    assert registro["cortes"][0] == {"frame": 45, "tempo_s": 1.5, "tipo": "punch"}
+    assert registro["cortes"][1]["tipo"] == "virada"
 
 
 @pytest.mark.parametrize("falhas", [

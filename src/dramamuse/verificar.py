@@ -294,6 +294,24 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
             "métricas do portão de slideshow medidas",
             estado="NOT_MEASURED",
         )]
+    # Rodada 12: com `cortes_montagem.json` conferido pelo sha, os cortes vem do
+    # registro da montagem; o scdet so confirma. Menos de 25% dos cortes
+    # registrados confirmados = registro que nao corresponde ao video.
+    fonte = str(metricas.get("cortes_fonte") or "detector")
+    registrados = int(metricas.get("cortes_registrados") or 0)
+    confirmados = int(metricas.get("cortes_confirmados") or 0)
+    confirmacao = (
+        fonte != "montagem"
+        or registrados == 0
+        or confirmados >= medir_render.CONFIRMACAO_MIN_FRACAO * registrados
+    )
+    if fonte == "montagem":
+        detalhe_cortes = (
+            f"{metricas['cortes_por_min']:.1f} cortes/min (montagem, "
+            f"{confirmados}/{registrados} confirmados pelo detector)"
+        )
+    else:
+        detalhe_cortes = f"{metricas['cortes_por_min']:.1f} cortes/min (detector)"
     return [
         Checagem("card_reduzido",
                  metricas["fracao_quadros_com_card"] <= CARD_REDUZIDO_MAX,
@@ -304,12 +322,12 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
                  f"{metricas['ocupacao_mediana']:.2f} de ocupacao",
                  f">= {OCUPACAO_PALCO_MIN:.2f}"),
         Checagem("cortes_por_min",
-                 metricas["cortes_por_min"] >= CORTES_POR_MIN,
-                 f"{metricas['cortes_por_min']:.1f} cortes/min",
+                 metricas["cortes_por_min"] >= CORTES_POR_MIN and confirmacao,
+                 detalhe_cortes,
                  f">= {CORTES_POR_MIN:g}"),
         Checagem("maior_intervalo_sem_corte_s",
                  metricas["maior_intervalo_sem_corte_s"] <= MAIOR_INTERVALO_SEM_CORTE_MAX_S,
-                 f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte",
+                 f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte ({fonte})",
                  f"<= {MAIOR_INTERVALO_SEM_CORTE_MAX_S:g}s"),
         Checagem("estagnacao_max_s",
                  metricas["estagnacao_max_s"] <= ESTAGNACAO_MAX_S,
