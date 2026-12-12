@@ -8,6 +8,13 @@ from dramamuse import artifacts, publicar
 from test_publicar import _pasta_verificada
 
 
+@pytest.fixture(autouse=True)
+def _relogio_antes_das_datas_fixas(monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 @pytest.fixture
 def ready(tmp_path, monkeypatch):
     monkeypatch.setenv('DRAMAMUSE_PERFIL', 'en_folclore')
@@ -147,6 +154,9 @@ def test_reconcile_requires_exact_causal_receipt(ready, monkeypatch):
 
 
 def test_confirmed_status_not_inferred_from_dueat(ready, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(publicar, '_agora',
+                        lambda: datetime(1999, 12, 31, tzinfo=timezone.utc))
     monkeypatch.setattr(publicar, 'criar_post', lambda token, wire: {'id': 'known', 'dueAt': '2000-01-01T00:00:00Z'})
     with pytest.raises(RuntimeError, match='incerto'):
         publicar.publicar_episodio(ready, ['youtube'], agendar='2000-01-01T00:00:00Z')

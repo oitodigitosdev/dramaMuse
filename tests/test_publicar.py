@@ -7,6 +7,14 @@ import pytest
 from dramamuse import publicar
 from dramamuse.publicar import metadata_para, montar_input, publicar_episodio, texto_do_post
 
+@pytest.fixture(autouse=True)
+def _relogio_fixo_antes_das_datas_dos_testes(monkeypatch):
+    """Datas fixas do arquivo (2026) ficam no futuro deste relogio controlado."""
+    from datetime import datetime, timezone
+    monkeypatch.setattr(publicar, "_agora",
+                        lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
 META = {
     "titulo_post": "O MORTO MANDOU ÁUDIO NO GRUPO DO TRABALHO 😱 você ouviria?",
     "descricao": "Três dias depois do velório, o Rafael voltou a falar no grupo.",
@@ -659,6 +667,124 @@ def test_agendar_explicito_e_rascunho_nao_usam_o_padrao(tmp_path, buffer, monkey
     monkeypatch.setattr(publicar, "proximo_horario_padrao", nao_chamar)
     publicar_episodio(_pasta_verificada(tmp_path), agendar="2026-10-10T09:00:00-03:00")
     assert {p["dueAt"] for p in buffer.posts} == {"2026-10-10T09:00:00-03:00"}
+
+
+def _relogio(monkeypatch, iso):
+    from datetime import datetime, timezone
+    quando = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+    monkeypatch.setattr(publicar, "_agora", lambda: quando)
+
+
+def test_envio_com_horario_passado_recusa_antes_de_hospedar_ou_criar(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-02T12:00:00Z")
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(_pasta_verificada(tmp_path), agendar="2026-01-01T18:00:00-03:00")
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not (tmp_path / "publicacao.json").exists()
+
+
+def test_envio_com_horario_igual_a_agora_recusa(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-02T12:00:00Z")
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(_pasta_verificada(tmp_path), agendar="2026-01-02T09:00:00-03:00")
+    assert buffer.posts == [] and buffer.uploads == 0
+
+
+def test_envio_com_horario_futuro_em_fuso_equivalente_aceita(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-02T12:00:00Z")
+    publicar_episodio(_pasta_verificada(tmp_path), servicos=["youtube"],
+                      agendar="2026-01-02T12:01:00Z")
+    assert [p["dueAt"] for p in buffer.posts] == ["2026-01-02T12:01:00Z"]
+    assert buffer.uploads == 1
+
+
+def test_horario_vence_durante_upload_recusa_antes_de_criar(tmp_path, buffer, monkeypatch):
+    from datetime import datetime, timezone
+    estado = {"agora": datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)}
+    monkeypatch.setattr(publicar, "_agora", lambda: estado["agora"])
+
+    def upload_demorado(caminho, sha):
+        # O upload atravessa o horario do agendamento.
+        estado["agora"] = datetime(2026, 1, 2, 12, 2, tzinfo=timezone.utc)
+        return publicar.HostedMedia(sha, "version-1", buffer.subir(caminho))
+
+    monkeypatch.setattr(publicar, "_host_verified", upload_demorado)
+    pasta = _pasta_verificada(tmp_path)
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(pasta, servicos=["youtube"], agendar="2026-01-02T12:01:00Z")
+    assert buffer.uploads == 1 and buffer.posts == []
+    estado_youtube = json.loads((Path(pasta) / "publicacao.json").read_text())[
+        "operacoes"][0]["destinos"]["youtube"]["estado"]
+    assert estado_youtube["tipo"] == "preparado"
+
+
+def test_retomada_pendente_com_horario_passado_recusa_antes_de_hospedar(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-01T10:00:00Z")
+    pasta = _pasta_verificada(tmp_path)
+
+    def host_fora(caminho, sha):
+        raise RuntimeError("host fora do ar (offline)")
+
+    monkeypatch.setattr(publicar, "_host_verified", host_fora)
+    with pytest.raises(RuntimeError, match="host fora do ar"):
+        publicar_episodio(pasta, servicos=["youtube"], agendar="2026-01-01T12:00:00-03:00")
+    assert json.loads((Path(pasta) / "publicacao.json").read_text())["resumo"] == "preparado"
+
+    _relogio(monkeypatch, "2026-01-02T10:00:00Z")
+    monkeypatch.setattr(publicar, "_host_verified",
+                        lambda caminho, sha: publicar.HostedMedia(sha, "version-1",
+                                                                  buffer.subir(caminho)))
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar_episodio(pasta, servicos=["youtube"])
+    assert buffer.uploads == 0 and buffer.posts == []
+
+
+def test_agendar_rascunho_com_horario_passado_recusa_antes_de_editar(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-01T10:00:00Z")
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    assert remote["status"] == "draft"
+
+    _relogio(monkeypatch, "2026-01-02T10:00:00Z")
+    monkeypatch.setattr(publicar, "editar_post",
+                        lambda *a: pytest.fail("mutacao antes de validar horario"))
+    with pytest.raises(RuntimeError, match="passou|futuro"):
+        publicar.agendar_rascunho(pasta, ["youtube"], "2026-01-02T06:00:00-03:00")
+    estado = json.loads((Path(pasta) / "publicacao.json").read_text())["operacoes"][0][
+        "destinos"]["youtube"]["estado"]
+    assert estado["tipo"] == "confirmado" and estado["post"]["estado_editorial"] == "rascunho"
+
+
+def test_retomada_confirmada_com_horario_ja_passado_nao_reenvia(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-01T10:00:00Z")
+    pasta = _pasta_verificada(tmp_path)
+    publicar_episodio(pasta, servicos=["youtube"], agendar="2026-01-01T12:00:00-03:00")
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+
+    _relogio(monkeypatch, "2026-01-02T10:00:00Z")
+    res = publicar_episodio(pasta, servicos=["youtube"])
+    assert res[0]["id"] == "p-youtube"
+    assert len(buffer.posts) == 1 and buffer.uploads == 1
+
+
+def test_agendar_rascunho_reconcilia_envio_ja_agendado_mesmo_com_horario_passado(tmp_path, buffer, monkeypatch):
+    _relogio(monkeypatch, "2026-01-01T10:00:00Z")
+    pasta, remote = _preparar_edicao_rascunho_falsa(tmp_path, buffer, monkeypatch)
+    horario = "2026-01-01T18:00:00-03:00"
+
+    def queda_apos_edit(token, wire):
+        remote.update(status="scheduled", dueAt=wire["dueAt"])
+        raise SystemExit(9)
+
+    monkeypatch.setattr(publicar, "editar_post", queda_apos_edit)
+    with pytest.raises(SystemExit):
+        publicar.agendar_rascunho(pasta, ["youtube"], horario)
+
+    _relogio(monkeypatch, "2026-01-02T10:00:00Z")
+    monkeypatch.setattr(publicar, "editar_post",
+                        lambda *a: pytest.fail("nao deve reeditar post ja agendado"))
+    res = publicar.agendar_rascunho(pasta, ["youtube"], horario)
+    assert res[0]["id"] == "p-youtube" and res[0]["estado_editorial"] == "agendado"
+    assert len(buffer.posts) == 1
 
 
 def test_thumbnail_ms_vale_no_instagram_e_tiktok_youtube_sem_capa():
