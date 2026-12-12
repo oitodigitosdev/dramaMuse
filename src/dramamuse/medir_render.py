@@ -340,8 +340,7 @@ def cortes_da_montagem(
     cortes = registro.get("cortes")
     if not isinstance(cortes, list):
         return None
-    limite = _duracao_para_filtrar(Path(video), registro, duracao)
-    tempos: list[float] = []
+    tempos_validos: list[float] = []
     for item in cortes:
         try:
             tempo = float(item["tempo_s"]) if isinstance(item, dict) else float("nan")
@@ -349,9 +348,17 @@ def cortes_da_montagem(
             return None
         if not math.isfinite(tempo):
             return None
+        tempos_validos.append(tempo)
+    limite = _duracao_para_filtrar(Path(video), registro, duracao)
+    if limite is None:
+        # Sem duracao (nem passada, nem `duracao_s`, nem ffprobe) nao da para
+        # validar os tempos: registro invalido, o chamador cai no detector.
+        return []
+    tempos: list[float] = []
+    for tempo in tempos_validos:
         if tempo <= 0:
             continue  # fora de 0 < t
-        if limite is not None and tempo >= limite:
+        if tempo >= limite:
             continue  # fora de t < duracao
         tempos.append(tempo)
     return sorted(set(tempos))
@@ -780,8 +787,9 @@ def metricas_do_portao(
     _exigir_ferramentas()
     duracao = duracao_s(video) if duracao_s_hint is None else float(duracao_s_hint)
     registro = cortes_da_montagem(video, duracao)
-    if registro is None:
-        # Sem registro (ou sha diferente): comportamento antigo, scdet=10.
+    if not registro:
+        # Sem registro, sha diferente ou registro sem duracao validavel:
+        # comportamento antigo, scdet=10.
         detector = _tempos_scdet(video)
         fonte = "detector"
         tempos = detector

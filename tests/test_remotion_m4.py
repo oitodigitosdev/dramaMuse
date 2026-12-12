@@ -2205,6 +2205,27 @@ def test_cortes_da_montagem_sem_duracao_no_registro_usa_ffprobe(
     assert medir_render.cortes_da_montagem(video) == [2.0]
 
 
+def test_cortes_da_montagem_sem_duracao_nenhuma_devolve_vazio(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [2.0], arquivo=False)
+    (video.parent / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "sha256_short": hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [{"frame": 60, "tempo_s": 2.0, "tipo": "batida"}],
+        }),
+        encoding="utf-8",
+    )
+
+    def _sem_ffprobe(_video):
+        raise OSError("ffprobe ausente")
+
+    monkeypatch.setattr(medir_render, "duracao_s", _sem_ffprobe)
+    # Sem duracao validavel o registro e invalido: lista vazia.
+    assert medir_render.cortes_da_montagem(video) == []
+
+
 def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro, deteccoes=(2.0,)):
     from dramamuse import medir_render
 
@@ -2262,6 +2283,19 @@ def test_metricas_do_portao_sem_registro_mantem_scdet_10(tmp_path, monkeypatch):
     metricas = medir_render.metricas_do_portao(video)
     assert chamadas == [10]  # comportamento antigo do fallback
     assert metricas["cortes_fonte"] == "detector"
+
+
+def test_metricas_do_portao_registro_vazio_cai_no_detector(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    # Registro sem duracao validavel vira lista vazia e o portao cai no detector.
+    video, chamadas = _portao_sem_ffmpeg(
+        tmp_path, monkeypatch, registro=[], deteccoes=[2.0],
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas == [10]
+    assert metricas["cortes_fonte"] == "detector"
+    assert metricas["cortes_registrados"] == 1
 
 
 def test_confirmar_cortes_emparelha_1_para_1_e_nao_perde_par_viavel():
@@ -2391,28 +2425,49 @@ def test_regerar_cortes_montagem_recusa_episodio_montado_pelo_llm(tmp_path):
     assert not (pasta / "cortes_montagem.json").exists()
 
 
-def test_modo_da_montagem_le_registro_manifesto_e_marca_do_tsx(tmp_path):
+def test_modo_da_montagem_prioriza_marca_do_tsx_e_so_usa_registro_com_sha(
+    tmp_path,
+):
     pasta = tmp_path / "episodio"
     pasta.mkdir()
     # Sem nada: nao da para provar o modo.
     assert remotion_m4._modo_da_montagem(pasta) is None
-    # Marca deixada pelo TSX deterministico.
+    # Marca deixada pelo TSX deterministico vence o manifesto.
     (pasta / "remotion_episode.tsx").write_text(
         remotion_m4.MARCA_TSX_DETERMINISTICO
         + '\nimport React from "react";\nexport const Episode: React.FC = () => null;\n',
         encoding="utf-8",
     )
     assert remotion_m4._modo_da_montagem(pasta) == "deterministico"
-    # O manifesto vence a marca do TSX (fallback deterministico).
     (pasta / "manifesto.json").write_text(
-        json.dumps({"remotion_modo": "deterministico_fallback"}), encoding="utf-8",
+        json.dumps({"remotion_modo": "llm"}), encoding="utf-8",
     )
-    assert remotion_m4._modo_da_montagem(pasta) == "deterministico_fallback"
-    # O registro gravado vence os dois.
-    (pasta / "cortes_montagem.json").write_text(
-        json.dumps({"modo": "llm"}), encoding="utf-8",
+    # Manifesto llm + TSX deterministico: aceita o deterministico.
+    assert remotion_m4._modo_da_montagem(pasta) == "deterministico"
+    # TSX sem a marca (episodio do LLM): cai no manifesto.
+    (pasta / "remotion_episode.tsx").write_text(
+        'import React from "react";\nexport const Episode: React.FC = () => null;\n',
+        encoding="utf-8",
     )
     assert remotion_m4._modo_da_montagem(pasta) == "llm"
+    # Registro velho dizendo deterministico, mas com sha de outro render, nao
+    # decide o modo.
+    (pasta / "short.mp4").write_bytes(b"mp4-atual")
+    (pasta / "cortes_montagem.json").write_text(
+        json.dumps({"modo": "deterministico", "sha256_short": "0" * 64}),
+        encoding="utf-8",
+    )
+    (pasta / "manifesto.json").unlink()
+    assert remotion_m4._modo_da_montagem(pasta) is None
+    # Com o sha do short.mp4 batendo, o registro vale.
+    (pasta / "cortes_montagem.json").write_text(
+        json.dumps({
+            "modo": "deterministico",
+            "sha256_short": hashlib.sha256(b"mp4-atual").hexdigest(),
+        }),
+        encoding="utf-8",
+    )
+    assert remotion_m4._modo_da_montagem(pasta) == "deterministico"
 
 
 @pytest.mark.parametrize("falhas", [

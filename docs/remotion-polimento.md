@@ -97,7 +97,10 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
    menos 0,30 em toda batida com recorte.
 10. **Continuidade.** Um recorte que continua de uma batida para a seguinte não corta: ele
     anima posição e escala até o novo lugar (transição tipo FLIP, spring curto). Só entra
-    ou sai o que muda.
+    ou sai o que muda. O FLIP parte da caixa do último trecho exibido e vale mesmo quando o
+    tamanho muda (ex.: 848 → 692 px ao entrar na composição em dupla); só é corte seco
+    quando o último trecho exibido foi um reenquadro interno (punch/lado/espelho), porque
+    a batida seguinte volta para a caixa-base.
 11. **Profundidade e luz.** O fundo fica desfocado (2–4 px) e escurecido atrás do sujeito,
     com uma luz de recorte vermelha bem sutil atrás do herói. Câmera global com
     aproximação lenta por ato (1.00→1.04) e leve paralaxe: o fundo anda menos que os
@@ -237,3 +240,19 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
     (render refeito, fallback ffmpeg) ou registro malformado, o comportamento é
     o antigo (`scdet`, fonte "detector"). Os limites dos portões não mudam
     (>= 12 cortes/min, <= 12 s).
+
+27. **Invariante do registro.** `cortes_montagem.json` tem um corte
+    **exatamente** quando o TSX corta seco (troca instantânea de
+    enquadramento): mudança de recorte, caixa x/y/largura/altura ou espelho que
+    não venha de uma animação. Animação contínua (FLIP/`continuous`) nunca é
+    corte e nunca é registrada — inclusive o recorte que continua de uma batida
+    para a seguinte com outro tamanho. A exceção é o retorno à caixa-base
+    depois de um reenquadro interno (punch/lado/espelho): aí a batida seguinte é
+    corte seco e entra no registro. Este invariante é testado derivando os
+    cortes do próprio TSX gerado (Sequences sem animação real com mudança de
+    recorte/caixa/espelho) e comparando com o registro. Sem duração validável
+    (nem passada, nem `duracao_s` do registro, nem `ffprobe`) o registro é
+    tratado como inválido e o `--verificar` cai no detector. O modo da montagem
+    segue a marca `MARCA_TSX_DETERMINISTICO` do TSX efetivamente renderizado,
+    depois o `remotion_modo` do manifesto; o `modo` do registro só decide quando
+    o `sha256_short` bate com o `short.mp4`.

@@ -315,6 +315,39 @@ def test_tsx_deterministico_empilha_carimbo_abaixo_do_titulo():
     assert "abaixoDoTitulo={true}" in carimbo
 
 
+def test_tsx_do_llm_com_false_empilha_quando_o_titulo_esta_na_mesma_janela():
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from={0} durationInFrames={60}>\n"
+        "      <KineticTitle title={\"THE DOOR\"} y={250} size={110} />\n"
+        "      <ChalkStamp\n"
+        "        text={\"NAO ABRA\"}\n"
+        "        abaixoDoTitulo={false}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "    <Sequence from={60} durationInFrames={60}>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbos = corrigido[corrigido.index("<ChalkStamp"):]
+    primeiro = carimbos[: carimbos.index("/>")]
+    resto = carimbos[carimbos.index("</Sequence>") :]
+    segundo = resto[resto.index("<ChalkStamp") :]
+    segundo = segundo[: segundo.index("/>")]
+    # `={false}` com titulo na mesma janela vira `true`; a cena sem titulo
+    # (janela seguinte) fica intacta.
+    assert "abaixoDoTitulo={true}" in primeiro
+    assert "abaixoDoTitulo" not in segundo
+
+
 # --- regra 6: flash ---------------------------------------------------------
 
 def test_kit_e_montagem_limitam_o_flash():
@@ -607,12 +640,18 @@ def _campos_cutout(bloco: str) -> dict[str, float]:
 
 
 def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
-    # Mesmo recorte E mesmo enquadramento: FLIP puro (continuous=true).
-    primeiro = _batida("a", inicio_frame=0, fim_frame=120)
-    segundo = _batida("a", inicio_frame=120, fim_frame=240)
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    segundo = _batida(
+        "a", inicio_frame=120, fim_frame=240, composicao="solo_close",
+    )
     # terceira batida so para a segunda nao ser o fecho (o fecho repete o
     # enquadramento do primeiro plano e nao faz FLIP)
-    terceiro = _batida("a", inicio_frame=240, fim_frame=360)
+    terceiro = _batida(
+        "a", inicio_frame=240, fim_frame=360, composicao="solo_close",
+    )
     plano = _plano_um_ato([primeiro, segundo, terceiro])
     plano["atos"][0]["fim_frame"] = 360
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=360)
@@ -631,6 +670,35 @@ def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
     for campo in ("x", "y", "width", "height"):
         achado = re.search(rf"from{campo.capitalize()}=\{{(-?[\d.]+)\}}", blocos[1])
         assert achado and float(achado.group(1)) == antes[campo]
+
+
+def test_mesmo_recorte_entrando_na_dupla_anima_com_flip_sem_corte():
+    # Regressao do FLIP (commit f2a1be9): mesmo recorte sem reenquadro
+    # intermediario entrando numa composicao em dupla (848 -> 692 px) anima
+    # a partir da caixa do ultimo trecho exibido. Nao e corte e nao entra no
+    # registro.
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    segundo = _batida(
+        "a", inicio_frame=120, fim_frame=240, composicao="lado_a_lado",
+    )
+    terceiro = _batida(
+        "a", inicio_frame=240, fim_frame=360, composicao="solo_close",
+    )
+    plano = _plano_um_ato([primeiro, segundo, terceiro])
+    plano["atos"][0]["fim_frame"] = 360
+    registro: list[dict] = []
+    tsx = remotion_m4.gerar_tsx_deterministico(
+        plano, [], total_frames=360, registro_cortes=registro,
+    )
+    blocos = CUTOUT_RE.findall(tsx)
+    assert round(_campos_cutout(blocos[0])["width"]) == 848
+    assert round(_campos_cutout(blocos[1])["width"]) == 692
+    assert "continuous={true}" in blocos[1]
+    assert "fromWidth={848}" in blocos[1]
+    assert 120 not in [c["frame"] for c in registro], "FLIP virou corte"
 
 
 def test_fecho_repete_a_composicao_do_primeiro_plano():
@@ -1748,6 +1816,79 @@ def test_registro_de_batida_so_quando_o_enquadramento_muda():
     assert 120 not in frames, "continuacao pura (FLIP) virou corte"
     # Recorte novo: corte de batida.
     assert {"frame": 240, "tipo": "batida"} in registro
+
+
+def test_invariante_cortes_derivados_do_tsx_batem_com_o_registro():
+    """O registro tem corte exatamente quando o TSX corta seco.
+
+    Deriva os cortes do proprio TSX gerado: cada Sequence de trecho que nao
+    anima com FLIP (sem `continuous`, ou `continuous` de si mesmo, sem
+    interpolacao) e cujo recorte/caixa/espelho do heroi muda em relacao ao
+    trecho anterior e um corte seco. Compara com `registro_cortes`.
+    """
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}, {"id": "b", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 900, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=150),
+                _batida("a", inicio_frame=150, fim_frame=300,
+                        composicao="lado_a_lado"),
+                _batida("b", inicio_frame=300, fim_frame=450),
+                _batida("b", inicio_frame=450, fim_frame=600),
+                _batida("b", inicio_frame=600, fim_frame=750),
+                _batida("b", inicio_frame=750, fim_frame=900),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 900)}]
+    registro: list[dict] = []
+    tsx = remotion_m4.gerar_tsx_deterministico(
+        plano, [], 900, captions, registro_cortes=registro,
+    )
+
+    def _num(bloco: str, nome: str) -> float:
+        achado = re.search(rf"\b{nome}=\{{(-?[\d.]+)\}}", bloco)
+        assert achado, f"{nome} ausente no CutoutSticker"
+        return float(achado.group(1))
+
+    trechos = re.findall(
+        r"\n        <Sequence from=\{(\d+)\} durationInFrames=\{\d+\}>\n"
+        r"(.*?)\n        </Sequence>",
+        tsx,
+        re.S,
+    )
+    anterior = None
+    derivados: list[int] = []
+    for inicio, corpo in trechos:
+        herois = CUTOUT_RE.findall(corpo)
+        if not herois:
+            continue
+        heroi = herois[0]
+        assinatura = (
+            re.search(r'src=\{"([^"]+)"\}', heroi).group(1),
+            _num(heroi, "x"), _num(heroi, "y"),
+            _num(heroi, "width"), _num(heroi, "height"),
+            "espelhado={true}" in heroi,
+        )
+        # FLIP de verdade interpola de uma caixa diferente; `continuous` de si
+        # mesmo nao anima e o trecho entra como corte seco.
+        anima = False
+        if "continuous={true}" in heroi:
+            origem = (
+                _num(heroi, "fromX"), _num(heroi, "fromY"),
+                _num(heroi, "fromWidth"), _num(heroi, "fromHeight"),
+            )
+            anima = origem != assinatura[1:5]
+        if anterior is not None and not anima and assinatura != anterior:
+            derivados.append(int(inicio))
+        anterior = assinatura
+
+    assert derivados, "cenario sem nenhum corte seco"
+    assert derivados == [c["frame"] for c in registro]
+    assert any(c["tipo"] in remotion_m4.TIPOS_CORTE for c in registro)
 
 
 def test_batida_que_volta_a_caixa_base_depois_de_reenquadro_e_corte():

@@ -1575,24 +1575,92 @@ def _extrair_tsx_opcional(texto: str) -> str | None:
     return None
 
 
-def _injetar_abaixo_do_titulo(tsx: str) -> str:
-    """Garante `abaixoDoTitulo` em todo `ChalkStamp` quando ha `KineticTitle`.
+_RE_TAG_JANELA = re.compile(
+    r"<Sequence\b[^>]*>|</Sequence>|<ChalkStamp\b[^>]*>|<KineticTitle\b[^>]*>"
+)
 
-    O TSX do LLM pode omitir a prop opcional; sem ela o carimbo fica na faixa
-    250..360 e cruza a caixa do titulo (que com o sublinhado chega a ~379 px).
-    Quando o arquivo tem titulo, todo carimbo empilha abaixo da caixa dele.
-    Idempotente: quem ja traz a prop nao muda.
+
+def _atributo_numerico(tag: str, nome: str) -> float | None:
+    """Valor de um atributo `{123}` do TSX; None quando e expressao/ausente."""
+    achado = re.search(rf"\b{nome}=\{{(-?\d+(?:\.\d+)?)\}}", tag)
+    return float(achado.group(1)) if achado else None
+
+
+def _janelas_sobrepoem(
+    a: tuple[float, float | None], b: tuple[float, float | None],
+) -> bool:
+    inicio_a, fim_a = a
+    inicio_b, fim_b = b
+    fim_a = math.inf if fim_a is None else fim_a
+    fim_b = math.inf if fim_b is None else fim_b
+    return inicio_a < fim_b and inicio_b < fim_a
+
+
+def _forcar_abaixo_do_titulo(tag: str) -> str:
+    if re.search(r"abaixoDoTitulo=\{false\}", tag):
+        return re.sub(
+            r"abaixoDoTitulo=\{false\}", "abaixoDoTitulo={true}", tag,
+        )
+    if "abaixoDoTitulo" in tag:
+        return tag
+    return tag.replace(
+        "<ChalkStamp", "<ChalkStamp\n            abaixoDoTitulo={true}", 1,
+    )
+
+
+def _injetar_abaixo_do_titulo(tsx: str) -> str:
+    """Empilha carimbo abaixo do titulo so quando as janelas se sobrepoem.
+
+    O TSX do LLM pode omitir a prop opcional ou trazer `abaixoDoTitulo={false}`;
+    sem ela o carimbo fica na faixa 250..360 e cruza a caixa do titulo (que com
+    o sublinhado chega a ~379 px). A injecao age apenas nos `ChalkStamp` cuja
+    janela de tempo (Sequence que o contem) se sobrepoe a um `KineticTitle`:
+    nesses, forca `true` mesmo se o TSX trouxer `={false}`. Carimbo de cena sem
+    titulo fica como esta (nao desce para a faixa dos recortes).
     """
     if "<KineticTitle" not in tsx:
         return tsx
 
-    def _acrescentar(achado: re.Match[str]) -> str:
+    # Pilha de Sequences com inicio absoluto acumulado e duracao.
+    pilha: list[tuple[float, float | None]] = []
+    titulos: list[tuple[float, float | None]] = []
+    carimbos: list[tuple[float, float | None, re.Match[str]]] = []
+    for achado in _RE_TAG_JANELA.finditer(tsx):
         tag = achado.group(0)
-        if "abaixoDoTitulo" in tag:
-            return tag
-        return tag.replace("<ChalkStamp", "<ChalkStamp\n            abaixoDoTitulo={true}", 1)
+        if tag.startswith("</Sequence"):
+            if pilha:
+                pilha.pop()
+            continue
+        if tag.startswith("<Sequence"):
+            base = pilha[-1][0] if pilha else 0.0
+            inicio = base + (_atributo_numerico(tag, "from") or 0.0)
+            dur = _atributo_numerico(tag, "durationInFrames")
+            pilha.append((inicio, dur))
+            continue
+        base, dur = pilha[-1] if pilha else (0.0, None)
+        fim = None if dur is None else base + dur
+        if tag.startswith("<KineticTitle"):
+            titulos.append((base, fim))
+        else:
+            carimbos.append((base, fim, achado))
 
-    return re.sub(r"<ChalkStamp\b[^>]*", _acrescentar, tsx)
+    if not titulos or not carimbos:
+        return tsx
+
+    partes: list[str] = []
+    cursor = 0
+    for inicio, fim, achado in carimbos:
+        precisa = any(
+            _janelas_sobrepoem((inicio, fim), titulo) for titulo in titulos
+        )
+        partes.append(tsx[cursor:achado.start()])
+        partes.append(
+            _forcar_abaixo_do_titulo(achado.group(0)) if precisa
+            else achado.group(0)
+        )
+        cursor = achado.end()
+    partes.append(tsx[cursor:])
+    return "".join(partes)
 
 
 def _chamar_m4_api(
@@ -4247,9 +4315,11 @@ def gerar_tsx_deterministico(
     # ja com o ultimo reenquadro). O FLIP parte desta caixa, nao da caixa-base
     # da batida anterior (rodada 12: o FLIP antigo ignorava o ultimo trecho).
     trecho_anterior: list[dict[str, Any]] | None = None
-    # Rodada 12: enquadramento efetivo do ultimo trecho exibido. Reenquadro
-    # (punch/lado/espelho) nao troca o recorte, mas muda a caixa; voltar para
-    # a caixa-base na batida seguinte e um corte real e entra no registro.
+    # O ultimo trecho exibido era um reenquadro interno (punch/lado/espelho)?
+    # Batida seguinte com o mesmo recorte volta para a caixa-base: corte seco.
+    trecho_anterior_reenquadro = False
+    # Rodada 12: enquadramento efetivo do ultimo trecho exibido, so para a
+    # assinatura (recorte e caixa) usada na regra de FLIP.
     enquadramento_anterior: tuple[Any, ...] | None = None
     # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
     primeira_batida_plano = (
@@ -4388,12 +4458,19 @@ def gerar_tsx_deterministico(
                 caixas_alfa=caixas_alfa,
                 topo_minimo=topo_cabecalho if cabecalho_visivel else None,
             )
-            enquadramento_atual = _assinatura_enquadramento(stickers)
-            mudou_enquadramento = (
+            # Mesmo recorte continuando a partir de um trecho que NAO era
+            # reenquadro interno: FLIP, animacao (nao e corte), mesmo que a
+            # caixa mude de tamanho (ex.: 848 -> 692 px ao entrar na dupla).
+            # So e corte quando o recorte troca ou quando o ultimo trecho
+            # exibido foi um reenquadro (punch/lado/espelho): a batida volta
+            # para a caixa-base e o corte seco reinicia o enquadramento.
+            mesmo_recorte = (
                 enquadramento_anterior is not None
-                and enquadramento_atual != enquadramento_anterior
+                and trecho_anterior is not None
+                and str(stickers[0]["_id"]) == str(trecho_anterior[0]["_id"])
             )
-            if enquadramento_anterior is None or mudou_enquadramento:
+            continuar_flip = mesmo_recorte and not trecho_anterior_reenquadro
+            if not continuar_flip:
                 _registrar_corte(b_inicio, "batida")
             camadas: list[str] = []
             # Rodada 7 (A): cartao/carimbo/grafico sobrevivem ao corte de
@@ -4408,7 +4485,7 @@ def gerar_tsx_deterministico(
                 props_continuacao = ""
                 if (
                     continuacao is not None
-                    and not mudou_enquadramento
+                    and continuar_flip
                     and not recorte_trocado_no_fecho
                 ):
                     # Regra 10: FLIP puro, a partir da caixa do ultimo trecho
@@ -4699,6 +4776,7 @@ def gerar_tsx_deterministico(
             trecho_anterior = (
                 list(ultimo_payload) if ultimo_payload is not None else stickers
             )
+            trecho_anterior_reenquadro = ultimo_payload is not None
             enquadramento_anterior = _assinatura_enquadramento(trecho_anterior)
             indice_global += 1
 
@@ -4861,22 +4939,20 @@ def _assets_do_disco(pasta: Path, plano: dict[str, Any]) -> list[dict[str, Any]]
 
 
 def _modo_da_montagem(pasta: Path) -> str | None:
-    """Modo que montou o episodio: registro, manifesto ou o proprio TSX.
+    """Modo que montou o episodio: marca do TSX, manifesto e registro validado.
 
-    O `cortes_montagem.json` nasce com `modo`; episodios antigos nao tem o
-    campo e caem no `remotion_modo` do manifesto. O TSX deterministico carrega
-    `MARCA_TSX_DETERMINISTICO`; um TSX sem a marca e sem manifesto e ambíguo.
+    A ordem importa: a marca no `remotion_episode.tsx` efetivamente renderizado
+    manda; depois o `remotion_modo` do manifesto; por ultimo o `modo` do
+    `cortes_montagem.json`, e so quando o `sha256_short` bate com o `short.mp4`
+    (registro velho de outro render nao pode decidir o modo).
     """
-    registro_path = pasta / "cortes_montagem.json"
-    if registro_path.is_file():
+    tsx = pasta / "remotion_episode.tsx"
+    if tsx.is_file():
         try:
-            registro = json.loads(registro_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            registro = None
-        if isinstance(registro, dict):
-            modo = registro.get("modo")
-            if isinstance(modo, str) and modo.strip():
-                return modo.strip()
+            if MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8"):
+                return "deterministico"
+        except OSError:
+            pass
     manifesto_path = pasta / "manifesto.json"
     if manifesto_path.is_file():
         try:
@@ -4887,13 +4963,23 @@ def _modo_da_montagem(pasta: Path) -> str | None:
             modo = manifesto.get("remotion_modo")
             if isinstance(modo, str) and modo.strip():
                 return modo.strip()
-    tsx = pasta / "remotion_episode.tsx"
-    if tsx.is_file():
+    registro_path = pasta / "cortes_montagem.json"
+    video = pasta / "short.mp4"
+    if registro_path.is_file() and video.is_file():
         try:
-            if MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8"):
-                return "deterministico"
-        except OSError:
+            registro = json.loads(registro_path.read_text(encoding="utf-8"))
+            sha = _sha256_arquivo(video)
+        except (OSError, ValueError):
             return None
+        if isinstance(registro, dict):
+            modo = registro.get("modo")
+            registro_sha = registro.get("sha256_short")
+            if (
+                isinstance(modo, str) and modo.strip()
+                and isinstance(registro_sha, str) and registro_sha
+                and registro_sha == sha
+            ):
+                return modo.strip()
     return None
 
 
