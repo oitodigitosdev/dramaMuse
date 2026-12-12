@@ -395,3 +395,20 @@ def test_exportar_nao_substitui_manifesto(tmp_path):
     with pytest.raises(ValueError, match="reservado"):
         piloto.exportar(_exemplo("r1_sobreviva.json"), destino)
     assert destino.read_text() == "{}"
+
+
+@pytest.mark.parametrize("arquivo", sorted(PASTA.glob("*.json")), ids=lambda p: p.stem)
+def test_exemplo_cabe_tambem_na_previa_offline(arquivo):
+    from dramamuse import tts
+
+    dados = piloto.montar_roteiro_json(piloto.carregar_roteiro(arquivo))
+    if dados["piloto"]["formato"] == "r4":
+        from scripts import piloto_recortes
+        duracao = sum(max(1.0, len(cena["fala"].split()) * 60 / piloto_recortes.PALAVRAS_POR_MINUTO_DRY)
+                      for cena in dados["cenas"])
+        duracao += (len(dados["cenas"]) - 1) * piloto_recortes.PAUSA_CENAS_S
+    else:
+        duracao = sum(max(4.0, len(cena["fala"].split()) * tts.SEGUNDOS_POR_PALAVRA)
+                      for cena in dados["cenas"])
+    minimo, maximo = dados["piloto"]["duracao_alvo_s"]
+    assert minimo <= duracao <= maximo
