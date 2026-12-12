@@ -58,6 +58,26 @@ def test_quadros_erro_com_stderr_volumoso_falha_explicito(tmp_path, monkeypatch)
     assert "ULTIMA LINHA" in erro.value.stderr
 
 
+def test_quadros_erro_no_ffmpeg_nao_mascarado_dentro_de_except(tmp_path, monkeypatch):
+    falso = _ffmpeg_falso(
+        tmp_path,
+        "import sys\n"
+        "sys.stderr.write('falha dentro de except\\n')\n"
+        "sys.stderr.flush()\n"
+        "sys.exit(7)\n",
+    )
+    monkeypatch.setattr(MODULO, "FFMPEG", str(falso))
+
+    try:
+        raise RuntimeError("excecao ja tratada")
+    except RuntimeError:
+        with pytest.raises(subprocess.CalledProcessError) as erro:
+            list(MODULO._quadros(tmp_path / "video.mp4", "fps=1", 16, 16, pix_fmt="gray"))
+
+    assert erro.value.returncode == 7
+    assert "falha dentro de except" in erro.value.stderr
+
+
 def test_quadros_timeout_encerra_e_recolhe_subprocesso(tmp_path, monkeypatch):
     falso = _ffmpeg_falso(tmp_path, "import time\ntime.sleep(30)\n")
     monkeypatch.setattr(MODULO, "FFMPEG", str(falso))

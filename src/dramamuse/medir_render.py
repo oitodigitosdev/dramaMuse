@@ -271,7 +271,7 @@ def _quadros(
             pass
         stderr = bytes(stderr_bytes).decode("utf-8", errors="replace")
         # nao mascara a excecao que ja esta saindo (timeout, GeneratorExit etc.)
-        if concluido and codigo != 0 and sys.exc_info()[0] is None:
+        if concluido and codigo != 0:
             raise subprocess.CalledProcessError(codigo, cmd, stderr=stderr)
 
 
