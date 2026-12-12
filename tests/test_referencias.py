@@ -488,6 +488,102 @@ def test_coleta_refaz_pasta_incompleta(tmp_path):
     assert referencias.pasta_completa(str(pasta))
 
 
+@pytest.mark.parametrize("onde", ["raiz", "referencias", "pasta"])
+def test_coleta_preserva_pasta_incompleta_protegida(tmp_path, onde):
+    base = tmp_path / "referencias"
+    pasta = base / "7708465641283456269"
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text("{}", encoding="utf-8")
+    marcador = {"raiz": tmp_path, "referencias": base, "pasta": pasta}[onde]
+    (marcador / "NAO-APAGAR.md").write_text("protegido", encoding="utf-8")
+
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("protegido") == 1
+    assert any("NAO-APAGAR" in aviso for aviso in resumo["avisos"])
+    assert (pasta / "meta.json").is_file()
+    assert (marcador / "NAO-APAGAR.md").is_file()
+
+
+def test_coleta_nao_segue_symlink_ao_refazer_pasta(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    alvo = tmp_path / "fora"
+    alvo.mkdir()
+    (alvo / "marca.txt").write_text("intacta", encoding="utf-8")
+    (base / "7708465641283456269").symlink_to(alvo)
+
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 0
+    assert (base / "7708465641283456269").is_symlink()
+    assert (alvo / "marca.txt").is_file()
+
+
+def test_coleta_preserva_subpasta_marcada_ao_refazer(tmp_path):
+    base = tmp_path / "referencias"
+    pasta = base / "7708465641283456269"
+    sub = pasta / "sub"
+    sub.mkdir(parents=True)
+    (pasta / "meta.json").write_text("{}", encoding="utf-8")
+    (sub / "NAO-APAGAR.md").write_text("protegido", encoding="utf-8")
+
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("protegido") == 1
+    assert (pasta / "meta.json").is_file()
+    assert (sub / "NAO-APAGAR.md").is_file()
+
+
+def test_coleta_preserva_quando_inspecao_da_subpasta_falha(tmp_path, monkeypatch):
+    base = tmp_path / "referencias"
+    pasta = base / "7708465641283456269"
+    sub = pasta / "sub"
+    sub.mkdir(parents=True)
+    (pasta / "meta.json").write_text("{}", encoding="utf-8")
+    real_scandir = os.scandir
+
+    def scandir_falha(caminho):
+        if str(caminho) == str(sub):
+            raise PermissionError("sem leitura")
+        return real_scandir(caminho)
+
+    monkeypatch.setattr(referencias.os, "scandir", scandir_falha)
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                 executor=_executor_falso([], busca=_busca_uma()))
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("protegido") == 1
+    assert (pasta / "meta.json").is_file()
+    assert sub.is_dir()
+
+
+def test_coleta_preserva_destino_reaparecido_durante_download(tmp_path):
+    base = tmp_path / "referencias"
+    aweme_id = "7708465641283456269"
+    base_exec = _executor_falso([], busca=_busca_uma())
+
+    def baixar_com_destino(_url, destino):
+        pasta = base / aweme_id
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / "NAO-APAGAR.md").write_text("protegido", encoding="utf-8")
+        (pasta / "marca.txt").write_text("intacta", encoding="utf-8")
+        Path(destino).write_bytes(b"mp4")
+
+    executor = referencias.Executor(
+        treg=base_exec.treg, baixar=baixar_com_destino,
+        storyboard=base_exec.storyboard, duracao=base_exec.duracao)
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"], executor=executor)
+
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("duplicado") == 1
+    assert any("reapareceu" in aviso for aviso in resumo["avisos"])
+    assert (base / aweme_id / "marca.txt").is_file()
+    assert (base / aweme_id / "NAO-APAGAR.md").is_file()
+    assert sorted(p.name for p in base.iterdir()) == [aweme_id]
+
+
 def test_listar_ignora_staging_com_ponto_e_evita_duplicata(tmp_path):
     base = tmp_path / "referencias"
     orfao = base / ".7708465641283456269.abc123"
@@ -684,6 +780,97 @@ def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
     assert removidos == [str(base / "velho" / "video.mp4")]
     assert (base / "velho" / "meta.json").is_file()
     assert (base / "novo" / "video.mp4").is_file()
+
+
+@pytest.mark.parametrize("onde", ["raiz", "referencias", "pasta"])
+def test_limpar_videos_antigos_respeita_nao_apagar(tmp_path, onde):
+    base = tmp_path / "referencias"
+    pasta = base / "velho"
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text("{}", encoding="utf-8")
+    video = pasta / "video.mp4"
+    video.write_bytes(b"x")
+    os.utime(video, (1000.0, 1000.0))
+    marcador = {"raiz": tmp_path, "referencias": base, "pasta": pasta}[onde]
+    (marcador / "NAO-APAGAR.md").write_text("protegido", encoding="utf-8")
+    agora = 1000.0 + 20 * 86400
+
+    assert referencias.limpar_videos_antigos(str(tmp_path), agora=agora) == []
+    assert video.is_file()
+
+
+def test_limpar_videos_antigos_marcador_symlink_quebrado_protege(tmp_path):
+    base = tmp_path / "referencias"
+    pasta = base / "velho"
+    pasta.mkdir(parents=True)
+    video = pasta / "video.mp4"
+    video.write_bytes(b"x")
+    os.utime(video, (1000.0, 1000.0))
+    (pasta / "NAO-APAGAR.md").symlink_to(tmp_path / "nao-existe")
+
+    assert referencias.limpar_videos_antigos(
+        str(tmp_path), agora=1000.0 + 20 * 86400) == []
+    assert video.is_file()
+
+
+def test_limpar_videos_antigos_preserva_video_symlink(tmp_path):
+    base = tmp_path / "referencias"
+    pasta = base / "velho"
+    pasta.mkdir(parents=True)
+    alvo = tmp_path / "alvo.mp4"
+    alvo.write_bytes(b"x")
+    os.utime(alvo, (1000.0, 1000.0))
+    (pasta / "video.mp4").symlink_to(alvo)
+    agora = 1000.0 + 20 * 86400
+
+    assert referencias.limpar_videos_antigos(str(tmp_path), agora=agora) == []
+    assert (pasta / "video.mp4").is_symlink()
+    assert alvo.is_file()
+
+
+def test_limpar_videos_antigos_nao_segue_symlink_da_pasta(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    alvo = tmp_path / "fora"
+    alvo.mkdir()
+    video = alvo / "video.mp4"
+    video.write_bytes(b"x")
+    os.utime(video, (1000.0, 1000.0))
+    (base / "velho").symlink_to(alvo, target_is_directory=True)
+    agora = 1000.0 + 20 * 86400
+
+    assert referencias.limpar_videos_antigos(str(tmp_path), agora=agora) == []
+    assert video.is_file()
+    assert (base / "velho").is_symlink()
+
+
+@pytest.mark.parametrize("operacao", ["limpar", "coletar"])
+def test_preserva_quando_marcador_nao_pode_ser_lido(tmp_path, monkeypatch, operacao):
+    real_lstat = os.lstat
+
+    def lstat_falha(caminho, **kwargs):
+        if str(caminho).endswith("NAO-APAGAR.md"):
+            raise PermissionError("sem leitura")
+        return real_lstat(caminho, **kwargs)
+
+    monkeypatch.setattr(referencias.os, "lstat", lstat_falha)
+    base = tmp_path / "referencias"
+    pasta = base / "7708465641283456269"
+    pasta.mkdir(parents=True)
+    (pasta / "meta.json").write_text("{}", encoding="utf-8")
+    if operacao == "limpar":
+        video = pasta / "video.mp4"
+        video.write_bytes(b"x")
+        os.utime(video, (1000.0, 1000.0))
+        assert referencias.limpar_videos_antigos(
+            str(tmp_path), agora=1000.0 + 20 * 86400) == []
+        assert video.is_file()
+    else:
+        resumo = referencias.coletar(
+            raiz=str(tmp_path), termos=["x"],
+            executor=_executor_falso([], busca=_busca_uma()))
+        assert resumo["novas"] == 0
+        assert (pasta / "meta.json").is_file()
 
 
 def test_raiz_padrao_usa_dramamuse_dados_e_senao_o_diretorio_atual(monkeypatch, tmp_path):
