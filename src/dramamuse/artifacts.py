@@ -47,6 +47,7 @@ DONOS: dict[str, tuple[str, ...]] = {
     "continuidade.txt": (),  # legado da serie: so leitura
     "credito.txt": ("artifacts.gravar_credito",),
     "direitos.json": ("artifacts.record_render_rights",),
+    "gastos.jsonl": ("gastos._gravar", "recuperacao.retomar"),
     "legendas.ass": ("subs.escrever_ass",),
     "legendas.srt": ("subs.escrever_srt",),
     "manifesto.json": ("manifesto._gravar",),
