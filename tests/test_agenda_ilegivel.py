@@ -37,6 +37,47 @@ def test_erro_de_acesso_no_stat_bloqueia_citando_a_pasta(tmp_path, monkeypatch):
         auto_agendar.horarios_ocupados(str(tmp_path))
 
 
+def test_journal_que_e_link_quebrado_bloqueia_citando_a_pasta(tmp_path):
+    """`stat` segue o link e dava FileNotFoundError; isso liberava a reserva."""
+    pasta = tmp_path / "s01e21-gerado"
+    pasta.mkdir()
+    os.symlink(tmp_path / "nao-existe.json", pasta / "publicacao.json")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="s01e21-gerado"):
+        auto_agendar.horarios_ocupados(str(tmp_path))
+
+
+def test_journal_em_link_valido_ainda_ocupa(tmp_path):
+    """So o link quebrado bloqueia; link que resolve continua lendo o journal."""
+    real = tmp_path / "journal-real.json"
+    real.write_text(json.dumps({"operacoes": [{"intencao": {"schedule": HOJE}}]}),
+                    encoding="utf-8")
+    pasta = tmp_path / "s01e21-gerado"
+    pasta.mkdir()
+    os.symlink(real, pasta / "publicacao.json")
+    assert auto_agendar.horarios_ocupados(str(tmp_path)) == {
+        auto_agendar._horario_de(HOJE): ["s01e21-gerado"]}
+
+
+def test_pasta_nova_e_arquivo_solto_continuam_livres(tmp_path):
+    (tmp_path / "s01e22-gerado").mkdir()
+    (tmp_path / "solto.txt").write_text("nao e pasta", encoding="utf-8")
+    assert auto_agendar.horarios_ocupados(str(tmp_path)) == {}
+
+
+def test_recusar_bloqueia_link_quebrado_do_journal(tmp_path):
+    """Historico tambem conta link quebrado: recusa sem gravar recusado_marcos.json."""
+    out = tmp_path / "out"
+    pasta = out / "s01e21-gerado"
+    pasta.mkdir(parents=True)
+    (pasta / "temporada.json").write_text(json.dumps({"id": "s01e21"}),
+                                          encoding="utf-8")
+    os.symlink(tmp_path / "sumiu.json", pasta / "publicacao.json")
+    with pytest.raises(auto_agendar.RecusaAgenda, match="s01e21-gerado"):
+        auto_agendar.recusar(pasta, motivo="teste", out=str(out))
+    assert not (pasta / "recusado_marcos.json").exists()
+    assert not (out / "liberacoes.json").exists()
+
+
 def test_nome_solto_que_nao_e_pasta_e_ignorado(tmp_path):
     """NotADirectoryError e ausencia de journal, nao erro de leitura."""
     (tmp_path / "solto.txt").write_text("nao e pasta", encoding="utf-8")
