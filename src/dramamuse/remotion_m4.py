@@ -1967,9 +1967,9 @@ def _montar_prompts_m4(
         "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
-        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: it owns the "
-        "band y=250..360 right below the title (default y=330; the kit clamps it there and shrinks the font to fit "
-        "x=64..1016, so never place it elsewhere). On a beat with a `ChalkStamp`, NO cutout starts above "
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout and never inside the "
+        "title band: it owns band y=290..360 right below the title (the kit keeps y in y=250..360, so always pass "
+        "y>=290; default y=330 and the font shrinks to fit x=64..1016). On a beat with a `ChalkStamp`, NO cutout starts above "
         "y=400: `CutoutSticker` `y` is the vertical center, so place cutouts low enough (`y` >= 820 for tall "
         "figures, top edge always >= 400) on every cutout of that beat (main and supports), and always render "
         "the stamp AFTER the beat's cutouts so its z-index stays above every sticker.\n"
@@ -2012,6 +2012,10 @@ def _montar_prompts_m4(
         "   f) Strong visual presence (occupancy >= 35%): prefer generous `hero` cutouts (near 740-780 px, "
         "and 820-940 px in the finale) and `apoio` at 480-560 px, avoiding big empty black areas.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
+        "9. LEGIBLE TITLES: the title band (top 15% of the frame, y < 290) belongs to the `KineticTitle` alone. "
+        "Never draw cutouts, stickers, cards, stamps or graphics over it; keep the title bone-white on the dark "
+        "stage with its crimson underline fully visible. If a beat element would climb into y < 290, push it down; "
+        "a title covered by art is a defect, not a style.\n"
     )
 
     cenas_resumo = [
@@ -2364,11 +2368,31 @@ def _revisar_visual(
     work_dir: Path, episode_tsx: Path, key: str, total_frames: int, pasta: Path, n: int = 4,
 ) -> dict[str, Any]:
     """Manda 4 stills ao M4 e aplica o TSX corrigido so se ele passar no tsc."""
+    from . import prechecagem_visual
+
     stills = _renderizar_stills(work_dir, total_frames, n)
     if len(stills) != n:
         raise RuntimeError("revisao visual Remotion sem todos os quadros")
-    anterior = episode_tsx.read_bytes().decode("utf-8")
+    # Pre-checagem offline sobre os mesmos stills: so observacao. Se falhar,
+    # a revisao segue normalmente (fallback preservado).
+    medicoes: dict[str, Any] | None = None
+    try:
+        medicoes = prechecagem_visual.analisar_stills(stills)
+    except Exception as exc:  # noqa: BLE001 - pre-checagem nunca bloqueia a revisao
+        print(
+            f"Aviso: pre-checagem visual indisponivel ({type(exc).__name__}); seguindo.",
+            flush=True,
+        )
+    if medicoes is not None:
+        try:
+            prechecagem_visual.gravar_medicoes(pasta, medicoes)
+        except OSError:
+            pass
+    anteriores = episode_tsx.read_bytes()
+    anterior = anteriores.decode("utf-8")
     partes: list[dict[str, Any]] = [{"type": "text", "text": _prompt_revisao(anterior)}]
+    if medicoes is not None:
+        partes.append({"type": "text", "text": prechecagem_visual.texto_achados(medicoes)})
     for sf in stills:
         b64 = _codificar_still_revisao(sf)
         partes.append({"type": "text", "text": f"Frame: {sf.name}"})
@@ -2409,8 +2433,12 @@ def _revisar_visual(
             aplicou = False
         finally:
             if not aplicou:
-                episode_tsx.write_bytes(anterior.encode("utf-8"))
-    resultado = {**uso, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
+                episode_tsx.write_bytes(anteriores)
+    extra = (
+        {"prechecagem_visual": prechecagem_visual.resumo_medicoes(medicoes)}
+        if medicoes is not None else {}
+    )
+    resultado = {**uso, **extra, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
     if truncado:
         resultado["revisao_rejeitada"] = "finish_reason_length"
     elif rejeitado:
