@@ -404,6 +404,31 @@ def _validar_entrada(entrada: dict) -> None:
                 "o catálogo é a prova de uso")
 
 
+def _conferir_arquivos_no_disco(entrada: dict, root: Path) -> None:
+    """Reimportação idêntica só é no-op se os arquivos do catálogo batem no disco.
+
+    Arquivo ausente ou com sha diferente é problema do catálogo: aponta e
+    recusa, sem sobrescrever nada (o arquivo pode ter sido alterado de propósito).
+    """
+    id_ = entrada.get("id")
+    arquivos = entrada.get("arquivos") or {}
+    shas = entrada.get("sha256") or {}
+    if set(arquivos) != set(shas):
+        raise ValueError(f"{id_}: arquivos e sha256 do catálogo divergem")
+    for pose, relativo in arquivos.items():
+        alvo = _dentro(root, str(relativo))
+        if alvo is None:
+            raise ValueError(f"{id_}: caminho fora da biblioteca {relativo}")
+        if not alvo.is_file():
+            raise ValueError(
+                f"{id_}: arquivo ausente {relativo}; confira o catálogo "
+                "antes de reimportar")
+        if shas.get(pose) != _sha(alvo):
+            raise ValueError(
+                f"{id_}: {relativo} está com sha diferente no disco; "
+                "confira o catálogo antes de reimportar")
+
+
 def _destinos(entrada: dict, arquivos: dict[str, Path]) -> dict[str, str]:
     tipo = entrada["tipo"]
     id_ = entrada["id"]
@@ -509,6 +534,7 @@ def importar(arquivos: dict[str, str | Path], entrada: dict,
         atual = conhecidos.get(entrada["id"])
         if atual is not None:
             if atual.get("sha256") == shas:
+                _conferir_arquivos_no_disco(atual, root)
                 return atual
             raise ValueError(
                 f"{entrada['id']}: id já existe com sha diferente; "
@@ -570,6 +596,14 @@ def adicionar_pose(id: str, pose: str, arquivo: str | Path, *,
     if not isinstance(pose, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_\-]*", pose):
         raise ValueError(f"{id}: pose inválida {pose!r}")
     with _trava(root):
+        # A regravação descarta linhas inválidas: se o catálogo já está
+        # danificado, parar antes de copiar a pose e perder a pista do erro.
+        danificadas = _linhas_corrompidas(root / CATALOGO)
+        if danificadas:
+            numeros = ", ".join(str(numero) for numero, _ in danificadas)
+            raise ValueError(
+                f"{id}: catálogo corrompido nas linhas {numeros}; "
+                "corrija antes de adicionar pose (nada foi copiado)")
         entradas = carregar(root)
         entrada = entradas.get(id)
         if entrada is None:
