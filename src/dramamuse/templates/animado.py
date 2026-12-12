@@ -483,11 +483,14 @@ def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None) -> dict:
 
 
 def _metricas(resultado: dict) -> dict:
-    """Métricas JSON-simples do retorno do `executar` (sem Path nem objetos)."""
+    """Métricas JSON-simples do retorno do `executar` (sem Path nem objetos).
+
+    `renderizado` nasce sempre falso: o piloto roda em `--so-props` e só o
+    adaptador liga o campo depois de copiar um vídeo final válido.
+    """
     narracao = resultado.get("narracao") or {}
     imagens = resultado.get("imagens") or {}
     roteiro = resultado.get("roteiro") or {}
-    renders = resultado.get("renders") or {}
     return {
         "cenas": len(roteiro.get("cenas") or []),
         "assets": len(roteiro.get("assets") or []),
@@ -502,8 +505,16 @@ def _metricas(resultado: dict) -> dict:
         "imagens_regeneradas": int(imagens.get("regeneradas") or 0),
         "imagens_custo_estimado_usd": round(
             int(imagens.get("geradas") or 0) * PILOTO.CUSTO_IMAGEM_ESTIMADO_USD, 6),
-        "renderizado": bool(renders.get(ESTILO)),
+        "renderizado": False,
     }
+
+
+def _video_final_valido(caminho: Path) -> bool:
+    """Vídeo final só conta quando existe e tem conteúdo (não vazio)."""
+    try:
+        return caminho.is_file() and caminho.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _fontes_audio(t2: Path) -> list[str]:
@@ -1039,13 +1050,24 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
         }
 
     destino = pasta_saida / "short.mp4"
-    _renderizar_pelo_executor(t2, t2 / f"piloto_{ESTILO}.mp4")
     origem = t2 / f"piloto_{ESTILO}.mp4"
-    if not origem.is_file():
+    _renderizar_pelo_executor(t2, origem)
+    if not _video_final_valido(origem):
         raise RuntimeError(
-            f"o render do T2 não gerou {origem} (composição ausente no kit?)")
+            f"o render do T2 não gerou um vídeo final válido em {origem} "
+            "(arquivo ausente ou vazio)")
     # O piloto mixa perto de -19,5 LUFS; o contrato EN pede -16 a -13. Normaliza
     # o áudio no próprio render antes de gravar o short.mp4 (vídeo em copy).
     normalizar_loudness(origem, contrato)
+    if not _video_final_valido(origem):
+        raise RuntimeError(
+            f"a normalização do T2 não deixou um vídeo final válido em "
+            f"{origem} (arquivo vazio)")
     shutil.copy2(origem, destino)
+    if not _video_final_valido(destino):
+        raise RuntimeError(
+            f"a cópia do T2 não gerou um vídeo final válido em {destino} "
+            "(arquivo vazio)")
+    # Só aqui o vídeo final existe de fato; a métrica segue para o manifesto.
+    metricas["renderizado"] = True
     return resultado_t2
