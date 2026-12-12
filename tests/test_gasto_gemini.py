@@ -113,7 +113,10 @@ def test_http_de_erro_sem_texto_e_fallback_codex_nao_gravam_linha(
     with pytest.raises(RuntimeError, match="Gemini sem conteudo"):
         llm._chamar_gemini(llm.GEMINI_BASE, MODEL, "chave-fixture",
                            [{"role": "user", "content": "oi"}], "medium", 32000)
-    assert _linhas() == []
+    # Conteudo invalido (SAFETY) ainda gastou tokens: uma linha, sem payload.
+    linhas_safety = _linhas()
+    assert len(linhas_safety) == 1
+    assert json.loads(linhas_safety[0])["totalTokenCount"] == 2121
 
     # Fallback Codex: o uso nao tem usageMetadata do Gemini e nao vira linha.
     auth = tmp_path / "auth.json"
@@ -130,7 +133,7 @@ def test_http_de_erro_sem_texto_e_fallback_codex_nao_gravam_linha(
 
     monkeypatch.setattr(requests, "post", post_cadeia)
     assert llm.completar([{"role": "user", "content": "oi"}]) == "texto do codex"
-    assert _linhas() == []
+    assert len(_linhas()) == 1
 
 
 def _token_codex() -> str:
