@@ -1,4 +1,5 @@
 """Coleta de virais (treg + storyboard Gemini) offline, com fixtures reais."""
+import fcntl
 import json
 import os
 import sys
@@ -436,7 +437,8 @@ def test_coleta_cria_referencia_completa_e_e_idempotente(tmp_path, monkeypatch):
     assert primeiro["custo_usd"] == pytest.approx(0.001 + 3 * 0.0011)
 
     base = tmp_path / "referencias"
-    pastas = sorted(pasta.name for pasta in base.iterdir())
+    pastas = sorted(pasta.name for pasta in base.iterdir()
+                    if not pasta.name.startswith("."))
     assert pastas == ["7702646512320318734", "7705604752825928991",
                       "7708465641283456269"]
     for nome in pastas:
@@ -563,6 +565,7 @@ def test_coleta_preserva_destino_reaparecido_durante_download(tmp_path):
     base = tmp_path / "referencias"
     aweme_id = "7708465641283456269"
     base_exec = _executor_falso([], busca=_busca_uma())
+    storyboards = 0
 
     def baixar_com_destino(_url, destino):
         pasta = base / aweme_id
@@ -571,17 +574,24 @@ def test_coleta_preserva_destino_reaparecido_durante_download(tmp_path):
         (pasta / "marca.txt").write_text("intacta", encoding="utf-8")
         Path(destino).write_bytes(b"mp4")
 
+    def storyboard_proibido(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
     executor = referencias.Executor(
         treg=base_exec.treg, baixar=baixar_com_destino,
-        storyboard=base_exec.storyboard, duracao=base_exec.duracao)
+        storyboard=storyboard_proibido, duracao=base_exec.duracao)
     resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"], executor=executor)
 
     assert resumo["novas"] == 0
     assert resumo["descartados"].get("duplicado") == 1
     assert any("reapareceu" in aviso for aviso in resumo["avisos"])
+    assert storyboards == 0
     assert (base / aweme_id / "marca.txt").is_file()
     assert (base / aweme_id / "NAO-APAGAR.md").is_file()
-    assert sorted(p.name for p in base.iterdir()) == [aweme_id]
+    assert sorted(p.name for p in base.iterdir()
+                  if not p.name.startswith(".")) == [aweme_id]
 
 
 def test_listar_ignora_staging_com_ponto_e_evita_duplicata(tmp_path):
@@ -780,6 +790,44 @@ def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
     assert removidos == [str(base / "velho" / "video.mp4")]
     assert (base / "velho" / "meta.json").is_file()
     assert (base / "novo" / "video.mp4").is_file()
+
+
+def test_limpar_videos_antigos_varre_staging_com_ponto_e_ignora_trava(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    agora = 1000.0 + 20 * 86400
+
+    staging_velho = base / ".7708465641283456269.abcd1234"
+    staging_velho.mkdir()
+    video_velho = staging_velho / "video.mp4"
+    video_velho.write_bytes(b"x")
+    os.utime(video_velho, (1000.0, 1000.0))
+
+    staging_novo = base / ".7708465641283456269.efgh5678"
+    staging_novo.mkdir()
+    video_novo = staging_novo / "video.mp4"
+    video_novo.write_bytes(b"x")
+    os.utime(video_novo, (agora, agora))
+
+    dot_nao_staging = base / ".tmp"
+    dot_nao_staging.mkdir()
+    video_dot = dot_nao_staging / "video.mp4"
+    video_dot.write_bytes(b"x")
+    os.utime(video_dot, (1000.0, 1000.0))
+
+    trava = base / ".7708465641283456269.lock"
+    trava.write_text("", encoding="utf-8")
+    os.utime(trava, (1000.0, 1000.0))
+
+    removidos = referencias.limpar_videos_antigos(str(tmp_path), agora=agora)
+
+    assert removidos == [str(video_velho)]
+    assert not video_velho.exists()
+    assert staging_velho.is_dir()
+    assert video_novo.is_file()
+    assert staging_novo.is_dir()
+    assert video_dot.is_file()
+    assert trava.is_file()
 
 
 @pytest.mark.parametrize("onde", ["raiz", "referencias", "pasta"])
@@ -1216,7 +1264,8 @@ def test_coleta_descarta_tamanho_quando_baixar_estoura_e_limpa_staging(
         raiz=str(tmp_path), termos=["x"], executor=executor)
     assert resumo["novas"] == 0
     assert resumo["descartados"]["tamanho"] == 1
-    restos = [p.name for p in (tmp_path / "referencias").iterdir()]
+    restos = [p.name for p in (tmp_path / "referencias").iterdir()
+              if not p.name.startswith(".")]
     assert restos == []
 
 
@@ -1243,3 +1292,158 @@ def test_coleta_teto_usd_none_usa_o_padrao_e_para_na_busca(tmp_path):
     assert resumo["buscas"] == 1
     assert resumo["custo_usd"] == pytest.approx(0.4)
     assert chamadas == [(referencias.COMANDO_BUSCA, {"q": "um", "limit": 20})]
+
+
+# --- limpeza com symlink no caminho ------------------------------------------
+
+@pytest.mark.parametrize("onde", ["raiz", "base"])
+def test_limpar_videos_antigos_avisa_e_preserva_com_symlink_no_caminho(
+        tmp_path, capsys, onde):
+    real = tmp_path / "real"
+    base = real / "referencias"
+    pasta = base / "velho"
+    pasta.mkdir(parents=True)
+    video = pasta / "video.mp4"
+    video.write_bytes(b"x")
+    os.utime(video, (1000.0, 1000.0))
+    agora = 1000.0 + 20 * 86400
+
+    if onde == "raiz":
+        raiz = tmp_path / "link-raiz"
+        raiz.symlink_to(real, target_is_directory=True)
+    else:
+        raiz = real
+        destino = tmp_path / "fora-referencias"
+        base.rename(destino)
+        (real / "referencias").symlink_to(destino, target_is_directory=True)
+
+    assert referencias.limpar_videos_antigos(str(raiz), agora=agora) == []
+    assert video.is_file()
+    assert "symlink" in capsys.readouterr().err.lower()
+
+
+# --- trava por referencia e coleta concorrente -------------------------------
+
+def test_coleta_respeita_trava_de_referencia_em_andamento(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    aweme_id = "7708465641283456269"
+    trava = base / f".{aweme_id}.lock"
+    chamadas: list = []
+    base_exec = _executor_falso(chamadas, busca=_busca_uma())
+    storyboards = 0
+
+    def storyboard_proibido(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg, baixar=base_exec.baixar,
+        storyboard=storyboard_proibido, duracao=base_exec.duracao)
+    with open(trava, "a+b") as dono:
+        fcntl.flock(dono, fcntl.LOCK_EX)
+        resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"],
+                                     executor=executor)
+
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("duplicado") == 1
+    assert storyboards == 0
+    assert not [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert trava.is_file()
+    assert not (base / aweme_id).exists()
+    assert any("concorrente" in aviso for aviso in resumo["avisos"])
+
+
+def test_trava_de_referencia_ativa_e_liberada_no_fechamento(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    aweme_id = "7708465641283456269"
+
+    dono = referencias._reservar_referencia(str(base), aweme_id)
+    assert dono is not None
+    try:
+        assert referencias._reservar_referencia(str(base), aweme_id) is None
+    finally:
+        referencias._liberar_referencia(dono)
+
+    # Liberada no close e sem unlink: arquivo fica, trava nao.
+    assert (base / f".{aweme_id}.lock").is_file()
+    segundo = referencias._reservar_referencia(str(base), aweme_id)
+    assert segundo is not None
+    referencias._liberar_referencia(segundo)
+
+
+def test_reserva_de_referencia_nao_segue_symlink_de_trava(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    alvo = tmp_path / "fora"
+    alvo.write_text("intacto", encoding="utf-8")
+    (base / ".1.lock").symlink_to(alvo)
+
+    with pytest.raises(OSError):
+        referencias._reservar_referencia(str(base), "1")
+    assert alvo.read_text(encoding="utf-8") == "intacto"
+
+
+def test_coleta_revalida_pasta_completa_criada_apos_a_reserva(tmp_path, monkeypatch):
+    aweme_id = "7708465641283456269"
+    chamadas: list = []
+    base_exec = _executor_falso(chamadas, busca=_busca_uma())
+    storyboards = 0
+
+    def storyboard_proibido(caminho, duracao, frases):
+        nonlocal storyboards
+        storyboards += 1
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg, baixar=base_exec.baixar,
+        storyboard=storyboard_proibido, duracao=base_exec.duracao)
+    real = referencias._reservar_referencia
+
+    def reservar_com_pasta(base_dir, id_):
+        _gravar_ref_livre(tmp_path, id_)
+        return real(base_dir, id_)
+
+    monkeypatch.setattr(referencias, "_reservar_referencia", reservar_com_pasta)
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"], executor=executor)
+
+    pasta = tmp_path / "referencias" / aweme_id
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("ja_coletado") == 1
+    assert storyboards == 0
+    assert not [c for c, _ in chamadas if c == referencias.COMANDO_CAPTIONS]
+    assert (pasta / "meta.json").is_file()
+    # A trava fica no disco, mas o close libera: nova reserva funciona.
+    assert (tmp_path / "referencias" / f".{aweme_id}.lock").is_file()
+    nova = real(str(tmp_path / "referencias"), aweme_id)
+    assert nova is not None
+    referencias._liberar_referencia(nova)
+
+
+def test_coleta_nao_sobrescreve_destino_que_reaparece_apos_storyboard(tmp_path):
+    base = tmp_path / "referencias"
+    aweme_id = "7708465641283456269"
+    base_exec = _executor_falso([], busca=_busca_uma())
+
+    def storyboard_cria_destino(caminho, duracao, frases):
+        pasta = base / aweme_id
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / "NAO-APAGAR.md").write_text("protegido", encoding="utf-8")
+        (pasta / "marca.txt").write_text("intacta", encoding="utf-8")
+        return base_exec.storyboard(caminho, duracao, frases)
+
+    executor = referencias.Executor(
+        treg=base_exec.treg, baixar=base_exec.baixar,
+        storyboard=storyboard_cria_destino, duracao=base_exec.duracao)
+    resumo = referencias.coletar(raiz=str(tmp_path), termos=["x"], executor=executor)
+
+    pasta = base / aweme_id
+    assert resumo["novas"] == 0
+    assert resumo["descartados"].get("duplicado") == 1
+    assert (pasta / "marca.txt").is_file()
+    assert (pasta / "NAO-APAGAR.md").is_file()
+    assert not (pasta / "meta.json").exists()
+    assert sorted(p.name for p in base.iterdir()
+                  if not p.name.startswith(".")) == [aweme_id]
