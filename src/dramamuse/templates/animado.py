@@ -520,14 +520,22 @@ def _video_final_valido(caminho: Path) -> bool:
 def _copiar_video_atomico(origem: Path, destino: Path) -> None:
     """Publica `origem` em `destino` sem nunca deixar um `short.mp4` parcial.
 
-    A cópia vai para um temporário no MESMO diretório do destino, é validada e
-    só então substitui o destino com `os.replace` (troca atômica). Uma falha ou
-    cópia vazia deixa o vídeo anterior intacto e o temporário é sempre removido.
+    A cópia vai para um temporário no MESMO diretório do destino, tem o tamanho
+    conferido contra a origem (`st_size` igual) e o conteúdo sincronizado com
+    `os.fsync` antes de substituir o destino com `os.replace` (troca atômica).
+    Uma falha, cópia vazia ou cópia truncada (tamanho menor sem erro de I/O)
+    deixa o vídeo anterior intacto e o temporário é sempre removido.
+
+    `destino` é tratado como ENTRADA do diretório do episódio: quando é um
+    symlink, `os.replace` troca o próprio link e nunca escreve no arquivo
+    apontado (o alvo fica intacto). Só a entrada no diretório do episódio é
+    substituída.
     """
     if not _video_final_valido(origem):
         raise RuntimeError(
             f"o render do T2 não gerou um vídeo final válido em {origem} "
             "(arquivo ausente ou vazio)")
+    tamanho_origem = origem.stat().st_size
     destino.parent.mkdir(parents=True, exist_ok=True)
     descritor, caminho_tmp = tempfile.mkstemp(
         dir=destino.parent, prefix=destino.name + ".", suffix=".tmp")
@@ -539,6 +547,18 @@ def _copiar_video_atomico(origem: Path, destino: Path) -> None:
             raise RuntimeError(
                 f"a cópia do T2 gerou um vídeo final vazio em {tmp} "
                 "(arquivo vazio)")
+        tamanho_copia = tmp.stat().st_size
+        if tamanho_copia != tamanho_origem:
+            raise RuntimeError(
+                f"a cópia do T2 ficou com {tamanho_copia} bytes, diferente da "
+                f"origem ({tamanho_origem} bytes): destino anterior preservado")
+        # O conteúdo precisa estar no disco antes do replace: sem o fsync um
+        # crash pode publicar um short.mp4 com blocos antigos/zerados.
+        fd = os.open(tmp, os.O_RDWR)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp, destino)
     finally:
         if tmp.exists():

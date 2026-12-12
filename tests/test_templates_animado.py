@@ -490,6 +490,44 @@ def test_publicacao_do_short_mp4_copia_parcial_preserva_o_anterior(
     assert not [p for p in tmp_path.iterdir() if p.name.startswith("short.mp4.")]
 
 
+def test_publicacao_do_short_mp4_copia_truncada_preserva_o_anterior(
+        tmp_path, monkeypatch):
+    """copy2 que trunca SEM levantar erro não pode publicar o short.mp4."""
+    origem = tmp_path / "piloto_recortes.mp4"
+    origem.write_bytes(b"novo-conteudo")
+    destino = tmp_path / "short.mp4"
+    destino.write_bytes(b"antigo")
+
+    def copy2_truncado(src, dst, **kwargs):
+        Path(dst).write_bytes(b"no")  # cópia pela metade, sem exceção
+        return dst
+
+    monkeypatch.setattr(animado.shutil, "copy2", copy2_truncado)
+    with pytest.raises(RuntimeError, match="diferente da origem"):
+        animado._copiar_video_atomico(origem, destino)
+
+    assert destino.read_bytes() == b"antigo"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("short.mp4.")]
+
+
+def test_publicacao_do_short_mp4_destino_symlink_nao_escreve_no_alvo(tmp_path):
+    """Destino symlink: troca a entrada do episódio, o arquivo apontado fica intacto."""
+    alvo = tmp_path / "video-compartilhado.mp4"
+    alvo.write_bytes(b"alvo intacto")
+    destino = tmp_path / "short.mp4"
+    destino.symlink_to(alvo)
+    origem = tmp_path / "t2" / "piloto_recortes.mp4"
+    origem.parent.mkdir()
+    origem.write_bytes(b"novo")
+
+    animado._copiar_video_atomico(origem, destino)
+
+    assert alvo.read_bytes() == b"alvo intacto"
+    assert not destino.is_symlink()
+    assert destino.read_bytes() == b"novo"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("short.mp4.")]
+
+
 def test_publicacao_do_short_mp4_falha_sem_anterior_nao_cria_destino(tmp_path):
     origem = tmp_path / "piloto_recortes.mp4"
     origem.write_bytes(b"")
