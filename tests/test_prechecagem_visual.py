@@ -178,4 +178,4 @@ def test_prompt_de_geracao_exige_titulos_legiveis():
         [], [], plano, 360, "kit", False,
     )
     assert "LEGIBLE TITLES" in sys_prompt
-    assert "y < 290" in sys_prompt
+    assert "y < 350" in sys_prompt
