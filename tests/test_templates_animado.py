@@ -323,6 +323,11 @@ def test_metricas_e_props_registram_o_provedor_efetivo():
     assert metricas["voz_tts"] == "en-US-ChristopherNeural"
     assert metricas["fallback_tts"] == "gemini 429"
     assert metricas["ppm"] == 150.0
+    # `--so-props` nunca renderiza: mesmo com renders no retorno do piloto o
+    # adaptador só liga o campo depois da cópia do vídeo final.
+    assert metricas["renderizado"] is False
+    assert animado._metricas({"renders": {"recortes": True}})[
+        "renderizado"] is False
 
     props = animado.PILOTO.montar_props(
         {"cenas": [], "assets": []}, narracao, "recortes")
@@ -344,8 +349,8 @@ def test_mascote_ausente_falha_antes_de_gastar(tmp_path, monkeypatch):
     assert chamadas == []
 
 
-@pytest.mark.parametrize("falha", [False, True])
-def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, falha):
+@pytest.mark.parametrize("modo", ["ok", "falha", "vazio"])
+def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, modo):
     from dramamuse import remotion_executor
     import tempfile
 
@@ -379,6 +384,9 @@ def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, fa
 
     def normalizar(caminho, contrato=None):
         normalizadas.append(caminho)
+        if modo == "vazio":
+            # Simula um ffmpeg de loudness que deixou a saída vazia.
+            Path(caminho).write_bytes(b"")
         return str(caminho)
 
     monkeypatch.setattr(animado, "normalizar_loudness", normalizar)
@@ -397,7 +405,7 @@ def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, fa
         assert (kit / "node_modules").is_dir()
         saida = Path(cmd[cmd.index("PilotoRecortes") + 1])
         assert saida == tmp_path / "out/t2/piloto_recortes.mp4"
-        if falha:
+        if modo == "falha":
             raise RuntimeError("render interrompido")
         (kit / saida).write_bytes(b"mp4")
 
@@ -406,12 +414,20 @@ def test_render_do_t2_com_out_relativo_limpa_workspace(tmp_path, monkeypatch, fa
     pasta_trabalho.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=pasta_trabalho) as raiz:
         monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", raiz)
-        if falha:
+        if modo == "falha":
             with pytest.raises(RuntimeError, match="render interrompido"):
                 animado.renderizar_animado("out", _roteiro(), dry_run=True)
+            assert not Path("out/short.mp4").exists()
+        elif modo == "vazio":
+            # Saída vazia não é vídeo final: falha e não chega ao short.mp4.
+            with pytest.raises(RuntimeError, match="vídeo final válido"):
+                animado.renderizar_animado("out", _roteiro(), dry_run=True)
+            assert normalizadas
+            assert not Path("out/short.mp4").exists()
         else:
             resultado = animado.renderizar_animado("out", _roteiro(), dry_run=True)
             assert resultado["mp4"] == "short.mp4"
+            assert resultado["metricas"]["renderizado"] is True
             assert Path("out/short.mp4").read_bytes() == b"mp4"
             assert Path(normalizadas[0]) == Path("out/t2/piloto_recortes.mp4")
         assert len(chamadas) == 2
