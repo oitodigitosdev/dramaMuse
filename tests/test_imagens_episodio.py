@@ -111,6 +111,75 @@ def test_png_alterado_nao_herda_origem_antiga(tmp_path, monkeypatch):
     assert rec.origem_imagem(str(tmp_path), "cena-01.png") == "runware"
 
 
+# -- recibo divergente x ausente --------------------------------------------
+
+def test_resultado_recibo_divergente_nao_herda_saida_nem_manifesto(tmp_path):
+    _png(tmp_path / "cena-01.png")
+    rec.registrar_imagem(str(tmp_path), "cena-01.png", "minimax")
+    _png(tmp_path / "cena-01.png", cor=(200, 1, 1))  # byte diferente do pago
+    produtor = _produtor(tmp_path, cenas=1, origens_antigas=["runware"])
+
+    saida = produtor.resultado(
+        {"imagens": ["cena-01.png"], "origens": ["cartela"]})
+
+    # Origem explicitamente desconhecida: nem saida nem manifesto antigos.
+    assert saida["origens"] == [None]
+
+
+def test_reaproveitar_reusa_arquivo_sem_recibo_e_sem_manifesto(tmp_path, monkeypatch):
+    _png(tmp_path / "cena-01.png")
+
+    def proibido(*a, **k):
+        raise AssertionError("arquivo existente sem recibo nao podia ser pago de novo")
+
+    monkeypatch.setattr(imagens_episodio.minimax, "gerar_imagem", proibido)
+    produtor = _produtor(tmp_path, cenas=1, reaproveitar=True)
+
+    lote = produtor.gerar_lote()
+
+    assert lote == {"imagens": ["cena-01.png"], "origens": [None]}
+
+
+def test_gerar_lote_recibo_divergente_regera_e_nao_herda_manifesto(tmp_path, monkeypatch):
+    _png(tmp_path / "cena-01.png")
+    rec.registrar_imagem(str(tmp_path), "cena-01.png", "minimax")
+    _png(tmp_path / "cena-01.png", cor=(200, 1, 1))
+    geradas = []
+
+    def gerar(prompt, destino, dry_run=False, **kwargs):
+        geradas.append(destino)
+        _png(Path(destino), cor=(1, 200, 1))
+        return "runware"
+
+    monkeypatch.setattr(imagens_episodio.minimax, "gerar_imagem", gerar)
+    produtor = _produtor(tmp_path, cenas=1, reaproveitar=True,
+                         origens_antigas=["minimax"])
+
+    lote = produtor.gerar_lote()
+
+    assert len(geradas) == 1
+    assert lote["origens"] == ["runware"]
+    assert rec.origem_imagem(str(tmp_path), "cena-01.png") == "runware"
+
+
+def test_resultado_le_checkpoint_uma_vez_por_chamada(tmp_path, monkeypatch):
+    for i in (1, 2, 3):
+        _png(tmp_path / f"cena-{i:02d}.png")
+    produtor = _produtor(tmp_path, cenas=3)
+    chamadas = []
+    original = rec.carregar
+
+    def carregar_contando(pasta):
+        chamadas.append(pasta)
+        return original(pasta)
+
+    monkeypatch.setattr(rec, "carregar", carregar_contando)
+
+    produtor.resultado(None)
+
+    assert len(chamadas) == 1
+
+
 # -- fluxo real (pipeline._gerar_episodio) offline ---------------------------
 
 def _roteiro_json(palavras: int = 22) -> dict:

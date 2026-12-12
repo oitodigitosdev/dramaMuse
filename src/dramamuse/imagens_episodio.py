@@ -14,6 +14,7 @@ nenhuma das duas fontes, a imagem e regerada e a origem vem do provedor.
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
@@ -50,6 +51,14 @@ def imagem_valida(dest: str) -> bool:
         return True
     except (OSError, ValueError):
         return False
+
+
+def _sha256_arquivo(path: str) -> str | None:
+    try:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return None
 
 
 class ProdutorImagens:
@@ -95,9 +104,12 @@ class ProdutorImagens:
             return
         quantidade = (min(1, self.total_imagens_tomadas) if self.remotion_ativo
                       else self.total_imagens_tomadas)
+        parciais = estado.get("imagens_parciais") or {}
         if not self.imagens_compativeis or any(
                 (not imagem_valida(os.path.join(self.pasta, f"imagem-{i:02d}.png"))
-                 or rec.origem_imagem(self.pasta, f"imagem-{i:02d}.png") is None)
+                 or self._origem_do_disco(f"imagem-{i:02d}.png",
+                                          os.path.join(self.pasta, f"imagem-{i:02d}.png"),
+                                          parciais) is None)
                 for i in range(1, quantidade + 1)):
             estado["concluidas"].remove("imagens")
             estado["saidas"].pop("imagens", None)
@@ -110,11 +122,39 @@ class ProdutorImagens:
                 or nome in self.imagens_desta_execucao
                 or (self.imagens_compativeis and imagem_valida(dest)))
 
-    def _origem_do_disco(self, nome: str, dest: str) -> str | None:
+    def _parciais(self) -> dict:
+        """Recibos de imagem lidos uma vez por operacao (nunca por imagem)."""
+        parciais = rec.carregar(self.pasta).get("imagens_parciais")
+        return parciais if isinstance(parciais, dict) else {}
+
+    def _classificar_recibo(self, nome: str, dest: str,
+                            parciais: dict) -> tuple[str, str | None]:
+        """(situacao, origem) com `situacao` em `valido`, `divergente` ou `ausente`.
+
+        Recibo divergente (hash do arquivo diferente do gravado) e uma terceira
+        situacao: nao e "sem recibo". O chamador nunca pode herdar saida ou
+        manifesto antigo nesse caso; so o recibo valido prova a proveniencia.
+        """
+        recibo = parciais.get(nome) if isinstance(parciais, dict) else None
+        if not isinstance(recibo, dict) or not os.path.isfile(dest):
+            return "ausente", None
+        digest = _sha256_arquivo(dest)
+        if digest is None:
+            return "ausente", None
+        if digest == recibo.get("sha256"):
+            origem = recibo.get("origem")
+            return "valido", str(origem) if origem else None
+        return "divergente", None
+
+    def _origem_do_disco(self, nome: str, dest: str,
+                         parciais: dict | None = None) -> str | None:
         """Origem validada pelo hash do recibo; None se o arquivo mudou/sumiu."""
         if not os.path.isfile(dest):
             return None
-        return rec.origem_imagem(self.pasta, nome)
+        if parciais is None:
+            parciais = self._parciais()
+        situacao, origem = self._classificar_recibo(nome, dest, parciais)
+        return origem if situacao == "valido" else None
 
     def _origem_do_manifesto(self, indice: int) -> str | None:
         if indice < len(self.origens_antigas):
@@ -131,6 +171,7 @@ class ProdutorImagens:
         feitos: list[str] = []
         orig: list[str | None] = []
         pedidos: list[tuple[int, str, str, dict[str, object]]] = []
+        parciais = self._parciais()
         if self.ct.tomadas:
             for cena in self.roteiro["cenas"]:
                 for img in cena["imagens"]:
@@ -177,17 +218,20 @@ class ProdutorImagens:
             for i, cena in enumerate(self.roteiro["cenas"], 1):
                 dest = os.path.join(self.pasta, f"cena-{i:02d}.png")
                 nome = os.path.basename(dest)
-                origem = self._origem_do_disco(nome, dest)
-                if origem is not None and self._pode_reusar(nome, dest):
+                situacao, origem = self._classificar_recibo(nome, dest, parciais)
+                if situacao == "valido" and origem is not None and self._pode_reusar(nome, dest):
                     orig.append(origem)
                     feitos.append(dest)
                     continue
-                if self.reaproveitar and os.path.isfile(dest):
+                # Recibo divergente nunca herda manifesto/saida antiga: cai na
+                # geracao abaixo. Sem recibo, `--reaproveitar` preserva o legado
+                # (manifesto valido) e, na falta dele, reusa o arquivo existente
+                # com origem desconhecida em vez de pagar outra imagem.
+                if self.reaproveitar and situacao != "divergente" and os.path.isfile(dest):
                     registrada = self._origem_do_manifesto(i - 1)
-                    if registrada is not None:
-                        orig.append(registrada)
-                        feitos.append(dest)
-                        continue
+                    orig.append(registrada)
+                    feitos.append(dest)
+                    continue
                 prompt = _prompt_da_imagem(
                     str(cena["prompt_imagem"]), str(cena.get("personagens") or ""),
                     self.ct.nome)
@@ -197,7 +241,7 @@ class ProdutorImagens:
         pendentes = []
         for i, prompt, dest, kwargs in pedidos:
             nome = os.path.basename(dest)
-            origem = self._origem_do_disco(nome, dest)
+            origem = self._origem_do_disco(nome, dest, parciais)
             if origem is not None and self._pode_reusar(nome, dest):
                 orig[i] = origem
             else:
@@ -247,15 +291,21 @@ class ProdutorImagens:
 
     # -- resultado ------------------------------------------------------
     def _origem_registrada(self, nome: str, indice: int,
-                           registradas: list | None) -> str | None:
+                           registradas: list | None,
+                           parciais: dict) -> str | None:
         """Origem de uma imagem ja no disco: recibo, saida gravada ou manifesto.
 
         Nunca inventa valor: sem recibo valido e sem registro anterior, fica
         None (o verificador reprova) em vez de rotular a imagem com um provedor
-        que nao a gerou.
+        que nao a gerou. Recibo divergente (arquivo diferente do pago) tambem
+        fica None: saida e manifesto antigos nao provam mais nada sobre esse
+        byte e nao podem ser herdados.
         """
-        origem = self._origem_do_disco(nome, os.path.join(self.pasta, nome))
-        if origem is not None:
+        situacao, origem = self._classificar_recibo(
+            nome, os.path.join(self.pasta, nome), parciais)
+        if situacao == "divergente":
+            return None
+        if situacao == "valido" and origem is not None:
             return origem
         if registradas and indice < len(registradas) and registradas[indice]:
             return str(registradas[indice])
@@ -266,18 +316,20 @@ class ProdutorImagens:
 
         A retomada de uma etapa ja concluida pode trazer a saida antiga sem
         `origens` (ou com menos itens que imagens): o recibo no disco e a
-        fonte, e o manifesto do proprio episodio completa o que faltar.
+        fonte, e o manifesto do proprio episodio completa o que faltar. Recibo
+        divergente corta os dois fallbacks. O checkpoint e lido uma vez so.
         """
+        parciais = self._parciais()
         if img_saida and img_saida.get("imagens"):
             nomes = [os.path.basename(str(n)) for n in img_saida["imagens"]]
             registradas = img_saida.get("origens") or []
-            origens = [self._origem_registrada(nome, i, registradas)
+            origens = [self._origem_registrada(nome, i, registradas, parciais)
                        for i, nome in enumerate(nomes)]
         else:
             padrao = "imagem-*.png" if self.ct.tomadas else "cena-*.png"
             nomes = [os.path.basename(p) for p in
                      sorted(glob.glob(os.path.join(self.pasta, padrao)))]
-            origens = [self._origem_registrada(nome, i, None)
+            origens = [self._origem_registrada(nome, i, None, parciais)
                        for i, nome in enumerate(nomes)]
         return {"imagens": [os.path.join(self.pasta, n) for n in nomes],
                 "origens": origens}
