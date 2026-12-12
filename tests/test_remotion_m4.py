@@ -2605,6 +2605,22 @@ def test_regerar_cortes_montagem_recusa_episodio_montado_pelo_llm(tmp_path):
     assert not (pasta / "cortes_montagem.json").exists()
 
 
+def test_regerar_cortes_montagem_preserva_modo_do_manifesto(tmp_path, monkeypatch):
+    pasta = tmp_path / "episodio-fallback"
+    pasta.mkdir()
+    video = pasta / "short.mp4"
+    video.write_bytes(b"mp4-deterministico-fallback")
+    (pasta / "manifesto.json").write_text(
+        json.dumps({"remotion_modo": "deterministico_fallback"}), encoding="utf-8",
+    )
+    (pasta / "plano_visual.json").write_text(json.dumps({"atos": []}), encoding="utf-8")
+    monkeypatch.setattr(remotion_m4, "_duracao_media", lambda _caminho: 2.0)
+    arquivo = remotion_m4.regerar_cortes_montagem(pasta)
+    registro = json.loads(arquivo.read_text(encoding="utf-8"))
+    assert registro["modo"] == "deterministico_fallback"
+    assert registro["sha256_short"] == hashlib.sha256(video.read_bytes()).hexdigest()
+
+
 def test_modo_da_montagem_prioriza_marca_do_tsx_e_so_usa_registro_com_sha(
     tmp_path,
 ):

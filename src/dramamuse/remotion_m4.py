@@ -3424,8 +3424,8 @@ def regerar_cortes_montagem(pasta: str | Path) -> Path:
 
     Reconstroi as mesmas entradas do gravador (`plano_visual.json`, captions do
     SRT/ASS e `roteiro.json`) e roda `plano_de_trechos` so para coletar o
-    registro. Mantem o `sha256_short` do `short.mp4` existente: nada e
-    re-renderizado.
+    registro. Mantem o `sha256_short` do `short.mp4` existente e o `modo`
+    original do registro/manifesto: nada e re-renderizado nem reinterpretado.
 
     So vale para episodio montado no modo deterministico: o `short.mp4` do LLM
     nao segue os cortes do gerador, e gravar o registro deterministico nele
@@ -3436,7 +3436,7 @@ def regerar_cortes_montagem(pasta: str | Path) -> Path:
     if not video.is_file():
         raise FileNotFoundError(f"short.mp4 ausente em {pasta}")
     modo = _modo_da_montagem(pasta)
-    if modo not in ("deterministico", "deterministico_fallback"):
+    if modo is None or modo not in ("deterministico", "deterministico_fallback"):
         raise RuntimeError(
             "regerar_cortes_montagem so aceita episodio montado no modo "
             f"deterministico; {pasta} esta como {modo!r}"
@@ -3462,7 +3462,7 @@ def regerar_cortes_montagem(pasta: str | Path) -> Path:
     )
     return gravar_cortes_montagem(
         pasta, cortes_dos_trechos(trechos), video,
-        fps=FPS, duracao_s=total_frames / FPS,
+        fps=FPS, duracao_s=total_frames / FPS, modo=modo,
     )
 
 def raiz_workspace_remotion() -> Path:

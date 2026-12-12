@@ -1351,6 +1351,54 @@ def test_remover_fundo_runware_teto_antes_do_post(monkeypatch, tmp_path):
     assert conta["imagens"] == {}
 
 
+def test_remover_fundo_runware_erro_http_nao_soma_custo(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"errors": [{"code": "internalError"}]}, status=500))
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.HTTPError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["real_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+@pytest.mark.parametrize("falha", [requests.Timeout, requests.ConnectionError])
+def test_remover_fundo_runware_falha_de_rede_soma_estimativa_e_barra_o_proximo_post(
+        monkeypatch, tmp_path, falha):
+    # O POST pode ter sido aceito e cobrado antes do timeout/conexao cair: a
+    # estimativa precisa entrar para o teto do proximo recorte enxergar o gasto.
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(url)
+        raise falha("sem resposta")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(falha):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    entrada = conta["imagens"]["alfa.png"]
+    assert entrada["estimado_usd"] == pytest.approx(0.0006)
+    assert entrada["tarefa"] == "removeBackground"
+    # A soma estimada passaria do teto: o segundo recorte nao faz outro POST.
+    assert minimax.remover_fundo_runware(
+        origem, tmp_path / "alfa-2.png", "runware-fixture", custo=conta) is None
+    assert len(pedidos) == 1
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+
+
 def test_remover_fundo_runware_post_curto_sem_espera_de_reserva(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     esperas, pedidos = [], []

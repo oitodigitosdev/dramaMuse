@@ -615,6 +615,11 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
     traz um PNG com alfa utilizavel, para o chamador cair no recorte local.
     Quando o teto do episodio nao comporta a estimativa da remocao, devolve
     `None` sem chamar a Runware (o chamador segue no flood-fill, sem erro).
+
+    Se o POST foi enviado e falhou sem resposta conclusiva (timeout, conexao
+    caiu ou resposta OK sem `cost`), a remocao pode ter sido cobrada: a
+    estimativa entra em `estimado_usd` antes de propagar a excecao, para o teto
+    do proximo POST enxergar o gasto possivel, como `_gerar_runware` faz.
     """
     if custo is not None and "imagens" in custo:
         teto = custo.get("teto_usd")
@@ -632,18 +637,32 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
         "outputFormat": "PNG", "outputType": "base64Data", "includeCost": True,
     }
     with _SLOT_INFERENCIA_RUNWARE:
-        resposta = _post_runware(payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
-        verificar_http(resposta)
+        resposta: requests.Response | None = None
+        registrado = False
         try:
-            item = resposta.json()["data"][0]
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise RuntimeError(
-                f"Resposta Runware sem dados de fundo removido: "
-                f"{redigir(str(resposta.text))[:300]}") from None
-        if not isinstance(item, dict):
-            raise RuntimeError("Resposta Runware de fundo removido sem item de imagem")
-        _registrar_custo_runware(custo, item.get("cost"), destino)
-        imagem = _abrir_png_rgba(_conteudo_imagem_runware(item))
+            resposta = _post_runware(
+                payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
+            verificar_http(resposta)
+            try:
+                item = resposta.json()["data"][0]
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                raise RuntimeError(
+                    f"Resposta Runware sem dados de fundo removido: "
+                    f"{redigir(str(resposta.text))[:300]}") from None
+            if not isinstance(item, dict):
+                raise RuntimeError("Resposta Runware de fundo removido sem item de imagem")
+            _registrar_custo_runware(custo, item.get("cost"), destino)
+            registrado = True
+            imagem = _abrir_png_rgba(_conteudo_imagem_runware(item))
+        finally:
+            # O POST pode ter sido aceito e cobrado mesmo sem resposta
+            # conclusiva (timeout, conexao caiu depois do envio ou resposta OK
+            # sem `cost`): a estimativa entra antes de propagar a excecao para
+            # o teto do proximo POST enxergar o gasto possivel. A recusa de
+            # reserva/resposta nao OK nao e cobrada e nao soma nada.
+            if (not registrado and custo is not None
+                    and (resposta is None or resposta.ok)):
+                _registrar_custo_runware(custo, None, destino)
     return _gravar_rgba(imagem, destino)
 
 
