@@ -78,6 +78,8 @@ MIN_TOMADAS = 3
 MARGEM_DURACAO_S = 0.5
 TAMANHO_MAX_VIDEO = 14 * 1024 * 1024
 RETENCAO_VIDEO_DIAS = 14
+# Staging da coleta: `.<aweme_id>.XXXX` criado por `tempfile.mkdtemp`.
+_NOME_STAGING = re.compile(r"\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+")
 
 COMANDO_BUSCA = "treg.tiktok.search.videos"
 COMANDO_CAPTIONS = "anyapi.tiktok.video.captions"
@@ -790,7 +792,9 @@ def limpar_videos_antigos(raiz: str | None = None, dias: int = RETENCAO_VIDEO_DI
 
     `NAO-APAGAR.md` na raiz, em `referencias/` ou na pasta da referencia protege
     tudo ali. A inspecao usa `lstat` (nunca segue symlink) e erro de leitura
-    preserva o video.
+    preserva o video. Travas `.id.lock` nunca sao tocadas; o staging
+    `.<id>.XXXX` abandonado por processo morto tem o `video.mp4` vencido varrido,
+    sem apagar a pasta.
     """
     raiz_efetiva = raiz if raiz is not None else raiz_padrao()
     base = pasta_referencias(raiz_efetiva)
@@ -816,8 +820,12 @@ def limpar_videos_antigos(raiz: str | None = None, dias: int = RETENCAO_VIDEO_DI
     limite = (time.time() if agora is None else agora) - dias * 86400
     removidos: list[str] = []
     for nome in nomes:
-        if nome.startswith("."):
-            # Travas e staging sao arquivos com ponto; a limpeza nao os varre.
+        if nome.endswith(".lock"):
+            # Travas nunca sao varridas nem apagadas.
+            continue
+        if nome.startswith(".") and not _NOME_STAGING.fullmatch(nome):
+            # Outras entradas com ponto ficam de fora; so o staging da coleta
+            # (.<id>.XXXX) e varrido, para o mp4 vencido nao ficar preso.
             continue
         pasta = os.path.join(base, nome)
         video = os.path.join(pasta, "video.mp4")

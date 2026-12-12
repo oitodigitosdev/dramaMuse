@@ -792,6 +792,44 @@ def test_limpar_videos_antigos_apaga_so_o_mp4_velho(tmp_path):
     assert (base / "novo" / "video.mp4").is_file()
 
 
+def test_limpar_videos_antigos_varre_staging_com_ponto_e_ignora_trava(tmp_path):
+    base = tmp_path / "referencias"
+    base.mkdir(parents=True)
+    agora = 1000.0 + 20 * 86400
+
+    staging_velho = base / ".7708465641283456269.abcd1234"
+    staging_velho.mkdir()
+    video_velho = staging_velho / "video.mp4"
+    video_velho.write_bytes(b"x")
+    os.utime(video_velho, (1000.0, 1000.0))
+
+    staging_novo = base / ".7708465641283456269.efgh5678"
+    staging_novo.mkdir()
+    video_novo = staging_novo / "video.mp4"
+    video_novo.write_bytes(b"x")
+    os.utime(video_novo, (agora, agora))
+
+    dot_nao_staging = base / ".tmp"
+    dot_nao_staging.mkdir()
+    video_dot = dot_nao_staging / "video.mp4"
+    video_dot.write_bytes(b"x")
+    os.utime(video_dot, (1000.0, 1000.0))
+
+    trava = base / ".7708465641283456269.lock"
+    trava.write_text("", encoding="utf-8")
+    os.utime(trava, (1000.0, 1000.0))
+
+    removidos = referencias.limpar_videos_antigos(str(tmp_path), agora=agora)
+
+    assert removidos == [str(video_velho)]
+    assert not video_velho.exists()
+    assert staging_velho.is_dir()
+    assert video_novo.is_file()
+    assert staging_novo.is_dir()
+    assert video_dot.is_file()
+    assert trava.is_file()
+
+
 @pytest.mark.parametrize("onde", ["raiz", "referencias", "pasta"])
 def test_limpar_videos_antigos_respeita_nao_apagar(tmp_path, onde):
     base = tmp_path / "referencias"
