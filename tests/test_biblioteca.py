@@ -122,6 +122,134 @@ def test_reimportacao_identica_confere_arquivos_no_disco(lib, tmp_path):
     assert biblioteca.verificar()["ok"] is False
 
 
+def test_recuperar_ausentes_restaura_so_os_ausentes(lib, tmp_path, capsys):
+    """Observação #415: recuperação explícita recria ausentes com sha idêntico."""
+    arquivos = _png_personagem("abuela", poses=("base", "parada"), pasta=tmp_path)
+    entrada = biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+    catalogo = lib / biblioteca.CATALOGO
+    antes = catalogo.read_bytes()
+    (lib / "personagens" / "abuela" / "parada.png").unlink()
+
+    # padrão continua recusando
+    with pytest.raises(ValueError, match="ausente"):
+        biblioteca.importar(arquivos, {
+            "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+            "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+
+    # recuperação explícita recria as duas poses ausentes (base e parada)
+    (lib / "personagens" / "abuela" / "base.png").unlink()
+    de_novo = biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"},
+        recuperar_ausentes=True)
+    assert de_novo == entrada
+    assert (lib / "personagens" / "abuela" / "base.png").read_bytes() == \
+        arquivos["base"].read_bytes()
+    assert (lib / "personagens" / "abuela" / "parada.png").read_bytes() == \
+        arquivos["parada"].read_bytes()
+    assert catalogo.read_bytes() == antes  # catálogo não muda
+    assert biblioteca.verificar()["ok"] is True
+    assert "recuperado" in capsys.readouterr().err
+
+
+def test_recuperar_ausentes_nunca_sobrescreve_alterado_nem_caminho_inseguro(
+        lib, tmp_path, capsys):
+    arquivos = _png_personagem("abuela", pasta=tmp_path)
+    biblioteca.importar(arquivos, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"})
+    alterado = lib / "personagens" / "abuela" / "parada.png"
+
+    # arquivo alterado: nem com recuperação é sobrescrito
+    alterado.write_bytes(b"\x89PNG\r\n\x1a\nadulterado")
+    with pytest.raises(ValueError, match="sha diferente"):
+        biblioteca.importar(arquivos, {
+            "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+            "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"},
+            recuperar_ausentes=True)
+    assert alterado.read_bytes().endswith(b"adulterado")
+
+    # caminho inseguro no catálogo: nem com recuperação escreve fora da raiz
+    entrada = biblioteca.obter("abuela")
+    entrada["arquivos"]["base"] = "../fora.png"
+    catalogo = lib / biblioteca.CATALOGO
+    catalogo.write_text(json.dumps(entrada) + "\n", encoding="utf-8")
+    (lib / "personagens" / "abuela" / "base.png").unlink()
+    with pytest.raises(ValueError, match="fora da biblioteca"):
+        biblioteca.importar(arquivos, {
+            "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+            "tags": ["old"], "nomes": ["abuela"], "descricao": "old woman"},
+            recuperar_ausentes=True)
+    assert not (lib.parent / "fora.png").exists()
+
+
+def test_cli_recuperar_ausentes(lib, tmp_path):
+    fonte = _wav(tmp_path / "a.wav")
+    biblioteca.importar({"base": fonte}, _sfx_entry("bark"))
+    (lib / "sfx" / "bark.wav").unlink()
+    pasta = tmp_path / "baixados"
+    pasta.mkdir()
+    _wav(pasta / "a.wav")
+    manifesto = tmp_path / "manifesto.jsonl"
+    manifesto.write_text(json.dumps({
+        "id": "bark", "arquivo": "a.wav", "titulo": "Bark",
+        "pagina": "https://e/1", "autor": "A", "licenca": "Pixabay",
+        "tipo": "sfx"}) + "\n", encoding="utf-8")
+
+    assert biblioteca.main(["--importar-manifesto", str(manifesto),
+                            "--pasta", str(pasta)]) == 1
+    assert not (lib / "sfx" / "bark.wav").exists()
+    assert biblioteca.main(["--importar-manifesto", str(manifesto),
+                            "--pasta", str(pasta),
+                            "--recuperar-ausentes"]) == 0
+    assert (lib / "sfx" / "bark.wav").is_file()
+    assert biblioteca.verificar()["ok"] is True
+
+
+def test_manifesto_com_item_danificado_importa_os_demais(lib, tmp_path, capsys):
+    pasta = tmp_path / "baixados"
+    _wav(pasta / "ok.wav")
+    manifesto = tmp_path / "manifesto.jsonl"
+    base = {"titulo": "x", "pagina": "https://e", "autor": "A", "licenca": "Pixabay"}
+    manifesto.write_text(
+        json.dumps({"id": "bom", "arquivo": "ok.wav", **base}) + "\n"
+        + "isto não é json\n"
+        + json.dumps({"id": "sumiu", "arquivo": "nao_existe.wav", **base}) + "\n"
+        + json.dumps({"id": "sem_arquivo", **base}) + "\n",
+        encoding="utf-8")
+
+    falhas: list[str] = []
+    ids = biblioteca.importar_manifesto(manifesto, pasta, falhas=falhas)
+    assert ids == ["bom"]
+    assert len(falhas) == 3
+    assert set(biblioteca.carregar()) == {"bom"}
+    erro = capsys.readouterr().err
+    assert "JSON inválido" in erro and "não existe" in erro and "sem `arquivo`" in erro
+    assert biblioteca.main(["--importar-manifesto", str(manifesto),
+                            "--pasta", str(pasta)]) == 1
+
+
+def test_piloto_com_item_danificado_importa_os_demais(lib, tmp_path, capsys):
+    # `abuela` já existe com sha diferente: o grupo dela falha, o resto entra
+    outro = _png(tmp_path / "outro" / "abuela.png")
+    outro.write_bytes(b"\x89PNG\r\n\x1a\noutro")
+    biblioteca.importar({"base": outro}, {
+        "id": "abuela", "tipo": "personagem", "estilo": "t2_recorte",
+        "tags": ["old"], "nomes": ["abuela"], "descricao": "existing"})
+    base = _pasta_piloto(tmp_path / "t2")
+
+    falhas: list[str] = []
+    ids = biblioteca.importar_piloto(base, falhas=falhas)
+    assert "abuela" not in ids
+    assert "mascote_menino" in ids and "bg_planicie" in ids
+    assert any("abuela" in falha for falha in falhas)
+    assert "não importou" in capsys.readouterr().err
+    assert biblioteca.obter("abuela")["descricao"] == "existing"
+    assert biblioteca.main(["--importar-piloto", str(base)]) == 1
+
+
 def test_linha_corrompida_ignorada(lib, tmp_path):
     fonte = _wav(tmp_path / "a.wav")
     biblioteca.importar({"base": fonte}, _sfx_entry("bark"))
@@ -154,7 +282,7 @@ def test_append_depois_de_linha_truncada_nao_cola_entradas(lib, tmp_path):
                for linha in linhas)
 
 
-def test_manifesto_recusa_caminho_absoluto_e_fora_da_pasta(lib, tmp_path):
+def test_manifesto_recusa_caminho_absoluto_e_fora_da_pasta(lib, tmp_path, capsys):
     pasta = tmp_path / "baixados"
     pasta.mkdir()
     fora = _wav(tmp_path / "fora.wav")
@@ -164,8 +292,11 @@ def test_manifesto_recusa_caminho_absoluto_e_fora_da_pasta(lib, tmp_path):
         json.dumps({"id": "abs", "arquivo": str(fora), **base}) + "\n"
         + json.dumps({"id": "fora", "arquivo": "../fora.wav", **base}) + "\n",
         encoding="utf-8")
-    with pytest.raises(ValueError, match="dentro de --pasta"):
-        biblioteca.importar_manifesto(manifesto, pasta)
+    falhas: list[str] = []
+    assert biblioteca.importar_manifesto(manifesto, pasta, falhas=falhas) == []
+    assert len(falhas) == 2
+    assert all("dentro de --pasta" in falha for falha in falhas)
+    assert "dentro de --pasta" in capsys.readouterr().err
     assert not (lib / "sfx").exists()
 
     link = pasta / "link.wav"
@@ -173,8 +304,9 @@ def test_manifesto_recusa_caminho_absoluto_e_fora_da_pasta(lib, tmp_path):
     manifesto.write_text(
         json.dumps({"id": "link", "arquivo": "link.wav", **base}) + "\n",
         encoding="utf-8")
-    with pytest.raises(ValueError, match="dentro de --pasta"):
-        biblioteca.importar_manifesto(manifesto, pasta)
+    falhas = []
+    assert biblioteca.importar_manifesto(manifesto, pasta, falhas=falhas) == []
+    assert len(falhas) == 1 and "dentro de --pasta" in falhas[0]
 
 
 def test_leitura_recusa_caminho_fora_da_raiz(lib, tmp_path):
