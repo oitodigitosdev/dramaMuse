@@ -25,6 +25,8 @@ from . import legenda
 from . import llm, minimax, musica, render, subs, tts
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .manifesto import ler_manifesto as ler_manifesto
+from .templates import registro as templates_registro
+from .roteiros import registro as roteiros_registro
 from .utils import redigir, slugify
 
 
@@ -255,6 +257,14 @@ def _mudou_modo_ou_referencia(novo: dict, salvo: dict) -> bool:
     return eh_modelado(novo) and _id_da_referencia(novo) != _id_da_referencia(salvo)
 
 
+def _t2_modelado_adulto(template: str | None, roteiro: dict) -> bool:
+    """O T2 (animado) nao reusa modelado com fala em 1a pessoa de vida adulta."""
+    if template != "animado" or not eh_modelado(roteiro):
+        return False
+    from . import modelado as modelado_mod
+    return bool(modelado_mod.falas_com_marca_de_adulto(roteiro))
+
+
 def roteiro_salvo_na_retomada(tema: str, out_dir: str,
                               referencia_id: str | None = None) -> dict | None:
     """Roteiro modelado salvo (destino ou staging orfao) que `rodar_tema` vai reusar."""
@@ -284,6 +294,21 @@ def roteiro_salvo_na_retomada(tema: str, out_dir: str,
     elif not _id_da_referencia(salvo):
         return None
     return salvo
+
+
+def exigir_mascote_antes_de_modelar(tema: str, out_dir: str) -> None:
+    """Aplica o pré-requisito do T2 antes do LLM que prepara a referência viral."""
+    from . import recuperacao as rec
+
+    slug = slugify(tema)
+    destino = os.path.join(out_dir, slug)
+    pasta = None if _episodio_pronto(destino) else rec.pasta_retomada(out_dir, slug)
+    # Um episódio concluído não transfere seu template para um staging novo.
+    pasta = pasta or os.path.join(out_dir, f".{slug}.staging-preflight")
+    if templates_registro.escolher(out_dir, pasta, persistir=False) == "animado":
+        from .templates import animado
+
+        animado.exigir_mascote(dry_run=False)
 
 
 def _exigir_jev_para_reaproveitar(pasta: str, roteiro: dict, dry_run: bool = False,
@@ -642,21 +667,22 @@ def escolher_render_short(*, dry_run: bool, tentar_remotion, tentar_ffmpeg) -> d
         return meta
 
 
-def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None) -> str:
+def _gravar_render(pasta: str, rend: dict, manifesto: dict, trilha: str | None,
+                   *, vincular_arquivo: bool = True) -> str:
     from . import artifacts, capa, manifesto as manifesto_mod
 
     mp4 = os.path.join(pasta, rend.get("mp4") or "short.mp4")
-    # O offset da capa precisa ficar vinculado aos bytes do render escolhido.
-    capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
-    artifacts.record_render_rights(pasta, trilha)
-    campos = ("tomadas", "renderer_fallback", "render_executor", "render_duracao_s",
-              "remotion_modo", "remotion_fallback_motivo", "recortes_provedor",
-              "m4_usage", "custo_m4_usd", "n_imagens_minimax")
-    manifesto_mod.criar(pasta, {
-        **manifesto,
-        "renderer": rend.get("renderer") or "ffmpeg",
-        **{campo: rend[campo] for campo in campos if rend.get(campo) is not None},
-    })
+    if vincular_arquivo:
+        # O offset da capa precisa ficar vinculado aos bytes do render escolhido.
+        capa.gravar_capa_json(pasta, mp4, offset_ms=0, segundos=0)
+        artifacts.record_render_rights(pasta, trilha)
+    # O dict devolvido pelo renderer e a fonte unica dos metadados do render:
+    # toda chave dele entra no manifesto (menos `mp4`), sem lista paralela onde
+    # um campo novo pode ser esquecido. Valor None nao vai; renderer padrao ffmpeg.
+    metadados = {campo: valor for campo, valor in rend.items()
+                 if campo != "mp4" and valor is not None}
+    metadados["renderer"] = metadados.get("renderer") or "ffmpeg"
+    manifesto_mod.criar(pasta, {**manifesto, **metadados})
     return mp4
 
 
@@ -776,7 +802,7 @@ def _carregar_checkpoint_staging(out_dir: str, slug: str, destino: str,
 
 def _trazer_do_pronto(destino: str, staging: str) -> None:
     """Copia para o staging o que o `--reaproveitar` reusa do episodio pronto."""
-    for nome in ("roteiro.json", "manifesto.json"):
+    for nome in ("roteiro.json", roteiros_registro.ARQUIVO, "manifesto.json"):
         origem = os.path.join(destino, nome)
         if os.path.isfile(origem):
             shutil.copy2(origem, os.path.join(staging, nome))
@@ -885,7 +911,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         custo_restaurado = True
         resultado = _gerar_episodio(staging, tema, voz=voz, bgm=bgm, dry_run=dry_run,
                                     duracao_max_teste=duracao_max_teste,
-                                    reaproveitar=reaproveitar, ct=ct, **extras)
+                                    reaproveitar=reaproveitar, ct=ct,
+                                    teto_usd=teto_usd, **extras)
     except BaseException as erro:
         from . import recuperacao as rec
         custos = extras["custo_runware"]
@@ -906,15 +933,8 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
         if (not dry_run and not pronto and rec._destino_concluido(destino)
                 and os.path.isfile(rec.caminho(staging))):
             try:
-                est_stg = rec.carregar(staging)
-                manter_staging = bool(
-                    est_stg.get("concluidas")
-                    or est_stg.get("imagens_parciais")
-                    or est_stg.get("falas_parciais")
-                    or est_stg.get("falas_candidatas")
-                    or est_stg.get("esgotada")
-                    or houve_custo
-                )
+                manter_staging = _estado_justifica_manter_staging(
+                    rec.carregar(staging), staging, houve_custo)
             except RuntimeError:
                 manter_staging = False
         if not manter_staging:
@@ -954,10 +974,17 @@ def rodar_tema(tema: str, out_dir: str, voz: str | None = None,
             rec.limpar_orfaos_pos_promocao(out_dir, slug)
     finally:
         os.close(trava_staging)
+
+    def _no_destino(chave: str) -> str | None:
+        # O T2 em modo amostra (`DRAMAMUSE_T2_SO_PROPS=1`) nao gera mp4/srt;
+        # o caminho so existe quando o render devolveu o arquivo.
+        valor = resultado.get(chave)
+        return os.path.join(destino, os.path.basename(valor)) if valor else None
+
     return {**resultado, "pasta": destino,
-            "mp4": os.path.join(destino, os.path.basename(resultado["mp4"])),
-            "srt": os.path.join(destino, os.path.basename(resultado["srt"])),
-            "post": os.path.join(destino, os.path.basename(resultado["post"]))}
+            "mp4": _no_destino("mp4"),
+            "srt": _no_destino("srt"),
+            "post": _no_destino("post")}
 
 
 def _saida_tts(n: dict) -> dict:
@@ -1059,22 +1086,193 @@ def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
     return origem
 
 
+# Templates com caminho no pipeline: `dossie` segue o miolo daqui e `animado`
+# desvia para `_render_animado` logo depois do prologo comum (roteiro, Jev,
+# trilha). O teste de despacho garante que todo id do registro esta nesta lista;
+# um id novo no registro sem tratamento reprova o teste, nao o job.
+TEMPLATES_TRATADOS = ("dossie", "animado")
+
+
+def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
+                             humor: str = "", ct, dry_run: bool,
+                             custo_runware: dict | None = None) -> dict:
+    """Aciona o piloto do T2 com o checkpoint de recuperação do episódio.
+
+    O sidecar (`recuperacao.json`) já foi criado/atualizado antes da chamada:
+    uma falha aqui conta tentativa na etapa `t2` e o staging é preservado pelo
+    tratador de `rodar_tema`, então a próxima rodada retoma o `t2/` sem repagar
+    roteiro, Jev, TTS nem imagens. No teto, levanta `Esgotada`; o episódio não
+    avança nem publica.
+    """
+    from . import recuperacao as rec
+
+    estado = rec.carregar(pasta)
+    if estado.get("esgotada"):
+        raise rec.Esgotada(rec.mensagem_esgotada(pasta, estado))
+    try:
+        return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
+                               ct=ct, dry_run=dry_run,
+                               custo_runware=custo_runware)
+    except custo.OrcamentoEsgotado as erro:
+        raise rec.Permanente(f"T2 animado: orçamento esgotado ({redigir(str(erro))})") from None
+    except (rec.Esgotada, rec.Permanente):
+        raise
+    except Exception as erro:
+        mensagem = redigir(str(erro))
+    # Fora do `except`: `registrar_falha` pode levantar `Esgotada` sem encadear
+    # a causa crua do piloto (que pode carregar segredo).
+    estado = rec.registrar_falha(pasta, "t2", mensagem)
+    raise RuntimeError(
+        f"T2 animado: tentativa {estado['tentativas']['t2']}/"
+        f"{estado['teto']['t2']} falhou: {mensagem}") from None
+
+
+def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
+                    humor: str = "", ct, dry_run: bool,
+                    custo_runware: dict | None = None) -> dict:
+    """T2 Animado: o piloto faz narracao, imagens, mix e legenda proprios.
+
+    Nao roda o TTS Gemini, as imagens Runware nem as legendas ASS/ffmpeg do T1.
+    O prologo do pipeline (roteiro, Jev, trilha + credito) roda igual ao T1: a
+    trilha ja escolhida e validada viaja ao piloto em `roteiro_minimo.json`
+    (`musica_faixa`, que o piloto respeita no mix) e o credito sai no manifesto
+    e no post.md como no dossie. A retomada usa o checkpoint do episodio: o
+    sidecar e a pasta `t2/` (roteiro minimo + midia paga) sao preservados e
+    copiados de volta pelo `recuperacao.py`; `montar_minimo` reusa o roteiro
+    minimo salvo quando as falas batem, sem nova chamada de LLM.
+    """
+    from .templates import animado
+
+    rend = dict(animado.renderizar_animado(
+        pasta, roteiro, trilha=trilha, dry_run=dry_run,
+        custo_runware=custo_runware, contrato=ct) or {})
+    metricas = rend.get("metricas") or {}
+    dur = float(metricas.get("duracao_s") or 0.0)
+    post = escrever_post(pasta, roteiro.get("metadados") or {}, dur, trilha=trilha,
+                         ct=ct, jev=roteiro.get("jev"))
+    cred = musica.credito(trilha)
+    manifesto = {"perfil": ct.nome, "template": animado.TEMPLATE_NOME, "humor": humor,
+                 "trilha": os.path.basename(trilha) if trilha else None,
+                 "credito": cred if cred else None,
+                 "roteiro_template": roteiro.get("roteiro_template"),
+                 "duracao_narracao_s": round(dur, 2),
+                 "requests_provedores": custo.contagens()}
+    if metricas.get("provedor_tts"):
+        # Provedor efetivo da narração do T2 (gemini ou edge por fallback).
+        manifesto["provedor_tts"] = metricas["provedor_tts"]
+        manifesto["voz_tts"] = metricas.get("voz_tts")
+        if metricas.get("fallback_tts"):
+            manifesto["fallback_tts"] = metricas["fallback_tts"]
+    if metricas.get("ppm") is not None:
+        # Ritmo final da narração (palavras/min), a mesma medida do log.
+        manifesto["ppm"] = metricas["ppm"]
+    if custo_runware is not None:
+        manifesto["custo_runware"] = custo_runware
+        from . import recuperacao as rec
+        estado = rec.carregar(pasta)
+        estado["custo_runware"] = custo_runware
+        rec.salvar(pasta, estado)
+    if rend.get("mp4"):
+        _gravar_render(pasta, rend, manifesto, trilha)
+    else:
+        # Amostra offline (`DRAMAMUSE_T2_SO_PROPS=1`): sem MP4 nao ha capa nem
+        # direitos a vincular; o manifesto sai pelo mesmo `_gravar_render`,
+        # so sem o arquivo.
+        _gravar_render(pasta, rend, manifesto, trilha, vincular_arquivo=False)
+    return {"pasta": pasta,
+            "mp4": os.path.join(pasta, "short.mp4") if rend.get("mp4") else None,
+            "srt": None, "post": post, "dur": dur,
+            "cenas": len(roteiro.get("cenas") or []), "trilha": trilha}
+
+
+def _tem_midia_paga_t2(staging: str) -> bool:
+    """Marca de mídia paga do piloto T2 (TTS real ou imagens no cache real)."""
+    t2 = os.path.join(staging, "t2")
+    if os.path.isfile(os.path.join(t2, "audio", "tempos.json")):
+        return True
+    cache = os.path.join(t2, "img", "_cache_real")
+    for _, _, arquivos in os.walk(cache):
+        if arquivos:
+            return True
+    return False
+
+
+def _estado_justifica_manter_staging(
+    estado: dict, staging: str, houve_custo: bool,
+) -> bool:
+    """Staging com etapa paga (T1 ou T2), esgotamento ou custo não pode sumir."""
+    tentativas = estado.get("tentativas")
+    tentativas = tentativas if isinstance(tentativas, dict) else {}
+    return bool(
+        estado.get("concluidas")
+        or estado.get("imagens_parciais")
+        or estado.get("falas_parciais")
+        or estado.get("falas_candidatas")
+        or estado.get("esgotada")
+        or tentativas.get("t2")
+        or _tem_midia_paga_t2(staging)
+        or houve_custo
+    )
+
+
 def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     bgm: str | None = None, dry_run: bool = False,
                     duracao_max_teste: float | None = None,
                     reaproveitar: bool = False, ct=None,
-                    roteiro_avulso: dict | None = None, custo_runware: dict | None = None) -> dict:
+                    roteiro_avulso: dict | None = None, custo_runware: dict | None = None,
+                    teto_usd: float | None = None) -> dict:
     """O pipeline de um episodio em `pasta`: o destino, ou o staging do destino."""
     from . import temas
 
     slug = slugify(tema)
+    # Template do episodio: retomada mantem o de template.json; senao fixo,
+    # rotacao ou o padrao "dossie". Decidido antes de qualquer etapa paga
+    # (TTS/imagens) para falhar cedo quando o id nao tem adaptador.
+    template = templates_registro.escolher(
+        os.path.dirname(os.path.abspath(pasta)), pasta)
+    if template not in TEMPLATES_TRATADOS:
+        raise NotImplementedError(
+            f"template {template} ainda não tem adaptador no pipeline")
+    roteiro_template = roteiros_registro.escolher(
+        os.path.dirname(os.path.abspath(pasta)), pasta, template)
+    if roteiro_template["template"] != roteiros_registro.PADRAO:
+        raise NotImplementedError(
+            f"template de roteiro {roteiro_template['template']} ainda nao "
+            f"tem gerador no pipeline")
+    roteiro_template_info = {
+        "template": roteiro_template["template"],
+        "versao": roteiro_template["versao"],
+        "variantes": roteiro_template["variantes"],
+    }
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
-    retomando = os.path.isfile(rec.caminho(pasta)) and os.path.isfile(roteiro_path)
+    if template == "animado":
+        from .templates import animado
+
+        animado.exigir_mascote(dry_run=dry_run)
+        if teto_usd is None:
+            chave_teto = "DRAMAMUSE_T2_TETO_USD"
+            try:
+                teto_usd = float(os.getenv(chave_teto, "1.00"))
+            except ValueError:
+                raise rec.Permanente(f"{chave_teto} deve ser um número finito e não negativo") from None
+            if not math.isfinite(teto_usd) or teto_usd < 0:
+                raise rec.Permanente(f"{chave_teto} deve ser um número finito e não negativo")
+        if custo_runware is None:
+            custo_runware = {}
+        teto_anterior = custo_runware.get("teto_usd")
+        custo_runware["teto_usd"] = (
+            teto_usd if teto_anterior is None else min(teto_anterior, teto_usd))
+    # T2 retomada: usa o mesmo checkpoint do T1 (`recuperacao.py`), com a
+    # etapa `t2` contada no teto pelo `_render_animado_com_teto`; o roteiro
+    # aprovado em `roteiro.json` e o cache em `<pasta>/t2` evitam repagar.
+    retomando = os.path.isfile(roteiro_path) and (
+        os.path.isfile(rec.caminho(pasta)) or template == "animado")
 
     narracao: dict = {}
 
     def gravar(dados: dict) -> None:
+        dados["roteiro_template"] = roteiro_template_info
         gravar_roteiro(pasta, dados)
 
     correcoes = {"n": 0}
@@ -1195,7 +1393,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         if retomando and os.path.exists(roteiro_path):
             with open(roteiro_path, encoding="utf-8") as f:
                 salvo = json.load(f)
-            if _mesma_referencia_modelada(roteiro, salvo):
+            if (_mesma_referencia_modelada(roteiro, salvo)
+                    and not _t2_modelado_adulto(template, salvo)):
                 # Regra 12: o recibo vincula o roteiro como o app gravou; a forma
                 # remontada pela release nova nao pode invalidar a voz ja paga.
                 referencia = _referencia_do_roteiro(salvo)
@@ -1204,7 +1403,8 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     modelado.conferir_literal(referencia, salvo)
                 roteiro = salvo
                 _exigir_recibo_vigente(pasta, roteiro, dry_run)
-            elif _mudou_modo_ou_referencia(roteiro, salvo):
+            elif (_mudou_modo_ou_referencia(roteiro, salvo)
+                    or _t2_modelado_adulto(template, salvo)):
                 # Troca de modo (inventado <-> modelado) ou de referencia modelada:
                 # julga o roteiro novo do zero sem copiar o recibo antigo; `atualizar_insumos`
                 # invalida e apaga a midia dos insumos anteriores preservando o custo gasto.
@@ -1225,16 +1425,29 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     elif (reaproveitar or retomando) and os.path.exists(roteiro_path):
         with open(roteiro_path, encoding="utf-8") as f:
             roteiro = json.load(f)
-        # O normalizador preserva os campos da cena: RAW e efetivo ficam
-        # equivalentes e o recibo Jev vale nos dois.
-        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
-        roteiro = _normalizar_roteiro(roteiro, tema)
-        _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
-        roteiro_novo = False
+        if _t2_modelado_adulto(template, roteiro):
+            # T2 nao reabre um modelado recusado por fala adulta: gera inventado.
+            print("NARRADOR_ADULTO — roteiro modelado salvo tem fala adulta em 1a "
+                  "pessoa; T2 gera roteiro inventado", flush=True)
+            roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
+                                        antes_de_medir=antes_de_medir,
+                                        template_video=template)
+            gravar(roteiro)
+            roteiro_novo = True
+        else:
+            # O normalizador preserva os campos da cena: RAW e efetivo ficam
+            # equivalentes e o recibo Jev vale nos dois.
+            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
+            roteiro = _normalizar_roteiro(roteiro, tema)
+            _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
+            if roteiro.get("roteiro_template") != roteiro_template_info:
+                gravar(roteiro)
+            roteiro_novo = False
     else:
         # Sem `medir` aqui — a sintese so roda depois do corte >= 8.
         roteiro = llm.gerar_roteiro(tema, dry_run=dry_run, medir=None,
-                                    antes_de_medir=antes_de_medir)
+                                    antes_de_medir=antes_de_medir,
+                                    template_video=template)
         gravar(roteiro)
         roteiro_novo = True
     if eh_modelado(roteiro):
@@ -1276,6 +1489,21 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
             print(f"Trilha[{humor}]: {os.path.basename(trilha)}")
 
     _escolher_trilha(roteiro)
+
+    # Desvio do T2: o piloto assume do roteiro aprovado em diante. O estado do
+    # episódio é registrado como no T1 (sidecar + trilha + insumos) ANTES da
+    # chamada paga, para que uma falha do piloto preserve `roteiro.json`,
+    # `template.json` e a pasta `t2/` e a próxima rodada retome sem repagar.
+    # A trilha já escolhida e validada acima vai junto (credito no manifesto/post).
+    if template == "animado":
+        falas_t2, insumos_t2 = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz,
+                                                dry_run=dry_run)
+        rec.atualizar_insumos(pasta, falas_t2, insumos_t2)
+        if trilha is not None and rec.trilha_registrada(pasta) is None:
+            rec.registrar_trilha(pasta, trilha)
+        return _render_animado_com_teto(pasta, roteiro, trilha=trilha, humor=humor,
+                                        ct=ct, dry_run=dry_run,
+                                        custo_runware=custo_runware)
 
     falas, insumos = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz, dry_run=dry_run)
     hash_imagens_anterior = rec.carregar(pasta).get("hash_insumos", {}).get("imagens")
@@ -1517,9 +1745,10 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
     post = escrever_post(pasta, roteiro.get("metadados", {}), dur, trilha=trilha, ct=ct,
                          jev=roteiro.get("jev"))
     cred = musica.credito(trilha)
-    manifesto = {"perfil": ct.nome, "imagens": origens, "humor": humor,
+    manifesto = {"perfil": ct.nome, "template": template, "imagens": origens, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,
                  "credito": cred if cred else None,
+                 "roteiro_template": roteiro.get("roteiro_template"),
                  "ritmo": f"{narracao['ritmo']:+d}%",
                  "duracao_narracao_s": round(sum(durs), 2),
                  "pausas_cortadas_s": round(

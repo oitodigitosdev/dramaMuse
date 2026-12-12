@@ -26,6 +26,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 dramamuse = ["fontes/*.ttf", "fontes/*.txt", "nomes.json",
+             "roteiros/*.json",
              "remotion_kit/package.json", "remotion_kit/package-lock.json",
              "remotion_kit/tsconfig.json", "remotion_kit/exemplo_piloto.json",
              "remotion_kit/src/*.ts",

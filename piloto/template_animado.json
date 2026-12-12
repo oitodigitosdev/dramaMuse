@@ -1,0 +1,478 @@
+{
+  "id": "t2_animado",
+  "versao": 2,
+  "descricao": "Template do T2 Animado: tudo o que é igual em todo episódio. Lido pelo diretor automático; o roteiro do episódio traz só fala, fundo, presentes e momento.",
+  "voz": {
+    "provedor": "gemini",
+    "voz": "en-US-ChristopherNeural",
+    "ritmo": -15,
+    "ritmo_alvo_ppm": [
+      145,
+      155
+    ],
+    "estilo": "Voice of a real 10-year-old boy telling his own scary memory, a child young high voice, small and breathy, scared, hushed, natural storytelling pace, short natural pauses, not an adult",
+    "gemini": {
+      "voz": "Zephyr",
+      "pausa_entre_falas_s": 4,
+      "alinhamento": {
+        "provedor": "whisper",
+        "modelo": "base.en"
+      }
+    },
+    "_decisao": "2026-12-10: Marcos aprovou a amostra menino_Zephyr (Gemini TTS); Edge Christopher fica como fallback"
+  },
+  "musica": {
+    "pasta": "/projetos/dramaMuse-prod/musica",
+    "faixa": "dark-ambient-scp-unseen-presence.mp3",
+    "volume": 1.0,
+    "ducking": {
+      "threshold": 0.03,
+      "ratio": 20,
+      "attack": 20,
+      "release": 400
+    },
+    "fade_in_s": 1.5,
+    "fade_out_s": 2.0,
+    "transicao_s": 0.6
+  },
+  "sfx": {
+    "pasta": "/root/piloto-sfx/px",
+    "licenca": "Pixabay Content License",
+    "mapa": {
+      "whistle": {
+        "arquivo": "whistle_7.mp3",
+        "max_s": 3.5
+      },
+      "bark": {
+        "arquivo": "bark_4.mp3",
+        "max_s": 2.2
+      },
+      "whip": {
+        "arquivo": "whip_0.mp3",
+        "max_s": 0.8
+      },
+      "bones": {
+        "arquivo": "bones_1.mp3",
+        "max_s": 2.5
+      },
+      "thump": {
+        "arquivo": "thud_2.mp3",
+        "max_s": 1.5
+      },
+      "heartbeat": {
+        "arquivo": "heart_1.mp3",
+        "max_s": 3.5
+      }
+    },
+    "ambientes": {
+      "grilos": "crickets_2.mp3",
+      "chuva": "rain_2.mp3",
+      "vento": "wind_0.mp3"
+    },
+    "normalizacao": {
+      "lufs": -16,
+      "tp": -1.5,
+      "lra": 11,
+      "silencio_db": -40,
+      "fade_out_s": 0.15
+    },
+    "volumes_db": {
+      "padrao": -4,
+      "whistle": 0
+    },
+    "gatilhos": {
+      "whistle": "whistle",
+      "whistles": "whistle",
+      "whistled": "whistle",
+      "whistling": "whistle",
+      "bark": "bark",
+      "barks": "bark",
+      "barked": "bark",
+      "barking": "bark",
+      "whip": "whip",
+      "whips": "whip",
+      "crack": "whip",
+      "cracks": "whip",
+      "cracked": "whip",
+      "cracking": "whip",
+      "bone": "bones",
+      "bones": "bones",
+      "thump": "thump",
+      "thumps": "thump",
+      "thumped": "thump",
+      "heart": "heartbeat",
+      "heartbeat": "heartbeat",
+      "footstep": "footsteps",
+      "footsteps": "footsteps",
+      "step": "footsteps",
+      "steps": "footsteps",
+      "walked": "footsteps",
+      "walk": "footsteps",
+      "walks": "footsteps",
+      "walking": "footsteps",
+      "ran": "footsteps",
+      "run": "footsteps",
+      "runs": "footsteps",
+      "running": "footsteps",
+      "door": "door",
+      "doors": "door",
+      "creak": "door",
+      "creaks": "door",
+      "creaked": "door",
+      "slam": "door",
+      "slams": "door",
+      "slammed": "door",
+      "knock": "knock",
+      "knocks": "knock",
+      "knocked": "knock",
+      "scratch": "scratch",
+      "scratches": "scratch",
+      "scratched": "scratch",
+      "scratching": "scratch",
+      "branch": "snap",
+      "branches": "snap",
+      "snap": "snap",
+      "snaps": "snap",
+      "snapped": "snap",
+      "breath": "breath",
+      "breathe": "breath",
+      "breathing": "breath",
+      "breaths": "breath",
+      "whisper": "whisper",
+      "whispers": "whisper",
+      "whispered": "whisper",
+      "whispering": "whisper",
+      "scream": "scream",
+      "screams": "scream",
+      "screamed": "scream",
+      "screaming": "scream",
+      "growl": "growl",
+      "growls": "growl",
+      "growled": "growl",
+      "chain": "chain",
+      "chains": "chain",
+      "bell": "bell",
+      "bells": "bell",
+      "clock": "clock",
+      "ticks": "clock",
+      "ticked": "clock",
+      "tick": "clock",
+      "glass": "glass",
+      "crow": "crow",
+      "crows": "crow",
+      "howl": "howl",
+      "howls": "howl",
+      "howled": "howl",
+      "wolf": "howl",
+      "wolves": "howl",
+      "owl": "owl",
+      "owls": "owl",
+      "horse": "horse",
+      "horses": "horse",
+      "neigh": "horse",
+      "neighs": "horse",
+      "gallop": "horse",
+      "gallops": "horse",
+      "splash": "splash",
+      "splashes": "splash",
+      "water": "splash",
+      "fire": "fire",
+      "flames": "fire",
+      "thunder": "thunder",
+      "thunders": "thunder"
+    },
+    "som_distante": {
+      "palavras": [
+        "far",
+        "distant",
+        "away",
+        "miles"
+      ],
+      "som_origem": "whistle",
+      "som": "whistle_far"
+    },
+    "som_do_objeto": {
+      "whip": "chicote",
+      "bark": "animal"
+    }
+  },
+  "ambientes_por_fundo": {
+    "planicie": "crickets insects night",
+    "cerca": "crickets insects night",
+    "fazenda": "crickets insects night",
+    "quintal": "crickets insects night",
+    "cidade": "city night",
+    "arvores": "forest night",
+    "floresta": "forest night",
+    "rio": "river water",
+    "pantano": "swamp frogs night",
+    "caverna": "cave dripping",
+    "casa": "empty house room tone",
+    "interior": "empty house room tone",
+    "amanhecer": "wind howling"
+  },
+  "particulas_por_fundo": {
+    "planicie": "vagalumes",
+    "cerca": "vagalumes",
+    "fazenda": "poeira",
+    "quintal": "vagalumes",
+    "arvores": "neblina",
+    "amanhecer": "neblina",
+    "cidade": "chuva"
+  },
+  "luz": {
+    "cor": "#ffb347",
+    "raio": 0.12,
+    "cor_por_fundo": {
+      "cidade": "#ffd27a"
+    }
+  },
+  "mascote": {
+    "pasta": "/root/piloto-mascote",
+    "poses": [
+      "parado_curioso",
+      "parado_medo",
+      "pavor",
+      "andando",
+      "correndo",
+      "lanterna",
+      "encolhido",
+      "alivio",
+      "grito"
+    ],
+    "por_pose": [
+      "andando",
+      "correndo",
+      "lanterna",
+      "encolhido"
+    ],
+    "por_expressao": {
+      "neutro": "parado_curioso",
+      "curioso": "parado_curioso",
+      "medo": "parado_medo",
+      "pavor": "pavor",
+      "grito": "grito",
+      "alivio": "alivio"
+    },
+    "altura": 0.32,
+    "y": 0.9,
+    "expressao_por_momento": {
+      "gancho": "medo",
+      "normal": "neutro",
+      "tensao": "medo",
+      "revelacao": "pavor",
+      "pausa": "medo",
+      "fim": "medo"
+    },
+    "pose_por_momento": {
+      "gancho": "parado",
+      "normal": "parado",
+      "tensao": "parado",
+      "revelacao": "parado",
+      "pausa": "encolhido",
+      "fim": "encolhido"
+    }
+  },
+  "legenda": {
+    "faixa": [
+      0.78,
+      0.94
+    ],
+    "baixa_y": 0.86,
+    "alta_y": 0.14
+  },
+  "prompt_estilo": {
+    "fundo": "flat 2D vector illustration, simple geometric shapes, clean flat colors, subtle paper texture, night, muted dark blue and green palette with one warm light, minimalist cartoon background, no characters, no people, no text, no letters, vertical 9:16",
+    "recorte": "single isolated cartoon character on pure white background, in the same art style as the series mascot: big head about one third of body height, thick uniform black outline, flat colors with one shade, rounded shapes, big expressive eyes, no text, no shadow on background",
+    "recorte_monstro": "single isolated creature on pure white background, dark children's cartoon style with the same thick uniform black outline as the channel mascot, flat fill colors with one soft shadow shape, rounded simple shapes and big expressive eyes, keeps the horror terror mood and looks creepy and menacing, but drawn in the same visual language as the cartoon mascot, no text, no shadow on background",
+    "recorte_objeto": "single isolated object on pure white background, flat 2D cartoon with thick uniform black outline and flat fill colors with one soft shadow shape, rounded simple shapes, same visual language as the channel mascot, no text, no shadow on background",
+    "negativo": "fully clothed, no nudity, no text, no letters"
+  },
+  "ritmo": {
+    "plano_min_s": 2.5,
+    "plano_max_s": 4.5,
+    "enquadramentos": [
+      "geral",
+      "medio",
+      "close",
+      "detalhe"
+    ],
+    "sequencia_enquadramentos": [
+      "geral",
+      "medio",
+      "close",
+      "geral",
+      "detalhe",
+      "medio"
+    ],
+    "transicoes": [
+      "corte",
+      "whip_esq",
+      "flash",
+      "whip_dir"
+    ],
+    "transicao_pausa": "preto",
+    "transicao_revelacao": "flash",
+    "max_preto": 2,
+    "entrada_por_tipo": {
+      "personagem": "pop",
+      "animal": "pop",
+      "objeto": "pop",
+      "monstro": "pop",
+      "fundo": "surge"
+    },
+    "camera_sequencia": [
+      "push_in",
+      "pan_dir",
+      "pull_out",
+      "pan_esq",
+      "punch_in",
+      "parada"
+    ],
+    "camera_intensidade": {
+      "gancho": 0.6,
+      "normal": 0.5,
+      "tensao": 0.7,
+      "revelacao": 1.0,
+      "pausa": 0.8,
+      "fim": 0.7
+    },
+    "altura_por_papel": {
+      "personagem": 0.6,
+      "animal": 0.28,
+      "objeto": 0.2,
+      "monstro": 1.05,
+      "monstro_silhueta": 0.9
+    },
+    "y_chao": {
+      "padrao": 0.96,
+      "mascote": 0.9,
+      "monstro": 0.98,
+      "objeto": 0.97
+    },
+    "personagem_parado": "pop",
+    "mascote_movimento": {
+      "andando": "entra_esq",
+      "correndo": "entra_esq"
+    },
+    "queda_verbos": [
+      "fall",
+      "falls",
+      "fell",
+      "drop",
+      "drops",
+      "dropped",
+      "falling",
+      "dropping"
+    ],
+    "troca_pose_s": 6,
+    "gancho": {
+      "escuro_s": 0.0,
+      "zoom_ini": 1.35,
+      "zoom_fim": 1.0,
+      "frames": 10,
+      "tremor": true,
+      "volume_db": 0,
+      "expressao": "pavor",
+      "enquadramento": "close",
+      "alvo": "mascote",
+      "mov": "push_in"
+    }
+  },
+  "escala": {
+    "palavras": [
+      "huge",
+      "giant",
+      "enormous",
+      "longer",
+      "taller",
+      "bigger",
+      "massive",
+      "colossal",
+      "gigantic"
+    ],
+    "fator": 1.3
+  },
+  "composicao": {
+    "slots": [
+      0.18,
+      0.34,
+      0.5,
+      0.66,
+      0.82
+    ],
+    "largura_util": 0.92,
+    "folga": 0.04,
+    "altura_minima": {
+      "adulto": 0.42,
+      "mascote": 0.26,
+      "animal": 0.24
+    },
+    "mascote_slots": [
+      0.25,
+      0.75
+    ],
+    "mascote_x": [
+      0.1,
+      0.18,
+      0.25,
+      0.32,
+      0.4,
+      0.5,
+      0.6,
+      0.68,
+      0.75,
+      0.82,
+      0.9
+    ],
+    "monstro_silhueta_x": 0.84
+  },
+  "insercao": {
+    "largura": 0.46,
+    "ficha_largura": 0.6,
+    "ficha_duracao_s": 3.5,
+    "ficha_palavras_janela": 9,
+    "margem_segura": 0.06,
+    "fonte_minima_px": 40
+  },
+  "gancho": {
+    "expressao": "pavor",
+    "enquadramento": "close",
+    "alvo": "mascote",
+    "mov": "push_in"
+  },
+  "fim": {
+    "loop_s": 0.4,
+    "caveira_s": 0.4,
+    "vinheta_fecha": true,
+    "rosto_altura": 0.4,
+    "rosto_centro_y": 0.3,
+    "menino_y": 0.96,
+    "menino_altura": 0.34,
+    "camera_mov": "push_in",
+    "camera_intensidade": 0.35,
+    "alvo_visivel": 0.9
+  },
+  "pronomes": [
+    "he",
+    "him",
+    "his",
+    "she",
+    "her",
+    "hers",
+    "they",
+    "them",
+    "their",
+    "it",
+    "its"
+  ],
+  "grama_por_fundo": [
+    "planicie",
+    "cerca",
+    "fazenda",
+    "amanhecer"
+  ],
+  "reflexo_por_fundo": [
+    "cidade"
+  ]
+}

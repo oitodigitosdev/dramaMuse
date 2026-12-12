@@ -39,6 +39,7 @@ from . import gasto_gemini
 from .llm_prompt import (
     SYSTEM as SYSTEM,
     SYSTEM_EN as SYSTEM_EN,
+    SYSTEM_EN_ANIMADO as SYSTEM_EN_ANIMADO,
     METALINGUAGEM_BANIDA as METALINGUAGEM_BANIDA,
     _sem_acento as _sem_acento,
     _MENOR_RE as _MENOR_RE,
@@ -421,7 +422,8 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  antes_de_medir: Callable[[dict, int], str | None] | None = None) -> dict:
+                  antes_de_medir: Callable[[dict, int], str | None] | None = None,
+                  template_video: str | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
     O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
@@ -446,7 +448,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct)
+        sistema = (SYSTEM_EN_ANIMADO if template_video == "animado"
+                   else SYSTEM_EN)
+        usuario = _prompt_usuario_en(tema, ct, template_video=template_video)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
