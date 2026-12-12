@@ -340,6 +340,30 @@ def test_mixagem_nao_entra_como_sfx(lib, tmp_path):
         biblioteca.importar({"base": fonte}, _sfx_entry("ambientes_silbon_mix"))
 
 
+def test_manifesto_ignora_mixagem_sem_contar_falha(lib, tmp_path, capsys):
+    """Achado #425: mixagem *_mix.wav é pulada sem virar falha (CLI sai 0)."""
+    pasta = tmp_path / "baixados"
+    _wav(pasta / "ok.wav")
+    _wav(pasta / "ambientes_silbon_mix.wav")
+    manifesto = tmp_path / "manifesto.jsonl"
+    base = {"titulo": "x", "pagina": "https://e", "autor": "A", "licenca": "Pixabay"}
+    manifesto.write_text(
+        json.dumps({"id": "bom", "arquivo": "ok.wav", **base}) + "\n"
+        + json.dumps({"id": "ambientes_silbon_mix",
+                      "arquivo": "ambientes_silbon_mix.wav", **base}) + "\n",
+        encoding="utf-8")
+
+    falhas: list[str] = []
+    ids = biblioteca.importar_manifesto(manifesto, pasta, falhas=falhas)
+    assert ids == ["bom"]
+    assert falhas == []
+    assert set(biblioteca.carregar()) == {"bom"}
+    assert "mixagem" in capsys.readouterr().err
+
+    assert biblioteca.main(["--importar-manifesto", str(manifesto),
+                            "--pasta", str(pasta)]) == 0
+
+
 def test_importar_manifesto_de_duas_linhas(lib, tmp_path):
     pasta = tmp_path / "baixados"
     _wav(pasta / "a.wav")

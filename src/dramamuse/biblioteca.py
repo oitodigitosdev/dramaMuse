@@ -843,7 +843,10 @@ def importar_manifesto(manifesto: str | Path, pasta: str | Path, *,
             "qa": {"aprovado": True},
         }
         if entrada["tipo"] == "sfx" and "mix" in Path(fonte).stem.lower():
-            relatar(numero, f"{fonte.name} é mixagem; não entra como SFX")
+            # Mixagem é pulada de propósito (mesma regra do piloto): avisa sem
+            # contar falha, para o manifesto que só tem mixagens sair com 0.
+            print(f"biblioteca: {fonte.name} é mixagem; não entra como SFX",
+                  file=sys.stderr, flush=True)
             continue
         try:
             importar({"base": fonte}, entrada,
