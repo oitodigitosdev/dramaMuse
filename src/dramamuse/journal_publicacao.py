@@ -411,7 +411,7 @@ class Journal:
         for service in confirmados:
             # A rede confirmada mantem o wire congelado: o template dela nao muda.
             novo['templates'][service] = json.loads(json.dumps(anterior['templates'][service]))
-        for service, dest in op['destinos'].items():
+        for service in op['destinos']:
             if service in confirmados:
                 continue
             # Rede pendente: o conteudo aprovado fica igual; so o dueAt muda.

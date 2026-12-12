@@ -438,7 +438,7 @@ def _parcial_reprogramavel(journal) -> bool:
     tipos = [d["estado"]["tipo"] for d in destinos.values()]
     return ("confirmado" in tipos and "preparado" in tipos and
             all(tipo == "confirmado" or _destino_estritamente_preparado(dest)
-                for tipo, dest in zip(tipos, destinos.values())))
+                for tipo, dest in zip(tipos, destinos.values(), strict=True)))
 
 
 def _horario_vencido(schedule) -> bool:
