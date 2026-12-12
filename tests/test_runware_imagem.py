@@ -1351,6 +1351,169 @@ def test_remover_fundo_runware_teto_antes_do_post(monkeypatch, tmp_path):
     assert conta["imagens"] == {}
 
 
+def test_remover_fundo_runware_erro_http_nao_soma_custo(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"errors": [{"code": "internalError"}]}, status=500))
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.HTTPError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["real_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+@pytest.mark.parametrize("falha", [requests.Timeout, requests.ConnectionError])
+def test_remover_fundo_runware_falha_de_rede_soma_estimativa_e_barra_o_proximo_post(
+        monkeypatch, tmp_path, falha):
+    # O POST pode ter sido aceito e cobrado antes do timeout/conexao cair: a
+    # estimativa precisa entrar para o teto do proximo recorte enxergar o gasto.
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(url)
+        raise falha("sem resposta")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(falha):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    entrada = conta["imagens"]["alfa.png"]
+    assert entrada["estimado_usd"] == pytest.approx(0.0006)
+    assert entrada["tarefa"] == "removeBackground"
+    # A soma estimada passaria do teto: o segundo recorte nao faz outro POST.
+    assert minimax.remover_fundo_runware(
+        origem, tmp_path / "alfa-2.png", "runware-fixture", custo=conta) is None
+    assert len(pedidos) == 1
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+
+
+def test_remover_fundo_runware_json_truncado_soma_estimativa_e_barra_o_proximo_post(
+        monkeypatch, tmp_path):
+    # HTTP 200 com corpo truncado levanta RuntimeError depois do POST: o
+    # provedor pode ter cobrado, entao a estimativa precisa entrar no teto.
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(url)
+        return resposta(content=b'{"data": [{"imageBase64Data": "abc')
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(RuntimeError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    assert conta["imagens"]["alfa.png"]["estimado_usd"] == pytest.approx(0.0006)
+    # A soma estimada passaria do teto: o segundo recorte nao faz outro POST.
+    assert minimax.remover_fundo_runware(
+        origem, tmp_path / "alfa-2.png", "runware-fixture", custo=conta) is None
+    assert len(pedidos) == 1
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+
+
+def test_remover_fundo_runware_url_invalida_nao_soma_estimativa(monkeypatch, tmp_path):
+    # RUNWARE_BASE sem esquema falha no prepare do requests: o pedido nunca sai
+    # e a Runware nao pode ter cobrado nada.
+    monkeypatch.undo()  # desfaz o bloqueio de rede do fixture: a falha e local
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setenv("RUNWARE_BASE", "runware-sem-esquema")
+
+    def send_proibido(*a, **k):
+        raise AssertionError("POST efetivo nao podia sair")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send_proibido)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.exceptions.MissingSchema):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+@pytest.mark.parametrize("falha", [
+    requests.exceptions.ConnectTimeout,
+    requests.exceptions.InvalidURL,
+    requests.exceptions.MissingSchema,
+])
+def test_remover_fundo_runware_falha_de_preparacao_nao_soma_estimativa(
+        monkeypatch, tmp_path, falha):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        raise falha("nem chegou ao provedor")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(falha):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+def test_remover_fundo_runware_dns_nao_soma_estimativa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        raise requests.ConnectionError(
+            "HTTPSConnectionPool(host='api.runware.ai', port=443): Max retries "
+            "exceeded with url: /v1 (Caused by "
+            "NameResolutionError(\"Failed to resolve 'api.runware.ai'\"))")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.ConnectionError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+def test_remover_fundo_runware_read_timeout_soma_estimativa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+
+    def post(url, **kwargs):
+        raise requests.exceptions.ReadTimeout("resposta nao voltou")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 1.0, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    assert conta["imagens"]["alfa.png"]["estimado_usd"] == pytest.approx(0.0006)
+
+
 def test_remover_fundo_runware_post_curto_sem_espera_de_reserva(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     esperas, pedidos = [], []
