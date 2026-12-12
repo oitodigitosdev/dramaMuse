@@ -97,7 +97,10 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
    menos 0,30 em toda batida com recorte.
 10. **Continuidade.** Um recorte que continua de uma batida para a seguinte não corta: ele
     anima posição e escala até o novo lugar (transição tipo FLIP, spring curto). Só entra
-    ou sai o que muda.
+    ou sai o que muda. O FLIP parte da caixa do último trecho exibido e vale mesmo quando o
+    tamanho muda (ex.: 848 → 692 px ao entrar na composição em dupla); só é corte seco
+    quando o último trecho exibido foi um reenquadro interno (punch/lado/espelho), porque
+    a batida seguinte volta para a caixa-base.
 11. **Profundidade e luz.** O fundo fica desfocado (2–4 px) e escurecido atrás do sujeito,
     com uma luz de recorte vermelha bem sutil atrás do herói. Câmera global com
     aproximação lenta por ato (1.00→1.04) e leve paralaxe: o fundo anda menos que os
@@ -152,3 +155,141 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
     quando ele é grande, largo e se abre na parte de baixo do desenho; detalhes
     claros pequenos (olho, dente, brilho) e buracos do meio do corpo continuam
     opacos. Sombra clara pintada no desenho não é mexida.
+
+## Rodada 9 (10/12): corte com mudança visual grande
+
+20. **Corte que o verificador enxerga.** Reenquadros que só respeitam as zonas
+    mudam pouca área e o `scdet` (threshold 10) do `--verificar` não os conta
+    (rodada 8: até 18 s sem corte). O ciclo de corte passou a ser:
+    - **close de detalhe do fundo do ato**: o PNG do fundo entra ampliado
+      (2,6–3,6x, foco variável) em tela cheia atrás da legenda, por ~1 s, sem
+      figura; entrada e saída trocam o quadro inteiro;
+    - **espelho + deslocamento grande do herói**, com a mesma altura (encolher
+      o herói é proibido), sobre um close do fundo atrás dele: espelhar um
+      desenho simétrico sozinho não mudava o suficiente (score 6,7 < 10), então
+      é a troca do fundo que garante o corte. Entrada e saída do close trocam o
+      quadro inteiro.
+    A variante `recuo` saiu. Nada de flash nem escurecimento. O agendador
+    continua ancorado nas palavras do ASS; a taxa foi recalibrada para o novo
+    ciclo (alvo medido: 14–24 cortes/min, maior intervalo <= 8 s).
+21. **Cartão com tempo de tela curado.** Cada cartão fica no máximo
+    `CARD_DURACAO_MAX_FRAMES` (1,0 s) na tela e dois cartões não aparecem a
+    menos de `CARD_ESPACAMENTO_MIN_S` (9 s). Sem isso o 07-noite passava de 29%
+    dos quadros com cartão (o portão aceita <= 20%).
+
+## Rodada 10 (11/12): cartão mais curto e close do fundo medido na imagem
+
+22. **Cartão ainda mais curto.** Com 1,0 s por cartão o 07-noite media 0,21 de
+    `card_reduzido` (portão <= 0,20). O teto caiu para 20 quadros (0,67 s) e o
+    espaçamento entre cartões subiu para 12 s, mirando <= 0,17 nos três eps.
+    Com 10 s o 07-noite ainda media 0,21: o medidor amostra 1 quadro a cada 3 s
+    e também conta painéis retangulares do plano (gráfico e porta de madeira).
+    Nada mais do cartão mudou (posição, conteúdo, entrada).
+23. **Close do fundo escolhe a janela pela imagem.** O foco do
+    `BackgroundClose` era um ciclo fixo de percentuais e caía em região escura
+    (07-noite: YAVG ~8/255 entre 7,2 s e 8,1 s e perto de 19,5 s). Agora o
+    gerador mede em PIL cada janela possível (os mesmos zooms do close,
+    `objectFit: cover` e origem no foco) e só aceita janelas com luminância
+    média >= 0,18 e bordas >= 0,05, ordenando por luz + detalhe. Se nenhuma
+    janela servir, a batida não usa close do fundo: cai no espelho existente.
+    O manifest do fundo ganhou o `path` real para a medição; sem arquivo
+    legível (testes de layout) o ciclo legado continua valendo.
+
+## Rodada 11 (11/12): corte volta a ser sobre a figura
+
+24. **O close do fundo em tela cheia saiu.** O Marcos reprovou a imagem de
+    fundo ampliada ("aparece uma imagem de fundo nada a ver"): no 07-manhã
+    listras pretas sobre clarão, no 07-noite uma tábua vermelha gigante, no
+    09-manhã o vitral. Ampliado, o fundo vira textura abstrata e não conta
+    história. O `BackgroundClose` e toda a escolha de janela por luminância da
+    rodada 10 (medida em PIL) foram removidos; o fundo voltou a aparecer só
+    atrás das figuras, como no `Stage`.
+25. **Punch no rosto.** Para manter o ritmo de corte, o ciclo passou a
+    `("punch", "lado", "espelho")`. O `punch` fecha o `alphaBox` no
+    rosto/topo do bbox do alfa (fracção `0,62` da altura visível), com a caixa
+    visível a ~1,6x a do herói, ancorada logo abaixo do cabeçalho; pode sangrar
+    a borda lateral, mas nunca cobre a faixa da legenda nem o cabeçalho. Um
+    reenquadro nunca se repete duas vezes seguidas. Título, legenda, cartões
+    (rodada 10), agendador de cortes e o corte para preto da virada de ato não
+    mudaram.
+
+## Rodada 12 (11/12): o `--verificar` conta cortes pelo registro de montagem
+
+26. **Corte medido pelo que a montagem registrou.** Um reenquadramento da mesma
+    figura (punch/close, lado, espelho, troca de recorte, entrada de figura,
+    virada de ato) é um corte de verdade, mas o `scdet` não o enxerga porque a
+    imagem muda pouco. O render determinístico grava `cortes_montagem.json` na
+    pasta do episódio, ao lado do `short.mp4`, com:
+    - `cortes`: lista ordenada de `{frame, tempo_s, tipo}`, um por instante em
+      que o enquadramento muda (virada de ato, início de batida, reenquadro
+      agendado), sem duplicata no mesmo frame e sem o frame 0;
+    - `fps` e `duracao_s`;
+    - `sha256_short`: sha256 do MP4 final, lido depois que o arquivo existe (se
+      a capa/passada final reescreve o vídeo, o sha é do arquivo final).
+
+    O `--verificar` usa essa lista para `cortes_por_min` e
+    `maior_intervalo_sem_corte_s` (intervalos do início ao 1º corte e do último
+    corte ao fim) **só** quando o `sha256_short` bate com o `short.mp4`
+    verificado, e diz a fonte no valor ("montagem"). O `scdet` continua rodando
+    como confirmação: um corte registrado está confirmado quando o detector acha
+    uma detecção até 0,25 s dele; menos de 25% dos registrados confirmados
+    reprova (registro que não corresponde ao vídeo). A confirmação usa o scdet
+    em `threshold=8`: o `threshold=10` do fallback é cego aos cortes que o
+    registro existe para contar (reenquadro da mesma figura, batida com a mesma
+    luz), e o fallback de vídeo sem registro continua em 10. Sem arquivo, sha diferente
+    (render refeito, fallback ffmpeg) ou registro malformado, o comportamento é
+    o antigo (`scdet`, fonte "detector"). Os limites dos portões não mudam
+    (>= 12 cortes/min, <= 12 s).
+
+27. **Invariante do registro.** `cortes_montagem.json` tem um corte
+    **exatamente** quando o TSX corta seco (troca instantânea de
+    enquadramento): mudança de recorte, caixa x/y/largura/altura ou espelho que
+    não venha de uma animação. Animação contínua (FLIP/`continuous` com `from*`
+    diferente da caixa nova) nunca é corte e nunca é registrada — inclusive o
+    recorte que continua de uma batida para a seguinte com outro tamanho, e o
+    fecho que volta da dupla (692 px) para o primeiro plano (848 px) quando o
+    último trecho era a base (não reenquadro). A exceção é o retorno à caixa-base
+    depois de um reenquadro interno (punch/lado/espelho): aí a batida seguinte é
+    corte seco e entra no registro. Sem duração validável
+    (nem passada, nem `duracao_s` do registro, nem `ffprobe`) o registro é
+    tratado como inválido e o `--verificar` cai no detector. O modo da montagem
+    segue a marca `MARCA_TSX_DETERMINISTICO` do TSX efetivamente renderizado,
+    depois o `remotion_modo` do manifesto; o `modo` do registro só decide quando
+    o `sha256_short` bate com o `short.mp4`.
+
+## Rodada 13 (12/12): lista de trechos como fonte única
+
+28. **Um só lugar decide corte: a lista de `Trecho`.** O registro e o FLIP
+    já divergiram três vezes porque a decisão de corte e o TSX eram calculados
+    por condições paralelas. Agora `gerar_tsx_deterministico` monta PRIMEIRO
+    uma lista estruturada de trechos (`Trecho`: `frame_inicio`/`frame_fim`,
+    recorte, caixa x/y/largura/altura, espelho, `continuidade`/FLIP com caixa
+    de origem e tipo do corte) e o TSX é renderizado dessa lista
+    (`_jsx_do_trecho`/`_jsx_do_ato`). O corte é registrado por
+    `cortes_dos_trechos` quando o enquadramento efetivo do herói muda sem FLIP
+    real (`continuidade` com `from*` diferente da caixa nova; `from*` sem
+    `continuous` não anima no kit e conta como corte). O texto do TSX não é
+    mais relido (o parser `cortes_do_tsx` foi removido: frágil a formatação e
+    `zIndex`); `gerar_tsx_deterministico` expõe os cortes via
+    `registro_cortes` e `plano_de_trechos(...)` devolve a mesma lista para
+    `gravar_cortes_montagem`/`regerar_cortes_montagem`. O teste de invariante
+    cobre os mesmos planos (fecho 692 → 848 no quadro 240 como FLIP, entrada em
+    dupla 848 → 692 com FLIP, volta de reenquadro 924 → 848, fecho com
+    revelação da ameaça e `continuous=false` com `from*` = corte) e compara com
+    o esperado escrito à mão; outro teste confere que o TSX escreve
+    `continuous={true}` exatamente onde a lista anima FLIP.
+29. **Registro inválido e registro vazio são coisas diferentes.**
+    `cortes_da_montagem` devolve `None` quando o registro é inválido (sem
+    arquivo, sha diferente, malformado ou sem duração obtenível) → portão cai no
+    detector; devolve `[]` quando o registro é válido e não tem corte → portão
+    usa o registro (0 cortes/min e maior intervalo = duração inteira, reprova).
+    Se o `ffprobe` falha no início de `metricas_do_portao`, a montagem usa a
+    `duracao_s` do registro quando o sha confere; sem nenhuma duração o detector
+    roda e o portão levanta `ValueError` (o `--verificar` mostra "não medido"),
+    em vez de inventar intervalo.
+30. **Carimbo e título no TSX do LLM.** `abaixoDoTitulo` é reconhecido com
+    qualquer espaço (`={ false }`, ` = {false}`) e a prop sozinha vale `true`. A
+    janela do `KineticTitle` é `[enterFrame, enterFrame + hold + saída]`,
+    limitada pelo MENOR fim entre todas as `Sequence` ancestrais (from +
+    durationInFrames, offsets aninhados): um título numa `Sequence` interna que
+    termina depois da externa não desloca o carimbo da cena seguinte.

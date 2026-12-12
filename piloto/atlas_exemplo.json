@@ -1,0 +1,99 @@
+{
+  "pais": "Philippines",
+  "pais_exibicao": "THE PHILIPPINES",
+  "bandeira": {
+    "faixas": [
+      "#0038a8",
+      "#ce1126"
+    ],
+    "orientacao": "h"
+  },
+  "sinal": "the tik-tik grow faint",
+  "ordem": "DO NOT OPEN THE WINDOW",
+  "silhuetas": [
+    {
+      "id": "tiktik",
+      "sujeito": "a tall gaunt bird-like woman with long thin stalks for legs, folded wings on her back and a long sharp beak"
+    },
+    {
+      "id": "casa",
+      "sujeito": "a small rural Filipino stilt house with a nipa thatch roof and a narrow bamboo ladder"
+    },
+    {
+      "id": "arvore",
+      "sujeito": "a gnarled old mango tree with a wide crooked crown"
+    },
+    {
+      "id": "cachorro",
+      "sujeito": "a thin village dog standing alert with raised ears"
+    },
+    {
+      "id": "mae",
+      "sujeito": "a woman standing still with a baby wrapped in a cloth on her chest"
+    }
+  ],
+  "falas": [
+    {
+      "tipo": "abertura",
+      "fala": "In the Philippines, if you hear the tik-tik grow faint, DO NOT OPEN THE WINDOW. It knows whose voice will make you unlatch it.",
+      "silhuetas": [
+        "casa",
+        "arvore"
+      ]
+    },
+    {
+      "tipo": "sinal",
+      "fala": "You hear the aswang across the rice fields. Its tik-tik gets softer with every step, until a fingernail taps the bamboo beside your ear.",
+      "silhuetas": [
+        "tiktik",
+        "cachorro"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "The tiktik was a woman from the barrio who made a bargain for a perfect voice. The voice stayed young. The rest of her did not.",
+      "silhuetas": [
+        "mae"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "At night she unfolds. Her back splits into wings, her legs turn into long thin stalks, and her shadow reaches the roof of the house while her body is still in the yard.",
+      "silhuetas": [
+        "tiktik",
+        "casa"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "She does not drink blood like the stories say. She keeps what the living forget: a breath, a name, the sound of a mother calling her son in from the rain.",
+      "silhuetas": [
+        "mae",
+        "casa"
+      ]
+    },
+    {
+      "tipo": "lenda",
+      "fala": "The house dog knows first. It stops barking, flattens to the floor, and trembles at the ceiling, where something quietly counts the people inside.",
+      "silhuetas": [
+        "cachorro",
+        "casa"
+      ]
+    },
+    {
+      "tipo": "ordem",
+      "fala": "Then your mother asks you to let in some air. Do not open the window. Keep your hand on the latch until the voice stops.",
+      "silhuetas": [
+        "tiktik"
+      ]
+    },
+    {
+      "tipo": "fecho",
+      "fala": "The bamboo goes quiet. Your mother calls again from her bed. Then the thing above the ceiling answers her in your voice.",
+      "silhuetas": [
+        "tiktik",
+        "casa"
+      ]
+    }
+  ]
+}

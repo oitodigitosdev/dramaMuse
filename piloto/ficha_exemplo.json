@@ -1,0 +1,39 @@
+{
+  "titulo": "The Bunyip of the Murray River",
+  "criatura": {
+    "nome": "The Bunyip",
+    "origem": "The deep waterholes of the Murray River, Australia",
+    "ameaca": 4,
+    "linhas": [
+      "Huge and dark, with fur like wet bark",
+      "A long horse-like head that rises above the water",
+      "Eyes that shine just before it pulls you under"
+    ],
+    "sujeito_imagem": "a huge dark swamp creature with wet bark-like fur, a long horse-like head and glowing red eyes, rising from black river water"
+  },
+  "fundo_sujeito": "a wide dark river at night, black water, reeds and dead gum trees under a low moon",
+  "falas": [
+    {
+      "tipo": "abertura",
+      "fala": "Would you survive the night? One of the monsters has escaped. Tonight it is the Bunyip of the Murray River."
+    },
+    {
+      "tipo": "ficha",
+      "fala": "Name: the Bunyip. Origin: the deep waterholes of the Murray River. Threat level: four out of five. It is older than the river itself. It is huge and dark, with fur like wet bark, a horse-like head, and eyes that shine above the water."
+    },
+    {
+      "tipo": "sinais",
+      "fala": "You will know it is near when the frogs go silent, the water turns black, and a low bellow rolls across the riverbank. Dogs refuse to drink, and the reeds bend against the wind."
+    },
+    {
+      "tipo": "regra",
+      "fala": "The rule is simple. Never answer a call from the water, and never stand alone on the bank. If you hear your own name from the river, walk backward to the fire and do not look back."
+    },
+    {
+      "tipo": "pergunta",
+      "fala": "The bellow is getting closer. Would you open the door?"
+    }
+  ],
+  "regra": "Never answer a call from the water, and never stand alone on the bank.",
+  "pergunta": "Would you open the door?"
+}

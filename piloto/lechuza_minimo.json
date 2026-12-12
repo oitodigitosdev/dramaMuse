@@ -1,0 +1,116 @@
+{
+  "template": "template_animado.json",
+  "titulo": "La Lechuza — T2",
+  "perfil": "en_folclore",
+  "formato": "minimo",
+  "assets": [
+    {
+      "id": "bg_casa",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "quintal",
+      "sujeito": "small adobe house on the Texas-Mexico border at night, wooden porch, one yellow window glowing, dry mesquite trees, deep blue sky"
+    },
+    {
+      "id": "bg_quintal",
+      "tipo": "fundo",
+      "papel": "fundo",
+      "tipo_fundo": "quintal",
+      "luz": {"x": 0.82, "y": 0.6},
+      "sujeito": "dusty backyard at night on the border, crooked wooden fence, tall dry grass, a hanging oil lantern on a post, full moon"
+    },
+    {
+      "id": "lechuza_corpo",
+      "tipo": "recorte",
+      "papel": "monstro",
+      "nomes": ["Lechuza", "owl", "bruja", "witch"],
+      "ficha": {
+        "titulo": "LA LECHUZA",
+        "subtitulo": "THE OWL WITCH",
+        "linhas": ["Texas-Mexico border", "Threat level: EXTREME"]
+      },
+      "sujeito": "a tall owl-headed woman perched on a fence, huge dark feathered wings folded, human body covered in black feathers, long curved talons, round white owl face with two black eyes, folklore horror, full body, front view"
+    },
+    {
+      "id": "lechuza_rosto",
+      "tipo": "recorte",
+      "papel": "monstro",
+      "sujeito": "terrifying close-up of a giant owl face only, round flat white feathered disk, two huge black eyes, small sharp beak, faint human smile under the feathers, horror, head only, no body"
+    },
+    {
+      "id": "gato",
+      "tipo": "recorte",
+      "papel": "animal",
+      "nomes": ["cat", "gato", "Michi"],
+      "altura": 0.2,
+      "sujeito": "a small skinny black cat with arched back and raised fur, side view, animal only, no clothes"
+    },
+    {
+      "id": "plumas",
+      "tipo": "recorte",
+      "papel": "objeto",
+      "nomes": ["feathers", "feather"],
+      "altura": 0.12,
+      "y": 0.95,
+      "chao": false,
+      "sujeito": "a small pile of long black and grey owl feathers on wooden fence boards, isolated object, no bird, no people"
+    }
+  ],
+  "cenas": [
+    {
+      "id": "l01",
+      "fala": "When I was nine, I spent a summer at my grandmother's house on the border. She had one rule for the dark. If you hear an owl laugh, do not answer.",
+      "fundo": "bg_casa",
+      "presentes": [],
+      "mascote": {"pose": "parado", "expressao": "medo"},
+      "momento": "gancho"
+    },
+    {
+      "id": "l02",
+      "fala": "Her name was La Lechuza. Half woman, half owl. The brujas of the border send her out at night. She calls with a voice like a crying baby, and the ones who follow never come home.",
+      "fundo": "bg_casa",
+      "presentes": [],
+      "mascote": null
+    },
+    {
+      "id": "l03",
+      "fala": "That night, something thumped on the roof. Scratch. Scratch. The cat ran under my bed and would not come out.",
+      "fundo": "bg_casa",
+      "presentes": ["gato"],
+      "mascote": {"pose": "encolhido", "expressao": "medo"},
+      "momento": "tensao"
+    },
+    {
+      "id": "l04",
+      "fala": "I opened the window. She was sitting on the fence, watching me. La Lechuza. An owl's face on a woman's body, and eyes that knew my name.",
+      "fundo": "bg_quintal",
+      "presentes": ["lechuza_corpo", "gato"],
+      "mascote": {"pose": "parado", "expressao": "pavor"},
+      "momento": "revelacao"
+    },
+    {
+      "id": "l05",
+      "fala": "She opened her wings and the whole yard went quiet. My heart was so loud I thought she could hear it through the glass.",
+      "fundo": "bg_quintal",
+      "presentes": ["lechuza_corpo"],
+      "mascote": {"pose": "parado", "expressao": "pavor"},
+      "momento": "tensao"
+    },
+    {
+      "id": "l06",
+      "fala": "My grandmother threw open the door and screamed at her in Spanish, holding up a wooden cross. The wings beat once, twice, and she was gone.",
+      "fundo": "bg_quintal",
+      "presentes": ["lechuza_corpo"],
+      "mascote": {"pose": "andando", "expressao": "medo", "olhando": "dir"},
+      "momento": "tensao"
+    },
+    {
+      "id": "l07",
+      "fala": "In the morning there were feathers on the fence. My grandmother burned them without a word. I still don't answer owls.",
+      "fundo": "bg_quintal",
+      "presentes": ["plumas"],
+      "mascote": {"pose": "encolhido", "expressao": "medo"},
+      "momento": "fim"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import collections
+import contextvars
 import hashlib
 import io
 import json
@@ -21,13 +22,75 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, TypeGuard
+from typing import Any, Iterator
 
 import requests
 from PIL import Image, ImageFilter
 
+from . import plano_visual, remotion_tsx
 from .remotion_executor import rodar_comando
 from .utils import executar_http, redigir, sem_bearer, verificar_http
+
+from . import gastos, recuperacao
+
+# A validacao pura do plano e as constantes do dominio vivem em `plano_visual`
+# e a composicao deterministica do `Episode.tsx` em `remotion_tsx`. Reexportados
+# aqui para nao quebrar clientes nem os mocks que miram este modulo.
+SFX_VALIDOS = plano_visual.SFX_VALIDOS
+PALETAS_VALIDAS = plano_visual.PALETAS_VALIDAS
+ESCALAS_VALIDAS = plano_visual.ESCALAS_VALIDAS
+ENTRADAS_VALIDAS = plano_visual.ENTRADAS_VALIDAS
+POSES_VALIDAS = plano_visual.POSES_VALIDAS
+POSES_OBRIGATORIAS = plano_visual.POSES_OBRIGATORIAS
+COMPOSICOES_VALIDAS = plano_visual.COMPOSICOES_VALIDAS
+GRAFICOS_VALIDOS = plano_visual.GRAFICOS_VALIDOS
+BATIDA_MIN_FRAMES = plano_visual.BATIDA_MIN_FRAMES
+BATIDA_MAX_FRAMES = plano_visual.BATIDA_MAX_FRAMES
+MAX_APOIO = plano_visual.MAX_APOIO
+_ID_ASSET = plano_visual._ID_ASSET
+_e_inteiro = plano_visual._e_inteiro
+_validar_plano = plano_visual._validar_plano
+_validar_exigencias_de_historia = plano_visual._validar_exigencias_de_historia
+_dividir_documento = remotion_tsx._dividir_documento
+_from_para_entrada = remotion_tsx._from_para_entrada
+_layout_batida = remotion_tsx._layout_batida
+gerar_tsx_deterministico = remotion_tsx.gerar_tsx_deterministico
+_caixa_elemento = remotion_tsx._caixa_elemento
+_sobreposicao_fracao = remotion_tsx._sobreposicao_fracao
+_encaixar_x = remotion_tsx._encaixar_x
+_encaixar_y = remotion_tsx._encaixar_y
+_altura_do_sticker = remotion_tsx._altura_do_sticker
+_resolver_colisoes = remotion_tsx._resolver_colisoes
+_finalizar_layout = remotion_tsx._finalizar_layout
+_palavras_das_cues = remotion_tsx._palavras_das_cues
+_palavras_enfatizadas = remotion_tsx._palavras_enfatizadas
+_peso_palavra = remotion_tsx._peso_palavra
+agendar_cortes = remotion_tsx.agendar_cortes
+_intervalos_de_corte = remotion_tsx._intervalos_de_corte
+_caixa_visivel = remotion_tsx._caixa_visivel
+_colide_com = remotion_tsx._colide_com
+_afastar_das_caixas = remotion_tsx._afastar_das_caixas
+_ajustar_y_rotacao = remotion_tsx._ajustar_y_rotacao
+_limitar_por_zona = remotion_tsx._limitar_por_zona
+_reenquadrar_sticker = remotion_tsx._reenquadrar_sticker
+_reenquadrar_ou_nada = remotion_tsx._reenquadrar_ou_nada
+_jsx_reenquadro = remotion_tsx._jsx_reenquadro
+_jsx_cutout_segmento = remotion_tsx._jsx_cutout_segmento
+_x_oposto = remotion_tsx._x_oposto
+_aspecto_recorte = remotion_tsx._aspecto_recorte
+_caixa_por_fracao = remotion_tsx._caixa_por_fracao
+_centro_na_base = remotion_tsx._centro_na_base
+_reservar_faixa_titulo = remotion_tsx._reservar_faixa_titulo
+_assinatura_enquadramento = remotion_tsx._assinatura_enquadramento
+_ocupacao_palco = remotion_tsx._ocupacao_palco
+_maior_regiao_livre = remotion_tsx._maior_regiao_livre
+_fundo_do_vizinho = remotion_tsx._fundo_do_vizinho
+Trecho = remotion_tsx.Trecho
+_dados_do_heroi = remotion_tsx._dados_do_heroi
+_jsx_do_trecho = remotion_tsx._jsx_do_trecho
+_jsx_do_ato = remotion_tsx._jsx_do_ato
+cortes_dos_trechos = remotion_tsx.cortes_dos_trechos
+_gerar_tsx_e_trechos = remotion_tsx._gerar_tsx_e_trechos
 
 FPS = 30
 WIDTH = 1080
@@ -109,25 +172,52 @@ GRAFICOS_VALIDOS = ("relogio", "contagem", "linha_do_tempo", "mapa", "diagrama")
 BATIDA_MIN_FRAMES = 15
 BATIDA_MAX_FRAMES = 120
 MAX_APOIO = 2
-# Rodada 7 (A): ritmo de corte. O portao do `--verificar` exige >= 12 cortes/min
-# e nenhum trecho sem corte acima de 12 s (referencia aprovada: 17 cortes/min).
-# O kit agenda cortes secos de reenquadramento ancorados no inicio de palavras
-# da legenda (tempos do ASS): punch-in no rosto, troca de lado e close de
-# detalhe. Os limiares do verificador NAO mudam; quem corta mais e o kit.
-INTERVALO_MAX_SEM_CORTE_S = 1.8
+# Rodada 11: o close do FUNDO em tela cheia saiu (ampliado virava textura
+# abstrata que nao contava historia). O corte agora e sempre sobre a FIGURA:
+# punch (close do proprio recorte ancorado no rosto/topo do bbox do alfa),
+# lado e espelho. Nada de flash nem escurecimento.
+INTERVALO_MAX_SEM_CORTE_S = 3.6
 MARGEM_CORTE_BATIDA = 4
-ESPACAMENTO_MIN_CORTE_S = 1.1
-# Variantes de reenquadramento em ciclo; todas sao corte seco (sem flash nem
-# escurecimento: o quadro nunca fica cinza nem branco).
-REENQUADRAMENTOS = ("punch", "lado", "detalhe")
-_ESCALA_REENQUADRO = {"punch": 1.45, "lado": 1.35, "detalhe": 1.0}
-_DESLOCAMENTO_Y_REENQUADRO = {"punch": 0.06, "lado": 0.04, "detalhe": 0.0}
-_DESLOCAMENTO_X_LADO = 140.0
-# Recorte de detalhe (close): fracao do bbox visivel usada como quadro.
-_DETALHE_FAIXA = (0.12, 0.02, 0.88, 0.46)
-_DETALHE_ALTURA = 900.0
+ESPACAMENTO_MIN_CORTE_S = 2.2
+# Tipos de corte em ciclo, alternados para nao repetir o mesmo reenquadro duas
+# vezes seguidas. `punch` corta o proprio PNG (alphaBox fechado no rosto) e
+# troca a area da figura por um close grande; `lado` desloca o heroi; `espelho`
+# inverte e desloca para o lado oposto. Todos mudam area suficiente para o
+# `scdet=10` do `--verificar` contar.
+TIPOS_CORTE = ("punch", "lado", "espelho")
+# Espelho + deslocamento grande: centro vai para o lado oposto do quadro; a
+# caixa continua fechada nas zonas. A altura pode crescer, nunca diminuir.
+ESPELHO_ESCALA = 1.2
+# Cartao: duracao maxima por cartao e espacamento minimo entre cartoes. Sem
+# isso o 07-noite ficava 29% do video com cartao (limiar do portao: 20%).
+CARD_DURACAO_MAX_FRAMES = 20
+CARD_ESPACAMENTO_MIN_S = 12.0
+# Variantes de reenquadramento; todas sao corte seco. `recuo` saiu (encolher o
+# heroi viola a regra 9) e o close do fundo saiu na rodada 11. `punch` e o
+# close do rosto; lado/espelho deslocam o heroi.
+REENQUADRAMENTOS = ("punch", "lado", "espelho")
+# Marca no TSX deterministico: `regerar_cortes_montagem` so aceita refazer o
+# registro de um episodio que a montagem deterministica escreveu.
+MARCA_TSX_DETERMINISTICO = "// dramamuse: montagem deterministica"
+_ESCALA_REENQUADRO = {"lado": 1.5}
+_DESLOCAMENTO_Y_REENQUADRO = {"lado": 0.04}
+_DESLOCAMENTO_X_LADO = 220.0
+# Punch (rodada 11): close do proprio recorte heroi, ancorado no topo do bbox
+# do alfa (rosto) e com o recorte permitido sair pela borda lateral. A caixa
+# visivel (fracao do bbox do alfa) pega cabeca e tronco; a escala fica em
+# ~1,45-1,7x a caixa do heroi para o `scdet=10` enxergar o corte. A faixa da
+# legenda e o cabecalho continuam intocaveis (nunca verticalmente).
+_PUNCH_FAIXA = (0.0, 0.0, 1.0, 0.62)
+_PUNCH_ESCALA = 1.6
+# Rodada 8 (A): a caixa reenquadrada passa pelo MESMO clamp do layout normal.
+# Margem de 24 px nas laterais (exceto o punch, declarado sangria lateral, que
+# nunca corta a faixa da legenda nem o cabecalho) e nunca entra na faixa da
+# legenda (base em FAIXA_PALCO_BASE) nem sobe para a faixa do cabecalho.
 TOPO_MAXIMO_REENQUADRO = FAIXA_CABECALHO_TOPO
-BASE_MAXIMA_REENQUADRO = 1780.0
+BASE_MAXIMA_REENQUADRO = FAIXA_PALCO_BASE
+# Fundo (bbox do alfa) da caixa reenquadrada nao pode ficar sob cartao, grafico
+# ou carimbo. Tolerancia de 1 px para arredondamento.
+FOLGA_COLISAO_REFORCO = 1.0
 # Rodada 7 (B): nenhum recorte de apoio entra menor que 22% do palco.
 FRACAO_MINIMA_APOIO = 0.22
 ALTURA_MINIMA_APOIO = FRACAO_MINIMA_APOIO * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
@@ -140,7 +230,6 @@ EXEMPLO_PILOTO = KIT_DIR / "exemplo_piloto.json"
 # Medicao real (piloto): plano visual de 85 s gastou 22900 tokens de saida e 232 s.
 _PLANO_MAX_TOKENS = 32000
 _PLANO_TIMEOUT_S = 600
-_ID_ASSET = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
 
 def renderer_ativo() -> str:
@@ -179,6 +268,74 @@ def recortes_provedor_ativo() -> str:
             f"use um de {RECORTES_PROVEDORES_VALIDOS}"
         )
     return bruto
+
+
+# Provedor que de fato gerou o ultimo asset; `None` quando a tentativa falhou
+# antes do provedor ou veio de um `_tentar_gerar_imagem` injetado em teste.
+_ULTIMO_PROVEDOR_IMAGEM: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "remotion_ultimo_provedor_imagem", default=None,
+)
+
+
+class _ContagemImagens(int):
+    """Total de tentativas de asset (int) com sucessos por provedor e reuso.
+
+    Continua sendo um `int` para preservar a assinatura
+    `(manifest, n_imagens)` de `preparar_assets_plano_visual`. O total conta
+    apenas as tentativas: `runware`/`minimax` contam somente os assets gerados
+    por cada provedor e `reuso` conta os brutos reaproveitados sem POST (sem
+    somar o reuso ao total).
+    """
+
+    runware: int
+    minimax: int
+    reuso: int
+
+    def __new__(
+        cls, total: int, *, runware: int = 0, minimax: int = 0, reuso: int = 0,
+    ) -> "_ContagemImagens":
+        contagem = super().__new__(cls, total)
+        contagem.runware = runware
+        contagem.minimax = minimax
+        contagem.reuso = reuso
+        return contagem
+
+
+def _provedor_imagens() -> str:
+    """Provedor efetivo dos recortes/fundos (configuracao + chaves presentes)."""
+    from . import minimax
+
+    ativo = recortes_provedor_ativo()
+    if ativo == "runware" and minimax.chaves_runware():
+        return "runware"
+    if sem_bearer(os.getenv("MINIMAX_API_KEY", "")):
+        return "minimax"
+    return ativo
+
+
+def _detalhar_imagens(n_imagens: int) -> dict[str, int]:
+    """Separa tentativas, sucessos por provedor e reuso de brutos.
+
+    O total e sempre o numero de tentativas de asset; `runware`/`minimax` sao
+    os assets que cada provedor gerou e `reuso` os brutos que nao chamaram a
+    API. Quando o retorno e um `int` opaco (chamador antigo ou teste que injeta
+    a contagem), atribui ao provedor efetivo em vez de chamar tudo de MiniMax.
+    """
+    total = int(n_imagens)
+    runware = getattr(n_imagens, "runware", None)
+    minimax = getattr(n_imagens, "minimax", None)
+    reuso = int(getattr(n_imagens, "reuso", 0) or 0)
+    if runware is None or minimax is None:
+        if _provedor_imagens() == "runware":
+            runware, minimax = total, 0
+        else:
+            runware, minimax = 0, total
+    return {
+        "n_imagens_minimax": int(minimax),
+        "n_imagens_runware": int(runware),
+        "n_imagens_asset_tentativas": total,
+        "n_imagens_asset_reuso": reuso,
+    }
 
 
 def disponivel() -> tuple[bool, str]:
@@ -1117,7 +1274,9 @@ _DIMENSOES_RUNWARE: dict[str, tuple[int, int]] = {
 }
 
 
-def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
+def _gerar_imagem_runware(
+    prompt: str, destino: Path, aspect: str, custo: dict | None = None,
+) -> None:
     """Chama o Runware (runware:400@2 por padrao) para recortes/fundos em xilogravura."""
     from . import minimax
 
@@ -1128,6 +1287,7 @@ def _gerar_imagem_runware(prompt: str, destino: Path, aspect: str) -> None:
     width, height = _DIMENSOES_RUNWARE.get(aspect, (768, 1344))
     minimax._gerar_runware(
         prompt, str(destino), key=chaves, model=model, width=width, height=height,
+        custo=custo,
     )
 
 
@@ -1145,25 +1305,63 @@ def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
     minimax._gerar_minimax(prompt, str(destino), base, model, key, aspect=aspect)
 
 
-def _tentar_gerar_imagem(prompt: str, destino: Path, aspect: str) -> bool:
-    """Tenta gerar no provedor ativo (Runware por padrao com fallback MiniMax)."""
-    from . import minimax
+def _tentar_gerar_imagem(
+    prompt: str, destino: Path, aspect: str, *,
+    custo: dict | None = None, permitir_minimax: bool = True,
+) -> bool:
+    """Tenta gerar no provedor ativo (Runware por padrao com fallback MiniMax).
 
+    `custo` acumula o gasto Runware (mesmo formato de `custo_runware` do T1).
+    `permitir_minimax=False` desliga o fallback pago do MiniMax: o T2 so usa
+    MiniMax com ok explicito do Marcos, entao sem Runware a imagem nao sai.
+    """
+    from . import custo as orcamento, minimax
+
+    _ULTIMO_PROVEDOR_IMAGEM.set(None)
     provedor = recortes_provedor_ativo()
     if provedor == "runware" and minimax.chaves_runware():
         try:
-            _gerar_imagem_runware(prompt, destino, aspect)
+            if custo is None:
+                _gerar_imagem_runware(prompt, destino, aspect)
+            else:
+                _gerar_imagem_runware(prompt, destino, aspect, custo=custo)
+            _ULTIMO_PROVEDOR_IMAGEM.set("runware")
             return True
+        except orcamento.OrcamentoEsgotado:
+            # Teto atingido nao e falha do provedor: nunca vira fallback pago.
+            destino.unlink(missing_ok=True)
+            raise
+        except minimax.DownloadImagemFalhou:
+            # O POST pago ja foi aceito: repetir no MiniMax pagaria duas vezes.
+            # A gravacao e atomica; o destino anterior valido deve sobreviver.
+            raise
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
+            if not permitir_minimax:
+                print(
+                    f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
+                    "fallback MiniMax desligado neste caminho.",
+                    flush=True,
+                )
+                return False
             print(
                 f"Aviso: Runware falhou ao gerar asset ({redigir(str(exc))[:120]}); "
                 "tentando MiniMax.",
                 flush=True,
             )
+    if not permitir_minimax:
+        return False
     try:
         _gerar_imagem_minimax(prompt, destino, aspect)
+        _ULTIMO_PROVEDOR_IMAGEM.set("minimax")
         return True
+    except orcamento.OrcamentoEsgotado:
+        destino.unlink(missing_ok=True)
+        raise
+    except minimax.DownloadImagemFalhou:
+        # O POST pago ja foi aceito: propagar como permanente, nao como falha omitida.
+        # A gravacao e atomica; o destino anterior valido deve sobreviver.
+        raise
     except RuntimeError:
         destino.unlink(missing_ok=True)
         return False
@@ -1229,20 +1427,55 @@ def _aparar_borda_clara(im: Image.Image, largura_max: int = 64) -> Image.Image:
     return rgb.crop((esq, topo, direita, base))
 
 
+def _persistir_custo_runware(pasta: str | Path, custo: dict | None) -> None:
+    """Grava `custo_runware` no checkpoint depois de cada tentativa (inclusive falha).
+
+    A tentativa que falhou no Runware pode ter custado: sem persistir, a retomada
+    recomeçaria a contagem e o teto do episódio seria furado. Carrega o
+    `recuperacao.json` existente (ou cria um novo quando ausente) e salva o
+    custo; se a leitura ou a gravacao falhar, a falha vira `Permanente` para
+    ninguem seguir gastando sem teto contabilizado.
+    """
+    if custo is None:
+        return
+    from . import recuperacao
+
+    try:
+        estado = recuperacao.carregar(str(pasta))
+        estado["custo_runware"] = custo
+        recuperacao.salvar(str(pasta), estado)
+    except (OSError, ValueError, RuntimeError) as exc:
+        motivo = redigir(str(exc)) or type(exc).__name__
+        raise recuperacao.Permanente(
+            f"falha ao persistir custo Runware no checkpoint: {motivo}"
+        ) from exc
+
+
 def preparar_assets_plano_visual(
     pasta: str | Path,
     plano: dict[str, Any],
     public_dir: Path,
     *,
     capa: str | None = None,
+    custo: dict | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Gera/reaproveita recortes e fundos do plano visual e monta o manifest.
 
     O bruto fica na pasta do episodio (`recorte-<id>.png` / `fundo-<id>.png`):
     se ja existe, nao chama a API de novo. Cada recorte sem borda clara e
     gerado outra vez UMA vez; se insistir, e descartado (nunca vira card).
-    Devolve (manifest, n_imagens_minimax).
+    `custo` e o mesmo `custo_runware` da capa: cada recorte, repeticao de borda
+    e fundo acumula ali (contra o teto) e o checkpoint e atualizado a cada
+    tentativa (inclusive falha).
+    `DownloadImagemFalhou` de um asset opcional descarta so aquele item (sem
+    novo POST, prompt suave, retry de borda/fundo ou MiniMax); se o descarte
+    inviabilizar o minimo/poses obrigatorias, a falha permanente sobe.
+    Devolve (manifest, n_imagens): o int e o total de tentativas de asset (sem
+    somar o reuso), com os sucessos por provedor e os brutos reaproveitados nos
+    campos de `_ContagemImagens`.
     """
+    from . import minimax
+
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
     assets_dir = public_dir / "assets"
@@ -1250,11 +1483,37 @@ def preparar_assets_plano_visual(
         shutil.rmtree(assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
 
+    def _gerar(prompt: str, raw: Path, aspect: str) -> bool:
+        # Persiste o custo da tentativa (sucesso ou falha) antes de seguir para
+        # a proxima: a retomada conta o gasto mesmo se o render cair depois.
+        try:
+            return _tentar_gerar_imagem(prompt, raw, aspect, custo=custo)
+        finally:
+            _persistir_custo_runware(pasta, custo)
+
     manifest: list[dict[str, Any]] = []
     if capa and os.path.isfile(capa):
         _copiar(capa, assets_dir / "capa.jpg")
 
     n_imagens = 0
+    n_runware = 0
+    n_minimax = 0
+    n_reuso = 0
+
+    def _tentar_asset(prompt: str, raw: Path, aspect: str) -> bool:
+        """Conta a tentativa e, se deu certo, o provedor que gerou o asset."""
+        nonlocal n_imagens, n_runware, n_minimax
+        _ULTIMO_PROVEDOR_IMAGEM.set(None)
+        n_imagens += 1
+        if not _gerar(prompt, raw, aspect):
+            return False
+        provedor = _ULTIMO_PROVEDOR_IMAGEM.get()
+        if provedor == "runware":
+            n_runware += 1
+        elif provedor == "minimax":
+            n_minimax += 1
+        return True
+
     validos: list[dict[str, Any]] = []
     ids_ameacas_plano = {
         item["id"] for item in plano["recortes"] if item.get("ameaca") is True
@@ -1265,7 +1524,7 @@ def preparar_assets_plano_visual(
         if isinstance(descricao_ameaca, str) and descricao_ameaca.strip()
         else ""
     )
-    for item in plano["recortes"]:
+    for posicao, item in enumerate(plano["recortes"]):
         aid = item["id"]
         eh_ameaca = item.get("ameaca") is True
         corpo_sujeito = (
@@ -1281,30 +1540,63 @@ def preparar_assets_plano_visual(
         prompt = f"{corpo_sujeito}, {RECORTE_STYLE}{sufixo_ameaca}"
         raw = pasta / f"recorte-{aid}.png"
         chamadas = 0
-        if not raw.is_file():
-            # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
-            # unica segunda tentativa com a versao mais contida.
-            chamadas += 1
-            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
-                prompt = suave
+        # So conta reuso se o bruto existente terminar como resultado final:
+        # se ele for regenerado por borda nao clara, nao houve reaproveitamento.
+        reusou = raw.is_file()
+        try:
+            if not raw.is_file():
+                # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
+                # unica segunda tentativa com a versao mais contida.
                 chamadas += 1
-                if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
-                    prompt = ""
-        if prompt and raw.is_file() and not borda_clara(raw):
-            # A tentativa extra por borda nao clara continua valendo,
-            # limitada ao teto de 3 chamadas por recorte.
-            raw.unlink(missing_ok=True)
-            chamadas += 1
-            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
-                if prompt != suave and chamadas < 3:
+                if not _tentar_asset(prompt, raw, item["aspect"]):
+                    prompt = suave
                     chamadas += 1
-                    _tentar_gerar_imagem(suave, raw, item["aspect"])
-        n_imagens += chamadas
+                    if not _tentar_asset(prompt, raw, item["aspect"]):
+                        prompt = ""
+            if prompt and raw.is_file() and not borda_clara(raw):
+                # A tentativa extra por borda nao clara continua valendo,
+                # limitada ao teto de 3 chamadas por recorte. O arquivo
+                # anterior fica no disco ate a gravacao atomica da nova
+                # imagem: se o download falhar, ele nao vira resultado novo.
+                reusou = False
+                chamadas += 1
+                if not _tentar_asset(prompt, raw, item["aspect"]):
+                    if prompt != suave and chamadas < 3:
+                        chamadas += 1
+                        _tentar_asset(suave, raw, item["aspect"])
+        except minimax.DownloadImagemFalhou:
+            # POST pago aceito e download perdido: repetir (suave, borda ou
+            # MiniMax) pagaria outra imagem. Descarta so este item e segue,
+            # desde que os restantes ainda consigam cumprir o plano. A
+            # tentativa ja foi contada (e persistida) por `_tentar_asset`.
+            print(
+                f"Aviso: download do recorte {aid} falhou; descartando somente "
+                "este item, sem repetir a geração paga",
+                flush=True,
+            )
+            restantes = plano["recortes"][posicao + 1:]
+            candidatos_restantes = validos + restantes
+            ameacas_restantes = [
+                candidato for candidato in candidatos_restantes
+                if candidato.get("ameaca") is True
+            ]
+            poses_restantes = [candidato.get("pose") for candidato in ameacas_restantes]
+            if (
+                len(candidatos_restantes) < 4
+                or len(ameacas_restantes) < 2
+                or "revelacao" not in poses_restantes
+            ):
+                # O descarte inviabiliza minimo/poses: propaga a falha permanente
+                # para o chamador nao cair no ffmpeg (que gera imagens pagas).
+                raise
+            continue
         if not raw.is_file() or not borda_clara(raw):
             raw.unlink(missing_ok=True)
             print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
                   "descartado", flush=True)
             continue
+        if reusou:
+            n_reuso += 1
         dst = assets_dir / f"{aid}.png"
         mascara: Path | None = None
         if _recorte_fundo_modo() != "local":
@@ -1319,8 +1611,17 @@ def preparar_assets_plano_visual(
                 try:
                     if not atualizado:
                         alfa.unlink(missing_ok=True)
-                        minimax.remover_fundo_runware(raw, alfa, chaves)
+                        try:
+                            minimax.remover_fundo_runware(raw, alfa, chaves, custo=custo)
+                        finally:
+                            # O BiRefNet pode ter cobrado mesmo falhando: o custo
+                            # entra no mesmo registro do episodio e vai para o
+                            # checkpoint antes de qualquer fallback.
+                            _persistir_custo_runware(pasta, custo)
                     mascara = alfa
+                except recuperacao.Permanente:
+                    # Falha ao persistir custo: parar, nunca seguir pagando.
+                    raise
                 except Exception as exc:  # noqa: BLE001 - BiRefNet nunca derruba o episodio
                     alfa.unlink(missing_ok=True)
                     print(f"Aviso: remocao de fundo BiRefNet falhou para {aid} "
@@ -1513,15 +1814,26 @@ def preparar_assets_plano_visual(
             continue
         prompt = f"{item['prompt_ambiente']}, {FUNDO_SUFIXO}"
         raw = pasta / f"fundo-{aid}.png"
+        if raw.is_file():
+            n_reuso += 1
         if not raw.is_file():
             # Fundo barrado pelo filtro: uma unica segunda tentativa; se falhar
-            # de novo, o episodio segue sem ele.
-            for tentativa in range(2):
-                n_imagens += 1
-                if _tentar_gerar_imagem(prompt, raw, "9:16"):
-                    break
-                if tentativa == 1:
-                    sem_fundo.add(aid)
+            # de novo, o episodio segue sem ele. Download perdido apos POST pago
+            # nao repete nada: descarta so este fundo e mantem o arquivo anterior.
+            try:
+                for tentativa in range(2):
+                    if _tentar_asset(prompt, raw, "9:16"):
+                        break
+                    if tentativa == 1:
+                        sem_fundo.add(aid)
+            except minimax.DownloadImagemFalhou:
+                sem_fundo.add(aid)
+                print(
+                    f"Aviso: download do fundo {aid} falhou; seguindo sem ele, "
+                    "sem repetir a geração paga",
+                    flush=True,
+                )
+                continue
         if aid in sem_fundo or not raw.is_file():
             sem_fundo.add(aid)
             print(f"Aviso: fundo {aid} barrado nas duas gerações; seguindo sem ele",
@@ -1536,6 +1848,8 @@ def preparar_assets_plano_visual(
             "id": aid,
             "kind": "bg",
             "file": f"assets/{aid}.png",
+            # Caminho real para o gerador medir a janela do close (rodada 10).
+            "path": str(dst),
             "w": w,
             "h": h,
         })
@@ -1553,7 +1867,9 @@ def preparar_assets_plano_visual(
     (public_dir / "assets_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8",
     )
-    return manifest, n_imagens
+    return manifest, _ContagemImagens(
+        n_imagens, runware=n_runware, minimax=n_minimax, reuso=n_reuso,
+    )
 
 
 def _extrair_tsx(texto: str) -> str:
@@ -1582,6 +1898,140 @@ def _extrair_tsx_opcional(texto: str) -> str | None:
     return None
 
 
+_RE_TAG_JANELA = re.compile(
+    r"<Sequence\b[^>]*>|</Sequence>|<ChalkStamp\b[^>]*>|<KineticTitle\b[^>]*>"
+)
+
+
+def _atributo_numerico(tag: str, nome: str) -> float | None:
+    """Valor de um atributo `{123}` do TSX; None quando e expressao/ausente.
+
+    Tolera espacos e quebras de linha em volta do `=` e das chaves
+    (`durationInFrames = { 60 }`), que o TSX do LLM pode trazer.
+    """
+    achado = re.search(
+        rf"\b{nome}\s*=\s*\{{\s*(-?\d+(?:\.\d+)?)\s*\}}", tag,
+    )
+    return float(achado.group(1)) if achado else None
+
+
+def _janelas_sobrepoem(
+    a: tuple[float, float | None], b: tuple[float, float | None],
+) -> bool:
+    inicio_a, fim_a = a
+    inicio_b, fim_b = b
+    fim_a = math.inf if fim_a is None else fim_a
+    fim_b = math.inf if fim_b is None else fim_b
+    return inicio_a < fim_b and inicio_b < fim_a
+
+
+_RE_ABAICO_FALSE = re.compile(
+    r"abaixoDoTitulo\s*=\s*\{\s*false\s*\}"
+)
+
+
+def _forcar_abaixo_do_titulo(tag: str) -> str:
+    # `={false}`, `= { false }` e ` = {false}` sao todos aceitos; a prop
+    # sozinha (`abaixoDoTitulo`) ja vale `true` no kit e fica como esta.
+    if _RE_ABAICO_FALSE.search(tag):
+        return _RE_ABAICO_FALSE.sub("abaixoDoTitulo={true}", tag, count=1)
+    if re.search(r"\babaixoDoTitulo\b", tag):
+        return tag
+    return tag.replace(
+        "<ChalkStamp", "<ChalkStamp\n            abaixoDoTitulo={true}", 1,
+    )
+
+
+def _injetar_abaixo_do_titulo(tsx: str) -> str:
+    """Empilha carimbo abaixo do titulo so quando as janelas se sobrepoem.
+
+    O TSX do LLM pode omitir a prop opcional ou trazer `abaixoDoTitulo={false}`;
+    sem ela o carimbo fica na faixa 250..360 e cruza a caixa do titulo (que com
+    o sublinhado chega a ~379 px). A injecao age apenas nos `ChalkStamp` cuja
+    janela de tempo (Sequence que o contem) se sobrepoe a um `KineticTitle`:
+    nesses, forca `true` mesmo se o TSX trouxer `={false}`. Carimbo de cena sem
+    titulo fica como esta (nao desce para a faixa dos recortes).
+    """
+    if "<KineticTitle" not in tsx:
+        return tsx
+
+    # Pilha de Sequences com inicio absoluto acumulado e duracao.
+    pilha: list[tuple[float, float | None]] = []
+    titulos: list[tuple[float, float | None]] = []
+    carimbos: list[tuple[float, float | None, re.Match[str]]] = []
+    for achado in _RE_TAG_JANELA.finditer(tsx):
+        tag = achado.group(0)
+        if tag.startswith("</Sequence"):
+            if pilha:
+                pilha.pop()
+            continue
+        if tag.startswith("<Sequence"):
+            base = pilha[-1][0] if pilha else 0.0
+            inicio = base + (_atributo_numerico(tag, "from") or 0.0)
+            dur = _atributo_numerico(tag, "durationInFrames")
+            pilha.append((inicio, dur))
+            continue
+        base = pilha[-1][0] if pilha else 0.0
+        # A janela do titulo nunca passa do MENOR fim entre TODAS as Sequences
+        # ancestrais (from + durationInFrames, offsets aninhados ja somados):
+        # um titulo numa Sequence interna que termina depois da externa fica
+        # limitado pela externa e nao desloca o carimbo da cena seguinte.
+        fim_pai: float | None = None
+        for inicio_ano, dur_ano in pilha:
+            if dur_ano is None:
+                continue
+            fim_ano = inicio_ano + dur_ano
+            fim_pai = fim_ano if fim_pai is None else min(fim_pai, fim_ano)
+        if tag.startswith("<KineticTitle"):
+            # Janela real do titulo: [enterFrame, enterFrame + hold + saida]
+            # dentro da Sequence pai, e nunca alem do fim dela (from +
+            # durationInFrames, com offsets aninhados ja somados em `base`).
+            # Sem isso o titulo de uma cena pintava a janela inteira do ato e
+            # deslocava o carimbo de uma cena seguinte que nao tem titulo.
+            enter = _atributo_numerico(tag, "enterFrame") or 0.0
+            hold = _atributo_numerico(tag, "holdFrames")
+            hold = TITULO_HOLD_FRAMES if hold is None else hold
+            inicio_titulo = base + enter
+            fim_titulo = inicio_titulo + max(1.0, hold) + TITULO_SAIDA_QUADROS
+            if fim_pai is not None:
+                fim_titulo = min(fim_titulo, fim_pai)
+            titulos.append((inicio_titulo, fim_titulo))
+        else:
+            carimbos.append((base, fim_pai, achado))
+
+    if not titulos or not carimbos:
+        return tsx
+
+    partes: list[str] = []
+    cursor = 0
+    for inicio, fim, achado in carimbos:
+        precisa = any(
+            _janelas_sobrepoem((inicio, fim), titulo) for titulo in titulos
+        )
+        partes.append(tsx[cursor:achado.start()])
+        partes.append(
+            _forcar_abaixo_do_titulo(achado.group(0)) if precisa
+            else achado.group(0)
+        )
+        cursor = achado.end()
+    partes.append(tsx[cursor:])
+    return "".join(partes)
+
+
+def _token_uso(valor: Any) -> int | None:
+    """Token valido; ausente/invalido vira desconhecido, nunca zero."""
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        return None
+    return valor
+
+
+def _primeira_escolha(escolhas: Any) -> dict[str, Any] | None:
+    """Primeira escolha quando a resposta e uma lista de objetos; senao None."""
+    if isinstance(escolhas, list) and escolhas and isinstance(escolhas[0], dict):
+        return escolhas[0]
+    return None
+
+
 def _chamar_m4_api(
     mensagens: list[dict[str, Any]],
     key: str,
@@ -1593,38 +2043,66 @@ def _chamar_m4_api(
     url = os.getenv("DRAMAMUSE_M4_URL", _M4_URL_PADRAO).strip() or _M4_URL_PADRAO
     model = os.getenv("DRAMAMUSE_M4_MODEL", _M4_MODEL_PADRAO).strip() or _M4_MODEL_PADRAO
     t0 = time.monotonic()
-    resp = executar_http(
-        requests.post,
-        url,
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "messages": mensagens,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "reasoning_effort": "low",
-        },
-        timeout=timeout,
-        _servico="minimax_m4",
-    )
-    verificar_http(resp)
-    data = resp.json()
+    try:
+        resp = executar_http(
+            requests.post,
+            url,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": mensagens,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "reasoning_effort": "low",
+            },
+            timeout=timeout,
+            _servico="minimax_m4",
+        )
+        verificar_http(resp)
+        data = resp.json()
+    except Exception as exc:  # noqa: BLE001 - a falha e registrada e propagada
+        etapa, tentativa, chave = gastos.rotulo_atual()
+        gastos.registrar_m4_falha(
+            etapa, exc, tentativa=tentativa, chave=chave,
+            duracao_s=time.monotonic() - t0,
+        )
+        raise
     dt = time.monotonic() - t0
 
-    usage = data.get("usage") or {}
-    in_tok = int(usage.get("prompt_tokens") or 0)
-    out_tok = int(usage.get("completion_tokens") or 0)
-    cost = (in_tok * _PRECO_M4_IN_M + out_tok * _PRECO_M4_OUT_M) / 1_000_000
-    escolha = (data.get("choices") or [{}])[0]
-    content = str((escolha.get("message") or {}).get("content") or "")
-    return content, {
-        "model": data.get("model", model),
+    dados = data if isinstance(data, dict) else {}
+    usage = dados.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    in_tok = _token_uso(usage.get("prompt_tokens"))
+    out_tok = _token_uso(usage.get("completion_tokens"))
+    # Sem usage valido o custo fica desconhecido (None), nao zero.
+    cost = (
+        round((in_tok * _PRECO_M4_IN_M + out_tok * _PRECO_M4_OUT_M) / 1_000_000, 5)
+        if in_tok is not None and out_tok is not None else None
+    )
+    # `choices` malformado nao pode impedir o recibo: extrai o que der e grava
+    # antes de devolver para o parser.
+    escolha = _primeira_escolha(dados.get("choices"))
+    content = ""
+    finish = None
+    if escolha is not None:
+        finish = escolha.get("finish_reason")
+        mensagem = escolha.get("message")
+        if isinstance(mensagem, dict) and isinstance(mensagem.get("content"), str):
+            content = mensagem["content"]
+    modelo = dados.get("model")
+    uso = {
+        "model": modelo if isinstance(modelo, str) else model,
         "elapsed_sec": round(dt, 2),
         "prompt_tokens": in_tok,
         "completion_tokens": out_tok,
-        "finish_reason": escolha.get("finish_reason"),
-        "estimated_cost_usd": round(cost, 5),
+        "finish_reason": finish if isinstance(finish, str) else None,
+        "estimated_cost_usd": cost,
     }
+    # O recibo sai aqui, antes do parser e do fallback: truncamento ou resposta
+    # invalida continua medido e a retomada nao repete a chamada paga.
+    etapa, tentativa, chave = gastos.rotulo_atual()
+    gastos.registrar_m4(etapa, uso, tentativa=tentativa, chave=chave)
+    return content, uso
 
 
 def _extrair_plano(texto: str) -> dict[str, Any]:
@@ -1646,364 +2124,6 @@ def _extrair_plano(texto: str) -> dict[str, Any]:
         if isinstance(plano, dict):
             return plano
     raise RuntimeError("plano visual: resposta do M4 sem JSON valido")
-
-
-def _e_inteiro(valor: Any) -> TypeGuard[int]:
-    return isinstance(valor, int) and not isinstance(valor, bool)
-
-
-def _validar_plano(plano: Any, total_frames: int, minimo: int = 5) -> None:
-    """Recusa na fronteira o plano que o diretor nao consegue executar.
-
-    `minimo` cai para 4 ao reler o plano persistido: recortes sem fundo branco
-    sao descartados e o plano em disco guarda so os validos.
-    """
-    if not isinstance(plano, dict):
-        raise RuntimeError("plano visual invalido: JSON nao e um objeto")
-
-    recortes = plano.get("recortes")
-    if not isinstance(recortes, list) or not minimo <= len(recortes) <= 9:
-        raise RuntimeError(f"plano visual invalido: recortes fora de {minimo}..9")
-    ids: set[str] = set()
-    for item in recortes:
-        if not isinstance(item, dict):
-            raise RuntimeError("plano visual invalido: recorte nao e objeto")
-        rid = item.get("id")
-        if not isinstance(rid, str) or not _ID_ASSET.match(rid) or rid in ids:
-            raise RuntimeError(f"plano visual invalido: id de recorte repetido/invalido ({rid!r})")
-        if not isinstance(item.get("prompt_sujeito"), str) or not item["prompt_sujeito"].strip():
-            raise RuntimeError(f"plano visual invalido: recorte {rid} sem prompt_sujeito")
-        if not isinstance(item.get("prompt_suave"), str) or not item["prompt_suave"].strip():
-            raise RuntimeError(f"plano visual invalido: recorte {rid} sem prompt_suave")
-        ameaca = item.get("ameaca", False)
-        if not isinstance(ameaca, bool):
-            raise RuntimeError(f"plano visual invalido: ameaca do recorte {rid} nao e booleano")
-        pose = item.get("pose")
-        if pose is not None and pose not in POSES_VALIDAS:
-            raise RuntimeError(
-                f"plano visual invalido: pose do recorte {rid} fora de {POSES_VALIDAS}"
-            )
-        if item.get("aspect") not in ("1:1", "3:4"):
-            raise RuntimeError(f"plano visual invalido: aspecto do recorte {rid} fora de 1:1/3:4")
-        ids.add(rid)
-
-    fundos = plano.get("fundos")
-    if not isinstance(fundos, list) or len(fundos) != 2:
-        raise RuntimeError("plano visual invalido: fundos precisa de exatamente 2")
-    ids_fundos: set[str] = set()
-    for item in fundos:
-        if not isinstance(item, dict):
-            raise RuntimeError("plano visual invalido: fundo nao e objeto")
-        fid = item.get("id")
-        if not isinstance(fid, str) or not _ID_ASSET.match(fid) or fid in ids_fundos:
-            raise RuntimeError(f"plano visual invalido: id de fundo repetido/invalido ({fid!r})")
-        if fid in ids:
-            raise RuntimeError(f"plano visual invalido: id de fundo colide com recorte ({fid!r})")
-        if not isinstance(item.get("prompt_ambiente"), str) or not item["prompt_ambiente"].strip():
-            raise RuntimeError(f"plano visual invalido: fundo {fid} sem prompt_ambiente")
-        ids_fundos.add(fid)
-
-    atos = plano.get("atos")
-    if not isinstance(atos, list) or not 4 <= len(atos) <= 7:
-        raise RuntimeError("plano visual invalido: atos fora de 4..7")
-    paletas_usadas: set[str] = set()
-    anterior: dict[str, Any] | None = None
-    esperado = 0
-    for numero, ato in enumerate(atos, 1):
-        if not isinstance(ato, dict):
-            raise RuntimeError(f"plano visual invalido: ato {numero} nao e objeto")
-        inicio, fim = ato.get("inicio_frame"), ato.get("fim_frame")
-        if not _e_inteiro(inicio) or not _e_inteiro(fim) or fim <= inicio:
-            raise RuntimeError(f"plano visual invalido: frames do ato {numero} invalidos")
-        if inicio != esperado:
-            raise RuntimeError(
-                f"plano visual invalido: ato {numero} comeca em {inicio}, esperado {esperado}"
-            )
-        if fim > total_frames:
-            raise RuntimeError(f"plano visual invalido: ato {numero} passa do fim do video")
-        esperado = fim
-        if ato.get("paleta") not in PALETAS_VALIDAS:
-            raise RuntimeError(f"plano visual invalido: paleta do ato {numero} invalida")
-        paletas_usadas.add(ato["paleta"])
-        fundo_id = ato.get("fundo_id")
-        if fundo_id is not None and (not isinstance(fundo_id, str) or fundo_id not in ids_fundos):
-            raise RuntimeError(f"plano visual invalido: fundo desconhecido no ato {numero}")
-        if not isinstance(ato.get("titulo"), str):
-            raise RuntimeError(f"plano visual invalido: ato {numero} sem titulo")
-        batidas = ato.get("batidas")
-        if not isinstance(batidas, list) or not batidas:
-            raise RuntimeError(f"plano visual invalido: ato {numero} sem batidas")
-        esperado_batida = inicio
-        for indice, batida in enumerate(batidas, 1):
-            onde = f"batida {indice} do ato {numero}"
-            if not isinstance(batida, dict):
-                raise RuntimeError(f"plano visual invalido: {onde} nao e objeto")
-            b_inicio, b_fim = batida.get("inicio_frame"), batida.get("fim_frame")
-            if not _e_inteiro(b_inicio) or not _e_inteiro(b_fim) or b_fim <= b_inicio:
-                raise RuntimeError(f"plano visual invalido: frames da {onde} invalidos")
-            if b_inicio != esperado_batida:
-                raise RuntimeError(
-                    f"plano visual invalido: {onde} comeca em {b_inicio}, esperado {esperado_batida}"
-                )
-            duracao = b_fim - b_inicio
-            if not BATIDA_MIN_FRAMES <= duracao <= BATIDA_MAX_FRAMES:
-                raise RuntimeError(
-                    f"plano visual invalido: {onde} dura {duracao} frames "
-                    f"(fora de {BATIDA_MIN_FRAMES}..{BATIDA_MAX_FRAMES})"
-                )
-            esperado_batida = b_fim
-            rid = batida.get("recorte")
-            if not isinstance(rid, str) or rid not in ids:
-                raise RuntimeError(f"plano visual invalido: recorte {rid!r} inexistente na {onde}")
-            apoio = batida.get("apoio")
-            if apoio is None:
-                apoio = []
-            if not isinstance(apoio, list) or len(apoio) > MAX_APOIO:
-                raise RuntimeError(
-                    f"plano visual invalido: apoio da {onde} fora de 0..{MAX_APOIO}"
-                )
-            for aid in apoio:
-                if not isinstance(aid, str) or aid not in ids:
-                    raise RuntimeError(
-                        f"plano visual invalido: recorte de apoio {aid!r} inexistente na {onde}"
-                    )
-                if aid == rid:
-                    raise RuntimeError(
-                        f"plano visual invalido: apoio da {onde} repete o recorte principal"
-                    )
-            if len(set(apoio)) != len(apoio):
-                raise RuntimeError(f"plano visual invalido: apoio da {onde} com id repetido")
-            if batida.get("escala") not in ESCALAS_VALIDAS:
-                raise RuntimeError(f"plano visual invalido: escala da {onde} invalida")
-            if batida.get("entrada") not in ENTRADAS_VALIDAS:
-                raise RuntimeError(f"plano visual invalido: entrada da {onde} invalida")
-            composicao = batida.get("composicao")
-            if composicao is not None and composicao not in COMPOSICOES_VALIDAS:
-                raise RuntimeError(f"plano visual invalido: composicao da {onde} invalida")
-            if anterior is not None and (
-                anterior["recorte"] == rid and anterior["escala"] == batida["escala"]
-            ):
-                raise RuntimeError(
-                    f"plano visual invalido: {onde} repete recorte `{rid}` na escala "
-                    f"`{batida['escala']}` da batida anterior"
-                )
-            documento, carimbo = batida.get("documento"), batida.get("carimbo")
-            for campo, valor in (("documento", documento), ("carimbo", carimbo)):
-                if valor is not None and not isinstance(valor, str):
-                    raise RuntimeError(f"plano visual invalido: {campo} da {onde} invalido")
-            if documento is not None and carimbo is not None:
-                raise RuntimeError(
-                    f"plano visual invalido: {onde} tem documento e carimbo ao mesmo tempo"
-                )
-            sfx = batida.get("sfx")
-            if sfx is None:
-                sfx = []
-            if not isinstance(sfx, list):
-                raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
-            normalizados = []
-            for efeito in sfx:
-                if not isinstance(efeito, dict):
-                    raise RuntimeError(f"plano visual invalido: sfx da {onde} invalido")
-                nome = str(efeito.get("arquivo") or "").removesuffix(".mp3")
-                frame = efeito.get("frame")
-                if nome not in SFX_VALIDOS:
-                    raise RuntimeError(
-                        f"plano visual invalido: sfx {efeito.get('arquivo')!r} "
-                        f"fora de {SFX_VALIDOS}"
-                    )
-                if not _e_inteiro(frame) or not b_inicio <= frame <= b_fim:
-                    raise RuntimeError(
-                        f"plano visual invalido: frame do sfx {nome} fora da {onde}"
-                    )
-                normalizados.append({"arquivo": f"{nome}.mp3", "frame": frame})
-            batida["sfx"] = normalizados
-            anterior = batida
-        if esperado_batida != fim:
-            raise RuntimeError(
-                f"plano visual invalido: batidas do ato {numero} cobrem ate "
-                f"{esperado_batida}, o ato termina em {fim}"
-            )
-    if esperado != total_frames:
-        raise RuntimeError(
-            f"plano visual invalido: atos cobrem ate {esperado}, o video tem {total_frames} frames"
-        )
-    faltando = [paleta for paleta in PALETAS_VALIDAS if paleta not in paletas_usadas]
-    if faltando:
-        raise RuntimeError(
-            f"plano visual invalido: atos sem as paletas {', '.join(faltando)}"
-        )
-
-
-def _validar_exigencias_de_historia(
-    plano: dict[str, Any],
-    *,
-    apos_descarte: bool = False,
-) -> None:
-    """Regras de historia que o exemplo antigo do piloto nao cumpre.
-
-    O plano e lido depois da validacao estrutural (`_validar_plano`): aqui vive
-    a ameaca como protagonista em varias poses, o fecho nela, a composicao
-    variada e o grafico que explica a fala. Em `apos_descarte=True` (releitura
-    do plano persistido, espelhando `minimo=4`), bastam 2 poses da ameaca com
-    `revelacao` entre elas.
-    """
-    descricao = plano.get("ameaca_descricao")
-    if not isinstance(descricao, str) or not descricao.strip():
-        raise RuntimeError("plano visual invalido: ameaca_descricao ausente")
-
-    recortes = plano.get("recortes")
-    if not isinstance(recortes, list):
-        raise RuntimeError("plano visual invalido: recortes ausentes")
-    ameacas = [
-        item for item in recortes
-        if isinstance(item, dict) and item.get("ameaca") is True
-    ]
-    min_poses = 2 if apos_descarte else 3
-    if not min_poses <= len(ameacas) <= 5:
-        raise RuntimeError(
-            f"plano visual invalido: a ameaca precisa de {min_poses}..5 poses "
-            f"(tem {len(ameacas)})"
-        )
-    poses: list[str] = []
-    for item in ameacas:
-        pose = item.get("pose")
-        if pose not in POSES_VALIDAS:
-            raise RuntimeError(
-                f"plano visual invalido: pose {pose!r} da ameaca fora de {POSES_VALIDAS}"
-            )
-        poses.append(pose)
-    if len(set(poses)) != len(poses):
-        raise RuntimeError(f"plano visual invalido: poses da ameaca repetidas ({poses})")
-    obrigatorias = ("revelacao",) if apos_descarte else POSES_OBRIGATORIAS
-    for obrigatoria in obrigatorias:
-        if obrigatoria not in poses:
-            raise RuntimeError(
-                f"plano visual invalido: a ameaca precisa da pose `{obrigatoria}`"
-            )
-
-    atos = plano.get("atos")
-    if not isinstance(atos, list) or not atos:
-        raise RuntimeError("plano visual invalido: atos ausentes")
-    ids_ameaca = {item["id"] for item in ameacas}
-    ids_fecho = {
-        item["id"] for item in ameacas
-        if item.get("pose") in POSES_OBRIGATORIAS
-    }
-    ato_um = atos[0].get("batidas") if isinstance(atos[0], dict) else None
-    if not isinstance(ato_um, list) or not any(
-        isinstance(b, dict) and b.get("recorte") in ids_ameaca for b in ato_um
-    ):
-        raise RuntimeError(
-            "plano visual invalido: a ameaca nao aparece nas batidas do ato 1"
-        )
-    ultimo_ato = atos[-1] if isinstance(atos[-1], dict) else {}
-    ultimas = ultimo_ato.get("batidas")
-    if not isinstance(ultimas, list) or not ultimas:
-        raise RuntimeError("plano visual invalido: ultimo ato sem batidas")
-    fecho = ultimas[-1]
-    if (
-        not isinstance(fecho, dict)
-        or fecho.get("recorte") not in ids_fecho
-        or fecho.get("escala") != "hero"
-    ):
-        raise RuntimeError(
-            "plano visual invalido: a ultima batida do ultimo ato precisa da pose "
-            "`revelacao` ou `close_rosto` da ameaca como principal na escala hero"
-        )
-
-    batidas = [
-        b for ato in atos if isinstance(ato, dict)
-        for b in (ato.get("batidas") or []) if isinstance(b, dict)
-    ]
-    if not batidas:
-        raise RuntimeError("plano visual invalido: nenhuma batida")
-    for indice, batida in enumerate(batidas):
-        onde = f"batida {indice + 1}"
-        composicao = batida.get("composicao")
-        if composicao not in COMPOSICOES_VALIDAS:
-            raise RuntimeError(
-                f"plano visual invalido: composicao da {onde} ausente ou invalida"
-            )
-        if indice and batidas[indice - 1].get("composicao") == composicao:
-            raise RuntimeError(
-                f"plano visual invalido: composicao `{composicao}` repetida na {onde} "
-                "e na anterior"
-            )
-        apoio = batida.get("apoio") or []
-        if composicao in ("solo_close", "entrada_lateral") and apoio:
-            raise RuntimeError(
-                f"plano visual invalido: {onde} e {composicao} e nao pode ter apoio"
-            )
-        if composicao in ("lado_a_lado", "objeto_frente") and len(apoio) != 1:
-            raise RuntimeError(
-                f"plano visual invalido: {onde} e {composicao} e exige exatamente 1 apoio"
-            )
-        if composicao == "trio" and len(apoio) != 2:
-            raise RuntimeError(
-                f"plano visual invalido: {onde} e trio e exige exatamente 2 apoios"
-            )
-
-    total = len(batidas)
-    lado_a_lado = sum(
-        1 for b in batidas if b.get("composicao") == "lado_a_lado"
-    )
-    if lado_a_lado > 0.30 * total:
-        raise RuntimeError(
-            f"plano visual invalido: lado_a_lado em {lado_a_lado}/{total} batidas "
-            "(maximo 30%)"
-        )
-    solo_close = sum(
-        1 for b in batidas if b.get("composicao") == "solo_close"
-    )
-    if solo_close < 0.20 * total:
-        raise RuntimeError(
-            f"plano visual invalido: solo_close em {solo_close}/{total} batidas "
-            "(minimo 20%)"
-        )
-
-    com_grafico = [
-        b for b in batidas if b.get("grafico") is not None
-    ]
-    if not 1 <= len(com_grafico) <= 3:
-        raise RuntimeError(
-            f"plano visual invalido: o episodio precisa de 1..3 batidas com grafico "
-            f"(tem {len(com_grafico)})"
-        )
-    for indice, batida in enumerate(batidas):
-        grafico = batida.get("grafico")
-        if grafico is None:
-            continue
-        onde = f"batida {indice + 1}"
-        if not isinstance(grafico, dict):
-            raise RuntimeError(f"plano visual invalido: grafico da {onde} nao e objeto")
-        if grafico.get("tipo") not in GRAFICOS_VALIDOS:
-            raise RuntimeError(
-                f"plano visual invalido: tipo do grafico da {onde} fora de {GRAFICOS_VALIDOS}"
-            )
-        rotulos = grafico.get("rotulos")
-        if (
-            not isinstance(rotulos, list) or not rotulos
-            or not all(isinstance(r, str) and r.strip() for r in rotulos)
-        ):
-            raise RuntimeError(f"plano visual invalido: rotulos do grafico da {onde} invalidos")
-        valor = grafico.get("valor", None)
-        if valor is not None and (
-            isinstance(valor, bool) or not isinstance(valor, (str, int))
-        ):
-            raise RuntimeError(f"plano visual invalido: valor do grafico da {onde} invalido")
-        if batida.get("documento") is not None or batida.get("carimbo") is not None:
-            raise RuntimeError(
-                f"plano visual invalido: {onde} tem grafico e documento/carimbo ao mesmo tempo"
-            )
-        if (
-            batida.get("composicao") not in ("solo_close", "entrada_lateral")
-            or (batida.get("apoio") or [])
-        ):
-            raise RuntimeError(
-                f"plano visual invalido: {onde} com grafico exige composicao "
-                "solo_close ou entrada_lateral (sem apoio)"
-            )
-
 
 
 def _exemplo_piloto() -> dict[str, Any]:
@@ -2095,8 +2215,9 @@ def gerar_plano_visual(
         "\"linha_do_tempo\", \"mapa\", \"diagrama\", \"rotulos\": [1+ strings], "
         "\"valor\": string|int|null}. A beat with `grafico` uses `composicao` \"solo_close\" "
         "or \"entrada_lateral\" (no `apoio`), and has no `documento` and no `carimbo`.\n"
-        "- `carimbo` (ChalkStamp) sits in a free area (the top band below the title, or a "
-        "side lane), NEVER over a cutout, and is rendered after the beat's cutouts.\n"
+        "- `carimbo` (ChalkStamp) sits in a free area (the lane starting at y=360, below the "
+        "title's underline, or a side lane), NEVER over a cutout, and is rendered after the "
+        "beat's cutouts.\n"
         "- Use noir, paper and crimson at least once each across the acts.\n"
         "- SFX only boom, knock, whoosh or ring, inside the beat frame range.\n"
         "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
@@ -2128,12 +2249,14 @@ def gerar_plano_visual(
         f"### Voice Captions (frames):\n{json.dumps(captions, ensure_ascii=False, indent=2)}\n\n"
         f"Return the JSON object now, with TOTAL = {total_frames}."
     )
-    bruto, uso = _chamar_m4_api(
-        [{"role": "system", "content": system_prompt},
-         {"role": "user", "content": user_prompt}],
-        key, temperature=0.3,
-        max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
-    )
+    with gastos.rotulo("plano_visual", tentativa=1):
+        bruto, uso = _chamar_m4_api(
+            [{"role": "system", "content": system_prompt},
+             {"role": "user", "content": user_prompt}],
+            key, temperature=0.3,
+            max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
+        )
+    recibo_id = gastos.ultimo_id()
     usos = [{**uso, "etapa": "plano_visual"}]
     mensagens = [
         {"role": "system", "content": system_prompt},
@@ -2148,6 +2271,10 @@ def gerar_plano_visual(
         (pasta / "remotion_m4_raw-plano_visual-1.txt").write_text(
             bruto, encoding="utf-8",
         )
+        gastos.registrar_m4(
+            "plano_visual", uso, tentativa=1, recibo_id=recibo_id,
+            status="falha", motivo="plano_invalido",
+        )
         mensagens.append({"role": "assistant", "content": bruto})
         mensagens.append({
             "role": "user",
@@ -2156,10 +2283,12 @@ def gerar_plano_visual(
                 "with the same shape and every required field. Do not include reasoning."
             ),
         })
-        bruto, uso = _chamar_m4_api(
-            mensagens, key, temperature=0.3,
-            max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
-        )
+        with gastos.rotulo("plano_visual", tentativa=2):
+            bruto, uso = _chamar_m4_api(
+                mensagens, key, temperature=0.3,
+                max_tokens=_PLANO_MAX_TOKENS, timeout=_PLANO_TIMEOUT_S,
+            )
+        recibo_id = gastos.ultimo_id()
         usos.append({**uso, "etapa": "plano_visual_correcao"})
         (pasta / "remotion_m4_raw-plano_visual-2.txt").write_text(
             bruto, encoding="utf-8",
@@ -2169,6 +2298,10 @@ def gerar_plano_visual(
             _validar_plano(plano, total_frames)
             _validar_exigencias_de_historia(plano)
         except RuntimeError as erro_final:
+            gastos.registrar_m4(
+                "plano_visual", uso, tentativa=2, recibo_id=recibo_id,
+                status="falha", motivo="plano_invalido",
+            )
             raise RuntimeError(
                 f"{erro_final} (finish_reason={uso.get('finish_reason')})"
             ) from None
@@ -2617,7 +2750,8 @@ def _montar_prompts_m4(
         "   `sfx/whoosh.mp3` (15f), `sfx/ring.mp3` (66f). Never add the narration track.\n"
         f"{capa_regra}"
         "7. Beats & Layout (1080x1920):\n"
-        "   - Titles at `y={165}` to `y={195}`.\n"
+        "   - Titles are clamped by the kit to the header band `y=250..360` (pass `y={250}` or omit "
+        "`y`; never place a title above that band).\n"
         "   - ONE beat = ONE `<Sequence>` covering exactly the beat frames, with that beat's cutout visible "
         "from its first to its last frame: the stage is NEVER left without a cutout.\n"
         "   - `CutoutSticker` width follows the beat scale: `hero` between 620 and 780; `apoio` between 420 and 560.\n"
@@ -2632,9 +2766,12 @@ def _montar_prompts_m4(
         "   - Center the stage between `y={620}` and `y={1120}` so stickers NEVER overlap top titles or bottom captions.\n"
         "   - LEAVE THE CAPTION BAND FREE: no text, sticker or card below `y >= 1230` (the root burns the synced captions there).\n"
         "   - The act palette commands the background: `noir` near black; `paper` warm dark sepia paper (#1E1914); `crimson` deep blood red.\n"
-        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout: it owns the "
-        "band y=250..360 right below the title (default y=330; the kit clamps it there and shrinks the font to fit "
-        "x=64..1016, so never place it elsewhere). On a beat with a `ChalkStamp`, NO cutout starts above "
+        "   - `ChalkStamp` only in a beat without a `DocumentCard`, never over the cutout and never inside the "
+        "title band: it owns the single lane starting at y=360, right below the title underline (the kit clamps "
+        "y to y=250..360, but its default y=330 would collide with the title underline, so always pass y={360} "
+        "explicitly; the font shrinks to fit x=64..1016). When a beat also shows a `KineticTitle`, pass "
+        "`abaixoDoTitulo` to `ChalkStamp`: the kit stacks it below the title box (never overlapping it). "
+        "On a beat with a `ChalkStamp`, NO cutout starts above "
         "y=400: `CutoutSticker` `y` is the vertical center, so place cutouts low enough (`y` >= 820 for tall "
         "figures, top edge always >= 400) on every cutout of that beat (main and supports), and always render "
         "the stamp AFTER the beat's cutouts so its z-index stays above every sticker.\n"
@@ -2677,6 +2814,10 @@ def _montar_prompts_m4(
         "   f) Strong visual presence (occupancy >= 35%): prefer generous `hero` cutouts (near 740-780 px, "
         "and 820-940 px in the finale) and `apoio` at 480-560 px, avoiding big empty black areas.\n"
         "8. Use ONLY asset filenames listed in the provided assets manifest. Strict TypeScript must pass with zero errors.\n"
+        "9. LEGIBLE TITLES: the title band (top ~18% of the frame, y < 350) belongs to the `KineticTitle` alone, "
+        "including its crimson underline (it reaches ~y=346). Never draw cutouts, stickers, cards, stamps or "
+        "graphics over y < 350; keep the title bone-white on the dark stage with its underline fully visible. "
+        "If a beat element would climb into y < 350, push it down; a title covered by art is a defect, not a style.\n"
     )
 
     cenas_resumo = [
@@ -2876,6 +3017,15 @@ def _renderizar_stills(work_dir: Path, total_frames: int, n: int = 4) -> list[Pa
     return [p for p in arquivos if p.is_file()]
 
 
+_MAX_EDITS = 32
+_MAX_BYTES_CAMPO_EDIT = 8_000
+_MAX_BYTES_JSON_EDITS = 64_000
+
+
+class _ErroEdits(ValueError):
+    """Resposta de revisao com JSON de edits invalido (nunca aplicar)."""
+
+
 def _prompt_revisao(tsx: str) -> str:
     return (
         "You are reviewing 4 rendered 9:16 frames from our Remotion horror short `src/Episode.tsx`. "
@@ -2886,10 +3036,122 @@ def _prompt_revisao(tsx: str) -> str:
         "3. Stickers looking too small, cut off at screen edges, or visually cluttered.\n\n"
         "If all 4 frames look clean, balanced, and studio-grade, reply with ONLY the word `OK` "
         "followed by a 2-sentence critique.\n"
-        "If there is a real layout issue, briefly list what is wrong and output the COMPLETE fixed "
-        "`src/Episode.tsx` inside a ```tsx ... ``` code fence.\n\n"
+        "If there is a real layout issue, PREFER a minimal edit list: reply with ONLY a ```json ... ``` "
+        'block containing {"edits":[{"before":"exact literal snippet","after":"replacement"}]}. '
+        "Each `before` must be a short, non-blank literal snippet that occurs exactly once in the "
+        "current file (no regex); edits are applied simultaneously against the original text and "
+        "their ranges must not overlap. "
+        f"Send at most {_MAX_EDITS} edits, each field at most {_MAX_BYTES_CAMPO_EDIT} bytes. "
+        "Do not re-send the whole file.\n\n"
         f"Current `src/Episode.tsx`:\n```tsx\n{tsx}\n```"
     )
+
+
+def _bytes_utf8(texto: str) -> int:
+    return len(texto.encode("utf-8"))
+
+
+def _sem_chaves_duplicadas(pares: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for chave, valor in pares:
+        if chave in obj:
+            raise _ErroEdits(f"chave duplicada: {chave}")
+        obj[chave] = valor
+    return obj
+
+
+def _validar_edits(objeto: Any) -> list[tuple[str, str]]:
+    if not isinstance(objeto, dict) or set(objeto) != {"edits"}:
+        raise _ErroEdits("raiz deve ser objeto com a unica chave 'edits'")
+    edits = objeto["edits"]
+    if not isinstance(edits, list) or not edits:
+        raise _ErroEdits("'edits' deve ser lista nao vazia")
+    if len(edits) > _MAX_EDITS:
+        raise _ErroEdits(f"'edits' excede {_MAX_EDITS} itens")
+    saida: list[tuple[str, str]] = []
+    for item in edits:
+        if not isinstance(item, dict) or set(item) != {"before", "after"}:
+            raise _ErroEdits("cada edit deve ter exatamente 'before' e 'after'")
+        before, after = item["before"], item["after"]
+        if not isinstance(before, str) or not isinstance(after, str):
+            raise _ErroEdits("'before' e 'after' devem ser strings")
+        if not before.strip():
+            raise _ErroEdits("'before' nao pode ser branco")
+        if _bytes_utf8(before) > _MAX_BYTES_CAMPO_EDIT:
+            raise _ErroEdits("'before' excede o limite de bytes")
+        if _bytes_utf8(after) > _MAX_BYTES_CAMPO_EDIT:
+            raise _ErroEdits("'after' excede o limite de bytes")
+        saida.append((before, after))
+    return saida
+
+
+def _edits_do_texto(texto: str) -> list[tuple[str, str]] | None:
+    """Le o JSON de edits integral. None se nao houver JSON; `_ErroEdits` se invalido."""
+    limpo = texto.strip()
+    if limpo.startswith("```"):
+        linhas = limpo.splitlines()
+        if len(linhas) < 2 or linhas[-1].strip() != "```":
+            raise _ErroEdits("cerca de codigo sem fechamento ou com texto extra")
+        if any(linha.strip().startswith("```") for linha in linhas[1:-1]):
+            raise _ErroEdits("mais de um bloco de codigo na resposta")
+        linguagem = linhas[0].strip().removeprefix("```").strip().lower()
+        if linguagem not in {"json", ""}:
+            return None
+        bruto = "\n".join(linhas[1:-1]).strip()
+        if (
+            not linguagem
+            and not bruto.startswith("{")
+            and not bruto.startswith("[")
+            and "export const Episode" in bruto
+        ):
+            return None
+        if not bruto.startswith("{"):
+            raise _ErroEdits("bloco json de edits nao contem um objeto")
+    elif limpo.startswith("{"):
+        bruto = limpo
+    elif limpo.startswith("["):
+        raise _ErroEdits("JSON de edits deve ser um objeto, nao um array")
+    elif '"edits"' in limpo or "```json" in limpo:
+        raise _ErroEdits("JSON de edits cercado ou precedido por texto extra")
+    else:
+        return None
+    try:
+        if _bytes_utf8(bruto) > _MAX_BYTES_JSON_EDITS:
+            raise _ErroEdits("JSON de edits excede o limite de bytes")
+        objeto = json.loads(bruto, object_pairs_hook=_sem_chaves_duplicadas)
+        return _validar_edits(objeto)
+    except _ErroEdits:
+        raise
+    except (ValueError, TypeError, RecursionError, UnicodeEncodeError) as exc:
+        raise _ErroEdits(f"JSON de edits invalido: {exc}") from exc
+
+
+def _aplicar_edits_simultaneos(original: str, edits: list[tuple[str, str]]) -> str:
+    """Substituicao literal simultanea, sem regex/eval; exige alvo unico e intervalos disjuntos."""
+    intervalos: list[tuple[int, int, str]] = []
+    for before, after in edits:
+        inicio = original.find(before)
+        if inicio == -1 or original.find(before, inicio + 1) != -1:
+            raise _ErroEdits(
+                f"'before' deve ocorrer exatamente uma vez (inclusive sobrepostas): {before!r}"
+            )
+        intervalos.append((inicio, inicio + len(before), after))
+    intervalos.sort(key=lambda item: item[0])
+    for (_, fim_anterior, _), (inicio, _, _) in zip(intervalos, intervalos[1:], strict=False):
+        if inicio < fim_anterior:
+            raise _ErroEdits("intervalos de edit se sobrepoem")
+    partes: list[str] = []
+    cursor = 0
+    for inicio, fim, after in intervalos:
+        partes.append(original[cursor:inicio])
+        partes.append(after)
+        cursor = fim
+    partes.append(original[cursor:])
+    return "".join(partes)
+
+
+def _resposta_ok(bruto: str) -> bool:
+    return bruto.lstrip().startswith("OK")
 
 
 def _codificar_still_revisao(
@@ -2911,11 +3173,31 @@ def _revisar_visual(
     work_dir: Path, episode_tsx: Path, key: str, total_frames: int, pasta: Path, n: int = 4,
 ) -> dict[str, Any]:
     """Manda 4 stills ao M4 e aplica o TSX corrigido so se ele passar no tsc."""
+    from . import prechecagem_visual
+
     stills = _renderizar_stills(work_dir, total_frames, n)
     if len(stills) != n:
         raise RuntimeError("revisao visual Remotion sem todos os quadros")
-    anterior = episode_tsx.read_text(encoding="utf-8")
+    # Pre-checagem offline sobre os mesmos stills: so observacao. Se falhar,
+    # a revisao segue normalmente (fallback preservado).
+    medicoes: dict[str, Any] | None = None
+    try:
+        medicoes = prechecagem_visual.analisar_stills(stills)
+    except Exception as exc:  # noqa: BLE001 - pre-checagem nunca bloqueia a revisao
+        print(
+            f"Aviso: pre-checagem visual indisponivel ({type(exc).__name__}); seguindo.",
+            flush=True,
+        )
+    if medicoes is not None:
+        try:
+            prechecagem_visual.gravar_medicoes(pasta, medicoes)
+        except OSError:
+            pass
+    anteriores = episode_tsx.read_bytes()
+    anterior = anteriores.decode("utf-8")
     partes: list[dict[str, Any]] = [{"type": "text", "text": _prompt_revisao(anterior)}]
+    if medicoes is not None:
+        partes.append({"type": "text", "text": prechecagem_visual.texto_achados(medicoes)})
     for sf in stills:
         b64 = _codificar_still_revisao(sf)
         partes.append({"type": "text", "text": f"Frame: {sf.name}"})
@@ -2923,1335 +3205,241 @@ def _revisar_visual(
             "type": "image_url",
             "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
         })
-    bruto, uso = _chamar_m4_api(
-        [{"role": "user", "content": partes}], key,
-        temperature=0.2, max_tokens=12000,
-    )
+    with gastos.rotulo("revisao_visual", tentativa=1):
+        bruto, uso = _chamar_m4_api(
+            [{"role": "user", "content": partes}], key,
+            temperature=0.2, max_tokens=12000,
+        )
     (pasta / "remotion_m4_raw-revisao_visual-1.txt").write_text(bruto, encoding="utf-8")
-    corrigido = _extrair_tsx_opcional(bruto)
     aplicou = False
-    if corrigido and len(corrigido) >= 200:
-        episode_tsx.write_text(corrigido, encoding="utf-8")
+    truncado = uso.get("finish_reason") == "length"
+    corrigido: str | None = None
+    rejeitado = False
+    legado = False
+    if not truncado and not _resposta_ok(bruto):
+        try:
+            edits = _edits_do_texto(bruto)
+            if edits is None:
+                legado = True
+                corrigido = _extrair_tsx_opcional(bruto)
+            else:
+                corrigido = _aplicar_edits_simultaneos(anterior, edits)
+        except _ErroEdits:
+            rejeitado = True
+    if (
+        corrigido is not None
+        and corrigido != anterior
+        and (not legado or len(corrigido) >= 200)
+    ):
+        corrigido = _injetar_abaixo_do_titulo(corrigido)
+        episode_tsx.write_bytes(corrigido.encode("utf-8"))
         try:
             tsc = _rodar_tsc(work_dir)
             aplicou = tsc.returncode == 0
-        except RuntimeError:
+        except Exception:
             aplicou = False
-        if not aplicou:
-            episode_tsx.write_text(anterior, encoding="utf-8")
-    return {**uso, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
-
-
-_SFX_DURACOES: dict[str, int] = {
-    "boom": 36,
-    "knock": 45,
-    "whoosh": 15,
-    "ring": 66,
-}
-_SFX_VOLUMES: dict[str, float] = {
-    "boom": 0.65,
-    "knock": 0.7,
-    "whoosh": 0.45,
-    "ring": 0.35,
-}
-
-
-def _dividir_documento(texto: str) -> tuple[str, str, str | None]:
-    """Extrai (label, quote, sublabel) do texto livre `documento` de uma batida."""
-    limpo = texto.strip()
-    if " — " in limpo:
-        label, resto = limpo.split(" — ", 1)
-        if " / " in resto:
-            quote, sublabel = resto.split(" / ", 1)
-            return label.strip() or "CASE FILE", quote.strip() or limpo, sublabel.strip() or None
-        return label.strip() or "CASE FILE", resto.strip() or limpo, None
-    if " / " in limpo:
-        partes = [p.strip() for p in limpo.split(" / ", 2) if p.strip()]
-        if len(partes) == 3:
-            return partes[0], partes[1], partes[2]
-        if len(partes) == 2:
-            return "DOSSIER", partes[0], partes[1]
-    return "CASE FILE", limpo or "CLASSIFIED", None
-
-
-def _from_para_entrada(entrada: str, indice_batida: int, composicao: str) -> str:
-    """Traduz `entrada` e `composicao` do plano para a prop `from` do CutoutSticker."""
-    if composicao == "entrada_lateral":
-        return "left" if indice_batida % 2 == 0 else "right"
-    if entrada in ("slam", "zoom"):
-        return "scale"
-    if entrada == "slide":
-        return "left" if indice_batida % 2 == 0 else "right"
-    return "bottom"
-
-
-def _caixa_elemento(
-    x: float, y: float, largura: float, altura: float,
-) -> tuple[float, float, float, float]:
-    """Caixa (esquerda, topo, direita, base) de um elemento centrado em x/y."""
-    return (x - largura / 2, y - altura / 2, x + largura / 2, y + altura / 2)
-
-
-def _sobreposicao_fracao(
-    a: tuple[float, float, float, float],
-    b: tuple[float, float, float, float],
-) -> float:
-    """Area de intersecao sobre a area do menor elemento (0..1)."""
-    largura = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    altura = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    intersecao = largura * altura
-    menor = min(
-        (a[2] - a[0]) * (a[3] - a[1]),
-        (b[2] - b[0]) * (b[3] - b[1]),
+        finally:
+            if not aplicou:
+                episode_tsx.write_bytes(anteriores)
+    extra = (
+        {"prechecagem_visual": prechecagem_visual.resumo_medicoes(medicoes)}
+        if medicoes is not None else {}
     )
-    return intersecao / menor if menor > 0 else 0.0
+    resultado = {**uso, **extra, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
+    if truncado:
+        resultado["revisao_rejeitada"] = "finish_reason_length"
+    elif rejeitado:
+        resultado["revisao_rejeitada"] = "edits_invalidos"
+    return resultado
 
 
-def _encaixar_x(x: float, largura: float) -> float:
-    return min(
-        max(x, MARGEM_X_RECORTE + largura / 2),
-        WIDTH - MARGEM_X_RECORTE - largura / 2,
-    )
-
-
-def _encaixar_y(y: float, altura: float) -> float:
-    faixa = FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO
-    if altura >= faixa:
-        return (FAIXA_PALCO_TOPO + FAIXA_PALCO_BASE) / 2
-    return min(
-        max(y, FAIXA_PALCO_TOPO + altura / 2),
-        FAIXA_PALCO_BASE - altura / 2,
-    )
-
-
-def _altura_do_sticker(
-    sticker: dict[str, Any],
-    dimensoes: dict[str, tuple[int, int]] | None,
-) -> float:
-    """Altura renderizada do recorte; 1,25x a largura quando o asset e desconhecido."""
-    info = (dimensoes or {}).get(str(sticker.get("_id") or ""))
-    if info and info[0] > 0:
-        return sticker["width"] * info[1] / info[0]
-    return sticker["width"] * 1.25
-
-
-def _resolver_colisoes(stickers: list[dict[str, Any]]) -> None:
-    """Regra 1: dois elementos nunca se sobrepoem mais de 8%.
-
-    O layout ja nasce separado; esta passada e a trava final. O elemento de
-    menor zIndex (ou o posterior, no empate) e empurrado para o lado oposto ao
-    centro do vizinho, sem sair da zona do palco.
-    """
-    for _ in range(8):
-        mudou = False
-        for i, primeiro in enumerate(stickers):
-            for segundo in stickers[i + 1:]:
-                a = _caixa_elemento(
-                    primeiro["x"], primeiro["y"],
-                    primeiro["width"], primeiro["height"],
-                )
-                b = _caixa_elemento(
-                    segundo["x"], segundo["y"],
-                    segundo["width"], segundo["height"],
-                )
-                if _sobreposicao_fracao(a, b) <= MAX_SOBREPOSICAO:
-                    continue
-                mover, outro = (
-                    (segundo, primeiro)
-                    if segundo["zIndex"] <= primeiro["zIndex"]
-                    else (primeiro, segundo)
-                )
-                referencia = _caixa_elemento(
-                    outro["x"], outro["y"], outro["width"], outro["height"],
-                )
-                direita = mover["x"] >= outro["x"]
-                alvo_x = (
-                    referencia[2] + mover["width"] / 2 + 8
-                    if direita
-                    else referencia[0] - mover["width"] / 2 - 8
-                )
-                alvo_x = _encaixar_x(alvo_x, mover["width"])
-                if abs(alvo_x - mover["x"]) > 0.5:
-                    mover["x"] = alvo_x
-                    mudou = True
-                else:
-                    mover["y"] = _encaixar_y(
-                        referencia[3] + mover["height"] / 2 + 8,
-                        mover["height"],
-                    )
-                break
-            if mudou:
-                break
-        if not mudou:
-            break
-
-
-def _finalizar_layout(
-    stickers: list[dict[str, Any]],
-    dimensoes: dict[str, tuple[int, int]] | None,
-) -> list[dict[str, Any]]:
-    """Aplica altura real e as zonas a cada sticker, depois resolve colisoes."""
-    for sticker in stickers:
-        if not sticker.get("height"):
-            sticker["height"] = int(round(_altura_do_sticker(sticker, dimensoes)))
-        sticker["height"] = int(round(sticker["height"]))
-        sticker["x"] = _encaixar_x(sticker["x"], sticker["width"])
-        sticker["y"] = _encaixar_y(sticker["y"], sticker["height"])
-    _resolver_colisoes(stickers)
-    return stickers
-
-
-def _palavras_das_cues(captions: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Palavras (inicio/fim) das cues do ASS, uma por quadro de inicio."""
-    palavras: list[dict[str, Any]] = []
-    for cue in captions or []:
-        for palavra in cue.get("words") or []:
-            texto = str(palavra.get("text") or "").strip()
-            inicio = palavra.get("startFrame")
-            if not texto or not isinstance(inicio, (int, float)):
-                continue
-            fim = palavra.get("endFrame")
-            palavras.append({
-                "text": texto,
-                "startFrame": int(inicio),
-                "endFrame": int(fim) if isinstance(fim, (int, float)) else int(inicio),
-            })
-    vistas: set[int] = set()
-    saida: list[dict[str, Any]] = []
-    for palavra in sorted(palavras, key=lambda p: p["startFrame"]):
-        if palavra["startFrame"] in vistas:
-            continue
-        vistas.add(palavra["startFrame"])
-        saida.append(palavra)
-    return saida
-
-
-def _palavras_enfatizadas(plano: dict[str, Any]) -> frozenset[str]:
-    """Palavras que o plano destaca (titulo de ato, carimbo e documento)."""
-    textos: list[str] = []
-    for ato in plano.get("atos") or []:
-        titulo = ato.get("titulo")
-        if isinstance(titulo, str):
-            textos.append(titulo)
-        for batida in ato.get("batidas") or []:
-            for campo in ("carimbo", "documento"):
-                valor = batida.get(campo)
-                if isinstance(valor, str):
-                    textos.append(valor)
-    palavras = set()
-    for texto in textos:
-        for bruto in texto.split():
-            limpo = bruto.strip(".,!?;:—\"'()[]").lower()
-            if len(limpo) > 2:
-                palavras.add(limpo)
-    return frozenset(palavras)
-
-
-def _peso_palavra(palavra: dict[str, Any], enfatizadas: frozenset[str]) -> float:
-    """Preferencia do corte: enfase do plano > palavra longa/substantivo."""
-    limpo = str(palavra.get("text") or "").strip(".,!?;:—\"'()[]").lower()
-    if not limpo:
-        return -9.0
-    peso = 0.0
-    if limpo in enfatizadas:
-        peso += 3.0
-    if len(limpo) >= 8:
-        peso += 2.0
-    elif len(limpo) >= 6:
-        peso += 1.0
-    if limpo in _PALAVRAS_LIGACAO:
-        peso -= 2.0
-    return peso
-
-
-def agendar_cortes(
-    inicio_frame: int,
-    fim_frame: int,
-    palavras: list[dict[str, Any]],
-    *,
-    intervalo_max_s: float = INTERVALO_MAX_SEM_CORTE_S,
-    espacamento_min_s: float = ESPACAMENTO_MIN_CORTE_S,
-    enfatizadas: frozenset[str] | None = None,
-    permitidos: list[tuple[int, int]] | None = None,
-    fps: int = FPS,
-) -> list[int]:
-    """Frames de corte seco, sempre no inicio de uma palavra da legenda.
-
-    O ritmo e global (o `--verificar` mede o video inteiro): a cada
-    `intervalo_max_s` o kit procura a melhor palavra na vizinhanca do alvo
-    (enfase do plano e palavras longas primeiro) e corta ali. Assim nenhum
-    trecho fica mais de ~`intervalo_max_s` + meia janela sem corte, e o corte
-    cai no tempo do ASS, colado na fala.
-    """
-    enfatizadas = enfatizadas or frozenset()
-    fps = float(fps)
-    intervalo = intervalo_max_s * fps
-    minimo = espacamento_min_s * fps
-    janela = intervalo * 0.35
-    def _permitido(frame: int) -> bool:
-        return not permitidos or any(
-            inicio <= frame <= fim for inicio, fim in permitidos
-        )
-
-    candidatas = [
-        p for p in palavras
-        if inicio_frame < p["startFrame"] < fim_frame
-        and _permitido(p["startFrame"])
-    ]
-    if not candidatas or intervalo < 1:
-        return []
-    cortes: list[int] = []
-    alvo = float(inicio_frame) + intervalo
-    anterior = float(inicio_frame)
-    while alvo < fim_frame:
-        vizinhas = [
-            p for p in candidatas
-            if p["startFrame"] - anterior >= minimo
-            and abs(p["startFrame"] - alvo) <= janela
-        ]
-        if vizinhas:
-            escolhida = max(
-                vizinhas,
-                key=lambda p: (
-                    _peso_palavra(p, enfatizadas),
-                    -abs(p["startFrame"] - alvo),
-                ),
-            )
-        else:
-            # Sem palavra perto do alvo: pega a mais proxima a frente para o
-            # espacamento maximo nao estourar.
-            adiante = [
-                p for p in candidatas if p["startFrame"] - anterior >= minimo
-            ]
-            if not adiante:
-                break
-            escolhida = min(
-                adiante,
-                key=lambda p: (
-                    abs(p["startFrame"] - alvo),
-                    -_peso_palavra(p, enfatizadas),
-                ),
-            )
-        corte = escolhida["startFrame"]
-        if corte <= anterior:
-            alvo += janela
-            continue
-        cortes.append(corte)
-        anterior = float(corte)
-        alvo = anterior + intervalo
-    return cortes
-
-
-def _intervalos_de_corte(atos: list[dict[str, Any]]) -> list[tuple[int, int]]:
-    """Trechos onde um corte seco pode cair: dentro das batidas, longe das
-    bordas (o corte de virada ja existe) e fora da janela do titulo do ato."""
-    intervalos: list[tuple[int, int]] = []
-    for ato in atos:
-        ato_inicio = int(ato["inicio_frame"])
-        batidas = ato.get("batidas") or []
-        titulo = str(ato.get("titulo") or "").strip()
-        primeira = batidas[0] if batidas else {}
-        janela = 0
-        if titulo and not primeira.get("carimbo"):
-            hold = (
-                TITULO_GANCHO_HOLD_FRAMES if ato_inicio == 0
-                else TITULO_HOLD_FRAMES
-            )
-            janela = hold + TITULO_ENTRADA_QUADROS + TITULO_SAIDA_QUADROS
-        for batida in batidas:
-            inicio = max(
-                int(batida["inicio_frame"]) + MARGEM_CORTE_BATIDA,
-                ato_inicio + janela,
-            )
-            fim = int(batida["fim_frame"]) - MARGEM_CORTE_BATIDA
-            if fim - inicio >= 6:
-                intervalos.append((inicio, fim))
-    return intervalos
-
-
-def _reenquadrar_sticker(
-    sticker: dict[str, Any],
-    variante: str,
-    topo_minimo: float = TOPO_MAXIMO_REENQUADRO,
-) -> dict[str, Any]:
-    """Caixa do mesmo recorte para o corte seco: punch-in, lado ou detalhe.
-
-    Muda a escala, o centro e (no "lado") o sinal da inclinacao; o corte e
-    instantaneo no TSX, entao o espectador ve um reenquadramento e nao uma
-    animacao. Nada de flash ou escurecimento.
-    """
-    novo = dict(sticker)
-    if variante == "detalhe":
-        # Close de detalhe recortado do fundo: o proprio PNG vira um quadro
-        # fechado no rosto/detalhe (alphaBox recortado), entao o corte troca a
-        # area clara da figura pelo fundo escuro de antes — mudanca grande de
-        # quadro sem flash nem escurecimento.
-        alfa = sticker.get("alphaBox") or [0.0, 0.0, 1.0, 1.0]
-        ax0, ay0, ax1, ay1 = (float(v) for v in alfa)
-        vis_w, vis_h = max(0.05, ax1 - ax0), max(0.05, ay1 - ay0)
-        fx0, fy0, fx1, fy1 = _DETALHE_FAIXA
-        corte_x0 = ax0 + fx0 * vis_w
-        corte_x1 = ax0 + fx1 * vis_w
-        corte_y0 = ay0 + fy0 * vis_h
-        corte_y1 = ay0 + fy1 * vis_h
-        aspecto = (
-            float(sticker["width"]) * (fx1 - fx0)
-            / max(1.0, float(sticker["height"]) * (fy1 - fy0))
-        )
-        altura = _DETALHE_ALTURA
-        largura = altura * aspecto
-        if largura > WIDTH * 0.92:
-            largura = WIDTH * 0.92
-            altura = largura / max(0.05, aspecto)
-        novo["alphaBox"] = [round(corte_x0, 5), round(corte_y0, 5),
-                           round(corte_x1, 5), round(corte_y1, 5)]
-        novo.update({"x": WIDTH / 2, "y": 250 + altura / 2,
-                     "width": round(largura, 2), "height": round(altura, 2)})
-        return novo
-    escala = _ESCALA_REENQUADRO.get(variante, 1.2)
-    desloc_y = _DESLOCAMENTO_Y_REENQUADRO.get(variante, 0.1)
-    largura = float(sticker["width"]) * escala
-    altura = float(sticker["height"]) * escala
-    x = float(sticker["x"])
-    y = float(sticker["y"]) - float(sticker["height"]) * desloc_y
-    if variante == "lado":
-        x = x - _DESLOCAMENTO_X_LADO if x >= WIDTH / 2 else x + _DESLOCAMENTO_X_LADO
-        novo["rotateDeg"] = -float(sticker.get("rotateDeg") or 0) + (
-            2 if x < WIDTH / 2 else -2
-        )
-    # A caixa visivel pode sangrar um pouco, mas nunca sai do quadro.
-    alfa = sticker.get("alphaBox") or [0.0, 0.0, 1.0, 1.0]
-    alfa_w = max(0.05, float(alfa[2]) - float(alfa[0]))
-    meia_moldura = (largura / alfa_w) / 2
-    folga_x = max(0.0, WIDTH * 0.04 - (meia_moldura - largura / 2))
-    x = min(
-        max(x, meia_moldura - folga_x),
-        WIDTH - meia_moldura + folga_x,
-    )
-    topo = y - altura / 2
-    if topo < topo_minimo:
-        y += topo_minimo - topo
-    base = y + altura / 2
-    if base > BASE_MAXIMA_REENQUADRO:
-        y -= base - BASE_MAXIMA_REENQUADRO
-    novo.update({"x": round(x, 2), "y": round(y, 2),
-                 "width": round(largura, 2), "height": round(altura, 2)})
-    return novo
-
-
-def _jsx_reenquadro(
-    sticker: dict[str, Any],
-    *,
-    camera_frames: str,
-    camera_start: int,
-    z_index: int,
-) -> str:
-    """CutoutSticker de um corte seco: entra ja na caixa nova (sem animacao)."""
-    props_alfa = ""
-    if sticker.get("alphaBox"):
-        props_alfa = (
-            "\n            alphaBox={"
-            + json.dumps([round(float(v), 5) for v in sticker["alphaBox"]])
-            + "}"
-        )
-    return (
-        "          <CutoutSticker\n"
-        f"            src={{{json.dumps(sticker['src'], ensure_ascii=False)}}}\n"
-        f"            x={{{sticker['x']}}}\n"
-        f"            y={{{sticker['y']}}}\n"
-        f"            width={{{sticker['width']}}}\n"
-        f"            height={{{sticker['height']}}}" + props_alfa + "\n"
-        f'            from="{sticker["from"]}"\n'
-        "            enterFrame={0}\n"
-        f"            rotateDeg={{{float(sticker.get('rotateDeg') or 0)}}}\n"
-        f"            floatAmp={{{sticker.get('floatAmp', 8)}}}\n"
-        f"            zIndex={{{z_index}}}\n"
-        "            reframe={true}\n"
-        "            continuous={true}\n"
-        f"            fromX={{{sticker['x']}}}\n"
-        f"            fromY={{{sticker['y']}}}\n"
-        f"            fromWidth={{{sticker['width']}}}\n"
-        f"            fromHeight={{{sticker['height']}}}\n"
-        f"            cameraFrames={{{camera_frames}}}\n"
-        f"            cameraStart={{{camera_start}}}\n"
-        "          />"
-    )
-
-
-def _x_oposto(x_recorte: float, largura: float) -> float:
-    """Cartao/grafico no lado oposto ao recorte (regra 5: nao cobre o rosto)."""
-    if x_recorte < WIDTH / 2:
-        return _encaixar_x(WIDTH - MARGEM_SEGURA - largura / 2, largura)
-    return _encaixar_x(MARGEM_SEGURA + largura / 2, largura)
-
-
-def _aspecto_recorte(
-    rid: str, dimensoes: dict[str, tuple[int, int]] | None,
-) -> float:
-    """Proporcao largura/altura do recorte; 0,8 quando o asset e desconhecido."""
-    info = (dimensoes or {}).get(rid)
-    if info and info[0] > 0 and info[1] > 0:
-        return info[0] / info[1]
-    return 0.8
-
-
-def _caixa_por_fracao(
-    rid: str,
-    fracao: float,
-    dimensoes: dict[str, tuple[int, int]] | None,
-    caixa_alfa: tuple[float, float, float, float] | None = None,
-) -> tuple[float, float]:
-    """Largura x altura *visiveis* (bbox do alfa) para `fracao` do palco.
-
-    `caixa_alfa` e o bbox do canal alfa em fracao do PNG (x0, y0, x1, y1); o
-    PNG pode ter muita borda transparente. A caixa devolvida e a do desenho:
-    o kit recebe o mesmo bbox e infla o PNG por tras dela, entao o sujeito (nao
-    a moldura transparente) ocupa a fracao pedida do palco.
-    """
-    faixa = FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO
-    x0, y0, x1, y1 = caixa_alfa or (0.0, 0.0, 1.0, 1.0)
-    alfa_w = max(0.05, x1 - x0)
-    alfa_h = max(0.05, y1 - y0)
-    aspecto = _aspecto_recorte(rid, dimensoes) * (alfa_w / alfa_h)
-    largura_maxima = WIDTH - 2 * MARGEM_X_RECORTE
-    # Piso no calculo para a caixa arredondada nunca passar de FRACAO_MAX.
-    largura = min(int(fracao * faixa * aspecto), int(largura_maxima))
-    # Sem teto vertical: a borda transparente do PNG pode passar do palco; o
-    # que respeita a faixa e o desenho (o kit clampa a caixa visivel).
-    return largura, int(largura / aspecto)
-
-
-def _centro_na_base(altura: float, folga: float = 10.0) -> float:
-    """Centro vertical do recorte apoiado no chao do palco."""
-    return FAIXA_PALCO_BASE - altura / 2 - folga
-
-
-def _reservar_faixa_titulo(
-    stickers: list[dict[str, Any]], topo_minimo: float,
-) -> None:
-    """Regra 2 (rodada 6): o recorte nao invade a faixa do cabecalho.
-
-    Enquanto o titulo de ato ou o carimbo esta visivel, a caixa visivel do
-    recorte (bbox do alfa) tem de ficar abaixo de `topo_minimo`. A base do
-    recorte continua apoiada no chao do palco: reduz largura e altura juntas
-    (sem distorcer o desenho) ate o topo caber. Nunca mexe na margem lateral
-    nem passa da faixa da legenda, entao a regra 1 segue intacta.
-    """
-    for sticker in stickers:
-        base = sticker["y"] + sticker["height"] / 2
-        excesso = topo_minimo - (sticker["y"] - sticker["height"] / 2)
-        if excesso <= 0:
-            continue
-        altura = max(1.0, sticker["height"] - excesso)
-        proporcao = altura / sticker["height"]
-        sticker["height"] = altura
-        sticker["width"] = sticker["width"] * proporcao
-        sticker["y"] = base - altura / 2
-        sticker["x"] = _encaixar_x(sticker["x"], sticker["width"])
-
-
-def _layout_batida(
-    batida: dict[str, Any],
-    arquivos_recorte: dict[str, str],
-    *,
-    indice_global: int,
-    eh_fecho: bool,
-    dimensoes: dict[str, tuple[int, int]] | None = None,
-    caixas_alfa: dict[str, tuple[float, float, float, float]] | None = None,
-    fracoes_alfa: dict[str, float] | None = None,
-    topo_minimo: float | None = None,
-) -> list[dict[str, Any]]:
-    """Calcula posicao, escala e entrada deterministica dos cutouts de uma batida.
-
-    Regra 9: o recorte principal ocupa 55-70% da altura do palco, medido pelo
-    bbox real do alfa (a borda transparente do PNG nao conta); na dupla o
-    segundo plano fica menor, mais alto e com profundidade (blur/escurecido).
-    Regra 12: o fecho repete a composicao do primeiro plano (loop) — o gerador
-    repassa `composicao`/`escala` da primeira batida quando `eh_fecho`.
-    """
-    caixas_alfa = caixas_alfa or {}
-
-    def _alfa(rid: str) -> tuple[float, float, float, float]:
-        caixa = caixas_alfa.get(rid)
-        if caixa:
-            return caixa
-        # Compat: quem so conhece a fracao vertical usa bbox de largura cheia.
-        altura = (fracoes_alfa or {}).get(rid)
-        if altura:
-            return (0.0, 0.0, 1.0, altura)
-        return (0.0, 0.0, 1.0, 1.0)
-
-    def _aspecto_visivel(rid: str) -> float:
-        x0, y0, x1, y1 = _alfa(rid)
-        return (
-            _aspecto_recorte(rid, dimensoes)
-            * max(0.05, x1 - x0) / max(0.05, y1 - y0)
-        )
-    def _src(rid: str) -> str:
-        return arquivos_recorte.get(rid, f"assets/{rid}.png")
-
-    rid = str(batida["recorte"])
-    apoio = [str(aid) for aid in (batida.get("apoio") or [])]
-    escala = str(batida.get("escala") or "hero")
-    entrada = str(batida.get("entrada") or "drift")
-    composicao = str(
-        batida.get("composicao")
-        or ("trio" if len(apoio) >= 2 else "lado_a_lado" if len(apoio) == 1 else "solo_close")
-    )
-    from_main = _from_para_entrada(entrada, indice_global, composicao)
-    rot_sinal = -1 if indice_global % 2 == 0 else 1
-    fracao = FRACAO_HERO_PADRAO if escala == "hero" else FRACAO_APOIO
-    # Rodada 5: o principal nunca fica pequeno no palco, mesmo marcado `apoio`.
-    fracao = max(fracao, FRACAO_PRINCIPAL_MIN)
-    # Regra 9: recorte sozinho no palco tambem precisa de presenca de heroi.
-    if not apoio and composicao in ("solo_close", "entrada_lateral"):
-        fracao = max(fracao, FRACAO_SOLO_MIN)
-    # Cartao/grafico na batida: o heroi cede espaco para nao cobri-lo.
-    if (
-        isinstance(batida.get("grafico"), dict)
-        or str(batida.get("documento") or "").strip()
-    ):
-        fracao = min(fracao, FRACAO_COM_CARTAO)
-    w_main, h_main = _caixa_por_fracao(rid, fracao, dimensoes, _alfa(rid))
-    y_main = _centro_na_base(h_main)
-    main_topo = y_main - h_main / 2
-
-    def _apoio_sticker(
-        aid: str,
-        x: float,
-        *,
-        fracao_h: float = FRACAO_SEGUNDO_PLANO,
-        largura_max: float | None = None,
-        enter: int = 4,
-        from_: str = "bottom",
-        rot: float = 0.0,
-        z: int = 7,
-    ) -> dict[str, Any] | None:
-        h = h_main * fracao_h
-        w = h * _aspecto_visivel(aid)
-        if largura_max is not None and w > largura_max:
-            w = largura_max
-            h = w / max(0.01, _aspecto_visivel(aid))
-        # Rodada 7 (B): apoio miniatura nao entra. Sem altura minima no palco,
-        # a composicao perde o apoio em vez de mostrar uma figurinha.
-        if h < ALTURA_MINIMA_APOIO:
-            return None
-        # Segundo plano mais alto que o primeiro: topo alinhado, centro acima.
-        y = main_topo + h / 2 - 18
-        return {
-            "_id": aid,
-            "src": _src(aid),
-            "alphaBox": list(_alfa(aid)) if _alfa(aid) != (0.0, 0.0, 1.0, 1.0) else None,
-            "x": x,
-            "y": y,
-            "width": w,
-            "height": h,
-            "from": from_,
-            "enterFrame": enter,
-            "rotateDeg": rot,
-            "floatAmp": 6,
-            "zIndex": z,
-            "background": True,
-            "blurPx": 2.2,
-            "darken": 0.72,
-        }
-
-    stickers: list[dict[str, Any]] = [{
-        "_id": rid,
-        "src": _src(rid),
-        "alphaBox": list(_alfa(rid)) if _alfa(rid) != (0.0, 0.0, 1.0, 1.0) else None,
-        "x": 540,
-        "y": y_main,
-        "width": w_main,
-        "height": h_main,
-        "from": from_main,
-        "enterFrame": 0,
-        "rotateDeg": rot_sinal * 2 if composicao != "trio" else 0,
-        "floatAmp": 8,
-        "zIndex": 12,
-    }]
-
-    if composicao == "entrada_lateral":
-        lado = from_main if from_main in ("left", "right") else (
-            "left" if indice_global % 2 == 0 else "right"
-        )
-        stickers[0]["x"] = 360 if lado == "left" else 720
-        stickers[0]["from"] = lado
-        stickers[0]["rotateDeg"] = 3 if lado == "left" else -3
-    elif composicao == "lado_a_lado":
-        main_esq = indice_global % 2 == 0
-        stickers[0]["x"] = 300 if main_esq else 780
-        stickers[0]["from"] = "left" if main_esq else "right"
-        stickers[0]["rotateDeg"] = -2 if main_esq else 2
-        if apoio:
-            # Rodada 5: o principal cresceu; o apoio ocupa o que sobra do
-            # lado, encostado na caixa real do heroi, sem sobrepor (regra 1).
-            # Rodada 7 (B): o apoio tem altura minima no palco. Se o espaco ao
-            # lado nao comporta, o heroi cede largura (base no chao) ate caber;
-            # se nem no piso do heroi couber, o apoio nao entra.
-            largura_minima_apoio = (
-                ALTURA_MINIMA_APOIO * _aspecto_visivel(apoio[0])
-            )
-            piso_hero = (
-                FRACAO_HERO_MIN
-                * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
-                * _aspecto_visivel(rid)
-            )
-            x_pedido = stickers[0]["x"]
-            while True:
-                main_x = _encaixar_x(x_pedido, w_main)
-                main_lado = (
-                    main_x + w_main / 2 if main_esq else main_x - w_main / 2
-                )
-                espaco = (
-                    (WIDTH - MARGEM_X_RECORTE - main_lado - 8) if main_esq
-                    else (main_lado - MARGEM_X_RECORTE - 8)
-                )
-                if espaco >= largura_minima_apoio or w_main <= piso_hero + 1:
-                    break
-                w_main = max(piso_hero, w_main * 0.94)
-                h_main = w_main / _aspecto_visivel(rid)
-                y_main = _centro_na_base(h_main)
-                main_topo = y_main - h_main / 2
-                stickers[0].update(
-                    width=w_main, height=h_main, y=y_main, x=main_x,
-                )
-            if espaco >= largura_minima_apoio:
-                w_apoio = min(
-                    h_main * FRACAO_SEGUNDO_PLANO * _aspecto_visivel(apoio[0]),
-                    espaco,
-                )
-                x_apoio = (
-                    main_lado + 8 + w_apoio / 2 if main_esq
-                    else main_lado - 8 - w_apoio / 2
-                )
-                apoio_st = _apoio_sticker(
-                    apoio[0], _encaixar_x(x_apoio, w_apoio),
-                    largura_max=w_apoio,
-                    from_="right" if main_esq else "left",
-                    rot=3 if main_esq else -3,
-                )
-                if apoio_st is not None:
-                    stickers.append(apoio_st)
-    elif composicao == "objeto_frente":
-        stickers[0]["x"] = 370
-        if apoio:
-            # Rodada 5: o apoio entra encostado na borda direita, com a largura
-            # que sobra ao lado do heroi (sem cobrir o principal). Rodada 7
-            # (B): mesma altura minima do apoio, mesma cessao do heroi.
-            largura_minima_apoio = (
-                ALTURA_MINIMA_APOIO * _aspecto_visivel(apoio[0])
-            )
-            piso_hero = (
-                FRACAO_HERO_MIN
-                * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
-                * _aspecto_visivel(rid)
-            )
-            x_pedido = stickers[0]["x"]
-            while True:
-                main_x = _encaixar_x(x_pedido, w_main)
-                espaco = WIDTH - MARGEM_X_RECORTE - (main_x + w_main / 2) - 8
-                if espaco >= largura_minima_apoio or w_main <= piso_hero + 1:
-                    break
-                w_main = max(piso_hero, w_main * 0.94)
-                h_main = w_main / _aspecto_visivel(rid)
-                y_main = _centro_na_base(h_main)
-                main_topo = y_main - h_main / 2
-                stickers[0].update(
-                    width=w_main, height=h_main, y=y_main, x=main_x,
-                )
-            if espaco >= largura_minima_apoio:
-                w_apoio = min(
-                    h_main * FRACAO_SEGUNDO_PLANO * _aspecto_visivel(apoio[0]),
-                    espaco,
-                )
-                x_apoio = main_x + w_main / 2 + 8 + w_apoio / 2
-                apoio_st = _apoio_sticker(
-                    apoio[0], _encaixar_x(x_apoio, w_apoio),
-                    largura_max=w_apoio,
-                    enter=4, from_="bottom", rot=-rot_sinal * 3,
-                )
-                if apoio_st is not None:
-                    stickers.append(apoio_st)
-    elif composicao == "trio":
-        stickers[0]["x"] = 540
-        stickers[0]["zIndex"] = 12
-        # Dois apoios menores nas bordas, com folga para nao cobrir o heroi.
-        espaco_lateral = (WIDTH - 2 * MARGEM_X_RECORTE - w_main) / 2 - 12
-        largura_maxima = min(250.0, espaco_lateral)
-        if len(apoio) >= 1 and largura_maxima >= 90:
-            h = h_main * FRACAO_SEGUNDO_PLANO
-            w = min(largura_maxima, h * _aspecto_recorte(apoio[0], dimensoes))
-            apoio_st = _apoio_sticker(
-                apoio[0], MARGEM_X_RECORTE + w / 2,
-                largura_max=w, enter=4, from_="left", rot=-4,
-            )
-            if apoio_st is not None:
-                stickers.append(apoio_st)
-        if len(apoio) >= 2 and largura_maxima >= 90:
-            h = h_main * FRACAO_SEGUNDO_PLANO
-            w = min(largura_maxima, h * _aspecto_recorte(apoio[1], dimensoes))
-            apoio_st = _apoio_sticker(
-                apoio[1], WIDTH - MARGEM_X_RECORTE - w / 2,
-                largura_max=w, enter=6, from_="right", rot=4,
-            )
-            if apoio_st is not None:
-                stickers.append(apoio_st)
-    else:
-        stickers[0]["x"] = 540
-
-    stickers = _finalizar_layout(stickers, dimensoes)
-    if topo_minimo is not None:
-        _reservar_faixa_titulo(stickers, topo_minimo)
-    return stickers
-
-
-def _ocupacao_palco(stickers: list[dict[str, Any]]) -> float:
-    """Fracao da area do palco coberta pelas caixas dos recortes (regra 9)."""
-    faixa_area = WIDTH * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO)
-    ocupada = 0.0
-    for sticker in stickers:
-        caixa = _caixa_elemento(
-            sticker["x"], sticker["y"], sticker["width"], sticker["height"],
-        )
-        largura = max(0.0, min(caixa[2], WIDTH) - max(caixa[0], 0.0))
-        altura = max(
-            0.0,
-            min(caixa[3], FAIXA_PALCO_BASE) - max(caixa[1], FAIXA_PALCO_TOPO),
-        )
-        ocupada += largura * altura
-    return ocupada / faixa_area if faixa_area else 0.0
-
-
-def _maior_regiao_livre(
-    stickers: list[dict[str, Any]],
-    largura: float,
-    altura: float,
-    *,
-    passo: int = 10,
-    margem: float = 16.0,
-) -> tuple[float, float] | None:
-    """Maior retangulo livre do palco (regra 12), longe das caixas dos recortes.
-
-    Devolve o centro (x, y) onde um cartao/grafico de `largura` x `altura` cabe
-    sem cobrir figura, ou None quando nao existe regiao livre suficiente — o
-    cartao entao nao entra.
-    """
-    topo, base = FAIXA_PALCO_TOPO, FAIXA_PALCO_BASE
-    colunas = int(WIDTH // passo) + 1
-    linhas = int((base - topo) // passo) + 1
-    obstaculos = []
-    for sticker in stickers:
-        caixa = _caixa_elemento(
-            sticker["x"], sticker["y"], sticker["width"], sticker["height"],
-        )
-        obstaculos.append((
-            caixa[0] - margem, caixa[1] - margem,
-            caixa[2] + margem, caixa[3] + margem,
-        ))
-
-    ocupado = [[False] * colunas for _ in range(linhas)]
-    for linha in range(linhas):
-        y = topo + linha * passo
-        for coluna in range(colunas):
-            x = coluna * passo
-            for box in obstaculos:
-                if box[0] <= x <= box[2] and box[1] <= y <= box[3]:
-                    ocupado[linha][coluna] = True
-                    break
-
-    # Maior retangulo de celulas livres (histograma + pilha).
-    alturas = [0] * colunas
-    melhor = (0, 0, 0, 0, 0)  # area, topo_linha, base_linha, col_ini, col_fim
-    for linha in range(linhas):
-        for coluna in range(colunas):
-            alturas[coluna] = 0 if ocupado[linha][coluna] else alturas[coluna] + 1
-        pilha: list[int] = []
-        for coluna in range(colunas + 1):
-            atual = alturas[coluna] if coluna < colunas else 0
-            while pilha and alturas[pilha[-1]] >= atual:
-                inicio = pilha.pop()
-                largura_cel = coluna - (pilha[-1] + 1 if pilha else 0)
-                altura_cel = alturas[inicio]
-                area = largura_cel * altura_cel
-                if area > melhor[0]:
-                    col_ini = pilha[-1] + 1 if pilha else 0
-                    melhor = (
-                        area, linha - altura_cel + 1, linha, col_ini, coluna - 1,
-                    )
-            pilha.append(coluna)
-
-    if melhor[0] <= 0:
-        return None
-    _, topo_linha, base_linha, col_ini, col_fim = melhor
-    x0 = col_ini * passo
-    x1 = min(WIDTH, (col_fim + 1) * passo)
-    y0 = topo + topo_linha * passo
-    y1 = min(base, topo + (base_linha + 1) * passo)
-    if (x1 - x0) < largura or (y1 - y0) < altura:
-        return None
-    cx = min(max((x0 + x1) / 2, MARGEM_SEGURA + largura / 2),
-             WIDTH - MARGEM_SEGURA - largura / 2)
-    cy = min(max((y0 + y1) / 2, topo + altura / 2), base - altura / 2)
-    return cx, cy
-
-
-def _fundo_do_vizinho(atos: list[dict[str, Any]], indice: int) -> str | None:
-    """Id do fundo do ato vizinho mais proximo (para o ato paper sem fundo)."""
-    for distancia in range(1, len(atos)):
-        for vizinho in (indice - distancia, indice + distancia):
-            if 0 <= vizinho < len(atos):
-                fid = atos[vizinho].get("fundo_id")
-                if isinstance(fid, str) and fid:
-                    return fid
-    return None
-
-
-def gerar_tsx_deterministico(
+def plano_de_trechos(
     plano: dict[str, Any],
     assets: list[dict[str, Any]],
     total_frames: int,
     captions: list[dict[str, Any]] | None = None,
-) -> str:
-    """Gera `src/Episode.tsx` deterministico a partir de `plano_visual.json` usando `HorrorKit`.
+) -> list[Trecho]:
+    """Lista estruturada de trechos do episodio (fonte unica do TSX e dos cortes)."""
+    return _gerar_tsx_e_trechos(plano, assets, total_frames, captions)[1]
 
-    `captions` (cues por palavra do ASS) liga o ritmo de corte da rodada 7: o
-    kit agenda cortes secos de reenquadramento no inicio de palavras. Sem elas
-    (testes de layout), nenhum corte interno e agendado.
+
+def gravar_cortes_montagem(
+    pasta: str | Path,
+    cortes: list[dict[str, Any]],
+    destino: str | Path,
+    *,
+    fps: int = FPS,
+    duracao_s: float,
+    modo: str = "deterministico",
+) -> Path:
+    """Grava `cortes_montagem.json` na pasta do episodio (rodada 12).
+
+    `cortes` vem de `cortes_dos_trechos` sobre a lista de trechos que renderizou
+    o TSX (`{frame, tempo_s, tipo}`); o `tempo_s` e recalculado do frame dividido
+    pelo fps. O
+    `sha256_short` e lido do MP4 final ja escrito em `destino`: o `--verificar`
+    so usa o registro se ele bater com o `short.mp4` verificado, entao um
+    fallback/capa que reescreva o video cai de volta no detector (scdet).
+
+    `modo` marca de onde veio o registro. So a montagem deterministica produz
+    os cortes registrados; o `regerar_cortes_montagem` recusa episodios de
+    outro modo para nunca gravar cortes do deterministico no MP4 do LLM.
     """
-    arquivos_recorte = {
-        str(a["id"]): str(a["file"])
-        for a in assets
-        if a.get("kind") == "cutout" and a.get("id") and a.get("file")
-    }
-    arquivos_fundo = {
-        str(a["id"]): str(a["file"])
-        for a in assets
-        if a.get("kind") == "bg" and a.get("id") and a.get("file")
-    }
-    dimensoes = {
-        str(a["id"]): (int(a["w"]), int(a["h"]))
-        for a in assets
-        if a.get("id") and a.get("w") and a.get("h")
-    }
-    # Rodada 5: escala medida pelo bbox real do alfa. O PNG pode ter borda
-    # transparente; o kit infla a imagem por tras da caixa visivel.
-    caixas_alfa: dict[str, tuple[float, float, float, float]] = {}
-    for a in assets:
-        bbox = a.get("bbox_alpha")
-        largura, altura = a.get("w"), a.get("h")
-        if (
-            a.get("id") and isinstance(bbox, (list, tuple)) and len(bbox) == 4
-            and largura and altura
-        ):
-            x0 = max(0.0, min(1.0, float(bbox[0]) / float(largura)))
-            y0 = max(0.0, min(1.0, float(bbox[1]) / float(altura)))
-            x1 = max(0.0, min(1.0, float(bbox[2]) / float(largura)))
-            y1 = max(0.0, min(1.0, float(bbox[3]) / float(altura)))
-            if x1 - x0 > 0 and y1 - y0 > 0:
-                caixas_alfa[str(a["id"])] = (x0, y0, x1, y1)
-    atos = list(plano.get("atos") or [])
-    total_batidas = sum(len(ato.get("batidas") or []) for ato in atos)
-    # Rodada 7 (A): ritmo global de corte, ancorado nos tempos do ASS.
-    palavras_corte = _palavras_das_cues(captions)
-    cortes_globais = (
-        agendar_cortes(
-            0, total_frames, palavras_corte,
-            enfatizadas=_palavras_enfatizadas(plano),
-            permitidos=_intervalos_de_corte(atos),
-        )
-        if palavras_corte else []
+    registros: dict[int, str] = {}
+    for item in cortes:
+        frame = int(item["frame"])
+        if frame > 0 and frame not in registros:
+            registros[frame] = str(item["tipo"])
+    arquivo = Path(pasta) / "cortes_montagem.json"
+    arquivo.write_text(
+        json.dumps(
+            {
+                "fps": fps,
+                "duracao_s": round(float(duracao_s), 3),
+                "modo": str(modo),
+                "sha256_short": _sha256_arquivo(Path(destino)),
+                "cortes": [
+                    {"frame": frame, "tempo_s": round(frame / fps, 3), "tipo": tipo}
+                    for frame, tipo in sorted(registros.items())
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
     )
-    indice_corte = 0
+    return arquivo
 
-    usa_title = False
-    usa_doc = False
-    usa_stamp = False
-    usa_grafico = False
 
-    impact_frames: set[int] = set()
-    # Cortes para preto da virada de ato (<= 4 quadros): sao os unicos que
-    # acendem o ImpactFlash (regra 6). Batida nenhuma escurece o quadro.
-    corte_para_preto: set[int] = set()
-    sfx_seqs: list[str] = []
-    blocos_atos: list[str] = []
+def _assets_do_disco(pasta: Path, plano: dict[str, Any]) -> list[dict[str, Any]]:
+    """Manifest minimo a partir dos PNGs ja gravados na pasta do episodio.
 
-    indice_global = 0
-    # Regra 10: layout da batida anterior por recorte, para a transicao FLIP.
-    layout_anterior: dict[str, dict[str, Any]] = {}
-    # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
-    primeira_batida_plano = (
-        (atos[0].get("batidas") or [None])[0] if atos else None
-    )
+    Usado so para recalcular o registro de cortes (a montagem ja foi
+    renderizada). O registro nao depende do recorte aparado, apenas dos ids.
+    """
+    assets: list[dict[str, Any]] = []
+    for item in plano.get("recortes") or []:
+        aid = item.get("id")
+        if not aid:
+            continue
+        arquivo = pasta / f"recorte-{aid}.png"
+        if not arquivo.is_file():
+            continue
+        with Image.open(arquivo) as img:
+            w, h = img.size
+        assets.append({
+            "id": str(aid), "kind": "cutout",
+            "file": f"assets/{aid}.png", "w": w, "h": h,
+        })
+    for item in plano.get("fundos") or []:
+        aid = item.get("id")
+        if not aid:
+            continue
+        arquivo = pasta / f"fundo-{aid}.png"
+        if not arquivo.is_file():
+            continue
+        with Image.open(arquivo) as img:
+            w, h = img.size
+        assets.append({
+            "id": str(aid), "kind": "bg",
+            "file": f"assets/{aid}.png", "path": str(arquivo), "w": w, "h": h,
+        })
+    return assets
 
-    for indice_ato, ato in enumerate(atos):
-        ato_inicio = int(ato["inicio_frame"])
-        ato_fim = int(ato["fim_frame"])
-        ato_dur = max(1, ato_fim - ato_inicio)
-        paleta = str(ato.get("paleta") or "noir")
-        fundo_id = ato.get("fundo_id")
-        # Ato paper sem fundo_id: reaproveita o fundo do ato vizinho mais
-        # proximo com tratamento de papel (sepiado, desfocado, escurecido e com
-        # grao por cima). Sem isso o palco ficava um gradiente marrom vazio.
-        if paleta == "paper" and not fundo_id:
-            fundo_id = _fundo_do_vizinho(atos, indice_ato)
-        bg_image: str | None = None
-        if isinstance(fundo_id, str) and fundo_id:
-            bg_image = arquivos_fundo.get(fundo_id) if assets else f"assets/{fundo_id}.png"
 
-        if ato_inicio > 0:
-            impact_frames.add(ato_inicio)
-            corte_para_preto.add(ato_inicio)
+def _modo_da_montagem(pasta: Path) -> str | None:
+    """Modo que montou o episodio: marca do TSX, manifesto e registro validado.
 
-        # Regra 2: o cabecalho (titulo de ato ou carimbo) ocupa 250..360. Enquanto
-        # ele esta visivel, os recortes reservam a faixa + 24 px.
-        titulo = str(ato.get("titulo") or "").strip()
-        primeira_batida = (ato.get("batidas") or [{}])[0]
-        carimbo_no_inicio = bool(primeira_batida.get("carimbo"))
-        hold_titulo = (
-            TITULO_GANCHO_HOLD_FRAMES if ato_inicio == 0 else TITULO_HOLD_FRAMES
-        )
-        janela_titulo_fim = (
-            hold_titulo + TITULO_ENTRADA_QUADROS + TITULO_SAIDA_QUADROS
-        )
-        mostra_titulo = bool(titulo) and not carimbo_no_inicio
-        topo_cabecalho = FAIXA_CABECALHO_BASE + FOLGA_TITULO_RECORTE
-
-        shake_rel: set[int] = set()
-        batidas_jsx: list[str] = []
-
-        for batida in (ato.get("batidas") or []):
-            b_inicio = int(batida["inicio_frame"])
-            b_fim = int(batida["fim_frame"])
-            b_rel = max(0, b_inicio - ato_inicio)
-            b_dur = max(1, b_fim - b_inicio)
-            eh_fecho = indice_global == total_batidas - 1
-            # Titulo do ato visivel nos primeiros quadros; carimbo da batida
-            # visivel do inicio ao fim da batida. Ambos reservam o cabecalho.
-            cabecalho_visivel = mostra_titulo and b_rel < janela_titulo_fim
+    A ordem importa: a marca no `remotion_episode.tsx` efetivamente renderizado
+    manda; depois o `remotion_modo` do manifesto; por ultimo o `modo` do
+    `cortes_montagem.json`, e so quando o `sha256_short` bate com o `short.mp4`
+    (registro velho de outro render nao pode decidir o modo).
+    """
+    tsx = pasta / "remotion_episode.tsx"
+    if tsx.is_file():
+        try:
+            if MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8"):
+                return "deterministico"
+        except OSError:
+            pass
+    manifesto_path = pasta / "manifesto.json"
+    if manifesto_path.is_file():
+        try:
+            manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifesto = None
+        if isinstance(manifesto, dict):
+            modo = manifesto.get("remotion_modo")
+            if isinstance(modo, str) and modo.strip():
+                return modo.strip()
+    registro_path = pasta / "cortes_montagem.json"
+    video = pasta / "short.mp4"
+    if registro_path.is_file() and video.is_file():
+        try:
+            registro = json.loads(registro_path.read_text(encoding="utf-8"))
+            sha = _sha256_arquivo(video)
+        except (OSError, ValueError):
+            return None
+        if isinstance(registro, dict):
+            modo = registro.get("modo")
+            registro_sha = registro.get("sha256_short")
             if (
-                not cabecalho_visivel
-                and isinstance(batida.get("carimbo"), str)
-                and batida["carimbo"].strip()
+                isinstance(modo, str) and modo.strip()
+                and isinstance(registro_sha, str) and registro_sha
+                and registro_sha == sha
             ):
-                cabecalho_visivel = True
+                return modo.strip()
+    return None
 
-            # Rodada 5 (C): troca de pose no meio do ato nao escurece o quadro
-            # inteiro. O impacto da troca fica no shake (`slam`) e no corte;
-            # o ImpactFlash so anima as viradas de ato (corte para preto <= 4
-            # quadros), que nao deixam o quadro cinza.
 
-            if batida.get("entrada") == "slam":
-                shake_rel.add(b_rel)
+def regerar_cortes_montagem(pasta: str | Path) -> Path:
+    """Recalcula `cortes_montagem.json` de um episodio ja renderizado (rodada 12).
 
-            for efeito in (batida.get("sfx") or []):
-                nome = str(efeito.get("arquivo") or "").removesuffix(".mp3")
-                if nome not in SFX_VALIDOS:
-                    continue
-                frame_sfx = int(efeito["frame"])
-                if nome == "boom" and ato_inicio <= frame_sfx < ato_fim:
-                    shake_rel.add(frame_sfx - ato_inicio)
-                if 0 <= frame_sfx < total_frames:
-                    dur_sfx = min(_SFX_DURACOES.get(nome, 30), max(1, total_frames - frame_sfx))
-                    vol_sfx = _SFX_VOLUMES.get(nome, 0.55)
-                    sfx_seqs.append(
-                        f'      <Sequence from={{{frame_sfx}}} durationInFrames={{{dur_sfx}}}>\n'
-                        f'        <Audio src={{staticFile("sfx/{nome}.mp3")}} volume={{{vol_sfx}}} />\n'
-                        f"      </Sequence>"
-                    )
+    Reconstroi as mesmas entradas do gravador (`plano_visual.json`, captions do
+    SRT/ASS e `roteiro.json`) e roda `plano_de_trechos` so para coletar o
+    registro. Mantem o `sha256_short` do `short.mp4` existente: nada e
+    re-renderizado.
 
-            recorte_trocado_no_fecho = False
-            batida_layout = batida
-            if eh_fecho and isinstance(primeira_batida_plano, dict):
-                # Regra 12: fecha repetindo o enquadramento do primeiro plano
-                # (mesmo recorte, composicao, escala e apoio).
-                recorte_fecho = primeira_batida_plano.get("recorte") or batida.get("recorte")
-                recorte_trocado_no_fecho = recorte_fecho != batida.get("recorte")
-                batida_layout = {
-                    **batida,
-                    "recorte": recorte_fecho,
-                    "apoio": primeira_batida_plano.get("apoio") or [],
-                    "composicao": primeira_batida_plano.get("composicao") or batida.get("composicao"),
-                    "escala": primeira_batida_plano.get("escala") or "hero",
-                    "entrada": primeira_batida_plano.get("entrada") or batida.get("entrada"),
-                }
-            stickers = _layout_batida(
-                batida_layout,
-                arquivos_recorte,
-                # O fecho usa o mesmo enquadramento (lado da entrada) do 1o plano.
-                indice_global=0 if eh_fecho else indice_global,
-                eh_fecho=eh_fecho,
-                dimensoes=dimensoes,
-                caixas_alfa=caixas_alfa,
-                topo_minimo=topo_cabecalho if cabecalho_visivel else None,
-            )
-            camadas: list[str] = []
-            # Rodada 7 (A): cartao/carimbo/grafico sobrevivem ao corte de
-            # reenquadramento (ficam parados enquanto o recorte corta).
-            camadas_conteudo: list[str] = []
-            for st in stickers:
-                continuacao = layout_anterior.get(str(st["_id"]))
-                props_continuacao = ""
-                if continuacao is not None and not recorte_trocado_no_fecho:
-                    # Regra 10: FLIP a partir da caixa da batida anterior.
-                    props_continuacao = (
-                        "\n            continuous={true}"
-                        f"\n            fromX={{{continuacao['x']}}}"
-                        f"\n            fromY={{{continuacao['y']}}}"
-                        f"\n            fromWidth={{{continuacao['width']}}}"
-                        f"\n            fromHeight={{{continuacao['height']}}}"
-                    )
-                props_plano = ""
-                if st.get("background"):
-                    props_plano = (
-                        "\n            background={true}"
-                        f"\n            blurPx={{{st.get('blurPx', 2.2)}}}"
-                        f"\n            darken={{{st.get('darken', 0.72)}}}"
-                    )
-                camada_camera_start = b_rel
-                if eh_fecho and total_batidas > 1:
-                    # Loop: o ultimo quadro tem o mesmo zoom do primeiro (1.00).
-                    camada_camera_start = -(max(1, b_dur) - 1)
-                props_alfa = ""
-                if st.get("alphaBox"):
-                    props_alfa = (
-                        "\n            alphaBox={"
-                        + json.dumps([round(float(v), 5) for v in st["alphaBox"]])
-                        + "}"
-                    )
-                camadas.append(
-                    "          <CutoutSticker\n"
-                    f"            src={{{json.dumps(st['src'], ensure_ascii=False)}}}\n"
-                    f"            x={{{st['x']}}}\n"
-                    f"            y={{{st['y']}}}\n"
-                    f"            width={{{st['width']}}}\n"
-                    f"            height={{{st['height']}}}" + props_alfa + "\n"
-                    f'            from="{st["from"]}"\n'
-                    f"            enterFrame={{{st['enterFrame']}}}\n"
-                    f"            rotateDeg={{{st['rotateDeg']}}}\n"
-                    f"            floatAmp={{{st['floatAmp']}}}\n"
-                    f"            zIndex={{{st['zIndex']}}}"
-                    f"{props_plano}{props_continuacao}\n"
-                    "            cameraFrames={__ATO_DUR__}\n"
-                    f"            cameraStart={{{camada_camera_start}}}\n"
-                    "          />"
-                )
-            layout_anterior = {str(st["_id"]): st for st in stickers}
-
-            grafico = batida.get("grafico")
-            tem_grafico_batida = isinstance(grafico, dict) and (
-                grafico.get("tipo") in GRAFICOS_VALIDOS
-            )
-            documento = batida.get("documento")
-            # Regra 5/12: no maximo um cartao/grafico por batida, posicionado
-            # na maior regiao livre calculada a partir das caixas reais dos
-            # recortes. Sem regiao livre que caiba, o cartao nao entra.
-            if (
-                isinstance(documento, str)
-                and documento.strip()
-                and not tem_grafico_batida
-            ):
-                label, quote, sublabel = _dividir_documento(documento)
-                linhas_card = max(1, math.ceil(len(quote) / 28))
-                altura_card = 150 + linhas_card * 50
-                regiao = _maior_regiao_livre(stickers, 620, altura_card)
-                if regiao is not None:
-                    usa_doc = True
-                    x_card, y_card = regiao
-                    sub_prop = (
-                        f"\n            sublabel={{{json.dumps(sublabel, ensure_ascii=False)}}}"
-                        if sublabel else ""
-                    )
-                    camadas_conteudo.append(
-                        "          <DocumentCard\n"
-                        f"            label={{{json.dumps(label, ensure_ascii=False)}}}\n"
-                        f"            quote={{{json.dumps(quote, ensure_ascii=False)}}}"
-                        f"{sub_prop}\n"
-                        f"            x={{{int(round(x_card))}}}\n"
-                        f"            y={{{int(round(y_card))}}}\n"
-                        "            width={620}\n"
-                        "            enterFrame={4}\n"
-                        "          />"
-                    )
-
-            carimbo = batida.get("carimbo")
-            if isinstance(carimbo, str) and carimbo.strip():
-                usa_stamp = True
-                camadas_conteudo.append(
-                    "          <ChalkStamp\n"
-                    f"            text={{{json.dumps(carimbo.strip(), ensure_ascii=False)}}}\n"
-                    "            y={330}\n"
-                    "            width={900}\n"
-                    "            enterFrame={4}\n"
-                    "          />"
-                )
-
-            if tem_grafico_batida:
-                rotulos = [str(r) for r in (grafico.get("rotulos") or [])]
-                valor = grafico.get("valor")
-                # Regra 12: o grafico entra no maior vazio; se nem a versao
-                # compacta cabe sem cobrir figura, ele nao entra.
-                escolhido = None
-                for largura_graf in (620, 520, 420, 380, 340, 300):
-                    regiao = _maior_regiao_livre(
-                        stickers, largura_graf, largura_graf * 0.9,
-                    )
-                    if regiao is not None:
-                        escolhido = (largura_graf, regiao)
-                        break
-                if escolhido is not None:
-                    usa_grafico = True
-                    largura_graf, (x_graf, y_graf) = escolhido
-                    valor_prop = (
-                        f"\n            valor={{{json.dumps(valor, ensure_ascii=False)}}}"
-                        if valor is not None else ""
-                    )
-                    camadas_conteudo.append(
-                        "          <ExplainerGraphic\n"
-                        f'            tipo="{grafico["tipo"]}"\n'
-                        f"            rotulos={{{json.dumps(rotulos, ensure_ascii=False)}}}"
-                        f"{valor_prop}\n"
-                        f"            x={{{int(round(x_graf))}}}\n"
-                        f"            y={{{int(round(y_graf))}}}\n"
-                        f"            width={{{largura_graf}}}\n"
-                        "            enterFrame={0}\n"
-                        f'            palette="{paleta}"\n'
-                        "          />"
-                    )
-
-            corpo_batida = "\n".join(
-                camadas + camadas_conteudo,
-            ).replace("__ATO_DUR__", str(ato_dur))
-            # Rodada 7 (A): cortes secos de reenquadramento dentro da batida,
-            # no inicio de palavras da legenda. O cartao/carimbo/grafico fica
-            # parado no ar; so o recorte reenquadra. Sob o titulo do ato o
-            # corte espera a janela do cabecalho fechar (regra 16).
-            cortes_batida = []
-            if cortes_globais:
-                cortes_batida = [
-                    frame for frame in cortes_globais
-                    if b_inicio + MARGEM_CORTE_BATIDA
-                    <= frame
-                    <= b_fim - MARGEM_CORTE_BATIDA
-                ]
-            # O conteudo fixo nao re-anima no corte: entra ja pronto.
-            conteudo_parado = [
-                re.sub(r"enterFrame=\{-?\d+\}", "enterFrame={-1000}", bloco)
-                for bloco in camadas_conteudo
-            ]
-            if cortes_batida:
-                primeiro = cortes_batida[0]
-                batidas_jsx.append(
-                    f"        <Sequence from={{{b_rel}}}"
-                    f" durationInFrames={{{primeiro - b_inicio}}}>\n"
-                    + corpo_batida
-                    + "\n        </Sequence>"
-                )
-                for posicao, frame_corte in enumerate(cortes_batida):
-                    proximo = (
-                        cortes_batida[posicao + 1]
-                        if posicao + 1 < len(cortes_batida) else b_fim
-                    )
-                    variante = REENQUADRAMENTOS[
-                        indice_corte % len(REENQUADRAMENTOS)
-                    ]
-                    indice_corte += 1
-                    sticker_corte = _reenquadrar_sticker(
-                        stickers[0], variante,
-                        topo_minimo=(
-                            FAIXA_CABECALHO_BASE + FOLGA_TITULO_RECORTE
-                            if cabecalho_visivel else TOPO_MAXIMO_REENQUADRO
-                        ),
-                    )
-                    batidas_jsx.append(
-                        f"        <Sequence from={{{frame_corte - ato_inicio}}}"
-                        f" durationInFrames={{{proximo - frame_corte}}}>\n"
-                        + _jsx_reenquadro(
-                            sticker_corte,
-                            camera_frames="__ATO_DUR__",
-                            camera_start=frame_corte - ato_inicio,
-                            z_index=stickers[0]["zIndex"],
-                        ).replace("__ATO_DUR__", str(ato_dur))
-                        + (
-                            "\n" + "\n".join(conteudo_parado)
-                            if conteudo_parado else ""
-                        )
-                        + "\n        </Sequence>"
-                    )
-            else:
-                batidas_jsx.append(
-                    f"        <Sequence from={{{b_rel}}} durationInFrames={{{b_dur}}}>\n"
-                    + corpo_batida
-                    + "\n        </Sequence>"
-                )
-            indice_global += 1
-
-        titulo_jsx = ""
-        # Regra 2: titulo so no gancho (<= 2,5 s) e cabecalho de ato so na
-        # virada, com janela de ~1,5 s. Nunca junto do carimbo (mesma faixa).
-        if mostra_titulo:
-            usa_title = True
-            tam = 84 if len(titulo) > 22 else (96 if len(titulo) > 16 else 110)
-            titulo_jsx = (
-                "        <KineticTitle\n"
-                f"          title={{{json.dumps(titulo, ensure_ascii=False)}}}\n"
-                "          y={250}\n"
-                f"          size={{{tam}}}\n"
-                "          enterFrame={0}\n"
-                f"          holdFrames={{{hold_titulo}}}\n"
-                "        />\n"
-            )
-
-        stage_props = [f'palette="{paleta}"']
-        if bg_image:
-            stage_props.append(f"bgImage={{{json.dumps(bg_image, ensure_ascii=False)}}}")
-        if paleta == "crimson" or not bg_image:
-            stage_props.append("rings")
-        if shake_rel:
-            stage_props.append(f"shakeAtFrames={{{json.dumps(sorted(shake_rel))}}}")
-
-        blocos_atos.append(
-            f"      <Sequence from={{{ato_inicio}}} durationInFrames={{{ato_dur}}}>\n"
-            f"        <Stage {' '.join(stage_props)}>\n"
-            f"{titulo_jsx}"
-            + "\n".join(batidas_jsx)
-            + "\n        </Stage>\n"
-            "      </Sequence>"
+    So vale para episodio montado no modo deterministico: o `short.mp4` do LLM
+    nao segue os cortes do gerador, e gravar o registro deterministico nele
+    seria mentira com o sha do video errado. Recusa com erro claro.
+    """
+    pasta = Path(pasta)
+    video = pasta / "short.mp4"
+    if not video.is_file():
+        raise FileNotFoundError(f"short.mp4 ausente em {pasta}")
+    modo = _modo_da_montagem(pasta)
+    if modo not in ("deterministico", "deterministico_fallback"):
+        raise RuntimeError(
+            "regerar_cortes_montagem so aceita episodio montado no modo "
+            f"deterministico; {pasta} esta como {modo!r}"
         )
-
-    usa_impact = bool(impact_frames)
-    kit_imports = ["Stage", "CutoutSticker"]
-    if usa_title:
-        kit_imports.append("KineticTitle")
-    if usa_doc:
-        kit_imports.append("DocumentCard")
-    if usa_stamp:
-        kit_imports.append("ChalkStamp")
-    if usa_grafico:
-        kit_imports.append("ExplainerGraphic")
-    if usa_impact:
-        kit_imports.append("ImpactFlash")
-
-    impact_jsx = (
-        f"\n      <ImpactFlash atFrames={{{json.dumps(sorted(impact_frames))}}}"
-        f" fullColorFrames={{{json.dumps(sorted(corte_para_preto))}}} />"
-        if usa_impact else ""
+    plano = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    roteiro_path = pasta / "roteiro.json"
+    roteiro = (
+        json.loads(roteiro_path.read_text(encoding="utf-8"))
+        if roteiro_path.is_file() else None
     )
-    sfx_bloco = ("\n" + "\n".join(sfx_seqs)) if sfx_seqs else ""
-
-    return (
-        'import React from "react";\n'
-        'import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";\n'
-        f'import {{ {", ".join(kit_imports)} }} from "./components/HorrorKit";\n\n'
-        "export const Episode: React.FC = () => (\n"
-        "  <AbsoluteFill>\n"
-        '    <Audio src={staticFile("sfx/drone.mp3")} volume={0.28} />\n'
-        + "\n".join(blocos_atos)
-        + impact_jsx
-        + sfx_bloco
-        + "\n  </AbsoluteFill>\n"
-        ");\n"
+    dur = _duracao_media(str(video))
+    total_frames = max(FPS, int(math.ceil(dur * FPS)))
+    ass = pasta / "legendas.ass"
+    captions = converter_srt_para_cues(
+        str(pasta / "legendas.srt"),
+        duracao_s=dur,
+        fps=FPS,
+        texto_referencia=_texto_do_roteiro(roteiro),
+        ass_path=str(ass) if ass.is_file() else None,
     )
+    trechos = plano_de_trechos(
+        plano, _assets_do_disco(pasta, plano), total_frames, captions,
+    )
+    return gravar_cortes_montagem(
+        pasta, cortes_dos_trechos(trechos), video,
+        fps=FPS, duracao_s=total_frames / FPS,
+    )
+
+def raiz_workspace_remotion() -> Path:
+    return Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()
 
 
 def montar_remotion_m4(
@@ -4266,6 +3454,7 @@ def montar_remotion_m4(
     capa: str | None = None,
     duracao_s: float | None = None,
     dry_run: bool = False,
+    custo_runware: dict | None = None,
 ) -> dict[str, Any]:
     """Renderiza `destino` usando Remotion + MiniMax-M4 e devolve metadados do render."""
     if dry_run:
@@ -4279,7 +3468,7 @@ def montar_remotion_m4(
     dur = float(duracao_s) if duracao_s and duracao_s > 0 else _duracao_media(audio)
     total_frames = max(FPS, int(math.ceil(dur * FPS)))
     tem_capa = bool(capa and os.path.isfile(capa))
-    cache_root = Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()
+    cache_root = raiz_workspace_remotion()
 
     with _trava(cache_root):
         preparar_workspace_remotion(cache_root, total_frames, tem_capa=tem_capa)
@@ -4310,7 +3499,7 @@ def montar_remotion_m4(
             pasta, roteiro, captions, total_frames, key,
         )
         assets, n_imagens = preparar_assets_plano_visual(
-            pasta, plano, cache_root / "public", capa=capa,
+            pasta, plano, cache_root / "public", capa=capa, custo=custo_runware,
         )
         if not assets:
             raise RuntimeError("remotion_m4 sem assets validos para renderizar")
@@ -4319,10 +3508,15 @@ def montar_remotion_m4(
         episode_tsx = cache_root / "src/Episode.tsx"
         modo_efetivo = modo
         fallback_motivo: str | None = None
+        # Rodada 12: o deterministico registra os cortes que a montagem decide.
+        cortes_registrados: list[dict[str, Any]] = []
 
         def _render_deterministico(motivo_fb: str | None = None) -> None:
             nonlocal modo_efetivo, fallback_motivo
-            tsx_det = gerar_tsx_deterministico(plano, assets, total_frames, captions)
+            tsx_det = gerar_tsx_deterministico(
+                plano, assets, total_frames, captions,
+                registro_cortes=cortes_registrados,
+            )
             episode_tsx.write_text(tsx_det, encoding="utf-8")
             tsc_det = _rodar_tsc(cache_root)
             if tsc_det.returncode != 0:
@@ -4355,21 +3549,27 @@ def montar_remotion_m4(
                 etapa = "geracao" if tentativa == 0 else "correcao"
                 numero = max(1, tentativa)
                 try:
-                    bruto, uso = _chamar_m4_api(
-                        mensagens, key, max_tokens=24000,
-                    )
+                    with gastos.rotulo(etapa, tentativa=numero):
+                        bruto, uso = _chamar_m4_api(
+                            mensagens, key, max_tokens=24000,
+                        )
                 except Exception as exc:  # noqa: BLE001 - falha de API cai no deterministico
                     erro = f"{type(exc).__name__}: {exc}"
                     if tentativa == 2:
                         break
                     continue
+                recibo_id = gastos.ultimo_id()
                 (Path(pasta) / f"remotion_m4_raw-{etapa}-{numero}.txt").write_text(
                     bruto, encoding="utf-8",
                 )
                 usos.append({**uso, "etapa": etapa})
-                tsx = _extrair_tsx(bruto)
+                tsx = _injetar_abaixo_do_titulo(_extrair_tsx(bruto))
                 if len(tsx) < 200 or "export const Episode" not in tsx:
                     erro = f"Invalid or incomplete TSX ({len(tsx)} chars)."
+                    gastos.registrar_m4(
+                        etapa, uso, tentativa=numero, recibo_id=recibo_id,
+                        status="falha", motivo="tsx_invalido",
+                    )
                 else:
                     episode_tsx.write_text(tsx, encoding="utf-8")
                     tsc = _rodar_tsc(cache_root)
@@ -4377,6 +3577,10 @@ def montar_remotion_m4(
                         m4_ok = True
                         break
                     erro = f"TypeScript failed tsc --noEmit:\n{(tsc.stdout + tsc.stderr)[:2000]}"
+                    gastos.registrar_m4(
+                        etapa, uso, tentativa=numero, recibo_id=recibo_id,
+                        status="falha", motivo="tsc_falhou",
+                    )
                     mensagens.append({"role": "assistant", "content": f"```tsx\n{tsx}```"})
 
                 if tentativa < 2:
@@ -4408,11 +3612,19 @@ def montar_remotion_m4(
         from . import remotion_executor
 
         # O passo pesado (`npx remotion render`) escolhe o executor: PC ligado,
-        # Instabox efemera ou a propria VPS; falha remota cai no proximo.
+        # Instabox so com `DRAMAMUSE_REMOTION_INSTABOX=1` ou a propria VPS;
+        # falha remota cai no proximo.
         info_render = remotion_executor.executar_render(cache_root, raw_mp4)
 
         finalizar_mp4_com_audio(raw_mp4, destino, bgm=bgm, total_s=dur)
         shutil.copy2(episode_tsx, os.path.join(pasta, "remotion_episode.tsx"))
+        # Registro da montagem depois que o MP4 final existe: o sha e do arquivo
+        # que o --verificar vai medir (rodada 12).
+        if cortes_registrados and os.path.isfile(destino):
+            gravar_cortes_montagem(
+                pasta, cortes_registrados, destino,
+                fps=FPS, duracao_s=total_frames / FPS, modo=modo_efetivo,
+            )
 
     custo = round(sum(float(u.get("estimated_cost_usd") or 0.0) for u in usos), 5)
     meta_saida: dict[str, Any] = {
@@ -4423,7 +3635,7 @@ def montar_remotion_m4(
         **info_render,
         "m4_usage": usos,
         "custo_m4_usd": custo,
-        "n_imagens_minimax": n_imagens,
+        **_detalhar_imagens(n_imagens),
     }
     if fallback_motivo is not None:
         meta_saida["remotion_fallback_motivo"] = fallback_motivo

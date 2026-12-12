@@ -1,0 +1,9 @@
+{
+  "renderer": "remotion_m4",
+  "custo_runware": {"real_usd": 99.0, "estimado_usd": 99.0},
+  "custo_m4_usd": 88.0,
+  "m4_usage": [
+    {"etapa": "geracao", "elapsed_sec": 10.0, "estimated_cost_usd": 88.0, "finish_reason": "stop"}
+  ],
+  "render_duracao_s": 42.5
+}

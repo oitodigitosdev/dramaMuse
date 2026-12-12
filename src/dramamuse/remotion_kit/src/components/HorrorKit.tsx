@@ -27,8 +27,8 @@ export const IMPACT_Z = 40;
 export const STAGE_WIDTH = 1080;
 export const STAMP_MARGIN_X = 64;
 export const CUTOUT_MARGIN_X = 24;
-// Faixa propria do carimbo, logo abaixo do titulo (KineticTitle termina ~y=320
-// com kicker; a faixa 250..360 nunca chega na cara de um recorte).
+// Faixa propria do carimbo, logo abaixo do titulo. A faixa 250..360 nunca
+// chega na cara de um recorte.
 export const STAMP_BAND_TOP = 250;
 export const STAMP_BAND_BOTTOM = 360;
 // Zonas fixas da tela (regra 1): cabecalho 250..360, palco e legenda embaixo.
@@ -36,6 +36,19 @@ export const STAMP_BAND_BOTTOM = 360;
 export const SAFE_MARGIN = 64;
 export const HEADER_BAND_TOP = 250;
 export const HEADER_BAND_BOTTOM = 360;
+// Sublinhado do titulo: fica ABAIXO da faixa do cabecalho (marginTop + SVG de
+// 22 px). A caixa real do titulo, portanto, termina em
+// HEADER_BAND_BOTTOM + TITLE_UNDERLINE_GAP + TITLE_UNDERLINE_HEIGHT (388 px),
+// nao em 360. Quem empilha algo sob o titulo usa estas constantes.
+const TITLE_UNDERLINE_GAP = 6;
+const TITLE_UNDERLINE_HEIGHT = 22;
+// Altura que o sublinhado soma abaixo da faixa do cabecalho.
+const TITLE_BOX_EXTRA = TITLE_UNDERLINE_GAP + TITLE_UNDERLINE_HEIGHT;
+// Quando titulo e carimbo aparecem na mesma cena, o carimbo desce e empilha
+// abaixo da caixa real do titulo (com sublinhado) com um respiro, em vez de
+// disputar 250..360.
+export const STAMP_STACK_GAP = 16;
+export const STAMP_STACK_TOP = HEADER_BAND_BOTTOM + TITLE_BOX_EXTRA + STAMP_STACK_GAP;
 // O palco comeca abaixo do cabecalho e termina acima da faixa da legenda
 // (SyncedCaptions fica em bottom:245; a caixa tem ~90 px de altura).
 export const CAPTION_BAND_TOP = 1570;
@@ -478,6 +491,8 @@ export const Stage: React.FC<{
   bgOpacity?: number;
   rings?: boolean;
   shakeAtFrames?: number[];
+  /** Cortes secos (relativos ao ato): a camera do fundo pula, sem flash. */
+  bgCuts?: number[];
   children: React.ReactNode;
 }> = ({
   palette = "noir",
@@ -485,6 +500,7 @@ export const Stage: React.FC<{
   bgOpacity = 1,
   rings = false,
   shakeAtFrames = [],
+  bgCuts = [],
   children,
 }) => {
   const frame = useCurrentFrame();
@@ -514,6 +530,16 @@ export const Stage: React.FC<{
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.quad),
   });
+  // Corte de camera do fundo: alterna entre o enquadramento normal e um
+  // punch-in deslocado. O fundo cobre o quadro nos dois estados.
+  // Rodada 9: o salto de camera do fundo e forte (2,0x + pan) para o corte
+  // aparecer no `scdet` mesmo com o heroi quase de ponta a ponta. Continua
+  // sendo camera: nao ha flash nem escurecimento.
+  const bgCutIdx = bgCuts.reduce((n, f) => n + (frame >= f ? 1 : 0), 0);
+  const bgCutAtivo = bgCutIdx % 2 === 1;
+  const bgCutScale = bgCutAtivo ? 2.6 : 1.0;
+  const bgCutX = bgCutAtivo ? -260 : 0;
+  const bgCutY = bgCutAtivo ? 170 : 0;
   const papel = palette === "paper";
   const papelProcedural = palette === "paper" && !bgImage;
 
@@ -573,14 +599,14 @@ export const Stage: React.FC<{
               height: "100%",
               objectFit: "cover",
               opacity: palette === "paper" ? Math.min(bgOpacity, 0.72) : bgOpacity,
-              transform: `scale(${Math.max(1, bgScale)})`,
+              transform: `translate(${bgCutX}px, ${bgCutY}px) scale(${Math.max(1, bgScale) * bgCutScale})`,
               // Regra 11: fundo desfocado 2-4 px e escurecido atras do sujeito.
               // No ato paper o fundo reaproveitado vira papel: sepia, dessaturado,
               // escurecido, com o grao por cima (logo abaixo).
               filter:
                 palette === "paper"
-                  ? `blur(${BG_BLUR_PX}px) sepia(0.62) saturate(0.5) contrast(1.12) brightness(0.56)`
-                  : `blur(${BG_BLUR_PX}px) contrast(1.18) brightness(1.35)`,
+                  ? `blur(${BG_BLUR_PX}px) sepia(0.62) saturate(0.5) contrast(${bgCutAtivo ? 1.3 : 1.12}) brightness(${bgCutAtivo ? 0.7 : 0.56})`
+                  : `blur(${BG_BLUR_PX}px) contrast(${bgCutAtivo ? 1.35 : 1.18}) brightness(${bgCutAtivo ? 1.6 : 1.35})`,
             }}
           />
         </div>
@@ -638,6 +664,11 @@ export const Stage: React.FC<{
   );
 };
 
+/**
+ * Recorte heroi sobre o fundo do Stage. Rodada 11: o corte de ritmo e o punch
+ * do proprio recorte (`alphaBox` fechado no rosto via `reframe`), sem close do
+ * fundo em tela cheia. Entra ja na caixa nova, sem animacao.
+ */
 export const CutoutSticker: React.FC<{
   src: string;
   x: number;
@@ -673,6 +704,7 @@ export const CutoutSticker: React.FC<{
    * borda transparente do PNG nao engole a escala do heroi.
    */
   alphaBox?: [number, number, number, number];
+  espelhado?: boolean;
 }> = ({
   src,
   x,
@@ -696,6 +728,7 @@ export const CutoutSticker: React.FC<{
   cameraStart = 0,
   alphaBox,
   reframe = false,
+  espelhado = false,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -836,6 +869,11 @@ export const CutoutSticker: React.FC<{
         top,
         width: larguraVisivel,
         height: comAlfa ? alturaVisivel : undefined,
+        // Rodada 8: a imagem inflada atras do alphaBox so pode aparecer dentro
+        // da caixa visivel. Sem o corte, o punch (alphaBox fechado no rosto)
+        // mostrava a figura inteira ampliada por fora da caixa e invadia a
+        // legenda.
+        overflow: comAlfa ? "hidden" : undefined,
         zIndex: Math.min(zIndex, CUTOUT_Z_MAX),
         opacity,
         transform: `translate(-50%, -50%) translate(${offsetX}px, ${offsetY + floatY}px) scale(${scale * zoom}) rotate(${subtleRot}deg)`,
@@ -847,18 +885,24 @@ export const CutoutSticker: React.FC<{
           src={staticFile(src)}
           style={{
             position: "absolute",
-            left: -alfaX0 * larguraImagem,
+            left: -(espelhado ? 1 - alfaX1 : alfaX0) * larguraImagem,
             top: -alfaY0 * alturaImagem,
             width: larguraImagem,
             height: alturaImagem,
             maxWidth: "none",
             display: "block",
+            transform: espelhado ? "matrix(-1, 0, 0, 1, 0, 0)" : undefined,
           }}
         />
       ) : (
         <Img
           src={staticFile(src)}
-          style={{ width: "100%", height: "auto", display: "block" }}
+          style={{
+            width: "100%",
+            height: "auto",
+            display: "block",
+            transform: espelhado ? "matrix(-1, 0, 0, 1, 0, 0)" : undefined,
+          }}
         />
       )}
     </div>
@@ -958,9 +1002,9 @@ export const KineticTitle: React.FC<{
       {underline && (
         <svg
           width={underlineWidth}
-          height="22"
-          viewBox={`0 0 ${underlineWidth} 22`}
-          style={{ marginTop: 6, overflow: "visible" }}
+          height={TITLE_UNDERLINE_HEIGHT}
+          viewBox={`0 0 ${underlineWidth} ${TITLE_UNDERLINE_HEIGHT}`}
+          style={{ marginTop: TITLE_UNDERLINE_GAP, overflow: "visible" }}
         >
           <path
             d={`M 10 12 Q ${underlineWidth / 2} 4 ${underlineWidth - 10} 14`}
@@ -1231,6 +1275,8 @@ export const ChalkStamp: React.FC<{
   enterFrame?: number;
   wipeFrame?: number;
   zIndex?: number;
+  /** Empilha o carimbo abaixo da faixa do titulo quando os dois coexistrem. */
+  abaixoDoTitulo?: boolean;
 }> = ({
   text,
   translation,
@@ -1240,6 +1286,7 @@ export const ChalkStamp: React.FC<{
   enterFrame = 0,
   wipeFrame,
   zIndex = STAMP_Z,
+  abaixoDoTitulo = false,
 }) => {
   const frame = useCurrentFrame();
   const local = frame - enterFrame;
@@ -1265,11 +1312,15 @@ export const ChalkStamp: React.FC<{
   // encostava na cabeça do recorte grande. Agora a caixa inteira fecha dentro
   // de 250..360: o topo recua pela altura do texto.
   const alturaTexto = faixa.fontSize * 0.98 * faixa.lines.length;
-  const topo = limitar(
-    y,
-    STAMP_BAND_TOP,
-    Math.max(STAMP_BAND_TOP, STAMP_BAND_BOTTOM - alturaTexto),
-  );
+  // Com titulo na mesma cena, o carimbo empilha abaixo da faixa do cabecalho
+  // (o titulo sempre termina em <= 360) para as caixas nunca se sobreporem.
+  const topo = abaixoDoTitulo
+    ? Math.max(STAMP_STACK_TOP, STAMP_BAND_BOTTOM)
+    : limitar(
+        y,
+        STAMP_BAND_TOP,
+        Math.max(STAMP_BAND_TOP, STAMP_BAND_BOTTOM - alturaTexto),
+      );
 
   return (
     <div

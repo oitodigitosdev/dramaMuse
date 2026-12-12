@@ -120,3 +120,56 @@ def test_montar_estado_roteiro_enxuto_sem_duplicar_roteiro_nem_design(monkeypatc
     mutado["cenas"][1]["imagens"][1]["descricao"] = "cracked oar"
     v2 = temas.vinculo_jev(mutado)
     assert v1["estado_sha256"] == v2["estado_sha256"] and v1["regras_sha256"] != v2["regras_sha256"] and v1["roteiro_sha256"] != v2["roteiro_sha256"]
+
+
+def _roteiro_simples():
+    return {
+        "avulso": True, "titulo": "The Bell", "criatura": "spirit", "estrutura": "encounter",
+        "gancho_tela": {"texto": "NEVER RING", "imagem_frame0": "pale hand on rusted bell"},
+        "cenas": [
+            {"fala": "He rang the bell.", "estilo_voz": "tense",
+             "imagens": [{"ancora": 0.0, "descricao": "pale hand on rusted bell"}]},
+            {"fala": "Something answered.", "estilo_voz": "ominous",
+             "imagens": [{"ancora": 0.0, "descricao": "wet fingers"}]},
+        ],
+    }
+
+
+def _recibo_aprovado(roteiro):
+    from dramamuse import temas
+    return {"aprovado": True, "nota": 9.0, "corte": temas.CORTE_QUALIDADE_ROTEIRO,
+            "vinculo": temas.vinculo_jev(roteiro)}
+
+
+def test_recibo_ignora_roteiro_template_nos_dois_sentidos():
+    """`roteiro_template` e metadado de experimento: nao invalida o recibo Jev.
+
+    Episodio antigo retomado ganha a chave; entrada tem que continuar vigente.
+    E um recibo emitido ja com a chave vale para o mesmo roteiro sem ela.
+    """
+    import copy
+    from dramamuse import temas
+
+    base = _roteiro_simples()
+    meta = {"template": "modelado", "versao": "v1", "variantes": []}
+
+    # recibo de roteiro sem a chave continua valido depois de adiciona-la
+    recibo = _recibo_aprovado(base)
+    com_chave = copy.deepcopy(base)
+    com_chave["roteiro_template"] = meta
+    assert temas.recibo_jev_valido(recibo, base) is True
+    assert temas.recibo_jev_valido(recibo, com_chave) is True
+
+    # recibo emitido com a chave vale para o roteiro sem ela
+    recibo_com_chave = _recibo_aprovado(com_chave)
+    assert temas.recibo_jev_valido(recibo_com_chave, com_chave) is True
+    assert temas.recibo_jev_valido(recibo_com_chave, base) is True
+
+    # os dois recibos assinam o mesmo conteudo
+    assert recibo["vinculo"]["roteiro_sha256"] == recibo_com_chave["vinculo"]["roteiro_sha256"]
+
+    # e o conteudo continua vinculado: mudar o roteiro de fato invalida
+    alterado = copy.deepcopy(com_chave)
+    alterado["titulo"] = "The Other Bell"
+    assert temas.recibo_jev_valido(recibo_com_chave, alterado) is False
+

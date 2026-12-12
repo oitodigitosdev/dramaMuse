@@ -1,0 +1,1238 @@
+{
+  "duracao_s": 155.018,
+  "palavras_total": 386,
+  "palavras_sha": "3499b1b421b72c7e",
+  "cenas": [
+    {
+      "id": "s01",
+      "fundo": "piloto/img/bg_planicie.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.6
+      },
+      "particulas": "vagalumes",
+      "brilho": {
+        "x": 0.66,
+        "y": 0.5,
+        "raio": 0.12,
+        "pisca": false
+      },
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "close",
+          "mascote",
+          "push_in",
+          2.1,
+          0.0,
+          4.018
+        ],
+        [
+          "geral",
+          null,
+          "pull_out",
+          1.0,
+          4.018,
+          6.518
+        ],
+        [
+          "medio",
+          "mascote",
+          "pull_out",
+          1.45,
+          6.518,
+          8.856
+        ],
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          8.856,
+          10.027
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_parado_medo.png",
+        "pose": "parado",
+        "expressao": "medo",
+        "x": 0.5,
+        "olhando": "frente"
+      },
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "plano": "fundo_longe",
+          "x": 0.62,
+          "y": 0.95,
+          "altura": 0.7,
+          "entrada": "surge",
+          "anim": "respira",
+          "z": -1.0,
+          "aparece_em": 8.856,
+          "silhueta": true
+        }
+      ],
+      "efeitos": [
+        [
+          "tremor",
+          8.856,
+          null
+        ]
+      ],
+      "insercao": null
+    },
+    {
+      "id": "s02",
+      "fundo": "piloto/img/bg_arvores.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "pull_out",
+        "intensidade": 0.5
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pull_out",
+          1.0,
+          10.027,
+          13.427
+        ],
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          13.427,
+          17.364
+        ],
+        [
+          "detalhe",
+          "saco_ossos",
+          "push_in",
+          2.6,
+          17.364,
+          20.054
+        ]
+      ],
+      "mascote": null,
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "plano": "meio",
+          "x": 0.5,
+          "y": 0.92,
+          "altura": 0.95,
+          "entrada": "pop",
+          "anim": "respira",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        },
+        {
+          "id": "saco_ossos",
+          "plano": "meio",
+          "x": 0.68,
+          "y": 0.76,
+          "altura": 0.16,
+          "entrada": "pop",
+          "anim": "nenhuma",
+          "z": 1.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": {
+        "tipo": "ficha",
+        "titulo": "EL SILBÓN",
+        "ini": 1.163,
+        "fim": 3.4,
+        "largura": 0.6
+      }
+    },
+    {
+      "id": "s03",
+      "fundo": "piloto/img/bg_fazenda.png",
+      "transicao": "whip_dir",
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.4
+      },
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "raio": 0.12,
+        "pisca": false
+      },
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          20.054,
+          22.554
+        ],
+        [
+          "medio",
+          "cachorro",
+          "pan_dir",
+          1.45,
+          22.554,
+          24.954
+        ],
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          24.954,
+          25.823
+        ]
+      ],
+      "mascote": null,
+      "camadas": [
+        {
+          "id": "cachorro",
+          "plano": "frente",
+          "x": 0.24,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "pop",
+          "anim": "treme",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        },
+        {
+          "id": "abuela",
+          "plano": "meio",
+          "x": 0.76,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "pop",
+          "anim": "nenhuma",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [
+        [
+          "rastro_chicote",
+          24.954,
+          "abuela"
+        ],
+        [
+          "flash",
+          24.954,
+          null
+        ]
+      ],
+      "insercao": null
+    },
+    {
+      "id": "s04",
+      "fundo": "piloto/img/bg_fazenda.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.5
+      },
+      "particulas": "vagalumes",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pan_esq",
+          1.0,
+          25.823,
+          28.844
+        ],
+        [
+          "close",
+          "mascote",
+          "pan_esq",
+          2.1,
+          28.844,
+          31.672
+        ],
+        [
+          "medio",
+          "abuela",
+          "pan_esq",
+          1.45,
+          31.672,
+          34.304
+        ],
+        [
+          "detalhe",
+          "mascote",
+          "pan_esq",
+          2.6,
+          34.304,
+          37.399
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_andando.png",
+        "pose": "andando",
+        "expressao": "neutro",
+        "x": 0.26,
+        "olhando": "dir"
+      },
+      "camadas": [
+        {
+          "id": "abuela",
+          "plano": "meio",
+          "x": 0.72,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "nenhuma",
+          "anim": "nenhuma",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s05",
+      "fundo": "piloto/img/bg_fazenda.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.7
+      },
+      "particulas": "nenhuma",
+      "brilho": {
+        "x": 0.62,
+        "y": 0.55,
+        "raio": 0.12,
+        "pisca": false
+      },
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          37.399,
+          41.395
+        ],
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          41.395,
+          43.895
+        ],
+        [
+          "medio",
+          "abuela",
+          "push_in",
+          1.45,
+          43.895,
+          46.265
+        ]
+      ],
+      "mascote": null,
+      "camadas": [
+        {
+          "id": "abuela",
+          "plano": "meio",
+          "x": 0.5,
+          "y": 0.92,
+          "altura": 0.8,
+          "entrada": "nenhuma",
+          "anim": "balanca",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s06",
+      "fundo": "piloto/img/bg_cerca.png",
+      "transicao": "whip_dir",
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.6
+      },
+      "particulas": "vagalumes",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          46.265,
+          50.451
+        ],
+        [
+          "close",
+          "mascote",
+          "pan_dir",
+          2.1,
+          50.451,
+          53.97
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_lanterna.png",
+        "pose": "lanterna",
+        "expressao": "medo",
+        "x": 0.3,
+        "olhando": "dir"
+      },
+      "camadas": [
+        {
+          "id": "cachorro",
+          "plano": "frente",
+          "x": 0.75,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "desliza_dir",
+          "anim": "nenhuma",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        },
+        {
+          "id": "cachorro_corre",
+          "plano": "frente",
+          "x": 0.85,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "entra_esq",
+          "anim": "nenhuma",
+          "z": 0.0,
+          "aparece_em": 49.938,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s07",
+      "fundo": "piloto/img/bg_cerca.png",
+      "transicao": "preto",
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.8
+      },
+      "particulas": "nenhuma",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          53.97,
+          57.03
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_lanterna.png",
+        "pose": "lanterna",
+        "expressao": "medo",
+        "x": 0.5,
+        "olhando": "frente"
+      },
+      "camadas": [],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s07b",
+      "fundo": "piloto/img/bg_cerca.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.3
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          57.03,
+          59.824
+        ],
+        [
+          "medio",
+          "mascote",
+          "pan_dir",
+          1.45,
+          59.824,
+          62.699
+        ],
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          62.699,
+          66.971
+        ],
+        [
+          "close",
+          "mascote",
+          "push_in",
+          2.1,
+          66.971,
+          70.541
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_lanterna.png",
+        "pose": "lanterna",
+        "expressao": "pavor",
+        "x": 0.35,
+        "olhando": "dir"
+      },
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "plano": "fundo_longe",
+          "x": 0.85,
+          "y": 1.0,
+          "altura": 1.0,
+          "entrada": "surge",
+          "anim": "respira",
+          "z": -1.0,
+          "aparece_em": 65.573,
+          "silhueta": true
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s08",
+      "fundo": "piloto/img/bg_cerca.png",
+      "transicao": "flash",
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 1.0
+      },
+      "particulas": "nenhuma",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "punch_in",
+          1.0,
+          70.541,
+          71.832
+        ],
+        [
+          "geral",
+          null,
+          "punch_in",
+          1.0,
+          71.832,
+          74.599
+        ],
+        [
+          "medio",
+          "mascote",
+          "punch_in",
+          1.45,
+          74.599,
+          79.02
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_pavor.png",
+        "pose": "parado",
+        "expressao": "pavor",
+        "x": 0.45,
+        "olhando": "frente"
+      },
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "plano": "frente",
+          "x": 0.85,
+          "y": 1.35,
+          "altura": 1.1,
+          "entrada": "pop",
+          "anim": "respira",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [
+        [
+          "tremor",
+          70.541,
+          null
+        ],
+        [
+          "pulsa_olhos",
+          71.832,
+          "silbon_corpo"
+        ]
+      ],
+      "insercao": null
+    },
+    {
+      "id": "s09",
+      "fundo": "piloto/img/bg_planicie.png",
+      "transicao": "whip_dir",
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.4
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pan_esq",
+          1.0,
+          79.02,
+          82.268
+        ],
+        [
+          "close",
+          "mascote",
+          "pan_esq",
+          2.1,
+          82.268,
+          85.176
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_andando.png",
+        "pose": "andando",
+        "expressao": "medo",
+        "x": 0.5,
+        "olhando": "esq"
+      },
+      "camadas": [],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s10",
+      "fundo": "piloto/img/bg_arvores.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "tremor",
+        "intensidade": 1.0
+      },
+      "particulas": "poeira",
+      "brilho": null,
+      "legenda_y": 0.14,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "tremor",
+          1.0,
+          85.176,
+          88.724
+        ],
+        [
+          "close",
+          "mascote",
+          "tremor",
+          2.1,
+          88.724,
+          92.881
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_encolhido.png",
+        "pose": "encolhido",
+        "expressao": "pavor",
+        "x": 0.3,
+        "olhando": "frente"
+      },
+      "camadas": [
+        {
+          "id": "saco_ossos",
+          "plano": "frente",
+          "x": 0.7,
+          "y": 0.92,
+          "altura": 0.35,
+          "entrada": "pop",
+          "anim": "treme",
+          "z": 0.0,
+          "aparece_em": 89.714,
+          "silhueta": false
+        },
+        {
+          "id": "osso_1",
+          "plano": "frente",
+          "x": 0.62,
+          "y": 0.9,
+          "altura": 0.1,
+          "entrada": "cai",
+          "anim": "nenhuma",
+          "z": 1.0,
+          "aparece_em": 87.239,
+          "silhueta": false
+        },
+        {
+          "id": "osso_2",
+          "plano": "frente",
+          "x": 0.7,
+          "y": 0.9,
+          "altura": 0.1,
+          "entrada": "cai",
+          "anim": "nenhuma",
+          "z": 1.0,
+          "aparece_em": 87.734,
+          "silhueta": false
+        },
+        {
+          "id": "osso_3",
+          "plano": "frente",
+          "x": 0.78,
+          "y": 0.9,
+          "altura": 0.1,
+          "entrada": "cai",
+          "anim": "nenhuma",
+          "z": 1.0,
+          "aparece_em": 88.229,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s11",
+      "fundo": "piloto/img/bg_cerca.png",
+      "transicao": "flash",
+      "camera": {
+        "mov": "tremor",
+        "intensidade": 0.4
+      },
+      "particulas": "folhas",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": true,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "tremor",
+          1.0,
+          92.881,
+          97.286
+        ],
+        [
+          "close",
+          "mascote",
+          "tremor",
+          2.1,
+          97.286,
+          100.379
+        ],
+        [
+          "medio",
+          "silbon_corpo",
+          "tremor",
+          1.45,
+          100.379,
+          102.521
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_correndo.png",
+        "pose": "correndo",
+        "expressao": "grito",
+        "x": 0.3,
+        "olhando": "dir"
+      },
+      "camadas": [
+        {
+          "id": "silbon_corpo",
+          "plano": "meio",
+          "x": 0.2,
+          "y": 0.92,
+          "altura": 1.2,
+          "entrada": "nenhuma",
+          "anim": "balanca",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s12",
+      "fundo": "piloto/img/bg_fazenda.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 1.0
+      },
+      "particulas": "nenhuma",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "raio": 0.12,
+        "pisca": true
+      },
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "punch_in",
+          1.0,
+          102.521,
+          104.757
+        ],
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          104.757,
+          107.681
+        ],
+        [
+          "medio",
+          "mascote",
+          "punch_in",
+          1.45,
+          107.681,
+          110.777
+        ],
+        [
+          "medio",
+          "mascote",
+          "punch_in",
+          1.45,
+          110.777,
+          112.936
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_alivio.png",
+        "pose": "parado",
+        "expressao": "alivio",
+        "x": 0.26,
+        "olhando": "dir"
+      },
+      "camadas": [
+        {
+          "id": "abuela",
+          "plano": "meio",
+          "x": 0.76,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "pop",
+          "anim": "balanca",
+          "z": -1.0,
+          "aparece_em": null,
+          "silhueta": false
+        },
+        {
+          "id": "cachorro_corre",
+          "plano": "frente",
+          "x": 0.82,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "entra_dir",
+          "anim": "nenhuma",
+          "z": -1.0,
+          "aparece_em": 107.681,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [
+        [
+          "rastro_chicote",
+          105.445,
+          "abuela"
+        ],
+        [
+          "rastro_chicote",
+          105.895,
+          "abuela"
+        ],
+        [
+          "rastro_chicote",
+          106.345,
+          "abuela"
+        ],
+        [
+          "flash",
+          105.445,
+          null
+        ],
+        [
+          "flash",
+          105.895,
+          null
+        ]
+      ],
+      "insercao": null
+    },
+    {
+      "id": "s13",
+      "fundo": "piloto/img/bg_amanhecer.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.4
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          112.936,
+          116.652
+        ],
+        [
+          "close",
+          "mascote",
+          "push_in",
+          2.1,
+          116.652,
+          119.092
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_pavor.png",
+        "pose": "parado",
+        "expressao": "pavor",
+        "x": 0.2,
+        "olhando": "dir"
+      },
+      "camadas": [
+        {
+          "id": "pegadas",
+          "plano": "frente",
+          "x": 0.55,
+          "y": 0.98,
+          "altura": 0.35,
+          "entrada": "pop",
+          "anim": "nenhuma",
+          "z": 0.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s13b",
+      "fundo": "piloto/img/bg_fazenda.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.5
+      },
+      "particulas": "nenhuma",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "raio": 0.12,
+        "pisca": true
+      },
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          119.092,
+          122.33
+        ],
+        [
+          "medio",
+          "mascote",
+          "push_in",
+          1.45,
+          122.33,
+          125.681
+        ],
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          125.681,
+          128.181
+        ],
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          128.181,
+          131.838
+        ],
+        [
+          "medio",
+          "mascote",
+          "push_in",
+          1.45,
+          131.838,
+          133.927
+        ],
+        [
+          "close",
+          "mascote",
+          "pull_out",
+          2.1,
+          133.927,
+          134.926
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_parado_medo.png",
+        "pose": "parado",
+        "expressao": "medo",
+        "x": 0.3,
+        "olhando": "frente"
+      },
+      "camadas": [
+        {
+          "id": "abuela",
+          "plano": "meio",
+          "x": 0.76,
+          "y": 0.92,
+          "altura": 0.6,
+          "entrada": "pop",
+          "anim": "balanca",
+          "z": -1.0,
+          "aparece_em": null,
+          "silhueta": false
+        },
+        {
+          "id": "cachorro",
+          "plano": "frente",
+          "x": 0.12,
+          "y": 0.9,
+          "altura": 0.28,
+          "entrada": "sobe",
+          "anim": "nenhuma",
+          "z": -1.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s14",
+      "fundo": "piloto/img/bg_cidade.png",
+      "transicao": "preto",
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.3
+      },
+      "particulas": "chuva",
+      "brilho": {
+        "x": 0.7,
+        "y": 0.45,
+        "raio": 0.14,
+        "pisca": false
+      },
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": false,
+      "loop_s": null,
+      "planos": [
+        [
+          "geral",
+          null,
+          "pan_dir",
+          1.0,
+          134.926,
+          139.021
+        ],
+        [
+          "close",
+          "mascote",
+          "pan_dir",
+          2.1,
+          139.021,
+          142.206
+        ],
+        [
+          "medio",
+          "mascote",
+          "pan_dir",
+          1.45,
+          142.206,
+          144.566
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_andando.png",
+        "pose": "andando",
+        "expressao": "medo",
+        "x": 0.5,
+        "olhando": "dir"
+      },
+      "camadas": [],
+      "efeitos": [],
+      "insercao": null
+    },
+    {
+      "id": "s15",
+      "fundo": "piloto/img/bg_cidade.png",
+      "transicao": "corte",
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 1.0
+      },
+      "particulas": "chuva",
+      "brilho": null,
+      "legenda_y": 0.86,
+      "grama_frente": false,
+      "vinheta_fecha": true,
+      "loop_s": 0.8,
+      "planos": [
+        [
+          "geral",
+          null,
+          "push_in",
+          1.0,
+          144.566,
+          148.61
+        ],
+        [
+          "close",
+          "mascote",
+          "push_in",
+          2.1,
+          148.61,
+          151.243
+        ],
+        [
+          "medio",
+          "mascote",
+          "push_in",
+          1.45,
+          151.243,
+          155.018
+        ]
+      ],
+      "mascote": {
+        "src": "piloto/img/mascote_encolhido.png",
+        "pose": "encolhido",
+        "expressao": "pavor",
+        "x": 0.5,
+        "olhando": "frente"
+      },
+      "camadas": [
+        {
+          "id": "silbon_rosto",
+          "plano": "fundo_longe",
+          "x": 0.5,
+          "y": 0.5,
+          "altura": 0.55,
+          "entrada": "surge",
+          "anim": "respira",
+          "z": 1.0,
+          "aparece_em": null,
+          "silhueta": false
+        }
+      ],
+      "efeitos": [
+        [
+          "pulsa_olhos",
+          145.506,
+          "silbon_rosto"
+        ]
+      ],
+      "insercao": null
+    }
+  ]
+}

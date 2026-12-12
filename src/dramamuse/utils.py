@@ -1,14 +1,28 @@
 """Utilidades pequenas e testaveis."""
+import math
 import os
 import re
+import time
 import unicodedata
 from collections.abc import Callable, Iterator
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 
 import requests
 
 
 _SECRETO_NO_NOME = re.compile(r"_API_KEY(?:_\d+)?$|_(?:TOKEN|SECRET)$")
+
+# POSTs de geracao paga que deixam recibo no ledger do episodio. O M4 tem
+# registro proprio (inclusive atualizacao de status pelo parser) e nao entra
+# aqui; GETs de download e servicos fora de geracao tambem ficam de fora.
+_ETAPAS_GASTO_HTTP = {
+    "runware": "imagens",
+    "minimax": "imagens",
+    "llm": "roteiro",
+    "jev": "julgamento",
+    "tts_gemini": "narracao",
+    "qa_estilo": "qa_estilo",
+}
 
 
 def _regra_do_nome(nome: str) -> tuple[bool, bool]:
@@ -48,19 +62,213 @@ def redigir(texto: str) -> str:
 
 
 def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs) -> requests.Response:
-    """Oculta credenciais nas falhas anteriores a uma resposta HTTP."""
+    """Oculta credenciais nas falhas anteriores a uma resposta HTTP.
+
+    POSTs de geracao paga deixam um recibo por tentativa no ledger do episodio
+    quando ha contexto de gastos ativo. O recibo sai antes do parser e sem
+    texto livre (nem URL, chave ou erro); resposta em stream nao tem o corpo
+    consumido e os GETs/M4 continuam intocados.
+    """
     from .custo import reservar
-    reservar(kwargs.pop("_servico", "http"))
+    servico = kwargs.pop("_servico", "http")
+    reservar(servico)
+    etapa = _etapa_gasto_http(servico, requisicao)
+    inicio = time.monotonic()
     try:
         kwargs["allow_redirects"] = False
         resposta = requisicao(*args, **kwargs)
         status = getattr(resposta, "status_code", None)
         if isinstance(status, int) and 300 <= status < 400:
             raise requests.HTTPError(f"Redirecionamento HTTP recusado ({status})", response=resposta)
+        _registrar_gasto_http(etapa, servico, kwargs, inicio, resposta=resposta,
+                             url=args[0] if args else None)
         return resposta
     except requests.RequestException as erro:
+        _registrar_gasto_http(etapa, servico, kwargs, inicio, falha=True,
+                             url=args[0] if args else None)
         erro.args = (redigir(str(erro)),)
         raise erro from None
+    except Exception:
+        _registrar_gasto_http(etapa, servico, kwargs, inicio, falha=True,
+                             url=args[0] if args else None)
+        raise
+
+
+def _etapa_gasto_http(servico: str, requisicao: Callable[..., requests.Response]) -> str | None:
+    """So POST de servico mapeado vira recibo; GET e M4 ficam fora."""
+    if servico not in _ETAPAS_GASTO_HTTP:
+        return None
+    if getattr(requisicao, "__name__", "") != "post":
+        return None
+    return _ETAPAS_GASTO_HTTP[servico]
+
+
+def _host_gemini(url: object) -> bool:
+    """Endpoint do Google (inclusive o compatível `/openai`) continua Gemini."""
+    if not isinstance(url, str):
+        return False
+    try:
+        return urlsplit(url).hostname == "generativelanguage.googleapis.com"
+    except ValueError:
+        return False
+
+
+def _provedor_gasto_http(servico: str, kwargs: dict, url: object = None) -> str:
+    """Provedor efetivo da chamada, sem guardar URL nem cabecalho no recibo."""
+    if servico == "llm":
+        cabecalhos = {
+            str(nome).lower(): valor for nome, valor in (kwargs.get("headers") or {}).items()
+        }
+        if "x-goog-api-key" in cabecalhos:
+            return "gemini"
+        if "chatgpt-account-id" in cabecalhos:
+            return "codex"
+        if _host_gemini(url):
+            return "gemini"
+        return "openai"
+    if servico in ("tts_gemini", "qa_estilo"):
+        return "gemini"
+    if servico == "jev":
+        return "typesafe"
+    return servico
+
+
+def _inteiro_gasto(valor: object) -> int | None:
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        return None
+    return valor
+
+
+def _tokens_gasto(origem: dict, prompt: str, completion: str,
+                  total_nome: str) -> dict[str, int]:
+    """Contadores de token com nomes comuns; ausente/invalido nao vira zero."""
+    unidades: dict[str, int] = {}
+    entrada = _inteiro_gasto(origem.get(prompt))
+    saida = _inteiro_gasto(origem.get(completion))
+    if entrada is not None:
+        unidades["prompt_tokens"] = entrada
+    if saida is not None:
+        unidades["completion_tokens"] = saida
+    total = _inteiro_gasto(origem.get(total_nome))
+    if total is None and unidades:
+        total = sum(unidades.values())
+    if total is not None:
+        unidades["total_tokens"] = total
+    return unidades
+
+
+def _url_imagem_minimax(corpo: object) -> str | None:
+    """Primeira URL nos formatos que o parser do MiniMax aceita."""
+    if not isinstance(corpo, dict):
+        return None
+    for caminho in (("images",), ("data", "image_urls"), ("data", "urls")):
+        no = corpo
+        try:
+            for chave in caminho:
+                no = no[chave]
+        except (KeyError, TypeError):
+            continue
+        if not isinstance(no, list) or not no:
+            continue
+        primeiro = no[0]
+        url = primeiro.get("url") if isinstance(primeiro, dict) else primeiro
+        if isinstance(url, str) and url:
+            return url
+    return None
+
+
+def _resposta_minimax_ok(corpo: object) -> bool:
+    """HTTP 200 só é sucesso com `base_resp.status_code == 0` e URL de imagem."""
+    if not isinstance(corpo, dict):
+        return False
+    base = corpo.get("base_resp")
+    if isinstance(base, dict):
+        codigo = base.get("status_code")
+        if isinstance(codigo, int) and not isinstance(codigo, bool) and codigo != 0:
+            return False
+    return _url_imagem_minimax(corpo) is not None
+
+
+def _unidades_gasto_http(servico: str, corpo: object) -> dict[str, int]:
+    """Unidades conhecidas da resposta; desconhecidas ficam de fora."""
+    if servico == "minimax" and _resposta_minimax_ok(corpo):
+        return {"imagens": 1}
+    if servico == "runware" and isinstance(corpo, dict):
+        dados = corpo.get("data")
+        if isinstance(dados, list) and dados:
+            return {"imagens": 1}
+    if not isinstance(corpo, dict):
+        return {}
+    if servico == "llm" and isinstance(corpo.get("usage"), dict):
+        return _tokens_gasto(corpo["usage"], "prompt_tokens", "completion_tokens",
+                             "total_tokens")
+    if servico in ("llm", "tts_gemini", "qa_estilo") and isinstance(
+        corpo.get("usageMetadata"), dict
+    ):
+        return _tokens_gasto(corpo["usageMetadata"], "promptTokenCount",
+                             "candidatesTokenCount", "totalTokenCount")
+    return {}
+
+
+def _custo_gasto_http(servico: str, corpo: object) -> float | None:
+    """Custo real so quando o Runware devolve `data[0]["cost"]` numerico valido."""
+    if servico != "runware" or not isinstance(corpo, dict):
+        return None
+    dados = corpo.get("data")
+    if not isinstance(dados, list) or not dados or not isinstance(dados[0], dict):
+        return None
+    valor = dados[0].get("cost")
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    numero = float(valor)
+    if not math.isfinite(numero) or numero < 0:
+        return None
+    return numero
+
+
+def _registrar_gasto_http(
+    etapa: str | None,
+    servico: str,
+    kwargs: dict,
+    inicio: float,
+    *,
+    resposta: requests.Response | None = None,
+    falha: bool = False,
+    url: object = None,
+) -> None:
+    """Um recibo por tentativa; medir nunca derruba a requisicao."""
+    try:
+        from . import gastos
+
+        if etapa is None or gastos.contexto_atual() is None:
+            return
+        corpo: object = None
+        status = "falha" if falha else "ok"
+        if resposta is not None and not falha:
+            codigo = getattr(resposta, "status_code", None)
+            if isinstance(codigo, int) and codigo >= 400:
+                status = "falha"
+            elif not kwargs.get("stream"):
+                try:
+                    corpo = resposta.json()
+                except (ValueError, TypeError, AttributeError):
+                    corpo = None
+                if servico == "minimax" and not _resposta_minimax_ok(corpo):
+                    status = "falha"
+        unidades = _unidades_gasto_http(servico, corpo) if status == "ok" else {}
+        custo = _custo_gasto_http(servico, corpo) if status == "ok" else None
+        gastos.registrar(
+            etapa,
+            _provedor_gasto_http(servico, kwargs, url),
+            recibo_id=gastos.novo_id(),
+            duracao_s=time.monotonic() - inicio,
+            unidades=unidades or None,
+            custo_real_usd=custo,
+            status=status,
+            motivo="erro_api" if status == "falha" else None,
+        )
+    except Exception:  # noqa: BLE001 - registro nao pode quebrar a chamada HTTP
+        pass
 
 
 def iterar_http(resposta: requests.Response, tamanho: int = 65536) -> Iterator[bytes]:

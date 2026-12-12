@@ -15,7 +15,10 @@ Metricas:
 - Movimento: quadros a 4 fps em cinza 135x240; media da diferenca absoluta
   entre quadros consecutivos.
 - Cortes: filtro `scdet` (threshold 10). Deteccoes vizinhas (<= 0.2 s) contam
-  como o mesmo corte.
+  como o mesmo corte. Se houver `cortes_montagem.json` na pasta do video com
+  `sha256_short` igual ao do MP4, os cortes vem desse registro (o scdet so
+  confirma, a threshold 8, porque o 10 do fallback nao ve o reenquadro; ver
+  `cortes_da_montagem`).
 - Card: amostra 1 quadro a cada 3 s, ignora os 15% de cima (titulo) e os 25% de
   baixo (legenda), binariza por contraste local (top-hat claro: imagem menos
   blur gaussiano),
@@ -35,11 +38,16 @@ Metricas:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+import os
 import re
+import select
 import shutil
 import subprocess
 import sys
+import threading
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -48,6 +56,13 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
+
+# Teto de tempo por processo ffmpeg/ffprobe. Midia corrompida pode travar sem
+# emitir quadros; o timeout garante falha explicita em vez de bloqueio eterno.
+TIMEOUT_S = 900.0
+# stderr de video corrompido pode crescer sem limite: guarda so a cauda, sem
+# segurar o stderr inteiro em RAM (o stdout continua lido quadro a quadro).
+MAX_STDERR_BYTES = 64 * 1024
 
 FPS_MOVIMENTO = 4
 MOV_LARGURA, MOV_ALTURA = 135, 240
@@ -65,6 +80,20 @@ PICO_LIMIAR = 4.0        # diferenca media acima disso = par com pico
 BORDA_FRACAO = 0.08
 FUNDO_BINS = 4           # 4x4x4 = 64 bins por canal
 FUNDO_LIMIAR_L1 = 0.25   # distancia L1 normalizada (0..1) abaixo disso = parecido
+
+# Rodada 12: o registro de montagem (`cortes_montagem.json`, escrito pelo
+# renderer deterministico ao lado do short.mp4) conta os cortes; o scdet fica
+# so como confirmacao. Um corte registrado conta como confirmado quando o
+# detector acha uma deteccao ate CONFIRMACAO_RAIO_S dele. Menos de
+# CONFIRMACAO_MIN_FRACAO dos registrados confirmados = registro suspeito.
+CORTES_MONTAGEM = "cortes_montagem.json"
+CONFIRMACAO_RAIO_S = 0.25
+CONFIRMACAO_MIN_FRACAO = 0.25
+# A confirmacao roda o scdet mais sensivel que o fallback: o threshold 10 e
+# cego justamente aos cortes que o registro existe para contar (reenquadro da
+# mesma figura, inicio de batida com a mesma luz). O threshold 10 continua no
+# fallback (video sem registro), sem mudar o comportamento antigo.
+CONFIRMACAO_SCDET_THRESHOLD = 8
 
 # Limiares do detector de card, calibrados nos fixtures rotulados
 # tests/fixtures/render_ref (28 quadros reais). Cada linha explica o limiar.
@@ -107,8 +136,78 @@ def _ffprobe(args: list[str]) -> str:
         capture_output=True,
         text=True,
         check=True,
+        timeout=TIMEOUT_S,
     )
     return saida.stdout.strip()
+
+
+def _validar_dimensoes(dimensoes_video: tuple[int, int]) -> tuple[int, int]:
+    largura, altura = dimensoes_video
+    if largura <= 0 or altura <= 0:
+        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
+    return int(largura), int(altura)
+
+
+def _drenar_stderr(stream, destino: bytearray) -> None:
+    """Consome stderr em paralelo para o pipe nao encher e travar o ffmpeg.
+
+    Guarda apenas a cauda limitada em `MAX_STDERR_BYTES`; o restante e descartado.
+    """
+    try:
+        while True:
+            bloco = stream.read(8192)
+            if not bloco:
+                return
+            destino.extend(bloco)
+            excesso = len(destino) - MAX_STDERR_BYTES
+            if excesso > 0:
+                del destino[:excesso]
+    except (OSError, ValueError):
+        return
+
+
+def _ler_bloco(stream, tamanho: int, timeout: float, cmd: list[str]) -> bytes:
+    """Le ate `tamanho` bytes esperando no maximo `timeout` por progresso.
+
+    A espera reinicia a cada bloco recebido: o tempo que o consumidor gasta
+    entre yields nao conta para o timeout, so a falta de dados do subprocesso
+    estoura. Le no maximo um quadro por vez em memoria, sem thread por quadro.
+    """
+    fd = stream.fileno()
+    dados = bytearray()
+    while len(dados) < tamanho:
+        prontos, _, _ = select.select([fd], [], [], timeout)
+        if not prontos:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        bloco = os.read(fd, tamanho - len(dados))
+        if not bloco:
+            break
+        dados.extend(bloco)
+    return bytes(dados)
+
+
+def _recolher_processo(processo: subprocess.Popen, espera: float = 5.0) -> None:
+    """Finaliza e recolhe (wait) o subprocesso, sem deixar zumbi nem pipe aberto."""
+    if processo.poll() is None:
+        try:
+            processo.terminate()
+            processo.wait(timeout=espera)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        processo.wait(timeout=espera)
+    except subprocess.TimeoutExpired:
+        try:
+            processo.kill()
+        except OSError:
+            pass
+        try:
+            processo.wait(timeout=espera)
+        except subprocess.TimeoutExpired:
+            pass
+    except OSError:
+        pass
 
 
 def duracao_s(video: Path) -> float:
@@ -153,21 +252,44 @@ def _quadros(
     )
     tamanho = largura * altura * canais
     assert processo.stdout is not None and processo.stderr is not None
+
+    stderr_bytes = bytearray()
+    drenagem = threading.Thread(
+        target=_drenar_stderr,
+        args=(processo.stderr, stderr_bytes),
+        daemon=True,
+    )
+    drenagem.start()
+
     concluido = False
     try:
         while True:
-            dados = processo.stdout.read(tamanho)
+            dados = _ler_bloco(processo.stdout, tamanho, TIMEOUT_S, cmd)
             if len(dados) < tamanho:
+                concluido = True
                 break
             yield Image.frombytes(modo, (largura, altura), dados)
-        concluido = True
     finally:
-        processo.stdout.close()
-        if not concluido and processo.poll() is None:
-            processo.terminate()
-        stderr = processo.stderr.read().decode("utf-8", errors="replace")
-        processo.stderr.close()
-        codigo = processo.wait()
+        try:
+            processo.stdout.close()
+        except OSError:
+            pass
+        if concluido:
+            try:
+                codigo = processo.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                _recolher_processo(processo)
+                codigo = processo.returncode
+        else:
+            _recolher_processo(processo)
+            codigo = processo.returncode
+        drenagem.join(timeout=5.0)
+        try:
+            processo.stderr.close()
+        except OSError:
+            pass
+        stderr = bytes(stderr_bytes).decode("utf-8", errors="replace")
+        # nao mascara a excecao que ja esta saindo (timeout, GeneratorExit etc.)
         if concluido and codigo != 0:
             raise subprocess.CalledProcessError(codigo, cmd, stderr=stderr)
 
@@ -180,6 +302,7 @@ def congelados(video: Path, duracao: float | None = None) -> tuple[float, float]
         capture_output=True,
         text=True,
         check=True,
+        timeout=TIMEOUT_S,
     )
     inicios: list[float] = []
     duracoes: list[float] = []
@@ -222,14 +345,19 @@ def movimento(video: Path) -> tuple[float, float, float]:
     return (_percentil(diferencas, 0.5), _percentil(diferencas, 0.1), quase_parado)
 
 
-def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
-    """(total de cortes, cortes por minuto, maior intervalo sem corte)."""
+def _tempos_scdet(video: Path, threshold: int = 10) -> list[float]:
+    """Tempos de corte do scdet, vizinhos <= 0.2 s no mesmo corte.
+
+    `threshold` e o mesmo do filtro (`scdet=threshold=N`); o fallback usa 10 e
+    a confirmacao do registro usa `CONFIRMACAO_SCDET_THRESHOLD`.
+    """
     processo = subprocess.run(
         [_ffmpeg_bin(), "-hide_banner", "-nostats", "-i", str(video),
-         "-vf", "scdet=threshold=10", "-an", "-f", "null", "-"],
+         "-vf", f"scdet=threshold={threshold}", "-an", "-f", "null", "-"],
         capture_output=True,
         text=True,
         check=True,
+        timeout=TIMEOUT_S,
     )
     tempos = [float(m.group(1)) for m in _RE_SCD_TIME.finditer(processo.stderr)]
     # deteccoes em quadros vizinhos sao o mesmo corte
@@ -237,10 +365,142 @@ def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
     for tempo in tempos:
         if not unicos or tempo - unicos[-1] > 0.2:
             unicos.append(tempo)
-    pontos = [0.0, *unicos, duracao]
+    return unicos
+
+
+def _resumo_cortes(tempos: list[float], duracao: float) -> tuple[float, float]:
+    """(cortes por minuto, maior intervalo sem corte), contando as bordas.
+
+    Os intervalos vao do inicio ao primeiro corte e do ultimo corte ao fim: um
+    video sem corte nenhum tem o video inteiro como maior intervalo.
+    """
+    pontos = [0.0, *sorted(tempos), duracao]
     maior_intervalo = max((b - a for a, b in pairwise(pontos)), default=duracao)
-    por_min = len(unicos) / (duracao / 60.0) if duracao > 0 else 0.0
+    por_min = len(tempos) / (duracao / 60.0) if duracao > 0 else 0.0
+    return (por_min, maior_intervalo)
+
+
+def cortes(video: Path, duracao: float) -> tuple[int, float, float]:
+    """(total de cortes, cortes por minuto, maior intervalo sem corte)."""
+    unicos = _tempos_scdet(video)
+    por_min, maior_intervalo = _resumo_cortes(unicos, duracao)
     return (len(unicos), por_min, maior_intervalo)
+
+
+def _sha256(caminho: Path) -> str:
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _duracao_para_filtrar(
+    video: Path, registro: dict, duracao: float | None,
+) -> float | None:
+    """Duracao que corta o registro: a passada, a do proprio registro ou o ffprobe."""
+    if duracao is not None:
+        return float(duracao)
+    guardada = registro.get("duracao_s")
+    if (
+        isinstance(guardada, (int, float)) and not isinstance(guardada, bool)
+        and math.isfinite(float(guardada)) and float(guardada) > 0
+    ):
+        return float(guardada)
+    try:
+        medida = float(duracao_s(Path(video)))
+    except Exception:  # noqa: BLE001 - sem ffprobe, cai no filtro so por 0 < t
+        return None
+    return medida if math.isfinite(medida) and medida > 0 else None
+
+
+def _duracao_do_registro(video: Path) -> float | None:
+    """`duracao_s` guardada no `cortes_montagem.json`, so se o sha bater.
+
+    Usada quando o ffprobe do video falha no inicio das metricas do portao: a
+    montagem ainda pode filtrar/medir os cortes pela duracao que ela mesma
+    registrou. Registro de outro render (sha diferente) nao vale.
+    """
+    arquivo = Path(video).parent / CORTES_MONTAGEM
+    try:
+        with open(arquivo, encoding="utf-8") as f:
+            registro = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(registro, dict):
+        return None
+    sha = registro.get("sha256_short")
+    if not isinstance(sha, str) or not sha:
+        return None
+    try:
+        if _sha256(Path(video)) != sha:
+            return None
+    except OSError:
+        return None
+    guardada = registro.get("duracao_s")
+    if (
+        isinstance(guardada, (int, float)) and not isinstance(guardada, bool)
+        and math.isfinite(float(guardada)) and float(guardada) > 0
+    ):
+        return float(guardada)
+    return None
+
+
+def cortes_da_montagem(
+    video: Path, duracao: float | None = None,
+) -> list[float] | None:
+    """Tempos de corte registrados pela montagem, se o registro confere com o video.
+
+    Le `cortes_montagem.json` da pasta do video. Devolve None (e o chamador cai
+    no scdet) quando o arquivo nao existe, esta malformado, o `sha256_short`
+    nao bate com o video verificado (render refeito, fallback ffmpeg ou capa
+    que reescreveu o MP4) ou nao ha duracao validavel para filtrar os tempos.
+    Devolve `[]` quando o registro e valido e nao tem corte nenhum: zero corte
+    e um resultado legitimo da montagem, nao um registro invalido. Tempos fora
+    de `0 < t < duracao` sao sempre descartados; sem `duracao`, usa a
+    `duracao_s` do registro e, por fim, o ffprobe do video.
+    """
+    arquivo = Path(video).parent / CORTES_MONTAGEM
+    try:
+        with open(arquivo, encoding="utf-8") as f:
+            registro = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(registro, dict):
+        return None
+    sha = registro.get("sha256_short")
+    if not isinstance(sha, str) or not sha:
+        return None
+    try:
+        if _sha256(Path(video)) != sha:
+            return None
+    except OSError:
+        return None
+    cortes = registro.get("cortes")
+    if not isinstance(cortes, list):
+        return None
+    tempos_validos: list[float] = []
+    for item in cortes:
+        try:
+            tempo = float(item["tempo_s"]) if isinstance(item, dict) else float("nan")
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not math.isfinite(tempo):
+            return None
+        tempos_validos.append(tempo)
+    limite = _duracao_para_filtrar(Path(video), registro, duracao)
+    if limite is None:
+        # Sem duracao (nem passada, nem `duracao_s`, nem ffprobe) nao da para
+        # validar os tempos: registro invalido, o chamador cai no detector.
+        return None
+    tempos: list[float] = []
+    for tempo in tempos_validos:
+        if tempo <= 0:
+            continue  # fora de 0 < t
+        if tempo >= limite:
+            continue  # fora de t < duracao
+        tempos.append(tempo)
+    return sorted(set(tempos))
 
 
 def _componentes(mascara: bytes, largura: int, altura: int, minimo: int) -> list[list[int]]:
@@ -457,9 +717,15 @@ def _ocupacao(rgb: Image.Image, cor: tuple[int, int, int]) -> float:
     return distantes / total if total else 0.0
 
 
-def card_e_ocupacao(video: Path) -> tuple[float, float, float]:
+def card_e_ocupacao(
+    video: Path,
+    dimensoes_hint: tuple[int, int] | None = None,
+) -> tuple[float, float, float]:
     """(fracao_quadros_com_card, area_card_mediana, ocupacao_mediana)."""
-    largura, altura = dimensoes(video)
+    if dimensoes_hint is None:
+        largura, altura = dimensoes(video)
+    else:
+        largura, altura = _validar_dimensoes(dimensoes_hint)
     if largura <= 0 or altura <= 0:
         raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     altura_card = max(2, round(altura * CARD_LARGURA / largura))
@@ -531,9 +797,9 @@ def _card_ocupacao_estagnacao_picos(
     dimensoes_video: tuple[int, int] | None = None,
 ) -> tuple[float, float, float, float, float]:
     """Combina o decode de `card_e_ocupacao` e `estagnacao_e_picos` em uma passada."""
-    largura, altura = dimensoes(video) if dimensoes_video is None else dimensoes_video
-    if largura <= 0 or altura <= 0:
-        raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
+    largura, altura = (
+        dimensoes(video) if dimensoes_video is None else _validar_dimensoes(dimensoes_video)
+    )
     altura_card = max(2, round(altura * CARD_LARGURA / largura))
     filtro = f"fps={FPS_MOVIMENTO},scale={CARD_LARGURA}:{altura_card},format=rgb24"
     passo_card = max(1, round(FPS_MOVIMENTO / FPS_CARD))
@@ -593,14 +859,20 @@ def _distancia_l1(a: list[float], b: list[float]) -> float:
     return sum(abs(x - y) for x, y in zip(a, b, strict=False)) / 2
 
 
-def fundo_repetido(video: Path) -> float:
+def fundo_repetido(
+    video: Path,
+    dimensoes_hint: tuple[int, int] | None = None,
+) -> float:
     """Maior fracao da duracao com a mesma assinatura de cor das bordas laterais.
 
     Amostra a 1 quadro/s; a assinatura de cada amostra e comparada com todas as
     outras e a referencia que mais repete (distancia L1 normalizada < 0.25) da a
     fracao. 1.0 = o fundo nao muda o video todo.
     """
-    largura, altura = dimensoes(video)
+    if dimensoes_hint is None:
+        largura, altura = dimensoes(video)
+    else:
+        largura, altura = _validar_dimensoes(dimensoes_hint)
     if largura <= 0 or altura <= 0:
         raise ValueError(f"dimensoes invalidas: {largura}x{altura}")
     largura_amostra = MOV_LARGURA
@@ -620,15 +892,81 @@ def fundo_repetido(video: Path) -> float:
     return melhor / len(assinaturas)
 
 
+def _confirmar_cortes(
+    registrados: list[float], detector: list[float],
+    raio: float = CONFIRMACAO_RAIO_S,
+) -> int:
+    """Quantos cortes registrados o detector confirma (1 deteccao = 1 corte).
+
+    Emparelhamento maximo 1-para-1 dentro de `raio`. As duas listas vao
+    ordenadas e um par viavel nunca "atrapalha" outro mais adiante, entao a
+    varredura de dois ponteiros que casa o par viavel mais cedo e otima em
+    intervalos. O guloso antigo pelo vizinho mais proximo podia gastar um corte
+    que outra deteccao so ela alcancava e confirmar menos do que o possivel.
+    """
+    cortes = sorted(registrados)
+    deteccoes = sorted(detector)
+    confirmados = 0
+    i = j = 0
+    while i < len(cortes) and j < len(deteccoes):
+        tempo = deteccoes[j]
+        corte = cortes[i]
+        if tempo < corte - raio:
+            # Deteccao cedo demais: nenhum corte atual ou seguinte alcanca.
+            j += 1
+        elif tempo > corte + raio:
+            # Corte sem deteccao possivel: passa para o proximo corte.
+            i += 1
+        else:
+            confirmados += 1
+            i += 1
+            j += 1
+    return confirmados
+
+
 def metricas_do_portao(
     video: Path,
     duracao_s_hint: float | None = None,
     dimensoes_hint: tuple[int, int] | None = None,
 ) -> dict:
-    """Mede so o que o portao do renderer Remotion usa (custo menor que `medir`)."""
+    """Mede so o que o portao do renderer Remotion usa (custo menor que `medir`).
+
+    `cortes_fonte` diz de onde vieram os cortes ("montagem" ou "detector") e,
+    na montagem, `cortes_confirmados`/`cortes_registrados` trazem a confirmacao
+    pelo scdet (rodada 12).
+    """
     _exigir_ferramentas()
-    duracao = duracao_s(video) if duracao_s_hint is None else float(duracao_s_hint)
-    _, por_min, maior_intervalo = cortes(video, duracao)
+    if duracao_s_hint is not None:
+        duracao: float | None = float(duracao_s_hint)
+    else:
+        try:
+            duracao = float(duracao_s(video))
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            # ffprobe falhou no inicio: a montagem ainda usa a duracao que o
+            # proprio registro guardou, desde que o sha do video confira.
+            duracao = _duracao_do_registro(Path(video))
+    registro = cortes_da_montagem(video, duracao)
+    if registro is None:
+        # Registro invalido (sem arquivo, sha diferente, malformado ou sem
+        # duracao validavel): comportamento antigo, scdet=10.
+        detector = _tempos_scdet(video)
+        fonte = "detector"
+        tempos = detector
+        registrados = confirmados = len(detector)
+    else:
+        # O registro conta os cortes; o scdet so confirma que ele corresponde
+        # ao video. Threshold mais sensivel porque o 10 e cego ao reenquadro.
+        detector = _tempos_scdet(video, CONFIRMACAO_SCDET_THRESHOLD)
+        fonte = "montagem"
+        tempos = registro
+        registrados = len(registro)
+        confirmados = _confirmar_cortes(registro, detector)
+    if duracao is None:
+        # Nem ffprobe nem registro deram duracao: o detector rodou, mas sem
+        # duracao nao ha intervalo honesto para reportar. O verificador trata
+        # como "nao medido" em vez de inventar numero.
+        raise ValueError("duracao do video indisponivel (ffprobe e registro)")
+    por_min, maior_intervalo = _resumo_cortes(tempos, duracao)
     fracao_card, _, ocupacao, estagnacao, fracao_pico = _card_ocupacao_estagnacao_picos(
         video, dimensoes_video=dimensoes_hint,
     )
@@ -636,6 +974,9 @@ def metricas_do_portao(
         "duracao_s": round(duracao, 3),
         "cortes_por_min": round(por_min, 3),
         "maior_intervalo_sem_corte_s": round(maior_intervalo, 3),
+        "cortes_fonte": fonte,
+        "cortes_registrados": registrados,
+        "cortes_confirmados": confirmados,
         "fracao_quadros_com_card": round(fracao_card, 4),
         "ocupacao_mediana": round(ocupacao, 4),
         "estagnacao_max_s": round(estagnacao, 3),
@@ -646,12 +987,13 @@ def metricas_do_portao(
 def medir(video: Path) -> dict:
     _exigir_ferramentas()
     duracao = duracao_s(video)
+    dimensoes_video = dimensoes(video)
     congelado_max, congelado_total = congelados(video, duracao)
     mov_mediana, mov_p10, quase_parado = movimento(video)
     total_cortes, por_min, maior_intervalo = cortes(video, duracao)
-    fracao_card, area_card, ocupacao = card_e_ocupacao(video)
+    fracao_card, area_card, ocupacao = card_e_ocupacao(video, dimensoes_hint=dimensoes_video)
     estagnacao, fracao_pico = estagnacao_e_picos(video)
-    fundo = fundo_repetido(video)
+    fundo = fundo_repetido(video, dimensoes_hint=dimensoes_video)
     return {
         "video": str(video),
         "duracao_s": round(duracao, 3),

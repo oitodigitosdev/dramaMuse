@@ -368,6 +368,61 @@ IMAGES:
 {itens}
 """
 
+INSTRUCAO_NARRADOR_ANIMADO = (
+    "T2 ANIMATED NARRATOR (adaptation): this retelling is for the animated T2 "
+    "template, whose narrator is the channel mascot, a boy about 10 years old. "
+    "Keep the story structure and beats, but treat the narrator's age, family "
+    "relations and work as a 10-year-old's (mother, father, grandmother instead "
+    "of a spouse or an adult job) when choosing names and people. The transcript "
+    "is not rewritten here, so never return the narrator as an invented "
+    "character."
+)
+
+
+# Marcas de vida adulta que nao podem sair da boca do mascote (menino de ~10
+# anos) nas falas em 1a pessoa do T2. O validador e deterministico: rodado
+# sobre o modelado, recusa a referencia quando sobra qualquer marca (sem
+# adaptacao por LLM).
+_MARCAS_ADULTO = tuple(re.compile(padrao, re.IGNORECASE) for padrao in (
+    r"\bmy (?:wife|husband|spouse|fiancee|fiance|girlfriend|boyfriend)\b",
+    r"\bmy (?:son|daughter|kids|children|child)\b",
+    r"\bmy (?:job|boss|coworkers?|colleagues?|shift|salary|paycheck|mortgage|"
+    r"rent|landlord|car|truck|office|retirement|pension)\b",
+    r"\bat (?:my )?work\b",
+    r"\bi (?:drove|commute|commuted|got fired|got promoted|retired)\b",
+    r"\bmortgage\b",
+    r"\bon my way to work\b",
+))
+_FALA_EM_PRIMEIRA_PESSOA = re.compile(
+    r"(?<!\w)(?:I|I['’]m|I['’]ve|I['’]d|I['’]ll|my|me|mine|myself)(?!\w)",
+)
+
+
+def marcas_de_adulto(fala: str) -> list[str]:
+    """Marcas de vida adulta numa fala em 1a pessoa (vazio se nao houver)."""
+    texto = str(fala or "")
+    if not _FALA_EM_PRIMEIRA_PESSOA.search(texto):
+        return []
+    achados = [
+        achado.group(0).lower()
+        for padrao in _MARCAS_ADULTO
+        for achado in padrao.finditer(texto)
+    ]
+    return list(dict.fromkeys(achados))
+
+
+def falas_com_marca_de_adulto(roteiro: dict) -> list[str]:
+    """Falas em 1a pessoa do roteiro com marca de vida adulta (vazio se nenhuma)."""
+    cenas = roteiro.get("cenas")
+    if not isinstance(cenas, list):
+        return []
+    achados: list[str] = []
+    for cena in cenas:
+        if isinstance(cena, dict):
+            achados.extend(marcas_de_adulto(str(cena.get("fala") or "")))
+    return achados
+
+
 PROMPT_TROCAS = """You are preparing a folklore short story for a retelling.
 The text below is the transcript of the story. Identify ONLY proper names of people
 that the narrator certainly invented as characters, such as a neighbor, a friend,
@@ -952,22 +1007,33 @@ def _grafias(dados: dict, texto: str, evidencia: str) -> list[dict]:
 
 def cultura_e_trocas(texto: str, dry_run: bool = False,
                      referencia_id: str = "", evidencia: str = "",
-                     descricao: str = "") -> dict:
+                     descricao: str = "", template_video: str | None = None) -> dict:
     """Cultura do viral e nomes de pessoas inventados viram nomes da nossa base.
 
     Uma chamada ao LLM da cadeia do repositorio; a escolha do substituto e
     deterministica pelo id da referencia. A mesma chamada devolve o titulo
     proprio e a frase curta de capa do episodio. Resposta invalida nao troca nada.
+
+    Com `template_video == "animado"`, o pedido tambem instrui o LLM a adaptar o
+    narrador ao menino de ~10 anos do T2 (idade, relacoes familiares e trabalho,
+    mantendo a estrutura). O modelado nao reescreve a transcricao: as trocas sao
+    por nome, entao o ajuste de casting vale para os nomes/pessoas devolvidos e a
+    regra visual do narrador fica no diretor do T2 (`templates/animado.py`).
     """
     vazio: dict = {"cultura": None, "trocas": [], "titulo": None, "capa": None,
                    "descricao": None}
     if dry_run or not str(texto or "").strip():
         return vazio
     culturas = ", ".join(sorted(base_de_nomes()))
+    conteudo = PROMPT_TROCAS.format(culturas=culturas, texto=texto,
+                                    evidencia=evidencia or "(none)")
+    if template_video == "animado":
+        conteudo = conteudo.replace(
+            "Reply with ONLY a JSON object",
+            INSTRUCAO_NARRADOR_ANIMADO + "\nReply with ONLY a JSON object", 1)
     resposta = llm.completar([{
         "role": "user",
-        "content": PROMPT_TROCAS.format(culturas=culturas, texto=texto,
-                                        evidencia=evidencia or "(none)"),
+        "content": conteudo,
     }], effort="low", max_tokens=8192)
     try:
         dados = _json_da_resposta(resposta)

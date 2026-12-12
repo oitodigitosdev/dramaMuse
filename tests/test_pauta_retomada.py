@@ -159,7 +159,7 @@ def _instalar_dubles_pipeline(monkeypatch, tmp_path: Path, *, tts_log=None, img_
     if llm_roteiros is not None:
         fila = list(llm_roteiros)
 
-        def gerar_llm(tema, dry_run=False, medir=None, antes_de_medir=None):
+        def gerar_llm(tema, dry_run=False, medir=None, antes_de_medir=None, **kwargs):
             dados = copy.deepcopy(fila.pop(0))
             if antes_de_medir:
                 antes_de_medir(dados)

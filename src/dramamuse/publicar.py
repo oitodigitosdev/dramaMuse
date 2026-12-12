@@ -458,8 +458,8 @@ def _apenas_jev_atualizado_v1_para_v2(pasta: str, intention: dict, receipt: dict
         return False
     if not isinstance(old_roteiro, dict) or not isinstance(new_roteiro, dict):
         return False
-    if ({k: v for k, v in old_roteiro.items() if k != "jev"}
-            != {k: v for k, v in new_roteiro.items() if k != "jev"}):
+    if (temas.roteiro_para_recibo(old_roteiro)
+            != temas.roteiro_para_recibo(new_roteiro)):
         return False
     continuidade_path = old_bundle / "continuidade.txt"
     try:

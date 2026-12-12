@@ -20,7 +20,7 @@ from .contrato import perfil
 POLICY = "artifact-binding-v2"
 FIXED = ("short.mp4", "roteiro.json", "manifesto.json", "post.md", "continuidade.txt", "legendas.srt",
          "legendas.ass", "credito.txt", "direitos.json", "capa.json", "capa.jpg", "temporada.json", "narracao.mp3", "alinhamento.json",
-         "remotion_episode.tsx", "plano_visual.json")
+         "remotion_episode.tsx", "plano_visual.json", "cortes_montagem.json")
 PATTERNS = ("fala-*.mp3", "fala-*.wav", "cena-*.png", "imagem-*.png",
             "recorte-*.png", "fundo-*.png")
 # CoW reflink (Linux FICLONE) evita duplicar blocos em Btrfs/XFS mantendo
@@ -45,8 +45,10 @@ DONOS: dict[str, tuple[str, ...]] = {
     "capa.jpg": ("capa._salvar_capa",),
     "capa.json": ("capa.gravar_capa_json",),
     "continuidade.txt": (),  # legado da serie: so leitura
+    "cortes_montagem.json": ("remotion_m4.gravar_cortes_montagem",),
     "credito.txt": ("artifacts.gravar_credito",),
     "direitos.json": ("artifacts.record_render_rights",),
+    "gastos.jsonl": ("gastos._gravar", "recuperacao.retomar"),
     "legendas.ass": ("subs.escrever_ass",),
     "legendas.srt": ("subs.escrever_srt",),
     "manifesto.json": ("manifesto._gravar",),
@@ -57,6 +59,8 @@ DONOS: dict[str, tuple[str, ...]] = {
         "remotion_m4.preparar_assets_plano_visual",
     ),
     "post.md": ("pipeline.escrever_post",),
+    # Medicoes da pre-checagem visual dos stills (calibracao posterior com o MP4).
+    "prechecagem_visual.json": ("prechecagem_visual.gravar_medicoes",),
     "prova.jpg": ("verificar._gravar_prova",),
     "publicacao.json": ("journal_publicacao.Journal.save",),
     "publicacao.legacy-*.json": ("journal_publicacao.Journal.migrate",),
@@ -74,10 +78,12 @@ DONOS: dict[str, tuple[str, ...]] = {
     "run.json": ("custo.Orcamento.gravar",),
     # O render grava, ja com a capa do frame 0 na passada final, e a cartela
     # final (legado) emenda o fim: etapas distintas que reescrevem o mesmo video.
+    # T2: o piloto grava o proprio mp4 e o adaptador o entrega como short.mp4.
     "short.mp4": (
         "render.montar",
         "render.montar_tomadas",
         "capa._cartela_final",
+        "templates.animado.renderizar_animado",
     ),
     "temporada.json": (),  # legado da serie: so leitura
     "trocas.json": ("modelado.trocas_salvas",),

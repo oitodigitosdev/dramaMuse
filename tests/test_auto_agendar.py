@@ -827,6 +827,100 @@ def test_minimo_zero_agenda_remotion_mas_ffmpeg_continua_esperando(
     assert len(buffer.posts) == 1
 
 
+def _liberacoes_t2(out: Path, seguidas: int, m4: int = 0) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "liberacoes.json").write_text(json.dumps({
+        "seguidas": m4, "historico": [],
+        "por_renderer": {"remotion_t2": {"seguidas": seguidas}}}), encoding="utf-8")
+
+
+def test_t2_espera_minimo_proprio_e_agenda_apos_tres_liberacoes(
+        tmp_path, buffer, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="remotion_t2")
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["esperando"] is True and rel["motivo"] == "liberacoes_pendentes"
+    assert rel["liberacoes_seguidas"] == 0 and rel["minimo"] == 3
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert Path(pasta, "espera_marcos.json").exists()
+
+    for numero in (22, 23, 24):
+        ep = episodio(out, f"s01e{numero}-gerado", renderer="remotion_t2")
+        assert auto_agendar.liberar(
+            ep, agora=AGORA, canais=["youtube"], out=str(out))["ok"] is True
+
+    dados = auto_agendar.ler_liberacoes(str(out))
+    assert dados["seguidas"] == 0
+    assert dados["por_renderer"]["remotion_t2"]["seguidas"] == 3
+
+    quarto = episodio(out, "s01e25-gerado", renderer="remotion_t2")
+    rel4 = auto_agendar.agendar(quarto, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel4["ok"] is True
+    assert not Path(quarto, "espera_marcos.json").exists()
+
+
+def test_t2_minimo_zero_agenda(tmp_path, buffer, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "0")
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="remotion_t2")
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+
+
+def test_liberacoes_remotion_m4_nao_liberam_t2(tmp_path, buffer, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="remotion_t2")
+    _liberacoes(out, 3)  # contador do remotion_m4 cheio
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+
+    assert rel["esperando"] is True and rel["motivo"] == "liberacoes_pendentes"
+    assert rel["liberacoes_seguidas"] == 0
+    assert buffer.posts == []
+
+
+def test_recusar_t2_zera_so_o_contador_do_t2(tmp_path, buffer):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado", renderer="remotion_t2")
+    _liberacoes_t2(out, 3, m4=2)
+
+    auto_agendar.recusar(pasta, motivo="gancho fraco", out=str(out))
+
+    dados = json.loads(Path(out, "liberacoes.json").read_text())
+    assert dados["seguidas"] == 2
+    assert dados["por_renderer"]["remotion_t2"]["seguidas"] == 0
+    assert dados["historico"][-1]["acao"] == "recusado"
+    assert dados["historico"][-1]["renderer"] == "remotion_t2"
+
+
+def test_arquivo_antigo_sem_por_renderer_continua_funcionando(tmp_path, buffer, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    out = tmp_path / "out"
+    _liberacoes(out, 3)
+    m4 = episodio(out, "s01e21-gerado", renderer="remotion_m4")
+    t2 = episodio(out, "s01e22-gerado", renderer="remotion_t2")
+
+    dados = auto_agendar.ler_liberacoes(str(out))
+    assert dados["seguidas"] == 3 and dados["por_renderer"] == {}
+
+    assert auto_agendar.agendar(
+        m4, agora=AGORA, canais=["youtube"], out=str(out))["ok"] is True
+    assert auto_agendar.agendar(
+        t2, agora=AGORA, canais=["youtube"], out=str(out))["motivo"] == \
+        "liberacoes_pendentes"
+
+    (out / "liberacoes.json").write_text(json.dumps({
+        "seguidas": 3, "historico": [], "por_renderer": ["lixo"]}), encoding="utf-8")
+    assert auto_agendar.ler_liberacoes(str(out))["por_renderer"] == {}
+
+
 def test_liberar_remotion_publica_remove_espera_e_incrementa(tmp_path, buffer, monkeypatch):
     monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
     out = tmp_path / "out"

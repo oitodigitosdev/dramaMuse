@@ -1,0 +1,27 @@
+{
+  "id": "c02",
+  "ini": 10.306,
+  "fim": 13.133,
+  "composicao_auto": true,
+  "camera": {"mov": "push_in", "intensidade": 0.5},
+  "camadas": [
+    {
+      "id": "nuckelavee_corpo",
+      "asset": "nuckelavee_corpo",
+      "papel": "monstro",
+      "plano": "frente",
+      "x": 0.8,
+      "y": 0.98,
+      "altura": 1.05,
+      "aspecto": 0.989,
+      "z": 1,
+      "entrada": "pop",
+      "anim": "respira",
+      "chao": false
+    }
+  ],
+  "mascote": null,
+  "efeitos": [
+    {"tipo": "pulsa_olhos", "t": 10.623, "alvo": "nuckelavee_corpo"}
+  ]
+}

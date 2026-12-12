@@ -29,12 +29,17 @@ Regras que este modulo garante:
   verifica. `DRAMAMUSE_AUTO_AGENDAR_SLOTS=HH:MM,...` troca a lista de horarios
   (padrao `08:30,21:00`);
 - **espera pelo dono**: episodio aprovado no `--verificar` pode ficar segurado
-  antes de qualquer Cloudinary/Buffer. O render ffmpeg (slideshow,
-  `manifesto.json` com `renderer` diferente de `remotion_m4`) sempre espera; o
-  remotion_m4 espera enquanto o Marcos nao liberou `DRAMAMUSE_LIBERACOES_MIN`
-  episodios remotion seguidos (padrao 3; 0 desliga so esta regra). A espera grava
-  `espera_marcos.json` na pasta do episodio e avisa uma vez; `--liberar` e
-  `--recusar` na CLI atualizam `<out>/liberacoes.json` e os marcadores.
+  antes de qualquer Cloudinary/Buffer. O render ffmpeg (slideshow) e qualquer
+  renderer desconhecido (`manifesto.json` sem `renderer` ou fora de
+  `remotion_m4`/`remotion_t2`) sempre esperam. Os dois renderers remotion — o
+  `remotion_m4` (T1 dossie) e o `remotion_t2` (T2 animado) — esperam enquanto o
+  Marcos nao liberou `DRAMAMUSE_LIBERACOES_MIN` episodios daquele renderer
+  seguidos (padrao 3; 0 desliga so esta regra). Cada renderer tem contador
+  proprio em `<out>/liberacoes.json`: `seguidas` no topo e o do `remotion_m4` e
+  `por_renderer["remotion_t2"].seguidas` o do T2; liberacoes de um nao contam
+  para o outro. A espera grava `espera_marcos.json` na pasta do episodio e avisa
+  uma vez; `--liberar` e `--recusar` na CLI atualizam `liberacoes.json` e os
+  marcadores.
 
 O upload ao Cloudinary exige dono de orcamento ativo, como na CLI: a chamada ao
 Buffer roda dentro de `custo.execucao(pasta)`.
@@ -68,6 +73,8 @@ _NUMERO = re.compile(r"e(\d+)\s*$", re.IGNORECASE)
 LIGADOS = ("1", "true", "sim", "yes", "on")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
 RENDERER_REMOTION = "remotion_m4"
+RENDERER_REMOTION_T2 = "remotion_t2"
+RENDERERS_REMOTION = (RENDERER_REMOTION, RENDERER_REMOTION_T2)
 ARQUIVO_ESPERA = "espera_marcos.json"
 ARQUIVO_RECUSA = "recusado_marcos.json"
 ARQUIVO_LIBERACOES = "liberacoes.json"
@@ -102,8 +109,9 @@ def ligado() -> bool:
 def minimo_liberacoes() -> int:
     """Liberacoes remotion seguidas que o Marcos exige (`DRAMAMUSE_LIBERACOES_MIN`).
 
-    Ausente ou invalida usa o padrao 3; 0 desliga a regra do remotion_m4 (o
-    fallback ffmpeg continua sempre esperando).
+    Ausente ou invalida usa o padrao 3; 0 desliga a regra dos renderers remotion
+    (`remotion_m4` e `remotion_t2`, contadores separados). O fallback ffmpeg e
+    renderers desconhecidos continuam sempre esperando.
     """
     bruto = (os.environ.get(VARIAVEL_MIN) or "").strip()
     if not bruto:
@@ -126,15 +134,47 @@ def _caminho_liberacoes(out: str) -> Path:
 
 
 def ler_liberacoes(out: str | None = None) -> dict:
-    """Contador `<out>/liberacoes.json`, tolerante a arquivo ausente ou corrompido."""
+    """Contadores de `<out>/liberacoes.json`, tolerante a arquivo ausente ou corrompido.
+
+    `seguidas` no topo e o contador do `remotion_m4` (formato que ja existe em
+    producao); `por_renderer` guarda os contadores dos demais renderers remotion
+    (hoje `remotion_t2`). `por_renderer` ausente ou malformado vira `{}`.
+    """
     dado = _ler_json(str(_caminho_liberacoes(out or pasta_out())))
     try:
         seguidas = int(dado.get("seguidas") or 0)
     except (TypeError, ValueError):
         seguidas = 0
     historico = dado.get("historico")
+    por_renderer: dict[str, dict] = {}
+    bruto = dado.get("por_renderer")
+    if isinstance(bruto, dict):
+        for nome, valor in bruto.items():
+            if not isinstance(valor, dict):
+                continue
+            try:
+                contador = int(valor.get("seguidas") or 0)
+            except (TypeError, ValueError):
+                contador = 0
+            por_renderer[str(nome)] = {"seguidas": max(contador, 0)}
     return {"seguidas": max(seguidas, 0),
-            "historico": historico if isinstance(historico, list) else []}
+            "historico": historico if isinstance(historico, list) else [],
+            "por_renderer": por_renderer}
+
+
+def _seguidas_de(dados: dict, renderer: str) -> int:
+    """Contador de liberacoes do `renderer` dentro do estado de `ler_liberacoes`."""
+    if renderer == RENDERER_REMOTION:
+        return dados["seguidas"]
+    return dados["por_renderer"].get(renderer, {}).get("seguidas", 0)
+
+
+def _definir_seguidas(dados: dict, renderer: str, valor: int) -> None:
+    """Grava o contador do `renderer`; `remotion_m4` fica no topo, os outros em `por_renderer`."""
+    if renderer == RENDERER_REMOTION:
+        dados["seguidas"] = max(valor, 0)
+        return
+    dados["por_renderer"].setdefault(renderer, {"seguidas": 0})["seguidas"] = max(valor, 0)
 
 
 def _gravar_liberacoes(out: str, dados: dict) -> None:
@@ -153,9 +193,11 @@ def _remover(caminho: Path) -> None:
 def _estado_espera(pasta: str, out: str) -> tuple[str, int, int] | None:
     """Motivo da espera (`fallback_ffmpeg`/`liberacoes_pendentes`) ou None."""
     minimo = minimo_liberacoes()
-    seguidas = ler_liberacoes(out)["seguidas"]
-    if renderer_de(pasta) != RENDERER_REMOTION:
-        return "fallback_ffmpeg", seguidas, minimo
+    dados = ler_liberacoes(out)
+    renderer = renderer_de(pasta)
+    if renderer not in RENDERERS_REMOTION:
+        return "fallback_ffmpeg", dados["seguidas"], minimo
+    seguidas = _seguidas_de(dados, renderer)
     if minimo > 0 and seguidas < minimo:
         return "liberacoes_pendentes", seguidas, minimo
     return None
@@ -534,17 +576,19 @@ def liberar(pasta: str, *, agora: datetime | None = None,
     Acao manual explicita: funciona mesmo com `DRAMAMUSE_AUTO_AGENDAR` desligada.
     A verificacao continua obrigatoria (mesmo caminho de `agendar`). No sucesso,
     remove `espera_marcos.json` e `recusado_marcos.json`; quando o renderer e
-    `remotion_m4`, incrementa `seguidas` em `<out>/liberacoes.json` dentro da
-    mesma trava de agenda. Liberar um ffmpeg agenda, mas nao conta.
+    remotion (`remotion_m4` ou `remotion_t2`), incrementa o contador daquele
+    renderer em `<out>/liberacoes.json` dentro da mesma trava de agenda (o do
+    `remotion_t2` mora em `por_renderer`). Liberar um ffmpeg ou renderer
+    desconhecido agenda, mas nao conta.
     """
     out = out or pasta_out()
     renderer = renderer_de(pasta)
 
     def _pos_liberar(ident: str) -> None:
         _remover(Path(pasta) / ARQUIVO_RECUSA)
-        if renderer == RENDERER_REMOTION:
+        if renderer in RENDERERS_REMOTION:
             dados = ler_liberacoes(out)
-            dados["seguidas"] += 1
+            _definir_seguidas(dados, renderer, _seguidas_de(dados, renderer) + 1)
             dados["historico"].append({
                 "id": ident, "acao": "liberado",
                 "quando": (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(
@@ -562,7 +606,11 @@ def liberar(pasta: str, *, agora: datetime | None = None,
 
 def recusar(pasta: str, *, motivo: str = "", agora: datetime | None = None,
             out: str | None = None) -> dict:
-    """Recusa de vez: grava `recusado_marcos.json`, zera `seguidas` e nao publica."""
+    """Recusa de vez: grava `recusado_marcos.json`, zera o contador e nao publica.
+
+    `remotion_t2` zera so o proprio contador (`por_renderer`); os outros
+    renderers mantem o comportamento atual, zerando `seguidas` do topo.
+    """
     from . import artifacts
     ident, _ = _identidade(pasta)
     if not ident:
@@ -578,7 +626,10 @@ def recusar(pasta: str, *, motivo: str = "", agora: datetime | None = None,
             "renderer": renderer})
         _remover(Path(pasta) / ARQUIVO_ESPERA)
         dados = ler_liberacoes(out)
-        dados["seguidas"] = 0
+        if renderer == RENDERER_REMOTION_T2:
+            _definir_seguidas(dados, renderer, 0)
+        else:
+            dados["seguidas"] = 0
         dados["historico"].append({
             "id": ident, "acao": "recusado", "quando": quando, "renderer": renderer})
         _gravar_liberacoes(out, dados)

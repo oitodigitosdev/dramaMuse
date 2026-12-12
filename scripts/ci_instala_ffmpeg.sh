@@ -9,6 +9,15 @@
 # tentativa e até 3 tentativas, com `apt-get update` antes de cada uma (o índice
 # também pode ter vindo truncado da tentativa anterior). O passo da CI tem
 # timeout-minutes: 8, que comporta com folga as 3 tentativas mais a recuperação.
+#
+# O runner do GitHub traz fontes apt de terceiros pré-configuradas (no ubuntu
+# 24.04, packages.microsoft.com). ffmpeg/ffprobe vêm do Ubuntu e não usam esses
+# repositórios, mas um deles respondendo 403/410 reprova o `apt-get update`
+# inteiro. Antes do update, toda fonte que só aponta host que não é do Ubuntu
+# sai do caminho para um backup e volta no fim (trap EXIT), então máquina de
+# quem roda fora da CI continua com as fontes dela. Arquivo que mistura Ubuntu
+# e terceiro fica como está: mover tiraria o Ubuntu junto. Para testar, dá para
+# apontar o diretório com DRAMAMUSE_APT_DIR (padrão /etc/apt).
 set -euo pipefail
 
 TENTATIVAS=3
@@ -17,6 +26,7 @@ TEMPO_INSTALL=95  # segundos para apt-get install
 PACOTES=(ffmpeg fonts-dejavu-core)
 # Retries cobre falha pontual de conexão; Timeout=20 corta download pendurado.
 OPCOES_APT=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20)
+APT_DIR="${DRAMAMUSE_APT_DIR:-/etc/apt}"
 export DEBIAN_FRONTEND=noninteractive
 
 # ffmpeg e ffprobe juntos: os testes usam os dois e uma imagem de runner pode
@@ -34,6 +44,59 @@ SUDO=()
 if [ "$(id -u)" -ne 0 ]; then
   SUDO=(sudo)
 fi
+
+# Hosts citados num arquivo de fonte apt, sem comentários e em minúsculas.
+hosts_da_fonte() {
+  sed -E 's/#.*$//' "$1" \
+    | grep -Eio 'https?://[^/[:space:]]+' \
+    | sed -E 's#^https?://##I' \
+    | tr '[:upper:]' '[:lower:]' || true
+}
+
+# Verdadeiro quando o arquivo tem URL e todas apontam para fora do Ubuntu.
+so_fonte_de_terceiro() {
+  local host algum=0 todas=1
+  while IFS= read -r host; do
+    [ -n "$host" ] || continue
+    algum=1
+    case "$host" in
+      ubuntu.com|*.ubuntu.com|canonical.com|*.canonical.com) todas=0 ;;
+    esac
+  done < <(hosts_da_fonte "$1")
+  [ "$algum" -eq 1 ] && [ "$todas" -eq 1 ]
+}
+
+FONTES_MOVIDAS=()
+BACKUP_FONTES=
+
+desativar_fontes_de_terceiro() {
+  local arquivo lista
+  local -a arquivos=()
+  for lista in "$APT_DIR"/sources.list.d/*.list "$APT_DIR"/sources.list.d/*.sources; do
+    [ -f "$lista" ] && arquivos+=("$lista")
+  done
+  [ "${#arquivos[@]}" -gt 0 ] || return 0
+  for arquivo in "${arquivos[@]}"; do
+    so_fonte_de_terceiro "$arquivo" || continue
+    if [ -z "$BACKUP_FONTES" ]; then
+      BACKUP_FONTES=$(mktemp -d "${TMPDIR:-/tmp}/ci-fontes-apt.XXXXXX")
+    fi
+    echo "fonte apt de terceiro sai do caminho: $arquivo -> $BACKUP_FONTES/"
+    "${SUDO[@]}" mv -- "$arquivo" "$BACKUP_FONTES/"
+    FONTES_MOVIDAS+=("$arquivo")
+  done
+}
+
+restaurar_fontes_de_terceiro() {
+  local arquivo
+  [ "${#FONTES_MOVIDAS[@]}" -gt 0 ] || return 0
+  for arquivo in "${FONTES_MOVIDAS[@]}"; do
+    "${SUDO[@]}" mv -- "$BACKUP_FONTES/$(basename "$arquivo")" "$arquivo" || true
+  done
+}
+
+trap restaurar_fontes_de_terceiro EXIT
+desativar_fontes_de_terceiro
 
 for tentativa in $(seq 1 "$TENTATIVAS"); do
   echo "::group::ffmpeg: tentativa ${tentativa}/${TENTATIVAS}"

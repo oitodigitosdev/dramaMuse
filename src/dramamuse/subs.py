@@ -496,8 +496,10 @@ def _cues(frases: list[dict]) -> list[dict]:
     return saida
 
 
-def escrever_srt(frases: list[dict], destino: str) -> str:
-    frases = _cues(frases)
+def escrever_srt(frases: list[dict], destino: str, *, preagrupadas: bool = False) -> str:
+    """Grava o SRT. O piloto T2 envia as janelas já definidas pelo Remotion."""
+    if not preagrupadas:
+        frases = _cues(frases)
     with open(destino, "w", encoding="utf-8") as f:
         for i, fr in enumerate(frases, 1):
             texto = "\n".join(" ".join(p["word"] for p in lin) for lin in fr["linhas"])

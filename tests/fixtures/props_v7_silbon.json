@@ -1,0 +1,480 @@
+{
+  "cenas": [
+    {
+      "id": "s04",
+      "ini": 26.682,
+      "fim": 38.118,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "nenhuma",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__reage.png",
+              "em": 31.784
+            }
+          ]
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_andando.png",
+        "x": 0.6,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.4709,
+        "expressao": "neutro",
+        "pose": "andando",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "entra_esq",
+        "z": 0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pan_esq",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 26.682,
+          "fim": 30.03,
+          "zoom": 1.0,
+          "zoom_ini": 1.04,
+          "zoom_fim": 1.04,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5152,
+          "foco_x_fim": 0.4848,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pan_esq",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 30.03,
+          "fim": 33.736,
+          "zoom": 2.1,
+          "zoom_ini": 2.184,
+          "zoom_fim": 2.184,
+          "foco_x": 0.6,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.625,
+          "foco_x_fim": 0.575,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pan_esq",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 33.736,
+          "fim": 38.118,
+          "zoom": 1.45,
+          "zoom_ini": 1.508,
+          "zoom_fim": 1.508,
+          "foco_x": 0.34,
+          "foco_y": 0.66,
+          "foco_x_ini": 0.365,
+          "foco_x_fim": 0.3656,
+          "foco_y_ini": 0.5981,
+          "foco_y_fim": 0.5981,
+          "mov": "pan_esq",
+          "enquadramento": "medio",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "flash",
+      "efeitos": [],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s12",
+      "ini": 106.259,
+      "fim": 115.926,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "aparece_em": 106.259,
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__acao.png",
+              "em": 108.013
+            }
+          ]
+        },
+        {
+          "id": "cachorro",
+          "src": "piloto/img/cachorro__parada.png",
+          "plano": "frente",
+          "x": 0.5,
+          "y": 0.96,
+          "altura": 0.28,
+          "aspecto": 1.1938,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "treme",
+          "chao": true,
+          "z": 0.0,
+          "papel": "animal",
+          "aparece_em": 111.38,
+          "trocas": [
+            {
+              "src": "piloto/img/cachorro__acao.png",
+              "em": 112.715
+            }
+          ]
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_alivio.png",
+        "x": 0.4,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3689,
+        "expressao": "alivio",
+        "pose": "parado",
+        "olhando": "dir",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 106.259,
+          "fim": 108.969,
+          "zoom": 1.0,
+          "zoom_ini": 1.0,
+          "zoom_fim": 1.05,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "push_in",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 108.969,
+          "fim": 112.715,
+          "zoom": 2.1,
+          "zoom_ini": 2.1,
+          "zoom_fim": 2.142,
+          "foco_x": 0.4,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "push_in",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 112.715,
+          "fim": 115.926,
+          "zoom": 1.45,
+          "zoom_ini": 1.45,
+          "zoom_fim": 1.5225,
+          "foco_x": 0.34,
+          "foco_y": 0.66,
+          "foco_x_ini": 0.3788,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.5822,
+          "foco_y_fim": 0.6019,
+          "mov": "push_in",
+          "enquadramento": "medio",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "whip_esq",
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "t": 108.013,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 108.013,
+          "alvo": null
+        },
+        {
+          "tipo": "rastro_chicote",
+          "t": 109.149,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 109.149,
+          "alvo": null
+        }
+      ],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "barking",
+        "cracked",
+        "whip.",
+        "whistle"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    },
+    {
+      "id": "s13b",
+      "ini": 122.52,
+      "fim": 137.053,
+      "fundo": "piloto/img/bg_fazenda.png",
+      "camadas": [
+        {
+          "id": "abuela",
+          "src": "piloto/img/abuela__parada.png",
+          "plano": "meio",
+          "x": 0.34,
+          "y": 0.96,
+          "altura": 0.6,
+          "aspecto": 0.5592,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "personagem",
+          "aparece_em": 122.52,
+          "mao": {
+            "x": 0.86,
+            "y": 0.55
+          },
+          "trocas": [
+            {
+              "src": "piloto/img/abuela__acao.png",
+              "em": 124.732
+            }
+          ]
+        },
+        {
+          "id": "cachorro",
+          "src": "piloto/img/cachorro__parada.png",
+          "plano": "frente",
+          "x": 0.5,
+          "y": 0.96,
+          "altura": 0.28,
+          "aspecto": 1.1938,
+          "entrada": "pop",
+          "espelhar": false,
+          "anim": "nenhuma",
+          "chao": true,
+          "z": 0.0,
+          "papel": "animal",
+          "aparece_em": 126.625,
+          "trocas": [
+            {
+              "src": "piloto/img/cachorro__reage.png",
+              "em": 127.322
+            }
+          ]
+        }
+      ],
+      "mascote": {
+        "id": "mascote",
+        "src": "piloto/img/mascote_parado_medo.png",
+        "x": 0.4,
+        "y": 0.9,
+        "altura": 0.32,
+        "aspecto": 0.3729,
+        "expressao": "medo",
+        "pose": "parado",
+        "olhando": "frente",
+        "espelhar": false,
+        "entrada": "pop",
+        "z": 0,
+        "chao": true
+      },
+      "camera": {
+        "mov": "pull_out",
+        "intensidade": 0.5
+      },
+      "planos": [
+        {
+          "ini": 122.52,
+          "fim": 126.027,
+          "zoom": 1.0,
+          "zoom_ini": 1.1,
+          "zoom_fim": 1.055,
+          "foco_x": 0.5,
+          "foco_y": 0.4,
+          "foco_x_ini": 0.5,
+          "foco_x_fim": 0.5,
+          "foco_y_ini": 0.4,
+          "foco_y_fim": 0.4,
+          "mov": "pull_out",
+          "enquadramento": "geral",
+          "alvo": null
+        },
+        {
+          "ini": 126.027,
+          "fim": 129.156,
+          "zoom": 2.1,
+          "zoom_ini": 2.31,
+          "zoom_fim": 2.2722,
+          "foco_x": 0.4,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pull_out",
+          "enquadramento": "close",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 129.156,
+          "fim": 131.156,
+          "zoom": 2.6,
+          "zoom_ini": 2.6156,
+          "zoom_fim": 2.6416,
+          "foco_x": 0.8,
+          "foco_y": 0.62,
+          "foco_x_ini": 0.8,
+          "foco_x_fim": 0.8,
+          "foco_y_ini": 0.62,
+          "foco_y_fim": 0.62,
+          "mov": "parada",
+          "enquadramento": "detalhe",
+          "alvo": null,
+          "respiro": true
+        },
+        {
+          "ini": 131.156,
+          "fim": 134.376,
+          "zoom": 2.6,
+          "zoom_ini": 2.86,
+          "zoom_fim": 2.8132,
+          "foco_x": 0.4,
+          "foco_y": 0.628,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.628,
+          "foco_y_fim": 0.628,
+          "mov": "pull_out",
+          "enquadramento": "detalhe",
+          "alvo": "mascote"
+        },
+        {
+          "ini": 134.376,
+          "fim": 137.053,
+          "zoom": 2.6,
+          "zoom_ini": 1.5927,
+          "zoom_fim": 1.5927,
+          "foco_x": 0.34,
+          "foco_y": 0.45,
+          "foco_x_ini": 0.4,
+          "foco_x_fim": 0.4,
+          "foco_y_ini": 0.45,
+          "foco_y_fim": 0.45,
+          "mov": "pull_out",
+          "enquadramento": "detalhe",
+          "alvo": "abuela"
+        }
+      ],
+      "transicao": "whip_dir",
+      "efeitos": [
+        {
+          "tipo": "rastro_chicote",
+          "t": 125.15,
+          "alvo": "abuela"
+        },
+        {
+          "tipo": "flash",
+          "t": 125.15,
+          "alvo": null
+        }
+      ],
+      "particulas": "poeira",
+      "brilho": {
+        "x": 0.8,
+        "y": 0.62,
+        "cor": "#ffb347",
+        "raio": 0.12,
+        "pisca": false
+      },
+      "insercao": null,
+      "legenda": {
+        "y": 0.86
+      },
+      "palavras_chave": [
+        "he",
+        "whip"
+      ],
+      "grama_frente": true,
+      "cor_grama": "#1f3324"
+    }
+  ]
+}

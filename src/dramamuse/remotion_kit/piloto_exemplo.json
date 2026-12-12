@@ -1,0 +1,348 @@
+{
+  "estilo": "recortes",
+  "fps": 30,
+  "largura": 1080,
+  "altura": 1920,
+  "duracao_s": 15,
+  "audio": "piloto/exemplo/silencio.mp3",
+  "palavras": [
+    {
+      "t": "On",
+      "ini": 0.15,
+      "fim": 0.49
+    },
+    {
+      "t": "the",
+      "ini": 0.55,
+      "fim": 0.89
+    },
+    {
+      "t": "road",
+      "ini": 0.95,
+      "fim": 1.29
+    },
+    {
+      "t": "behind",
+      "ini": 1.35,
+      "fim": 1.69
+    },
+    {
+      "t": "the",
+      "ini": 1.75,
+      "fim": 2.09
+    },
+    {
+      "t": "field",
+      "ini": 2.15,
+      "fim": 2.49
+    },
+    {
+      "t": "a",
+      "ini": 2.55,
+      "fim": 2.89
+    },
+    {
+      "t": "boy",
+      "ini": 2.95,
+      "fim": 3.29
+    },
+    {
+      "t": "heard",
+      "ini": 3.35,
+      "fim": 3.69
+    },
+    {
+      "t": "a",
+      "ini": 3.75,
+      "fim": 4.09
+    },
+    {
+      "t": "whistle",
+      "ini": 4.15,
+      "fim": 4.49
+    },
+    {
+      "t": "in",
+      "ini": 4.55,
+      "fim": 4.89
+    },
+    {
+      "t": "the",
+      "ini": 4.95,
+      "fim": 5.29
+    },
+    {
+      "t": "dark",
+      "ini": 5.35,
+      "fim": 5.69
+    },
+    {
+      "t": "He",
+      "ini": 5.75,
+      "fim": 6.09
+    },
+    {
+      "t": "ran",
+      "ini": 6.15,
+      "fim": 6.49
+    },
+    {
+      "t": "fast",
+      "ini": 6.55,
+      "fim": 6.89
+    },
+    {
+      "t": "through",
+      "ini": 6.95,
+      "fim": 7.29
+    },
+    {
+      "t": "the",
+      "ini": 7.35,
+      "fim": 7.69
+    },
+    {
+      "t": "tall",
+      "ini": 7.75,
+      "fim": 8.09
+    },
+    {
+      "t": "grass",
+      "ini": 8.15,
+      "fim": 8.49
+    },
+    {
+      "t": "but",
+      "ini": 8.55,
+      "fim": 8.89
+    },
+    {
+      "t": "the",
+      "ini": 8.95,
+      "fim": 9.29
+    },
+    {
+      "t": "whistle",
+      "ini": 9.35,
+      "fim": 9.69
+    },
+    {
+      "t": "followed",
+      "ini": 9.75,
+      "fim": 10.09
+    },
+    {
+      "t": "him",
+      "ini": 10.15,
+      "fim": 10.49
+    },
+    {
+      "t": "closer",
+      "ini": 10.55,
+      "fim": 10.89
+    },
+    {
+      "t": "and",
+      "ini": 10.95,
+      "fim": 11.29
+    },
+    {
+      "t": "closer",
+      "ini": 11.35,
+      "fim": 11.69
+    },
+    {
+      "t": "until",
+      "ini": 11.75,
+      "fim": 12.09
+    },
+    {
+      "t": "the",
+      "ini": 12.15,
+      "fim": 12.49
+    },
+    {
+      "t": "forest",
+      "ini": 12.55,
+      "fim": 12.89
+    },
+    {
+      "t": "went",
+      "ini": 12.95,
+      "fim": 13.29
+    },
+    {
+      "t": "silent",
+      "ini": 13.35,
+      "fim": 13.69
+    },
+    {
+      "t": "and",
+      "ini": 13.75,
+      "fim": 14.09
+    },
+    {
+      "t": "cold",
+      "ini": 14.15,
+      "fim": 14.49
+    }
+  ],
+  "cenas": [
+    {
+      "id": "s01",
+      "ini": 0,
+      "fim": 5.2,
+      "fundo": "piloto/exemplo/bg_planicie.png",
+      "camadas": [
+        {
+          "src": "piloto/exemplo/arvore_frente.png",
+          "plano": "frente",
+          "x": 0.82,
+          "y": 1.0,
+          "altura": 0.55,
+          "entrada": "sobe",
+          "espelhar": false,
+          "anim": "balanca"
+        }
+      ],
+      "mascote": {
+        "x": 0.34,
+        "y": 0.92,
+        "altura": 0.3,
+        "expressao": "medo",
+        "pose": "lanterna",
+        "olhando": "dir",
+        "src": "piloto/exemplo/mascote_lanterna.png",
+        "aspecto": 0.497,
+        "espelhar": false
+      },
+      "camera": {
+        "mov": "push_in",
+        "intensidade": 0.6
+      },
+      "particulas": "vagalumes",
+      "brilho": {
+        "x": 0.72,
+        "y": 0.3,
+        "cor": "#ffb347",
+        "raio": 0.18,
+        "pisca": true
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "whistle",
+        "behind"
+      ],
+      "legenda": {
+        "y": 0.86
+      }
+    },
+    {
+      "id": "s02",
+      "ini": 5.2,
+      "fim": 10.1,
+      "fundo": "piloto/exemplo/bg_floresta.png",
+      "camadas": [
+        {
+          "src": "piloto/exemplo/silbon_corpo.png",
+          "plano": "meio",
+          "x": 0.66,
+          "y": 0.95,
+          "altura": 0.8,
+          "entrada": "surge",
+          "espelhar": false,
+          "anim": "respira"
+        }
+      ],
+      "mascote": {
+        "x": 0.3,
+        "y": 0.94,
+        "altura": 0.26,
+        "expressao": "pavor",
+        "pose": "encolhido",
+        "olhando": "esq",
+        "src": "piloto/exemplo/mascote_encolhido.png",
+        "aspecto": 0.495,
+        "espelhar": true
+      },
+      "camera": {
+        "mov": "pan_dir",
+        "intensidade": 0.7
+      },
+      "particulas": "neblina",
+      "brilho": null,
+      "insercao": {
+        "tipo": "ficha",
+        "titulo": "EL SILBON",
+        "subtitulo": "THE WHISTLER",
+        "linhas": [
+          "Folclore dos Llanos",
+          "Assobia antes de aparecer"
+        ],
+        "imagem": "piloto/exemplo/silbon_rosto.png",
+        "ini": 0.6,
+        "fim": 4.2,
+        "x": 0.27,
+        "y": 0.52,
+        "largura": 0.46,
+        "altura": 0.27
+      },
+      "palavras_chave": [
+        "whistle",
+        "dark"
+      ],
+      "legenda": {
+        "y": 0.86
+      }
+    },
+    {
+      "id": "s03",
+      "ini": 10.1,
+      "fim": 15,
+      "fundo": "piloto/exemplo/bg_estrada.png",
+      "camadas": [
+        {
+          "src": "piloto/exemplo/silbon_corpo.png",
+          "plano": "frente",
+          "x": 0.54,
+          "y": 0.9,
+          "altura": 0.6,
+          "entrada": "desliza_dir",
+          "espelhar": true,
+          "anim": "flutua"
+        }
+      ],
+      "mascote": {
+        "x": 0.28,
+        "y": 0.95,
+        "altura": 0.28,
+        "expressao": "grito",
+        "pose": "correndo",
+        "olhando": "frente",
+        "src": "piloto/exemplo/mascote_correndo.png",
+        "aspecto": 0.631,
+        "espelhar": false
+      },
+      "camera": {
+        "mov": "punch_in",
+        "intensidade": 0.8
+      },
+      "particulas": "chuva",
+      "brilho": {
+        "x": 0.5,
+        "y": 0.62,
+        "cor": "#ff3b30",
+        "raio": 0.1,
+        "pisca": true
+      },
+      "insercao": null,
+      "palavras_chave": [
+        "forest",
+        "silent"
+      ],
+      "legenda": {
+        "y": 0.86
+      }
+    }
+  ]
+}

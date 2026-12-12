@@ -161,16 +161,21 @@ def tentativa(monkeypatch):
         try:
             return gerar(pasta, *args, **kwargs)
         except BaseException:
-            dados.update(arquivos(stage))
-            falhas.append((stage, canonico, antes))
+            tentativa = arquivos(stage)
+            dados.update(tentativa)
+            falhas.append((stage, canonico, antes, tentativa))
             raise
 
     monkeypatch.setattr(pipeline, "_gerar_episodio", observar)
     yield dados
-    for stage, canonico, antes in falhas:
+    for stage, canonico, antes, tentativa in falhas:
         assert not stage.exists()
         depois = arquivos(canonico)
         assert "publicacao.json" not in depois
+        for nome in ("template.json", "roteiro_template.json"):
+            if nome in depois and depois[nome] != antes.get(nome):
+                assert depois[nome] == tentativa[nome]
+                antes[nome] = tentativa[nome]
         permitidos = {"recuperacao.json", "roteiro.json", "post.md", "narracao.mp3",
                       "narracao.json", "legendas.srt", "legendas.ass", "manifesto.json"}
 
@@ -198,6 +203,21 @@ def dados_em_tmp_por_padrao(monkeypatch, tmp_path):
     exercita o padrao `out/` do cwd a apaga (o monkeypatch do teste roda depois).
     """
     monkeypatch.setenv("DRAMAMUSE_DADOS", str(tmp_path / "dados"))
+
+
+@pytest.fixture(autouse=True)
+def biblioteca_em_tmp_inexistente(monkeypatch, tmp_path):
+    """A suite nao le a biblioteca real do host (padrao `/projetos/...`).
+
+    Sem `DRAMAMUSE_BIBLIOTECA`, `biblioteca.raiz()` cairia na pasta de dados da
+    maquina: um asset real mudaria o resultado do teste e o CI nao teria a mesma
+    resposta. A raiz padrao da suite e uma pasta temporaria que nao existe (a
+    biblioteca fica indisponivel e o catalogo vazio); o teste que precisa de
+    assets define `DRAMAMUSE_BIBLIOTECA` no proprio corpo (monkeypatch roda depois).
+    """
+    from dramamuse import biblioteca
+
+    monkeypatch.setenv(biblioteca.ENV_RAIZ, str(tmp_path / "biblioteca-inexistente"))
 
 
 @pytest.fixture(autouse=True)

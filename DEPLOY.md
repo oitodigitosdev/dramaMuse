@@ -50,6 +50,8 @@ Para tornar o repositório público, siga esta ordem.
 Em um repositório público, o workflow de um PR de fork aprovado pode executar
 código em qualquer runner próprio ainda disponível para o repositório.
 
+O Instabox está desligado por padrão como executor do render Remotion desde 10/12/2026, reservado a outros projetos; só entra com `DRAMAMUSE_REMOTION_INSTABOX=1` (ou `DRAMAMUSE_REMOTION_EXECUTOR=instabox`).
+
 O deploy continua na VPS, com lock e testes locais de instalação (dispensa autorização à parte só no caminho aprovado em `AGENTS.md`).
 Trocar o executor da CI não instala releases, wrapper ou cron.
 
@@ -132,6 +134,42 @@ que corrige. Nunca instale cópia.
 troca do link e o rollback (voltar o link ou restaurar o backup
 `*.antes-link-*`) exigem autorização. Não altere o crontab nem execute o wrapper para testar em
 dados reais.
+
+## Mascote e SFX do T2 na VPS
+
+As pastas do T2 ficam fora da release e do repo, por isso o deploy não as
+troca nem as versiona:
+
+| Conteúdo | Padrão | Conteúdo esperado |
+|---|---|---|
+| Mascote | `/root/piloto-mascote` | as 9 poses de `MASCOTES_IMAGENS` no piloto: `parado_curioso.png`, `parado_medo.png`, `pavor.png`, `andando.png`, `correndo.png`, `lanterna.png`, `encolhido.png`, `alivio.png`, `grito.png` |
+| SFX reais | `/root/piloto-sfx/px` | mp3 do Pixabay; a proveniência vem de `src/dramamuse/templates/sfx_fontes.json` no repo |
+
+`DRAMAMUSE_T2_MASCOTE_DIR` e `DRAMAMUSE_T2_SFX_DIR` sobrescrevem as pastas. Fora
+do `--dry-run`, o pipeline valida todas as poses do mascote antes de pedir o
+roteiro ao LLM. SFX real sem entrada válida (página, autor, licença) no
+sidecar não é usado: o episódio cai no banco sintetizado e a `fontes_audio`
+registra o arquivo ignorado.
+
+O T2 usa `--teto-usd` para as imagens Runware quando informado. Sem a opção
+(como no job do turno), usa `DRAMAMUSE_T2_TETO_USD`, com padrão de US$ 1.00.
+A retomada preserva o gasto acumulado e o menor teto aplicável. Atingir o
+orçamento encerra a geração do episódio sem contar tentativa do T2.
+
+O render do T2 usa um workspace temporário dentro de
+`DRAMAMUSE_REMOTION_DIR` (padrão `/var/tmp/dramamuse-remotion`) e o remove ao
+terminar. Configure essa raiz em disco, fora da pasta de episódios.
+
+Conferir na VPS (só leitura):
+
+```bash
+ls /root/piloto-mascote/*.png | wc -l    # >= 9 poses configuradas
+ls /root/piloto-sfx/px/*.mp3 | wc -l     # 0 é válido: só banco sintetizado
+python3 -c "from dramamuse.templates import animado; print(sorted(animado.carregar_sfx_fontes()))"
+```
+
+O `--verificar` do T2 exige `legendas.srt` na pasta do episódio (o adaptador
+exporta das marcas do piloto); ausente reprova.
 
 ## Hospedagem do vídeo na publicação
 

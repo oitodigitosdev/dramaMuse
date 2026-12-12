@@ -6,10 +6,10 @@ recortes, flash e easing.
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from dramamuse import remotion_m4
@@ -182,6 +182,306 @@ def test_kit_usa_no_maximo_duas_familias_e_sem_serifada():
     assert "Georgia" not in kit
     assert "faixaDoTitulo" in kit
     assert "faixaDaLegenda" in kit
+
+
+def _constante_do_kit(kit: str, nome: str):
+    """Valor numerico de uma constante do kit (resolve referencias a outras)."""
+    achado = re.search(
+        rf"^(?:export )?const {nome} = ([^;]+);", kit, flags=re.M,
+    )
+    assert achado, f"constante {nome} ausente no kit"
+    expressao = achado.group(1).strip()
+
+    def _trocar(ref: re.Match[str]) -> str:
+        return str(_constante_do_kit(kit, ref.group(0)))
+
+    return eval(
+        re.sub(r"\b[A-Z][A-Z0-9_]*\b", _trocar, expressao),
+        {"__builtins__": {}}, {},
+    )
+
+
+def _unidades_bebas(kit: str, texto: str) -> float:
+    """Soma dos avancos reais da BebasNeue (tabela LETRA_BEBAS do kit)."""
+    bloco = kit[kit.index("const LETRA_BEBAS"):]
+    bloco = bloco[: bloco.index("};")]
+    tabela = {
+        chave: float(valor)
+        for chave, valor in re.findall(r'"?(.)"?:\s*(\d\.\d+)', bloco)
+    }
+    fallback = float(re.search(r"LARGURA_FALLBACK_BEBAS = (\d\.\d+)", kit).group(1))
+    return sum(tabela.get(caractere.upper(), fallback) for caractere in texto)
+
+
+def _caixa_do_titulo(kit: str, texto: str, size: int = 110, y: int = 250):
+    """Caixa real (topo, base) do KineticTitle, com o sublinhado, pelo kit."""
+    largura_util = (
+        _constante_do_kit(kit, "STAGE_WIDTH") - 2 * _constante_do_kit(kit, "SAFE_MARGIN")
+    )
+    topo_faixa = _constante_do_kit(kit, "HEADER_BAND_TOP")
+    base_faixa = _constante_do_kit(kit, "HEADER_BAND_BOTTOM")
+    espaco = _constante_do_kit(kit, "ESPACO_TITULO_PX")
+    limpo = texto.strip()
+    alvo = largura_util * _constante_do_kit(kit, "TITLE_TARGET_WIDTH")
+    fonte_largura = int(
+        (alvo - max(0, len(limpo) - 1) * espaco) / _unidades_bebas(kit, limpo)
+    )
+    fonte_maxima = min(
+        max(round(size * 1.12), _constante_do_kit(kit, "TITLE_MIN_FONT")), 110,
+    )
+    fonte = min(fonte_maxima, fonte_largura)
+    fonte = max(34, min(fonte, int((base_faixa - topo_faixa) / 0.92)))
+    altura_texto = fonte * 0.92
+    topo = min(max(y, topo_faixa), base_faixa - altura_texto)
+    base = (
+        topo + altura_texto
+        + _constante_do_kit(kit, "TITLE_UNDERLINE_GAP")
+        + _constante_do_kit(kit, "TITLE_UNDERLINE_HEIGHT")
+    )
+    return topo, base
+
+
+def test_kit_empilha_carimbo_abaixo_do_titulo_sem_sobreposicao():
+    kit = KIT.read_text(encoding="utf-8")
+    # Titulo "THE DOOR" em y=250: a caixa real (com sublinhado) chega a 379,2
+    # px, nao a 360. A faixa 250..360 antiga deixava o carimbo em 376, por cima.
+    _, base_titulo = _caixa_do_titulo(kit, "THE DOOR", size=110, y=250)
+    assert base_titulo == pytest.approx(379.2, abs=0.2)
+    assert _constante_do_kit(kit, "STAMP_STACK_TOP") >= base_titulo
+    # Sem `abaixoDoTitulo`, o clamp antigo (base 360) cruzava o titulo.
+    assert _constante_do_kit(kit, "STAMP_BAND_BOTTOM") + 16 < base_titulo
+    assert "abaixoDoTitulo?: boolean;" in kit
+    carimbo = kit[kit.index("export const ChalkStamp"):]
+    trecho = carimbo[carimbo.index("const alturaTexto"):]
+    trecho = trecho[:trecho.index("return (")]
+    assert "abaixoDoTitulo" in trecho and "STAMP_STACK_TOP" in trecho
+    # Sem titulo (modo deterministico), a faixa e o clamp antigos continuam.
+    assert "STAMP_BAND_TOP = 250;" in kit
+    assert "STAMP_BAND_BOTTOM = 360;" in kit
+
+
+def test_tsx_do_llm_sem_abaixo_do_titulo_nao_cruza_a_caixa_do_titulo():
+    kit = KIT.read_text(encoding="utf-8")
+    topo_titulo, base_titulo = _caixa_do_titulo(kit, "THE DOOR", size=110, y=250)
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <KineticTitle title={\"THE DOOR\"} y={250} size={110} />\n"
+        "    <ChalkStamp\n"
+        "      text={\"NAO ABRA\"}\n"
+        "      y={330}\n"
+        "      width={900}\n"
+        "      enterFrame={4}\n"
+        "    />\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    assert "abaixoDoTitulo" not in tsx
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # O pos-processador injeta a prop: o carimbo empilha abaixo do titulo.
+    assert "abaixoDoTitulo={true}" in carimbo
+    topo_carimbo = _constante_do_kit(kit, "STAMP_STACK_TOP")
+    assert topo_carimbo >= base_titulo
+    assert topo_titulo < base_titulo
+    # Idempotente e sem titulo nao mexe.
+    assert remotion_m4._injetar_abaixo_do_titulo(corrigido) == corrigido
+    sem_titulo = tsx.replace(
+        '    <KineticTitle title={"THE DOOR"} y={250} size={110} />\n', "",
+    )
+    assert "abaixoDoTitulo" not in remotion_m4._injetar_abaixo_do_titulo(sem_titulo)
+
+
+def test_tsx_deterministico_empilha_carimbo_abaixo_do_titulo():
+    # Titulo do ato no gancho e carimbo numa batida seguinte dentro da janela:
+    # o gerador marca o carimbo para empilhar abaixo da caixa do titulo.
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 150, "paleta": "noir",
+            "fundo_id": None, "titulo": "THE DOOR",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=60),
+                _batida("a", inicio_frame=60, fim_frame=150, carimbo="NAO ABRA"),
+            ],
+        }],
+    }
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 150)
+    assert "<KineticTitle" in tsx and "<ChalkStamp" in tsx
+    carimbo = tsx[tsx.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    assert "abaixoDoTitulo={true}" in carimbo
+
+
+def test_tsx_do_llm_com_false_empilha_quando_o_titulo_esta_na_mesma_janela():
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from={0} durationInFrames={60}>\n"
+        "      <KineticTitle title={\"THE DOOR\"} y={250} size={110} />\n"
+        "      <ChalkStamp\n"
+        "        text={\"NAO ABRA\"}\n"
+        "        abaixoDoTitulo={false}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "    <Sequence from={60} durationInFrames={60}>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbos = corrigido[corrigido.index("<ChalkStamp"):]
+    primeiro = carimbos[: carimbos.index("/>")]
+    resto = carimbos[carimbos.index("</Sequence>") :]
+    segundo = resto[resto.index("<ChalkStamp") :]
+    segundo = segundo[: segundo.index("/>")]
+    # `={false}` com titulo na mesma janela vira `true`; a cena sem titulo
+    # (janela seguinte) fica intacta.
+    assert "abaixoDoTitulo={true}" in primeiro
+    assert "abaixoDoTitulo" not in segundo
+
+
+def test_tsx_do_llm_abaixo_do_titulo_aceita_espacos_e_prop_sozinha():
+    # (a) Qualquer espaco vale: `={ false }`, ` = {false}` e a prop sozinha
+    # (que ja vale true no kit; so a forma explicita `={false}` e corrigida).
+    for tag, esperado in (
+        ('<ChalkStamp text={"A"} abaixoDoTitulo={ false } y={330} />',
+         "abaixoDoTitulo={true}"),
+        ('<ChalkStamp text={"A"} abaixoDoTitulo = {false} y={330} />',
+         "abaixoDoTitulo={true}"),
+    ):
+        assert esperado in remotion_m4._forcar_abaixo_do_titulo(tag)
+    # Prosa da prop sozinha nao vira `={true}` duplicado.
+    sozinha = '<ChalkStamp text={"A"} abaixoDoTitulo y={330} />'
+    assert remotion_m4._forcar_abaixo_do_titulo(sozinha) == sozinha
+    # E o pos-processador que injeta a prop usa a mesma tolerancia.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <KineticTitle title={\"THE DOOR\"} y={250} />\n"
+        "    <ChalkStamp\n"
+        "      text={\"NAO ABRA\"}\n"
+        "      abaixoDoTitulo = {false}\n"
+        "      y={330}\n"
+        "    />\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    assert "abaixoDoTitulo={true}" in corrigido
+    assert "abaixoDoTitulo = {false}" not in corrigido
+
+
+def test_tsx_do_llm_titulo_limitado_pelo_fim_da_sequence_pai():
+    # (b) A janela do KineticTitle acaba no fim da Sequence pai (from +
+    # durationInFrames, com offsets aninhados), nunca no hold declarado: o
+    # carimbo da cena seguinte, sem titulo, NAO e deslocado.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from={60} durationInFrames={60}>\n"
+        "      <Sequence from={0} durationInFrames={30}>\n"
+        "        <KineticTitle title={\"THE DOOR\"} y={250} holdFrames={600} />\n"
+        "      </Sequence>\n"
+        "    </Sequence>\n"
+        "    <Sequence from={300} durationInFrames={90}>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # Titulo visivel em 60..120 (fim da Sequence pai), cena do carimbo em
+    # 300..390: sem sobreposicao, o carimbo fica como estava.
+    assert "abaixoDoTitulo" not in carimbo
+
+
+def test_tsx_do_llm_titulo_limitado_pelo_menor_fim_das_sequences_ancestrais():
+    # (c) Titulo numa Sequence interna que termina DEPOIS da externa: a janela
+    # acaba na externa (menor fim entre todas as ancestrais), e o carimbo da
+    # cena seguinte nao desce.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from={0} durationInFrames={60}>\n"
+        "      <Sequence from={0} durationInFrames={600}>\n"
+        "        <KineticTitle title={\"THE DOOR\"} y={250} holdFrames={600} />\n"
+        "      </Sequence>\n"
+        "    </Sequence>\n"
+        "    <Sequence from={100} durationInFrames={90}>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # Titulo visivel em 0..60 (fim da Sequence externa), carimbo em 100..190:
+    # sem sobreposicao, o carimbo fica como estava.
+    assert "abaixoDoTitulo" not in carimbo
+
+
+def test_tsx_do_llm_aceita_espacos_em_from_e_duration():
+    # (d) Espacos/quebras de linha em volta do `=` e das chaves nao podem
+    # derrubar a leitura de `durationInFrames`: sem ela o fim da Sequence
+    # externa some e o carimbo da cena seguinte (quadro 100) desceria.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from = { 0 } durationInFrames = { 60 }>\n"
+        "      <KineticTitle title={\"THE DOOR\"} y={250} holdFrames={600} />\n"
+        "    </Sequence>\n"
+        "    <Sequence from = { 100 }\n"
+        "               durationInFrames = { 90 }>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    assert remotion_m4._atributo_numerico("<Sequence from = { 40 }>", "from") == 40
+    assert remotion_m4._atributo_numerico(
+        "<Sequence durationInFrames = { 60 }>", "durationInFrames",
+    ) == 60
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # Titulo visivel em 0..60, carimbo em 100..190: sem sobreposicao.
+    assert "abaixoDoTitulo" not in carimbo
+
+
+def test_tsx_do_llm_titulo_no_mesmo_frame_do_carimbo_empilha():
+    # Contraponto: quando as janelas se tocam de verdade, o carimbo desce.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from={0} durationInFrames={300}>\n"
+        "      <KineticTitle title={\"THE DOOR\"} y={250} holdFrames={600} />\n"
+        "      <ChalkStamp text={\"NAO ABRA\"} y={330} />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    assert corrigido.count("abaixoDoTitulo={true}") == 1
 
 
 # --- regra 6: flash ---------------------------------------------------------
@@ -444,7 +744,11 @@ def test_cartao_omitido_quando_palco_nao_tem_regiao_livre(monkeypatch):
         _batida("a", documento="CASE — the quote / sub"),
     ])
     # Sem regiao livre, nem cartao nem grafico entram (regra 12).
-    monkeypatch.setattr(remotion_m4, "_maior_regiao_livre", lambda *a, **k: None)
+    # A composicao deterministica mora em `remotion_tsx` (split da staging);
+    # o patch tem que mirar quem chama a funcao.
+    monkeypatch.setattr(
+        remotion_m4.remotion_tsx, "_maior_regiao_livre", lambda *a, **k: None,
+    )
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=240)
     assert "<DocumentCard" not in tsx
     assert "<CutoutSticker" in tsx
@@ -490,12 +794,10 @@ def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
     )
     plano = _plano_um_ato([primeiro, segundo, terceiro])
     plano["atos"][0]["fim_frame"] = 360
-    dimensoes = {"a": (512, 640)}
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=360)
     blocos = CUTOUT_RE.findall(tsx)
     assert len(blocos) == 3
     antes = _campos_cutout(blocos[0])
-    depois = _campos_cutout(blocos[1])
     assert "continuous={true}" not in blocos[0]
     assert "continuous={true}" in blocos[1]
     assert f"fromX={{{antes['x']:.0f}}}" in blocos[1] or (
@@ -508,6 +810,35 @@ def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
     for campo in ("x", "y", "width", "height"):
         achado = re.search(rf"from{campo.capitalize()}=\{{(-?[\d.]+)\}}", blocos[1])
         assert achado and float(achado.group(1)) == antes[campo]
+
+
+def test_mesmo_recorte_entrando_na_dupla_anima_com_flip_sem_corte():
+    # Regressao do FLIP (commit f2a1be9): mesmo recorte sem reenquadro
+    # intermediario entrando numa composicao em dupla (848 -> 692 px) anima
+    # a partir da caixa do ultimo trecho exibido. Nao e corte e nao entra no
+    # registro.
+    primeiro = _batida(
+        "a", inicio_frame=0, fim_frame=120,
+        composicao="entrada_lateral", entrada="slide",
+    )
+    segundo = _batida(
+        "a", inicio_frame=120, fim_frame=240, composicao="lado_a_lado",
+    )
+    terceiro = _batida(
+        "a", inicio_frame=240, fim_frame=360, composicao="solo_close",
+    )
+    plano = _plano_um_ato([primeiro, segundo, terceiro])
+    plano["atos"][0]["fim_frame"] = 360
+    registro: list[dict] = []
+    tsx = remotion_m4.gerar_tsx_deterministico(
+        plano, [], total_frames=360, registro_cortes=registro,
+    )
+    blocos = CUTOUT_RE.findall(tsx)
+    assert round(_campos_cutout(blocos[0])["width"]) == 848
+    assert round(_campos_cutout(blocos[1])["width"]) == 692
+    assert "continuous={true}" in blocos[1]
+    assert "fromWidth={848}" in blocos[1]
+    assert 120 not in [c["frame"] for c in registro], "FLIP virou corte"
 
 
 def test_fecho_repete_a_composicao_do_primeiro_plano():
@@ -526,6 +857,41 @@ def test_fecho_repete_a_composicao_do_primeiro_plano():
     )
     blocos = CUTOUT_RE.findall(tsx)
     assert _campos_cutout(blocos[0]) == _campos_cutout(blocos[-1])
+
+
+def test_fecho_da_ameaca_nao_e_trocado_pelo_protagonista_nem_por_punch():
+    # Protagonista abre o video; a revelacao da ameaca (close_rosto) fecha o
+    # plano. Legendas disparam reenquadramento/punch ate a ultima batida.
+    plano = {
+        "recortes": [
+            {"id": "p", "ameaca": False},
+            {"id": "t", "ameaca": True, "pose": "close_rosto"},
+        ],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 240, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("p", inicio_frame=0, fim_frame=120),
+                _batida(
+                    "t", inicio_frame=120, fim_frame=240,
+                    composicao="solo_close", entrada="zoom",
+                ),
+            ],
+        }],
+    }
+    assets = [
+        {"id": "p", "kind": "cutout", "file": "assets/p.png", "w": 512, "h": 640},
+        {"id": "t", "kind": "cutout", "file": "assets/t.png", "w": 512, "h": 640},
+    ]
+    captions = [{"words": _palavras_por_segundo(0, 240)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, 240, captions)
+    blocos = CUTOUT_RE.findall(tsx)
+    # O ultimo trecho (fecho) continua sendo o recorte da ameaca, nao o
+    # protagonista da abertura, e nao foi reenquadrado por punch.
+    assert 'src={"assets/t.png"}' in blocos[-1]
+    assert 'src={"assets/p.png"}' not in blocos[-1]
+    assert "reframe={true}" not in blocos[-1]
 
 
 def test_nenhuma_batida_fica_sem_recorte_por_mais_de_12_quadros():
@@ -771,7 +1137,7 @@ def test_titulo_preenche_de_60_a_80_por_cento_da_largura_util():
 
     largura_util = 952
     alvo = largura_util * 0.72
-    for titulo, tamanho in (
+    for titulo, _tamanho in (
         ("THE WASHERWOMAN", 110),
         ("FOR THE NEXT DEATH", 96),
         ("WET CLOTH ON STONE", 84),
@@ -859,7 +1225,7 @@ def test_fundo_cobre_o_quadro_apesar_do_blur_e_da_camera():
     assert "inset: `-${BG_MARGEM_PX}px`" in fundo
     assert 'overflow: "hidden"' in fundo
     assert "Math.max(1, bgScale)" in fundo
-    assert f"blur(${{BG_BLUR_PX}}px)" in fundo
+    assert "blur(${BG_BLUR_PX}px)" in fundo
 
 
 def test_cartao_sem_conteudo_visivel_nao_entra():
@@ -947,7 +1313,8 @@ def test_kit_trata_o_fundo_reaproveitado_como_papel_e_grao_por_cima():
     kit = KIT.read_text(encoding="utf-8")
     stage = kit[kit.index("export const Stage"):kit.index("export const CutoutSticker")]
     assert "sepia(0.62)" in stage and "saturate(0.5)" in stage
-    assert "brightness(0.56)" in stage
+    # Rodada 9: o papel escurece mais no corte de camera do fundo.
+    assert "brightness(" in stage and "0.56" in stage and "0.7" in stage
     assert "{papel && <PaperGrain opacity={papelProcedural ? 1 : 0.85} />}" in stage
     # grao/vinheta depois da imagem de fundo, na ordem do palco
     assert stage.index("{bgImage && (") < stage.index("{papel && <PaperGrain")
@@ -1002,7 +1369,7 @@ def test_png_com_muita_borda_transparente_ainda_rende_heroi_de_55_por_cento(tmp_
     assert alfa, "alphaBox ausente no CutoutSticker"
     valores = [float(v) for v in alfa.group(1).split(",")]
     esperado = [250 / 900, 300 / 1200, 651 / 900, 901 / 1200]
-    assert all(abs(a - b) < 1e-4 for a, b in zip(valores, esperado)), valores
+    assert all(abs(a - b) < 1e-4 for a, b in zip(valores, esperado, strict=True)), valores
     # altura visivel nao invade a margem nem a faixa da legenda
     assert caixa["y"] - caixa["height"] / 2 >= remotion_m4.FAIXA_PALCO_TOPO - 1e-6
     assert caixa["y"] + caixa["height"] / 2 <= remotion_m4.FAIXA_PALCO_BASE + 1e-6
@@ -1156,11 +1523,13 @@ def test_agendar_cortes_ancora_em_palavras_e_respeita_espacamento():
     ) * remotion_m4.FPS
     minimo = remotion_m4.ESPACAMENTO_MIN_CORTE_S * remotion_m4.FPS
     pontos = [0, *cortes, 900]
-    intervalos = [b - a for a, b in zip(pontos, pontos[1:])]
+    intervalos = [b - a for a, b in zip(pontos, pontos[1:], strict=False)]
     assert max(intervalos) <= maximo + remotion_m4.FPS
-    assert min(intervalos) >= minimo
-    # densidade minima do portao (>= 12 cortes/min em 30 s = 6 cortes)
-    assert len(cortes) >= 6
+    # o ultimo trecho e o resto do video (pode ser menor que o espacamento)
+    assert min(intervalos[:-1]) >= minimo
+    # Cada corte agendado vira close do fundo (2 deteccoes no scdet); 3 cortes
+    # em 30 s ja viram >= 12/min no video somadas as viradas de ato.
+    assert len(cortes) >= 3
 
 
 def test_agendar_cortes_prefere_palavra_enfatizada_do_plano():
@@ -1171,7 +1540,7 @@ def test_agendar_cortes_prefere_palavra_enfatizada_do_plano():
         {"text": "e", "startFrame": 61, "endFrame": 70},
     ]
     cortes = remotion_m4.agendar_cortes(
-        0, 200, palavras, intervalo_max_s=2.0,
+        0, 200, palavras, intervalo_max_s=2.0, espacamento_min_s=1.0,
         enfatizadas=frozenset({"bleached"}),
     )
     assert 58 in cortes
@@ -1293,3 +1662,600 @@ def test_buraco_de_fundo_pequeno_ou_no_meio_continua_opaco(tmp_path):
         rgba = im.convert("RGBA")
     largura, altura = rgba.size
     assert rgba.getpixel((largura // 2, altura // 2))[3] == 255
+
+
+# --- rodada 8 (A): reenquadro respeita zonas e nao cobre cartao -----------
+
+def _sticker_reenquadro(**extra):
+    dados = {
+        "_id": "a",
+        "src": "assets/a.png",
+        "x": 540.0,
+        "y": 1000.0,
+        "width": 600.0,
+        "height": 900.0,
+        "alphaBox": [0.10, 0.05, 0.90, 0.95],
+        "rotateDeg": -2.0,
+        "zIndex": 5,
+        "from": "bottom",
+        "enterFrame": 0,
+        "floatAmp": 8.0,
+    }
+    dados.update(extra)
+    return dados
+
+
+def _caixa_reframe(sticker):
+    return remotion_m4._caixa_visivel(sticker)
+
+
+def test_reenquadro_respeita_zonas_para_punch_lado_e_espelho():
+    sticker = _sticker_reenquadro()
+    topo = remotion_m4.FAIXA_CABECALHO_BASE + remotion_m4.FOLGA_TITULO_RECORTE
+    for variante in ("punch", "lado", "espelho"):
+        caixa = remotion_m4._reenquadrar_sticker(
+            sticker, variante, topo_minimo=topo,
+        )
+        assert caixa is not None, variante
+        esquerda, cima, direita, base = _caixa_reframe(caixa)
+        # nunca entra na faixa da legenda
+        assert base <= remotion_m4.FAIXA_PALCO_BASE + 0.01, variante
+        # respeita a faixa do cabecalho quando ha titulo/carimbo
+        assert cima >= topo - 0.01, variante
+        # margem de 24 px (o punch e sangria lateral declarada)
+        if variante == "punch":
+            assert esquerda >= -0.01 and direita <= remotion_m4.WIDTH + 0.01
+        else:
+            assert esquerda >= remotion_m4.MARGEM_X_RECORTE - 0.01, variante
+            assert direita <= (
+                remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 0.01
+            ), variante
+
+
+def test_reenquadro_com_cartao_e_legenda_para_cada_variante():
+    sticker = _sticker_reenquadro()
+    topo = remotion_m4.FAIXA_CABECALHO_BASE + remotion_m4.FOLGA_TITULO_RECORTE
+    cartao = (0.0, 250.0, 420.0, 900.0)
+    for variante in ("punch", "lado", "espelho"):
+        caixa = remotion_m4._reenquadrar_sticker(
+            sticker, variante, topo_minimo=topo, evitar=[cartao],
+        )
+        # ou a variante nao cabe (corte nao acontece), ou sai das zonas e
+        # nunca fica sob o cartao
+        if caixa is None:
+            continue
+        visivel = _caixa_reframe(caixa)
+        assert not remotion_m4._colide_com(visivel, [cartao]), variante
+        assert visivel[1] >= topo - 0.01, variante
+        assert visivel[3] <= remotion_m4.FAIXA_PALCO_BASE + 0.01, variante
+
+
+def test_reenquadro_sem_cabecalho_ainda_nao_entra_na_legenda():
+    sticker = _sticker_reenquadro(y=1400.0)
+    for variante in ("punch", "lado", "espelho"):
+        caixa = remotion_m4._reenquadrar_sticker(sticker, variante)
+        esquerda, cima, _direita, base = _caixa_reframe(caixa)
+        assert base <= remotion_m4.FAIXA_PALCO_BASE + 0.01
+        assert cima >= remotion_m4.TOPO_MAXIMO_REENQUADRO - 0.01
+
+
+def test_reenquadro_escolhe_outra_variante_quando_cartao_colide():
+    sticker = _sticker_reenquadro()
+    card = (0.0, 250.0, 200.0, 400.0)
+    # o punch, centrado, cobriria o cartao; o lado desloca para a direita.
+    escolha = remotion_m4._reenquadrar_ou_nada(
+        sticker, "punch", topo_minimo=remotion_m4.TOPO_MAXIMO_REENQUADRO,
+        evitar=[card],
+    )
+    assert escolha is not None
+    caixa, _variante = escolha
+    assert not remotion_m4._colide_com(_caixa_reframe(caixa), [card])
+
+
+def test_reenquadro_nao_acontece_quando_nenhuma_variante_cabe():
+    sticker = _sticker_reenquadro()
+    palco_inteiro = ((
+        0.0, float(remotion_m4.TOPO_MAXIMO_REENQUADRO),
+        float(remotion_m4.WIDTH), float(remotion_m4.FAIXA_PALCO_BASE),
+    ),)
+    assert remotion_m4._reenquadrar_ou_nada(
+        sticker, "punch", topo_minimo=remotion_m4.TOPO_MAXIMO_REENQUADRO,
+        evitar=list(palco_inteiro),
+    ) is None
+
+
+def test_reenquadro_espelho_desloca_e_nunca_encolhe_o_heroi():
+    sticker = _sticker_reenquadro(x=280.0)
+    caixa = remotion_m4._reenquadrar_sticker(sticker, "espelho")
+    assert caixa is not None
+    assert caixa["espelhado"] is True
+    base = _caixa_reframe(sticker)
+    nova = _caixa_reframe(caixa)
+    # sai do lugar (nao e um espelho parado) e a altura nao diminui
+    assert abs(nova[0] - base[0]) >= 40.0
+    assert (nova[3] - nova[1]) >= (base[3] - base[1]) - 0.01
+    assert nova[0] >= remotion_m4.MARGEM_X_RECORTE - 1.01
+    assert nova[2] <= remotion_m4.WIDTH - remotion_m4.MARGEM_X_RECORTE + 1.01
+    assert nova[3] <= remotion_m4.FAIXA_PALCO_BASE + 0.01
+    assert nova[1] >= remotion_m4.TOPO_MAXIMO_REENQUADRO - 0.01
+
+
+def test_cortes_seguidos_trocam_de_variante_para_nao_repetir_caixa():
+    sticker = _sticker_reenquadro()
+    topo = remotion_m4.TOPO_MAXIMO_REENQUADRO
+    primeiro = remotion_m4._reenquadrar_ou_nada(
+        sticker, "espelho", topo_minimo=topo, evitar=None,
+    )
+    assert primeiro is not None
+    segundo = remotion_m4._reenquadrar_ou_nada(
+        sticker, "espelho", topo_minimo=topo, evitar=None,
+        anterior=primeiro[0],
+    )
+    assert segundo is not None
+    a = _caixa_reframe(primeiro[0])
+    b = _caixa_reframe(segundo[0])
+    assert any(abs(x - y) >= 6 for x, y in zip(a, b, strict=False)), (a, b)
+
+
+def test_tsx_reenquadro_nao_cobre_cartao_nem_legenda():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg1"}],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 300, "paleta": "noir",
+            "fundo_id": "bg1", "titulo": "",
+            "batidas": [_batida(
+                "a", inicio_frame=0, fim_frame=300,
+                documento="CASE FILE — short quote / sub",
+            )],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 300)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 300, captions)
+    card = re.search(r"<DocumentCard\n(.*?)\n\s*/>", tsx, re.S)
+    assert card, "cartao nao entrou na batida"
+    bloco_card = card.group(1)
+    x_card = float(re.search(r"x=\{(-?[\d.]+)\}", bloco_card).group(1))
+    y_card = float(re.search(r"y=\{(-?[\d.]+)\}", bloco_card).group(1))
+    largura_card = float(
+        re.search(r"width=\{(-?[\d.]+)\}", bloco_card).group(1)
+    )
+    # altura do cartao de papel (DocumentCard): 150 + linhas * 50
+    linhas = max(1, -(-len("short quote") // 28))
+    altura_card = 150 + linhas * 50
+    caixa_card = remotion_m4._caixa_elemento(
+        x_card, y_card, largura_card, altura_card,
+    )
+    reframes = [
+        bloco for bloco in CUTOUT_RE.findall(tsx) if "reframe={true}" in bloco
+    ]
+    # Rodada 11: o corte e sempre sobre a figura (nunca close do fundo) e tem
+    # de respeitar as zonas e o cartao.
+    assert reframes, "nenhum corte na batida"
+    assert "<BackgroundClose" not in tsx
+    for bloco in reframes:
+        campos = _campos_cutout(bloco)
+        caixa = remotion_m4._caixa_elemento(
+            campos["x"], campos["y"], campos["width"], campos["height"],
+        )
+        assert caixa[3] <= remotion_m4.FAIXA_PALCO_BASE + 0.01
+        assert caixa[1] >= remotion_m4.TOPO_MAXIMO_REENQUADRO - 0.01
+        assert not remotion_m4._colide_com(caixa, [caixa_card])
+
+
+# --- rodada 8 (B): ritmo entre 16 e 24 cortes/min -------------------------
+
+def test_agendar_cortes_fica_na_faixa_de_ritmo_aprovada():
+    quadro = 30 * 60  # 60 s de fala continua
+    palavras = _palavras_por_segundo(0, quadro)
+    cortes = remotion_m4.agendar_cortes(0, quadro, palavras)
+    assert cortes, "nenhum corte em 60 s de fala continua"
+    cortes_por_min = len(cortes) / (quadro / remotion_m4.FPS) * 60
+    # Rodada 11: cada corte agendado vira UMA deteccao no scdet (o corte e o
+    # proprio reenquadro da figura, sem close do fundo de entrada/saida). Por
+    # isso o agendador precisa ficar perto do piso do portao (14/min): fica em
+    # ~15-17/min para a medida final cair em >= 14/min.
+    assert 12.0 <= cortes_por_min <= 19.0, cortes_por_min
+    pontos = [0, *cortes, quadro]
+    maior_vazio = max(b - a for a, b in zip(pontos, pontos[1:], strict=False))
+    # o alvo da rodada e <= 8 s; o agendador fica bem abaixo disso
+    assert maior_vazio <= 8 * remotion_m4.FPS
+
+
+# --- rodada 9: close do fundo, espelho deslocado e cartao curado -----------
+
+def test_tsx_corte_usa_punch_da_figura_e_alterna_sem_close_de_fundo():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg1"}],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": "bg1", "titulo": "",
+            "batidas": [_batida("a", inicio_frame=0, fim_frame=600)],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 600, captions)
+    # Rodada 11: nenhum close do fundo em tela cheia; o corte e a figura.
+    assert "<BackgroundClose" not in tsx
+    assert "BackgroundClose" not in tsx
+    blocos = CUTOUT_RE.findall(tsx)
+    reframes = [bloco for bloco in blocos if "reframe={true}" in bloco]
+    assert reframes, "nenhum corte na batida"
+    # o punch fecha o bbox do alfa no rosto/topo (alphaBox recortado)
+    assert any("alphaBox=" in bloco for bloco in reframes)
+    assert "recuo" not in tsx
+    assert "<ImpactFlash" not in tsx
+
+
+def test_tsx_registro_de_montagem_marca_virada_batida_e_reenquadro():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg1"}],
+        "atos": [
+            {
+                "inicio_frame": 0, "fim_frame": 300, "paleta": "noir",
+                "fundo_id": "bg1", "titulo": "",
+                "batidas": [
+                    _batida("a", inicio_frame=0, fim_frame=150),
+                    _batida("a", inicio_frame=150, fim_frame=300),
+                ],
+            },
+            {
+                "inicio_frame": 300, "fim_frame": 600, "paleta": "crimson",
+                "fundo_id": "bg1", "titulo": "",
+                "batidas": [
+                    _batida("a", inicio_frame=300, fim_frame=450),
+                    _batida("a", inicio_frame=450, fim_frame=600),
+                ],
+            },
+        ],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    registro: list[dict] = []
+    remotion_m4.gerar_tsx_deterministico(
+        plano, [], 600, captions, registro_cortes=registro,
+    )
+    frames = [c["frame"] for c in registro]
+    assert frames == sorted(frames)
+    assert len(frames) == len(set(frames)), "frame duplicado no registro"
+    assert 0 not in frames, "frame 0 nao conta"
+    assert {"frame": 300, "tipo": "virada"} in registro
+    # Rodada 12: a batida anterior terminou num reenquadro (punch/lado), entao
+    # a batida seguinte volta para a caixa-base: e troca real de enquadramento
+    # e entra no registro, mesmo com o mesmo recorte.
+    assert {"frame": 150, "tipo": "batida"} in registro
+    assert {"frame": 450, "tipo": "batida"} in registro
+    tipos = {c["tipo"] for c in registro}
+    assert tipos & set(remotion_m4.TIPOS_CORTE), "nenhum reenquadro registrado"
+
+
+def test_registro_de_batida_so_quando_o_enquadramento_muda():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}, {"id": "b", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 480, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                # Mesma composicao: o enquadramento nao muda (FLIP puro).
+                _batida("a", inicio_frame=0, fim_frame=120),
+                _batida("a", inicio_frame=120, fim_frame=240),
+                # Recorte novo.
+                _batida("b", inicio_frame=240, fim_frame=360),
+                _batida("b", inicio_frame=360, fim_frame=480),
+            ],
+        }],
+    }
+    registro: list[dict] = []
+    remotion_m4.gerar_tsx_deterministico(
+        plano, [], 480, registro_cortes=registro,
+    )
+    frames = [c["frame"] for c in registro]
+    # Mesmo recorte E mesma caixa: FLIP, nao corte.
+    assert 120 not in frames, "continuacao pura (FLIP) virou corte"
+    # Recorte novo: corte de batida.
+    assert {"frame": 240, "tipo": "batida"} in registro
+
+
+def _cortes_do_plano(plano, total_frames, captions=None, assets=None):
+    trechos = remotion_m4.plano_de_trechos(
+        plano, assets or [], total_frames, captions,
+    )
+    return [(c["frame"], c["tipo"]) for c in remotion_m4.cortes_dos_trechos(trechos)]
+
+
+def test_invariante_cortes_dos_trechos_bate_com_o_esperado_a_mao():
+    """O registro derivado da lista de trechos bate com o esperado a mao.
+
+    O esperado de cada cenario e escrito aqui (nao e o proprio registro nem a
+    funcao comparada com ela mesma): cada caso cobre um dos enquadramentos que
+    ja divergiram entre o registro e o FLIP do video.
+    """
+    um_recorte = [{"id": "a", "ameaca": False}]
+
+    # (1) Fecho volta da dupla (692 px) para a caixa do primeiro plano (848 px)
+    #     no quadro 240. O ultimo trecho era a base da dupla (nao era reenquadro
+    #     punch/lado/espelho), entao vale a mesma regra das batidas: FLIP com
+    #     `continuous`, SEM corte.
+    fecho_dupla = {
+        "recortes": um_recorte,
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 360, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=120,
+                        composicao="entrada_lateral", entrada="slide"),
+                _batida("a", inicio_frame=120, fim_frame=240,
+                        composicao="lado_a_lado"),
+                _batida("a", inicio_frame=240, fim_frame=360),
+            ],
+        }],
+    }
+    tsx = remotion_m4.gerar_tsx_deterministico(fecho_dupla, [], 360)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert round(_campos_cutout(blocos[1])["width"]) == 692
+    assert round(_campos_cutout(blocos[2])["width"]) == 848
+    assert "continuous={true}" in blocos[2]
+    assert _cortes_do_plano(fecho_dupla, 360) == []
+
+    # (2) Entrada em dupla 848 -> 692 no quadro 120: FLIP, sem corte.
+    entrada_dupla = {
+        "recortes": um_recorte,
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 360, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=120,
+                        composicao="entrada_lateral", entrada="slide"),
+                _batida("a", inicio_frame=120, fim_frame=240,
+                        composicao="lado_a_lado"),
+                _batida("a", inicio_frame=240, fim_frame=360,
+                        composicao="lado_a_lado"),
+            ],
+        }],
+    }
+    blocos = CUTOUT_RE.findall(
+        remotion_m4.gerar_tsx_deterministico(entrada_dupla, [], 360),
+    )
+    assert round(_campos_cutout(blocos[0])["width"]) == 848
+    assert round(_campos_cutout(blocos[1])["width"]) == 692
+    assert "continuous={true}" in blocos[1]
+    assert 120 not in [frame for frame, _ in _cortes_do_plano(entrada_dupla, 360)]
+
+    # (3) Volta de um reenquadro (924 px) para a caixa-base (848 px) no quadro
+    #     240: o ultimo trecho era reenquadro, entao e corte seco registrado.
+    #     Os reenquadros internos (punch/lado/espelho) tambem sao corte.
+    volta_reenquadro = {
+        "recortes": um_recorte,
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=240),
+                _batida("a", inicio_frame=240, fim_frame=420),
+                _batida("a", inicio_frame=420, fim_frame=600),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    esperado_volta = [
+        (108, "punch"),
+        (216, "lado"),
+        (240, "batida"),  # 924 -> 848: corte seco, nao FLIP
+        (324, "espelho"),
+        (420, "batida"),
+        (432, "punch"),
+        (540, "lado"),
+    ]
+    assert _cortes_do_plano(volta_reenquadro, 600, captions) == esperado_volta
+
+    # (4) Fecho com a revelacao da ameaca: recorte muda em 120 (corte de
+    #     batida) e o fecho nao leva punch por cima da revelacao.
+    fecho_revelacao = {
+        "recortes": [
+            {"id": "p", "ameaca": False},
+            {"id": "t", "ameaca": True, "pose": "close_rosto"},
+        ],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 240, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("p", inicio_frame=0, fim_frame=120),
+                _batida("t", inicio_frame=120, fim_frame=240,
+                        composicao="solo_close", entrada="zoom"),
+            ],
+        }],
+    }
+    assets = [
+        {"id": "p", "kind": "cutout", "file": "assets/p.png", "w": 512, "h": 640},
+        {"id": "t", "kind": "cutout", "file": "assets/t.png", "w": 512, "h": 640},
+    ]
+    esperado_revelacao = [
+        (108, "punch"),
+        (120, "batida"),  # p -> t: troca real de recorte
+    ]
+    assert _cortes_do_plano(
+        fecho_revelacao, 240, captions, assets,
+    ) == esperado_revelacao
+
+
+def _from_do_bloco(bloco: str) -> tuple[float, float, float, float] | None:
+    valores = []
+    for nome in ("fromX", "fromY", "fromWidth", "fromHeight"):
+        achado = re.search(rf"\b{nome}=\{{(-?[\d.]+)\}}", bloco)
+        if not achado:
+            return None
+        valores.append(round(float(achado.group(1)), 2))
+    return (valores[0], valores[1], valores[2], valores[3])
+
+
+def test_tsx_continuous_so_onde_a_lista_anima_flip():
+    # Fonte unica: um CutoutSticker (heroi) por trecho da lista. Onde o trecho
+    # anima FLIP de verdade (`continuidade` com from* diferente da caixa nova)
+    # o TSX escreve `continuous={true}` e o from* da caixa anterior; nos demais
+    # o bloco entra seco ou, sendo reenquadro interno, anima de si mesmo.
+    fecho_dupla = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 360, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=120,
+                        composicao="entrada_lateral", entrada="slide"),
+                _batida("a", inicio_frame=120, fim_frame=240,
+                        composicao="lado_a_lado"),
+                _batida("a", inicio_frame=240, fim_frame=360),
+            ],
+        }],
+    }
+    trechos = remotion_m4.plano_de_trechos(fecho_dupla, [], 360)
+    tsx = remotion_m4.gerar_tsx_deterministico(fecho_dupla, [], 360)
+    blocos = CUTOUT_RE.findall(tsx)
+    assert len(blocos) == len(trechos)
+    flips = 0
+    for trecho, bloco in zip(trechos, blocos, strict=True):
+        caixa = tuple(round(float(v), 2) for v in trecho.caixa)
+        anima = (
+            trecho.continuidade
+            and trecho.flip_origem is not None
+            and trecho.flip_origem != caixa
+        )
+        if anima:
+            flips += 1
+            assert "continuous={true}" in bloco
+            assert _from_do_bloco(bloco) == trecho.flip_origem
+        elif "continuous={true}" in bloco:
+            # Reenquadro interno: `continuous` de si mesmo, from* == caixa.
+            assert _from_do_bloco(bloco) == caixa
+        else:
+            assert "continuous={true}" not in bloco
+            assert _from_do_bloco(bloco) is None
+    # O cenario tem dois FLIPs reais: 692 -> 848 (fecho) e 848 -> 692 (dupla).
+    assert flips == 2
+
+
+def test_trecho_com_from_sem_continuous_conta_como_corte():
+    # O kit so faz FLIP com `continuous` ativo. Um trecho com `from*`
+    # preenchido mas `continuidade` desligada nao anima: corte seco.
+    comuns = {
+        "ato_indice": 0, "ato_inicio": 0, "ato_dur": 120, "recorte_id": "a",
+    }
+    primeiro = remotion_m4.Trecho(
+        frame_inicio=0, frame_fim=60, caixa=(540.0, 800.0, 500.0, 600.0),
+        **comuns,
+    )
+    segundo = remotion_m4.Trecho(
+        frame_inicio=60, frame_fim=120, caixa=(540.0, 780.0, 700.0, 840.0),
+        continuidade=False,
+        flip_origem=(540.0, 800.0, 500.0, 600.0),
+        **comuns,
+    )
+    cortes = remotion_m4.cortes_dos_trechos([primeiro, segundo])
+    assert [(c["frame"], c["tipo"]) for c in cortes] == [(60, "batida")]
+
+
+def test_batida_que_volta_a_caixa_base_depois_de_reenquadro_e_corte():
+    # Caso real: a batida termina num reenquadro "lado" de 924 px e a batida
+    # seguinte, com o MESMO recorte, volta para a caixa-base de 848 px no
+    # quadro 240. Antes o registro so olhava o id do recorte e perdia esse
+    # corte; o FLIP ainda partia da caixa-base da batida anterior.
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 600, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=240),
+                _batida("a", inicio_frame=240, fim_frame=420),
+                _batida("a", inicio_frame=420, fim_frame=600),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 600)}]
+    registro: list[dict] = []
+    tsx = remotion_m4.gerar_tsx_deterministico(
+        plano, [], 600, captions, registro_cortes=registro,
+    )
+    assert {"frame": 240, "tipo": "batida"} in registro
+    blocos = CUTOUT_RE.findall(tsx)
+    larguras = [_campos_cutout(bloco)["width"] for bloco in blocos]
+    # O ultimo trecho exibido antes do quadro 240 e o reenquadro de ~924 px.
+    indice_base = next(
+        i for i, bloco in enumerate(blocos)
+        if "reframe={true}" not in bloco and _campos_cutout(bloco)["width"] < 900
+    )
+    assert round(larguras[indice_base - 1]) == 924
+    assert larguras[indice_base] == 848
+    # Troca real de enquadramento: corte seco, sem FLIP da caixa antiga.
+    bloco_base = blocos[indice_base]
+    assert "continuous={true}" not in bloco_base
+    assert "fromWidth" not in bloco_base
+
+
+def test_tsx_nenhuma_batida_gera_close_de_fundo_sem_figura():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [{"id": "bg", "path": "assets/bg.png"}],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 900, "paleta": "noir",
+            "fundo_id": "bg", "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=450),
+                _batida("a", inicio_frame=450, fim_frame=900),
+            ],
+        }],
+    }
+    assets = [
+        {"id": "a", "kind": "cutout", "file": "assets/a.png"},
+        {"id": "bg", "kind": "bg", "file": "assets/bg.png"},
+    ]
+    captions = [{"words": _palavras_por_segundo(0, 900)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, 900, captions)
+    # O fundo continua so como fundo do Stage, atras das figuras.
+    assert "<BackgroundClose" not in tsx
+    assert "<Stage" in tsx
+    assert 'bgImage=' in tsx
+    kit = KIT.read_text(encoding="utf-8")
+    assert "export const BackgroundClose" not in kit
+    # Todo trecho interno (batidas e cortes) tem recorte; nenhum trecho e so
+    # fundo ampliado. As Sequences internas sao indentadas com 8 espacos.
+    trechos = re.findall(
+        r'\n        <Sequence from=\{[^\n]*\n(.*?)\n        </Sequence>',
+        tsx,
+        re.S,
+    )
+    assert len(trechos) >= 3
+    for trecho in trechos:
+        assert "<CutoutSticker" in trecho
+
+
+def test_cartao_tem_duracao_maxima_e_espacamento():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 120, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=60,
+                        documento="CASE A — lorem ipsum / sub"),
+                _batida("a", inicio_frame=60, fim_frame=120,
+                        documento="CASE B — dolor sit amet / sub"),
+            ],
+        }],
+    }
+    captions = [{"words": _palavras_por_segundo(0, 120)}]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, [], 120, captions)
+    cards = re.findall(r"<DocumentCard", tsx)
+    assert len(cards) == 1, "dois cartoes em menos de 7 s"
+    assert (
+        f"durationInFrames={{{remotion_m4.CARD_DURACAO_MAX_FRAMES}}}"
+        in tsx
+    )

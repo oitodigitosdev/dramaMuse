@@ -8,8 +8,9 @@ o effort padrao em toda a cadeia; DRAMAMUSE_LLM_BASE ou DRAMAMUSE_LLM_MODEL
 seleciona uma configuracao unica, com credencial escolhida pela URL do provider.
 
 Erros 401/402 e 400/403 de credito ou plano passam ao proximo modelo. Timeout,
-429 e 5xx esgotam tres tentativas antes do fallback. Cada resposta valida do
-Gemini soma uma linha de tokens em `gasto-gemini.jsonl` (sem prompt nem chave).
+429 e 5xx esgotam tres tentativas antes do fallback. Cada resposta 2xx do
+Gemini soma uma linha de tokens em `gasto-gemini.jsonl` (sem prompt nem chave),
+inclusive quando o conteudo vem invalido ou vazio.
 
 Prompts e roteiros deterministas de dry-run ficam em llm_prompt.py. A validacao
 do contrato usa o perfil ativo; sem dry-run, a falta de credenciais aborta.
@@ -39,6 +40,7 @@ from . import gasto_gemini
 from .llm_prompt import (
     SYSTEM as SYSTEM,
     SYSTEM_EN as SYSTEM_EN,
+    SYSTEM_EN_ANIMADO as SYSTEM_EN_ANIMADO,
     METALINGUAGEM_BANIDA as METALINGUAGEM_BANIDA,
     _sem_acento as _sem_acento,
     _MENOR_RE as _MENOR_RE,
@@ -421,7 +423,8 @@ def _normalizar_en(dados: dict, tema: str, ct) -> dict:
 def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
-                  antes_de_medir: Callable[[dict, int], str | None] | None = None) -> dict:
+                  antes_de_medir: Callable[[dict, int], str | None] | None = None,
+                  template_video: str | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
     O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
@@ -446,7 +449,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema, usuario = SYSTEM_EN, _prompt_usuario_en(tema, ct)
+        sistema = (SYSTEM_EN_ANIMADO if template_video == "animado"
+                   else SYSTEM_EN)
+        usuario = _prompt_usuario_en(tema, ct, template_video=template_video)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},
@@ -690,6 +695,11 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
         json=corpo, timeout=TIMEOUT_LLM_S, _servico="llm")
     verificar_http(resposta)
     devolvido = resposta.json()
+    # O uso e medido antes de interpretar o conteudo: resposta com finish SAFETY,
+    # texto vazio ou partes invalidas tambem gastou tokens. Erro de registro vira
+    # aviso e nunca derruba a geracao.
+    _registrar_gasto(model, effort,
+                     devolvido.get("usageMetadata") if isinstance(devolvido, dict) else None)
     candidatos = devolvido.get("candidates") or []
     candidato = candidatos[0] if candidatos else {}
     partes = (candidato.get("content") or {}).get("parts") or []
@@ -697,8 +707,18 @@ def _chamar_gemini(base: str, model: str, chave: str, mensagens: list[dict],
                     if not p.get("thought"))
     if not texto.strip():
         raise RuntimeError(f"Gemini sem conteudo (finish={candidato.get('finishReason')})")
-    gasto_gemini.registrar(model, effort, devolvido.get("usageMetadata"))
     return texto
+
+
+def _registrar_gasto(model: str, effort: str, usage) -> None:
+    """Grava o `usageMetadata` sem deixar erro de medicao derrubar a chamada."""
+    try:
+        gasto_gemini.registrar(model, effort, usage)
+    except Exception as erro:
+        from .utils import redigir
+
+        print(redigir(f"gasto-gemini: aviso, sem registro ({type(erro).__name__})"),
+              file=sys.stderr, flush=True)
 
 
 def _texto_sse_codex(resposta) -> str:
