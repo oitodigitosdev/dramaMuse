@@ -21,7 +21,9 @@ Regras que este modulo garante:
 - **avulso**: a pasta avulsa se identifica pelo `roteiro.json` (`avulso: true`,
   `id`); pasta antiga com `temporada.json` segue pelo id `s01eNN`; a faixa
   congelada E11-E16/E20 vale para as duas formas;
-- **journal ilegivel bloqueia**: sem saber os horarios ocupados, nao agendo (recusa);
+- **journal ilegivel bloqueia**: sem saber os horarios ocupados, nao agendo (recusa;
+  erro de acesso e horario explicito invalido — sem fuso, numero legado, vazio —
+  tambem bloqueiam, citando o registro);
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
   sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
 - **agenda desligada por padrao**: so `DRAMAMUSE_AUTO_AGENDAR=1` (ou
@@ -56,6 +58,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import sys
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -312,11 +315,13 @@ def _id_da_pasta(pasta: str) -> str | None:
     return _identidade(pasta)[0]
 
 
-def _agendas_do_journal(dado: dict) -> list[str]:
+def _agendas_do_journal(dado: dict) -> list[object]:
     """Todos os horarios que o journal afirma (intencao, edicao e posts).
 
     Destino `retirado` saiu do Buffer: nem o horario dele nem o post antigo
-    ocupam a agenda.
+    ocupam a agenda. Ausencia (`None`) e rascunho ou retirada sem horario e fica
+    de fora; valor explicito volta como veio (numero legado, string vazia, texto
+    sem fuso) para `horarios_ocupados` recusar — nunca para supor livre.
     """
     achados: list[object] = []
     retirados: set[str] = set()
@@ -355,7 +360,7 @@ def _agendas_do_journal(dado: dict) -> list[str]:
                 continue
             if isinstance(post, dict):
                 achados.append(post.get("dueAt"))
-    return [valor for valor in achados if isinstance(valor, str) and valor.strip()]
+    return [valor for valor in achados if valor is not None]
 
 
 def _horario_de(valor: str) -> datetime | None:
@@ -375,22 +380,36 @@ def horarios_ocupados(out: str | None = None,
 
     `ignorar` e a pasta do episodio que esta sendo agendado: a intencao dela nao
     ocupa horario contra ela mesma. Journal ilegivel e recusa: sem os horarios
-    ocupados o modulo nao consegue prometer "um episodio por horario".
+    ocupados o modulo nao consegue prometer "um episodio por horario". Pasta `out`
+    inexistente e primeiro uso (agenda vazia); erro de acesso (`OSError` que nao
+    seja ausencia) e recusa. Horario explicito invalido — numero legado, string
+    vazia/so espacos, texto sem fuso — tambem recusa, citando a pasta do journal:
+    nao da para supor que o horario esta livre.
     """
     out = out or pasta_out()
     alvo = os.path.abspath(ignorar) if ignorar else None
     ocupados: dict[datetime, list[str]] = {}
     try:
         nomes = sorted(os.listdir(out))
-    except OSError:
-        return ocupados
+    except FileNotFoundError:
+        return ocupados  # primeiro uso: a pasta de dados ainda nao existe
+    except OSError as exc:
+        raise RecusaAgenda(f"agenda ilegivel em {out}: erro de acesso "
+                           f"({type(exc).__name__}); nada agendado") from exc
     for nome in nomes:
         pasta = os.path.join(out, nome)
         if alvo is not None and os.path.abspath(pasta) == alvo:
             continue
         caminho = os.path.join(pasta, "publicacao.json")
-        if not os.path.isfile(caminho):
-            continue
+        try:
+            modo = os.stat(caminho).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # sem journal, ou um nome solto que nem e pasta
+        except OSError as exc:
+            raise RecusaAgenda(f"journal de publicacao ilegivel em {pasta}: "
+                               f"erro de acesso ({type(exc).__name__})") from exc
+        if not stat.S_ISREG(modo):
+            raise RecusaAgenda(f"journal de publicacao invalido em {pasta}: arquivo irregular")
         try:
             with open(caminho, encoding="utf-8") as f:
                 dado = json.load(f)
@@ -401,9 +420,16 @@ def horarios_ocupados(out: str | None = None,
             raise RecusaAgenda(f"journal de publicacao invalido em {pasta}")
         ident = _id_da_pasta(pasta) or nome
         for valor in _agendas_do_journal(dado):
+            if not isinstance(valor, str) or not valor.strip():
+                raise RecusaAgenda(
+                    f"reserva em {pasta} declara horario explicito invalido "
+                    f"({valor!r}: esperado ISO 8601 com fuso); confira o "
+                    "publicacao.json desse episodio")
             horario = _horario_de(valor)
             if horario is None:
-                continue
+                raise RecusaAgenda(
+                    f"reserva em {pasta} tem horario sem fuso ou invalido "
+                    f"({valor!r}); confira o publicacao.json desse episodio")
             marcados = ocupados.setdefault(horario, [])
             if ident not in marcados:
                 marcados.append(ident)
@@ -482,13 +508,17 @@ def _conferir_congelado(ident: str) -> int:
     return numero
 
 
-def _conferir_sem_historico(pasta: str, ident: str) -> None:
+def _conferir_sem_historico(pasta: str, ident: str, *, recusando: bool = False) -> None:
     marcas = [nome for nome in MARCA_HISTORICO if os.path.exists(os.path.join(pasta, nome))]
     if not marcas:
         return
     # Preparado sem envio (host recusou antes do createPost) pode retomar.
     if marcas == ["publicacao.json"] and publicar.estado_publicacao(pasta) == "preparado":
         return
+    if recusando:
+        raise RecusaAgenda(
+            f"{ident}: {pasta} ja tem historico de publicacao ({', '.join(marcas)}); "
+            "um agendamento exige retirada explicita, nao recusa")
     raise RecusaAgenda(f"{ident}: {pasta} ja tem historico de publicacao "
                        f"({', '.join(marcas)}); nao reagendo")
 
@@ -608,6 +638,11 @@ def recusar(pasta: str, *, motivo: str = "", agora: datetime | None = None,
             out: str | None = None) -> dict:
     """Recusa de vez: grava `recusado_marcos.json`, zera o contador e nao publica.
 
+    Sob a trava da agenda, confere o historico antes de gravar: episodio com envio
+    (parcial, incerto, agendado, no ar, retirado ou legado) recusa — um agendamento
+    exige retirada explicita, nunca cancelamento automatico. `preparado` (nada saiu)
+    e o caso normal de espera; o contador so e zerado depois da conferencia.
+
     `remotion_t2` zera so o proprio contador (`por_renderer`); os outros
     renderers mantem o comportamento atual, zerando `seguidas` do topo.
     """
@@ -621,6 +656,8 @@ def recusar(pasta: str, *, motivo: str = "", agora: datetime | None = None,
         publicar.FUSO_PADRAO).isoformat()
     renderer = renderer_de(pasta)
     with _trava_agenda(out):
+        # Sob a trava: a liberacao pode ter terminado enquanto a recusa esperava.
+        _conferir_sem_historico(pasta, ident, recusando=True)
         artifacts.atomic_json(Path(pasta) / ARQUIVO_RECUSA, {
             "id": ident, "motivo": str(motivo or ""), "quando": quando,
             "renderer": renderer})
