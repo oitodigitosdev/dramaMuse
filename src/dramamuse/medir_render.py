@@ -290,13 +290,15 @@ def _sha256(caminho: Path) -> str:
     return h.hexdigest()
 
 
-def cortes_da_montagem(video: Path) -> list[float] | None:
+def cortes_da_montagem(
+    video: Path, duracao: float | None = None,
+) -> list[float] | None:
     """Tempos de corte registrados pela montagem, se o registro confere com o video.
 
     Le `cortes_montagem.json` da pasta do video. Devolve None (e o chamador cai
     no scdet) quando o arquivo nao existe, esta malformado ou o `sha256_short`
     nao bate com o video verificado (render refeito, fallback ffmpeg ou capa
-    que reescreveu o MP4).
+    que reescreveu o MP4). Tempos fora de `0 < t < duracao` sao descartados.
     """
     arquivo = Path(video).parent / CORTES_MONTAGEM
     try:
@@ -323,8 +325,12 @@ def cortes_da_montagem(video: Path) -> list[float] | None:
             tempo = float(item["tempo_s"]) if isinstance(item, dict) else float("nan")
         except (KeyError, TypeError, ValueError):
             return None
-        if not math.isfinite(tempo) or tempo <= 0:
+        if not math.isfinite(tempo):
             return None
+        if tempo <= 0:
+            continue  # fora de 0 < t
+        if duracao is not None and tempo >= duracao:
+            continue  # fora de t < duracao
         tempos.append(tempo)
     return sorted(set(tempos))
 
@@ -706,6 +712,32 @@ def fundo_repetido(video: Path) -> float:
     return melhor / len(assinaturas)
 
 
+def _confirmar_cortes(
+    registrados: list[float], detector: list[float],
+    raio: float = CONFIRMACAO_RAIO_S,
+) -> int:
+    """Quantos cortes registrados o detector confirma (1 deteccao = 1 corte).
+
+    Casamento guloso: cada deteccao confirma no maximo um corte registrado,
+    sempre o mais proximo ainda livre dentro de `raio`. Uma deteccao perto de
+    varios cortes registrados confirma so um deles.
+    """
+    livres = sorted(registrados)
+    confirmados = 0
+    for tempo in sorted(detector):
+        melhor_indice = None
+        melhor_distancia = raio
+        for indice, corte in enumerate(livres):
+            distancia = abs(tempo - corte)
+            if distancia <= melhor_distancia:
+                melhor_distancia = distancia
+                melhor_indice = indice
+        if melhor_indice is not None:
+            livres.pop(melhor_indice)
+            confirmados += 1
+    return confirmados
+
+
 def metricas_do_portao(
     video: Path,
     duracao_s_hint: float | None = None,
@@ -719,7 +751,7 @@ def metricas_do_portao(
     """
     _exigir_ferramentas()
     duracao = duracao_s(video) if duracao_s_hint is None else float(duracao_s_hint)
-    registro = cortes_da_montagem(video)
+    registro = cortes_da_montagem(video, duracao)
     if registro is None:
         # Sem registro (ou sha diferente): comportamento antigo, scdet=10.
         detector = _tempos_scdet(video)
@@ -733,10 +765,7 @@ def metricas_do_portao(
         fonte = "montagem"
         tempos = registro
         registrados = len(registro)
-        confirmados = sum(
-            1 for corte in registro
-            if any(abs(tempo - corte) <= CONFIRMACAO_RAIO_S for tempo in detector)
-        )
+        confirmados = _confirmar_cortes(registro, detector)
     por_min, maior_intervalo = _resumo_cortes(tempos, duracao)
     fracao_card, _, ocupacao, estagnacao, fracao_pico = _card_ocupacao_estagnacao_picos(
         video, dimensoes_video=dimensoes_hint,

@@ -6,7 +6,6 @@ recortes, flash e easing.
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -490,12 +489,10 @@ def test_recorte_que_continua_anima_com_flip_em_vez_de_cortar():
     )
     plano = _plano_um_ato([primeiro, segundo, terceiro])
     plano["atos"][0]["fim_frame"] = 360
-    dimensoes = {"a": (512, 640)}
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=360)
     blocos = CUTOUT_RE.findall(tsx)
     assert len(blocos) == 3
     antes = _campos_cutout(blocos[0])
-    depois = _campos_cutout(blocos[1])
     assert "continuous={true}" not in blocos[0]
     assert "continuous={true}" in blocos[1]
     assert f"fromX={{{antes['x']:.0f}}}" in blocos[1] or (
@@ -771,7 +768,7 @@ def test_titulo_preenche_de_60_a_80_por_cento_da_largura_util():
 
     largura_util = 952
     alvo = largura_util * 0.72
-    for titulo, tamanho in (
+    for titulo, _tamanho in (
         ("THE WASHERWOMAN", 110),
         ("FOR THE NEXT DEATH", 96),
         ("WET CLOTH ON STONE", 84),
@@ -859,7 +856,7 @@ def test_fundo_cobre_o_quadro_apesar_do_blur_e_da_camera():
     assert "inset: `-${BG_MARGEM_PX}px`" in fundo
     assert 'overflow: "hidden"' in fundo
     assert "Math.max(1, bgScale)" in fundo
-    assert f"blur(${{BG_BLUR_PX}}px)" in fundo
+    assert "blur(${BG_BLUR_PX}px)" in fundo
 
 
 def test_cartao_sem_conteudo_visivel_nao_entra():
@@ -1003,7 +1000,7 @@ def test_png_com_muita_borda_transparente_ainda_rende_heroi_de_55_por_cento(tmp_
     assert alfa, "alphaBox ausente no CutoutSticker"
     valores = [float(v) for v in alfa.group(1).split(",")]
     esperado = [250 / 900, 300 / 1200, 651 / 900, 901 / 1200]
-    assert all(abs(a - b) < 1e-4 for a, b in zip(valores, esperado)), valores
+    assert all(abs(a - b) < 1e-4 for a, b in zip(valores, esperado, strict=True)), valores
     # altura visivel nao invade a margem nem a faixa da legenda
     assert caixa["y"] - caixa["height"] / 2 >= remotion_m4.FAIXA_PALCO_TOPO - 1e-6
     assert caixa["y"] + caixa["height"] / 2 <= remotion_m4.FAIXA_PALCO_BASE + 1e-6
@@ -1157,7 +1154,7 @@ def test_agendar_cortes_ancora_em_palavras_e_respeita_espacamento():
     ) * remotion_m4.FPS
     minimo = remotion_m4.ESPACAMENTO_MIN_CORTE_S * remotion_m4.FPS
     pontos = [0, *cortes, 900]
-    intervalos = [b - a for a, b in zip(pontos, pontos[1:])]
+    intervalos = [b - a for a, b in zip(pontos, pontos[1:], strict=False)]
     assert max(intervalos) <= maximo + remotion_m4.FPS
     # o ultimo trecho e o resto do video (pode ser menor que o espacamento)
     assert min(intervalos[:-1]) >= minimo
@@ -1428,7 +1425,7 @@ def test_cortes_seguidos_trocam_de_variante_para_nao_repetir_caixa():
     assert segundo is not None
     a = _caixa_reframe(primeiro[0])
     b = _caixa_reframe(segundo[0])
-    assert any(abs(x - y) >= 6 for x, y in zip(a, b)), (a, b)
+    assert any(abs(x - y) >= 6 for x, y in zip(a, b, strict=False)), (a, b)
 
 
 def test_tsx_reenquadro_nao_cobre_cartao_nem_legenda():
@@ -1491,7 +1488,7 @@ def test_agendar_cortes_fica_na_faixa_de_ritmo_aprovada():
     # ~15-17/min para a medida final cair em >= 14/min.
     assert 12.0 <= cortes_por_min <= 19.0, cortes_por_min
     pontos = [0, *cortes, quadro]
-    maior_vazio = max(b - a for a, b in zip(pontos, pontos[1:]))
+    maior_vazio = max(b - a for a, b in zip(pontos, pontos[1:], strict=False))
     # o alvo da rodada e <= 8 s; o agendador fica bem abaixo disso
     assert maior_vazio <= 8 * remotion_m4.FPS
 
@@ -1555,9 +1552,38 @@ def test_tsx_registro_de_montagem_marca_virada_batida_e_reenquadro():
     assert len(frames) == len(set(frames)), "frame duplicado no registro"
     assert 0 not in frames, "frame 0 nao conta"
     assert {"frame": 300, "tipo": "virada"} in registro
-    assert {"frame": 150, "tipo": "batida"} in registro
+    # Batidas com o MESMO recorte continuam via FLIP (continuous=true): nao
+    # sao corte e nao entram no registro (regra 10).
+    assert {"frame": 150, "tipo": "batida"} not in registro
+    assert {"frame": 450, "tipo": "batida"} not in registro
     tipos = {c["tipo"] for c in registro}
     assert tipos & set(remotion_m4.TIPOS_CORTE), "nenhum reenquadro registrado"
+
+
+def test_registro_de_batida_so_quando_o_recorte_troca():
+    plano = {
+        "recortes": [{"id": "a", "ameaca": False}, {"id": "b", "ameaca": False}],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 480, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                _batida("a", inicio_frame=0, fim_frame=120),
+                _batida("a", inicio_frame=120, fim_frame=240),
+                _batida("b", inicio_frame=240, fim_frame=360),
+                _batida("b", inicio_frame=360, fim_frame=480),
+            ],
+        }],
+    }
+    registro: list[dict] = []
+    remotion_m4.gerar_tsx_deterministico(
+        plano, [], 480, registro_cortes=registro,
+    )
+    frames = [c["frame"] for c in registro]
+    # Mesmo recorte continuando: FLIP, nao corte.
+    assert 120 not in frames, "continuacao do recorte a virou corte"
+    # Recorte novo: corte de batida.
+    assert {"frame": 240, "tipo": "batida"} in registro
 
 
 def test_tsx_nenhuma_batida_gera_close_de_fundo_sem_figura():

@@ -333,6 +333,29 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
         )
     else:
         detalhe_cortes = f"{metricas['cortes_por_min']:.1f} cortes/min (detector)"
+    if not confirmacao:
+        detalhe_confirmacao = (
+            f"confirmacao do detector abaixo de "
+            f"{medir_render.CONFIRMACAO_MIN_FRACAO:.0%} "
+            f"({confirmados}/{registrados})"
+        )
+    else:
+        detalhe_confirmacao = None
+    esperado_cortes = f">= {CORTES_POR_MIN:g}"
+    esperado_intervalo = f"<= {MAIOR_INTERVALO_SEM_CORTE_MAX_S:g}s"
+    if fonte == "montagem":
+        esperado_cortes += (
+            f" e >= {medir_render.CONFIRMACAO_MIN_FRACAO:.0%} confirmados"
+        )
+        esperado_intervalo += (
+            f" e >= {medir_render.CONFIRMACAO_MIN_FRACAO:.0%} confirmados"
+        )
+    detalhe_intervalo = (
+        f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte ({fonte})"
+    )
+    if detalhe_confirmacao:
+        detalhe_cortes = f"{detalhe_cortes}; {detalhe_confirmacao}"
+        detalhe_intervalo = f"{detalhe_intervalo}; {detalhe_confirmacao}"
     return [
         Checagem("card_reduzido",
                  metricas["fracao_quadros_com_card"] <= CARD_REDUZIDO_MAX,
@@ -345,11 +368,12 @@ def _checar_slideshow_remotion(pasta: str) -> list[Checagem]:
         Checagem("cortes_por_min",
                  metricas["cortes_por_min"] >= CORTES_POR_MIN and confirmacao,
                  detalhe_cortes,
-                 f">= {CORTES_POR_MIN:g}"),
+                 esperado_cortes),
         Checagem("maior_intervalo_sem_corte_s",
-                 metricas["maior_intervalo_sem_corte_s"] <= MAIOR_INTERVALO_SEM_CORTE_MAX_S,
-                 f"{metricas['maior_intervalo_sem_corte_s']:.1f}s sem corte ({fonte})",
-                 f"<= {MAIOR_INTERVALO_SEM_CORTE_MAX_S:g}s"),
+                 metricas["maior_intervalo_sem_corte_s"] <= MAIOR_INTERVALO_SEM_CORTE_MAX_S
+                 and confirmacao,
+                 detalhe_intervalo,
+                 esperado_intervalo),
         Checagem("estagnacao_max_s",
                  metricas["estagnacao_max_s"] <= ESTAGNACAO_MAX_S,
                  f"{metricas['estagnacao_max_s']:.1f}s parado",

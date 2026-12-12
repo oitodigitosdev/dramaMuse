@@ -3174,9 +3174,9 @@ def agendar_cortes(
     cai no tempo do ASS, colado na fala.
     """
     enfatizadas = enfatizadas or frozenset()
-    fps = float(fps)
-    intervalo = intervalo_max_s * fps
-    minimo = espacamento_min_s * fps
+    fps_s = float(fps)
+    intervalo = intervalo_max_s * fps_s
+    minimo = espacamento_min_s * fps_s
     janela = intervalo * 0.35
     def _permitido(frame: int) -> bool:
         return not permitidos or any(
@@ -4196,6 +4196,9 @@ def gerar_tsx_deterministico(
     indice_global = 0
     # Regra 10: layout da batida anterior por recorte, para a transicao FLIP.
     layout_anterior: dict[str, dict[str, Any]] = {}
+    # Rodada 12: recorte da batida anterior. FLIP (mesmo recorte continuando)
+    # nao e corte; so o recorte novo entra no registro.
+    recorte_anterior: str | None = None
     # Regra 12: o ultimo plano repete a composicao do primeiro (loop).
     primeira_batida_plano = (
         (atos[0].get("batidas") or [None])[0] if atos else None
@@ -4243,7 +4246,6 @@ def gerar_tsx_deterministico(
             b_fim = int(batida["fim_frame"])
             b_rel = max(0, b_inicio - ato_inicio)
             b_dur = max(1, b_fim - b_inicio)
-            _registrar_corte(b_inicio, "batida")
             eh_fecho = indice_global == total_batidas - 1
             # Titulo do ato visivel nos primeiros quadros; carimbo da batida
             # visivel do inicio ao fim da batida. Ambos reservam o cabecalho.
@@ -4294,6 +4296,16 @@ def gerar_tsx_deterministico(
                     "escala": primeira_batida_plano.get("escala") or "hero",
                     "entrada": primeira_batida_plano.get("entrada") or batida.get("entrada"),
                 }
+            # Rodada 12: a batida so e corte quando o enquadramento troca de
+            # fato. Mesmo recorte continuando anima com FLIP (continuous=true),
+            # regra 10 de docs/remotion-polimento.md.
+            recorte_efetivo = str(batida_layout.get("recorte") or "")
+            if (
+                recorte_efetivo != recorte_anterior
+                or recorte_trocado_no_fecho
+            ):
+                _registrar_corte(b_inicio, "batida")
+            recorte_anterior = recorte_efetivo
             stickers = _layout_batida(
                 batida_layout,
                 arquivos_recorte,
@@ -4699,6 +4711,79 @@ def gravar_cortes_montagem(
     )
     return arquivo
 
+
+def _assets_do_disco(pasta: Path, plano: dict[str, Any]) -> list[dict[str, Any]]:
+    """Manifest minimo a partir dos PNGs ja gravados na pasta do episodio.
+
+    Usado so para recalcular o registro de cortes (a montagem ja foi
+    renderizada). O registro nao depende do recorte aparado, apenas dos ids.
+    """
+    assets: list[dict[str, Any]] = []
+    for item in plano.get("recortes") or []:
+        aid = item.get("id")
+        if not aid:
+            continue
+        arquivo = pasta / f"recorte-{aid}.png"
+        if not arquivo.is_file():
+            continue
+        with Image.open(arquivo) as img:
+            w, h = img.size
+        assets.append({
+            "id": str(aid), "kind": "cutout",
+            "file": f"assets/{aid}.png", "w": w, "h": h,
+        })
+    for item in plano.get("fundos") or []:
+        aid = item.get("id")
+        if not aid:
+            continue
+        arquivo = pasta / f"fundo-{aid}.png"
+        if not arquivo.is_file():
+            continue
+        with Image.open(arquivo) as img:
+            w, h = img.size
+        assets.append({
+            "id": str(aid), "kind": "bg",
+            "file": f"assets/{aid}.png", "path": str(arquivo), "w": w, "h": h,
+        })
+    return assets
+
+
+def regerar_cortes_montagem(pasta: str | Path) -> Path:
+    """Recalcula `cortes_montagem.json` de um episodio ja renderizado (rodada 12).
+
+    Reconstroi as mesmas entradas do gravador (`plano_visual.json`, captions do
+    SRT/ASS e `roteiro.json`) e roda `gerar_tsx_deterministico` so para coletar
+    o registro. Mantem o `sha256_short` do `short.mp4` existente: nada e
+    re-renderizado.
+    """
+    pasta = Path(pasta)
+    video = pasta / "short.mp4"
+    if not video.is_file():
+        raise FileNotFoundError(f"short.mp4 ausente em {pasta}")
+    plano = json.loads((pasta / "plano_visual.json").read_text(encoding="utf-8"))
+    roteiro_path = pasta / "roteiro.json"
+    roteiro = (
+        json.loads(roteiro_path.read_text(encoding="utf-8"))
+        if roteiro_path.is_file() else None
+    )
+    dur = _duracao_media(str(video))
+    total_frames = max(FPS, int(math.ceil(dur * FPS)))
+    ass = pasta / "legendas.ass"
+    captions = converter_srt_para_cues(
+        str(pasta / "legendas.srt"),
+        duracao_s=dur,
+        fps=FPS,
+        texto_referencia=_texto_do_roteiro(roteiro),
+        ass_path=str(ass) if ass.is_file() else None,
+    )
+    registro: list[dict[str, Any]] = []
+    gerar_tsx_deterministico(
+        plano, _assets_do_disco(pasta, plano), total_frames, captions,
+        registro_cortes=registro,
+    )
+    return gravar_cortes_montagem(
+        pasta, registro, video, fps=FPS, duracao_s=total_frames / FPS,
+    )
 
 def raiz_workspace_remotion() -> Path:
     return Path(os.getenv("DRAMAMUSE_REMOTION_DIR") or "/var/tmp/dramamuse-remotion").resolve()

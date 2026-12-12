@@ -5,7 +5,6 @@ from pathlib import Path
 import fnmatch
 import hashlib
 import json
-import re
 import shlex
 import shutil
 import subprocess
@@ -2166,7 +2165,14 @@ def test_cortes_da_montagem_recusa_registro_malformado(tmp_path):
     assert medir_render.cortes_da_montagem(video) is None
 
 
-def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro):
+def test_cortes_da_montagem_descarta_tempos_fora_da_duracao(tmp_path):
+    from dramamuse import medir_render
+
+    video = _video_e_registro(tmp_path, [0.0, 2.0, 10.0, 12.0, -1.0])
+    assert medir_render.cortes_da_montagem(video, 10.0) == [2.0]
+
+
+def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro, deteccoes=(2.0,)):
     from dramamuse import medir_render
 
     video = tmp_path / "short.mp4"
@@ -2175,12 +2181,12 @@ def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro):
 
     def scdet(_video, threshold=10):
         chamadas.append(threshold)
-        return [2.0]
+        return list(deteccoes)
 
     monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
     monkeypatch.setattr(medir_render, "duracao_s", lambda _video: 10.0)
     monkeypatch.setattr(
-        medir_render, "cortes_da_montagem", lambda _video: registro,
+        medir_render, "cortes_da_montagem", lambda *_a, **_k: registro,
     )
     monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
     monkeypatch.setattr(
@@ -2202,6 +2208,18 @@ def test_metricas_do_portao_confirma_com_scdet_mais_sensivel(tmp_path, monkeypat
     assert metricas["cortes_fonte"] == "montagem"
     assert metricas["cortes_registrados"] == 2
     assert metricas["cortes_confirmados"] == 1  # so o corte de 2.0 s
+
+
+def test_metricas_do_portao_uma_deteccao_confirma_so_um_corte(tmp_path, monkeypatch):
+    from dramamuse import medir_render
+
+    # Tres cortes registrados a 0.1 s; uma unica deteccao no meio deles.
+    video, _ = _portao_sem_ffmpeg(
+        tmp_path, monkeypatch, registro=[2.0, 2.1, 2.2], deteccoes=[2.05],
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert metricas["cortes_registrados"] == 3
+    assert metricas["cortes_confirmados"] == 1
 
 
 def test_metricas_do_portao_sem_registro_mantem_scdet_10(tmp_path, monkeypatch):
@@ -2252,9 +2270,14 @@ def test_verificar_slideshow_reprova_quando_detector_confirma_menos_de_25_por_ce
         lambda _video: _metricas_montagem(cortes_confirmados=2),
     )
     checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
-    # 2/10 < 25%: o registro nao corresponde ao video, mesmo com ritmo alto
+    # 2/10 < 25%: o registro nao corresponde ao video, mesmo com ritmo alto.
+    # Reprova os dois gates que dependem do registro.
     assert checks["cortes_por_min"].ok is False
-    assert checks["cortes_por_min"].esperado == ">= 12"
+    assert checks["maior_intervalo_sem_corte_s"].ok is False
+    assert "confirmacao do detector abaixo de 25%" in checks["cortes_por_min"].valor
+    assert "confirmacao do detector abaixo de 25%" in checks["maior_intervalo_sem_corte_s"].valor
+    assert checks["cortes_por_min"].esperado == ">= 12 e >= 25% confirmados"
+    assert checks["maior_intervalo_sem_corte_s"].esperado == "<= 12s e >= 25% confirmados"
 
 
 def test_verificar_slideshow_no_detector_diz_a_fonte(tmp_path, monkeypatch):
@@ -4045,7 +4068,6 @@ def test_montar_remotion_m4_excecao_api_cai_em_deterministico_fallback_sem_usos(
 
 def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     from dramamuse import pipeline
-
     (tmp_path / "short.mp4").write_bytes(b"mp4-fixture")
     pipeline._gravar_render(
         str(tmp_path),
@@ -4061,3 +4083,114 @@ def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     manifesto = json.loads((tmp_path / "manifesto.json").read_text(encoding="utf-8"))
     assert manifesto["recortes_provedor"] == "runware"
     assert manifesto["remotion_fallback_motivo"] == "motivo teste"
+
+
+# --- rodada 12: cortes_montagem.json no caminho de producao ----------------
+
+def _montar_offline_cortes(tmp_path, monkeypatch, *, modo, falha_api=False):
+    """montar_remotion_m4 com render/ffmpeg simulados; devolve pasta/eventos."""
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    audio = pasta / "narracao.mp3"
+    audio.write_bytes(b"fake-mp3")
+    srt = pasta / "legendas.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+    roteiro = {"titulo": "Fixture", "cenas": [{"fala": "a"}, {"fala": "b"}]}
+
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_MODO", modo)
+    monkeypatch.setenv("MINIMAX_API_KEY", "fixture-nao-usada")
+    monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", str(tmp_path / "remotion"))
+    monkeypatch.setattr(remotion_m4, "disponivel", lambda: (True, ""))
+    monkeypatch.setattr(
+        remotion_m4, "_carregar_ou_gerar_plano",
+        lambda *a, **k: (_plano_valido(total_frames=60), None),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "preparar_assets_plano_visual",
+        lambda *a, **k: (
+            [
+                {"id": f"sujeito_{i}", "kind": "cutout",
+                 "file": f"assets/sujeito_{i}.png", "w": 512, "h": 512}
+                for i in range(5)
+            ]
+            + [{"id": "rua", "kind": "bg", "file": "assets/rua.png",
+                "w": 1080, "h": 1920}],
+            0,
+        ),
+    )
+    monkeypatch.setattr(
+        remotion_m4, "_rodar_tsc",
+        lambda work: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(remotion_m4, "_revisao_ligada", lambda: False)
+    monkeypatch.setattr(remotion_m4, "gerar_sfx_procedurais", lambda *a, **k: None)
+    monkeypatch.setattr(remotion_m4.subprocess, "run", _run_fake)
+
+    def _render(work_dir, saida, *args, **kwargs):
+        saida.write_bytes(b"raw")
+        return {"render_executor": "pc"}
+
+    monkeypatch.setattr(rex, "executar_render", _render)
+
+    eventos: list[tuple[str, bool]] = []
+
+    def _finaliza(origem, destino, **kwargs):
+        eventos.append(("finalizar", (pasta / "cortes_montagem.json").exists()))
+        open(destino, "wb").write(b"mp4-final")
+        return destino
+
+    monkeypatch.setattr(remotion_m4, "finalizar_mp4_com_audio", _finaliza)
+
+    if modo == "llm":
+        if falha_api:
+            def _falha(*args, **kwargs):
+                raise RuntimeError("API fora do ar")
+
+            monkeypatch.setattr(remotion_m4, "_chamar_m4_api", _falha)
+        else:
+            monkeypatch.setattr(
+                remotion_m4, "_chamar_m4_api",
+                lambda *a, **k: (_TSX_VALIDO_M4, {"estimated_cost_usd": 0.0}),
+            )
+
+    meta = remotion_m4.montar_remotion_m4(
+        str(pasta), roteiro, [], str(audio), str(srt),
+        str(pasta / "short.mp4"), duracao_s=2.0,
+    )
+    return pasta, meta, eventos
+
+
+def test_montar_grava_cortes_depois_do_finalizar_com_sha_do_destino(tmp_path, monkeypatch):
+    pasta, meta, eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="deterministico",
+    )
+    assert meta["remotion_modo"] == "deterministico"
+    # O arquivo so aparece depois de finalizar_mp4_com_audio.
+    assert eventos == [("finalizar", False)]
+    registro = json.loads(
+        (pasta / "cortes_montagem.json").read_text(encoding="utf-8")
+    )
+    assert registro["cortes"]
+    assert registro["sha256_short"] == hashlib.sha256(b"mp4-final").hexdigest()
+    assert registro["duracao_s"] == 2.0
+
+
+def test_montar_llm_com_m4_ok_nao_grava_registro_de_cortes(tmp_path, monkeypatch):
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="llm",
+    )
+    assert meta["remotion_modo"] == "llm"
+    # Sem registro de montagem: o --verificar cai no detector (scdet).
+    assert not (pasta / "cortes_montagem.json").exists()
+
+
+def test_montar_fallback_deterministico_grava_registro_de_cortes(tmp_path, monkeypatch):
+    pasta, meta, _eventos = _montar_offline_cortes(
+        tmp_path, monkeypatch, modo="llm", falha_api=True,
+    )
+    assert meta["remotion_modo"] == "deterministico_fallback"
+    registro = json.loads(
+        (pasta / "cortes_montagem.json").read_text(encoding="utf-8")
+    )
+    assert registro["cortes"]
+    assert registro["sha256_short"] == hashlib.sha256(b"mp4-final").hexdigest()
