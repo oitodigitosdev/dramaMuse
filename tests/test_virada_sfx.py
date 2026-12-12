@@ -144,6 +144,33 @@ def test_calcular_eventos_sfx_sem_tomadas_nao_emite_whoosh_no_fim():
     assert [e["tempo_s"] for e in eventos if e["tipo"] == "impact_boom"] == [7.0]
 
 
+# --- filtro_audio: drop no ramo da trilha ---
+
+def test_filtro_audio_com_drop_quebra_blocos_e_usa_janela_semiaberta():
+    filtro = render.filtro_audio(10.0, drop_s=4.0)
+    inicio = 4.0 - render.DROP_TRILHA_S
+    # blocos de 441 amostras (10 ms a 44100 Hz) so no ramo da trilha, antes do volume
+    assert f"asetnsamples=n=441:p=0,volume=volume='if(gte(t,{inicio:.3f})" in filtro
+    # janela semiaberta: gte no inicio e lt no instante do boom (entrega no boom)
+    assert "between(t," not in filtro
+    assert f"lt(t,{4.0:.3f})" in filtro
+    assert ":eval=frame" in filtro
+    # asetpts sozinho nao resolve; nao deve aparecer
+    assert "asetpts" not in filtro
+
+
+def test_filtro_audio_sem_drop_nao_quebra_blocos():
+    filtro = render.filtro_audio(10.0)
+    assert "asetnsamples" not in filtro
+    assert "volume=volume=" not in filtro
+    assert "[trilha]" in filtro and "[a]" in filtro
+
+
+def test_filtro_audio_drop_fora_da_faixa_e_ignorado():
+    assert "asetnsamples" not in render.filtro_audio(10.0, drop_s=0.0)
+    assert "asetnsamples" not in render.filtro_audio(10.0, drop_s=20.0)
+
+
 # --- drop da trilha imediatamente antes do boom ---
 
 def test_drop_da_trilha_antes_do_boom_e_volta_depois(tmp_path, monkeypatch):
