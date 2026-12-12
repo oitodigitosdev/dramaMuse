@@ -1,0 +1,5 @@
+{
+  "versao": 2,
+  "ocupacao_mediana": 0.18,
+  "alertas": [{"tipo": "ocupacao_baixa", "valor": 0.18}]
+}

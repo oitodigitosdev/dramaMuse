@@ -48,6 +48,7 @@ DONOS: dict[str, tuple[str, ...]] = {
     "cortes_montagem.json": ("remotion_m4.gravar_cortes_montagem",),
     "credito.txt": ("artifacts.gravar_credito",),
     "direitos.json": ("artifacts.record_render_rights",),
+    "gastos.jsonl": ("gastos._gravar", "recuperacao.retomar"),
     "legendas.ass": ("subs.escrever_ass",),
     "legendas.srt": ("subs.escrever_srt",),
     "manifesto.json": ("manifesto._gravar",),
@@ -58,6 +59,8 @@ DONOS: dict[str, tuple[str, ...]] = {
         "remotion_m4.preparar_assets_plano_visual",
     ),
     "post.md": ("pipeline.escrever_post",),
+    # Medicoes da pre-checagem visual dos stills (calibracao posterior com o MP4).
+    "prechecagem_visual.json": ("prechecagem_visual.gravar_medicoes",),
     "prova.jpg": ("verificar._gravar_prova",),
     "publicacao.json": ("journal_publicacao.Journal.save",),
     "publicacao.legacy-*.json": ("journal_publicacao.Journal.migrate",),

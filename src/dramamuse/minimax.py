@@ -14,6 +14,7 @@ from typing import Any
 import requests
 from PIL import Image, ImageDraw
 
+from . import recuperacao
 from .custo import OrcamentoEsgotado
 from .utils import executar_http, redigir, sem_bearer, verificar_http
 
@@ -48,6 +49,86 @@ class RunwareOcupada(requests.HTTPError):
 
 class RunwarePromptRecusado(requests.HTTPError):
     """Runware recusou o prompt por conteudo sensivel: repetir igual nunca passa."""
+
+
+class DownloadImagemFalhou(recuperacao.Permanente):
+    """O POST pago foi aceito e so o download falhou.
+
+    Repetir o POST custaria outra imagem e trocar de provedor pagaria duas vezes
+    pelo mesmo erro, entao esta falha nunca aciona fallback nem prompt suavizado.
+    Estende `recuperacao.Permanente`: `recuperacao.executar` nao repete a etapa
+    inteira (e o POST) so porque o GET final falhou.
+    """
+
+
+TENTATIVAS_GET = 3
+PAUSA_GET_S = 0.25
+_dormir = time.sleep
+
+
+def _status_transitorio(status: int) -> bool:
+    """408/429/5xx merecem um GET curto de novo; 4xx permanente nao."""
+    return status in (408, 429) or 500 <= status <= 599
+
+
+def _baixar_imagem(url: str, servico: str, destino: str) -> str:
+    """Baixa a URL paga com no maximo 3 GET; nunca repete o POST aceito.
+
+    Cada GET passa por `executar_http` (servico/orcamento/redirect recusado e
+    sigilo). So timeout/conexao transitoria (SSL nao) e 408/429/5xx repetem,
+    com pausa curta entre tentativas. Mensagens carregam so tipo/status e
+    `URL=***`; a gravacao atomica de `_gravar_imagem` fica fora do retry.
+    """
+    conteudo = None
+    for tentativa in range(1, TENTATIVAS_GET + 1):
+        ultima = tentativa == TENTATIVAS_GET
+        try:
+            img = executar_http(requests.get, url, timeout=180, _servico=servico)
+        except requests.exceptions.SSLError as erro:
+            raise DownloadImagemFalhou(
+                f"download {servico}: falha SSL ({type(erro).__name__}) URL=***") from None
+        except (requests.Timeout, requests.ConnectionError) as erro:
+            if ultima:
+                raise DownloadImagemFalhou(
+                    f"download {servico} falhou apos {tentativa} GETs "
+                    f"({type(erro).__name__}) URL=***") from None
+            _dormir(PAUSA_GET_S)
+            continue
+        except requests.RequestException as erro:
+            # Redirecionamento recusado e demais erros de pedido: permanente.
+            raise DownloadImagemFalhou(
+                f"download {servico} recusado ({type(erro).__name__}) URL=***") from None
+        status = getattr(img, "status_code", 200)
+        if not isinstance(status, int):
+            status = 200
+        if _status_transitorio(status) and not ultima:
+            _dormir(PAUSA_GET_S)
+            continue
+        try:
+            verificar_http(img)
+        except requests.HTTPError:
+            raise DownloadImagemFalhou(
+                f"download {servico} recusado (HTTP {status}) URL=***") from None
+        try:
+            conteudo = img.content
+        except (requests.Timeout, requests.ConnectionError) as erro:
+            if ultima:
+                raise DownloadImagemFalhou(
+                    f"download {servico} interrompido apos {tentativa} GETs "
+                    f"({type(erro).__name__}) URL=***") from None
+            _dormir(PAUSA_GET_S)
+            continue
+        except requests.RequestException as erro:
+            raise DownloadImagemFalhou(
+                f"download {servico} recusado ({type(erro).__name__}) URL=***") from None
+        break
+    if conteudo is None:
+        raise DownloadImagemFalhou(f"download {servico} sem corpo URL=***")
+    try:
+        return _gravar_imagem(conteudo, destino)
+    except Exception as erro:
+        raise DownloadImagemFalhou(
+            f"imagem baixada invalida ({type(erro).__name__}) URL=***") from None
 
 
 # A recusa por menor + nudez e deterministica; o retry tira a marca e a clausula.
@@ -144,7 +225,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                     kwargs["negativo"] = negativo
                 _gerar_runware(prompt, destino, key=runware_key, model=modelo, seed=seed, **kwargs)
                 return "runware"
-            except (OrcamentoEsgotado, RunwareOcupada):
+            except (OrcamentoEsgotado, RunwareOcupada, DownloadImagemFalhou):
                 raise
             except RunwarePromptRecusado as recusa:
                 falha: Exception = recusa
@@ -156,7 +237,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
                         _gerar_runware(suavizado, destino, key=runware_key, model=modelo,
                                        seed=seed, **kwargs)
                         return "runware"
-                    except (OrcamentoEsgotado, RunwareOcupada):
+                    except (OrcamentoEsgotado, RunwareOcupada, DownloadImagemFalhou):
                         raise
                     except Exception as novo_erro:
                         falha = novo_erro
@@ -176,7 +257,7 @@ def gerar_imagem(prompt: str, destino: str, dry_run: bool = False,
         _gerar_minimax(prompt, destino, base, minimax_model, key,
                        seed=seed, subject_reference=subject_reference)
         return "minimax"
-    except OrcamentoEsgotado:
+    except (OrcamentoEsgotado, DownloadImagemFalhou):
         raise
     except Exception as e:
         print(f"MiniMax falhou ({type(e).__name__}: {redigir(str(e))[:120]}), "
@@ -383,9 +464,7 @@ def _gerar_runware(prompt: str, destino: str, key: str | Sequence[str], model: s
             if (isinstance(valor, (int, float)) and not isinstance(valor, bool)
                     and math.isfinite(valor) and valor >= 0):
                 custo["usd"] = float(valor)
-        img = executar_http(requests.get, url, timeout=180, _servico="runware")
-        verificar_http(img)
-        return _gravar_imagem(img.content, destino)
+        return _baixar_imagem(url, "runware", destino)
 
 
 def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
@@ -424,9 +503,7 @@ def _gerar_minimax(prompt: str, destino: str, base: str, model: str, key: str,
             continue
     if not url:
         raise RuntimeError(f"Resposta MiniMax sem URL de imagem: {redigir(str(corpo))[:300]}")
-    img = executar_http(requests.get, url, timeout=180, _servico="minimax")
-    verificar_http(img)
-    return _gravar_imagem(img.content, destino)
+    return _baixar_imagem(url, "minimax", destino)
 
 
 def _gravar_imagem(conteudo: bytes, destino: str) -> str:

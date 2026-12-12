@@ -58,7 +58,8 @@ APAGAR_AO_INVALIDAR = {
     # de volta: o plano e os recortes/fundos sao reaproveitados pelo proprio
     # render, e o `remotion_episode.tsx` e lido por `verificar`.
     "render": ("short.mp4", "plano_visual.json", "recorte-*.png", "fundo-*.png",
-               "remotion_episode.tsx", "cortes_montagem.json"),
+               "remotion_episode.tsx", "cortes_montagem.json",
+               "prechecagem_visual.json"),
 }
 # Arquivos do render que sao só registro: ninguem le de volta, servem para
 # diagnosticar uma falha sem repetir a chamada paga. Podem sobreviver a
@@ -66,7 +67,7 @@ APAGAR_AO_INVALIDAR = {
 # revisao visual). `tests/test_remotion_m4.py` falha se o render escrever um
 # arquivo novo que nao esteja em ARTEFATOS["render"], APAGAR_AO_INVALIDAR
 # ["render"] ou aqui.
-DIAGNOSTICO_RENDER = ("remotion_m4_raw-*.txt",)
+DIAGNOSTICO_RENDER = ("remotion_m4_raw-*.txt", "gastos.jsonl")
 
 
 class Esgotada(RuntimeError):
@@ -602,7 +603,7 @@ def retomar(origem: str, staging: str) -> dict | None:
     nomes = [ARQUIVO, "roteiro.json", "narracao.json", "manifesto.json", "post.md",
              "template.json", "roteiro_template.json",
              "legendas.srt", "legendas.ass", "alinhamento.json", "narracao.mp3", "temporada.json",
-             "plano_visual.json"]
+             "plano_visual.json", "gastos.jsonl"]
     for nome in nomes:
         src = os.path.join(origem, nome)
         if os.path.isfile(src):

@@ -1,0 +1,9 @@
+{
+  "renderer": "ffmpeg",
+  "custo_runware": {"real_usd": 1.0, "estimado_usd": 1.2},
+  "custo_m4_usd": 0.5,
+  "m4_usage": [
+    {"etapa": "geracao", "elapsed_sec": 4.0, "estimated_cost_usd": 0.5, "finish_reason": "stop"}
+  ],
+  "render_duracao_s": 7.0
+}

@@ -437,6 +437,37 @@ def test_tsx_do_llm_titulo_limitado_pelo_menor_fim_das_sequences_ancestrais():
     assert "abaixoDoTitulo" not in carimbo
 
 
+def test_tsx_do_llm_aceita_espacos_em_from_e_duration():
+    # (d) Espacos/quebras de linha em volta do `=` e das chaves nao podem
+    # derrubar a leitura de `durationInFrames`: sem ela o fim da Sequence
+    # externa some e o carimbo da cena seguinte (quadro 100) desceria.
+    tsx = (
+        "export const Episode: React.FC = () => (\n"
+        "  <AbsoluteFill>\n"
+        "    <Sequence from = { 0 } durationInFrames = { 60 }>\n"
+        "      <KineticTitle title={\"THE DOOR\"} y={250} holdFrames={600} />\n"
+        "    </Sequence>\n"
+        "    <Sequence from = { 100 }\n"
+        "               durationInFrames = { 90 }>\n"
+        "      <ChalkStamp\n"
+        "        text={\"FECHE\"}\n"
+        "        y={330}\n"
+        "      />\n"
+        "    </Sequence>\n"
+        "  </AbsoluteFill>\n"
+        ");\n"
+    )
+    assert remotion_m4._atributo_numerico("<Sequence from = { 40 }>", "from") == 40
+    assert remotion_m4._atributo_numerico(
+        "<Sequence durationInFrames = { 60 }>", "durationInFrames",
+    ) == 60
+    corrigido = remotion_m4._injetar_abaixo_do_titulo(tsx)
+    carimbo = corrigido[corrigido.index("<ChalkStamp"):]
+    carimbo = carimbo[: carimbo.index("/>")]
+    # Titulo visivel em 0..60, carimbo em 100..190: sem sobreposicao.
+    assert "abaixoDoTitulo" not in carimbo
+
+
 def test_tsx_do_llm_titulo_no_mesmo_frame_do_carimbo_empilha():
     # Contraponto: quando as janelas se tocam de verdade, o carimbo desce.
     tsx = (
@@ -713,7 +744,11 @@ def test_cartao_omitido_quando_palco_nao_tem_regiao_livre(monkeypatch):
         _batida("a", documento="CASE — the quote / sub"),
     ])
     # Sem regiao livre, nem cartao nem grafico entram (regra 12).
-    monkeypatch.setattr(remotion_m4, "_maior_regiao_livre", lambda *a, **k: None)
+    # A composicao deterministica mora em `remotion_tsx` (split da staging);
+    # o patch tem que mirar quem chama a funcao.
+    monkeypatch.setattr(
+        remotion_m4.remotion_tsx, "_maior_regiao_livre", lambda *a, **k: None,
+    )
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=240)
     assert "<DocumentCard" not in tsx
     assert "<CutoutSticker" in tsx
