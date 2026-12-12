@@ -7,8 +7,6 @@ preserva artefatos válidos e contabiliza o custo acumulado. Publicação é sep
 from __future__ import annotations
 
 import glob
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
 import json
 import math
 import os
@@ -21,8 +19,13 @@ import time
 from . import abertura
 from . import alinhamento
 from . import custo
+from . import imagens_episodio
 from . import legenda
-from . import llm, minimax, musica, render, subs, tts
+from . import llm, musica, render, subs, tts
+from . import minimax as minimax  # reexportado: testes patcham pipeline.minimax
+from .imagens_episodio import (_opcoes_imagem_avulsa as _opcoes_imagem_avulsa,
+                               _prompt_da_imagem as _prompt_da_imagem,
+                               imagem_valida as imagem_valida)
 from .contrato import eh_modelado, para_roteiro, perfil_ativo
 from .manifesto import ler_manifesto as ler_manifesto
 from .templates import registro as templates_registro
@@ -533,23 +536,6 @@ def ler_avulso(caminho: str) -> dict:
     roteiro["avulso"] = True
     roteiro["pasta_avulsos"] = os.path.abspath(os.path.dirname(caminho))
     return roteiro
-
-
-def _opcoes_imagem_avulsa(img: dict, indice: int) -> dict:
-    from . import estilo_xilogravura as estilo
-    return {"model": estilo.MODELO, "width": estilo.LARGURA, "height": estilo.ALTURA,
-            "seed": estilo.seed_para(indice)}
-
-
-def _prompt_da_imagem(descricao: str, personagens: str = "",
-                      perfil: str | None = None, *, avulso: bool | None = None) -> str:
-    """Prompt de imagem do episodio: xilogravura sombria (`estilo_xilogravura`).
-
-    `personagens`, `perfil` e `avulso` ficam na assinatura dos chamadores
-    historicos; o estilo nao muda com o perfil.
-    """
-    from .estilo_xilogravura import prompt_final
-    return prompt_final(descricao)
 
 
 def vozes_personagem(roteiro: dict, ct=None) -> list[str | None] | None:
@@ -1543,171 +1529,40 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
                     f"{lo:g}-{hi:g}s; paro sem imagens e sem reescrever o roteiro")
             raise rec.Permanente(f"voz medida invalida: {duracao.motivo}")
         print(f"Voz medida: {duracao.valor} ({duracao.esperado})", flush=True)
-    origens_antigas = ler_manifesto(pasta).get("imagens", []) if reaproveitar else []
-    imagens, origens = [], []
-    # Recibos gravados por esta execucao: a retentativa no mesmo job pode pular
-    # a imagem sem exigir o hash de uma execucao anterior.
-    imagens_desta_execucao: set[str] = set()
-
-    def imagem_valida(dest):
-        try:
-            from PIL import Image
-            with Image.open(dest) as imagem:
-                imagem.load()
-            return True
-        except (OSError, ValueError):
-            return False
-
+    # O manifesto do staging (copiado do destino no --reaproveitar/retomada) e a
+    # ultima fonte de origem quando o sidecar antigo nao guardou o recibo; o
+    # produtor so o usa para imagens que ja estavam no disco.
+    origens_antigas = (ler_manifesto(pasta).get("imagens", [])
+                       if reaproveitar or retomando else [])
     from . import remotion_m4
-    remotion_ativo = bool(ct.tomadas) and not dry_run and remotion_m4.renderer_ativo() == "remotion_m4"
+    remotion_ativo = (bool(ct.tomadas) and not dry_run
+                      and remotion_m4.renderer_ativo() == "remotion_m4")
     total_imagens_tomadas = (
         sum(len(c.get("imagens") or []) for c in roteiro["cenas"])
         if ct.tomadas else 0
     )
-
-    if ct.tomadas:
-        estado = rec.carregar(pasta)
-        if "imagens" in estado["concluidas"]:
-            quantidade = min(1, total_imagens_tomadas) if remotion_ativo else total_imagens_tomadas
-            if not imagens_compativeis or any(
-                    (not imagem_valida(os.path.join(pasta, f"imagem-{i:02d}.png"))
-                     or rec.origem_imagem(pasta, f"imagem-{i:02d}.png") is None)
-                    for i in range(1, quantidade + 1)):
-                estado["concluidas"].remove("imagens")
-                estado["saidas"].pop("imagens", None)
-                rec.invalidar_dependentes(pasta, "imagens", estado)
-                rec.salvar(pasta, estado)
+    produtor = imagens_episodio.ProdutorImagens(
+        pasta, roteiro, ct, dry_run=dry_run, reaproveitar=reaproveitar,
+        roteiro_avulso=roteiro_avulso, avulso=avulso,
+        custo_runware=custo_runware, imagens_compativeis=imagens_compativeis,
+        origens_antigas=origens_antigas, remotion_ativo=remotion_ativo,
+        total_imagens_tomadas=total_imagens_tomadas)
+    produtor.invalidar_etapa_se_preciso()
 
     def _gerar_lote_imagens(limite: int | None = None):
-        feitos: list[str] = []
-        orig: list[str | None] = []
-        pedidos: list[tuple[int, str, str, dict[str, object]]] = []
-        if ct.tomadas:
-            from . import capa as capa_mod
-            from . import modelado as modelado_mod
-            for cena in roteiro["cenas"]:
-                for img in cena["imagens"]:
-                    if limite is not None and len(feitos) >= limite:
-                        break
-                    dest = os.path.join(pasta, f"imagem-{len(feitos) + 1:02d}.png")
-                    if str(img.get("tipo") or "") == "cartela":
-                        texto = modelado_mod._texto_de_cartela(img.get("texto"))
-                        if texto is not None:
-                            capa_mod.desenhar_cartela(dest, texto)
-                            rec.registrar_imagem(pasta, os.path.basename(dest), "cartela")
-                            imagens_desta_execucao.add(os.path.basename(dest))
-                            orig.append("cartela")
-                            feitos.append(dest)
-                            continue
-                        # Cartela gravada antes da regra (longa ou com marca do viral):
-                        # vira ilustracao comum, como `modelado.montar_roteiro` ja faz
-                        # no roteiro novo. O dict fica coerente em memoria para o render
-                        # nao marcar `estatico` nesta imagem.
-                        img.pop("tipo", None)
-                        img.pop("texto", None)
-                        print(f"Cartela fora da regra vira ilustracao: "
-                              f"{os.path.basename(dest)}", flush=True)
-                    personagens = img.get("personagens") or ""
-                    if roteiro_avulso is not None and isinstance(personagens, list):
-                        personagens = ", ".join(personagens)
-                    prompt = _prompt_da_imagem(
-                        str(img["descricao"]), str(personagens), ct.nome,
-                        avulso=avulso)
-                    kwargs: dict[str, object] = (
-                        _opcoes_imagem_avulsa(img, len(feitos) + 1)
-                        if avulso else {})
-                    negativo = img.get("negativo")
-                    if negativo:
-                        # Roteiro sem o campo mantem o payload identico (retomada
-                        # de imagens ja pagas nao deve mudar por causa da novidade).
-                        kwargs["negativo"] = str(negativo)
-                    pedidos.append((len(feitos), prompt, dest, kwargs))
-                    orig.append(None)
-                    feitos.append(dest)
-                if limite is not None and len(feitos) >= limite:
-                    break
-        else:
-            for i, cena in enumerate(roteiro["cenas"], 1):
-                dest = os.path.join(pasta, f"cena-{i:02d}.png")
-                if reaproveitar and os.path.exists(dest):
-                    orig.append(origens_antigas[i - 1] if i <= len(origens_antigas) else None)
-                else:
-                    prompt = _prompt_da_imagem(
-                        str(cena["prompt_imagem"]), str(cena.get("personagens") or ""),
-                        ct.nome)
-                    pedidos.append((len(feitos), prompt, dest, {}))
-                    orig.append(None)
-                feitos.append(dest)
-        pendentes = []
-        for i, prompt, dest, kwargs in pedidos:
-            nome = os.path.basename(dest)
-            origem = rec.origem_imagem(pasta, nome)
-            if origem is not None and (
-                    roteiro_avulso is None or nome in imagens_desta_execucao
-                    or (imagens_compativeis and imagem_valida(dest))):
-                orig[i] = origem
-            else:
-                pendentes.append((i, prompt, dest, kwargs))
-        if not dry_run and os.getenv("RUNWARE_API_KEY"):
-            # A inferencia Runware ja usa um slot; nao enfileire outras imagens
-            # depois de esgotar a espera ou o orcamento da primeira falha.
-            for i, prompt, dest, kwargs in pendentes:
-                chamada: dict = dict(kwargs)
-                if custo_runware is not None:
-                    chamada["custo"] = custo_runware
-                origem_gerada = minimax.gerar_imagem(
-                    prompt, dest, dry_run=dry_run, **chamada)
-                orig[i] = origem_gerada
-                rec.registrar_imagem(pasta, os.path.basename(dest), origem_gerada, custo=custo_runware)
-                imagens_desta_execucao.add(os.path.basename(dest))
-        else:
-            erro = None
-            def _rodar_img(p: str, d: str, ch: dict) -> str:
-                return minimax.gerar_imagem(p, d, dry_run=dry_run, **ch)
-            with ThreadPoolExecutor(max_workers=4) as executor:
-                futuros = {}
-                for i, prompt, dest, kwargs in pendentes:
-                    chamada = dict(kwargs)
-                    if custo_runware is not None:
-                        chamada["custo"] = custo_runware
-                    futuros[executor.submit(
-                        copy_context().run, _rodar_img,
-                        prompt, dest, chamada)] = (i, dest)
-                for futuro in as_completed(futuros):
-                    i, dest = futuros[futuro]
-                    try:
-                        origem_gerada = futuro.result()
-                        orig[i] = origem_gerada
-                        # Ramo sem Runware (dry_run ou sem RUNWARE_API_KEY): não há cobrança
-                        # nem leitura concorrente de `custo_runware` com workers em andamento.
-                        rec.registrar_imagem(pasta, os.path.basename(dest), origem_gerada, custo=None)
-                        imagens_desta_execucao.add(os.path.basename(dest))
-                    except Exception as falha:
-                        if erro is None:
-                            erro = falha
-            if erro is not None:
-                raise erro
-        return {"imagens": [os.path.basename(p) for p in feitos], "origens": orig}
-
-    def _imagens():
-        # No modo remotion_m4, gera inicialmente so imagem-01.png (capa do frame 0);
-        # imagem-02..NN ficam sob demanda no fallback _ffmpeg().
-        return _gerar_lote_imagens(limite=1 if remotion_ativo else None)
+        # O render (fallback _ffmpeg) gera o restante das imagens do T1; a
+        # instancia preserva os recibos desta execucao entre as chamadas.
+        return produtor.gerar_lote(limite=limite)
 
     try:
-        img_saida = rec.executar(pasta, "imagens", _imagens)
+        img_saida = rec.executar(pasta, "imagens", produtor.executar)
     finally:
         if custo_runware is not None:
             estado = rec.carregar(pasta)
             estado["custo_runware"] = custo_runware
             rec.salvar(pasta, estado)
-    if img_saida and img_saida.get("imagens"):
-        imagens = [os.path.join(pasta, n) for n in img_saida["imagens"]]
-        origens = img_saida.get("origens") or []
-    else:
-        padrao = "imagem-*.png" if ct.tomadas else "cena-*.png"
-        imagens = sorted(glob.glob(os.path.join(pasta, padrao)))
-        origens = origens_antigas
+    preparadas = produtor.resultado(img_saida)
+    imagens, origens = preparadas["imagens"], preparadas["origens"]
 
     audio, marcas, sentencas, durs = (narracao[k] for k in ("audio", "marcas", "sentencas", "durs"))
     dur = sum(durs)
