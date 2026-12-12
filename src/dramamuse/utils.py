@@ -5,7 +5,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 
 import requests
 
@@ -80,14 +80,17 @@ def executar_http(requisicao: Callable[..., requests.Response], *args, **kwargs)
         status = getattr(resposta, "status_code", None)
         if isinstance(status, int) and 300 <= status < 400:
             raise requests.HTTPError(f"Redirecionamento HTTP recusado ({status})", response=resposta)
-        _registrar_gasto_http(etapa, servico, kwargs, inicio, resposta=resposta)
+        _registrar_gasto_http(etapa, servico, kwargs, inicio, resposta=resposta,
+                             url=args[0] if args else None)
         return resposta
     except requests.RequestException as erro:
-        _registrar_gasto_http(etapa, servico, kwargs, inicio, falha=True)
+        _registrar_gasto_http(etapa, servico, kwargs, inicio, falha=True,
+                             url=args[0] if args else None)
         erro.args = (redigir(str(erro)),)
         raise erro from None
     except Exception:
-        _registrar_gasto_http(etapa, servico, kwargs, inicio, falha=True)
+        _registrar_gasto_http(etapa, servico, kwargs, inicio, falha=True,
+                             url=args[0] if args else None)
         raise
 
 
@@ -100,7 +103,17 @@ def _etapa_gasto_http(servico: str, requisicao: Callable[..., requests.Response]
     return _ETAPAS_GASTO_HTTP[servico]
 
 
-def _provedor_gasto_http(servico: str, kwargs: dict) -> str:
+def _host_gemini(url: object) -> bool:
+    """Endpoint do Google (inclusive o compatível `/openai`) continua Gemini."""
+    if not isinstance(url, str):
+        return False
+    try:
+        return urlsplit(url).hostname == "generativelanguage.googleapis.com"
+    except ValueError:
+        return False
+
+
+def _provedor_gasto_http(servico: str, kwargs: dict, url: object = None) -> str:
     """Provedor efetivo da chamada, sem guardar URL nem cabecalho no recibo."""
     if servico == "llm":
         cabecalhos = {
@@ -110,6 +123,8 @@ def _provedor_gasto_http(servico: str, kwargs: dict) -> str:
             return "gemini"
         if "chatgpt-account-id" in cabecalhos:
             return "codex"
+        if _host_gemini(url):
+            return "gemini"
         return "openai"
     if servico in ("tts_gemini", "qa_estilo"):
         return "gemini"
@@ -142,9 +157,41 @@ def _tokens_gasto(origem: dict, prompt: str, completion: str,
     return unidades
 
 
+def _url_imagem_minimax(corpo: object) -> str | None:
+    """Primeira URL nos formatos que o parser do MiniMax aceita."""
+    if not isinstance(corpo, dict):
+        return None
+    for caminho in (("images",), ("data", "image_urls"), ("data", "urls")):
+        no = corpo
+        try:
+            for chave in caminho:
+                no = no[chave]
+        except (KeyError, TypeError):
+            continue
+        if not isinstance(no, list) or not no:
+            continue
+        primeiro = no[0]
+        url = primeiro.get("url") if isinstance(primeiro, dict) else primeiro
+        if isinstance(url, str) and url:
+            return url
+    return None
+
+
+def _resposta_minimax_ok(corpo: object) -> bool:
+    """HTTP 200 só é sucesso com `base_resp.status_code == 0` e URL de imagem."""
+    if not isinstance(corpo, dict):
+        return False
+    base = corpo.get("base_resp")
+    if isinstance(base, dict):
+        codigo = base.get("status_code")
+        if isinstance(codigo, int) and not isinstance(codigo, bool) and codigo != 0:
+            return False
+    return _url_imagem_minimax(corpo) is not None
+
+
 def _unidades_gasto_http(servico: str, corpo: object) -> dict[str, int]:
     """Unidades conhecidas da resposta; desconhecidas ficam de fora."""
-    if servico == "minimax" and isinstance(corpo, (dict, list)):
+    if servico == "minimax" and _resposta_minimax_ok(corpo):
         return {"imagens": 1}
     if servico == "runware" and isinstance(corpo, dict):
         dados = corpo.get("data")
@@ -155,7 +202,9 @@ def _unidades_gasto_http(servico: str, corpo: object) -> dict[str, int]:
     if servico == "llm" and isinstance(corpo.get("usage"), dict):
         return _tokens_gasto(corpo["usage"], "prompt_tokens", "completion_tokens",
                              "total_tokens")
-    if servico in ("llm", "qa_estilo") and isinstance(corpo.get("usageMetadata"), dict):
+    if servico in ("llm", "tts_gemini", "qa_estilo") and isinstance(
+        corpo.get("usageMetadata"), dict
+    ):
         return _tokens_gasto(corpo["usageMetadata"], "promptTokenCount",
                              "candidatesTokenCount", "totalTokenCount")
     return {}
@@ -185,6 +234,7 @@ def _registrar_gasto_http(
     *,
     resposta: requests.Response | None = None,
     falha: bool = False,
+    url: object = None,
 ) -> None:
     """Um recibo por tentativa; medir nunca derruba a requisicao."""
     try:
@@ -203,11 +253,13 @@ def _registrar_gasto_http(
                     corpo = resposta.json()
                 except (ValueError, TypeError, AttributeError):
                     corpo = None
+                if servico == "minimax" and not _resposta_minimax_ok(corpo):
+                    status = "falha"
         unidades = _unidades_gasto_http(servico, corpo) if status == "ok" else {}
         custo = _custo_gasto_http(servico, corpo) if status == "ok" else None
         gastos.registrar(
             etapa,
-            _provedor_gasto_http(servico, kwargs),
+            _provedor_gasto_http(servico, kwargs, url),
             recibo_id=gastos.novo_id(),
             duracao_s=time.monotonic() - inicio,
             unidades=unidades or None,

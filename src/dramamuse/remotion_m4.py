@@ -134,11 +134,13 @@ _ULTIMO_PROVEDOR_IMAGEM: contextvars.ContextVar[str | None] = contextvars.Contex
 
 
 class _ContagemImagens(int):
-    """Total de tentativas de asset (int) com a atribuicao por provedor e reuso.
+    """Total de tentativas de asset (int) com sucessos por provedor e reuso.
 
     Continua sendo um `int` para preservar a assinatura
-    `(manifest, n_imagens)` de `preparar_assets_plano_visual`; os campos extra
-    permitem separar Runware, MiniMax, tentativas e reuso sem reler os assets.
+    `(manifest, n_imagens)` de `preparar_assets_plano_visual`. O total conta
+    apenas as tentativas: `runware`/`minimax` contam somente os assets gerados
+    por cada provedor e `reuso` conta os brutos reaproveitados sem POST (sem
+    somar o reuso ao total).
     """
 
     runware: int
@@ -168,10 +170,12 @@ def _provedor_imagens() -> str:
 
 
 def _detalhar_imagens(n_imagens: int) -> dict[str, int]:
-    """Separa a contagem legada em MiniMax, Runware, tentativas e reuso.
+    """Separa tentativas, sucessos por provedor e reuso de brutos.
 
-    Quando o retorno e um `int` opaco (chamador antigo ou teste que injeta a
-    contagem), atribui ao provedor efetivo em vez de chamar tudo de MiniMax.
+    O total e sempre o numero de tentativas de asset; `runware`/`minimax` sao
+    os assets que cada provedor gerou e `reuso` os brutos que nao chamaram a
+    API. Quando o retorno e um `int` opaco (chamador antigo ou teste que injeta
+    a contagem), atribui ao provedor efetivo em vez de chamar tudo de MiniMax.
     """
     total = int(n_imagens)
     runware = getattr(n_imagens, "runware", None)
@@ -733,9 +737,9 @@ def preparar_assets_plano_visual(
     `DownloadImagemFalhou` de um asset opcional descarta so aquele item (sem
     novo POST, prompt suave, retry de borda/fundo ou MiniMax); se o descarte
     inviabilizar o minimo/poses obrigatorias, a falha permanente sobe.
-    Devolve (manifest, n_imagens): `n_imagens` continua sendo o total de
-    tentativas de asset (mais o reuso), com a atribuicao por provedor e o reuso
-    nos campos de `_ContagemImagens`.
+    Devolve (manifest, n_imagens): o int e o total de tentativas de asset (sem
+    somar o reuso), com os sucessos por provedor e os brutos reaproveitados nos
+    campos de `_ContagemImagens`.
     """
     from . import minimax
 
@@ -803,8 +807,9 @@ def preparar_assets_plano_visual(
         prompt = f"{corpo_sujeito}, {RECORTE_STYLE}{sufixo_ameaca}"
         raw = pasta / f"recorte-{aid}.png"
         chamadas = 0
-        if raw.is_file():
-            n_reuso += 1
+        # So conta reuso se o bruto existente terminar como resultado final:
+        # se ele for regenerado por borda nao clara, nao houve reaproveitamento.
+        reusou = raw.is_file()
         try:
             if not raw.is_file():
                 # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
@@ -820,6 +825,7 @@ def preparar_assets_plano_visual(
                 # limitada ao teto de 3 chamadas por recorte. O arquivo
                 # anterior fica no disco ate a gravacao atomica da nova
                 # imagem: se o download falhar, ele nao vira resultado novo.
+                reusou = False
                 chamadas += 1
                 if not _tentar_asset(prompt, raw, item["aspect"]):
                     if prompt != suave and chamadas < 3:
@@ -856,6 +862,8 @@ def preparar_assets_plano_visual(
             print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
                   "descartado", flush=True)
             continue
+        if reusou:
+            n_reuso += 1
         dst = assets_dir / f"{aid}.png"
         w, h = recortar_sticker(raw, dst, borda_px=16)
         manifest.append({

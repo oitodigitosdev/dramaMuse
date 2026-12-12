@@ -150,6 +150,80 @@ def test_llm_gemini_usa_usage_metadata_e_provedor_real(tmp_path):
     }
 
 
+def test_llm_endpoint_google_openai_continua_gemini(tmp_path):
+    # O endpoint compativel /openai usa Bearer, mas o host do Google manda.
+    corpo = {"usage": {"prompt_tokens": 7, "completion_tokens": 3}}
+    with gastos.contexto(tmp_path, episodio="ep"):
+        utils.executar_http(
+            _post(Resposta(corpo)),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            headers={"Authorization": "Bearer chave"}, _servico="llm",
+        )
+    recibo = _recebido(tmp_path)[0]
+    assert recibo["provedor"] == "gemini"
+    assert recibo["unidades"] == {
+        "prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10,
+    }
+
+
+def test_tts_gemini_extrai_usage_metadata_quando_disponivel(tmp_path):
+    corpo = {"steps": [], "usageMetadata": {"promptTokenCount": 12,
+                                            "candidatesTokenCount": 34,
+                                            "totalTokenCount": 46}}
+    with gastos.contexto(tmp_path, episodio="ep"):
+        utils.executar_http(
+            _post(Resposta(corpo)), "https://fixture.invalid/tts",
+            headers={"x-goog-api-key": "chave"}, _servico="tts_gemini",
+        )
+    recibo = _recebido(tmp_path)[0]
+    assert recibo["provedor"] == "gemini"
+    assert recibo["unidades"] == {
+        "prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46,
+    }
+
+
+def test_minimax_http_200_com_base_resp_ok_e_url_e_sucesso(tmp_path):
+    corpo = {"base_resp": {"status_code": 0}, "data": {"image_urls": ["https://x/y"]}}
+    with gastos.contexto(tmp_path, episodio="ep"):
+        utils.executar_http(
+            _post(Resposta(corpo)), "https://fixture.invalid/minimax",
+            _servico="minimax",
+        )
+    recibo = _recebido(tmp_path)[0]
+    assert recibo["status"] == "ok"
+    assert recibo["unidades"] == {"imagens": 1}
+    assert recibo["motivo"] is None
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        # base_resp.status_code != 0 invalida a resposta mesmo com URL.
+        {"base_resp": {"status_code": 1002, "status_msg": "rate limit"},
+         "data": {"image_urls": ["https://x/y"]}},
+        # Sem URL valida nos caminhos que o parser do MiniMax aceita.
+        {"base_resp": {"status_code": 0}, "data": {}},
+        {"base_resp": {"status_code": 0}, "data": {"image_urls": []}},
+        ["sem", "corpo", "de", "objeto"],
+    ],
+)
+def test_minimax_http_200_sem_sucesso_vira_falha_erro_api(tmp_path, corpo):
+    with gastos.contexto(tmp_path, episodio="ep"):
+        utils.executar_http(
+            _post(Resposta(corpo)), "https://fixture.invalid/minimax",
+            _servico="minimax",
+        )
+    recibo = _recebido(tmp_path)[0]
+    assert recibo["status"] == "falha"
+    assert recibo["motivo"] == "erro_api"
+    assert recibo["unidades"] == {}
+    assert recibo["custo_desconhecido"] is True
+    texto = (tmp_path / "gastos.jsonl").read_text(encoding="utf-8")
+    for proibido in ("https://", "rate limit", "sem", "objeto"):
+        assert proibido not in texto
+
+
+
 def test_get_e_m4_nao_duplicam_recibo(tmp_path):
     with gastos.contexto(tmp_path, episodio="ep"):
         utils.executar_http(

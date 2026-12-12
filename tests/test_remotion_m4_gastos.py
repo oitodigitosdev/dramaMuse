@@ -94,3 +94,36 @@ def test_preparar_atribui_runware_e_conta_reuso(tmp_path, monkeypatch):
     assert detalhe["n_imagens_minimax"] == 0
     assert detalhe["n_imagens_asset_tentativas"] == 5
     assert detalhe["n_imagens_asset_reuso"] == 2
+
+
+def test_bruto_regenerado_por_borda_nao_conta_como_reuso(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "fixture-runware")
+    monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+
+    gerados: list[str] = []
+
+    def runware(prompt, destino, aspect, custo=None):
+        gerados.append(Path(destino).name)
+        if Path(destino).name.startswith("fundo-"):
+            Image.new("RGB", (64, 64), (20, 10, 8)).save(destino)
+        else:
+            _imagem_sujeito(destino, 64)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_runware", runware)
+
+    pasta = tmp_path / "episodio"
+    pasta.mkdir()
+    # Bruto pago numa execucao anterior, mas com borda escura: sera gerado de
+    # novo e nao pode contar como reuso. O fundo valido continua sendo reuso.
+    Image.new("RGB", (64, 64), (10, 10, 10)).save(pasta / "recorte-sujeito_0.png")
+    Image.new("RGB", (64, 64), (20, 10, 8)).save(pasta / "fundo-rua.png")
+
+    _, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, _plano_valido(), tmp_path / "public", capa=None,
+    )
+
+    assert "recorte-sujeito_0.png" in gerados
+    assert "fundo-rua.png" not in gerados
+    assert n_imagens.reuso == 1
+    assert n_imagens.runware == 6
+    assert int(n_imagens) == 6
