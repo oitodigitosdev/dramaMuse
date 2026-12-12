@@ -49,7 +49,7 @@ def _sha(texto: str) -> str:
 
 
 def _subprocesso(trecho: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "PYTHONPATH": str(SRC), "DRAMAMUSE_NO_DOTENV": "1"}
+    env = {**os.environ, "PYTHONPATH": str(SRC.parent), "DRAMAMUSE_NO_DOTENV": "1"}
     return subprocess.run(
         [sys.executable, "-c", trecho],
         capture_output=True, text=True, env=env, check=False, timeout=60,
