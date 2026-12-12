@@ -17,6 +17,8 @@ import pytest
 import requests
 from PIL import Image
 
+import base64
+
 from dramamuse import remotion_m4
 from dramamuse import remotion_executor as rex
 from dramamuse.pipeline import escolher_render_short
@@ -4503,6 +4505,351 @@ def test_pipeline_gravar_render_persiste_provedor_e_fallback_motivo(tmp_path):
     assert manifesto["remotion_fallback_motivo"] == "motivo teste"
 
 
+# --- remocao de fundo dos recortes pelo BiRefNet ----------------------------
+
+def _alfa_sujeito(destino: Path, tamanho: int = 96) -> None:
+    im = Image.new("RGBA", (tamanho, tamanho), (0, 0, 0, 0))
+    for x in range(tamanho // 4, 3 * tamanho // 4):
+        for y in range(tamanho // 4, 3 * tamanho // 4):
+            im.putpixel((x, y), (30, 18, 12, 255))
+    im.save(destino)
+
+
+def _png_alfa(tamanho: int = 96, alfa: int = 255) -> bytes:
+    import io as _io
+
+    im = Image.new("RGBA", (tamanho, tamanho), (0, 0, 0, 0))
+    for x in range(tamanho // 4, 3 * tamanho // 4):
+        for y in range(tamanho // 4, 3 * tamanho // 4):
+            im.putpixel((x, y), (30, 18, 12, alfa))
+    out = _io.BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _resposta_bg(corpo=None, status: int = 200):
+    r = requests.Response()
+    r.status_code = status
+    r.url = "https://fixture.invalid/v1"
+    r.json = lambda: corpo
+    r._content = b""
+    return r
+
+
+def _semear_brutos(pasta: Path, plano: dict) -> None:
+    pasta.mkdir(parents=True, exist_ok=True)
+    for item in plano["recortes"]:
+        _imagem_sujeito(pasta / f"recorte-{item['id']}.png")
+    for item in plano["fundos"]:
+        Image.new("RGB", (72, 128), (12, 10, 8)).save(pasta / f"fundo-{item['id']}.png")
+
+
+def test_recortar_sticker_com_mascara_pronta_mantem_o_contorno(tmp_path):
+    origem = tmp_path / "bruto.png"
+    _imagem_sujeito(origem)
+    alfa = tmp_path / "alfa.png"
+    _alfa_sujeito(alfa)
+    destino = tmp_path / "sticker.png"
+
+    w, h = remotion_m4.recortar_sticker(origem, destino, borda_px=6, mascara=alfa)
+
+    with Image.open(destino) as im:
+        cores = {cor for _, cor in (im.convert("RGBA").getcolors(maxcolors=1 << 20) or [])}
+    assert (0, 0, 0, 0) in cores, "borda deveria ficar transparente"
+    assert (246, 242, 233, 255) in cores, "contorno off-white de 6 px ausente"
+    # desenho de ~48 px, erosao e blur, contorno de 6 px de cada lado e 8 px de folga
+    assert w == h and 70 <= w <= 90
+
+
+def test_preparar_assets_usa_birefnet_quando_ha_chave(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return _resposta_bg({"data": [{"imageBase64Data": base64.b64encode(_png_alfa()).decode(),
+                                       "cost": 0.0006}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    manifest, n_imagens = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+
+    assert n_imagens == 0
+    assert len(pedidos) == len(plano["recortes"])
+    assert {p["taskType"] for p in pedidos} == {"removeBackground"}
+    assert {p["model"] for p in pedidos} == {"runware:112@5"}
+    assert all(p["outputFormat"] == "PNG" and p["includeCost"] is True for p in pedidos)
+    assert all(p["inputs"]["image"].startswith("data:image/png;base64,") for p in pedidos)
+    for item in plano["recortes"]:
+        assert (pasta / f"recorte-{item['id']}-alfa.png").is_file()
+        assert (tmp_path / "public" / "assets" / f"{item['id']}.png").is_file()
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+
+
+def test_birefnet_erro_http_cai_no_flood_fill(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(kwargs["json"][0])
+        return _resposta_bg({"errors": [{"code": "internalError"}]}, status=500)
+
+    monkeypatch.setattr(requests, "post", post)
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+
+    # Disjuntor: a primeira falha desliga o BiRefNet no resto do episodio.
+    assert len(chamadas) == 1
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+    assert not any((pasta / f"recorte-{i['id']}-alfa.png").exists() for i in plano["recortes"])
+    assert "remocao de fundo BiRefNet falhou" in capsys.readouterr().out
+
+
+def test_birefnet_alfa_vazio_cai_no_flood_fill(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(kwargs["json"][0])
+        return _resposta_bg({"data": [{"imageBase64Data": base64.b64encode(
+            _png_alfa(alfa=0)).decode()}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+
+    assert len(chamadas) == 1
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+    assert not any((pasta / f"recorte-{i['id']}-alfa.png").exists() for i in plano["recortes"])
+
+
+def test_recorte_fundo_local_nao_chama_a_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setenv("DRAMAMUSE_RECORTE_FUNDO", "local")
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    monkeypatch.setattr(requests, "post",
+                        lambda *a, **k: pytest.fail("modo local nao podia chamar a Runware"))
+
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+    assert not any((pasta / f"recorte-{i['id']}-alfa.png").exists() for i in plano["recortes"])
+
+
+def test_alfa_em_cache_evita_segunda_chamada(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(kwargs["json"][0])
+        return _resposta_bg({"data": [{"imageBase64Data": base64.b64encode(
+            _png_alfa()).decode()}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    remotion_m4.preparar_assets_plano_visual(pasta, plano, tmp_path / "public", capa=None)
+    assert len(chamadas) == len(plano["recortes"])
+    marcas = {p: p.stat().st_mtime_ns for p in pasta.glob("recorte-*-alfa.png")}
+
+    monkeypatch.setattr(requests, "post",
+                        lambda *a, **k: pytest.fail("alfa em cache nao podia chamar a API"))
+    remotion_m4.preparar_assets_plano_visual(pasta, plano, tmp_path / "public", capa=None)
+
+    assert {p: p.stat().st_mtime_ns for p in pasta.glob("recorte-*-alfa.png")} == marcas
+
+
+def _custo_bg() -> dict:
+    return {"teto_usd": 1.0, "real_usd": 0.0, "estimado_usd": 0.0,
+            "maior_custo_usd": 0.0, "imagens": {}}
+
+
+def test_birefnet_registra_custo_da_remocao_no_episodio(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+
+    def post(url, **kwargs):
+        return _resposta_bg({"data": [{"imageBase64Data": base64.b64encode(
+            _png_alfa()).decode(), "cost": 0.0006}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    conta = _custo_bg()
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=conta)
+
+    total = round(0.0006 * len(plano["recortes"]), 6)
+    assert conta["real_usd"] == pytest.approx(total)
+    for item in plano["recortes"]:
+        entrada = conta["imagens"][f"recorte-{item['id']}-alfa.png"]
+        assert entrada["tarefa"] == "removeBackground"
+        assert entrada["real_usd"] == pytest.approx(0.0006)
+    estado = recuperacao.carregar(str(pasta))
+    assert estado["custo_runware"]["real_usd"] == pytest.approx(total)
+
+
+def test_alfa_em_cache_nao_registra_custo_de_novo(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+
+    def post(url, **kwargs):
+        return _resposta_bg({"data": [{"imageBase64Data": base64.b64encode(
+            _png_alfa()).decode(), "cost": 0.0006}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=_custo_bg())
+
+    monkeypatch.setattr(requests, "post",
+                        lambda *a, **k: pytest.fail("alfa em cache nao podia chamar a API"))
+    conta = _custo_bg()
+    remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=conta)
+
+    assert conta["imagens"] == {}
+    assert conta["real_usd"] == 0.0
+
+
+def test_birefnet_falho_cai_no_flood_fill_sem_registrar_custo(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+
+    def post(url, **kwargs):
+        return _resposta_bg({"errors": [{"code": "internalError"}]}, status=500)
+
+    monkeypatch.setattr(requests, "post", post)
+    conta = _custo_bg()
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=conta)
+
+    assert conta["imagens"] == {}
+    assert conta["real_usd"] == 0.0
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+    assert "remocao de fundo BiRefNet falhou" in capsys.readouterr().out
+
+
+def test_birefnet_alfa_fraco_abaixo_do_limiar_cai_no_flood_fill(tmp_path, monkeypatch):
+    # Sujeito com alfa 100 (abaixo de LIMIAR_ALFA_BG=128) e fundo 0: rejeitado,
+    # cai no flood-fill e o cache -alfa nao fica em disco.
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(kwargs["json"][0])
+        return _resposta_bg({"data": [{"imageBase64Data": base64.b64encode(
+            _png_alfa(alfa=100)).decode(), "cost": 0.0006}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+
+    assert len(chamadas) == 1
+    assert not any((pasta / f"recorte-{i['id']}-alfa.png").exists() for i in plano["recortes"])
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+
+
+def test_recortar_sticker_mascara_vazia_levanta_value_error(tmp_path):
+    origem = tmp_path / "bruto.png"
+    _imagem_sujeito(origem)
+    alfa = tmp_path / "alfa-vazio.png"
+    Image.new("RGBA", (96, 96), (0, 0, 0, 0)).save(alfa)
+    with pytest.raises(ValueError, match="mascara de alfa vazia"):
+        remotion_m4.recortar_sticker(origem, tmp_path / "sticker.png", mascara=alfa)
+
+
+def test_birefnet_timeout_desliga_os_recortes_seguintes(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    chamadas = []
+
+    def post(url, **kwargs):
+        chamadas.append(kwargs["json"][0])
+        raise requests.Timeout("fixture: timeout")
+
+    monkeypatch.setattr(requests, "post", post)
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None)
+
+    assert len(chamadas) == 1, "os recortes seguintes ainda chamaram requests.post"
+    assert capsys.readouterr().out.count("remocao de fundo BiRefNet falhou") == 1
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+
+
+def test_birefnet_teto_do_episodio_pula_sem_post(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("DRAMAMUSE_RECORTE_FUNDO", raising=False)
+    pasta = tmp_path / "episodio"
+    plano = _plano_valido()
+    _semear_brutos(pasta, plano)
+    monkeypatch.setattr(requests, "post",
+                        lambda *a, **k: pytest.fail("teto do episodio: sem POST"))
+    conta = _custo_bg()
+    conta["teto_usd"] = 0.001
+    conta["real_usd"] = 0.0008
+
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None, custo=conta)
+
+    assert conta["imagens"] == {}
+    assert {item["id"] for item in manifest} == {
+        *(item["id"] for item in plano["recortes"]),
+        *(item["id"] for item in plano["fundos"]),
+    }
+
+
 # --- rodada 12: cortes_montagem.json no caminho de producao ----------------
 
 def _montar_offline_cortes(tmp_path, monkeypatch, *, modo, falha_api=False):
@@ -4653,6 +5000,8 @@ def test_recortes_e_fundos_acumulam_o_custo_runware_sem_duplicar(tmp_path, monke
         }]})
 
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    # A remocao de fundo tem teste proprio; aqui o foco e o custo dos assets.
+    monkeypatch.setenv("DRAMAMUSE_RECORTE_FUNDO", "local")
     monkeypatch.setattr(requests, "post", post)
     monkeypatch.setattr(requests, "get", lambda *a, **k: _resposta_http(
         content=_png_sujeito()))

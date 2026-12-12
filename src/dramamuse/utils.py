@@ -189,13 +189,27 @@ def _resposta_minimax_ok(corpo: object) -> bool:
     return _url_imagem_minimax(corpo) is not None
 
 
-def _unidades_gasto_http(servico: str, corpo: object) -> dict[str, int]:
+def _tarefa_runware(kwargs: dict) -> str | None:
+    """`taskType` do payload Runware (POST manda `[payload]`; GET nao tem)."""
+    corpo = kwargs.get("json")
+    if isinstance(corpo, list):
+        corpo = corpo[0] if corpo else None
+    if isinstance(corpo, dict):
+        tarefa = corpo.get("taskType")
+        return tarefa if isinstance(tarefa, str) else None
+    return None
+
+
+def _unidades_gasto_http(servico: str, corpo: object,
+                         kwargs: dict | None = None) -> dict[str, int]:
     """Unidades conhecidas da resposta; desconhecidas ficam de fora."""
     if servico == "minimax" and _resposta_minimax_ok(corpo):
         return {"imagens": 1}
     if servico == "runware" and isinstance(corpo, dict):
         dados = corpo.get("data")
         if isinstance(dados, list) and dados:
+            if kwargs is not None and _tarefa_runware(kwargs) == "removeBackground":
+                return {"remocao_fundo": 1}
             return {"imagens": 1}
     if not isinstance(corpo, dict):
         return {}
@@ -255,7 +269,7 @@ def _registrar_gasto_http(
                     corpo = None
                 if servico == "minimax" and not _resposta_minimax_ok(corpo):
                     status = "falha"
-        unidades = _unidades_gasto_http(servico, corpo) if status == "ok" else {}
+        unidades = _unidades_gasto_http(servico, corpo, kwargs) if status == "ok" else {}
         custo = _custo_gasto_http(servico, corpo) if status == "ok" else None
         gastos.registrar(
             etapa,

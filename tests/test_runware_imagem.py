@@ -1,4 +1,5 @@
 """Contrato Runware e fallbacks: somente respostas HTTP locais."""
+import base64
 import io
 import json
 import threading
@@ -1164,3 +1165,206 @@ def test_erro_http_runware_nao_soma_estimado_usd(monkeypatch, tmp_path, status):
     assert conta["estimado_usd"] == 0.0
     assert conta["real_usd"] == 0.0
     assert conta["imagens"] == {}
+
+
+# --- remocao de fundo dos recortes (BiRefNet) -------------------------------
+
+def _png_rgba(tamanho=(10, 10), caixa=(2, 2, 8, 8), alfa=255):
+    im = Image.new("RGBA", tamanho, (0, 0, 0, 0))
+    for x in range(caixa[0], caixa[2]):
+        for y in range(caixa[1], caixa[3]):
+            im.putpixel((x, y), (90, 40, 20, alfa))
+    out = io.BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _png_do_bruto(caminho):
+    return base64.b64encode(caminho.read_bytes()).decode()
+
+
+def test_remover_fundo_runware_payload_custo_e_alfa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_MODEL", raising=False)
+    pedidos = []
+
+    def post(url, **kwargs):
+        pedidos.append((url, kwargs))
+        return resposta({"data": [{"imageBase64Data": base64.b64encode(_png_rgba()).decode(),
+                                   "cost": 0.0006}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    Image.new("RGB", (10, 10), (255, 255, 255)).save(origem)
+    destino = tmp_path / "recorte-alfa.png"
+    conta = {}
+    minimax.remover_fundo_runware(origem, destino, "runware-fixture", custo=conta)
+
+    url, opcoes = pedidos[0]
+    assert url == "https://api.runware.ai/v1"
+    assert opcoes["headers"] == {"Authorization": "Bearer runware-fixture"}
+    payload = opcoes["json"][0]
+    assert UUID(payload.pop("taskUUID")).version == 4
+    assert payload == {
+        "taskType": "removeBackground",
+        "model": "runware:112@5",
+        "inputs": {"image": "data:image/png;base64," + _png_do_bruto(origem)},
+        "outputFormat": "PNG",
+        "outputType": "base64Data",
+        "includeCost": True,
+    }
+    assert conta == {"usd": 0.0006}
+    with Image.open(destino) as im:
+        assert im.mode == "RGBA"
+        assert im.getchannel("A").getbbox() == (2, 2, 8, 8)
+    assert destino.read_bytes()
+
+
+def test_remover_fundo_runware_modelo_configuravel_e_url(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setenv("RUNWARE_BG_MODEL", "modelo-gravado@9")
+    pedidos, downloads = [], []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs["json"][0])
+        return resposta({"data": [{"imageURL": "https://fixture.invalid/bg.png",
+                                   "cost": 0.0007}]})
+
+    def get(url, **kwargs):
+        downloads.append(url)
+        return resposta(content=_png_rgba())
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", get)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    destino = tmp_path / "alfa.png"
+    minimax.remover_fundo_runware(origem, destino, ("runware-fixture",))
+    assert pedidos[0]["model"] == "modelo-gravado@9"
+    assert pedidos[0]["outputType"] == "base64Data"
+    assert downloads == ["https://fixture.invalid/bg.png"]
+    with Image.open(destino) as im:
+        assert im.mode == "RGBA"
+
+
+@pytest.mark.parametrize(("png", "marca"), [
+    (lambda: _png_rgb(), "sem alfa"),
+    (lambda: _png_rgba(alfa=0), "alfa vazio"),
+    (lambda: _png_rgba(alfa=100), "alfa vazio"),
+    (lambda: _png_rgba(caixa=(0, 0, 10, 10)), "cobre"),
+])
+def test_remover_fundo_runware_recusa_png_inutil(monkeypatch, tmp_path, png, marca):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        return resposta({"data": [{"imageBase64Data": base64.b64encode(png()).decode()}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    destino = tmp_path / "alfa.png"
+    with pytest.raises(RuntimeError, match=marca):
+        minimax.remover_fundo_runware(origem, destino, "runware-fixture")
+    assert not destino.exists()
+
+
+def _png_rgb(tamanho=(10, 10)):
+    out = io.BytesIO()
+    Image.new("RGB", tamanho, (200, 100, 50)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_remover_fundo_runware_erro_http_nao_grava(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: resposta(
+        {"errors": [{"code": "internalError"}]}, status=500))
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    destino = tmp_path / "alfa.png"
+    with pytest.raises(requests.HTTPError):
+        minimax.remover_fundo_runware(origem, destino, "runware-fixture")
+    assert not destino.exists()
+
+
+def _png_rgba_fundo_fraco(tamanho=(10, 10), caixa=(2, 2, 8, 8),
+                          fundo_alfa=2, sujeito_alfa=255):
+    """Fundo com alfa fraco (abaixo do limiar) e sujeito opaco."""
+    im = Image.new("RGBA", tamanho, (10, 10, 10, fundo_alfa))
+    for x in range(caixa[0], caixa[2]):
+        for y in range(caixa[1], caixa[3]):
+            im.putpixel((x, y), (90, 40, 20, sujeito_alfa))
+    out = io.BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_remover_fundo_runware_cobertura_ignora_fundo_fraco(monkeypatch, tmp_path):
+    # Fundo em alfa 2 nao entra na cobertura medida no limiar 128: o sujeito
+    # opaco (36% do quadro) e aceito.
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        return resposta({"data": [{"imageBase64Data": base64.b64encode(
+            _png_rgba_fundo_fraco()).decode(), "cost": 0.0006}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    destino = tmp_path / "alfa.png"
+    minimax.remover_fundo_runware(origem, destino, "runware-fixture")
+    with Image.open(destino) as im:
+        assert im.mode == "RGBA"
+
+
+def test_remover_fundo_runware_sem_cost_soma_estimativa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        return resposta({"data": [{"imageBase64Data": base64.b64encode(
+            _png_rgba()).decode()}]})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 1.0, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    minimax.remover_fundo_runware(origem, tmp_path / "alfa.png", "runware-fixture",
+                                  custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    assert conta["real_usd"] == 0.0
+    entrada = conta["imagens"]["alfa.png"]
+    assert entrada["estimado_usd"] == pytest.approx(0.0006)
+    assert entrada["tarefa"] == "removeBackground"
+
+
+def test_remover_fundo_runware_teto_antes_do_post(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setattr(requests, "post",
+                        lambda *a, **k: pytest.fail("teto: nao podia chamar a Runware"))
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.001, "real_usd": 0.0008, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    assert minimax.remover_fundo_runware(
+        origem, tmp_path / "alfa.png", "runware-fixture", custo=conta) is None
+    assert conta["imagens"] == {}
+
+
+def test_remover_fundo_runware_post_curto_sem_espera_de_reserva(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    esperas, pedidos = [], []
+
+    def post(url, **kwargs):
+        pedidos.append(kwargs)
+        return resposta({"errors": [{"code": "serviceOverloaded"}]}, status=429)
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(time, "sleep", esperas.append)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    with pytest.raises(requests.HTTPError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png", "runware-fixture")
+    assert esperas == []
+    assert len(pedidos) == 1
+    assert pedidos[0]["timeout"] == minimax.TEMPO_REMOCAO_FUNDO_S

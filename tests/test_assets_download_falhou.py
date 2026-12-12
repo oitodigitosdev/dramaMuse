@@ -42,6 +42,8 @@ def _preparar(monkeypatch, falhas: set[str], chamadas: list[str],
     """Runware fake: cobra, registra e levanta DownloadImagemFalhou nos nomes dados."""
     monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave-fixture",))
     monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    # Remocao de fundo tem teste proprio; aqui o foco e o download das imagens.
+    monkeypatch.setenv("DRAMAMUSE_RECORTE_FUNDO", "local")
 
     def minimax_proibido(prompt, destino, aspect):
         minimax_chamadas.append(Path(destino).name)

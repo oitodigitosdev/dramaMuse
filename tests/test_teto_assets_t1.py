@@ -38,6 +38,8 @@ def _cobrar(destino: Path, custo: dict | None) -> None:
 def _sem_minimax(monkeypatch) -> None:
     monkeypatch.setattr(minimax, "chaves_runware", lambda: ("chave-fixture",))
     monkeypatch.delenv("DRAMAMUSE_RECORTES_PROVEDOR", raising=False)
+    # O recorte aqui e local: estes testes medem o custo dos assets gerados.
+    monkeypatch.setenv("DRAMAMUSE_RECORTE_FUNDO", "local")
     monkeypatch.setattr(
         remotion_m4, "_gerar_imagem_minimax",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("MiniMax proibido")),
