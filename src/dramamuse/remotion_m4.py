@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import collections
+import contextvars
 import hashlib
 import io
 import json
@@ -110,6 +111,66 @@ def recortes_provedor_ativo() -> str:
             f"use um de {RECORTES_PROVEDORES_VALIDOS}"
         )
     return bruto
+
+
+# Provedor que de fato gerou o ultimo asset; `None` quando a tentativa falhou
+# antes do provedor ou veio de um `_tentar_gerar_imagem` injetado em teste.
+_ULTIMO_PROVEDOR_IMAGEM: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "remotion_ultimo_provedor_imagem", default=None,
+)
+
+
+class _ContagemImagens(int):
+    """Total de tentativas de asset (int) com a atribuicao por provedor e reuso.
+
+    Continua sendo um `int` para preservar a assinatura
+    `(manifest, n_imagens)` de `preparar_assets_plano_visual`; os campos extra
+    permitem separar Runware, MiniMax, tentativas e reuso sem reler os assets.
+    """
+
+    def __new__(
+        cls, total: int, *, runware: int = 0, minimax: int = 0, reuso: int = 0,
+    ) -> "_ContagemImagens":
+        contagem = super().__new__(cls, total)
+        contagem.runware = runware
+        contagem.minimax = minimax
+        contagem.reuso = reuso
+        return contagem
+
+
+def _provedor_imagens() -> str:
+    """Provedor efetivo dos recortes/fundos (configuracao + chaves presentes)."""
+    from . import minimax
+
+    ativo = recortes_provedor_ativo()
+    if ativo == "runware" and minimax.chaves_runware():
+        return "runware"
+    if sem_bearer(os.getenv("MINIMAX_API_KEY", "")):
+        return "minimax"
+    return ativo
+
+
+def _detalhar_imagens(n_imagens: int) -> dict[str, int]:
+    """Separa a contagem legada em MiniMax, Runware, tentativas e reuso.
+
+    Quando o retorno e um `int` opaco (chamador antigo ou teste que injeta a
+    contagem), atribui ao provedor efetivo em vez de chamar tudo de MiniMax.
+    """
+    total = int(n_imagens)
+    runware = getattr(n_imagens, "runware", None)
+    minimax = getattr(n_imagens, "minimax", None)
+    reuso = int(getattr(n_imagens, "reuso", 0) or 0)
+    if runware is None or minimax is None:
+        if _provedor_imagens() == "runware":
+            runware, minimax = total, 0
+        else:
+            runware, minimax = 0, total
+    return {
+        "n_imagens_minimax": int(minimax),
+        "n_imagens_runware": int(runware),
+        "n_imagens_asset_tentativas": total,
+        "n_imagens_asset_reuso": reuso,
+    }
 
 
 def disponivel() -> tuple[bool, str]:
@@ -541,6 +602,7 @@ def _tentar_gerar_imagem(
     """
     from . import custo as orcamento, minimax
 
+    _ULTIMO_PROVEDOR_IMAGEM.set(None)
     provedor = recortes_provedor_ativo()
     if provedor == "runware" and minimax.chaves_runware():
         try:
@@ -548,6 +610,7 @@ def _tentar_gerar_imagem(
                 _gerar_imagem_runware(prompt, destino, aspect)
             else:
                 _gerar_imagem_runware(prompt, destino, aspect, custo=custo)
+            _ULTIMO_PROVEDOR_IMAGEM.set("runware")
             return True
         except Exception as exc:  # noqa: BLE001 - falha no Runware cai no MiniMax
             destino.unlink(missing_ok=True)
@@ -569,6 +632,7 @@ def _tentar_gerar_imagem(
         return False
     try:
         _gerar_imagem_minimax(prompt, destino, aspect)
+        _ULTIMO_PROVEDOR_IMAGEM.set("minimax")
         return True
     except RuntimeError:
         destino.unlink(missing_ok=True)
@@ -608,7 +672,9 @@ def preparar_assets_plano_visual(
     O bruto fica na pasta do episodio (`recorte-<id>.png` / `fundo-<id>.png`):
     se ja existe, nao chama a API de novo. Cada recorte sem borda clara e
     gerado outra vez UMA vez; se insistir, e descartado (nunca vira card).
-    Devolve (manifest, n_imagens_minimax).
+    Devolve (manifest, n_imagens) — `n_imagens` continua sendo o total de
+    tentativas de asset, agora com a atribuicao por provedor e o reuso nos
+    campos de `_ContagemImagens`.
     """
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
@@ -622,6 +688,24 @@ def preparar_assets_plano_visual(
         _copiar(capa, assets_dir / "capa.jpg")
 
     n_imagens = 0
+    n_runware = 0
+    n_minimax = 0
+    n_reuso = 0
+
+    def _tentar_asset(prompt: str, raw: Path, aspect: str) -> bool:
+        """Conta a tentativa e, se deu certo, o provedor que gerou o asset."""
+        nonlocal n_imagens, n_runware, n_minimax
+        _ULTIMO_PROVEDOR_IMAGEM.set(None)
+        n_imagens += 1
+        if not _tentar_gerar_imagem(prompt, raw, aspect):
+            return False
+        provedor = _ULTIMO_PROVEDOR_IMAGEM.get()
+        if provedor == "runware":
+            n_runware += 1
+        elif provedor == "minimax":
+            n_minimax += 1
+        return True
+
     validos: list[dict[str, Any]] = []
     ids_ameacas_plano = {
         item["id"] for item in plano["recortes"] if item.get("ameaca") is True
@@ -648,25 +732,26 @@ def preparar_assets_plano_visual(
         prompt = f"{corpo_sujeito}, {RECORTE_STYLE}{sufixo_ameaca}"
         raw = pasta / f"recorte-{aid}.png"
         chamadas = 0
+        if raw.is_file():
+            n_reuso += 1
         if not raw.is_file():
             # Prompt do sujeito pode ser barrado pelo filtro do image-01: uma
             # unica segunda tentativa com a versao mais contida.
             chamadas += 1
-            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+            if not _tentar_asset(prompt, raw, item["aspect"]):
                 prompt = suave
                 chamadas += 1
-                if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+                if not _tentar_asset(prompt, raw, item["aspect"]):
                     prompt = ""
         if prompt and raw.is_file() and not borda_clara(raw):
             # A tentativa extra por borda nao clara continua valendo,
             # limitada ao teto de 3 chamadas por recorte.
             raw.unlink(missing_ok=True)
             chamadas += 1
-            if not _tentar_gerar_imagem(prompt, raw, item["aspect"]):
+            if not _tentar_asset(prompt, raw, item["aspect"]):
                 if prompt != suave and chamadas < 3:
                     chamadas += 1
-                    _tentar_gerar_imagem(suave, raw, item["aspect"])
-        n_imagens += chamadas
+                    _tentar_asset(suave, raw, item["aspect"])
         if not raw.is_file() or not borda_clara(raw):
             raw.unlink(missing_ok=True)
             print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
@@ -849,12 +934,13 @@ def preparar_assets_plano_visual(
             continue
         prompt = f"{item['prompt_ambiente']}, {FUNDO_SUFIXO}"
         raw = pasta / f"fundo-{aid}.png"
+        if raw.is_file():
+            n_reuso += 1
         if not raw.is_file():
             # Fundo barrado pelo filtro: uma unica segunda tentativa; se falhar
             # de novo, o episodio segue sem ele.
             for tentativa in range(2):
-                n_imagens += 1
-                if _tentar_gerar_imagem(prompt, raw, "9:16"):
+                if _tentar_asset(prompt, raw, "9:16"):
                     break
                 if tentativa == 1:
                     sem_fundo.add(aid)
@@ -889,7 +975,9 @@ def preparar_assets_plano_visual(
     (public_dir / "assets_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8",
     )
-    return manifest, n_imagens
+    return manifest, _ContagemImagens(
+        n_imagens, runware=n_runware, minimax=n_minimax, reuso=n_reuso,
+    )
 
 
 def _extrair_tsx(texto: str) -> str:
@@ -2969,7 +3057,7 @@ def montar_remotion_m4(
         **info_render,
         "m4_usage": usos,
         "custo_m4_usd": custo,
-        "n_imagens_minimax": n_imagens,
+        **_detalhar_imagens(n_imagens),
     }
     if fallback_motivo is not None:
         meta_saida["remotion_fallback_motivo"] = fallback_motivo
