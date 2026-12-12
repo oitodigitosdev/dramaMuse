@@ -200,6 +200,21 @@ def _checar_imagens(pngs: list[str], manifesto: dict) -> Checagem:
                     f"todas {provedores}")
 
 
+AMOSTRAS_LEGENDA = 8
+
+
+def _indices_da_amostra(n: int) -> list[int]:
+    """Ate 8 eventos espalhados do primeiro ao ultimo, com os dois incluidos.
+
+    O passo fixo antigo (`eventos[::len//8][:8]`) parava nos 8 primeiros e
+    ignorava o fim do video: 15 eventos de 1 s amostravam so 0,5..7,5 s.
+    """
+    if n <= AMOSTRAS_LEGENDA:
+        return list(range(n))
+    indices = {round(i * (n - 1) / (AMOSTRAS_LEGENDA - 1)) for i in range(AMOSTRAS_LEGENDA)}
+    return sorted(indices)
+
+
 def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
                      remotion: bool = False, t2: bool = False) -> Checagem:
     if not eventos:
@@ -208,7 +223,7 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
     if any(fim <= ini for ini, fim, _ in eventos):
         return Checagem("legendas_queimadas", False, "evento com duracao zero ou negativa",
                         "eventos com duracao positiva")
-    amostra = eventos[::max(1, len(eventos) // 8)][:8]
+    amostra = [eventos[i] for i in _indices_da_amostra(len(eventos))]
     detectar = _checar_legenda_visivel_t2 if t2 else _checar_legenda_visivel
     try:
         vistos = sum(1 for ini, fim, _ in amostra if detectar(_quadro(mp4, (ini + fim) / 2)))
@@ -217,7 +232,7 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
             raise
         return Checagem("legendas_queimadas", False, "quadro de legenda ilegivel no MP4",
                         "maioria com legenda", estado="NOT_MEASURED")
-    return Checagem("legendas_queimadas", bool(amostra) and vistos * 2 >= len(amostra),
+    return Checagem("legendas_queimadas", bool(amostra) and vistos * 2 > len(amostra),
                     f"{vistos}/{len(amostra)} quadros com legenda", "maioria com legenda")
 
 
