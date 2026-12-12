@@ -315,11 +315,13 @@ def cortes_da_montagem(
     """Tempos de corte registrados pela montagem, se o registro confere com o video.
 
     Le `cortes_montagem.json` da pasta do video. Devolve None (e o chamador cai
-    no scdet) quando o arquivo nao existe, esta malformado ou o `sha256_short`
+    no scdet) quando o arquivo nao existe, esta malformado, o `sha256_short`
     nao bate com o video verificado (render refeito, fallback ffmpeg ou capa
-    que reescreveu o MP4). Tempos fora de `0 < t < duracao` sao sempre
-    descartados; sem `duracao`, usa a `duracao_s` do registro e, por fim, o
-    ffprobe do video.
+    que reescreveu o MP4) ou nao ha duracao validavel para filtrar os tempos.
+    Devolve `[]` quando o registro e valido e nao tem corte nenhum: zero corte
+    e um resultado legitimo da montagem, nao um registro invalido. Tempos fora
+    de `0 < t < duracao` sao sempre descartados; sem `duracao`, usa a
+    `duracao_s` do registro e, por fim, o ffprobe do video.
     """
     arquivo = Path(video).parent / CORTES_MONTAGEM
     try:
@@ -353,7 +355,7 @@ def cortes_da_montagem(
     if limite is None:
         # Sem duracao (nem passada, nem `duracao_s`, nem ffprobe) nao da para
         # validar os tempos: registro invalido, o chamador cai no detector.
-        return []
+        return None
     tempos: list[float] = []
     for tempo in tempos_validos:
         if tempo <= 0:
@@ -787,9 +789,9 @@ def metricas_do_portao(
     _exigir_ferramentas()
     duracao = duracao_s(video) if duracao_s_hint is None else float(duracao_s_hint)
     registro = cortes_da_montagem(video, duracao)
-    if not registro:
-        # Sem registro, sha diferente ou registro sem duracao validavel:
-        # comportamento antigo, scdet=10.
+    if registro is None:
+        # Registro invalido (sem arquivo, sha diferente, malformado ou sem
+        # duracao validavel): comportamento antigo, scdet=10.
         detector = _tempos_scdet(video)
         fonte = "detector"
         tempos = detector

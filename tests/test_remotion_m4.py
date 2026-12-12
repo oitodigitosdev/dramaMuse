@@ -2205,7 +2205,7 @@ def test_cortes_da_montagem_sem_duracao_no_registro_usa_ffprobe(
     assert medir_render.cortes_da_montagem(video) == [2.0]
 
 
-def test_cortes_da_montagem_sem_duracao_nenhuma_devolve_vazio(tmp_path, monkeypatch):
+def test_cortes_da_montagem_sem_duracao_nenhuma_devolve_none(tmp_path, monkeypatch):
     from dramamuse import medir_render
 
     video = _video_e_registro(tmp_path, [2.0], arquivo=False)
@@ -2222,11 +2222,23 @@ def test_cortes_da_montagem_sem_duracao_nenhuma_devolve_vazio(tmp_path, monkeypa
         raise OSError("ffprobe ausente")
 
     monkeypatch.setattr(medir_render, "duracao_s", _sem_ffprobe)
-    # Sem duracao validavel o registro e invalido: lista vazia.
+    # Sem duracao validavel o registro e INVALIDO (nao e "zero cortes").
+    assert medir_render.cortes_da_montagem(video) is None
+
+
+def test_cortes_da_montagem_registro_valido_sem_cortes_devolve_vazio(tmp_path):
+    from dramamuse import medir_render
+
+    # Arquivo e sha conferem, duracao no registro, nenhum corte: [] e o
+    # resultado legitimo da montagem (zero cortes), diferente de registro
+    # invalido (None).
+    video = _video_e_registro(tmp_path, [], duracao=10.0)
     assert medir_render.cortes_da_montagem(video) == []
 
 
-def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro, deteccoes=(2.0,)):
+def _portao_sem_ffmpeg(
+    tmp_path, monkeypatch, *, registro, deteccoes=(2.0,), duracao=10.0,
+):
     from dramamuse import medir_render
 
     video = tmp_path / "short.mp4"
@@ -2238,7 +2250,7 @@ def _portao_sem_ffmpeg(tmp_path, monkeypatch, *, registro, deteccoes=(2.0,)):
         return list(deteccoes)
 
     monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
-    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: 10.0)
+    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: duracao)
     monkeypatch.setattr(
         medir_render, "cortes_da_montagem", lambda *_a, **_k: registro,
     )
@@ -2285,17 +2297,119 @@ def test_metricas_do_portao_sem_registro_mantem_scdet_10(tmp_path, monkeypatch):
     assert metricas["cortes_fonte"] == "detector"
 
 
-def test_metricas_do_portao_registro_vazio_cai_no_detector(tmp_path, monkeypatch):
+def test_metricas_do_portao_registro_valido_sem_cortes_usa_a_montagem(
+    tmp_path, monkeypatch,
+):
     from dramamuse import medir_render
 
-    # Registro sem duracao validavel vira lista vazia e o portao cai no detector.
+    # Registro valido com ZERO cortes: o portao usa o registro (montagem), nao
+    # cai no detector. 0 cortes/min e maior intervalo = duracao inteira.
     video, chamadas = _portao_sem_ffmpeg(
-        tmp_path, monkeypatch, registro=[], deteccoes=[2.0],
+        tmp_path, monkeypatch, registro=[], deteccoes=[2.0], duracao=20.0,
     )
     metricas = medir_render.metricas_do_portao(video)
-    assert chamadas == [10]
+    assert chamadas == [medir_render.CONFIRMACAO_SCDET_THRESHOLD]
+    assert metricas["cortes_fonte"] == "montagem"
+    assert metricas["cortes_registrados"] == 0
+    assert metricas["cortes_confirmados"] == 0
+    assert metricas["cortes_por_min"] == 0.0
+    assert metricas["maior_intervalo_sem_corte_s"] == 20.0
+
+    # E reprova nos dois portoes de ritmo do --verificar.
+    monkeypatch.setattr(
+        medir_render, "metricas_do_portao", lambda _video: metricas,
+    )
+    checks = {c.nome: c for c in verificar._checar_slideshow_remotion(str(tmp_path))}
+    assert checks["cortes_por_min"].ok is False
+    assert checks["maior_intervalo_sem_corte_s"].ok is False
+    assert "montagem" in checks["cortes_por_min"].valor
+
+
+def test_metricas_do_portao_registro_invalido_cai_no_detector(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    # Registro real com sha que NAO confere (render refeito): o
+    # `cortes_da_montagem` real devolve None e o portao real cai no detector,
+    # provando que ele foi chamado com o threshold do fallback.
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"mp4-final")
+    (tmp_path / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "duracao_s": 10.0,
+            "sha256_short": "0" * 64,
+            "cortes": [{"frame": 60, "tempo_s": 2.0, "tipo": "batida"}],
+        }),
+        encoding="utf-8",
+    )
+    chamadas_scdet: list[int] = []
+
+    def scdet(_video, threshold=10):
+        chamadas_scdet.append(threshold)
+        return [2.0]
+
+    monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
+    monkeypatch.setattr(medir_render, "duracao_s", lambda _video: 10.0)
+    monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
+    monkeypatch.setattr(
+        medir_render, "_card_ocupacao_estagnacao_picos",
+        lambda *_a, **_k: (0.0, 0.0, 0.5, 0.0, 0.0),
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas_scdet == [10]
     assert metricas["cortes_fonte"] == "detector"
     assert metricas["cortes_registrados"] == 1
+
+
+def test_metricas_do_portao_sem_duracao_e_ffprobe_falhando_cai_no_detector(
+    tmp_path, monkeypatch,
+):
+    from dramamuse import medir_render
+
+    # Registro real com sha que confere, sem `duracao_s` e com o ffprobe
+    # falhando: o registro e invalido (None), entao o portao real chama o
+    # detector. O portao sempre calcula a duracao antes; o wrapper so forcá o
+    # caminho "sem duracao" do registro (a funcao real faz a validacao).
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"mp4-final")
+    (tmp_path / medir_render.CORTES_MONTAGEM).write_text(
+        json.dumps({
+            "fps": 30,
+            "sha256_short": hashlib.sha256(video.read_bytes()).hexdigest(),
+            "cortes": [{"frame": 60, "tempo_s": 2.0, "tipo": "batida"}],
+        }),
+        encoding="utf-8",
+    )
+    real = medir_render.cortes_da_montagem
+    chamadas_scdet: list[int] = []
+    chamadas_duracao: list[int] = []
+
+    def sem_duracao(_video, _duracao=None):
+        return real(_video, None)
+
+    def duracao_s_falha(_video):
+        chamadas_duracao.append(1)
+        if len(chamadas_duracao) == 1:
+            return 10.0
+        raise OSError("ffprobe ausente")
+
+    def scdet(_video, threshold=10):
+        chamadas_scdet.append(threshold)
+        return [2.0]
+
+    monkeypatch.setattr(medir_render, "_exigir_ferramentas", lambda: None)
+    monkeypatch.setattr(medir_render, "cortes_da_montagem", sem_duracao)
+    monkeypatch.setattr(medir_render, "duracao_s", duracao_s_falha)
+    monkeypatch.setattr(medir_render, "_tempos_scdet", scdet)
+    monkeypatch.setattr(
+        medir_render, "_card_ocupacao_estagnacao_picos",
+        lambda *_a, **_k: (0.0, 0.0, 0.5, 0.0, 0.0),
+    )
+    metricas = medir_render.metricas_do_portao(video)
+    assert chamadas_scdet == [10]
+    assert metricas["cortes_fonte"] == "detector"
 
 
 def test_confirmar_cortes_emparelha_1_para_1_e_nao_perde_par_viavel():

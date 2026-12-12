@@ -1596,12 +1596,17 @@ def _janelas_sobrepoem(
     return inicio_a < fim_b and inicio_b < fim_a
 
 
+_RE_ABAICO_FALSE = re.compile(
+    r"abaixoDoTitulo\s*=\s*\{\s*false\s*\}"
+)
+
+
 def _forcar_abaixo_do_titulo(tag: str) -> str:
-    if re.search(r"abaixoDoTitulo=\{false\}", tag):
-        return re.sub(
-            r"abaixoDoTitulo=\{false\}", "abaixoDoTitulo={true}", tag,
-        )
-    if "abaixoDoTitulo" in tag:
+    # `={false}`, `= { false }` e ` = {false}` sao todos aceitos; a prop
+    # sozinha (`abaixoDoTitulo`) ja vale `true` no kit e fica como esta.
+    if _RE_ABAICO_FALSE.search(tag):
+        return _RE_ABAICO_FALSE.sub("abaixoDoTitulo={true}", tag, count=1)
+    if re.search(r"\babaixoDoTitulo\b", tag):
         return tag
     return tag.replace(
         "<ChalkStamp", "<ChalkStamp\n            abaixoDoTitulo={true}", 1,
@@ -1638,11 +1643,23 @@ def _injetar_abaixo_do_titulo(tsx: str) -> str:
             pilha.append((inicio, dur))
             continue
         base, dur = pilha[-1] if pilha else (0.0, None)
-        fim = None if dur is None else base + dur
+        fim_pai = None if dur is None else base + dur
         if tag.startswith("<KineticTitle"):
-            titulos.append((base, fim))
+            # Janela real do titulo: [enterFrame, enterFrame + hold + saida]
+            # dentro da Sequence pai, e nunca alem do fim dela (from +
+            # durationInFrames, com offsets aninhados ja somados em `base`).
+            # Sem isso o titulo de uma cena pintava a janela inteira do ato e
+            # deslocava o carimbo de uma cena seguinte que nao tem titulo.
+            enter = _atributo_numerico(tag, "enterFrame") or 0.0
+            hold = _atributo_numerico(tag, "holdFrames")
+            hold = TITULO_HOLD_FRAMES if hold is None else hold
+            inicio_titulo = base + enter
+            fim_titulo = inicio_titulo + max(1.0, hold) + TITULO_SAIDA_QUADROS
+            if fim_pai is not None:
+                fim_titulo = min(fim_titulo, fim_pai)
+            titulos.append((inicio_titulo, fim_titulo))
         else:
-            carimbos.append((base, fim, achado))
+            carimbos.append((base, fim_pai, achado))
 
     if not titulos or not carimbos:
         return tsx
@@ -4222,6 +4239,165 @@ def _fundo_do_vizinho(atos: list[dict[str, Any]], indice: int) -> str | None:
     return None
 
 
+def _valor_numerico_prop(bloco: str, nome: str) -> float | None:
+    achado = re.search(
+        rf"\b{nome}=\{{\s*(-?\d+(?:\.\d+)?)\s*\}}", bloco,
+    )
+    return float(achado.group(1)) if achado else None
+
+
+def _assinatura_do_bloco(bloco: str) -> tuple[Any, ...] | None:
+    """(src, x, y, width, height, espelhado) de um bloco CutoutSticker."""
+    src = re.search(r'src=\{"([^"]+)"\}', bloco)
+    x = _valor_numerico_prop(bloco, "x")
+    y = _valor_numerico_prop(bloco, "y")
+    largura = _valor_numerico_prop(bloco, "width")
+    altura = _valor_numerico_prop(bloco, "height")
+    if not src or x is None or y is None or largura is None or altura is None:
+        return None
+    return (
+        src.group(1), round(x, 2), round(y, 2), round(largura, 2),
+        round(altura, 2), "espelhado={true}" in bloco,
+    )
+
+
+def _flip_do_bloco(bloco: str) -> tuple[float, float, float, float] | None:
+    origem = [
+        valor for valor in (
+            _valor_numerico_prop(bloco, nome)
+            for nome in ("fromX", "fromY", "fromWidth", "fromHeight")
+        )
+        if valor is not None
+    ]
+    if len(origem) != 4:
+        return None
+    return (
+        round(origem[0], 2), round(origem[1], 2),
+        round(origem[2], 2), round(origem[3], 2),
+    )
+
+
+_RE_SEQUENCE_ABRE = re.compile(
+    r"^[ \t]*<Sequence from=\{(-?\d+)\} durationInFrames=\{(-?\d+)\}[ \t]*>$",
+)
+_RE_SEQUENCE_FECHA = re.compile(r"^[ \t]*</Sequence>[ \t]*$")
+_RE_MARCA_CORTE = re.compile(r"\{\s*/\*\s*corte:([a-z_]+)\s*\*/\s*\}")
+
+
+def cortes_do_tsx(tsx: str, fps: int = FPS) -> list[dict[str, Any]]:
+    """Cortes secos derivados do TSX gerado: a unica fonte do registro.
+
+    Le as `Sequence` aninhadas e os `CutoutSticker` do TSX FINAL (o mesmo texto
+    que vai para o render) e marca um corte em cada quadro em que o
+    enquadramento efetivo do heroi (recorte/src, caixa x/y/largura/altura e
+    espelho) muda de um bloco para o seguinte. Um bloco so deixa de cortar
+    quando o TSX expressa uma animacao de continuidade de verdade:
+    `continuous={true}` com `from*` diferente da caixa nova (FLIP partindo da
+    caixa do trecho anterior). `continuous` de si mesmo (from* igual ao
+    destino) nao anima nada: o trecho entra seco e conta como corte.
+
+    O quadro do corte e o inicio absoluto da `Sequence` mais interna que
+    contem o heroi (offsets aninhados somados). Uma nova `Sequence` de ato com
+    `<Stage>` tambem corta (virada). O `tipo` sai do comentario `{/* corte:X
+    */}` que o gerador escreve antes da `Sequence`; sem comentario, "corte".
+    O primeiro evento do mesmo quadro vence (virada antes de batida) e o
+    quadro 0 nunca conta.
+
+    Devolve `[{frame, tempo_s, tipo}]` em ordem de quadro, sem duplicata.
+    """
+    pilha: list[dict[str, Any]] = []
+    eventos: list[tuple[int, int, str]] = []
+    anterior: tuple[Any, ...] | None = None
+    marca: str | None = None
+    linhas = tsx.splitlines()
+    i = 0
+    while i < len(linhas):
+        linha = linhas[i]
+        achado_marca = _RE_MARCA_CORTE.search(linha)
+        if achado_marca:
+            marca = achado_marca.group(1)
+            i += 1
+            continue
+        achado_abre = _RE_SEQUENCE_ABRE.match(linha)
+        if achado_abre:
+            base = pilha[-1]["from"] if pilha else 0
+            pilha.append({
+                "from": base + int(achado_abre.group(1)),
+                "marca": marca,
+                "heroi": None,
+                "z": None,
+            })
+            marca = None
+            i += 1
+            continue
+        if _RE_SEQUENCE_FECHA.match(linha):
+            if pilha:
+                quadro = pilha.pop()
+                heroi = quadro["heroi"]
+                if heroi is not None:
+                    assinatura, flip = heroi
+                    # FLIP real: mesma imagem partindo de uma caixa diferente
+                    # da nova. `continuous` de si mesmo nao anima: corte seco.
+                    anima = (
+                        flip is not None
+                        and anterior is not None
+                        and assinatura[0] == anterior[0]
+                        and flip != assinatura[1:5]
+                    )
+                    if (
+                        anterior is not None
+                        and not anima
+                        and assinatura != anterior
+                    ):
+                        eventos.append((
+                            int(quadro["from"]), 1,
+                            str(quadro["marca"] or "corte"),
+                        ))
+                    anterior = assinatura
+            i += 1
+            continue
+        if linha.lstrip().startswith("<Stage"):
+            if pilha:
+                ato = pilha[-1]
+                if ato["from"] > 0:
+                    eventos.append((
+                        int(ato["from"]), 0, str(ato["marca"] or "virada"),
+                    ))
+            i += 1
+            continue
+        if linha.lstrip().startswith("<CutoutSticker"):
+            bloco = [linha]
+            i += 1
+            while i < len(linhas) and "/>" not in linhas[i]:
+                bloco.append(linhas[i])
+                i += 1
+            if i < len(linhas):
+                bloco.append(linhas[i])
+            texto = "\n".join(bloco)
+            assinatura = _assinatura_do_bloco(texto)
+            z = _valor_numerico_prop(texto, "zIndex") or 0.0
+            if pilha and assinatura is not None:
+                atual = pilha[-1]
+                if atual["z"] is None or z > atual["z"]:
+                    pilha[-1]["z"] = z
+                    pilha[-1]["heroi"] = (
+                        assinatura, _flip_do_bloco(texto),
+                    )
+            i += 1
+            continue
+        i += 1
+
+    cortes: dict[int, str] = {}
+    for frame, _ordem, tipo in sorted(eventos, key=lambda e: (e[0], e[1])):
+        if frame <= 0 or frame in cortes:
+            continue
+        cortes[frame] = tipo
+    return [
+        {"frame": frame, "tempo_s": round(frame / fps, 3), "tipo": tipo}
+        for frame, tipo in sorted(cortes.items())
+    ]
+
+
 def gerar_tsx_deterministico(
     plano: dict[str, Any],
     assets: list[dict[str, Any]],
@@ -4236,11 +4412,14 @@ def gerar_tsx_deterministico(
     kit agenda cortes secos de reenquadramento no inicio de palavras. Sem elas
     (testes de layout), nenhum corte interno e agendado.
 
-    `registro_cortes`, quando dado, recebe `{frame, tipo}` de cada instante em
-    que o enquadramento muda (virada de ato, inicio de batida, reenquadro
-    agendado), sem o frame 0 e sem duplicatas. O `montar_remotion_m4` grava isso
-    em `cortes_montagem.json` (rodada 12): e o registro que o `--verificar` usa
-    no lugar do `scdet`, que nao enxerga reenquadro da mesma figura.
+    `registro_cortes`, quando dado, recebe o resultado de `cortes_do_tsx`
+    sobre o TSX devolvido: cada instante em que o enquadramento efetivo muda
+    sem FLIP (virada de ato, inicio de batida, reenquadro agendado), sem o
+    frame 0 e sem duplicatas. O `montar_remotion_m4` grava isso em
+    `cortes_montagem.json` (rodada 12): e o registro que o `--verificar` usa
+    no lugar do `scdet`, que nao enxerga reenquadro da mesma figura. O
+    registro e derivado do TSX (nao de uma decisao paralela), entao nunca
+    diverge do que o video anima.
     """
     arquivos_recorte = {
         str(a["id"]): str(a["file"])
@@ -4301,15 +4480,6 @@ def gerar_tsx_deterministico(
     sfx_seqs: list[str] = []
     blocos_atos: list[str] = []
 
-    # Rodada 12: cada instante em que o enquadramento muda, na ordem em que a
-    # montagem decide. O primeiro tipo do frame vence (a virada e a batida
-    # comecam no mesmo frame: vale "virada").
-    cortes_montagem: dict[int, str] = {}
-
-    def _registrar_corte(frame: int, tipo: str) -> None:
-        if frame > 0 and frame not in cortes_montagem:
-            cortes_montagem[frame] = tipo
-
     indice_global = 0
     # Regra 10: stickers do ultimo trecho exibido (o fim da batida anterior,
     # ja com o ultimo reenquadro). O FLIP parte desta caixa, nao da caixa-base
@@ -4354,7 +4524,6 @@ def gerar_tsx_deterministico(
         if ato_inicio > 0:
             impact_frames.add(ato_inicio)
             corte_para_preto.add(ato_inicio)
-            _registrar_corte(ato_inicio, "virada")
 
         # Regra 2: o cabecalho (titulo de ato ou carimbo) ocupa 250..360. Enquanto
         # ele esta visivel, os recortes reservam a faixa + 24 px.
@@ -4470,8 +4639,12 @@ def gerar_tsx_deterministico(
                 and str(stickers[0]["_id"]) == str(trecho_anterior[0]["_id"])
             )
             continuar_flip = mesmo_recorte and not trecho_anterior_reenquadro
-            if not continuar_flip:
-                _registrar_corte(b_inicio, "batida")
+            # Rodada 12: o TSX carrega o tipo do corte num comentario proprio;
+            # o registro (`cortes_do_tsx`) deriva o corte do proprio TSX. O
+            # comentario so rotula, nunca decide se o quadro corta.
+            marca_batida = (
+                "" if continuar_flip else "        {/* corte:batida */}\n"
+            )
             camadas: list[str] = []
             # Rodada 7 (A): cartao/carimbo/grafico sobrevivem ao corte de
             # reenquadramento (ficam parados enquanto o recorte corta).
@@ -4694,6 +4867,9 @@ def gerar_tsx_deterministico(
             segmentos: list[
                 tuple[int, int, str, list[dict[str, Any]] | None]
             ] = []
+            # Tipo de cada corte interno (punch/lado/espelho) por frame de
+            # inicio do trecho; vira o comentario `corte:` do TSX.
+            tipos_segmento: dict[int, str] = {}
             cursor = b_inicio
             override: list[dict[str, Any]] | None = None
             ultima_variante: str | None = None
@@ -4726,7 +4902,7 @@ def gerar_tsx_deterministico(
                 segmentos.append((cursor, frame_corte, "hero", override))
                 override = [escolha[0]]
                 cursor = frame_corte
-                _registrar_corte(frame_corte, escolha[1])
+                tipos_segmento[frame_corte] = escolha[1]
                 indice_corte += 1
                 ultima_variante = escolha[1]
             segmentos.append((cursor, b_fim, "hero", override))
@@ -4734,7 +4910,8 @@ def gerar_tsx_deterministico(
             if len(segmentos) == 1:
                 # Sem corte interno: batida inteira de uma vez.
                 batidas_jsx.append(
-                    f"        <Sequence from={{{b_rel}}} durationInFrames={{{b_dur}}}>\n"
+                    marca_batida
+                    + f"        <Sequence from={{{b_rel}}} durationInFrames={{{b_dur}}}>\n"
                     + corpo_batida
                     + "\n        </Sequence>"
                 )
@@ -4743,7 +4920,8 @@ def gerar_tsx_deterministico(
                 s0, e0, tipo0, _ = segmentos[0]
                 if e0 > s0:
                     batidas_jsx.append(
-                        f"        <Sequence from={{{s0 - ato_inicio}}}"
+                        marca_batida
+                        + f"        <Sequence from={{{s0 - ato_inicio}}}"
                         f" durationInFrames={{{e0 - s0}}}>\n"
                         + corpo_batida
                         + "\n        </Sequence>"
@@ -4767,6 +4945,7 @@ def gerar_tsx_deterministico(
                     if conteudo_parado:
                         bloco += "\n" + "\n".join(conteudo_parado)
                     batidas_jsx.append(
+                        f"        {{/* corte:{tipos_segmento.get(inicio_seg, 'corte')} */}}\n"
                         f"        <Sequence from={{{inicio_seg - ato_inicio}}}"
                         f" durationInFrames={{{dur_seg}}}>\n"
                         + bloco
@@ -4805,7 +4984,8 @@ def gerar_tsx_deterministico(
             stage_props.append(f"shakeAtFrames={{{json.dumps(sorted(shake_rel))}}}")
 
         blocos_atos.append(
-            f"      <Sequence from={{{ato_inicio}}} durationInFrames={{{ato_dur}}}>\n"
+            ("      {/* corte:virada */}\n" if ato_inicio > 0 else "")
+            + f"      <Sequence from={{{ato_inicio}}} durationInFrames={{{ato_dur}}}>\n"
             f"        <Stage {' '.join(stage_props)}>\n"
             f"{titulo_jsx}"
             + "\n".join(batidas_jsx)
@@ -4833,13 +5013,7 @@ def gerar_tsx_deterministico(
     )
     sfx_bloco = ("\n" + "\n".join(sfx_seqs)) if sfx_seqs else ""
 
-    if registro_cortes is not None:
-        registro_cortes.extend(
-            {"frame": frame, "tipo": tipo}
-            for frame, tipo in sorted(cortes_montagem.items())
-        )
-
-    return (
+    tsx = (
         MARCA_TSX_DETERMINISTICO + "\n"
         'import React from "react";\n'
         'import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";\n'
@@ -4853,6 +5027,15 @@ def gerar_tsx_deterministico(
         + "\n  </AbsoluteFill>\n"
         ");\n"
     )
+    if registro_cortes is not None:
+        # O registro e DERIVADO do TSX que acabou de ser montado: e o mesmo
+        # texto que vai para o render, entao nao ha como o registro e o FLIP do
+        # video divergirem.
+        registro_cortes.extend(
+            {"frame": corte["frame"], "tipo": corte["tipo"]}
+            for corte in cortes_do_tsx(tsx, FPS)
+        )
+    return tsx
 
 
 def gravar_cortes_montagem(
@@ -4866,11 +5049,11 @@ def gravar_cortes_montagem(
 ) -> Path:
     """Grava `cortes_montagem.json` na pasta do episodio (rodada 12).
 
-    `cortes` vem de `gerar_tsx_deterministico` (`{frame, tipo}`); o `tempo_s` e
-    o frame dividido pelo fps. O `sha256_short` e lido do MP4 final ja escrito
-    em `destino`: o `--verificar` so usa o registro se ele bater com o
-    `short.mp4` verificado, entao um fallback/capa que reescreva o video cai
-    de volta no detector (scdet).
+    `cortes` vem de `cortes_do_tsx` sobre o TSX final (`{frame, tempo_s,
+    tipo}`); o `tempo_s` e recalculado do frame dividido pelo fps. O
+    `sha256_short` e lido do MP4 final ja escrito em `destino`: o `--verificar`
+    so usa o registro se ele bater com o `short.mp4` verificado, entao um
+    fallback/capa que reescreva o video cai de volta no detector (scdet).
 
     `modo` marca de onde veio o registro. So a montagem deterministica produz
     os cortes registrados; o `regerar_cortes_montagem` recusa episodios de
@@ -5021,13 +5204,11 @@ def regerar_cortes_montagem(pasta: str | Path) -> Path:
         texto_referencia=_texto_do_roteiro(roteiro),
         ass_path=str(ass) if ass.is_file() else None,
     )
-    registro: list[dict[str, Any]] = []
-    gerar_tsx_deterministico(
+    tsx = gerar_tsx_deterministico(
         plano, _assets_do_disco(pasta, plano), total_frames, captions,
-        registro_cortes=registro,
     )
     return gravar_cortes_montagem(
-        pasta, registro, video, fps=FPS, duracao_s=total_frames / FPS,
+        pasta, cortes_do_tsx(tsx, FPS), video, fps=FPS, duracao_s=total_frames / FPS,
     )
 
 def raiz_workspace_remotion() -> Path:

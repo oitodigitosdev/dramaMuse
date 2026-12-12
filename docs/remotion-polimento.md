@@ -244,15 +244,41 @@ Defeitos medidos na versão 2 (`/tmp/remotion-polimento/deterministico.jpg`):
 27. **Invariante do registro.** `cortes_montagem.json` tem um corte
     **exatamente** quando o TSX corta seco (troca instantânea de
     enquadramento): mudança de recorte, caixa x/y/largura/altura ou espelho que
-    não venha de uma animação. Animação contínua (FLIP/`continuous`) nunca é
-    corte e nunca é registrada — inclusive o recorte que continua de uma batida
-    para a seguinte com outro tamanho. A exceção é o retorno à caixa-base
+    não venha de uma animação. Animação contínua (FLIP/`continuous` com `from*`
+    diferente da caixa nova) nunca é corte e nunca é registrada — inclusive o
+    recorte que continua de uma batida para a seguinte com outro tamanho, e o
+    fecho que volta da dupla (692 px) para o primeiro plano (848 px) quando o
+    último trecho era a base (não reenquadro). A exceção é o retorno à caixa-base
     depois de um reenquadro interno (punch/lado/espelho): aí a batida seguinte é
-    corte seco e entra no registro. Este invariante é testado derivando os
-    cortes do próprio TSX gerado (Sequences sem animação real com mudança de
-    recorte/caixa/espelho) e comparando com o registro. Sem duração validável
+    corte seco e entra no registro. Sem duração validável
     (nem passada, nem `duracao_s` do registro, nem `ffprobe`) o registro é
     tratado como inválido e o `--verificar` cai no detector. O modo da montagem
     segue a marca `MARCA_TSX_DETERMINISTICO` do TSX efetivamente renderizado,
     depois o `remotion_modo` do manifesto; o `modo` do registro só decide quando
     o `sha256_short` bate com o `short.mp4`.
+
+## Rodada 13 (12/12): registro derivado do TSX na fonte única
+
+28. **Um só lugar decide corte: `cortes_do_tsx(tsx, fps)`.** O registro e o FLIP
+    já divergiram três vezes porque a decisão de corte e o TSX eram calculados
+    por condições paralelas. Agora `gerar_tsx_deterministico` monta o texto e
+    chama `cortes_do_tsx` sobre ele: cada `Sequence`/`CutoutSticker` do TSX
+    final é lido (offsets aninhados somados), e o corte é registrado quando o
+    enquadramento efetivo do herói (recorte/src, caixa x/y/largura/altura e
+    espelho) muda sem FLIP real (`continuous` com `from*` diferente da caixa
+    nova). O tipo vem do comentário `{/* corte:X */}` que o gerador escreve
+    antes da `Sequence` (só rótulo: não decide se corta); `gravar_cortes_montagem`
+    e `regerar_cortes_montagem` usam a mesma função. O teste de invariante gera
+    TSX para vários planos (fecho 692 → 848 no quadro 240 como FLIP, entrada em
+    dupla 848 → 692 com FLIP, volta de reenquadro 924 → 848 e fecho com
+    revelação da ameaça) e compara com o esperado escrito à mão no teste.
+29. **Registro inválido e registro vazio são coisas diferentes.**
+    `cortes_da_montagem` devolve `None` quando o registro é inválido (sem
+    arquivo, sha diferente, malformado ou sem duração obtenível) → portão cai no
+    detector; devolve `[]` quando o registro é válido e não tem corte → portão
+    usa o registro (0 cortes/min e maior intervalo = duração inteira, reprova).
+30. **Carimbo e título no TSX do LLM.** `abaixoDoTitulo` é reconhecido com
+    qualquer espaço (`={ false }`, ` = {false}`) e a prop sozinha vale `true`. A
+    janela do `KineticTitle` é `[enterFrame, enterFrame + hold + saída]`,
+    limitada pelo fim da `Sequence` pai (from + durationInFrames, offsets
+    aninhados): carimbo de cena seguinte sem título não é deslocado.
