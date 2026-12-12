@@ -6,6 +6,12 @@ So apaga o que nao tem como voltar a ser usado: `short.mp4`,
 ficam intactos; episodio congelado, em publicacao ou sem journal legivel nunca
 e tocado. Bundles de verificacao orfaos em `.bundles/` tambem saem.
 
+Um arquivo `NAO-APAGAR.md` (arquivo, diretorio ou link, mesmo quebrado) protege
+o que estiver na mesma pasta: na raiz de `out` nada e limpo, no episodio ele fica
+intacto, em `.bundles/` nenhum bundle sai e dentro de um bundle (inclusive em
+subpasta) o bundle inteiro e preservado. A inspecao usa `lstat`/`scandir` sem
+seguir links, e qualquer erro de inspecao preserva o candidato.
+
 Roda pela CLI (`dramamuse --limpar-antigos`) ou direto:
 `python -m dramamuse.limpeza out --dias 30 --dry-run`.
 """
@@ -16,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +34,7 @@ DIAS_PADRAO = 30
 ESTADOS_ELEGIVEIS = frozenset({"no_ar", "retirado"})
 ARQUIVOS_REMOVIVEIS = frozenset({"short.mp4", "remotion_episode.tsx"})
 EXTENSOES_REMOVIVEIS = frozenset({".png", ".jpg", ".wav", ".mp3"})
+MARCADOR = "NAO-APAGAR.md"
 
 _NUMERO_DO_EPISODIO = re.compile(
     r"(?:^|[-_])(?:s\d{2})?e(\d{1,3})(?:$|[-_])", re.IGNORECASE)
@@ -36,6 +44,55 @@ def _para_utc(momento: datetime) -> datetime:
     if momento.tzinfo is None:
         return momento.replace(tzinfo=timezone.utc)
     return momento.astimezone(timezone.utc)
+
+
+def _existe_sem_seguir(caminho: Path) -> bool:
+    """True se o nome existe, mesmo symlink quebrado ou diretorio.
+
+    Usa `lstat` e nunca segue links. Erro de inspecao preserva (True).
+    """
+    try:
+        os.lstat(caminho)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _tem_marcador(pasta: Path) -> bool:
+    return _existe_sem_seguir(Path(pasta) / MARCADOR)
+
+
+def _componentes_sem_symlink(caminho: Path) -> bool:
+    """True se nenhum componente do caminho, inclusive a raiz, e symlink.
+
+    Componente inexistente ou erro de inspecao devolve False (nao opera).
+    Caminho vazio (`Path(".")`) e o diretorio atual: aceita.
+    """
+    caminho = Path(caminho)
+    partes = caminho.parts
+    if not partes:
+        return True
+    atual = Path(partes[0]) if caminho.is_absolute() else Path()
+    for parte in (partes[1:] if caminho.is_absolute() else partes):
+        atual = atual / parte
+        try:
+            info = os.lstat(atual)
+        except OSError:
+            return False
+        if stat.S_ISLNK(info.st_mode):
+            return False
+    return True
+
+
+def _listar(pasta: Path) -> list[os.DirEntry[str]] | None:
+    """Lista sem seguir links; None quando nao da para inspecionar."""
+    try:
+        with os.scandir(pasta) as it:
+            return list(it)
+    except OSError:
+        return None
 
 
 def _eh_congelado(nome: str) -> bool:
@@ -51,7 +108,11 @@ def _eh_congelado(nome: str) -> bool:
 
 def _ler_publicacao(caminho: Path) -> dict[str, Any] | None:
     """Journal legivel e confiavel, ou None para nunca tocar no episodio."""
-    if caminho.is_symlink():
+    try:
+        info = os.lstat(caminho)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
         return None
     try:
         dado = json.loads(caminho.read_text(encoding="utf-8"))
@@ -100,56 +161,76 @@ def _data_referencia(dado: dict[str, Any], caminho: Path) -> datetime | None:
         if quando is not None:
             return _para_utc(quando)
     try:
-        return datetime.fromtimestamp(caminho.stat().st_mtime, tz=timezone.utc)
+        return datetime.fromtimestamp(caminho.lstat().st_mtime, tz=timezone.utc)
     except OSError:
         return None
 
 
 def _mtime_utc(caminho: Path) -> datetime | None:
     try:
-        return datetime.fromtimestamp(caminho.stat().st_mtime, tz=timezone.utc)
+        return datetime.fromtimestamp(caminho.lstat().st_mtime, tz=timezone.utc)
     except OSError:
         return None
 
 
-def _tamanho_arvore(caminho: Path) -> int:
-    if caminho.is_symlink():
-        return 0
-    if caminho.is_file():
-        try:
-            return caminho.stat().st_size
-        except OSError:
-            return 0
+def _inspecionar_bundle(bundle: Path) -> tuple[bool, int]:
+    """(marcador em qualquer subpasta, bytes), numa unica varredura.
+
+    Nunca segue links. Erro de inspecao preserva o candidato inteiro
+    (`(True, 0)`); marcador pode ser arquivo, diretorio ou link quebrado.
+    """
     total = 0
-    for atual, diretorios, arquivos in os.walk(caminho, followlinks=False):
-        diretorios[:] = [d for d in diretorios
-                         if not Path(atual, d).is_symlink()]
-        for nome in arquivos:
-            arquivo = Path(atual, nome)
-            if arquivo.is_symlink():
+    try:
+        info = os.lstat(bundle)
+    except OSError:
+        return True, total
+    if stat.S_ISLNK(info.st_mode):
+        return True, total
+    if not stat.S_ISDIR(info.st_mode):
+        return False, info.st_size
+    pilha = [bundle]
+    while pilha:
+        atual = pilha.pop()
+        entradas = _listar(atual)
+        if entradas is None:
+            return True, total
+        for entrada in entradas:
+            if entrada.name == MARCADOR:
+                return True, total
+            if entrada.is_symlink():
                 continue
             try:
-                total += arquivo.stat().st_size
+                if entrada.is_dir(follow_symlinks=False):
+                    pilha.append(Path(entrada.path))
+                    continue
+                if entrada.is_file(follow_symlinks=False):
+                    total += entrada.stat(follow_symlinks=False).st_size
             except OSError:
-                pass
-    return total
+                return True, total
+    return False, total
 
 
 def _arquivos_removiveis(pasta: Path) -> list[tuple[Path, int]]:
     """Arquivos regulares do episodio que a limpeza pode apagar, com tamanho."""
     removiveis: list[tuple[Path, int]] = []
-    try:
-        entradas = list(pasta.iterdir())
-    except OSError:
+    entradas = _listar(pasta)
+    if entradas is None:
         return removiveis
     for entrada in entradas:
-        if entrada.is_symlink() or not entrada.is_file():
-            continue
-        if (entrada.name.lower() not in ARQUIVOS_REMOVIVEIS
-                and entrada.suffix.lower() not in EXTENSOES_REMOVIVEIS):
+        if entrada.is_symlink():
             continue
         try:
-            removiveis.append((entrada, entrada.stat().st_size))
+            if not entrada.is_file(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        nome = entrada.name
+        if (nome.lower() not in ARQUIVOS_REMOVIVEIS
+                and Path(nome).suffix.lower() not in EXTENSOES_REMOVIVEIS):
+            continue
+        try:
+            removiveis.append((Path(entrada.path),
+                               entrada.stat(follow_symlinks=False).st_size))
         except OSError:
             continue
     return removiveis
@@ -163,21 +244,27 @@ def _bundles_referenciados(raiz: Path) -> tuple[set[str], set[str]] | None:
     """
     nomes: set[str] = set()
     prefixos: set[str] = set()
-    try:
-        entradas = list(raiz.iterdir())
-    except OSError:
+    entradas = _listar(raiz)
+    if entradas is None:
         return None
     for entrada in entradas:
-        if (entrada.name.startswith(".") or entrada.is_symlink()
-                or not entrada.is_dir()):
+        if entrada.name.startswith(".") or entrada.is_symlink():
             continue
-        for arq in ("verificacao.json", "publicacao.json"):
-            caminho = entrada / arq
-            if caminho.is_symlink():
-                return None
-            if not caminho.exists():
+        try:
+            if not entrada.is_dir(follow_symlinks=False):
                 continue
-            if not caminho.is_file():
+        except OSError:
+            return None
+        pasta = Path(entrada.path)
+        for arq in ("verificacao.json", "publicacao.json"):
+            caminho = pasta / arq
+            try:
+                info = os.lstat(caminho)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return None
+            if not stat.S_ISREG(info.st_mode):
                 return None
             try:
                 dado = json.loads(caminho.read_text(encoding="utf-8"))
@@ -202,33 +289,44 @@ def _bundles_referenciados(raiz: Path) -> tuple[set[str], set[str]] | None:
 def _limpar_bundles(raiz: Path, limite: datetime, dry_run: bool,
                     resumo: dict[str, Any]) -> None:
     pasta = raiz / ".bundles"
-    if pasta.is_symlink() or not pasta.is_dir():
+    try:
+        info = os.lstat(pasta)
+    except OSError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        return
+    if _tem_marcador(pasta):
         return
     refs = _bundles_referenciados(raiz)
     if refs is None:
         return
     nomes, prefixos = refs
-    try:
-        entradas = sorted(pasta.iterdir(), key=lambda p: p.name)
-    except OSError:
+    entradas = _listar(pasta)
+    if entradas is None:
         return
-    for entrada in entradas:
-        if entrada.is_symlink() or entrada.name in nomes:
-            continue
-        if any(entrada.name == bid or entrada.name.startswith(f"{bid}-") for bid in prefixos):
-            continue
-        mtime = _mtime_utc(entrada)
-        if mtime is None or not mtime < limite:
-            continue
-        tamanho = _tamanho_arvore(entrada)
-        if not dry_run:
-            try:
-                if entrada.is_dir():
-                    shutil.rmtree(entrada)
-                else:
-                    entrada.unlink()
-            except OSError:
+    for entrada in sorted(entradas, key=lambda e: e.name):
+        try:
+            if entrada.is_symlink():
                 continue
+            nome = entrada.name
+            if nome in nomes:
+                continue
+            if any(nome == bid or nome.startswith(f"{bid}-") for bid in prefixos):
+                continue
+            caminho = Path(entrada.path)
+            mtime = _mtime_utc(caminho)
+            if mtime is None or not mtime < limite:
+                continue
+            protegido, tamanho = _inspecionar_bundle(caminho)
+            if protegido:
+                continue
+            if not dry_run:
+                if entrada.is_dir(follow_symlinks=False):
+                    shutil.rmtree(caminho)
+                else:
+                    caminho.unlink()
+        except OSError:
+            continue
         resumo["bytes_liberados"] += tamanho
         resumo["bundles_removidos"] += 1
 
@@ -253,41 +351,55 @@ def limpar_antigos(out: str | os.PathLike[str], *, dias: int = DIAS_PADRAO,
         "bundles_removidos": 0,
         "dry_run": bool(dry_run),
     }
-    if not raiz.is_dir():
+    if not _componentes_sem_symlink(raiz):
+        return resumo
+    try:
+        info_raiz = os.lstat(raiz)
+    except OSError:
+        return resumo
+    if not stat.S_ISDIR(info_raiz.st_mode):
+        return resumo
+    if _tem_marcador(raiz):
         return resumo
     limite = _para_utc(agora or datetime.now(timezone.utc)) - timedelta(days=dias)
 
-    try:
-        entradas = sorted(raiz.iterdir(), key=lambda p: p.name)
-    except OSError:
+    entradas = _listar(raiz)
+    if entradas is None:
         return resumo
 
-    for pasta in entradas:
-        if (pasta.name.startswith(".") or pasta.is_symlink()
-                or not pasta.is_dir() or _eh_congelado(pasta.name)):
+    for entrada in sorted(entradas, key=lambda e: e.name):
+        try:
+            nome = entrada.name
+            if entrada.is_symlink() or nome.startswith("."):
+                continue
+            if not entrada.is_dir(follow_symlinks=False) or _eh_congelado(nome):
+                continue
+            pasta = Path(entrada.path)
+            if _tem_marcador(pasta):
+                continue
+            if _existe_sem_seguir(pasta / "publicacao-tentativa.json"):
+                continue
+            journal = pasta / "publicacao.json"
+            dado = _ler_publicacao(journal)
+            if dado is None:
+                continue
+            data_ref = _data_referencia(dado, journal)
+            if data_ref is None or not data_ref < limite:
+                continue
+            removiveis = _arquivos_removiveis(pasta)
+            if not removiveis:
+                continue
+            resumo["episodios"] += 1
+            for arquivo, tamanho in removiveis:
+                if not dry_run:
+                    try:
+                        arquivo.unlink()
+                    except OSError:
+                        continue
+                resumo["arquivos"] += 1
+                resumo["bytes_liberados"] += tamanho
+        except OSError:
             continue
-        marcador = pasta / "publicacao-tentativa.json"
-        if marcador.is_symlink() or marcador.exists():
-            continue
-        journal = pasta / "publicacao.json"
-        dado = _ler_publicacao(journal)
-        if dado is None:
-            continue
-        data_ref = _data_referencia(dado, journal)
-        if data_ref is None or not data_ref < limite:
-            continue
-        removiveis = _arquivos_removiveis(pasta)
-        if not removiveis:
-            continue
-        resumo["episodios"] += 1
-        for arquivo, tamanho in removiveis:
-            if not dry_run:
-                try:
-                    arquivo.unlink()
-                except OSError:
-                    continue
-            resumo["arquivos"] += 1
-            resumo["bytes_liberados"] += tamanho
 
     _limpar_bundles(raiz, limite, bool(dry_run), resumo)
     return resumo

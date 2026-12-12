@@ -206,6 +206,21 @@ def dados_em_tmp_por_padrao(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def biblioteca_em_tmp_inexistente(monkeypatch, tmp_path):
+    """A suite nao le a biblioteca real do host (padrao `/projetos/...`).
+
+    Sem `DRAMAMUSE_BIBLIOTECA`, `biblioteca.raiz()` cairia na pasta de dados da
+    maquina: um asset real mudaria o resultado do teste e o CI nao teria a mesma
+    resposta. A raiz padrao da suite e uma pasta temporaria que nao existe (a
+    biblioteca fica indisponivel e o catalogo vazio); o teste que precisa de
+    assets define `DRAMAMUSE_BIBLIOTECA` no proprio corpo (monkeypatch roda depois).
+    """
+    from dramamuse import biblioteca
+
+    monkeypatch.setenv(biblioteca.ENV_RAIZ, str(tmp_path / "biblioteca-inexistente"))
+
+
+@pytest.fixture(autouse=True)
 def sem_juiz_visual_por_env(monkeypatch):
     """A suite nao chama o juiz visual (TypeSafe) por acidente.
 

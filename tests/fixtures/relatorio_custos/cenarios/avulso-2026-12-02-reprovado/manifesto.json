@@ -1,0 +1,5 @@
+{
+  "renderer": "ffmpeg",
+  "custo_runware": {"real_usd": 5.0, "estimado_usd": 5.5},
+  "render_duracao_s": 11.0
+}
