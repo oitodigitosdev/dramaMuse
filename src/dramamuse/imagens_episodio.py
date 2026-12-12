@@ -24,6 +24,10 @@ from . import minimax
 from . import modelado as modelado_mod
 from . import recuperacao as rec
 
+# Origem que o produtor grava quando nao ha recibo valido nem registro anterior.
+# E o que impede o verificador de adivinhar MiniMax apenas pelo tamanho do PNG.
+ORIGEM_DESCONHECIDA = "desconhecida"
+
 
 def _opcoes_imagem_avulsa(img: dict, indice: int) -> dict:
     from . import estilo_xilogravura as estilo
@@ -129,18 +133,25 @@ class ProdutorImagens:
 
     def _classificar_recibo(self, nome: str, dest: str,
                             parciais: dict) -> tuple[str, str | None]:
-        """(situacao, origem) com `situacao` em `valido`, `divergente` ou `ausente`.
+        """(situacao, origem) com `situacao` em `valido`, `divergente`,
+        `invalido`, `ilegivel` ou `ausente`.
 
-        Recibo divergente (hash do arquivo diferente do gravado) e uma terceira
-        situacao: nao e "sem recibo". O chamador nunca pode herdar saida ou
-        manifesto antigo nesse caso; so o recibo valido prova a proveniencia.
+        So `ausente` (sem entrada de recibo para o nome) e o caso legado que
+        pode herdar a origem do manifesto. `invalido` (recibo malformado),
+        `ilegivel` (arquivo ausente ou hash ilegivel) e `divergente` (hash
+        diferente do gravado) nunca herdam saida nem manifesto antigos:
+        so o recibo valido prova a proveniencia.
         """
-        recibo = parciais.get(nome) if isinstance(parciais, dict) else None
-        if not isinstance(recibo, dict) or not os.path.isfile(dest):
+        if not isinstance(parciais, dict) or nome not in parciais:
             return "ausente", None
+        recibo = parciais[nome]
+        if not isinstance(recibo, dict) or not recibo.get("sha256"):
+            return "invalido", None
+        if not os.path.isfile(dest):
+            return "ilegivel", None
         digest = _sha256_arquivo(dest)
         if digest is None:
-            return "ausente", None
+            return "ilegivel", None
         if digest == recibo.get("sha256"):
             origem = recibo.get("origem")
             return "valido", str(origem) if origem else None
@@ -223,11 +234,12 @@ class ProdutorImagens:
                     orig.append(origem)
                     feitos.append(dest)
                     continue
-                # Recibo divergente nunca herda manifesto/saida antiga: cai na
-                # geracao abaixo. Sem recibo, `--reaproveitar` preserva o legado
-                # (manifesto valido) e, na falta dele, reusa o arquivo existente
-                # com origem desconhecida em vez de pagar outra imagem.
-                if self.reaproveitar and situacao != "divergente" and os.path.isfile(dest):
+                # Recibo divergente, invalido ou ilegivel nunca herda
+                # manifesto/saida antiga: cai na geracao abaixo. Sem recibo,
+                # `--reaproveitar` preserva o legado (manifesto valido) e, na
+                # falta dele, reusa o arquivo existente com origem desconhecida
+                # em vez de pagar outra imagem.
+                if self.reaproveitar and situacao == "ausente" and os.path.isfile(dest):
                     registrada = self._origem_do_manifesto(i - 1)
                     orig.append(registrada)
                     feitos.append(dest)
@@ -292,24 +304,26 @@ class ProdutorImagens:
     # -- resultado ------------------------------------------------------
     def _origem_registrada(self, nome: str, indice: int,
                            registradas: list | None,
-                           parciais: dict) -> str | None:
+                           parciais: dict) -> str:
         """Origem de uma imagem ja no disco: recibo, saida gravada ou manifesto.
 
-        Nunca inventa valor: sem recibo valido e sem registro anterior, fica
-        None (o verificador reprova) em vez de rotular a imagem com um provedor
-        que nao a gerou. Recibo divergente (arquivo diferente do pago) tambem
-        fica None: saida e manifesto antigos nao provam mais nada sobre esse
-        byte e nao podem ser herdados.
+        Nunca inventa valor: sem recibo valido e sem registro anterior devolve
+        `desconhecida` (o verificador reprova) em vez de rotular a imagem com um
+        provedor que nao a gerou. Recibo divergente, invalido ou ilegivel
+        tambem devolve `desconhecida`: saida e manifesto antigos nao provam mais
+        nada sobre esse byte e nao podem ser herdados.
         """
         situacao, origem = self._classificar_recibo(
             nome, os.path.join(self.pasta, nome), parciais)
-        if situacao == "divergente":
-            return None
         if situacao == "valido" and origem is not None:
             return origem
-        if registradas and indice < len(registradas) and registradas[indice]:
-            return str(registradas[indice])
-        return self._origem_do_manifesto(indice)
+        if situacao == "ausente":
+            if registradas and indice < len(registradas) and registradas[indice]:
+                return str(registradas[indice])
+            registrada = self._origem_do_manifesto(indice)
+            if registrada is not None:
+                return registrada
+        return ORIGEM_DESCONHECIDA
 
     def resultado(self, img_saida) -> dict:
         """Monta `imagens` (caminhos) e `origens` a partir do checkpoint.
@@ -317,7 +331,9 @@ class ProdutorImagens:
         A retomada de uma etapa ja concluida pode trazer a saida antiga sem
         `origens` (ou com menos itens que imagens): o recibo no disco e a
         fonte, e o manifesto do proprio episodio completa o que faltar. Recibo
-        divergente corta os dois fallbacks. O checkpoint e lido uma vez so.
+        divergente, invalido ou ilegivel corta os dois fallbacks e a origem sai
+        como `desconhecida`, que o verificador reprova. O checkpoint e lido uma
+        vez so.
         """
         parciais = self._parciais()
         if img_saida and img_saida.get("imagens"):

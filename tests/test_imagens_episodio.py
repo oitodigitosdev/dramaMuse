@@ -46,7 +46,9 @@ def test_resultado_nao_inventa_origem_sem_recibo_nem_manifesto(tmp_path):
 
     saida = produtor.resultado({"imagens": ["cena-01.png"], "origens": []})
 
-    assert saida["origens"] == [None]
+    # Sem fonte demonstrável o manifesto recebe a string, não None: o
+    # verificador não pode adivinhar MiniMax pelo tamanho do PNG.
+    assert saida["origens"] == ["desconhecida"]
 
 
 def test_resultado_usa_manifesto_na_retomada_quando_nao_ha_saida(tmp_path):
@@ -123,7 +125,7 @@ def test_resultado_recibo_divergente_nao_herda_saida_nem_manifesto(tmp_path):
         {"imagens": ["cena-01.png"], "origens": ["cartela"]})
 
     # Origem explicitamente desconhecida: nem saida nem manifesto antigos.
-    assert saida["origens"] == [None]
+    assert saida["origens"] == ["desconhecida"]
 
 
 def test_reaproveitar_reusa_arquivo_sem_recibo_e_sem_manifesto(tmp_path, monkeypatch):
@@ -178,6 +180,26 @@ def test_resultado_le_checkpoint_uma_vez_por_chamada(tmp_path, monkeypatch):
     produtor.resultado(None)
 
     assert len(chamadas) == 1
+
+
+def test_prova_png_720x1280_sem_recibo_nao_passa_por_pixels(tmp_path):
+    """A string `desconhecida` fecha o furo do PASS por tamanho de imagem."""
+    from dramamuse import verificar
+
+    png = tmp_path / "cena-01.png"
+    Image.new("RGB", (720, 1280), (10, 20, 30)).save(png, format="PNG")
+    produtor = _produtor(tmp_path, cenas=1)
+
+    saida = produtor.resultado({"imagens": ["cena-01.png"], "origens": []})
+
+    assert saida["origens"] == ["desconhecida"]
+    # Prova do bug: sem manifesto, 720x1280 vira MiniMax e passa.
+    assert verificar._checar_imagens([str(png)], {"imagens": [None]}).ok
+    # Com a saida real do produtor, a mesma imagem reprova.
+    checagem = verificar._checar_imagens(
+        [str(png)], {"imagens": saida["origens"]})
+    assert not checagem.ok
+    assert "desconhecida" in checagem.valor
 
 
 # -- fluxo real (pipeline._gerar_episodio) offline ---------------------------
